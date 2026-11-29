@@ -50,15 +50,23 @@ export class HandBackStore {
   add(row: HandBack, now: number): boolean {
     if (this.get(row.id)) return false
     const keep = (r: HandBack) => (r.state !== 'acked' && r.state !== 'orphaned') || now - Date.parse(r.createdAt) < KEEP_MS
-    this.data.rows = [...this.data.rows.filter(keep), row]
-    this.persist()
+    this.replace([...this.data.rows.filter(keep), row])
     return true
   }
 
   update(ids: readonly string[], patch: Partial<HandBack> | ((row: HandBack) => Partial<HandBack>)): void {
     if (ids.length === 0) return
-    this.data.rows = this.data.rows.map((r) => (ids.includes(r.id) ? { ...r, ...(typeof patch === 'function' ? patch(r) : patch) } : r))
-    this.persist()
+    this.replace(this.data.rows.map((r) => (ids.includes(r.id) ? { ...r, ...(typeof patch === 'function' ? patch(r) : patch) } : r)))
+  }
+
+  /** What could not be written did not happen: memory and file say the same. */
+  private replace(rows: HandBack[]): void {
+    const before = this.data.rows
+    this.data.rows = rows
+    try { this.persist() } catch (err) {
+      this.data.rows = before
+      throw err
+    }
   }
 
   private persist(): void {

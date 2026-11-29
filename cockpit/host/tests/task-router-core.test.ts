@@ -53,6 +53,15 @@ describe('the router on a real brain', () => {
     return { eml, run, task, r, props, logs, interleave: (fn: () => void) => { before = fn } }
   }
 
+  it('a turn that answered nothing leaves the wait; with a word of its own it replaces it', async () => {
+    const w = world()
+    await w.r.turnEnded('s1', ask('First?'))
+    await w.r.turnEnded('s1', 'read it', null, { unsaid: true, keepAsk: true })
+    expect(w.props().waits.map((x: any) => x.why)).toEqual(['First?'])
+    await w.r.turnEnded('s1', ask('Second?'), null, { unsaid: true, keepAsk: true })
+    expect(w.props().waits.map((x: any) => x.why)).toEqual(['Second?'])
+  })
+
   it('two sessions ask, core puts the older on waiting_on; an answer brings up the next', async () => {
     const w = world()
     await w.r.turnEnded('s1', ask('First?'))

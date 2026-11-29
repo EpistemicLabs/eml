@@ -113,8 +113,9 @@ export function createTurnContexts(deps: TurnContextDeps): TurnContexts {
       const who = { owner: deps.owner, agent: space.agent, members: await handles(space) }
       const brain = entry?.taskId ? deps.brain(space) : null
       if (!brain) return { ctx: turnContextOf(who), task: null, ...(entry?.taskId ? { unread: true } : {}) }
-      const task = await brain.get(`/engram/${encodeURIComponent(entry!.taskId!)}`, { with_relations: 'true' }).catch(() => null) as Task | null
-      if (!task?.id) return { ctx: turnContextOf(who), task: null, unread: true }
+      let gone = false
+      const task = await brain.get(`/engram/${encodeURIComponent(entry!.taskId!)}`, { with_relations: 'true' }).catch((err: unknown) => { gone = (err as { status?: number })?.status === 404; return null }) as Task | null
+      if (!task?.id) return { ctx: turnContextOf(who), task: null, ...(gone ? {} : { unread: true }) }
       const parentId = parentOf(task)
       const parent = parentId ? { id: parentId, answers: await deps.parentAnswers?.(space, parentId).catch(() => false) ?? false } : null
       const steps = deps.stepsOf?.(task.id) ?? null

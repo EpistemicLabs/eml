@@ -71,6 +71,8 @@ export interface HandBacksDeps {
   taskOf(sessionId: string): string | null
   /** Whether a session is there (open), only asked for yet (pending), or neither. */
   sessionState(sessionId: string): 'open' | 'pending' | 'gone'
+  /** The session was there once, put away or not. */
+  existed(sessionId: string): boolean
   /** It can be handed a message where it runs (application/deliver-message.ts). */
   reachable(sessionId: string): boolean
   /** It is in a turn, waits on a card in one, or its last turn is not over for the host yet (cut off, not routed). */
@@ -96,6 +98,9 @@ const CLOSED_PAGE = 200
 const RETRY_MS = 60_000
 /** A blocking question nobody took for this long is its owner's after all. */
 const QUESTION_MS = 30 * 60_000
+
+/** A session that has a hand-back and ends no turn counts as having it this long. */
+const HANDS_MS = 2 * 60 * 60_000
 
 /** Pressing Bring it in did not work: the words the chat shows. */
 export const NOT_NOW = 'The session cannot take the update now. Try again in a moment.'
@@ -227,7 +232,7 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
     if (!parentId) return
     const parent = await get(brain, parentId).catch((err: unknown) => {
       // A main task that is not there gets nothing, however often it is tried.
-      if ((err as { status?: number })?.status === 404) return null
+      if (isGone(err)) return null
       throw err
     })
     if (!parent) return
@@ -272,21 +277,35 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
     }
   }
 
+  const isGone = (err: unknown) => (err as { status?: number })?.status === 404
+  /** A session took it and has not ended a turn since: believed for a while, whatever its state says. */
+  const inHands = (row: HandBack) => row.state === 'delivered' && row.deliveredTo !== null && row.deliveredAt !== null
+    && deps.sessionState(row.deliveredTo) === 'open' && deps.now() - Date.parse(row.deliveredAt) < HANDS_MS
+
   /** A step's question that nobody answers becomes its owner's, once. */
-  const settleQuestions = async (space: BrainSpace, brain: Brain) => {
-    for (const row of store.rows()) {
-      if (row.spaceId !== space.id || row.askedOwner || row.state === 'acked' || !blocksStep(row) || !row.stepSessionId) continue
-      const taken = row.state === 'delivered' && row.deliveredTo !== null && deps.sessionState(row.deliveredTo) === 'open'
-      const late = deps.now() - Date.parse(row.createdAt) >= QUESTION_MS
-      if (row.state !== 'orphaned' && (taken || (!late && await answers(space, row.parentId)))) continue
+  const settleQuestion = async (space: BrainSpace, brain: Brain, row: HandBack) => {
+    const late = deps.now() - Date.parse(row.createdAt) >= QUESTION_MS
+    const given = row.state === 'orphaned' || row.dismissed
+    if (!given && (inHands(row) || (!late && await answers(space, row.parentId)))) return
+    // A newer question of the same session is the one its wait stands for.
+    const newer = store.rows().some((r) => r.stepSessionId === row.stepSessionId && blocksStep(r) && r.id !== row.id && r.createdAt > row.createdAt)
+    if (!newer) {
       await trackWaits(brain, row.stepId, (task) => {
         const waits = waitsOf(task.properties)
         const owner = (task.properties?.assignee_ids as string[] | undefined)?.[0] ?? deps.me
-        if (!waits.some((w) => w.who === MAIN_TASK && (w.session_id ?? w.id) === row.stepSessionId)) return null
-        return waitsBody(waits.map((w) => (w.who === MAIN_TASK && (w.session_id ?? w.id) === row.stepSessionId ? { ...w, who: owner, kind: 'question' as const } : w)))
+        const ours = (w: (typeof waits)[number]) => w.who === MAIN_TASK && (w.session_id ?? w.id) === row.stepSessionId
+        return waits.some(ours) ? waitsBody(waits.map((w) => (ours(w) ? { ...w, who: owner, kind: 'question' as const } : w))) : null
+      }).then(({ patch }) => { if (patch) deps.log(`[hand-back] ${row.id} nobody on the main task answers: the step's question goes to its owner`) }, (err: unknown) => {
+        if (!isGone(err)) throw err
       })
-      store.update([row.id], { askedOwner: true })
-      deps.log(`[hand-back] ${row.id} nobody on the main task answers: the step's question goes to its owner`)
+    }
+    store.update([row.id], { askedOwner: true })
+  }
+
+  const settleQuestions = async (space: BrainSpace, brain: Brain) => {
+    for (const row of store.rows()) {
+      if (row.spaceId !== space.id || row.askedOwner || (row.state === 'acked' && !row.dismissed) || !blocksStep(row) || !row.stepSessionId) continue
+      await settleQuestion(space, brain, row).catch((err: Error) => once(`question ${row.id}`, `[hand-back] question ${row.id} not checked: ${err.message}`))
     }
   }
 
@@ -302,7 +321,7 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
         }
       } catch (err) { once(`row ${row.id}`, `[hand-back] ${row.id} not checked: ${(err as Error).message}`) }
     }
-    await settleQuestions(space, brain).catch((err: Error) => once(`questions ${space.id}`, `[hand-back] questions not checked: ${err.message}`))
+    await settleQuestions(space, brain)
     // Closed steps not looked at yet, by their last change.
     const looked = new Map<string, { parentId: string; updatedAt: string }>()
     const from = windowStart()
@@ -330,8 +349,8 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
   const answers: HandBacks['answers'] = async (space, parentId) => {
     const brain = deps.brain(space)
     if (!brain) return false
-    const parent = await get(brain, parentId)
-    if (!deliverable(space, parent)) return false
+    const parent = await get(brain, parentId).catch((err: unknown) => { if (isGone(err)) return null; throw err })
+    if (!parent || !deliverable(space, parent)) return false
     const sessionId = deps.sessionOn(parentId)
     if (sessionId) return deps.reachable(sessionId)
     return parent.status === 'active' && Boolean(parent.properties?.delegate) && (parent.scope ?? '').startsWith('project.')
@@ -355,8 +374,8 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
     for (const row of rows) store.update([row.id], row)
   }
 
-  /** Hands a session the rows; true once it has them. `go`: asked after the reads, whether it still should. */
-  const send = async (sessionId: string, rows: readonly HandBack[], how: string, go: () => boolean): Promise<boolean> => {
+  /** Hands a session the rows; true once it has them. `go`: asked after the reads, whether it still should; null: the owner asked for it. */
+  const send = async (sessionId: string, rows: readonly HandBack[], how: string, go: (() => boolean) | null): Promise<boolean> => {
     const { parentId, spaceId } = rows[0]
     const space = deps.space(spaceId)
     const brain = space ? deps.brain(space) : null
@@ -368,9 +387,9 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
     }
     // Read above, which takes a moment: the owner may be in the chat by now, a turn may run, another session may be
     // newer, and what went along with a message meanwhile is not sent again.
-    const now = rows.map((r) => store.get(r.id)).filter((r): r is HandBack => r !== undefined && isUnread(r))
+    const now = rows.map((r) => store.get(r.id)).filter((r): r is HandBack => r !== undefined && isUnread(r) && !(go && putOff(r)))
     if (now.length === 0) return true
-    if (deps.sessionOn(parentId) !== sessionId || !deps.reachable(sessionId) || deps.running(sessionId) || !go()) return false
+    if (deps.sessionOn(parentId) !== sessionId || !deps.reachable(sessionId) || deps.running(sessionId) || (go && !go())) return false
     const openAsk = waitsOf(parent.properties).find((w) => (w.session_id ?? w.id) === sessionId && w.kind !== 'outside')?.why ?? null
     // Before the send: the prompt it starts must not carry the rows along too.
     given(now, sessionId)
@@ -420,10 +439,13 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
       if (row.state !== 'delivered' || !row.deliveredAt || !row.deliveredTo) continue
       const state = deps.sessionState(row.deliveredTo)
       // A start that still waits for room has its rows with it. One that never came about gives them back soon.
-      if (state === 'pending' || (state === 'open' && deps.running(row.deliveredTo))) continue
+      if (state === 'pending' || (state === 'open' && deps.running(row.deliveredTo) && inHands(row))) continue
       if (deps.now() - Date.parse(row.deliveredAt) < (state === 'gone' ? RETRY_MS : REDELIVER_MS)) continue
-      const again = row.attempts < MAX_ATTEMPTS
-      store.update([row.id], again ? { state: 'pending', deliveredTo: null } : { state: 'orphaned' })
+      // A session that never came about had nothing: that was no try.
+      const never = state === 'gone' && !deps.existed(row.deliveredTo)
+      const again = never || row.attempts < MAX_ATTEMPTS
+      const attempts = never ? row.attempts - 1 : row.attempts
+      store.update([row.id], again ? { state: 'pending', deliveredTo: null, attempts } : { state: 'orphaned' })
       deps.log(`[hand-back] ${row.id} ${again ? 'delivered, but no turn ended: again' : 'given up, its line stays in the journal'}`)
     }
   }
@@ -472,7 +494,7 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
       // Closed after the closes were last read: its row comes with the next look.
       if (!row) return Date.parse(closedAt) >= (checkedAt.get(spaceId) ?? Infinity) ? 'for_now' : 'no'
       if (row.state === 'acked') return row.dismissed ? 'no' : 'yes'
-      if (row.state === 'delivered') return 'for_now'
+      if (row.state === 'delivered') return deps.now() - Date.parse(row.deliveredAt ?? row.createdAt) < HANDS_MS ? 'for_now' : 'no'
       if (!isUnread(row)) return 'no'
       const sessionId = deps.sessionOn(parentId)
       // Not delivered for half an hour, for whatever reason: the owner is asked after all.
@@ -542,10 +564,10 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
       if (action === 'bring_in') {
         // A running turn is not cut into: it goes out as that turn ends.
         if (deps.running(sessionId)) store.update(ids(rows), { wanted: true, laterSince: null })
-        else if (!await send(sessionId, rows, 'brought in', () => true)) throw new Error(NOT_NOW)
+        else if (!await send(sessionId, rows, 'brought in', null)) throw new Error(NOT_NOW)
       } else {
         const meant = action === 'dismiss' ? rows.filter((r) => !blocksStep(r)) : rows
-        store.update(ids(meant), action === 'dismiss' ? { state: 'acked', dismissed: true } : { laterSince: iso(), heldSince: null })
+        store.update(ids(meant), action === 'dismiss' ? { state: 'acked', dismissed: true } : { laterSince: iso(), heldSince: null, wanted: false })
         for (const r of meant) deps.log(`[hand-back] ${r.id} ${action === 'dismiss' ? 'dismissed' : 'put off'} in ${sessionId.slice(0, 8)} (${r.urgency})`)
       }
       push(taskId)

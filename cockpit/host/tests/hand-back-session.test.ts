@@ -57,3 +57,11 @@ describe('whom a step\'s call is read against', () => {
     expect(await of('derived_from', async () => true)).toBeUndefined()
   })
 })
+
+it('a task that is gone is not read as one that could not be read', async () => {
+  const of = (status: number) => createTurnContexts({
+    ledger: { get: () => ({ spaceId: null, taskId: 't' }) as never }, spaces: { resolve: () => ({ id: 'main', agent: 'atlas' }) as never }, owner: 'lasse',
+    brain: () => ({ get: async (path: string) => { if (path.startsWith('/object')) return { objects: [] }; throw Object.assign(new Error('x'), { status }) } }) as never,
+  }).of('s')
+  expect([(await of(404)).unread, (await of(502)).unread]).toEqual([undefined, true])
+})

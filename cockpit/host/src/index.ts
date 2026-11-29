@@ -438,6 +438,7 @@ async function main() {
     sessionOn: (taskId) => newestSessionOf(ledger.list().map((e) => ({ sessionId: e.sessionId, taskId: e.taskId, createdAt: e.createdAt, archived: Boolean(e.archivedAt) })), taskId)?.sessionId ?? null,
     taskOf: (sessionId) => ledger.get(sessionId)?.taskId ?? null,
     sessionState: (sessionId) => (spawns.list().some((r) => r.id === sessionId) ? 'pending' : ledger.get(sessionId) && !ledger.get(sessionId)!.archivedAt ? 'open' : 'gone'),
+    existed: (sessionId) => ledger.has(sessionId),
     reachable: (sessionId) => sessionMessaging(providers.forSession(sessionId), ledger.get(sessionId)).supported && !bridge.isRunning(sessionId),
     running: (sessionId) => turns.get(sessionId)?.state === 'working' || chat.inTurn(sessionId) || taskRouter.routing(sessionId)
       // A turn a restart cut off carries on by itself (application/recover-workers.ts); one not routed yet may hold a question.
@@ -621,7 +622,7 @@ async function main() {
     const result = resultOfTurn(turn?.call, handoff)
     if (result) lastResults.set(sessionId, result)
     runRecords.poke()
-    void taskRouter.turnEnded(sessionId, text, turn?.call, { unsaid: turn ? !turn.said : false, ctx: turn?.ctx })
+    void taskRouter.turnEnded(sessionId, text, turn?.call, { unsaid: turn ? !turn.said : false, ctx: turn?.ctx, ...(turn?.keepAsk ? { keepAsk: true } : {}) })
       .then(() => nextStep.turnEnded(sessionId, { endedAt, reminded: turn?.reminded ?? false })).then(() => taskRunner.tick())
       .then(() => taskBoard.refresh()).catch((err) => log(`[task] after turn: ${(err as Error).message}`))
   }

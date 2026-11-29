@@ -256,6 +256,36 @@ describe('what a task\'s steps handed back, in the chat', () => {
     expect(calls).toEqual([['answered']])
   })
 
+  it('a turn of such a message that failed or said nothing flags nothing and says so to the router', async () => {
+    const ends: unknown[] = []
+    const made = setup({ runtimeOf: 'sdk', turnDone: (_id, _text, turn) => ends.push(turn.keepAsk ?? false), worksAlone: async () => true })
+    const ws = connect(made.bridge)
+    await flush()
+    ws.emit('close')
+    const entry = made.ledgerEntries.get('s1')! as never as { attention: unknown; inFlight: boolean }
+    Object.assign(entry, { attention: { kind: 'question' }, worker: true })
+    await made.bridge.deliver('s1', 'from a step', { keepAsk: true })
+    made.runtimes[0].emit({ kind: 'turn_end', reason: 'error' })
+    expect([ends, entry.attention]).toEqual([[true], { kind: 'question' }])
+    await made.bridge.deliver('s1', 'from a session')
+    made.runtimes[0].emit({ kind: 'turn_end', reason: 'error' })
+    expect([ends, (entry.attention as { kind: string }).kind]).toEqual([[true, false], 'failed'])
+  })
+
+  it('a crash ends the turn for the ledger too', async () => {
+    const { bridge, runtimes, ledgerEntries } = await opened()
+    await bridge.deliver('s1', 'go')
+    runtimes[0].emit({ kind: 'runtime_exit', expected: false })
+    expect((ledgerEntries.get('s1') as never as { inFlight: boolean }).inFlight).toBe(false)
+  })
+
+  it('a reminder\'s turn is no reading of what an earlier turn was given', async () => {
+    const { bridge, runtimes, calls } = await opened()
+    await bridge.deliver('s1', 'say where it stands', { reminder: true })
+    runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
+    expect(calls.filter((c) => c[0] === 'ended')).toEqual([['ended', 'error']])
+  })
+
   it('says how each turn ended', async () => {
     const { runtimes, calls, ws } = await opened()
     for (const reason of ['success', 'error', 'interrupted'] as const) {

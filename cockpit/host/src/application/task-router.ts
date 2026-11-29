@@ -142,10 +142,11 @@ export function decideWaiting(facts: {
 export interface TaskRouter {
   /**
    * A session's turn ended; `message` is its last reply, `call` the end_turn call it made. `unsaid`: the session
-   * did not say how it stands in this turn, so a review flag on it is the chat's own. `ctx`: whom the call was read
+   * did not say how it stands in this turn, so a review flag on it is the chat's own. `keepAsk`: the turn answered nothing
+   * the session had asked, so without a call or a handoff nothing changes. `ctx`: whom the call was read
    * against for its answer; the wait is derived from the same. Never throws.
    */
-  turnEnded(sessionId: string, message: string, call?: EndTurn | null, turn?: { unsaid?: boolean; ctx?: TurnContext | null }): Promise<void>
+  turnEnded(sessionId: string, message: string, call?: EndTurn | null, turn?: { unsaid?: boolean; ctx?: TurnContext | null; keepAsk?: boolean }): Promise<void>
   /** Whether a turn end of the session is being routed right now (application/unrouted-turns.ts leaves it alone). */
   routing(sessionId: string): boolean
   /** The user answered the session, or it was put away: a wait it set on its task is over. Never throws. */
@@ -310,7 +311,8 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
       const said = deps.ledger.get(sessionId)?.unrouted?.at ?? null
       inFlight.set(sessionId, (inFlight.get(sessionId) ?? 0) + 1)
       try {
-        await route(sessionId, message, call ?? null, turn?.unsaid === true, turn?.ctx ?? null, said)
+        // The cockpit's own message answered nothing: what the session said before stands.
+        if (!(turn?.keepAsk && turn.unsaid && !call && !parseHandoff(message))) await route(sessionId, message, call ?? null, turn?.unsaid === true, turn?.ctx ?? null, said)
         if (said) deps.routed?.(sessionId, said)
       } catch (err) {
         deps.log(`[router] ${sessionId.slice(0, 8)} failed: ${(err as Error).message}`)
