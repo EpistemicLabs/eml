@@ -24,6 +24,7 @@ import { latestUserMessageId, wasAtBottom, editDiff, foldSummary, groupItems, ke
 import { useChatSession } from './chat-store';
 import { Composer, EffortPicker, ModelPicker } from './Composer';
 import { TARGET, TOOL_ICONS } from './tool-icons';
+import { CARD_BUTTON } from './card-button';
 import { HandBackCards, ridingNote } from './HandBackCards';
 import { LimitsBadge } from './LimitsBadge';
 import { RestartButton } from './RestartButton';
@@ -45,11 +46,8 @@ type QuestionItem = Extract<ChatItem, { type: 'question' }>;
 
 // Centered, as wide as one of two panes side by side on a large screen.
 const COLUMN = 'mx-auto w-full max-w-(--size-chat-column) px-3 md:px-4';
-/** A secondary action in a card: outline, the touch size on a phone. */
 /** The host is told of input at most this often: its window is a minute. */
 const PRESENCE_EVERY_MS = 5_000;
-
-const CARD_BUTTON = cn(buttonVariants({ variant: 'outline' }), 'max-md:min-h-(--target-touch)');
 
 const OUTCOME_LABEL: Record<RequestOutcome, string> = {
   allowed: 'Allowed once',

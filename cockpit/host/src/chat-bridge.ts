@@ -185,6 +185,8 @@ interface ChatEntry {
   worked: boolean
   /** It was asked for its handoff before an idle stop: it stops once that turn is over. */
   stopAfterTurn: boolean
+  /** Its prompt is the cockpit's about a stop (a reminder, the handoff before an idle stop): no hand-back goes with it. */
+  aboutStop: boolean
   /** The memory ceiling its process started with, and the kills at it already reported; null: none. */
   ceiling: { limits: SessionLimits; kills: number } | null
   /** A ceiling notice the agent has not seen yet: it goes with its next prompt. */
@@ -222,6 +224,7 @@ export interface ChatContext {
     act(sessionId: string, action: HandBackAction, ids: string[]): Promise<void>
     /** What goes with the prompt the session is given now, unseen in the chat. */
     rideAlong(sessionId: string): string | null
+    sessionTurnEnded(sessionId: string, how: 'success' | 'interrupted' | 'error'): void
   }
   /** A turn finished with this text: the task router reads its end_turn call, else its handoff (application/task-router.ts). */
   turnDone?: (sessionId: string, text: string, turn: TurnEndFacts) => void
@@ -482,7 +485,7 @@ export class ChatBridge {
       if (entry.stopAfterTurn && entry.active) continue
       const prompt = entry.worked && !entry.stopAfterTurn && !entry.closing ? this.ctx.handoffBeforeStop?.(entry.sessionId) ?? null : null
       if (prompt) {
-        this.sendMessage(entry, prompt)
+        this.sendMessage(entry, prompt, [], '', { aboutStop: true })
         entry.worked = false
         entry.stopAfterTurn = true
         continue
@@ -738,7 +741,7 @@ export class ChatBridge {
     const resume = this.ctx.ledger.has(sessionId) && provider.canResume(this.ctx.ledger.ref(sessionId, null, space.runtime))
     const entry: ChatEntry = {
       sessionId, provider: provider.id, spaceId: space.id, projectId, projectPath, runtime: null, clients: new Set([ws]), active: false,
-      openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, ceiling: null, ceilingNote: null, pid: null,
+      openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, aboutStop: false, ceiling: null, ceilingNote: null, pid: null,
     }
     if (opts.taskId) entry.taskId = opts.taskId
     this.entries.set(sessionId, entry)
@@ -873,7 +876,7 @@ export class ChatBridge {
     void this.handoff().enter('sdk', sessionId, () => {
       const entry: ChatEntry = {
         sessionId, provider: provider.id, spaceId: space.id, projectId, projectPath: path, runtime: null, clients: new Set(), active: false,
-        openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, ceiling: null, ceilingNote: null, pid: null,
+        openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, aboutStop: false, ceiling: null, ceilingNote: null, pid: null,
       }
       this.entries.set(sessionId, entry)
       this.ctx.events.reset(sessionId)
@@ -911,12 +914,12 @@ export class ChatBridge {
    * which resumes first. Only reports success once the session has it.
    * `reminder`: the text is the one reminder of a stop (application/next-step.ts), so the turn it starts is not sent back again.
    */
-  async deliver(sessionId: string, text: string, opts: { reminder?: boolean } = {}): Promise<DeliveryOutcome> {
+  async deliver(sessionId: string, text: string, opts: { reminder?: boolean; keepAsk?: boolean } = {}): Promise<DeliveryOutcome> {
     if (this.handoff().switching(sessionId)) return 'busy'
     const running = this.entries.get(sessionId)
     if (running) {
       if (running.closing) return 'busy'
-      this.sendMessage(running, text, [], '', opts.reminder === true)
+      this.sendMessage(running, text, [], '', opts)
       return 'delivered'
     }
     const stored = this.ctx.ledger.get(sessionId)
@@ -929,7 +932,7 @@ export class ChatBridge {
     await this.handoff().enter('sdk', sessionId, async () => {
       const entry: ChatEntry = {
         sessionId, provider: provider.id, spaceId: space.id, projectId, projectPath: path, runtime: null, clients: new Set(), active: false,
-        openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, ceiling: null, ceilingNote: null, pid: null,
+        openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, aboutStop: false, ceiling: null, ceilingNote: null, pid: null,
       }
       this.entries.set(sessionId, entry)
       this.ctx.events.reset(sessionId)
@@ -942,7 +945,7 @@ export class ChatBridge {
       this.ctx.ledger.setRuntime(sessionId, 'sdk')
       if (stored.worker && !stored.chatMode) this.ctx.ledger.setChatSettings(sessionId, { mode: this.runtimeOf(provider).workerMode })
       this.startRuntime(entry, provider, space, resume)
-      this.sendMessage(entry, text, [], '', opts.reminder === true)
+      this.sendMessage(entry, text, [], '', opts)
       this.log(`resumed ${sessionId} for a message`)
     })
     return 'resumed'
@@ -1050,7 +1053,7 @@ export class ChatBridge {
         const lifted = entry.liftNote ? `The cockpit: ${entry.liftNote}` : null
         entry.liftNote = null
         // What its task's steps handed back goes with whatever it is asked next.
-        const handed = this.ctx.handBacks?.rideAlong(entry.sessionId) ?? null
+        const handed = entry.aboutStop ? null : this.ctx.handBacks?.rideAlong(entry.sessionId) ?? null
         return [ceiling, lifted, name, handed].filter(Boolean).join('\n\n') || null
       },
       endTurn: (call) => recordEndTurn({
@@ -1255,6 +1258,8 @@ export class ChatBridge {
         }
         // A host going down: what the turn said stays unrouted in the ledger and is routed once the host is back.
         if (entry.closing && this.ctx.ledger.get(entry.sessionId)?.unrouted) this.log(`turn of ${entry.sessionId} ended while it closed: routed after the restart`)
+        // Before the router: what this turn was given is done with, and what it hands back itself comes after.
+        if (!entry.closing) this.ctx.handBacks?.sessionTurnEnded(entry.sessionId, event.reason === 'interrupted' ? 'interrupted' : event.reason === 'error' ? 'error' : 'success')
         // An interrupted turn left nothing to look at, and a host going down is not its end.
         if (!entry.closing && event.reason !== 'interrupted') {
           this.ctx.ledger.setResult(entry.sessionId, true)
@@ -1305,13 +1310,15 @@ export class ChatBridge {
     }
   }
 
-  private sendMessage(entry: ChatEntry, message: string, imageNames: string[] = [], clientId = '', reminder = false): void {
+  private sendMessage(entry: ChatEntry, message: string, imageNames: string[] = [], clientId = '', opts: { reminder?: boolean; aboutStop?: boolean; keepAsk?: boolean } = {}): void {
+    const reminder = opts.reminder === true
     if (!message.trim() && imageNames.length === 0) return
     // Someone wrote to it: an idle stop it was about to make is off.
     entry.stopAfterTurn = false
     if (entry.closing) throw new Error('This session is closing. Send that again in a moment.')
     // First: an image that can't be read must not leave half a message behind.
     const images = imageNames.map(readPastedImage)
+    entry.aboutStop = reminder || opts.aboutStop === true
     this.ensureStarted(entry)
     const id = SAFE_ID.test(clientId) ? clientId : randomUUID()
     this.emit(entry, {
@@ -1325,8 +1332,10 @@ export class ChatBridge {
     // The turn a reminder starts is the stop's second chance: it had its reminder.
     if (reminder) entry.reminded = true
     const asked = this.ctx.ledger.get(entry.sessionId)
-    if (asked?.attention || asked?.taskId) this.ctx.answered?.(entry.sessionId)
-    this.ctx.ledger.setAttention(entry.sessionId, null)
+    if (!opts.keepAsk) {
+      if (asked?.attention || asked?.taskId) this.ctx.answered?.(entry.sessionId)
+      this.ctx.ledger.setAttention(entry.sessionId, null)
+    }
     this.ctx.ledger.setResult(entry.sessionId, false)
     this.ctx.ledger.unarchive(entry.sessionId)
     this.ctx.ledger.setTurnInFlight(entry.sessionId, true)

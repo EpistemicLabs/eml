@@ -424,7 +424,7 @@ async function main() {
   const sessionTask = createSessionTask({
     ledger, spaces, brain: taskBrain, jobTask: (jobId) => jobStore.get(jobId)?.taskId ?? null, me: owner, endTurnTool,
     workerDelegate: (spaceId) => spaces.resolve(spaceId).agent ?? null, workerHolds, zone: () => zoneLabel(userTimeZone()),
-    handBacks: (sessionId, taskId) => handBacks.forContext(sessionId, taskId), addressOf: (sessionId) => messageAddress(sessionId),
+    handBacks: (sessionId, taskId) => handBacks.forContext(sessionId, taskId),
   })
   // How another session answers this one: its address, when it can be handed a message at all.
   const messageAddress = (sessionId: string): string | null => {
@@ -436,21 +436,22 @@ async function main() {
     store: new HandBackStore(), me: owner, log, now: () => Date.now(), brain: taskBrain,
     space: (spaceId) => spaces.get(spaceId),
     sessionOn: (taskId) => newestSessionOf(ledger.list().map((e) => ({ sessionId: e.sessionId, taskId: e.taskId, createdAt: e.createdAt, archived: Boolean(e.archivedAt) })), taskId)?.sessionId ?? null,
-    taskOf: (sessionId) => {
-      const entry = ledger.get(sessionId)
-      return entry?.taskId ? { taskId: entry.taskId, spaceId: spaces.resolve(entry.spaceId ?? null).id } : null
-    },
+    taskOf: (sessionId) => ledger.get(sessionId)?.taskId ?? null,
+    sessionState: (sessionId) => (spawns.list().some((r) => r.id === sessionId) ? 'pending' : ledger.get(sessionId) && !ledger.get(sessionId)!.archivedAt ? 'open' : 'gone'),
     reachable: (sessionId) => sessionMessaging(providers.forSession(sessionId), ledger.get(sessionId)).supported && !bridge.isRunning(sessionId),
-    running: (sessionId) => turns.get(sessionId)?.state === 'working' || chat.inTurn(sessionId),
+    running: (sessionId) => turns.get(sessionId)?.state === 'working' || chat.inTurn(sessionId) || taskRouter.routing(sessionId)
+      // A turn a restart cut off carries on by itself (application/recover-workers.ts); one not routed yet may hold a question.
+      || Boolean(ledger.get(sessionId)?.turnInFlight || ledger.get(sessionId)?.unrouted),
     starting: (taskId) => spawns.pendingFor(taskId) !== null || runnerHeld(taskId),
     addressOf: messageAddress,
-    deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session' }),
-    start: (space, task, prompt) => {
-      if (!task.scope.startsWith('project.')) return { problem: 'the task has no project to run in' }
+    deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session', keepAsk: true }),
+    start: (space, task, sessionId, prompt) => {
+      if (!task.scope.startsWith('project.')) return 'the task has no project to run in'
       const projectId = projectIdForBrain(task.scope.slice('project.'.length))
       const problem = ensureTaskProject(space, projectId)
-      if (problem) return { problem }
-      return { sessionId: spawns.add({ projectId, prompt, title: task.title.slice(0, 60), fromSessionId: null, origin: 'runner', taskId: task.id, ...(space.main ? {} : { spaceId: space.id }) }).id }
+      if (problem) return problem
+      const request = spawns.add({ id: sessionId, projectId, prompt, title: task.title.slice(0, 60), fromSessionId: null, origin: 'runner', taskId: task.id, ...(space.main ? {} : { spaceId: space.id }) })
+      return request.id === sessionId ? null : 'a session is starting on it already'
     },
     show: (sessionId, cards) => chat.showHandBacks(sessionId, cards),
   })
@@ -573,7 +574,7 @@ async function main() {
     resume: (sessionId, step) => continueSession.resume(sessionId, step),
     handBacks,
     // A main task whose last step closed comes back to its owner for review (application/steps-done.ts).
-    stepsDone: createStepsDone({ me: owner, takesOver: (parentId, closedAt, delegate) => handBacks.takesOver(parentId, closedAt, delegate), working: (taskId) => liveFactsOf(taskSessions(taskId), [], null, Date.now()).working, scheduleFacts: (taskId) => scheduleFacts(taskId), now: () => Date.now(), log }),
+    stepsDone: createStepsDone({ me: owner, takesOver: (spaceId, parentId, closedAt, delegate) => handBacks.takesOver(spaceId, parentId, closedAt, delegate), working: (taskId) => liveFactsOf(taskSessions(taskId), [], null, Date.now()).working, scheduleFacts: (taskId) => scheduleFacts(taskId), now: () => Date.now(), log }),
   })
   taskRunner.every(RUNNER_TICK_MS)
   setInterval(() => { void handBacks.tick() }, HAND_BACK_TICK_MS).unref?.()
@@ -619,8 +620,6 @@ async function main() {
     const handoff = parseHandoff(text)
     const result = resultOfTurn(turn?.call, handoff)
     if (result) lastResults.set(sessionId, result)
-    // Before the router: what this turn was given is done with, and what it hands back itself comes after.
-    handBacks.sessionTurnEnded(sessionId)
     runRecords.poke()
     void taskRouter.turnEnded(sessionId, text, turn?.call, { unsaid: turn ? !turn.said : false, ctx: turn?.ctx })
       .then(() => nextStep.turnEnded(sessionId, { endedAt, reminded: turn?.reminded ?? false })).then(() => taskRunner.tick())

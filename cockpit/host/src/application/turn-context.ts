@@ -55,6 +55,8 @@ export interface SessionTurn {
   ctx: TurnContext
   /** The session's task as its brain has it now; null without one, or when it cannot be read. */
   task: { id: string; name: string; open: boolean } | null
+  /** It has a task, which could not be read: whether it is a step is not known. */
+  unread?: boolean
 }
 
 export interface TurnContextDeps {
@@ -110,9 +112,9 @@ export function createTurnContexts(deps: TurnContextDeps): TurnContexts {
       const space = deps.spaces.resolve(entry?.spaceId ?? null)
       const who = { owner: deps.owner, agent: space.agent, members: await handles(space) }
       const brain = entry?.taskId ? deps.brain(space) : null
-      if (!brain) return { ctx: turnContextOf(who), task: null }
+      if (!brain) return { ctx: turnContextOf(who), task: null, ...(entry?.taskId ? { unread: true } : {}) }
       const task = await brain.get(`/engram/${encodeURIComponent(entry!.taskId!)}`, { with_relations: 'true' }).catch(() => null) as Task | null
-      if (!task?.id) return { ctx: turnContextOf(who), task: null }
+      if (!task?.id) return { ctx: turnContextOf(who), task: null, unread: true }
       const parentId = parentOf(task)
       const parent = parentId ? { id: parentId, answers: await deps.parentAnswers?.(space, parentId).catch(() => false) ?? false } : null
       const steps = deps.stepsOf?.(task.id) ?? null

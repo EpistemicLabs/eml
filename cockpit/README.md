@@ -686,6 +686,16 @@ the launchers starts a chat with either). The cockpit owns its copy the same way
   way); that folder and `~/.eml-cockpit/tasks` are the only places outside the project a sandboxed
   session may write to.
 
+## Steps hand back to their main task
+
+A step (a `part_of` sub-task) says in `end_turn.for_parent` what its main task should take from it. That, a failure and the
+step's close become a hand-back (`application/hand-backs.ts`): one line in the main task's journal, and delivery, at least
+once, to the main task's newest open session. While the owner is in that chat it waits as a quiet card above the message box,
+at most 5 minutes (90 seconds when the step waits on the answer), never over a draft; a running turn is never cut into.
+Nobody has the main task open: its delegate's session is started. The thresholds are `settings` in
+`~/.eml-cockpit/hand-backs.json` (seconds, read at start): `inputSeconds`, `messageSeconds`, `holdSeconds`,
+`blockingSeconds`, `settleSeconds`.
+
 ## What it touches
 
 State is persistent under the app home `~/.eml-cockpit/` (`EML_COCKPIT_HOME`; chmod 700 — `data/` = control.db + brains; `claude/` =
@@ -695,7 +705,7 @@ the app's `CLAUDE_CONFIG_DIR`, pre-seeded with onboarding/theme and per-project 
 `spawn-inbox/` = worker requests from sandboxed sessions, read and removed at once; `tasks/` = task-run files;
 `channel-bridge/` = the channel bridge's database, tokens, address and accounts file;
 `bin/node` = a link to the host's node for the session hooks (their text names it and `app/current/…`, so it survives updates);
-`projects.json` = the project registry; `sessions.json` = the session ledger; `config` = the
+`projects.json` = the project registry; `sessions.json` = the session ledger; `hand-backs.json` = what steps handed back; `config` = the
 brain tokens (the spaces' and the agents'), the human's handle and the spaces' agent bindings, chmod
 600; `eml/spaces/<id>/config` = the host's hook routes + the space's MCP token for the session hooks,
 rewritten each boot).

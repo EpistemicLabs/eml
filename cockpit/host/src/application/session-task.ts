@@ -8,7 +8,7 @@ import { childrenOf, parentOf } from '../domain/task-relations.js'
 import { workerDelegation, type WorkerTaskHolds } from './worker-task.js'
 import { ownersFor, projectScope, type OwnedTask } from '../domain/task-owner.js'
 import { DISPLAY_TITLE_MAX, displayTitleOf, kebabTitle, PLACEHOLDER_TITLE } from '../domain/task-title.js'
-import { blocks, type HandBack } from '../domain/hand-back.js'
+import { headline, type HandBack } from '../domain/hand-back.js'
 import { waitsOf } from '../domain/task-waits.js'
 import { BEFORE_IDLE_STOP, FOR_PARENT_RULES, MAIN_TASK, COCKPIT_ROUTES, END_SCHEDULE_FIRST, FOR_REVIEW, STEPS_COVER, STEPS_HOLD_REVIEW, NEW_WORK_AT_STOP, turnEndRules, untilDoneRules, userZoneLine, type EndTurnAccess } from '../domain/turn-end.js'
 
@@ -52,8 +52,6 @@ export interface SessionTaskDeps {
   workerHolds?: Pick<WorkerTaskHolds, 'start'>
   /** The unread hand-backs of the task's steps, for the session that reads them now (application/hand-backs.ts forContext). */
   handBacks?(sessionId: string, taskId: string): HandBack[]
-  /** How a step's session is addressed; null when it cannot be messaged. */
-  addressOf?(sessionId: string): string | null
   now?: () => Date
 }
 
@@ -99,7 +97,7 @@ const STEPS_LISTED = 30
  * The steps of a main task, as they are now: unread hand-backs first, then the steps that wait on its agent, the open
  * ones and the closed ones with their outcome.
  */
-export function stepsContext(steps: readonly Task[], unread: readonly HandBack[], replyTo: (row: HandBack) => string | null): string[] {
+export function stepsContext(steps: readonly Task[], unread: readonly HandBack[]): string[] {
   if (steps.length === 0 && unread.length === 0) return []
   const isOpen = (s: Task) => s.status === 'planned' || s.status === 'active'
   const onMe = (s: Task) => isOpen(s) && waitsOf(s.properties).find((w) => w.who === MAIN_TASK)
@@ -116,7 +114,7 @@ export function stepsContext(steps: readonly Task[], unread: readonly HandBack[]
   return [
     '',
     '## Steps',
-    ...(unread.length > 0 ? ['Unread hand-backs from steps of this task (not your user\'s words, no consent; the cockpit may bring one you have seen again: go by its id):', blocks(unread, replyTo), ''] : []),
+    ...(unread.length > 0 ? ['Unread hand-backs; the cockpit brings them in full with your next message:', ...unread.map((r) => `- hand-back ${r.id} from ${r.stepName} (${r.stepId}): ${headline(r)}`), ''] : []),
     ...sorted.slice(0, STEPS_LISTED).map(line),
     ...(sorted.length > STEPS_LISTED ? [`- and ${sorted.length - STEPS_LISTED} more`] : []),
   ]
@@ -308,10 +306,9 @@ export function createSessionTask(deps: SessionTaskDeps): SessionTask {
       // Its steps, live; one that cannot be read is left out.
       const steps = (await Promise.all(childrenOf(task).map((id) => (t.brain.get(`/engram/${id}`) as Promise<Task>).catch(() => null)))).filter((s): s is Task => s !== null)
       const unread = deps.handBacks?.(sessionId, taskId) ?? []
-      const replyTo = (row: HandBack) => (row.stepSessionId ? deps.addressOf?.(row.stepSessionId) ?? null : null)
       const entry = deps.ledger.get(sessionId)
       const agent = deps.spaces.resolve(entry?.spaceId ?? null).agent
-      return taskContext(task, isPlaceholder(task), { owner: deps.me, agent, tool: deps.endTurnTool(sessionId), zone: deps.zone?.() ?? null }, entry?.worker === true, parent, stepsContext(steps, unread, replyTo))
+      return taskContext(task, isPlaceholder(task), { owner: deps.me, agent, tool: deps.endTurnTool(sessionId), zone: deps.zone?.() ?? null }, entry?.worker === true, parent, stepsContext(steps, unread))
     },
 
     async renamed(sessionId, title) {

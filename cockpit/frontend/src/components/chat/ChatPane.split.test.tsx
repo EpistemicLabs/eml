@@ -23,7 +23,7 @@ vi.mock('@/hooks/useCompactLayout', () => ({ useCompactLayout: () => false }));
 vi.mock('@/components/main-content/view/subcomponents/SessionStatusBar', () => ({ default: () => null }));
 vi.mock('./useChatSocket', () => {
   const noop = () => {};
-  return { useChatSocket: () => ({ start: noop, send: () => true, interrupt: noop, answer: noop, setMode: () => true, setModel: () => true, setEffort: noop, stopAgent: noop, reconnect: noop, takeOver: noop, restart: noop, askToolServers: noop, changeToolServer: noop, finishToolServerSignIn: noop }) };
+  return { useChatSocket: () => ({ start: noop, send: () => true, interrupt: noop, answer: noop, setMode: () => true, setModel: () => true, setEffort: noop, stopAgent: noop, reconnect: noop, takeOver: noop, restart: noop, askToolServers: noop, changeToolServer: noop, finishToolServerSignIn: noop, presence: noop, handBack: noop }) };
 });
 vi.mock('./Composer', () => ({
   Composer: ({ onSend }: { onSend: (text: string, images: string[]) => boolean }) => <button type="button" onClick={() => onSend('/split', [])}>Split command</button>,

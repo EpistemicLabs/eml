@@ -85,7 +85,7 @@ class FakeSocket extends EventEmitter {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve))
 
-function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered'] } = {}) {
+function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; presence?: ChatContext['presence']; answered?: ChatContext['answered'] } = {}) {
   const runtimes: FakeRuntime[] = []
   const factory: SessionRuntimeFactory = {
     workerMode: 'auto',
@@ -158,6 +158,9 @@ function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRunti
     turnWake: opts.turnWake,
     endTurnTool: opts.endTurnTool,
     modelsOffered: opts.modelsOffered,
+    handBacks: opts.handBacks,
+    presence: opts.presence,
+    answered: opts.answered,
     // A fixed moment, so the times in these calls stay ahead of it.
     callTime: () => ({ now: Date.parse('2026-11-25T08:00:00Z'), zone: opts.zone ?? 'UTC' }),
   } as unknown as ChatContext
@@ -179,6 +182,89 @@ function connect(bridge: ChatBridge, init: object = {}): FakeSocket {
   ws.client({ type: 'init', paneId: 'pane', projectId: 'p1', sessionId: 's1', ...init })
   return ws
 }
+
+describe('what a task\'s steps handed back, in the chat', () => {
+  const card = { id: 'h1', text: 'The links work.' } as never
+  const opened = async (act = async () => {}) => {
+    const calls: unknown[][] = []
+    const made = setup({
+      runtimeOf: 'sdk', handoffBeforeStop: () => 'write your handoff',
+      handBacks: {
+        cards: () => [card], act: async (...args) => { calls.push(['act', ...args]); await act() },
+        rideAlong: () => 'handed back', sessionTurnEnded: (id, how) => { calls.push(['ended', how]) },
+      },
+      presence: (_id, _client, seen) => { calls.push(['presence', seen]) }, answered: () => { calls.push(['answered']) },
+    })
+    const ws = connect(made.bridge)
+    await flush()
+    return { ...made, ws, calls, onPrompt: () => made.runtimes[0].start.worker?.onPrompt?.() ?? null }
+  }
+
+  it('answers with its cards, and shows changed ones to whoever has it open', async () => {
+    const { ws, bridge } = await opened()
+    ws.client({ type: 'hand_backs' })
+    expect(ws.frames.at(-1)).toEqual({ type: 'hand_backs', cards: [card] })
+    expect(bridge.showHandBacks('s1', [])).toBe(true)
+    expect(ws.frames.at(-1)).toEqual({ type: 'hand_backs', cards: [] })
+    ws.emit('close')
+    expect(bridge.showHandBacks('s1', [])).toBe(false)
+    expect(bridge.showHandBacks('other', [])).toBe(false)
+  })
+
+  it('takes the presence of a client, and that it is gone', async () => {
+    const { ws, calls } = await opened()
+    ws.client({ type: 'presence', draft: true, input: 'yes' })
+    ws.emit('close')
+    expect(calls).toEqual([['presence', { draft: true, input: false }], ['presence', null]])
+  })
+
+  it('takes the known actions with ids as text, at most a hundred; what fails shows in the chat', async () => {
+    const { ws, calls } = await opened(async () => { throw new Error('not now') })
+    ws.client({ type: 'hand_back', action: 'erase', ids: ['h1'] })
+    expect(calls).toEqual([])
+    ws.client({ type: 'hand_back', action: 'bring_in', ids: ['h1', 3, ...Array(200).fill('x')] })
+    await flush()
+    expect((calls[0][3] as string[]).length).toBe(100)
+    expect(calls[0].slice(0, 3)).toEqual(['act', 's1', 'bring_in'])
+    expect(ws.events().at(-1)).toEqual({ kind: 'error', message: 'not now' })
+  })
+
+  it('goes with a prompt, but not with a reminder or the one before an idle stop', async () => {
+    const { ws, bridge, runtimes, onPrompt } = await opened()
+    ws.client({ type: 'send', id: 'm1', text: 'hello' })
+    expect(onPrompt()).toContain('handed back')
+    expect(ws.events().some((e) => JSON.stringify(e).includes('handed back'))).toBe(false)
+    expect(bridge.inTurn('s1')).toBe(true)
+    runtimes[0].emit({ kind: 'text', text: 'hi' })
+    runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
+    expect(bridge.inTurn('s1')).toBe(false)
+    await bridge.deliver('s1', 'say where it stands', { reminder: true })
+    expect(onPrompt()).not.toContain('handed back')
+    runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
+    ws.emit('close')
+    bridge.sweepIdle(Date.now() + 61 * 60 * 1000)
+    expect(runtimes[0].sent.at(-1)).toBe('write your handoff')
+    expect(onPrompt()).not.toContain('handed back')
+  })
+
+  it('a message that answers nothing leaves what the session asked', async () => {
+    const { bridge, calls, ledgerEntries } = await opened()
+    Object.assign(ledgerEntries.get('s1')!, { attention: { kind: 'question' } })
+    await bridge.deliver('s1', 'from a step', { keepAsk: true })
+    expect([calls, (ledgerEntries.get('s1') as never as { attention: unknown }).attention]).toEqual([[], { kind: 'question' }])
+    await bridge.deliver('s1', 'from a session')
+    expect(calls).toEqual([['answered']])
+  })
+
+  it('says how each turn ended', async () => {
+    const { runtimes, calls, ws } = await opened()
+    for (const reason of ['success', 'error', 'interrupted'] as const) {
+      ws.client({ type: 'send', id: reason, text: 'go' })
+      runtimes[0].emit({ kind: 'turn_end', reason })
+    }
+    expect(calls.filter((c) => c[0] === 'ended').map((c) => c[1])).toEqual(['success', 'error', 'interrupted'])
+  })
+})
 
 describe('ChatBridge', () => {
   beforeEach(() => { vi.useRealTimers() })

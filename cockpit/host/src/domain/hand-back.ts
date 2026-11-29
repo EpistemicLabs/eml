@@ -49,6 +49,12 @@ export interface HandBack {
   deliveredAt: string | null
   deliveredTo: string | null
   attempts: number
+  /** The owner pressed Bring it in during a turn: it goes out as that turn ends, whatever they do then. */
+  wanted?: boolean
+  /** The owner dismissed it, or stopped the turn it started: nobody works on it. */
+  dismissed?: boolean
+  /** The step's question went to its owner, because nobody answers it. */
+  askedOwner?: boolean
 }
 
 /** How the thresholds are named in hand-backs.json, under settings (all in seconds). */
@@ -80,8 +86,13 @@ export function settingsOf(stored: unknown): HandBackSettings {
 /** Delivered, and no turn ended since: its session is gone, and it is delivered again. */
 export const REDELIVER_MS = 30 * 60_000
 export const MAX_ATTEMPTS = 3
+/** Only a close this recent is handed back. Shorter than rows are kept, so an old one is never taken for new. */
+export const CLOSE_WINDOW_MS = 7 * 24 * 60 * 60_000
 /** Later holds a card at most this long when no turn ends. */
 export const LATER_MAX_MS = 30 * 60_000
+
+/** The owner pressed Later, and that still holds. */
+export const isPutOff = (row: Pick<HandBack, 'laterSince'>, now: number): boolean => row.laterSince !== null && now - Date.parse(row.laterSince) < LATER_MAX_MS
 
 export const isUnread = (row: Pick<HandBack, 'state'>): boolean => row.state === 'pending' || row.state === 'shown'
 
@@ -143,12 +154,13 @@ export type Plan = { kind: 'wait' } | { kind: 'card'; hold: boolean } | { kind: 
 export function planOf(rows: readonly HandBack[], facts: ParentFacts, settings: HandBackSettings, now: number): Plan {
   const sec = (s: number) => s * 1000
   const within = (at: number | null, ms: number) => at !== null && now - at < ms
-  const waking = rows.filter((r) => r.urgency !== 'fyi' && !(r.laterSince && now - Date.parse(r.laterSince) < LATER_MAX_MS))
+  const waking = rows.filter((r) => (r.urgency !== 'fyi' || r.wanted) && !isPutOff(r, now))
   const settling = waking.some((r) => now - Date.parse(r.createdAt) < sec(settings.settleSeconds))
   if (!facts.session) return waking.length === 0 ? { kind: 'none' } : settling ? { kind: 'wait' } : { kind: 'start' }
   const { running, draft, inputAt, messageAt } = facts.session
   // The card shows while a turn runs too: the owner may be reading along. The limits count only once it ended.
   if (running || waking.length === 0) return { kind: 'card', hold: false }
+  if (waking.some((r) => r.wanted)) return { kind: 'send', limit: false }
   const engaged = draft || within(inputAt, sec(settings.inputSeconds)) || within(messageAt, sec(settings.messageSeconds))
   if (!engaged) return settling ? { kind: 'wait' } : { kind: 'send', limit: false }
   if (draft) return { kind: 'card', hold: true }
@@ -185,7 +197,7 @@ const TERMS = 'Nobody typed this: the cockpit brings it from the steps of your t
 export interface BatchText {
   rows: readonly HandBack[]
   replyTo(row: HandBack): string | null
-  /** What the session had asked the user and got no answer to: its wait goes with this message, so it asks again. */
+  /** What the session had asked the user and got no answer to: the turn's end replaces it, so it asks again. */
   openAsk?: string | null
 }
 

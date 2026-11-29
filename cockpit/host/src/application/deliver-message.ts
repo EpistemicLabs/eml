@@ -20,6 +20,8 @@ export interface MessageRequest {
   noReply?: boolean
   /** The cockpit's one reminder of a stop (domain/turn-end.ts): the turn it starts gets no reminder of its own. */
   reminder?: boolean
+  /** The message answers nothing the session asked (a hand-back, application/hand-backs.ts): its open question stays. */
+  keepAsk?: boolean
 }
 
 export interface DeliverMessageDeps {
@@ -34,7 +36,7 @@ export interface DeliverMessageDeps {
   chatRuns(sessionId: string): boolean
   /** Whether SendMessage gets from one to the other while both run: spaces with their own agent are apart. */
   sameReach(fromSessionId: string, sessionId: string): boolean
-  deliver(sessionId: string, text: string, opts?: { reminder?: boolean }): Promise<DeliveryOutcome>
+  deliver(sessionId: string, text: string, opts?: { reminder?: boolean; keepAsk?: boolean }): Promise<DeliveryOutcome>
   /** The tool the session answers another session with, as it knows it; absent: SendMessage (Claude Code's own). */
   replyTool?(sessionId: string): string
 }
@@ -56,7 +58,7 @@ export async function deliverMessage(deps: DeliverMessageDeps, request: MessageR
   if (!deps.canReceive(session.sessionId)) return 'refused'
   if (deps.terminalRuns(session.sessionId)) return 'busy'
   const replyTool = deps.replyTool?.(session.sessionId) ?? 'SendMessage'
-  return deps.deliver(session.sessionId, withSender(request, replyTool), request.reminder ? { reminder: true } : undefined)
+  return deps.deliver(session.sessionId, withSender(request, replyTool), request.reminder || request.keepAsk ? { ...(request.reminder ? { reminder: true } : {}), ...(request.keepAsk ? { keepAsk: true } : {}) } : undefined)
 }
 
 /** A woken session reads this as a prompt, so it has to say that no user wrote it and how to answer. */

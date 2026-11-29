@@ -15,13 +15,13 @@ describe('the start context', () => {
     const text = stepsContext([
       step('done', 'resolved', { outcome: 'Shipped.' }), step('open', 'active', { delegate: 'atlas' }),
       step('asks', 'active', { waits: [{ id: 's', who: MAIN_TASK, kind: 'outside', why: 'Which one?' }] }),
-    ], [row], () => 'eml-x').join('\n')
+    ], [row]).join('\n')
     const order = ['hand-back h1', 'asks (asks): waits on you: Which one?', 'open (open): active, atlas works on it', 'done (done): done: Shipped.'].map((part) => text.indexOf(part))
     expect(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1]))).toBe(true)
   })
   it('lists nothing for a task without steps, and says when there are more than fit', () => {
-    expect(stepsContext([], [], () => null)).toEqual([])
-    expect(stepsContext(Array.from({ length: 32 }, (_, i) => step(`s${i}`, 'active')), [], () => null).at(-1)).toBe('- and 2 more')
+    expect(stepsContext([], [])).toEqual([])
+    expect(stepsContext(Array.from({ length: 32 }, (_, i) => step(`s${i}`, 'active')), []).at(-1)).toBe('- and 2 more')
   })
   it('explains for_parent to a step only', () => {
     const of = (parent: ReturnType<typeof step> | null) => taskContext(step('t', 'active') as never, false, { owner: 'lasse', tool: true }, false, parent)
@@ -39,6 +39,7 @@ describe('an end_turn call with for_parent', () => {
     const none = deps()
     await expect(recordEndTurn(none, 's1', call)).rejects.toThrow('only for a step')
     expect(none.kept).toEqual([])
+    await expect(recordEndTurn({ ...none, turnOf: async () => ({ ctx, task: null, unread: true }) }, 's1', call)).rejects.toThrow('could not be read')
     const some = deps({ id: 'p', answers: true })
     expect((await recordEndTurn(some, 's1', call)).derived).toEqual(deriveTurn(call, ctx))
   })

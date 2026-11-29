@@ -7,6 +7,8 @@ import { formatAgo } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { buttonVariants } from '@/shared/view/ui';
 
+import { CARD_BUTTON } from './card-button';
+
 /** One hand-back as the host sends it. */
 export interface HandBackCard {
   id: string;
@@ -34,7 +36,6 @@ export const ridingNote = (cards: readonly HandBackCard[]): string | null =>
 
 /** More than this many are folded into a count, so the cards never push the conversation off the screen. */
 const SHOWN = 2;
-const BUTTON = cn(buttonVariants({ variant: 'outline' }), 'max-md:min-h-(--target-touch)');
 
 export function HandBackCards({ cards, onAct }: { cards: readonly HandBackCard[]; onAct: (action: HandBackAction, ids: string[]) => void }) {
   // The ages move on while the cards wait.
@@ -60,8 +61,8 @@ export function HandBackCards({ cards, onAct }: { cards: readonly HandBackCard[]
             <p className="line-clamp-2 break-words">{card.text}{card.more > 0 && <span className="text-muted-foreground"> +{card.more} more</span>}</p>
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               <button type="button" className={cn(buttonVariants({ variant: 'default' }), 'max-md:min-h-(--target-touch)')} onClick={() => onAct('bring_in', [card.id])}>Bring it in</button>
-              <button type="button" className={BUTTON} onClick={() => onAct('later', [card.id])}>Later</button>
-              {!card.blocks && <button type="button" className={BUTTON} onClick={() => onAct('dismiss', [card.id])}>Dismiss</button>}
+              <button type="button" className={CARD_BUTTON} onClick={() => onAct('later', [card.id])}>Later</button>
+              {!card.blocks && <button type="button" className={CARD_BUTTON} onClick={() => onAct('dismiss', [card.id])}>Dismiss</button>}
             </div>
           </div>
         );
@@ -69,7 +70,7 @@ export function HandBackCards({ cards, onAct }: { cards: readonly HandBackCard[]
       {rest.length > 0 && (
         <div className="flex items-center justify-between gap-2 px-3 text-muted-foreground">
           <span>{rest.length} more from this task's steps</span>
-          <button type="button" className={BUTTON} onClick={() => onAct('bring_in', cards.map((card) => card.id))}>Bring all in</button>
+          <button type="button" className={CARD_BUTTON} onClick={() => onAct('bring_in', cards.map((card) => card.id))}>Bring all in</button>
         </div>
       )}
     </section>

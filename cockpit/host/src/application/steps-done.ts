@@ -74,7 +74,7 @@ export function closedAtOf(step: Step): string {
  * The task's newest step close has its answer in the journal: it came back, its own check-back looks at it, a review was
  * asked of its owner, or the task itself was closed. A waits line lists every wait, so a new review is one more than the line before it held.
  */
-function answeredSince(task: Task, owner: string, closedAt: string): boolean {
+export function answeredSince(task: Task, owner: string, closedAt: string): boolean {
   let reviews = 0
   for (const e of task.entries ?? []) {
     const text = e.text ?? ''
@@ -101,7 +101,7 @@ export interface StepsDoneDeps {
   /** What this cockpit's record says of the task's schedule (domain/task-schedule.ts). */
   scheduleFacts(taskId: string): ScheduleFacts
   /** The main task's agent gets the last step's hand-back and checks the goal (application/hand-backs.ts): nobody is asked. */
-  takesOver?(parentId: string, closedAt: string, delegate: string | undefined): TakesOver
+  takesOver?(spaceId: string, parentId: string, closedAt: string, delegate: string | undefined): TakesOver
   now(): number
   log(line: string): void
 }
@@ -185,7 +185,7 @@ export function createStepsDone(deps: StepsDoneDeps): StepsDone {
       answered = !closed.done || answeredSince(task, owner, closed.at)
       if (answered) return null
       // Not answered: should the hand-back not reach the agent after all, a later tick asks.
-      const taken = deps.takesOver?.(parentId, closed.at, task.properties?.delegate) ?? 'no'
+      const taken = deps.takesOver?.(space.id, parentId, closed.at, task.properties?.delegate) ?? 'no'
       answered = taken === 'yes'
       if (taken !== 'no') return null
       leftToCheck = runComingAt(task.properties?.schedule, deps.scheduleFacts(parentId), now, JOB_LIMITS.lateLimitMs) !== null
