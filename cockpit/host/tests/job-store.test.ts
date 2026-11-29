@@ -23,6 +23,19 @@ const v1File = () => {
 const read = (file: string) => JSON.parse(readFileSync(file, 'utf8'))
 
 describe('jobs.json', () => {
+  it('reads a stored run limit once as the runs left, over later writes and restarts; a record without one stays without', () => {
+    const stored = (id: string, end: unknown, runCount: number) => ({ ...newRecord({ id, spaceId: null }, '2026-11-01T00:00:00.000Z'), end, runCount })
+    const file = join(mkdtempSync(join(tmpdir(), 'cockpit-job-store-')), 'jobs.json')
+    writeFileSync(file, JSON.stringify({ version: 2, timeZone: null, runs: {}, keys: {}, jobs: { a: stored('a', { afterRuns: 5 }, 3), b: stored('b', { afterRuns: 2 }, 4), c: stored('c', null, 1) } }))
+    const store = new JobStore(file)
+    expect(['a', 'b', 'c'].map((id) => store.get(id)?.runsLeft)).toEqual([2, 0, undefined])
+    store.put({ ...store.get('a')!, runCount: 5 })
+    const again = new JobStore(file)
+    expect(again.get('a')).toMatchObject({ runsLeft: 2, runCount: 5 })
+    expect(again.get('b')?.runsLeft).toBe(0)
+    for (const id of ['a', 'b', 'c']) expect(again.get(id)).not.toHaveProperty('end')
+  })
+
   it('starts empty at version 2 and keeps a record, its runs and the time zone across a restart', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'cockpit-job-store-')), 'jobs.json')
     const store = new JobStore(file)

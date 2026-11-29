@@ -488,12 +488,15 @@ export class JobRunner {
   }
 
   /** A record whose task has no schedule this cockpit fires: it stops listening when the task is closed, and goes when nothing holds it. */
-  private keep(record: Job, standing: 'open' | 'closed', now: number): void {
+  private keep(listed: Job, standing: 'open' | 'closed', now: number): void {
     const { store } = this.deps
-    this.heldWakes.delete(record.id)
+    this.heldWakes.delete(listed.id)
+    // The record as it is now: what was changed since the pass listed it is neither judged old nor written over.
+    let record = store.get(listed.id)
+    if (!record) return
     // A run limit on the record goes: it never touches a schedule set later.
-    if (record.end) {
-      record = { ...record, end: null }
+    if (record.runsLeft != null) {
+      record = { ...record, runsLeft: null }
       store.put(record)
     }
     // Just made or changed: the schedule that came with it may be newer than this pass's read of the tasks.
@@ -515,35 +518,43 @@ export class JobRunner {
   }
 
   /**
-   * A stored record may carry a run limit (Job.end): it is taken off. Runs left: the repeating times go on, and the
-   * user is told once, whatever the record's notify says; the journal line is what lasts. Runs used up: the repeating
-   * times go off the task once its last run is over ('holds' until then), the wake-up stays. The brain comes first: a
-   * write it refuses is tried again at the next read. 'ended': the pass is over for the task.
+   * A record with a run limit (Job.runsLeft): it is taken off, paused or not. Used up: the repeating times go off the
+   * task once its last run is over ('holds' until then), the wake-up stays. Runs left: the times go on, and the user
+   * is told once, whatever the record's notify says; the journal line is what lasts. The brain comes first: a write
+   * it refuses is tried again at the next read, and holds nothing else of the task up. 'ended': the pass is over.
    */
   private async dropRunLimit(space: RunnerSpace, task: RunnerTask, schedule: ScheduleFields, name: string): Promise<'none' | 'holds' | 'ended'> {
     const { store } = this.deps
     const record = store.get(task.id)
-    if (!record?.end) return 'none'
-    const left = record.end.afterRuns - record.runCount
+    const left = record?.runsLeft
+    if (!record || left == null) return 'none'
     const crons = schedule.crons ?? []
-    const drop = () => store.put({ ...(store.get(task.id) ?? record), end: null, updatedAt: new Date(this.now()).toISOString() })
-    if (crons.length === 0 || scheduleIsOff(schedule, this.now())) {
+    const drop = () => {
+      const now = store.get(task.id)
+      if (now) store.put({ ...now, runsLeft: null, updatedAt: new Date(this.now()).toISOString() })
+    }
+    const past = schedule.ends_at !== undefined && this.now() > Date.parse(schedule.ends_at)
+    if (crons.length === 0 || (left > 0 && past)) {
       drop()
       return 'none'
     }
-    if (left <= 0) {
-      if (store.runs(task.id).some(isOpenRun)) return 'holds'
-      await this.deps.editSchedule(space, task.id, (current) => {
-        if (JSON.stringify(current?.crons ?? []) !== JSON.stringify(crons)) throw new Error('its repeating times changed since they were read')
-        return setCrons(current, [])
-      }, RUNS_USED_UP)
-      drop()
+    const sameCrons = (current: ScheduleFields | null) => {
+      if (JSON.stringify(current?.crons ?? []) !== JSON.stringify(crons)) throw new Error('its repeating times changed since they were read')
+      return current
+    }
+    if (left === 0 && store.runs(task.id).some(isOpenRun)) return 'holds'
+    const body = `Was set to end after ${left} more run${left === 1 ? '' : 's'}. That limit no longer exists: its repeating times go on until ${schedule.ends_at ? 'the end date of the schedule, or until you remove them on the task' : 'you remove them on the task'}.`
+    try {
+      await this.deps.editSchedule(space, task.id, (current) => (left === 0 ? setCrons(sameCrons(current), []) : sameCrons(current)), left === 0 ? RUNS_USED_UP : body)
+    } catch (err) {
+      this.deps.log(`[jobs] ${tagOf(task.id)}: its run limit could not be taken off yet: ${(err as Error).message}`)
+      return left === 0 ? 'holds' : 'none'
+    }
+    drop()
+    if (left === 0) {
       this.deps.log(`[jobs] ${tagOf(task.id)}: its repeating times ended after the runs they were set to have`)
       return 'ended'
     }
-    const body = `Was set to end after ${left} more run${left === 1 ? '' : 's'}. That limit no longer exists: its repeating times go on until ${schedule.ends_at ? 'the end date of the schedule, or until you remove them on the task' : 'you remove them on the task'}.`
-    await this.deps.editSchedule(space, task.id, (current) => current, body)
-    drop()
     this.deps.notify({ kind: 'review', title: name, body, jobId: record.id, sessionId: null, spaceId: record.spaceId })
     this.deps.log(`[jobs] ${tagOf(task.id)}: its run limit is taken off, its repeating times go on`)
     return 'none'

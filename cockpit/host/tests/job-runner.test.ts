@@ -355,7 +355,7 @@ describe('deriving what is due', () => {
     world.task('fine', HOURLY)
     await runner.tick()
     // its schedule is due to end, and the brain refuses that write
-    world.store.put({ ...world.store.get('broken')!, end: { afterRuns: 1 }, runCount: 1 })
+    world.store.put({ ...world.store.get('broken')!, runsLeft: 0 })
     world.editFails = true
     world.now += HOUR
     await runner.tick()
@@ -626,13 +626,13 @@ describe('deriving what is due', () => {
 
   describe('a run limit left from before it was removed', () => {
     const limit = (id: string, afterRuns: number, runCount: number, extra: Partial<Job> = {}) =>
-      world.store.put({ ...newRecord({ id, spaceId: null }, '2026-11-01T00:00:00.000Z'), end: { afterRuns }, runCount, ...extra })
+      world.store.put({ ...newRecord({ id, spaceId: null }, '2026-11-01T00:00:00.000Z'), runsLeft: Math.max(0, afterRuns - runCount), runCount, ...extra })
 
     it('with runs left: the times keep firing, past the old limit, and the user is told once', async () => {
       world.task('routine', HOURLY)
       limit('routine', 3, 1, { notify: 'never' })
       await runner.tick()
-      expect(world.store.get('routine')?.end).toBeNull()
+      expect(world.store.get('routine')?.runsLeft).toBeNull()
       expect(world.scheduleOf('routine')).toEqual(HOURLY)
       for (let hour = 1; hour <= 4; hour++) {
         world.now = Date.parse('2026-11-09T00:00:10Z') + hour * HOUR
@@ -653,7 +653,7 @@ describe('deriving what is due', () => {
       expect(world.scheduleOf('routine')).toMatchObject(wake)
       expect(world.scheduleOf('routine')).not.toHaveProperty('crons')
       expect(world.edits.at(-1)?.text).toBe('Its repeating times ended after the runs they were set to have.')
-      expect(world.store.get('routine')?.end).toBeNull()
+      expect(world.store.get('routine')?.runsLeft).toBeNull()
       expect(world.started).toEqual([])
       expect(world.alerts).toEqual([])
     })
@@ -665,7 +665,7 @@ describe('deriving what is due', () => {
       await runner.tick()
       expect(world.edits).toEqual([{ taskId: 'ends', schedule: { ...HOURLY, ends_at: '2026-11-20T00:00:00.000Z' }, text: expect.stringContaining('go on until the end date of the schedule') }])
       expect(world.alerts).toHaveLength(1)
-      expect(world.store.get('over')?.end).toBeNull()
+      expect(world.store.get('over')?.runsLeft).toBeNull()
     })
 
     it('with the runs used up and the last one open: nothing fires, and the times go once it is over', async () => {
@@ -674,7 +674,7 @@ describe('deriving what is due', () => {
       world.now = Date.parse('2026-11-09T01:00:10Z')
       await runner.tick()
       world.states.set(world.started[0].sessionId, 'working')
-      world.store.put({ ...world.store.get('routine')!, end: { afterRuns: 1 } })
+      world.store.put({ ...world.store.get('routine')!, runsLeft: 0 })
       world.now = Date.parse('2026-11-09T02:00:10Z')
       await runner.tick()
       expect(world.started).toHaveLength(1)
@@ -691,14 +691,14 @@ describe('deriving what is due', () => {
       limit('routine', 3, 1)
       world.editFails = true
       await runner.tick()
-      expect(world.store.get('routine')?.end).toEqual({ afterRuns: 3 })
+      expect(world.store.get('routine')?.runsLeft).toBe(2)
       expect(world.alerts).toEqual([])
       world.editFails = false
       world.now += MIN
       await runner.tick()
       world.now += MIN
       await runner.tick()
-      expect(world.store.get('routine')?.end).toBeNull()
+      expect(world.store.get('routine')?.runsLeft).toBeNull()
       expect(world.alerts).toHaveLength(1)
     })
 
@@ -706,15 +706,73 @@ describe('deriving what is due', () => {
       world.task('bare', null)
       limit('bare', 1, 1, { limited: true, updatedAt: new Date(world.now).toISOString() })
       await runner.tick()
-      expect(world.store.get('bare')).toMatchObject({ limited: true, end: null })
+      expect(world.store.get('bare')).toMatchObject({ limited: true, runsLeft: null })
     })
 
-    it('on a paused task it goes as well, and the pause stays', async () => {
-      world.task('routine', { ...HOURLY, paused: true })
-      limit('routine', 5, 1)
+    it('on a paused task too: used up, the times go; runs left, the user is told and the pause stays', async () => {
+      world.task('spent', { ...HOURLY, paused: true })
+      world.task('going', { ...HOURLY, paused: true })
+      limit('spent', 2, 2)
+      limit('going', 5, 1)
       await runner.tick()
-      expect(world.store.get('routine')?.end).toBeNull()
-      expect(world.scheduleOf('routine')).toEqual({ ...HOURLY, paused: true })
+      expect(world.scheduleOf('spent')).toBeNull()
+      expect(world.scheduleOf('going')).toEqual({ ...HOURLY, paused: true })
+      expect(world.alerts).toEqual([expect.stringContaining('Was set to end after 4 more runs')])
+    })
+
+    it('at the end of the schedule a used-up limit fires nothing more', async () => {
+      world.task('routine', { ...HOURLY, ends_at: '2026-11-09T01:00:00.000Z' })
+      limit('routine', 2, 2, { cursor: '2026-11-09T00:30:00.000Z' })
+      world.now = Date.parse('2026-11-09T01:00:30Z')
+      await runner.tick()
+      expect(world.started).toEqual([])
+      expect(world.scheduleOf('routine')).toBeNull()
+    })
+
+    it('a run that comes before the limit is taken off does not use it up: the times go on', async () => {
+      world.task('routine', HOURLY)
+      limit('routine', 2, 1, { triggers: [{ type: 'mail', match: [] }] })
+      world.editFails = true
+      await runner.tick()
+      expect(await runner.wake(world.store.get('routine')!, 'mail', '1 new message', 'key-1')).toBe('delivered')
+      expect(world.store.get('routine')).toMatchObject({ runCount: 2, runsLeft: 1 })
+      world.editFails = false
+      world.now += MIN
+      await runner.tick()
+      expect(world.scheduleOf('routine')).toEqual(HOURLY)
+      expect(world.alerts.some((line) => line.includes('Was set to end after 1 more run.'))).toBe(true)
+    })
+
+    it('a refused write holds nothing else up: with runs left the task fires as scheduled, used up only its wake-up does', async () => {
+      const wake = { at: '2026-11-09T00:30:00.000Z', why: 'Look again.' }
+      world.task('going', HOURLY)
+      world.task('spent', { ...HOURLY, ...wake })
+      limit('going', 5, 1)
+      limit('spent', 2, 2)
+      await runner.tick()
+      world.store.put({ ...world.store.get('going')!, runsLeft: 4 })
+      world.setSchedule('spent', { ...HOURLY, ...wake })
+      world.store.put({ ...world.store.get('spent')!, runsLeft: 0 })
+      world.editFails = true
+      world.now = Date.parse('2026-11-09T01:00:10Z')
+      await runner.tick()
+      expect(world.started.map((s) => s.task.id).sort()).toEqual(['going', 'spent'])
+      expect(runs('spent').at(-1)?.fired).toMatchObject({ wake: { at: wake.at } })
+      expect(runs('spent').at(-1)?.fired?.crons ?? []).toEqual([])
+    })
+
+    it('a setting the user changes while the pass reads the task is not written over', async () => {
+      world.task('bare', null)
+      limit('bare', 3, 1, { triggers: [{ type: 'mail', match: [] }] })
+      runner = new JobRunner(world.deps({
+        openTasks: async () => [],
+        task: async (_space, id) => {
+          world.store.put({ ...world.store.get('bare')!, limited: true, notify: 'always' })
+          return (world.tasks.get(id) ?? null) as never
+        },
+      }))
+      await runner.tick()
+      expect(world.store.get('bare')).toMatchObject({ limited: true, notify: 'always', runsLeft: null })
     })
 
     it('never ends a schedule set later: it goes off a record without repeating times, and off one without a schedule', async () => {
@@ -724,8 +782,8 @@ describe('deriving what is due', () => {
       limit('bare', 3, 3, { limited: true })
       await runner.tick()
       expect(world.edits).toEqual([])
-      expect(world.store.get('follow')?.end).toBeNull()
-      expect(world.store.get('bare')).toMatchObject({ limited: true, end: null })
+      expect(world.store.get('follow')?.runsLeft).toBeNull()
+      expect(world.store.get('bare')).toMatchObject({ limited: true, runsLeft: null })
       expect(world.alerts).toEqual([])
     })
   })

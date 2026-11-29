@@ -408,14 +408,14 @@ describe('create: the settings', () => {
 
   it('a run limit on the record never reaches repeating times set later: a replaced or ended schedule takes it off', async () => {
     const task = world.main.add('Old routine', { crons: [WEEKDAYS_8], time_zone: ZONE })
-    const put = () => world.store.put({ ...newRecord({ id: task.id, spaceId: null }, '2026-11-01T00:00:00.000Z'), runCount: 2, end: { afterRuns: 2 }, limited: true })
+    const put = () => world.store.put({ ...newRecord({ id: task.id, spaceId: null }, '2026-11-01T00:00:00.000Z'), runCount: 2, runsLeft: 0, limited: true })
     put()
-    expect((await act({ action: 'update', job: task.id, notify: 'always' })).record?.end).toEqual({ afterRuns: 2 })
-    expect((await act({ action: 'update', job: task.id, cron: '0 9 * * 1-5' })).record?.end).toBeNull()
+    expect((await act({ action: 'update', job: task.id, notify: 'always' })).record?.runsLeft).toBe(0)
+    expect((await act({ action: 'update', job: task.id, cron: '0 9 * * 1-5' })).record?.runsLeft).toBeNull()
     for (const action of ['delete', 'finish']) {
       put()
       await act({ action, job: task.id })
-      expect(world.store.get(task.id)?.end).toBeNull()
+      expect(world.store.get(task.id)?.runsLeft).toBeNull()
       await act({ action: 'update', job: task.id, cron: WEEKDAYS_8 })
     }
   })

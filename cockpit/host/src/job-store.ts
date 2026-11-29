@@ -1,7 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { JOBS_FILE } from './paths.js'
-import { JOB_LIMITS, type Job, type JobRun } from './domain/job.js'
+import { JOB_LIMITS, readRecord, type Job, type JobRun } from './domain/job.js'
 import type { JobV1 } from './domain/job-v1.js'
 import type { NotificationInput } from './notifications.js'
 
@@ -154,7 +154,8 @@ function load(file: string | null): { data: JobsFile; v1OnDisk: boolean; notUsab
     const old = parsed.v1 as Partial<JobsV1Data> | undefined
     return {
       data: {
-        version: 2, timeZone, jobs: record(parsed.jobs), runs: record(parsed.runs), keys: record(parsed.keys),
+        version: 2, timeZone, jobs: Object.fromEntries(Object.entries(record<Job>(parsed.jobs)).map(([id, job]) => [id, job && typeof job === 'object' ? readRecord(job) : job])),
+        runs: record(parsed.runs), keys: record(parsed.keys),
         ...(old && typeof old === 'object' ? { v1: { jobs: record(old.jobs), runs: record(old.runs), keys: record(old.keys) } } : {}),
         ...(Object.keys(record(parsed.renames)).length > 0 ? { renames: record<string>(parsed.renames) } : {}),
         ...(Array.isArray(parsed.leftoversChecked) ? { leftoversChecked: parsed.leftoversChecked.filter((key): key is string => typeof key === 'string') } : {}),

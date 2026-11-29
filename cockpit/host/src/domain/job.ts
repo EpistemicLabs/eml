@@ -68,10 +68,11 @@ export interface Job {
   /** Per channel: send freely or draft for review (the bridge enforces it). */
   reply: Partial<Record<ReplyChannel, ReplyMode>>
   /**
-   * A run limit a stored record may carry. Only the jobs migration still writes one; the next pass takes it off
-   * (application/job-runner.ts dropRunLimit).
+   * A record stored with a run limit, or migrated from a job that had one, carries the runs it had left; 0: used up.
+   * Fixed when it is read, so no run changes it. The next pass acts on it and takes it off (application/job-runner.ts
+   * dropRunLimit); nothing else sets one.
    */
-  end?: { afterRuns: number } | null
+  runsLeft?: number | null
   notify: JobNotify
   /** Why the cockpit paused the task's schedule (failures in a row); null when it did not. The pause itself is on the task. */
   pausedReason: string | null
@@ -99,6 +100,13 @@ export interface Job {
   runCount: number
   /** Failed runs in a row. */
   failures: number
+}
+
+/** A record as stored, possibly with a run limit (`end`) next to the count of its runs: the limit becomes the runs left. */
+export function readRecord(stored: Job & { end?: { afterRuns?: unknown } | null }): Job {
+  const { end, ...record } = stored
+  const after = end?.afterRuns
+  return typeof after === 'number' ? { ...record, runsLeft: Math.max(0, after - (record.runCount ?? 0)) } : record
 }
 
 /** A new record for a task, with nothing set: every setting at its default, the schedule not seen yet. */
