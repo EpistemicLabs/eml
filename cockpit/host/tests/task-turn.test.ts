@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { coverageOf, isImportant, turnOf, urgencyOf, waitKind, type LiveFacts, type TaskFacts } from '../src/domain/task-turn.js'
+import { coverageOf, isHeldReview, isImportant, turnOf, urgencyOf, waitKind, type LiveFacts, type TaskFacts } from '../src/domain/task-turn.js'
 
 const NOW = Date.parse('2026-11-19T10:00:00Z')
 const task = (patch: Partial<TaskFacts> = {}): TaskFacts => ({ status: 'active', owner: 'lasse', parentActive: null, ...patch })
@@ -63,6 +63,13 @@ describe('whose turn a task is', () => {
       expect(turn({ delegate: 'atlas', checkpoint: 'after', waitingOn: review, steps: covered })).toEqual({ turn: 'agent_scheduled', group: 'steps' })
       expect(turn({ delegate: 'atlas', checkpoint: 'after', waitingOn: review, steps: { open: 1, covered: false } })).toEqual({ turn: 'needs_you', group: 'nobody', reason: 'stopped' })
       expect(turn({ waitingOn: review, steps: { open: 0, covered: true } })).toEqual({ turn: 'review' })
+    })
+    it('holds back only a review on the viewer, also one from before kinds existed', () => {
+      const steps = { open: 1, covered: false }
+      expect(isHeldReview({ waitingOn: { who: 'lasse', why: 'Review: done' }, steps }, 'lasse')).toBe(true)
+      expect(isHeldReview({ waitingOn: { who: 'sam', kind: 'review' }, steps }, 'lasse')).toBe(false)
+      expect(isHeldReview({ waitingOn: { who: 'lasse', kind: 'question' }, steps }, 'lasse')).toBe(false)
+      expect(isHeldReview({ waitingOn: { who: 'lasse', kind: 'review' } }, 'lasse')).toBe(false)
     })
     it('a question on the owner still comes first, and a working session still shows', () => {
       expect(turn({ waitingOn: { who: 'lasse', kind: 'question' }, steps: covered })).toEqual({ turn: 'needs_you', group: 'asked' })

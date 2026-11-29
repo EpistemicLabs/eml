@@ -562,6 +562,16 @@ describe('the task board', () => {
     expect(board.stepsOf('step-a')).toBeNull()
   })
 
+  it('shows the wait beside a review held back, not the review', async () => {
+    const { board } = setup({ main: [
+      mine('parent', { waits: [{ id: 's', who: 'lasse', kind: 'review', why: 'Review: x' }, { id: 'k', who: 'Kim', kind: 'outside', why: 'reply' }] }),
+      { ...mine('step', { delegate: 'atlas', checkpoint: 'after' }), parent_id: 'parent' },
+    ], working: ['step'] })
+    const parent = (await board.refresh()).tasks.find((t) => t.id === 'parent')!
+    expect(parent).toMatchObject({ group: 'steps', waitingOn: { who: 'Kim', kind: 'outside' } })
+    expect(parent.heldReview).toBeUndefined()
+  })
+
   it('leaves a main task where it was when one step has nobody on it, and puts a stalled step in its owner\'s Inbox', async () => {
     const { board } = setup({
       main: [

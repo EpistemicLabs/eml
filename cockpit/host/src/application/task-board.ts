@@ -7,7 +7,7 @@ import { isStale, liveFactsOf, openRunsByTask, runsOf, sessionOfRun, type RunFac
 import { lastStartsOf, requestOpen, type DelegationFields, type ScheduleFields } from '../domain/delegation.js'
 import { runComingAt, scheduleOf, type ScheduleFacts } from '../domain/task-schedule.js'
 import { JOB_LIMITS } from '../domain/job.js'
-import { reviewsOn, urgentWaitOf, waitsOf, withoutWaits } from '../domain/task-waits.js'
+import { reviewsOn, urgentWaitOf, waitsOf, withoutReviewsOn, withoutWaits } from '../domain/task-waits.js'
 import { inboxItems, type InboxItem, type Snooze, type StallTask } from '../domain/inbox.js'
 import { stepsSummary, type StepCover, type StepFacts, type StepsSummary } from '../domain/step-cover.js'
 import { statusLine, type StatusLine } from '../domain/status-line.js'
@@ -691,6 +691,8 @@ export function createTaskBoard(deps: TaskBoardDeps) {
         }
         const steps = stepsSummary(stepFacts, now)
         if (steps) facts.steps = { open: steps.open.length, covered: steps.covered }
+        // A wait beside a review held back is the one to show: the review is nobody's move yet.
+        if (isHeldReview(facts, deps.viewer)) facts.waitingOn = urgentWaitOf({ waits: withoutReviewsOn(waitsOf(props), deps.viewer) }) ?? facts.waitingOn
         const schedule = scheduleOfRow(row)
         const live: LiveFacts = { ...liveFactsOf(sessions, runs.get(row.id) ?? [], nextRunOfRow(row, now), now), schedule }
         return { facts, live, schedule, steps, turn: turnOf(facts, live, deps.viewer, now) }
