@@ -1,23 +1,29 @@
 import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { BrainSpace } from '../brain-space.js'
 import { waitKind } from '../domain/task-turn.js'
+import { childrenOf, type TaskRelations } from '../domain/task-relations.js'
+import { trackWaits, type WaitTask } from './task-waits.js'
 import { waitsBody, waitsOf, withoutReviewsOn, type Wait } from '../domain/task-waits.js'
 
 /**
- * All steps done: when the last open step of a main task
- * closes, the main task comes back once, as a review for its owner: "All steps done: looks good?". The owner still
- * closes it. While steps were open a review asked of it was held back (domain/task-turn.ts turnOf); that ask is folded
- * into this one, so the owner gets one row, not two.
+ * All steps done: when the last open step of a main task closes, the main task comes back once, as a review for its
+ * owner: "All steps done: looks good?". The owner still closes it. A review held back while steps were open
+ * (domain/task-turn.ts turnOf) is folded into this one, so the owner gets one row. A parked one comes back with it: a
+ * step that closed is news. It keeps the due date.
  *
  * Derived from the brain alone, so a restart neither loses nor repeats it: a main task qualifies when it is active,
- * has steps, none of them open, and one closed within WINDOW_MS. It is skipped when, since the last step closed,
- * its journal already says ALL_DONE (written here before), or a review was asked of the owner (its agent asked
- * itself), or a session works on it right now (that session's turn end says where it stands). In a shared space only
- * the owner's cockpit writes it.
+ * has steps, none of them open, and the last one closed within WINDOW_MS. It is skipped when, since then, its journal
+ * says it came back or a review was asked of its owner. While a session works on it, it waits for a later tick. In a
+ * shared space only the owner's cockpit writes it.
+ *
+ * The journal does not say who took a review off: one its session withdrew counts as an answer too, so the main task
+ * does not come back for that close.
  */
 
-/** The journal line, and the start of the ask's text. */
+/** The start of the ask's text. */
 export const ALL_DONE = 'All steps done'
+/** The start of the journal line, which says the task came back. */
+const CAME_BACK = `${ALL_DONE}: its last step closed, so the task comes back to `
 /** Only steps closed this recently bring their main task back: an old main task is not dug up. */
 export const WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 /** The wait this writes: one per main task. */
@@ -25,16 +31,50 @@ export const STEPS_DONE_WAIT = 'steps-done'
 
 interface Listed {
   id: string
-  status: string
   parent_id?: string | null
   updated_at?: string
+  properties?: { assignee_ids?: string[] }
 }
 
-interface Parent {
-  id: string
-  status: string
-  properties?: { assignee_ids?: string[]; waits?: unknown; waiting_on?: unknown }
-  entries?: Array<{ kind?: string; at?: string; text?: string | null }>
+type Task = WaitTask & { properties?: { assignee_ids?: string[] } }
+type Step = Pick<WaitTask, 'status' | 'entries'> & { updated_at?: string }
+type Entry = NonNullable<WaitTask['entries']>[number]
+
+const PAGE = 200
+const OPEN = new Set(['planned', 'active'])
+/** The lines core writes as a task closes. */
+const CLOSED = /^(resolved|invalidated): /
+const REPLACED = /^superseded by /
+
+const changes = (task: { entries?: Entry[] }): Entry[] => (task.entries ?? []).filter((e) => e.kind === 'change')
+
+/** When the step closed, by the line core writes as it closes: a later edit moves updated_at, not this. */
+function closedAtOf(step: Step): string {
+  const texts = changes(step)
+  const reopened = texts.map((e) => (e.text ?? '').startsWith('reopened (')).lastIndexOf(true)
+  const line = step.status === 'superseded' ? REPLACED : CLOSED
+  const close = texts.slice(reopened + 1).find((e) => line.test(e.text ?? ''))
+  return close?.at ?? step.updated_at ?? ''
+}
+
+/**
+ * The task's newest step close has its answer in the journal: it came back, a review was asked of its owner, or the
+ * task itself was closed. A waits line lists every wait, so a new review is one more than the line before it held.
+ */
+function answeredSince(task: Task, owner: string, closedAt: string): boolean {
+  let reviews = 0
+  for (const e of task.entries ?? []) {
+    const text = e.text ?? ''
+    const since = (e.at ?? '') >= closedAt
+    if (e.kind === 'note' && since && text.startsWith(CAME_BACK)) return true
+    if (e.kind !== 'change') continue
+    if (since && CLOSED.test(text)) return true
+    if (!text.startsWith('waits → ')) continue
+    const now = text.slice('waits → '.length).split(', ').filter((w) => w === `${owner} · review`).length
+    if (since && now > reviews) return true
+    reviews = now
+  }
+  return false
 }
 
 export interface StepsDoneDeps {
@@ -51,54 +91,105 @@ export interface StepsDone {
   check(space: Pick<BrainSpace, 'id' | 'shared'>, brain: Pick<EmlApi, 'get' | 'post'>): Promise<void>
 }
 
-const list = async (brain: Pick<EmlApi, 'get'>, status: string, extra: Record<string, string> = {}): Promise<Listed[]> =>
-  ((await brain.get('/list', { type: 'task', status, with_parent: 'true', limit: '200', ...extra }).catch(() => ({ engrams: [] }))) as { engrams?: Listed[] }).engrams ?? []
+/** The tasks of a status, newest change first, back to `after`; all of them without it. */
+async function listed(brain: Pick<EmlApi, 'get'>, status: string, after = ''): Promise<Listed[]> {
+  const found: Listed[] = []
+  for (let offset = 0; ; offset += PAGE) {
+    const query = { type: 'task', status, with_parent: 'true', order_by: 'updated_at', limit: String(PAGE), offset: String(offset) }
+    const page = (await brain.get('/list', query) as { engrams?: Listed[] }).engrams ?? []
+    found.push(...page.filter((t) => (t.updated_at ?? '') >= after))
+    if (page.length < PAGE || (page.at(-1)?.updated_at ?? '') < after) return found
+  }
+}
 
-/** The ask that brings the main task back, with the review that was held back, if any. */
+/** What a held review asks; an earlier ask of this module gives back what it carried. */
+function askedOf(w: Wait): string {
+  const why = (w.why ?? '').trim()
+  if (w.id === STEPS_DONE_WAIT) return why.replace(/^All steps done: /, '').replace(/ ?[Ll]ooks good\?$/, '').trim()
+  return why.replace(/^Review:\s*/i, '')
+}
+
+const asSentence = (text: string) => (/[.?!]$/.test(text) ? text : `${text}.`)
+
+/** The ask that brings the main task back, with the reviews that were held back, if any. */
 export function stepsDoneWait(owner: string, held: readonly Wait[], at: string): Wait {
-  const asked = held.map((w) => w.why?.trim().replace(/^Review:\s*/i, '')).filter(Boolean).join(' · ')
-  return { id: STEPS_DONE_WAIT, who: owner, kind: 'review', why: `${ALL_DONE}: ${asked ? `${asked.replace(/\.$/, '')}. Looks good?` : 'looks good?'}`, since: at }
+  const asked = held.map(askedOf).filter(Boolean).join(' · ')
+  const due = held.map((w) => w.due).filter((d): d is string => !!d).sort()[0]
+  return { id: STEPS_DONE_WAIT, who: owner, kind: 'review', why: `${ALL_DONE}: ${asked ? `${asSentence(asked)} Looks good?` : 'looks good?'}`, since: at, ...(due ? { due } : {}) }
 }
 
 export function createStepsDone(deps: StepsDoneDeps): StepsDone {
-  /** Main tasks already settled for their newest step close, so a tick does not read them again. */
+  /** Main tasks whose newest step close has its answer (came back, or asked since), so a tick does not read them again. */
   const settled = new Map<string, string>()
+  /** What was said of a main task that could not be checked, so a lasting failure is logged once. */
+  const failed = new Map<string, string>()
+
+  /** The step; null when the brain says there is none. Any other failure throws: a step that cannot be read may be open. */
+  const stepOf = (brain: Pick<EmlApi, 'get'>, id: string): Promise<Step | null> =>
+    (brain.get(`/engram/${encodeURIComponent(id)}`) as Promise<Step>).catch((err: unknown) => {
+      if ((err as { status?: number })?.status === 404) return null
+      throw err
+    })
+
+  /** When the main task's last step closed, read from its own steps: null while one is open, or without steps. */
+  const lastClosed = async (brain: Pick<EmlApi, 'get'>, parentId: string): Promise<string | null> => {
+    const parent = await brain.get(`/engram/${encodeURIComponent(parentId)}`, { with_relations: 'true' }) as Task & TaskRelations
+    let last: string | null = null
+    for (const id of childrenOf(parent)) {
+      const step = await stepOf(brain, id)
+      if (!step) continue
+      if (OPEN.has(step.status)) return null
+      const at = closedAtOf(step)
+      if (last === null || at > last) last = at
+    }
+    return last
+  }
+
+  /** Whether its newest step close has its answer. */
+  const bringBack = async (space: Pick<BrainSpace, 'id' | 'shared'>, brain: Pick<EmlApi, 'get' | 'post'>, parentId: string): Promise<boolean> => {
+    let answered = false
+    // Decided anew on every attempt, with its steps: the revision guards the main task, so a wait set meanwhile stays. A
+    // step that opens between this read and the write is not guarded; the board holds the review back then.
+    const { patch } = await trackWaits(brain, parentId, async (task: Task) => {
+      const owner = task.properties?.assignee_ids?.[0]
+      if (task.status !== 'active' || !owner || (space.shared && owner !== deps.me)) return null
+      const closedAt = await lastClosed(brain, parentId)
+      const now = deps.now()
+      if (!closedAt || closedAt < new Date(now - WINDOW_MS).toISOString() || deps.working(parentId)) return null
+      answered = answeredSince(task, owner, closedAt)
+      if (answered) return null
+      const waits = waitsOf(task.properties)
+      const held = waits.filter((w) => w.who === owner && waitKind(w) === 'review')
+      const kept = withoutReviewsOn(waits, owner).filter((w) => w.id !== STEPS_DONE_WAIT)
+      return { ...waitsBody([...kept, stepsDoneWait(owner, held, new Date(now).toISOString())]), text: `${CAME_BACK}${owner} for review.` }
+    })
+    if (patch) deps.log(`[steps-done] task ${parentId.slice(0, 8)}: all steps done, back to its owner for review`)
+    return answered || patch !== null
+  }
 
   const check: StepsDone['check'] = async (space, brain) => {
-    const now = deps.now()
-    const after = new Date(now - WINDOW_MS).toISOString()
-    const [planned, active, resolved, invalidated] = await Promise.all([
-      list(brain, 'planned'), list(brain, 'active'),
-      list(brain, 'resolved', { order_by: 'updated_at' }), list(brain, 'invalidated', { order_by: 'updated_at' }),
+    const after = new Date(deps.now() - WINDOW_MS).toISOString()
+    const [planned, active, ...closed] = await Promise.all([
+      listed(brain, 'planned'), listed(brain, 'active'),
+      ...['resolved', 'invalidated', 'superseded'].map((status) => listed(brain, status, after)),
     ])
-    const openParents = new Set([...planned, ...active].map((t) => t.parent_id).filter((id): id is string => !!id))
-    const activeIds = new Set(active.map((t) => t.id))
-    // Per main task, its newest step close in the window.
-    const lastClose = new Map<string, string>()
-    for (const step of [...resolved, ...invalidated]) {
-      if (!step.parent_id || !step.updated_at || step.updated_at < after) continue
-      if (!activeIds.has(step.parent_id) || openParents.has(step.parent_id)) continue
-      if ((lastClose.get(step.parent_id) ?? '') < step.updated_at) lastClose.set(step.parent_id, step.updated_at)
+    // The lists only rule out: a main task with an open step, not active, or another member's. What is left is read.
+    const waiting = new Set([...planned, ...active].map((t) => t.parent_id))
+    const mine = new Set(active.filter((t) => !space.shared || t.properties?.assignee_ids?.[0] === deps.me).map((t) => t.id))
+    const newest = new Map<string, string>()
+    for (const { parent_id: parentId, updated_at: at } of closed.flat()) {
+      if (parentId && at && mine.has(parentId) && !waiting.has(parentId) && (newest.get(parentId) ?? '') < at) newest.set(parentId, at)
     }
-    for (const [parentId, closedAt] of lastClose) {
-      if (settled.get(parentId) === closedAt) continue
-      if (deps.working(parentId)) continue
-      const parent = await brain.get(`/engram/${encodeURIComponent(parentId)}`).catch(() => null) as Parent | null
-      if (!parent || parent.status !== 'active') continue
-      const owner = parent.properties?.assignee_ids?.[0]
-      if (!owner || (space.shared && owner !== deps.me)) { settled.set(parentId, closedAt); continue }
-      const said = (parent.entries ?? []).some((e) => (e.at ?? '') >= closedAt && (e.text ?? '').startsWith(ALL_DONE))
-      const waits = waitsOf(parent.properties)
-      const held = waits.filter((w) => w.who === owner && waitKind(w) === 'review')
-      const askedSince = held.some((w) => (w.since ?? '') >= closedAt)
-      if (said || askedSince) { settled.set(parentId, closedAt); continue }
-      const at = new Date(now).toISOString()
-      await brain.post(`/task/${encodeURIComponent(parentId)}/track`, {
-        ...waitsBody([...withoutReviewsOn(waits, owner), stepsDoneWait(owner, held, at)]),
-        text: `${ALL_DONE}: its last step closed, so the task comes back to ${owner} for review.`,
-      })
-      settled.set(parentId, closedAt)
-      deps.log(`[steps-done] task ${parentId.slice(0, 8)}: all steps done, back to ${owner} for review`)
+    for (const [parentId, at] of newest) {
+      if (settled.get(parentId) === at || deps.working(parentId)) continue
+      try {
+        if (await bringBack(space, brain, parentId)) settled.set(parentId, at)
+        failed.delete(parentId)
+      } catch (err) {
+        const status = (err as { status?: number })?.status ?? (err as Error).name
+        if (failed.get(parentId) !== `${at} ${status}`) deps.log(`[steps-done] task ${parentId.slice(0, 8)}: not checked (${status}), tried again every tick`)
+        failed.set(parentId, `${at} ${status}`)
+      }
     }
   }
 

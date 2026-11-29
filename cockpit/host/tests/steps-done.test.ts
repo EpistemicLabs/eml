@@ -4,20 +4,28 @@ import { createStepsDone, stepsDoneWait } from '../src/application/steps-done.js
 const NOW = Date.parse('2026-11-28T10:00:00Z')
 type T = { id: string; status: string; parent_id?: string | null; updated_at?: string; properties?: Record<string, unknown>; entries?: Array<{ kind: string; at: string; text: string }> }
 
-function world(tasks: T[], opts: { working?: string[]; me?: string } = {}) {
+function world(tasks: T[], opts: { working?: string[]; me?: string; unreadable?: string[]; onWrite?: () => void } = {}) {
   const posts: Array<{ path: string; body: Record<string, unknown> }> = []
   const fetched: string[] = []
+  const revs = new Map<string, number>()
   const brain = {
     async get(path: string, query?: Record<string, unknown>) {
       if (path === '/list') {
-        const rows = tasks.filter((t) => t.status === query?.status)
-        return { engrams: rows.map((t) => ({ id: t.id, status: t.status, parent_id: t.parent_id ?? null, updated_at: t.updated_at })) }
+        const rows = tasks.filter((t) => t.status === query?.status).sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? '')).slice(Number(query?.offset ?? 0), Number(query?.offset ?? 0) + Number(query?.limit ?? 50))
+        return { engrams: rows.map((t) => ({ id: t.id, status: t.status, parent_id: t.parent_id ?? null, updated_at: t.updated_at, properties: t.properties })) }
       }
       const id = decodeURIComponent(path.slice('/engram/'.length))
       fetched.push(id)
-      return tasks.find((t) => t.id === id) ?? null
+      if (opts.unreadable?.includes(id)) throw new Error('down')
+      const t = tasks.find((x) => x.id === id)!
+      return structuredClone({ ...t, rev: revs.get(id) ?? 0, relations: tasks.filter((x) => x.parent_id === id).map((x) => ({ relation: 'part_of', source_id: x.id, target_id: id })) })
     },
     async post(path: string, body: Record<string, unknown>) {
+      const id = path.split('/')[2]
+      if (opts.onWrite) { const once = opts.onWrite; opts.onWrite = undefined; once(); revs.set(id, (revs.get(id) ?? 0) + 1) }
+      const { base_rev, ...rest } = body
+      if (base_rev !== (revs.get(id) ?? 0)) throw Object.assign(new Error('moved'), { status: 409 })
+      body = rest
       posts.push({ path, body })
       const t = tasks.find((x) => x.id === decodeURIComponent(/^\/task\/([^/]+)\/track$/.exec(path)![1]))!
       t.properties = { ...t.properties, waits: body.waits }
@@ -61,7 +69,7 @@ describe('all steps done', () => {
     await open.check()
     const working = world([parent(), step('a', 'resolved')], { working: ['p'] })
     await working.check()
-    const asked = world([parent({ waits: [{ id: 's1', who: 'lasse', kind: 'review', why: 'Review: x', since: '2026-11-28T09:30:00.000Z' }] }), step('a', 'resolved')])
+    const asked = world([parent({ waits: [{ id: 's1', who: 'lasse', kind: 'review', why: 'Review: x', since: '2026-11-28T09:30:00.000Z' }] }, [{ kind: 'change', at: '2026-11-28T09:30:00.000Z', text: 'waits → lasse · review' }]), step('a', 'resolved')])
     await asked.check()
     const theirs = world([parent({ assignee_ids: ['dominik'] }), step('a', 'resolved')])
     await theirs.check(true)
@@ -70,10 +78,75 @@ describe('all steps done', () => {
     const closed = world([{ ...parent(), status: 'resolved' }, step('a', 'resolved')])
     await closed.check()
     for (const w of [open, working, asked, theirs, old, closed]) expect(w.posts).toEqual([])
-    expect(open.fetched).toEqual([])
   })
 
-  it('says the held review in its words, without its "Review:" prefix', () => {
-    expect(stepsDoneWait('lasse', [], 'T').why).toBe('All steps done: looks good?')
+  it('writes nothing when a step cannot be read: it may be open; the next tick tries again', async () => {
+    const opts = { unreadable: ['b'] }
+    const w = world([parent(), step('a', 'resolved'), step('b', 'planned')], opts)
+    await w.check()
+    expect(w.posts).toEqual([])
+    const back = { unreadable: ['b'] }
+    const later = world([parent(), step('a', 'resolved'), step('b', 'resolved')], back)
+    await later.check()
+    back.unreadable = []
+    await later.check()
+    expect(later.posts).toHaveLength(1)
+  })
+
+  it('sees an open step that no list shows', async () => {
+    const w = world([parent(), step('a', 'resolved'), step('b', 'planned')])
+    const get = w.brain.get
+    w.brain.get = async (path, query) => (path === '/list' && query?.status === 'planned' ? { engrams: [] } : get(path, query)) as never
+    await w.check()
+    expect(w.posts).toEqual([])
+  })
+
+  it('keeps a question asked between its read and its write', async () => {
+    const p = parent()
+    const question = { id: 's2', who: 'lasse', kind: 'question', why: 'Which list?', since: '2026-11-28T09:59:00.000Z' }
+    const w = world([p, step('a', 'resolved')], { onWrite: () => { p.properties = { ...p.properties, waits: [question] } } })
+    await w.check()
+    expect((w.posts[0].body.waits as Array<{ id: string }>).map((x) => x.id)).toEqual(['s2', 'steps-done'])
+  })
+
+  it('does not come back when a closed step is only edited later', async () => {
+    const edited: T = { ...step('a', 'resolved', '2026-11-28T09:45:00.000Z'), entries: [{ kind: 'change', at: '2026-11-28T09:00:00.000Z', text: 'resolved: done' }] }
+    const w = world([parent({}, [{ kind: 'note', at: '2026-11-28T09:30:00.000Z', text: 'All steps done: its last step closed, so the task comes back to lasse for review.' }]), edited])
+    await w.check()
+    expect(w.posts).toEqual([])
+  })
+
+  it('finds a close behind more than a page of newer closed tasks', async () => {
+    const others = Array.from({ length: 450 }, (_, i): T => ({ id: `x${i}`, status: 'resolved', updated_at: '2026-11-28T09:30:00.000Z' }))
+    const w = world([parent(), step('a', 'resolved'), ...others])
+    await w.check()
+    expect(w.posts).toHaveLength(1)
+  })
+
+  it('stops paging the closed tasks at the window, and leaves a task without an owner', async () => {
+    const old = Array.from({ length: 600 }, (_, i): T => ({ id: `x${i}`, status: 'resolved', updated_at: '2026-10-01T00:00:00.000Z' }))
+    const w = world([parent(), step('a', 'resolved'), ...old])
+    const pages: unknown[] = []
+    const get = w.brain.get
+    w.brain.get = async (path, query) => { if (path === '/list' && query?.status === 'resolved') pages.push(query.offset); return get(path, query) }
+    await w.check()
+    expect(pages).toEqual(['0'])
+    const nobody = world([parent({ assignee_ids: [] }), step('a', 'resolved')])
+    await nobody.check()
+    expect(nobody.posts).toEqual([])
+  })
+
+  it('folds what an earlier ask of its own carried, once, and keeps the earliest due date', () => {
+    const review = (why: string, due?: string) => ({ id: 's1', who: 'lasse', kind: 'review', why, ...(due ? { due } : {}) })
+    const first = stepsDoneWait('lasse', [review('Review: it runs.', '2026-12-05'), review('Second', '2026-12-01')], 'T1')
+    expect(first).toEqual({ id: 'steps-done', who: 'lasse', kind: 'review', why: 'All steps done: it runs. · Second. Looks good?', since: 'T1', due: '2026-12-01' })
+    expect(stepsDoneWait('lasse', [first], 'T2')).toEqual({ ...first, since: 'T2' })
+    expect(stepsDoneWait('lasse', [stepsDoneWait('lasse', [], 'T1')], 'T2').why).toBe('All steps done: looks good?')
+  })
+
+  it('leaves an agent\'s own words as they are', () => {
+    const why = (w: string) => stepsDoneWait('lasse', [{ id: 's1', who: 'lasse', kind: 'review', why: w }], 'T').why
+    expect(why('Review: Can you confirm the header looks good?')).toBe('All steps done: Can you confirm the header looks good? Looks good?')
+    expect(why('Is the copy right?')).toBe('All steps done: Is the copy right? Looks good?')
   })
 })
