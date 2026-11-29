@@ -488,6 +488,19 @@ describe('what must not start a turn', () => {
     await expect(w.hb.act('main', 'bring_in', [w.rows()[0].id])).rejects.toThrow('cannot take the update now')
     expect(w.rows()[0].state).not.toBe('delivered')
   })
+  it('Bring it in on a main task that closed meanwhile takes the card away and names no retry', async () => {
+    const w = world()
+    await w.end(w.call())
+    w.hb.cards('main')
+    w.close(w.a)
+    w.close(w.parent)
+    await expect(w.hb.act('main', 'bring_in', [w.rows()[0].id])).rejects.toThrow(/^This task is closed or someone else's now/)
+    expect(w.shown.at(-1)).toEqual([])
+    const v = world()
+    await v.end(v.call())
+    v.state.outcome = 'refused'
+    await expect(v.hb.act('main', 'bring_in', [v.rows()[0].id])).rejects.toThrow('cannot be handed an update')
+  })
   it('a close whose main task\'s owner was asked since is in the journal, and wakes nobody', async () => {
     const w = world()
     w.close(w.a)

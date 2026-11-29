@@ -74,7 +74,7 @@ export function closedAtOf(step: Step): string {
  * The task's newest step close has its answer in the journal: it came back, its own check-back looks at it, a review was
  * asked of its owner, or the task itself was closed. A waits line lists every wait, so a new review is one more than the line before it held.
  */
-export function answeredSince(task: Task, owner: string, closedAt: string): boolean {
+export function answeredSince(task: Pick<WaitTask, 'entries'>, owner: string, closedAt: string): boolean {
   let reviews = 0
   for (const e of task.entries ?? []) {
     const text = e.text ?? ''
