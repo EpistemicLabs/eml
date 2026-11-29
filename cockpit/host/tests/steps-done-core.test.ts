@@ -298,6 +298,25 @@ describe('all steps done on a real brain', () => {
     }
   })
 
+  it('an approval since the close is the answer, also when no tick came in between', async () => {
+    const w = world(); const a = w.task('step-a', w.p)
+    w.track(w.p, { schedule: DAILY, waits: [review], text: 'asked' }); w.close(a)
+    w.track(w.p, { waits: null, text: 'Run reviewed by the owner: looks good.' }); w.track(w.p, { schedule: null, text: 'ended' }); await w.check()
+    expect([w.came(), left(w)]).toEqual([0, 0])
+  })
+
+  it('decides anew when the schedule is cleared between the read and the write', async () => {
+    const w = closedStep(); w.track(w.p, { schedule: DAILY, text: 'x' })
+    w.hooks.beforePost = () => w.track(w.p, { schedule: null, text: 'ended' })
+    await w.check()
+    expect([w.came(), left(w)]).toEqual([1, 0])
+  })
+
+  it('a time due now and not fired yet is still coming', async () => {
+    const w = closedStep(); w.track(w.p, { schedule: { at: new Date(T0 - 60_000).toISOString(), by: 'atlas' }, text: 'x' }); await w.check()
+    expect([w.came(), left(w)]).toEqual([0, 1])
+  })
+
   it('reads an all-dropped main task once, until another step closes', async () => {
     const w = world(); w.close(w.task('a', w.p), 'invalidated'); await w.check()
     expect(w.gets.filter((g) => g !== '/list')).not.toEqual([])

@@ -5,6 +5,7 @@ import { JOB_LIMITS } from '../domain/job.js'
 import { runComingAt, type ScheduleFacts } from '../domain/task-schedule.js'
 import { waitKind } from '../domain/task-turn.js'
 import { childrenOf, type TaskRelations } from '../domain/task-relations.js'
+import { RUN_REVIEWED } from './task-commands.js'
 import { trackWaits, type WaitTask } from './task-waits.js'
 import { waitsBody, waitsOf, withoutReviewsOn, type Wait } from '../domain/task-waits.js'
 
@@ -15,7 +16,8 @@ import { waitsBody, waitsOf, withoutReviewsOn, type Wait } from '../domain/task-
  * step that closed is news. It keeps the due date.
  *
  * When the main task has a schedule of its own with a run coming as its last step closes, nobody is asked: its journal
- * says so once, for whoever checks back, and that close has its answer. A review held back until then shows by itself.
+ * says so once, for whoever checks back, and that close has its answer. A review held back until then shows by itself,
+ * a parked one when its date comes.
  * A close that leaves only dropped steps brings nothing back.
  *
  * Derived from the brain alone, so a restart neither loses nor repeats it: a main task qualifies when it is active,
@@ -75,7 +77,7 @@ function answeredSince(task: Task, owner: string, closedAt: string): boolean {
   for (const e of task.entries ?? []) {
     const text = e.text ?? ''
     const since = (e.at ?? '') >= closedAt
-    if (e.kind === 'note' && since && (text.startsWith(CAME_BACK) || text === LEFT_TO_CHECK)) return true
+    if (e.kind === 'note' && since && (text.startsWith(CAME_BACK) || text === LEFT_TO_CHECK || text.startsWith(RUN_REVIEWED))) return true
     if (e.kind !== 'change') continue
     if (since && CLOSED.test(text)) return true
     if (!text.startsWith('waits → ')) continue

@@ -9,7 +9,8 @@ import type { TurnResult } from './task-turn.js'
  * A step is covered when something moves it or someone has it in view:
  *   - an agent works on it (working);
  *   - its schedule brings it back, whoever works on it, or the runner starts it later, or it waits for a sibling it
- *     depends on (checks_back, runner). A time overdue for longer than a schedule fires late brings nothing back;
+ *     depends on (checks_back, runner). Without an agent on it, a time overdue for longer than a schedule fires late
+ *     brings nothing back;
  *   - it waits on someone (waits), or its own wait is parked (parked);
  *   - the owner has a row on the step itself: a question, a review, a step of theirs, a failed run (asked);
  *   - it waits on steps of its own (steps).

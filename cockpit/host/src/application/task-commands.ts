@@ -52,6 +52,8 @@ import { reviewsOn, SNOOZED_OPEN, waitsBody, withoutWaits, type WaitRef } from '
  */
 
 export const UNDO_WINDOW_MS = 8000
+/** The journal line of a run the owner approved. */
+export const RUN_REVIEWED = 'Run reviewed by the owner: looks good.'
 /** What refuses Close on a task with repeating times, at the click and when it got them inside the undo window. */
 export const SCHEDULE_ON = 'Its repeating times are still on: use End schedule and close.'
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000
@@ -883,7 +885,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
               if (!OPEN.has(fresh.status)) return null
               const waits = waitsOf(fresh.properties)
               const left = withoutWaits(waits, command.approves ?? reviewsOn(waits, deps.viewer))
-              return left.length === waits.length ? null : { ...waitsBody(left), text: 'Run reviewed by the owner: looks good.' }
+              return left.length === waits.length ? null : { ...waitsBody(left), text: RUN_REVIEWED }
             })
           } else {
             // A wake-up alone ends with the task, as the button said.
