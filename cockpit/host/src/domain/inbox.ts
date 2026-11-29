@@ -116,16 +116,18 @@ export function stallItems(tasks: readonly StallTask[], viewer: string, now: num
 
 export function inboxItems(tasks: InboxTask[], viewer: string, snoozes: Snooze[], now: number, stalls: readonly StallTask[] = []): { live: InboxItem[]; snoozed: InboxItem[] } {
   const items: InboxItem[] = [...stallItems(stalls, viewer, now)]
-  const parkedUntil = new Map<string, string>()
+  const snoozedUntil = new Map(snoozes.filter((s) => Date.parse(s.until) > now).map((s) => [s.key, s.until] as const))
   for (const t of tasks) for (const w of t.waits) {
     if (w.who !== viewer) continue
     const kind = waitKind(w)
     if (kind === 'outside') continue
     if (kind === 'review' && t.holdReviews) continue
     const since = w.since ?? ''
-    if (isParked(w, now)) parkedUntil.set(itemKey({ taskId: t.id, since }), w.snoozed_until!)
+    const key = itemKey({ taskId: t.id, since })
+    // Each wait by itself: two waits of one task without a since share the key.
+    const until = isParked(w, now) ? w.snoozed_until : snoozedUntil.get(key)
     items.push({
-      key: itemKey({ taskId: t.id, since }),
+      key,
       kind: kind === 'review' || kind === 'stopped' || kind === 'do' ? kind : 'question',
       space: t.space,
       title: t.title,
@@ -134,15 +136,12 @@ export function inboxItems(tasks: InboxTask[], viewer: string, snoozes: Snooze[]
       taskId: t.id,
       ...(w.session_id ? { sessionId: w.session_id } : {}),
       waitId: w.id,
+      ...(until ? { until } : {}),
       ...(w.due ? { due: w.due } : {}),
       ...(t.wake ? { checkBack: t.wake } : {}),
       ...(t.repeating ? { repeating: true as const } : {}),
     })
   }
   items.sort((a, b) => b.since.localeCompare(a.since))
-  const until = new Map([...snoozes.filter((s) => Date.parse(s.until) > now).map((s) => [s.key, s.until] as const), ...parkedUntil])
-  return {
-    live: items.filter((i) => !until.has(i.key)),
-    snoozed: items.filter((i) => until.has(i.key)).map((i) => ({ ...i, until: until.get(i.key)! })),
-  }
+  return { live: items.filter((i) => !i.until), snoozed: items.filter((i) => i.until) }
 }

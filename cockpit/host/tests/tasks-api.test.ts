@@ -191,7 +191,7 @@ describe('task board routes', () => {
     expect(await post('/api/v1/tasks/contract/done', { opId: 'op-woke', spaceId: 'main', waitId: 'w-woke' }))
       .toEqual({ status: 202, body: { opId: 'op-woke', state: 'applied', undoUntil: '2026-11-19T10:00:00.000Z', continued: { sessionId: 's-ask', how: 'delivered' } } })
     expect(await post('/api/v1/tasks/contract/done', { opId: 'op-gone', spaceId: 'main', waitId: 'w-gone' }))
-      .toEqual({ status: 409, body: { error: { code: 'unknown_wait', message: 'That step is not open on the task any more.', retry: false } } })
+      .toEqual({ status: 409, body: { error: { code: 'unknown_wait', message: 'The task does not wait on that any more.', retry: false } } })
     const before = submitted.length
     expect(await post('/api/v1/tasks/contract/done', { opId: 'op-none', spaceId: 'main' }))
       .toEqual({ status: 400, body: { error: { code: 'invalid', message: 'waitId is required: the step that is done', retry: false } } })
@@ -233,8 +233,10 @@ describe('task board routes', () => {
   it('takes review, snooze and close; refuses with a code to branch on', async () => {
     expect((await post('/api/v1/tasks/t1/review', { opId: 'op-2', spaceId: 'main' })).status).toBe(202)
     expect((await post('/api/v1/tasks/t1/snooze', { opId: 'op-3', spaceId: 'main', key: 'task:t1@s', until: '2026-11-20T01:00:00Z' })).status).toBe(202)
+    expect((await post('/api/v1/tasks/t1/snooze', { opId: 'op-3b', spaceId: 'main', key: 'task:t1@', until: 'open', waitId: 's1' })).status).toBe(202)
+    expect(submitted.at(-1)).toMatchObject({ kind: 'snooze', taskId: 't1', waitId: 's1' })
     expect((await post('/api/v1/tasks/t1/close', { opId: 'op-4', spaceId: 'main' })).status).toBe(202)
-    expect(submitted.slice(-3).map((s) => [s.kind, s.taskId])).toEqual([['review', 't1'], ['snooze', 't1'], ['close', 't1']])
+    expect(submitted.slice(-4).map((s) => [s.kind, s.taskId])).toEqual([['review', 't1'], ['snooze', 't1'], ['snooze', 't1'], ['close', 't1']])
 
     expect(await post('/api/v1/tasks/closed/review', { opId: 'op-5', spaceId: 'main' }))
       .toEqual({ status: 409, body: { error: { code: 'task_closed', message: 'The task is closed.', retry: false } } })

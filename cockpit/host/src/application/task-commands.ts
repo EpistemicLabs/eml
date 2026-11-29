@@ -9,7 +9,7 @@ import { editTaskSchedule } from './task-schedule-write.js'
 import type { Snooze } from '../domain/inbox.js'
 import type { WaitingOn } from '../domain/task-turn.js'
 import type { DelegationFields, ScheduleFields } from '../domain/delegation.js'
-import { waitsOf } from '../domain/task-waits.js'
+import { isWaitOf, waitsOf, type Wait } from '../domain/task-waits.js'
 import { ownerOf, ownersFor } from '../domain/task-owner.js'
 import { COCKPIT_HOME } from '../paths.js'
 import type { SplitRelation, SplitWhen } from '../domain/split.js'
@@ -88,7 +88,7 @@ export interface CommandInput {
   cron?: string
   /** Reschedule the wake-up: its new time (an instant, ISO). */
   at?: string
-  /** Done: the id of the do wait the owner did (the Inbox item's waitId). Got it: the review or question they saw. */
+  /** Done: the id of the do wait the owner did (the Inbox item's waitId). Got it: the review or question they saw. Snooze: the wait to park (none: by the key). */
   waitId?: string
 }
 
@@ -99,6 +99,9 @@ export interface DoneWait {
   session_id?: string
   delegated: boolean
 }
+
+/** A wait a snooze changed, and its snoozed_until before (none: it was not parked). */
+export interface ParkedWait extends WaitRef { until?: string }
 
 /** A decision or note that closed with the task: a reopen lists it for the chat, which brings it back on the owner's yes. */
 export interface ReopenItem { id: string; type: string; title: string | null }
@@ -142,6 +145,8 @@ export interface TaskCommand extends CommandInput {
   runOnly?: true
   /** A review: the review waits it answers, as they stood when it was chosen. Approving a run takes off these and no later one. */
   approves?: WaitRef[]
+  /** A snooze: the waits it changed and what each was parked until before, for Undo. */
+  parked?: ParkedWait[]
   /** A reopen that was applied: what closed with the task and comes back only through the chat, and the steps that stay closed. */
   reopened?: { items: ReopenItem[]; closedSteps: number }
   /** Where a reopen's message went: the session that got it, or the one started with it. Done: where its wake went. */
@@ -169,7 +174,7 @@ export type CommandRefusal =
   | 'not_scheduled'
   /** Remove: the task's schedule has no such repeating time. */
   | 'unknown_time'
-  /** Done: the task has no such do wait (done already, or it was another kind). */
+  /** Done, Got it, parking and its Undo: the task has no such wait (done already, replaced, or it was another kind). */
   | 'unknown_wait'
   /** Run now: the task's previous run has not come to an end. */
   | 'run_open'
@@ -411,30 +416,39 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
   }
 
   /**
-   * Park the waits on the viewer that began at `since` (every wait on the viewer when since is empty): snoozed_until is
-   * the date they come back, or "open"; null unparks them. False when the task is gone or has no such wait.
+   * Sets what each wait is parked until (untilOf: a date it comes back, or "open"; null unparks it; undefined leaves it
+   * alone). The waits it changed, each as it was before; 'gone' without the task, null when it could not be read or written.
    */
-  const park = async (brain: Pick<EmlApi, 'get' | 'post'>, target: { taskId: string; since: string }, until: string | null): Promise<boolean> => {
-    let found = false
+  const setParked = async (brain: Pick<EmlApi, 'get' | 'post'>, taskId: string, untilOf: (w: Wait) => string | null | undefined, text: string): Promise<ParkedWait[] | 'gone' | null> => {
+    let before: ParkedWait[] = []
     try {
-      await trackWaits(brain, target.taskId, (task) => {
-        const waits = waitsOf(task.properties)
-        const hit = (w: { who: string; since?: string }) => (!deps.viewer || w.who === deps.viewer) && (target.since === '' || (w.since ?? '') === target.since)
-        found = waits.some(hit)
-        if (!found) return null
-        const next = waits.map((w) => {
-          if (!hit(w)) return w
-          const { snoozed_until: _was, ...rest } = w
+      await trackWaits(brain, taskId, (task) => {
+        before = []
+        const next = waitsOf(task.properties).map((w) => {
+          const until = untilOf(w)
+          if (until === undefined) return w
+          const { snoozed_until: was, ...rest } = w
+          before.push({ id: w.id, ...(w.since ? { since: w.since } : {}), ...(was ? { until: was } : {}) })
           return until ? { ...rest, snoozed_until: until } : rest
         })
-        const how = until === null ? 'Unparked by the owner.' : until === SNOOZED_OPEN ? 'Parked by the owner until further notice.' : `Parked by the owner until ${until}.`
-        return { ...waitsBody(next), text: how }
+        return before.length > 0 ? { ...waitsBody(next), text } : null
       })
     } catch (err) {
-      deps.log(`[commands] parking ${target.taskId.slice(0, 8)} failed: ${(err as Error).message}`)
-      return false
+      deps.log(`[commands] parking ${taskId.slice(0, 8)} failed: ${(err as Error).message}`)
+      return (err as { status?: number }).status === 404 ? 'gone' : null
     }
-    return found
+    return before
+  }
+
+  /**
+   * Parks or unparks (until null) waits on the viewer: the one `waitId` names, as long as it began when the key says; without
+   * an id those that began at the key's since, every one when that is empty.
+   */
+  const park = (brain: Pick<EmlApi, 'get' | 'post'>, target: { taskId: string; since: string }, waitId: string | undefined, until: string | null) => {
+    const hit = (w: Wait) => (!deps.viewer || w.who === deps.viewer)
+      && (waitId ? isWaitOf(w, { id: waitId, since: target.since }) : target.since === '' || (w.since ?? '') === target.since)
+    const how = until === null ? 'Unparked by the owner.' : until === SNOOZED_OPEN ? 'Parked by the owner until further notice.' : `Parked by the owner until ${until}.`
+    return setParked(brain, target.taskId, (w) => (hit(w) ? until : undefined), how)
   }
 
   /** Only a task's owner may reopen it, start a follow-up of it or end its schedule; null when the viewer may. */
@@ -601,10 +615,12 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       if (!snooze || (snooze.until !== SNOOZED_OPEN && snooze.until !== UNPARK && !Number.isFinite(Date.parse(snooze.until)))) return { ok: false, refusal: 'invalid' }
       const target = parkTarget(snooze.key)
       if (!target) return { ok: false, refusal: 'invalid' }
+      const parked = await park(brain, target, input.waitId, snooze.until === UNPARK ? null : snooze.until)
+      if (!parked) return { ok: false, refusal: 'no_brain' }
+      if (parked === 'gone') return { ok: false, refusal: 'unknown_task' }
+      if (parked.length === 0) return { ok: false, refusal: input.waitId ? 'unknown_wait' : 'unknown_task' }
       if (snooze.until === UNPARK) deps.store.setSnoozes(deps.store.snoozes(now).filter((s) => s.key !== snooze.key))
-      const parked = await park(brain, target, snooze.until === UNPARK ? null : snooze.until)
-      if (!parked) return { ok: false, refusal: 'unknown_task' }
-      return { ok: true, command: save({ ...base, taskId: target.taskId, state: 'applied' }) }
+      return { ok: true, command: save({ ...base, taskId: target.taskId, state: 'applied', parked }) }
     }
 
     if (input.kind === 'close') {
@@ -964,12 +980,20 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       // The schedule's controls and Done act at once and have no undo: Resume undoes a pause.
       if (AT_ONCE.includes(command.kind)) return { ok: false, refusal: 'undo_expired' }
       if (command.kind === 'snooze') {
-        // A snooze from before parking lived in the local store; one since then is on the wait.
-        deps.store.setSnoozes(deps.store.snoozes(now).filter((s) => s.key !== command.snooze!.key))
         const space = deps.space(command.spaceId)
         const brain = space ? deps.brain(space) : null
+        if (!brain) return { ok: false, refusal: 'no_brain' }
+        const { parked } = command
         const target = parkTarget(command.snooze!.key)
-        if (brain && target) await park(brain, target, null)
+        // Each wait goes back to what it was, not to unparked: one of them may have been parked before. A command
+        // stored without what it changed unparks by its key.
+        const restored = parked
+          ? await setParked(brain, command.taskId!, (w) => { const was = parked.find((p) => isWaitOf(w, p)); return was && (was.until ?? null) }, 'Parking undone by the owner.')
+          : target ? await park(brain, target, undefined, null) : []
+        if (!restored) return { ok: false, refusal: 'no_brain' }
+        if (restored === 'gone' || restored.length === 0) return { ok: false, refusal: 'unknown_wait' }
+        // A snooze from before parking lived in the local store; one since then is on the wait.
+        deps.store.setSnoozes(deps.store.snoozes(now).filter((s) => s.key !== command.snooze!.key))
       } else if (command.kind === 'hand_over' && command.state === 'applied') {
         const space = deps.space(command.spaceId)
         const brain = space ? deps.brain(space) : null

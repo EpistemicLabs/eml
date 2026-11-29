@@ -320,9 +320,9 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
       onReopen={async (t, reason) => answered(await reopenTask(t, reason), 'Reopened: active again, nothing started. Hand it over when an agent should go on.')}
       onContinue={continueFrom}
       onPark={async (t, until) => {
-        // The task's Inbox item as the host keyed it; a wait the Inbox does not list (someone outside) by the task alone.
-        const item = board.inbox.find((i) => i.taskId === t.id && i.space === t.spaceId) ?? board.snoozed.find((i) => i.taskId === t.id)
-          ?? { key: `task:${t.id}@`, kind: 'question' as const, space: t.spaceId, title: t.title, text: '', since: '', taskId: t.id };
+        // The Inbox item of the wait the panel shows; a wait the Inbox does not list (someone outside) by the task alone.
+        const item = board.inbox.find((i) => i.taskId === t.id && i.space === t.spaceId && i.sessionId === t.waitingOn?.session_id && i.text === (t.waitingOn?.why ?? '') && i.since === (t.waitingOn?.since ?? ''))
+          ?? { key: `task:${t.id}@${t.waitingOn?.since ?? ''}`, kind: 'question' as const, space: t.spaceId, title: t.title, text: '', since: '', taskId: t.id };
         await park(item, until);
       }}
       onClose={closePanel}

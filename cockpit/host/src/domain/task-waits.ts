@@ -119,9 +119,24 @@ export function reviewsOn(waits: readonly Wait[], who: string | undefined): Wait
   return waits.filter((w) => waitKind(w) === 'review' && (!who || w.who === who)).map((w) => ({ id: w.id, ...(w.since ? { since: w.since } : {}) }))
 }
 
+/** The since a write keeps: one that is a date. A text that is none is dropped by the next write of the waits, so it names no wait. */
+const datedSince = (since: unknown): string | undefined =>
+  typeof since === 'string' && /^\d{4}-\d{2}-\d{2}/.test(since) && !Number.isNaN(Date.parse(since)) ? since : undefined
+
+/** The moment a since names, as core reads it on a write (isoTimestamp: without a zone it is UTC); undefined for none. */
+function sinceMoment(since: unknown): number | undefined {
+  const text = datedSince(since)
+  if (!text) return undefined
+  const zoneless = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text)
+  return Date.parse(zoneless ? `${text.replace(' ', 'T')}Z` : text)
+}
+
+/** Whether `ref` names this wait: the same id and the same moment, in whatever form a write left it. */
+export const isWaitOf = (w: WaitRef, ref: WaitRef): boolean => w.id === ref.id && sinceMoment(w.since) === sinceMoment(ref.since)
+
 /** The waits without those `refs` name. */
 export function withoutWaits(waits: readonly Wait[], refs: readonly WaitRef[]): Wait[] {
-  return waits.filter((w) => !refs.some((r) => r.id === w.id && (r.since ?? '') === (w.since ?? '')))
+  return waits.filter((w) => !refs.some((r) => isWaitOf(w, r)))
 }
 
 /** The waits without the reviews on `who` (reviewsOn). */
@@ -145,7 +160,8 @@ function storable(w: Wait): Wait {
   const out: Wait = { id: w.id, who: w.who }
   if (w.kind && (URGENCY as readonly string[]).includes(w.kind)) out.kind = w.kind
   if (typeof w.why === 'string') out.why = w.why
-  if (typeof w.since === 'string' && /^\d{4}-\d{2}-\d{2}/.test(w.since) && !Number.isNaN(Date.parse(w.since))) out.since = w.since
+  const since = datedSince(w.since)
+  if (since) out.since = since
   if (typeof w.session_id === 'string' && w.session_id) out.session_id = w.session_id
   if (typeof w.snoozed_until === 'string' && (w.snoozed_until === SNOOZED_OPEN || !Number.isNaN(Date.parse(w.snoozed_until)))) out.snoozed_until = w.snoozed_until
   if (typeof w.due === 'string' && /^\d{4}-\d{2}-\d{2}/.test(w.due) && !Number.isNaN(Date.parse(w.due))) out.due = w.due

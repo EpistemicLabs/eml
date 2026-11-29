@@ -38,6 +38,16 @@ describe('a task\'s waits', () => {
     expect(refs).toEqual([{ id: 's1', since: '2026-11-19T08:00:00.000Z' }])
     expect(withoutWaits([first, w('s2', 'question')], refs).map((x) => x.id)).toEqual(['s2'])
     expect(withoutWaits([later], refs)).toEqual([later])
+    // a since that is no date names no moment: the next write leaves it out
+    expect(withoutWaits([w('s1', 'review')], [{ id: 's1', since: 'soon' }])).toEqual([])
+    // without a zone it is UTC, wherever the cockpit runs
+    const tz = process.env.TZ
+    process.env.TZ = 'Asia/Bangkok'
+    try {
+      expect(withoutWaits([w('s1', 'review', '2026-11-19T09:00:00.000Z')], [{ id: 's1', since: '2026-11-19 09:00:00' }])).toEqual([])
+    } finally {
+      process.env.TZ = tz
+    }
   })
 
   it('picks the most urgent wait the way core does', () => {
