@@ -254,6 +254,12 @@ describe('the tools a terminal session gets', () => {
     await two.client.close()
   })
 
+  it('hands max_runs on, whatever its value, so the tool can refuse it: a field the schema does not know would be dropped unseen', async () => {
+    const { client } = await connect('term-1')
+    for (const max_runs of [3, '3', null]) await call(client, 'schedule', { action: 'list', max_runs })
+    expect(scheduled.map(([, input]) => input.max_runs)).toEqual([3, '3', null])
+  })
+
   it('closes the MCP sessions of a session that is gone', async () => {
     const { client, transport } = await connect('term-2')
     await closeHandler('term-2')

@@ -355,7 +355,7 @@ describe('deriving what is due', () => {
     world.task('fine', HOURLY)
     await runner.tick()
     // its schedule is due to end, and the brain refuses that write
-    world.store.put({ ...world.store.get('broken')!, end: { afterRuns: 1 }, runCount: 1 })
+    world.store.put({ ...world.store.get('broken')!, runsLeft: 0 })
     world.editFails = true
     world.now += HOUR
     await runner.tick()
@@ -624,121 +624,187 @@ describe('deriving what is due', () => {
     expect(world.started).toHaveLength(1)
   })
 
-  it('ends the schedule on the task after the runs it was set to have; the task stays open', async () => {
-    world.task('twice', HOURLY)
-    await runner.tick()
-    world.store.put({ ...world.store.get('twice')!, end: { afterRuns: 2 } })
-    for (let hour = 1; hour <= 2; hour++) {
-      world.now = Date.parse('2026-11-09T00:00:10Z') + hour * HOUR
+  describe('a run limit left from before it was removed', () => {
+    const limit = (id: string, afterRuns: number, runCount: number, extra: Partial<Job> = {}) =>
+      world.store.put({ ...newRecord({ id, spaceId: null }, '2026-11-01T00:00:00.000Z'), runsLeft: Math.max(0, afterRuns - runCount), runCount, ...extra })
+
+    it('with runs left: the times keep firing, past the old limit, and the user is told once', async () => {
+      world.task('routine', HOURLY)
+      limit('routine', 3, 1, { notify: 'never' })
       await runner.tick()
-      if (hour === 1) world.statuses.set(world.started[0].sessionId, 'done')
-    }
-    expect(world.started).toHaveLength(2)
-    // the second run is still open: the schedule ends once it is over
-    world.states.set(world.started[1].sessionId, 'working')
-    world.now += HOUR
-    await runner.tick()
-    expect(world.started).toHaveLength(2)
-    expect(world.edits).toEqual([])
-    world.statuses.set(world.started[1].sessionId, 'done')
-    world.now += MIN
-    await runner.tick()
-    expect(world.edits).toEqual([{ taskId: 'twice', schedule: null, text: 'Its repeating times ended after the runs they were set to have.' }])
-    expect(world.tasks.get('twice')!.status).toBe('active')
-    // without a schedule, a channel or an open run the record goes, once it has not changed for the grace
-    await runner.tick()
-    expect(world.store.get('twice')).toMatchObject({ end: null })
-    world.now += RECORD_GRACE_MS
-    await runner.tick()
-    expect(world.store.get('twice')).toBeUndefined()
-    expect(world.started).toHaveLength(2)
-  })
+      expect(world.store.get('routine')?.runsLeft).toBeNull()
+      expect(world.scheduleOf('routine')).toEqual(HOURLY)
+      for (let hour = 1; hour <= 4; hour++) {
+        world.now = Date.parse('2026-11-09T00:00:10Z') + hour * HOUR
+        await runner.tick()
+        world.statuses.set(world.started.at(-1)!.sessionId, 'done')
+      }
+      expect(world.started).toHaveLength(4)
+      expect(world.alerts.filter((line) => line.includes('no longer exists'))).toEqual([
+        expect.stringMatching(/^review: .*: Was set to end after 2 more runs\. That limit no longer exists: its repeating times go on until you remove them on the task\.$/),
+      ])
+    })
 
-  it('max runs ends the repeating times only: a wake-up the last run set stays, and the count is over', async () => {
-    world.task('routine', HOURLY)
-    await runner.tick()
-    world.store.put({ ...world.store.get('routine')!, end: { afterRuns: 1 } })
-    world.now = Date.parse('2026-11-09T01:00:10Z')
-    await runner.tick()
-    expect(world.started).toHaveLength(1)
-    // the run's session ends its turn with a time: the task has a wake-up for tomorrow
-    const wake = { at: '2026-11-10T01:00:00.000Z', why: 'Check whether the customer answered.', by_session: world.started[0].sessionId }
-    world.setSchedule('routine', { ...HOURLY, ...wake })
-    world.statuses.set(world.started[0].sessionId, 'done')
-    world.now += MIN
-    await runner.tick()
-    expect(world.scheduleOf('routine')).toEqual({ ...wake, time_zone: 'UTC' })
-    expect(world.edits.at(-1)?.text).toBe('Its repeating times ended after the runs they were set to have.')
-    expect(world.store.get('routine')?.end).toBeNull()
-    // no repeating time fires any more; the wake-up fires at its time
-    world.now = Date.parse('2026-11-09T05:00:10Z')
-    await runner.tick()
-    expect(world.started).toHaveLength(1)
-    world.now = Date.parse('2026-11-10T01:00:10Z')
-    await runner.tick()
-    expect(statuses('routine')).toEqual(['finished', 'started'])
-    expect(world.delivered.at(-1)?.text ?? world.started.at(-1)?.text).toContain('Check whether the customer answered.')
-  })
+    it('with the runs used up: the repeating times go, the wake-up stays, nobody is told', async () => {
+      const wake = { at: '2026-11-10T01:00:00.000Z', why: 'Check.' }
+      world.task('routine', { ...HOURLY, ...wake })
+      limit('routine', 2, 2)
+      await runner.tick()
+      expect(world.scheduleOf('routine')).toMatchObject(wake)
+      expect(world.scheduleOf('routine')).not.toHaveProperty('crons')
+      expect(world.edits.at(-1)?.text).toBe('Its repeating times ended after the runs they were set to have.')
+      expect(world.store.get('routine')?.runsLeft).toBeNull()
+      expect(world.started).toEqual([])
+      expect(world.alerts).toEqual([])
+    })
 
-  it('max runs: while the last run is open no repeating time fires, and they go off the task once it is over', async () => {
-    world.task('routine', HOURLY)
-    await runner.tick()
-    world.store.put({ ...world.store.get('routine')!, end: { afterRuns: 1 } })
-    world.now = Date.parse('2026-11-09T01:00:10Z')
-    await runner.tick()
-    world.states.set(world.started[0].sessionId, 'working')
-    world.now = Date.parse('2026-11-09T02:00:10Z')
-    await runner.tick()
-    expect(world.scheduleOf('routine')).toEqual(HOURLY)
-    expect(statuses('routine')).toEqual(['started'])
-    world.statuses.set(world.started[0].sessionId, 'done')
-    world.now += MIN
-    await runner.tick()
-    expect(world.scheduleOf('routine')).toBeNull()
-    expect(world.started).toHaveLength(1)
-  })
+    it('tells it in the journal too, and names the end date; a schedule past its end says nothing', async () => {
+      world.task('ends', { ...HOURLY, ends_at: '2026-11-20T00:00:00.000Z' })
+      world.task('over', { ...HOURLY, ends_at: '2026-11-01T00:00:00.000Z' })
+      for (const id of ['ends', 'over']) limit(id, 2, 1)
+      await runner.tick()
+      expect(world.edits).toEqual([{ taskId: 'ends', schedule: { ...HOURLY, ends_at: '2026-11-20T00:00:00.000Z' }, text: expect.stringContaining('go on until the end date of the schedule') }])
+      expect(world.alerts).toHaveLength(1)
+      expect(world.store.get('over')?.runsLeft).toBeNull()
+    })
 
-  it('a count left on a record whose task has no repeating time never ends a schedule set later', async () => {
-    // the record stays for its tool profile; its repeating times were ended some other way
-    world.task('follow', { at: '2026-11-10T00:00:00.000Z', why: 'Follow up.' })
-    world.store.put({ ...newRecord({ id: 'follow', spaceId: null }, '2026-11-01T00:00:00.000Z'), toolProfile: { deniedTools: ['Bash'], mcpServers: null }, end: { afterRuns: 3 }, runCount: 3 })
-    await runner.tick()
-    expect(world.scheduleOf('follow')).toEqual({ at: '2026-11-10T00:00:00.000Z', why: 'Follow up.' })
-    expect(world.edits).toEqual([])
-    expect(world.store.get('follow')?.end).toBeNull()
-    // and with no schedule at all
-    world.task('bare', null)
-    world.store.put({ ...newRecord({ id: 'bare', spaceId: null }, '2026-11-01T00:00:00.000Z'), limited: true, end: { afterRuns: 3 }, runCount: 3 })
-    await runner.tick()
-    expect(world.store.get('bare')).toMatchObject({ limited: true, end: null })
-  })
+    it('with the runs used up and the last one open: nothing fires, and the times go once it is over', async () => {
+      world.task('routine', HOURLY)
+      await runner.tick()
+      world.now = Date.parse('2026-11-09T01:00:10Z')
+      await runner.tick()
+      world.states.set(world.started[0].sessionId, 'working')
+      world.store.put({ ...world.store.get('routine')!, runsLeft: 0 })
+      world.now = Date.parse('2026-11-09T02:00:10Z')
+      await runner.tick()
+      expect(world.started).toHaveLength(1)
+      expect(world.scheduleOf('routine')).toEqual(HOURLY)
+      world.statuses.set(world.started[0].sessionId, 'done')
+      world.now += MIN
+      await runner.tick()
+      expect(world.scheduleOf('routine')).toBeNull()
+      expect(world.started).toHaveLength(1)
+    })
 
-  it('counts only the runs a repeating time fired toward max runs: not Run now, not a message, not a wake-up', async () => {
-    world.task('routine', { ...HOURLY, at: '2026-11-09T00:30:00.000Z' })
-    await runner.tick()
-    world.store.put({ ...world.store.get('routine')!, end: { afterRuns: 1 }, triggers: [{ type: 'mail', match: [] }] })
-    const finish = async () => { world.statuses.set(world.started.at(-1)!.sessionId, 'done'); world.now += MIN; await runner.tick() }
-    world.now = Date.parse('2026-11-09T00:30:10Z')
-    await runner.tick() // the wake-up
-    await finish()
-    expect(await runner.runNow(MAIN, world.tasks.get('routine')!)).toMatchObject({ trigger: 'manual' })
-    await runner.tick()
-    await finish()
-    // a message the bridge has to bring again moves nothing
-    world.room = false
-    expect(await runner.wake(world.store.get('routine')!, 'mail', '1 new message', 'key-1')).toBe('retry')
-    world.room = true
-    expect(await runner.wake(world.store.get('routine')!, 'mail', '1 new message', 'key-1')).toBe('delivered')
-    await finish()
-    expect(world.started).toHaveLength(3)
-    // one run of a repeating time is still left
-    const record = world.store.get('routine')!
-    expect(record.end!.afterRuns - record.runCount).toBe(1)
-    world.now = Date.parse('2026-11-09T01:00:10Z')
-    await runner.tick()
-    expect(world.started).toHaveLength(4)
-    await finish()
-    expect(world.scheduleOf('routine')).toBeNull()
+    it('with the runs used up by a run that is then skipped: one is left again, so the times stay and the user is told', async () => {
+      world.task('routine', HOURLY)
+      await runner.tick()
+      world.room = false
+      world.now = Date.parse('2026-11-09T01:00:10Z')
+      await runner.tick()
+      expect(statuses('routine')).toEqual(['waiting'])
+      world.store.put({ ...world.store.get('routine')!, runsLeft: 0 })
+      world.room = true
+      world.session('routine', 's-work', true)
+      world.now += 2 * MIN
+      await runner.tick()
+      expect(statuses('routine')).toEqual(['skipped'])
+      world.now += MIN
+      await runner.tick()
+      expect(world.scheduleOf('routine')).toEqual(HOURLY)
+      expect(world.alerts.filter((line) => line.includes('1 more run.'))).toHaveLength(1)
+    })
+
+    it('a refused write is tried again: the limit stays, the user is told once it went through', async () => {
+      world.task('routine', HOURLY)
+      limit('routine', 3, 1)
+      world.editFails = true
+      await runner.tick()
+      expect(world.store.get('routine')?.runsLeft).toBe(2)
+      expect(world.alerts).toEqual([])
+      world.editFails = false
+      world.now += MIN
+      await runner.tick()
+      world.now += MIN
+      await runner.tick()
+      expect(world.store.get('routine')?.runsLeft).toBeNull()
+      expect(world.alerts).toHaveLength(1)
+    })
+
+    it('goes within the grace of a record that just changed, too', async () => {
+      world.task('bare', null)
+      limit('bare', 1, 1, { limited: true, updatedAt: new Date(world.now).toISOString() })
+      await runner.tick()
+      expect(world.store.get('bare')).toMatchObject({ limited: true, runsLeft: null })
+    })
+
+    it('on a paused task too: used up, the times go; runs left, the user is told and the pause stays', async () => {
+      world.task('spent', { ...HOURLY, paused: true })
+      world.task('going', { ...HOURLY, paused: true })
+      limit('spent', 2, 2)
+      limit('going', 5, 1)
+      await runner.tick()
+      expect(world.scheduleOf('spent')).toBeNull()
+      expect(world.scheduleOf('going')).toEqual({ ...HOURLY, paused: true })
+      expect(world.alerts).toEqual([expect.stringContaining('Was set to end after 4 more runs')])
+    })
+
+    it('at the end of the schedule a used-up limit fires nothing more', async () => {
+      world.task('routine', { ...HOURLY, ends_at: '2026-11-09T01:00:00.000Z' })
+      limit('routine', 2, 2, { cursor: '2026-11-09T00:30:00.000Z' })
+      world.now = Date.parse('2026-11-09T01:00:30Z')
+      await runner.tick()
+      expect(world.started).toEqual([])
+      expect(world.scheduleOf('routine')).toBeNull()
+    })
+
+    it('a run that comes before the limit is taken off does not use it up: the times go on', async () => {
+      world.task('routine', HOURLY)
+      limit('routine', 2, 1, { triggers: [{ type: 'mail', match: [] }] })
+      world.editFails = true
+      await runner.tick()
+      expect(await runner.wake(world.store.get('routine')!, 'mail', '1 new message', 'key-1')).toBe('delivered')
+      expect(world.store.get('routine')).toMatchObject({ runCount: 2, runsLeft: 1 })
+      world.editFails = false
+      world.now += MIN
+      await runner.tick()
+      expect(world.scheduleOf('routine')).toEqual(HOURLY)
+      expect(world.alerts.some((line) => line.includes('Was set to end after 1 more run.'))).toBe(true)
+    })
+
+    it('a refused write holds nothing else up: with runs left the task fires as scheduled, used up only its wake-up does', async () => {
+      const wake = { at: '2026-11-09T00:30:00.000Z', why: 'Look again.' }
+      world.task('going', HOURLY)
+      world.task('spent', { ...HOURLY, ...wake })
+      limit('going', 5, 1)
+      limit('spent', 2, 2)
+      await runner.tick()
+      world.store.put({ ...world.store.get('going')!, runsLeft: 4 })
+      world.setSchedule('spent', { ...HOURLY, ...wake })
+      world.store.put({ ...world.store.get('spent')!, runsLeft: 0 })
+      world.editFails = true
+      world.now = Date.parse('2026-11-09T01:00:10Z')
+      await runner.tick()
+      expect(world.started.map((s) => s.task.id).sort()).toEqual(['going', 'spent'])
+      expect(runs('spent').at(-1)?.fired).toMatchObject({ wake: { at: wake.at } })
+      expect(runs('spent').at(-1)?.fired?.crons ?? []).toEqual([])
+    })
+
+    it('a setting the user changes while the pass reads the task is not written over', async () => {
+      world.task('bare', null)
+      limit('bare', 3, 1, { triggers: [{ type: 'mail', match: [] }] })
+      runner = new JobRunner(world.deps({
+        openTasks: async () => [],
+        task: async (_space, id) => {
+          world.store.put({ ...world.store.get('bare')!, limited: true, notify: 'always' })
+          return (world.tasks.get(id) ?? null) as never
+        },
+      }))
+      await runner.tick()
+      expect(world.store.get('bare')).toMatchObject({ limited: true, notify: 'always', runsLeft: null })
+    })
+
+    it('never ends a schedule set later: it goes off a record without repeating times, and off one without a schedule', async () => {
+      world.task('follow', { at: '2026-11-10T00:00:00.000Z', why: 'Follow up.' })
+      limit('follow', 3, 3, { toolProfile: { deniedTools: ['Bash'], mcpServers: null } })
+      world.task('bare', null)
+      limit('bare', 3, 3, { limited: true })
+      await runner.tick()
+      expect(world.edits).toEqual([])
+      expect(world.store.get('follow')?.runsLeft).toBeNull()
+      expect(world.store.get('bare')).toMatchObject({ limited: true, runsLeft: null })
+      expect(world.alerts).toEqual([])
+    })
   })
 })
 
@@ -1183,35 +1249,6 @@ describe('the four-line order', () => {
     expect(world.store.get('daily')).toMatchObject({ runCount: 0 })
   })
 
-  it('a repeating time skipped at its attempt does not count toward max runs: the schedule still gets the runs it was set to have', async () => {
-    world.task('twice', HOURLY)
-    await runner.tick()
-    world.store.put({ ...world.store.get('twice')!, end: { afterRuns: 2 } })
-    // 01:00: no room, and by the time there is room a session of the task works
-    world.room = false
-    world.now = Date.parse('2026-11-09T01:00:10Z')
-    await runner.tick()
-    world.room = true
-    world.session('twice', 's-work', true)
-    world.now += 2 * MIN
-    await runner.tick()
-    expect(runs('twice').map((r) => [r.status, r.number])).toEqual([['skipped', 0]])
-    expect(world.store.get('twice')).toMatchObject({ runCount: 0, end: { afterRuns: 2 } })
-    // 02:00 and 03:00 run: these are its two runs, numbered 1 and 2
-    world.sessions = []
-    for (let hour = 2; hour <= 3; hour++) {
-      world.now = Date.parse('2026-11-09T00:00:10Z') + hour * HOUR
-      await runner.tick()
-      world.statuses.set(world.started.at(-1)!.sessionId, 'done')
-    }
-    expect(runs('twice').map((r) => [r.status, r.number])).toEqual([['skipped', 0], ['finished', 1], ['started', 2]])
-    expect(world.edits).toEqual([])
-    world.now += 2 * MIN
-    await runner.tick()
-    await runner.tick()
-    expect(world.edits).toEqual([{ taskId: 'twice', schedule: null, text: 'Its repeating times ended after the runs they were set to have.' }])
-  })
-
   it('a wake-up that joins a run while its start is under way has fired only if the text the session got named it: unnamed, it stays on the task and fires on its own', async () => {
     world.task('mail', { at: '2026-11-09T00:30:00.000Z', why: 'Check the reply.' })
     world.store.put({ ...newRecord({ id: 'mail', spaceId: null }, '2026-11-01T00:00:00.000Z'), triggers: [{ type: 'mail', match: [] }], cursor: '2026-11-09T00:00:00.000Z' })
@@ -1313,17 +1350,17 @@ describe('keeping the records in step with their tasks', () => {
           raced = true
           // the schedule tool, after this pass read the tasks: the schedule onto the task, then the record with its settings
           world.setSchedule('fresh', HOURLY)
-          world.store.put({ ...newRecord({ id: 'fresh', spaceId: null }, new Date(world.now).toISOString(), 's-maker'), end: { afterRuns: 3 }, notify: 'always', projectId: 'bp-ops' })
+          world.store.put({ ...newRecord({ id: 'fresh', spaceId: null }, new Date(world.now).toISOString(), 's-maker'), notify: 'always', projectId: 'bp-ops' })
         }
         return tasks
       },
     }))
     await runner.tick()
-    expect(world.store.get('fresh')).toMatchObject({ end: { afterRuns: 3 }, notify: 'always', projectId: 'bp-ops', createdBy: 's-maker', cursor: null })
+    expect(world.store.get('fresh')).toMatchObject({ notify: 'always', projectId: 'bp-ops', createdBy: 's-maker', cursor: null })
     // the next read sees the schedule: it is first seen now, with every setting it was given
     world.now += MIN
     await runner.tick()
-    expect(world.store.get('fresh')).toMatchObject({ end: { afterRuns: 3 }, notify: 'always', projectId: 'bp-ops', createdBy: 's-maker', cursor: '2026-11-09T00:01:00.000Z' })
+    expect(world.store.get('fresh')).toMatchObject({ notify: 'always', projectId: 'bp-ops', createdBy: 's-maker', cursor: '2026-11-09T00:01:00.000Z' })
   })
 
   it('a task the jobs migration wrote after the pass read its list is not derived from that list: nothing fires, and the next pass fires from the moved schedule', async () => {
@@ -1387,11 +1424,11 @@ describe('keeping the records in step with their tasks', () => {
 
   it('a record without anything that keeps it goes once it has not changed for the grace, not before', async () => {
     world.task('plain', null)
-    world.store.put({ ...newRecord({ id: 'plain', spaceId: null }, new Date(world.now).toISOString()), end: { afterRuns: 3 } })
+    world.store.put({ ...newRecord({ id: 'plain', spaceId: null }, new Date(world.now).toISOString()), notify: 'always' })
     await runner.tick()
     world.now += RECORD_GRACE_MS - 1
     await runner.tick()
-    expect(world.store.get('plain')).toMatchObject({ end: { afterRuns: 3 }, updatedAt: '2026-11-09T00:00:00.000Z' })
+    expect(world.store.get('plain')).toMatchObject({ notify: 'always', updatedAt: '2026-11-09T00:00:00.000Z' })
     world.now += 1
     await runner.tick()
     expect(world.store.get('plain')).toBeUndefined()

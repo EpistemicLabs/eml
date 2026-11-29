@@ -19,10 +19,10 @@ export function endTaskRecord(
   if (!record) return
   const at = new Date(now).toISOString()
   const lent = activeGrants(record, now).map((grant) => grant.tool)
-  if (record.triggers.length > 0 || record.grants?.length || record.pendingApproval || record.end) {
+  if (record.triggers.length > 0 || record.grants?.length || record.pendingApproval || record.runsLeft != null) {
     const { pendingApproval: _waited, ...rest } = record
     // An end after so many runs was for the repeating times that ended: a schedule set later starts without it.
-    store.put({ ...rest, triggers: [], grants: [], end: null, updatedAt: at })
+    store.put({ ...rest, triggers: [], grants: [], runsLeft: null, updatedAt: at })
   }
   for (const run of store.runs(taskId)) {
     if (run.status === 'waiting') store.updateRun({ ...run, status: 'skipped', note, finishedAt: at })
@@ -31,10 +31,10 @@ export function endTaskRecord(
 }
 
 /**
- * The task's repeating times ended or were replaced: an end after so many runs (the record's `end`) was theirs and
+ * The task's repeating times ended or were replaced: an end after so many runs (the record's `runsLeft`) was theirs and
  * goes with them, so a record that stays (a channel, a limit) never ends a schedule set later. Safe to call again.
  */
 export function endRunCount(store: Pick<JobStore, 'get' | 'put'>, taskId: string, now: number): void {
   const record = store.get(taskId)
-  if (record?.end) store.put({ ...record, end: null, updatedAt: new Date(now).toISOString() })
+  if (record && record.runsLeft != null) store.put({ ...record, runsLeft: null, updatedAt: new Date(now).toISOString() })
 }

@@ -46,7 +46,7 @@ describe('planning jobs onto their tasks', () => {
     })
     expect(t.record).toEqual({
       id: 't1', spaceId: null, taskId: 't1', createdBy: 's-maker', createdAt: j.createdAt, updatedAt: '2026-11-26T10:00:00.000Z',
-      triggers: [], projectId: 'bp-ops', toolProfile: null, reply: {}, end: null, notify: 'always', pausedReason: null,
+      triggers: [], projectId: 'bp-ops', toolProfile: null, reply: {}, notify: 'always', pausedReason: null,
       cursor: '2026-11-26T10:00:00.000Z', firedWake: null, lastRunAt: null, runCount: 4, failures: 1,
     })
   })
@@ -514,10 +514,18 @@ describe('planning jobs onto their tasks', () => {
   it('carries an end: a time when every time that moved has one, a number of runs for a single job', () => {
     const [one] = plan([cron('0 8 * * 1-5', { end: { afterRuns: 10, at: '2026-12-31T00:00:00.000Z' }, runCount: 4 })]).tasks
     expect(one.schedule?.ends_at).toBe('2026-12-31T00:00:00.000Z')
-    expect(one.record).toMatchObject({ end: { afterRuns: 10 }, runCount: 4 })
+    expect(one.record).toMatchObject({ runsLeft: 6, runCount: 4 })
+    expect(one.record).not.toHaveProperty('end')
+    const [spent] = plan([cron('0 8 * * 1-5', { end: { afterRuns: 5 }, runCount: 5 })]).tasks
+    expect(spent.record).toMatchObject({ runsLeft: 0 })
+    expect(spent.settings).toContain('its run limit is used up: its repeating times go at the next look at its schedule')
+    // a run that never started gives its number back: it is still one of those left
+    const open = cron('0 8 * * 1-5', { end: { afterRuns: 5 }, runCount: 5 })
+    const [unstarted] = plan([open], undefined, { runs: { [open.id]: [run(open.id, 'r5', 'waiting')] } }).tasks
+    expect(unstarted.record).toMatchObject({ runsLeft: 1, runCount: 4 })
     const [two] = plan([cron('0 8 * * 1-5', { end: { afterRuns: 10, at: '2026-12-31T00:00:00.000Z' } }), cron('0 18 * * 1-5')]).tasks
     expect(two.schedule?.ends_at).toBeUndefined()
-    expect(two.record?.end).toBeNull()
+    expect(two.record).not.toHaveProperty('runsLeft')
     expect(two.settings).toEqual(expect.arrayContaining(['an end time of one job is not carried over: the task\'s other times have none', 'a number of runs to end after is not carried over: the task has more than one time']))
   })
 

@@ -44,7 +44,7 @@ import { addCron, cronZoneRefusal, sameSchedule, scheduleOf, scheduleText, SCHED
  *   - a repeating job in another time zone than the task's first → left out (a task's times are read in one zone),
  *     and said loudly: the journal and the report say that it no longer fires and give the schedule-tool call that
  *     puts it on a task of its own;
- *   - its per-machine settings (who hears of a run, limited and lent tools, tool profile, reply mode, max runs, mail
+ *   - its per-machine settings (who hears of a run, limited and lent tools, tool profile, reply mode, a run limit, mail
  *     triggers, where a new session starts) → the task's record; its runs go on under the record. Of several jobs
  *     on one task the strictest wins: the narrowest tools, the limit, the draft reply; and the loudest telling.
  *
@@ -536,7 +536,7 @@ function moved(task: JobMigrationTask, create: NewRoutineTask | null, jobs: read
     record = {
       id: taskId, spaceId: input.space.key, taskId, createdBy: primary.createdBy, createdAt: primary.createdAt, updatedAt: iso(now),
       triggers, projectId: starts?.projectId ?? null, ...(starts?.provider ? { provider: starts.provider } : {}),
-      toolProfile, reply, end: counted ? { afterRuns: counted.end!.afterRuns! } : null, notify,
+      toolProfile, reply, ...(counted ? { runsLeft: Math.max(0, counted.end!.afterRuns! - (counted.runCount - closedRuns(counted))) } : {}), notify,
       pausedReason: reason,
       ...(live.some((j) => j.pendingApproval) ? { pendingApproval: true } : {}),
       ...(live.some((j) => j.limited) ? { limited: true } : {}),
@@ -550,7 +550,7 @@ function moved(task: JobMigrationTask, create: NewRoutineTask | null, jobs: read
     if (record.toolProfile) settings.push(live.length > 1 ? `its tool profile (the narrowest of its ${live.length} jobs)` : 'its tool profile')
     for (const trigger of triggers) settings.push(`wakes on ${trigger.type} (${trigger.match.length} sender${trigger.match.length === 1 ? '' : 's'})${record.pendingApproval ? ', waiting for the user\'s OK' : ''}`)
     for (const [channel, mode] of Object.entries(reply)) settings.push(`${channel} replies: ${mode}`)
-    if (record.end) settings.push(`ends after ${record.end.afterRuns} runs (${record.runCount} so far)`)
+    if (record.runsLeft != null) settings.push(record.runsLeft === 0 ? 'its run limit is used up: its repeating times go at the next look at its schedule' : `its run limit (${record.runsLeft} left) is not kept: its times go on until they are ended`)
     if (record.projectId) settings.push(`new sessions start in ${record.projectId}${record.provider ? ` with ${record.provider}` : ''}`)
     if (record.pausedReason) settings.push(`paused by the cockpit: ${record.pausedReason}`)
     if (live.length > 1) settings.push(`from its ${live.length} jobs: new sessions start where the oldest one ("${primary.name}") started them; the tools are the narrowest, a limit and draft replies hold if any had them, runs are told as the loudest of them said, lent tools and channels are those of all`)
