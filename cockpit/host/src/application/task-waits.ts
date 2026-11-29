@@ -15,6 +15,8 @@ export interface WaitTask {
   id: string
   status: string
   rev?: number
+  /** Its journal, as the brain returns it with the task. */
+  entries?: Array<{ kind?: string; at?: string; text?: string | null }>
   properties?: Record<string, unknown> & { checkpoint?: string; waits?: unknown; waiting_on?: unknown }
 }
 
@@ -27,11 +29,11 @@ const isConflict = (err: unknown) => (err as { status?: number })?.status === 40
 export async function trackWaits(
   brain: Pick<EmlApi, 'get' | 'post'>,
   taskId: string,
-  change: (task: WaitTask) => Record<string, unknown> | null,
+  change: (task: WaitTask) => Record<string, unknown> | null | Promise<Record<string, unknown> | null>,
 ): Promise<{ task: WaitTask; patch: Record<string, unknown> | null }> {
   for (let attempt = 0; ; attempt++) {
     const task = await brain.get(`/engram/${taskId}`) as WaitTask
-    const patch = change(task)
+    const patch = await change(task)
     if (!patch) return { task, patch: null }
     try {
       await brain.post(`/task/${task.id}/track`, typeof task.rev === 'number' ? { ...patch, base_rev: task.rev } : patch)

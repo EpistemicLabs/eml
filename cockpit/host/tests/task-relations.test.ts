@@ -14,6 +14,11 @@ describe('task relations', () => {
     expect(parentOf({ id: 'step' })).toBeNull()
   })
 
+  it('leaves out a step of another brain', () => {
+    const other = { relation: 'part_of', source_id: 'far', target_id: 'parent', source_brain: 'agent' }
+    expect(childrenOf({ id: 'parent', relations: [...relations, other] })).toEqual(['step'])
+  })
+
   it('lists the steps of a task', () => {
     expect(childrenOf({ id: 'step', relations })).toEqual(['child'])
     expect(childrenOf({ id: 'child', relations })).toEqual([])
