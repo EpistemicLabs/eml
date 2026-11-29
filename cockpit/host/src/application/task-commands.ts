@@ -417,9 +417,9 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
 
   /**
    * Sets what each wait is parked until (untilOf: a date it comes back, or "open"; null unparks it; undefined leaves it
-   * alone). The waits it changed, each as it was before (none when the task is gone); null when it could not be read or written.
+   * alone). The waits it changed, each as it was before; 'gone' without the task, null when it could not be read or written.
    */
-  const setParked = async (brain: Pick<EmlApi, 'get' | 'post'>, taskId: string, untilOf: (w: Wait) => string | null | undefined, text: string): Promise<ParkedWait[] | null> => {
+  const setParked = async (brain: Pick<EmlApi, 'get' | 'post'>, taskId: string, untilOf: (w: Wait) => string | null | undefined, text: string): Promise<ParkedWait[] | 'gone' | null> => {
     let before: ParkedWait[] = []
     try {
       await trackWaits(brain, taskId, (task) => {
@@ -435,7 +435,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       })
     } catch (err) {
       deps.log(`[commands] parking ${taskId.slice(0, 8)} failed: ${(err as Error).message}`)
-      return (err as { status?: number }).status === 404 ? [] : null
+      return (err as { status?: number }).status === 404 ? 'gone' : null
     }
     return before
   }
@@ -617,10 +617,8 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       if (!target) return { ok: false, refusal: 'invalid' }
       const parked = await park(brain, target, input.waitId, snooze.until === UNPARK ? null : snooze.until)
       if (!parked) return { ok: false, refusal: 'no_brain' }
-      if (parked.length === 0) {
-        const task = input.waitId ? await taskOf(brain, target.taskId) : null
-        return task ? { ok: false, refusal: 'unknown_wait', message: 'The task does not wait on that any more.' } : { ok: false, refusal: 'unknown_task' }
-      }
+      if (parked === 'gone') return { ok: false, refusal: 'unknown_task' }
+      if (parked.length === 0) return { ok: false, refusal: input.waitId ? 'unknown_wait' : 'unknown_task' }
       if (snooze.until === UNPARK) deps.store.setSnoozes(deps.store.snoozes(now).filter((s) => s.key !== snooze.key))
       return { ok: true, command: save({ ...base, taskId: target.taskId, state: 'applied', parked }) }
     }
@@ -993,7 +991,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
           ? await setParked(brain, command.taskId!, (w) => { const was = parked.find((p) => isWaitOf(w, p)); return was && (was.until ?? null) }, 'Parking undone by the owner.')
           : target ? await park(brain, target, undefined, null) : []
         if (!restored) return { ok: false, refusal: 'no_brain' }
-        if (restored.length === 0) return { ok: false, refusal: 'unknown_wait' }
+        if (restored === 'gone' || restored.length === 0) return { ok: false, refusal: 'unknown_wait' }
         // A snooze from before parking lived in the local store; one since then is on the wait.
         deps.store.setSnoozes(deps.store.snoozes(now).filter((s) => s.key !== command.snooze!.key))
       } else if (command.kind === 'hand_over' && command.state === 'applied') {

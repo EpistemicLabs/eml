@@ -206,6 +206,25 @@ describe('the task board', () => {
   });
 
   it.each([
+    ['the wait of the session it shows, when two ask the same', { session_id: 's1', since: iso(5) }, [{ sessionId: 's2', waitId: 's2', since: iso(5) }, { sessionId: 's1', waitId: 's1', since: iso(5) }], 's1', 'task:asked@k'],
+    ['the wait that began when it says, when two ask the same', { since: iso(9) }, [{ waitId: 's2', since: iso(5) }, { waitId: 's1', since: iso(9) }], 's1', 'task:asked@k'],
+    ['a wait the Inbox does not list by its moment', { why: 'Outside', since: iso(7) }, [{ waitId: 's2', since: iso(5) }], undefined, `task:asked@${iso(7)}`],
+  ])('parks from the task panel %s', async (_, wait, inbox, waitId, key) => {
+    const tasks = board().tasks.map((t) => (t.id === 'asked' ? { ...t, waitingOn: { who: 'lasse', kind: 'question', why: 'One last check on Thursday?', ...wait } } : t));
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/v1/tasks/board') return new Response(JSON.stringify({ ...board(), tasks, inbox: inbox.map((i) => ({ ...board().inbox[0], key: 'task:asked@k', ...i })) }), { status: 200 });
+      if (init?.method === 'POST') { posts.push({ url, body: JSON.parse(String(init.body)) }); return new Response('{}', { status: 200 }); }
+      return new Response('{}', { status: 404 });
+    }));
+    mount();
+    fireEvent.click(await screen.findByText('Acme cancellation rescue'));
+    fireEvent.click(await screen.findByRole('button', { name: "Park this task's wait" }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Park, no date' }));
+    await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/asked/snooze'));
+    expect([posts[0].body.waitId, posts[0].body.key]).toEqual([waitId, key]);
+  });
+
+  it.each([
     ['the wait the panel shows, not the task\'s newer one', [{ text: 'Review: draft', kind: 'review', waitId: 's2' }, { text: 'One last check on Thursday?', kind: 'question', waitId: 's1' }], [], 's1'],
     ['by the task when the Inbox lists only another, parked wait', [], [{ text: 'Parked already', kind: 'question', waitId: 's2', until: 'open' }], undefined],
   ])('parks from the task panel %s', async (_, inbox, snoozed, waitId) => {

@@ -314,7 +314,7 @@ describe('looks good, snooze, close', () => {
       w.byId.get('t1')!.properties.waits = [asked('a', { since: '2026-11-19T09:59:00.000Z' })]
       const written = w.posts.length
       expect(await w.commands.undo('op-back')).toEqual({ ok: false, refusal: 'unknown_wait' })
-      expect(await park('op-stale', DATED, 'open', 'a')).toMatchObject({ ok: false, refusal: 'unknown_wait', message: 'The task does not wait on that any more.' })
+      expect(await park('op-stale', DATED, 'open', 'a')).toEqual({ ok: false, refusal: 'unknown_wait' })
       expect(until()).toEqual([['a', undefined]])
       expect(w.posts).toHaveLength(written)
     })
@@ -361,6 +361,19 @@ describe('looks good, snooze, close', () => {
       w.deps.brain = failing('get', 404)
       expect(await park('op-gone', DATED, 'now', 'a')).toMatchObject({ ok: false, refusal: 'unknown_task' })
       expect(w.commands.snoozes()).toEqual(own)
+    })
+
+    it('Bring back and Undo take this cockpit\'s own snooze off once the wait is written; parking leaves it', async () => {
+      const { w, park } = parking([asked('a', { since: DATED })])
+      const own = [{ key: `task:t1@${DATED}`, until: '2026-11-21T01:00:00Z' }]
+      w.store.setSnoozes(own)
+      await park('op-1', DATED, 'open', 'a')
+      expect(w.commands.snoozes()).toEqual(own)
+      await w.commands.undo('op-1')
+      expect(w.commands.snoozes()).toEqual([])
+      w.store.setSnoozes(own)
+      await park('op-2', DATED, 'now', 'a')
+      expect(w.commands.snoozes()).toEqual([])
     })
 
     it('undo without a brain is refused; a command stored without what it changed unparks by its key', async () => {
