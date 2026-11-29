@@ -40,7 +40,7 @@ describe('turnEndOfTool', () => {
   });
 
   it('drops what is not as the tool takes it: a next without who, empty questions', () => {
-    expect(call({ result: 'x', next: { what: 'look' }, questions: ['', 3, ' One? '], failed: ' ' })).toEqual({ kind: 'end_turn', result: 'x', ask: null, check: null, next: null, questions: ['One?'], failed: null, savedAt: null });
+    expect(call({ result: 'x', next: { what: 'look' }, questions: ['', 3, ' One? '], failed: ' ' })).toEqual({ kind: 'end_turn', result: 'x', ask: null, check: null, next: null, questions: ['One?'], failed: null, onMainTask: null, savedAt: null });
   });
 
   it('reads ask and check: a kind it does not know is no kind, a check without a when is none given, "none" removes', () => {
@@ -49,6 +49,16 @@ describe('turnEndOfTool', () => {
     });
     expect(call({ result: 'x', ask: { who: 'kim', kind: 'later' }, check: { why: 'See' } })).toMatchObject({ ask: { who: 'kim', what: '', kind: null, due: null }, check: null });
     expect(call({ result: 'x', ask: { what: 'Sign' }, check: 'none' })).toMatchObject({ ask: null, check: 'none' });
+  });
+});
+
+describe('a step\'s question for its main task', () => {
+  const asked = { result: 'Half done', for_parent: [{ kind: 'question', text: 'Rewrite the mail?', blocks_me: true }] };
+  const said = (output: string) => turnEndLine(turnEndOfTool({ name: 'end_turn', input: asked, status: 'completed', output })!, ctx);
+  it('waits on the main task, or is the owner\'s when nobody there can answer', () => {
+    expect(said('Recorded: waiting on main task.')).toEqual({ label: 'Waiting on main task', detail: 'Rewrite the mail?' });
+    expect(said('Recorded: question for kim.')).toEqual({ label: 'Inbox', detail: '1 question' });
+    expect(said('Recorded: review for kim.').label).toBe('Done');
   });
 });
 

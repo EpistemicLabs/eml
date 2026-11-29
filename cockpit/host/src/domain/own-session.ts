@@ -46,3 +46,12 @@ export function newSessionReason(own: SessionOnTaskFacts | null, fresh: boolean)
   if (own.contextTokens !== null && own.contextTokens >= LONG_CONTEXT_TOKENS) return 'long_context'
   return null
 }
+
+/**
+ * The session a main task's hand-backs go to: its newest one that is not put away, a helper's too. A session a job or
+ * another session started works on the task all the same.
+ */
+export function newestSessionOf<S extends Pick<SessionOnTaskFacts, 'taskId' | 'archived' | 'createdAt'>>(sessions: readonly S[], taskId: string): S | null {
+  return sessions.filter((s) => s.taskId === taskId && !s.archived)
+    .reduce<S | null>((newest, s) => (!newest || Date.parse(s.createdAt) > Date.parse(newest.createdAt) ? s : newest), null)
+}

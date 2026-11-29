@@ -51,6 +51,9 @@ import { COCKPIT_MCP_PATH, COCKPIT_MCP_SERVER, createCockpitMcpHandler, notServe
 import type { RecordEndTurnDeps } from './application/record-end-turn.js'
 import { createSessionTask } from './application/session-task.js'
 import { brainIdFromProjectId } from './project-registry.js'
+import { createHandBacks, type HandBacks } from './application/hand-backs.js'
+import { HandBackStore } from './hand-back-store.js'
+import { newestSessionOf } from './domain/own-session.js'
 import { createTaskRouter } from './application/task-router.js'
 import { createFollowReplacement } from './application/follow-replacement.js'
 import { createTurnContexts, endTurnAccess } from './application/turn-context.js'
@@ -421,11 +424,40 @@ async function main() {
   const sessionTask = createSessionTask({
     ledger, spaces, brain: taskBrain, jobTask: (jobId) => jobStore.get(jobId)?.taskId ?? null, me: owner, endTurnTool,
     workerDelegate: (spaceId) => spaces.resolve(spaceId).agent ?? null, workerHolds, zone: () => zoneLabel(userTimeZone()),
+    handBacks: (sessionId, taskId) => handBacks.forContext(sessionId, taskId), addressOf: (sessionId) => messageAddress(sessionId),
+  })
+  // How another session answers this one: its address, when it can be handed a message at all.
+  const messageAddress = (sessionId: string): string | null => {
+    const entry = ledger.get(sessionId)
+    return entry && sessionMessaging(providers.forSession(sessionId), entry).supported ? sessionAddress(sessionId, entry.projectId) : null
+  }
+  // What the steps of a main task hand back to it (application/hand-backs.ts).
+  const handBacks: HandBacks = createHandBacks({
+    store: new HandBackStore(), me: owner, log, now: () => Date.now(), brain: taskBrain,
+    space: (spaceId) => spaces.get(spaceId),
+    sessionOn: (taskId) => newestSessionOf(ledger.list().map((e) => ({ sessionId: e.sessionId, taskId: e.taskId, createdAt: e.createdAt, archived: Boolean(e.archivedAt) })), taskId)?.sessionId ?? null,
+    taskOf: (sessionId) => {
+      const entry = ledger.get(sessionId)
+      return entry?.taskId ? { taskId: entry.taskId, spaceId: spaces.resolve(entry.spaceId ?? null).id } : null
+    },
+    reachable: (sessionId) => sessionMessaging(providers.forSession(sessionId), ledger.get(sessionId)).supported && !bridge.isRunning(sessionId),
+    running: (sessionId) => turns.get(sessionId)?.state === 'working' || chat.inTurn(sessionId),
+    starting: (taskId) => spawns.pendingFor(taskId) !== null || runnerHeld(taskId),
+    addressOf: messageAddress,
+    deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session' }),
+    start: (space, task, prompt) => {
+      if (!task.scope.startsWith('project.')) return { problem: 'the task has no project to run in' }
+      const projectId = projectIdForBrain(task.scope.slice('project.'.length))
+      const problem = ensureTaskProject(space, projectId)
+      if (problem) return { problem }
+      return { sessionId: spawns.add({ projectId, prompt, title: task.title.slice(0, 60), fromSessionId: null, origin: 'runner', taskId: task.id, ...(space.main ? {} : { spaceId: space.id }) }).id }
+    },
+    show: (sessionId, cards) => chat.showHandBacks(sessionId, cards),
   })
   // The router: whose turn it is after a session's turn, written into its task (application/task-router.ts).
   // Whom an end_turn call is read against: this member, the space's agent, its users and agents (application/turn-context.ts).
   // Covered open steps count in place of a check: the board last read them (application/task-board.ts stepsOf).
-  const turnContexts = createTurnContexts({ ledger, spaces, brain: taskBrain, owner, stepsOf: (taskId) => taskBoard.stepsOf(taskId) })
+  const turnContexts = createTurnContexts({ ledger, spaces, brain: taskBrain, owner, stepsOf: (taskId) => taskBoard.stepsOf(taskId), parentAnswers: (space, parentId) => handBacks.answers(space, parentId) })
   // A session whose task another task replaced goes on there (application/follow-replacement.ts). The turns, the
   // context reads and the lease are made further down; these are only called once sessions run.
   const followReplacement = createFollowReplacement({
@@ -445,6 +477,7 @@ async function main() {
       ledger.archive(sessionId)
     },
     routed: (sessionId, at) => ledger.clearUnrouted(sessionId, at),
+    handBack: (space, brain, sessionId, call, saidAt) => handBacks.turnEnded(space, brain, sessionId, call, saidAt),
   })
   // The task board's commands (application/task-commands.ts), made below; the runner asks them first.
   let taskCommands: TaskCommands | null = null
@@ -538,10 +571,12 @@ async function main() {
     ownSession: (taskId) => continueSession.toContinue(taskId),
     continuedFor: (taskId, requestedAt) => continueSession.continuedFor(taskId, requestedAt),
     resume: (sessionId, step) => continueSession.resume(sessionId, step),
+    handBacks,
     // A main task whose last step closed comes back to its owner for review (application/steps-done.ts).
-    stepsDone: createStepsDone({ me: owner, working: (taskId) => liveFactsOf(taskSessions(taskId), [], null, Date.now()).working, scheduleFacts: (taskId) => scheduleFacts(taskId), now: () => Date.now(), log }),
+    stepsDone: createStepsDone({ me: owner, takesOver: (parentId, closedAt, delegate) => handBacks.takesOver(parentId, closedAt, delegate), working: (taskId) => liveFactsOf(taskSessions(taskId), [], null, Date.now()).working, scheduleFacts: (taskId) => scheduleFacts(taskId), now: () => Date.now(), log }),
   })
   taskRunner.every(RUNNER_TICK_MS)
+  setInterval(() => { void handBacks.tick() }, HAND_BACK_TICK_MS).unref?.()
   // Agent session or the user's conversation, by the session's task as it stands now (application/session-kind.ts).
   const sessionKind = createSessionKind({ ledger, spaces, brain: taskBrain })
   // The next-step check: a delegated task always has a next trigger (application/next-step.ts).
@@ -584,6 +619,8 @@ async function main() {
     const handoff = parseHandoff(text)
     const result = resultOfTurn(turn?.call, handoff)
     if (result) lastResults.set(sessionId, result)
+    // Before the router: what this turn was given is done with, and what it hands back itself comes after.
+    handBacks.sessionTurnEnded(sessionId)
     runRecords.poke()
     void taskRouter.turnEnded(sessionId, text, turn?.call, { unsaid: turn ? !turn.said : false, ctx: turn?.ctx })
       .then(() => nextStep.turnEnded(sessionId, { endedAt, reminded: turn?.reminded ?? false })).then(() => taskRunner.tick())
@@ -671,6 +708,8 @@ async function main() {
     turnWake: settleTurnWake,
     answered: (sessionId) => { void taskRouter.answered(sessionId) },
     userWrote: (sessionId) => userWrote(sessionId),
+    presence: (sessionId, client, seen) => handBacks.presence(sessionId, client, seen),
+    handBacks,
     handoffBeforeStop: (sessionId) => sessionTask.handoffBeforeStop(sessionId),
     onExit: (sessionId) => turns.forget(sessionId),
     memory,
@@ -1126,6 +1165,7 @@ async function main() {
   })
   // The user wrote in a session on a closed task (a desk, outside the board): the task reopens first.
   userWrote = (sessionId) => {
+    handBacks.userWrote(sessionId)
     const entry = ledger.get(sessionId)
     if (!entry?.taskId) return
     void taskCommands?.reopenByWriting(spaces.resolve(entry.spaceId).id, entry.taskId)
@@ -1383,6 +1423,8 @@ const UNROUTED_TICK_MS = 60_000
 // Between two workers resumed after a restart: each one's start (agent CLI, MCP servers) settles first.
 // How often the task runner looks for plan steps that are ready, besides after every turn.
 const RUNNER_TICK_MS = 60_000
+/** Fine enough for the settle of a few seconds; a tick without unread hand-backs does nothing. */
+const HAND_BACK_TICK_MS = 2_000
 // How often the next-step check looks at sessions it put off (an answer not seen yet, a pane still open).
 const NEXT_STEP_TICK_MS = 10_000
 // Run records: a sync writes only what changed; the first waits for the sessions a restart brings back.

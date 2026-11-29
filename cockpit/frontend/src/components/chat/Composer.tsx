@@ -274,7 +274,7 @@ interface Attachment {
 }
 
 export function Composer({
-  sessionId, running, status, chat, onUse, onSend, onStop, onSetMode, onStopAgent, session, onSetModel,
+  sessionId, running, status, chat, onUse, onSend, onStop, onSetMode, onStopAgent, session, onSetModel, onDraft, note,
 }: {
   sessionId: string;
   running: boolean;
@@ -289,6 +289,10 @@ export function Composer({
   onStopAgent: (taskId: string) => void;
   session: ProjectSession | null;
   onSetModel: (model: string) => boolean;
+  /** The box holds something not sent yet, or no longer does. */
+  onDraft?: (holds: boolean) => void;
+  /** What goes along with the next message, under the box. */
+  note?: string | null;
 }) {
   const compact = useCompactLayout();
   const [draft, setDraft] = useState(() => readDraft(sessionId));
@@ -309,6 +313,8 @@ export function Composer({
     const open = previews.current;
     return () => { open.forEach((preview) => URL.revokeObjectURL(preview)); open.clear(); };
   }, []);
+  const holds = !!draft.trim() || attachments.length > 0;
+  useEffect(() => { onDraft?.(holds); }, [holds, onDraft]);
   // The field grows with its text; the stylesheet's max-height bounds it.
   useLayoutEffect(() => {
     const element = input.current;
@@ -504,6 +510,7 @@ export function Composer({
           </ChipMenu>
           <BackgroundChip chat={chat} onStop={onStopAgent} />
           <div role="status" className={cn('min-w-0 flex-1 truncate px-1', compact ? 'text-left text-foreground' : 'text-right text-muted-foreground')}>{status}</div>
+          {note && <span className={cn('truncate text-muted-foreground', compact && 'sr-only')}>{note}</span>}
           {compact && <ContextChip chat={chat} session={session} onSetModel={onSetModel} />}
           {running && (
             <button type="button" aria-label="Stop" onClick={onStop} className={cn(iconButton, 'border border-border hover:bg-muted')}>

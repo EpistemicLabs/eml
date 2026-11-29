@@ -2,6 +2,7 @@
 // the connection, and the events waiting for the next animation frame.
 import { useSyncExternalStore } from 'react';
 
+import type { HandBackCard } from './HandBackCards';
 import { EMPTY_CHAT, reduceChat, type ChatEvent, type ChatState, type ToolServer, type ToolServerSignIn } from './chat-state';
 
 export type Connection = 'connecting' | 'open' | 'closed' | 'superseded';
@@ -22,6 +23,8 @@ export interface ChatSnapshot {
   toolServerSignIns: Record<string, ToolServerSignIn>;
   /** What the session may not use, as the host last said; null until it did. */
   limits: SessionLimits | null;
+  /** What its task's steps handed back and its agent has not read. */
+  handBacks: readonly HandBackCard[];
 }
 
 /** A session's limits: tools it may not use, MCP servers it is held to, and whether the user can lift them here. */
@@ -42,7 +45,7 @@ interface SessionStore {
   listeners: Set<() => void>;
 }
 
-const INITIAL: ChatSnapshot = { chat: EMPTY_CHAT, connection: 'connecting', switching: null, problem: null, terminalBusy: null, toolServers: null, toolServersError: null, toolServerSignIns: {}, limits: null };
+const INITIAL: ChatSnapshot = { chat: EMPTY_CHAT, connection: 'connecting', switching: null, problem: null, terminalBusy: null, toolServers: null, toolServersError: null, toolServerSignIns: {}, limits: null, handBacks: [] };
 // requestAnimationFrame stops in a hidden tab; the events must still arrive.
 const HIDDEN_FLUSH_MS = 250;
 
@@ -119,6 +122,10 @@ export function setSwitching(sessionId: string, switching: string | null): void 
 
 export function setLimits(sessionId: string, limits: SessionLimits): void {
   publish(storeOf(sessionId), { limits });
+}
+
+export function setHandBacks(sessionId: string, handBacks: readonly HandBackCard[]): void {
+  publish(storeOf(sessionId), { handBacks });
 }
 
 export function setToolServers(sessionId: string, toolServers: ToolServer[], toolServersError: string | null): void {

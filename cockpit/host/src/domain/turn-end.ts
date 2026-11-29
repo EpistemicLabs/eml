@@ -37,6 +37,21 @@ export interface Check {
   why: string
 }
 
+/** What a step has for its main task's agent (domain/hand-back.ts), one line each. */
+export type ForParentKind = 'fact' | 'proposal' | 'open_point' | 'question'
+export const FOR_PARENT_KINDS: readonly ForParentKind[] = ['fact', 'proposal', 'open_point', 'question']
+export const FOR_PARENT_MAX = 5
+export const FOR_PARENT_TEXT_MAX = 200
+
+export interface ForParent {
+  kind: ForParentKind
+  text: string
+  /** Where it is: an id, a link, a path. */
+  ref?: string
+  /** A question the step cannot go on without: it waits on the main task's agent. */
+  blocks_me?: boolean
+}
+
 export interface EndTurn {
   /** Where the task stands now, one sentence (shown under the task's name in every list). */
   result: string
@@ -48,6 +63,8 @@ export interface EndTurn {
   questions?: string[]
   /** Set when the agent could not do it: what went wrong, one sentence. */
   failed?: string
+  /** For the main task's agent: only a step has one. */
+  for_parent?: ForParent[]
   /** For whoever picks the task up next; journal only, never the chat. */
   checked?: string
   claimed?: string
@@ -69,7 +86,18 @@ export interface TurnContext {
    * them, which counts in place of a check; while any is open a review it asks is held back.
    */
   steps?: { open: number; covered: boolean }
+  /**
+   * The task is a step of this main task. `answers`: the main task has an agent or an open session that can answer a
+   * question; without one, a question that blocks the step is its owner's.
+   */
+  parent?: { id: string; answers: boolean }
 }
+
+/** Whom a step's wait on its main task's agent names: an outside wait, so it is nobody's Inbox row. */
+export const MAIN_TASK = 'main task'
+
+/** The questions a step cannot go on without, for its main task's agent. */
+export const blockingQuestions = (call: Pick<EndTurn, 'for_parent'>): ForParent[] => (call.for_parent ?? []).filter((i) => i.kind === 'question' && i.blocks_me)
 
 /** Every open step of the task is covered: it waits on them, and that brings it back up as a check would. */
 export const waitsOnSteps = (ctx: Pick<TurnContext, 'steps'>): boolean => (ctx.steps?.open ?? 0) > 0 && ctx.steps!.covered === true
@@ -120,6 +148,7 @@ export const HANDOFF_LABELS = {
   check: 'Check',
   next: 'Next',
   questions: 'Questions',
+  forParent: 'For the main task',
 } as const
 
 // ── Who ──────────────────────────────────────────────────────────────────────
@@ -176,6 +205,8 @@ export const END_TURN_INPUT = {
   checked: z.string().optional(),
   claimed: z.string().optional(),
   decided: z.string().optional(),
+  // Only for a step; its start context says how (FOR_PARENT_RULES).
+  for_parent: z.array(z.object({ kind: z.string().optional(), text: z.string().optional(), ref: z.string().optional(), blocks_me: z.boolean().optional() })).optional(),
 }
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
@@ -238,6 +269,18 @@ export function readEndTurn(raw: unknown): { ok: true; call: EndTurn } | { ok: f
     const value = text(input[key])
     if (value) call[key] = value
   }
+  const items: ForParent[] = []
+  for (const raw of Array.isArray(input.for_parent) ? input.for_parent : []) {
+    const item = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+    const [itemKind, line, ref] = [text(item.kind).toLowerCase(), oneLine(text(item.text)), text(item.ref)]
+    if (!itemKind && !line) continue
+    if (!(FOR_PARENT_KINDS as readonly string[]).includes(itemKind)) return refused(`for_parent kind "${itemKind}" is none of ${FOR_PARENT_KINDS.join(', ')}.`)
+    if (!line) return refused('a for_parent item has no text.')
+    if (line.length > FOR_PARENT_TEXT_MAX) return refused(`a for_parent text has ${line.length} characters; keep it to one line of at most ${FOR_PARENT_TEXT_MAX} and put the rest in the step's task.`)
+    items.push({ kind: itemKind as ForParentKind, text: line, ...(ref ? { ref: oneLine(ref) } : {}), ...(itemKind === 'question' && item.blocks_me === true ? { blocks_me: true } : {}) })
+  }
+  if (items.length > FOR_PARENT_MAX) return refused(`for_parent has ${items.length} items; pass at most ${FOR_PARENT_MAX}.`)
+  if (items.length > 0) call.for_parent = items
   return { ok: true, call }
 }
 
@@ -313,6 +356,15 @@ export function deriveTurn(call: EndTurn, ctx: TurnContext): DerivedTurn {
     const kind = ctx.checkpoint === 'before' ? 'go' : 'question'
     return { status: 'question', wait: wait(ctx.owner, kind, call.questions.map(shortQuestion).join(' · ')), wake }
   }
+  // A question the step cannot go on without is its main task's agent's, and the step waits on it. With nobody there to
+  // answer it, it is the owner's. An ask for the owner in the same call is theirs all the same.
+  const blocking = ctx.parent ? blockingQuestions(call) : []
+  if (blocking.length > 0 && !(ask && whoOf(ask.who, ctx).kind === 'owner')) {
+    const why = blocking.map((q) => shortQuestion(q.text)).join(' · ')
+    return ctx.parent!.answers
+      ? { status: 'done', wait: wait(MAIN_TASK, 'outside', why), wake }
+      : { status: 'question', wait: wait(ctx.owner, 'question', why), wake }
+  }
   if (ask) {
     const who = whoOf(ask.who, ctx)
     if (who.kind === 'owner') {
@@ -335,13 +387,15 @@ export function deriveTurn(call: EndTurn, ctx: TurnContext): DerivedTurn {
  * a next run (when): the owner sees theirs in the Inbox, nothing else brings a wait on someone else back up.
  * `nextRun`: the task has a next run from its schedule once the call is applied (a wake-up the call kept counts).
  */
-export function missingOf(call: EndTurn | null, facts: { taskOpen: boolean; ctx: Pick<TurnContext, 'owner' | 'agent' | 'members' | 'steps'>; nextRun?: boolean }): Array<'call' | 'next' | 'when'> {
+export function missingOf(call: EndTurn | null, facts: { taskOpen: boolean; ctx: Pick<TurnContext, 'owner' | 'agent' | 'members' | 'steps' | 'parent'>; nextRun?: boolean }): Array<'call' | 'next' | 'when'> {
   if (!call) return ['call']
   if (call.failed || call.questions?.length) return []
   const { ask, check } = askAndCheckOf(call, facts.ctx)
   // Covered open steps bring the task back when the last one closes (application/steps-done.ts), as a check would.
   const checks = (check !== undefined && check !== 'none') || facts.nextRun === true || waitsOnSteps(facts.ctx)
   if (ask && whoOf(ask.who, facts.ctx).kind === 'owner') return []
+  // The main task's agent answers it, and that brings the step back up.
+  if (facts.ctx.parent && blockingQuestions(call).length > 0) return []
   if (ask) return checks ? [] : ['when']
   return facts.taskOpen && !checks ? ['next'] : []
 }
@@ -549,6 +603,15 @@ export function turnEndRules(opts: { owner: string; agent?: string | null; tool:
   return ['## Ending a turn', ...lines, handles, ...(opts.zone ? [userZoneLine(opts.zone)] : [])].join('\n')
 }
 
+/** A step's slot for its main task, in its start context: a session that works on no step never reads it. */
+export const FOR_PARENT_RULES = [
+  '## For the main task',
+  `- ${END_TURN_TOOL} takes for_parent: what the main task's work should take from this step, at most ${FOR_PARENT_MAX} items { kind, text, ref?, blocks_me? }. kind: fact (what changed for the main task) · proposal (what its agent could do) · open_point (what you leave behind) · question (about the main task's work). text: one line of at most ${FOR_PARENT_TEXT_MAX} characters. ref: an id, a link or a path. The cockpit brings it to the main task's journal and its agent.`,
+  '- Ask the user only about this step\'s own goal or your own actions. Anything about the main task\'s goal or work goes in for_parent, never into questions.',
+  '- A question you cannot go on without gets blocks_me: true: the step waits on the main task\'s agent, who answers with a message here or asks the user. Put it nowhere else.',
+  '- The main task\'s agent decides what becomes of a proposal: do not change the main task\'s plan, journal or drafts yourself, and do not look for its session.',
+].join('\n')
+
 /** How finished work goes to its owner. The rules about closing a task say it in these words too. */
 export const FOR_REVIEW = 'hand the result over for review (an ask for the owner, kind review)'
 
@@ -670,6 +733,7 @@ export function handoffBlock(call: EndTurn, ctx: Pick<TurnContext, 'owner' | 'ag
     call.failed && `${L.failed}: ${oneLine(call.failed)}`,
     verified,
     call.decided && `${L.decided}: ${oneLine(call.decided)}`,
+    ...(call.for_parent ?? []).map((i) => `${L.forParent}: ${i.kind}${i.blocks_me ? ' (blocks the step)' : ''}: ${i.text}${i.ref ? ` (${i.ref})` : ''}`),
     askLine && `${L.ask}: ${askLine}`,
     checkLine && `${L.check}: ${checkLine}`,
     ...(call.questions?.length ? [`${L.questions}:`, ...call.questions.map((q) => `- [${ctx.owner}] ${oneLine(q)}`)] : []),

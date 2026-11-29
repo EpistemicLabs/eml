@@ -17,6 +17,7 @@ import { unattended, type SpawnRequest } from './domain/spawn-request.js'
 import { chatSessionShouldStop, IDLE_MS, sessionToStopForRoom } from './domain/session-lifecycle.js'
 import { ceilingNotice, heapCapEnv, type SessionLimits, type SessionMemory } from './domain/session-memory.js'
 import type { DeliveryOutcome } from './domain/session-delivery.js'
+import { HAND_BACK_ACTIONS, type HandBackAction, type HandBackCard } from './application/hand-backs.js'
 import { attentionAfterTurn, missingReply, shouldAskForStatus, stillRunning, type WorkerStatus } from './domain/session-attention.js'
 import { END_TURN_TOOL, LEGACY_STATUS_TOOL, reminder, type EndTurn, type EndTurnAccess, type Missing, type TurnContext, type WakeEdit } from './domain/turn-end.js'
 import type { WakeSettled } from './application/turn-wake.js'
@@ -213,6 +214,15 @@ export interface ChatContext {
   onHelpers?: (sessionId: string, helpers: number, workflows: WorkflowWait[]) => void
   /** The background shells the session started that run now; none: no longer. Display only, its turn ends as usual. */
   onCommands?: (sessionId: string, commands: RunningCommand[]) => void
+  /** The user's client says what it sees: a draft in its box, input in the pane; null when it is gone (application/hand-backs.ts). */
+  presence?: (sessionId: string, client: object, seen: { draft: boolean; input: boolean } | null) => void
+  /** The quiet cards of the session: what its task's steps handed back and nobody has read. */
+  handBacks?: {
+    cards(sessionId: string): HandBackCard[]
+    act(sessionId: string, action: HandBackAction, ids: string[]): Promise<void>
+    /** What goes with the prompt the session is given now, unseen in the chat. */
+    rideAlong(sessionId: string): string | null
+  }
   /** A turn finished with this text: the task router reads its end_turn call, else its handoff (application/task-router.ts). */
   turnDone?: (sessionId: string, text: string, turn: TurnEndFacts) => void
   /** Whether the session works on its own, by its task as the brain has it now (domain/session-attention.ts worksAlone). */
@@ -264,6 +274,9 @@ export interface ChatContext {
   modelsOffered?: (provider: ProviderId, models: ModelOption[]) => void
 }
 
+/** The most cards one action names. */
+const MAX_HAND_BACKS = 100
+
 type ClientMessage = {
   id?: unknown
   /** Settings › Preferences › Sessions: a plain new chat opens with the greeting (session-greeting.ts). */
@@ -296,6 +309,11 @@ type ClientMessage = {
   /** restart: the user lifts the session's limits first; forJob: its job's future runs too. */
   unlimited?: unknown
   forJob?: unknown
+  /** presence: the message box holds a draft; the pane had input since the last one. */
+  draft?: unknown
+  input?: unknown
+  /** hand_back: the cards `action` is for. */
+  ids?: unknown
 }
 
 function send(ws: WebSocket | null, message: Record<string, unknown>): void {
@@ -487,6 +505,20 @@ export class ChatBridge {
     }
   }
 
+  /** The session is in a turn, or a card of one is open. */
+  inTurn(sessionId: string): boolean {
+    const entry = this.entries.get(sessionId)
+    return entry !== undefined && (entry.active || entry.openRequests.size > 0)
+  }
+
+  /** Every client of the session shows these cards now; false when none has it open. */
+  showHandBacks(sessionId: string, cards: HandBackCard[]): boolean {
+    const entry = this.entries.get(sessionId)
+    if (!entry || entry.clients.size === 0) return false
+    for (const ws of entry.clients) send(ws, { type: 'hand_backs', cards })
+    return true
+  }
+
   /** Sessions whose process runs now. */
   runningCount(): number {
     let running = 0
@@ -573,6 +605,14 @@ export class ChatBridge {
           if (data.unlimited === true) this.lift(entry, data.forJob === true)
           void this.restart(entry).catch((error: Error) => this.emit(entry, { kind: 'error', message: error.message }))
         }
+        else if (data.type === 'presence') this.ctx.presence?.(entry.sessionId, ws, { draft: data.draft === true, input: data.input === true })
+        else if (data.type === 'hand_back') {
+          const action = HAND_BACK_ACTIONS.find((known) => known === data.action)
+          const ids = Array.isArray(data.ids) ? data.ids.filter((id): id is string => typeof id === 'string').slice(0, MAX_HAND_BACKS) : []
+          // What went wrong shows in the conversation; the card stays.
+          if (action) void this.ctx.handBacks?.act(entry.sessionId, action, ids).catch((error: Error) => this.emit(entry, { kind: 'error', message: error.message }))
+        }
+        else if (data.type === 'hand_backs') send(ws, { type: 'hand_backs', cards: this.ctx.handBacks?.cards(entry.sessionId) ?? [] })
         else if (data.type === 'tool_servers') void this.sendToolServers(entry, ws)
         else if (data.type === 'tool_server') void this.changeToolServer(entry, ws, text(data.name), text(data.action), text(data.code))
       } catch (error) {
@@ -584,6 +624,7 @@ export class ChatBridge {
 
     ws.on('close', () => {
       if (!sessionId) return
+      this.ctx.presence?.(sessionId, ws, null)
       const entry = this.entries.get(sessionId)
       // No abort: a reload must not cost the running turn or an open card (sweepIdle).
       if (entry?.clients.delete(ws)) entry.lastActivity = Date.now()
@@ -1008,7 +1049,9 @@ export class ChatBridge {
         entry.ceilingNote = null
         const lifted = entry.liftNote ? `The cockpit: ${entry.liftNote}` : null
         entry.liftNote = null
-        return [ceiling, lifted, name].filter(Boolean).join('\n\n') || null
+        // What its task's steps handed back goes with whatever it is asked next.
+        const handed = this.ctx.handBacks?.rideAlong(entry.sessionId) ?? null
+        return [ceiling, lifted, name, handed].filter(Boolean).join('\n\n') || null
       },
       endTurn: (call) => recordEndTurn({
         turnOf: () => this.turnOf(entry),

@@ -24,6 +24,7 @@ import { latestUserMessageId, wasAtBottom, editDiff, foldSummary, groupItems, ke
 import { useChatSession } from './chat-store';
 import { Composer, EffortPicker, ModelPicker } from './Composer';
 import { TARGET, TOOL_ICONS } from './tool-icons';
+import { HandBackCards, ridingNote } from './HandBackCards';
 import { LimitsBadge } from './LimitsBadge';
 import { RestartButton } from './RestartButton';
 import { ToolServersPanel } from './ToolServersPanel';
@@ -45,6 +46,9 @@ type QuestionItem = Extract<ChatItem, { type: 'question' }>;
 // Centered, as wide as one of two panes side by side on a large screen.
 const COLUMN = 'mx-auto w-full max-w-(--size-chat-column) px-3 md:px-4';
 /** A secondary action in a card: outline, the touch size on a phone. */
+/** The host is told of input at most this often: its window is a minute. */
+const PRESENCE_EVERY_MS = 5_000;
+
 const CARD_BUTTON = cn(buttonVariants({ variant: 'outline' }), 'max-md:min-h-(--target-touch)');
 
 const OUTCOME_LABEL: Record<RequestOutcome, string> = {
@@ -573,8 +577,8 @@ export function ChatPane({
    */
   composer?: React.ReactNode;
 }) {
-  const { chat, connection, switching, problem, terminalBusy, toolServers, toolServersError, toolServerSignIns } = useChatSession(sessionId);
-  const { start, send, interrupt, answer, setMode, setModel, setEffort, stopAgent, reconnect, takeOver, restart, askToolServers, changeToolServer, finishToolServerSignIn } = useChatSocket(paneId, projectId, sessionId, whenIdle, spaceId);
+  const { chat, connection, switching, problem, terminalBusy, toolServers, toolServersError, toolServerSignIns, handBacks } = useChatSession(sessionId);
+  const { start, send, interrupt, answer, setMode, setModel, setEffort, stopAgent, reconnect, takeOver, restart, askToolServers, changeToolServer, finishToolServerSignIn, presence, handBack } = useChatSocket(paneId, projectId, sessionId, whenIdle, spaceId);
   const pinRef = useRef<(() => void) | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [serversOpen, setServersOpen] = useState(false);
@@ -680,6 +684,17 @@ export function ChatPane({
     if (send(SORT_LATER_MESSAGE, [])) setSorts((prev) => ({ ...prev, [id]: 'Later.' }));
   }, [send]);
 
+  // The host holds a step's update back while someone types, scrolls or clicks here, or has a draft (host hand-backs.ts).
+  const draftRef = useRef(false);
+  const inputToldAt = useRef(0);
+  const onDraft = useCallback((holds: boolean) => { draftRef.current = holds; presence(holds, false); }, [presence]);
+  const onInput = useCallback(() => {
+    const now = Date.now();
+    if (now - inputToldAt.current < PRESENCE_EVERY_MS) return;
+    inputToldAt.current = now;
+    presence(draftRef.current, true);
+  }, [presence]);
+
   const onSend = useCallback((text: string, images: string[]) => {
     if (text.trim() === '/mcp' && images.length === 0) { setServersOpen(true); return true; }
     if (isPaneCommand(text, 'split') && images.length === 0) { setSplitFrom({}); return true; }
@@ -715,6 +730,10 @@ export function ChatPane({
   return (
     <div
       ref={rootRef}
+      onKeyDownCapture={onInput}
+      onPointerDownCapture={onInput}
+      onWheelCapture={onInput}
+      onTouchMoveCapture={onInput}
       className="chat-pane relative flex h-full min-h-0 flex-col"
       // --composer-gap above the keyboard; with it closed, partly into the home indicator's inset.
       style={compact ? ({ '--composer-bottom': 'max(var(--composer-gap), calc(var(--bottom-inset, 0px) - var(--composer-gap)))', '--composer-offset': 'calc(var(--composer-height, var(--composer-height-initial)) + var(--composer-bottom))' } as React.CSSProperties) : undefined}
@@ -811,6 +830,7 @@ export function ChatPane({
             onClose={() => setServersOpen(false)}
           />
         )}
+        <HandBackCards cards={handBacks} onAct={handBack} />
         {composer ?? (<>
         {terminalBusy ? (
           <div role="status" className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2">
@@ -834,6 +854,8 @@ export function ChatPane({
           onStopAgent={stopAgent}
           session={session}
           onSetModel={setModel}
+          onDraft={onDraft}
+          note={ridingNote(handBacks)}
         />
         )}
         {!compact && <SessionStatusBar

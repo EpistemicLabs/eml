@@ -75,6 +75,8 @@ export interface TaskRouterDeps {
   routed?(sessionId: string, at: string): void
   /** Where a session on a replaced task goes on (application/follow-replacement.ts); without it a replaced task is routed as closed. */
   follow?: Pick<FollowReplacement, 'follow' | 'handOver'>
+  /** What the step's turn has for its main task is recorded (application/hand-backs.ts); it throws when the brain does not answer, and the turn stays unrouted. */
+  handBack?(space: BrainSpace, brain: Pick<EmlApi, 'get' | 'post'>, sessionId: string, call: EndTurn, saidAt: string | null): Promise<void>
   log(line: string): void
   now?: () => Date
 }
@@ -225,7 +227,7 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
         if (!handoff) return null
       }
       // The checkpoint is the task's as it is now.
-      const ctx = turnContextOf({ ...who, checkpoint: task.properties?.checkpoint })
+      const ctx: TurnContext = { ...turnContextOf({ ...who, checkpoint: task.properties?.checkpoint }), ...(who.parent ? { parent: who.parent } : {}) }
       waiting = decideWaiting({ call, handoff, attention, ctx, sessionId, now: now() })
       const kept = waits.filter((w) => (w.session_id ?? w.id) === sessionId || stillThere(w))
       after = waiting ? withSessionWait(kept, waiting) : withoutSession(kept, sessionId)
@@ -256,6 +258,7 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
       // No one place to go on: the replaced task is routed as any closed one.
       return route(sessionId, message, call, unsaid, callCtx, saidAt, true)
     }
+    if (call) await deps.handBack?.(space, brain, sessionId, call, saidAt)
     lastRouted.set(sessionId, key)
 
     if (closed) {
