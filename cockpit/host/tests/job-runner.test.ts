@@ -705,6 +705,26 @@ describe('deriving what is due', () => {
       expect(world.alerts.filter((line) => line.includes('1 more run.'))).toHaveLength(1)
     })
 
+    it('used up by a time that is then skipped for the missing OK, while its wake-up goes on: one is left again', async () => {
+      world.task('both', { ...HOURLY, at: '2026-11-09T01:00:00.000Z', why: 'Check the reply.' })
+      await runner.tick()
+      world.room = false
+      world.now = Date.parse('2026-11-09T01:00:10Z')
+      await runner.tick()
+      world.store.put({ ...withRunsLeft(world.store.get('both')!, 0), pendingApproval: true })
+      world.room = true
+      world.now = Date.parse('2026-11-09T01:10:10Z')
+      await runner.tick()
+      expect(runs('both').map((r) => r.status)).toEqual(['started', 'skipped'])
+      expect(runsLeft(world.store.get('both'))).toBe(1)
+      world.statuses.set(world.started[0].sessionId, 'done')
+      world.now += MIN
+      await runner.tick()
+      expect(world.scheduleOf('both')).toMatchObject(HOURLY)
+      expect(world.edits.map((e) => e.text)).not.toContain('Its repeating times ended after the runs they were set to have.')
+      expect(world.alerts.filter((line) => line.includes('1 more run.'))).toHaveLength(1)
+    })
+
     it('used up, and a run of the wake-up alone is taken back: nothing is left again', async () => {
       world.task('routine', { ...HOURLY, at: '2026-11-09T00:30:00.000Z', why: 'Look again.' })
       limit('routine', 2, 2)

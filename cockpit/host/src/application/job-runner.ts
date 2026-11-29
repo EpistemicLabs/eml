@@ -834,6 +834,8 @@ export class JobRunner {
         this.deps.log(`[jobs] ${tagOf(record.id)}: a time due ${run.dueAt} is skipped, ${HELD_FOR_OK}`)
         return 'skipped'
       }
+      // The skipped time gives back what it used of a run limit, as in drop.
+      this.setLeft(record.id, this.leftWithout(this.current(run)))
       this.update(run, { fired: rest })
       this.deps.log(`[jobs] ${tagOf(record.id)}: run ${run.number} goes on for its wake-up alone; its repeating time is skipped, ${HELD_FOR_OK}`)
       run = this.current(run)
