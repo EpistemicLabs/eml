@@ -26,7 +26,8 @@ import type { TaskStateMigration } from './application/task-state-migration.js'
  *                                                     (no_session) without a desk when the task has no session to take over
  *   POST /api/v1/tasks/<id>/review                  { opId, spaceId }: Looks good, done; on a task whose schedule is on it approves
  *                                                     that run and the task stays open
- *   POST /api/v1/tasks/<id>/snooze                  { opId, spaceId, key, until }
+ *   POST /api/v1/tasks/<id>/snooze                  { opId, spaceId, key, until, waitId? }: waitId parks that wait only;
+ *                                                     refused (unknown_wait) when the task does not wait on it any more
  *   POST /api/v1/tasks/<id>/close                   { opId, spaceId }: drop a task that is not needed; refused (scheduled) while it
  *                                                     has repeating times. A wake-up alone ends with it
  *   POST /api/v1/tasks/<id>/end-schedule            { opId, spaceId }: End schedule and close: the owner clears the task's schedule
@@ -448,7 +449,8 @@ export async function handleTasksApi(
       } else {
         const key = str(body.key), until = str(body.until)
         if (!key || !until) { refuse(json, res, 'invalid', 'key and until are required'); return true }
-        input = { ...base, kind: 'snooze', taskId, snooze: { key, until } }
+        const waitId = str(body.waitId)
+        input = { ...base, kind: 'snooze', taskId, snooze: { key, until }, ...(waitId ? { waitId } : {}) }
       }
     }
     answer(json, res, await deps.commands.submit(input))

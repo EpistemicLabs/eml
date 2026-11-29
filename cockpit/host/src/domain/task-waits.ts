@@ -123,9 +123,12 @@ export function reviewsOn(waits: readonly Wait[], who: string | undefined): Wait
 const datedSince = (since: unknown): string | undefined =>
   typeof since === 'string' && /^\d{4}-\d{2}-\d{2}/.test(since) && !Number.isNaN(Date.parse(since)) ? since : undefined
 
+/** Whether `ref` names this wait. */
+export const isWaitOf = (w: WaitRef, ref: WaitRef): boolean => w.id === ref.id && datedSince(w.since) === datedSince(ref.since)
+
 /** The waits without those `refs` name. */
 export function withoutWaits(waits: readonly Wait[], refs: readonly WaitRef[]): Wait[] {
-  return waits.filter((w) => !refs.some((r) => r.id === w.id && (r.since ?? '') === (w.since ?? '')))
+  return waits.filter((w) => !refs.some((r) => isWaitOf(w, r)))
 }
 
 /** The waits without the reviews on `who` (reviewsOn). */

@@ -303,7 +303,7 @@ describe('the task board', () => {
 
   it('brings a parked item back from the Parked fold, and says when one with a date comes back', async () => {
     const snoozed = [
-      { key: 'task:asked@x', kind: 'question', space: 'main', title: 'acme-cancellation-rescue', text: '', since: iso(5), taskId: 'asked', until: 'open' },
+      { key: 'task:asked@x', kind: 'question', space: 'main', title: 'acme-cancellation-rescue', text: '', since: iso(5), taskId: 'asked', waitId: 's1', until: 'open' },
       { key: 'task:other@y', kind: 'review', space: 'main', title: 'other-task', text: '', since: iso(5), taskId: 'other', until: iso(-600) },
     ];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -319,7 +319,7 @@ describe('the task board', () => {
     expect(screen.getByText('no date')).toBeTruthy();
     expect(screen.getByText(/^back /)).toBeTruthy();
     fireEvent.click(screen.getAllByRole('button', { name: 'Bring back now' })[0]);
-    await waitFor(() => expect(posts[0]?.body).toMatchObject({ key: 'task:asked@x', until: 'now' }));
+    await waitFor(() => expect(posts[0]?.body).toMatchObject({ key: 'task:asked@x', waitId: 's1', until: 'now' }));
   });
 
   it('parks an Inbox item until tomorrow 09:00, or with no date', async () => {

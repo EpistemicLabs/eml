@@ -267,6 +267,68 @@ describe('looks good, snooze, close', () => {
     expect(await w.commands.submit({ opId: 'op-none', kind: 'snooze', spaceId: 'main', taskId: 't1', snooze: { key: 'task:t1@2001-01-01', until: 'open' } })).toEqual({ ok: false, refusal: 'unknown_task' })
   })
 
+  describe('parking names one wait by its id', () => {
+    const asked = (id: string, patch: Record<string, unknown> = {}) => ({ id, who: 'lasse', kind: 'question', why: `${id}?`, session_id: id, ...patch })
+    const DATED = '2026-11-19T09:00:00.000Z'
+    const parking = (waits: unknown[]) => {
+      const w = world([owned('t1', { waits }, 'active')])
+      const park = (opId: string, since: string, until: string, waitId?: string) =>
+        w.commands.submit({ opId, kind: 'snooze', spaceId: 'main', taskId: 't1', snooze: { key: `task:t1@${since}`, until }, ...(waitId ? { waitId } : {}) })
+      const until = () => (w.byId.get('t1')!.properties.waits as Array<{ id: string; snoozed_until?: string }>).map((x) => [x.id, x.snoozed_until])
+      return { w, park, until }
+    }
+
+    it('parks, brings back and undoes only the wait it names, also without a since', async () => {
+      const { w, park, until } = parking([asked('a'), asked('b'), asked('c', { since: DATED })])
+      await park('op-1', '', 'open', 'a')
+      expect(until()).toEqual([['a', 'open'], ['b', undefined], ['c', undefined]])
+      await park('op-2', '', 'open', 'b')
+      expect(await w.commands.undo('op-2')).toEqual({ ok: true })
+      expect(until()).toEqual([['a', 'open'], ['b', undefined], ['c', undefined]])
+      await park('op-3', '', 'now', 'a')
+      expect(until()).toEqual([['a', undefined], ['b', undefined], ['c', undefined]])
+    })
+
+    it('undo takes back the park of a wait whose since is no date, which the write leaves out', async () => {
+      const { w, park, until } = parking([asked('a', { since: 'soon' })])
+      await park('op-1', 'soon', 'open', 'a')
+      expect(until()).toEqual([['a', 'open']])
+      expect(await w.commands.undo('op-1')).toEqual({ ok: true })
+      expect(until()).toEqual([['a', undefined]])
+    })
+
+    it('undo puts back what was parked before: after Bring back now, and after parking the whole task', async () => {
+      const { w, park, until } = parking([asked('a', { since: DATED, snoozed_until: 'open' }), asked('b', { since: DATED })])
+      await park('op-back', DATED, 'now', 'a')
+      expect(await w.commands.undo('op-back')).toEqual({ ok: true })
+      expect(until()).toEqual([['a', 'open'], ['b', undefined]])
+      await park('op-all', '', '2026-11-21T01:00:00Z')
+      expect(until()).toEqual([['a', '2026-11-21T01:00:00Z'], ['b', '2026-11-21T01:00:00Z']])
+      expect(await w.commands.undo('op-all')).toEqual({ ok: true })
+      expect(until()).toEqual([['a', 'open'], ['b', undefined]])
+    })
+
+    it('leaves the session\'s next wait alone: park and undo are refused once the wait was replaced', async () => {
+      const { w, park, until } = parking([asked('a', { since: DATED, snoozed_until: 'open' })])
+      await park('op-back', DATED, 'now', 'a')
+      w.byId.get('t1')!.properties.waits = [asked('a', { since: '2026-11-19T09:59:00.000Z' })]
+      expect(await w.commands.undo('op-back')).toEqual({ ok: false, refusal: 'unknown_wait' })
+      expect(await park('op-stale', DATED, 'open', 'a')).toEqual({ ok: false, refusal: 'unknown_wait' })
+      expect(until()).toEqual([['a', undefined]])
+    })
+
+    it('undo that cannot be written is refused and can be tried again', async () => {
+      const { w, park, until } = parking([asked('a', { since: DATED })])
+      await park('op-1', DATED, 'open', 'a')
+      const { brain } = w.deps
+      w.deps.brain = () => ({ ...brain({} as never)!, post: async () => { throw new Error('down') } }) as never
+      expect(await w.commands.undo('op-1')).toEqual({ ok: false, refusal: 'no_brain' })
+      w.deps.brain = brain
+      expect(await w.commands.undo('op-1')).toEqual({ ok: true })
+      expect(until()).toEqual([['a', undefined]])
+    })
+  })
+
   it('close drops a task not needed after the window; undo inside it leaves the task as it was', async () => {
     const w = world([owned('t1', { delegate: 'atlas' }, 'active'), owned('t2')])
     await w.commands.submit({ opId: 'op-c1', kind: 'close', spaceId: 'main', taskId: 't1' })
