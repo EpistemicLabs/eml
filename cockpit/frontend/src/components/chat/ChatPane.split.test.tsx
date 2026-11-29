@@ -13,6 +13,7 @@ const panes = vi.hoisted(() => ({
   removePane: vi.fn(),
   getDeskOfPane: vi.fn(() => undefined),
 }));
+const presence = vi.hoisted(() => vi.fn());
 const split = vi.hoisted(() => ({ result: null as Record<string, unknown> | null, undoSplit: vi.fn(async () => ({ ok: true })) }));
 
 vi.mock('@/stores/usePaneStore', () => panes);
@@ -23,7 +24,7 @@ vi.mock('@/hooks/useCompactLayout', () => ({ useCompactLayout: () => false }));
 vi.mock('@/components/main-content/view/subcomponents/SessionStatusBar', () => ({ default: () => null }));
 vi.mock('./useChatSocket', () => {
   const noop = () => {};
-  return { useChatSocket: () => ({ start: noop, send: () => true, interrupt: noop, answer: noop, setMode: () => true, setModel: () => true, setEffort: noop, stopAgent: noop, reconnect: noop, takeOver: noop, restart: noop, askToolServers: noop, changeToolServer: noop, finishToolServerSignIn: noop }) };
+  return { useChatSocket: () => ({ start: noop, send: () => true, interrupt: noop, answer: noop, setMode: () => true, setModel: () => true, setEffort: noop, stopAgent: noop, reconnect: noop, takeOver: noop, restart: noop, askToolServers: noop, changeToolServer: noop, finishToolServerSignIn: noop, presence: presence, handBack: noop }) };
 });
 vi.mock('./Composer', () => ({
   Composer: ({ onSend }: { onSend: (text: string, images: string[]) => boolean }) => <button type="button" onClick={() => onSend('/split', [])}>Split command</button>,
@@ -90,4 +91,20 @@ describe('a split in the chat pane', () => {
     expect(panes.paneHoldingSession).toHaveBeenCalledWith('s-new');
     expect(panes.removePane).toHaveBeenCalledWith('pane-new');
   });
+});
+
+it('tells the host of input in the pane, at most every five seconds', () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+  const { container } = render(<QueryClientProvider client={new QueryClient()}><ChatPane paneId="p1" projectId="proj" sessionId="s-input" session={null} isActive /></QueryClientProvider>);
+  const pane = container.querySelector('.chat-pane')!;
+  fireEvent.keyDown(pane);
+  now.mockReturnValue(1_004_000);
+  fireEvent.wheel(pane);
+  expect(presence.mock.calls).toEqual([[false, true]]);
+  for (const [at, input] of [[1_006_000, fireEvent.wheel], [1_012_000, fireEvent.pointerDown], [1_018_000, fireEvent.touchMove]] as const) {
+    now.mockReturnValue(at);
+    input(pane);
+  }
+  expect(presence).toHaveBeenCalledTimes(4);
+  now.mockRestore();
 });

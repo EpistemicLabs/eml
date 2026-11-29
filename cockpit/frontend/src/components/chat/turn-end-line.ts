@@ -19,6 +19,8 @@ export interface EndTurnCall {
   next: { who: string; what: string; when: string | null } | null;
   questions: string[];
   failed: string | null;
+  /** The step's question its main task's agent has to answer, as the host recorded it; `owner`: nobody there could, so it is the owner's. */
+  onMainTask: { text: string; owner: boolean } | null;
   /** The instant the host saved the check for, from the tool's answer (host domain/turn-end.ts savedAs); null when it names none. */
   savedAt: string | null;
 }
@@ -70,6 +72,9 @@ export function turnEndOfTool(tool: { name: string; input: Record<string, unknow
   const kind = said(asked?.kind).toLowerCase();
   const check = tool.input.check;
   const checkFields = check && typeof check === 'object' ? (check as Record<string, unknown>) : null;
+  const items = Array.isArray(tool.input.for_parent) ? (tool.input.for_parent as Array<Record<string, unknown> | null>) : [];
+  const blocking = items.find((item) => item?.kind === 'question' && item.blocks_me === true);
+  const recorded = tool.output ?? '';
   return {
     kind: 'end_turn',
     result: said(tool.input.result),
@@ -78,6 +83,7 @@ export function turnEndOfTool(tool: { name: string; input: Record<string, unknow
     next: step && who ? { who, what: said(step.what), when: said(step.when) || null } : null,
     questions: Array.isArray(questions) ? questions.map(said).filter(Boolean) : [],
     failed: said(tool.input.failed) || null,
+    onMainTask: blocking && (recorded.includes('waiting on main task') || recorded.includes('question for')) ? { text: said(blocking.text), owner: !recorded.includes('waiting on main task') } : null,
     savedAt: SAVED_AT.exec(tool.output ?? '')?.[1] ?? null,
   };
 }
@@ -135,6 +141,7 @@ export function turnEndLine(call: TurnEndCall, ctx: TurnEndContext): TurnEndLine
   if (call.kind === 'session_status') return { label: LEGACY_LABEL[call.status] ?? call.status, detail: call.reason };
   if (call.failed) return { label: 'Failed', detail: call.failed };
   if (call.questions.length > 0) return { label: 'Inbox', detail: `${call.questions.length} question${call.questions.length === 1 ? '' : 's'}` };
+  if (call.onMainTask) return call.onMainTask.owner ? { label: 'Inbox', detail: '1 question' } : { label: 'Waiting on main task', detail: call.onMainTask.text };
   const result = call.result || null;
   const { ask, when } = askAndCheck(call, ctx);
   const at = checkTime(when, call, ctx.now, ctx.zone ?? userTimeZone());

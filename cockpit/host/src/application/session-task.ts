@@ -4,11 +4,13 @@ import { brainIdFromProjectId } from '../project-registry.js'
 import type { SessionLedger } from '../session-ledger.js'
 import { LEAD_HANDOFF } from '../domain/project-lead.js'
 import { MAX_RUNNING } from '../domain/runner-gate.js'
-import { parentOf } from '../domain/task-relations.js'
+import { childrenOf, parentOf } from '../domain/task-relations.js'
 import { workerDelegation, type WorkerTaskHolds } from './worker-task.js'
 import { ownersFor, projectScope, type OwnedTask } from '../domain/task-owner.js'
 import { DISPLAY_TITLE_MAX, displayTitleOf, kebabTitle, PLACEHOLDER_TITLE } from '../domain/task-title.js'
-import { BEFORE_IDLE_STOP, COCKPIT_ROUTES, END_SCHEDULE_FIRST, FOR_REVIEW, STEPS_COVER, STEPS_HOLD_REVIEW, NEW_WORK_AT_STOP, turnEndRules, untilDoneRules, userZoneLine, type EndTurnAccess } from '../domain/turn-end.js'
+import { headline, type HandBack } from '../domain/hand-back.js'
+import { waitsOf } from '../domain/task-waits.js'
+import { BEFORE_IDLE_STOP, FOR_PARENT_RULES, MAIN_TASK, COCKPIT_ROUTES, END_SCHEDULE_FIRST, FOR_REVIEW, STEPS_COVER, STEPS_HOLD_REVIEW, NEW_WORK_AT_STOP, turnEndRules, untilDoneRules, userZoneLine, type EndTurnAccess } from '../domain/turn-end.js'
 
 /**
  * Task system, phase 1 (note task-system-phase-1-build-plan): every session
@@ -48,6 +50,8 @@ export interface SessionTaskDeps {
    */
   workerDelegate?(spaceId: string | null): string | null
   workerHolds?: Pick<WorkerTaskHolds, 'start'>
+  /** The unread hand-backs of the task's steps, for the session that reads them now (application/hand-backs.ts forContext). */
+  handBacks?(sessionId: string, taskId: string): HandBack[]
   now?: () => Date
 }
 
@@ -56,7 +60,7 @@ interface Task {
   title: string | null
   content: string
   status: string
-  properties?: { stage?: string; checkpoint?: string; depends_on?: string[]; goal?: string; delegate?: string; display_title?: string }
+  properties?: { stage?: string; checkpoint?: string; depends_on?: string[]; goal?: string; delegate?: string; display_title?: string; outcome?: string; waits?: unknown; waiting_on?: unknown }
   relations?: Array<{ relation: string; source_id: string; target_id: string }>
 }
 
@@ -86,6 +90,36 @@ export const placeholderTitle = (sessionId: string, now: Date) =>
 
 export { displayTitleOf, kebabTitle }
 
+/** How many steps a main task's start context lists; open ones come first. */
+const STEPS_LISTED = 30
+
+/**
+ * The steps of a main task, as they are now: unread hand-backs first, then the steps that wait on its agent, the open
+ * ones and the closed ones with their outcome.
+ */
+export function stepsContext(steps: readonly Task[], unread: readonly HandBack[]): string[] {
+  if (steps.length === 0 && unread.length === 0) return []
+  const isOpen = (s: Task) => s.status === 'planned' || s.status === 'active'
+  const onMe = (s: Task) => isOpen(s) && waitsOf(s.properties).find((w) => w.who === MAIN_TASK)
+  const rank = (s: Task) => (onMe(s) ? 0 : isOpen(s) ? 1 : 2)
+  const line = (s: Task) => {
+    const wait = onMe(s)
+    const other = waitsOf(s.properties)[0]
+    const state = wait ? `waits on you: ${wait.why ?? ''}`
+      : isOpen(s) ? (other ? `${s.status}, waits on ${other.who}: ${other.why ?? ''}` : `${s.status}${s.properties?.delegate ? `, ${s.properties.delegate} works on it` : ''}`)
+        : `${s.status === 'resolved' ? 'done' : s.status === 'invalidated' ? 'dropped' : 'replaced'}${s.properties?.outcome ? `: ${s.properties.outcome}` : ''}`
+    return `- ${s.properties?.display_title ?? s.title ?? s.id} (${s.id}): ${state}`
+  }
+  const sorted = [...steps].sort((a, b) => rank(a) - rank(b))
+  return [
+    '',
+    '## Steps',
+    ...(unread.length > 0 ? ['Unread hand-backs; the cockpit brings them in full with your next message:', ...unread.map((r) => `- hand-back ${r.id} from ${r.stepName} (${r.stepId}): ${headline(r)}`), ''] : []),
+    ...sorted.slice(0, STEPS_LISTED).map(line),
+    ...(sorted.length > STEPS_LISTED ? [`- and ${sorted.length - STEPS_LISTED} more`] : []),
+  ]
+}
+
 /** Who ends the turns of this session: the user's handle, the agent's, whether and how it has the end_turn tool, and the user's time zone. */
 export interface TurnParty {
   owner: string
@@ -99,7 +133,7 @@ export interface TurnParty {
  * `unattended`: a worker, with nobody to offer a split to. What a task handed to an agent does until it
  * is done goes by the task's delegate, whoever started the session.
  */
-export function taskContext(task: Task, placeholder: boolean, turn: TurnParty, unattended = false, parent: Parent | null = null): string {
+export function taskContext(task: Task, placeholder: boolean, turn: TurnParty, unattended = false, parent: Parent | null = null, steps: string[] = []): string {
   const state = [task.status, task.properties?.stage, task.properties?.checkpoint ? `checkpoint ${task.properties.checkpoint}` : null, task.properties?.delegate ? `delegate ${task.properties.delegate}` : null].filter(Boolean).join(' · ')
   return [
     '# Your task (cockpit task system)',
@@ -111,6 +145,7 @@ export function taskContext(task: Task, placeholder: boolean, turn: TurnParty, u
       ? `Goal: ${task.properties.goal}`
       : 'Goal: not set yet. Propose one checkable sentence for when this task is done and set it (eml_track_task goal).',
     ...(parent ? [`Step of **${parent.properties?.display_title ?? parent.title ?? parent.id}** (${parent.id}).${parent.properties?.goal ? ` Parent goal: ${parent.properties.goal}` : ''}`] : []),
+    ...steps,
     ...(task.properties?.display_title && !placeholder ? [] : [
       'Name: as soon as the goal is clear, give the task the name people read in their lists with eml_track_task display_title: verb + object + scope, about 60 characters, the customer or product named, the distinguishing words first (e.g. "Fix missing stock answers in Acme\'s chat assistant", not "acme-stock" or "Session 23 Nov").',
     ]),
@@ -142,6 +177,8 @@ export function taskContext(task: Task, placeholder: boolean, turn: TurnParty, u
     ...(unattended ? [WORKER_NEW_WORK_RULE] : []),
     '',
     ...SPLIT_RULES,
+    // Only a step hands back to a main task; a session without end_turn has nothing to say it with.
+    ...(parent && turn.tool !== false ? ['', FOR_PARENT_RULES] : []),
     ...(task.properties?.delegate ? ['', untilDoneRules(task.properties.checkpoint)] : []),
     // A session without end_turn (Claude Code in the terminal fallback) has no turn routing: only the time zone.
     ...(turn.tool !== false ? ['', turnEndRules({ ...turn, tool: turn.tool })] : turn.zone ? ['', userZoneLine(turn.zone)] : []),
@@ -266,9 +303,12 @@ export function createSessionTask(deps: SessionTaskDeps): SessionTask {
       // A step reads its parent's name and goal; a parent it cannot read is left out.
       const parentId = parentOf(task)
       const parent = parentId ? await (t.brain.get(`/engram/${parentId}`) as Promise<Task>).catch(() => null) : null
+      // Its steps, live; one that cannot be read is left out.
+      const steps = (await Promise.all(childrenOf(task).map((id) => (t.brain.get(`/engram/${id}`) as Promise<Task>).catch(() => null)))).filter((s): s is Task => s !== null)
+      const unread = deps.handBacks?.(sessionId, taskId) ?? []
       const entry = deps.ledger.get(sessionId)
       const agent = deps.spaces.resolve(entry?.spaceId ?? null).agent
-      return taskContext(task, isPlaceholder(task), { owner: deps.me, agent, tool: deps.endTurnTool(sessionId), zone: deps.zone?.() ?? null }, entry?.worker === true, parent)
+      return taskContext(task, isPlaceholder(task), { owner: deps.me, agent, tool: deps.endTurnTool(sessionId), zone: deps.zone?.() ?? null }, entry?.worker === true, parent, stepsContext(steps, unread))
     },
 
     async renamed(sessionId, title) {

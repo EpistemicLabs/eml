@@ -44,6 +44,8 @@ export const saidReason = (call: EndTurn): string => call.failed ?? call.questio
 /** Rejects with the reason when nothing was recorded. */
 export async function recordEndTurn(deps: RecordEndTurnDeps, sessionId: string, written: EndTurn): Promise<EndTurnRecorded> {
   const turn = await deps.turnOf(sessionId)
+  if (written.for_parent && turn.unread) throw new Error('the task could not be read just now, so for_parent could not be taken; nothing was recorded, send the same call')
+  if (written.for_parent && !turn.ctx.parent) throw new Error('for_parent is only for a step of a main task, and this task is none: say it in result, or leave it out')
   // The moment the call is read, and the zone its check.when and a due with a time are read in.
   const time = deps.callTime?.() ?? { now: Date.now(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone }
   const call: EndTurn = written.ask?.due ? { ...written, ask: { ...written.ask, due: storedDue(written.ask.due, time.zone) } } : written

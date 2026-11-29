@@ -1,13 +1,37 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
-import { BackgroundChip, commandMenuNote } from './Composer';
+import { BackgroundChip, commandMenuNote, Composer } from './Composer';
 import { EMPTY_CHAT, reduceChat, type ChatEvent, type ChatState } from './chat-state';
 
 const fold = (events: ChatEvent[]): ChatState => events.reduce((state, event, index) => reduceChat(state, event, index + 1), EMPTY_CHAT);
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); localStorage.clear(); });
+
+describe('the draft the host is told of', () => {
+  const composer = (onDraft: (holds: boolean) => void, note: string | null = null) => (
+    <Composer sessionId="s-draft" running={false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}} onSend={() => true} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true} onDraft={onDraft} note={note} />
+  );
+  it('is there while the box holds text, and gone once it was sent or cleared', () => {
+    const told = vi.fn();
+    render(composer(told));
+    const box = screen.getByLabelText('Message');
+    fireEvent.change(box, { target: { value: 'hello' } });
+    expect(told).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(told).toHaveBeenLastCalledWith(false);
+    fireEvent.change(box, { target: { value: '  ' } });
+    expect(told).toHaveBeenLastCalledWith(false);
+  });
+  it('is told at once when an earlier one is still in the box, and the note shows under it', () => {
+    localStorage.setItem('cockpit-chat-draft:s-draft', 'kept');
+    const told = vi.fn();
+    render(composer(told, '1 update goes with your next message'));
+    expect(told).toHaveBeenLastCalledWith(true);
+    expect(screen.getByText('1 update goes with your next message')).toBeTruthy();
+  });
+});
 
 describe('BackgroundChip', () => {
   it('shows nothing while nothing runs in the background', () => {

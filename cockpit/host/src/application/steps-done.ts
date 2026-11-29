@@ -18,6 +18,8 @@ import { waitsBody, waitsOf, withoutReviewsOn, type Wait } from '../domain/task-
  * When the main task has a schedule of its own with a run coming as its last step closes, nobody is asked: its journal
  * says so once, for whoever checks back, and that close has its answer. A review held back until then shows by itself,
  * a parked one when its date comes.
+ * While the main task's agent gets the last step's hand-back (application/hand-backs.ts), it checks the goal itself and
+ * nobody is asked: that holds for a main task with an open session or a delegate. The rest are asked as above.
  * A close that leaves only dropped steps brings nothing back.
  *
  * Derived from the brain alone, so a restart neither loses nor repeats it: a main task qualifies when it is active,
@@ -47,7 +49,7 @@ interface Listed {
   properties?: { assignee_ids?: string[] }
 }
 
-type Task = WaitTask & { properties?: { assignee_ids?: string[]; schedule?: ScheduleFields | null } }
+type Task = WaitTask & { properties?: { assignee_ids?: string[]; delegate?: string; schedule?: ScheduleFields | null } }
 type Step = Pick<WaitTask, 'status' | 'entries'> & { updated_at?: string }
 type Entry = NonNullable<WaitTask['entries']>[number]
 
@@ -60,7 +62,7 @@ const REPLACED = /^superseded by /
 const changes = (task: { entries?: Entry[] }): Entry[] => (task.entries ?? []).filter((e) => e.kind === 'change')
 
 /** When the step closed, by the line core writes as it closes: a later edit moves updated_at, not this. */
-function closedAtOf(step: Step): string {
+export function closedAtOf(step: Step): string {
   const texts = changes(step)
   const reopened = texts.map((e) => (e.text ?? '').startsWith('reopened (')).lastIndexOf(true)
   const line = step.status === 'superseded' ? REPLACED : CLOSED
@@ -72,7 +74,7 @@ function closedAtOf(step: Step): string {
  * The task's newest step close has its answer in the journal: it came back, its own check-back looks at it, a review was
  * asked of its owner, or the task itself was closed. A waits line lists every wait, so a new review is one more than the line before it held.
  */
-function answeredSince(task: Task, owner: string, closedAt: string): boolean {
+export function answeredSince(task: Pick<WaitTask, 'entries'>, owner: string, closedAt: string): boolean {
   let reviews = 0
   for (const e of task.entries ?? []) {
     const text = e.text ?? ''
@@ -88,6 +90,9 @@ function answeredSince(task: Task, owner: string, closedAt: string): boolean {
   return false
 }
 
+/** Whether the main task's agent has the close: it got the hand-back (yes), it is on its way (for_now), or nobody gets it (no). */
+export type TakesOver = 'yes' | 'for_now' | 'no'
+
 export interface StepsDoneDeps {
   /** This cockpit's member. */
   me: string
@@ -95,6 +100,8 @@ export interface StepsDoneDeps {
   working(taskId: string): boolean
   /** What this cockpit's record says of the task's schedule (domain/task-schedule.ts). */
   scheduleFacts(taskId: string): ScheduleFacts
+  /** The main task's agent gets the last step's hand-back and checks the goal (application/hand-backs.ts): nobody is asked. */
+  takesOver?(spaceId: string, parentId: string, closedAt: string, delegate: string | undefined): TakesOver
   now(): number
   log(line: string): void
 }
@@ -177,6 +184,10 @@ export function createStepsDone(deps: StepsDoneDeps): StepsDone {
       if (!closed || closed.at < new Date(now - WINDOW_MS).toISOString() || deps.working(parentId)) return null
       answered = !closed.done || answeredSince(task, owner, closed.at)
       if (answered) return null
+      // Not answered: should the hand-back not reach the agent after all, a later tick asks.
+      const taken = deps.takesOver?.(space.id, parentId, closed.at, task.properties?.delegate) ?? 'no'
+      answered = taken === 'yes'
+      if (taken !== 'no') return null
       leftToCheck = runComingAt(task.properties?.schedule, deps.scheduleFacts(parentId), now, JOB_LIMITS.lateLimitMs) !== null
       if (leftToCheck) return { text: LEFT_TO_CHECK }
       const waits = waitsOf(task.properties)

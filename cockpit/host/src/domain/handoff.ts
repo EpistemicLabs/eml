@@ -78,7 +78,7 @@ export function parseHandoff(message: string): Handoff | null {
       const item = raw.replace(/^\s*(?:[-*]|\d+[.)])\s*/, '').trim()
       if (!item || /^(none|no|—|-)\.?$/i.test(item)) continue
       // The next label ends the list.
-      if ([L.result, L.failed, L.checked, L.claimed, L.decided, L.ask, L.check, L.next].some((name) => label(name).test(item))) break
+      if ([L.result, L.failed, L.checked, L.claimed, L.decided, L.ask, L.check, L.next, L.forParent].some((name) => label(name).test(item))) break
       // A tag is a handle in brackets; a markdown link is not one.
       const tagged = /^\[([^\]\s]+)\](?!\()\s*(.*)$/.exec(item)
       if (tagged && tagged[1].toLowerCase() === 'task') forTask.push(tagged[2].trim())

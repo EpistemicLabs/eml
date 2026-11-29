@@ -2,6 +2,7 @@ import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { BrainSpace, BrainSpaces } from '../brain-space.js'
 import type { AgentProvider } from '../domain/agent-provider.js'
 import type { EndTurnAccess, TurnContext } from '../domain/turn-end.js'
+import { parentOf, type TaskRelations } from '../domain/task-relations.js'
 import type { SessionLedger } from '../session-ledger.js'
 
 /**
@@ -54,6 +55,8 @@ export interface SessionTurn {
   ctx: TurnContext
   /** The session's task as its brain has it now; null without one, or when it cannot be read. */
   task: { id: string; name: string; open: boolean } | null
+  /** It has a task, which could not be read: whether it is a step is not known. */
+  unread?: boolean
 }
 
 export interface TurnContextDeps {
@@ -64,6 +67,8 @@ export interface TurnContextDeps {
   owner: string
   /** The task's open steps and whether each is covered, from the task board (TaskBoard.stepsOf); null for none. */
   stepsOf?: (taskId: string) => { open: number; covered: boolean } | null
+  /** The main task of a step has an agent here or an open session that can answer its questions (application/hand-backs.ts answers). */
+  parentAnswers?: (space: BrainSpace, parentId: string) => Promise<boolean>
   now?: () => number
 }
 
@@ -73,7 +78,7 @@ export interface TurnContexts {
   of(sessionId: string): Promise<SessionTurn>
 }
 
-interface Task {
+interface Task extends TaskRelations {
   id: string
   status: string
   title?: string
@@ -107,12 +112,15 @@ export function createTurnContexts(deps: TurnContextDeps): TurnContexts {
       const space = deps.spaces.resolve(entry?.spaceId ?? null)
       const who = { owner: deps.owner, agent: space.agent, members: await handles(space) }
       const brain = entry?.taskId ? deps.brain(space) : null
-      if (!brain) return { ctx: turnContextOf(who), task: null }
-      const task = await brain.get(`/engram/${encodeURIComponent(entry!.taskId!)}`).catch(() => null) as Task | null
-      if (!task?.id) return { ctx: turnContextOf(who), task: null }
+      if (!brain) return { ctx: turnContextOf(who), task: null, ...(entry?.taskId ? { unread: true } : {}) }
+      let gone = false
+      const task = await brain.get(`/engram/${encodeURIComponent(entry!.taskId!)}`, { with_relations: 'true' }).catch((err: unknown) => { gone = (err as { status?: number })?.status === 404; return null }) as Task | null
+      if (!task?.id) return { ctx: turnContextOf(who), task: null, ...(gone ? {} : { unread: true }) }
+      const parentId = parentOf(task)
+      const parent = parentId ? { answers: await deps.parentAnswers?.(space, parentId).catch(() => false) ?? false } : null
       const steps = deps.stepsOf?.(task.id) ?? null
       return {
-        ctx: { ...turnContextOf({ ...who, checkpoint: task.properties?.checkpoint }), ...(steps ? { steps } : {}) },
+        ctx: { ...turnContextOf({ ...who, checkpoint: task.properties?.checkpoint }), ...(steps ? { steps } : {}), ...(parent ? { parent } : {}) },
         task: { id: task.id, name: task.properties?.display_title ?? task.title ?? task.id, open: task.status === 'planned' || task.status === 'active' },
       }
     },

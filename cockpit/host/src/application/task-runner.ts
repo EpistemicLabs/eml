@@ -79,6 +79,8 @@ export interface TaskRunnerDeps {
   ownSession?(taskId: string): string | null
   /** A session of the task was continued for this request already (application/continue-session.ts continuedFor). */
   continuedFor?(taskId: string, requestedAt: string): boolean
+  /** After a space's steps: the steps that closed hand back to their main task (application/hand-backs.ts), before stepsDone asks about it. */
+  handBacks?: { check(space: BrainSpace, brain: Pick<EmlApi, 'get' | 'post'>): Promise<void>; tick(): Promise<void> }
   /** After a space's steps: bring back the main tasks whose last step closed (application/steps-done.ts). */
   stepsDone?: Pick<StepsDone, 'check'>
   /**
@@ -238,6 +240,8 @@ export function createTaskRunner(deps: TaskRunnerDeps): TaskRunner {
       started.set(group, started.get(group)! + 1)
       deps.log(`[runner] ${continued ? `continued step ${step.id.slice(0, 8)} in session ${own!.slice(0, 8)}` : `started step ${step.id.slice(0, 8)}`} (checkpoint ${step.properties?.checkpoint})`)
     }
+    await deps.handBacks?.check(space, brain)
+    void deps.handBacks?.tick()
     await deps.stepsDone?.check(space, brain)
   }
 
