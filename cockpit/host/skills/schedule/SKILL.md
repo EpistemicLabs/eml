@@ -41,7 +41,10 @@ node "$COCKPIT_SCHEDULE_JS" create --at '2026-11-13T10:00' --target self \
 - **Goal (`--goal`):** for work toward an outcome ("refund received"), say
   what has to be true for the task to be done. It is set when the task has
   none.
-- **Optional:** `--max-runs`, `--ends-at`, `--deny-tools a,b`,
+- **At most so many times:** there is no end after a number of runs. Write
+  the number into the prompt, count in the task, and `finish` once it is
+  reached; `--ends-at` ends at a date.
+- **Optional:** `--ends-at`, `--deny-tools a,b`,
   `--notify needs-me|always|never` (default needs-me: the user hears of runs
   that need them).
 

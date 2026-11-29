@@ -214,14 +214,11 @@ const KEY_MEMORY_MS = 7 * 24 * 60 * 60_000
 /** A wake-up that has been due this long while a session of its task still works is told to the user, once. */
 export const WAKE_WAIT_NOTICE_MS = 60 * 60_000
 const NO_ROOM = 'no room: too little free memory, or the running cap with every session busy'
-/** The journal line when a task's repeating times end after the runs they were set to have (max_runs). */
+/** The journal line when repeating times go because a stored run limit is used up. */
 const RUNS_USED_UP = 'Its repeating times ended after the runs they were set to have.'
 
 /** A task in a log line: its id, never its name. */
 const tagOf = (taskId: string): string => `task ${taskId.slice(0, 8)}`
-
-/** The run counts toward an end after so many runs (the record's `end`): a repeating time fired it. */
-const countsToEnd = (run: Pick<JobRun, 'trigger' | 'fired'>): boolean => run.trigger === 'schedule' && (run.fired?.crons?.length ?? 0) > 0
 
 export class JobRunner {
   private timer: NodeJS.Timeout | null = null
@@ -494,6 +491,11 @@ export class JobRunner {
   private keep(record: Job, standing: 'open' | 'closed', now: number): void {
     const { store } = this.deps
     this.heldWakes.delete(record.id)
+    // A run limit on the record goes: it never touches a schedule set later.
+    if (record.end) {
+      record = { ...record, end: null }
+      store.put(record)
+    }
     // Just made or changed: the schedule that came with it may be newer than this pass's read of the tasks.
     if (standing === 'open' && isNewRecord(record, now)) return
     if (recordKeeping(record, standing, store.runs(record.id)).stopListening) {
@@ -508,9 +510,43 @@ export class JobRunner {
       this.deps.log(`[jobs] ${tagOf(record.id)}: its record is removed (${standing === 'closed' ? 'the task is closed' : 'no schedule, no channel, no open run'})`)
       return
     }
-    // Without a schedule nothing was seen: one set later counts from then, its wake-up fires whatever fired before,
-    // and an end after so many runs went with the repeating times it was set for.
-    if (current.cursor !== null || current.firedWake !== null || current.end !== null) store.put({ ...current, cursor: null, firedWake: null, end: null, updatedAt: new Date(now).toISOString() })
+    // Without a schedule nothing was seen: one set later counts from then, its wake-up fires whatever fired before.
+    if (current.cursor !== null || current.firedWake !== null) store.put({ ...current, cursor: null, firedWake: null, updatedAt: new Date(now).toISOString() })
+  }
+
+  /**
+   * A stored record may carry a run limit (Job.end): it is taken off. Runs left: the repeating times go on, and the
+   * user is told once, whatever the record's notify says; the journal line is what lasts. Runs used up: the repeating
+   * times go off the task once its last run is over ('holds' until then), the wake-up stays. The brain comes first: a
+   * write it refuses is tried again at the next read. 'ended': the pass is over for the task.
+   */
+  private async dropRunLimit(space: RunnerSpace, task: RunnerTask, schedule: ScheduleFields, name: string): Promise<'none' | 'holds' | 'ended'> {
+    const { store } = this.deps
+    const record = store.get(task.id)
+    if (!record?.end) return 'none'
+    const left = record.end.afterRuns - record.runCount
+    const crons = schedule.crons ?? []
+    const drop = () => store.put({ ...(store.get(task.id) ?? record), end: null, updatedAt: new Date(this.now()).toISOString() })
+    if (crons.length === 0 || scheduleIsOff(schedule, this.now())) {
+      drop()
+      return 'none'
+    }
+    if (left <= 0) {
+      if (store.runs(task.id).some(isOpenRun)) return 'holds'
+      await this.deps.editSchedule(space, task.id, (current) => {
+        if (JSON.stringify(current?.crons ?? []) !== JSON.stringify(crons)) throw new Error('its repeating times changed since they were read')
+        return setCrons(current, [])
+      }, RUNS_USED_UP)
+      drop()
+      this.deps.log(`[jobs] ${tagOf(task.id)}: its repeating times ended after the runs they were set to have`)
+      return 'ended'
+    }
+    const body = `Was set to end after ${left} more run${left === 1 ? '' : 's'}. That limit no longer exists: its repeating times go on until ${schedule.ends_at ? 'the end date of the schedule, or until you remove them on the task' : 'you remove them on the task'}.`
+    await this.deps.editSchedule(space, task.id, (current) => current, body)
+    drop()
+    this.deps.notify({ kind: 'review', title: name, body, jobId: record.id, sessionId: null, spaceId: record.spaceId })
+    this.deps.log(`[jobs] ${tagOf(task.id)}: its run limit is taken off, its repeating times go on`)
+    return 'none'
   }
 
   /** What is due on one task this cockpit fires: missed times are recorded, and at most one firing becomes a run or is skipped. */
@@ -522,6 +558,8 @@ export class JobRunner {
     this.facts.set(task.id, { name, paused: schedule.paused === true })
     // A wake-up that was held back and is off the task by now (cleared, or replaced by another) is forgotten.
     if (this.heldWakes.has(task.id) && !sameInstant(this.heldWakes.get(task.id)!.at, schedule.at)) this.heldWakes.delete(task.id)
+    const runLimit = await this.dropRunLimit(space, task, schedule, name)
+    if (runLimit === 'ended') return
     const stored = store.get(task.id)
     let record = stored ?? newRecord({ id: task.id, spaceId: space.key }, at)
     const save = () => {
@@ -545,26 +583,11 @@ export class JobRunner {
     if (schedule.paused) return rests()
     const ended = scheduleIsOff(schedule, now)
     const openRuns = store.runs(task.id).filter(isOpenRun)
-    // An end after so many runs belongs to the repeating times: without one it counts nothing, and is off.
-    if (record.end && !schedule.crons?.length) record = { ...record, end: null }
-    // What is still to fire: the schedule, or with the runs of its repeating times used up, its wake-up alone.
-    let timed: typeof schedule | null = schedule
-    if (record.end && record.runCount >= record.end.afterRuns) {
-      // The repeating times have had their runs: they go off the task once the last run is over, and the count with
-      // them. The wake-up is not theirs: it stays, and with it the schedule. The task stays open.
-      if (openRuns.length === 0) {
-        save()
-        await this.deps.editSchedule(space, task.id, (current) => setCrons(current, []), RUNS_USED_UP)
-        const kept = store.get(task.id)
-        if (kept) store.put({ ...kept, end: null, updatedAt: at })
-        this.deps.log(`[jobs] ${tagOf(task.id)}: its repeating times ended after the runs they were set to have`)
-        return
-      }
-      timed = setCrons(schedule, [])
-      if (!timed) {
-        save()
-        return
-      }
+    // What is still to fire: the schedule, or with its run limit used up or the user's OK missing, its wake-up alone.
+    let timed: typeof schedule | null = runLimit === 'holds' ? setCrons(schedule, []) : schedule
+    if (!timed) {
+      save()
+      return
     }
     // Waiting for the user's OK holds what the record fires from outside the task's sessions: the channel, Run now and
     // the repeating times. The wake-up is not held (a session set it, not an outside sender). As in a pause, nothing
@@ -742,24 +765,14 @@ export class JobRunner {
       status: 'waiting', attempts: 0, nextAttemptAt: null, sessionId: null, startedAt: null, finishedAt: null, outcome: null, note: null,
       ...extra,
     }
-    // An end after so many runs counts the runs a repeating time fired: any other run moves the end along with it.
-    const end = record.end && !countsToEnd(run) ? { afterRuns: record.end.afterRuns + 1 } : record.end
-    this.deps.store.put({ ...record, runCount: record.runCount + 1, end })
+    this.deps.store.put({ ...record, runCount: record.runCount + 1 })
     this.deps.store.addRun(run)
     return run
   }
 
-  /** A run that never happened after all: its number is given back, and with it what it moved an end after so many runs by. */
+  /** A run that never happened after all: its number is given back. */
   private drop(run: JobRun): void {
-    const before = this.deps.store.get(run.jobId)
     this.deps.store.dropRun(run)
-    const after = this.deps.store.get(run.jobId)
-    if (!before || !after?.end) return
-    const numberBack = after.runCount < before.runCount
-    if (numberBack && !countsToEnd(run)) this.deps.store.put({ ...after, end: { afterRuns: after.end.afterRuns - 1 } })
-    // A run a repeating time fired whose number stays taken (a later run has a higher one): the end moves along
-    // instead, so the run that never happened does not count toward it.
-    else if (!numberBack && countsToEnd(run)) this.deps.store.put({ ...after, end: { afterRuns: after.end.afterRuns + 1 } })
   }
 
   /** A time that never ran: missed or skipped, kept in the history without a run number. */
@@ -794,9 +807,6 @@ export class JobRunner {
         return 'skipped'
       }
       this.update(run, { fired: rest })
-      // A run of the wake-up alone does not count toward an end after so many runs: the end moves along with it.
-      const kept = this.deps.store.get(record.id)
-      if (kept?.end) this.deps.store.put({ ...kept, end: { afterRuns: kept.end.afterRuns + 1 } })
       this.deps.log(`[jobs] ${tagOf(record.id)}: run ${run.number} goes on for its wake-up alone; its repeating time is skipped, ${HELD_FOR_OK}`)
       run = this.current(run)
     }
@@ -845,8 +855,8 @@ export class JobRunner {
           return 'skipped'
         }
         if (run.trigger === 'schedule') {
-          // A repeating time that never ran is no run: its number is given back and it does not count toward an end
-          // after so many runs. It is kept as a skipped time, like one that was skipped before a run was made.
+          // A repeating time that never ran is no run: its number is given back. It is kept as a skipped time, like one
+          // that was skipped before a run was made.
           const dropped = this.current(run)
           this.drop(dropped)
           this.record(task.id, dropped.dueAt, 'skipped', SKIPPED_WORKING, rest)

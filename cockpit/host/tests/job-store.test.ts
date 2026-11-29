@@ -29,7 +29,7 @@ describe('jobs.json', () => {
     expect(store.list()).toEqual([])
     expect(store.pendingV1()).toBeNull()
     const record = newRecord({ id: 't1', spaceId: null }, '2026-11-25T00:00:00.000Z', 's1')
-    expect(record).toMatchObject({ id: 't1', taskId: 't1', createdBy: 's1', triggers: [], cursor: null, firedWake: null, lastRunAt: null, runCount: 0, failures: 0, notify: 'needs-me', end: null })
+    expect(record).toMatchObject({ id: 't1', taskId: 't1', createdBy: 's1', triggers: [], cursor: null, firedWake: null, lastRunAt: null, runCount: 0, failures: 0, notify: 'needs-me' })
     store.put(record)
     store.addRun(run('t1', 'r1'))
     store.setTimeZone('Europe/Berlin')

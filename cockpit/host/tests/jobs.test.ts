@@ -138,11 +138,11 @@ describe('create: a repeating time', () => {
     const seen: Array<ScheduleFields | null> = []
     const put = world.store.put.bind(world.store)
     world.store.put = (record) => { seen.push(world.main.schedule(record.id)); put(record) }
-    const made = await create({ name: 'Daily brief', cron: WEEKDAYS_8, max_runs: 3, notify: 'always' })
+    const made = await create({ name: 'Daily brief', cron: WEEKDAYS_8, notify: 'always' })
     expect(seen).toEqual([{ crons: [WEEKDAYS_8], time_zone: ZONE }])
-    expect(world.store.get(made.taskId!)).toMatchObject({ end: { afterRuns: 3 }, notify: 'always' })
+    expect(world.store.get(made.taskId!)).toMatchObject({ notify: 'always' })
     const task = world.main.add('Follow up')
-    await create({ task_id: task.id, at: '2026-11-10T09:00', max_runs: 2 })
+    await create({ task_id: task.id, at: '2026-11-10T09:00', notify: 'always' })
     expect(seen[1]).toMatchObject({ at: '2026-11-10T01:00:00.000Z' })
     const plain = world.main.add('Plain')
     await act({ action: 'update', job: plain.id, cron: WEEKDAYS_8, notify: 'never' })
@@ -336,7 +336,6 @@ describe('create: what it refuses', () => {
     expect((await make({ cron: '0 8 * * *', project: 'nope' })).text).toMatch(/unknown project/)
     expect((await make({ cron: '0 8 * * *', provider: 'nope' })).text).toMatch(/unknown provider/)
     expect((await make({ cron: '0 8 * * *', notify: 'sometimes' })).text).toMatch(/notify must be/)
-    expect((await make({ cron: '0 8 * * *', max_runs: 0 })).text).toMatch(/max_runs is a whole number from 1/)
     expect((await make({ cron: '0 8 * * *', ends_at: '2026-11-01T00:00' })).text).toBe('that schedule has no run before its end')
     expect((await make({ cron: '0 8 * * *', prompt: 'x'.repeat(2001) })).text).toMatch(/^prompt is required \(at most 2000 characters\)/)
     expect((await act({ action: 'create', name: 'x', cron: '0 8 * * *' })).text).toMatch(/^prompt is required/)
@@ -400,37 +399,47 @@ describe('create: the settings', () => {
   })
 
   it('puts the end at a time on the schedule, and the rest on this cockpit\'s record', async () => {
-    const answer = await create({ name: 'Daily brief', cron: WEEKDAYS_8, ends_at: '2026-12-01T00:00', max_runs: 3, notify: 'always', provider: 'claude', project: 'eml' })
+    const answer = await create({ name: 'Daily brief', cron: WEEKDAYS_8, ends_at: '2026-12-01T00:00', notify: 'always', provider: 'claude', project: 'eml' })
     expect(answer.schedule).toEqual({ crons: [WEEKDAYS_8], time_zone: ZONE, ends_at: '2026-11-30T16:00:00.000Z' })
-    expect(answer.record).toMatchObject({ end: { afterRuns: 3 }, notify: 'always', provider: 'claude', projectId: 'bp-eml' })
-    expect(answer.text).toContain('  ends: after 3 more runs, at Tue 1 Dec 00:00')
+    expect(answer.record).toMatchObject({ notify: 'always', provider: 'claude', projectId: 'bp-eml' })
+    expect(answer.text).toContain('  ends: at Tue 1 Dec 00:00')
     expect(answer.text).toContain('  new sessions start in: EML')
   })
 
-  it('counts an end after so many runs from now on a task that ran before', async () => {
+  it('a run limit on the record never reaches repeating times set later: a replaced or ended schedule takes it off', async () => {
     const task = world.main.add('Old routine', { crons: [WEEKDAYS_8], time_zone: ZONE })
-    world.store.put({ ...newRecord({ id: task.id, spaceId: null }, '2026-11-01T00:00:00.000Z'), runCount: 7 })
-    const answer = await act({ action: 'update', job: task.id, max_runs: 2 })
-    expect(answer.record?.end).toEqual({ afterRuns: 9 })
-    expect(answer.text).toContain('  ends: after 2 more runs')
-    expect((await act({ action: 'update', job: task.id, max_runs: null })).record?.end).toBeNull()
+    const put = () => world.store.put({ ...newRecord({ id: task.id, spaceId: null }, '2026-11-01T00:00:00.000Z'), runCount: 2, end: { afterRuns: 2 }, limited: true })
+    put()
+    expect((await act({ action: 'update', job: task.id, notify: 'always' })).record?.end).toEqual({ afterRuns: 2 })
+    expect((await act({ action: 'update', job: task.id, cron: '0 9 * * 1-5' })).record?.end).toBeNull()
+    for (const action of ['delete', 'finish']) {
+      put()
+      await act({ action, job: task.id })
+      expect(world.store.get(task.id)?.end).toBeNull()
+      await act({ action: 'update', job: task.id, cron: WEEKDAYS_8 })
+    }
   })
 
-  it('an end after so many runs goes with the repeating times it was set for: replaced or ended without a new one, it is off', async () => {
+  it('refuses max_runs in every action, saying what to do instead, and changes nothing', async () => {
     const task = world.main.add('Old routine', { crons: [WEEKDAYS_8], time_zone: ZONE })
-    world.store.put({ ...newRecord({ id: task.id, spaceId: null }, '2026-11-01T00:00:00.000Z'), runCount: 7, end: { afterRuns: 9 }, limited: true })
-    // another setting leaves it
-    expect((await act({ action: 'update', job: task.id, notify: 'always' })).record?.end).toEqual({ afterRuns: 9 })
-    // a new cron replaces the list: the count is over, unless the call brings a new one
-    expect((await act({ action: 'update', job: task.id, cron: '0 9 * * 1-5', max_runs: 4 })).record?.end).toEqual({ afterRuns: 11 })
-    expect((await act({ action: 'update', job: task.id, cron: '0 10 * * 1-5' })).record?.end).toBeNull()
-    for (const action of ['delete', 'finish']) {
-      world.store.put({ ...world.store.get(task.id)!, end: { afterRuns: 9 } })
-      await act({ action: 'update', job: task.id, cron: WEEKDAYS_8, max_runs: 2 })
-      await act({ action, job: task.id })
-      // the record stays (limited): a schedule set later is not ended by the old count
-      expect(world.store.get(task.id)).toMatchObject({ limited: true, end: null })
+    for (const call of [
+      { action: 'create', name: 'x', cron: WEEKDAYS_8, prompt: 'Do it.', max_runs: 3 },
+      { action: 'update', job: task.id, cron: '0 9 * * 1-5', max_runs: 3 },
+      { action: 'update', job: task.id, max_runs: '3' },
+      { action: 'update', job: task.id, max_runs: null },
+      { action: 'delete', job: task.id, max_runs: 1 },
+      { action: 'finish', job: task.id, max_runs: 1 },
+      { action: 'run_now', job: task.id, max_runs: 1 },
+      { action: 'resume', job: task.id, max_runs: 1 },
+      { action: 'pause', job: task.id, max_runs: 1 },
+      { action: 'list', job: task.id, max_runs: 1 },
+    ]) {
+      const answer = await act(call)
+      expect(answer.status).toBe(400)
+      expect(answer.text).toMatch(/^max_runs no longer exists.*Nothing was changed.*ends_at.*finish$/)
     }
+    expect(world.main.schedule(task.id)).toEqual({ crons: [WEEKDAYS_8], time_zone: ZONE })
+    expect(world.store.list()).toEqual([])
   })
 
   it('starts the sessions of a task without a project of its own where its maker works', async () => {

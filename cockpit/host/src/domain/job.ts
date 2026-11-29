@@ -14,7 +14,7 @@ import type { ToolProfile } from './tool-profile.js'
  *   - where the schedule stands on this cockpit: the cursor the repeating times are due after, the wake-up it fired
  *     last, how many runs it started and how many failed in a row;
  *   - the user's per-machine settings: who hears of a run, the limited switch and lent tools, the tool profile, the
- *     reply mode per channel, an end after so many runs, where a new session of the task starts;
+ *     reply mode per channel, where a new session of the task starts;
  *   - the channel triggers (mail, Slack, WhatsApp) the bridge wakes the task for.
  *
  * A record is made when the host first sees a schedule on a task it fires, and when the schedule tool or the user
@@ -68,13 +68,10 @@ export interface Job {
   /** Per channel: send freely or draft for review (the bridge enforces it). */
   reply: Partial<Record<ReplyChannel, ReplyMode>>
   /**
-   * Its repeating times end on their own after so many runs (max_runs): once runCount reaches afterRuns they go off
-   * the task, and this with them; the wake-up is not theirs and stays. Only a run a repeating time fired counts: any
-   * other run (Run now, a channel message, the wake-up) raises afterRuns with runCount, so afterRuns - runCount is
-   * always the runs left. It goes whenever the repeating times are ended or replaced without a new count. A time to
-   * end at is the schedule's ends_at.
+   * A run limit a stored record may carry. Only the jobs migration still writes one; the next pass takes it off
+   * (application/job-runner.ts dropRunLimit).
    */
-  end: { afterRuns: number } | null
+  end?: { afterRuns: number } | null
   notify: JobNotify
   /** Why the cockpit paused the task's schedule (failures in a row); null when it did not. The pause itself is on the task. */
   pausedReason: string | null
@@ -108,7 +105,7 @@ export interface Job {
 export function newRecord(task: { id: string; spaceId: string | null }, at: string, by: string | null = null): Job {
   return {
     id: task.id, spaceId: task.spaceId, taskId: task.id, createdBy: by, createdAt: at, updatedAt: at,
-    triggers: [], projectId: null, toolProfile: null, reply: {}, end: null, notify: 'needs-me', pausedReason: null,
+    triggers: [], projectId: null, toolProfile: null, reply: {}, notify: 'needs-me', pausedReason: null,
     cursor: null, firedWake: null, lastRunAt: null, runCount: 0, failures: 0,
   }
 }
@@ -238,8 +235,8 @@ export function mailKeys(job: { triggers: ReadonlyArray<{ type: string; match?: 
 /**
  * How long a record that was just made or changed is left as it is by a pass that finds no schedule on its task.
  * Whoever sets a schedule writes it to the task first and the record after it, but a pass may have read the tasks
- * before that write and come to the record after it: removed then, the record's settings (an end after so many runs,
- * who hears of a run, the project, the tools) would be lost. A pass reads the tasks about once a minute
+ * before that write and come to the record after it: removed then, the record's settings (who hears of a run, the
+ * project, the tools) would be lost. A pass reads the tasks about once a minute
  * (application/job-runner.ts), so a few minutes cover the pass under way and the reads that follow it.
  */
 export const RECORD_GRACE_MS = 5 * 60_000

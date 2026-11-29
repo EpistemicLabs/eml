@@ -7,7 +7,7 @@
 import { type ReactNode, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
-import { activeGrants, type BoardTask, checkBackWho, type GrantTool, GRANT_TOOLS, isDue, isLastTime, NEEDS_OK, nextRunText, RECORD_KEY, type RecordChange, recordShows, REPLY_CHANNELS, runLine, runsLeft, runsLeftText, type ScheduleAction, scheduleZone, timeText, useTaskRecord, when } from '@/lib/task-board';
+import { activeGrants, type BoardTask, checkBackWho, type GrantTool, GRANT_TOOLS, isDue, isLastTime, NEEDS_OK, nextRunText, RECORD_KEY, type RecordChange, recordShows, REPLY_CHANNELS, runLine, type ScheduleAction, scheduleZone, timeText, useTaskRecord, when } from '@/lib/task-board';
 import type { RunTone } from '@/lib/job-run-label';
 import { inputStamp, parseInZone, useTimeZone } from '@/lib/time-zone';
 import { cn } from '@/lib/utils';
@@ -79,8 +79,6 @@ export function ScheduleSection({ task, now, viewer, onAct, onEndSchedule, onAdd
   const channels = REPLY_CHANNELS.filter((c) => record?.triggers.some((t) => t.type === c));
   const grants = activeGrants(record, now);
   const runs = (data?.runs ?? []).slice(0, RUNS_SHOWN);
-
-  const left = runsLeft(record);
 
   const newest = runs[0] ? runLine(runs[0], now, true) : { text: '', tone: 'muted' as const };
 
@@ -162,7 +160,6 @@ export function ScheduleSection({ task, now, viewer, onAct, onEndSchedule, onAdd
       )}
 
       {stands && <div className="text-ui text-muted-foreground">{stands}</div>}
-      {left !== null && task.hasSchedule && <div className="text-ui text-muted-foreground">{runsLeftText(left)}, then the schedule ends.</div>}
 
       <div className="flex flex-wrap items-center gap-2">
         {task.hasSchedule && (paused

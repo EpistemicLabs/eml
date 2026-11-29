@@ -35,9 +35,9 @@ import { makeRoutineTask, routineTask } from './task-state-migration.js'
  *   list     the space's open tasks that have a schedule or listen on a channel.
  *
  * What a time is for is said in the task's text: a cron's prompt becomes its own paragraph there, a wake-up's prompt
- * is its reason. What only this machine needs (who hears of a run, an end after so many runs, the mail channel, the
- * tools of the task's sessions, where a new session starts) goes on the task's record (domain/job.ts), written after
- * the schedule so the record is never left without what keeps it.
+ * is its reason. What only this machine needs (who hears of a run, the mail channel, the tools
+ * of the task's sessions, where a new session starts) goes on the task's record (domain/job.ts), written after the
+ * schedule so the record is never left without what keeps it.
  *
  * A session reaches only the tasks of its own space and never widens what a task's sessions may use. A limited
  * task's session reaches only its own task (limited-job-scope.ts). Answers are text the agent reads.
@@ -117,6 +117,7 @@ const iso = (at: number) => new Date(at).toISOString()
 const SHARED_NO_CHANNEL = 'a task in a shared space cannot watch mail for now; schedules work there, mail only in a local space'
 const ONE_TIME = 'give exactly one of cron (repeating) or at (one time)'
 const TARGET_SESSION = 'a schedule belongs to a task, not to a session: name the task instead (task_id); target self means the task this session works on'
+const NO_MAX_RUNS = 'max_runs no longer exists: a schedule does not end after a number of runs. Nothing was changed. Call again without it: use ends_at to end at a date, or say in the prompt how often, count the runs in the task, and end the schedule with finish'
 const NO_BRAIN: JobAnswer = { status: 503, text: 'this space has no brain to hold a schedule right now; try again' }
 /** What update may not change: said by the brain's task tools, or by a new create. */
 const NOT_UPDATED = ['name', 'task_id', 'target', 'session'] as const
@@ -147,6 +148,7 @@ export class Jobs {
   private async act(caller: JobCaller, input: Record<string, unknown>): Promise<JobAnswer> {
     const action = input.action
     if (!isJobAction(action)) return bad(`action must be one of ${JOB_ACTIONS.join(', ')}`)
+    if (input.max_runs !== undefined) return bad(NO_MAX_RUNS)
     const brain = this.deps.brain(caller.spaceId)
     if (!brain) return NO_BRAIN
     const tasks = await openTasks<ToolTask>(brain)
@@ -323,7 +325,7 @@ export class Jobs {
     if ((cron || at) && planned && !planned.paused && nextRunOfSchedule(planned, this.now()) === null) return bad('that schedule has no run before its end')
     const changesTask = cron !== null || at !== null || endsAt !== undefined || goal !== null
     const changesRecord = mail !== undefined || Object.values(settings.given).some(Boolean)
-    if (!changesTask && !changesRecord) return bad('nothing to update: give cron, at, ends_at, goal, max_runs, notify, mail, deny_tools, project or provider')
+    if (!changesTask && !changesRecord) return bad('nothing to update: give cron, at, ends_at, goal, notify, mail, deny_tools, project or provider')
 
     const paragraph = cron && prompt ? everyParagraph(cron, prompt) : null
     const content = paragraph ? withParagraph(task.content, paragraph, prompt) : null
@@ -461,27 +463,22 @@ export class Jobs {
   private async settings(caller: JobCaller, input: Record<string, unknown>) {
     const notify = input.notify === undefined || input.notify === null ? undefined : input.notify
     if (notify !== undefined && notify !== 'needs-me' && notify !== 'always' && notify !== 'never') refuse('notify must be needs-me, always or never')
-    let maxRuns: number | null | undefined
-    if (input.max_runs !== undefined) {
-      if (input.max_runs !== null && (!Number.isInteger(input.max_runs) || (input.max_runs as number) < 1)) refuse('max_runs is a whole number from 1')
-      maxRuns = input.max_runs as number | null
-    }
     if (narrowedProfile(null, null, input.deny_tools) === 'invalid') refuse('deny_tools is a list of tool names')
     const projectInput = str(input.project)
     const projectId = projectInput ? await this.deps.resolveProject(caller.spaceId, projectInput) ?? refuse(`unknown project "${projectInput}"`) : null
     const named = str(input.provider)
     const provider = named === undefined ? undefined : this.deps.providerKnown(named) ? named : refuse(`unknown provider "${named}"`)
     return {
-      notify: notify as JobNotify | undefined, maxRuns, deny: input.deny_tools, projectId, provider,
-      given: { notify: notify !== undefined, maxRuns: maxRuns !== undefined, deny: input.deny_tools !== undefined && input.deny_tools !== null, project: projectId !== null, provider: provider !== undefined },
+      notify: notify as JobNotify | undefined, deny: input.deny_tools, projectId, provider,
+      given: { notify: notify !== undefined, deny: input.deny_tools !== undefined && input.deny_tools !== null, project: projectId !== null, provider: provider !== undefined },
     }
   }
 
   /**
    * Bring the task's record in line with the call. Called after the schedule is on the task: a record with nothing
    * that keeps it (a schedule, a channel, a limit) goes at the engine's next read. `make`: the task gets a record
-   * when it has none; without it only one that exists is changed. `cronsReplaced`: the call replaced the task's
-   * repeating times, so an end after so many runs that was set for the old ones is off unless the call sets a new one.
+   * when it has none; without it only one that exists is changed. `cronsReplaced`: the call
+   * replaced the task's repeating times, so a run limit on the record, set for the old ones, is off.
    */
   private keep(caller: JobCaller, task: ToolTask, settings: Awaited<ReturnType<Jobs['settings']>>, mail: ChannelTrigger | null | undefined, make: boolean, cronsReplaced = false): { record?: Job; waits: boolean } {
     const before = this.deps.store.get(task.id)
@@ -497,8 +494,7 @@ export class Jobs {
       projectId: settings.projectId ?? base.projectId ?? (ownProject ? null : caller.projectId),
       ...(settings.provider ? { provider: settings.provider } : {}),
       ...(settings.notify ? { notify: settings.notify } : {}),
-      // An end after so many runs counts from now: the runs the task had before are not part of it.
-      ...(settings.maxRuns !== undefined ? { end: settings.maxRuns === null ? null : { afterRuns: base.runCount + settings.maxRuns } } : cronsReplaced ? { end: null } : {}),
+      ...(cronsReplaced && base.end ? { end: null } : {}),
     }
     let waits = false
     if (mail !== undefined) {

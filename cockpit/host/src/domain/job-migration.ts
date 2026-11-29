@@ -550,7 +550,7 @@ function moved(task: JobMigrationTask, create: NewRoutineTask | null, jobs: read
     if (record.toolProfile) settings.push(live.length > 1 ? `its tool profile (the narrowest of its ${live.length} jobs)` : 'its tool profile')
     for (const trigger of triggers) settings.push(`wakes on ${trigger.type} (${trigger.match.length} sender${trigger.match.length === 1 ? '' : 's'})${record.pendingApproval ? ', waiting for the user\'s OK' : ''}`)
     for (const [channel, mode] of Object.entries(reply)) settings.push(`${channel} replies: ${mode}`)
-    if (record.end) settings.push(`ends after ${record.end.afterRuns} runs (${record.runCount} so far)`)
+    if (record.end) settings.push(`its limit of ${record.end.afterRuns} runs (${record.runCount} so far) is taken off at the next look at its schedule`)
     if (record.projectId) settings.push(`new sessions start in ${record.projectId}${record.provider ? ` with ${record.provider}` : ''}`)
     if (record.pausedReason) settings.push(`paused by the cockpit: ${record.pausedReason}`)
     if (live.length > 1) settings.push(`from its ${live.length} jobs: new sessions start where the oldest one ("${primary.name}") started them; the tools are the narrowest, a limit and draft replies hold if any had them, runs are told as the loudest of them said, lent tools and channels are those of all`)
