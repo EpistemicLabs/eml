@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JobStore, unknownVersionJobsNotice, unreadableJobsNotice } from '../src/job-store.js'
-import { newRecord, type JobRun } from '../src/domain/job.js'
+import { newRecord, runsLeft, type JobRun } from '../src/domain/job.js'
 
 const run = (jobId: string, id: string, status: JobRun['status'] = 'finished'): JobRun => ({
   id, jobId, trigger: 'schedule', number: 1, dueAt: '2026-11-20T08:00:00.000Z', createdAt: '2026-11-20T08:00:00.000Z', status, attempts: 1,
@@ -23,17 +23,36 @@ const v1File = () => {
 const read = (file: string) => JSON.parse(readFileSync(file, 'utf8'))
 
 describe('jobs.json', () => {
-  it('reads a stored run limit once as the runs left, over later writes and restarts; a record without one stays without', () => {
-    const stored = (id: string, end: unknown, runCount: number) => ({ ...newRecord({ id, spaceId: null }, '2026-11-01T00:00:00.000Z'), end, runCount })
+  it('keeps a stored run limit as every version reads it, and takes runs left stored without one as a limit that ends nothing', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'cockpit-job-store-')), 'jobs.json')
-    writeFileSync(file, JSON.stringify({ version: 2, timeZone: null, runs: {}, keys: {}, jobs: { a: stored('a', { afterRuns: 5 }, 3), b: stored('b', { afterRuns: 2 }, 4), c: stored('c', null, 1) } }))
+    const stored = (id: string, patch: object) => ({ ...newRecord({ id, spaceId: null }, '2026-11-01T00:00:00.000Z'), runCount: 3, ...patch })
+    const jobs = {
+      older: stored('older', { end: { afterRuns: 5 } }), over: stored('over', { end: { afterRuns: 2 } }), none: stored('none', { end: null }), bare: stored('bare', {}),
+      alpha9: stored('alpha9', { runsLeft: 2 }), spent: stored('spent', { runsLeft: 0 }), off: stored('off', { runsLeft: null }),
+      // an older version ended the times, or counts on, and carries the other field along
+      ended: stored('ended', { end: null, runsLeft: 0 }), goesOn: stored('goesOn', { end: { afterRuns: 4 }, runsLeft: 0 }),
+    }
+    writeFileSync(file, JSON.stringify({ version: 2, timeZone: null, runs: {}, keys: {}, jobs }))
+    const left = (store: JobStore) => Object.keys(jobs).map((id) => runsLeft(store.get(id)))
     const store = new JobStore(file)
-    expect(['a', 'b', 'c'].map((id) => store.get(id)?.runsLeft)).toEqual([2, 0, undefined])
-    store.put({ ...store.get('a')!, runCount: 5 })
-    const again = new JobStore(file)
-    expect(again.get('a')).toMatchObject({ runsLeft: 2, runCount: 5 })
-    expect(again.get('b')?.runsLeft).toBe(0)
-    for (const id of ['a', 'b', 'c']) expect(again.get(id)).not.toHaveProperty('end')
+    expect(left(store)).toEqual([2, 0, null, null, 2, 1, null, null, 1])
+    store.put({ ...store.get('bare')!, notify: 'always' })
+    expect(read(file).jobs.alpha9).toMatchObject({ end: { afterRuns: 5 }, runCount: 3 })
+    for (const id of Object.keys(jobs)) expect(read(file).jobs[id]).not.toHaveProperty('runsLeft')
+    expect(left(new JobStore(file))).toEqual([2, 0, null, null, 2, 1, null, null, 1])
+  })
+
+  it.each([[{}], [{ afterRuns: null }], [{ afterRuns: 'x' }], ['x']])('a run limit that is no number is none: %j', (end) => {
+    const file = join(mkdtempSync(join(tmpdir(), 'cockpit-job-store-')), 'jobs.json')
+    writeFileSync(file, JSON.stringify({ version: 2, timeZone: null, runs: {}, keys: {}, jobs: { a: { ...newRecord({ id: 'a', spaceId: null }, '2026-11-01T00:00:00.000Z'), end } } }))
+    expect(runsLeft(new JobStore(file).get('a'))).toBeNull()
+  })
+
+  it('a record without a count of its runs has none', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'cockpit-job-store-')), 'jobs.json')
+    const { runCount: _count, ...bare } = newRecord({ id: 'a', spaceId: null }, '2026-11-01T00:00:00.000Z')
+    writeFileSync(file, JSON.stringify({ version: 2, timeZone: null, runs: {}, keys: {}, jobs: { a: { ...bare, end: { afterRuns: 3 } } } }))
+    expect(runsLeft(new JobStore(file).get('a'))).toBe(3)
   })
 
   it('starts empty at version 2 and keeps a record, its runs and the time zone across a restart', () => {

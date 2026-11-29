@@ -3,7 +3,7 @@ import type { DeliveryOutcome } from '../domain/session-delivery.js'
 import type { WorkerStatus } from '../domain/session-attention.js'
 import {
   activeGrants, CLOSED_BEFORE_START, isHeld, isNewRecord, isOpenRun, JOB_LIMITS, newRecord, recordKeeping, retryDelay, HELD_FOR_OK, SKIPPED_NOT_STARTED, SKIPPED_WORKING,
-  type GrantTool, type Job, type JobRun, type ReplyChannel, type RunFired, type RunNowRefusal,
+  type GrantTool, type Job, type JobRun, type ReplyChannel, type RunFired, type RunNowRefusal, runsLeft, withRunsLeft,
 } from '../domain/job.js'
 import { delegationOf, type DelegationFields, type ScheduleFields } from '../domain/delegation.js'
 import { decideFiring, type Fired, type FiringFacts } from '../domain/firing-order.js'
@@ -18,7 +18,7 @@ import type { WakeOutcome } from '../domain/job-contract.js'
 import type { NotificationInput, NotificationKind } from '../notifications.js'
 import type { JobStore } from '../job-store.js'
 import { projectIdForBrain } from '../project-registry.js'
-import { endTaskRecord } from './end-task-record.js'
+import { endRunCount, endTaskRecord } from './end-task-record.js'
 import type { ScheduleEdit } from './task-schedule-write.js'
 import { stepPrompt } from './task-runner.js'
 
@@ -495,8 +495,8 @@ export class JobRunner {
     let record = store.get(listed.id)
     if (!record) return
     // A run limit on the record goes: it never touches a schedule set later.
-    if (record.runsLeft != null) {
-      record = { ...record, runsLeft: null }
+    if (record.end) {
+      record = { ...record, end: null }
       store.put(record)
     }
     // Just made or changed: the schedule that came with it may be newer than this pass's read of the tasks.
@@ -518,7 +518,7 @@ export class JobRunner {
   }
 
   /**
-   * A record with a run limit (Job.runsLeft): it is taken off, paused or not. Used up: the repeating times go off the
+   * A record with a run limit (Job.end): it is taken off, paused or not. Used up: the repeating times go off the
    * task once its last run is over ('holds' until then), the wake-up stays. Runs left: the times go on, and the user
    * is told once, whatever the record's notify says; the journal line is what lasts. The brain comes first: a write
    * it refuses is tried again at the next read, and holds nothing else of the task up. 'ended': the pass is over.
@@ -526,13 +526,10 @@ export class JobRunner {
   private async dropRunLimit(space: RunnerSpace, task: RunnerTask, schedule: ScheduleFields, name: string): Promise<'none' | 'holds' | 'ended'> {
     const { store } = this.deps
     const record = store.get(task.id)
-    const left = record?.runsLeft
-    if (!record || left == null) return 'none'
+    const left = runsLeft(record)
+    if (!record || left === null) return 'none'
     const crons = schedule.crons ?? []
-    const drop = () => {
-      const now = store.get(task.id)
-      if (now) store.put({ ...now, runsLeft: null, updatedAt: new Date(this.now()).toISOString() })
-    }
+    const drop = () => endRunCount(store, task.id, this.now())
     const past = schedule.ends_at !== undefined && this.now() > Date.parse(schedule.ends_at)
     if (crons.length === 0 || (left > 0 && past)) {
       drop()
@@ -776,19 +773,34 @@ export class JobRunner {
       status: 'waiting', attempts: 0, nextAttemptAt: null, sessionId: null, startedAt: null, finishedAt: null, outcome: null, note: null,
       ...extra,
     }
-    this.deps.store.put({ ...record, runCount: record.runCount + 1 })
+    // A run leaves the run limit as it is: the runs left are fixed.
+    const left = runsLeft(record)
+    const counted = { ...record, runCount: record.runCount + 1 }
+    this.deps.store.put(left === null ? counted : withRunsLeft(counted, left))
     this.deps.store.addRun(run)
     return run
   }
 
-  /**
-   * A run that never happened after all: its number is given back. A repeating time's run that used up the run limit
-   * of the record (runsLeft 0 starts no further one) is one it has left again.
-   */
+  /** A run that never happened after all: its number is given back, and with it what it used of a run limit. */
   private drop(run: JobRun): void {
+    const left = this.leftWithout(run)
     this.deps.store.dropRun(run)
-    const record = this.deps.store.get(run.jobId)
-    if (record?.runsLeft === 0 && run.trigger === 'schedule' && run.fired?.crons?.length) this.deps.store.put({ ...record, runsLeft: 1 })
+    this.setLeft(run.jobId, left)
+  }
+
+  /** The record's run limit gets so many runs left; null: it has no limit, and gets none. */
+  private setLeft(taskId: string, left: number | null): void {
+    const record = this.deps.store.get(taskId)
+    if (record && left !== null) this.deps.store.put(withRunsLeft(record, left))
+  }
+
+  /**
+   * The runs left once this run is taken out; null without a run limit. Only a repeating time's run that used the limit
+   * up gives one back: with a limit used up no new one starts, so it was counted before the limit was fixed.
+   */
+  private leftWithout(run: JobRun): number | null {
+    const left = runsLeft(this.deps.store.get(run.jobId))
+    return left === 0 && run.trigger === 'schedule' && run.fired?.crons?.length ? 1 : left
   }
 
   /** A time that never ran: missed or skipped, kept in the history without a run number. */

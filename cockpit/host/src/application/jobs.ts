@@ -494,7 +494,7 @@ export class Jobs {
       projectId: settings.projectId ?? base.projectId ?? (ownProject ? null : caller.projectId),
       ...(settings.provider ? { provider: settings.provider } : {}),
       ...(settings.notify ? { notify: settings.notify } : {}),
-      ...(cronsReplaced && base.runsLeft != null ? { runsLeft: null } : {}),
+      ...(cronsReplaced && base.end ? { end: null } : {}),
     }
     let waits = false
     if (mail !== undefined) {
