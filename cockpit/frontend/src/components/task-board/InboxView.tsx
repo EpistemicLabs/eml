@@ -35,8 +35,18 @@ export type InboxAction =
   /** The viewer saw a review or a question: the ask goes, the task stays open, nobody is woken. Acts at once. */
   | { kind: 'got_it'; item: InboxItem };
 
-/** The day heading an item goes under: Today, Yesterday, else the date, on the user's calendar. */
+/** A wait's time that can be read; a wait may carry none, or a text that is no date. */
+const isDated = (iso: string) => Number.isFinite(Date.parse(iso));
+
+/** The items as the list shows them: the host's order, those without a readable time last, so that heading appears once. */
+const datedFirst = (items: InboxItem[]) => [...items.filter((i) => isDated(i.since)), ...items.filter((i) => !isDated(i.since))];
+
+/** A row's key: two waits of one task without a time share the item's key. */
+const rowKey = (item: InboxItem) => `${item.key}:${item.waitId ?? ''}`;
+
+/** The day heading an item goes under: Today, Yesterday, else the date, on the user's calendar; No date without a readable time. */
 export const dayOf = (iso: string, now: number) => {
+  if (!isDated(iso)) return 'No date';
   const zone = userTimeZone();
   const days = dayNumber(now, zone) - dayNumber(Date.parse(iso), zone);
   return days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : formatInZone(iso, { weekday: 'long', day: 'numeric', month: 'short' }, zone);
@@ -80,13 +90,13 @@ export function InboxView({ board, now, compact, currentTaskId, unread, onOpen, 
               : 'New questions and results land here.'}
           </div>
         )}
-        {board.inbox.map((item) => {
+        {datedFirst(board.inbox).map((item) => {
           const head = dayOf(item.since, now);
           const showHead = head !== day;
           day = head;
           const task = item.taskId ? byId.get(item.taskId) : undefined;
           return (
-            <div key={item.key}>
+            <div key={rowKey(item)}>
               {showHead && <div className={cn(LABEL, 'bg-muted px-3 py-2')}>{head}</div>}
               <Item item={item} task={task} project={task ? projectNameOf(board, task) : ''} from={task ? originName(task, board) : null} viewer={board.viewer} now={now} compact={compact} current={!!item.taskId && item.taskId === currentTaskId} onOpen={onOpen} onAction={onAction} />
             </div>
@@ -101,7 +111,7 @@ export function InboxView({ board, now, compact, currentTaskId, unread, onOpen, 
         ))}
         {board.snoozed.length > 0 && <Fold label={`Parked · ${board.snoozed.length}`} open={showSnoozed} onToggle={() => setFold('snoozed', !showSnoozed)} />}
         {showSnoozed && board.snoozed.map((item) => (
-          <div key={item.key} className="flex flex-wrap items-baseline gap-2.5 border-t border-border px-3 py-2 text-ui text-muted-foreground">
+          <div key={rowKey(item)} className="flex flex-wrap items-baseline gap-2.5 border-t border-border px-3 py-2 text-ui text-muted-foreground">
             <span className="w-24 shrink-0 tabular-nums text-caption">{item.until === 'open' ? 'no date' : `back ${when(item.until, now)}`}</span>
             <b className="min-w-0 flex-1 font-medium text-foreground">{readable(item.title)}</b>
             <button type="button" className={MINI} onClick={() => onAction({ kind: 'snooze', item, until: 'now' })}>Bring back now</button>

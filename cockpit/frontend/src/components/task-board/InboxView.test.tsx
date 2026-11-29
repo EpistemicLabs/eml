@@ -139,3 +139,30 @@ describe('Got it, and a stalled step', () => {
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ taskId: 'a' }));
   });
 });
+
+describe('an item whose wait has no readable time', () => {
+  it.each([['no since', ''], ['a since that is no date', 'soon']])('shows every item, the one with %s last under No date', (_, since) => {
+    show(board([
+      item({ key: 'undated', text: 'Undated step', since }),
+      item({ key: 'today', text: 'Today step' }),
+      item({ key: 'undated-2', text: 'Second undated step', since }),
+      item({ key: 'yesterday', text: 'Yesterday step', since: at(18, 9) }),
+    ]));
+    const shown = screen.getAllByText(/^(Today|Yesterday|No date|.* step)$/).map((e) => e.textContent);
+    expect(shown).toEqual(['Today', 'Today step', 'Yesterday', 'Yesterday step', 'No date', 'Undated step', 'Second undated step']);
+  });
+
+  it.each(['list', 'Parked fold'])('keeps two waits of one task apart in the %s: without a time they share the item key, their wait ids differ', (place) => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const waits = ['First', 'Second'].map((n) => item({ key: 'task:offer@', title: `${n}-undated`, text: `${n} undated step`, since: '', waitId: n }));
+    if (place === 'list') {
+      show(board(waits));
+    } else {
+      show({ ...board([]), snoozed: waits.map((i) => ({ ...i, until: 'open' })) });
+      fireEvent.click(within(screen.getByText('Parked · 2').parentElement!).getByRole('button', { name: 'Show' }));
+    }
+    expect(screen.getAllByText(/^(First|Second)[- ]undated$/i)).toHaveLength(2);
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
+  });
+});
