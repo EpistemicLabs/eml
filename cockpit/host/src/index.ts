@@ -539,7 +539,7 @@ async function main() {
     continuedFor: (taskId, requestedAt) => continueSession.continuedFor(taskId, requestedAt),
     resume: (sessionId, step) => continueSession.resume(sessionId, step),
     // A main task whose last step closed comes back to its owner for review (application/steps-done.ts).
-    stepsDone: createStepsDone({ me: owner, working: (taskId) => liveFactsOf(taskSessions(taskId), [], null, Date.now()).working, now: () => Date.now(), log }),
+    stepsDone: createStepsDone({ me: owner, working: (taskId) => liveFactsOf(taskSessions(taskId), [], null, Date.now()).working, scheduleFacts: (taskId) => scheduleFacts(taskId), now: () => Date.now(), log }),
   })
   taskRunner.every(RUNNER_TICK_MS)
   // Agent session or the user's conversation, by the session's task as it stands now (application/session-kind.ts).

@@ -1,6 +1,7 @@
 import { describe, it, expect, afterAll } from 'vitest'
 import { createRequire } from 'node:module'
 import { createStepsDone } from '../src/application/steps-done.js'
+import type { ScheduleFacts } from '../src/domain/task-schedule.js'
 
 // All steps done against a real core brain: the journal lines it reads are the ones core writes, and core takes its waits.
 
@@ -25,7 +26,7 @@ function world() {
   const track = (id: string, patch: Record<string, unknown>) => run('task.track', { id, ...patch })
   const close = (id: string, status = 'resolved') => track(id, { status, outcome: 'done', text: 'done' })
   const read = (id: string): Read => eml.engrams.get(id)
-  const state: { working: boolean; workingWhen?: () => boolean } = { working: false }
+  const state: { working: boolean; workingWhen?: () => boolean; facts?: ScheduleFacts } = { working: false }
   const logs: string[] = []
   const gets: string[] = []
   const hooks: { beforePost?: () => void; get?: (path: string) => void } = {}
@@ -50,11 +51,11 @@ function world() {
       }
     },
   }
-  const fresh = () => createStepsDone({ me: 'lasse', working: () => state.workingWhen?.() ?? state.working, now: () => clock.now, log: (l) => logs.push(l) })
+  const fresh = () => createStepsDone({ me: 'lasse', working: () => state.workingWhen?.() ?? state.working, scheduleFacts: () => state.facts ?? {}, now: () => clock.now, log: (l) => logs.push(l) })
   let steps = fresh()
   const p = task('main-task')
   const waits = () => (read(p).properties.waits ?? []) as Array<Record<string, string>>
-  const came = () => read(p).entries.filter((e) => e.kind === 'note' && e.text.startsWith('All steps done: its last step closed')).length
+  const came = () => read(p).entries.filter((e) => e.kind === 'note' && e.text.startsWith('All steps done: its last step closed, so the task comes back to ')).length
   const check = async (shared = false) => { gets.length = 0; await steps.check({ id: 'm', shared } as never, brain as never) }
   return { eml, run, task, track, close, read, p, clock, state, logs, gets, hooks, waits, came, check, restart: () => { steps = fresh() } }
 }
@@ -62,6 +63,7 @@ function world() {
 /** A main task with one step that closed. */
 function closedStep(status = 'resolved') {
   const w = world()
+  if (status === 'invalidated') w.close(w.task('step-done', w.p))
   const a = w.task('step-a', w.p)
   w.close(a, status)
   return { ...w, a }
@@ -244,5 +246,62 @@ describe('all steps done on a real brain', () => {
     const w = closedStep(); await w.check(); await w.check()
     expect(w.gets.filter((g) => g !== '/list')).toEqual([])
     expect(w.logs).toEqual([`[steps-done] task ${w.p.slice(0, 8)}: all steps done, back to its owner for review`])
+  })
+
+  it('does not come back when every step was dropped; one that is done brings it back', async () => {
+    const w = world()
+    w.close(w.task('step-a', w.p), 'invalidated'); w.close(w.task('step-b', w.p), 'invalidated'); await w.check()
+    expect([w.came(), w.waits()]).toEqual([0, []])
+    w.close(w.task('step-c', w.p)); await w.check()
+    expect(w.came()).toBe(1)
+  })
+
+  const WAKE = { at: new Date(T0 + DAY).toISOString(), by: 'atlas' }
+  const DAILY = { crons: ['0 9 * * *'], time_zone: 'UTC' }
+  const left = (w: ReturnType<typeof world>) => w.read(w.p).entries.filter((e) => e.kind === 'note' && e.text.endsWith('a check-back of its own, so nobody is asked.')).length
+
+  it.each([['a wake-up', WAKE], ['repeating times', DAILY]])('leaves a close to %s of the main task: said once in its journal, also after the schedule, a restart and days', async (_name, schedule) => {
+    const w = closedStep(); w.track(w.p, { schedule, text: 'checks back' })
+    await w.check(); await w.check(); w.restart(); await w.check()
+    expect([w.came(), left(w), w.waits()]).toEqual([0, 1, []])
+    w.clock.now += 2 * DAY; w.track(w.p, { schedule: null, text: 'checked' }); w.restart(); await w.check()
+    expect([w.came(), left(w)]).toEqual([0, 1])
+    // The next step's close is a new one, without a schedule.
+    w.close(w.task('step-b', w.p)); await w.check()
+    expect(w.came()).toBe(1)
+  })
+
+  it('asks nobody again after the owner answered a held review on a task with a schedule', async () => {
+    const w = world(); const a = w.task('step-a', w.p)
+    w.track(w.p, { schedule: DAILY, waits: [review], text: 'asked' }); w.close(a); await w.check()
+    expect(w.waits().map((x) => x.id)).toEqual(['s1'])
+    w.track(w.p, { waits: null, text: 'Run reviewed by the owner: looks good.' }); await w.check()
+    w.clock.now += 2 * DAY; w.track(w.p, { schedule: null, text: 'ended' }); w.restart(); await w.check()
+    expect([w.came(), w.waits()]).toEqual([0, []])
+  })
+
+  it.each([
+    ['a paused schedule', { ...DAILY, paused: true }, {}],
+    ['a wake-up that fired', { at: new Date(T0 - 60_000).toISOString(), by: 'atlas' }, { firedWake: new Date(T0 - 60_000).toISOString() }],
+    ['repeating times that wait for an OK', DAILY, { needsOk: true }],
+  ])('comes back with %s: nothing is coming', async (_name, schedule, facts) => {
+    const w = closedStep(); w.track(w.p, { schedule, text: 'x' }); w.state.facts = facts; await w.check()
+    expect([w.came(), left(w)]).toEqual([1, 0])
+  })
+
+  it('counts from the newest close, whatever the order of the steps', async () => {
+    for (const first of [0, 1]) {
+      const w = world(); const steps = [w.task('step-a', w.p), w.task('step-b', w.p)]
+      w.close(steps[first]); w.track(w.p, { waits: [review], text: 'asked' }); w.track(w.p, { waits: null, text: 'answered' })
+      w.close(steps[1 - first]); await w.check()
+      expect(w.came()).toBe(1)
+    }
+  })
+
+  it('reads an all-dropped main task once, until another step closes', async () => {
+    const w = world(); w.close(w.task('a', w.p), 'invalidated'); await w.check()
+    expect(w.gets.filter((g) => g !== '/list')).not.toEqual([])
+    await w.check()
+    expect(w.gets.filter((g) => g !== '/list')).toEqual([])
   })
 })

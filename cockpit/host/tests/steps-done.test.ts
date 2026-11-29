@@ -33,7 +33,7 @@ function world(tasks: T[], opts: { working?: string[]; me?: string; unreadable?:
       return t
     },
   }
-  const done = createStepsDone({ me: opts.me ?? 'lasse', working: (id) => (opts.working ?? []).includes(id), now: () => NOW, log: () => {} })
+  const done = createStepsDone({ me: opts.me ?? 'lasse', working: (id) => (opts.working ?? []).includes(id), scheduleFacts: () => ({}), now: () => NOW, log: () => {} })
   return { brain, posts, fetched, check: (shared = false) => done.check({ id: 'main', shared }, brain) }
 }
 
