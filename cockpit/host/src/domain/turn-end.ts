@@ -87,10 +87,10 @@ export interface TurnContext {
    */
   steps?: { open: number; covered: boolean }
   /**
-   * The task is a step of this main task. `answers`: the main task has an agent or an open session that can answer a
+   * The task is a step of a main task. `answers`: the main task has an agent or an open session that can answer a
    * question; without one, a question that blocks the step is its owner's.
    */
-  parent?: { id: string; answers: boolean }
+  parent?: { answers: boolean }
 }
 
 /** Whom a step's wait on its main task's agent names: an outside wait, so it is nobody's Inbox row. */

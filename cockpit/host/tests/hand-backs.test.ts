@@ -78,7 +78,7 @@ function world(opts: { delegate?: string | null; session?: boolean; owner?: stri
     handBack: (s, b, id, call, at) => hb.turnEnded(s, b, id, call, at),
   })
   const call = (over: Partial<EndTurn> = {}): EndTurn => ({ result: 'Links repaired.', for_parent: [{ kind: 'fact', text: 'The 5 links work again.' }], ...over })
-  const ctx = { owner: 'lasse', agent: 'atlas', members: [], parent: { id: parent, answers: true } }
+  const ctx = { owner: 'lasse', agent: 'atlas', members: [], parent: { answers: true } }
   return {
     parent, a, step, sessions, state, sent, started, shown, logs, read, run, brain, space, call, file,
     get hb() { return hb }, restart: () => { hb = boot() }, justStarted: () => { hb = make() },

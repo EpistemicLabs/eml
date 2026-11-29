@@ -18,7 +18,7 @@ const row = (over: Partial<HandBack> = {}): HandBack => ({
 const session = (over: Partial<NonNullable<ParentFacts['session']>> = {}): ParentFacts => ({ session: { running: false, draft: false, inputAt: null, messageAt: null, ...over } })
 const plan = (rows: HandBack[], facts: ParentFacts) => planOf(rows, facts, DEFAULT_SETTINGS, NOW)
 const ctx: TurnContext = { owner: 'lasse', agent: 'atlas', members: [] }
-const step: TurnContext = { ...ctx, parent: { id: 'p', answers: true } }
+const step: TurnContext = { ...ctx, parent: { answers: true } }
 const read = (for_parent: unknown) => readEndTurn({ result: 'Half done.', for_parent })
 const question = { result: 'Half done.', for_parent: [{ kind: 'question' as const, text: 'Rewrite the mail?', blocks_me: true }] }
 
@@ -35,7 +35,7 @@ describe('for_parent', () => {
     expect(missingOf(question, { taskOpen: true, ctx: step })).toEqual([])
   })
   it('is the owner\'s when nobody there can answer, and beside an ask for them the ask counts', () => {
-    expect(deriveTurn(question, { ...ctx, parent: { id: 'p', answers: false } })).toMatchObject({ status: 'question', wait: { who: 'lasse', kind: 'question' } })
+    expect(deriveTurn(question, { ...ctx, parent: { answers: false } })).toMatchObject({ status: 'question', wait: { who: 'lasse', kind: 'question' } })
     expect(deriveTurn({ ...question, ask: { who: 'lasse', what: 'Sign', kind: 'do' } }, step).wait).toMatchObject({ who: 'lasse', kind: 'do' })
     expect(deriveTurn({ ...question, questions: ['Mine?'] }, step).wait).toMatchObject({ who: 'lasse', kind: 'question' })
   })

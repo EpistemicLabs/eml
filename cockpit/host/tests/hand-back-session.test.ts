@@ -31,7 +31,7 @@ describe('the start context', () => {
 })
 
 describe('an end_turn call with for_parent', () => {
-  const deps = (parent?: { id: string; answers: boolean }) => {
+  const deps = (parent?: { answers: boolean }) => {
     const kept: unknown[] = []
     return { kept, turnOf: async () => ({ ctx: { ...ctx, ...(parent ? { parent } : {}) }, task: null }), keep: (_id: string, said: unknown) => { kept.push(said) } }
   }
@@ -40,7 +40,7 @@ describe('an end_turn call with for_parent', () => {
     await expect(recordEndTurn(none, 's1', call)).rejects.toThrow('only for a step')
     expect(none.kept).toEqual([])
     await expect(recordEndTurn({ ...none, turnOf: async () => ({ ctx, task: null, unread: true }) }, 's1', call)).rejects.toThrow('could not be read')
-    const some = deps({ id: 'p', answers: true })
+    const some = deps({ answers: true })
     expect((await recordEndTurn(some, 's1', call)).derived).toEqual(deriveTurn(call, ctx))
   })
 })
@@ -52,8 +52,8 @@ describe('whom a step\'s call is read against', () => {
     owner: 'lasse', parentAnswers: answers,
   }).of('s')).ctx.parent
   it('names the main task of a part_of step alone; a main task that cannot be read answers nothing', async () => {
-    expect(await of('part_of', async () => true)).toEqual({ id: 'p', answers: true })
-    expect(await of('part_of', async () => { throw new Error('down') })).toEqual({ id: 'p', answers: false })
+    expect(await of('part_of', async () => true)).toEqual({ answers: true })
+    expect(await of('part_of', async () => { throw new Error('down') })).toEqual({ answers: false })
     expect(await of('derived_from', async () => true)).toBeUndefined()
   })
 })
