@@ -111,6 +111,10 @@ export function isViewersMove(w: WaitingOn | undefined, viewer: string): boolean
   return !!w && w.who === viewer && waitKind(w) !== 'outside'
 }
 
+/** Its most urgent wait is a review asked of the viewer, held back while steps are open. */
+export const isHeldReview = (task: Pick<TaskFacts, 'steps' | 'waitingOn'>, viewer: string): boolean =>
+  (task.steps?.open ?? 0) > 0 && task.waitingOn?.who === viewer && waitKind(task.waitingOn) === 'review'
+
 /**
  * The task's turn for `viewer` (the person looking), or null when it is off the board: closed
  * longer than a day ago, or dropped.
@@ -128,7 +132,7 @@ export function turnOf(task: TaskFacts, live: LiveFacts, viewer: string, now: nu
   const openSteps = (task.steps?.open ?? 0) > 0
   // A review asked while steps are open is held back: the task comes back for review once the last step closes
   // (application/steps-done.ts).
-  const held = openSteps && !!w && w.who === viewer && waitKind(w) === 'review'
+  const held = isHeldReview(task, viewer)
   const wait = held ? undefined : w
   const kind = wait ? waitKind(wait) : null
   if (wait && wait.who === viewer && kind === 'review') return { turn: 'review' }

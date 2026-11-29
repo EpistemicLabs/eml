@@ -191,8 +191,9 @@ export function TasksCard({ projects: bySpace }: { projects: ProjectsBySpace }) 
     const onDesk = node.sessions.some((s) => s.open);
     const chips = node.chips?.length ? (
       <span className="flex flex-wrap gap-1" aria-hidden>
-        {node.chips.map((c) => (
-          <Chip key={c.kind} hue={c.hue}>{c.kind === 'clock' && <Clock aria-hidden className="size-3 shrink-0" />}<span className="tabular-nums">{c.label}</span></Chip>
+        {node.chips.map((c) => (c.kind === 'steps'
+          ? <span key={c.kind} title={c.label} className="line-clamp-2 min-w-0 basis-full text-caption text-muted-foreground">{c.label}</span>
+          : <Chip key={c.kind} hue={c.hue}>{c.kind === 'clock' && <Clock aria-hidden className="size-3 shrink-0" />}<span className="tabular-nums">{c.label}</span></Chip>
         ))}
       </span>
     ) : undefined;

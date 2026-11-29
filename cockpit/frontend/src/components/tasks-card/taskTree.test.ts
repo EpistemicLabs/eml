@@ -271,6 +271,19 @@ describe('a task\'s chips: whose move it waits on, and its wake-up', () => {
   const at = (day: number, hour: number) => new Date(Date.UTC(2026, 10, day, hour)).toISOString();
   const chips = (patch: Partial<BoardTask>) => taskChips(task('t', { owner: 'dev-user', ...patch }), 'dev-user', NOW).map((c) => [c.kind, c.label, c.hue ?? null]);
 
+  it('a main task that waits on its steps says on which, and shows no chip for a review held back', () => {
+    const steps = { covered: true, open: [{ id: 'a', name: 'Build the page', how: 'working' as const, who: 'nova' }] };
+    const held = { who: 'dev-user', kind: 'review', why: 'Review: done' };
+    const line = 'Waiting on step “Build the page” · Nova working';
+    expect(chips({ turn: 'agent_scheduled', group: 'steps', steps, waitingOn: held, heldReview: true })).toEqual([['steps', line, null]]);
+    expect(taskState(task('t', { turn: 'agent_scheduled', group: 'steps', steps })).label).toBe('Waiting on its steps');
+    // A step nobody is on: still no review chip, and it does not wait on its steps.
+    expect(chips({ turn: 'needs_you', group: 'nobody', steps: { ...steps, covered: false }, waitingOn: held, heldReview: true })).toEqual([]);
+    // Another member's review is a wait like any other.
+    expect(chips({ turn: 'waiting_on_others', steps, waitingOn: { who: 'sam', kind: 'review' } })).toEqual([['wait', 'Waiting on Sam', null]]);
+    expect(chips({ turn: 'needs_you', group: 'asked', steps, waitingOn: { who: 'dev-user', kind: 'question' } })).toEqual([['wait', 'Question', 'you']]);
+  });
+
   it('names the viewer\'s move by kind, in the Needs you hue', () => {
     expect(chips({ waitingOn: { who: 'dev-user', kind: 'do', why: 'Sign' } })).toEqual([['wait', 'Your move', 'you']]);
     expect(chips({ turn: 'review', waitingOn: { who: 'dev-user', kind: 'review' } })).toEqual([['wait', 'Review', 'you']]);

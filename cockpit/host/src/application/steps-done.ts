@@ -1,7 +1,11 @@
 import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { BrainSpace } from '../brain-space.js'
+import type { ScheduleFields } from '../domain/delegation.js'
+import { JOB_LIMITS } from '../domain/job.js'
+import { runComingAt, type ScheduleFacts } from '../domain/task-schedule.js'
 import { waitKind } from '../domain/task-turn.js'
 import { childrenOf, type TaskRelations } from '../domain/task-relations.js'
+import { RUN_REVIEWED } from './task-commands.js'
 import { trackWaits, type WaitTask } from './task-waits.js'
 import { waitsBody, waitsOf, withoutReviewsOn, type Wait } from '../domain/task-waits.js'
 
@@ -11,10 +15,15 @@ import { waitsBody, waitsOf, withoutReviewsOn, type Wait } from '../domain/task-
  * (domain/task-turn.ts turnOf) is folded into this one, so the owner gets one row. A parked one comes back with it: a
  * step that closed is news. It keeps the due date.
  *
+ * When the main task has a schedule of its own with a run coming as its last step closes, nobody is asked: its journal
+ * says so once, for whoever checks back, and that close has its answer. A review held back until then shows by itself,
+ * a parked one when its date comes.
+ * A close that leaves only dropped steps brings nothing back.
+ *
  * Derived from the brain alone, so a restart neither loses nor repeats it: a main task qualifies when it is active,
- * has steps, none of them open, and the last one closed within WINDOW_MS. It is skipped when, since then, its journal
- * says it came back or a review was asked of its owner. While a session works on it, it waits for a later tick. In a
- * shared space only the owner's cockpit writes it.
+ * has steps, none of them open and not all of them dropped, and the last one closed within WINDOW_MS. It is skipped
+ * when, since then, its journal holds the answer (answeredSince). While a session works on it, it waits for a later
+ * tick. In a shared space only the owner's cockpit writes it.
  *
  * The journal does not say who took a review off: one its session withdrew counts as an answer too, so the main task
  * does not come back for that close.
@@ -24,6 +33,8 @@ import { waitsBody, waitsOf, withoutReviewsOn, type Wait } from '../domain/task-
 export const ALL_DONE = 'All steps done'
 /** The start of the journal line, which says the task came back. */
 const CAME_BACK = `${ALL_DONE}: its last step closed, so the task comes back to `
+/** The journal line of a close that the task's own check-back looks at. */
+const LEFT_TO_CHECK = `${ALL_DONE}: its last step closed, and the task has a check-back of its own, so nobody is asked.`
 /** Only steps closed this recently bring their main task back: an old main task is not dug up. */
 export const WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 /** The wait this writes: one per main task. */
@@ -36,7 +47,7 @@ interface Listed {
   properties?: { assignee_ids?: string[] }
 }
 
-type Task = WaitTask & { properties?: { assignee_ids?: string[] } }
+type Task = WaitTask & { properties?: { assignee_ids?: string[]; schedule?: ScheduleFields | null } }
 type Step = Pick<WaitTask, 'status' | 'entries'> & { updated_at?: string }
 type Entry = NonNullable<WaitTask['entries']>[number]
 
@@ -58,15 +69,15 @@ function closedAtOf(step: Step): string {
 }
 
 /**
- * The task's newest step close has its answer in the journal: it came back, a review was asked of its owner, or the
- * task itself was closed. A waits line lists every wait, so a new review is one more than the line before it held.
+ * The task's newest step close has its answer in the journal: it came back, its own check-back looks at it, a review was
+ * asked of its owner, or the task itself was closed. A waits line lists every wait, so a new review is one more than the line before it held.
  */
 function answeredSince(task: Task, owner: string, closedAt: string): boolean {
   let reviews = 0
   for (const e of task.entries ?? []) {
     const text = e.text ?? ''
     const since = (e.at ?? '') >= closedAt
-    if (e.kind === 'note' && since && text.startsWith(CAME_BACK)) return true
+    if (e.kind === 'note' && since && (text.startsWith(CAME_BACK) || text === LEFT_TO_CHECK || text.startsWith(RUN_REVIEWED))) return true
     if (e.kind !== 'change') continue
     if (since && CLOSED.test(text)) return true
     if (!text.startsWith('waits → ')) continue
@@ -82,6 +93,8 @@ export interface StepsDoneDeps {
   me: string
   /** A session works on this task right now. */
   working(taskId: string): boolean
+  /** What this cockpit's record says of the task's schedule (domain/task-schedule.ts). */
+  scheduleFacts(taskId: string): ScheduleFacts
   now(): number
   log(line: string): void
 }
@@ -131,39 +144,47 @@ export function createStepsDone(deps: StepsDoneDeps): StepsDone {
       throw err
     })
 
-  /** When the main task's last step closed, read from its own steps: null while one is open, or without steps. */
-  const lastClosed = async (brain: Pick<EmlApi, 'get'>, parentId: string): Promise<string | null> => {
+  /**
+   * When the main task's last step closed, read from its own steps: null while one is open, or without steps. A read
+   * that fails throws: a step that cannot be read may be open. `done`: one of them was not dropped.
+   */
+  const lastClosed = async (brain: Pick<EmlApi, 'get'>, parentId: string): Promise<{ at: string; done: boolean } | null> => {
     const parent = await brain.get(`/engram/${encodeURIComponent(parentId)}`, { with_relations: 'true' }) as Task & TaskRelations
-    let last: string | null = null
+    let last = ''
+    let done = false
     for (const id of childrenOf(parent)) {
       const step = await stepOf(brain, id)
       if (!step) continue
       if (OPEN.has(step.status)) return null
       const at = closedAtOf(step)
-      if (last === null || at > last) last = at
+      if (at > last) last = at
+      if (step.status !== 'invalidated') done = true
     }
-    return last
+    return last ? { at: last, done } : null
   }
 
-  /** Whether its newest step close has its answer. */
+  /** Whether its newest step close has its answer, or needs none. */
   const bringBack = async (space: Pick<BrainSpace, 'id' | 'shared'>, brain: Pick<EmlApi, 'get' | 'post'>, parentId: string): Promise<boolean> => {
     let answered = false
+    let leftToCheck = false
     // Decided anew on every attempt, with its steps: the revision guards the main task, so a wait set meanwhile stays. A
     // step that opens between this read and the write is not guarded; the board holds the review back then.
     const { patch } = await trackWaits(brain, parentId, async (task: Task) => {
       const owner = task.properties?.assignee_ids?.[0]
       if (task.status !== 'active' || !owner || (space.shared && owner !== deps.me)) return null
-      const closedAt = await lastClosed(brain, parentId)
+      const closed = await lastClosed(brain, parentId)
       const now = deps.now()
-      if (!closedAt || closedAt < new Date(now - WINDOW_MS).toISOString() || deps.working(parentId)) return null
-      answered = answeredSince(task, owner, closedAt)
+      if (!closed || closed.at < new Date(now - WINDOW_MS).toISOString() || deps.working(parentId)) return null
+      answered = !closed.done || answeredSince(task, owner, closed.at)
       if (answered) return null
+      leftToCheck = runComingAt(task.properties?.schedule, deps.scheduleFacts(parentId), now, JOB_LIMITS.lateLimitMs) !== null
+      if (leftToCheck) return { text: LEFT_TO_CHECK }
       const waits = waitsOf(task.properties)
       const held = waits.filter((w) => w.who === owner && waitKind(w) === 'review')
       const kept = withoutReviewsOn(waits, owner).filter((w) => w.id !== STEPS_DONE_WAIT)
       return { ...waitsBody([...kept, stepsDoneWait(owner, held, new Date(now).toISOString())]), text: `${CAME_BACK}${owner} for review.` }
     })
-    if (patch) deps.log(`[steps-done] task ${parentId.slice(0, 8)}: all steps done, back to its owner for review`)
+    if (patch) deps.log(`[steps-done] task ${parentId.slice(0, 8)}: all steps done, ${leftToCheck ? 'left to its own check-back' : 'back to its owner for review'}`)
     return answered || patch !== null
   }
 

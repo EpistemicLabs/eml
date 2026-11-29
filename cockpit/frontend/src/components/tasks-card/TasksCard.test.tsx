@@ -142,6 +142,18 @@ describe('the tasks card', () => {
     expect(r.textContent).toMatch(/Atlas · (tomorrow )?\d\d:\d\d/);
   });
 
+  it('shows on which step a task waits as a line under its name, and says it in the row\'s name', async () => {
+    const steps = { covered: true, open: [{ id: 'x', name: 'Build it', how: 'working', who: 'atlas' }] };
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      if (url !== '/api/v1/tasks/board') return new Response('{}', { status: 404 });
+      const b = board();
+      return new Response(JSON.stringify({ ...b, tasks: b.tasks.map((t) => (t.id === 'session-review-ui' ? { ...t, turn: 'agent_scheduled', group: 'steps', steps } : t)) }), { status: 200 });
+    });
+    renderCard();
+    const r = await waitFor(() => { const found = row(/^Session review ui, Waiting on its steps, Waiting on step “Build it” · Atlas working/); expect(found).toBeTruthy(); return found; });
+    expect(r.textContent).toContain('Waiting on step “Build it” · Atlas working');
+  });
+
   it('shows the desk\'s project with its task tree, the active pane\'s row marked', async () => {
     await renderAll();
     expect(row(/^Session review ui, Needs you/).getAttribute('aria-selected')).toBe('true');

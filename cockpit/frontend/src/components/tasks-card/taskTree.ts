@@ -5,7 +5,7 @@
 // sessions, each under the session that started it. Pure, so the rules (where a
 // tree starts, what a filter hides, which rows stay because a desk session is in them) are tested
 // without a browser.
-import { agentName, checkBackText, checkBackWho, hueOf, OPEN_STATUSES, taskName, TURN_META, when, type Board, type BoardTask, type LineageTask } from '@/lib/task-board';
+import { agentName, checkBackText, checkBackWho, hueOf, OPEN_STATUSES, stepsLine, taskName, TURN_META, when, type Board, type BoardTask, type LineageTask } from '@/lib/task-board';
 import type { Hue } from '@/shared/view/ui/hue';
 import type { AllSession } from '@/components/sidebar/allSessions';
 
@@ -36,7 +36,7 @@ export interface NodeState {
  * screen reader says for it.
  */
 export interface NodeChip {
-  kind: 'wait' | 'clock';
+  kind: 'wait' | 'steps' | 'clock';
   label: string;
   hue?: Hue;
   words: string;
@@ -109,7 +109,7 @@ export interface TreeInput {
 }
 
 export type TaskLike = Pick<BoardTask, 'id' | 'spaceId' | 'project' | 'title' | 'status' | 'parentId'> &
-  Partial<Pick<BoardTask, 'turn' | 'group' | 'sessionIds' | 'originId' | 'displayTitle' | 'waitingOn' | 'schedule' | 'owner'>>;
+  Partial<Pick<BoardTask, 'turn' | 'group' | 'sessionIds' | 'originId' | 'displayTitle' | 'waitingOn' | 'schedule' | 'owner' | 'steps' | 'heldReview'>>;
 
 /** A tree deeper than this is a loop in the data, not a real tree. */
 const MAX_DEPTH = 32;
@@ -123,24 +123,29 @@ export function taskState(task: TaskLike): NodeState {
   const hue = task.turn === 'review' ? 'you' : hueOf({ turn: task.turn ?? null, group: task.group, status: task.status });
   if (!task.turn) return task.status === 'planned' ? { hue: 'waiting', hollow: true, label: 'Parked' } : { hue, hollow: false, label: 'Active' };
   const hollow = task.turn === 'agent_scheduled' || task.turn === 'waiting_on_others';
-  return { hue, hollow, label: TURN_META[task.turn].name };
+  return { hue, hollow, label: task.group === 'steps' ? 'Waiting on its steps' : TURN_META[task.turn].name };
 }
 
 /**
  * A task's chips: what it waits on, then its wake-up. The viewer's move is named by kind (a step to take, a result to
- * review, a question); anyone else's as "Waiting on <who>". A stop shows in the dot, a parked wait not at all.
+ * review, a question); anyone else's as "Waiting on <who>". A stop shows in the dot, a parked wait and a review held
+ * back while steps are open not at all. A task that waits on its steps says on which, and what covers it.
  */
 export function taskChips(task: TaskLike, viewer: string | undefined, now: number): NodeChip[] {
   if (!OPEN_STATUSES.has(task.status)) return [];
   const chips: NodeChip[] = [];
   const w = task.waitingOn;
-  if (w && task.turn !== 'parked' && w.kind !== 'stopped') {
+  if (w && task.turn !== 'parked' && w.kind !== 'stopped' && !task.heldReview) {
     const mine = Boolean(viewer) && w.who === viewer;
     let label: string | null;
     if (w.kind === 'outside') label = w.who === task.owner || mine ? 'Waiting outside' : `Waiting on ${w.who}`;
     else if (!mine) label = `Waiting on ${agentName(w.who)}`;
     else label = w.kind === 'do' ? 'Your move' : w.kind === 'review' ? 'Review' : w.kind === 'go' ? 'Your go' : 'Question';
     if (label) chips.push({ kind: 'wait', label, words: label, ...(mine && w.kind !== 'outside' ? { hue: 'you' as const } : {}) });
+  }
+  if (task.group === 'steps') {
+    const line = stepsLine({ steps: task.steps }, now);
+    chips.push({ kind: 'steps', label: line, words: line });
   }
   const at = task.schedule?.at;
   if (at) {

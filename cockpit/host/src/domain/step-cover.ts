@@ -1,3 +1,4 @@
+import { JOB_LIMITS } from './job.js'
 import type { TurnResult } from './task-turn.js'
 
 /**
@@ -7,12 +8,14 @@ import type { TurnResult } from './task-turn.js'
  *
  * A step is covered when something moves it or someone has it in view:
  *   - an agent works on it (working);
- *   - its schedule or the runner starts it later, or it waits for a sibling it depends on (checks_back, runner);
+ *   - its schedule brings it back, whoever works on it, or the runner starts it later, or it waits for a sibling it
+ *     depends on (checks_back, runner). Without an agent on it, a time overdue for longer than a schedule fires late
+ *     brings nothing back;
  *   - it waits on someone (waits), or its own wait is parked (parked);
  *   - the owner has a row on the step itself: a question, a review, a step of theirs, a failed run (asked);
  *   - it waits on steps of its own (steps).
- * One that nobody is on (Needs you · nobody, the owner's own, a parent not active) is not covered: then the main task
- * stays where it would be without steps, so nothing hides that someone has to move.
+ * One that nobody is on (Needs you · nobody, the owner's own, a parent not active) and nothing brings back is not
+ * covered: then the main task stays where it would be without steps, so nothing hides that someone has to move.
  *
  * A covered step can still stall: it is open, nothing works on it, nothing will start it at a time, and nothing
  * happened on it for STALL_MS, or its due date has passed. A stalled step counts as not covered, and puts one row on
@@ -60,24 +63,26 @@ export interface StepFacts {
 }
 
 /** What covers the step, read from its turn; null when nothing does. */
-export function coverOf(step: Pick<StepFacts, 'turn'>): StepHow | null {
+export function coverOf(step: Pick<StepFacts, 'turn' | 'nextRunAt'>, now: number): StepHow | null {
   const { turn, group } = step.turn
-  if (turn === 'agent_working') return group === 'stale' ? null : 'working'
+  const coming = step.nextRunAt !== null && Date.parse(step.nextRunAt) >= now - JOB_LIMITS.lateLimitMs
+  if (turn === 'agent_working' && group !== 'stale') return 'working'
   if (turn === 'agent_scheduled') {
     if (group === 'steps') return 'steps'
     if (group === 'runner' || group === 'blocked') return 'runner'
     return 'checks_back'
   }
-  if (turn === 'waiting_on_others') return 'waits'
   if (turn === 'parked') return 'parked'
   if (turn === 'review') return 'asked'
   if (turn === 'needs_you' && (group === 'asked' || group === 'failed')) return 'asked'
-  return null
+  // Whatever is left is brought back by its wake-up or schedule, when it has one.
+  if (coming) return 'checks_back'
+  return turn === 'waiting_on_others' ? 'waits' : null
 }
 
 /** The step stalled: why, or null. A step an agent works on, or one the owner has a row on, never stalls. */
 export function stallOf(step: StepFacts, now: number): Stall | null {
-  const how = coverOf(step)
+  const how = coverOf(step, now)
   if (how === 'working' || how === 'asked' || how === 'steps') return null
   const since = step.lastActivity ?? null
   // Past its due date: the day it was due is over (in UTC, as the board reads due dates).
@@ -107,7 +112,7 @@ export function stepsSummary(steps: readonly StepFacts[], now: number): StepsSum
   const open: StepCover[] = steps.map((s) => {
     const stall = stallOf(s, now)
     if (stall) stalls.push(stall)
-    const how = stall ? null : coverOf(s)
+    const how = stall ? null : coverOf(s, now)
     const who = how === 'waits' ? s.waitingOn?.who : how === 'working' || how === 'checks_back' || how === 'runner' ? s.delegate : undefined
     return { id: s.id, name: s.name, how, ...(how === 'checks_back' && s.nextRunAt ? { at: s.nextRunAt } : {}), ...(who ? { who } : {}) }
   })

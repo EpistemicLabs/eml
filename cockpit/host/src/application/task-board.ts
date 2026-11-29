@@ -7,7 +7,7 @@ import { isStale, liveFactsOf, openRunsByTask, runsOf, sessionOfRun, type RunFac
 import { lastStartsOf, requestOpen, type DelegationFields, type ScheduleFields } from '../domain/delegation.js'
 import { runComingAt, scheduleOf, type ScheduleFacts } from '../domain/task-schedule.js'
 import { JOB_LIMITS } from '../domain/job.js'
-import { reviewsOn, urgentWaitOf, waitsOf, withoutWaits } from '../domain/task-waits.js'
+import { reviewsOn, urgentWaitOf, waitsOf, withoutReviewsOn, withoutWaits } from '../domain/task-waits.js'
 import { inboxItems, type InboxItem, type Snooze, type StallTask } from '../domain/inbox.js'
 import { stepsSummary, type StepCover, type StepFacts, type StepsSummary } from '../domain/step-cover.js'
 import { statusLine, type StatusLine } from '../domain/status-line.js'
@@ -15,7 +15,7 @@ import { taskNameOf } from '../domain/task-title.js'
 import type { TaskWaitsSeen } from '../domain/session-attention.js'
 import type { RunningCommand } from '../domain/session-runtime.js'
 import {
-  coverageOf, isImportant, turnOf, urgencyOf,
+  coverageOf, isHeldReview, isImportant, turnOf, urgencyOf,
   type Coverage, type LiveFacts, type NobodyReason, type TaskFacts, type Turn, type TurnGroup, type WaitingOn,
 } from '../domain/task-turn.js'
 import type { ReopenItem, TaskCommand } from './task-commands.js'
@@ -112,6 +112,8 @@ export interface BoardTask {
    * its steps (group steps); while any is open, Looks good is not offered and a review asked of it is held back.
    */
   steps?: { open: StepCover[]; covered: boolean }
+  /** Its wait is a review held back until its last step closes (domain/task-turn.ts isHeldReview): nobody's move yet. */
+  heldReview?: true
 }
 
 /** Where a step another task waits for stands, as the board shows it. */
@@ -689,6 +691,8 @@ export function createTaskBoard(deps: TaskBoardDeps) {
         }
         const steps = stepsSummary(stepFacts, now)
         if (steps) facts.steps = { open: steps.open.length, covered: steps.covered }
+        // A wait beside a review held back is the one to show: the review is nobody's move yet.
+        if (isHeldReview(facts, deps.viewer)) facts.waitingOn = urgentWaitOf({ waits: withoutReviewsOn(waitsOf(props), deps.viewer) }) ?? facts.waitingOn
         const schedule = scheduleOfRow(row)
         const live: LiveFacts = { ...liveFactsOf(sessions, runs.get(row.id) ?? [], nextRunOfRow(row, now), now), schedule }
         return { facts, live, schedule, steps, turn: turnOf(facts, live, deps.viewer, now) }
@@ -769,6 +773,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
             return commands.length ? { commands } : {}
           })(),
           ...(steps ? { steps: { open: steps.open, covered: steps.covered } } : {}),
+          ...(isHeldReview(facts, deps.viewer) ? { heldReview: true as const } : {}),
         })
         if (row.status !== 'resolved') {
           slice.inboxTasks.push({

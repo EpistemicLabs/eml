@@ -550,6 +550,8 @@ describe('the task board', () => {
     const model = await board.refresh()
     const parent = model.tasks.find((t) => t.id === 'parent')!
     expect(parent).toMatchObject({ turn: 'agent_scheduled', group: 'steps', coverage: { ok: true, how: 'steps' } })
+    expect(parent.heldReview).toBe(true)
+    expect(model.tasks.filter((t) => t.heldReview).map((t) => t.id)).toEqual(['parent'])
     expect(parent.steps).toEqual({ covered: true, open: [
       { id: 'step-b', name: 'Tell the customer', how: 'working', who: 'atlas' },
       { id: 'step-a', name: 'Delete the legacy service', how: 'checks_back', at: '2026-12-04T03:00:00.000Z', who: 'atlas' },
@@ -558,6 +560,16 @@ describe('the task board', () => {
     expect(model.counts.needsYou).toBe(0)
     expect(board.stepsOf('parent')).toEqual({ open: 2, covered: true })
     expect(board.stepsOf('step-a')).toBeNull()
+  })
+
+  it('shows the wait beside a review held back, not the review', async () => {
+    const { board } = setup({ main: [
+      mine('parent', { waits: [{ id: 's', who: 'lasse', kind: 'review', why: 'Review: x' }, { id: 'k', who: 'Kim', kind: 'outside', why: 'reply' }] }),
+      { ...mine('step', { delegate: 'atlas', checkpoint: 'after' }), parent_id: 'parent' },
+    ], working: ['step'] })
+    const parent = (await board.refresh()).tasks.find((t) => t.id === 'parent')!
+    expect(parent).toMatchObject({ group: 'steps', waitingOn: { who: 'Kim', kind: 'outside' } })
+    expect(parent.heldReview).toBeUndefined()
   })
 
   it('leaves a main task where it was when one step has nobody on it, and puts a stalled step in its owner\'s Inbox', async () => {

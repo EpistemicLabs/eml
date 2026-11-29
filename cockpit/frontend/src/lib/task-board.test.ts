@@ -674,11 +674,15 @@ describe('waiting on its steps', () => {
 
   it('says which step it waits on and what covers it, on the card and in Plan', () => {
     const working = waiting([{ id: 'a', name: 'Delete the legacy service', how: 'working', who: 'atlas' }, { id: 'b', name: 'Tell Acme', how: 'waits', who: 'outside:Kim' }]);
-    expect(cardLine(working, NOW)).toBe('Waiting on step Delete the legacy service · Atlas working (and 1 more).');
-    expect(statusOrTurn(working, NOW)).toBe('Waiting on step Delete the legacy service · Atlas working (and 1 more).');
-    expect(coverageText(working, NOW)).toBe('Waiting on step Delete the legacy service · Atlas working (and 1 more)');
-    expect(cardLine(waiting([{ id: 'a', name: 'Check the service', how: 'checks_back', at: local(20, 9), who: 'atlas' }]), NOW)).toBe('Waiting on step Check the service · checks back tomorrow 09:00.');
-    expect(cardLine(waiting([{ id: 'b', name: 'Tell Acme', how: 'waits', who: 'outside:Kim' }]), NOW)).toBe('Waiting on step Tell Acme · waits on Kim.');
+    expect(cardLine(working, NOW)).toBe('Waiting on 2 steps · Atlas working on “Delete the legacy service”.');
+    expect(statusOrTurn(working, NOW)).toBe('Waiting on 2 steps · Atlas working on “Delete the legacy service”.');
+    expect(coverageText(working, NOW)).toBe('Waiting on 2 steps · Atlas working on “Delete the legacy service”');
+    expect(cardLine(waiting([{ id: 'a', name: 'Check the service', how: 'checks_back', at: local(20, 9), who: 'atlas' }]), NOW)).toBe('Waiting on step “Check the service” · checks back tomorrow 09:00.');
+    expect(cardLine(waiting([{ id: 'b', name: 'Tell Acme', how: 'waits', who: 'outside:Kim' }]), NOW)).toBe('Waiting on step “Tell Acme” · waits on Kim.');
+  });
+
+  it('with several steps and none working, names the first and what covers it', () => {
+    expect(cardLine(waiting([{ id: 'a', name: 'Check', how: 'checks_back', at: local(20, 9) }, { id: 'b', name: 'B', how: 'parked' }]), NOW)).toBe('Waiting on 2 steps · checks back tomorrow 09:00: “Check”.');
   });
 
   it('is its own group in Agent scheduled, first', () => {
@@ -692,4 +696,10 @@ describe('waiting on its steps', () => {
     expect(panelActions(task({ turn: 'review', group: undefined }), true)).toEqual(['looks_good']);
     expect(panelActions(waiting(open.open), false)).toEqual(['together']);
   });
+});
+
+it('a session whose review is held back is not a review on its tab', () => {
+  const waitingOn = { who: 'lasse', kind: 'review', session_id: 's1' };
+  expect(sessionState(task({ waitingOn, heldReview: true }), 's1', false, undefined)).toBe('idle');
+  expect(sessionState(task({ waitingOn }), 's1', false, undefined)).toBe('review');
 });

@@ -145,6 +145,8 @@ export interface BoardTask {
    * open, Looks good is not offered. Missing when it has none, or from an older host.
    */
   steps?: { open: StepCover[]; covered: boolean };
+  /** Its wait is a review the host holds back until the last step closes: nobody's move yet. Missing from an older host. */
+  heldReview?: boolean;
 }
 
 /** A decision or note that closed with a task (host task-commands ReopenItem). */
@@ -914,12 +916,14 @@ export function stepCoverText(step: StepCover, now: number): string {
   return 'nobody on it';
 }
 
-/** A main task's open steps, in words: "Waiting on step Delete the legacy service · Atlas working (and 1 more)". */
+/** A main task's open steps, in words: "Waiting on step “X” · Atlas working", "Waiting on 2 steps · Atlas working on “X”". */
 export function stepsLine(task: Pick<BoardTask, 'steps'>, now: number): string {
   const first = task.steps?.open[0];
   if (!first) return 'Waiting on its steps';
-  const more = (task.steps?.open.length ?? 1) - 1;
-  return `Waiting on step ${first.name} · ${stepCoverText(first, now)}${more > 0 ? ` (and ${more} more)` : ''}`;
+  const n = task.steps?.open.length ?? 1;
+  if (n === 1) return `Waiting on step “${first.name}” · ${stepCoverText(first, now)}`;
+  // What covers it comes before the name, so a card that cuts the line off still says it.
+  return `Waiting on ${n} steps · ${stepCoverText(first, now)}${first.how === 'working' ? ' on' : ':'} “${first.name}”`;
 }
 
 /** The task has open steps: it cannot be closed, so Looks good is not offered. */
@@ -1274,7 +1278,7 @@ export const SESSION_ORDER: Record<SessionState, number> = { 'needs input': 0, r
 
 /** What a session on the task is doing, from the task's wait on it, its run, and whether it is put away. */
 export function sessionState(task: BoardTask, sessionId: string, archived: boolean, run: BoardRun | undefined): SessionState {
-  if (task.waitingOn?.session_id === sessionId) return task.waitingOn.kind === 'review' ? 'review' : 'needs input';
+  if (task.waitingOn?.session_id === sessionId && !task.heldReview) return task.waitingOn.kind === 'review' ? 'review' : 'needs input';
   if (archived) return 'done';
   if (run?.state === 'stale') return 'silent';
   if (run?.state === 'running') return 'working';
