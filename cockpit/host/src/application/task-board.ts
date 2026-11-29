@@ -15,7 +15,7 @@ import { taskNameOf } from '../domain/task-title.js'
 import type { TaskWaitsSeen } from '../domain/session-attention.js'
 import type { RunningCommand } from '../domain/session-runtime.js'
 import {
-  coverageOf, isImportant, turnOf, urgencyOf,
+  coverageOf, isHeldReview, isImportant, turnOf, urgencyOf,
   type Coverage, type LiveFacts, type NobodyReason, type TaskFacts, type Turn, type TurnGroup, type WaitingOn,
 } from '../domain/task-turn.js'
 import type { ReopenItem, TaskCommand } from './task-commands.js'
@@ -112,6 +112,8 @@ export interface BoardTask {
    * its steps (group steps); while any is open, Looks good is not offered and a review asked of it is held back.
    */
   steps?: { open: StepCover[]; covered: boolean }
+  /** Its wait is a review held back until its last step closes (domain/task-turn.ts isHeldReview): nobody's move yet. */
+  heldReview?: true
 }
 
 /** Where a step another task waits for stands, as the board shows it. */
@@ -769,6 +771,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
             return commands.length ? { commands } : {}
           })(),
           ...(steps ? { steps: { open: steps.open, covered: steps.covered } } : {}),
+          ...(isHeldReview(facts, deps.viewer) ? { heldReview: true as const } : {}),
         })
         if (row.status !== 'resolved') {
           slice.inboxTasks.push({

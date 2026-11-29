@@ -264,6 +264,16 @@ describe('the task panel', () => {
       expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Not needed']);
     });
 
+    it('does not say a review held back is waiting on you', () => {
+      const steps = { covered: true, open: [{ id: 'a', name: 'A', how: 'working' as const, who: 'atlas' }] };
+      const waitingOn = { who: 'lasse', kind: 'review', why: 'Review: done' };
+      show(task({ id: 'h', delegate: 'atlas', turn: 'agent_scheduled', group: 'steps', steps, waitingOn, heldReview: true }));
+      expect(screen.queryByText(/a result to review/)).toBeNull();
+      cleanup();
+      show(task({ id: 'h', delegate: 'atlas', turn: 'review', group: undefined, waitingOn }));
+      expect(screen.getByText(/a result to review/)).toBeTruthy();
+    });
+
     it('has only End schedule and close while its schedule is on, in review and with a paused job too', () => {
       const next = new Date(NOW + DAY_MS).toISOString();
       const { onReview, onDrop, onEndSchedule } = show(task({ id: 's', turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', nextRunAt: next, hasSchedule: true }));

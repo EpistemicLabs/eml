@@ -249,7 +249,7 @@ export function TaskPanel({ task, board, now, sessions, spaces, sessionId, onClo
                 {task.delegate ? <AgentBadge handle={task.delegate} /> : <span className="text-muted-foreground">not delegated</span>}
                 {task.group === 'mission' && <span className="text-ui text-muted-foreground">until the goal is reached</span>}
               </dd>
-              {task.waitingOn && !closed && (
+              {task.waitingOn && !closed && !task.heldReview && (
                 <>
                   <dt className={LABEL}>Waiting on</dt>
                   <dd className="m-0 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-ui">

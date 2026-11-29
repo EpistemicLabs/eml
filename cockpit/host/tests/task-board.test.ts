@@ -550,6 +550,8 @@ describe('the task board', () => {
     const model = await board.refresh()
     const parent = model.tasks.find((t) => t.id === 'parent')!
     expect(parent).toMatchObject({ turn: 'agent_scheduled', group: 'steps', coverage: { ok: true, how: 'steps' } })
+    expect(parent.heldReview).toBe(true)
+    expect(model.tasks.filter((t) => t.heldReview).map((t) => t.id)).toEqual(['parent'])
     expect(parent.steps).toEqual({ covered: true, open: [
       { id: 'step-b', name: 'Tell the customer', how: 'working', who: 'atlas' },
       { id: 'step-a', name: 'Delete the legacy service', how: 'checks_back', at: '2026-12-04T03:00:00.000Z', who: 'atlas' },
