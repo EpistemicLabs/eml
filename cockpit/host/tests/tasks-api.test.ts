@@ -191,7 +191,7 @@ describe('task board routes', () => {
     expect(await post('/api/v1/tasks/contract/done', { opId: 'op-woke', spaceId: 'main', waitId: 'w-woke' }))
       .toEqual({ status: 202, body: { opId: 'op-woke', state: 'applied', undoUntil: '2026-11-19T10:00:00.000Z', continued: { sessionId: 's-ask', how: 'delivered' } } })
     expect(await post('/api/v1/tasks/contract/done', { opId: 'op-gone', spaceId: 'main', waitId: 'w-gone' }))
-      .toEqual({ status: 409, body: { error: { code: 'unknown_wait', message: 'That step is not open on the task any more.', retry: false } } })
+      .toEqual({ status: 409, body: { error: { code: 'unknown_wait', message: 'The task does not wait on that any more.', retry: false } } })
     const before = submitted.length
     expect(await post('/api/v1/tasks/contract/done', { opId: 'op-none', spaceId: 'main' }))
       .toEqual({ status: 400, body: { error: { code: 'invalid', message: 'waitId is required: the step that is done', retry: false } } })

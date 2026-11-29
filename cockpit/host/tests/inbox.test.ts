@@ -74,6 +74,12 @@ describe('the Inbox', () => {
     expect(r.snoozed.map((i) => [i.text, i.until])).toEqual([['Parked?', 'open']])
   })
 
+  it('the wait\'s own date wins over a snooze of this cockpit', () => {
+    const since = '2026-11-19T09:00:00Z'
+    const r = inboxItems([t('x', { who: 'lasse', kind: 'question', since, snoozed_until: 'open' })], 'lasse', [{ key: itemKey({ taskId: 'x', since }), until: '2026-11-20T01:00:00Z' }], NOW)
+    expect(r.snoozed.map((i) => i.until)).toEqual(['open'])
+  })
+
   it('a stopped worker is an item only for the person it waits on, and can be parked like a question', () => {
     const stopped = (patch: Partial<W> = {}) => [t('hung', { who: 'lasse', kind: 'stopped', why: 'No activity for 1 h', since: '2026-11-19T09:00:00Z', session_id: 's1', ...patch })]
     expect(inboxItems(stopped(), 'kim', [], NOW)).toEqual({ live: [], snoozed: [] })

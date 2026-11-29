@@ -123,8 +123,16 @@ export function reviewsOn(waits: readonly Wait[], who: string | undefined): Wait
 const datedSince = (since: unknown): string | undefined =>
   typeof since === 'string' && /^\d{4}-\d{2}-\d{2}/.test(since) && !Number.isNaN(Date.parse(since)) ? since : undefined
 
-/** Whether `ref` names this wait. */
-export const isWaitOf = (w: WaitRef, ref: WaitRef): boolean => w.id === ref.id && datedSince(w.since) === datedSince(ref.since)
+/** The moment a since names, as core reads it on a write (isoTimestamp: without a zone it is UTC); undefined for none. */
+function sinceMoment(since: unknown): number | undefined {
+  const text = datedSince(since)
+  if (!text) return undefined
+  const zoneless = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text)
+  return Date.parse(zoneless ? `${text.replace(' ', 'T')}Z` : text)
+}
+
+/** Whether `ref` names this wait: the same id and the same moment, in whatever form a write left it. */
+export const isWaitOf = (w: WaitRef, ref: WaitRef): boolean => w.id === ref.id && sinceMoment(w.since) === sinceMoment(ref.since)
 
 /** The waits without those `refs` name. */
 export function withoutWaits(waits: readonly Wait[], refs: readonly WaitRef[]): Wait[] {

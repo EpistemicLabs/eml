@@ -66,7 +66,7 @@ import type { TaskStateMigration } from './application/task-state-migration.js'
  *   POST /api/v1/sessions/<id>/split-brief          { upTo?, contextOnly? }: a draft (title, relation, projectId, brief) from the turns up to a message; contextOnly: only the dialog's context, no model call
  *   POST /api/v1/sessions/<id>/sort                 { opId, rows: [{ topic, pick, taskId?, brief? }] }: sort a drifted session
  *   POST /api/v1/tasks/<id>/start                   { spaceId, projectId?, prompt?, title?, deskId? }: a session of the user's own on the task (chat when that is their view)
- *   POST /api/v1/commands/<opId>/undo
+ *   POST /api/v1/commands/<opId>/undo               refused (unknown_wait) when the parked wait was answered or replaced meanwhile
  * A command answers 202 { opId, state, undoUntil, carriedQuestion?, brief?, effects?, sessionId? }; Work on it now
  * and Take over happen at once: the page opens a new session in its desk with the brief, or for a Take over the
  * task's own session (sessionId) where it is shown or in the desk named. A refusal answers
@@ -120,7 +120,7 @@ const MESSAGES: Record<CommandRefusal, string> = {
   scheduled: SCHEDULE_ON,
   not_scheduled: 'It has no schedule to end: close it instead.',
   unknown_time: 'Its schedule has no such repeating time.',
-  unknown_wait: 'That step is not open on the task any more.',
+  unknown_wait: 'The task does not wait on that any more.',
   run_open: 'Its last run is still going: wait for it to finish.',
   task_working: 'A session of the task is working right now: nothing is started beside it.',
   needs_approval: 'Its channel waits for your OK first.',

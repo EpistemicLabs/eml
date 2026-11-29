@@ -205,6 +205,26 @@ describe('the task board', () => {
     await waitFor(() => expect((posts[1]?.body as { schedule?: unknown } | undefined)?.schedule).toEqual({ cron: '0 9 * * 1-5', timeZone: expect.any(String) }));
   });
 
+  it.each([
+    ['the wait the panel shows, not the task\'s newer one', [{ text: 'Review: draft', kind: 'review', waitId: 's2' }, { text: 'One last check on Thursday?', kind: 'question', waitId: 's1' }], [], 's1'],
+    ['by the task when the Inbox lists only another, parked wait', [], [{ text: 'Parked already', kind: 'question', waitId: 's2', until: 'open' }], undefined],
+  ])('parks from the task panel %s', async (_, inbox, snoozed, waitId) => {
+    const item = (i: object) => ({ ...board().inbox[0], key: 'task:asked@', since: '', ...i });
+    const tasks = board().tasks.map((t) => (t.id === 'asked' ? { ...t, waitingOn: { who: 'lasse', kind: 'question', why: 'One last check on Thursday?' } } : t));
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/v1/tasks/board') return new Response(JSON.stringify({ ...board(), tasks, inbox: inbox.map(item), snoozed: snoozed.map(item) }), { status: 200 });
+      if (init?.method === 'POST') { posts.push({ url, body: JSON.parse(String(init.body)) }); return new Response('{}', { status: 200 }); }
+      return new Response('{}', { status: 404 });
+    }));
+    mount();
+    fireEvent.click(await screen.findByText('Acme cancellation rescue'));
+    fireEvent.click(await screen.findByRole('button', { name: "Park this task's wait" }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Park, no date' }));
+    await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/asked/snooze'));
+    expect(posts[0].body.key).toBe('task:asked@');
+    expect(posts[0].body.waitId).toBe(waitId);
+  });
+
   it('keeps a working card in Agent working next to the Stale group, before it', async () => {
     const withStale = (): Board => ({ ...board(), tasks: [...board().tasks, task({ id: 'quiet', title: 'help-center-migration', turn: 'agent_working', group: 'stale', delegate: 'atlas' })] });
     vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/api/v1/tasks/board' ? new Response(JSON.stringify(withStale()), { status: 200 }) : new Response('{}', { status: 404 }))));
