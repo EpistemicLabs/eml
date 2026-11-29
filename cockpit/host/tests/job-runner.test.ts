@@ -686,6 +686,25 @@ describe('deriving what is due', () => {
       expect(world.started).toHaveLength(1)
     })
 
+    it('with the runs used up by a run that is then skipped: one is left again, so the times stay and the user is told', async () => {
+      world.task('routine', HOURLY)
+      await runner.tick()
+      world.room = false
+      world.now = Date.parse('2026-11-09T01:00:10Z')
+      await runner.tick()
+      expect(statuses('routine')).toEqual(['waiting'])
+      world.store.put({ ...world.store.get('routine')!, runsLeft: 0 })
+      world.room = true
+      world.session('routine', 's-work', true)
+      world.now += 2 * MIN
+      await runner.tick()
+      expect(statuses('routine')).toEqual(['skipped'])
+      world.now += MIN
+      await runner.tick()
+      expect(world.scheduleOf('routine')).toEqual(HOURLY)
+      expect(world.alerts.filter((line) => line.includes('1 more run.'))).toHaveLength(1)
+    })
+
     it('a refused write is tried again: the limit stays, the user is told once it went through', async () => {
       world.task('routine', HOURLY)
       limit('routine', 3, 1)

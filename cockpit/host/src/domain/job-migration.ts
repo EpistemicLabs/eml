@@ -536,7 +536,7 @@ function moved(task: JobMigrationTask, create: NewRoutineTask | null, jobs: read
     record = {
       id: taskId, spaceId: input.space.key, taskId, createdBy: primary.createdBy, createdAt: primary.createdAt, updatedAt: iso(now),
       triggers, projectId: starts?.projectId ?? null, ...(starts?.provider ? { provider: starts.provider } : {}),
-      toolProfile, reply, ...(counted ? { runsLeft: Math.max(0, counted.end!.afterRuns! - counted.runCount) } : {}), notify,
+      toolProfile, reply, ...(counted ? { runsLeft: Math.max(0, counted.end!.afterRuns! - (counted.runCount - closedRuns(counted))) } : {}), notify,
       pausedReason: reason,
       ...(live.some((j) => j.pendingApproval) ? { pendingApproval: true } : {}),
       ...(live.some((j) => j.limited) ? { limited: true } : {}),

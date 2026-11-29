@@ -781,9 +781,14 @@ export class JobRunner {
     return run
   }
 
-  /** A run that never happened after all: its number is given back. */
+  /**
+   * A run that never happened after all: its number is given back. A repeating time's run that used up the run limit
+   * of the record (runsLeft 0 starts no further one) is one it has left again.
+   */
   private drop(run: JobRun): void {
     this.deps.store.dropRun(run)
+    const record = this.deps.store.get(run.jobId)
+    if (record?.runsLeft === 0 && run.trigger === 'schedule' && run.fired?.crons?.length) this.deps.store.put({ ...record, runsLeft: 1 })
   }
 
   /** A time that never ran: missed or skipped, kept in the history without a run number. */

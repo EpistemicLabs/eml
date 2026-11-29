@@ -519,6 +519,10 @@ describe('planning jobs onto their tasks', () => {
     const [spent] = plan([cron('0 8 * * 1-5', { end: { afterRuns: 5 }, runCount: 5 })]).tasks
     expect(spent.record).toMatchObject({ runsLeft: 0 })
     expect(spent.settings).toContain('its run limit is used up: its repeating times go at the next look at its schedule')
+    // a run that never started gives its number back: it is still one of those left
+    const open = cron('0 8 * * 1-5', { end: { afterRuns: 5 }, runCount: 5 })
+    const [unstarted] = plan([open], undefined, { runs: { [open.id]: [run(open.id, 'r5', 'waiting')] } }).tasks
+    expect(unstarted.record).toMatchObject({ runsLeft: 1, runCount: 4 })
     const [two] = plan([cron('0 8 * * 1-5', { end: { afterRuns: 10, at: '2026-12-31T00:00:00.000Z' } }), cron('0 18 * * 1-5')]).tasks
     expect(two.schedule?.ends_at).toBeUndefined()
     expect(two.record).not.toHaveProperty('runsLeft')
