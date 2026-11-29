@@ -153,14 +153,12 @@ export function mailTrigger(value: unknown): ChannelTrigger | null | string {
 }
 
 /**
- * The schedule's next times from `now`, oldest first: at most `count`, and no more than `runsLeft` when the task
- * ends after so many runs. Empty for a schedule that is paused, ended or has nothing ahead.
+ * The schedule's next times from `now`, oldest first: at most `count`. Empty for a schedule that is paused, ended or has nothing ahead.
  */
-export function nextRuns(schedule: ScheduleFields | null | undefined, now: number, count: number, runsLeft: number | null = null): number[] {
+export function nextRuns(schedule: ScheduleFields | null | undefined, now: number, count: number): number[] {
   const out: number[] = []
-  const most = runsLeft === null ? count : Math.min(count, Math.max(runsLeft, 0))
   let after = now
-  while (out.length < most) {
+  while (out.length < count) {
     const next = nextRunOfSchedule(schedule, after)
     if (next === null) break
     after = Date.parse(next)
@@ -212,17 +210,15 @@ export function describeTask(task: ToolTask, record: Job | undefined, runs: read
     const lent = activeGrants(record, now).map((g) => g.tool)
     lines.push(`  limited: no shell, no messages to sessions, only the brain MCP; the schedule tool reaches only this task${lent.length ? `; lent for now: ${lent.join(', ')}` : ''}`)
   }
-  const left = record?.end ? record.end.afterRuns - record.runCount : null
   // While the record waits for the user's OK the repeating times are held: named as held, never as coming.
   const held = record?.pendingApproval === true
-  const next = nextRuns(held ? whileHeldForOk(schedule) : schedule, now, 3, left)
+  const next = nextRuns(held ? whileHeldForOk(schedule) : schedule, now, 3)
   if (next.length > 0) lines.push(`  next: ${next.map((at) => formatInZone(at, tz)).join(', ')}`)
-  const heldTimes = held && schedule?.crons?.length ? nextRuns(clearWake(schedule), now, 3, left) : []
+  const heldTimes = held && schedule?.crons?.length ? nextRuns(clearWake(schedule), now, 3) : []
   if (heldTimes.length > 0) lines.push(`  held until the user approves: ${heldTimes.map((at) => formatInZone(at, tz)).join(', ')}`)
   if (schedule?.at && schedule.by) lines.push(`  the wake-up is for ${schedule.by}`)
   if (schedule?.at && schedule.by_session) lines.push('  the wake-up continues the session that set it')
-  const ends = [...(left !== null ? [`after ${Math.max(left, 0)} more run${left === 1 ? '' : 's'}`] : []), ...(schedule?.ends_at ? [`at ${formatInZone(Date.parse(schedule.ends_at), tz)}`] : [])]
-  if (ends.length > 0) lines.push(`  ends: ${ends.join(', ')}`)
+  if (schedule?.ends_at) lines.push(`  ends: at ${formatInZone(Date.parse(schedule.ends_at), tz)}`)
   if (project) lines.push(`  new sessions start in: ${project}`)
   const last = [...runs].reverse().find((run) => run.number > 0 || !isOpenRun(run))
   if (last) lines.push(`  last run: ${describeRun(last, tz)}`)

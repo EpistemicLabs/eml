@@ -8,7 +8,7 @@
  *   node "$COCKPIT_SCHEDULE_JS" pause --job 'Daily brief'
  *   node "$COCKPIT_SCHEDULE_JS" '{"action":"create","target":"self","at":"2026-11-13T10:00","prompt":"…"}'
  *
- * Flags are the tool's fields with dashes (--max-runs, --ends-at, --task-id,
+ * Flags are the tool's fields with dashes (--ends-at, --task-id,
  * --deny-tools a,b); mail as --mail-domains a.com,b.com and --mail-addresses x@y.com.
  * Reads COCKPIT_SESSION_ID next to what host-request.ts needs.
  */
@@ -36,7 +36,7 @@ function parse(argv: string[]): Record<string, unknown> {
       input.mail = mail
       continue
     }
-    input[key] = key === 'max_runs' ? Number(value) : key === 'deny_tools' ? list() : value
+    input[key] = key === 'deny_tools' ? list() : value
   }
   return input
 }

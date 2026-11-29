@@ -141,9 +141,7 @@ describe('a task\'s schedule as the agent reads it', () => {
     expect(nextRuns({ at: '2026-11-10T04:00:00.000Z' }, NOW, 3)).toHaveLength(1)
     expect(nextRuns({ ...WEEKDAYS, paused: true }, NOW, 3)).toEqual([])
     expect(nextRuns(null, NOW, 3)).toEqual([])
-    // An end after so many runs, and one at a time, cut the list.
-    expect(nextRuns(WEEKDAYS, NOW, 3, 2)).toHaveLength(2)
-    expect(nextRuns(WEEKDAYS, NOW, 3, 0)).toEqual([])
+    // An end at a time cuts the list.
     expect(nextRuns({ ...WEEKDAYS, ends_at: '2026-11-11T00:00:00.000Z' }, NOW, 3)).toHaveLength(2)
   })
 
@@ -160,7 +158,7 @@ describe('a task\'s schedule as the agent reads it', () => {
   })
 
   it('names its state, goal, limit, end, project and last run', () => {
-    const record = { ...newRecord({ id: 'aaaaaaaa-1111', spaceId: null }, '2026-11-01T00:00:00.000Z'), limited: true, end: { afterRuns: 5 }, runCount: 4, pausedReason: 'run 4 failed: no room', grants: [{ tool: 'chrome' as const, until: '2026-11-09T01:00:00.000Z', reason: null }] }
+    const record = { ...newRecord({ id: 'aaaaaaaa-1111', spaceId: null }, '2026-11-01T00:00:00.000Z'), limited: true, runCount: 4, pausedReason: 'run 4 failed: no room', grants: [{ tool: 'chrome' as const, until: '2026-11-09T01:00:00.000Z', reason: null }] }
     const run: JobRun = { id: 'r', jobId: 'aaaaaaaa-1111', trigger: 'schedule', number: 4, dueAt: '2026-11-06T00:00:00.000Z', createdAt: '', status: 'failed', attempts: 1, nextAttemptAt: null, sessionId: null, startedAt: null, finishedAt: null, outcome: null, note: 'no room' }
     const text = describeTask(task('aaaaaaaa-1111', 'Refund', { ...WEEKDAYS, paused: true, ends_at: '2026-12-01T00:00:00.000Z', at: '2026-11-13T02:00:00.000Z', by_session: 's1' }, { properties: { goal: 'Refund on the card' } }), record, [run], NOW, ZONE, 'EML')
     expect(text.split('\n')).toEqual([
@@ -169,7 +167,7 @@ describe('a task\'s schedule as the agent reads it', () => {
       '  goal: Refund on the card',
       '  limited: no shell, no messages to sessions, only the brain MCP; the schedule tool reaches only this task; lent for now: chrome',
       '  the wake-up continues the session that set it',
-      '  ends: after 1 more run, at Tue 1 Dec 08:00',
+      '  ends: at Tue 1 Dec 08:00',
       '  new sessions start in: EML',
       '  last run: Fri 6 Nov 08:00, failed (no room)',
     ])

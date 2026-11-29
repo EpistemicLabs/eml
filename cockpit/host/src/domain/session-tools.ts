@@ -77,8 +77,9 @@ export const scheduleToolDescription = (zone?: string) => 'Schedule work for lat
   + 'For work that answers mail, pass mail: { domains, addresses } (with or without a time): the task is then started when such mail arrives. '
   + 'It reacts only after the user\'s OK on the task in the cockpit, and its replies are drafts the user approves; you cannot change either. '
   + 'goal: what has to be true for the task to be done (e.g. "refund received"); it is set when the task has none. '
-  + 'Optional: max_runs, ends_at, deny_tools (tools the task\'s sessions may not use), '
+  + 'Optional: ends_at, deny_tools (tools the task\'s sessions may not use), '
   + 'notify (needs-me: the user hears of runs that need them, the default; always; never). '
+  + 'There is no end after a number of runs: for "at most 3 reminders" write the number into the prompt, count in the task, and finish once it is reached, or set ends_at. '
   + 'You reach the tasks of this space, and a task\'s sessions get at most this session\'s tools; a limited task\'s session reaches only its own task (update with at or goal, finish). The answer shows the next run times in words: check them against what the user asked.'
 const SCHEDULE_TOOL_INPUT = {
   action: z.enum(['create', 'list', 'update', 'pause', 'resume', 'delete', 'run_now', 'finish']),
@@ -92,7 +93,8 @@ const SCHEDULE_TOOL_INPUT = {
   target: z.string().optional().describe('worker (default) or self: the task this session works on.'),
   project: z.string().optional().describe('The project a new task is made in, and where new sessions of the task start.'),
   provider: z.string().optional(),
-  max_runs: z.number().int().optional(),
+  // Declared only so a call with it is refused (application/jobs.ts): a field the schema does not know is dropped unseen.
+  max_runs: z.unknown().optional().describe('No longer exists: a call with it is refused.'),
   ends_at: z.string().optional(),
   task_id: z.string().optional().describe('The task that gets the time.'),
   by: z.string().optional().describe('Who the wake-up (at) is for: yourself (default) or the user\'s handle for a reminder in their Inbox.'),
