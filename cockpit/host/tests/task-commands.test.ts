@@ -361,6 +361,11 @@ describe('looks good, snooze, close', () => {
       w.deps.brain = failing('get', 404)
       expect(await park('op-gone', DATED, 'now', 'a')).toMatchObject({ ok: false, refusal: 'unknown_task' })
       expect(w.commands.snoozes()).toEqual(own)
+      w.deps.brain = brain
+      await park('op-ok', DATED, 'open', 'a')
+      w.deps.brain = failing('get', 404)
+      expect(await w.commands.undo('op-ok')).toEqual({ ok: false, refusal: 'unknown_wait' })
+      expect(w.store.get('op-ok')!.state).toBe('applied')
     })
 
     it('Bring back and Undo take this cockpit\'s own snooze off once the wait is written; parking leaves it', async () => {
