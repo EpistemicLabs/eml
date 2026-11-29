@@ -68,11 +68,11 @@ export interface Job {
   /** Per channel: send freely or draft for review (the bridge enforces it). */
   reply: Partial<Record<ReplyChannel, ReplyMode>>
   /**
-   * A record stored with a run limit, or migrated from a job that had one, carries the runs it had left; 0: used up.
-   * Fixed when it is read, so no run changes it. The next pass acts on it and takes it off (application/job-runner.ts
-   * dropRunLimit); nothing else sets one.
+   * A run limit a stored or migrated record carries; nothing else sets one. The runs it has left are afterRuns less
+   * runCount (runsLeft), and no run changes them: afterRuns moves along with runCount. The next pass acts on it and
+   * takes it off (application/job-runner.ts dropRunLimit).
    */
-  runsLeft?: number | null
+  end?: { afterRuns: number } | null
   notify: JobNotify
   /** Why the cockpit paused the task's schedule (failures in a row); null when it did not. The pause itself is on the task. */
   pausedReason: string | null
@@ -102,11 +102,23 @@ export interface Job {
   failures: number
 }
 
-/** A record as stored, possibly with a run limit (`end`) next to the count of its runs: the limit becomes the runs left. */
-export function readRecord(stored: Job & { end?: { afterRuns?: unknown } | null }): Job {
-  const { end, ...record } = stored
-  const after = end?.afterRuns
-  return typeof after === 'number' ? { ...record, runsLeft: Math.max(0, after - (record.runCount ?? 0)) } : record
+/** The runs a record's run limit has left; null: it has none. 0: used up. */
+export const runsLeft = (record: Pick<Job, 'end' | 'runCount'> | undefined): number | null =>
+  (record?.end ? Math.max(0, record.end.afterRuns - record.runCount) : null)
+
+/** The record with so many runs left on its run limit. */
+export const withRunsLeft = (record: Job, left: number): Job => ({ ...record, end: { afterRuns: record.runCount + left } })
+
+/**
+ * A record as stored. A run limit without a number is none. `runsLeft` without `end` becomes a limit with runs left, at
+ * least one: it cannot say which repeating times it was for, so it never ends any. A record with `end`, also null, keeps
+ * it. `runsLeft` is never stored.
+ */
+export function readRecord(stored: Job & { runsLeft?: unknown }): Job {
+  const { runsLeft: left, end, ...rest } = stored
+  const record: Job = { ...rest, runCount: rest.runCount ?? 0 }
+  if (end === undefined) return Number.isFinite(left) ? withRunsLeft(record, Math.max(1, left as number)) : record
+  return { ...record, end: Number.isFinite(end?.afterRuns) ? end : null }
 }
 
 /** A new record for a task, with nothing set: every setting at its default, the schedule not seen yet. */

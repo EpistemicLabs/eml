@@ -42,9 +42,9 @@ describe('ending what this cockpit keeps for a task\'s schedule', () => {
 
   it('takes an end after so many runs off: it belonged to the repeating times that ended', () => {
     const store = new JobStore(null)
-    store.put({ ...newRecord({ id: 't1', spaceId: null }, '2026-11-01T00:00:00.000Z'), limited: true, runsLeft: 2, runCount: 1 })
+    store.put({ ...newRecord({ id: 't1', spaceId: null }, '2026-11-01T00:00:00.000Z'), limited: true, end: { afterRuns: 3 }, runCount: 1 })
     endTaskRecord(store, 't1', NOW)
-    expect(store.get('t1')).toMatchObject({ limited: true, runsLeft: null, runCount: 1 })
+    expect(store.get('t1')).toMatchObject({ limited: true, end: null, runCount: 1 })
   })
 
   it('a task without a record has nothing to end', () => {
@@ -68,9 +68,9 @@ describe('an end after so many runs goes with the repeating times it was set for
 
   it('takes the end off a record that stays for its channel, and leaves the channel and the count of its runs', () => {
     const store = new JobStore(null)
-    store.put({ ...newRecord({ id: 't1', spaceId: null }, '2026-11-01T00:00:00.000Z'), triggers: mail, runsLeft: 3, runCount: 2 })
+    store.put({ ...newRecord({ id: 't1', spaceId: null }, '2026-11-01T00:00:00.000Z'), triggers: mail, end: { afterRuns: 5 }, runCount: 2 })
     endRunCount(store, 't1', NOW)
-    expect(store.get('t1')).toMatchObject({ runsLeft: null, triggers: mail, runCount: 2, updatedAt: '2026-11-26T10:00:00.000Z' })
+    expect(store.get('t1')).toMatchObject({ end: null, triggers: mail, runCount: 2, updatedAt: '2026-11-26T10:00:00.000Z' })
   })
 
   it('writes nothing to a record without such an end', () => {
