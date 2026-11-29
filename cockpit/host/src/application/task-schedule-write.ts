@@ -27,6 +27,8 @@ export interface ScheduledTask {
   rev?: number
   title?: string | null
   content?: string
+  /** Its journal, as the brain gives it with the task. */
+  entries?: Array<{ kind?: string; text?: string | null }>
   ingested_by?: string | null
   properties?: { delegation?: DelegationFields | null; schedule?: ScheduleFields | null; delegate?: string; checkpoint?: string; assignee_ids?: string[]; display_title?: string; waits?: unknown; waiting_on?: unknown } | null
 }

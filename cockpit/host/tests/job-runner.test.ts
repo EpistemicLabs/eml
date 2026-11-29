@@ -130,9 +130,11 @@ class World {
         if (this.editFails) throw new Error('the brain refused the write')
         const before = this.scheduleOf(taskId)
         const next = edit(before, this.tasks.get(taskId) as never)
-        if (JSON.stringify(next) === JSON.stringify(before) && !text) return
+        const changed = JSON.stringify(next) !== JSON.stringify(before)
+        const line = typeof text === 'function' ? text(before, next, changed) : text
+        if (!changed && !line) return
         this.setSchedule(taskId, next)
-        this.edits.push({ taskId, schedule: next, ...(text ? { text } : {}) })
+        this.edits.push({ taskId, schedule: next, ...(line ? { text: line } : {}) })
       },
       hasRoom: () => this.room,
       sessionState: (id) => this.states.get(id) ?? 'queued',
@@ -772,6 +774,62 @@ describe('deriving what is due', () => {
       world.now += MIN
       await runner.tick()
       expect(world.store.get('routine')?.end).toBeNull()
+      expect(world.alerts).toHaveLength(1)
+    })
+
+    /** A runner whose brain gives the journal with a task: `before`, then the lines written. `lost`: every answer is lost. */
+    const withJournal = (before: Array<{ kind: string; text: string }>, lost = false) => {
+      const edit = world.deps().editSchedule
+      return new JobRunner(world.deps({
+        editSchedule: async (space, id, change, text) => {
+          const entries = [...before, ...world.edits.filter((e) => e.taskId === id && e.text).map((e) => ({ kind: 'note', text: e.text! }))]
+          const had = world.edits.length
+          await edit(space, id, (current, task) => change(current, { ...task, entries }), text)
+          if (lost && world.edits.length > had) throw new Error('the answer was lost')
+        },
+      }))
+    }
+    const LINE = 'Was set to end after 2 more runs. That limit no longer exists: its repeating times go on until you remove them on the task.'
+
+    it('a journal line whose answer was lost is not written again: the limit goes, and the user is told once', async () => {
+      world.task('routine', HOURLY)
+      limit('routine', 3, 1)
+      runner = withJournal([], true)
+      await runner.tick()
+      expect(world.alerts).toEqual([])
+      expect(world.store.get('routine')?.end).not.toBeNull()
+      for (let pass = 0; pass < 3; pass++) {
+        world.now += MIN
+        await runner.tick()
+      }
+      expect(world.edits.map((e) => e.text)).toEqual([LINE])
+      expect(world.alerts).toHaveLength(1)
+      expect(world.store.get('routine')?.end).toBeNull()
+      expect(world.scheduleOf('routine')).toEqual(HOURLY)
+    })
+
+    it('also when the schedule got an end date in between', async () => {
+      world.task('routine', HOURLY)
+      limit('routine', 3, 1)
+      runner = withJournal([], true)
+      await runner.tick()
+      world.setSchedule('routine', { ...HOURLY, ends_at: '2026-11-20T00:00:00.000Z' })
+      world.now += MIN
+      await runner.tick()
+      expect(world.edits.map((e) => e.text)).toEqual([LINE])
+      expect(world.alerts).toHaveLength(1)
+    })
+
+    it.each([
+      ['another note', { kind: 'note', text: 'Started by the task runner.' }],
+      ['a change entry with its text', { kind: 'change', text: LINE }],
+      ['the line of another limit', { kind: 'note', text: LINE.replace('2 more', '6 more') }],
+    ])('%s in the journal is not its line: it is written', async (_what, entry) => {
+      world.task('routine', HOURLY)
+      limit('routine', 3, 1)
+      runner = withJournal([entry])
+      await runner.tick()
+      expect(world.edits.map((e) => e.text)).toEqual([LINE])
       expect(world.alerts).toHaveLength(1)
     })
 

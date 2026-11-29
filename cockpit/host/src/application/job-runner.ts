@@ -19,7 +19,7 @@ import type { NotificationInput, NotificationKind } from '../notifications.js'
 import type { JobStore } from '../job-store.js'
 import { projectIdForBrain } from '../project-registry.js'
 import { endRunCount, endTaskRecord } from './end-task-record.js'
-import type { ScheduleEdit } from './task-schedule-write.js'
+import type { ScheduleEdit, ScheduleWriteOptions } from './task-schedule-write.js'
 import { stepPrompt } from './task-runner.js'
 
 /**
@@ -155,7 +155,7 @@ export interface JobRunnerDeps {
    */
   sessionsOf(taskId: string): Array<{ sessionId: string; working: boolean; linked?: boolean }>
   /** Write an edit of the task's schedule to the brain, with a journal line (application/task-schedule-write.ts). */
-  editSchedule(space: RunnerSpace, taskId: string, edit: ScheduleEdit, text?: string): Promise<void>
+  editSchedule(space: RunnerSpace, taskId: string, edit: ScheduleEdit, text?: ScheduleWriteOptions['text']): Promise<void>
   /**
    * A person's wake-up fired (schedule.by names a person): a reminder. Adds a do wait for them with its reason, takes
    * the wake-up off the task and journals it, in one write (application/reminder.ts). Without it a person's wake-up
@@ -540,9 +540,15 @@ export class JobRunner {
       return current
     }
     if (left === 0 && store.runs(task.id).some(isOpenRun)) return 'holds'
-    const body = `Was set to end after ${left} more run${left === 1 ? '' : 's'}. That limit no longer exists: its repeating times go on until ${schedule.ends_at ? 'the end date of the schedule, or until you remove them on the task' : 'you remove them on the task'}.`
+    const gone = `Was set to end after ${left} more run${left === 1 ? '' : 's'}. That limit no longer exists`
+    const body = `${gone}: its repeating times go on until ${schedule.ends_at ? 'the end date of the schedule, or until you remove them on the task' : 'you remove them on the task'}.`
+    // The line is there already when its write went through and the answer was lost: it is not written again.
+    let said = false
     try {
-      await this.deps.editSchedule(space, task.id, (current) => (left === 0 ? setCrons(sameCrons(current), []) : sameCrons(current)), left === 0 ? RUNS_USED_UP : body)
+      await this.deps.editSchedule(space, task.id, (current, read) => {
+        said = Boolean(read.entries?.some((entry) => entry.kind === 'note' && entry.text?.startsWith(gone)))
+        return left === 0 ? setCrons(sameCrons(current), []) : sameCrons(current)
+      }, left === 0 ? RUNS_USED_UP : () => (said ? null : body))
     } catch (err) {
       this.deps.log(`[jobs] ${tagOf(task.id)}: its run limit could not be taken off yet: ${(err as Error).message}`)
       return left === 0 ? 'holds' : 'none'
