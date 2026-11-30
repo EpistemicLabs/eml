@@ -3,7 +3,7 @@
 // Close as done, Not needed. Answering, asking for changes and going on are writing in the chat; without a session the
 // message box starts one. When someone looks again is edited at its line (NextLook), the owner by Take it, steps by
 // Add step. A closed task keeps its chat: writing there reopens it or starts a follow-up, and Reopen still reopens without a message.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import MainContentTabSwitcher from '@/components/main-content/view/subcomponents/MainContentTabSwitcher';
 import { SessionChat } from '@/components/ui/session-chat';
@@ -159,12 +159,19 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   // the chat; then the line says where the answer belongs.
   const shownAsk = ask ? askKey(ask.item) : null;
   const askSession = ask?.item.sessionId;
+  const lastShown = useRef({ ask: shownAsk, openedAt });
   useEffect(() => {
+    const before = lastShown.current;
+    lastShown.current = { ask: shownAsk, openedAt };
+    // What was just opened says itself which session it shows.
+    if (before.openedAt !== openedAt || before.ask === shownAsk) return;
     if (askSession && !document.getElementById(CHAT_ID)?.contains(document.activeElement)) setPick(askSession);
-  }, [shownAsk, askSession]);
+  }, [shownAsk, askSession, openedAt]);
   const otherChat = Boolean(askSession && current && askSession !== current.id && own.some((s) => s.id === askSession));
+  // An earlier session is only looked at: the text stays for a new one.
+  const openNow = own.some((s) => s.id === current?.id) ? current!.id : null;
   // What was written before there was a session goes into its chat, as long as that holds no text of its own.
-  useMemo(() => { if (current && !closed) passDraft(task.id, current.id); }, [current?.id, closed, task.id]);
+  useMemo(() => { if (openNow && !closed) passDraft(task.id, openNow); }, [openNow, closed, task.id]);
   const onDesk = current ? desk.nameOf(current.id) : null;
   const held = hasOpenSteps(task);
   // What the host would refuse at the click is not offered to click: open steps, and ending someone else's routine.
@@ -293,7 +300,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
               {!closed && onSchedule && (
                 <>
                   <dt className={LABEL}>Next look</dt>
-                  <dd className="m-0 min-w-0"><NextLook key={`look-${task.id}`} mine={!task.owner || task.owner === board.viewer} cannotClose={cannotClose} task={task} viewer={board.viewer} now={now} onAct={(a) => onSchedule(task, a)} onEndSchedule={() => onEndSchedule(task)} canSet={Boolean(task.delegate) || spaceAgents.length > 0} /></dd>
+                  <dd className="m-0 min-w-0"><NextLook key={`look-${task.id}`} mine={!task.owner || task.owner === board.viewer} cannotClose={cannotClose || acting} task={task} viewer={board.viewer} now={now} onAct={(a) => onSchedule(task, a)} onEndSchedule={() => onEndSchedule(task)} canSet={Boolean(task.delegate) || spaceAgents.length > 0} /></dd>
                 </>
               )}
             </dl>

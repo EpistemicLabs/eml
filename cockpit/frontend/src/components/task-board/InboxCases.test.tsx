@@ -229,6 +229,39 @@ describe('each main button, by what it sends', () => {
     expect(screen.getByRole('button', { name: 'I did it' })).toBeTruthy();
   });
 
+  it('a session opened from elsewhere shows its own chat, not that of the session that asks', async () => {
+    live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }, { id: 's2', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }];
+    const { setOpenItem } = await import('@/stores/useTaskBoardPageStore');
+    serve(task({ sessionIds: ['s1', 's2'] }), [item('question', { sessionId: 's1' })]);
+    setOpenItem({ taskId: 't', sessionId: 's2' }, 'inbox');
+    expect((await screen.findByTestId('session-chat')).textContent).toMatch(/^s2/);
+  });
+
+  it('Later stays put while an action is under way, and another task is not held by it', async () => {
+    serve(task(), [item('review')]);
+    const real = globalThis.fetch;
+    let release = () => {};
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => { if (String(url).endsWith('/got-it')) await new Promise<void>((r) => { release = r; }); return real(url, init); }));
+    await open();
+    click('Got it');
+    click('Later');
+    expect(screen.getAllByRole('menuitem').every((m) => (m as HTMLButtonElement).disabled)).toBe(true);
+    release();
+    await waitFor(() => expect((screen.getAllByRole('menuitem')[0] as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it('a text stays with the task while an earlier session is only looked at', async () => {
+    const at = new Date(NOW - DAY).toISOString();
+    live.sessions = [{ id: 'old', spaceId: 'main', __projectId: 'bp-acme', lastActivity: at, archivedAt: at }];
+    serve(task({ id: 't', earlierRuns: [{ id: 'old', member: 'lasse', agent: 'atlas', startedAt: at, endedAt: at, endReason: 'finished', result: null, here: true }] }), [item('review')]);
+    await open();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Ask for changes…' }), { target: { value: 'Kept' } });
+    click(/1 earlier session/);
+    click(/Atlas · .* finished/);
+    expect(screen.getByTestId('session-chat').textContent).toMatch(/^old/);
+    expect(localStorage.getItem('cockpit-chat-draft:old')).toBeNull();
+  });
+
   it('a text written before there was a session goes into its chat', async () => {
     const t = task({ id: 'passed' });
     const { passDraft } = await import('./MessageBox');

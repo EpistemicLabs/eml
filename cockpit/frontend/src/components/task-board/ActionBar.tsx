@@ -37,10 +37,10 @@ export function ActionBar({ bar, now, busy, onAct }: {
           {bar.gotIt && <button type="button" className={BUTTON} disabled={busy} onClick={() => void act({ kind: 'got_it' })}>Got it</button>}
           {bar.later && (
             <Menu label="Later" align="start" buttonRef={laterButton} className={cn(BUTTON, 'inline-flex size-auto')} items={[
-              { label: `Tomorrow: ${dayTime(times.tomorrow)}`, onSelect: () => later(times.tomorrow) },
-              { label: `Next Monday: ${dayTime(times.monday)}`, onSelect: () => later(times.monday) },
-              { label: 'Pick a date…', onSelect: () => setPicking(true) },
-              ...(bar.noDate ? [{ label: 'No date', onSelect: () => later('open') }] : []),
+              { label: `Tomorrow: ${dayTime(times.tomorrow)}`, disabled: busy, onSelect: () => later(times.tomorrow) },
+              { label: `Next Monday: ${dayTime(times.monday)}`, disabled: busy, onSelect: () => later(times.monday) },
+              { label: 'Pick a date…', disabled: busy, onSelect: () => setPicking(true) },
+              ...(bar.noDate ? [{ label: 'No date', disabled: busy, onSelect: () => later('open') }] : []),
             ]}>Later ▾</Menu>
           )}
         </div>

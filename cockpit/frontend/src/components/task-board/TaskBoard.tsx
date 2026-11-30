@@ -140,14 +140,15 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
   // A close that is asked first which decisions and notes tied to the task stay valid.
   const [keeping, setKeeping] = useState<{ taskId: string; close: (kept: Keep) => Promise<CommandAnswer>; done: string } | null>(null);
   /** A close: the host refuses one with something tied to the task, and then the sheet asks and closes with the answer. */
-  const actingNow = useRef(false);
-  const [acting, setActing] = useState(false);
-  /** One action at a time on the open task, from the click until the board shows it. */
-  const oneAtATime = useCallback(async (work: () => Promise<unknown>) => {
-    if (actingNow.current) return;
-    actingNow.current = true;
-    setActing(true);
-    try { await work(); } finally { actingNow.current = false; setActing(false); }
+  const actingNow = useRef(new Set<string>());
+  const [acting, setActing] = useState<ReadonlySet<string>>(() => new Set());
+  /** One action at a time on a task, from the click until the board shows it. */
+  const oneAtATime = useCallback(async (taskId: string, work: () => Promise<unknown>) => {
+    if (actingNow.current.has(taskId)) return;
+    const show = () => setActing(new Set(actingNow.current));
+    actingNow.current.add(taskId);
+    show();
+    try { await work(); } finally { actingNow.current.delete(taskId); show(); }
   }, []);
   const closing = useCallback(async (t: BoardTask, close: (kept?: Keep) => Promise<CommandAnswer>, done: string) => {
     const answer = await close();
@@ -332,7 +333,7 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
   const confirmKeep = async (kept: Keep) => {
     if (!keeping) return;
     setKeeping(null);
-    await oneAtATime(async () => answered(await keeping.close(kept), keeping.done));
+    await oneAtATime(keeping.taskId, async () => answered(await keeping.close(kept), keeping.done));
   };
   const keepTask = keeping ? byId.get(keeping.taskId) : undefined;
   const split = view === 'inbox' && Boolean(task || sessionOnly);
@@ -361,9 +362,9 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
       ask={open?.ask}
       onOpenTask={(t) => openTask(t)}
       onHandOver={(t, mode) => setDialog({ taskId: t.id, mode })}
-      acting={acting}
+      acting={acting.has(task.id)}
       openedAt={open}
-      onBar={(t, action, item) => oneAtATime(() => onBar(t, action, item))}
+      onBar={(t, action, item) => oneAtATime(t.id, () => onBar(t, action, item))}
       onTell={tellAgent}
       onTake={async (t) => { await atOnce(await takeTask(t), 'It is yours now.'); }}
       onAddStep={async (t, title, opId) => atOnce(await addStep(t, title, opId), `Step added: ${title}`, false)}
@@ -376,10 +377,10 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
         },
         back: (id) => { for (const d of desks) for (const p of d.panes) if (p.sessionId === id) removePane(p.id); say('The chat is back next to the task.'); },
       }}
-      onCloseDone={(t) => void oneAtATime(() => closeDone(t))}
-      onEndSchedule={(t) => void oneAtATime(() => endTaskSchedule(t))}
+      onCloseDone={(t) => void oneAtATime(t.id, () => closeDone(t))}
+      onEndSchedule={(t) => void oneAtATime(t.id, () => endTaskSchedule(t))}
       onSchedule={scheduleAct}
-      onDrop={(t) => void oneAtATime(() => drop(t))}
+      onDrop={(t) => void oneAtATime(t.id, () => drop(t))}
       onReopen={async (t, reason) => answered(await reopenTask(t, reason), 'Reopened: active again, nothing started. Hand it over when an agent should go on.')}
       onContinue={continueFrom}
       onClose={closePanel}
