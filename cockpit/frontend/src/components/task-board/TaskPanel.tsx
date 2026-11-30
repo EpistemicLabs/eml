@@ -110,7 +110,9 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   const own = sessions.filter((s) => task.sessionIds.includes(s.id))
     .sort((a, b) => SESSION_ORDER[stateOf(a.id)] - SESSION_ORDER[stateOf(b.id)] || String(b.lastActivity ?? '').localeCompare(String(a.lastActivity ?? '')));
   const remote = (task.runs ?? []).filter((r) => !r.here && !task.sessionIds.includes(r.id));
-  const [pick, setPick] = useState<string | null>(sessionId ?? null);
+  const ask = ownItem(task, board, { ask: openedAsk, sessionId });
+  // From the first render on: what a first render shows counts as seen, and gets the text written before.
+  const [pick, setPick] = useState<string | null>(sessionId ?? ask?.item.sessionId ?? null);
   const [showEarlier, setShowEarlier] = useState(false);
   const earlier = task.earlierRuns ?? [];
   // An earlier session of this cockpit opens its chat again; it is put away, so it is not among the open ones.
@@ -120,7 +122,6 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   const hue = hueOf(task);
   const closed = CLOSED_STATUSES.has(task.status);
   // The viewer's own ask: the row they opened, else the first that is live. The panel reads it, not the task's most urgent wait.
-  const ask = ownItem(task, board, { ask: openedAsk, sessionId });
   const asking = !closed && Boolean(ask);
   // Its session's turn is over while a command it started runs: one line beside the real state.
   const commandNote = commandsNote(task, now);
@@ -173,7 +174,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   // A chat that is on screen already does not read a draft again: one looked at as an earlier session keeps its own.
   const viewed = useRef<string | null>(null);
   if (current && !openNow) viewed.current = current.id;
-  else if (current && viewed.current !== current.id) viewed.current = null;
+  else if (viewed.current !== current?.id) viewed.current = null;
   // What was written before there was a session goes into its chat, as long as that holds no text of its own.
   useMemo(() => { if (openNow && !closed && viewed.current !== openNow) passDraft(task.id, openNow); }, [openNow, closed, task.id]);
   const onDesk = current ? desk.nameOf(current.id) : null;

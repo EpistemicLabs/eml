@@ -7,9 +7,9 @@ import { MemoryRouter } from 'react-router';
 
 import type { Board, BoardTask, InboxItem } from '@/lib/task-board';
 
-const live = vi.hoisted(() => ({ sessions: [] as unknown[] }));
+const live = vi.hoisted(() => ({ sessions: [] as unknown[], shown: [] as string[] }));
 vi.mock('@/components/sidebar/useAllSessions', () => ({ useAllSessions: () => ({ sessions: live.sessions, queued: [], refresh: () => {} }) }));
-vi.mock('@/components/ui/session-chat', () => ({ SessionChat: ({ sessionId, placeholder }: { sessionId: string; placeholder?: string }) => <div data-testid="session-chat">{sessionId} {placeholder}</div> }));
+vi.mock('@/components/ui/session-chat', () => ({ SessionChat: ({ sessionId, placeholder }: { sessionId: string; placeholder?: string }) => { live.shown.push(sessionId); return <div data-testid="session-chat">{sessionId} {placeholder}</div>; } }));
 vi.mock('@/lib/queries', () => ({ useEngram: () => ({ data: undefined }) }));
 
 import { getDesks } from '@/stores/usePaneStore';
@@ -29,9 +29,11 @@ const item = (kind: InboxItem['kind'], patch: Partial<InboxItem> = {}): InboxIte
 
 let posts: Array<{ url: string; body: Record<string, unknown> }>;
 let refuse: ((url: string, body: Record<string, unknown>) => Response | null) | null;
+let gone: () => void;
 let update: (patch: Partial<BoardTask>) => void;
 const serve = (t: BoardTask, inbox: InboxItem[], snoozed: InboxItem[] = [], more: BoardTask[] = []) => {
   const b: Board = { at: new Date(NOW).toISOString(), viewer: 'lasse', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }], projects: [], tasks: [t, ...more], inbox, snoozed, events: [], counts: { needsYou: 0, inbox: inbox.length } };
+  gone = () => { b.tasks = more; b.inbox = []; window.dispatchEvent(new Event('cockpit:tasks')); };
   update = (patch) => { b.tasks = [{ ...t, ...patch }, ...more]; window.dispatchEvent(new Event('cockpit:tasks')); };
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/api/v1/tasks/board') return new Response(JSON.stringify(b));
@@ -268,6 +270,29 @@ describe('each main button, by what it sends', () => {
     await waitFor(() => expect(posts.at(-1)).toMatchObject({ body: { waitId: 'w9' } }));
   });
 
+  it('a sheet whose task left the board still closes it and holds up no other', async () => {
+    refuse = boundRefusal;
+    serve(task(), [item('review')], [], [task({ id: 'u', title: 'second' })]);
+    await open();
+    pick('More task actions', 'Not needed');
+    await screen.findByRole('checkbox', { name: /Fresh every day/ });
+    gone();
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Task' })).toBeNull());
+    click('Close task');
+    await waitFor(() => expect(posts.at(-1)).toMatchObject({ url: 'close', body: { keep: ['d1', 'n1'] } }));
+    await waitFor(() => expect(screen.queryByRole('checkbox')).toBeNull());
+  });
+
+  it('opened without a session, the first chat shown is that of the session that asks', async () => {
+    live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }, { id: 's2', spaceId: 'main', __projectId: 'bp-acme', lastActivity: CHECK }];
+    live.shown = [];
+    const { setOpenItem } = await import('@/stores/useTaskBoardPageStore');
+    serve(task({ sessionIds: ['s1', 's2'] }), [item('question', { sessionId: 's1' })]);
+    setOpenItem({ taskId: 't' }, 'inbox');
+    await screen.findByTestId('session-chat');
+    expect(new Set(live.shown)).toEqual(new Set(['s1']));
+  });
+
   it('two closes that both have something tied to them ask one after the other, and none is dropped', async () => {
     refuse = boundRefusal;
     serve(task(), [item('review'), item('review', { key: 'task:u@x', taskId: 'u', waitId: 'w9', text: 'Second task' })], [], [task({ id: 'u', title: 'second' })]);
@@ -308,9 +333,8 @@ describe('each main button, by what it sends', () => {
     expect((screen.getByRole('textbox', { name: 'Ask for changes…' }) as HTMLTextAreaElement).value).toBe('Kept');
     // Written to, it is open again while its chat is on screen: that chat would not read the text.
     click(/Atlas · .* finished/);
-    update({ sessionIds: ['old'] });
-    await waitFor(() => expect(screen.getByLabelText('Task')).toBeTruthy());
-    await new Promise((r) => setTimeout(r, 100));
+    update({ sessionIds: ['old'], displayTitle: 'The board moved' });
+    await screen.findByRole('heading', { name: 'The board moved' });
     expect(localStorage.getItem('cockpit-chat-draft:old')).toBeNull();
   });
 
@@ -344,10 +368,11 @@ describe('each main button, by what it sends', () => {
     await sent('snooze', { until: 'now', waitId: 'w1' });
   });
 
-  it.each([10, 11, 12, 16])('what waits (%i) on others has no row and no button', async (n) => {
-    const patch: Partial<BoardTask> = n === 16 ? { turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'outside:Kevin', kind: 'outside' } }
-      : n === 11 ? { turn: 'agent_scheduled', group: 'mission', hasSchedule: true, nextRunAt: CHECK, schedule: { at: CHECK, by: 'atlas' } }
-        : { turn: 'agent_scheduled', group: 'steps', steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working' }] } };
+  it.each<[string, Partial<BoardTask>]>([
+    ['its steps', { turn: 'agent_scheduled', group: 'steps', steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working' }] } }],
+    ['its check', { turn: 'agent_scheduled', group: 'mission', hasSchedule: true, nextRunAt: CHECK, schedule: { at: CHECK, by: 'atlas' } }],
+    ['someone outside', { turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'outside:Kevin', kind: 'outside' } }],
+  ])('what waits on %s has no row and no button', async (_, patch) => {
     serve(task(patch), []);
     setTaskView('now');
     fireEvent.click(await screen.findByText('The task'));
