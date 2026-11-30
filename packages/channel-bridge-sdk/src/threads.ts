@@ -24,11 +24,14 @@ export interface ThreadMessage {
   text: string
 }
 
-export type ThreadRead = { kind: 'read'; messages: ThreadMessage[] } | ChannelUnavailable
+/** `gone`: the thread cannot be read and never will be (deleted, or the account is not in its channel any more). */
+export type ThreadRead = { kind: 'read'; messages: ThreadMessage[] } | { kind: 'gone' } | ChannelUnavailable
 
 export interface ThreadListener {
   /** A connection is open; nothing is handed over before this settled, so missed messages can be fetched first. */
   onConnected(): Promise<void>
+  /** Whether anyone waits for this thread's messages: of another one nothing is looked up or handed over. */
+  wants(thread: ThreadRef): Promise<boolean>
   /** Resolves once the message is stored or not wanted; only then does the channel hear that it was received. */
   onMessage(message: ThreadMessage): Promise<void>
 }

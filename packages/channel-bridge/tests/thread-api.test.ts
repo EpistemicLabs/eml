@@ -141,7 +141,7 @@ describe('from a pushed answer to the agent', () => {
     await expect(account.listener.onConnected()).rejects.toThrow()
   })
 
-  it.each([[503, {}, 'pending'], [200, { odd: 1 }, 'pending'], [404, {}, 'inbox'], [200, { outcome: 'closed' }, 'inbox']])('a cockpit that answers %s %j leaves it %s', async (status, body, where) => {
+  it.each([[503, {}, 'pending'], [200, { odd: 1 }, 'pending'], [401, {}, 'pending'], [404, {}, 'pending'], [200, { outcome: 'closed' }, 'dead'], [200, { outcome: 'refused' }, 'dead']])('a cockpit that answers %s %j leaves it %s', async (status, body, where) => {
     await call('/v1/threads/link', linkBody)
     listenToThreads(deps(), options())
     await (accounts[0] as ScriptedThreads).listener.onMessage(message('1764480001.000100'))
@@ -149,7 +149,6 @@ describe('from a pushed answer to the agent', () => {
     clock.advance(120_000)
     await runThreadTick(deps(), options())
     expect((await threads.pending()).length).toBe(where === 'pending' ? 1 : 0)
-    expect((await threads.inbox(['slack-1'], 10)).length).toBe(where === 'inbox' ? 1 : 0)
   })
 
   it('the text goes 30 days after the task closed', async () => {

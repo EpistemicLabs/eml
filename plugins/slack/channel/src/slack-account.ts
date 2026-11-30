@@ -14,6 +14,10 @@ const envelopeSchema = z.looseObject({
   payload: z.looseObject({ event: z.looseObject({ type: z.string(), channel: z.string().optional() }).optional() }).optional(),
 })
 
+/** A connection that says nothing after opening counts as broken. */
+const HELLO_MS = 30_000
+/** A connection is replaced after this time: a broken one can look open, and only a new one catches up. */
+const RENEW_MS = 60 * 60_000
 const FIRST_RECONNECT_MS = 1_000
 const MAX_RECONNECT_MS = 60_000
 /** A sender's role can change; it is asked for again after this time. */
@@ -28,6 +32,9 @@ export interface SlackAccountOptions {
   appToken: string
   apiBase?: string
   reconnectMs?: number
+  helloMs?: number
+  renewMs?: number
+  sleep?: (ms: number) => Promise<void>
 }
 
 type Sender = ThreadMessage['sender']
@@ -43,7 +50,7 @@ export class SlackAccount implements ThreadAccount {
   constructor(private readonly options: SlackAccountOptions) {
     this.accountId = options.accountId
     this.spaces = options.spaces
-    this.api = new SlackApi(options.apiBase ?? 'https://slack.com/api')
+    this.api = new SlackApi(options.apiBase ?? 'https://slack.com/api', options.sleep)
   }
 
   listen(listener: ThreadListener): { stop(): void } {
@@ -64,26 +71,31 @@ export class SlackAccount implements ThreadAccount {
       if (!connection?.success) return again()
       const ws = new WebSocket(connection.data.url)
       socket = ws
+      let guard = setTimeout(() => ws.close(), this.options.helloMs ?? HELLO_MS)
+      // One message after the other: a later one that is stored first would hide an earlier one from the next catch-up.
+      let queue: Promise<void> = Promise.resolve()
       // Pushed messages wait until what was missed is fetched: one that went first would hide an older one from the fetch.
-      let ready: Promise<void> | null = null
       ws.onmessage = ({ data }) => {
         const parsed = parseEnvelope(data)
         if (!parsed) return
         if (parsed.type === 'hello') {
           // A connection that cannot be caught up counts as a failed one, so the next waits longer.
-          ready = listener.onConnected().then(() => { wait = first })
-          ready.catch(() => ws.close())
+          clearTimeout(guard)
+          guard = setTimeout(() => ws.close(), this.options.renewMs ?? RENEW_MS)
+          queue = listener.onConnected().then(() => { wait = first })
+          queue.catch(() => ws.close())
         } else if (parsed.type === 'disconnect') ws.close()
         else if (parsed.envelope_id !== undefined) {
           const envelopeId = parsed.envelope_id
-          // Without an acknowledgement Slack sends the message again, so one that could not be stored is not lost.
-          Promise.resolve(ready)
-            .then(() => this.handle(parsed.payload?.event, listener))
-            .then(() => ws.send(JSON.stringify({ envelope_id: envelopeId })))
-            .catch(() => undefined)
+          // One that could not be stored is not acknowledged and ends the connection: the next one's catch-up brings it.
+          queue = queue.then(() => this.handle(parsed.payload?.event, listener)).then(() => ws.send(JSON.stringify({ envelope_id: envelopeId })))
+          queue.catch(() => ws.close())
         }
       }
-      ws.onclose = again
+      ws.onclose = () => {
+        clearTimeout(guard)
+        again()
+      }
     }
     void connect()
     return {
@@ -100,6 +112,7 @@ export class SlackAccount implements ThreadAccount {
     let cursor = ''
     do {
       const answer = await this.api.call('conversations.replies', this.options.userToken, { channel: thread.channelId, ts: thread.threadTs, oldest: after, limit: '200', ...(cursor ? { cursor } : {}) })
+      if (answer.kind === 'missing') return { kind: 'gone' }
       if (answer.kind === 'unavailable') return answer
       const page = repliesSchema.safeParse(answer.body)
       if (!page.success) return unavailable('bad_answer')
@@ -120,9 +133,11 @@ export class SlackAccount implements ThreadAccount {
     const channel = z.looseObject({ type: z.literal('message'), channel: z.string() }).safeParse(event)
     const message = slackMessageSchema.safeParse(event)
     if (!channel.success || !message.success || !isAnswer(message.data)) return
+    const thread = { channelId: channel.data.channel, threadTs: message.data.thread_ts }
+    if (!(await listener.wants(thread))) return
     const sender = await this.sender(message.data)
     if ('reason' in sender) throw new Error(sender.reason)
-    await listener.onMessage({ thread: { channelId: channel.data.channel, threadTs: message.data.thread_ts }, ts: message.data.ts, sender, text: textOf(message.data) })
+    await listener.onMessage({ thread, ts: message.data.ts, sender, text: textOf(message.data) })
   }
 
   private async sender(message: SlackMessage): Promise<Sender | ChannelUnavailable> {
@@ -132,17 +147,22 @@ export class SlackAccount implements ThreadAccount {
     if (!this.self) {
       const answer = await this.api.call('auth.test', this.options.userToken)
       if (answer.kind === 'unavailable') return answer
+      if (answer.kind === 'missing') return unavailable('bad_answer')
       const self = selfSchema.safeParse(answer.body)
       if (!self.success) return unavailable('bad_answer')
       this.self = { userId: self.data.user_id, teamId: self.data.team_id }
     }
     const answer = await this.api.call('users.info', this.options.userToken, { user: message.user })
     if (answer.kind === 'unavailable') return answer
+    if (answer.kind === 'missing') return this.remember(message.user, { kind: 'unknown', name: 'unknown' })
     const found = userAnswerSchema.safeParse(answer.body)
     if (!found.success) return unavailable('bad_answer')
     const { user } = found.data
-    const sender: Sender = { kind: senderKind(user, this.self), name: user.profile?.real_name || user.name || 'unknown' }
-    this.senders.set(message.user, { sender, until: Date.now() + SENDER_MEMORY_MS })
+    return this.remember(message.user, { kind: senderKind(user, this.self), name: user.profile?.real_name || user.name || 'unknown' })
+  }
+
+  private remember(userId: string, sender: Sender): Sender {
+    this.senders.set(userId, { sender, until: Date.now() + SENDER_MEMORY_MS })
     return sender
   }
 }

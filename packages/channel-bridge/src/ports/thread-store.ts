@@ -1,6 +1,8 @@
 import type { ThreadMessage, ThreadRef } from '@engramprotocol/channel-bridge-sdk'
 import type { AnswerRouting, ThreadLink } from '../domain/thread'
 
+export const READ_LIMIT = 200
+
 /** How far the wake of an answer is; null for one that wakes nobody. */
 export type AnswerWake = 'pending' | 'delivered' | 'dead'
 
@@ -34,7 +36,7 @@ export interface ThreadStore {
   /** Every link that has not ended. */
   openLinks(): Promise<ThreadLink[]>
   linksOfTask(taskId: string): Promise<ThreadLink[]>
-  /** Takes the thread off the task, with the answers it has not been woken for; false when it was not linked to it. */
+  /** Takes the thread off the task and deletes every message of it; false when it was not linked to it. */
   unlink(taskId: string, accountId: string, thread: ThreadRef): Promise<boolean>
   /**
    * Stores an answer once, moves the link's last seen message, and makes the wake pending, all or nothing.
@@ -44,13 +46,20 @@ export interface ThreadStore {
   pending(): Promise<PendingAnswers[]>
   markWake(ids: string[], wake: AnswerWake): Promise<void>
   retryLater(ids: string[], attempts: number, retryAt: string): Promise<void>
-  /** The task's answers and context not confirmed yet, oldest first; marks them as shown. */
+  /** The task's oldest answers and context not confirmed yet, at most READ_LIMIT; marks them as shown. */
   unread(taskId: string): Promise<StoredAnswer[]>
   confirm(taskId: string, ids: string[]): Promise<void>
   /** The task closed: its links end, unless they ended before. */
   endTask(taskId: string, at: string): Promise<void>
-  /** Deletes links that ended before the time, with every message of their threads; how many messages went. */
-  deleteEndedBefore(at: string): Promise<number>
-  /** What no task is woken for, of these accounts, newest first. */
-  inbox(accountIds: string[], limit: number): Promise<StoredAnswer[]>
+  /** Ends one link: its thread cannot be read any more. */
+  end(accountId: string, thread: ThreadRef, at: string): Promise<void>
+  /**
+   * Deletes what is kept no longer: links that ended before the time with their messages, and messages that came
+   * before it and that their task has read or that no link of their task holds. How many messages went.
+   */
+  deleteBefore(at: string): Promise<number>
+  /** Deletes all links and messages of accounts that are not among these, and links of a space their account is not on in. */
+  keepOnly(accounts: readonly { accountId: string; spaces: readonly string[] }[]): Promise<void>
+  /** How many answers of the thread wait for a person. */
+  waiting(link: ThreadLink): Promise<number>
 }

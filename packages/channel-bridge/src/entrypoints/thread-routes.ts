@@ -1,15 +1,11 @@
 import { z } from 'zod'
-import type { ThreadAccount } from '@engramprotocol/channel-bridge-sdk'
-import type { Clock } from '../ports/clock'
-import type { ThreadStore } from '../ports/thread-store'
+import type { ThreadLink } from '../domain/thread'
+import type { StoredAnswer } from '../ports/thread-store'
 import { linkThread } from '../application/link-thread'
+import type { LinkThreadDeps, LinkThreadResult } from '../application/link-thread'
 import type { Log } from './bridge-api'
 
-export interface ThreadRouteDeps {
-  threads: ThreadStore
-  threadAccounts: readonly ThreadAccount[]
-  clock: Clock
-}
+export type ThreadRouteDeps = LinkThreadDeps
 
 const id = z.string().min(1).max(200)
 const channelId = z.string().regex(/^[A-Z0-9]{2,40}$/)
@@ -19,7 +15,12 @@ const unlinkSchema = z.object({ accountId: id, channelId, threadTs: ts })
 const readSchema = z.object({ ack: z.array(id).max(1_000).default([]) })
 
 type Refused = { kind: 'refused'; reason: string; retryable: false }
-type ThreadRouteResult = Refused | { kind: string; reason?: string; retryable?: boolean }
+type ThreadRouteResult =
+  | Refused
+  | LinkThreadResult
+  | { kind: 'threads'; threads: (ThreadLink & { waiting: number })[] }
+  | { kind: 'unlinked' }
+  | { kind: 'answers'; answers: StoredAnswer[] }
 
 const refused = (reason: string): Refused => ({ kind: 'refused', reason, retryable: false })
 
@@ -37,7 +38,7 @@ export async function handleThreadRoute(deps: ThreadRouteDeps, log: Log, method:
   const taskId = decodeURIComponent(route[1])
   switch (`${method} ${route[2]}`) {
     case 'GET threads':
-      return { kind: 'threads', threads: await deps.threads.linksOfTask(taskId) } as ThreadRouteResult
+      return { kind: 'threads', threads: await Promise.all((await deps.threads.linksOfTask(taskId)).map(async (link) => ({ ...link, waiting: await deps.threads.waiting(link) }))) }
     case 'POST threads/unlink': {
       const parsed = unlinkSchema.safeParse(body)
       if (!parsed.success) return refused('invalid_request')
@@ -51,7 +52,7 @@ export async function handleThreadRoute(deps: ThreadRouteDeps, log: Log, method:
       await deps.threads.confirm(taskId, parsed.data.ack)
       const answers = await deps.threads.unread(taskId)
       log('thread.read', { taskId, count: answers.length })
-      return { kind: 'answers', answers } as ThreadRouteResult
+      return { kind: 'answers', answers }
     }
     default:
       return refused('unknown_route')

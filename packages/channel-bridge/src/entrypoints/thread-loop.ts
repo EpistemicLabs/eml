@@ -3,7 +3,7 @@ import { catchUpThreads } from '../application/catch-up-threads'
 import { dispatchAnswers } from '../application/dispatch-answers'
 import type { DispatchAnswersDeps } from '../application/dispatch-answers'
 import { endClosedTasks } from '../application/end-closed-tasks'
-import { receiveAnswer } from '../application/receive-answer'
+import { linkFor, receiveAnswer } from '../application/receive-answer'
 import type { Log } from './bridge-api'
 
 const TEXT_KEPT_MS = 30 * 24 * 60 * 60_000
@@ -23,8 +23,9 @@ export function listenToThreads(deps: DispatchAnswersDeps, options: ThreadLoopOp
         options.log('threads.connected', { accountId: account.accountId, ...summary })
         if (summary.failed > 0) throw new Error('not every thread could be read')
       },
+      wants: async (thread) => (await linkFor(deps, account, thread)) !== null,
       onMessage: async (message) => {
-        const result = await receiveAnswer(deps, account.accountId, message)
+        const result = await receiveAnswer(deps, account, message)
         if (result !== 'not_linked') options.log('threads.answer', { accountId: account.accountId, outcome: result })
       },
     }),
@@ -39,7 +40,7 @@ export async function runThreadTick(deps: DispatchAnswersDeps, options: ThreadLo
     if (summary.delivered + summary.retrying + summary.dead > 0) options.log('answers.dispatched', { ...summary })
     const ended = await endClosedTasks(deps)
     if (ended > 0) options.log('threads.ended', { count: ended })
-    const deleted = await deps.threads.deleteEndedBefore(new Date(Date.parse(deps.clock.now()) - TEXT_KEPT_MS).toISOString())
+    const deleted = await deps.threads.deleteBefore(new Date(Date.parse(deps.clock.now()) - TEXT_KEPT_MS).toISOString())
     if (deleted > 0) options.log('threads.deleted', { count: deleted })
   } catch {
     options.log('answers.failed', {})

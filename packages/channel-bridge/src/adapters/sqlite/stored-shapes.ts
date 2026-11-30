@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import type { SenderKind } from '@engramprotocol/channel-bridge-sdk'
+import type { AnswerRouting } from '../../domain/thread'
 import type { Routing } from '../../domain/routing'
 import type { WakeEntry } from '../../domain/wake'
 import type { OutboxState } from '../../domain/outbox'
@@ -32,3 +34,9 @@ export function parseOutboxState(value: string): OutboxState {
 export function parseChannel(value: string): 'mail' {
   return z.literal('mail').parse(value)
 }
+
+const senderKindSchema = z.enum(['self', 'member', 'guest', 'external', 'bot', 'unknown'])
+export const parseSenderKind = (value: string): SenderKind => senderKindSchema.parse(value)
+
+const answerRoutingSchema = z.enum(['wake', 'context', 'inbox'])
+export const parseAnswerRouting = (value: string): AnswerRouting => answerRoutingSchema.parse(value)

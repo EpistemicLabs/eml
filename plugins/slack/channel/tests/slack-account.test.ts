@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ThreadListener, ThreadMessage } from '@engramprotocol/channel-bridge-sdk'
 import { SlackAccount } from '../src/slack-account'
+import type { SlackAccountOptions } from '../src/slack-account'
 import { slackChannel } from '../src/index'
 import { FakeSlack } from './support/fake-slack'
 
@@ -10,10 +11,11 @@ const reply = (over: Record<string, unknown> = {}) => ({ ts: '1764480001.000100'
 let slack: FakeSlack
 let received: ThreadMessage[]
 let stops: (() => void)[]
+let slept: number[]
 
-const account = () => new SlackAccount({ accountId: 'slack-1', spaces: ['atlas'], userToken: 'xoxp-1', appToken: 'xapp-1', apiBase: slack.url, reconnectMs: 10 })
-function listen(over: Partial<ThreadListener> = {}): void {
-  const handle = account().listen({ onConnected: async () => undefined, onMessage: async (m) => { received.push(m) }, ...over })
+const account = (over: Partial<SlackAccountOptions> = {}) => new SlackAccount({ accountId: 'slack-1', spaces: ['atlas'], userToken: 'xoxp-1', appToken: 'xapp-1', apiBase: slack.url, reconnectMs: 10, sleep: async (ms) => { slept.push(ms) }, ...over })
+function listen(over: Partial<ThreadListener> = {}, options: Partial<SlackAccountOptions> = {}): void {
+  const handle = account(options).listen({ onConnected: async () => undefined, wants: async () => true, onMessage: async (m) => { received.push(m) }, ...over })
   stops.push(() => handle.stop())
 }
 const connected = () => vi.waitFor(() => expect(slack.connections).toBe(1))
@@ -25,6 +27,7 @@ beforeEach(async () => {
   await slack.start()
   received = []
   stops = []
+  slept = []
 })
 afterEach(async () => {
   for (const stop of stops) stop()
@@ -115,7 +118,61 @@ describe('a pushed message', () => {
   })
 })
 
+describe('messages that must not get lost or in the way', () => {
+  it('of a thread nobody waits for are acknowledged without looking their author up', async () => {
+    listen({ wants: async () => false })
+    await connected()
+    await acked(slack.push(reply({ user: 'U_NEW' })))
+    expect(received).toEqual([])
+    expect(slack.calls.some((c) => c.method === 'users.info')).toBe(false)
+  })
+
+  it('of an author who does not exist for this workspace are of an unknown one, asked for once', async () => {
+    listen()
+    await connected()
+    await acked(slack.push(reply({ user: 'U_GONE' })))
+    await acked(slack.push(reply({ user: 'U_GONE', ts: '1764480002.000100' })))
+    expect(received.map((m) => m.sender.kind)).toEqual(['unknown', 'unknown'])
+    expect(slack.calls.filter((c) => c.method === 'users.info')).toHaveLength(1)
+  })
+
+  it('are handed over one after the other', async () => {
+    const order: string[] = []
+    listen({ onMessage: async (m) => { order.push(`start ${m.ts}`); await new Promise((r) => setTimeout(r, 20)); order.push(`end ${m.ts}`) } })
+    await connected()
+    slack.push(reply({ ts: '1764480001.000100' }))
+    await acked(slack.push(reply({ ts: '1764480002.000100' })))
+    expect(order).toEqual(['start 1764480001.000100', 'end 1764480001.000100', 'start 1764480002.000100', 'end 1764480002.000100'])
+  })
+
+  it('after one that failed wait for the next connection\'s catch-up', async () => {
+    let connects = 0
+    let fail = true
+    listen({ onConnected: async () => { connects += 1 }, onMessage: async (m) => { if (fail) { fail = false; throw new Error('disk full') } received.push(m) } })
+    await vi.waitFor(() => expect(connects).toBe(1))
+    slack.push(reply({ ts: '1764480001.000100' }))
+    slack.push(reply({ ts: '1764480002.000100' }))
+    await vi.waitFor(() => expect(connects).toBe(2))
+    expect(received).toEqual([])
+    expect(slack.acks).toEqual([])
+  })
+})
+
 describe('the connection', () => {
+  it('that never says hello is opened again', async () => {
+    slack.silent = true
+    listen({}, { helloMs: 30 })
+    await connected()
+    slack.silent = false
+    await vi.waitFor(() => expect(slack.calls.filter((c) => c.method === 'apps.connections.open').length).toBeGreaterThan(1))
+  })
+
+  it('is renewed after a while, so that a broken one that looks open is caught up', async () => {
+    let connects = 0
+    listen({ onConnected: async () => { connects += 1 } }, { renewMs: 30 })
+    await vi.waitFor(() => expect(connects).toBeGreaterThan(1))
+  })
+
   it('opens with the app token, and nothing else is called with it', async () => {
     listen()
     await connected()
@@ -155,7 +212,7 @@ describe('the connection', () => {
   })
 
   it('stays closed once stopped', async () => {
-    const handle = account().listen({ onConnected: async () => undefined, onMessage: async () => undefined })
+    const handle = account().listen({ onConnected: async () => undefined, wants: async () => true, onMessage: async () => undefined })
     await connected()
     handle.stop()
     await vi.waitFor(() => expect(slack.connections).toBe(0))
@@ -181,6 +238,23 @@ describe('reading a thread', () => {
   ])('says why it cannot: %j', async (how, expected) => {
     slack.fail('conversations.replies', how)
     expect(await account().readThread(thread, ROOT)).toEqual(expected)
+  })
+
+  it.each(['channel_not_found', 'thread_not_found', 'not_in_channel'])('is gone for good when Slack says %s', async (error) => {
+    slack.fail('conversations.replies', { error })
+    expect(await account().readThread(thread, ROOT)).toEqual({ kind: 'gone' })
+  })
+
+  it('waits as long as Slack asks for, and not forever', async () => {
+    slack.fail('conversations.replies', { status: 429, retryAfter: 7 })
+    expect(await account().readThread(thread, ROOT)).toMatchObject({ reason: 'rate_limited' })
+    expect(slept).toEqual([7_000, 7_000, 7_000])
+  })
+
+  it('an unknown author does not stop it', async () => {
+    slack.replies = [reply({ user: 'U_GONE' }), reply({ ts: '1764480002.000100' })]
+    const read = await account().readThread(thread, ROOT)
+    expect(read.kind === 'read' && read.messages.map((m) => m.sender.kind)).toEqual(['unknown', 'member'])
   })
 
   it('brings nothing rather than an answer of an unknown author when that cannot be looked up', async () => {

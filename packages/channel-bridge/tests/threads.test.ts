@@ -24,6 +24,7 @@ let clock: FixedClock
 let wakes: TaskWakeRequest[]
 let outcome: TaskWakeOutcome
 let closed: string[] | null = []
+const slack = { accountId: 'slack', spaces: ['atlas'] }
 const COLLECT = { collectMs: 120_000 }
 const deps = () => ({ threads, clock, tasks: { closedTasks: async (_space: string, ids: string[]) => closed && ids.filter((id) => closed?.includes(id)), wakeTask: async (r: TaskWakeRequest) => { wakes.push(r); return outcome } } })
 
@@ -53,15 +54,15 @@ describe('routeAnswer', () => {
 
 describe('an answer in a thread', () => {
   it('is dropped when no task is linked to the thread', async () => {
-    expect(await receiveAnswer(deps(), 'slack', answer('1764480001.000100'))).toBe('not_linked')
+    expect(await receiveAnswer(deps(), slack, answer('1764480001.000100'))).toBe('not_linked')
     expect(await threads.unread('task-1')).toEqual([])
-    expect(await threads.inbox(['slack'], 10)).toEqual([])
+    expect(await threads.linksOfTask('task-1')).toEqual([])
   })
 
   it('wakes the sending session once, after the collect window, for several messages', async () => {
     await threads.link(link)
-    await receiveAnswer(deps(), 'slack', answer('1764480001.000100'))
-    await receiveAnswer(deps(), 'slack', answer('1764480002.000100'))
+    await receiveAnswer(deps(), slack, answer('1764480001.000100'))
+    await receiveAnswer(deps(), slack, answer('1764480002.000100'))
     await dispatchAnswers(deps(), COLLECT)
     expect(wakes).toEqual([])
     at('2026-11-30T10:02:00.000Z')
@@ -76,11 +77,11 @@ describe('an answer in a thread', () => {
 
   it('is stored and woken once, however often the channel brings it', async () => {
     await threads.link(link)
-    expect(await receiveAnswer(deps(), 'slack', answer('1764480001.000100'))).toBe('wake')
-    expect(await receiveAnswer(deps(), 'slack', answer('1764480001.000100'))).toBe('duplicate')
+    expect(await receiveAnswer(deps(), slack, answer('1764480001.000100'))).toBe('wake')
+    expect(await receiveAnswer(deps(), slack, answer('1764480001.000100'))).toBe('duplicate')
     at('2026-11-30T10:02:00.000Z')
     await dispatchAnswers(deps(), COLLECT)
-    await receiveAnswer(deps(), 'slack', answer('1764480001.000100'))
+    await receiveAnswer(deps(), slack, answer('1764480001.000100'))
     await dispatchAnswers(deps(), COLLECT)
     expect(wakes).toHaveLength(1)
     expect(await threads.unread('task-1')).toHaveLength(1)
@@ -88,39 +89,92 @@ describe('an answer in a thread', () => {
 
   it.each(['self', 'bot', 'guest', 'external', 'unknown'] as const)('of a %s wakes nobody', async (kind) => {
     await threads.link(link)
-    await receiveAnswer(deps(), 'slack', answer('1764480001.000100', kind))
+    await receiveAnswer(deps(), slack, answer('1764480001.000100', kind))
     at('2026-11-30T11:00:00.000Z')
     await dispatchAnswers(deps(), COLLECT)
     expect(wakes).toEqual([])
   })
 
-  it('names the same wake in a retry, and gives up for a person after the last attempt', async () => {
+  it('names the same wake for as long as the task cannot take it, and wakes it then', async () => {
     await threads.link(link)
-    await receiveAnswer(deps(), 'slack', answer('1764480001.000100'))
+    await receiveAnswer(deps(), slack, answer('1764480001.000100'))
     outcome = 'retry'
     for (let hour = 11; hour < 23; hour++) { at(`2026-11-30T${hour}:00:00.000Z`); await dispatchAnswers(deps(), COLLECT) }
+    expect(wakes).toHaveLength(12)
     expect(new Set(wakes.map((w) => w.idempotencyKey)).size).toBe(1)
-    expect(wakes).toHaveLength(10)
-    expect(await threads.inbox(['slack'], 10)).toHaveLength(1)
-    expect(await threads.unread('task-1')).toEqual([])
+    outcome = 'delivered'
+    at('2026-12-01T00:00:00.000Z')
+    expect(await dispatchAnswers(deps(), COLLECT)).toMatchObject({ delivered: 1 })
   })
 
-  it('of a task that has closed goes to the inbox and ends the link', async () => {
+  it('that joins ones that wait is tried in its own time', async () => {
     await threads.link(link)
-    await receiveAnswer(deps(), 'slack', answer('1764480001.000100'))
+    await receiveAnswer(deps(), slack, answer('1764480001.000100'))
+    outcome = 'retry'
+    for (let minute = 10; minute < 60; minute += 10) { at(`2026-11-30T10:${minute}:00.000Z`); await dispatchAnswers(deps(), COLLECT) }
+    await receiveAnswer(deps(), slack, answer('1764480002.000100'))
+    const before = wakes.length
+    at('2026-11-30T10:52:01.000Z')
+    await dispatchAnswers(deps(), COLLECT)
+    expect(wakes).toHaveLength(before + 1)
+  })
+
+  it.each(['refused', 'closed'] as const)('whose wake is %s stays readable', async (how) => {
+    await threads.link(link)
+    await receiveAnswer(deps(), slack, answer('1764480001.000100'))
+    outcome = how
+    at('2026-11-30T10:02:00.000Z')
+    await dispatchAnswers(deps(), COLLECT)
+    expect(await threads.pending()).toEqual([])
+    expect(await threads.unread('task-1')).toHaveLength(1)
+  })
+
+  it('of a closed task ends the link; a later one waits for a person', async () => {
+    await threads.link(link)
+    await receiveAnswer(deps(), slack, answer('1764480001.000100'))
     outcome = 'closed'
     at('2026-11-30T10:02:00.000Z')
     await dispatchAnswers(deps(), COLLECT)
-    expect(await threads.inbox(['slack'], 10)).toHaveLength(1)
     expect(await threads.linksOfAccount('slack')).toEqual([])
-    expect(await receiveAnswer(deps(), 'slack', answer('1764480009.000100'))).toBe('inbox')
+    expect(await receiveAnswer(deps(), slack, answer('1764480009.000100'))).toBe('inbox')
+  })
+
+  it.each(['guest', 'external', 'unknown'] as const)('of a %s is counted for a person, and its text is kept nowhere', async (kind) => {
+    await threads.link(link)
+    await receiveAnswer(deps(), slack, answer('1764480001.000100', kind))
+    const [stored] = await threads.linksOfTask('task-1')
+    expect(stored && await threads.waiting(stored)).toBe(1)
+    expect(await threads.unread('task-1')).toEqual([])
+    expect(JSON.stringify(db.prepare('SELECT * FROM thread_messages').all())).not.toContain('Friday')
+  })
+
+  it('is dropped when the account is off in the link\'s space', async () => {
+    await threads.link(link)
+    expect(await receiveAnswer(deps(), { accountId: 'slack', spaces: ['other'] }, answer('1764480001.000100'))).toBe('not_linked')
+  })
+
+  it('is dropped when its thread was unlinked while it was on its way', async () => {
+    const read = await (async () => { await threads.link(link); return threads.linkOf('slack', thread) })()
+    await threads.unlink('task-1', 'slack', thread)
+    expect(read && await threads.saveAnswer(read, answer('1764480001.000100'), 'wake', '2026-11-30T10:00:00.000Z')).toBe(false)
+    expect(await threads.pending()).toEqual([])
+  })
+
+  it('of two threads of a task wakes it once, and first the session that wrote last', async () => {
+    await threads.link({ ...link, channelId: 'C2', sessionId: 'session-2', linkedAt: '2026-11-30T10:01:00.000Z' })
+    await threads.link(link)
+    await receiveAnswer(deps(), slack, { ...answer('1764480001.000100'), thread: { channelId: 'C2', threadTs: thread.threadTs } })
+    await receiveAnswer(deps(), slack, answer('1764480002.000100'))
+    at('2026-11-30T10:03:00.000Z')
+    await dispatchAnswers(deps(), COLLECT)
+    expect(wakes.map((w) => w.sessionId)).toEqual(['session-2'])
   })
 })
 
 describe('reading', () => {
   it('shows an answer until it is confirmed, marked when it was shown before', async () => {
     await threads.link(link)
-    await receiveAnswer(deps(), 'slack', answer('1764480001.000100'))
+    await receiveAnswer(deps(), slack, answer('1764480001.000100'))
     const first = await threads.unread('task-1')
     expect(first.map((m) => m.shown)).toEqual([false])
     expect((await threads.unread('task-1')).map((m) => m.shown)).toEqual([true])
@@ -136,19 +190,78 @@ describe('catching up', () => {
 
   it('asks from the last seen message and stores what is new once', async () => {
     await threads.link(link)
-    await receiveAnswer(deps(), 'slack', answer('1764480001.000100'))
+    await receiveAnswer(deps(), slack, answer('1764480001.000100'))
     const asked: string[] = []
     const summary = await catchUpThreads(deps(), account(async (_t, after) => { asked.push(after); return { kind: 'read', messages: [answer('1764480001.000100'), answer('1764480003.000100')] } }))
     expect(asked).toEqual(['1764480001.000100'])
-    expect(summary).toEqual({ threads: 1, found: 1, failed: 0 })
+    expect(summary).toEqual({ threads: 1, found: 1, failed: 0, ended: 0 })
   })
 
   it('goes on with the other threads when one cannot be read, and keeps that one to be asked again', async () => {
     await threads.link(link)
     await threads.link({ ...link, channelId: 'C2', linkedAt: '2026-11-30T10:01:00.000Z' })
     const summary = await catchUpThreads(deps(), account(async (t) => t.channelId === 'C1' ? { kind: 'unavailable', reason: 'rate_limited', retryable: true } : { kind: 'read', messages: [{ ...answer('1764480003.000100'), thread: t }] }))
-    expect(summary).toEqual({ threads: 2, found: 1, failed: 1 })
+    expect(summary).toEqual({ threads: 2, found: 1, failed: 1, ended: 0 })
     expect((await threads.linkOf('slack', thread))?.lastSeenTs).toBe('1764480000.000100')
+  })
+})
+
+describe('a thread that cannot be read any more', () => {
+  it('ends its link and does not count as failed', async () => {
+    await threads.link(link)
+    const gone: ThreadAccount = { ...slack, listen: () => ({ stop() {} }), readThread: async () => ({ kind: 'gone' }) }
+    expect(await catchUpThreads(deps(), gone)).toEqual({ threads: 1, found: 0, failed: 0, ended: 1 })
+    expect(await catchUpThreads(deps(), gone)).toEqual({ threads: 0, found: 0, failed: 0, ended: 0 })
+  })
+})
+
+describe('what is kept', () => {
+  const bodies = () => (db.prepare('SELECT body FROM thread_messages ORDER BY rowid').all() as { body: string }[]).map((r) => r.body)
+
+  it('nothing stays after another task took the thread and the time is over', async () => {
+    await threads.link(link)
+    await receiveAnswer(deps(), slack, answer('1764480001.000100', 'member', 'first'))
+    await threads.link({ ...link, taskId: 'task-2', linkedAt: '2026-11-30T10:01:00.000Z' })
+    await receiveAnswer(deps(), slack, answer('1764480002.000100', 'member', 'second'))
+    expect(await threads.deleteBefore('2026-11-30T09:00:00.000Z')).toBe(0)
+    expect(await threads.deleteBefore('2026-12-30T10:00:00.000Z')).toBe(1)
+    expect(bodies()).toEqual(['second'])
+  })
+
+  it('an unlink takes what an earlier task had of the thread too', async () => {
+    await threads.link(link)
+    await receiveAnswer(deps(), slack, answer('1764480001.000100'))
+    await threads.link({ ...link, taskId: 'task-2' })
+    await threads.unlink('task-2', 'slack', thread)
+    expect(bodies()).toEqual([])
+  })
+
+  it('an answer its task has read goes after the time though the task stays open; an unread one stays', async () => {
+    await threads.link(link)
+    await receiveAnswer(deps(), slack, answer('1764480001.000100', 'member', 'read'))
+    await threads.confirm('task-1', (await threads.unread('task-1')).map((m) => m.id))
+    await receiveAnswer(deps(), slack, answer('1764480002.000100', 'member', 'unread'))
+    await threads.deleteBefore('2026-12-30T10:00:00.000Z')
+    expect(bodies()).toEqual(['unread'])
+  })
+
+  it.each([['the sign-in is gone', []], ['the plugin is off in the space', [{ accountId: 'slack', spaces: ['other'] }]]])('nothing when %s', async (_why, accounts) => {
+    await threads.link(link)
+    await receiveAnswer(deps(), slack, answer('1764480001.000100'))
+    await threads.keepOnly([slack])
+    expect(bodies()).toHaveLength(1)
+    await threads.keepOnly(accounts)
+    expect(bodies()).toEqual([])
+    expect(await threads.openLinks()).toEqual([])
+  })
+
+  it('a read brings a limited number, and the rest with the next', async () => {
+    await threads.link(link)
+    for (let n = 0; n < 201; n++) await receiveAnswer(deps(), slack, answer(`1764481${String(n).padStart(3, '0')}.000100`))
+    const first = await threads.unread('task-1')
+    expect(first).toHaveLength(200)
+    await threads.confirm('task-1', first.map((m) => m.id))
+    expect((await threads.unread('task-1')).map((m) => m.shown)).toEqual([false])
   })
 })
 
@@ -161,9 +274,9 @@ describe('links', () => {
 
   it('the task that wrote last has the thread', async () => {
     await threads.link(link)
-    await receiveAnswer(deps(), 'slack', answer('1764480001.000100'))
+    await receiveAnswer(deps(), slack, answer('1764480001.000100'))
     await threads.link({ ...link, taskId: 'task-2', lastSeenTs: '1764480009.000100', linkedAt: '2026-11-30T10:05:00.000Z' })
-    await receiveAnswer(deps(), 'slack', answer('1764480010.000100'))
+    await receiveAnswer(deps(), slack, answer('1764480010.000100'))
     at('2026-11-30T11:00:00.000Z')
     await dispatchAnswers(deps(), COLLECT)
     expect(wakes.map((w) => w.taskId)).toContain('task-2')
@@ -172,7 +285,7 @@ describe('links', () => {
 
   it('an answer that came before another task took the thread still wakes its own task', async () => {
     await threads.link(link)
-    await receiveAnswer(deps(), 'slack', answer('1764480001.000100'))
+    await receiveAnswer(deps(), slack, answer('1764480001.000100'))
     await threads.link({ ...link, taskId: 'task-2', linkedAt: '2026-11-30T10:01:00.000Z' })
     at('2026-11-30T11:00:00.000Z')
     await dispatchAnswers(deps(), COLLECT)
@@ -181,20 +294,20 @@ describe('links', () => {
 
   it('unlinking takes the thread and its messages, and only from its own task', async () => {
     await threads.link(link)
-    await receiveAnswer(deps(), 'slack', answer('1764480001.000100'))
+    await receiveAnswer(deps(), slack, answer('1764480001.000100'))
     expect(await threads.unlink('task-2', 'slack', thread)).toBe(false)
     expect(await threads.unlink('task-1', 'slack', thread)).toBe(true)
     expect(await threads.unread('task-1')).toEqual([])
-    expect(await receiveAnswer(deps(), 'slack', answer('1764480005.000100'))).toBe('not_linked')
+    expect(await receiveAnswer(deps(), slack, answer('1764480005.000100'))).toBe('not_linked')
   })
 
   it('text goes when the link ended long enough ago, and nothing else does', async () => {
     await threads.link(link)
     await threads.link({ ...link, channelId: 'C2', taskId: 'task-2' })
-    await receiveAnswer(deps(), 'slack', answer('1764480001.000100'))
+    await receiveAnswer(deps(), slack, answer('1764480001.000100'))
     await threads.endTask('task-1', '2026-11-01T00:00:00.000Z')
-    expect(await threads.deleteEndedBefore('2026-10-31T00:00:00.000Z')).toBe(0)
-    expect(await threads.deleteEndedBefore('2026-11-02T00:00:00.000Z')).toBe(1)
+    expect(await threads.deleteBefore('2026-10-31T00:00:00.000Z')).toBe(0)
+    expect(await threads.deleteBefore('2026-11-02T00:00:00.000Z')).toBe(1)
     expect(await threads.linksOfTask('task-1')).toEqual([])
     expect(await threads.linksOfTask('task-2')).toHaveLength(1)
   })

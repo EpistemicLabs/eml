@@ -79,10 +79,13 @@ export class CockpitHttpClient implements JobDirectory, Cockpit, TaskWaker {
     return parsed.success ? parsed.data.outcome : 'retry'
   }
 
-  /** As wakeJob. A cockpit that does not know the route yet refuses, so the answer stays for a person. */
+  /**
+   * As wakeJob, but a rejected request is asked again: the cockpit answers 401 for a space it could not look at yet and
+   * 404 while an older one still runs. A task it does not know it refuses in its answer.
+   */
   async wakeTask(request: TaskWakeRequest): Promise<TaskWakeOutcome> {
     const answer = await this.post(request.space, `/v1/tasks/${encodeURIComponent(request.taskId)}/wake`, { text: request.text, idempotencyKey: request.idempotencyKey, sessionId: request.sessionId })
-    if (typeof answer === 'string') return answer
+    if (typeof answer === 'string') return 'retry'
     const parsed = taskWakeAnswerSchema.safeParse(answer.body)
     return parsed.success ? parsed.data.outcome : 'retry'
   }

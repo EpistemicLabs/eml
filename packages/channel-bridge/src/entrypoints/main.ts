@@ -33,8 +33,9 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<{ stop
   const accountsFile = required(env, 'CHANNEL_BRIDGE_ACCOUNTS_FILE')
   if (!Number.isInteger(port) || port <= 0) throw new Error('CHANNEL_BRIDGE_PORT must be a port number')
 
+  const log: Log = (event, fields) => process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), event, ...fields })}\n`)
   const spaces = spaceTokens(tokensDir)
-  const { mail: accounts, threads: threadAccounts } = channelAccounts(accountsFile, spaces.map((entry) => entry.space))
+  const { mail: accounts, threads: threadAccounts, configured } = channelAccounts(accountsFile, spaces.map((entry) => entry.space), log)
   mkdirSync(home, { recursive: true, mode: 0o700 })
   const db = openBridgeDatabase(join(home, 'bridge.db'))
   const cockpit = new CockpitHttpClient({ url: cockpitUrl, spaces })
@@ -42,7 +43,6 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<{ stop
     account: (id) => accounts.find((account) => account.accountId === id) ?? null,
     inSpace: (space) => accounts.filter((account) => account.spaces.includes(space)),
   }
-  const log: Log = (event, fields) => process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), event, ...fields })}\n`)
   const deps = {
     store: new SqliteMessageStore(db),
     wakes: new SqliteWakeQueue(db),
@@ -68,6 +68,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<{ stop
   writeFileSync(join(home, 'url'), `http://127.0.0.1:${port}`, { mode: 0o600 })
   const loop = startBridgeLoop(deps, { accounts, collectMs: COLLECT_MS, everyMs: EVERY_MS, log })
   const threadOptions = { accounts: threadAccounts, collectMs: COLLECT_MS, log }
+  await deps.threads.keepOnly(configured)
   const listening = listenToThreads(deps, threadOptions)
   let ticking = false
   const threadTimer = setInterval(() => {
@@ -103,7 +104,7 @@ const accountsSchema = z.array(
 )
 
 /** The accounts the bridge watches. Each lists spaces the bridge has a token for, under a unique id. */
-function channelAccounts(file: string, spaces: string[]): { mail: ChannelAccount[]; threads: ThreadAccount[] } {
+function channelAccounts(file: string, spaces: string[], log: Log): { mail: ChannelAccount[]; threads: ThreadAccount[]; configured: { accountId: string; spaces: string[] }[] } {
   let entries: { accountId: string; spaces: string[]; add(to: { mail: ChannelAccount[]; threads: ThreadAccount[] }): void }[]
   try {
     entries = accountsSchema.parse(JSON.parse(readFileSync(file, 'utf8'))).map(({ type, accountId, space, spaces: listed, ...rest }) => {
@@ -116,8 +117,10 @@ function channelAccounts(file: string, spaces: string[]): { mail: ChannelAccount
         return { ...context, add: (to) => { to.mail.push(adapter.create(config, context)) } }
       }
       if (!threadAdapter) throw new Error('no plugin serves this account type')
-      const config = threadAdapter.configSchema.parse({ type, ...context, ...rest })
-      return { ...context, add: (to) => { to.threads.push(threadAdapter.createThreads(config, context)) } }
+      // A sign-in with values its channel cannot use stops its own account and no other.
+      const config = threadAdapter.configSchema.safeParse({ type, ...context, ...rest })
+      if (!config.success) log('account.unusable', { accountId })
+      return { ...context, add: (to) => { if (config.success) to.threads.push(threadAdapter.createThreads(config.data, context)) } }
     })
   } catch {
     throw new Error('CHANNEL_BRIDGE_ACCOUNTS_FILE is not a valid list of accounts')
@@ -129,7 +132,7 @@ function channelAccounts(file: string, spaces: string[]): { mail: ChannelAccount
   }
   const accounts: { mail: ChannelAccount[]; threads: ThreadAccount[] } = { mail: [], threads: [] }
   for (const entry of entries) entry.add(accounts)
-  return accounts
+  return { ...accounts, configured: entries }
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {

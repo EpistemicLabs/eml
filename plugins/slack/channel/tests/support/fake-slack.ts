@@ -18,20 +18,22 @@ export class FakeSlack {
   readonly acks: string[] = []
   replies: Body[] = []
   pageSize = 100
-  private failures = new Map<string, { status?: number; error?: string }>()
+  /** Opens connections without a hello. */
+  silent = false
+  private failures = new Map<string, { status?: number; error?: string; retryAfter?: number }>()
   private server!: Server
   private sockets!: WebSocketServer
   private open: ServerSocket[] = []
   private nextEnvelope = 1
 
   async start(): Promise<void> {
-    this.server = createServer((req, res) => void this.answer(req).then(([status, body]) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }))
+    this.server = createServer((req, res) => void this.answer(req).then(([status, body, retryAfter]) => { res.writeHead(status, { 'content-type': 'application/json', ...(retryAfter ? { 'retry-after': String(retryAfter) } : {}) }); res.end(JSON.stringify(body)) }))
     this.sockets = new WebSocketServer({ server: this.server })
     this.sockets.on('connection', (socket) => {
       this.open.push(socket)
       socket.on('message', (data) => this.acks.push((JSON.parse(String(data)) as { envelope_id: string }).envelope_id))
       socket.on('close', () => { this.open = this.open.filter((other) => other !== socket) })
-      socket.send(JSON.stringify({ type: 'hello', num_connections: this.open.length }))
+      if (!this.silent) socket.send(JSON.stringify({ type: 'hello', num_connections: this.open.length }))
     })
     await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve))
   }
@@ -51,7 +53,7 @@ export class FakeSlack {
     return this.open.length
   }
 
-  fail(method: string, how: { status?: number; error?: string } | null): void {
+  fail(method: string, how: { status?: number; error?: string; retryAfter?: number } | null): void {
     if (how) this.failures.set(method, how)
     else this.failures.delete(method)
   }
@@ -66,14 +68,14 @@ export class FakeSlack {
     for (const socket of this.open) socket.send(JSON.stringify({ type: 'disconnect', reason: 'refresh_requested' }))
   }
 
-  private async answer(req: IncomingMessage): Promise<[number, Body]> {
+  private async answer(req: IncomingMessage): Promise<[number, Body, number?]> {
     let text = ''
     for await (const chunk of req) text += String(chunk)
     const params = new URLSearchParams(text)
     const method = (req.url ?? '').slice(1)
     this.calls.push({ method, params, token: (req.headers.authorization ?? '').slice(7) })
     const failure = this.failures.get(method)
-    if (failure) return [failure.status ?? 200, { ok: false, error: failure.error }]
+    if (failure) return [failure.status ?? 200, { ok: false, error: failure.error }, failure.retryAfter]
     switch (method) {
       case 'auth.test': return [200, { ok: true, user_id: 'U_ME', team_id: 'T1' }]
       case 'apps.connections.open': return [200, { ok: true, url: `${this.url.replace('http', 'ws')}/link` }]
