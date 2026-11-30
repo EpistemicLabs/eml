@@ -119,3 +119,14 @@ describe('a step that is the viewer\'s to take (do, "Your move")', () => {
     expect(inboxItems([review], 'dev-user', [], NOW).live[0]).not.toHaveProperty('checkBack')
   })
 })
+
+describe('a stalled step put off', () => {
+  const stalls = [{ id: 'main', space: 'main', owner: 'lasse', stalls: [{ stepId: 's', name: 'List', since: '2026-11-17T08:00:00Z', why: 'idle' as const }] }]
+  const at = (key: string, until: string) => inboxItems([], 'lasse', [{ key, until }], NOW, stalls)
+  it('is snoozed until its date; once the step moved, or the date passed, it is a row again', () => {
+    const key = 'stall:s@2026-11-17T08:00:00Z'
+    expect(at(key, '2026-11-20T01:00:00Z')).toMatchObject({ live: [], snoozed: [{ kind: 'stalled', taskId: 's', until: '2026-11-20T01:00:00Z' }] })
+    expect(at(key, '2026-11-18T01:00:00Z').live).toHaveLength(1)
+    expect(at('stall:s@2026-11-16T08:00:00Z', '2026-11-20T01:00:00Z').live).toHaveLength(1)
+  })
+})

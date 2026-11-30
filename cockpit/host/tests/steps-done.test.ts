@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { createStepsDone, stepsDoneWait } from '../src/application/steps-done.js'
+import { APPROVED_CHECK_STAYS } from '../src/application/task-commands.js'
+import { answeredSince, createStepsDone, stepsDoneWait } from '../src/application/steps-done.js'
 
 const NOW = Date.parse('2026-11-28T10:00:00Z')
 type T = { id: string; status: string; parent_id?: string | null; updated_at?: string; properties?: Record<string, unknown>; entries?: Array<{ kind: string; at: string; text: string }> }
@@ -149,4 +150,10 @@ describe('all steps done', () => {
     expect(why('Review: Can you confirm the header looks good?')).toBe('All steps done: Can you confirm the header looks good? Looks good?')
     expect(why('Is the copy right?')).toBe('All steps done: Is the copy right? Looks good?')
   })
+})
+
+it('a result approved with its check kept answers the close, as an approved run does', () => {
+  const entries = [{ kind: 'note', at: '2026-11-19T10:00:00Z', text: APPROVED_CHECK_STAYS }]
+  expect(answeredSince({ entries }, 'lasse', '2026-11-19T09:00:00Z')).toBe(true)
+  expect(answeredSince({ entries }, 'lasse', '2026-11-19T11:00:00Z')).toBe(false)
 })

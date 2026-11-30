@@ -1636,7 +1636,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
       const w = world([owned('t', { waits: [REVIEW] }, 'active')], { bound })
       expect(await w.commands.submit({ opId: 'op-0', kind, spaceId: 'main', taskId: 't' })).toMatchObject({ ok: false, refusal: 'bound_items' })
       expect(await w.commands.bound('main', 't')).toEqual([{ id: 'd1', type: 'note', title: null }, { id: 'd2', type: 'note', title: null }])
-      expect(await w.commands.submit({ opId: 'op-1', kind, spaceId: 'main', taskId: 't', keep: ['d1'] })).toMatchObject({ ok: true })
+      expect(await w.commands.submit({ opId: 'op-1', kind, spaceId: 'main', taskId: 't', keep: ['d1'], asked: ['d1', 'd2'] })).toMatchObject({ ok: true })
       bound.push('d3')
       await passed(w)
       expect(w.posts.at(-1)!.body).toMatchObject({ keep: ['d1', 'd3'], status: kind === 'review' ? 'resolved' : 'invalidated' })
@@ -1652,15 +1652,20 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     expect(w.byId.get('r')!.properties.schedule).toBeUndefined()
   })
 
-  /** A world whose sessions in `open` take a message, and which starts sessions beside a task unless `problem` says why not. */
-  const talking = (tasks: Parameters<typeof world>[0], open: string[], problem: string | null = null) => {
+  type Problem = { refusal: 'no_project' | 'not_delivered' | 'task_closed'; message: string }
+  /** A world whose sessions in `open` take a message (busy ones cannot), and which starts sessions beside a task unless `problem` says why not. */
+  const talking = (tasks: Parameters<typeof world>[0], open: string[], problem: Problem | null = null) => {
     const w = world(tasks)
     const told: Array<[string, string]> = [], started: Array<{ taskId: string; prompt: string; id: string }> = []
+    const state = { problem, started: true, busy: [] as string[], awaits: false, steps: false }
     w.deps.sessionOpen = (id) => open.includes(id)
-    w.deps.ownSession = () => open[0] ?? null
-    w.deps.deliver = async (id, text) => { told.push([id, text]); return true }
-    w.deps.startBeside = async (_space, taskId, prompt, id) => { if (problem) return problem; started.push({ taskId, prompt, id }); return null }
-    return { ...w, told, started, tell: (how: 'decide' | 'again' | 'message', more: Record<string, unknown>) => w.commands.submit({ opId: 'op-t', kind: 'tell', spaceId: 'main', taskId: 't', tell: how, ...more }) }
+    w.deps.openSessionOn = () => open[0] ?? null
+    w.deps.say = async (id, text) => { if (state.busy.includes(id)) return 'busy'; told.push([id, text]); return 'delivered' }
+    w.deps.startBeside = async (_space, taskId, prompt, id) => { if (state.problem) return state.problem; started.push({ taskId, prompt, id }); return null }
+    w.deps.sessionStarted = (id) => state.started && started.some((s) => s.id === id)
+    w.deps.awaitsRunner = () => state.awaits
+    w.deps.hasOpenSteps = () => state.steps
+    return { ...w, told, started, state, tell: (how: 'decide' | 'again' | 'message', more: Record<string, unknown>) => w.commands.submit({ opId: 'op-t', kind: 'tell', spaceId: 'main', taskId: 't', tell: how, ...more }) }
   }
 
   it('You decide tells the session that asked and takes its question off, and no other ask (case 1)', async () => {
@@ -1694,17 +1699,69 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     expect(w.posts.map((p) => p.body.text)).toEqual(['lasse wrote: Fewer columns'])
   })
 
-  it('a message nobody can be given changes nothing and says so; the same click again says it again', async () => {
-    const w = talking([owned('t', { waits: [REVIEW] }, 'active')], [], 'the task has no project to run in')
-    for (let i = 0; i < 2; i++) expect(await w.tell('message', { message: 'Hi' })).toMatchObject({ ok: false, refusal: 'not_delivered' })
+  it('a message nobody can be given changes nothing and says so; the same click tries again', async () => {
+    const w = talking([owned('t', { waits: [REVIEW] }, 'active')], [], { refusal: 'no_project', message: 'no project' })
+    expect(await w.tell('message', { message: 'Hi' })).toMatchObject({ ok: false, refusal: 'no_project' })
+    w.later(1000)
+    await w.commands.tick()
     expect(w.posts).toEqual([])
-    expect(await w.tell('message', { message: ' ' })).toMatchObject({ ok: false })
+    expect(w.started).toEqual([])
+    w.state.problem = null
+    expect(await w.tell('message', { message: 'Hi' })).toMatchObject({ ok: true, command: { state: 'applied' } })
+    expect(w.started).toHaveLength(1)
+  })
+
+  it('an open session that cannot take it now is never doubled, and a task next in line for the runner neither', async () => {
+    const w = talking([owned('t', { waits: [QUESTION] }, 'active')], ['s2'])
+    w.state.busy = ['s2']
+    expect(await w.tell('decide', { waitId: 's2' })).toMatchObject({ ok: false, refusal: 'not_delivered' })
+    const next = talking([owned('t', { delegate: 'atlas' })], [])
+    next.state.awaits = true
+    expect(await next.tell('message', { message: 'Hi' })).toMatchObject({ ok: false, refusal: 'not_delivered' })
+    expect([...w.started, ...next.started, ...w.posts, ...next.posts]).toEqual([])
+  })
+
+  it('a queued start counts only once its session is there: the asks stay until then, and the tick starts a lost one again', async () => {
+    const w = talking([owned('t', { waits: [REVIEW] }, 'active')], [])
+    w.state.started = false
+    expect(await w.tell('message', { message: 'Hi' })).toMatchObject({ ok: true, command: { state: 'pending' } })
+    expect(w.posts).toEqual([])
+    w.later(1000)
+    await w.commands.tick()
+    expect(new Set(w.started.map((s) => s.id)).size).toBe(1)
+    expect(w.started).toHaveLength(2)
+    w.state.started = true
+    await w.commands.tick()
+    expect(w.byId.get('t')!.properties.waits).toBeUndefined()
+    expect(w.store.get('op-t')!.state).toBe('applied')
+  })
+
+  it('a tell resumed after the task closed, or after its ask was answered, starts nothing', async () => {
+    for (const change of ['closed', 'answered'] as const) {
+      const w = talking([owned('t', { waits: [QUESTION] }, 'active')], [])
+      w.state.started = false
+      await w.tell('decide', { waitId: 's2' })
+      if (change === 'closed') w.byId.get('t')!.status = 'resolved'
+      else delete w.byId.get('t')!.properties.waits
+      w.later(1000)
+      await w.commands.tick()
+      expect(w.started).toHaveLength(1)
+      expect(w.store.get('op-t')!.state).toBe('failed')
+    }
+  })
+
+  it('a message leaves a parked ask and a review held back where they are', async () => {
+    const parked = { ...QUESTION, snoozed_until: 'open' }
+    const w = talking([owned('t', { waits: [parked, REVIEW, STOPPED] }, 'active')], [])
+    w.state.steps = true
+    await w.tell('message', { message: 'Hi' })
+    expect(w.byId.get('t')!.properties.waits).toEqual([parked, REVIEW])
   })
 
   it('an answer the session already took off is journaled, and a later ask of it stays', async () => {
     const w = talking([owned('t', { waits: [QUESTION] }, 'active')], ['s2'])
     const later = { ...QUESTION, why: 'And the phone?', since: '2026-11-19T10:00:01.000Z' }
-    w.deps.deliver = async () => { w.byId.get('t')!.properties.waits = [later]; return true }
+    w.deps.say = async () => { w.byId.get('t')!.properties.waits = [later]; return 'delivered' }
     await w.tell('decide', { waitId: 's2' })
     expect(w.byId.get('t')!.properties.waits).toEqual([later])
     expect(w.posts.at(-1)!.body).toEqual({ text: expect.stringContaining('left the decision') })
@@ -1741,6 +1798,69 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
       { title: 'get-the-signature', display_title: 'Get the signature', content: 'Get the signature', scope: 'project.eml', status: 'planned', parent_id: 't', assignee_ids: ['lasse'] },
     ])
     expect(await w.commands.submit({ opId: 'op-e', kind: 'add_step', spaceId: 'main', taskId: 't', title: '  ' })).toMatchObject({ ok: false, refusal: 'invalid' })
+  })
+
+  it('Add step is made once across a lost answer, and a brain that fails is a refusal', async () => {
+    const w = world([owned('t', {}, 'active')])
+    const get = w.deps.brain
+    let mode: 'down' | 'lost' | 'ok' = 'down'
+    w.deps.brain = (space) => { const b = get(space)!; return { ...b, post: async (path, body) => {
+      if (mode === 'down') throw new Error('down')
+      const made = await b.post(path, body as Record<string, unknown>) as { id: string }
+      if (path === '/engram/task' && mode === 'lost') { w.byId.get('t')!.relations = [{ relation: 'part_of', source_id: made.id, target_id: 't' }]; throw new Error('timeout') }
+      return made
+    } } }
+    const add = () => w.commands.submit({ opId: 'op-s', kind: 'add_step', spaceId: 'main', taskId: 't', title: 'Sign' })
+    expect(await add()).toMatchObject({ ok: false, refusal: 'no_brain' })
+    mode = 'lost'
+    expect(await add()).toMatchObject({ ok: false })
+    mode = 'ok'
+    expect(await add()).toMatchObject({ ok: true, command: { state: 'applied' } })
+    expect(w.posts.filter((p) => p.path === '/engram/task')).toHaveLength(1)
+  })
+
+  it('Take it is refused when the brain fails or someone took it meanwhile', async () => {
+    const w = world([{ id: 'free', status: 'planned', properties: {} }])
+    const get = w.deps.brain
+    w.deps.brain = (space) => ({ ...get(space)!, post: async () => { throw new Error('down') } })
+    expect(await w.commands.submit({ opId: 'a', kind: 'take', spaceId: 'main', taskId: 'free' })).toMatchObject({ ok: false, refusal: 'no_brain' })
+    let reads = 0
+    w.deps.brain = (space) => { const b = get(space)!; return { ...b, get: async (p: string, q?: Record<string, unknown>) => { if (++reads === 2) w.byId.get('free')!.properties.assignee_ids = ['dominik']; return b.get(p, q) } } as never }
+    expect(await w.commands.submit({ opId: 'b', kind: 'take', spaceId: 'main', taskId: 'free' })).toMatchObject({ ok: false, refusal: 'not_owner' })
+  })
+
+  it('a next look is set for the task\'s agent, else the space\'s, and only ahead', async () => {
+    const w = world([owned('t', { delegate: 'motti' }, 'active'), owned('u', {}, 'active')])
+    const set = (taskId: string, at: string) => w.commands.submit({ opId: `w-${taskId}-${at}`, kind: 'set_wake', spaceId: 'main', taskId, at })
+    expect(await set('t', '2026-11-21T01:00:00Z')).toMatchObject({ ok: true })
+    expect(await set('u', '2026-11-21T01:00:00Z')).toMatchObject({ ok: true })
+    expect(await set('u', '2026-11-01T01:00:00Z')).toMatchObject({ ok: false, refusal: 'invalid' })
+    expect(w.byId.get('t')!.properties.schedule).toMatchObject({ at: '2026-11-21T01:00:00.000Z', by: 'motti' })
+    expect(w.byId.get('u')!.properties.schedule).toMatchObject({ by: 'atlas' })
+  })
+
+  it('ending a routine as not needed is its owner\'s, ends this cockpit\'s record, and End schedule keeps what the owner kept', async () => {
+    const routine = { crons: ['0 8 * * *'], time_zone: 'UTC' }
+    const bound = ['d1', 'd2']
+    const w = world([owned('r', { schedule: routine }, 'active'), owned('e', { schedule: routine }, 'active'), { id: 'theirs', status: 'active', properties: { assignee_ids: ['dominik'], schedule: routine } }], { bound })
+    const ended: string[] = []
+    w.deps.endRecord = (_s, id) => { ended.push(id) }
+    const kept = { keep: ['d2'], asked: ['d1', 'd2'] }
+    expect(await w.commands.submit({ opId: 'x', kind: 'close', spaceId: 'main', taskId: 'theirs', endSchedule: true, ...kept })).toMatchObject({ ok: false, refusal: 'not_owner' })
+    await w.commands.submit({ opId: 'y', kind: 'close', spaceId: 'main', taskId: 'r', endSchedule: true, ...kept })
+    await w.commands.submit({ opId: 'z', kind: 'end_schedule', spaceId: 'main', taskId: 'e', ...kept })
+    await passed(w)
+    expect(ended.sort()).toEqual(['e', 'r'])
+    expect(w.posts.map((p) => p.body.keep)).toEqual([['d2'], ['d2']])
+  })
+
+  it('Start on a session\'s placeholder task needs a name too, and gives it', async () => {
+    const w = world([{ id: 'p', status: 'planned', title: 'session-2026-11-25-2ee4035f', properties: { goal: 'Synced' } }])
+    const go = (name?: string) => w.commands.submit({ opId: `n-${name}`, kind: 'hand_over', spaceId: 'main', taskId: 'p', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after', ...(name ? { name } : {}) } })
+    expect(await go()).toMatchObject({ ok: false, refusal: 'not_ready' })
+    await go('Fix the sync')
+    await passed(w)
+    expect(w.byId.get('p')!.properties.display_title).toBe('Fix the sync')
   })
 
   it('a stalled step is put off until a date on this cockpit, brought back, and undone', async () => {

@@ -517,6 +517,12 @@ export function createTaskBoard(deps: TaskBoardDeps) {
     }
     if (command.kind === 'review' || command.kind === 'end_schedule') return { ...row, status: 'resolved', updated_at: command.createdAt || row.updated_at }
     if (command.kind === 'close') return { ...row, status: 'invalidated' }
+    if (command.kind === 'tell' && command.telling) {
+      // Said already: the asks it answers come off as soon as its session is there.
+      const props = row.properties ?? {}
+      const waits = withoutWaits(waitsOf(props), command.telling.waits)
+      return { ...row, properties: { ...props, waits: waits.length > 0 ? waits : undefined, waiting_on: urgentWaitOf({ waits }) } }
+    }
     if (command.kind === 'reopen') {
       const { waiting_on: _wait, outcome: _outcome, ...props } = row.properties ?? {}
       return { ...row, status: 'active', properties: props }
@@ -685,7 +691,8 @@ export function createTaskBoard(deps: TaskBoardDeps) {
             id: child.id, name: child.properties?.display_title ?? child.title ?? child.id,
             turn: step?.turn ?? { turn: 'needs_you', group: 'nobody' },
             ...(child.properties?.delegate ? { delegate: child.properties.delegate } : {}),
-            ...(step?.facts.waitingOn ? { waitingOn: step.facts.waitingOn } : {}),
+            // A review held back is nobody's move: it is no wait on someone.
+            ...(step?.facts.waitingOn && !isHeldReview(step.facts, deps.viewer) ? { waitingOn: step.facts.waitingOn } : {}),
             nextRunAt: step?.live.nextRunAt ?? null,
             ...(child.properties?.due_date ? { due: child.properties.due_date } : {}),
             lastActivity: lastActivityOf(child.updated_at, runs.get(child.id) ?? []),
@@ -964,6 +971,12 @@ export function createTaskBoard(deps: TaskBoardDeps) {
     stepsOf(taskId: string): { open: number; covered: boolean } | null {
       const steps = current?.tasks.find((t) => t.id === taskId)?.steps
       return steps ? { open: steps.open.length, covered: steps.covered } : null
+    },
+
+    /** The runner is to start the task's delegate (next in line, or waiting for a step or a slot), from the last board. */
+    awaitsRunner(taskId: string): boolean {
+      const task = current?.tasks.find((t) => t.id === taskId)
+      return task?.turn === 'agent_scheduled' && (task.group === 'runner' || task.group === 'blocked')
     },
 
     /** Whether the task is handed to an agent (it names a delegate), from the last board; null when it holds no such task. */

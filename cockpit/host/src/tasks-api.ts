@@ -1,7 +1,7 @@
 import type * as http from 'node:http'
 import { randomUUID } from 'node:crypto'
 import type { TaskBoard } from './application/task-board.js'
-import { NO_PROJECT, SCHEDULE_ON, TELL_HOWS, type CommandInput, type CommandRefusal, type Submitted, type TaskCommands } from './application/task-commands.js'
+import { NO_PROJECT, SCHEDULE_ON, TASK_NAME_MAX, TELL_HOWS, type CommandInput, type CommandRefusal, type Submitted, type TaskCommands } from './application/task-commands.js'
 import type { SplitBrief } from './application/split-brief.js'
 import type { SplitAnswer, SplitSession } from './application/split-session.js'
 import type { SortSession } from './application/sort-session.js'
@@ -28,8 +28,8 @@ import type { TaskStateMigration } from './application/task-state-migration.js'
  *                                                     that run and the task stays open
  *   POST /api/v1/tasks/<id>/snooze                  { opId, spaceId, key, until, waitId? }: waitId parks that wait only;
  *                                                     refused (unknown_wait) when the task does not wait on it any more
- *   POST /api/v1/tasks/<id>/close                   { opId, spaceId }: drop a task that is not needed; refused (scheduled) while it
- *                                                     has repeating times. A wake-up alone ends with it
+ *   POST /api/v1/tasks/<id>/close                   { opId, spaceId, endSchedule? }: drop a task that is not needed; refused (scheduled) while it
+ *                                                     has repeating times, unless endSchedule ends them with it. A wake-up alone ends with it
  *   POST /api/v1/tasks/<id>/end-schedule            { opId, spaceId }: End schedule and close: the owner clears the task's schedule
  *                                                     and the task closes as done; refused (not_scheduled) without a schedule
  *   POST /api/v1/tasks/<id>/pause-schedule          { opId, spaceId }: the owner pauses the task's whole schedule; refused (not_scheduled)
@@ -48,9 +48,21 @@ import type { TaskStateMigration } from './application/task-state-migration.js'
  *   POST /api/v1/tasks/<id>/done                    { opId, spaceId, waitId }: the owner did the step a do wait asks for ("Your
  *                                                     move"): the wait goes, the journal says so, and the task's agent is woken now;
  *                                                     refused (unknown_wait) when the step is not open. At once, no undo window
- *   POST /api/v1/tasks/<id>/got-it                  { opId, spaceId, waitId }: the owner saw a review or a question: the wait goes,
+ *   POST /api/v1/tasks/<id>/got-it                  { opId, spaceId, waitId }: the owner saw a review, a question or a step of theirs: the wait goes,
  *                                                     the journal says so, the task stays open and no agent is woken; refused
  *                                                     (unknown_wait) when the ask is not open. At once, no undo window
+ *   POST /api/v1/tasks/<id>/approve                 { opId, spaceId, keep?, asked? }: approve the result. A coming check stays and the
+ *                                                     task with it; repeating times: approves that run; nothing coming: it closes.
+ *                                                     keep (with asked, what the owner was shown): the bound decisions and notes that
+ *                                                     stay; review, close and end-schedule take them too. Without them a close of a
+ *                                                     task that has any is refused (bound_items)
+ *   GET  /api/v1/tasks/<id>/bound?spaceId           the decisions and notes bound to the task: { items: [{ id, type, title }] }
+ *   POST /api/v1/tasks/<id>/tell                    { opId, spaceId, how, waitId?, message? }: how decide (a question) or again (a stop),
+ *                                                     with the waitId, or message (no open session: one starts beside the task). Refused
+ *                                                     (not_delivered, no_project) with nothing changed. At once
+ *   POST /api/v1/tasks/<id>/take                    { opId, spaceId }: own a task nobody owns. At once
+ *   POST /api/v1/tasks/<id>/add-step                { opId, spaceId, title }: a planned step of the task. At once
+ *   POST /api/v1/tasks/<id>/set-wake                { opId, spaceId, at }: a next look for the task's agent, else the space's. At once
  *   GET  /api/v1/tasks/<id>/record?spaceId          what this cockpit keeps for the task (domain/job.ts): { record, runs, held, running };
  *                                                     record null when it keeps nothing
  *   POST /api/v1/tasks/<id>/record/approve          { spaceId }: the user's OK for new channel addresses
@@ -412,7 +424,7 @@ export async function handleTasksApi(
     return true
   }
 
-  const task = /^\/api\/v1\/tasks\/([^/]+)\/(hand-over|review|approve|snooze|close|end-schedule|pause-schedule|resume-schedule|run-now|remove-time|remove-wake|reschedule-wake|done|got-it|tell|take|add-step|reopen|follow-up)$/.exec(pathname)
+  const task = /^\/api\/v1\/tasks\/([^/]+)\/(hand-over|review|approve|snooze|close|end-schedule|pause-schedule|resume-schedule|run-now|remove-time|remove-wake|reschedule-wake|set-wake|done|got-it|tell|take|add-step|reopen|follow-up)$/.exec(pathname)
   if (task && method === 'POST') {
     const body = await readJson(req)
     const base = { opId: str(body.opId) ?? randomUUID(), spaceId: str(body.spaceId) ?? '' }
@@ -427,11 +439,14 @@ export async function handleTasksApi(
         // One time (at) becomes the task's wake-up, a repeat rule (cron) one of its repeating times (domain/hand-over.ts).
         const spec = readScheduleSpec(body.schedule, deps.now?.() ?? Date.now(), JOB_LIMITS)
         if (spec && 'error' in spec) { refuse(json, res, 'invalid', `schedule: ${spec.error}`); return true }
-        input = { ...base, kind: 'hand_over', taskId, handOver: { mode, delegate, checkpoint: str(body.checkpoint), schedule: spec, desk: str(body.desk), ...(body.fresh === true ? { fresh: true } : {}), ...(str(body.goal) ? { goal: str(body.goal) } : {}), ...(str(body.name) ? { name: str(body.name)!.slice(0, 80) } : {}) } }
+        if ((str(body.name)?.length ?? 0) > TASK_NAME_MAX) { refuse(json, res, 'invalid', `name has at most ${TASK_NAME_MAX} characters`); return true }
+        input = { ...base, kind: 'hand_over', taskId, handOver: { mode, delegate, checkpoint: str(body.checkpoint), schedule: spec, desk: str(body.desk), ...(body.fresh === true ? { fresh: true } : {}), ...(str(body.goal) ? { goal: str(body.goal) } : {}), ...(str(body.name) ? { name: str(body.name) } : {}) } }
       } else if (verb === 'review' || verb === 'approve' || verb === 'close' || verb === 'end-schedule') {
         // keep: the bound decisions and notes that stay valid, a list of ids. Anything else is not a choice the owner made.
-        if (body.keep !== undefined && !(Array.isArray(body.keep) && body.keep.every((id) => typeof id === 'string'))) { refuse(json, res, 'invalid', 'keep is a list of ids'); return true }
-        const keep = body.keep === undefined ? {} : { keep: body.keep as string[] }
+        // asked: everything they were shown, so one bound meanwhile is told apart.
+        const ids = (v: unknown): v is string[] => Array.isArray(v) && v.every((id) => typeof id === 'string')
+        if (body.keep !== undefined && !(ids(body.keep) && ids(body.asked))) { refuse(json, res, 'invalid', 'keep and asked are lists of ids, sent together'); return true }
+        const keep = body.keep === undefined ? {} : { keep: body.keep as string[], asked: body.asked as string[] }
         if (verb === 'end-schedule') input = { ...base, kind: 'end_schedule', taskId, ...keep }
         else if (verb === 'close') input = { ...base, kind: 'close', taskId, ...keep, ...(body.endSchedule === true ? { endSchedule: true } : {}) }
         else input = { ...base, kind: 'review', taskId, ...keep, ...(verb === 'approve' ? { keepCheck: true } : {}) }
@@ -443,10 +458,10 @@ export async function handleTasksApi(
         input = { ...base, kind: 'remove_time', taskId, cron }
       } else if (verb === 'remove-wake') {
         input = { ...base, kind: 'remove_wake', taskId }
-      } else if (verb === 'reschedule-wake') {
+      } else if (verb === 'reschedule-wake' || verb === 'set-wake') {
         const at = str(body.at)
         if (!at || !Number.isFinite(Date.parse(at))) { refuse(json, res, 'invalid', 'at is required: the new time of the wake-up'); return true }
-        input = { ...base, kind: 'reschedule_wake', taskId, at }
+        input = { ...base, kind: verb === 'set-wake' ? 'set_wake' : 'reschedule_wake', taskId, at }
       } else if (verb === 'done') {
         const waitId = str(body.waitId)
         if (!waitId) { refuse(json, res, 'invalid', 'waitId is required: the step that is done'); return true }

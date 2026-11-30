@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { coverageOf, isHeldReview, isImportant, turnOf, urgencyOf, waitKind, type LiveFacts, type TaskFacts } from '../src/domain/task-turn.js'
+import { coverageOf, isHeldReview, isImportant, placeOf, turnOf, urgencyOf, waitKind, type LiveFacts, type TaskFacts } from '../src/domain/task-turn.js'
 
 const NOW = Date.parse('2026-11-19T10:00:00Z')
 const task = (patch: Partial<TaskFacts> = {}): TaskFacts => ({ status: 'active', owner: 'lasse', parentActive: null, ...patch })
@@ -196,5 +196,15 @@ describe('a step the person takes themselves (do, "Your move")', () => {
   it('is someone else\'s move for anyone it does not name, and parks like any wait', () => {
     expect(turn({ delegate: 'atlas', checkpoint: 'after', waitingOn: { ...doWait, who: 'dominik' } })).toEqual({ turn: 'waiting_on_others' })
     expect(turn({ waitingOn: { ...doWait, snoozed_until: 'open' } })).toEqual({ turn: 'parked' })
+  })
+})
+
+describe('where Now shows what asks nobody (placeOf)', () => {
+  it('a planned task was never started, also one whose parent is in the way; an active one has nobody on it', () => {
+    const place = (status: string, group: 'own' | 'nobody' | 'parent' | 'asked' | 'failed') => placeOf({ status }, { turn: 'needs_you', group })
+    expect(['own', 'nobody', 'parent'].map((g) => place('planned', g as 'own'))).toEqual(['not_started', 'not_started', 'not_started'])
+    expect(['own', 'nobody', 'parent'].map((g) => place('active', g as 'own'))).toEqual(['nobody', 'nobody', undefined])
+    expect(['asked', 'failed'].map((g) => place('planned', g as 'asked'))).toEqual([undefined, undefined])
+    expect(placeOf({ status: 'planned' }, { turn: 'agent_scheduled', group: 'runner' })).toBeUndefined()
   })
 })

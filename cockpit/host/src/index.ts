@@ -434,6 +434,13 @@ async function main() {
     const entry = ledger.get(sessionId)
     return entry && sessionMessaging(providers.forSession(sessionId), entry).supported ? sessionAddress(sessionId, entry.projectId) : null
   }
+  /** The registry project a session on a task of this scope runs in, made when it is not there yet; or why there is none. */
+  const projectToRunIn = (space: BrainSpace, scope: string): { projectId: string } | { problem: string } => {
+    if (!scope.startsWith('project.')) return { problem: 'the task has no project to run in' }
+    const projectId = projectIdForBrain(scope.slice('project.'.length))
+    const problem = ensureTaskProject(space, projectId)
+    return problem ? { problem } : { projectId }
+  }
   // What the steps of a main task hand back to it (application/hand-backs.ts).
   const handBacks: HandBacks = createHandBacks({
     store: new HandBackStore(), me: owner, log, now: () => Date.now(), brain: taskBrain,
@@ -454,10 +461,9 @@ async function main() {
     addressOf: messageAddress,
     deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session', keepAsk: true }),
     start: (space, task, sessionId, prompt) => {
-      if (!task.scope.startsWith('project.')) return 'the task has no project to run in'
-      const projectId = projectIdForBrain(task.scope.slice('project.'.length))
-      const problem = ensureTaskProject(space, projectId)
-      if (problem) return problem
+      const project = projectToRunIn(space, task.scope)
+      if ('problem' in project) return project.problem
+      const { projectId } = project
       const request = spawns.add({ id: sessionId, projectId, prompt, title: task.title.slice(0, 60), fromSessionId: null, origin: 'runner', taskId: task.id, ...(space.main ? {} : { spaceId: space.id }) })
       return request.id === sessionId ? null : 'a session is starting on it already'
     },
@@ -1145,20 +1151,27 @@ async function main() {
       const started = await startOnTask({ spaceId, taskId, prompt })
       return started.ok ? started.sessionId : null
     },
-    // What the owner said on a task without an open session: a session beside it, no pane (as a goal check starts).
+    // What the owner said on a task without an open session: a session of theirs beside it, no pane (as a goal check starts).
     startBeside: async (spaceId, taskId, prompt, sessionId) => {
       const space = spaces.get(spaceId)
-      if (!space) return 'its space is gone'
+      if (!space) return { refusal: 'not_delivered', message: 'its space is gone' }
       if (ledger.has(sessionId) || spawns.list().some((r) => r.id === sessionId)) return null
-      const task = await taskBrain(space)?.get(`/engram/${encodeURIComponent(taskId)}`).catch(() => null) as { title?: string | null; scope?: string } | null | undefined
-      if (!task) return 'the task cannot be read'
-      if (!task.scope?.startsWith('project.')) return 'the task has no project to run in'
-      const projectId = projectIdForBrain(task.scope.slice('project.'.length))
-      const problem = ensureTaskProject(space, projectId)
-      if (problem) return problem
-      const request = spawns.add({ id: sessionId, projectId, prompt, title: (task.title ?? taskId).slice(0, 60), fromSessionId: null, origin: 'runner', taskId, ...(space.main ? {} : { spaceId: space.id }) })
-      return request.id === sessionId ? null : 'a session is starting on it already'
+      const task = await taskBrain(space)?.get(`/engram/${encodeURIComponent(taskId)}`).catch(() => null) as { title?: string | null; scope?: string; status?: string } | null | undefined
+      if (!task) return { refusal: 'not_delivered', message: 'the task cannot be read' }
+      if (task.status !== 'planned' && task.status !== 'active') return { refusal: 'task_closed', message: 'the task is closed' }
+      const project = projectToRunIn(space, task.scope ?? '')
+      if ('problem' in project) return { refusal: 'no_project', message: project.problem }
+      const request = spawns.add({ id: sessionId, projectId: project.projectId, prompt, title: (task.title ?? taskId).slice(0, 60), fromSessionId: null, origin: 'task', beside: true, taskId, ...(space.main ? {} : { spaceId: space.id }) })
+      return request.id === sessionId ? null : { refusal: 'not_delivered', message: 'a session is starting on it already' }
     },
+    sessionStarted: (sessionId) => ledger.has(sessionId),
+    say: async (sessionId, text) => {
+      const outcome = await deliver({ target: sessionId, text, from: null, caller: 'session' })
+      return outcome === 'delivered' || outcome === 'resumed' ? 'delivered' : outcome === 'busy' || outcome === 'running' ? 'busy' : 'gone'
+    },
+    openSessionOn: (taskId) => newestSessionOf(ledger.list().map((e) => ({ sessionId: e.sessionId, taskId: e.taskId, createdAt: e.createdAt, archived: Boolean(e.archivedAt) })), taskId)?.sessionId ?? null,
+    awaitsRunner: (taskId) => taskBoard.awaitsRunner(taskId),
+    hasOpenSteps: (taskId) => (taskBoard.stepsOf(taskId)?.open ?? 0) > 0,
     // End schedule: the task's record here ends with its schedule (application/end-task-record.ts).
     endRecord: (_spaceId, taskId) => endTaskRecord(jobStore, taskId, Date.now(), onGrantEnd),
     // A scheduled hand-over is an explicit act here: this cockpit keeps the task's record from now on.

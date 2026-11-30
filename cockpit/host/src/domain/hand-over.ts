@@ -215,7 +215,7 @@ export const continuedBrief = (question: string): string =>
 const waitsOfTask = (task: HandOverTask): Wait[] => task.waits ?? waitsOf({ waiting_on: task.waitingOn })
 
 /** The change that puts a task back as it was before a hand-over, its delegation and its schedule. */
-export function planUndo(before: HandOverTask): { patch: TaskPatch; journal: string } {
+export function planUndo(before: HandOverTask): { patch: Required<Omit<TaskPatch, 'goal' | 'display_title'>>; journal: string } {
   const delegation = before.delegation ?? (before.delegate ? { agent: before.delegate, ...(before.checkpoint ? { checkpoint: before.checkpoint } : {}) } : null)
   return {
     patch: { delegation, schedule: before.schedule ?? null, waits: waitsBody(waitsOfTask(before)).waits, status: before.status },

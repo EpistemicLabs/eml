@@ -1,5 +1,5 @@
 import type { SpawnQueue, SpawnRequest } from './spawn-queue.js'
-import { unattended } from './domain/spawn-request.js'
+import { startsOnHost } from './domain/spawn-request.js'
 import type { WorkerTurnOf } from './pty-bridge.js'
 import { IDLE_MS } from './domain/session-lifecycle.js'
 
@@ -16,7 +16,7 @@ import { IDLE_MS } from './domain/session-lifecycle.js'
  * queue while the machine has little free memory, or as many sessions run as
  * the cap allows and none is quiet enough to make room.
  * An ended worker stays in the sidebar, resumable with a click.
- * The host's own requests (no requesting session) always wait for a tab.
+ * The host's own requests (no requesting session) wait for a tab, except one started beside its task.
  * Right before a request becomes a process it is checked once more (`stale`): a task runner request whose task
  * someone took over meanwhile is revoked instead of started (domain/task-lease.ts staleRunnerRequest).
  */
@@ -59,7 +59,7 @@ export class WorkerStarter {
   /** Follow new requests and check the queue and idle workers every SWEEP_MS. */
   start(): void {
     this.deps.spawns.on('spawn', (request: SpawnRequest) => {
-      if (!unattended(request)) return
+      if (!startsOnHost(request)) return
       if (!request.open || this.deps.spawns.watchers() === 0) this.tick()
       else setTimeout(() => this.tick(), this.graceMs).unref()
     })
@@ -78,7 +78,7 @@ export class WorkerStarter {
     if (ended > 0) this.deps.log(`[worker] stopped ${ended} idle session(s)`)
     const noTabs = this.deps.spawns.watchers() === 0
     const due = this.deps.spawns.list()
-      .filter((request) => unattended(request))
+      .filter((request) => startsOnHost(request))
       .filter((request) => !request.open || noTabs || this.now() - Date.parse(request.createdAt) >= this.graceMs)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     for (const request of due) {

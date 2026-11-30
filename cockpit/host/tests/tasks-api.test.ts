@@ -322,16 +322,19 @@ describe('task board routes', () => {
   it('routes the panel\'s buttons, and refuses what it cannot read', async () => {
     const post = (verb: string, body: Record<string, unknown>) => fetch(`${base}/api/v1/tasks/t1/${verb}`, { method: 'POST', body: JSON.stringify({ opId: `p-${verb}`, spaceId: 'main', ...body }) })
     const sent = async (verb: string, body: Record<string, unknown>) => { expect((await post(verb, body)).status).toBe(202); return submitted.at(-1) }
-    expect(await sent('approve', { keep: ['d1'] })).toMatchObject({ kind: 'review', keepCheck: true, keep: ['d1'] })
+    expect(await sent('approve', { keep: ['d1'], asked: ['d1', 'd2'] })).toMatchObject({ kind: 'review', keepCheck: true, keep: ['d1'], asked: ['d1', 'd2'] })
     expect(await sent('review', {})).not.toHaveProperty('keepCheck')
-    expect(await sent('close', { keep: [], endSchedule: true })).toMatchObject({ kind: 'close', keep: [], endSchedule: true })
-    expect(await sent('end-schedule', { keep: [] })).toMatchObject({ kind: 'end_schedule', keep: [] })
+    expect(await sent('close', { keep: [], asked: [], endSchedule: true })).toMatchObject({ kind: 'close', keep: [], endSchedule: true })
+    expect(await sent('end-schedule', { keep: [], asked: [] })).toMatchObject({ kind: 'end_schedule', keep: [] })
     expect(await sent('tell', { how: 'decide', waitId: 'w1' })).toMatchObject({ kind: 'tell', tell: 'decide', waitId: 'w1' })
     expect(await sent('tell', { how: 'message', message: 'Hi' })).toMatchObject({ tell: 'message', message: 'Hi' })
     expect(await sent('take', {})).toMatchObject({ kind: 'take', taskId: 't1' })
     expect(await sent('add-step', { title: 'Sign' })).toMatchObject({ kind: 'add_step', title: 'Sign' })
     expect(await sent('hand-over', { mode: 'now', delegate: 'atlas', checkpoint: 'after', goal: 'Listed', name: 'OMR' })).toMatchObject({ handOver: { goal: 'Listed', name: 'OMR' } })
     expect((await post('tell', { how: 'shout' })).status).toBe(400)
+    expect(await sent('set-wake', { at: '2026-11-21T01:00:00Z' })).toMatchObject({ kind: 'set_wake' })
+    expect((await post('approve', { keep: ['d1'] })).status).toBe(400)
+    expect((await post('hand-over', { mode: 'now', delegate: 'atlas', name: 'x'.repeat(81) })).status).toBe(400)
     expect((await post('approve', { keep: 'all' })).status).toBe(400)
   })
 

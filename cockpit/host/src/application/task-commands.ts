@@ -10,7 +10,7 @@ import { editTaskSchedule } from './task-schedule-write.js'
 import { isStallKey, type Snooze } from '../domain/inbox.js'
 import { waitKind, type WaitingOn } from '../domain/task-turn.js'
 import type { DelegationFields, ScheduleFields } from '../domain/delegation.js'
-import { isWaitOf, waitsOf, type Wait } from '../domain/task-waits.js'
+import { isParked, isWaitOf, waitsOf, type Wait } from '../domain/task-waits.js'
 import { ownerOf, ownersFor } from '../domain/task-owner.js'
 import { COCKPIT_HOME } from '../paths.js'
 import type { SplitRelation, SplitWhen } from '../domain/split.js'
@@ -70,17 +70,17 @@ export const RUN_REVIEWED = 'Run reviewed by the owner: looks good.'
 export const APPROVED_CHECK_STAYS = 'Result approved by the owner; the check still to come stays.'
 /** What refuses Close on a task with repeating times, at the click and when it got them inside the undo window. */
 export const SCHEDULE_ON = 'Its repeating times are still on: use End schedule and close.'
-/** The most bound decisions and notes the page asks about. */
-const BOUND_LIMIT = 100
+/** The bound decisions and notes are read this many at a time. */
+const BOUND_PAGE = 100
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000
 /** Work on it now whose session never opened (the page failed): the agent is released after this. */
 export const TOGETHER_GRACE_MS = 10 * 60 * 1000
 
 /** 'split' and 'sort' are a session's, not the board's: application/split-session.ts and sort-session.ts carry them out. */
-export type CommandKind = 'hand_over' | 'review' | 'snooze' | 'close' | 'end_schedule' | 'pause_schedule' | 'resume_schedule' | 'run_now' | 'remove_time' | 'remove_wake' | 'reschedule_wake' | 'done' | 'got_it' | 'tell' | 'take' | 'add_step' | 'reopen' | 'follow_up' | 'split' | 'sort'
+export type CommandKind = 'hand_over' | 'review' | 'snooze' | 'close' | 'end_schedule' | 'pause_schedule' | 'resume_schedule' | 'run_now' | 'remove_time' | 'remove_wake' | 'reschedule_wake' | 'set_wake' | 'done' | 'got_it' | 'tell' | 'take' | 'add_step' | 'reopen' | 'follow_up' | 'split' | 'sort'
 
 /** The schedule's controls on the task: they act at once, without an undo window. */
-const SCHEDULE_CONTROLS: readonly CommandKind[] = ['pause_schedule', 'resume_schedule', 'run_now', 'remove_time', 'remove_wake', 'reschedule_wake']
+const SCHEDULE_CONTROLS: readonly CommandKind[] = ['pause_schedule', 'resume_schedule', 'run_now', 'remove_time', 'remove_wake', 'reschedule_wake', 'set_wake']
 
 /** What acts at once and has no undo window: the schedule's controls, Done, Got it, what the owner tells the agent, Take it and Add step. */
 const AT_ONCE: readonly CommandKind[] = [...SCHEDULE_CONTROLS, 'done', 'got_it', 'tell', 'take', 'add_step']
@@ -104,6 +104,8 @@ export interface CommandInput {
   keepCheck?: boolean
   /** A review, Close, End schedule: the bound decisions and notes that stay valid ([]: none). Left out: refused when there are any. */
   keep?: string[]
+  /** With `keep`: every bound item the owner was shown. One that is in neither got bound meanwhile and stays. */
+  asked?: string[]
   /** Close: end the task's repeating times with it (Not needed on a routine). */
   endSchedule?: boolean
   /** Tell: what the owner says. A message carries `message`, the others `waitId`. */
@@ -185,8 +187,6 @@ export interface TaskCommand extends CommandInput {
   done?: { wait: DoneWait; removed?: boolean }
   /** A stalled step put off: what it was put off until before, for Undo. */
   snoozedBefore?: Snooze
-  /** A close with `keep`: what was bound when the owner chose. */
-  askedAbout?: string[]
   /** Tell: the waits it answers as they stood, the text for the agent, and the id a session it starts gets. */
   telling?: { waits: WaitRef[]; text: string; said: string; sessionId?: string; startId: string }
   /** Add step: the step it made. */
@@ -342,9 +342,19 @@ export interface TaskCommandsDeps {
   startOnTask?(spaceId: string, taskId: string, prompt: string): Promise<string | null>
   /**
    * Start a session of the space's agent beside the task, with no pane and no delegate, under this session id; why it
-   * could not, or null. The same id again starts nothing twice.
+   * could not, or null once it is queued. The same id again starts nothing twice.
    */
-  startBeside?(spaceId: string, taskId: string, prompt: string, sessionId: string): Promise<string | null>
+  startBeside?(spaceId: string, taskId: string, prompt: string, sessionId: string): Promise<{ refusal: 'no_project' | 'not_delivered' | 'task_closed'; message: string } | null>
+  /** The session exists: a queued start became one. */
+  sessionStarted?(sessionId: string): boolean
+  /** Give an open session the owner's words: it has them, it cannot take them now (busy), or it is no session to write to (gone). */
+  say?(sessionId: string, text: string): Promise<'delivered' | 'busy' | 'gone'>
+  /** The task's newest open session, a helper's too. */
+  openSessionOn?(taskId: string): string | null
+  /** The runner is to start the task's delegate: a session beside it would take its place. */
+  awaitsRunner?(taskId: string): boolean
+  /** The task has open steps, so a review asked of it is held back. */
+  hasOpenSteps?(taskId: string): boolean
   /**
    * End schedule cleared the task's schedule: what this cockpit keeps for it (domain/job.ts: its channel triggers,
    * lent tools, a run that waits to start) ends too. Safe to call again.
@@ -393,23 +403,25 @@ const asHandOverTask = (t: BrainTask): HandOverTask => ({
   ...(t.properties?.goal ? { goal: t.properties.goal } : {}),
 })
 
-/** A step's name as display_title holds it. */
-const STEP_TITLE_MAX = 80
+/** The longest name a person gives a task here (its display_title). */
+export const TASK_NAME_MAX = 80
 /** A step's anchor from its name: kebab, "step" when nothing of it is left. */
 const slugOf = (title: string) => title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'step'
 
 /**
  * What a tell answers and says: the waits as they stand, the text for the agent and the journal line; null when the ask
- * it names is not open. A message answers every open ask on the viewer, since no session is left to answer singly.
+ * it names is not open. A message answers every open ask on the viewer, since no session is left to answer singly; parked asks and reviews held back stay.
  */
-export function planTell(how: TellHow, waits: readonly Wait[], facts: { viewer?: string; waitId?: string; message?: string }): Omit<NonNullable<TaskCommand['telling']>, 'startId'> | null {
+export function planTell(how: TellHow, waits: readonly Wait[], facts: { viewer?: string; waitId?: string; message?: string; now: number; holdReviews?: boolean }): Omit<NonNullable<TaskCommand['telling']>, 'startId'> | null {
   const mine = waits.filter((w) => (!facts.viewer || w.who === facts.viewer) && waitKind(w) !== 'outside')
   const who = facts.viewer ?? 'The owner'
   const refs = (list: readonly Wait[]) => list.map((w) => ({ id: w.id, ...(w.since ? { since: w.since } : {}) }))
   if (how === 'message') {
-    const asks = mine.filter((w) => w.why?.trim()).map((w) => `- ${waitKind(w)}: ${w.why!.trim()}`)
+    // A parked ask and a review held back stay: the owner put one off and was not shown the other.
+    const open = mine.filter((w) => !isParked(w, facts.now) && !(facts.holdReviews && waitKind(w) === 'review'))
+    const asks = open.filter((w) => w.why?.trim()).map((w) => `- ${waitKind(w)}: ${w.why!.trim()}`)
     return {
-      waits: refs(mine),
+      waits: refs(open),
       said: `${who} wrote: ${facts.message}`,
       text: [`${who}, who you work for, wrote on this task:`, facts.message!, ...(asks.length > 0 ? [`Open on it until now:\n${asks.join('\n')}`] : [])].join('\n\n'),
     }
@@ -584,19 +596,24 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
 
   /** The decisions and notes bound to the task: they close with it, except those the owner keeps. */
   const boundOn = async (brain: Pick<EmlApi, 'get'>, taskId: string): Promise<ReopenItem[]> => {
-    const listed = await brain.get('/list', { task_id: taskId, binding: 'task', status: 'active', limit: BOUND_LIMIT }) as { engrams?: Array<{ id: string; type?: string; title?: string | null }> } | null
-    return (listed?.engrams ?? []).map((e) => ({ id: e.id, type: e.type ?? 'note', title: e.title ?? null }))
+    const items: ReopenItem[] = []
+    for (;;) {
+      const listed = await brain.get('/list', { task_id: taskId, binding: 'task', status: 'active', limit: BOUND_PAGE, offset: items.length }) as { engrams?: Array<{ id: string; type?: string; title?: string | null }> } | null
+      const page = listed?.engrams ?? []
+      items.push(...page.map((e) => ({ id: e.id, type: e.type ?? 'note', title: e.title ?? null })))
+      if (page.length < BOUND_PAGE) return items
+    }
   }
 
   /**
    * The close's `keep`: what the owner kept, as far as it is still bound, and what got bound after they chose (it was
-   * not asked about, so it stays). Nothing when nothing is bound. An older command without `keep` sends none.
+   * not asked about, so it stays). Nothing when nothing is bound. A command without `keep` sends none.
    */
   const keepOf = async (brain: Pick<EmlApi, 'get'>, command: TaskCommand): Promise<Record<string, unknown>> => {
     if (command.keep === undefined) return {}
     const bound = await boundOn(brain, command.taskId!)
     if (bound.length === 0) return {}
-    const asked = new Set(command.askedAbout ?? [])
+    const asked = new Set(command.asked ?? [])
     return { keep: bound.map((b) => b.id).filter((id) => command.keep!.includes(id) || !asked.has(id)) }
   }
 
@@ -649,10 +666,6 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
     return run
   }
 
-  /** A close with `keep`: what it was asked about, kept on the command. */
-  const asking = async (brain: Pick<EmlApi, 'get'>, input: CommandInput): Promise<{ askedAbout?: string[] }> =>
-    input.keep === undefined ? {} : { askedAbout: (await boundOn(brain, input.taskId!).catch(() => [])).map((b) => b.id) }
-
   const submit = (input: CommandInput): Promise<Submitted> => once(input.opId, () => submitOnce(input))
 
   const submitOnce = async (input: CommandInput): Promise<Submitted> => {
@@ -663,12 +676,13 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       const brain = space ? deps.brain(space) : null
       return brain ? runDone(brain, existing) : { ok: false, refusal: 'no_brain' }
     }
-    if (existing?.kind === 'tell' && existing.state === 'pending') {
+    // A tell or an Add step that did not finish goes on where it stopped; one that was refused is tried again by the same click.
+    if (existing && (existing.kind === 'tell' || existing.kind === 'add_step') && (existing.state === 'pending' || existing.state === 'failed')) {
       const space = deps.space(existing.spaceId)
       const brain = space ? deps.brain(space) : null
-      return brain ? runTell(brain, existing, existing.taskId!) : { ok: false, refusal: 'no_brain' }
+      if (!brain) return { ok: false, refusal: 'no_brain' }
+      return existing.kind === 'tell' ? runTell(brain, existing) : runAddStep(brain, existing, true)
     }
-    if (existing?.kind === 'tell' && existing.state === 'failed') return { ok: false, refusal: 'not_delivered', message: `The agent could not be told: ${existing.error}. Nothing changed.` }
     if (existing) return { ok: true, command: existing }
     const space = deps.space(input.spaceId)
     if (!space) return { ok: false, refusal: 'unknown_space' }
@@ -711,7 +725,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       const withRelations = await brain.get(`/engram/${input.taskId}`, { with_relations: 'true' }).catch(() => null) as BrainTaskWithRelations | null
       const refused = await closeRefusal(brain, withRelations ?? task, input.keep)
       if (refused) return refused
-      return { ok: true, command: save({ ...base, approves, ...(await asking(brain, input)) }) }
+      return { ok: true, command: save({ ...base, approves }) }
     }
 
     if (input.kind === 'snooze') {
@@ -751,7 +765,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       }
       const refused = await closeRefusal(brain, task, input.keep)
       if (refused) return refused
-      return { ok: true, command: save({ ...base, ...(await asking(brain, input)) }) }
+      return { ok: true, command: save(base) }
     }
 
     if (input.kind === 'end_schedule') {
@@ -765,7 +779,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       if (!isScheduled(task)) return { ok: false, refusal: 'not_scheduled', message: 'It has no schedule to end: close it instead.' }
       const refused = await closeRefusal(brain, task, input.keep)
       if (refused) return refused
-      return { ok: true, command: save({ ...base, ...(await asking(brain, input)) }) }
+      return { ok: true, command: save(base) }
     }
 
     if (input.kind === 'done') {
@@ -813,9 +827,9 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       const task = await taskOf(brain, input.taskId)
       if (!task) return { ok: false, refusal: 'unknown_task' }
       if (!OPEN.has(task.status)) return { ok: false, refusal: 'task_closed' }
-      const planned = planTell(input.tell, waitsOf(task.properties), { viewer: deps.viewer, waitId: input.waitId, message })
+      const planned = planTell(input.tell, waitsOf(task.properties), { viewer: deps.viewer, waitId: input.waitId, message, now, holdReviews: deps.hasOpenSteps?.(task.id) ?? false })
       if (!planned) return { ok: false, refusal: 'unknown_wait', message: 'That ask is not open on the task any more.' }
-      return runTell(brain, save({ ...base, undoUntil: base.createdAt, telling: { ...planned, startId: randomUUID() } }), nameOf(task))
+      return runTell(brain, save({ ...base, undoUntil: base.createdAt, telling: { ...planned, startId: randomUUID() } }))
     }
 
     if (input.kind === 'take') {
@@ -825,24 +839,27 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       if (!OPEN.has(task.status)) return { ok: false, refusal: 'task_closed' }
       const owner = task.properties?.assignee_ids?.[0]
       if (owner && owner !== deps.viewer) return { ok: false, refusal: 'not_owner', message: `${owner} owns it already.` }
-      if (!owner) await track(brain, task.id, { assignee_ids: [deps.viewer] }, `${deps.viewer} took it: they own the task now.`)
+      try {
+        let taken: string | undefined
+        await trackWaits(brain, task.id, (fresh) => {
+          taken = (fresh.properties as BrainTask['properties'])?.assignee_ids?.[0]
+          return taken ? null : { assignee_ids: [deps.viewer], text: `${deps.viewer} took it: they own the task now.` }
+        })
+        if (taken && taken !== deps.viewer) return { ok: false, refusal: 'not_owner', message: `${taken} owns it already.` }
+      } catch (err) {
+        deps.log(`[commands] ${input.opId.slice(0, 8)} take failed: ${(err as Error).message}`)
+        return { ok: false, refusal: 'no_brain', message: `The task could not be written (${(err as Error).message}); try again.` }
+      }
       return { ok: true, command: save({ ...base, undoUntil: base.createdAt, state: 'applied' }) }
     }
 
     if (input.kind === 'add_step') {
       const title = input.title?.trim()
-      if (!input.taskId || !title || title.length > STEP_TITLE_MAX) return { ok: false, refusal: 'invalid', message: `Name the step in at most ${STEP_TITLE_MAX} characters.` }
+      if (!input.taskId || !title || title.length > TASK_NAME_MAX) return { ok: false, refusal: 'invalid', message: `Name the step in at most ${TASK_NAME_MAX} characters.` }
       const task = await taskOf(brain, input.taskId)
       if (!task) return { ok: false, refusal: 'unknown_task' }
       if (!OPEN.has(task.status)) return { ok: false, refusal: 'task_closed' }
-      const owners = ownersFor(task, deps.viewer ?? ownerOf(task) ?? '')
-      const made = await brain.post('/engram/task', {
-        title: slugOf(title), display_title: title, content: title, scope: task.scope, status: 'planned', parent_id: task.id, assignee_ids: owners,
-      }) as { id: string }
-      // The step is there: a journal line that cannot be written does not undo it.
-      await track(brain, task.id, {}, `The owner added the step "${title}" (${made.id}).`)
-        .catch((err: Error) => deps.log(`[commands] ${input.opId.slice(0, 8)} add step: its journal line failed: ${err.message}`))
-      return { ok: true, command: save({ ...base, undoUntil: base.createdAt, state: 'applied', step: { taskId: made.id } }) }
+      return runAddStep(brain, save({ ...base, undoUntil: base.createdAt }), false)
     }
 
     if (SCHEDULE_CONTROLS.includes(input.kind)) {
@@ -920,6 +937,16 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         })
         return done()
       }
+      if (input.kind === 'set_wake') {
+        const at = input.at && Number.isFinite(Date.parse(input.at)) ? new Date(input.at).toISOString() : null
+        if (!at) return { ok: false, refusal: 'invalid', message: 'Name the time (at).' }
+        if (Date.parse(at) <= deps.now()) return { ok: false, refusal: 'invalid', message: 'That time has passed: pick one still to come.' }
+        const by = task.properties?.delegate ?? (await deps.agentsOf(deps.space(input.spaceId)!))[0]
+        if (!by) return { ok: false, refusal: 'delegate_not_in_space', message: 'The space has no agent to look at it.' }
+        await editTaskSchedule(brain, task.id, (schedule) => setWake(schedule, { at, by }), { text: `The owner set a next look for ${by}: ${at}.` })
+        deps.keepRecord?.(input.spaceId, task.id)
+        return done()
+      }
       if (input.kind === 'reschedule_wake') {
         const had = scheduleOf(task)
         const at = input.at && Number.isFinite(Date.parse(input.at)) ? new Date(input.at).toISOString() : null
@@ -985,51 +1012,93 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
   }
 
   /**
-   * A tell carried out: the agent gets the text (the session that asked, else the task's own, as long as it is open; else a
-   * new session started with it), and only then the asks it answers come off. What is done is recorded, so a retry or the
-   * tick after a crash goes on where it stopped.
+   * A tell carried out: the agent gets the text (the session that asked, else the task's newest, as long as one is open;
+   * else a new session started with it), and only then the asks it answers come off. An open session that cannot take it
+   * now is never doubled by a second one. A start counts once its session exists: until then the command stays pending and
+   * the tick starts it again when the queue lost it (a restart). What is done is recorded, so nobody is told twice.
    */
-  const runTell = async (brain: Pick<EmlApi, 'get' | 'post'>, command: TaskCommand, name: string): Promise<Submitted> => {
+  const runTell = async (brain: Pick<EmlApi, 'get' | 'post'>, command: TaskCommand): Promise<Submitted> => {
     const telling = command.telling!
     let current = command
+    /** Nothing was said and nothing written: the same opId again tries once more. */
+    const refused = (refusal: CommandRefusal, why: string): Submitted => {
+      save({ ...current, state: 'failed', error: why })
+      deps.log(`[commands] ${current.opId.slice(0, 8)} tell reached no session: ${why}`)
+      return { ok: false, refusal, message: `The agent could not be told: ${why}. Nothing changed.` }
+    }
     try {
-      if (!current.continued) {
-        const open = [telling.sessionId, deps.ownSession?.(current.taskId!) ?? undefined]
-          .filter((id): id is string => Boolean(id) && deps.sessionOpen?.(id!) !== false)
-        let continued: TaskCommand['continued']
-        for (const id of [...new Set(open)]) {
-          if (!await deps.deliver?.(id, telling.text).catch(() => false)) continue
-          continued = { sessionId: id, how: 'delivered' }
-          break
+      if (current.continued?.how !== 'delivered' && !deps.sessionStarted?.(telling.startId)) {
+        const task = await taskOf(brain, current.taskId!)
+        if (!task || !OPEN.has(task.status)) return refused(task ? 'task_closed' : 'unknown_task', 'the task is closed')
+        // You decide and Try again answer one ask: answered meanwhile, there is nothing left to say.
+        const open = waitsOf(task.properties)
+        if (current.tell !== 'message' && !open.some((w) => telling.waits.some((r) => isWaitOf(w, r)))) return refused('unknown_wait', 'that ask is not open any more')
+        const newest = deps.openSessionOn?.(current.taskId!) ?? null
+        const targets = [...new Set([telling.sessionId, newest])].filter((id): id is string => Boolean(id) && deps.sessionOpen?.(id!) !== false)
+        let told: string | null = null
+        for (const id of targets) {
+          const how = await deps.say?.(id, telling.text) ?? 'gone'
+          if (how === 'busy') return refused('not_delivered', 'its session cannot take a message right now (it runs in a terminal or is being switched)')
+          if (how === 'delivered') { told = id; break }
         }
-        if (!continued) {
-          const prompt = `${telling.text}\n\nThis is task ${current.taskId} ("${name}"). Read it and its journal first (eml_get); no session was open on it. The task has no new delegate: you work on it with its owner.`
-          const problem = deps.startBeside ? await deps.startBeside(current.spaceId, current.taskId!, prompt, telling.startId) : 'no session can be started here'
-          if (problem) {
-            save({ ...current, state: 'failed', error: problem })
-            deps.log(`[commands] ${current.opId.slice(0, 8)} tell reached no session: ${problem}`)
-            return { ok: false, refusal: 'not_delivered', message: `The agent could not be told: ${problem}. Nothing changed.` }
-          }
-          continued = { sessionId: telling.startId, how: 'started' }
+        if (told) current = save({ ...current, state: 'pending', continued: { sessionId: told, how: 'delivered' } })
+        else {
+          if (deps.awaitsRunner?.(current.taskId!)) return refused('not_delivered', `${task.properties?.delegate ?? 'its agent'} is next in line for it and starts on its own; write once it has started`)
+          const prompt = `${telling.text}\n\nThis is task ${current.taskId} ("${nameOf(task)}"). Read it and its journal first (eml_get); no session was open on it. You work on it with its owner; it is not handed to you alone.`
+          const problem = deps.startBeside ? await deps.startBeside(current.spaceId, current.taskId!, prompt, telling.startId) : { refusal: 'not_delivered' as const, message: 'no session can be started here' }
+          if (problem) return refused(problem.refusal, problem.message)
+          current = save({ ...current, state: 'pending', continued: { sessionId: telling.startId, how: 'started' } })
+          if (!deps.sessionStarted?.(telling.startId)) return { ok: true, command: current }
         }
-        current = save({ ...current, continued })
       }
       await trackWaits(brain, current.taskId!, (fresh) => {
         if (!OPEN.has(fresh.status)) return null
         const waits = waitsOf(fresh.properties)
         const left = withoutWaits(waits, telling.waits)
         // The session's own answer may have taken them off already: the words stay in the journal all the same.
-        const written = journaledSince(fresh as { entries?: Array<{ kind?: string; at?: string; text?: string | null }> }, telling.said, current.createdAt)
+        const written = journaledSince(fresh, telling.said, current.createdAt)
         if (left.length === waits.length && written) return null
         return { ...(left.length === waits.length ? {} : waitsBody(left)), text: telling.said }
       })
-      deps.log(`[commands] ${current.opId.slice(0, 8)} tell ${current.tell}: task ${current.taskId!.slice(0, 8)} (${current.continued!.how})`)
+      deps.log(`[commands] ${current.opId.slice(0, 8)} tell ${current.tell}: task ${current.taskId!.slice(0, 8)} (${current.continued?.how ?? 'started'})`)
       return { ok: true, command: save({ ...current, state: 'applied' }) }
     } catch (err) {
       deps.log(`[commands] ${current.opId.slice(0, 8)} tell failed: ${(err as Error).message}`)
-      // Told already: what is left to write is the tick's, and the page is not asked to say it twice.
+      // Told already, or a session is starting with it: what is left is the tick's, and the page does not say it twice.
       if (current.continued) return { ok: true, command: current }
-      return { ok: false, refusal: 'no_brain', message: `The task could not be written (${(err as Error).message}); try again.` }
+      return refused('no_brain', `the task could not be read (${(err as Error).message})`)
+    }
+  }
+
+  /**
+   * Add step from its command: the step is made once. A retry after a create whose answer was lost finds the step by its
+   * name under the task.
+   */
+  const runAddStep = async (brain: Pick<EmlApi, 'get' | 'post'>, command: TaskCommand, retried: boolean): Promise<Submitted> => {
+    const title = command.title!.trim()
+    let current = command
+    try {
+      if (!current.step) {
+        const task = await brain.get(`/engram/${current.taskId}`, { with_relations: 'true' }) as BrainTaskWithRelations
+        let made: string | undefined
+        for (const r of retried ? (task.relations ?? []).filter((r) => r.relation === 'part_of' && r.target_id === task.id) : []) {
+          const step = await taskOf(brain, r.source_id)
+          if (step && OPEN.has(step.status) && step.properties?.display_title === title) { made = step.id; break }
+        }
+        made ??= (await brain.post('/engram/task', {
+          title: slugOf(title), display_title: title, content: title, scope: task.scope, status: 'planned', parent_id: task.id, assignee_ids: ownersFor(task, deps.viewer ?? ownerOf(task) ?? ''),
+        }) as { id: string }).id
+        current = save({ ...current, step: { taskId: made } })
+      }
+      // The step is there: a journal line that cannot be written does not undo it.
+      await track(brain, current.taskId!, {}, `The owner added the step "${title}" (${current.step!.taskId}).`)
+        .catch((err: Error) => deps.log(`[commands] ${current.opId.slice(0, 8)} add step: its journal line failed: ${err.message}`))
+      return { ok: true, command: save({ ...current, state: 'applied' }) }
+    } catch (err) {
+      deps.log(`[commands] ${current.opId.slice(0, 8)} add step failed: ${(err as Error).message}`)
+      // Refused: the page says so, and the tick does not add it behind its back.
+      save({ ...current, state: 'failed', error: (err as Error).message })
+      return { ok: false, refusal: 'no_brain', message: `The step could not be added (${(err as Error).message}); try again.` }
     }
   }
 
@@ -1257,7 +1326,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         // A session's split or sort pending here is one that failed part-way: its retry resumes it, not the tick.
         for (const command of deps.store.commands().filter((c) => c.state === 'pending' && c.kind !== 'split' && c.kind !== 'sort' && Date.parse(c.undoUntil) < now)) {
           // A Done left pending (a crash, a brain that did not answer) goes on, unless a call carries it out right now.
-          if (command.kind === 'done' || command.kind === 'tell') await submit({ opId: command.opId, kind: command.kind, spaceId: command.spaceId })
+          if (command.kind === 'done' || command.kind === 'tell' || command.kind === 'add_step') await submit({ opId: command.opId, kind: command.kind, spaceId: command.spaceId })
           else await apply(command)
         }
         await releaseTogether(now)

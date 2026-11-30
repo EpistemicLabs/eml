@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { createRequire } from 'node:module'
-import { mostUrgent, reviewsOn, sameWaits, urgentWaitOf, waitsBody, waitsOf, withoutReviewsOn, withoutSession, withoutWaits, withSessionWait, type Wait } from '../src/domain/task-waits.js'
+import { mostUrgent, reviewsOn, sameWaits, urgentWaitOf, waitFor, waitsBody, waitsOf, withoutReviewsOn, withoutSession, withoutWaits, withSessionWait, type Wait } from '../src/domain/task-waits.js'
 
 const require = createRequire(import.meta.url)
 const { mostUrgentWait } = require('@engramprotocol/core') as { mostUrgentWait: (w: Wait[]) => Wait | undefined }
@@ -92,5 +92,20 @@ describe('a task\'s waits', () => {
   it('writes only what core accepts, and null for none', () => {
     expect(waitsBody([])).toEqual({ waits: null })
     expect(waitsBody([{ id: 'w', who: 'kim', kind: 'later', since: 'soon', why: 'r', extra: 1 } as unknown as Wait])).toEqual({ waits: [{ id: 'w', who: 'kim', why: 'r' }] })
+  })
+})
+
+describe('the wait a viewer sees the task by (waitFor)', () => {
+  const now = Date.parse('2026-11-19T10:00:00Z')
+  const theirs: Wait = { id: 'a', who: 'dominik', kind: 'question', why: 'theirs' }
+  const mine: Wait = { id: 'b', who: 'lasse', kind: 'review', why: 'mine' }
+  const why = (waits: Wait[], hold = false) => waitFor({ waits }, 'lasse', now, hold)?.why
+  it('is their own ask before anyone else\'s, unless it is parked, held back or outside', () => {
+    expect(why([theirs, mine])).toBe('mine')
+    expect(why([theirs, { ...mine, snoozed_until: 'open' }])).toBe('theirs')
+    expect(why([theirs, { ...mine, snoozed_until: '2026-11-18T00:00:00Z' }])).toBe('mine')
+    expect(why([theirs, mine], true)).toBe('theirs')
+    expect(why([theirs, { ...mine, kind: 'outside' }])).toBe('theirs')
+    expect(why([])).toBeUndefined()
   })
 })

@@ -611,6 +611,18 @@ describe('the task board', () => {
     expect(model.inbox).toMatchObject([{ waitId: 'b', kind: 'review' }])
   })
 
+  it('shows what Approve and a tell will do while they are pending', async () => {
+    const at = { opId: 'o', spaceId: 'main', undoUntil: '2026-11-19T10:00:08Z', state: 'pending' as const, createdAt: '' }
+    const review = { id: 'r', who: 'lasse', kind: 'review', why: 'Done' }, question = { id: 'q', who: 'lasse', kind: 'question', why: 'Which?' }
+    const { board } = setup({ main: [mine('kept', { delegate: 'atlas', checkpoint: 'after', waits: [review] }), mine('told', { waits: [question] })], jobs: { kept: '2026-12-01T10:00:00.000Z' }, pending: () => [
+      { ...at, kind: 'review', taskId: 'kept', keepCheck: true },
+      { ...at, opId: 'o2', kind: 'tell', taskId: 'told', telling: { waits: [{ id: 'q' }], text: 'x', said: 'x', startId: 's' } },
+    ] })
+    const model = await board.refresh()
+    expect(model.inbox).toEqual([])
+    expect(model.tasks.map((t) => [t.id, t.status, t.turn])).toEqual(expect.arrayContaining([['kept', 'active', 'agent_scheduled']]))
+  })
+
   it('names where Now shows what asks nobody: never started, or nobody on it', async () => {
     const { board } = setup({ main: [mine('plan', {}, 'planned'), mine('seen', { delegate: 'atlas', checkpoint: 'after' }), mine('own'), mine('ask', { waits: [{ id: 'q', who: 'lasse', kind: 'question', why: 'x' }] })] })
     const model = await board.refresh()

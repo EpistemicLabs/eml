@@ -57,6 +57,17 @@ describe('worker start without a tab', () => {
     leave()
   })
 
+  it('starts the user\'s own session beside its task at once, tabs or not, and no page opens a pane for it', () => {
+    const leave = spawns.watch()
+    const own = { projectId: 'bp-eml', prompt: 'go on', title: null, fromSessionId: null, origin: 'task' as const, taskId: 't1' }
+    const r = spawns.add({ ...own, beside: true })
+    spawns.add({ ...own, taskId: 't2' })
+    now = Date.parse(r.createdAt)
+    starter.tick()
+    expect(bridge.started.map((s) => s.id)).toEqual([r.id])
+    leave()
+  })
+
   it('leaves a request to an open tab during the grace time, then starts it', () => {
     const leave = spawns.watch()
     const r = request(spawns)
