@@ -6,6 +6,7 @@ import { workerInChat, type StartWorker } from './application/start-worker.js'
 import { sessionMessaging } from './domain/agent-provider.js'
 import type { MessageRequest } from './application/deliver-message.js'
 import type { DeliveryOutcome } from './domain/session-delivery.js'
+import type { Place } from './application/start-line.js'
 import { brainIdFromProjectId, projectIdForBrain } from './project-registry.js'
 import { sessionAddress } from './session-address.js'
 import { type BrainSpace, type BrainSpaces } from './brain-space.js'
@@ -194,6 +195,7 @@ async function queueSpawn(deps: SpawnDeps, body: Record<string, unknown>): Promi
     ...(body.wakeable === true ? { wakeable: true } : {}),
     ...(toolProfile ? { toolProfile } : {}),
     ...(givenTask ? { taskId: givenTask } : {}),
+    ...(stepOf ? { stepOf } : {}),
     // Named for a further space only; main is the default on both sides.
     ...(space.main ? {} : { spaceId: space.id }),
   })
@@ -232,7 +234,7 @@ export function requestSessionTitle(deps: Pick<SpawnDeps, 'ledger' | 'sessionNam
   return { status: 200, payload: known.taskId ? { title, note: TASKED_TITLE_NOTE } : { title } }
 }
 
-const DELIVERY_STATUS: Record<DeliveryOutcome, number> = { delivered: 200, resumed: 200, busy: 409, unknown: 404, refused: 403, running: 409 }
+const DELIVERY_STATUS: Record<DeliveryOutcome, number> = { delivered: 200, resumed: 200, busy: 409, unknown: 404, refused: 403, running: 409, waits: 202 }
 
 /**
  * A message for a session — the one rule for all ways it arrives (POST
@@ -245,14 +247,14 @@ export async function requestMessage(
   if (!text || text.length > MAX_PROMPT) return { status: 400, payload: { error: { code: 'INVALID_TEXT', message: `text is required (max ${MAX_PROMPT} chars)` } } }
   if (typeof target !== 'string' || !target) return { status: 400, payload: { error: { code: 'INVALID_TARGET', message: 'target is required' } } }
   const from = typeof body.from === 'string' ? body.from.replace(INVISIBLE, '').trim().slice(0, MAX_TITLE) : ''
-  const outcome = await deps.deliver({ target, text, from: from || null, caller, ...(typeof body.onlyIfStoppedFor === 'string' ? { onlyIfStoppedFor: body.onlyIfStoppedFor } : {}) })
+  const outcome = await deps.deliver({ target, text, from: from || null, caller, line: 'keep', ...(typeof body.onlyIfStoppedFor === 'string' ? { onlyIfStoppedFor: body.onlyIfStoppedFor } : {}) })
   return { status: DELIVERY_STATUS[outcome], payload: { outcome } }
 }
 
 export async function handleSpawnApi(
   req: http.IncomingMessage,
   res: http.ServerResponse,
-  deps: SpawnDeps & { workers: StartWorker; outsideToken: string },
+  deps: SpawnDeps & { workers: Pick<StartWorker, 'start'>; place(request: SpawnRequest): Place | null; outsideToken: string },
   pathname: string,
   method: string,
   json: Json,
@@ -303,8 +305,9 @@ export async function handleSpawnApi(
       json(res, 409, { error: { code: 'REVOKED', message: `No longer needed: ${stale}`, retry: false } })
       return true
     }
-    if (waiting && unattended(waiting) && !deps.workers.hasRoom()) {
-      json(res, 409, { error: { code: 'NO_ROOM', message: 'Too little free memory for another worker right now' } })
+    const place = waiting && unattended(waiting) ? deps.place(waiting) : null
+    if (waiting && unattended(waiting) && !place) {
+      json(res, 409, { error: { code: 'NO_ROOM', message: 'It waits for a free place and starts when its turn comes' } })
       return true
     }
     const request = deps.spawns.claim(claim[1])
@@ -314,7 +317,12 @@ export async function handleSpawnApi(
     }
     // It runs in the chat on the host from here on; the tab only opens a pane on it. No terminal fallback: a start
     // that fails answers with why.
-    const problem = deps.workers.start(request)
+    let problem: string | null = 'it did not start'
+    try {
+      problem = deps.workers.start(request)
+    } finally {
+      place?.done(problem === null)
+    }
     if (problem === null) json(res, 200, { ...request, runtime: 'sdk' })
     else json(res, 500, { error: { code: 'NOT_STARTED', message: `${request.title ?? 'The session'} could not start: ${problem}` } })
     return true

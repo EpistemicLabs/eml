@@ -508,6 +508,18 @@ describe('ChatBridge', () => {
     expect(bridge.runningCount()).toBe(1)
   })
 
+  it('says whether room could be made, and stops nothing for it', () => {
+    const { bridge, runtimes } = setup()
+    bridge.startWorker({ id: 'one', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })
+    const entry = (bridge as unknown as { entries: Map<string, { lastActivity: number; active: boolean }> }).entries.get('one')!
+    expect(bridge.canStopOneForRoom()).toBe(false)
+    runtimes[0].emit({ kind: 'turn_end', outcome: 'success' } as never)
+    entry.active = false
+    entry.lastActivity -= 10 * 60 * 1000
+    expect(bridge.canStopOneForRoom()).toBe(true)
+    expect(bridge.runningCount()).toBe(1)
+  })
+
   it('makes no room from a session at work', async () => {
     const { bridge } = setup()
     bridge.startWorker({ id: 'busy', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })

@@ -1,4 +1,5 @@
 import type { DeliveryOutcome } from '../domain/session-delivery.js'
+import type { Place } from './start-line.js'
 import type { Attention } from '../domain/session-attention.js'
 
 export const RECOVERY_MESSAGE = 'The host restarted and cut off your turn. First check what was already done, since something may have gone through without you seeing it. Then continue.'
@@ -9,8 +10,8 @@ export interface RecoverWorkersDeps {
   markRetried(sessionId: string): void
   giveUp(sessionId: string, attention: Attention, reason: string): void
   deliver(sessionId: string, text: string): Promise<DeliveryOutcome>
-  /** Resolves once the machine has room for one more running session; a restart must not start them all at once. */
-  waitForRoom?: () => Promise<void>
+  /** Resolves with a place once the machine has room for one more running session; a restart must not start them all at once. Null: it waited long enough and goes without. */
+  waitForRoom?: () => Promise<Place | null>
   log: (line: string) => void
 }
 
@@ -32,9 +33,10 @@ export async function recoverWorkers(deps: RecoverWorkersDeps): Promise<number> 
       deps.giveUp(sessionId, 'failed', 'Cut off by host restarts twice in one turn.')
       continue
     }
-    await deps.waitForRoom?.()
+    const place = await deps.waitForRoom?.() ?? null
     deps.markRetried(sessionId)
     const outcome = await deps.deliver(sessionId, RECOVERY_MESSAGE).catch(() => 'refused' as const)
+    place?.done(outcome === 'resumed')
     if (outcome === 'delivered' || outcome === 'resumed') {
       recovered += 1
       deps.log(`[worker] ${sessionId} continues after the restart`)

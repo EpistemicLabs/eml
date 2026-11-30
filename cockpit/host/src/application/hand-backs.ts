@@ -82,8 +82,8 @@ export interface HandBacksDeps {
   starting(taskId: string): boolean
   /** How a step's session is addressed; null when it cannot be messaged. */
   addressOf(sessionId: string): string | null
-  /** Hand the session a message that answers nothing it asked: its open question stays. */
-  deliver(sessionId: string, text: string): Promise<DeliveryOutcome>
+  /** Hand the session a message that answers nothing it asked: its open question stays. `byUser`: they pressed for it, so it waits for no place. */
+  deliver(sessionId: string, text: string, byUser: boolean): Promise<DeliveryOutcome>
   /** A run of the task's own schedule is coming: it looks at the goal. */
   runComing(task: { id: string; properties?: object }): boolean
   /** Take back a start that has not come about yet. */
@@ -406,7 +406,7 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
     // Before the send: the prompt it starts must not carry the rows along too.
     const goalOnly = !parent.properties?.delegate && store.isGoalSession(sessionId)
     given(now, sessionId)
-    const outcome = await deps.deliver(sessionId, batchMessage({ rows: now, replyTo, openAsk, goalOnly })).catch((err: Error) => {
+    const outcome = await deps.deliver(sessionId, batchMessage({ rows: now, replyTo, openAsk, goalOnly }), go === null).catch((err: Error) => {
       once(`send ${parentId}`, `[hand-back] to ${sessionId.slice(0, 8)} failed: ${err.message}`)
       return 'refused' as const
     })

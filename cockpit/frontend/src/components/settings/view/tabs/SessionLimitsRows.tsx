@@ -69,7 +69,7 @@ export default function SessionLimitsRows() {
       </SettingsRow>
       <SettingsRow
         label="Sessions running at once"
-        description="At the cap, the session quiet longest stops to make room; when all are busy, new workers wait. A session you open yourself never waits."
+        description="At the cap, the session quiet longest stops to make room; when all are busy, what the cockpit starts on its own (tasks, workers, scheduled runs, messages to a stopped session) waits in one line, longest waiting first. A session you open or write in yourself never waits."
       >
         {select('Sessions running at once', limits.maxRunning, RUNNING, runningLabel, 'maxRunning')}
       </SettingsRow>

@@ -220,11 +220,14 @@ export function retryDelay(attempts: number): number {
   return RETRY_STEPS_MS[Math.min(Math.max(attempts - 1, 0), RETRY_STEPS_MS.length - 1)]
 }
 
-/** The note of a run that waits for room. */
+/** The note of a run that waits for a place: for room, or for its turn. Stored runs are told by it, so its words stay. */
 export const NO_ROOM = 'no room: too little free memory, or the running cap with every session busy'
 
 /** It waits for nothing but room: it is asked about at every pass, whatever nextAttemptAt says. */
 export const waitsForRoom = (run: Pick<JobRun, 'status' | 'note'>): boolean => run.status === 'waiting' && run.note === NO_ROOM
+
+/** A channel message the cockpit keeps until it can start: no run of the schedule, it skips no time and carries no wake-up. */
+export const waitsInChannel = (run: Pick<JobRun, 'status' | 'idempotencyKey'>): boolean => run.status === 'waiting' && run.idempotencyKey !== undefined
 
 /** When the run could first start: what it waited is counted from here, and the one that waited longest goes first. */
 export const readySince = (run: Pick<JobRun, 'dueAt' | 'createdAt'>): number => Math.max(Date.parse(run.dueAt), Date.parse(run.createdAt))
@@ -246,7 +249,7 @@ export function scheduleFactsOf(record: Pick<Job, 'cursor' | 'firedWake' | 'pend
   // While the record waits for the user's OK a waiting run of a repeating time alone is skipped, not started
   // (application/job-runner.ts attempt): it is no run coming up.
   const held = (run: JobRun) => record.pendingApproval === true && run.status === 'waiting' && run.trigger === 'schedule' && !run.fired?.wake
-  const waiting = runs.find((run) => (run.status === 'waiting' || run.status === 'starting') && !held(run))
+  const waiting = runs.find((run) => (run.status === 'waiting' || run.status === 'starting') && !held(run) && !waitsInChannel(run))
   return { cursor: record.cursor, firedWake: record.firedWake, waitingRunDueAt: waiting?.dueAt ?? null, ...(record.pendingApproval ? { needsOk: true } : {}) }
 }
 

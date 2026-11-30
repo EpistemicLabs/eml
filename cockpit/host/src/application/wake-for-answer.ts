@@ -1,4 +1,5 @@
 import type { DeliveryOutcome } from '../domain/session-delivery.js'
+import type { Place } from './start-line.js'
 
 export type AnswerWakeOutcome = 'delivered' | 'retry' | 'closed' | 'refused'
 
@@ -13,7 +14,8 @@ export interface AnswerWakeDeps<Task> {
   /** Its question to the user stays open: an answer from a colleague is none of the user's. */
   deliver(sessionId: string, text: string): Promise<DeliveryOutcome>
   running(sessionId: string): boolean
-  hasRoom(): boolean
+  /** A place for a session that does not run, or null: the answer waits (application/waiting-answers.ts). */
+  place(): Place | null
   /** A session of the task is about to start: it reads the answer too, so none is started beside it. */
   starting(taskId: string): boolean
   /** Why no session of the task can ever start here; null when one can. */
@@ -64,8 +66,14 @@ async function handOver<Task>(deps: AnswerWakeDeps<Task>, wake: AnswerWake): Pro
   const own = deps.sessionsOf(wake.taskId)
   const order = own.includes(wake.sessionId) ? [wake.sessionId, ...own.filter((id) => id !== wake.sessionId)] : own
   for (const sessionId of order) {
-    if (!deps.running(sessionId) && !deps.hasRoom()) return 'retry'
-    const outcome = await deps.deliver(sessionId, wake.text)
+    const place = deps.running(sessionId) ? null : deps.place()
+    if (!place && !deps.running(sessionId)) return 'retry'
+    let outcome: DeliveryOutcome = 'busy'
+    try {
+      outcome = await deps.deliver(sessionId, wake.text)
+    } finally {
+      place?.done(outcome === 'resumed')
+    }
     if (outcome === 'delivered' || outcome === 'resumed') {
       deps.remember(wake.taskId, wake.key)
       deps.log(`[threads] ${wake.taskId.slice(0, 8)}: answer ${outcome} to ${sessionId}`)
@@ -78,8 +86,15 @@ async function handOver<Task>(deps: AnswerWakeDeps<Task>, wake: AnswerWake): Pro
     deps.log(`[threads] ${wake.taskId.slice(0, 8)}: no session can start: ${never}`)
     return 'refused'
   }
-  if (deps.starting(wake.taskId) || !deps.hasRoom()) return 'retry'
-  const problem = deps.start(wake.space, task, wake)
+  if (deps.starting(wake.taskId)) return 'retry'
+  const place = deps.place()
+  if (!place) return 'retry'
+  let problem: string | null = 'it did not start'
+  try {
+    problem = deps.start(wake.space, task, wake)
+  } finally {
+    place.done(problem === null)
+  }
   if (problem) {
     deps.log(`[threads] ${wake.taskId.slice(0, 8)}: no session could start: ${problem}`)
     return 'retry'

@@ -13,7 +13,8 @@ import { isHeld, type Job, type ReplyChannel, type ReplyMode } from './job.js'
  *   POST /v1/jobs/<jobId>/wake  WakeRequestV1     → WakeResponseV1
  *        delivered: a session of the task has it, by the four-line order (domain/firing-order.ts): a working
  *        one gets it with its next turn, one that waits on an answer continues, else a new one starts;
- *        retry: no room, a busy session, a paused schedule, a record waiting for the user's OK, or the
+ *        retry: no room (the cockpit keeps the message and starts it at its turn, and answers the next try
+ *        with the same key delivered), a busy session, a paused schedule, a record waiting for the user's OK, or the
  *        cockpit is down — try again later; a message is never skipped;
  *        refused: no such record, or its task is closed or gone.
  *        The same idempotencyKey within 7 days answers delivered without a second wake.

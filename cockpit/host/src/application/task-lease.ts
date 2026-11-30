@@ -30,6 +30,8 @@ export interface TaskLeaseDeps {
   commands(): LeaseCommands | null
   /** The session is in a turn right now. */
   working(sessionId: string): boolean
+  /** The request's task was read as closed after the request was made. */
+  closed?(request: SpawnRequest): boolean
   /** Stop the session and put it away. */
   end(sessionId: string, reason: string): Promise<void>
   /** The session was put away: its wait on the task is over (application/task-router.ts answered). */
@@ -54,6 +56,7 @@ export function createTaskLease(deps: TaskLeaseDeps): TaskLease {
       if (!request.taskId) return null
       const commands = deps.commands()
       return staleRunnerRequest(request, {
+        closed: deps.closed?.(request) ?? false,
         together: commands?.together(request.taskId) ?? false,
         held: Boolean(commands?.held(request.taskId) || commands?.undoneSince(request.taskId, request.createdAt)),
         session: leaseSessionOf(deps.sessions(), request.taskId),
@@ -174,8 +177,8 @@ export async function routeToTaskHolder(deps: RouteDeps, input: { taskId: string
     if (problem) return { kind: 'refused', refusal: { code: 'TASK_HELD', retry: true, message: `Task ${input.taskId} is held by session "${name}" (${holder.sessionId}), whose context is very long, and it cannot be put away now: ${problem}.` } }
     return { kind: 'free', replaced: holder.sessionId }
   }
-  const outcome = await deps.deliver({ target: holder.sessionId, text: input.prompt, from: input.from, caller: 'session' })
-  if (outcome === 'delivered' || outcome === 'resumed') return { kind: 'routed', session: holder }
+  const outcome = await deps.deliver({ target: holder.sessionId, text: input.prompt, from: input.from, caller: 'session', ...(input.fromSessionId ? { line: 'keep' as const } : {}) })
+  if (outcome === 'delivered' || outcome === 'resumed' || outcome === 'waits') return { kind: 'routed', session: holder }
   return { kind: 'refused', refusal: { code: 'TASK_HELD', retry: RETRY_HELPS.has(outcome), message: `Task ${input.taskId} is held by session "${name}" (${holder.sessionId}), and ${UNREACHABLE[outcome] ?? outcome}. A task has one session at a time: nothing was started.${RETRY_HELPS.has(outcome) ? ' Try again later.' : ' Ask the user.'}` } }
 }
 

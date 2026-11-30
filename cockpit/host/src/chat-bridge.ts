@@ -537,10 +537,18 @@ export class ChatBridge {
     return running
   }
 
+  /** Whether stopOneForRoom would find one; stops nothing. */
+  canStopOneForRoom(now = Date.now()): boolean {
+    return this.quietest(null, now) !== null
+  }
+
+  private quietest(except: string | null, now: number): string | null {
+    return sessionToStopForRoom([...this.entries.values()].filter((e) => !e.closing && e.sessionId !== except).map((e) => this.facts(e, now)))
+  }
+
   /** Over the running cap: stop the quietest session at rest (sessionToStopForRoom). False: all are busy. */
   stopOneForRoom(except: string | null = null, now = Date.now()): boolean {
-    const sessions = [...this.entries.values()].filter((e) => !e.closing && e.sessionId !== except).map((e) => this.facts(e, now))
-    const sessionId = sessionToStopForRoom(sessions)
+    const sessionId = this.quietest(except, now)
     if (!sessionId) return false
     this.log(`stopping ${sessionId} to make room for another session`)
     void this.end(sessionId, IDLE_STOP)

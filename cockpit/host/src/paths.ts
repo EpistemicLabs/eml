@@ -134,6 +134,9 @@ export const AGENTS_FILE = path.join(COCKPIT_HOME, 'agents.json')
 export const CHAT_MODELS_FILE = path.join(COCKPIT_HOME, 'chat-models.json')
 // How much a session may hold: memory ceiling, idle stop, running cap (session-limits.ts).
 export const LIMITS_FILE = path.join(COCKPIT_HOME, 'limits.json')
+// What waits for a place: messages for stopped sessions, and sessions to start (kept-rows.ts). chmod 600.
+export const WAITING_MESSAGES_FILE = path.join(COCKPIT_HOME, 'waiting-messages.json')
+export const WAITING_STARTS_FILE = path.join(COCKPIT_HOME, 'waiting-starts.json')
 // Remote access through tailscale serve (remote-access.ts): allowed origins and users. chmod 600.
 export const REMOTE_FILE = path.join(COCKPIT_HOME, 'remote.json')
 export const ACCOUNT_FILE = path.join(COCKPIT_HOME, 'account')     // { url, email, session } chmod 600 — the EML account's session (account.ts)

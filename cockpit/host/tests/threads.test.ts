@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { sentMessage, isThreadSend } from '../src/domain/sent-thread.js'
 import { CaptureThreads } from '../src/application/capture-threads.js'
-import { wakeForAnswer, type AnswerWakeDeps } from '../src/application/wake-for-answer.js'
+import { StartLine } from '../src/application/start-line.js'
+import { WaitingAnswers } from '../src/application/waiting-answers.js'
+import { wakeForAnswer, type AnswerWake, type AnswerWakeDeps } from '../src/application/wake-for-answer.js'
 import { answerSession, answerSessions, closedTasks, heldForAnswer, linkTarget } from '../src/application/answer-session.js'
 import { ThreadClient } from '../src/infrastructure/channel-bridge/thread-client.js'
 import { EventEmitter } from 'node:events'
@@ -105,7 +107,7 @@ describe('wakeForAnswer', () => {
     const deps: AnswerWakeDeps<{ open: boolean }> = {
       task: async () => ({ open: true }), isOpen: (task) => task.open, held: () => false, sessionsOf: () => ['s-new', 's-sender'],
       deliver: async (id) => { sent.push(id); return outcomes[id] ?? 'resumed' },
-      running: () => false, hasRoom: () => true, starting: () => false, cannotStart: () => null, busy: new Set<string>(), start: (_space, _task, wake) => { started.push(wake.text); return null },
+      running: () => false, place: () => ({ done: () => {} }), starting: () => false, cannotStart: () => null, busy: new Set<string>(), start: (_space, _task, wake) => { started.push(wake.text); return null },
       seen: (_task, key) => keys.has(key), remember: (_task, key) => { keys.add(key) }, log: () => {}, ...over,
     }
     return { sent, started, wake: (key = 'k-1') => wakeForAnswer(deps, { space: 'atlas', taskId: 'task-1', sessionId: 's-sender', text: 'one answer', key }) }
@@ -140,7 +142,7 @@ describe('wakeForAnswer', () => {
   })
   it('a wake that reached nobody is not remembered', async () => {
     let room = false
-    const { sent, wake } = world({ hasRoom: () => room })
+    const { sent, wake } = world({ place: () => (room ? { done: () => {} } : null) })
     expect(await wake()).toBe('retry')
     room = true
     expect(await wake()).toBe('delivered')
@@ -169,7 +171,7 @@ describe('wakeForAnswer', () => {
     expect(await wake()).toBe('delivered')
   })
   it('starts none without room', async () => {
-    const { started, wake } = world({ sessionsOf: () => [], hasRoom: () => false })
+    const { started, wake } = world({ sessionsOf: () => [], place: () => null })
     expect(await wake()).toBe('retry')
     expect(started).toEqual([])
   })
@@ -185,12 +187,12 @@ describe('wakeForAnswer', () => {
   })
   it('makes no room for a session that can never start', async () => {
     let asked = 0
-    const { wake } = world({ sessionsOf: () => [], cannotStart: () => 'no project', hasRoom: () => { asked += 1; return true } })
+    const { wake } = world({ sessionsOf: () => [], cannotStart: () => 'no project', place: () => { asked += 1; return { done: () => {} } } })
     expect(await wake()).toBe('refused')
     expect(asked).toBe(0)
   })
   it('a running session needs no room', async () => {
-    expect(await world({ hasRoom: () => false, running: () => true }).wake()).toBe('delivered')
+    expect(await world({ place: () => null, running: () => true }).wake()).toBe('delivered')
   })
 })
 
@@ -441,5 +443,65 @@ describe('forgetThreads', () => {
     expect(lines).toEqual([])
     expect(run(['bridge.cjs']).spawned).toEqual([])
     expect(run(['bridge.cjs', 'bridge.db'], 1).lines).toHaveLength(1)
+  })
+})
+
+describe('an answer and the waiting line', () => {
+  const answer = (taskId: string, key = 'k1'): AnswerWake => ({ space: 'atlas', taskId, sessionId: 's-1', text: 'An answer.', key })
+  const world = () => {
+    const state = { places: 0, obstacle: false, given: [] as Array<boolean | undefined>, handed: [] as string[], now: 1 }
+    const line = new StartLine({ log: () => {}, now: () => state.now, room: { reason: () => (state.places > 0 ? null : 'cap'), take: () => state.places-- > 0 } })
+    const answers = new WaitingAnswers({
+      log: () => {}, now: () => state.now, take: (one) => line.take(one),
+      wake: async (wake, place) => {
+        if (state.obstacle) return 'retry'
+        const got = place()
+        if (!got) return 'retry'
+        got.done()
+        state.handed.push(`${wake.taskId} ${wake.key}`)
+        return 'delivered'
+      },
+    })
+    line.add(() => answers.waiting(), () => {})
+    return { state, line, answers }
+  }
+
+  it('without a place it keeps its turn, and the newest one is handed over at the turn of the first', async () => {
+    const { state, line, answers } = world()
+    expect(await answers.ask(answer('t1'))).toBe('retry')
+    state.now = 5
+    await answers.ask(answer('t2'))
+    state.now = 9
+    await answers.ask(answer('t1', 'k2'))
+    expect(line.list()).toEqual([{ key: 'answer:t1', since: 1 }, { key: 'answer:t2', since: 5 }])
+    state.places = 1
+    await answers.tick()
+    state.places = 1
+    await answers.tick()
+    expect(state.handed).toEqual(['t1 k2', 't2 k1'])
+    expect(line.list()).toEqual([])
+  })
+
+  it('one that meets another obstacle leaves the line: the bridge asks again', async () => {
+    const { state, line, answers } = world()
+    await answers.ask(answer('t1'))
+    state.obstacle = true
+    await answers.tick()
+    expect(line.list()).toEqual([])
+  })
+
+  it('a resumed session, a started one and a failed start give their place back', async () => {
+    const given: Array<boolean | undefined> = []
+    const deps = (patch: object) => ({
+      task: async () => ({}), isOpen: () => true, held: () => false, sessionsOf: () => ['s-1'], deliver: async () => 'resumed' as DeliveryOutcome,
+      running: () => false, place: () => ({ done: (ran?: boolean) => { given.push(ran) } }), starting: () => false, cannotStart: () => null,
+      start: () => null, seen: () => false, remember: () => {}, busy: new Set<string>(), log: () => {}, ...patch,
+    })
+    await wakeForAnswer(deps({}), answer('t1'))
+    await wakeForAnswer(deps({ deliver: async () => 'busy' as DeliveryOutcome }), answer('t1'))
+    await expect(wakeForAnswer(deps({ deliver: async () => { throw new Error('broken') } }), answer('t1'))).rejects.toThrow('broken')
+    await wakeForAnswer(deps({ sessionsOf: () => [] }), answer('t1'))
+    await wakeForAnswer(deps({ sessionsOf: () => [], start: () => 'not signed in' }), answer('t1'))
+    expect(given).toEqual([true, false, false, true, false])
   })
 })

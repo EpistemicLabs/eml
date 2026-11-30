@@ -102,7 +102,8 @@ Tell the user what the worker was asked to do and that its pane opened next to
 this one. With no cockpit tab open, the host starts it without a pane: it shows
 in the sidebar, and opening it there
 attaches to the running session. It keeps running while it works and stops after
-24 hours idle; a new worker waits while the machine has little free memory.
+24 hours idle; a new worker waits in the cockpit's one waiting line, longest waiting
+first, while the machine has no room.
 Then keep working; don't wait for it.
 
 With a worker address:
@@ -120,7 +121,9 @@ With a worker address:
 - SendMessage also reaches a cockpit session that has stopped, such as a worker
   hours later, if it would reach it running: the host wakes it and hands it the
   message. The call then shows as refused and says "Delivered, not an error". The
-  session has it; do not send it again. A woken session reads your address in the
+  session has it; do not send it again. When the cockpit has no free place it says
+  "Kept, not an error" instead: the session gets the message at its turn in the
+  waiting line; do not send it again either. A woken session reads your address in the
   message and can answer you.
 - To reach a session whose address you don't have, search by what your user
   calls it, such as "the catalogue session": `node "$COCKPIT_SESSIONS_JS" catalogue`.

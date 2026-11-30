@@ -1,4 +1,6 @@
 import type { SpawnQueue, SpawnRequest } from './spawn-queue.js'
+import { before, inLine, type InLine } from './domain/waiting-line.js'
+import type { Place } from './application/start-line.js'
 import { unattended } from './domain/spawn-request.js'
 import type { WorkerTurnOf } from './pty-bridge.js'
 import { IDLE_MS } from './domain/session-lifecycle.js'
@@ -13,8 +15,8 @@ import { IDLE_MS } from './domain/session-lifecycle.js'
  * A terminal worker that is not working and has been quiet for the idle time
  * (Settings › Preferences › Sessions) is ended, and a chat session whose time is up
  * (chatSessionShouldStop) too; a working one never. New workers wait in the
- * queue while the machine has little free memory, or as many sessions run as
- * the cap allows and none is quiet enough to make room.
+ * one waiting line (application/start-line.ts) while the machine has no room,
+ * or someone waits longer.
  * An ended worker stays in the sidebar, resumable with a click.
  * The host's own requests (no requesting session) always wait for a tab.
  * Right before a request becomes a process it is checked once more (`stale`): a task runner request whose task
@@ -27,8 +29,8 @@ const SWEEP_MS = 60_000
 export interface WorkerBridge {
   startWorker(request: SpawnRequest): string | null
   sweepIdleWorkers(idleMs: number, turnOf: WorkerTurnOf): number
-  /** Whether the machine has room for another worker; a request waits while it has not. */
-  hasRoom(): boolean
+  /** A place for the request, or null: it waits, for its turn or for room (application/start-line.ts). */
+  place(request: SpawnRequest): Place | null
 }
 
 export interface WorkerStartDeps {
@@ -76,26 +78,39 @@ export class WorkerStarter {
   tick(): void {
     const ended = this.deps.bridge.sweepIdleWorkers(this.deps.idleMs?.() ?? IDLE_MS, this.deps.turnOf)
     if (ended > 0) this.deps.log(`[worker] stopped ${ended} idle session(s)`)
-    const noTabs = this.deps.spawns.watchers() === 0
-    const due = this.deps.spawns.list()
-      .filter((request) => unattended(request))
-      .filter((request) => !request.open || noTabs || this.now() - Date.parse(request.createdAt) >= this.graceMs)
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-    for (const request of due) {
+    for (const request of this.due()) {
       const stale = this.deps.stale?.(request) ?? null
       if (stale) {
         // The queue's 'revoked' event carries why; the host logs it there.
         this.deps.spawns.revoke(request.id, stale)
         continue
       }
-      if (!this.deps.bridge.hasRoom()) {
-        this.deps.log(`[worker] no room (little free memory, or the running cap with every session busy); ${request.id} waits`)
-        return
+      const place = this.deps.bridge.place(request)
+      if (!place) continue
+      let started = false
+      try {
+        if (!this.deps.spawns.claim(request.id)) continue
+        const problem = this.deps.bridge.startWorker(request)
+        started = problem === null
+        if (problem) this.deps.log(`[worker] could not start ${request.id}: ${problem}`)
+        else this.deps.log(`[worker] started ${request.id} without a pane (no tab took it)`)
+      } finally {
+        place.done(started)
       }
-      if (!this.deps.spawns.claim(request.id)) continue
-      const problem = this.deps.bridge.startWorker(request)
-      if (problem) this.deps.log(`[worker] could not start ${request.id}: ${problem}`)
-      else this.deps.log(`[worker] started ${request.id} without a pane (no tab took it)`)
     }
+  }
+
+  /** The requests that wait for a place. */
+  waiting(): InLine[] {
+    return this.due().map(inLine)
+  }
+
+  /** What the host may start now, oldest first: no tab is left the time to take it. */
+  private due(): SpawnRequest[] {
+    const noTabs = this.deps.spawns.watchers() === 0
+    return this.deps.spawns.list()
+      .filter((request) => unattended(request))
+      .filter((request) => !request.open || noTabs || this.now() - Date.parse(request.createdAt) >= this.graceMs)
+      .sort((a, b) => before(inLine(a), inLine(b)))
   }
 }

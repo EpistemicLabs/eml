@@ -76,6 +76,8 @@ describe('spawning a worker with a task', () => {
     const id = (out.payload as { id: string }).id
     expect(ledger.expectedTaskParent(id)).toBe('inbox-task')
     expect(spawns.list()[0].taskId).toBeUndefined()
+    // Said in the request too: it is kept over a restart, the ledger's expectation is not.
+    expect(spawns.list()[0].stepOf).toBe('inbox-task')
 
     const own = await mods.requestSpawn(deps, { project: 'bp-eml', prompt: 'own', fromSession: 'lord' })
     expect(ledger.expectedTaskParent((own.payload as { id: string }).id)).toBeNull()
@@ -196,7 +198,7 @@ describe('spawning a worker with a task', () => {
       const started: string[] = []
       const handled = await mods.handleSpawnApi(
         { headers: {} } as never, {} as never,
-        { ...deps, stale: () => 'the owner works on the task now', outsideToken: 'o', workers: { hasRoom: () => true, start: (r: { id: string }) => { started.push(r.id); return null } } } as never,
+        { ...deps, stale: () => 'the owner works on the task now', outsideToken: 'o', place: () => ({ done: () => {} }), workers: { start: (r: { id: string }) => { started.push(r.id); return null } } } as never,
         `/api/spawns/${runner.id}/claim`, 'POST', (_res, status, payload) => answers.push([status, payload]), async () => ({}),
       )
       expect(handled).toBe(true)
@@ -212,10 +214,36 @@ describe('spawning a worker with a task', () => {
       const answers: Array<[number, unknown]> = []
       await mods.handleSpawnApi(
         { headers: {} } as never, {} as never,
-        { ...deps, outsideToken: 'o', workers: { hasRoom: () => true, start: () => 'Claude Code is not signed in' } } as never,
+        { ...deps, outsideToken: 'o', place: () => ({ done: () => {} }), workers: { start: () => 'Claude Code is not signed in' } } as never,
         `/api/spawns/${request.id}/claim`, 'POST', (_res, status, payload) => answers.push([status, payload]), async () => ({}),
       )
       expect(answers).toEqual([[500, { error: { code: 'NOT_STARTED', message: 'Getting started could not start: Claude Code is not signed in' } }]])
+    })
+
+    it('a tab\'s claim of a worker takes its place in the line: refused while it waits, given back once it started', async () => {
+      const { spawns, deps } = held()
+      const request = spawns.add({ projectId: 'bp-eml', prompt: 'go', title: null, fromSessionId: 'asker', open: true })
+      const answers: number[] = []
+      const started: string[] = []
+      let room = false
+      let given = 0
+      let ranLast: boolean | undefined
+      let problem: string | null = null
+      const claim = (id = request.id) => mods.handleSpawnApi(
+        { headers: {} } as never, {} as never,
+        { ...deps, outsideToken: 'o', place: () => (room ? { done: (ran?: boolean) => { given += 1; ranLast = ran } } : null), workers: { start: (r: { id: string }) => { started.push(r.id); return problem } } } as never,
+        `/api/spawns/${id}/claim`, 'POST', (_res, status) => { answers.push(status) }, async () => ({}),
+      )
+      await claim()
+      expect(spawns.list()).toHaveLength(1)
+      room = true
+      await claim()
+      expect(answers).toEqual([409, 200])
+      expect(started).toEqual([request.id])
+      expect([given, ranLast]).toEqual([1, true])
+      problem = 'not signed in'
+      await claim(spawns.add({ projectId: 'bp-eml', prompt: 'go', title: null, fromSessionId: 'asker', open: true }).id)
+      expect([given, ranLast]).toEqual([2, false])
     })
 
     it('a tab\'s claim that starts answers with the chat runtime', async () => {
@@ -224,7 +252,7 @@ describe('spawning a worker with a task', () => {
       const answers: Array<[number, unknown]> = []
       await mods.handleSpawnApi(
         { headers: {} } as never, {} as never,
-        { ...deps, outsideToken: 'o', workers: { hasRoom: () => true, start: () => null } } as never,
+        { ...deps, outsideToken: 'o', place: () => ({ done: () => {} }), workers: { start: () => null } } as never,
         `/api/spawns/${request.id}/claim`, 'POST', (_res, status, payload) => answers.push([status, payload]), async () => ({}),
       )
       expect(answers[0][0]).toBe(200)

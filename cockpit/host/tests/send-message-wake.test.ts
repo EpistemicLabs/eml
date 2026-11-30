@@ -32,6 +32,12 @@ describe('wakeRequest', () => {
 describe('wakeResult', () => {
   const request = { target: 'eml-1', text: 'hi', notifyWhenIdle: false }
 
+  it('says that it was kept and must not be sent again', () => {
+    expect(wakeResult('waits', request, 'eml-2')).toContain('Kept, not an error, do not send it again')
+    expect(wakeResult('waits', request, 'eml-2')).not.toContain('idle notice')
+    expect(wakeResult('waits', { ...request, notifyWhenIdle: true }, 'eml-2')).toContain('No idle notice was set up')
+  })
+
   it('says it was delivered, and where the answer comes', () => {
     const result = wakeResult('resumed', request, 'eml-2')
     expect(result).toContain('Delivered, not an error, do not send it again')

@@ -53,7 +53,7 @@ function world(opts: { delegate?: string | null; session?: boolean; owner?: stri
   const a = step(parent)
   const sessions = new Map<string, string>([['step-a', a], ...(opts.session === false ? [] : [['main', parent] as [string, string]])])
   const space = { id: 'main', main: !opts.shared, shared: opts.shared ?? false } as never
-  const sent: Array<{ to: string; text: string }> = []
+  const sent: Array<{ to: string; text: string; byUser: boolean }> = []
   const started: string[] = []
   const shown: HandBackCard[][] = []
   const logs: string[] = []
@@ -65,7 +65,7 @@ function world(opts: { delegate?: string | null; session?: boolean; owner?: stri
     existed: (id) => sessions.has(id) || state.known.has(id),
     reachable: () => state.reachable, running: (id) => state.running.has(id), starting: () => state.starting,
     addressOf: (id) => `eml-${id}`,
-    deliver: async (to, text) => { if (state.outcome === 'delivered') sent.push({ to, text }); return state.outcome as never },
+    deliver: async (to, text, byUser) => { if (state.outcome === 'delivered') sent.push({ to, text, byUser }); return state.outcome as never },
     start: (_space, t, id, prompt) => { if (state.problem) return state.problem; started.push(prompt); if (!state.lost) sessions.set(id, t.id); return null },
     runComing: () => state.runComing, cancel: (id) => { state.cancelled.push(id); state.pending.delete(id) },
     show: (_id, cards) => { shown.push(cards); return state.clients > 0 },
@@ -169,6 +169,7 @@ describe('while the owner is in the chat', () => {
     w.hb.presence('main', typing, { draft: false, input: true })
     await w.later(15)
     expect(w.sent).toHaveLength(1)
+    expect(w.sent[0].byUser).toBe(false)
     expect(w.logs.some((l) => l.includes('delivered at the limit'))).toBe(true)
   })
   it('never over a draft; the draft of a client that is gone does not count', async () => {
@@ -201,6 +202,7 @@ describe('while the owner is in the chat', () => {
     expect(w.hb.cards('main')).toHaveLength(1)
     await w.hb.act('main', 'bring_in', [id])
     expect(w.sent).toHaveLength(1)
+    expect(w.sent[0].byUser).toBe(true)
     const d = await here()
     await d.hb.act('main', 'dismiss', [d.rows()[0].id])
     await d.later(600)

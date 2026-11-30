@@ -1,3 +1,4 @@
+import { sendMessageAnswer, wasDelivered } from '../src/domain/session-tools.js'
 import { describe, expect, it } from 'vitest'
 import { deliverMessage, type DeliverMessageDeps, type MessageRequest } from '../src/application/deliver-message.js'
 import { requestMessage } from '../src/spawn-api.js'
@@ -11,6 +12,7 @@ function setup(patch: Partial<DeliverMessageDeps> = {}) {
     chatRuns: () => false,
     sameReach: () => true,
     deliver: async (_id, text) => { sent.push(text); return 'resumed' },
+    place: () => null, keep: () => {},
     ...patch,
   }
   return { deps, sent }
@@ -123,8 +125,61 @@ describe('requestMessage', () => {
     const deliver = async (message: MessageRequest) => { seen.push(message); return 'running' as const }
     const answer = await requestMessage({ deliver }, 'session', 'eml-1', { text: 'hello', from: 'eml-2', onlyIfStoppedFor: 's2' })
     expect(answer).toEqual({ status: 409, payload: { outcome: 'running' } })
-    expect(seen).toEqual([{ target: 'eml-1', text: 'hello', from: 'eml-2', caller: 'session', onlyIfStoppedFor: 's2' }])
+    expect(seen).toEqual([{ target: 'eml-1', text: 'hello', from: 'eml-2', caller: 'session', line: 'keep', onlyIfStoppedFor: 's2' }])
     await requestMessage({ deliver }, 'session', 'eml-1', { text: 'hello' })
     expect(seen[1]).not.toHaveProperty('onlyIfStoppedFor')
+  })
+})
+
+it('a kept message is answered as taken (202), so nobody sends it again', async () => {
+  expect(await requestMessage({ deliver: async () => 'waits' }, 'session', 'eml-1', { text: 'hello' })).toEqual({ status: 202, payload: { outcome: 'waits' } })
+  expect(wasDelivered('waits')).toBe(true)
+  expect(sendMessageAnswer('waits', 'eml-1')).toContain('Kept, do not send it again')
+})
+
+describe('a message and the waiting line', () => {
+  const gate = (patch: { running?: boolean; place?: boolean; fails?: boolean; busy?: boolean } = {}) => {
+    const log: string[] = []
+    const deps = {
+      find: () => ({ sessionId: 's1', wakeable: true }), canReceive: () => true, terminalRuns: () => false,
+      chatRuns: () => patch.running === true, sameReach: () => true,
+      deliver: async () => { log.push('delivered'); if (patch.fails) throw new Error('no'); if (patch.busy) return 'busy' as const; return patch.running ? 'delivered' as const : 'resumed' as const },
+      place: (_id: string, how: string) => { log.push(`asked ${how}`); return patch.place ? { done: (ran?: boolean) => { log.push(`done ${ran}`) } } : null },
+      keep: () => { log.push('kept') },
+    }
+    return { log, send: (line?: 'keep' | 'retry') => deliverMessage(deps, { target: 's1', text: 'hi', from: null, caller: 'session', ...(line ? { line } : {}) }) }
+  }
+
+  it('a running session gets it at once, without a place', async () => {
+    const { log, send } = gate({ running: true })
+    expect(await send('keep')).toBe('delivered')
+    expect(log).toEqual(['delivered'])
+  })
+
+  it('the user\'s own message passes the line', async () => {
+    const { log, send } = gate()
+    expect(await send()).toBe('resumed')
+    expect(log).toEqual(['delivered'])
+  })
+
+  it('without a place it is kept, or the sender tries again', async () => {
+    const keep = gate()
+    expect(await keep.send('keep')).toBe('waits')
+    expect(keep.log).toEqual(['asked keep', 'kept'])
+    const retry = gate()
+    expect(await retry.send('retry')).toBe('busy')
+    expect(retry.log).toEqual(['asked retry'])
+  })
+
+  it('the place is given back once the session has it, also when that fails', async () => {
+    const good = gate({ place: true })
+    expect(await good.send('keep')).toBe('resumed')
+    expect(good.log).toEqual(['asked keep', 'delivered', 'done true'])
+    const busy = gate({ place: true, busy: true })
+    expect(await busy.send('keep')).toBe('busy')
+    expect(busy.log.at(-1)).toBe('done false')
+    const bad = gate({ place: true, fails: true })
+    await expect(bad.send('keep')).rejects.toThrow('no')
+    expect(bad.log.at(-1)).toBe('done false')
   })
 })

@@ -57,7 +57,7 @@ describe('job contract v1', () => {
       store, me: 'member', deriveEveryMs: 0, spaces: () => [{ key: null, name: 'Main', shared: false }],
       openTasks: async () => (task && ['planned', 'active'].includes(task.status) ? [task] : []), task: async (_space, id) => (task && id === task.id ? task : null),
       sessionsOf: () => working.map((sessionId) => ({ sessionId, working: true, linked: !sessionId.startsWith('own-') })), editSchedule: async () => {},
-      hasRoom: () => room, sessionState: (id) => (started.includes(id) ? 'idle' : 'queued'), sessionRuns: (id) => working.includes(id),
+      place: () => (room ? { done: () => {} } : null), sessionState: (id) => (started.includes(id) ? 'idle' : 'queued'), sessionRuns: (id) => working.includes(id),
       statusSince: () => null, deliver: async (sessionId) => { delivered.push(sessionId); return 'delivered' }, notify: () => {}, flag: () => {}, log: () => {}, timeZone: () => 'UTC',
       startWorker: (_record, _task, sessionId) => { started.push(sessionId); return null },
     })
@@ -169,7 +169,8 @@ describe('job contract v1', () => {
     store.put(record(JOB_ID))
     room = false
     expect((await call(`/v1/jobs/${JOB_ID}/wake`, SPACE, fixture.wake.request.body)).body).toEqual(fixture.wake.responses.retry)
-    expect(store.runs(JOB_ID)).toHaveLength(0)
+    expect(store.runs(JOB_ID)).toMatchObject([{ status: 'waiting' }])
+    expect(started).toEqual([])
     room = true
     expect((await call(`/v1/jobs/${JOB_ID}/wake`, SPACE, fixture.wake.request.body)).body).toEqual(fixture.wake.responses.delivered)
     expect((await call(`/v1/jobs/${JOB_ID}/wake`, SPACE, fixture.wake.request.body)).body).toEqual(fixture.wake.responses.delivered)

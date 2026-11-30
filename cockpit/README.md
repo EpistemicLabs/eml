@@ -288,7 +288,7 @@ eml-cockpit agent sync-skills <id>     # copy the listed skills in again
   joins (`application/start-worker.ts`); so do the host's own sessions (getting started, brain hygiene), a project
   lead and the cycle planner. A chat start that fails is refused with its reason (the claim's or the route's
   `NOT_STARTED`), never moved to a terminal. A worker with tool limits starts only where its chat holds them
-  (capability `toolLimits`: Claude Code), else it is refused. New workers wait while free memory is below 1 GB or the running cap is reached with every session busy. In chat a worker reports
+  (capability `toolLimits`: Claude Code), else it is refused. What the cockpit starts on its own (workers, task runs, scheduled runs, channel messages, messages to a stopped session) waits in one line (`application/start-line.ts`), longest waiting first, while free memory is below 1 GB (a session just started counts with 420 MB for a minute) or the running cap is reached with every session busy. Waiting fails nothing and survives a restart; the user's own messages and sessions do not wait. In chat a worker reports
   `done`, `question`, `review` or `failed` through a status tool; a turn that says nothing is asked once, then marked
   `review`. After a host restart a worker cut off mid-turn gets one message to continue, one at a time as there is room, then is marked `failed`.
 - **One live session per task** (`domain/task-lease.ts`): a task's lease is held by a request for it still waiting in
@@ -340,7 +340,7 @@ eml-cockpit agent sync-skills <id>     # copy the listed skills in again
   with a short text and an idempotency key; a message is never skipped: the host decides which session it reaches and
   answers delivered, retry or refused. Only a session started for the task's record gets a message (it has the
   bridge's tools); while a session without them works on the task a new one starts for the message. Retry is for a
-  record that is held or paused, no room, a linked session that cannot take the message now, and an id that is
+  record that is held or paused, no room (the host keeps the message and starts it at its turn), a linked session that cannot take the message now, and an id that is
   still moving (a version 1 job, or its old id until the bridge confirmed the new one). The jobs of a
   `jobs.json` from before brain schema 24 move onto their tasks at start (`application/job-migration.ts`): tried
   again every 15 minutes while jobs wait, with each run's report appended to `<home>/jobs-migration-report.md` and
@@ -706,7 +706,8 @@ the app's `CLAUDE_CONFIG_DIR`, pre-seeded with onboarding/theme and per-project 
 `spawn-inbox/` = worker requests from sandboxed sessions, read and removed at once; `tasks/` = task-run files;
 `channel-bridge/` = the channel bridge's database, tokens, address and accounts file;
 `bin/node` = a link to the host's node for the session hooks (their text names it and `app/current/…`, so it survives updates);
-`projects.json` = the project registry; `sessions.json` = the session ledger; `hand-backs.json` = what steps handed back; `config` = the
+`projects.json` = the project registry; `sessions.json` = the session ledger; `hand-backs.json` = what steps handed back;
+`waiting-starts.json` and `waiting-messages.json` = what waits for a place (set aside when the cockpit was down for more than a day); `config` = the
 brain tokens (the spaces' and the agents'), the human's handle and the spaces' agent bindings, chmod
 600; `eml/spaces/<id>/config` = the host's hook routes + the space's MCP token for the session hooks,
 rewritten each boot).

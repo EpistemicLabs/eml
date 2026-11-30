@@ -42,9 +42,9 @@ describe('recoverWorkers', () => {
     const order: string[] = []
     const inner = deps.deliver
     deps.deliver = async (id, text) => { order.push(`deliver ${id}`); return inner(id, text) }
-    deps.waitForRoom = async () => { order.push('wait') }
+    deps.waitForRoom = async () => { order.push('wait'); return { done: () => { order.push('given back') } } }
     expect(await recoverWorkers(deps)).toBe(2)
-    expect(order).toEqual(['wait', 'deliver a', 'wait', 'deliver b'])
+    expect(order).toEqual(['wait', 'deliver a', 'given back', 'wait', 'deliver b', 'given back'])
     expect(sent).toHaveLength(2)
   })
 

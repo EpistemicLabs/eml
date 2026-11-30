@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JobStore } from '../src/job-store.js'
 import { JobRunner, runProjectOf, type JobRunnerDeps, type RunnerSpace, type RunnerTask, type RunSessionState } from '../src/application/job-runner.js'
-import { newRecord, RECORD_GRACE_MS, type Job, type JobRun, runsLeft, withRunsLeft } from '../src/domain/job.js'
+import { newRecord, RECORD_GRACE_MS, scheduleFactsOf, type Job, type JobRun, runsLeft, withRunsLeft } from '../src/domain/job.js'
 import type { ScheduleFields } from '../src/domain/delegation.js'
 import type { DeliveryOutcome } from '../src/domain/session-delivery.js'
 import type { WorkerStatus } from '../src/domain/session-attention.js'
@@ -136,7 +136,7 @@ class World {
         this.setSchedule(taskId, next)
         this.edits.push({ taskId, schedule: next, ...(line ? { text: line } : {}) })
       },
-      hasRoom: () => this.room,
+      place: () => (this.room ? { done: () => {} } : null),
       sessionState: (id) => this.states.get(id) ?? 'queued',
       sessionRuns: (id) => ['working', 'idle'].includes(this.states.get(id) ?? ''),
       statusSince: (id) => { const kind = this.statuses.get(id); return kind ? { kind, reason: kind === 'review' ? 'Brief written' : null } : null },
@@ -1747,7 +1747,7 @@ describe('carrying a run out', () => {
     expect(runs('hand').map((r) => r.status)).toEqual(['waiting'])
   })
 
-  it('the run that waited longest gets the room, and when it finds none no later one does', async () => {
+  it('the run that waited longest is asked about first', async () => {
     world.task('second', { at: '2026-11-09T01:05:00.000Z' })
     world.task('first', { at: '2026-11-09T01:00:00.000Z' })
     world.room = false
@@ -1758,13 +1758,9 @@ describe('carrying a run out', () => {
     const [listedFirst, listedLast] = world.store.allRuns()
     world.store.updateRun({ ...listedFirst, dueAt: '2026-11-09T01:05:00.000Z', createdAt: '2026-11-09T01:05:00.000Z' })
     world.store.updateRun({ ...listedLast, dueAt: '2026-11-09T01:00:00.000Z', createdAt: '2026-11-09T01:00:00.000Z' })
-    const answers = [false, true]
-    const deps = world.deps({ hasRoom: () => answers.shift() ?? true })
-    const asked = new JobRunner(deps)
-    await asked.tick()
-    expect(world.started).toEqual([])
-    const places = [true, false]
-    await new JobRunner(world.deps({ hasRoom: () => places.shift() ?? false })).tick()
+    const asked: string[] = []
+    await new JobRunner(world.deps({ place: (run) => { asked.push(run.key); return asked.length === 1 ? { done: () => {} } : null } })).tick()
+    expect(asked).toEqual([listedLast.id, listedFirst.id])
     expect(world.started.map((s) => s.task.id)).toEqual([listedLast.jobId])
   })
 
@@ -1876,7 +1872,7 @@ describe('carrying a run out', () => {
 
     it('that is ended while the pass reads its task stays ended', async () => {
       await waitAt({ at: '2026-11-10T00:00:00.000Z' })
-      const deps = world.deps({ hasRoom: () => true })
+      const deps = world.deps({ place: () => ({ done: () => {} }) })
       const read = deps.task
       deps.task = async (space, id) => {
         const task = await read(space, id)
@@ -1931,7 +1927,7 @@ describe('carrying a run out', () => {
       const [run] = runs('t')
       world.now += 30_000
       await new JobRunner(world.deps({
-        hasRoom: () => true,
+        place: () => ({ done: () => {} }),
         workingElsewhere: async () => {
           world.store.updateRun({ ...run, status: 'skipped' })
           return false
@@ -2382,14 +2378,193 @@ describe('a channel message from the bridge', () => {
     expect(world.started).toEqual([])
   })
 
-  it('asks for a retry without room, and drops the run that never happened', async () => {
+  it('without room the bridge keeps the message and the run keeps its turn; once it started, the next try is answered delivered', async () => {
     listen()
     world.room = false
     expect(await wake()).toBe('retry')
-    expect(runs('mail')).toEqual([])
+    expect(runs('mail')).toMatchObject([{ status: 'waiting', note: expect.stringMatching(/^no room/) }])
+    expect(await wake()).toBe('retry')
+    expect(runs('mail')).toHaveLength(1)
     world.room = true
+    await runner.tick()
+    expect(world.started).toHaveLength(1)
     expect(await wake()).toBe('delivered')
+    expect(world.started).toHaveLength(1)
     expect(runs('mail')[0].number).toBe(1)
+  })
+
+  it('a newer message does not change the one whose session is being started', async () => {
+    listen()
+    world.room = false
+    await runner.wake(world.store.get('mail')!, 'mail', 'one new message', 'k1')
+    world.room = true
+    let release = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const deps = world.deps()
+    const elsewhere = deps.workingElsewhere!
+    deps.workingElsewhere = async (...args) => { await held; return elsewhere(...args) }
+    const both = new JobRunner(deps)
+    const pass = both.tick()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(await both.wake(world.store.get('mail')!, 'mail', 'two new messages', 'k2')).toBe('retry')
+    release()
+    await pass
+    expect(runs('mail')).toMatchObject([{ status: 'started', message: 'one new message', idempotencyKey: 'k1' }])
+  })
+
+  it('a run whose record is gone holds nobody up', async () => {
+    listen()
+    world.room = false
+    await wake()
+    const [run] = runs('mail')
+    world.store.addRun({ ...run, id: 'orphan', jobId: 'gone' })
+    expect(runner.waiting().map((o) => o.key)).toEqual([run.id])
+  })
+
+  it('a message that waits for room keeps the turn of the first when the bridge folds a newer one into it', async () => {
+    listen()
+    world.room = false
+    await runner.wake(world.store.get('mail')!, 'mail', 'one new message', 'k1')
+    const since = runs('mail')[0].createdAt
+    world.now += HOUR
+    await runner.wake(world.store.get('mail')!, 'mail', 'two new messages', 'k2')
+    expect(runs('mail')).toMatchObject([{ createdAt: since, message: 'two new messages', idempotencyKey: 'k2' }])
+    expect(runner.waiting()).toEqual([{ key: runs('mail')[0].id, since: Date.parse(since) }])
+    world.room = true
+    await runner.tick()
+    expect(world.started[0].text).toContain('two new messages')
+  })
+
+  it('a kept message that meets another obstacle leaves the line, is not lost, and starts once that is over', async () => {
+    listen({}, WEEKDAYS_8)
+    world.room = false
+    expect(await wake()).toBe('retry')
+    world.room = true
+    const tick = async () => { world.now += 61_000; await runner.tick() }
+    // paused, unreadable, a session that cannot take it: each for hours
+    world.setSchedule('mail', { ...WEEKDAYS_8, paused: true })
+    for (let i = 0; i < 5; i += 1) await tick()
+    expect(runner.waiting()).toEqual([])
+    world.setSchedule('mail', WEEKDAYS_8)
+    world.unreadable.add(null)
+    for (let i = 0; i < 200; i += 1) await tick()
+    expect(runner.waiting()).toEqual([])
+    expect(runs('mail').filter((r) => r.trigger === 'mail')).toMatchObject([{ status: 'waiting', attempts: 0 }])
+    expect(world.store.get('mail')?.failures).toBe(0)
+    world.unreadable.clear()
+    await tick()
+    await tick()
+    expect(runs('mail').find((r) => r.trigger === 'mail')?.status).toBe('started')
+  })
+
+  it('a message in the line that meets an obstacle at its turn does not stay at the front', async () => {
+    listen()
+    world.room = false
+    await wake()
+    expect(runner.waiting()).toHaveLength(1)
+    world.unreadable.add(null)
+    await runner.tick()
+    expect(runner.waiting()).toEqual([])
+    expect(runs('mail')).toMatchObject([{ status: 'waiting' }])
+  })
+
+  it('the bridge asking again for a kept message that meets an obstacle does not drop it; a new one it keeps itself', async () => {
+    listen()
+    world.session('mail', 's-linked', false, true)
+    world.wait('mail', 's-linked', 'question')
+    world.deliveryOutcome = 'busy'
+    expect(await wake()).toBe('retry')
+    expect(runs('mail')).toEqual([])
+    world.states.set('s-linked', 'stopped')
+    world.room = false
+    expect(await wake()).toBe('retry')
+    expect(runs('mail')).toHaveLength(1)
+    world.room = true
+    expect(await wake()).toBe('retry')
+    expect(runs('mail')).toMatchObject([{ status: 'waiting', attempts: 0 }])
+  })
+
+  it('a kept message does not count as the last run of a schedule with a run limit', async () => {
+    listen({}, HOURLY)
+    world.room = false
+    await wake()
+    world.store.put(withRunsLeft(world.store.get('mail')!, 0))
+    await runner.tick()
+    expect(world.scheduleOf('mail')?.crons ?? []).toEqual([])
+  })
+
+  it('messages of two channels wait side by side', async () => {
+    listen()
+    world.room = false
+    await runner.wake(world.store.get('mail')!, 'mail', 'a mail', 'k1')
+    await runner.wake(world.store.get('mail')!, 'slack', 'a slack', 'k2')
+    expect(runs('mail').map((r) => r.message).sort()).toEqual(['a mail', 'a slack'])
+  })
+
+  it('a kept message cut off by a restart while starting waits again, however often', async () => {
+    listen()
+    world.room = false
+    await wake()
+    for (let i = 0; i < 3; i += 1) {
+      world.store.updateRun({ ...runs('mail')[0], status: 'starting', attempts: 5, sessionId: null })
+      runner.recover()
+      expect(runs('mail')[0].status).toBe('waiting')
+    }
+  })
+
+  it('the bridge asking again while the message is being handed over does not deliver it twice', async () => {
+    listen()
+    world.room = false
+    await runner.wake(world.store.get('mail')!, 'mail', 'one new message', 'k1')
+    world.room = true
+    world.session('mail', 's-linked', false, true)
+    world.wait('mail', 's-linked', 'question')
+    let release = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const deps = world.deps()
+    let calls = 0
+    deps.deliver = async () => { calls += 1; await held; return 'resumed' }
+    const both = new JobRunner(deps)
+    const pass = both.tick()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(await both.wake(world.store.get('mail')!, 'mail', 'one new message', 'k1')).toBe('retry')
+    release()
+    await pass
+    expect(calls).toBe(1)
+  })
+
+  it('a kept message is no run of the schedule: nothing is held off for it', async () => {
+    listen()
+    world.room = false
+    await wake()
+    expect(scheduleFactsOf(world.store.get('mail'), runs('mail')).waitingRunDueAt).toBeNull()
+  })
+
+  it('a delivery that throws is tried again and gives its place back', async () => {
+    world.task('once', { at: '2026-11-09T01:00:00.000Z', by_session: 's-set' })
+    world.session('once', 's-set')
+    world.states.set('s-set', 'stopped')
+    const given: Array<boolean | undefined> = []
+    const failing = new JobRunner(world.deps({ place: () => ({ done: (ran) => { given.push(ran) } }), deliver: async () => { throw new Error('broken') } }))
+    world.now = Date.parse('2026-11-09T01:00:10Z')
+    await failing.tick()
+    await failing.tick()
+    expect(runs('once')[0].status).toBe('waiting')
+    expect(given[0]).toBe(false)
+  })
+
+  it('a message that waits for room makes no repeating time be skipped, and does not refuse Run now', async () => {
+    listen({}, HOURLY)
+    await runner.tick()
+    world.room = false
+    expect(await wake()).toBe('retry')
+    world.now += HOUR
+    await runner.tick()
+    expect(runs('mail').map((r) => [r.trigger, r.status]).sort()).toEqual([['mail', 'waiting'], ['schedule', 'waiting']])
+    world.task('hand', null)
+    world.store.put({ ...newRecord({ id: 'hand', spaceId: null }, '2026-11-01T00:00:00.000Z'), triggers: [{ type: 'mail', match: [] }] })
+    expect(await runner.wake(world.store.get('hand')!, 'mail', 'x', 'k9')).toBe('retry')
+    expect(await runner.runNow(MAIN, world.tasks.get('hand')!)).toMatchObject({ trigger: 'manual' })
   })
 
   it('asks for a retry while the record waits for the user\'s OK, is paused after failures, or the task\'s schedule is paused', async () => {

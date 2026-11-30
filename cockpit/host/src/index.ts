@@ -73,10 +73,16 @@ import { loadAgentBrains } from './agents.js'
 import { upgradeAtStart } from './agent-upgrade.js'
 import { runUpgradeAgentsCommand } from './agent-upgrade-cli.js'
 import { runMigrateJobsCommand } from './job-migration-cli.js'
-import { BACKUPS_DIR, CHANNEL_BRIDGE_ACCOUNTS_FILE, CHAT_MODELS_FILE, CONFIG_DIR, DATA_DIR, JOBS_MIGRATION_REPORT_FILE, PLUGINS_HOME } from './paths.js'
+import { WAITING_STARTS_FILE, BACKUPS_DIR, CHANNEL_BRIDGE_ACCOUNTS_FILE, CHAT_MODELS_FILE, CONFIG_DIR, DATA_DIR, JOBS_MIGRATION_REPORT_FILE, PLUGINS_HOME } from './paths.js'
 import type { UpgradeState } from './brain-space.js'
 import { loadSharedFlags, sweepOrphanBrains } from './team-space.js'
 import { SpawnQueue } from './spawn-queue.js'
+import { StartLine, type Place } from './application/start-line.js'
+import { WaitingAnswers } from './application/waiting-answers.js'
+import { WaitingMessages } from './application/waiting-messages.js'
+import { WaitingMessageStore } from './waiting-message-store.js'
+import { inLine } from './domain/waiting-line.js'
+import { unattended } from './domain/spawn-request.js'
 import { WorkerStarter } from './worker-start.js'
 import { refreshServiceUnit, runServiceCommand } from './service.js'
 import { SERVICE_ENV } from './domain/autostart.js'
@@ -376,7 +382,7 @@ async function main() {
 
   // Sessions can open worker sessions (skill spawn-session → cockpit-spawn →
   // POST /api/spawn); the per-boot token keeps other local processes out.
-  const spawns = new SpawnQueue()
+  const spawns = new SpawnQueue(WAITING_STARTS_FILE, log)
   const spawnToken = randomBytes(24).toString('hex')
   const sessionEnv = {
     COCKPIT_URL: `http://127.0.0.1:${hostPort}`,
@@ -400,6 +406,8 @@ async function main() {
     COCKPIT_TASKS_DIR: TASKS_DIR,
   }
   fs.mkdirSync(TASKS_DIR, { recursive: true })
+  let line: StartLine
+  let waitingMessages: WaitingMessages
   const deliver = (request: MessageRequest) => deliverMessage({
     find: (target) => {
       const found = ledger.list().find((entry) => entry.sessionId === target || sessionAddress(entry.sessionId, entry.projectId) === target)
@@ -415,6 +423,8 @@ async function main() {
       return ledger.get(fromSessionId) !== undefined && agentOf(fromSessionId) === agentOf(sessionId)
     },
     deliver: (sessionId, text, opts) => chat.deliver(sessionId, text, opts),
+    place: (sessionId, how) => (how === 'keep' ? waitingMessages.place(sessionId) : line.takeOrHold(`resume:${sessionId}`, () => !chat.isRunning(sessionId) && ledger.get(sessionId)?.archivedAt === null)),
+    keep: (sessionId, message) => waitingMessages.keep(sessionId, message),
   }, request)
   // The host's own message for a session (no sender), and whether the session has it now.
   const delivered = (sessionId: string, text: string, reminder = false) =>
@@ -471,7 +481,7 @@ async function main() {
     runComing,
     cancel: (sessionId) => { spawns.revoke(sessionId, 'the owner is asked instead') },
     addressOf: messageAddress,
-    deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session', keepAsk: true }),
+    deliver: (sessionId, text, byUser) => deliver({ target: sessionId, text, from: null, caller: 'session', keepAsk: true, ...(byUser ? {} : { line: 'retry' as const }) }),
     start: (space, task, sessionId, prompt) => {
       const project = projectToRunIn(space, task.scope)
       if ('problem' in project) return project.problem
@@ -553,7 +563,7 @@ async function main() {
     ledger,
     contextTokensOf,
     startFresh: (taskId) => taskCommands?.startFresh(taskId) ?? false,
-    deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session' }),
+    deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session', line: 'retry' }),
     runStarted: () => runRecords.poke(),
     now: () => Date.now(),
   })
@@ -562,6 +572,10 @@ async function main() {
     pending: () => spawns.list(),
     sessions: () => ledger.list(),
     commands: () => taskCommands,
+    closed: (request) => {
+      const seen = request.taskId ? taskBoard.waitsSeen(request.spaceId ?? null, request.taskId) : null
+      return seen !== null && !seen.open && Date.parse(seen.at) > Date.parse(request.createdAt)
+    },
     working: (sessionId) => turns.get(sessionId)?.state === 'working',
     end: (sessionId, reason) => endAndPutAway(sessionId, reason),
     answered: (sessionId) => { void taskRouter.answered(sessionId) },
@@ -746,7 +760,7 @@ async function main() {
     presence: (sessionId, client, seen) => handBacks.presence(sessionId, client, seen),
     handBacks,
     handoffBeforeStop: (sessionId) => sessionTask.handoffBeforeStop(sessionId),
-    onExit: (sessionId) => turns.forget(sessionId),
+    onExit: (sessionId) => { turns.forget(sessionId); line?.poke() },
     memory,
     limits: () => {
       const settings = readLimits()
@@ -787,9 +801,43 @@ async function main() {
     chat, log,
     runsInChat: (request) => workerInChat(providers.get(request.provider ?? '') ?? providers.default(), request),
     freeMemory: () => platform.freeMemory(),
-    atCap: () => cap() > 0 && running() >= cap(),
+    atCap: (held) => cap() > 0 && running() + held >= cap(),
+    canMakeRoom: () => chat.canStopOneForRoom(),
     makeRoom: () => chat.stopOneForRoom(),
   })
+  // The one line of everything the cockpit starts on its own (application/start-line.ts).
+  line = new StartLine({ room: startWorker, log })
+  turns.on('turn', () => line.poke())
+  spawns.on('spawn', () => line.poke())
+  spawns.on('revoked', () => line.poke())
+  // What waited before a restart is started under the session that asked for it.
+  for (const request of spawns.list()) {
+    if (ledger.has(request.id)) spawns.revoke(request.id, 'it was started before the restart')
+    else if (request.stepOf) ledger.expectTaskParent(request.id, request.stepOf)
+    if (request.fromSessionId && !ledger.has(request.id)) ledger.expectParent(request.id, request.fromSessionId)
+  }
+  const keptMessages = new WaitingMessageStore(undefined, log)
+  setInterval(() => { spawns.touch(); keptMessages.touch() }, 60_000).unref()
+  waitingMessages = new WaitingMessages({
+    store: keptMessages, log,
+    take: (one) => line.take(one),
+    state: (sessionId) => {
+      const entry = ledger.get(sessionId)
+      if (!entry || entry.archivedAt || !sessionMessaging(providers.forSession(sessionId), entry).supported) return 'gone'
+      if (bridge.isRunning(sessionId) || sessionHandoff.switching(sessionId)) return 'busy'
+      return chat.isRunning(sessionId) ? 'running' : 'stopped'
+    },
+    returned: (address, message) => {
+      const text = `Your message to session ${message.sessionId.slice(0, 8)} could not be handed over: it waited for a free place, and by then the session had been put away or takes no messages. It began: "${message.request.text.slice(0, 200)}". Send it to the session that works on it now, or tell your user.`
+      void deliver({ target: address, text, from: null, caller: 'session', line: 'keep' }).catch((err: Error) => log(`[line] the sender was not told: ${err.message}`))
+    },
+    deliver: (request) => deliver(request),
+    left: () => line.poke(),
+  })
+  // Before anything can ask for a place: what waits is in the line from the first moment.
+  let startedWorkers: WorkerStarter | null = null
+  line.add(() => startedWorkers?.waiting() ?? spawns.list().filter((r) => unattended(r)).map(inLine), () => startedWorkers?.tick())
+  line.add(() => waitingMessages.waiting(), () => void waitingMessages.tick().catch((err: Error) => log(`[line] messages: ${err.message}`)))
   // The local records of scheduled tasks and their runs (domain/job.ts, jobs.json version 2). A version 1 file
   // converted at this start keeps the spaces the cockpit has now: only those get the look for left-over schedules.
   const jobStore = new JobStore(undefined, spaces.list().map((space) => (space.main ? null : space.id)))
@@ -937,7 +985,7 @@ async function main() {
       await fireReminder(brain, taskId, { ...reminder, zone: userTimeZone(), now: new Date().toISOString() })
       void taskBoard.refresh().catch(() => {})
     },
-    hasRoom: (): boolean => startWorker.hasRoom(),
+    place: (run) => line.take(run),
     sessionRuns,
     onGrantEnd,
     sessionState: (sessionId) => {
@@ -961,13 +1009,14 @@ async function main() {
       const problem = ensureTaskProject(space, projectId)
       if (problem) return problem
       const parent = record.createdBy && ledger.has(record.createdBy) ? record.createdBy : null
-      spawns.add({
+      if (parent) ledger.expectParent(sessionId, parent)
+      return startWorker.start({
         id: sessionId, projectId, prompt: text, title: jobRunner.nameOf(record.id).slice(0, 60), fromSessionId: parent, origin: 'job', jobId: record.id, taskId: record.taskId,
+        createdAt: new Date().toISOString(),
         ...(record.provider ? { provider: record.provider } : {}),
         ...(record.toolProfile ? { toolProfile: record.toolProfile } : {}),
         ...(record.spaceId ? { spaceId: record.spaceId } : {}),
       })
-      return null
     },
     notify: (input) => {
       log(`[jobs] tell: task=${input.jobId?.slice(0, 8) ?? '-'} kind=${input.kind}`)
@@ -982,6 +1031,7 @@ async function main() {
       flagged(sessionId)
     },
   })
+  line.add(() => jobRunner.waiting(), () => void jobRunner.tick().catch((err: Error) => log(`[jobs] ${err.message}`)))
   // The user's per-machine settings of a scheduled task, on its record (application/task-record.ts).
   const taskRecords = createTaskRecords({
     store: jobStore, now: () => Date.now(),
@@ -1185,7 +1235,8 @@ async function main() {
       const project = projectToRunIn(space, task.scope ?? '')
       if ('problem' in project) return { refusal: 'no_project', message: project.problem }
       if (spawns.pendingFor(taskId)) return { refusal: 'not_delivered', message: 'a session is starting on it already' }
-      if (!startWorker.hasRoom()) return { refusal: 'not_delivered', message: 'too many sessions run at the moment; try again when one has ended' }
+      // The user's own start waits for nobody and counts; only the machine's memory can refuse it.
+      if (startWorker.lowMemory()) return { refusal: 'not_delivered', message: 'there is too little free memory at the moment; try again when a session has ended' }
       // Started here and now, not through the queue: what could not start is said to the page, and nothing starts later.
       const request: SpawnRequest = { id: randomUUID(), projectId: project.projectId, prompt, title: (task.title ?? taskId).slice(0, 60), fromSessionId: null, origin: 'task', taskId, createdAt: new Date().toISOString(), ...(space.main ? {} : { spaceId: space.id }) }
       // Right before the start, with nothing awaited in between: one session on a task.
@@ -1377,6 +1428,26 @@ async function main() {
     return startWorker.start(answerSession({ id: randomUUID(), at: new Date().toISOString(), task, text: wake.text, projectId, spaceId: space.main ? null : space.id, record: jobStore.get(task.id), sender: ledger.get(wake.sessionId) }))
   }
   const answersBusy = new Set<string>()
+  const waitingAnswers = new WaitingAnswers({
+    log, take: (one) => line.take(one),
+    wake: (wake, place) => wakeForAnswer<RunnerTask>({
+      task: (space, taskId) => localTask(space, taskId),
+      isOpen: isOpenTask,
+      held: (task) => heldForAnswer(task, jobStore.get(task.id), (record) => jobRunner.held(record)),
+      sessionsOf: (taskId) => answerSessions(sessionsOnTask(ledger.list(), taskId, () => false), jobStore.get(taskId)),
+      deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session', keepAsk: true }),
+      running: sessionRuns,
+      place,
+      starting: (taskId) => spawns.pendingFor(taskId) !== null || spawns.list().some((request) => request.taskId === taskId),
+      cannotStart: cannotStartForAnswer,
+      start: startForAnswer,
+      busy: answersBusy,
+      seen: (taskId, key) => jobStore.seenKey(taskId, key, Date.now() - KEY_MEMORY_MS),
+      remember: (taskId, key) => jobStore.rememberKey(taskId, key, new Date().toISOString(), Date.now() - KEY_MEMORY_MS),
+      log,
+    }, wake),
+  })
+  line.add(() => waitingAnswers.waiting(), () => void waitingAnswers.tick())
 
   // The cockpit's own session tools for terminal sessions (cockpit-mcp.ts). Which providers' terminal sessions it
   // serves is theirs to say (capability terminalTools): the others are refused with the provider's reason.
@@ -1401,7 +1472,7 @@ async function main() {
   })
 
   const hostDeps: HostDeps =
-    { spaces, bridge, chat, turns, time, providers, reportedModels, memoryUnavailable: memory.unavailable, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) }, createTask, timeZone: () => userTimeZone(), cycles,
+    { spaces, bridge, chat, turns, time, providers, reportedModels, memoryUnavailable: memory.unavailable, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) }, createTask, timeZone: () => userTimeZone(), cycles,
       taskLease: taskLease.spawn, spawnOperations, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask, migration: taskStateMigration },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),
@@ -1413,22 +1484,7 @@ async function main() {
       // The channel bridge: a message for a task goes to a session by the four-line order, never skipped (application/job-runner.ts wake).
       jobContract: { store: jobStore, spaceIds: jobSpaceIds, wake: (record, channel, text, key) => jobRunner.wake(record, channel, text, key), held: (record) => jobRunner.held(record),
         // Someone answered in a Slack thread an agent wrote in for a task; the task needs no record.
-        wakeForAnswer: (wake) => wakeForAnswer<RunnerTask>({
-          task: (space, taskId) => localTask(space, taskId),
-          isOpen: isOpenTask,
-          held: (task) => heldForAnswer(task, jobStore.get(task.id), (record) => jobRunner.held(record)),
-          sessionsOf: (taskId) => answerSessions(sessionsOnTask(ledger.list(), taskId, () => false), jobStore.get(taskId)),
-          deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session', keepAsk: true }),
-          running: sessionRuns,
-          hasRoom: () => startWorker.hasRoom(),
-          starting: (taskId) => spawns.pendingFor(taskId) !== null || spawns.list().some((request) => request.taskId === taskId),
-          cannotStart: cannotStartForAnswer,
-          start: startForAnswer,
-          busy: answersBusy,
-          seen: (taskId, key) => jobStore.seenKey(taskId, key, Date.now() - KEY_MEMORY_MS),
-          remember: (taskId, key) => jobStore.rememberKey(taskId, key, new Date().toISOString(), Date.now() - KEY_MEMORY_MS),
-          log,
-        }, wake),
+        wakeForAnswer: (wake) => waitingAnswers.ask(wake),
         closedTasks: (space, taskIds) => closedTasks(taskIds, (id) => localTask(space, id), (task) => isOpenTask({ status: task.status ?? '' })),
       },
     }
@@ -1451,7 +1507,7 @@ async function main() {
       flagged(sessionId)
     },
     deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session' }),
-    waitForRoom: () => waitForRoom(() => startWorker.hasRoom()),
+    waitForRoom: () => waitForRoom(() => line.takeAhead()),
     log,
   }).then((recovered) => { if (recovered > 0) log(`[worker] ${recovered} worker(s) continue after the restart`) })
   // A worker no tab takes starts without a pane (worker-start.ts).
@@ -1459,7 +1515,7 @@ async function main() {
     spawns, log, stale: taskLease.spawn.stale,
     bridge: {
       startWorker: (request) => startWorker.start(request),
-      hasRoom: () => startWorker.hasRoom(),
+      place: (request) => line.take(inLine(request)),
       sweepIdleWorkers: (quietMs, turnOf) => bridge.sweepIdleWorkers(quietMs, turnOf) + chat.sweepIdle(),
     },
     idleMs: () => idleMs(readLimits()),
@@ -1469,6 +1525,8 @@ async function main() {
     },
   })
   workers.start()
+  startedWorkers = workers
+  line.start()
   // A jobs.json that could not be parsed, or whose version this cockpit does not know, is set aside, never
   // overwritten, and the user is told once (job-store.ts).
   try {
@@ -1511,6 +1569,7 @@ async function main() {
   const shutdown = shutDownOnSignal({
     stop: () => {
       workers.stop()
+      line.stop()
       jobRunner.stop()
       channelBridge?.stop()
       try { bridge.dispose() } catch { /* best-effort */ }
@@ -1551,11 +1610,16 @@ const RECOVERY_GAP_MS = 10_000
 const RECOVERY_WAIT_MS = 10 * 60_000
 let recoveries = 0
 
-async function waitForRoom(hasRoom: () => boolean): Promise<void> {
+async function waitForRoom(take: () => Place | null): Promise<Place | null> {
   const pause = () => new Promise<void>((resolve) => { setTimeout(resolve, RECOVERY_GAP_MS).unref() })
   if (recoveries++ > 0) await pause()
   const until = Date.now() + RECOVERY_WAIT_MS
-  while (!hasRoom() && Date.now() < until) await pause()
+  let place = take()
+  while (!place && Date.now() < until) {
+    await pause()
+    place = take()
+  }
+  return place
 }
 
 async function runDiagnoseCommand(argv: string[]): Promise<boolean> {
