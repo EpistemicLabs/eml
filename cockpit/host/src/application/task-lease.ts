@@ -1,3 +1,4 @@
+import type { MessageOrigin } from '../domain/message-origin.js'
 import type { SpawnRequest } from '../domain/spawn-request.js'
 import type { DeliveryOutcome } from '../domain/session-delivery.js'
 import { holderName, leaseHolder, leaseSessionOf, leaseSessions, pendingHolder, routeToHolder, staleRunnerRequest, type LeaseEntry } from '../domain/task-lease.js'
@@ -105,7 +106,7 @@ export function taskLeaseHookups(deps: TaskLeaseHookupDeps): TaskLeaseHookups {
     spawn: { stale: lease.stale, putAway: lease.putAway, contextTokensOf: deps.contextTokensOf },
     split: {
       holderOf: lease.splitHolder,
-      deliver: (sessionId, text) => deps.deliver({ target: sessionId, text, from: null, caller: 'session' }),
+      deliver: (sessionId, text) => deps.deliver({ target: sessionId, text, origin: 'brief', from: null, caller: 'session' }),
     },
     supersedeRunner: (taskId) => { deps.revokeRunnerFor(taskId, 'the owner works on the task now') },
   }
@@ -163,7 +164,7 @@ const starting = (taskId: string, requestId: string): LeaseRefusal => ({
  *     ahead in its place, so the task still has one session.
  * `from`: who the message is from, as the holder reads it (the requester's address), or null.
  */
-export async function routeToTaskHolder(deps: RouteDeps, input: { taskId: string; prompt: string; fromSessionId: string | null; from: string | null }): Promise<RouteOutcome> {
+export async function routeToTaskHolder(deps: RouteDeps, input: { taskId: string; prompt: string; promptBy?: MessageOrigin; fromSessionId: string | null; from: string | null }): Promise<RouteOutcome> {
   const pending = pendingHolder(deps.pending(), input.taskId)
   if (pending) return { kind: 'refused', refusal: starting(input.taskId, pending.id) }
   const holder = leaseSessionOf(deps.sessions(), input.taskId)
@@ -177,7 +178,7 @@ export async function routeToTaskHolder(deps: RouteDeps, input: { taskId: string
     if (problem) return { kind: 'refused', refusal: { code: 'TASK_HELD', retry: true, message: `Task ${input.taskId} is held by session "${name}" (${holder.sessionId}), whose context is very long, and it cannot be put away now: ${problem}.` } }
     return { kind: 'free', replaced: holder.sessionId }
   }
-  const outcome = await deps.deliver({ target: holder.sessionId, text: input.prompt, from: input.from, caller: 'session', ...(input.fromSessionId ? { line: 'keep' as const } : {}) })
+  const outcome = await deps.deliver({ target: holder.sessionId, text: input.prompt, origin: input.promptBy ?? (input.fromSessionId ? 'session' : 'brief'), from: input.from, caller: 'session', ...(input.fromSessionId ? { line: 'keep' as const } : {}) })
   if (outcome === 'delivered' || outcome === 'resumed' || outcome === 'waits') return { kind: 'routed', session: holder }
   return { kind: 'refused', refusal: { code: 'TASK_HELD', retry: RETRY_HELPS.has(outcome), message: `Task ${input.taskId} is held by session "${name}" (${holder.sessionId}), and ${UNREACHABLE[outcome] ?? outcome}. A task has one session at a time: nothing was started.${RETRY_HELPS.has(outcome) ? ' Try again later.' : ' Ask the user.'}` } }
 }

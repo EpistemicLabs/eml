@@ -266,6 +266,18 @@ describe('one line for runs, starts and messages', () => {
     expect(host.kept.list().map((m) => m.sessionId)).toEqual(['bad'])
   })
 
+  it('a message kept by a cockpit that did not note who wrote it is never the user\'s', async () => {
+    const rows = [{ caller: 'session', from: 'eml-1' }, { caller: 'outside', from: 'mail' }, { caller: 'session', from: null }]
+    for (const [i, row] of rows.entries()) host.kept.add({ id: `m${i}`, sessionId: `s${i}`, since: i, request: { target: `s${i}`, text: 'x', ...row } as never })
+    const origins: string[] = []
+    const messages = new WaitingMessages({
+      store: host.kept, log: () => {}, now: () => host.now, take: () => ({ done: () => {} }), state: () => 'stopped', returned: () => {}, left: () => {}, taskOf: () => null,
+      deliver: async ({ origin }) => { origins.push(origin); return 'resumed' },
+    })
+    await messages.tick()
+    expect(origins).toEqual(['session', 'outside', 'notice'])
+  })
+
   it('each kind says what it is and which task it is for', async () => {
     host.run('task-9'); await host.all()
     host.message('session-1')

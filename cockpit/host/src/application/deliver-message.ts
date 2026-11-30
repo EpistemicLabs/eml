@@ -1,3 +1,4 @@
+import type { MessageOrigin } from '../domain/message-origin.js'
 import type { DeliveryOutcome } from '../domain/session-delivery.js'
 import type { Place } from './start-line.js'
 
@@ -5,6 +6,8 @@ export interface MessageRequest {
   /** A session id or address. */
   target: string
   text: string
+  /** Who wrote it, for the chat that shows it. `from` does not say: the user's own words come without one too. */
+  origin: MessageOrigin
   /** Who it is from, as the session reads it. */
   from: string | null
   /** An outside service may only reach sessions started as wakeable. */
@@ -43,7 +46,7 @@ export interface DeliverMessageDeps {
   chatRuns(sessionId: string): boolean
   /** Whether SendMessage gets from one to the other while both run: spaces with their own agent are apart. */
   sameReach(fromSessionId: string, sessionId: string): boolean
-  deliver(sessionId: string, text: string, opts?: { reminder?: boolean; keepAsk?: boolean }): Promise<DeliveryOutcome>
+  deliver(sessionId: string, text: string, opts: { origin: MessageOrigin; reminder?: boolean; keepAsk?: boolean }): Promise<DeliveryOutcome>
   /** A place for a stopped session, or null: it has to wait. */
   place(sessionId: string, line: 'keep' | 'retry'): Place | null
   /** Keep the message until its session's turn comes. */
@@ -78,7 +81,7 @@ export async function deliverMessage(deps: DeliverMessageDeps, request: MessageR
   const replyTool = deps.replyTool?.(session.sessionId) ?? 'SendMessage'
   let ran = false
   try {
-    const outcome = await deps.deliver(session.sessionId, withSender(request, replyTool), request.reminder || request.keepAsk ? { ...(request.reminder ? { reminder: true } : {}), ...(request.keepAsk ? { keepAsk: true } : {}) } : undefined)
+    const outcome = await deps.deliver(session.sessionId, withSender(request, replyTool), { origin: request.origin, ...(request.reminder ? { reminder: true } : {}), ...(request.keepAsk ? { keepAsk: true } : {}) })
     ran = outcome === 'resumed'
     return outcome
   } finally {

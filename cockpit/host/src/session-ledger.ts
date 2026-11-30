@@ -547,10 +547,14 @@ export class SessionLedger {
     return entry
   }
 
+  /** What else is kept for a session goes with it. */
+  onRemoved?: (sessionId: string) => void
+
   remove(sessionId: string): boolean {
     if (!this.data.sessions[sessionId]) return false
     delete this.data.sessions[sessionId]
     this.persist()
+    this.onRemoved?.(sessionId)
     return true
   }
 

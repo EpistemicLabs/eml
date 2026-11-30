@@ -1271,6 +1271,8 @@ export function addWorkerPane(opts: {
   sessionId?: string;
   /** First message of a session the host has not started yet; empty or unset: the pane only joins. */
   prompt?: string;
+  /** The user wrote a line of that message. */
+  promptByUser?: boolean;
 }): string {
   const from = opts.fromSessionId
     ? snapshot.desks
@@ -1284,7 +1286,7 @@ export function addWorkerPane(opts: {
     ...(opts.taskId ? { taskId: opts.taskId } : {}),
     ...(opts.provider ? { provider: opts.provider } : {}),
   };
-  if (opts.prompt) queueChatStart(newPane.sessionId!, { provider: opts.provider ?? null, prompt: opts.prompt, model: null });
+  if (opts.prompt) queueChatStart(newPane.sessionId!, { provider: opts.provider ?? null, prompt: opts.prompt, model: null, byCockpit: !opts.promptByUser });
   const replaced = opts.replacePaneId
     ? snapshot.desks.find(s => s.panes.length === 1 && s.panes[0].id === opts.replacePaneId)
     : undefined;

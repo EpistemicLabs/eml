@@ -1,4 +1,5 @@
 import type { ProviderId } from './agent-provider.js'
+import type { MessageOrigin } from './message-origin.js'
 import type { ToolProfile } from './tool-profile.js'
 
 /** A request for a worker session (spawn-queue.ts holds them until someone takes one). */
@@ -8,6 +9,8 @@ export interface SpawnRequest {
   /** Registry project id the worker runs in (`bp-<brain id>` or a folder id). */
   projectId: string
   prompt: string
+  /** Who wrote the prompt; absent: the session that asked for it, else the cockpit (promptOrigin). */
+  promptBy?: MessageOrigin
   title: string | null
   /** The agent CLI the worker runs with (a provider id); unset → the user's default. */
   provider?: ProviderId
@@ -47,6 +50,13 @@ export interface SpawnRequest {
   /** The worker's task is to be a step of this task (spawn --step). */
   stepOf?: string
   createdAt: string
+}
+
+/** Who wrote the request's prompt, for the chat that shows it. */
+export function promptOrigin(request: Pick<SpawnRequest, 'promptBy' | 'fromSessionId' | 'origin'>): MessageOrigin {
+  if (request.promptBy) return request.promptBy
+  if (request.origin === 'job') return 'schedule'
+  return request.fromSessionId !== null && request.origin === undefined ? 'session' : 'brief'
 }
 
 /** A session or a job asked for it: it runs unattended on the host, not in a tab the user opens. */

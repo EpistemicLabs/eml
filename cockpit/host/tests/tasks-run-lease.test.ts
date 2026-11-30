@@ -94,6 +94,17 @@ describe('a task run without a desk', () => {
     expect(spawns.list().some((r) => r.taskId === 'held-task')).toBe(false)
   })
 
+  it('is the user\'s message when they wrote a line of it, queued or given to the holder', async () => {
+    const start = (taskId: string, extra: object) => fetch(`${base}/api/tasks/run`, {
+      method: 'POST', headers: { 'content-type': 'application/json', origin: ORIGIN },
+      body: JSON.stringify({ projectId: 'bp-eml', prompt: 'Advance it', title: 'Task', taskId, ...extra }),
+    })
+    await start('task-origin-user', { promptByUser: true })
+    await start('task-origin-page', {})
+    expect(spawns.pendingFor('task-origin-user')?.promptBy).toBe('user')
+    expect(spawns.pendingFor('task-origin-page')?.promptBy).toBe('brief')
+  })
+
   it('gives the prompt once for one Start, however often the page sends it', async () => {
     ledger.recordSpawn('again-session', null, 'bp-eml', 'claude', false, 'again-task')
     const opId = '3c9d2a1e-5b7f-4c8d-9e0a-1b2c3d4e5f60'
