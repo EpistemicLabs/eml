@@ -1,5 +1,4 @@
 import * as fs from 'node:fs'
-import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
 import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { BrainSpace } from '../brain-space.js'
@@ -187,8 +186,8 @@ export interface TaskCommand extends CommandInput {
   done?: { wait: DoneWait; removed?: boolean }
   /** A stalled step put off: what it was put off until before, for Undo. */
   snoozedBefore?: Snooze
-  /** Tell: the waits it answers as they stood, the text for the agent, and the id a session it starts gets. */
-  telling?: { waits: WaitRef[]; text: string; said: string; sessionId?: string; startId: string }
+  /** Tell: the waits it answers as they stood, the text for the agent and the session that asked. */
+  telling?: { waits: WaitRef[]; text: string; said: string; sessionId?: string }
   /** Add step: the step it made. */
   step?: { taskId: string }
   /** The task a follow-up made, and whether it is linked to the one it follows (a retry skips what is done). */
@@ -341,18 +340,16 @@ export interface TaskCommandsDeps {
   /** Start a session of the owner's own on the task with this prompt (a task without a session to wake). */
   startOnTask?(spaceId: string, taskId: string, prompt: string): Promise<string | null>
   /**
-   * Start a session of the space's agent beside the task, with no pane and no delegate, under this session id; why it
-   * could not, or null once it is queued. The same id again starts nothing twice.
+   * Start a session of the space's agent beside the task now, with no pane and no delegate: its id once it runs and has
+   * the prompt, or why it could not. Nothing is queued: a start that is not made here is not made later.
    */
-  startBeside?(spaceId: string, taskId: string, prompt: string, sessionId: string): Promise<{ refusal: 'no_project' | 'not_delivered' | 'task_closed'; message: string } | null>
-  /** The session exists: a queued start became one. */
-  sessionStarted?(sessionId: string): boolean
+  startBeside?(spaceId: string, taskId: string, prompt: string): Promise<{ sessionId: string } | { refusal: 'no_project' | 'not_delivered' | 'task_closed'; message: string }>
   /** Give an open session the owner's words: it has them, it cannot take them now (busy), or it is no session to write to (gone). */
   say?(sessionId: string, text: string): Promise<'delivered' | 'busy' | 'gone'>
   /** The task's newest open session, a helper's too. */
   openSessionOn?(taskId: string): string | null
-  /** The runner is to start the task's delegate: a session beside it would take its place. */
-  awaitsRunner?(taskId: string): boolean
+  /** The task's delegation has an open request: a session beside it would use that up. True while it is not known. */
+  requested?(taskId: string): boolean
   /** The task has open steps, so a review asked of it is held back. */
   hasOpenSteps?(taskId: string): boolean
   /**
@@ -412,7 +409,7 @@ const slugOf = (title: string) => title.toLowerCase().normalize('NFKD').replace(
  * What a tell answers and says: the waits as they stand, the text for the agent and the journal line; null when the ask
  * it names is not open. A message answers every open ask on the viewer, since no session is left to answer singly; parked asks and reviews held back stay.
  */
-export function planTell(how: TellHow, waits: readonly Wait[], facts: { viewer?: string; waitId?: string; message?: string; now: number; holdReviews?: boolean }): Omit<NonNullable<TaskCommand['telling']>, 'startId'> | null {
+export function planTell(how: TellHow, waits: readonly Wait[], facts: { viewer?: string; waitId?: string; message?: string; now: number; holdReviews?: boolean }): TaskCommand['telling'] | null {
   const mine = waits.filter((w) => (!facts.viewer || w.who === facts.viewer) && waitKind(w) !== 'outside')
   const who = facts.viewer ?? 'The owner'
   const refs = (list: readonly Wait[]) => list.map((w) => ({ id: w.id, ...(w.since ? { since: w.since } : {}) }))
@@ -681,7 +678,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       const space = deps.space(existing.spaceId)
       const brain = space ? deps.brain(space) : null
       if (!brain) return { ok: false, refusal: 'no_brain' }
-      return existing.kind === 'tell' ? runTell(brain, existing) : runAddStep(brain, existing, true)
+      return existing.kind === 'tell' ? runTell(brain, existing, false) : runAddStep(brain, existing, true)
     }
     if (existing) return { ok: true, command: existing }
     const space = deps.space(input.spaceId)
@@ -829,7 +826,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       if (!OPEN.has(task.status)) return { ok: false, refusal: 'task_closed' }
       const planned = planTell(input.tell, waitsOf(task.properties), { viewer: deps.viewer, waitId: input.waitId, message, now, holdReviews: deps.hasOpenSteps?.(task.id) ?? false })
       if (!planned) return { ok: false, refusal: 'unknown_wait', message: 'That ask is not open on the task any more.' }
-      return runTell(brain, save({ ...base, undoUntil: base.createdAt, telling: { ...planned, startId: randomUUID() } }))
+      return runTell(brain, save({ ...base, undoUntil: base.createdAt, telling: planned }), false)
     }
 
     if (input.kind === 'take') {
@@ -941,6 +938,8 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         const at = input.at && Number.isFinite(Date.parse(input.at)) ? new Date(input.at).toISOString() : null
         if (!at) return { ok: false, refusal: 'invalid', message: 'Name the time (at).' }
         if (Date.parse(at) <= deps.now()) return { ok: false, refusal: 'invalid', message: 'That time has passed: pick one still to come.' }
+        if (scheduleOf(task)?.paused) return { ok: false, refusal: 'invalid', message: 'Its schedule is paused: resume it first.' }
+        if (scheduleOf(task)?.at) return { ok: false, refusal: 'invalid', message: 'It has a next look already: change that one.' }
         const by = task.properties?.delegate ?? (await deps.agentsOf(deps.space(input.spaceId)!))[0]
         if (!by) return { ok: false, refusal: 'delegate_not_in_space', message: 'The space has no agent to look at it.' }
         await editTaskSchedule(brain, task.id, (schedule) => setWake(schedule, { at, by }), { text: `The owner set a next look for ${by}: ${at}.` })
@@ -1014,22 +1013,22 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
   /**
    * A tell carried out: the agent gets the text (the session that asked, else the task's newest, as long as one is open;
    * else a new session started with it), and only then the asks it answers come off. An open session that cannot take it
-   * now is never doubled by a second one. A start counts once its session exists: until then the command stays pending and
-   * the tick starts it again when the queue lost it (a restart). What is done is recorded, so nobody is told twice.
+   * now is never doubled by a second one. Said, or refused with nothing changed: a crash in between leaves the asks, and the
+   * tick (`resumed`) only finishes what was said, it never says it.
    */
-  const runTell = async (brain: Pick<EmlApi, 'get' | 'post'>, command: TaskCommand): Promise<Submitted> => {
+  const runTell = async (brain: Pick<EmlApi, 'get' | 'post'>, command: TaskCommand, resumed: boolean): Promise<Submitted> => {
     const telling = command.telling!
     let current = command
-    /** Nothing was said and nothing written: the same opId again tries once more. */
     const refused = (refusal: CommandRefusal, why: string): Submitted => {
       save({ ...current, state: 'failed', error: why })
       deps.log(`[commands] ${current.opId.slice(0, 8)} tell reached no session: ${why}`)
       return { ok: false, refusal, message: `The agent could not be told: ${why}. Nothing changed.` }
     }
     try {
-      if (current.continued?.how !== 'delivered' && !deps.sessionStarted?.(telling.startId)) {
-        const task = await taskOf(brain, current.taskId!)
-        if (!task || !OPEN.has(task.status)) return refused(task ? 'task_closed' : 'unknown_task', 'the task is closed')
+      if (!current.continued) {
+        if (resumed) return refused('not_delivered', 'the cockpit stopped before it was said')
+        const task = await brain.get(`/engram/${current.taskId}`) as BrainTask
+        if (!OPEN.has(task.status)) return refused('task_closed', 'the task is closed')
         // You decide and Try again answer one ask: answered meanwhile, there is nothing left to say.
         const open = waitsOf(task.properties)
         if (current.tell !== 'message' && !open.some((w) => telling.waits.some((r) => isWaitOf(w, r)))) return refused('unknown_wait', 'that ask is not open any more')
@@ -1038,17 +1037,16 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         let told: string | null = null
         for (const id of targets) {
           const how = await deps.say?.(id, telling.text) ?? 'gone'
-          if (how === 'busy') return refused('not_delivered', 'its session cannot take a message right now (it runs in a terminal or is being switched)')
+          if (how === 'busy') return refused('not_delivered', 'its session cannot take a message right now; write in its chat')
           if (how === 'delivered') { told = id; break }
         }
         if (told) current = save({ ...current, state: 'pending', continued: { sessionId: told, how: 'delivered' } })
         else {
-          if (deps.awaitsRunner?.(current.taskId!)) return refused('not_delivered', `${task.properties?.delegate ?? 'its agent'} is next in line for it and starts on its own; write once it has started`)
+          if (deps.requested?.(current.taskId!)) return refused('not_delivered', `${task.properties?.delegate ?? 'its agent'} is handed the task and starts on its own; write once it has started`)
           const prompt = `${telling.text}\n\nThis is task ${current.taskId} ("${nameOf(task)}"). Read it and its journal first (eml_get); no session was open on it. You work on it with its owner; it is not handed to you alone.`
-          const problem = deps.startBeside ? await deps.startBeside(current.spaceId, current.taskId!, prompt, telling.startId) : { refusal: 'not_delivered' as const, message: 'no session can be started here' }
-          if (problem) return refused(problem.refusal, problem.message)
-          current = save({ ...current, state: 'pending', continued: { sessionId: telling.startId, how: 'started' } })
-          if (!deps.sessionStarted?.(telling.startId)) return { ok: true, command: current }
+          const started = await deps.startBeside?.(current.spaceId, current.taskId!, prompt) ?? { refusal: 'not_delivered' as const, message: 'no session can be started here' }
+          if ('refusal' in started) return refused(started.refusal, started.message)
+          current = save({ ...current, state: 'pending', continued: { sessionId: started.sessionId, how: 'started' } })
         }
       }
       await trackWaits(brain, current.taskId!, (fresh) => {
@@ -1060,11 +1058,11 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         if (left.length === waits.length && written) return null
         return { ...(left.length === waits.length ? {} : waitsBody(left)), text: telling.said }
       })
-      deps.log(`[commands] ${current.opId.slice(0, 8)} tell ${current.tell}: task ${current.taskId!.slice(0, 8)} (${current.continued?.how ?? 'started'})`)
+      deps.log(`[commands] ${current.opId.slice(0, 8)} tell ${current.tell}: task ${current.taskId!.slice(0, 8)} (${current.continued?.how})`)
       return { ok: true, command: save({ ...current, state: 'applied' }) }
     } catch (err) {
       deps.log(`[commands] ${current.opId.slice(0, 8)} tell failed: ${(err as Error).message}`)
-      // Told already, or a session is starting with it: what is left is the tick's, and the page does not say it twice.
+      // Told already: what is left to write is the tick's, and the page does not say it twice.
       if (current.continued) return { ok: true, command: current }
       return refused('no_brain', `the task could not be read (${(err as Error).message})`)
     }
@@ -1082,8 +1080,9 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         const task = await brain.get(`/engram/${current.taskId}`, { with_relations: 'true' }) as BrainTaskWithRelations
         let made: string | undefined
         for (const r of retried ? (task.relations ?? []).filter((r) => r.relation === 'part_of' && r.target_id === task.id) : []) {
-          const step = await taskOf(brain, r.source_id)
-          if (step && OPEN.has(step.status) && step.properties?.display_title === title) { made = step.id; break }
+          // A read that fails ends the retry: only a step known not to be there is made.
+          const step = await brain.get(`/engram/${r.source_id}`).catch((err: { status?: number }) => { if (err.status === 404) return null; throw err }) as (BrainTask & { created_at?: string }) | null
+          if (step && OPEN.has(step.status) && step.properties?.display_title === title && Date.parse(step.created_at ?? '') >= Date.parse(current.createdAt)) { made = step.id; break }
         }
         made ??= (await brain.post('/engram/task', {
           title: slugOf(title), display_title: title, content: title, scope: task.scope, status: 'planned', parent_id: task.id, assignee_ids: ownersFor(task, deps.viewer ?? ownerOf(task) ?? ''),
@@ -1326,7 +1325,12 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         // A session's split or sort pending here is one that failed part-way: its retry resumes it, not the tick.
         for (const command of deps.store.commands().filter((c) => c.state === 'pending' && c.kind !== 'split' && c.kind !== 'sort' && Date.parse(c.undoUntil) < now)) {
           // A Done left pending (a crash, a brain that did not answer) goes on, unless a call carries it out right now.
-          if (command.kind === 'done' || command.kind === 'tell' || command.kind === 'add_step') await submit({ opId: command.opId, kind: command.kind, spaceId: command.spaceId })
+          if (command.kind === 'done' || command.kind === 'add_step') await submit({ opId: command.opId, kind: command.kind, spaceId: command.spaceId })
+          else if (command.kind === 'tell') {
+            const space = deps.space(command.spaceId)
+            const brain = space ? deps.brain(space) : null
+            if (brain) await once(command.opId, () => runTell(brain, command, true))
+          }
           else await apply(command)
         }
         await releaseTogether(now)

@@ -616,7 +616,7 @@ describe('the task board', () => {
     const review = { id: 'r', who: 'lasse', kind: 'review', why: 'Done' }, question = { id: 'q', who: 'lasse', kind: 'question', why: 'Which?' }
     const { board } = setup({ main: [mine('kept', { delegate: 'atlas', checkpoint: 'after', waits: [review] }), mine('told', { waits: [question] })], jobs: { kept: '2026-12-01T10:00:00.000Z' }, pending: () => [
       { ...at, kind: 'review', taskId: 'kept', keepCheck: true },
-      { ...at, opId: 'o2', kind: 'tell', taskId: 'told', telling: { waits: [{ id: 'q' }], text: 'x', said: 'x', startId: 's' } },
+      { ...at, opId: 'o2', kind: 'tell', taskId: 'told', telling: { waits: [{ id: 'q' }], text: 'x', said: 'x' } },
     ] })
     const model = await board.refresh()
     expect(model.inbox).toEqual([])

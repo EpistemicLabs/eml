@@ -1657,13 +1657,12 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
   const talking = (tasks: Parameters<typeof world>[0], open: string[], problem: Problem | null = null) => {
     const w = world(tasks)
     const told: Array<[string, string]> = [], started: Array<{ taskId: string; prompt: string; id: string }> = []
-    const state = { problem, started: true, busy: [] as string[], awaits: false, steps: false }
+    const state = { problem, busy: [] as string[], requested: false, steps: false }
     w.deps.sessionOpen = (id) => open.includes(id)
     w.deps.openSessionOn = () => open[0] ?? null
     w.deps.say = async (id, text) => { if (state.busy.includes(id)) return 'busy'; told.push([id, text]); return 'delivered' }
-    w.deps.startBeside = async (_space, taskId, prompt, id) => { if (state.problem) return state.problem; started.push({ taskId, prompt, id }); return null }
-    w.deps.sessionStarted = (id) => state.started && started.some((s) => s.id === id)
-    w.deps.awaitsRunner = () => state.awaits
+    w.deps.startBeside = async (_space, taskId, prompt) => { if (state.problem) return state.problem; const id = `new-${started.length}`; started.push({ taskId, prompt, id }); return { sessionId: id } }
+    w.deps.requested = () => state.requested
     w.deps.hasOpenSteps = () => state.steps
     return { ...w, told, started, state, tell: (how: 'decide' | 'again' | 'message', more: Record<string, unknown>) => w.commands.submit({ opId: 'op-t', kind: 'tell', spaceId: 'main', taskId: 't', tell: how, ...more }) }
   }
@@ -1711,43 +1710,29 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     expect(w.started).toHaveLength(1)
   })
 
-  it('an open session that cannot take it now is never doubled, and a task next in line for the runner neither', async () => {
+  it('an open session that cannot take it now is never doubled, and a task whose agent is to start on its own neither', async () => {
     const w = talking([owned('t', { waits: [QUESTION] }, 'active')], ['s2'])
     w.state.busy = ['s2']
     expect(await w.tell('decide', { waitId: 's2' })).toMatchObject({ ok: false, refusal: 'not_delivered' })
     const next = talking([owned('t', { delegate: 'atlas' })], [])
-    next.state.awaits = true
+    next.state.requested = true
     expect(await next.tell('message', { message: 'Hi' })).toMatchObject({ ok: false, refusal: 'not_delivered' })
     expect([...w.started, ...next.started, ...w.posts, ...next.posts]).toEqual([])
   })
 
-  it('a queued start counts only once its session is there: the asks stay until then, and the tick starts a lost one again', async () => {
-    const w = talking([owned('t', { waits: [REVIEW] }, 'active')], [])
-    w.state.started = false
-    expect(await w.tell('message', { message: 'Hi' })).toMatchObject({ ok: true, command: { state: 'pending' } })
-    expect(w.posts).toEqual([])
+  it('a tell the cockpit stopped before saying is never said later: the asks stay, and the same click says it', async () => {
+    const w = talking([owned('t', { waits: [QUESTION] }, 'active')], ['s2'])
+    await w.tell('decide', { waitId: 's2' })
+    const said = w.store.get('op-t')!
+    const { continued: _c, ...before } = said
+    w.store.put({ ...before, state: 'pending' }, w.clock.now)
+    w.byId.get('t')!.properties.waits = [QUESTION]
     w.later(1000)
     await w.commands.tick()
-    expect(new Set(w.started.map((s) => s.id)).size).toBe(1)
-    expect(w.started).toHaveLength(2)
-    w.state.started = true
-    await w.commands.tick()
-    expect(w.byId.get('t')!.properties.waits).toBeUndefined()
-    expect(w.store.get('op-t')!.state).toBe('applied')
-  })
-
-  it('a tell resumed after the task closed, or after its ask was answered, starts nothing', async () => {
-    for (const change of ['closed', 'answered'] as const) {
-      const w = talking([owned('t', { waits: [QUESTION] }, 'active')], [])
-      w.state.started = false
-      await w.tell('decide', { waitId: 's2' })
-      if (change === 'closed') w.byId.get('t')!.status = 'resolved'
-      else delete w.byId.get('t')!.properties.waits
-      w.later(1000)
-      await w.commands.tick()
-      expect(w.started).toHaveLength(1)
-      expect(w.store.get('op-t')!.state).toBe('failed')
-    }
+    expect(w.told).toHaveLength(1)
+    expect(w.byId.get('t')!.properties.waits).toEqual([QUESTION])
+    expect(await w.tell('decide', { waitId: 's2' })).toMatchObject({ ok: true })
+    expect(w.told).toHaveLength(2)
   })
 
   it('a message leaves a parked ask and a review held back where they are', async () => {
@@ -1807,7 +1792,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     w.deps.brain = (space) => { const b = get(space)!; return { ...b, post: async (path, body) => {
       if (mode === 'down') throw new Error('down')
       const made = await b.post(path, body as Record<string, unknown>) as { id: string }
-      if (path === '/engram/task' && mode === 'lost') { w.byId.get('t')!.relations = [{ relation: 'part_of', source_id: made.id, target_id: 't' }]; throw new Error('timeout') }
+      if (path === '/engram/task' && mode === 'lost') { Object.assign(w.byId.get(made.id)!, { created_at: new Date(w.clock.now).toISOString() }); w.byId.get('t')!.relations = [{ relation: 'part_of', source_id: made.id, target_id: 't' }]; throw new Error('timeout') }
       return made
     } } }
     const add = () => w.commands.submit({ opId: 'op-s', kind: 'add_step', spaceId: 'main', taskId: 't', title: 'Sign' })
@@ -1834,6 +1819,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     const set = (taskId: string, at: string) => w.commands.submit({ opId: `w-${taskId}-${at}`, kind: 'set_wake', spaceId: 'main', taskId, at })
     expect(await set('t', '2026-11-21T01:00:00Z')).toMatchObject({ ok: true })
     expect(await set('u', '2026-11-21T01:00:00Z')).toMatchObject({ ok: true })
+    expect(await set('u', '2026-11-22T01:00:00Z')).toMatchObject({ ok: false, refusal: 'invalid' })
     expect(await set('u', '2026-11-01T01:00:00Z')).toMatchObject({ ok: false, refusal: 'invalid' })
     expect(w.byId.get('t')!.properties.schedule).toMatchObject({ at: '2026-11-21T01:00:00.000Z', by: 'motti' })
     expect(w.byId.get('u')!.properties.schedule).toMatchObject({ by: 'atlas' })

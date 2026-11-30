@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // First: a host without a console sends its output to its log file from here on (log-file.ts).
+import { randomUUID } from 'node:crypto'
 import './log-file.js'
 import { timeLogLines } from './log-times.js'
 import { randomBytes } from 'node:crypto'
@@ -1152,25 +1153,28 @@ async function main() {
       return started.ok ? started.sessionId : null
     },
     // What the owner said on a task without an open session: a session of theirs beside it, no pane (as a goal check starts).
-    startBeside: async (spaceId, taskId, prompt, sessionId) => {
+    startBeside: async (spaceId, taskId, prompt) => {
       const space = spaces.get(spaceId)
       if (!space) return { refusal: 'not_delivered', message: 'its space is gone' }
-      if (ledger.has(sessionId) || spawns.list().some((r) => r.id === sessionId)) return null
       const task = await taskBrain(space)?.get(`/engram/${encodeURIComponent(taskId)}`).catch(() => null) as { title?: string | null; scope?: string; status?: string } | null | undefined
       if (!task) return { refusal: 'not_delivered', message: 'the task cannot be read' }
       if (task.status !== 'planned' && task.status !== 'active') return { refusal: 'task_closed', message: 'the task is closed' }
       const project = projectToRunIn(space, task.scope ?? '')
       if ('problem' in project) return { refusal: 'no_project', message: project.problem }
-      const request = spawns.add({ id: sessionId, projectId: project.projectId, prompt, title: (task.title ?? taskId).slice(0, 60), fromSessionId: null, origin: 'task', beside: true, taskId, ...(space.main ? {} : { spaceId: space.id }) })
-      return request.id === sessionId ? null : { refusal: 'not_delivered', message: 'a session is starting on it already' }
+      if (spawns.pendingFor(taskId)) return { refusal: 'not_delivered', message: 'a session is starting on it already' }
+      if (!startWorker.hasRoom()) return { refusal: 'not_delivered', message: 'too many sessions run at the moment; try again when one has ended' }
+      // Started here and now, not through the queue: what could not start is said to the page, and nothing starts later.
+      const request: SpawnRequest = { id: randomUUID(), projectId: project.projectId, prompt, title: (task.title ?? taskId).slice(0, 60), fromSessionId: null, origin: 'task', taskId, createdAt: new Date().toISOString(), ...(space.main ? {} : { spaceId: space.id }) }
+      ledger.expectOwn(request.id)
+      const problem = startWorker.start(request)
+      return problem ? { refusal: 'not_delivered', message: problem } : { sessionId: request.id }
     },
-    sessionStarted: (sessionId) => ledger.has(sessionId),
     say: async (sessionId, text) => {
       const outcome = await deliver({ target: sessionId, text, from: null, caller: 'session' })
-      return outcome === 'delivered' || outcome === 'resumed' ? 'delivered' : outcome === 'busy' || outcome === 'running' ? 'busy' : 'gone'
+      return outcome === 'delivered' || outcome === 'resumed' ? 'delivered' : outcome === 'unknown' ? 'gone' : 'busy'
     },
     openSessionOn: (taskId) => newestSessionOf(ledger.list().map((e) => ({ sessionId: e.sessionId, taskId: e.taskId, createdAt: e.createdAt, archived: Boolean(e.archivedAt) })), taskId)?.sessionId ?? null,
-    awaitsRunner: (taskId) => taskBoard.awaitsRunner(taskId),
+    requested: (taskId) => taskBoard.requested(taskId),
     hasOpenSteps: (taskId) => (taskBoard.stepsOf(taskId)?.open ?? 0) > 0,
     // End schedule: the task's record here ends with its schedule (application/end-task-record.ts).
     endRecord: (_spaceId, taskId) => endTaskRecord(jobStore, taskId, Date.now(), onGrantEnd),

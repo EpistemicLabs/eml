@@ -188,8 +188,6 @@ function AppContentInner() {
     const onSpawns = (requests: SpawnRequest[]) => {
       for (const request of requests) {
         // A session's worker, a job's run and a background task run stay on the host and show in the sidebar, unless they asked for a pane.
-        // One started beside its task shows in the task's panel.
-        if (request.beside) continue;
         if ((request.fromSessionId || request.origin === 'job' || request.origin === 'runner') && !request.open) continue;
         // The host starts the worker in the chat, or says why it could not: no terminal to fall back to.
         void api.claimSpawn(request.id).then(async (response) => {

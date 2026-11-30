@@ -110,8 +110,6 @@ export function useTurnStore(): Snapshot {
  */
 /** A worker-session request from a running session (host spawn-queue.ts). */
 export type SpawnRequest = {
-  /** Started beside its task by the host: no pane. */
-  beside?: boolean;
   id: string;
   projectId: string;
   prompt: string;

@@ -72,6 +72,8 @@ export interface BoardTask {
   turn: Turn | null
   /** Where Now shows it instead of Needs you: nobody started it, or nobody is on it (domain/task-turn.ts placeOf). */
   place?: Place
+  /** Its delegation has an open request: the runner is to start its delegate. */
+  requested?: true
   group?: TurnGroup
   reason?: NobodyReason
   /**
@@ -736,6 +738,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
           updatedAt: row.updated_at ?? null,
           ...(facts.owner ? { owner: facts.owner } : {}),
           ...(facts.delegate ? { delegate: facts.delegate } : {}),
+          ...(facts.requested ? { requested: true as const } : {}),
           ...(facts.checkpoint ? { checkpoint: facts.checkpoint } : {}),
           ...(facts.priority ? { priority: facts.priority } : {}),
           ...(facts.due ? { due: facts.due } : {}),
@@ -973,10 +976,10 @@ export function createTaskBoard(deps: TaskBoardDeps) {
       return steps ? { open: steps.open.length, covered: steps.covered } : null
     },
 
-    /** The runner is to start the task's delegate (next in line, or waiting for a step or a slot), from the last board. */
-    awaitsRunner(taskId: string): boolean {
+    /** The task's delegation has an open request, from the last board; true while that does not say (not built yet, or without the task). */
+    requested(taskId: string): boolean {
       const task = current?.tasks.find((t) => t.id === taskId)
-      return task?.turn === 'agent_scheduled' && (task.group === 'runner' || task.group === 'blocked')
+      return task ? task.requested === true : true
     },
 
     /** Whether the task is handed to an agent (it names a delegate), from the last board; null when it holds no such task. */

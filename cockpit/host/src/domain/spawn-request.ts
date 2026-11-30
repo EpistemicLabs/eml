@@ -38,8 +38,6 @@ export interface SpawnRequest {
    * the user's own on a task, started from the page (a task row, Advance task).
    */
   origin?: 'job' | 'runner' | 'split' | 'task'
-  /** A session of the user's own beside its task (the panel's message box): the host starts it and no page opens a pane. */
-  beside?: true
   /** The desk the page should open the pane on (a page id; the page falls back to the active desk). */
   deskId?: string
   /** The brain task the session works on from its first hook (task system). */
@@ -61,11 +59,6 @@ export function launchesUnattended(session: { worker: boolean; initialPrompt: bo
 /** The user's own session that the host still starts (a split, a session on a task): it opens in chat when chat is their view. */
 export function ownStart(request: Pick<SpawnRequest, 'origin'>): boolean {
   return request.origin === 'split' || request.origin === 'task'
-}
-
-/** The host starts it by itself: unattended, or the user's own beside its task. */
-export function startsOnHost(request: Pick<SpawnRequest, 'fromSessionId' | 'origin' | 'beside'>): boolean {
-  return request.beside === true || unattended(request)
 }
 
 export function unattended(request: Pick<SpawnRequest, 'fromSessionId' | 'origin'>): boolean {
