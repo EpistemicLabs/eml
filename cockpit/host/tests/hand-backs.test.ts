@@ -97,7 +97,7 @@ describe('a step\'s turn', () => {
     const w = world()
     await w.end(w.call())
     await w.end(w.call())
-    expect(w.notes(w.parent)).toEqual([expect.stringMatching(/^From step task-2 \(.+\): The 5 links work again\. \[hand-back /)])
+    expect(w.notes(w.parent)).toEqual([expect.stringMatching(/^From step task-2 \(.+\): Links repaired\. \[hand-back \w+\]\n- Fact: The 5 links work again\.$/)])
     await w.hb.tick()
     expect(w.sent).toEqual([])
     await w.later(6)

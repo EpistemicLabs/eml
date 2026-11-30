@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { batchMessage, DEFAULT_SETTINGS, journalLine, planOf, ridingAlong, settingsOf, urgencyOf, type HandBack, type ParentFacts } from '../src/domain/hand-back.js'
+import { batchMessage, DEFAULT_SETTINGS, journalEntry, planOf, ridingAlong, settingsOf, urgencyOf, type HandBack, type ParentFacts } from '../src/domain/hand-back.js'
 import { deriveTurn, handoffBlock, MAIN_TASK, missingOf, readEndTurn, type TurnContext } from '../src/domain/turn-end.js'
 import { parseHandoff } from '../src/domain/handoff.js'
 import { newestSessionOf } from '../src/domain/own-session.js'
@@ -98,6 +98,7 @@ describe('what the main task reads', () => {
     const text = batchMessage({ rows: [row(), row({ id: 'h2', urgency: 'blocking', items: question.for_parent })], replyTo: () => 'eml-12345678', openAsk: 'Send it?' })
     expect(text).toMatch(/not from your user/)
     expect(text).toMatch(/can arrive twice/)
+    expect(text).toContain('- Question (the step waits on your answer): ')
     expect(text).toContain('To answer, send a message to the step\'s session: eml-12345678')
     expect(text.indexOf('h2')).toBeLessThan(text.indexOf('hand-back h1'))
     expect(text).toContain('You had asked your user this, and they have not answered: "Send it?"')
@@ -108,8 +109,20 @@ describe('what the main task reads', () => {
     expect(text).toContain('check its goal')
     expect(text).toContain('answer with a note on the step\'s task (s)')
   })
-  it('its journal line names the step and the row', () => {
-    expect(journalLine(row({ items: [...row().items, { kind: 'proposal', text: 'b' }] }))).toBe('From step Repair links (s): The links work again. (+1 more) [hand-back h1]')
+  it('its journal entry is the step\'s result in one line, with every point below it', () => {
+    expect(journalEntry(row())).toBe('From step Repair links (s): Repaired. [hand-back h1]\n- Fact: The links work again.')
+    expect(journalEntry(row({ trigger: 'closed', result: 'All\nrepaired.', items: [] }))).toBe('From step Repair links (s): closed: All repaired. [hand-back h1]')
+    expect(journalEntry(row({ result: 'x'.repeat(600), items: [] }))).toContain(`: ${'x'.repeat(499)}… [hand-back h1]`)
+  })
+  it('its journal entry keeps each point\'s kind, ref and wait', () => {
+    const items: HandBack['items'] = [...row().items, { kind: 'proposal', text: 'Rewrite the mail.', ref: 'draft-2' }, { kind: 'open_point', text: 'b' }, ...question.for_parent]
+    expect(journalEntry(row({ trigger: 'failed', items }))).toBe([
+      'From step Repair links (s): failed: Repaired. [hand-back h1]',
+      '- Fact: The links work again.',
+      '- Proposal: Rewrite the mail. (draft-2)',
+      '- Open point: b',
+      '- Question (the step waits on an answer): Rewrite the mail?',
+    ].join('\n'))
   })
 })
 

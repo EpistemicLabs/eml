@@ -3,7 +3,7 @@ import type { ForParent, ForParentKind } from './turn-end.js'
 
 /**
  * A hand-back: what a step (a part_of sub-task) has for its main task. It is stored once, with the main task it is for,
- * and everything else is policy over that row: its line in the main task's journal, the quiet card in the main task's
+ * and everything else is policy over that row: its entry in the main task's journal, the quiet card in the main task's
  * chat, when it reaches the main task's session, and when it is delivered again.
  *
  *   pending    nobody has it yet
@@ -11,7 +11,7 @@ import type { ForParent, ForParentKind } from './turn-end.js'
  *   delivered  a session of the main task got it
  *   acked      that session ended a turn since, or the owner dismissed the card
  *   orphaned   nobody will get it: the main task closed, it is another member's, or it was delivered MAX_ATTEMPTS times
- *              without a turn's end. Its line stays in the journal.
+ *              without a turn's end. Its entry stays in the journal.
  *
  * Delivery is at least once: a session that dies before its turn ends gives its rows back, so the same hand-back can
  * arrive twice, and the message says so.
@@ -39,7 +39,7 @@ export interface HandBack {
   /** With this close no step of the main task is open any more, and one was done: its agent checks the goal. */
   lastStep: boolean
   createdAt: string
-  /** Its line is in the main task's journal. */
+  /** Its entry is in the main task's journal. */
   journaledAt: string | null
   state: HandBackState
   /** Since when it is held back because the owner is in the chat: the limits count from here. */
@@ -120,11 +120,13 @@ const flat = (text: string, max = 200) => {
 /** A hand-back in one line: its first item, else the step's result. */
 export const headline = (row: Pick<HandBack, 'items' | 'result'>): string => flat(row.items[0]?.text ?? row.result)
 
-/** Its one line in the main task's journal. The id makes a retried write recognisable. */
-export function journalLine(row: HandBack): string {
+/** Its entry in the main task's journal: the step's result, then every point. The id makes a retried write recognisable. */
+export function journalEntry(row: HandBack): string {
   const what = row.trigger === 'closed' ? 'closed: ' : row.trigger === 'failed' ? 'failed: ' : ''
-  const more = row.items.length > 1 ? ` (+${row.items.length - 1} more)` : ''
-  return `From step ${row.stepName} (${row.stepId}): ${what}${headline(row)}${more} [hand-back ${row.id}]`
+  return [
+    `From step ${row.stepName} (${row.stepId}): ${what}${flat(row.result, 500)} [hand-back ${row.id}]`,
+    ...row.items.map((i) => itemLine(i, 'the step waits on an answer')),
+  ].join('\n')
 }
 
 // ── When it goes out ─────────────────────────────────────────────────────────
@@ -172,8 +174,8 @@ export function planOf(rows: readonly HandBack[], facts: ParentFacts, settings: 
 
 const KIND: Record<ForParentKind, string> = { fact: 'Fact', proposal: 'Proposal', open_point: 'Open point', question: 'Question' }
 
-const itemLine = (item: ForParent) =>
-  `- ${KIND[item.kind]}${item.blocks_me ? ' (the step waits on your answer)' : ''}: ${flat(item.text)}${item.ref ? ` (${flat(item.ref)})` : ''}`
+const itemLine = (item: ForParent, waits = 'the step waits on your answer') =>
+  `- ${KIND[item.kind]}${item.blocks_me ? ` (${waits})` : ''}: ${flat(item.text)}${item.ref ? ` (${flat(item.ref)})` : ''}`
 
 /** One row as its lines: the step, what happened, its items, and how to answer. */
 function block(row: HandBack, replyTo: string | null): string {
@@ -182,7 +184,7 @@ function block(row: HandBack, replyTo: string | null): string {
   return [
     `Step "${row.stepName}" (${row.stepId}) · ${what} · hand-back ${row.id}`,
     `Result: ${flat(row.result, 500)}`,
-    ...row.items.map(itemLine),
+    ...row.items.map((i) => itemLine(i)),
     ...(asks ? [replyTo ? `To answer, send a message to the step's session: ${replyTo}` : `Its session cannot be messaged: answer with a note on the step's task (${row.stepId}).`] : []),
   ].join('\n')
 }
