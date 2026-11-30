@@ -111,8 +111,6 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
     .sort((a, b) => SESSION_ORDER[stateOf(a.id)] - SESSION_ORDER[stateOf(b.id)] || String(b.lastActivity ?? '').localeCompare(String(a.lastActivity ?? '')));
   const remote = (task.runs ?? []).filter((r) => !r.here && !task.sessionIds.includes(r.id));
   const [pick, setPick] = useState<string | null>(sessionId ?? null);
-  // A row opened, also the same one again, opens the session that asked there: its answer goes to it.
-  useEffect(() => { setPick(sessionId ?? null); }, [sessionId, openedAt]);
   const [showEarlier, setShowEarlier] = useState(false);
   const earlier = task.earlierRuns ?? [];
   // An earlier session of this cockpit opens its chat again; it is put away, so it is not among the open ones.
@@ -159,6 +157,8 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   // the chat; then the line says where the answer belongs.
   const shownAsk = ask ? askKey(ask.item) : null;
   const askSession = ask?.item.sessionId;
+  // What was opened, also the same row again, shows its session, else the one that asks: the answer goes to it.
+  useEffect(() => { setPick(sessionId ?? askSession ?? null); }, [sessionId, openedAt]); // the ask may change later: the effect below
   const lastShown = useRef({ ask: shownAsk, openedAt });
   useEffect(() => {
     const before = lastShown.current;
@@ -170,8 +170,12 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   const otherChat = Boolean(askSession && current && askSession !== current.id && own.some((s) => s.id === askSession));
   // An earlier session is only looked at: the text stays for a new one.
   const openNow = own.some((s) => s.id === current?.id) ? current!.id : null;
+  // A chat that is on screen already does not read a draft again: one looked at as an earlier session keeps its own.
+  const viewed = useRef<string | null>(null);
+  if (current && !openNow) viewed.current = current.id;
+  else if (current && viewed.current !== current.id) viewed.current = null;
   // What was written before there was a session goes into its chat, as long as that holds no text of its own.
-  useMemo(() => { if (openNow && !closed) passDraft(task.id, openNow); }, [openNow, closed, task.id]);
+  useMemo(() => { if (openNow && !closed && viewed.current !== openNow) passDraft(task.id, openNow); }, [openNow, closed, task.id]);
   const onDesk = current ? desk.nameOf(current.id) : null;
   const held = hasOpenSteps(task);
   // What the host would refuse at the click is not offered to click: open steps, and ending someone else's routine.
@@ -352,7 +356,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
                 return (
                   <li key={r.id}>
                     {opens ? (
-                      <button type="button" aria-pressed={current?.id === r.id} onClick={() => setPick(r.id)}
+                      <button type="button" aria-pressed={current?.id === r.id} title={current?.id === r.id ? 'Back to the task' : undefined} onClick={() => setPick(current?.id === r.id ? null : r.id)}
                         className={cn('w-full truncate rounded-md px-2 py-1 text-left text-muted-foreground hover:bg-muted aria-pressed:bg-muted aria-pressed:text-foreground', FOCUS)}>{line}</button>
                     ) : (
                       <span className="block truncate px-2 py-1 text-muted-foreground">{line}{r.here ? '' : ` · on ${agentName(r.member)}'s cockpit`}</span>

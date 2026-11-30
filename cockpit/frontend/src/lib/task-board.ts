@@ -503,6 +503,8 @@ export const addStep = (task: Pick<BoardTask, 'id' | 'spaceId'>, title: string, 
   post(`/api/v1/tasks/${encodeURIComponent(task.id)}/add-step`, { opId, spaceId: task.spaceId, title });
 /** The longest name a person gives a task here (host task-commands.ts TASK_NAME_MAX). */
 export const TASK_NAME_MAX = 80;
+/** The longest goal a hand-over sets (host task-commands.ts TASK_GOAL_MAX). */
+export const TASK_GOAL_MAX = 500;
 
 /** The decisions and notes bound to a task: they close with it, except those the owner keeps. */
 export async function fetchBound(task: Pick<BoardTask, 'id' | 'spaceId'>, signal?: AbortSignal): Promise<ReopenItem[]> {

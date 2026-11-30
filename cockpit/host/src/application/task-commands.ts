@@ -402,6 +402,8 @@ const asHandOverTask = (t: BrainTask): HandOverTask => ({
 
 /** The longest name a person gives a task here (its display_title). */
 export const TASK_NAME_MAX = 80
+/** The longest goal a hand-over sets. */
+export const TASK_GOAL_MAX = 500
 /** A step's anchor from its name: kebab, "step" when nothing of it is left. */
 const slugOf = (title: string) => title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'step'
 

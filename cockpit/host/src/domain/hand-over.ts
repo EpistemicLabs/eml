@@ -139,7 +139,7 @@ export function planHandOver(task: HandOverTask, req: HandOverRequest, ctx: Hand
   // Asked for without a desk when there is no own session (it was put away since the page looked): the page offers one.
   if (req.mode === 'together' && !req.desk && !ctx.ownSession) return { ok: false, refusal: 'no_session' }
   // The agent works on it alone: only a task with a name and a goal is handed over (decision session-kind-follows-task-delegate).
-  const given: { goal?: string; displayTitle?: string } = req.mode === 'together' ? {} : { ...(req.goal?.trim() && !task.goal?.trim() ? { goal: req.goal.trim() } : {}), ...(req.name?.trim() && !readyToDelegate({ ...task, goal: 'x' }) ? { displayTitle: req.name.trim() } : {}) }
+  const given: { goal?: string; displayTitle?: string } = req.mode === 'together' ? {} : { ...(req.goal?.trim() && !task.goal?.trim() ? { goal: req.goal.trim() } : {}), ...(req.name?.trim() && !hasName(task) ? { displayTitle: req.name.trim() } : {}) }
   if (req.mode !== 'together' && !readyToDelegate({ ...task, ...given })) return { ok: false, refusal: 'not_ready' }
 
   // Only what the task lacks: a goal or a name it has is not rewritten here.
@@ -201,8 +201,12 @@ export function planHandOver(task: HandOverTask, req: HandOverRequest, ctx: Hand
 
 /** A task can be handed to an agent alone: it has a goal and a name (not the placeholder a session's task starts with). */
 export function readyToDelegate(task: Pick<HandOverTask, 'title' | 'displayTitle' | 'goal'>): boolean {
-  const named = Boolean(task.displayTitle?.trim()) || !PLACEHOLDER_TITLE.test(task.title ?? '')
-  return Boolean(task.goal?.trim()) && named
+  return Boolean(task.goal?.trim()) && hasName(task)
+}
+
+/** The task has a name of its own, not the placeholder a session's task starts with. */
+function hasName(task: Pick<HandOverTask, 'title' | 'displayTitle'>): boolean {
+  return Boolean(task.displayTitle?.trim()) || !PLACEHOLDER_TITLE.test(task.title ?? '')
 }
 
 /**

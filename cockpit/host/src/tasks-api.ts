@@ -1,7 +1,7 @@
 import type * as http from 'node:http'
 import { randomUUID } from 'node:crypto'
 import type { TaskBoard } from './application/task-board.js'
-import { NO_PROJECT, SCHEDULE_ON, TASK_NAME_MAX, TELL_HOWS, type CommandInput, type CommandRefusal, type Submitted, type TaskCommands } from './application/task-commands.js'
+import { NO_PROJECT, SCHEDULE_ON, TASK_GOAL_MAX, TASK_NAME_MAX, TELL_HOWS, type CommandInput, type CommandRefusal, type Submitted, type TaskCommands } from './application/task-commands.js'
 import type { SplitBrief } from './application/split-brief.js'
 import type { SplitAnswer, SplitSession } from './application/split-session.js'
 import type { SortSession } from './application/sort-session.js'
@@ -439,6 +439,7 @@ export async function handleTasksApi(
         // One time (at) becomes the task's wake-up, a repeat rule (cron) one of its repeating times (domain/hand-over.ts).
         const spec = readScheduleSpec(body.schedule, deps.now?.() ?? Date.now(), JOB_LIMITS)
         if (spec && 'error' in spec) { refuse(json, res, 'invalid', `schedule: ${spec.error}`); return true }
+        if ((str(body.goal)?.length ?? 0) > TASK_GOAL_MAX) { refuse(json, res, 'invalid', `goal has at most ${TASK_GOAL_MAX} characters`); return true }
         if ((str(body.name)?.length ?? 0) > TASK_NAME_MAX) { refuse(json, res, 'invalid', `name has at most ${TASK_NAME_MAX} characters`); return true }
         input = { ...base, kind: 'hand_over', taskId, handOver: { mode, delegate, checkpoint: str(body.checkpoint), schedule: spec, desk: str(body.desk), ...(body.fresh === true ? { fresh: true } : {}), ...(str(body.goal) ? { goal: str(body.goal) } : {}), ...(str(body.name) ? { name: str(body.name) } : {}) } }
       } else if (verb === 'review' || verb === 'approve' || verb === 'close' || verb === 'end-schedule') {

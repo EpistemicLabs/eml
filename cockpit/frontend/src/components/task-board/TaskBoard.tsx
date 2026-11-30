@@ -138,8 +138,9 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
   }, [refetch, say]);
 
   // A close that is asked first which decisions and notes tied to the task stay valid.
-  const [keeping, setKeeping] = useState<{ taskId: string; close: (kept: Keep) => Promise<CommandAnswer>; done: string } | null>(null);
-  /** A close: the host refuses one with something tied to the task, and then the sheet asks and closes with the answer. */
+  // Several tasks can be closing: their sheets come one after the other, the first one first.
+  const [keepQueue, setKeepQueue] = useState<Array<{ taskId: string; close: (kept: Keep) => Promise<CommandAnswer>; done: string }>>([]);
+  const keeping = keepQueue[0] ?? null;
   const actingNow = useRef(new Set<string>());
   const [acting, setActing] = useState<ReadonlySet<string>>(() => new Set());
   /** One action at a time on a task, from the click until the board shows it. */
@@ -150,9 +151,10 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
     show();
     try { await work(); } finally { actingNow.current.delete(taskId); show(); }
   }, []);
+  /** A close: the host refuses one with something tied to the task, and then the sheet asks and closes with the answer. */
   const closing = useCallback(async (t: BoardTask, close: (kept?: Keep) => Promise<CommandAnswer>, done: string) => {
     const answer = await close();
-    if (!answer.ok && answer.code === 'bound_items') { setKeeping({ taskId: t.id, close, done }); return; }
+    if (!answer.ok && answer.code === 'bound_items') { setKeepQueue((q) => [...q, { taskId: t.id, close, done }]); return; }
     await answered(answer, done);
   }, [answered]);
   const endTaskSchedule = useCallback((t: BoardTask) => closing(t, (k) => endSchedule(t, k), 'Schedule ended, task closed.'), [closing]);
@@ -332,7 +334,7 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
   };
   const confirmKeep = async (kept: Keep) => {
     if (!keeping) return;
-    setKeeping(null);
+    setKeepQueue((q) => q.slice(1));
     await oneAtATime(keeping.taskId, async () => answered(await keeping.close(kept), keeping.done));
   };
   const keepTask = keeping ? byId.get(keeping.taskId) : undefined;
@@ -438,7 +440,7 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
           onSubmit={(input, desk) => void submitHandOver(dialogTask, input, desk)}
         />
       )}
-      {keeping && keepTask && <KeepDialog task={keepTask} onClose={() => setKeeping(null)} onConfirm={(kept) => void confirmKeep(kept)} />}
+      {keeping && keepTask && <KeepDialog key={keeping.taskId} task={keepTask} onClose={() => setKeepQueue((q) => q.slice(1))} onConfirm={(kept) => void confirmKeep(kept)} />}
       <Toast message={toast} onDone={(id) => setToast((t) => (t?.id === id ? null : t))} />
     </div>
   );

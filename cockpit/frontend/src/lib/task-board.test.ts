@@ -686,7 +686,7 @@ describe('the panel\'s bar (panelBar)', () => {
     }
   });
 
-  it('says what Approve does: closes, keeps the check, approves the run, or asks first (cases 5, 6, 7, 9)', () => {
+  it('says what Approve does: closes, keeps the check, approves the run, or asks first', () => {
     const review = item({ kind: 'review' });
     expect(bar({}, review).effect).toBe('Closes the task as done. You can undo for a few seconds.');
     expect(bar({}, review, { others: 1 }).effect).toBe('Closes the task as done. You can undo for a few seconds. Its 1 other open ask to you ends with it.');
@@ -696,12 +696,12 @@ describe('the panel\'s bar (panelBar)', () => {
     expect(bar({ steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working' }] } }, review).main).toBeNull();
   });
 
-  it('a reminder of their own clears without telling anyone (case 4), and an older host still offers Start', () => {
+  it('a reminder of their own clears without telling anyone, and an older host still offers Start', () => {
     expect(bar({}, item({ kind: 'do' })).effect).toBe('Clears the reminder. No agent is on this task, so it stays with you.');
     expect(bar({ status: 'planned' }, null).label).toBe('Start');
   });
 
-  it('reads the row it was opened from, then its session\'s, then the first live one (case 17)', () => {
+  it('reads the row it was opened from, then its session\'s, then the first live one', () => {
     const rows = [item({ waitId: 'a', sessionId: 's1' }).item, item({ waitId: 'b', sessionId: 's2' }).item], parked = [item({ waitId: 'c', sessionId: 's3' }).item];
     const own = (opened?: object) => { const o = ownItem(task({ id: 't', turn: 'needs_you' }), { inbox: rows, snoozed: parked }, opened); return [o?.item.waitId, o?.parked]; };
     expect(own({ ask: 'c' })).toEqual(['c', true]);
