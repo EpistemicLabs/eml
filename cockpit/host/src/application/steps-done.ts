@@ -19,7 +19,8 @@ import { waitsBody, waitsOf, withoutReviewsOn, type Wait } from '../domain/task-
  * says so once, for whoever checks back, and that close has its answer. A review held back until then shows by itself,
  * a parked one when its date comes.
  * While the main task's agent gets the last step's hand-back (application/hand-backs.ts), it checks the goal itself and
- * nobody is asked: that holds for a main task with an open session or a delegate. The rest are asked as above.
+ * nobody is asked. The owner is, when the hand-back does not arrive, or when the session that only checks the goal of a
+ * main task without an agent ended its turn and asked nothing.
  * A close that leaves only dropped steps brings nothing back.
  *
  * Derived from the brain alone, so a restart neither loses nor repeats it: a main task qualifies when it is active,
@@ -49,7 +50,7 @@ interface Listed {
   properties?: { assignee_ids?: string[] }
 }
 
-type Task = WaitTask & { properties?: { assignee_ids?: string[]; delegate?: string; schedule?: ScheduleFields | null } }
+type Task = WaitTask & { properties?: { assignee_ids?: string[]; schedule?: ScheduleFields | null } }
 type Step = Pick<WaitTask, 'status' | 'entries'> & { updated_at?: string }
 type Entry = NonNullable<WaitTask['entries']>[number]
 
@@ -90,8 +91,11 @@ export function answeredSince(task: Pick<WaitTask, 'entries'>, owner: string, cl
   return false
 }
 
-/** Whether the main task's agent has the close: it got the hand-back (yes), it is on its way (for_now), or nobody gets it (no). */
-export type TakesOver = 'yes' | 'for_now' | 'no'
+/**
+ * Whether the main task's agent has the close: it got the hand-back (yes), it is on its way (for_now),
+ * it got it and nobody looks after it, so the owner is asked unless it did (unless_asked), or nobody gets it (no).
+ */
+export type TakesOver = 'yes' | 'for_now' | 'unless_asked' | 'no'
 
 export interface StepsDoneDeps {
   /** This cockpit's member. */
@@ -101,7 +105,7 @@ export interface StepsDoneDeps {
   /** What this cockpit's record says of the task's schedule (domain/task-schedule.ts). */
   scheduleFacts(taskId: string): ScheduleFacts
   /** The main task's agent gets the last step's hand-back and checks the goal (application/hand-backs.ts): nobody is asked. */
-  takesOver?(spaceId: string, parentId: string, closedAt: string, delegate: string | undefined): TakesOver
+  takesOver?(spaceId: string, parentId: string, closedAt: string): TakesOver
   now(): number
   log(line: string): void
 }
@@ -185,9 +189,11 @@ export function createStepsDone(deps: StepsDoneDeps): StepsDone {
       answered = !closed.done || answeredSince(task, owner, closed.at)
       if (answered) return null
       // Not answered: should the hand-back not reach the agent after all, a later tick asks.
-      const taken = deps.takesOver?.(space.id, parentId, closed.at, task.properties?.delegate) ?? 'no'
+      const taken = deps.takesOver?.(space.id, parentId, closed.at) ?? 'no'
       answered = taken === 'yes'
-      if (taken !== 'no') return null
+      // Its question waits on the owner: that is asking them.
+      const asked = waitsOf(task.properties).some((w) => w.who === owner && (w.since ?? '') >= closed.at)
+      if (taken === 'yes' || taken === 'for_now' || (taken === 'unless_asked' && asked)) return null
       leftToCheck = runComingAt(task.properties?.schedule, deps.scheduleFacts(parentId), now, JOB_LIMITS.lateLimitMs) !== null
       if (leftToCheck) return { text: LEFT_TO_CHECK }
       const waits = waitsOf(task.properties)

@@ -55,6 +55,8 @@ export interface HandBack {
   dismissed?: boolean
   /** The step's question went to its owner, because nobody answers it. */
   askedOwner?: boolean
+  /** Its session was started on a main task without an agent: it only checks the goal. */
+  goalOnly?: boolean
 }
 
 /** How the thresholds are named in hand-backs.json, under settings (all in seconds). */
@@ -199,9 +201,14 @@ export interface BatchText {
   replyTo(row: HandBack): string | null
   /** What the session had asked the user and got no answer to: the turn's end replaces it, so it asks again. */
   openAsk?: string | null
+  /** The main task has no agent: its session only checks the goal. */
+  goalOnly?: boolean
 }
 
 const GOAL = 'No step of your task is open any more: check its goal now and end your turn with what you found (a review when it is reached).'
+
+/** How far a session goes that the cockpit started on a main task without an agent. */
+const GOAL_ONLY = 'This task has no agent, and you do not become it: never set its delegate. You only check the goal. Reached: ask its owner for the review. Something missing that an agent can do: add one step for it (eml_create_task with parent_id, checkpoint after and delegate), say in your result what it is, and stop. Otherwise ask the owner. Read whatever you need, but change, send, publish and start nothing else.'
 
 /** The message that starts a turn of its own. */
 export function batchMessage(batch: BatchText): string {
@@ -209,6 +216,7 @@ export function batchMessage(batch: BatchText): string {
     `[Hand-back from ${new Set(batch.rows.map((r) => r.stepId)).size === 1 ? 'a step' : 'steps'} of your task, not from your user. ${TERMS}]`,
     blocks(batch.rows, batch.replyTo),
     ...(batch.rows.some((r) => r.lastStep) ? [GOAL] : []),
+    ...(batch.goalOnly ? [GOAL_ONLY] : []),
     ...(batch.openAsk ? [`You had asked your user this, and they have not answered: "${flat(batch.openAsk, 300)}". If it still stands, ask it again when you end this turn (updated by the above); otherwise it is gone.`] : []),
   ].join('\n\n')
 }

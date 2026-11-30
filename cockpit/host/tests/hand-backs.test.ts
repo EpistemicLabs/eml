@@ -325,7 +325,7 @@ describe('a step that closes', () => {
     expect(w.rows()[0]).toMatchObject({ urgency: 'normal', result: 'Dropped: All good.', lastStep: false })
   })
 
-  const done = (w: ReturnType<typeof world>) => createStepsDone({ me: 'lasse', working: () => false, scheduleFacts: () => ({}), now: () => w.state.now, log: () => {}, takesOver: (s, p, at, d) => w.hb.takesOver(s, p, at, d) })
+  const done = (w: ReturnType<typeof world>) => createStepsDone({ me: 'lasse', working: () => false, scheduleFacts: () => ({}), now: () => w.state.now, log: () => {}, takesOver: (s, p, at) => w.hb.takesOver(s, p, at) })
   const waits = (w: ReturnType<typeof world>) => (w.read(w.parent).properties.waits ?? []).map((x: { id: string }) => x.id)
 
   it('the owner is not asked All steps done while the agent gets it, and is when it never arrives', async () => {
@@ -350,13 +350,74 @@ describe('a step that closes', () => {
     await done(w).check(w.space, w.brain as never)
     expect(waits(w)).toEqual([])
   })
-  it('a main task without a delegate and a session is still the owner\'s', async () => {
-    const w = world({ session: false })
-    w.close(w.a)
-    await w.check()
-    await w.later(6)
-    await done(w).check(w.space, w.brain as never)
-    expect([waits(w), w.started]).toEqual([['steps-done'], []])
+  describe('without a delegate and a session', () => {
+    const closed = async () => {
+      const w = world({ session: false })
+      w.close(w.a)
+      await w.check()
+      await w.later(6)
+      return { w, steps: done(w), id: w.rows()[0].deliveredTo! }
+    }
+    it('starts one session that only checks the goal, and asks the owner nothing meanwhile', async () => {
+      const { w, steps } = await closed()
+      await w.later(61)
+      await steps.check(w.space, w.brain as never)
+      expect([w.started.length, waits(w)]).toEqual([1, []])
+      expect(w.started[0]).toContain('check its goal')
+      expect(w.started[0]).toContain('you do not become it')
+      expect(w.read(w.parent).properties.delegate).toBeUndefined()
+    })
+    it('asks the owner when that session said nothing, but not beside its question or while its turn is routed', async () => {
+      const { w, steps, id } = await closed()
+      w.hb.sessionTurnEnded(id, 'success')
+      w.state.running.add(id)
+      await steps.check(w.space, w.brain as never)
+      expect(waits(w)).toEqual([])
+      w.state.running.clear()
+      w.run('task.track', { id: w.parent, waits: [{ id, who: 'lasse', kind: 'question', why: 'Which one?', since: new Date(w.state.now).toISOString() }] })
+      await steps.check(w.space, w.brain as never)
+      expect(waits(w)).toEqual([id])
+      w.run('task.track', { id: w.parent, waits: null })
+      await steps.check(w.space, w.brain as never)
+      expect(waits(w)).toEqual(['steps-done'])
+    })
+    it('a step it added keeps the owner out of it, and its close goes to the same session with the same limits', async () => {
+      const { w, steps, id } = await closed()
+      w.hb.sessionTurnEnded(id, 'success')
+      const b = w.step(w.parent)
+      await steps.check(w.space, w.brain as never)
+      expect(waits(w)).toEqual([])
+      w.state.now += 1000
+      w.close(b)
+      await w.check()
+      await w.later(6)
+      expect([w.started.length, w.sent.map((s) => s.to)]).toEqual([1, [id]])
+      expect(w.sent[0].text).toContain('you do not become it')
+    })
+    it('an update while steps are open starts nothing; a start that fails asks the owner after half an hour', async () => {
+      const w = world({ session: false })
+      w.state.problem = 'no project'
+      w.close(w.a)
+      await w.check()
+      await w.later(6)
+      const steps = done(w)
+      await steps.check(w.space, w.brain as never)
+      expect(waits(w)).toEqual([])
+      w.state.now += 31 * 60_000
+      await steps.check(w.space, w.brain as never)
+      expect(waits(w)).toEqual(['steps-done'])
+      const v = world({ session: false })
+      await v.end(v.call())
+      await v.later(6)
+      expect(v.started).toEqual([])
+    })
+    it('a session started for a delegate reads no such limits', async () => {
+      const w = world({ delegate: 'atlas', session: false })
+      w.close(w.a)
+      await w.check()
+      await w.later(6)
+      expect(w.started[0]).not.toContain('you do not become it')
+    })
   })
 })
 
@@ -378,7 +439,7 @@ describe('what must not lose a hand-back', () => {
     w.hb.sessionTurnEnded('main', 'interrupted')
     await w.later(3 * 3600)
     expect(w.sent).toHaveLength(1)
-    expect(w.hb.takesOver('main', w.parent, w.rows()[0] && w.read(w.a).entries.find((e: any) => e.text.startsWith('resolved')).at, undefined)).toBe('no')
+    expect(w.hb.takesOver('main', w.parent, w.rows()[0] && w.read(w.a).entries.find((e: any) => e.text.startsWith('resolved')).at)).toBe('no')
   })
   it('a start that never came about gives its rows back soon; one waiting for room keeps them', async () => {
     const w = world({ delegate: 'atlas', session: false })
@@ -591,18 +652,18 @@ it('a close dismissed on its card is still asked of the owner; steps that could 
   w.close(w.a)
   await w.check()
   const closedAt = w.read(w.a).entries.find((e: any) => e.text.startsWith('resolved')).at
-  expect(w.hb.takesOver('main', w.parent, closedAt, undefined)).toBe('for_now')
+  expect(w.hb.takesOver('main', w.parent, closedAt)).toBe('for_now')
   await w.hb.act('main', 'dismiss', [w.rows()[0].id])
-  expect(w.hb.takesOver('main', w.parent, closedAt, undefined)).toBe('no')
+  expect(w.hb.takesOver('main', w.parent, closedAt)).toBe('no')
   // Closed after the last look: its row is still to come.
-  expect(w.hb.takesOver('main', w.parent, new Date(w.state.now + 5000).toISOString(), undefined)).toBe('for_now')
+  expect(w.hb.takesOver('main', w.parent, new Date(w.state.now + 5000).toISOString())).toBe('for_now')
   const v = world()
   v.close(v.a)
   const broken = { ...v.brain, get: async (path: string, q?: Record<string, unknown>) => { if (path.endsWith(v.a)) throw new Error('down'); return v.brain.get(path, q) } }
   await v.hb.check(v.space, broken as never)
-  expect(v.hb.takesOver('main', v.parent, '2020-01-01', undefined)).toBe('for_now')
+  expect(v.hb.takesOver('main', v.parent, '2020-01-01')).toBe('for_now')
   v.state.now += 31 * 60_000
-  expect(v.hb.takesOver('main', v.parent, '2020-01-01', undefined)).toBe('no')
+  expect(v.hb.takesOver('main', v.parent, '2020-01-01')).toBe('no')
 })
 
 describe('what a second look found', () => {

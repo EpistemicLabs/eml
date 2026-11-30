@@ -24,8 +24,9 @@ import { trackWaits } from './task-waits.js'
  * In a shared space a row is delivered only where the main task's owner works. A close is recorded there too; a step's
  * for_parent for another member's main task stays the journal line.
  *
- * A main task that has neither an open session here nor a delegate gets no session started: its rows stay unread, its
- * journal and its Steps show them, and the owner is asked (application/steps-done.ts).
+ * A main task that has neither an open session here nor a delegate gets a session of the space's agent started once its
+ * last step closed. It only checks the goal, adds one step or asks the owner, and does not become the delegate (goalOnly).
+ * What its steps handed back before waits for it; its journal and its Steps show it meanwhile.
  *
  * A step's question that nobody can answer any more becomes its owner's (settleQuestions): a step never waits on a main
  * task without anyone there.
@@ -121,7 +122,7 @@ export interface HandBacks {
   /** A question of a step of this main task has someone to answer it: an open session here, or a delegate that is started. */
   answers(space: BrainSpace, parentId: string): Promise<boolean>
   /** The main task's agent checks the goal after its last step closed, so the owner is not asked (application/steps-done.ts). */
-  takesOver(spaceId: string, parentId: string, closedAt: string, delegate: string | undefined): TakesOver
+  takesOver(spaceId: string, parentId: string, closedAt: string): TakesOver
   /** Delivers what is due. Never throws. */
   tick(): Promise<void>
   /**
@@ -400,7 +401,7 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
     const openAsk = waitsOf(parent.properties).find((w) => (w.session_id ?? w.id) === sessionId && w.kind !== 'outside')?.why ?? null
     // Before the send: the prompt it starts must not carry the rows along too.
     given(now, sessionId)
-    const outcome = await deps.deliver(sessionId, batchMessage({ rows: now, replyTo, openAsk })).catch((err: Error) => {
+    const outcome = await deps.deliver(sessionId, batchMessage({ rows: now, replyTo, openAsk, goalOnly: !parent.properties?.delegate && store.rows().some((r) => r.goalOnly && r.deliveredTo === sessionId) })).catch((err: Error) => {
       once(`send ${parentId}`, `[hand-back] to ${sessionId.slice(0, 8)} failed: ${err.message}`)
       return 'refused' as const
     })
@@ -414,7 +415,7 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
     return arrived ? 'sent' : outcome === 'refused' || outcome === 'unknown' ? 'unreachable' : 'not_now'
   }
 
-  /** Nobody has the main task open: its delegate's session is started with the batch. Without a delegate nothing starts. */
+  /** Nobody has the main task open: a session is started with the batch. Without a delegate only for the goal check. */
   const start = async (rows: readonly HandBack[]): Promise<boolean> => {
     const { parentId, spaceId } = rows[0]
     const space = deps.space(spaceId)
@@ -425,12 +426,15 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
       store.update(ids(rows), { state: 'orphaned' })
       return false
     }
-    if (parent.status !== 'active' || !parent.properties?.delegate || deps.sessionOn(parentId) || deps.starting(parentId)) return false
+    if (parent.status !== 'active' || deps.sessionOn(parentId) || deps.starting(parentId)) return false
     const now = rows.map((r) => store.get(r.id)).filter((r): r is HandBack => r !== undefined && isUnread(r))
     if (now.length === 0) return true
+    const goalOnly = !parent.properties?.delegate
+    if (goalOnly && !now.some((r) => r.lastStep)) return false
     const sessionId = randomUUID()
     given(now, sessionId)
-    const problem = deps.start(space, { id: parentId, title: nameOf(parent), scope: parent.scope ?? '' }, sessionId, batchMessage({ rows: now, replyTo }))
+    store.update(ids(now), { goalOnly })
+    const problem = deps.start(space, { id: parentId, title: nameOf(parent), scope: parent.scope ?? '' }, sessionId, batchMessage({ rows: now, replyTo, goalOnly }))
     if (problem) {
       backOut(now)
       once(`start ${parentId}`, `[hand-back] no session started on ${parentId.slice(0, 8)}: ${problem}`)
@@ -494,18 +498,23 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
 
     answers,
 
-    takesOver(spaceId, parentId, closedAt, delegate) {
+    takesOver(spaceId, parentId, closedAt) {
       const failedAt = unread.get(parentId)
       if (failedAt !== undefined && deps.now() - failedAt < REDELIVER_MS) return 'for_now'
       const row = store.rows().find((r) => r.parentId === parentId && r.lastStep && r.id === handBackId(r.stepId, `closed:${closedAt}`))
       // Closed after the closes were last read: its row comes with the next look.
       if (!row) return Date.parse(closedAt) >= (checkedAt.get(spaceId) ?? Infinity) ? 'for_now' : 'no'
-      if (row.state === 'acked') return row.dismissed ? 'no' : 'yes'
+      if (row.state === 'acked') {
+        if (row.dismissed) return 'no'
+        if (!row.goalOnly) return 'yes'
+        // Nobody looks after a session that only checks the goal: when it asked nothing, the owner is asked.
+        return row.deliveredTo !== null && deps.running(row.deliveredTo) ? 'for_now' : 'unless_asked'
+      }
       if (row.state === 'delivered') return deps.now() - Date.parse(row.deliveredAt ?? row.createdAt) < HANDS_MS ? 'for_now' : 'no'
       if (!isUnread(row)) return 'no'
       const sessionId = deps.sessionOn(parentId)
       // Not delivered for half an hour, for whatever reason: the owner is asked after all.
-      return (sessionId ? deps.reachable(sessionId) : Boolean(delegate)) && deps.now() - Date.parse(row.createdAt) < REDELIVER_MS ? 'for_now' : 'no'
+      return (sessionId ? deps.reachable(sessionId) : true) && deps.now() - Date.parse(row.createdAt) < REDELIVER_MS ? 'for_now' : 'no'
     },
 
     async tick() {
