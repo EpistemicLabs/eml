@@ -111,16 +111,17 @@ export function createTurnContexts(deps: TurnContextDeps): TurnContexts {
       const entry = deps.ledger.get(sessionId)
       const space = deps.spaces.resolve(entry?.spaceId ?? null)
       const who = { owner: deps.owner, agent: space.agent, members: await handles(space) }
+      const onTask = entry?.taskId ? { taskId: entry.taskId } : {}
       const brain = entry?.taskId ? deps.brain(space) : null
-      if (!brain) return { ctx: turnContextOf(who), task: null, ...(entry?.taskId ? { unread: true } : {}) }
+      if (!brain) return { ctx: { ...turnContextOf(who), ...onTask }, task: null, ...(entry?.taskId ? { unread: true } : {}) }
       let gone = false
       const task = await brain.get(`/engram/${encodeURIComponent(entry!.taskId!)}`, { with_relations: 'true' }).catch((err: unknown) => { gone = (err as { status?: number })?.status === 404; return null }) as Task | null
-      if (!task?.id) return { ctx: turnContextOf(who), task: null, ...(gone ? {} : { unread: true }) }
+      if (!task?.id) return { ctx: { ...turnContextOf(who), ...onTask }, task: null, ...(gone ? {} : { unread: true }) }
       const parentId = parentOf(task)
       const parent = parentId ? { answers: await deps.parentAnswers?.(space, parentId).catch(() => false) ?? false } : null
       const steps = deps.stepsOf?.(task.id) ?? null
       return {
-        ctx: { ...turnContextOf({ ...who, checkpoint: task.properties?.checkpoint }), ...(steps ? { steps } : {}), ...(parent ? { parent } : {}) },
+        ctx: { ...turnContextOf({ ...who, checkpoint: task.properties?.checkpoint }), ...onTask, ...(steps ? { steps } : {}), ...(parent ? { parent } : {}) },
         task: { id: task.id, name: task.properties?.display_title ?? task.title ?? task.id, open: task.status === 'planned' || task.status === 'active' },
       }
     },

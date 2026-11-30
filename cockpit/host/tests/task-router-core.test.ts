@@ -27,7 +27,7 @@ describe('the router on a real brain', () => {
   })
   afterAll(() => rmSync(home, { recursive: true, force: true }))
 
-  const world = () => {
+  const world = (bringsBack?: Parameters<Router['createTaskRouter']>[0]['bringsBack']) => {
     const eml = new core.EML({ dbPath: ':memory:', namespace: 'test' })
     const run = (name: string, input: unknown) => eml.apply({ name, input })
     run('object.create', { object: 'project', fields: { id: 'eml', name: 'EML' } })
@@ -48,9 +48,9 @@ describe('the router on a real brain', () => {
     const ledger = new SessionLedger()
     for (const s of ['s1', 's2']) ledger.recordSpawn(s, null, 'bp-eml', 'claude', false, task.id)
     const logs: string[] = []
-    const r = router.createTaskRouter({ ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, owner: 'lasse', log: (l) => logs.push(l) })
+    const r = router.createTaskRouter({ ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, owner: 'lasse', bringsBack, log: (l) => logs.push(l) })
     const props = () => eml.engrams.getRaw(task.id).properties as Record<string, any>
-    return { eml, run, task, r, props, logs, interleave: (fn: () => void) => { before = fn } }
+    return { eml, run, task, r, props, logs, ledger, brain, interleave: (fn: () => void) => { before = fn } }
   }
 
   it('a turn that answered nothing leaves the wait; with a word of its own it replaces it', async () => {
@@ -75,6 +75,68 @@ describe('the router on a real brain', () => {
     expect(w.props().waiting_on).toBeUndefined()
     expect(w.logs.filter((l) => l.includes('failed'))).toEqual([])
     w.eml.close()
+  })
+
+  describe('an ask for someone else without a check, from the call to the task', () => {
+    const ASK = { result: 'Mail sent', ask: { who: 'outside:Kim', what: 'answer the mail' } }
+    /** The call recorded and routed as the host does it: the same turn context, wake-up and router. */
+    const turn = async (opts: { schedule?: Record<string, unknown>; steps?: { open: number; covered: boolean }; afterCall?: (w: ReturnType<typeof world>) => void }) => {
+      const { createTurnContexts } = await import('../src/application/turn-context.js')
+      const { createTurnWake } = await import('../src/application/turn-wake.js')
+      const { recordEndTurn } = await import('../src/application/record-end-turn.js')
+      const { endTurnAnswer } = await import('../src/domain/turn-end.js')
+      const { runComingAt } = await import('../src/domain/task-schedule.js')
+      const w = world((task) => ({
+        nextRun: runComingAt(task.properties?.schedule as never, {}, Date.now(), 3_600_000) !== null,
+        steps: opts.steps ?? null,
+      }))
+      if (opts.schedule) w.run('task.track', { id: w.task.id, schedule: opts.schedule })
+      const contexts = createTurnContexts({ ledger: w.ledger, spaces: { resolve: () => ({ id: 'x', shared: false, agent: 'atlas' }) as never }, brain: () => w.brain, owner: 'lasse', stepsOf: () => opts.steps ?? null })
+      const wake = createTurnWake({ where: () => ({ taskId: w.task.id, brain: w.brain, agent: 'atlas', spaceId: null }), zone: () => 'UTC', log: () => {} } as never)
+      let ctx: never
+      const recorded = await recordEndTurn({
+        turnOf: (id) => contexts.of(id),
+        callTime: () => ({ now: Date.now(), zone: 'UTC' }),
+        keep: (_id, said) => { ctx = said.ctx as never },
+        turnWake: (id, { edit }) => wake.settle(id, { edit }),
+      }, 's1', ASK)
+      const answer = endTurnAnswer(ASK, recorded.derived, recorded as never)
+      opts.afterCall?.(w)
+      await w.r.turnEnded('s1', 'Sent.', ASK, { ctx: ctx! })
+      expect(w.logs.filter((l) => l.includes('failed'))).toEqual([])
+      return { w, answer, recorded, waits: (w.props().waits ?? []).map((x: any) => [x.id, x.who, x.kind, x.why]) }
+    }
+    const CRON = { crons: ['0 8 * * *'], time_zone: 'UTC' }
+    const KIM = [['s1', 'Kim', 'outside', 'answer the mail']]
+
+    it('with a next run the wait the answer named is on the task', async () => {
+      const { answer, waits, w } = await turn({ schedule: CRON })
+      expect(answer).toContain('waiting on Kim')
+      expect(waits).toEqual(KIM)
+      w.eml.close()
+    })
+
+    it('with covered open steps too', async () => {
+      const { answer, waits, w } = await turn({ steps: { open: 1, covered: true } })
+      expect(answer).toContain('waiting on Kim')
+      expect(waits).toEqual(KIM)
+      w.eml.close()
+    })
+
+    it('with neither, or with steps that are not covered, there is no wait and the answer asks for a check', async () => {
+      for (const opts of [{}, { steps: { open: 1, covered: false } }]) {
+        const { recorded, waits, w } = await turn(opts)
+        expect(recorded.missing).toEqual(['when'])
+        expect(waits).toEqual([])
+        w.eml.close()
+      }
+    })
+
+    it('a schedule that went between the call and the write brings nothing back: no wait', async () => {
+      const { waits, w } = await turn({ schedule: CRON, afterCall: (x) => x.run('task.track', { id: x.task.id, schedule: null }) })
+      expect(waits).toEqual([])
+      w.eml.close()
+    })
   })
 
   it('a write that came in between is not lost: the stale rev is refused and the router redoes its change', async () => {

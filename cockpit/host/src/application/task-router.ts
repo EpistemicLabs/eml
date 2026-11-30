@@ -5,11 +5,11 @@ import type { BrainSpace, BrainSpaces } from '../brain-space.js'
 import { parseHandoff, type Handoff } from '../domain/handoff.js'
 import { needsAnswer } from '../domain/session-attention.js'
 import type { WaitKind } from '../domain/task-turn.js'
-import { deriveTurn, fromHandoff, handoffBlock, WHY_MAX, type EndTurn, type TurnContext } from '../domain/turn-end.js'
+import { deriveTurn, fromHandoff, handoffBlock, waitsOnSteps, WHY_MAX, type EndTurn, type TurnContext } from '../domain/turn-end.js'
 import { mostUrgent, sameWaits, waitsBody, waitsOf, withoutSession, withSessionWait, type Wait } from '../domain/task-waits.js'
 import type { SessionLedger } from '../session-ledger.js'
 import { COCKPIT_HOME } from '../paths.js'
-import { trackWaits } from './task-waits.js'
+import { trackWaits, type WaitTask } from './task-waits.js'
 import type { FollowReplacement } from './follow-replacement.js'
 import { turnContextOf } from './turn-context.js'
 
@@ -77,8 +77,42 @@ export interface TaskRouterDeps {
   follow?: Pick<FollowReplacement, 'follow' | 'handOver'>
   /** What the step's turn has for its main task is recorded (application/hand-backs.ts); it throws when the brain does not answer, and the turn stays unrouted. */
   handBack?(space: BrainSpace, brain: Pick<EmlApi, 'get' | 'post'>, sessionId: string, call: EndTurn, saidAt: string | null): Promise<void>
+  /** What brings the task back up as it is now: a run coming from its schedule, its open steps (TaskBoard.stepsRead). */
+  bringsBack?(task: WaitTask): BringsBack
   log(line: string): void
   now?: () => Date
+}
+
+/**
+ * What lets an ask for someone else count without a check (domain/turn-end.ts deriveTurn), as the task has it now.
+ * `steps`: undefined when the board has not read the task, null when it has no open ones.
+ */
+export interface BringsBack {
+  nextRun?: boolean
+  steps?: TurnContext['steps'] | null
+}
+
+/**
+ * The context a turn's wait is derived from: what its answer was derived from (`who`), with the task's checkpoint as it
+ * is at the write. The next run and the covered steps the answer named count only while the task still has them:
+ * between the call and the write they may be gone, most of all for a turn routed after a restart, and then nothing would
+ * bring the wait back up. Steps the board has not read again yet count as the answer saw them.
+ * Without an answer derived on this task (a block, or a call the session made before it moved here from a task this one
+ * replaced), what brings the task back is read now.
+ */
+export function waitContext(who: TurnContext, task: { id: string; checkpoint?: string; now: BringsBack }): TurnContext {
+  const { checkpoint: _said, nextRun, steps, ...rest } = who
+  const answered = who.taskId === task.id
+  const reread = waitsOnSteps(who) && task.now.steps !== undefined
+  const back: BringsBack = answered
+    ? { nextRun: nextRun && task.now.nextRun, steps: reread ? task.now.steps : steps }
+    : task.now
+  return {
+    ...rest,
+    ...(task.checkpoint ? { checkpoint: task.checkpoint } : {}),
+    ...(back.nextRun ? { nextRun: true } : {}),
+    ...(back.steps ? { steps: back.steps } : {}),
+  }
 }
 
 /** When the task was last reopened (board or chat), from its journal (the brain's /engram answer: a change entry "reopened (…)"); null when never. */
@@ -183,6 +217,16 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
     return !entry || !entry.archivedAt
   }
 
+  /** A schedule that cannot be read brings nothing back, and stops no question or failure from reaching the task. */
+  const bringsBack = (task: WaitTask): BringsBack => {
+    try {
+      return deps.bringsBack?.(task) ?? {}
+    } catch (err) {
+      deps.log(`[router] task ${task.id.slice(0, 8)}: what brings it back could not be read: ${(err as Error).message}`)
+      return {}
+    }
+  }
+
   const route = async (sessionId: string, message: string, call: EndTurn | null, unsaid: boolean, callCtx: TurnContext | null, saidAt: string | null, followed = false): Promise<void> => {
     const entry = deps.ledger.get(sessionId)
     if (!entry?.taskId) return
@@ -199,7 +243,8 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
     // What a call left on the session is the call's, routed already: only a status of its own is routed on its own.
     if (!call && !handoff && attention!.at === fromCall.get(sessionId)) return
     // The call, the handoff, or without either the status: not the question the router itself put on the session.
-    const key = call ? `call:${JSON.stringify(call)}` : handoff ? handoff.text : `${attention!.kind}:${attention!.reason ?? ''}`
+    // The same call answered differently (its task has a next run now, or no longer) is another one.
+    const key = call ? `call:${JSON.stringify(call)}:${Boolean(callCtx?.nextRun)}:${Boolean(callCtx && waitsOnSteps(callCtx))}` : handoff ? handoff.text : `${attention!.kind}:${attention!.reason ?? ''}`
     if (call && attention) fromCall.set(sessionId, attention.at)
     if (lastRouted.get(sessionId) === key && !followed) return
 
@@ -227,8 +272,7 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
         attention = null
         if (!handoff) return null
       }
-      // The checkpoint is the task's as it is now.
-      const ctx: TurnContext = { ...turnContextOf({ ...who, checkpoint: task.properties?.checkpoint }), ...(who.parent ? { parent: who.parent } : {}) }
+      const ctx = waitContext(who, { id: task.id, checkpoint: task.properties?.checkpoint, now: bringsBack(task) })
       waiting = decideWaiting({ call, handoff, attention, ctx, sessionId, now: now() })
       const kept = waits.filter((w) => (w.session_id ?? w.id) === sessionId || stillThere(w))
       after = waiting ? withSessionWait(kept, waiting) : withoutSession(kept, sessionId)
