@@ -445,6 +445,9 @@ async function main() {
     const problem = ensureTaskProject(space, projectId)
     return problem ? { problem } : { projectId }
   }
+  // Whether the task's schedule has a run coming (domain/task-schedule.ts runComingAt).
+  const runComing = (task: { id: string; properties?: object }): boolean =>
+    runComingAt((task.properties as { schedule?: ScheduleFields | null } | undefined)?.schedule, scheduleFacts(task.id), Date.now(), JOB_LIMITS.lateLimitMs) !== null
   // What the steps of a main task hand back to it (application/hand-backs.ts).
   const handBacks: HandBacks = createHandBacks({
     store: new HandBackStore(), me: owner, log, now: () => Date.now(), brain: taskBrain,
@@ -460,7 +463,7 @@ async function main() {
     starting: (taskId) => spawns.pendingFor(taskId) !== null || runnerHeld(taskId)
       // The owner is closing it, or approving it: the undo window is not over.
       || Boolean(taskCommands?.ending(taskId)),
-    runComing: (task) => runComingAt((task.properties as { schedule?: ScheduleFields | null } | undefined)?.schedule, scheduleFacts(task.id), Date.now(), JOB_LIMITS.lateLimitMs) !== null,
+    runComing,
     cancel: (sessionId) => { spawns.revoke(sessionId, 'the owner is asked instead') },
     addressOf: messageAddress,
     deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session', keepAsk: true }),
@@ -496,6 +499,7 @@ async function main() {
       ledger.archive(sessionId)
     },
     routed: (sessionId, at) => ledger.clearUnrouted(sessionId, at),
+    bringsBack: (task) => ({ nextRun: runComing(task), steps: taskBoard.stepsRead(task.id) }),
     handBack: (space, brain, sessionId, call, saidAt) => handBacks.turnEnded(space, brain, sessionId, call, saidAt),
   })
   // The task board's commands (application/task-commands.ts), made below; the runner asks them first.
