@@ -97,6 +97,20 @@ export function answeredSince(task: Pick<WaitTask, 'entries'>, owner: string, cl
  */
 export type TakesOver = 'yes' | 'for_now' | 'unless_asked' | 'no'
 
+/** The owner has an ask on the task, or got one since the close, whatever its kind: one that is new is one more than the journal's line before it held. */
+function askedSince(task: Task, owner: string, closedAt: string): boolean {
+  if (waitsOf(task.properties).some((w) => w.who === owner && waitKind(w) !== 'outside')) return true
+  let before = 0
+  for (const e of changes(task)) {
+    const text = e.text ?? ''
+    if (!text.startsWith('waits → ')) continue
+    const now = text.slice('waits → '.length).split(', ').filter((w) => w.startsWith(`${owner} · `) && !w.startsWith(`${owner} · outside`)).length
+    if ((e.at ?? '') >= closedAt && now > before) return true
+    before = now
+  }
+  return false
+}
+
 export interface StepsDoneDeps {
   /** This cockpit's member. */
   me: string
@@ -190,10 +204,10 @@ export function createStepsDone(deps: StepsDoneDeps): StepsDone {
       if (answered) return null
       // Not answered: should the hand-back not reach the agent after all, a later tick asks.
       const taken = deps.takesOver?.(space.id, parentId, closed.at) ?? 'no'
-      answered = taken === 'yes'
-      // Its question waits on the owner: that is asking them.
-      const asked = waitsOf(task.properties).some((w) => w.who === owner && (w.since ?? '') >= closed.at)
-      if (taken === 'yes' || taken === 'for_now' || (taken === 'unless_asked' && asked)) return null
+      // What it asked the owner is asking them, also once they saw it.
+      const asked = taken === 'unless_asked' && askedSince(task, owner, closed.at)
+      answered = taken === 'yes' || asked
+      if (taken !== 'no' && !(taken === 'unless_asked' && !asked)) return null
       leftToCheck = runComingAt(task.properties?.schedule, deps.scheduleFacts(parentId), now, JOB_LIMITS.lateLimitMs) !== null
       if (leftToCheck) return { text: LEFT_TO_CHECK }
       const waits = waitsOf(task.properties)

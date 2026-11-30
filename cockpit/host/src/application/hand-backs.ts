@@ -84,6 +84,10 @@ export interface HandBacksDeps {
   addressOf(sessionId: string): string | null
   /** Hand the session a message that answers nothing it asked: its open question stays. */
   deliver(sessionId: string, text: string): Promise<DeliveryOutcome>
+  /** A run of the task's own schedule is coming: it looks at the goal. */
+  runComing(task: { id: string; properties?: object }): boolean
+  /** Take back a start that has not come about yet. */
+  cancel(sessionId: string): void
   /** Start this session on the main task with the prompt; why not, or null. */
   start(space: BrainSpace, task: { id: string; title: string; scope: string }, sessionId: string, prompt: string): string | null
   /** The chat of this session shows these cards now. Says whether a client has it open. */
@@ -374,12 +378,15 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
     return { session: { running: deps.running(sessionId), draft: open.some((c) => c.draft), inputAt, messageAt: messageAt.get(sessionId) ?? null } }
   }
 
-  const given = (rows: readonly HandBack[], sessionId: string) => {
-    store.update(ids(rows), (r) => ({ state: 'delivered', deliveredAt: iso(), deliveredTo: sessionId, attempts: r.attempts + 1, heldSince: null, laterSince: null, wanted: false }))
+  /** `goalOnly` is what this delivery is: an earlier one's never stays. */
+  const given = (rows: readonly HandBack[], sessionId: string, goalOnly: boolean) => {
+    store.update(ids(rows), (r) => ({ state: 'delivered', deliveredAt: iso(), deliveredTo: sessionId, attempts: r.attempts + 1, heldSince: null, laterSince: null, wanted: false, goalOnly }))
   }
+  /** The session was started to check the goal of a main task without an agent. */
+  const isGoalSession = (sessionId: string, parent: Task) => !parent.properties?.delegate && store.rows().some((r) => r.goalOnly && r.deliveredTo === sessionId)
   /** As they were: nothing was delivered. */
   const backOut = (rows: readonly HandBack[]) => {
-    for (const row of rows) store.update([row.id], row)
+    for (const row of rows) store.update([row.id], { ...row, goalOnly: row.goalOnly ?? false })
   }
 
   /** Hands a session the rows; true once it has them. `go`: asked after the reads, whether it still should; null: the owner asked for it. */
@@ -400,8 +407,9 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
     if (deps.sessionOn(parentId) !== sessionId || !deps.reachable(sessionId) || deps.running(sessionId) || (go && !go())) return 'not_now'
     const openAsk = waitsOf(parent.properties).find((w) => (w.session_id ?? w.id) === sessionId && w.kind !== 'outside')?.why ?? null
     // Before the send: the prompt it starts must not carry the rows along too.
-    given(now, sessionId)
-    const outcome = await deps.deliver(sessionId, batchMessage({ rows: now, replyTo, openAsk, goalOnly: !parent.properties?.delegate && store.rows().some((r) => r.goalOnly && r.deliveredTo === sessionId) })).catch((err: Error) => {
+    const goalOnly = isGoalSession(sessionId, parent)
+    given(now, sessionId, goalOnly)
+    const outcome = await deps.deliver(sessionId, batchMessage({ rows: now, replyTo, openAsk, goalOnly })).catch((err: Error) => {
       once(`send ${parentId}`, `[hand-back] to ${sessionId.slice(0, 8)} failed: ${err.message}`)
       return 'refused' as const
     })
@@ -413,6 +421,27 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
       once(`send ${parentId}`, `[hand-back] session ${sessionId.slice(0, 8)} does not take it now (${outcome})`)
     }
     return arrived ? 'sent' : outcome === 'refused' || outcome === 'unknown' ? 'unreachable' : 'not_now'
+  }
+
+  /** These rows start no goal check any more (application/steps-done.ts asks the owner, or did); they stay unread for whoever opens the task. */
+  const notTheGoal = (rows: readonly HandBack[]) => store.update(ids(rows.filter((r) => r.lastStep)), { lastStep: false, urgency: 'fyi' })
+
+  /**
+   * The goal is to be checked as the main task stands now: no step is open, the newest close is one of these rows', its
+   * owner was not asked since, and no run of its own is coming that looks at it.
+   */
+  const goalStands = async (brain: Brain, parent: Task, rows: readonly HandBack[]): Promise<boolean> => {
+    if (!rows.some((r) => r.lastStep) || deps.runComing(parent)) return false
+    let newest = { id: '', at: '' }
+    for (const stepId of childrenOf(parent)) {
+      const step = await get(brain, stepId).catch((err: unknown) => { if (isGone(err)) return null; throw err })
+      if (!step) continue
+      if (OPEN.has(step.status)) return false
+      const at = closedAtOf(step)
+      if (at > newest.at) newest = { id: handBackId(stepId, `closed:${at}`), at }
+    }
+    const owner = parent.properties?.assignee_ids?.[0]
+    return rows.some((r) => r.lastStep && r.id === newest.id) && owner !== undefined && !answeredSince(parent, owner, newest.at)
   }
 
   /** Nobody has the main task open: a session is started with the batch. Without a delegate only for the goal check. */
@@ -430,10 +459,14 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
     const now = rows.map((r) => store.get(r.id)).filter((r): r is HandBack => r !== undefined && isUnread(r))
     if (now.length === 0) return true
     const goalOnly = !parent.properties?.delegate
-    if (goalOnly && !now.some((r) => r.lastStep)) return false
+    if (goalOnly && !await goalStands(brain, parent, now)) {
+      notTheGoal(now)
+      return false
+    }
+    // Read above: a session may be on it or starting by now.
+    if (deps.sessionOn(parentId) || deps.starting(parentId)) return false
     const sessionId = randomUUID()
-    given(now, sessionId)
-    store.update(ids(now), { goalOnly })
+    given(now, sessionId, goalOnly)
     const problem = deps.start(space, { id: parentId, title: nameOf(parent), scope: parent.scope ?? '' }, sessionId, batchMessage({ rows: now, replyTo, goalOnly }))
     if (problem) {
       backOut(now)
@@ -450,13 +483,25 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
       if (row.state !== 'delivered' || !row.deliveredAt || !row.deliveredTo) continue
       const state = deps.sessionState(row.deliveredTo)
       // A start that still waits for room has its rows with it. One that never came about gives them back soon.
+      if (state === 'pending' && row.goalOnly && deps.now() - Date.parse(row.deliveredAt) >= REDELIVER_MS) {
+        // The owner is asked by now: it must not start after that.
+        deps.cancel(row.deliveredTo)
+        store.update([row.id], { state: 'pending', deliveredTo: null, attempts: row.attempts - 1, goalOnly: false })
+        notTheGoal([row])
+        continue
+      }
+      // The owner put the session away: that is a no to the goal check.
+      if (state === 'gone' && row.goalOnly && deps.existed(row.deliveredTo)) {
+        store.update([row.id], { state: 'acked', dismissed: true })
+        continue
+      }
       if (state === 'pending' || (state === 'open' && deps.running(row.deliveredTo) && inHands(row))) continue
       if (deps.now() - Date.parse(row.deliveredAt) < (state === 'gone' ? RETRY_MS : REDELIVER_MS)) continue
       // A session that never came about had nothing: that was no try.
       const never = state === 'gone' && !deps.existed(row.deliveredTo)
       const again = never || row.attempts < MAX_ATTEMPTS
       const attempts = never ? row.attempts - 1 : row.attempts
-      store.update([row.id], again ? { state: 'pending', deliveredTo: null, attempts } : { state: 'orphaned' })
+      store.update([row.id], again ? { state: 'pending', deliveredTo: null, attempts, goalOnly: false } : { state: 'orphaned' })
       deps.log(`[hand-back] ${row.id} ${again ? 'delivered, but no turn ended: again' : 'given up, its line stays in the journal'}`)
     }
   }
@@ -505,13 +550,17 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
       // Closed after the closes were last read: its row comes with the next look.
       if (!row) return Date.parse(closedAt) >= (checkedAt.get(spaceId) ?? Infinity) ? 'for_now' : 'no'
       if (row.state === 'acked') {
-        if (row.dismissed) return 'no'
+        const reached = row.goalOnly ? 'unless_asked' as const : 'no' as const
+        if (row.dismissed) return reached
         if (!row.goalOnly) return 'yes'
         // Nobody looks after a session that only checks the goal: when it asked nothing, the owner is asked.
         return row.deliveredTo !== null && deps.running(row.deliveredTo) ? 'for_now' : 'unless_asked'
       }
-      if (row.state === 'delivered') return deps.now() - Date.parse(row.deliveredAt ?? row.createdAt) < HANDS_MS ? 'for_now' : 'no'
-      if (!isUnread(row)) return 'no'
+      if (row.state === 'delivered') {
+        const waits = row.goalOnly && row.deliveredTo !== null && deps.sessionState(row.deliveredTo) === 'pending' ? REDELIVER_MS : HANDS_MS
+        return deps.now() - Date.parse(row.deliveredAt ?? row.createdAt) < waits ? 'for_now' : row.goalOnly ? 'unless_asked' : 'no'
+      }
+      if (!isUnread(row)) return row.goalOnly ? 'unless_asked' : 'no'
       const sessionId = deps.sessionOn(parentId)
       // Not delivered for half an hour, for whatever reason: the owner is asked after all.
       return (sessionId ? deps.reachable(sessionId) : true) && deps.now() - Date.parse(row.createdAt) < REDELIVER_MS ? 'for_now' : 'no'
@@ -551,7 +600,8 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
         const rows = unreadOf(taskId).filter((r) => !putOff(r))
         if (rows.length === 0) return null
         const text = ridingAlong({ rows, replyTo })
-        given(rows, sessionId)
+        const goalSession = store.rows().some((r) => r.goalOnly && r.deliveredTo === sessionId)
+        given(rows, sessionId, goalSession)
         for (const r of rows) deps.log(`[hand-back] ${r.id} went with a message in ${sessionId.slice(0, 8)} (${r.urgency})`)
         push(taskId)
         return text
