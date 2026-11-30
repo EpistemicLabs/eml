@@ -210,7 +210,7 @@ const SETTLE_MS = 90_000
 // A queued worker that has not started in this time never will (the spawn queue drops it after a day).
 const QUEUED_LIMIT_MS = 24 * 60 * 60_000
 // How long a channel event's key keeps the same event from waking the task again.
-const KEY_MEMORY_MS = 7 * 24 * 60 * 60_000
+export const KEY_MEMORY_MS = 7 * 24 * 60 * 60_000
 /** A wake-up that has been due this long while a session of its task still works is told to the user, once. */
 export const WAKE_WAIT_NOTICE_MS = 60 * 60_000
 /** The journal line when repeating times go because a stored run limit is used up. */

@@ -86,7 +86,7 @@ import { runAgentCommand } from './agent-command.js'
 import { scheduleUpdateChecks } from './app-update.js'
 import { platform } from './infrastructure/platform/index.js'
 import { JobStore, jobsSetAsideNotice } from './job-store.js'
-import { JobRunner, runProjectOf, type RunnerSpace, type RunnerTask } from './application/job-runner.js'
+import { JobRunner, KEY_MEMORY_MS, runProjectOf, type RunnerSpace, type RunnerTask } from './application/job-runner.js'
 import { sessionsOnTask } from './domain/firing-order.js'
 import { createTaskRecords } from './application/task-record.js'
 import { editTaskSchedule } from './application/task-schedule-write.js'
@@ -102,7 +102,8 @@ import { recordOfSession, sessionJobFacts } from './application/limited-job-scop
 import { repairSessionJobIds } from './application/session-job-repair.js'
 import { sessionMessaging, type ProviderId } from './domain/agent-provider.js'
 import { replyTool } from './domain/session-tools.js'
-import { isHeld, scheduleFactsOf, type GrantTool, type Job } from './domain/job.js'
+import { isOpenTask } from './domain/schedule-tool.js'
+import { isHeld, newRecord, scheduleFactsOf, type GrantTool, type Job } from './domain/job.js'
 import type { ScheduleFacts } from './domain/task-schedule.js'
 import { createJobMigration, membersOf } from './application/job-migration.js'
 import { openTasks, taskById } from './application/task-read.js'
@@ -112,6 +113,11 @@ import { endRunCount, endTaskRecord } from './application/end-task-record.js'
 import { keepRecord } from './application/record-profile.js'
 import { hasSchedule } from './domain/task-schedule.js'
 import { bridgeServerFor, startChannelBridge } from './infrastructure/channel-bridge/channel-bridge.js'
+import { CaptureThreads } from './application/capture-threads.js'
+import { ReadThread } from './application/read-thread.js'
+import { answerSession, answerSessions, closedTasks, heldForAnswer, linkTarget } from './application/answer-session.js'
+import { wakeForAnswer, type AnswerWake } from './application/wake-for-answer.js'
+import { ThreadClient } from './infrastructure/channel-bridge/thread-client.js'
 import { bridgeFiles, renameBridgeJob } from './channel-bridge-api.js'
 import { createClaudeProvider } from './infrastructure/providers/claude/index.js'
 import type { Notifier } from './notifications.js'
@@ -711,6 +717,15 @@ async function main() {
     turnWake.settle(sessionId, { edit, by: turn.ctx.agent })
   // The models each agent's last chat offered, for the launchers' picker (GET /api/providers/models).
   const reportedModels = new ReportedModels(CHAT_MODELS_FILE)
+  // The threads agents write in (application/capture-threads.ts): a local space's only, as the bridge has no token for another.
+  const threadClient = new ThreadClient(bridgeFiles())
+  const threadCapture = new CaptureThreads({
+    taskOf: (sessionId) => linkTarget(ledger.get(sessionId), spaces),
+    link: (request) => threadClient.link(request),
+    log,
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()),
+  })
+  const threadReader = new ReadThread({ taskOf: (sessionId) => ledger.get(sessionId)?.taskId ?? null, read: (taskId) => threadClient.read(taskId), confirm: (taskId, ids) => threadClient.confirm(taskId, ids), reportsTurns: (sessionId) => ledger.get(sessionId)?.runtime === 'sdk', log })
   const chat = new ChatBridge({
     ledger, providers, spaces, sessionEnv,
     events: new InMemoryEventStore(),
@@ -746,6 +761,8 @@ async function main() {
     },
     clearJobProfile: (jobId) => clearJobProfile(jobStore, jobId),
     jobs: scheduleFor,
+    readThread: (sessionId) => threadReader.read(sessionId),
+    onSessionEvent: (sessionId, event) => { threadCapture.onEvent(sessionId, event); threadReader.onEvent(sessionId, event) },
     endTurnTool,
     modelsOffered: (provider, models) => reportedModels.remember(provider, models),
     terminalRuns: (sessionId): boolean => bridge.isRunning(sessionId),
@@ -1336,6 +1353,31 @@ async function main() {
   })
 
   const brainMcp = createBrainMcpHandler({ spaces, agents, ledger, providers, serverVersion: ABOUT.version })
+  // Answers in threads an agent wrote in (application/wake-for-answer.ts). A shared space has no bridge token, so it gets none.
+  const localTask = async (spaceId: string, taskId: string): Promise<RunnerTask | null> => {
+    const space = spaces.get(spaceId)
+    const brain = space ? taskBrain(space) : null
+    if (!brain) throw new Error('its space has no agent')
+    return taskById<RunnerTask>(brain, taskId)
+  }
+  const answerProject = (task: RunnerTask, wake: AnswerWake): string | null =>
+    runProjectOf(jobStore.get(task.id) ?? newRecord({ id: task.id, spaceId: null }, new Date().toISOString()), task) ?? ledger.get(wake.sessionId)?.projectId ?? null
+  const cannotStartForAnswer = (spaceId: string, task: RunnerTask, wake: AnswerWake): string | null => {
+    const space = spaces.get(spaceId)
+    const projectId = answerProject(task, wake)
+    if (!space) return 'its space is gone'
+    return projectId ? ensureTaskProject(space, projectId) : 'the task has no project to run in'
+  }
+  const startForAnswer = (spaceId: string, task: RunnerTask, wake: AnswerWake): string | null => {
+    const projectId = answerProject(task, wake)
+    const space = spaces.get(spaceId)
+    if (!space || !projectId) return cannotStartForAnswer(spaceId, task, wake)
+    // Started here and now, with nothing awaited in between: one session on a task, and a wake counts only once it runs.
+    if (spawns.pendingFor(task.id)) return 'a session is starting on it already'
+    return startWorker.start(answerSession({ id: randomUUID(), at: new Date().toISOString(), task, text: wake.text, projectId, spaceId: space.main ? null : space.id, record: jobStore.get(task.id), sender: ledger.get(wake.sessionId) }))
+  }
+  const answersBusy = new Set<string>()
+
   // The cockpit's own session tools for terminal sessions (cockpit-mcp.ts). Which providers' terminal sessions it
   // serves is theirs to say (capability terminalTools): the others are refused with the provider's reason.
   const cockpitMcp = createCockpitMcpHandler({
@@ -1354,6 +1396,7 @@ async function main() {
     deliver,
     receives: (sessionId) => sessionMessaging(providers.forSession(sessionId), ledger.get(sessionId)).supported,
     timeZone: () => zoneLabel(userTimeZone()),
+    readThread: (sessionId) => threadReader.read(sessionId),
     serverVersion: ABOUT.version,
   })
 
@@ -1368,7 +1411,26 @@ async function main() {
       },
       push: { store: pushStore, notifier: pushNotifier },
       // The channel bridge: a message for a task goes to a session by the four-line order, never skipped (application/job-runner.ts wake).
-      jobContract: { store: jobStore, spaceIds: jobSpaceIds, wake: (record, channel, text, key) => jobRunner.wake(record, channel, text, key), held: (record) => jobRunner.held(record) },
+      jobContract: { store: jobStore, spaceIds: jobSpaceIds, wake: (record, channel, text, key) => jobRunner.wake(record, channel, text, key), held: (record) => jobRunner.held(record),
+        // Someone answered in a Slack thread an agent wrote in for a task; the task needs no record.
+        wakeForAnswer: (wake) => wakeForAnswer<RunnerTask>({
+          task: (space, taskId) => localTask(space, taskId),
+          isOpen: isOpenTask,
+          held: (task) => heldForAnswer(task, jobStore.get(task.id), (record) => jobRunner.held(record)),
+          sessionsOf: (taskId) => answerSessions(sessionsOnTask(ledger.list(), taskId, () => false), jobStore.get(taskId)),
+          deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session', keepAsk: true }),
+          running: sessionRuns,
+          hasRoom: () => startWorker.hasRoom(),
+          starting: (taskId) => spawns.pendingFor(taskId) !== null || spawns.list().some((request) => request.taskId === taskId),
+          cannotStart: cannotStartForAnswer,
+          start: startForAnswer,
+          busy: answersBusy,
+          seen: (taskId, key) => jobStore.seenKey(taskId, key, Date.now() - KEY_MEMORY_MS),
+          remember: (taskId, key) => jobStore.rememberKey(taskId, key, new Date().toISOString(), Date.now() - KEY_MEMORY_MS),
+          log,
+        }, wake),
+        closedTasks: (space, taskIds) => closedTasks(taskIds, (id) => localTask(space, id), (task) => isOpenTask({ status: task.status ?? '' })),
+      },
     }
   const host = createHostServer(hostDeps, origins)
 

@@ -59,7 +59,7 @@ export function addToWake(wake: Wake | null, entry: WakeEntry, at: string, owner
  * so a burst wakes the job once; a steady stream cannot postpone it. A draft decision is
  * a person's answer and goes at once. A failed delivery waits for its retry time.
  */
-export function wakeDueAt(wake: Wake, collectMs: number): string {
+export function wakeDueAt(wake: Pick<Wake, 'retryAt' | 'draftAt' | 'firstAt'>, collectMs: number): string {
   if (wake.retryAt) return wake.retryAt
   if (wake.draftAt) return wake.draftAt
   return new Date(Date.parse(wake.firstAt) + collectMs).toISOString()
@@ -78,14 +78,18 @@ export function pendingWakes(entries: QueuedWakeEntry[], retries: ReadonlyMap<st
   })
 }
 
+/** When to try again after so many attempts: the wait doubles up to half an hour. */
+export function retryAfter(attempts: number, now: string): string {
+  return new Date(Date.parse(now) + Math.min(FIRST_RETRY_MS * 2 ** (attempts - 1), MAX_RETRY_MS)).toISOString()
+}
+
 export type AfterFailure = { kind: 'retry'; wake: Wake } | { kind: 'dead' }
 
 /** Retry with a doubling wait up to half an hour; after the last attempt the wake is dead. */
 export function afterFailedDelivery(wake: Wake, now: string): AfterFailure {
   const attempts = wake.attempts + 1
   if (attempts >= MAX_DELIVERY_ATTEMPTS) return { kind: 'dead' }
-  const waitMs = Math.min(FIRST_RETRY_MS * 2 ** (attempts - 1), MAX_RETRY_MS)
-  return { kind: 'retry', wake: { ...wake, attempts, retryAt: new Date(Date.parse(now) + waitMs).toISOString() } }
+  return { kind: 'retry', wake: { ...wake, attempts, retryAt: retryAfter(attempts, now) } }
 }
 
 /** The text a woken session reads. It names counts only; the session reads the content with its tools. */

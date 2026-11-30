@@ -26,6 +26,9 @@
       "path": "plugins/gmail/mcp"
     },
     {
+      "path": "plugins/slack/channel"
+    },
+    {
       "path": "packages/channel-bridge"
     }
   ]

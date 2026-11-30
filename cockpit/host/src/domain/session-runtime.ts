@@ -310,6 +310,8 @@ export interface SessionRuntimeStart {
   }
   /** The schedule tool's actions for this session (application/jobs.ts); the answer is what the agent reads. */
   jobs?: (input: Record<string, unknown>) => Promise<string>
+  /** The answers in the threads of the session's task (application/read-thread.ts); absent: no tool. */
+  readThread?: () => Promise<{ text: string; isError: boolean }>
   /** The user's time zone as the session's tools name it, "Asia/Bangkok (UTC+7)" (domain/schedule.ts zoneLabel). */
   timeZone?: string
 }

@@ -29,6 +29,8 @@ describe('job contract v1', () => {
   let server: http.Server
   let base: string
   let started: string[]
+  let answerWakes: unknown[]
+  let brainDown: boolean
   let delivered: string[]
   let room: boolean
   let working: string[]
@@ -43,6 +45,8 @@ describe('job contract v1', () => {
     file = join(home, 'jobs.json')
     store = new JobStore(file)
     started = []
+    answerWakes = []
+    brainDown = false
     delivered = []
     working = []
     room = true
@@ -64,7 +68,9 @@ describe('job contract v1', () => {
       req.on('end', () => resolve(body ? JSON.parse(body) : {}))
     })
     server = http.createServer((req, res) => {
-      void handleJobContract(req, res, { store, spaceIds: () => [SPACE, OTHER], wake: (j, c, t, k) => runner.wake(j, c, t, k), held: (j) => runner.held(j), tokensDir: dir }, json, readJson)
+      void handleJobContract(req, res, { store, spaceIds: () => [SPACE, OTHER], wake: (j, c, t, k) => runner.wake(j, c, t, k), held: (j) => runner.held(j), tokensDir: dir,
+        wakeForAnswer: async (wake) => { answerWakes.push(wake); return 'closed' },
+        closedTasks: async (space, ids) => { if (brainDown) throw new Error('down'); return space === SPACE ? ids.filter((id) => id === JOB_ID) : [] } }, json, readJson)
     })
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -80,6 +86,32 @@ describe('job contract v1', () => {
     })
     return { status: res.status, body: await res.json() }
   }
+
+  describe('a thread answer', () => {
+    const post = async (path: string, body: unknown, bearer: string | null) => {
+      const response = await fetch(`${base}${path}`, { method: 'POST', headers: bearer ? { authorization: `Bearer ${bearer}` } : {}, body: JSON.stringify(body) })
+      return { status: response.status, body: await response.json() as Record<string, unknown> }
+    }
+    const wake = { text: 'one answer', idempotencyKey: 'k-1', sessionId: 's-1' }
+
+    it('wakes a task that has no record, in the token\'s own space', async () => {
+      const id = '11111111-2222-4333-8444-555555555555'
+      expect(await post(`/v1/tasks/${id}/wake`, wake, token(OTHER))).toEqual({ status: 200, body: { outcome: 'closed' } })
+      expect(answerWakes).toEqual([{ space: OTHER, taskId: id, sessionId: 's-1', text: 'one answer', key: 'k-1' }])
+    })
+    it('needs a space token, a text and a key', async () => {
+      expect((await post(`/v1/tasks/${JOB_ID}/wake`, wake, null)).status).toBe(401)
+      expect((await post(`/v1/tasks/${JOB_ID}/wake`, wake, 'x')).status).toBe(401)
+      for (const over of [{ text: '' }, { text: 'x'.repeat(2001) }, { idempotencyKey: '' }, { sessionId: '' }, { sessionId: 'x'.repeat(201) }]) expect((await post(`/v1/tasks/${JOB_ID}/wake`, { ...wake, ...over }, token(SPACE))).status).toBe(400)
+      expect(answerWakes).toEqual([])
+    })
+    it('says which tasks are closed, and says nothing while the brain does not answer', async () => {
+      expect((await post('/v1/tasks/closed', { taskIds: [JOB_ID, 'x'] }, token(SPACE))).body).toEqual({ closed: [JOB_ID] })
+      expect((await post('/v1/tasks/closed', { taskIds: Array.from({ length: 501 }, () => JOB_ID) }, token(SPACE))).status).toBe(400)
+      brainDown = true
+      expect((await post('/v1/tasks/closed', { taskIds: [JOB_ID] }, token(SPACE))).status).toBe(503)
+    })
+  })
 
   it('makes one owner-only token per space and keeps it', () => {
     const before = token(SPACE)

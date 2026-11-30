@@ -1,0 +1,9 @@
+{
+  "id": "slack",
+  "name": "Slack",
+  "description": "A Slack workspace, read only: when someone answers in a thread an agent wrote in for a task, the answer reaches that task and wakes its agent. Agents keep sending with your Slack connector.",
+  "tier": "official",
+  "defaultEnabled": false,
+  "parts": { "channel": { "adapter": "slack" } },
+  "auth": { "kind": "token", "scopes": ["channels:history", "groups:history", "im:history", "mpim:history", "users:read", "connections:write"] }
+}

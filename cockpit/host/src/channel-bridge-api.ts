@@ -4,7 +4,7 @@ import * as path from 'node:path'
 import { CHANNEL_BRIDGE_HOME } from './paths.js'
 
 /**
- * The page's way to a job's drafts in the channel bridge: four routes, passed through with the
+ * The page's way to a job's drafts and a task's threads in the channel bridge: a few routes, passed through with the
  * cockpit's token, which never leaves the host. Like every /api write, a change needs the page's
  * own origin (http.ts); a job's session never has this token, so it cannot approve its own drafts.
  */
@@ -18,6 +18,8 @@ export interface BridgeApiDeps {
 const ID = '[A-Za-z0-9_-]+'
 const ROUTES: { method: string; pattern: RegExp; to: (id: string, action?: string) => string }[] = [
   { method: 'GET', pattern: new RegExp(`^/api/bridge/jobs/(${ID})/drafts$`), to: (id) => `/v1/jobs/${id}/drafts` },
+  { method: 'GET', pattern: new RegExp(`^/api/bridge/tasks/(${ID})/threads$`), to: (id) => `/v1/tasks/${id}/threads` },
+  { method: 'POST', pattern: new RegExp(`^/api/bridge/tasks/(${ID})/threads/unlink$`), to: (id) => `/v1/tasks/${id}/threads/unlink` },
   { method: 'POST', pattern: new RegExp(`^/api/bridge/outbox/(${ID})/(approve|skip|edit)$`), to: (id, action) => `/v1/outbox/${id}/${action}` },
 ]
 const MAX_BODY = 200_000

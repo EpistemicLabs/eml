@@ -10,11 +10,13 @@ import { skipOutboxDraft } from '../application/skip-outbox-draft'
 import { listJobDrafts } from '../application/list-job-drafts'
 import { editOutboxDraft } from '../application/edit-outbox-draft'
 import { renameJob } from '../application/rename-job'
+import { handleThreadRoute } from './thread-routes'
+import type { ThreadRouteDeps } from './thread-routes'
 import type { RenameJobDeps } from '../application/rename-job'
 import type { RequestSendDeps } from '../application/request-send'
 import type { ApproveDraftDeps } from '../application/approve-outbox-draft'
 
-export type BridgeApiDeps = RequestSendDeps & ApproveDraftDeps & RenameJobDeps
+export type BridgeApiDeps = RequestSendDeps & ApproveDraftDeps & RenameJobDeps & ThreadRouteDeps
 
 export type Log = (event: string, fields: Record<string, string | number | boolean>) => void
 
@@ -55,6 +57,13 @@ export function createBridgeApi(deps: BridgeApiDeps, options: BridgeApiOptions):
 async function handle(deps: BridgeApiDeps, options: BridgeApiOptions, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const path = new URL(req.url ?? '/', 'http://localhost').pathname
   if (req.method === 'GET' && path === '/health') return send(res, 200, { ok: true })
+
+  if (/^\/v1\/(threads|tasks)\//.test(path)) {
+    if (!authorized(req, options.cockpitToken)) return send(res, 401, { kind: 'refused', reason: 'unauthorized', retryable: false })
+    const body = req.method === 'POST' ? await readBody(req) : {}
+    const result = body === null ? ({ kind: 'refused', reason: 'invalid_request', retryable: false } as const) : await handleThreadRoute(deps, options.log, req.method ?? '', path, body)
+    return send(res, result.kind === 'refused' && result.reason === 'invalid_request' ? 400 : statusOf(result), result)
+  }
 
   const drafts = path.match(/^\/v1\/jobs\/([^/]+)\/drafts$/)
   if (req.method === 'GET' && drafts?.[1]) {
