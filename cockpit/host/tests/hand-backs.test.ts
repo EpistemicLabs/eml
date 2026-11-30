@@ -326,7 +326,7 @@ describe('a step that closes', () => {
     expect(w.rows()[0]).toMatchObject({ urgency: 'normal', result: 'Dropped: All good.', lastStep: false })
   })
 
-  const done = (w: ReturnType<typeof world>) => createStepsDone({ me: 'lasse', working: () => false, scheduleFacts: () => ({}), now: () => w.state.now, log: () => {}, takesOver: (s, p, at) => w.hb.takesOver(s, p, at) })
+  const done = (w: ReturnType<typeof world>) => createStepsDone({ me: 'lasse', working: () => false, scheduleFacts: () => ({}), now: () => w.state.now, log: () => {}, takesOver: (s, p, at, d) => w.hb.takesOver(s, p, at, d) })
   const waits = (w: ReturnType<typeof world>) => (w.read(w.parent).properties.waits ?? []).map((x: { id: string }) => x.id)
 
   it('the owner is not asked All steps done while the agent gets it, and is when it never arrives', async () => {
@@ -432,7 +432,7 @@ describe('a step that closes', () => {
       w.state.starting = false
       w.state.runComing = true
       await w.later(62)
-      expect([w.started, w.hb.takesOver('main', w.parent, w.read(w.a).entries.find((e: any) => e.text.startsWith('resolved')).at)]).toEqual([[], 'no'])
+      expect([w.started, w.hb.takesOver('main', w.parent, w.read(w.a).entries.find((e: any) => e.text.startsWith('resolved')).at, undefined)]).toEqual([[], 'no'])
     })
     it('the owner\'s own session reads no limits, also after a start that failed or was taken back', async () => {
       for (const fails of ['problem', 'lost'] as const) {
@@ -478,6 +478,58 @@ describe('a step that closes', () => {
       await done(w).check(w.space, w.brain as never)
       await w.later(600)
       expect([waits(w), w.started.length]).toEqual([['steps-done'], 1])
+    })
+    it('keeps its limits and is followed up after a failed turn, and when its first row is long gone', async () => {
+      const failed = await closed()
+      failed.w.hb.sessionTurnEnded(failed.id, 'error')
+      await failed.w.later(31 * 60)
+      expect(failed.w.sent[0].text).toContain('you do not become it')
+      failed.w.hb.sessionTurnEnded(failed.id, 'success')
+      await failed.steps.check(failed.w.space, failed.w.brain as never)
+      expect(waits(failed.w)).toEqual(['steps-done'])
+      const store = new HandBackStore(failed.w.file, 0)
+      expect(store.isGoalSession(failed.id)).toBe(true)
+      store.add({ ...store.rows()[0], id: 'later' }, failed.w.state.now + 15 * 24 * 3600_000)
+      expect([store.rows().map((r) => r.id), new HandBackStore(failed.w.file, 0).isGoalSession(failed.id)]).toEqual([['later'], true])
+    })
+    it('several rows waiting for room are taken back once and start nothing again', async () => {
+      const w = world({ session: false })
+      const b = w.step(w.parent)
+      w.close(w.a)
+      await w.check()
+      await new Promise((r) => setTimeout(r, 5))
+      w.close(b)
+      w.state.lost = true
+      await w.check()
+      await w.later(6)
+      const id = w.rows()[0].deliveredTo!
+      w.state.pending.add(id)
+      for (let i = 0; i < 40; i++) await w.later(5 * 60)
+      await done(w).check(w.space, w.brain as never)
+      expect([w.started.length, w.state.cancelled, waits(w)]).toEqual([1, [id], ['steps-done']])
+    })
+    it('an old or parked ask of someone else is not its asking', async () => {
+      const { w, steps, id } = await closed()
+      w.run('task.track', { id: w.parent, waits: [{ id: 'old', who: 'lasse', kind: 'question', why: 'Older?', since: '2020-01-01T00:00:00.000Z', snoozed_until: 'open' }] })
+      w.hb.sessionTurnEnded(id, 'success')
+      // The wait above was written after the close; as it was before it, the journal says nothing new.
+      const before = { ...w.brain, get: async (path: string, q?: Record<string, unknown>) => { const t = await w.brain.get(path, q) as any; return t?.id === w.parent ? { ...t, entries: t.entries.filter((e: any) => !e.text.startsWith('waits')) } : t } }
+      await steps.check(w.space, before as never)
+      expect(waits(w)).toContain('steps-done')
+    })
+    it('what it asks next after a stop is waited for while its turn is routed', async () => {
+      const { w, steps, id } = await closed()
+      w.hb.sessionTurnEnded(id, 'interrupted')
+      w.state.running.add(id)
+      await steps.check(w.space, w.brain as never)
+      expect(waits(w)).toEqual([])
+    })
+    it('a delegate set meanwhile ends the limits and the follow-up', async () => {
+      const { w, id } = await closed()
+      w.hb.sessionTurnEnded(id, 'success')
+      const at = w.read(w.a).entries.find((e: any) => e.text.startsWith('resolved')).at
+      expect(w.hb.takesOver('main', w.parent, at, 'atlas')).toBe('yes')
+      expect(w.hb.takesOver('main', w.parent, at, undefined)).toEqual({ unlessAskedBy: id })
     })
     it('an asked owner settles it: the steps are not read on every look', async () => {
       const { w, steps, id } = await closed()
@@ -533,7 +585,7 @@ describe('what must not lose a hand-back', () => {
     w.hb.sessionTurnEnded('main', 'interrupted')
     await w.later(3 * 3600)
     expect(w.sent).toHaveLength(1)
-    expect(w.hb.takesOver('main', w.parent, w.rows()[0] && w.read(w.a).entries.find((e: any) => e.text.startsWith('resolved')).at)).toBe('no')
+    expect(w.hb.takesOver('main', w.parent, w.rows()[0] && w.read(w.a).entries.find((e: any) => e.text.startsWith('resolved')).at, undefined)).toBe('no')
   })
   it('a start that never came about gives its rows back soon; one waiting for room keeps them', async () => {
     const w = world({ delegate: 'atlas', session: false })
@@ -746,18 +798,18 @@ it('a close dismissed on its card is still asked of the owner; steps that could 
   w.close(w.a)
   await w.check()
   const closedAt = w.read(w.a).entries.find((e: any) => e.text.startsWith('resolved')).at
-  expect(w.hb.takesOver('main', w.parent, closedAt)).toBe('for_now')
+  expect(w.hb.takesOver('main', w.parent, closedAt, undefined)).toBe('for_now')
   await w.hb.act('main', 'dismiss', [w.rows()[0].id])
-  expect(w.hb.takesOver('main', w.parent, closedAt)).toBe('no')
+  expect(w.hb.takesOver('main', w.parent, closedAt, undefined)).toBe('no')
   // Closed after the last look: its row is still to come.
-  expect(w.hb.takesOver('main', w.parent, new Date(w.state.now + 5000).toISOString())).toBe('for_now')
+  expect(w.hb.takesOver('main', w.parent, new Date(w.state.now + 5000).toISOString(), undefined)).toBe('for_now')
   const v = world()
   v.close(v.a)
   const broken = { ...v.brain, get: async (path: string, q?: Record<string, unknown>) => { if (path.endsWith(v.a)) throw new Error('down'); return v.brain.get(path, q) } }
   await v.hb.check(v.space, broken as never)
-  expect(v.hb.takesOver('main', v.parent, '2020-01-01')).toBe('for_now')
+  expect(v.hb.takesOver('main', v.parent, '2020-01-01', undefined)).toBe('for_now')
   v.state.now += 31 * 60_000
-  expect(v.hb.takesOver('main', v.parent, '2020-01-01')).toBe('no')
+  expect(v.hb.takesOver('main', v.parent, '2020-01-01', undefined)).toBe('no')
 })
 
 describe('what a second look found', () => {

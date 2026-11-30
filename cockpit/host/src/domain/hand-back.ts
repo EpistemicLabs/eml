@@ -55,8 +55,6 @@ export interface HandBack {
   dismissed?: boolean
   /** The step's question went to its owner, because nobody answers it. */
   askedOwner?: boolean
-  /** Its session was started on a main task without an agent: it only checks the goal. */
-  goalOnly?: boolean
 }
 
 /** How the thresholds are named in hand-backs.json, under settings (all in seconds). */

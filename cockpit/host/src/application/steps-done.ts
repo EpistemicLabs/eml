@@ -50,7 +50,7 @@ interface Listed {
   properties?: { assignee_ids?: string[] }
 }
 
-type Task = WaitTask & { properties?: { assignee_ids?: string[]; schedule?: ScheduleFields | null } }
+type Task = WaitTask & { properties?: { assignee_ids?: string[]; delegate?: string; schedule?: ScheduleFields | null } }
 type Step = Pick<WaitTask, 'status' | 'entries'> & { updated_at?: string }
 type Entry = NonNullable<WaitTask['entries']>[number]
 
@@ -93,13 +93,15 @@ export function answeredSince(task: Pick<WaitTask, 'entries'>, owner: string, cl
 
 /**
  * Whether the main task's agent has the close: it got the hand-back (yes), it is on its way (for_now),
- * it got it and nobody looks after it, so the owner is asked unless it did (unless_asked), or nobody gets it (no).
+ * it got it and nobody looks after it, so the owner is asked unless that session did (unlessAskedBy), or nobody gets it (no).
  */
-export type TakesOver = 'yes' | 'for_now' | 'unless_asked' | 'no'
+export type TakesOver = 'yes' | 'for_now' | 'no' | { unlessAskedBy: string }
 
 /** The owner has an ask on the task, or got one since the close, whatever its kind: one that is new is one more than the journal's line before it held. */
-function askedSince(task: Task, owner: string, closedAt: string): boolean {
-  if (waitsOf(task.properties).some((w) => w.who === owner && waitKind(w) !== 'outside')) return true
+function askedSince(task: Task, owner: string, closedAt: string, sessionId: string): boolean {
+  // The session's own wait counts whatever its time: asked again in the same words, it keeps its first.
+  const open = (w: Wait) => w.who === owner && waitKind(w) !== 'outside' && w.snoozed_until === undefined && ((w.session_id ?? w.id) === sessionId || (w.since ?? '') >= closedAt)
+  if (waitsOf(task.properties).some(open)) return true
   let before = 0
   for (const e of changes(task)) {
     const text = e.text ?? ''
@@ -119,7 +121,7 @@ export interface StepsDoneDeps {
   /** What this cockpit's record says of the task's schedule (domain/task-schedule.ts). */
   scheduleFacts(taskId: string): ScheduleFacts
   /** The main task's agent gets the last step's hand-back and checks the goal (application/hand-backs.ts): nobody is asked. */
-  takesOver?(spaceId: string, parentId: string, closedAt: string): TakesOver
+  takesOver?(spaceId: string, parentId: string, closedAt: string, delegate: string | undefined): TakesOver
   now(): number
   log(line: string): void
 }
@@ -203,11 +205,10 @@ export function createStepsDone(deps: StepsDoneDeps): StepsDone {
       answered = !closed.done || answeredSince(task, owner, closed.at)
       if (answered) return null
       // Not answered: should the hand-back not reach the agent after all, a later tick asks.
-      const taken = deps.takesOver?.(space.id, parentId, closed.at) ?? 'no'
+      const taken = deps.takesOver?.(space.id, parentId, closed.at, task.properties?.delegate) ?? 'no'
       // What it asked the owner is asking them, also once they saw it.
-      const asked = taken === 'unless_asked' && askedSince(task, owner, closed.at)
-      answered = taken === 'yes' || asked
-      if (taken !== 'no' && !(taken === 'unless_asked' && !asked)) return null
+      answered = taken === 'yes' || (typeof taken === 'object' && askedSince(task, owner, closed.at, taken.unlessAskedBy))
+      if (answered || taken === 'for_now') return null
       leftToCheck = runComingAt(task.properties?.schedule, deps.scheduleFacts(parentId), now, JOB_LIMITS.lateLimitMs) !== null
       if (leftToCheck) return { text: LEFT_TO_CHECK }
       const waits = waitsOf(task.properties)
