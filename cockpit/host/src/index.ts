@@ -94,7 +94,7 @@ import { scheduleUpdateChecks } from './app-update.js'
 import { platform } from './infrastructure/platform/index.js'
 import { JobStore, jobsSetAsideNotice } from './job-store.js'
 import { JobRunner, KEY_MEMORY_MS, runProjectOf, type RunnerSpace, type RunnerTask } from './application/job-runner.js'
-import { sessionsOnTask } from './domain/firing-order.js'
+import { isInTurn, sessionsOnTask } from './domain/firing-order.js'
 import { createTaskRecords } from './application/task-record.js'
 import { editTaskSchedule } from './application/task-schedule-write.js'
 import { fireReminder } from './application/reminder.js'
@@ -974,7 +974,7 @@ async function main() {
       return runsBlockRunner(runs, new Set(ledger.list().filter((e) => e.taskId === taskId).map((e) => e.sessionId)), Date.now())
     },
     // Linked: started for the task's record, so each of its launches gets the bridge's tools (withChannelTools).
-    sessionsOf: (taskId) => sessionsOnTask(ledger.list(), taskId, (sessionId) => turns.get(sessionId)?.state === 'working', (sessionId) => { const turn = turns.get(sessionId); return turn && turn.state !== 'working' ? turn.since : null }),
+    sessionsOf: (taskId) => sessionsOnTask(ledger.list(), taskId, (sessionId) => isInTurn({ turn: turns.get(sessionId), chatInTurn: chat.inTurn(sessionId), cutOff: Boolean(ledger.get(sessionId)?.turnInFlight), runs: sessionRuns(sessionId) }), (sessionId) => turns.get(sessionId)?.since ?? null),
     editSchedule: async (space, taskId, edit, text) => {
       const brain = brainOfRunnerSpace(space)
       if (!brain) throw new Error('its space has no agent')

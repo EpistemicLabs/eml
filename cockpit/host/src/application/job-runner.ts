@@ -3,7 +3,7 @@ import type { DeliveryOutcome } from '../domain/session-delivery.js'
 import type { WorkerStatus } from '../domain/session-attention.js'
 import {
   activeGrants, CLOSED_BEFORE_START, isHeld, isNewRecord, isOpenRun, JOB_LIMITS, newRecord, recordKeeping, readySince, retryDelay, waitsForRoom, waitsForSession,
-  waitsInChannel, closeToNext, HELD_FOR_OK, NO_ROOM, PAUSED_BEFORE_START, REMOVED_BEFORE_START, SKIPPED_NOT_STARTED, SKIPPED_WORKING, WAITS_FOR_SESSION,
+  takesTimes, waitsInChannel, closeToNext, HELD_FOR_OK, MOVED_BEFORE_START, NO_ROOM, PAUSED_BEFORE_START, REMOVED_BEFORE_START, SKIPPED_NOT_STARTED, SKIPPED_WORKING, WAITS_FOR_SESSION,
   type GrantTool, type Job, type JobRun, type ReplyChannel, type RunFired, type RunNowRefusal, runsLeft, withRunsLeft,
 } from '../domain/job.js'
 import type { InLine } from '../domain/waiting-line.js'
@@ -14,7 +14,7 @@ import { firedText, openQuestionText, startedBy } from '../domain/run-text.js'
 import { formatDuration, formatInZone } from '../domain/schedule.js'
 import { isOpenTask, nameOfTask } from '../domain/schedule-tool.js'
 import { firesHere, firingOf, type TaskFiring } from '../domain/task-owner.js'
-import { clearWake, type DueCron, dueOf, hasSchedule, isReminder, nextRunOfSchedule, sameInstant, scheduleIsOff, scheduleOf, setCrons, setPaused } from '../domain/task-schedule.js'
+import { clearWake, type DueCron, type DueWake, dueOf, hasSchedule, isReminder, nextRunOfSchedule, sameInstant, scheduleIsOff, scheduleOf, setCrons, setPaused } from '../domain/task-schedule.js'
 import { waitKind } from '../domain/task-turn.js'
 import { waitsOf } from '../domain/task-waits.js'
 import type { WakeOutcome } from '../domain/job-contract.js'
@@ -47,12 +47,14 @@ import { stepPrompt } from './task-runner.js'
  * is a reminder: a do wait for them with the wake-up's reason (their Inbox shows it as their move), and the wake-up is
  * used up. Every firing is recorded on the record and in the task's journal, never a silent no-op.
  *
- * What a firing does follows the four-line order (domain/firing-order.ts): a repeating time is skipped and recorded
- * while a session of the task works, else it goes to the session that waits on an answer, else to the session that set
- * the wake-up, else to a new session. The wake-up is never skipped: while a session works it stays due and fires in
+ * What a firing does follows the four-line order (domain/firing-order.ts): a repeating time waits
+ * while a session of the task works, as one run that the times due meanwhile join, until the task's sessions have been
+ * quiet for JOB_LIMITS.quietMs; it is left out when the next regular time is close by then, and missed after the late
+ * limit. Else it goes to the session that waits on an answer, else to the session that set the wake-up, else to a new
+ * session. The wake-up is never skipped: while a session works it stays due and fires in
  * the first read where the order can give it to a session (said once in the log, and to the user once it has waited
  * an hour); while a run of the task waits to start it joins that run.
- * A repeating time that comes due while the task's previous run has not started is skipped and recorded. A new session reads the prompt built from its task and a line naming what fired; a session that continues
+ * A repeating time that comes due while the task's previous run waits for room is skipped and recorded. A new session reads the prompt built from its task and a line naming what fired; a session that continues
  * reads that line alone (domain/run-text.ts).
  *
  * A run is written before anything is started, and is 'starting' while it is: a host restart in that state retries
@@ -71,7 +73,7 @@ export function runProjectOf(record: Pick<Job, 'projectId'>, task: { scope?: str
   return record.projectId ?? (brainProject ? projectIdForBrain(brainProject) : null)
 }
 
-/** What came of trying to start a run. gone: its task is closed or gone. skipped: a session of the task was working. */
+/** What came of trying to start a run. gone: its task is closed or gone. skipped: what fired does not run now, and the history says why. */
 type Attempt = 'started' | 'retry' | 'no_room' | 'failed' | 'gone' | 'skipped'
 
 /** Where a run's session stands. */
@@ -248,6 +250,8 @@ export class JobRunner {
    * quiet time starts anew, so a session that is only being continued is not overtaken. In memory only.
    */
   private lastWorking = new Map<string, number>()
+  /** Tasks whose runs elsewhere could not be read at the last look: said once in the log. */
+  private unreadRuns = new Set<string>()
   /** Channel runs a wake is trying to start: the pass leaves them to it. */
   private waking = new Set<string>()
   /** Brain writes under way that the next pass waits for (a pause after failures). */
@@ -687,48 +691,45 @@ export class JobRunner {
     // A wake-up in a run that waits for a working session: the wait is not left unseen.
     if (firing.wake && openRuns.some((run) => waitsForSession(run) && sameInstant(run.fired?.wake?.at, firing.wake!.at))) this.wakeHeldBack(record, name, firing.wake.at, now)
     // A wake-up that rides in a run which has not ended is not due again: that run brings it.
-    let wake = firing.wake && !openRuns.some((run) => sameInstant(run.fired?.wake?.at, firing.wake!.at)) ? firing.wake : null
+    const dueWake = firing.wake && !openRuns.some((run) => sameInstant(run.fired?.wake?.at, firing.wake!.at)) ? firing.wake : null
     // A person's wake-up is a reminder: it goes into their Inbox, and no session is started for it.
-    if (wake && this.deps.remind && isReminder(wake.by, { me: this.deps.me, owners: task.properties?.assignee_ids })) {
-      await this.remind(space, task.id, record, wake, zoned)
-      wake = null
-    }
-    if (!crons && !wake) return
-    const cronsDueAt = crons ? crons.map((c) => c.dueAt).sort()[0] : firing.dueAt
-    /**
-     * The repeating times that are due are skipped and recorded. The wake-up is never skipped (it carries a reason,
-     * like a message): it is not marked as fired and stays on the task, so it is due again at the next read, and
-     * fires in the first one where the four-line order can give it to a session. Nothing is recorded for it meanwhile.
-     */
-    const skipCrons = (note: string) => {
-      if (!crons) return
-      this.record(task.id, cronsDueAt, 'skipped', note, { crons, ...zoned })
-      this.deps.log(`[jobs] ${tagOf(task.id)}: a time due ${cronsDueAt} is skipped, ${note}`)
-    }
-    if (openRuns.some((run) => run.status !== 'started')) {
-      const held = openRuns.find(waitsForSession)
-      if (held && crons) this.joinTimes(held, crons, zoned)
-      else skipCrons(SKIPPED_NOT_STARTED)
-      // A run of the task waits to start: the wake-up joins it, so the session that gets the run reads its reason too.
-      const waiting = wake ? openRuns.find((run) => run.status === 'waiting') : undefined
-      if (wake && waiting) {
-        this.update(waiting, { fired: { ...this.current(waiting).fired, wake, ...zoned } })
-        this.deps.log(`[jobs] ${tagOf(task.id)}: its wake-up joins run ${waiting.number}, which waits to start`)
+    const reminder = dueWake && this.deps.remind && isReminder(dueWake.by, { me: this.deps.me, owners: task.properties?.assignee_ids }) ? dueWake : null
+    const wake = reminder ? null : dueWake
+    // The times that are due are in the history or in a run before anything is waited for: a stop or a failed write
+    // in between loses none of them, the cursor is past them already.
+    if (openRuns.some((run) => run.status !== 'started')) this.joinOrSkip(task.id, openRuns, crons, wake, zoned)
+    else if (crons) {
+      // Whether a session of the task works is asked when the run is tried (attempt): then it waits for it.
+      const dueAt = Math.min(...crons.map((c) => Date.parse(c.dueAt)), ...(wake ? [Date.parse(wake.at)] : []))
+      const run = this.addRun(task.id, 'schedule', dueAt, { fired: { ...(wake ? { wake } : {}), crons, ...zoned } })
+      this.deps.log(`[jobs] ${tagOf(task.id)}: run ${run.number} is due`)
+    } else if (wake) {
+      const facts = await this.factsOf(space, task, { times: true, wake: { bySession: wake.bySession }, message: false }, new Set())
+      // It carries a reason, like a message: never skipped. Not marked as fired, it is due again at the next read.
+      if (decideFiring(facts).kind === 'skip') this.wakeHeldBack(record, name, wake.at, now)
+      else {
+        const run = this.addRun(task.id, 'schedule', Date.parse(wake.at), { fired: { wake, ...zoned } })
+        this.deps.log(`[jobs] ${tagOf(task.id)}: run ${run.number} is due`)
       }
-      return
     }
-    const facts = await this.factsOf(space, task, { times: true, wake: wake ? { bySession: wake.bySession } : null, message: false }, new Set())
-    if (decideFiring(facts).kind === 'skip') {
-      if (wake) this.wakeHeldBack(record, name, wake.at, now)
-      if (crons) {
-        const run = this.addRun(task.id, 'schedule', Date.parse(cronsDueAt), { fired: { ...(wake ? { wake } : {}), crons, ...zoned } })
-        this.hold(run, facts)
-      }
-      return
+    if (reminder) await this.remind(space, task.id, record, reminder, zoned)
+  }
+
+  /** A run of the task has not started yet: what came due meanwhile joins it, or is skipped and recorded. */
+  private joinOrSkip(taskId: string, openRuns: readonly JobRun[], crons: DueCron[] | null, wake: DueWake | null, zoned: { timeZone?: string }): void {
+    const held = openRuns.find(takesTimes)
+    if (held && crons) this.joinTimes(held, crons, zoned)
+    else if (crons) {
+      const dueAt = crons.map((c) => c.dueAt).sort()[0]
+      this.record(taskId, dueAt, 'skipped', SKIPPED_NOT_STARTED, { crons, ...zoned })
+      this.deps.log(`[jobs] ${tagOf(taskId)}: a time due ${dueAt} is skipped, ${SKIPPED_NOT_STARTED}`)
     }
-    const fired: RunFired = { ...(wake ? { wake } : {}), ...(crons ? { crons } : {}), ...zoned }
-    const run = this.addRun(task.id, 'schedule', Date.parse(firing.dueAt), { fired })
-    this.deps.log(`[jobs] ${tagOf(task.id)}: run ${run.number} is due`)
+    // The wake-up joins it, so the session that gets the run reads its reason too.
+    const waiting = wake ? openRuns.find((run) => run.status === 'waiting') : undefined
+    if (wake && waiting) {
+      this.update(waiting, { fired: { ...this.current(waiting).fired, wake, ...zoned } })
+      this.deps.log(`[jobs] ${tagOf(taskId)}: its wake-up joins run ${waiting.number}, which waits to start`)
+    }
   }
 
   /**
@@ -793,12 +794,21 @@ export class JobRunner {
 
   /** What the four-line order reads of the task: its sessions here with their turn and their wait, and work elsewhere. */
   private async factsOf(space: RunnerSpace, task: RunnerTask, fired: Fired, unwakeable: ReadonlySet<string>): Promise<FiringFacts> {
+    // Asked first: the sessions here are read after it, so one that starts working meanwhile is seen.
+    const elsewhere = this.deps.workingElsewhere && !this.deps.sessionsOf(task.id).some((s) => s.working)
+      ? await this.deps.workingElsewhere(space, task.id).then((works) => { this.unreadRuns.delete(task.id); return works }, (err: unknown) => {
+        // Not known counts as working: nothing starts beside a session that may be there. Said once, not every pass.
+        if (!this.unreadRuns.has(task.id)) this.deps.log(`[jobs] ${tagOf(task.id)}: whether another member works on it could not be read, so nothing starts: ${(err as Error).message}`)
+        this.unreadRuns.add(task.id)
+        return true
+      })
+      : false
     const waits = waitsOf(task.properties ?? undefined)
     const sessions = this.deps.sessionsOf(task.id).map((session) => {
       const wait = waits.find((w) => (w.session_id ?? w.id) === session.sessionId)
       return { sessionId: session.sessionId, working: session.working, wait: wait ? waitKind(wait) : null, wakeable: !unwakeable.has(session.sessionId), linked: session.linked === true, asks: wait?.why ?? null }
     })
-    const workingElsewhere = sessions.some((s) => s.working) ? false : await this.deps.workingElsewhere?.(space, task.id).catch(() => true) ?? false
+    const workingElsewhere = elsewhere && !sessions.some((s) => s.working)
     return { fired, sessions, workingElsewhere }
   }
 
@@ -808,9 +818,15 @@ export class JobRunner {
     const current = this.current(run)
     const waitedFor = facts.sessions.find((s) => s.working)?.sessionId ?? current.waitedFor
     if (waitsForSession(current) && current.waitedFor === waitedFor) return
-    const { blockedSince: _over, ...rest } = current
-    this.deps.store.updateRun({ ...rest, status: 'waiting', attempts: 0, sessionId: null, nextAttemptAt: null, note: WAITS_FOR_SESSION, ...(waitedFor ? { waitedFor } : {}) })
+    const { blockedSince: _over, released: _was, ...rest } = current
+    this.deps.store.updateRun({ ...rest, status: 'waiting', attempts: 0, sessionId: null, nextAttemptAt: null, note: WAITS_FOR_SESSION, heldSince: current.heldSince ?? new Date(this.now()).toISOString(), ...(waitedFor ? { waitedFor } : {}) })
     if (!waitsForSession(current)) this.deps.log(`[jobs] ${tagOf(run.jobId)}: run ${run.number} waits, ${SKIPPED_WORKING}`)
+  }
+
+  /** The task's sessions are done: the run is free to start. */
+  private release(run: JobRun): void {
+    const { heldSince: _over, ...rest } = this.current(run)
+    this.deps.store.updateRun({ ...rest, note: null, released: true })
   }
 
   /** A repeating time came due while a run waits for the working session: that run names it too, each cron's latest. */
@@ -835,7 +851,7 @@ export class JobRunner {
    */
   private takeTimesOff(run: JobRun, crons: DueCron[], status: 'missed' | 'skipped', note: string): JobRun | null {
     const { crons: all = [], ...rest } = this.current(run).fired ?? {}
-    const left = all.filter((c) => !crons.includes(c) && !crons.some((off) => off.cron === c.cron && off.dueAt === c.dueAt))
+    const left = all.filter((c) => !crons.some((off) => off.cron === c.cron && off.dueAt === c.dueAt))
     this.record(run.jobId, crons.map((c) => c.dueAt).sort()[0], status, note, { crons, ...(rest.timeZone ? { timeZone: rest.timeZone } : {}) })
     if (left.length === 0 && !rest.wake) {
       this.drop(this.current(run))
@@ -843,7 +859,8 @@ export class JobRunner {
     }
     // The times gave back what they used of a run limit, as in drop.
     if (left.length === 0) this.setLeft(run.jobId, this.leftWithout(this.current(run)))
-    this.update(run, { fired: { ...rest, ...(left.length > 0 ? { crons: left } : {}) } })
+    const dueAt = [...left.map((c) => c.dueAt), ...(rest.wake ? [rest.wake.at] : [])].sort()[0]
+    this.update(run, { dueAt, fired: { ...rest, ...(left.length > 0 ? { crons: left } : {}) } })
     return this.current(run)
   }
 
@@ -954,31 +971,12 @@ export class JobRunner {
     // a repeating time that never ran. A wake-up it carries still fires: the run starts for it alone.
     const crons = run.trigger === 'schedule' ? run.fired?.crons : undefined
     if ((this.deps.store.get(record.id) ?? record).pendingApproval === true && crons?.length) {
-      const { crons: _held, ...rest } = this.current(run).fired ?? {}
-      this.record(record.id, run.dueAt, 'skipped', HELD_FOR_OK, { crons, ...(rest.timeZone ? { timeZone: rest.timeZone } : {}) })
-      if (!rest.wake) {
-        this.drop(this.current(run))
+      const left = this.takeTimesOff(run, crons, 'skipped', HELD_FOR_OK)
+      if (!left) {
         this.deps.log(`[jobs] ${tagOf(record.id)}: a time due ${run.dueAt} is skipped, ${HELD_FOR_OK}`)
         return 'skipped'
       }
-      // The skipped time gives back what it used of a run limit, as in drop.
-      this.setLeft(record.id, this.leftWithout(this.current(run)))
-      this.update(run, { fired: rest })
       this.deps.log(`[jobs] ${tagOf(record.id)}: run ${run.number} goes on for its wake-up alone; its repeating time is skipped, ${HELD_FOR_OK}`)
-      run = this.current(run)
-    }
-    // A repeating time that waited for room or for a working session until it is too late to be useful is missed:
-    // nothing failed, and the next one is on schedule. A wake-up (it carries a reason) and Run now keep waiting. Each
-    // time is judged on its own: one that joined later goes on.
-    const late = (run.trigger === 'schedule' && (waitsForRoom(run) || waitsForSession(run)) ? run.fired?.crons ?? [] : [])
-      .filter((c) => now - Date.parse(c.dueAt) > JOB_LIMITS.lateLimitMs)
-    if (late.length > 0) {
-      const [note, told] = waitsForSession(run) ? ['a session of the task worked all the while', 'a session of its task worked for'] : ['found no room', 'there was no room for it within']
-      const within = formatDuration(JOB_LIMITS.lateLimitMs)
-      this.tell(this.deps.store.get(record.id) ?? record, 'missed', `Missed a run: ${told} ${within}; the next one is on schedule.`)
-      this.deps.log(`[jobs] ${tagOf(record.id)}: a time of run ${run.number} is missed after ${within}, ${note}`)
-      const left = this.takeTimesOff(run, late, 'missed', waitsForSession(run) ? `${note}, for ${within}` : `${note} within ${within}`)
-      if (!left) return 'skipped'
       run = left
     }
     const space = this.spaceOf(record)
@@ -987,6 +985,8 @@ export class JobRunner {
       try {
         task = await this.deps.task(space, record.taskId)
       } catch (err) {
+        // A run that waits for a session goes on waiting as it is.
+        if (waitsForSession(this.current(run))) return 'retry'
         return wait(`its task could not be read: ${(err as Error).message}`)
       }
     }
@@ -998,8 +998,31 @@ export class JobRunner {
     }
     // It was ended while its task was read.
     if (!this.isWaiting(run)) return 'gone'
+    // It became another member's while the run waited: their cockpit fires it, and its wake-up stays on the task.
+    if (run.trigger === 'schedule' && task.properties?.assignee_ids?.[0] && firingOf(space.shared, task, this.deps.me, null) === 'theirs') {
+      const times = run.fired?.crons ?? []
+      if (times.length > 0) this.record(record.id, times.map((c) => c.dueAt).sort()[0], 'skipped', MOVED_BEFORE_START, { crons: times, ...(run.fired?.timeZone ? { timeZone: run.fired.timeZone } : {}) })
+      this.drop(this.current(run))
+      this.deps.log(`[jobs] ${tagOf(record.id)}: run ${run.number} does not start, ${MOVED_BEFORE_START}`)
+      return 'skipped'
+    }
     if (run.trigger === 'schedule' && run.fired && !this.keepToSchedule(record, run, task)) return 'skipped'
     run = this.current(run)
+    // A repeating time that waited for room or for a working session until it is too late to be useful is missed:
+    // nothing failed, and the next one is on schedule. A wake-up (it carries a reason) and Run now keep waiting. Each
+    // time is judged on its own: one that joined later goes on.
+    const late = (run.trigger === 'schedule' && (waitsForRoom(run) || waitsForSession(run)) ? run.fired?.crons ?? [] : [])
+      .filter((c) => now - Date.parse(c.dueAt) > JOB_LIMITS.lateLimitMs)
+    if (late.length > 0) {
+      const held = waitsForSession(run)
+      const why = held ? 'it waited for a session of the task and could not start' : 'found no room'
+      const within = formatDuration(JOB_LIMITS.lateLimitMs)
+      this.tell(this.deps.store.get(record.id) ?? record, 'missed', `Missed a run: ${held ? 'it waited for a session of its task and could not start' : 'there was no room for it'} within ${within}; the next one is on schedule.`)
+      this.deps.log(`[jobs] ${tagOf(record.id)}: a time of run ${run.number} is missed, ${why} within ${within}`)
+      const left = this.takeTimesOff(run, late, 'missed', `${why} within ${within}`)
+      if (!left) return 'skipped'
+      run = left
+    }
     const name = nameOfTask(task)
     const fired: Fired = {
       times: run.trigger === 'schedule' || run.trigger === 'manual',
@@ -1037,11 +1060,14 @@ export class JobRunner {
       }
       if (waitsForSession(this.current(run))) {
         if (this.quietFor(task.id) < JOB_LIMITS.quietMs) return 'retry'
+        // A time that is due but not read yet joins first.
+        const current = this.deps.store.get(record.id) ?? record
+        if (runsLeft(current) !== 0 && dueOf(clearWake(scheduleOf(task)), current, now, JOB_LIMITS.lateLimitMs).firing) return 'retry'
         const left = this.leaveOutIfClose(run, task, now)
         if (!left) return 'skipped'
         // Its times are out and the wake-up goes on: the text and the order are for what is left.
+        this.release(left)
         if (left !== run) {
-          this.update(left, { note: null })
           return this.attempt(this.deps.store.get(record.id) ?? record, this.current(left), opts)
         }
       }
@@ -1088,6 +1114,10 @@ export class JobRunner {
         this.deps.log(`[jobs] ${tagOf(task.id)}: run ${run.number} ${outcome} to ${sessionId} (${decision.kind === 'deliver' ? 'it is working' : decision.line === 'wake' ? 'it set the wake-up' : 'it waits on an answer'})`)
         return 'started'
       }
+      if ((outcome === 'busy' || outcome === 'running') && this.current(run).released) {
+        this.hold(run, facts)
+        return 'retry'
+      }
       if (outcome === 'busy' || outcome === 'running') return wait('its session was busy (running in a terminal, or switching)', true)
       // It is gone or takes no message: the order is asked again without it (a new session, or the bridge tries again).
       unwakeable.add(sessionId)
@@ -1113,6 +1143,8 @@ export class JobRunner {
 
   private started(run: JobRun): void {
     const at = new Date(this.now()).toISOString()
+    // What waits for the task's sessions waits for this one too, also before its first turn is seen.
+    this.lastWorking.set(run.jobId, this.now())
     // The wake-up the run's text named has fired now, and not before: remembered before the run counts as started.
     this.saidWakeFired(run)
     this.update(run, { status: 'started', startedAt: at, note: null })
@@ -1168,6 +1200,7 @@ export class JobRunner {
       this.deps.log(`[jobs] ${tagOf(record.id)}: run ${run.number} does not start, its schedule was paused or what fired was taken off`)
       return false
     }
+    if (off.length > 0 && keeps.length === 0) this.setLeft(run.jobId, this.leftWithout(this.current(run)))
     this.update(run, { fired: { ...rest, ...(keepsWake ? { wake } : {}), ...(keeps.length > 0 ? { crons: keeps } : {}) } })
     return true
   }

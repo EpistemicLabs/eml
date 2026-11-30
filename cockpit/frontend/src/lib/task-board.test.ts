@@ -523,8 +523,8 @@ describe('a task holds its schedule', () => {
 
   it('passes on why the host refused a control', async () => {
     const refuse = (code: string, message: string) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code, message, retry: false } }), { status: 409 })));
-    refuse('run_open', 'Its last run is still going: wait for it to finish.');
-    expect(await runNow({ id: 't', spaceId: 'main' })).toEqual({ ok: false, code: 'run_open', message: 'Its last run is still going: wait for it to finish.', retry: false });
+    refuse('run_open', 'Its last run is still going or waits to start: wait for it to finish.');
+    expect(await runNow({ id: 't', spaceId: 'main' })).toEqual({ ok: false, code: 'run_open', message: 'Its last run is still going or waits to start: wait for it to finish.', retry: false });
     refuse('unknown_time', 'Its schedule has no repeating time "0 9 * * *".');
     expect(await removeTime({ id: 't', spaceId: 'main' }, '0 9 * * *')).toMatchObject({ ok: false, code: 'unknown_time' });
   });

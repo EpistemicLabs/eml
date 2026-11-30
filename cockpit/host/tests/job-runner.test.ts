@@ -1285,6 +1285,118 @@ describe('a repeating time due while a session of the task works', () => {
     expect(runs('mail').map((r) => [r.status, r.note])).toEqual([['skipped', note]])
   })
 
+  it('a task that cannot be read for a pass changes nothing: the quiet time still counts, and it never fails for it', async () => {
+    await dueWhileWorking({ ...HOURLY, at: '2026-11-09T01:00:00.000Z', why: 'Check the reply.' })
+    done()
+    await at('01:01:00')
+    runner = new JobRunner(world.deps({ task: async () => { throw new Error('the brain does not answer') } }))
+    for (const time of ['01:20:00', '02:40:00', '03:50:00']) await at(time)
+    expect(statuses('mail')).toEqual(['waiting'])
+    expect(world.store.get('mail')).toMatchObject({ failures: 0, firedWake: null })
+    expect(runs('mail')[0].heldSince).toBe('2026-11-09T01:00:32.000Z')
+  })
+
+  it('a time that is due but not read yet joins it before it starts', async () => {
+    runner = new JobRunner(world.deps({ deriveEveryMs: 55_000 }))
+    await dueWhileWorking()
+    await at('01:58:00')
+    done()
+    await at('01:59:40')
+    await at('02:00:10')
+    expect(world.started).toEqual([])
+    await at('02:00:40')
+    expect(world.started).toHaveLength(1)
+    expect(runs('mail')).toHaveLength(1)
+    expect(runs('mail')[0].fired?.crons).toEqual([{ cron: '0 * * * *', dueAt: '2026-11-09T02:00:00.000Z' }])
+  })
+
+  it('a session that starts working while another member\'s runs are read is seen', async () => {
+    world.spaces = [TEAM]
+    world.task('mail', HOURLY, { space: 'team' })
+    world.session('mail', 's-work', true)
+    runner = new JobRunner(world.deps({ workingElsewhere: async () => { if (world.now >= Date.parse('2026-11-09T01:05:00Z')) world.sessions[0].working = true; return false } }))
+    await firstSeenThen('2026-11-09T01:00:32Z')
+    done()
+    await at('01:05:00')
+    expect(world.started).toEqual([])
+  })
+
+  it('a stop while another member\'s runs are read loses no time', async () => {
+    world.spaces = [TEAM]
+    world.task('mail', HOURLY, { space: 'team' })
+    runner = new JobRunner(world.deps({ workingElsewhere: () => new Promise(() => {}) }))
+    await runner.tick()
+    world.now = Date.parse('2026-11-09T01:00:10Z')
+    void runner.tick()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    world.store = new JobStore(world.file)
+    runner = new JobRunner(world.deps())
+    runner.recover()
+    await at('01:00:40')
+    expect(world.started).toHaveLength(1)
+  })
+
+  it('a reminder that cannot be written loses no time due with it', async () => {
+    world.task('mail', { ...HOURLY, at: '2026-11-09T00:59:00.000Z', why: 'Call.', by: 'member' })
+    runner = new JobRunner(world.deps({ remind: async () => { throw new Error('refused') } }))
+    await firstSeenThen('2026-11-09T01:00:10Z')
+    expect(world.started).toHaveLength(1)
+    expect(world.scheduleOf('mail')).toMatchObject({ at: '2026-11-09T00:59:00.000Z' })
+  })
+
+  it('a wake-up and a time that come due in one pass both join it', async () => {
+    await dueWhileWorking({ ...HOURLY, at: '2026-11-09T02:00:00.000Z', why: 'Check the reply.' })
+    await at('02:00:10')
+    expect(runs('mail')).toMatchObject([{ fired: { wake: { why: 'Check the reply.' }, crons: [{ dueAt: '2026-11-09T02:00:00.000Z' }] } }])
+  })
+
+  it('becomes another member\'s while it waits: it does not start here, the wake-up stays on the task', async () => {
+    world.spaces = [TEAM]
+    world.task('mail', { ...HOURLY, at: '2026-11-09T01:00:00.000Z', why: 'Check the reply.' }, { space: 'team' })
+    world.session('mail', 's-work', true)
+    await firstSeenThen('2026-11-09T01:00:32Z')
+    done()
+    const task = world.tasks.get('mail')!
+    world.patch('mail', { properties: { ...task.properties, assignee_ids: ['other'] } })
+    await at('01:05:00')
+    expect(world.started).toEqual([])
+    expect(runs('mail').map((r) => [r.status, r.note])).toEqual([['skipped', 'its task became another member\'s before it started']])
+    expect(world.scheduleOf('mail')?.at).toBe('2026-11-09T01:00:00.000Z')
+  })
+
+  it('its session is busy once it is free to start: it waits on, joined by later times, and never fails', async () => {
+    await dueWhileWorking()
+    done()
+    world.wait('mail', 's-work', 'question')
+    world.deliveryOutcome = 'busy'
+    for (const time of ['01:05:00', '01:20:00', '02:00:10', '02:10:00', '03:00:10', '03:20:00']) await at(time)
+    expect(statuses('mail')).toEqual(['waiting'])
+    expect(world.store.get('mail')).toMatchObject({ failures: 0 })
+  })
+
+  it('a channel message starts a session: the held run does not start beside it in the same pass', async () => {
+    await dueWhileWorking()
+    done()
+    await at('01:10:00')
+    const first = world.started.length
+    expect(first).toBe(1)
+    world.store.updateRun({ ...runs('mail')[0], status: 'waiting', heldSince: '2026-11-09T01:00:00.000Z', sessionId: null })
+    await at('01:11:00')
+    expect(world.started).toHaveLength(first)
+  })
+
+  it('a channel message answers the session that asks: it is no run that leaves the question open', async () => {
+    world.task('mail', null)
+    world.session('mail', 's-asks')
+    world.wait('mail', 's-asks', 'question')
+    world.store.put({ ...newRecord({ id: 'mail', spaceId: null }, '2026-11-01T00:00:00.000Z'), triggers: [{ type: 'mail', match: [] }] })
+    const seen: unknown[] = []
+    const deps = world.deps()
+    runner = new JobRunner({ ...deps, deliver: async (id, text, opts) => { seen.push(opts, text.includes('still open')); return deps.deliver(id, text) } })
+    await runner.wake(world.store.get('mail')!, 'mail', '1 new mail', 'k1')
+    expect(seen).toEqual([undefined, false])
+  })
+
   it('its task closed while it waits: it does not start, and nothing of it is left waiting', async () => {
     await dueWhileWorking()
     world.patch('mail', { status: 'resolved' })

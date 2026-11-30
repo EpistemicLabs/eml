@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { ANSWER_WAITS, decideFiring, sessionsOnTask, type Fired, type FiringSession, type LedgerSession } from '../src/domain/firing-order.js'
+import { ANSWER_WAITS, decideFiring, isInTurn, sessionsOnTask, type Fired, type FiringSession, type LedgerSession } from '../src/domain/firing-order.js'
 
 // The four-line order: what the cockpit does when a task comes due. The first line that applies decides:
 // a. a session works → a time is skipped, a message goes to it (or the bridge retries);
@@ -211,5 +211,22 @@ describe('this cockpit\'s sessions on a task', () => {
     expect(sessionsOnTask(entries, 't1', (id) => id === 'own')).toEqual([
       { sessionId: 'run', working: false, linked: true, turnEndedAt: null }, { sessionId: 'own', working: true, linked: false, turnEndedAt: null }, { sessionId: 'elsewhere', working: false, linked: false, turnEndedAt: null },
     ])
+  })
+
+  it('names when a session was last in a turn, for one that is in none', () => {
+    const entries = [entry('run', {}), entry('own', { createdAt: '2026-11-19T08:00:00.000Z' })]
+    expect(sessionsOnTask(entries, 't1', (id) => id === 'own', () => '2026-11-19T09:00:00.000Z').map((s) => [s.sessionId, s.turnEndedAt])).toEqual([['run', '2026-11-19T09:00:00.000Z'], ['own', null]])
+  })
+
+  it.each([
+    [{ turn: { state: 'working' }, chatInTurn: false, cutOff: false, runs: true }, true],
+    [{ turn: undefined, chatInTurn: true, cutOff: false, runs: true }, true],
+    [{ turn: undefined, chatInTurn: false, cutOff: true, runs: false }, true],
+    [{ turn: { state: 'waiting' }, chatInTurn: false, cutOff: false, runs: true }, true],
+    [{ turn: { state: 'waiting' }, chatInTurn: false, cutOff: false, runs: false }, false],
+    [{ turn: { state: 'done' }, chatInTurn: false, cutOff: false, runs: true }, false],
+    [{ turn: undefined, chatInTurn: false, cutOff: false, runs: true }, false],
+  ])('in a turn: %j is %s', (session, inTurn) => {
+    expect(isInTurn(session)).toBe(inTurn)
   })
 })

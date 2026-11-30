@@ -166,7 +166,11 @@ export interface JobRun {
   outcome: WorkerStatus | null
   /** Why it failed, was skipped or missed, or waits. */
   note: string | null
-  /** The session of the task that worked when the run came due: the run's text names it. */
+  /** It waits for the task's working session, since when; absent once that is over. */
+  heldSince?: string
+  /** It waited for a working session and is free to start: times that come due meanwhile still join it. */
+  released?: boolean
+  /** The last session of the task here that it waited for, kept afterwards: its text names it. Absent when only a session elsewhere worked. */
   waitedFor?: string
   /** Since when something other than room keeps it from starting (a busy session, an unreadable task); absent: nothing does. */
   blockedSince?: string
@@ -229,11 +233,14 @@ export function retryDelay(attempts: number): number {
 /** The note of a run that waits for a place: for room, or for its turn. Stored runs are told by it, so its words stay. */
 export const NO_ROOM = 'no room: too little free memory, or the running cap with every session busy'
 
-/** The note of a run whose repeating time came due while a session of the task worked. Stored runs are told by it, so its words stay. */
+/** The note of a run that waits for the task's working session. The page tells it by its words, so they stay. */
 export const WAITS_FOR_SESSION = 'waits until the current session of the task is done'
 
 /** It waits for the task's working session: asked about at every pass, and not in the waiting line, so it holds nobody up. */
-export const waitsForSession = (run: Pick<JobRun, 'status' | 'note'>): boolean => run.status === 'waiting' && run.note === WAITS_FOR_SESSION
+export const waitsForSession = (run: Pick<JobRun, 'status' | 'heldSince'>): boolean => run.status === 'waiting' && run.heldSince !== undefined
+
+/** It waits, or waited, for a working session and has not started: times that come due join it. */
+export const takesTimes = (run: Pick<JobRun, 'status' | 'heldSince' | 'released'>): boolean => run.status === 'waiting' && (run.heldSince !== undefined || run.released === true)
 
 /** How close the next regular time must be for a run that waited to be left out: half the interval for routines more often than hourly. */
 export const closeToNext = (next: number, afterNext: number | null): number => Math.min(JOB_LIMITS.nextCloseMs, afterNext === null ? Infinity : (afterNext - next) / 2)
@@ -333,6 +340,8 @@ export const isOpenRun = (run: JobRun): boolean => run.status === 'waiting' || r
 export const ENDED_BEFORE_START = 'its schedule was ended before it started'
 /** The note of a run that was due when its task was closed some other way and so never started. */
 export const CLOSED_BEFORE_START = 'its task was closed before it started'
+/** The note of a repeating time whose task became another member's before its run started. */
+export const MOVED_BEFORE_START = 'its task became another member\'s before it started'
 /** The note of a repeating time that was taken off the schedule before its run started. */
 export const REMOVED_BEFORE_START = 'its time was taken off the schedule before it started'
 /** The note of a run by hand, or a wake-up, met by a session of the task in a turn (the four-line order, line a). */

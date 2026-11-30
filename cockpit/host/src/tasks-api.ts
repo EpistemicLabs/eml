@@ -133,7 +133,7 @@ const MESSAGES: Record<CommandRefusal, string> = {
   not_scheduled: 'It has no schedule to end: close it instead.',
   unknown_time: 'Its schedule has no such repeating time.',
   unknown_wait: 'The task does not wait on that any more.',
-  run_open: 'Its last run is still going: wait for it to finish.',
+  run_open: 'Its last run is still going or waits to start: wait for it to finish.',
   task_working: 'A session of the task is working right now: nothing is started beside it.',
   needs_approval: 'Its channel waits for your OK first.',
   no_project: NO_PROJECT,

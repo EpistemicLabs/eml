@@ -58,11 +58,21 @@ export interface LedgerSession { sessionId: string; taskId: string | null; creat
  * This cockpit's sessions on the task that the order may give a firing to: those not put away, newest first. Each is
  * working when it is in a turn, and linked when it was started for the task's record (its jobId is the task's id).
  */
-export function sessionsOnTask(entries: readonly LedgerSession[], taskId: string, working: (sessionId: string) => boolean, turnEndedAt: (sessionId: string) => string | null = () => null): Array<{ sessionId: string; working: boolean; linked: boolean; turnEndedAt: string | null }> {
+export function sessionsOnTask(entries: readonly LedgerSession[], taskId: string, working: (sessionId: string) => boolean, turnSince: (sessionId: string) => string | null = () => null): Array<{ sessionId: string; working: boolean; linked: boolean; turnEndedAt: string | null }> {
   return entries.filter((entry) => entry.taskId === taskId && !entry.archivedAt)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .map((entry) => ({ sessionId: entry.sessionId, working: working(entry.sessionId), linked: entry.jobId === taskId, turnEndedAt: turnEndedAt(entry.sessionId) }))
+    .map((entry) => {
+      const inTurn = working(entry.sessionId)
+      return { sessionId: entry.sessionId, working: inTurn, linked: entry.jobId === taskId, turnEndedAt: inTurn ? null : turnSince(entry.sessionId) }
+    })
 }
+
+/**
+ * A session is in a turn: working, stopped in the middle of one at a permission prompt or a question card, or cut off in
+ * one by a restart and about to carry on.
+ */
+export const isInTurn = (session: { turn: { state: string } | undefined; chatInTurn: boolean; cutOff: boolean; runs: boolean }): boolean =>
+  session.turn?.state === 'working' || session.chatInTurn || session.cutOff || (session.turn?.state === 'waiting' && session.runs)
 
 export interface Fired {
   /** A time came due: a repeating time, the wake-up, or a run the owner started by hand. */
