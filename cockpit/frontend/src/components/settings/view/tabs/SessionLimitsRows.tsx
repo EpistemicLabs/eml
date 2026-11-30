@@ -4,10 +4,16 @@
 import { useEffect, useState } from 'react';
 
 import { Select } from '@/shared/view/ui';
+import { roomText, rowText, type LineRoom, type LineRow } from '@/lib/waiting-line';
+
 import SettingsRow from '../SettingsRow';
 
 type Limits = { memoryGb: number; idleHours: number; maxRunning: number };
-type Answer = { limits: Limits; ceilingUnavailable: string | null };
+type Answer = { limits: Limits; ceilingUnavailable: string | null; line?: LineRoom & { waiting: LineRow[] } };
+
+// How often the line is read again while the page is open.
+const LINE_MS = 10_000;
+const LINE_ROWS = 10;
 
 const MEMORY = [0, 1, 1.5, 2, 3, 4, 6, 8];
 const IDLE = [0.25, 0.5, 1, 2, 4, 8, 24];
@@ -26,10 +32,17 @@ export default function SessionLimitsRows() {
 
   useEffect(() => {
     let live = true;
-    fetch('/api/limits')
-      .then(async (res) => { if (live && res.ok) setAnswer(await res.json() as Answer); })
-      .catch(() => { /* rows stay hidden */ });
-    return () => { live = false; };
+    const read = async () => {
+      if (document.hidden) return;
+      const next = await fetch('/api/limits').then(async (res) => (res.ok ? await res.json() as Answer : null)).catch(() => null);
+      if (!live) return;
+      // After the first read only the line is taken: an answer from before a change must not put a setting back. A host
+      // that does not answer has no line to show.
+      setAnswer((shown) => (shown ? { ...shown, line: next?.line } : next));
+    };
+    void read();
+    const timer = setInterval(() => void read(), LINE_MS);
+    return () => { live = false; clearInterval(timer); };
   }, []);
 
   const change = async (patch: Partial<Limits>) => {
@@ -41,7 +54,7 @@ export default function SessionLimitsRows() {
   };
 
   if (!answer) return null;
-  const { limits, ceilingUnavailable } = answer;
+  const { limits, ceilingUnavailable, line } = answer;
   const select = (label: string, value: number, options: number[], text: (n: number) => string, key: keyof Limits) => (
     <Select
       value={value}
@@ -73,6 +86,18 @@ export default function SessionLimitsRows() {
       >
         {select('Sessions running at once', limits.maxRunning, RUNNING, runningLabel, 'maxRunning')}
       </SettingsRow>
+      {line && line.waiting.length > 0 && (
+        <div className="px-4 pb-4">
+          <div role="status" className="text-body font-medium text-foreground">Waiting for a free place: {line.waiting.length}</div>
+          <div className="mt-0.5 text-body text-muted-foreground">
+            {roomText(line) ? `Nothing starts now: ${roomText(line)}. Longest waiting first.` : 'A place is free for the next one. Longest waiting first.'}
+          </div>
+          <ol className="mt-2 list-decimal pl-6 text-body wrap-anywhere" aria-label="Waiting line">
+            {line.waiting.slice(0, LINE_ROWS).map((row) => <li key={row.key}>{rowText(row)}</li>)}
+          </ol>
+          {line.waiting.length > LINE_ROWS && <div className="mt-1 text-body text-muted-foreground">and {line.waiting.length - LINE_ROWS} more</div>}
+        </div>
+      )}
       {problem && <div role="alert" className="px-4 pb-3 text-body text-stopped-ink">{problem}</div>}
     </>
   );

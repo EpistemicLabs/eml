@@ -224,7 +224,7 @@ const RUNS_USED_UP = 'Its repeating times ended after the runs they were set to 
 const tagOf = (taskId: string): string => `task ${taskId.slice(0, 8)}`
 
 /** The run in the waiting line. */
-const placeOf = (run: JobRun): InLine => ({ key: run.id, since: readySince(run) })
+const placeOf = (run: JobRun): InLine => ({ key: run.id, since: readySince(run), kind: run.trigger === 'schedule' ? 'schedule' : run.trigger === 'manual' ? 'run' : 'channel', taskId: run.jobId })
 
 export class JobRunner {
   private timer: NodeJS.Timeout | null = null

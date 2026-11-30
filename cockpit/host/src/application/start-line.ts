@@ -39,7 +39,7 @@ export class StartLine {
   private readonly sources: Array<() => readonly InLine[]> = []
   private readonly callers: Array<() => void> = []
   /** Askers that keep no list: they ask again by themselves. */
-  private readonly asked = new Map<string, { since: number; at: number; waits: () => boolean }>()
+  private readonly asked = new Map<string, { since: number; at: number; waits: () => boolean; taskId: string | null }>()
   private held = 0
   private timer: NodeJS.Timeout | null = null
   private soon: NodeJS.Timeout | null = null
@@ -78,12 +78,17 @@ export class StartLine {
   list(): InLine[] {
     const listed = this.sources.flatMap((source) => source())
     for (const [key, { at, waits }] of this.asked) if (this.now() - at > HOLD_MS || !waits()) this.asked.delete(key)
-    return inOrder([...listed, ...[...this.asked].map(([key, { since }]) => ({ key, since }))])
+    return inOrder([...listed, ...[...this.asked].map(([key, { since, taskId }]) => ({ key, since, kind: 'resume' as const, ...(taskId ? { taskId } : {}) }))])
   }
 
   /** Why nothing starts right now; null: there is room. */
   reason(): RoomReason {
     return this.deps.room.reason(this.held)
+  }
+
+  /** Places given whose session does not run yet. */
+  given(): number {
+    return this.held
   }
 
   /** A place for this one, or null: someone waits longer, or there is no room. */
@@ -97,12 +102,12 @@ export class StartLine {
   }
 
   /** As `take`, for one that keeps no list and asks again by itself: its turn counts from when it first asked. `waits`: it still needs a place. */
-  takeOrHold(key: string, waits: () => boolean): Place | null {
+  takeOrHold(key: string, waits: () => boolean, taskId: string | null = null): Place | null {
     const at = this.now()
     const since = this.asked.get(key)?.since ?? at
-    const place = this.take({ key, since })
+    const place = this.take({ key, since, kind: 'resume' })
     if (place) this.asked.delete(key)
-    else this.asked.set(key, { since, at, waits })
+    else this.asked.set(key, { since, at, waits, taskId })
     return place
   }
 

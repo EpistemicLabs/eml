@@ -39,6 +39,6 @@ export function runLabel(run: LabelRun, current: boolean): { text: string; tone:
   // A missed run shows only here (the cockpit was down): it stands out.
   if (run.status === 'missed') return { text: 'missed', tone: 'attention' };
   if (run.status === 'skipped') return { text: 'skipped', tone: 'muted' };
-  if (run.status === 'waiting') return { text: 'waiting for room', tone: 'muted' };
+  if (run.status === 'waiting') return { text: 'waiting', tone: 'muted' };
   return { text: 'running', tone: 'ok' };
 }

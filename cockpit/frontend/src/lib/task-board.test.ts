@@ -108,6 +108,38 @@ describe('what a card says', () => {
     expect(cardLine(task({ turn: 'needs_you', group: 'nobody', reason: 'no_project', delegate: 'atlas', runner: { kind: 'no_project', scope: 'global' } }), NOW)).toMatch(/^Delegated outside a project/);
     expect(cardLine(task({ turn: 'agent_scheduled', group: 'runner', delegate: 'motti', runner: { kind: 'other_member', owner: 'dominik' } }), NOW)).toBe("Motti is next in line on Dominik's cockpit.");
     expect(cardLine(task({ turn: 'agent_scheduled', group: 'runner', delegate: 'atlas' }), NOW)).toBe('Atlas is next in line for the runner.');
+    const line = { position: 2, reason: 'cap' as const, running: 5, cap: 5 };
+    const says = (over: object) => { const t = task({ delegate: 'atlas', line, ...over } as never); return [cardLine(t, NOW), coverageText(t, NOW)]; };
+    const place = 'Waits for a free place, 2nd in line: 5 of 5 sessions are running.';
+    const short = 'waits for a free place, 2nd in line';
+    // A place is what it waits for: that comes first, also before a status line and a guess that nobody is on it.
+    for (const over of [
+      { turn: 'agent_scheduled', group: 'runner' }, { turn: 'agent_scheduled', group: 'at_time' }, { turn: 'agent_scheduled', group: 'routine' }, { turn: 'agent_scheduled', group: 'mission' },
+      { turn: 'agent_scheduled', group: 'blocked', runner: { kind: 'busy' } }, { turn: 'agent_scheduled', group: 'blocked', runner: { kind: 'held' } },
+      { turn: 'needs_you', group: 'nobody', reason: 'stopped' }, { turn: 'needs_you', group: 'nobody', reason: 'idle' },
+    ]) {
+      expect(says(over)).toEqual([place, `Atlas · ${short}`]);
+      expect(statusOrTurn(task({ delegate: 'atlas', line, ...over, statusLine: { now: 'Planned.' } } as never), NOW)).toBe(place);
+    }
+    // Something else comes first: it keeps its words, and the place is added.
+    for (const [over, words] of [
+      [{ turn: 'agent_scheduled', group: 'blocked', runner: { kind: 'depends', stepId: 'x', title: 'old-step', status: 'active', more: 0 }, coverage: { ok: true, how: 'runner' } }, 'old'],
+      [{ turn: 'agent_scheduled', group: 'blocked', runner: { kind: 'cap', running: 5, max: 5, standalone: true }, coverage: { ok: true, how: 'runner' } }, 'free slot'],
+      [{ turn: 'agent_scheduled', group: 'runner', runner: { kind: 'other_member', owner: 'dominik' }, coverage: { ok: true, how: 'runner' } }, 'cockpit'],
+      [{ turn: 'agent_scheduled', group: 'steps', coverage: { ok: true, how: 'steps' } }, 'on its steps'],
+      [{ turn: 'waiting_on_others', waitingOn: { who: 'outside:Kim', kind: 'outside', why: 'the invoice' }, coverage: { ok: false, group: 'nofollow' } }, 'Kim'],
+      [{ turn: 'agent_scheduled', group: 'at_time', waitingOn: { who: 'outside:Kim', kind: 'outside', why: 'the invoice' }, nextRunAt: '2030-01-01T09:00:00.000Z', coverage: { ok: true, how: 'checks_back', at: '2030-01-01T09:00:00.000Z' } }, 'Kim'],
+    ] as Array<[object, string]>) {
+      for (const text of says(over)) {
+        expect(text.toLowerCase()).toContain(words.toLowerCase());
+        expect(text).toMatch(new RegExp(`${short}\\.?$`));
+      }
+    }
+    // What needs the person, is in review, worked on, parked or closed says only that.
+    for (const over of [
+      { turn: 'agent_working' }, { turn: 'review' }, { turn: 'done', status: 'resolved' }, { turn: 'parked', coverage: { ok: true, how: 'parked' } },
+      { turn: 'needs_you', group: 'asked', waitingOn: { who: 'lasse', kind: 'question', why: 'Which one?' } }, { turn: 'needs_you', group: 'nobody', reason: 'no_owner' },
+    ]) for (const text of says(over)) expect(text).not.toContain('free place');
     // The reason wins over a status line, as a question or a stop does.
     expect(statusOrTurn(blocked({ kind: 'busy' }, { statusLine: { now: 'Planned.' } as BoardTask['statusLine'] }), NOW)).toBe('A session is open on it, so the runner leaves it to that session.');
     expect(coverageText(blocked(dep({ turn: 'review' }), { coverage: { ok: true, how: 'runner' } }), NOW)).toBe('Atlas · after your review of “Open the pr”');

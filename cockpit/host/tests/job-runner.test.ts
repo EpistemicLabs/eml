@@ -2429,7 +2429,7 @@ describe('a channel message from the bridge', () => {
     world.now += HOUR
     await runner.wake(world.store.get('mail')!, 'mail', 'two new messages', 'k2')
     expect(runs('mail')).toMatchObject([{ createdAt: since, message: 'two new messages', idempotencyKey: 'k2' }])
-    expect(runner.waiting()).toEqual([{ key: runs('mail')[0].id, since: Date.parse(since) }])
+    expect(runner.waiting()).toEqual([{ key: runs('mail')[0].id, since: Date.parse(since), kind: 'channel', taskId: 'mail' }])
     world.room = true
     await runner.tick()
     expect(world.started[0].text).toContain('two new messages')
