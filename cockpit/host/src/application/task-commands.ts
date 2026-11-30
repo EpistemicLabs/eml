@@ -942,7 +942,13 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         if (scheduleOf(task)?.at) return { ok: false, refusal: 'invalid', message: 'It has a next look already: change that one.' }
         const by = task.properties?.delegate ?? (await deps.agentsOf(deps.space(input.spaceId)!))[0]
         if (!by) return { ok: false, refusal: 'delegate_not_in_space', message: 'The space has no agent to look at it.' }
-        await editTaskSchedule(brain, task.id, (schedule) => setWake(schedule, { at, by }), { text: `The owner set a next look for ${by}: ${at}.` })
+        // Judged again on the schedule it writes to: an agent may have set its own look meanwhile.
+        let taken = false
+        await editTaskSchedule(brain, task.id, (schedule) => {
+          taken = Boolean(schedule?.at || schedule?.paused)
+          return taken ? schedule : setWake(schedule, { at, by })
+        }, { text: `The owner set a next look for ${by}: ${at}.`, onlyWithChange: true })
+        if (taken) return { ok: false, refusal: 'invalid', message: 'Its schedule changed meanwhile: look at it again.' }
         deps.keepRecord?.(input.spaceId, task.id)
         return done()
       }
@@ -1042,11 +1048,18 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         }
         if (told) current = save({ ...current, state: 'pending', continued: { sessionId: told, how: 'delivered' } })
         else {
-          if (deps.requested?.(current.taskId!)) return refused('not_delivered', `${task.properties?.delegate ?? 'its agent'} is handed the task and starts on its own; write once it has started`)
-          const prompt = `${telling.text}\n\nThis is task ${current.taskId} ("${nameOf(task)}"). Read it and its journal first (eml_get); no session was open on it. You work on it with its owner; it is not handed to you alone.`
-          const started = await deps.startBeside?.(current.spaceId, current.taskId!, prompt) ?? { refusal: 'not_delivered' as const, message: 'no session can be started here' }
-          if ('refusal' in started) return refused(started.refusal, started.message)
-          current = save({ ...current, state: 'pending', continued: { sessionId: started.sessionId, how: 'started' } })
+          // Its delegate is to start, and what keeps the runner from it are the asks this answers: they come off and it starts,
+          // with the words in the journal it reads. A second session would use the request up.
+          const asked = deps.requested?.(current.taskId!) ?? false
+          if (asked && telling.waits.some((r) => open.some((w) => isWaitOf(w, r)))) {
+            current = save({ ...current, state: 'pending', continued: { sessionId: null, how: 'started' } })
+          } else if (asked) return refused('not_delivered', `${task.properties?.delegate ?? 'its agent'} is handed the task and starts on its own; write once it has started`)
+          else {
+            const prompt = `${telling.text}\n\nThis is task ${current.taskId} ("${nameOf(task)}"). Read it and its journal first (eml_get); no session was open on it. You work on it with its owner; it is not handed to you alone.`
+            const started = await deps.startBeside?.(current.spaceId, current.taskId!, prompt) ?? { refusal: 'not_delivered' as const, message: 'no session can be started here' }
+            if ('refusal' in started) return refused(started.refusal, started.message)
+            current = save({ ...current, state: 'pending', continued: { sessionId: started.sessionId, how: 'started' } })
+          }
         }
       }
       await trackWaits(brain, current.taskId!, (fresh) => {
@@ -1329,7 +1342,11 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
           else if (command.kind === 'tell') {
             const space = deps.space(command.spaceId)
             const brain = space ? deps.brain(space) : null
-            if (brain) await once(command.opId, () => runTell(brain, command, true))
+            // Read again: the click may have carried it out since this pass listed it.
+            if (brain) await once(command.opId, async () => {
+              const current = deps.store.get(command.opId)
+              return current?.state === 'pending' ? runTell(brain, current, true) : { ok: true, command: current ?? command }
+            })
           }
           else await apply(command)
         }

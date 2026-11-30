@@ -435,6 +435,9 @@ async function main() {
     const entry = ledger.get(sessionId)
     return entry && sessionMessaging(providers.forSession(sessionId), entry).supported ? sessionAddress(sessionId, entry.projectId) : null
   }
+  /** The task's newest open session, a helper's too. */
+  const openSessionOn = (taskId: string): string | null =>
+    newestSessionOf(ledger.list().map((e) => ({ sessionId: e.sessionId, taskId: e.taskId, createdAt: e.createdAt, archived: Boolean(e.archivedAt) })), taskId)?.sessionId ?? null
   /** The registry project a session on a task of this scope runs in, made when it is not there yet; or why there is none. */
   const projectToRunIn = (space: BrainSpace, scope: string): { projectId: string } | { problem: string } => {
     if (!scope.startsWith('project.')) return { problem: 'the task has no project to run in' }
@@ -446,7 +449,7 @@ async function main() {
   const handBacks: HandBacks = createHandBacks({
     store: new HandBackStore(), me: owner, log, now: () => Date.now(), brain: taskBrain,
     space: (spaceId) => spaces.get(spaceId),
-    sessionOn: (taskId) => newestSessionOf(ledger.list().map((e) => ({ sessionId: e.sessionId, taskId: e.taskId, createdAt: e.createdAt, archived: Boolean(e.archivedAt) })), taskId)?.sessionId ?? null,
+    sessionOn: (taskId) => openSessionOn(taskId),
     taskOf: (sessionId) => ledger.get(sessionId)?.taskId ?? null,
     sessionState: (sessionId) => (spawns.list().some((r) => r.id === sessionId) ? 'pending' : ledger.get(sessionId) && !ledger.get(sessionId)!.archivedAt ? 'open' : 'gone'),
     existed: (sessionId) => ledger.has(sessionId),
@@ -1165,6 +1168,8 @@ async function main() {
       if (!startWorker.hasRoom()) return { refusal: 'not_delivered', message: 'too many sessions run at the moment; try again when one has ended' }
       // Started here and now, not through the queue: what could not start is said to the page, and nothing starts later.
       const request: SpawnRequest = { id: randomUUID(), projectId: project.projectId, prompt, title: (task.title ?? taskId).slice(0, 60), fromSessionId: null, origin: 'task', taskId, createdAt: new Date().toISOString(), ...(space.main ? {} : { spaceId: space.id }) }
+      // Right before the start, with nothing awaited in between: one session on a task.
+      if (spawns.pendingFor(taskId) || openSessionOn(taskId)) return { refusal: 'not_delivered', message: 'a session has just started on it; write in its chat' }
       ledger.expectOwn(request.id)
       const problem = startWorker.start(request)
       return problem ? { refusal: 'not_delivered', message: problem } : { sessionId: request.id }
@@ -1173,7 +1178,7 @@ async function main() {
       const outcome = await deliver({ target: sessionId, text, from: null, caller: 'session' })
       return outcome === 'delivered' || outcome === 'resumed' ? 'delivered' : outcome === 'unknown' ? 'gone' : 'busy'
     },
-    openSessionOn: (taskId) => newestSessionOf(ledger.list().map((e) => ({ sessionId: e.sessionId, taskId: e.taskId, createdAt: e.createdAt, archived: Boolean(e.archivedAt) })), taskId)?.sessionId ?? null,
+    openSessionOn,
     requested: (taskId) => taskBoard.requested(taskId),
     hasOpenSteps: (taskId) => (taskBoard.stepsOf(taskId)?.open ?? 0) > 0,
     // End schedule: the task's record here ends with its schedule (application/end-task-record.ts).

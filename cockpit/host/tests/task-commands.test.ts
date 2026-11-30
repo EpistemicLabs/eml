@@ -1735,6 +1735,30 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     expect(w.told).toHaveLength(2)
   })
 
+  it('an ask that keeps a requested delegate from starting comes off, and no second session starts', async () => {
+    const w = talking([owned('t', { waits: [STOPPED], delegate: 'atlas' }, 'active')], [])
+    w.state.requested = true
+    expect(await w.tell('again', { waitId: 's3' })).toMatchObject({ ok: true, command: { state: 'applied' } })
+    expect(w.started).toEqual([])
+    expect(w.byId.get('t')!.properties.waits).toBeUndefined()
+    expect(w.posts.at(-1)!.body.text).toContain('try again')
+  })
+
+  it('the tick never undoes a tell that was carried out while it was busy', async () => {
+    const w = talking([owned('t', { waits: [QUESTION] }, 'active'), owned('c', {}, 'active')], ['s2'])
+    await w.commands.submit({ opId: 'op-close', kind: 'close', spaceId: 'main', taskId: 'c' })
+    w.later(UNDO_WINDOW_MS + 1)
+    let release = () => {}
+    w.deps.say = () => new Promise((resolve) => { release = () => resolve('delivered') })
+    const click = w.tell('decide', { waitId: 's2' })
+    await new Promise((r) => setTimeout(r, 5))
+    w.later(1)
+    const tick = w.commands.tick()
+    release()
+    await Promise.all([click, tick])
+    expect(w.store.get('op-t')!.state).toBe('applied')
+  })
+
   it('a message leaves a parked ask and a review held back where they are', async () => {
     const parked = { ...QUESTION, snoozed_until: 'open' }
     const w = talking([owned('t', { waits: [parked, REVIEW, STOPPED] }, 'active')], [])
