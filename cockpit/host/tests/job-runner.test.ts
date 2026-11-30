@@ -1172,7 +1172,7 @@ describe('the four-line order', () => {
     await runner.tick()
     world.now += 2 * MIN
     await runner.tick()
-    expect(runs('once').map((r) => [r.status, r.attempts])).toEqual([['waiting', 2]])
+    expect(runs('once').map((r) => [r.status, r.attempts])).toEqual([['waiting', 0]])
     expect(world.scheduleOf('once')?.at).toBe('2026-11-09T02:00:00.000Z')
     world.room = true
     world.now += 5 * MIN
@@ -1695,21 +1695,291 @@ describe('keeping the records in step with their tasks', () => {
 })
 
 describe('carrying a run out', () => {
-  it('waits for room and tries again later, then fails after an hour and tells', async () => {
+  it('waiting for room never fails a run: no attempt is counted, nothing is told, and it starts at the first pass with room', async () => {
     world.task('once', { at: '2026-11-09T01:00:00.000Z' })
     world.room = false
     await firstSeenThen('2026-11-09T01:00:00Z')
-    let run = runs('once')[0]
-    expect(run).toMatchObject({ status: 'waiting', attempts: 1, note: expect.stringMatching(/^no room/) })
-    expect(Date.parse(run.nextAttemptAt!)).toBe(world.now + MIN)
+    for (let hour = 0; hour < 24; hour += 1) {
+      world.now += HOUR
+      await runner.tick()
+    }
+    expect(runs('once')).toMatchObject([{ status: 'waiting', attempts: 0, nextAttemptAt: null, note: expect.stringMatching(/^no room/) }])
+    expect(world.alerts).toEqual([])
+    expect(world.flagged).toEqual([])
+    expect(world.store.get('once')?.failures).toBe(0)
+    world.room = true
+    world.now += 30_000
+    await runner.tick()
+    expect(runs('once')[0].status).toBe('started')
+  })
+
+  it('a run an older version put on a long pause for lack of room is tried at the next pass', async () => {
+    world.task('once', { at: '2026-11-09T01:00:00.000Z' })
+    world.room = false
+    await firstSeenThen('2026-11-09T01:00:00Z')
+    world.store.updateRun({ ...runs('once')[0], attempts: 6, nextAttemptAt: new Date(world.now + 30 * MIN).toISOString() })
+    world.room = true
+    world.now += 30_000
+    await runner.tick()
+    expect(runs('once')[0].status).toBe('started')
+  })
+
+  it('a repeating time that found no room within six hours is missed, not failed', async () => {
+    world.task('daily', WEEKDAYS_8)
+    world.room = false
+    await firstSeenThen('2026-11-10T00:00:30Z')
+    world.now += 6 * HOUR - MIN
+    await runner.tick()
+    expect(runs('daily').map((r) => r.status)).toEqual(['waiting'])
+    world.now += 2 * MIN
+    await runner.tick()
+    expect(runs('daily').map((r) => [r.status, r.note])).toEqual([['missed', 'found no room within 6 h']])
+    expect(world.store.get('daily')).toMatchObject({ failures: 0, pausedReason: null })
+  })
+
+  it('a run by hand keeps waiting past six hours', async () => {
+    const task = world.task('hand', null)
+    world.room = false
+    await runner.runNow(MAIN, task)
+    await runner.tick()
+    world.now += 10 * HOUR
+    await runner.tick()
+    expect(runs('hand').map((r) => r.status)).toEqual(['waiting'])
+  })
+
+  it('the run that waited longest gets the room, and when it finds none no later one does', async () => {
+    world.task('second', { at: '2026-11-09T01:05:00.000Z' })
+    world.task('first', { at: '2026-11-09T01:00:00.000Z' })
+    world.room = false
+    await firstSeenThen('2026-11-09T01:00:10Z')
+    world.now = Date.parse('2026-11-09T01:05:30Z')
+    await runner.tick()
+    // whichever the store lists last is the one that waited longest
+    const [listedFirst, listedLast] = world.store.allRuns()
+    world.store.updateRun({ ...listedFirst, dueAt: '2026-11-09T01:05:00.000Z', createdAt: '2026-11-09T01:05:00.000Z' })
+    world.store.updateRun({ ...listedLast, dueAt: '2026-11-09T01:00:00.000Z', createdAt: '2026-11-09T01:00:00.000Z' })
+    const answers = [false, true]
+    const deps = world.deps({ hasRoom: () => answers.shift() ?? true })
+    const asked = new JobRunner(deps)
+    await asked.tick()
+    expect(world.started).toEqual([])
+    const places = [true, false]
+    await new JobRunner(world.deps({ hasRoom: () => places.shift() ?? false })).tick()
+    expect(world.started.map((s) => s.task.id)).toEqual([listedLast.jobId])
+  })
+
+  it('a wait for room uses up no retry after a restart', async () => {
+    world.task('once', { at: '2026-11-09T01:00:00.000Z' })
+    world.room = false
+    await firstSeenThen('2026-11-09T01:00:00Z')
+    for (let i = 0; i < 5; i += 1) {
+      world.now += 30_000
+      await runner.tick()
+    }
+    const run = runs('once')[0]
+    world.store.updateRun({ ...run, status: 'starting', attempts: run.attempts + 1, sessionId: null })
+    runner.recover()
+    expect(runs('once')[0].status).toBe('waiting')
+  })
+
+  it('a busy session for an hour still fails the run, and a wait for room before it does not count', async () => {
+    world.task('once', { at: '2026-11-09T01:00:00.000Z' })
+    world.room = false
+    await firstSeenThen('2026-11-09T01:00:00Z')
+    world.now += 3 * HOUR
+    await runner.tick()
+    world.unreadable.add(null)
+    world.now += 30_000
+    await runner.tick()
+    expect(runs('once')[0]).toMatchObject({ status: 'waiting', note: expect.stringMatching(/could not be read/) })
     world.now += 61 * MIN
     await runner.tick()
-    run = runs('once')[0]
-    expect(run.status).toBe('failed')
-    expect(run.note).toMatch(/could not start within 1 h/)
-    expect(world.alerts[0]).toMatch(/^failed: Task once: Run 1 failed: could not start within 1 h/)
-    expect(world.flagged).toEqual([expect.stringMatching(/^"Task once": run 1 failed: could not start within 1 h/)])
-    expect(world.store.get('once')?.failures).toBe(1)
+    expect(runs('once')[0]).toMatchObject({ status: 'failed', note: expect.stringMatching(/could not start within 1 h/) })
+  })
+
+  describe('a run that waited for room', () => {
+    const waitAt = async (schedule: ScheduleFields, at = '2026-11-10T00:00:30Z') => {
+      world.task('t', schedule)
+      world.room = false
+      await firstSeenThen(at)
+      expect(runs('t').map((r) => r.status)).toEqual(['waiting'])
+    }
+    const open = async () => {
+      world.room = true
+      world.now += 30_000
+      await runner.tick()
+    }
+
+    it('gives its number back when its time is missed', async () => {
+      await waitAt(WEEKDAYS_8)
+      expect(world.store.get('t')?.runCount).toBe(1)
+      world.now += 6 * HOUR + MIN
+      await runner.tick()
+      expect(world.store.get('t')?.runCount).toBe(0)
+    })
+
+    it('that carries a wake-up too goes on for the wake-up alone once its time is missed', async () => {
+      await waitAt({ ...WEEKDAYS_8, at: '2026-11-10T00:00:00.000Z', why: 'Check the reply.' })
+      world.now += 6 * HOUR + MIN
+      await runner.tick()
+      expect(runs('t').map((r) => r.status).sort()).toEqual(['missed', 'waiting'])
+      await open()
+      expect(world.started[0].text).toContain('Check the reply.')
+      expect(world.started[0].text).not.toContain('0 8 * * 1-5')
+    })
+
+    it('busy, then no room, then busy again: the hour starts anew', async () => {
+      await waitAt({ at: '2026-11-10T00:00:00.000Z' })
+      const blip = async () => {
+        world.unreadable.add(null)
+        world.now += 30_000
+        await runner.tick()
+        world.unreadable.clear()
+      }
+      await blip()
+      world.now += 2 * MIN
+      await runner.tick()
+      expect(runs('t')[0]).toMatchObject({ attempts: 0, nextAttemptAt: null })
+      world.now += 2 * HOUR
+      await blip()
+      expect(runs('t')[0].status).toBe('waiting')
+    })
+
+    it('an obstacle seen once does not fail it when the next look, hours later, finds none', async () => {
+      await waitAt({ at: '2026-11-10T00:00:00.000Z' })
+      world.unreadable.add(null)
+      world.now += 30_000
+      await runner.tick()
+      world.unreadable.clear()
+      world.now += 2 * HOUR
+      await open()
+      expect(runs('t')[0].status).toBe('started')
+    })
+
+    it('does not start for a wake-up taken off the task, nor for one that was moved', async () => {
+      await waitAt({ at: '2026-11-10T00:00:00.000Z', why: 'Old reason.' })
+      world.setSchedule('t', { at: '2026-11-13T00:00:00.000Z', why: 'New reason.' })
+      await open()
+      expect(world.started).toEqual([])
+      expect(runs('t')).toEqual([])
+      expect(world.scheduleOf('t')?.at).toBe('2026-11-13T00:00:00.000Z')
+    })
+
+    it('does not start once its schedule is paused: the repeating time is skipped, the wake-up stays due', async () => {
+      await waitAt({ ...WEEKDAYS_8, at: '2026-11-10T00:00:00.000Z' })
+      world.setSchedule('t', { ...world.scheduleOf('t')!, paused: true })
+      await open()
+      expect(world.started).toEqual([])
+      expect(runs('t').map((r) => [r.status, r.note])).toEqual([['skipped', 'its schedule was paused before it started']])
+      expect(world.scheduleOf('t')?.at).toBe('2026-11-10T00:00:00.000Z')
+    })
+
+    it('that is ended while the pass reads its task stays ended', async () => {
+      await waitAt({ at: '2026-11-10T00:00:00.000Z' })
+      const deps = world.deps({ hasRoom: () => true })
+      const read = deps.task
+      deps.task = async (space, id) => {
+        const task = await read(space, id)
+        world.store.updateRun({ ...runs('t')[0], status: 'skipped' })
+        return task
+      }
+      world.now += 30_000
+      await new JobRunner(deps).tick()
+      expect(runs('t').map((r) => r.status)).toEqual(['skipped'])
+      expect(world.started).toEqual([])
+    })
+
+    it('that is ended while the pass carries out another one is not recorded as missed', async () => {
+      world.task('a', WEEKDAYS_8)
+      world.task('b', WEEKDAYS_8)
+      world.room = false
+      await firstSeenThen('2026-11-10T00:00:30Z')
+      const waiting = world.store.allRuns()
+      expect(waiting).toHaveLength(2)
+      world.now += 6 * HOUR + MIN
+      const [kept, ended] = waiting
+      // the first one's time is not late yet, so its task is read; meanwhile the second one is ended
+      world.store.updateRun({ ...kept, fired: { crons: [{ ...kept.fired!.crons![0], dueAt: new Date(world.now).toISOString() }] }, dueAt: '2026-11-09T00:00:00.000Z', createdAt: '2026-11-09T00:00:00.000Z' })
+      const deps = world.deps()
+      const read = deps.task
+      deps.task = async (space, id) => {
+        world.store.updateRun({ ...ended, status: 'skipped' })
+        world.store.put({ ...world.store.get(ended.jobId)!, pendingApproval: true })
+        return read(space, id)
+      }
+      await new JobRunner(deps).tick()
+      expect(runs(ended.jobId).map((r) => [r.id, r.status])).toEqual([[ended.id, 'skipped']])
+    })
+
+    it('that is ended and paused while its task is read keeps its place in the history', async () => {
+      await waitAt(WEEKDAYS_8)
+      const [run] = runs('t')
+      const deps = world.deps()
+      const read = deps.task
+      deps.task = async (space, id) => {
+        world.store.updateRun({ ...run, status: 'skipped', note: 'its schedule was ended before it started' })
+        world.setSchedule('t', { ...world.scheduleOf('t')!, paused: true })
+        return read(space, id)
+      }
+      world.now += 30_000
+      await new JobRunner(deps).tick()
+      expect(runs('t').map((r) => [r.id, r.note])).toEqual([[run.id, 'its schedule was ended before it started']])
+    })
+
+    it('that is ended while the task\'s sessions are read does not start', async () => {
+      await waitAt({ at: '2026-11-10T00:00:00.000Z' })
+      const [run] = runs('t')
+      world.now += 30_000
+      await new JobRunner(world.deps({
+        hasRoom: () => true,
+        workingElsewhere: async () => {
+          world.store.updateRun({ ...run, status: 'skipped' })
+          return false
+        },
+      })).tick()
+      expect(world.started).toEqual([])
+      expect(runs('t').map((r) => r.status)).toEqual(['skipped'])
+    })
+
+    it('an hour of obstacle is counted over several looks', async () => {
+      await waitAt({ at: '2026-11-10T00:00:00.000Z' })
+      world.unreadable.add(null)
+      const seen: string[] = []
+      for (let i = 0; i < 3; i += 1) {
+        world.now += 40 * MIN
+        await runner.tick()
+        seen.push(runs('t')[0].status)
+      }
+      expect(seen).toEqual(['waiting', 'waiting', 'failed'])
+    })
+
+    it('an obstacle from before a restart does not count after it', async () => {
+      await waitAt({ at: '2026-11-10T00:00:00.000Z' })
+      world.store.updateRun({ ...runs('t')[0], status: 'starting', attempts: 1, blockedSince: new Date(world.now).toISOString() })
+      world.now += 2 * HOUR
+      runner.recover()
+      world.unreadable.add(null)
+      await runner.tick()
+      expect(runs('t')[0].status).toBe('waiting')
+    })
+
+    it('a pass does not take up a channel run its wake is still starting', async () => {
+      world.task('t', HOURLY)
+      await runner.tick()
+      const record = world.store.get('t')!
+      const deps = world.deps()
+      const facts = deps.workingElsewhere
+      let release = () => {}
+      const held = new Promise<void>((resolve) => { release = resolve })
+      let calls = 0
+      deps.workingElsewhere = async (...args) => { if (calls++ === 0) await held; return facts!(...args) }
+      const both = new JobRunner(deps)
+      const wake = both.wake(record, 'mail', '1 new mail', 'key-1')
+      await both.tick()
+      release()
+      expect(await wake).toBe('delivered')
+      expect(world.started).toHaveLength(1)
+    })
   })
 
   it('needs no room to give a running session a message', async () => {

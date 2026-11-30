@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { DeliveryOutcome } from '../domain/session-delivery.js'
 import type { WorkerStatus } from '../domain/session-attention.js'
 import {
-  activeGrants, CLOSED_BEFORE_START, isHeld, isNewRecord, isOpenRun, JOB_LIMITS, newRecord, recordKeeping, retryDelay, HELD_FOR_OK, SKIPPED_NOT_STARTED, SKIPPED_WORKING,
+  activeGrants, CLOSED_BEFORE_START, isHeld, isNewRecord, isOpenRun, JOB_LIMITS, newRecord, recordKeeping, readySince, retryDelay, waitsForRoom, HELD_FOR_OK, NO_ROOM, PAUSED_BEFORE_START, SKIPPED_NOT_STARTED, SKIPPED_WORKING,
   type GrantTool, type Job, type JobRun, type ReplyChannel, type RunFired, type RunNowRefusal, runsLeft, withRunsLeft,
 } from '../domain/job.js'
 import { delegationOf, type DelegationFields, type ScheduleFields } from '../domain/delegation.js'
@@ -213,7 +213,6 @@ const QUEUED_LIMIT_MS = 24 * 60 * 60_000
 export const KEY_MEMORY_MS = 7 * 24 * 60 * 60_000
 /** A wake-up that has been due this long while a session of its task still works is told to the user, once. */
 export const WAKE_WAIT_NOTICE_MS = 60 * 60_000
-const NO_ROOM = 'no room: too little free memory, or the running cap with every session busy'
 /** The journal line when repeating times go because a stored run limit is used up. */
 const RUNS_USED_UP = 'Its repeating times ended after the runs they were set to have.'
 
@@ -236,6 +235,8 @@ export class JobRunner {
    * the task; after a restart a wake-up still held back is said once more.
    */
   private heldWakes = new Map<string, { at: string; told: boolean }>()
+  /** Channel runs a wake is trying to start: the pass leaves them to it. */
+  private waking = new Set<string>()
   /** Brain writes under way that the next pass waits for (a pause after failures). */
   private writes: Array<Promise<void>> = []
 
@@ -285,7 +286,7 @@ export class JobRunner {
         continue
       }
       if (run.attempts >= 2) this.failRun(run, 'cut off by a cockpit restart while starting')
-      else this.update(run, { status: 'waiting', sessionId: null, nextAttemptAt: new Date(this.now()).toISOString(), note: 'retried after a cockpit restart' })
+      else this.update(run, { status: 'waiting', sessionId: null, nextAttemptAt: new Date(this.now()).toISOString(), blockedSince: undefined, note: 'retried after a cockpit restart' })
     }
   }
 
@@ -352,7 +353,8 @@ export class JobRunner {
     const now = this.now()
     if (this.deps.store.seenKey(record.id, key, now - KEY_MEMORY_MS)) return 'delivered'
     const run = this.addRun(record.id, channel, now, { idempotencyKey: key, message })
-    const result = await this.attempt(this.deps.store.get(record.id) ?? record, run, true, task)
+    this.waking.add(run.id)
+    const result = await this.attempt(this.deps.store.get(record.id) ?? record, run, { once: true, known: task }).finally(() => this.waking.delete(run.id))
     await this.flush()
     if (result === 'started') {
       this.deps.store.rememberKey(record.id, key, new Date(now).toISOString(), now - KEY_MEMORY_MS)
@@ -409,13 +411,20 @@ export class JobRunner {
     }
     let started = 0
     const waiting = this.deps.store.allRuns()
-      .filter((run) => run.status === 'waiting' && Date.parse(run.nextAttemptAt ?? run.dueAt) <= now)
-      .sort((a, b) => (a.nextAttemptAt ?? a.dueAt).localeCompare(b.nextAttemptAt ?? b.dueAt))
+      .filter((run) => run.status === 'waiting' && (waitsForRoom(run) || Date.parse(run.nextAttemptAt ?? run.dueAt) <= now))
+      .sort((a, b) => readySince(a) - readySince(b))
+    // The one that waited longest is asked about first. Once it found no room, no later one is given any in this pass.
+    let full = false
+    const room = () => {
+      if (!full) full = !this.deps.hasRoom()
+      return !full
+    }
     for (const run of waiting) {
       if (started >= JOB_LIMITS.startsPerTick) break
       const record = this.deps.store.get(run.jobId)
-      if (!record) continue
-      if (await this.attempt(record, run) === 'started') started += 1
+      // The attempts before it took a while: it may have been ended meanwhile.
+      if (!record || this.waking.has(run.id) || !this.isWaiting(run)) continue
+      if (await this.attempt(record, this.current(run), { room }) === 'started') started += 1
     }
     await this.flush()
   }
@@ -821,11 +830,26 @@ export class JobRunner {
   /**
    * Try to start one waiting run by the four-line order. `once`: a channel wake, which the bridge retries itself, so
    * a run that cannot start now gets no later attempt here. `known`: the task as just read, to save reading it again.
+   * `room`: asks for room in place of hasRoom (the pass, which asks for its runs in order).
    */
-  private async attempt(record: Job, run: JobRun, once = false, known?: RunnerTask): Promise<Attempt> {
+  private async attempt(record: Job, run: JobRun, opts: { once?: boolean; known?: RunnerTask; room?: () => boolean } = {}): Promise<Attempt> {
+    const { once = false, known } = opts
+    const hasRoom = opts.room ?? (() => this.deps.hasRoom())
     const now = this.now()
     const wait = (why: string, counted = false): Attempt => {
-      if (!once) this.retry(this.current(run), why, counted)
+      if (once) return 'retry'
+      const current = this.current(run)
+      // Judged when the obstacle is seen again, never on the clock alone.
+      if (current.blockedSince && now - Date.parse(current.blockedSince) > JOB_LIMITS.retryWindowMs) {
+        this.failRun(current, `could not start within ${formatDuration(JOB_LIMITS.retryWindowMs)}: ${why}`)
+        return 'failed'
+      }
+      this.retry(current, why, counted)
+      return 'retry'
+    }
+    // No room is never a failure: no attempt is counted, no pause grows, and the hour below does not run.
+    const waitForRoom = (): Attempt => {
+      if (!once) this.waitForRoom(this.current(run))
       return 'retry'
     }
     // Waiting for the user's OK holds the repeating times (derive takes them off what is due): a run of one that
@@ -846,11 +870,21 @@ export class JobRunner {
       this.deps.log(`[jobs] ${tagOf(record.id)}: run ${run.number} goes on for its wake-up alone; its repeating time is skipped, ${HELD_FOR_OK}`)
       run = this.current(run)
     }
-    // The hour to start in counts from when the run was due, or from when it was made if that was later: a wake-up
-    // that waited for a working session, or one that fires late, is made long after its time and still gets its hour.
-    if (now - Math.max(Date.parse(run.dueAt), Date.parse(run.createdAt)) > JOB_LIMITS.retryWindowMs && run.attempts > 0) {
-      this.failRun(run, `could not start within ${formatDuration(JOB_LIMITS.retryWindowMs)}: ${run.note ?? 'no room'}`)
-      return 'failed'
+    // A repeating time that waited for room until it is too late to be useful is missed: nothing failed, and the next
+    // one is on schedule. A wake-up (it carries a reason) and Run now keep waiting.
+    const dueTimes = run.fired?.crons?.map((c) => Date.parse(c.dueAt)) ?? []
+    if (waitsForRoom(run) && run.trigger === 'schedule' && dueTimes.length > 0 && now - Math.max(...dueTimes) > JOB_LIMITS.lateLimitMs) {
+      const { crons: late, ...rest } = run.fired!
+      this.record(record.id, new Date(Math.min(...dueTimes)).toISOString(), 'missed', `found no room within ${formatDuration(JOB_LIMITS.lateLimitMs)}`, { crons: late, ...(rest.timeZone ? { timeZone: rest.timeZone } : {}) })
+      this.tell(this.deps.store.get(record.id) ?? record, 'missed', `Missed a run: there was no room for it within ${formatDuration(JOB_LIMITS.lateLimitMs)}; the next one is on schedule.`)
+      this.deps.log(`[jobs] ${tagOf(record.id)}: run ${run.number} is missed, it found no room within ${formatDuration(JOB_LIMITS.lateLimitMs)}`)
+      if (!rest.wake) {
+        this.drop(this.current(run))
+        return 'skipped'
+      }
+      this.setLeft(record.id, this.leftWithout(this.current(run)))
+      this.update(run, { fired: rest })
+      run = this.current(run)
     }
     const space = this.spaceOf(record)
     let task = known ?? null
@@ -867,6 +901,10 @@ export class JobRunner {
       this.deps.log(`[jobs] ${tagOf(record.id)}: run ${run.number} skipped, ${CLOSED_BEFORE_START}`)
       return 'gone'
     }
+    // It was ended while its task was read.
+    if (!this.isWaiting(run)) return 'gone'
+    if (run.trigger === 'schedule' && run.fired && !this.keepToSchedule(record, run, task)) return 'skipped'
+    run = this.current(run)
     const name = nameOfTask(task)
     const fired: Fired = {
       times: run.trigger === 'schedule' || run.trigger === 'manual',
@@ -880,6 +918,8 @@ export class JobRunner {
     const unwakeable = new Set<string>()
     for (;;) {
       const decision = decideFiring(await this.factsOf(space, task, fired, unwakeable))
+      // It was ended while its task and sessions were read.
+      if (!this.isWaiting(run)) return 'gone'
       if (decision.kind === 'skip') {
         // A session started working meanwhile. The run's wake-up is not used up: it was never marked as fired, so it
         // is due again at the next read. A run that was only the wake-up is taken back; any other is recorded as
@@ -905,7 +945,7 @@ export class JobRunner {
       }
       if (decision.kind === 'retry') return wait('a session that has the channel\'s tools is working on the task and cannot take the message now')
       if (decision.kind === 'start') {
-        if (!this.deps.hasRoom()) return wait(NO_ROOM)
+        if (!hasRoom()) return waitForRoom()
         // A new session: its id is named before the start, so a restart in between finds it (recover).
         const sessionId = randomUUID()
         this.update(run, { status: 'starting', attempts: this.current(run).attempts + 1, sessionId, newSession: true, saidWake })
@@ -921,7 +961,7 @@ export class JobRunner {
         return 'started'
       }
       const sessionId = decision.sessionId
-      if (!this.deps.sessionRuns(sessionId) && !this.deps.hasRoom()) return wait(NO_ROOM)
+      if (!this.deps.sessionRuns(sessionId) && !hasRoom()) return waitForRoom()
       const before = this.current(run)
       this.update(run, { status: 'starting', attempts: before.attempts + 1, sessionId, newSession: false, saidWake })
       const outcome = await this.deps.deliver(sessionId, message)
@@ -970,10 +1010,43 @@ export class JobRunner {
     this.deps.store.updateRun({ ...this.current(run), ...patch })
   }
 
+  /** It still waits to start: it was not ended, closed with its task or taken up meanwhile. */
+  private isWaiting(run: JobRun): boolean {
+    return this.deps.store.runs(run.jobId).some((r) => r.id === run.id && r.status === 'waiting')
+  }
+
+  /**
+   * A waiting run may wait for hours: it brings only what its task's schedule still holds. A wake-up taken off the task
+   * or moved comes off the run. On a pause its repeating times are skipped and its wake-up stays due on the task.
+   * False: nothing is left of the run.
+   */
+  private keepToSchedule(record: Job, run: JobRun, task: RunnerTask): boolean {
+    const schedule = scheduleOf(task)
+    const paused = schedule?.paused === true
+    const { wake, crons, ...rest } = run.fired!
+    const keepsWake = wake !== undefined && !paused && sameInstant(wake.at, schedule?.at)
+    const keepsCrons = crons !== undefined && crons.length > 0 && !paused
+    if (keepsWake === (wake !== undefined) && keepsCrons === Boolean(crons?.length)) return true
+    if (crons?.length && !keepsCrons) this.record(record.id, crons.map((c) => c.dueAt).sort()[0], 'skipped', PAUSED_BEFORE_START, { crons, ...rest })
+    if (!keepsWake && !keepsCrons) {
+      this.drop(run)
+      this.deps.log(`[jobs] ${tagOf(record.id)}: run ${run.number} does not start, its schedule was paused or its wake-up taken off`)
+      return false
+    }
+    this.update(run, { fired: { ...rest, ...(keepsWake ? { wake } : {}), ...(keepsCrons ? { crons } : {}) } })
+    return true
+  }
+
   /** `counted`: this attempt is already in run.attempts (it got as far as 'starting'). */
   private retry(run: JobRun, why: string, counted = false): void {
     const attempts = counted ? run.attempts : run.attempts + 1
-    this.update(run, { status: 'waiting', attempts, note: why, nextAttemptAt: new Date(this.now() + retryDelay(attempts)).toISOString() })
+    this.update(run, { status: 'waiting', attempts, note: why, blockedSince: run.blockedSince ?? new Date(this.now()).toISOString(), nextAttemptAt: new Date(this.now() + retryDelay(attempts)).toISOString() })
+  }
+
+  private waitForRoom(run: JobRun): void {
+    if (waitsForRoom(run) && run.attempts === 0 && run.nextAttemptAt === null) return
+    const { blockedSince: _over, ...rest } = run
+    this.deps.store.updateRun({ ...rest, attempts: 0, note: NO_ROOM, nextAttemptAt: null })
   }
 
   private failRun(run: JobRun, why: string): void {

@@ -140,7 +140,7 @@ export type RunStatus =
   /** Its session ended its turn; `outcome` says how. */
   | 'finished'
   | 'failed'
-  /** Due while the cockpit was down, too long ago to still run. */
+  /** Due too long ago to still run: the cockpit was down, or there was no room for it. */
   | 'missed'
   /** A repeating time due while a session of the task was working, or while its previous run had not started; or its task closed before it started. */
   | 'skipped'
@@ -166,6 +166,8 @@ export interface JobRun {
   outcome: WorkerStatus | null
   /** Why it failed, was skipped or missed, or waits. */
   note: string | null
+  /** Since when something other than room keeps it from starting (a busy session, an unreadable task); absent: nothing does. */
+  blockedSince?: string
   /** Its session was started for this run (a new one); absent or false: a session that existed got it as a message. */
   newSession?: boolean
   /** A channel event's key; the same key never wakes the job twice. */
@@ -197,9 +199,9 @@ export const JOB_LIMITS = {
   minGapMs: 15 * 60_000,
   /** A one-time run at most this far ahead. */
   maxAheadMs: 366 * 24 * 60 * 60_000,
-  /** A repeating run due longer ago than this (the cockpit was down) is missed instead of run late. */
+  /** A repeating run due longer ago than this (the cockpit was down, or it found no room) is missed instead of run late. */
   lateLimitMs: 6 * 60 * 60_000,
-  /** A run that cannot start for this long after it was due fails. */
+  /** A run kept from starting for this long by something other than room fails. Waiting for room never fails it. */
   retryWindowMs: 60 * 60_000,
   /** Failed runs in a row before the job pauses itself. */
   failuresToPause: 3,
@@ -211,12 +213,21 @@ export const JOB_LIMITS = {
   goalChars: 500,
 } as const
 
-// Waits between attempts to start a run whose target was busy or the machine full.
+// Waits between attempts to start a run whose target was busy. A run that waits for room has none.
 const RETRY_STEPS_MS = [1, 2, 5, 10, 20, 30].map((m) => m * 60_000)
 
 export function retryDelay(attempts: number): number {
   return RETRY_STEPS_MS[Math.min(Math.max(attempts - 1, 0), RETRY_STEPS_MS.length - 1)]
 }
+
+/** The note of a run that waits for room. */
+export const NO_ROOM = 'no room: too little free memory, or the running cap with every session busy'
+
+/** It waits for nothing but room: it is asked about at every pass, whatever nextAttemptAt says. */
+export const waitsForRoom = (run: Pick<JobRun, 'status' | 'note'>): boolean => run.status === 'waiting' && run.note === NO_ROOM
+
+/** When the run could first start: what it waited is counted from here, and the one that waited longest goes first. */
+export const readySince = (run: Pick<JobRun, 'dueAt' | 'createdAt'>): number => Math.max(Date.parse(run.dueAt), Date.parse(run.createdAt))
 
 /**
  * This cockpit holds it back: it waits for the user's OK, or the cockpit paused it after failures. A pause the user
@@ -292,6 +303,8 @@ export function recordKeeping(
   return { stopListening: false, remove: record.triggers.length === 0 && !limits && !runs.some(isOpenRun) }
 }
 
+/** The note of a repeating time whose run still waited to start when its schedule was paused. */
+export const PAUSED_BEFORE_START = 'its schedule was paused before it started'
 /** Why a run by hand (Run now) cannot start: the task's previous run is open, a session of it works, its channel waits for the user's OK, or no session could start for it. */
 export type RunNowRefusal = 'run_open' | 'task_working' | 'needs_approval' | 'no_project'
 
