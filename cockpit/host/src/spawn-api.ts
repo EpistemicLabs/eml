@@ -247,7 +247,7 @@ export async function requestMessage(
   if (!text || text.length > MAX_PROMPT) return { status: 400, payload: { error: { code: 'INVALID_TEXT', message: `text is required (max ${MAX_PROMPT} chars)` } } }
   if (typeof target !== 'string' || !target) return { status: 400, payload: { error: { code: 'INVALID_TARGET', message: 'target is required' } } }
   const from = typeof body.from === 'string' ? body.from.replace(INVISIBLE, '').trim().slice(0, MAX_TITLE) : ''
-  const outcome = await deps.deliver({ target, text, from: from || null, caller, line: 'keep', ...(typeof body.onlyIfStoppedFor === 'string' ? { onlyIfStoppedFor: body.onlyIfStoppedFor } : {}) })
+  const outcome = await deps.deliver({ target, text, origin: caller, from: from || null, caller, line: 'keep', ...(typeof body.onlyIfStoppedFor === 'string' ? { onlyIfStoppedFor: body.onlyIfStoppedFor } : {}) })
   return { status: DELIVERY_STATUS[outcome], payload: { outcome } }
 }
 

@@ -13,7 +13,7 @@ import { brainIdFromProjectId } from './project-registry.js'
 import { baseAgentEnv, type SessionState } from './pty-bridge.js'
 import { sessionAddress } from './session-address.js'
 import { readPastedImage } from './paste-images.js'
-import { unattended, type SpawnRequest } from './domain/spawn-request.js'
+import { promptOrigin, unattended, type SpawnRequest } from './domain/spawn-request.js'
 import { chatSessionShouldStop, IDLE_MS, sessionToStopForRoom } from './domain/session-lifecycle.js'
 import { ceilingNotice, heapCapEnv, type SessionLimits, type SessionMemory } from './domain/session-memory.js'
 import type { DeliveryOutcome } from './domain/session-delivery.js'
@@ -24,6 +24,8 @@ import type { WakeSettled } from './application/turn-wake.js'
 import { zoneLabel } from './domain/schedule.js'
 import { turnContextOf, type SessionTurn } from './application/turn-context.js'
 import { recordEndTurn, saidReason, type SaidTurn } from './application/record-end-turn.js'
+import { CockpitMessageStore } from './cockpit-message-store.js'
+import type { MessageOrigin } from './domain/message-origin.js'
 import { greetingFor } from './session-greeting.js'
 import { toolLabel } from './domain/tool-label.js'
 
@@ -211,6 +213,8 @@ export interface ChatContext {
   spaces: BrainSpaces
   sessionEnv: Record<string, string>
   events: EventStore
+  /** Which messages the cockpit wrote: theirs show as system lines, also when the chat is read back. */
+  cockpitMessages: CockpitMessageStore
   /** Report a session's turn state where hooks can't: a permission card brings no Notification hook. */
   onTurn: (sessionId: string, state: Exclude<TurnState, 'idle'>, settleMs?: number) => void
   /**
@@ -294,6 +298,8 @@ type ClientMessage = {
   greet?: unknown
   /** A new chat started from the empty pane's launcher: its first message, sent once the session starts. */
   prompt?: unknown
+  /** The page wrote the prompt, not the user. */
+  promptByCockpit?: unknown
   readOnly?: unknown
   whenIdle?: unknown
   images?: unknown
@@ -493,7 +499,7 @@ export class ChatBridge {
       if (entry.stopAfterTurn && entry.active) continue
       const prompt = entry.worked && !entry.stopAfterTurn && !entry.closing ? this.ctx.handoffBeforeStop?.(entry.sessionId) ?? null : null
       if (prompt) {
-        this.sendMessage(entry, prompt, [], '', { aboutStop: true })
+        this.sendMessage(entry, prompt, { origin: 'reminder', aboutStop: true })
         entry.worked = false
         entry.stopAfterTurn = true
         continue
@@ -597,7 +603,7 @@ export class ChatBridge {
         if (!entry?.clients.has(ws)) return
         if (data.type === 'start') this.ensureStarted(entry)
         else if (data.type === 'send') {
-          this.sendMessage(entry, text(data.text), parseImageNames(data.images), text(data.id))
+          this.sendMessage(entry, text(data.text), { origin: 'user', imageNames: parseImageNames(data.images), clientId: text(data.id) })
           this.ctx.userWrote?.(entry.sessionId)
         }
         else if (data.type === 'interrupt') void entry.runtime?.interrupt().catch((error: Error) => this.emit(entry, { kind: 'error', message: error.message }))
@@ -708,7 +714,7 @@ export class ChatBridge {
     if (handoff.switching(sessionId)) send(ws, { type: 'switching', reason: 'Waiting for the terminal session to end…' })
     const entered = handoff.enter('sdk', sessionId, () => this.open(ws, {
       sessionId, paneId, projectId, projectPath: path, space, provider, epoch, after,
-      readOnly, greeting, firstPrompt: prompt, model, taskId,
+      readOnly, greeting, firstPrompt: prompt, promptByCockpit: data.promptByCockpit === true, model, taskId,
       onSwitch: () => send(ws, { type: 'switching', reason: 'Loading the conversation…' }),
     }))
     entered.catch((error: Error) => {
@@ -733,6 +739,8 @@ export class ChatBridge {
     greeting: string | null
     /** A new chat's own first message (the launcher): sent like the greeting, which it replaces. */
     firstPrompt: string | null
+    /** The page wrote that message (a task's prompt), not the user. */
+    promptByCockpit: boolean
     /** The model a new chat starts with. */
     model: string | null
     /** The brain task a new chat works on. */
@@ -776,7 +784,7 @@ export class ChatBridge {
         this.ctx.ledger.setChatSettings(sessionId, { model: opts.model })
       }
       this.startEntry(entry, provider, space, paneId, false, first === opts.greeting)
-      this.sendMessage(entry, first)
+      this.sendMessage(entry, first, { origin: !opts.firstPrompt ? 'notice' : opts.promptByCockpit ? 'brief' : 'user' })
     } else if (opts.readOnly) {
       if (!entry.runtime) this.emit(entry, { kind: 'process', state: 'stopped' })
     } else this.startEntry(entry, provider, space, paneId, resume)
@@ -912,7 +920,7 @@ export class ChatBridge {
         // Working from here on: its first hook comes only once the agent CLI has booted. A runtime that reports its
         // turns says it with the message below.
         if (!entry.ownTurns) this.ctx.onTurn(sessionId, 'working')
-        this.sendMessage(entry, request.prompt)
+        this.sendMessage(entry, request.prompt, { origin: promptOrigin(request) })
         this.log(`starting worker ${sessionId} in ${path}`)
       } catch (error) {
         this.entries.delete(sessionId)
@@ -930,12 +938,12 @@ export class ChatBridge {
    * which resumes first. Only reports success once the session has it.
    * `reminder`: the text is the one reminder of a stop (application/next-step.ts), so the turn it starts is not sent back again.
    */
-  async deliver(sessionId: string, text: string, opts: { reminder?: boolean; keepAsk?: boolean } = {}): Promise<DeliveryOutcome> {
+  async deliver(sessionId: string, text: string, opts: { origin: MessageOrigin; reminder?: boolean; keepAsk?: boolean }): Promise<DeliveryOutcome> {
     if (this.handoff().switching(sessionId)) return 'busy'
     const running = this.entries.get(sessionId)
     if (running) {
       if (running.closing) return 'busy'
-      this.sendMessage(running, text, [], '', opts)
+      this.sendMessage(running, text, opts)
       return 'delivered'
     }
     const stored = this.ctx.ledger.get(sessionId)
@@ -961,7 +969,7 @@ export class ChatBridge {
       this.ctx.ledger.setRuntime(sessionId, 'sdk')
       if (stored.worker && !stored.chatMode) this.ctx.ledger.setChatSettings(sessionId, { mode: this.runtimeOf(provider).workerMode })
       this.startRuntime(entry, provider, space, resume)
-      this.sendMessage(entry, text, [], '', opts)
+      this.sendMessage(entry, text, opts)
       this.log(`resumed ${sessionId} for a message`)
     })
     return 'resumed'
@@ -974,8 +982,9 @@ export class ChatBridge {
   }
 
   /** The session's earlier conversation, as its provider stored it. */
-  private earlier(entry: ChatEntry, provider: AgentProvider, space: BrainSpace): Promise<RuntimeEvent[]> {
-    return this.runtimeOf(provider).history(this.ctx.ledger.ref(entry.sessionId, entry.projectPath, space.runtime))
+  private async earlier(entry: ChatEntry, provider: AgentProvider, space: BrainSpace): Promise<RuntimeEvent[]> {
+    const events = await this.runtimeOf(provider).history(this.ctx.ledger.ref(entry.sessionId, entry.projectPath, space.runtime))
+    return this.ctx.cockpitMessages.mark(entry.sessionId, events)
   }
 
   private startRuntime(entry: ChatEntry, provider: AgentProvider, space: BrainSpace, resume: boolean): void {
@@ -1330,7 +1339,8 @@ export class ChatBridge {
     }
   }
 
-  private sendMessage(entry: ChatEntry, message: string, imageNames: string[] = [], clientId = '', opts: { reminder?: boolean; aboutStop?: boolean; keepAsk?: boolean } = {}): void {
+  private sendMessage(entry: ChatEntry, message: string, opts: { origin: MessageOrigin; imageNames?: string[]; clientId?: string; reminder?: boolean; aboutStop?: boolean; keepAsk?: boolean }): void {
+    const { origin: by, imageNames = [], clientId = '' } = opts
     const reminder = opts.reminder === true
     if (!message.trim() && imageNames.length === 0) return
     // Someone wrote to it: an idle stop it was about to make is off.
@@ -1341,9 +1351,15 @@ export class ChatBridge {
     entry.keepAsk = opts.keepAsk === true
     entry.aboutStop = reminder || opts.aboutStop === true
     this.ensureStarted(entry)
-    const id = SAFE_ID.test(clientId) ? clientId : randomUUID()
+    // A client's id the cockpit used for a message of its own would make the user's text look like one.
+    const taken = this.ctx.cockpitMessages.taken(entry.sessionId, clientId)
+    const id = SAFE_ID.test(clientId) && !taken ? clientId : randomUUID()
+    const origin = by === 'user' ? null : { kind: by, at: Date.now() }
+    if (origin) this.ctx.cockpitMessages.add(entry.sessionId, id, origin)
     this.emit(entry, {
       kind: 'user_message', id, text: message, queued: entry.active,
+      ...(origin ? { origin } : {}),
+      ...(SAFE_ID.test(clientId) && taken ? { replaces: clientId } : {}),
       ...(images.length > 0 ? { images: images.map(({ url }) => ({ url })) } : {}),
     })
     entry.lastActivity = Date.now()
@@ -1366,7 +1382,7 @@ export class ChatBridge {
       entry.active = true
       this.emit(entry, { kind: 'activity', state: 'working' })
     }
-    entry.runtime?.send(id, message, images.map(({ mediaType, data }) => ({ mediaType, data })))
+    entry.runtime?.send(id, message, images.map(({ mediaType, data }) => ({ mediaType, data })), origin !== null)
   }
 
   private async sendToolServers(entry: ChatEntry, ws: WebSocket, failure: string | null = null): Promise<void> {

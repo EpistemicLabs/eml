@@ -1,3 +1,4 @@
+import type { MessageOrigin } from '../domain/message-origin.js'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { EmlApi } from '@engramprotocol/mcp-server'
@@ -331,14 +332,14 @@ export interface TaskCommandsDeps {
   /** The task's newest session, archived or not: where a reopen's message goes. */
   newestSessionOn?(taskId: string): string | null
   /** Give a session the user's message, resuming it when stopped; true once it has it. */
-  deliver?(sessionId: string, text: string): Promise<boolean>
+  deliver?(sessionId: string, text: string, origin: MessageOrigin): Promise<boolean>
   /**
    * Work on it now or Take over: a task runner request still queued for the task is revoked (domain/task-lease.ts),
    * so it never starts beside the session the owner works in.
    */
   supersedeRunner?(taskId: string): void
   /** Start a session of the owner's own on the task with this prompt (a task without a session to wake). */
-  startOnTask?(spaceId: string, taskId: string, prompt: string): Promise<string | null>
+  startOnTask?(spaceId: string, taskId: string, prompt: string, promptBy: MessageOrigin): Promise<string | null>
   /**
    * Start a session of the space's agent beside the task now, with no pane and no delegate: its id once it runs and has
    * the prompt, or why it could not. Nothing is queued: a start that is not made here is not made later.
@@ -1013,9 +1014,9 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       return save({ ...current, state: 'applied' })
     }
     const message = `${said}. See where the task stands and go on.`
-    const continued = wait.session_id && deps.deliver && await deps.deliver(wait.session_id, message).catch(() => false)
+    const continued = wait.session_id && deps.deliver && await deps.deliver(wait.session_id, message, 'notice').catch(() => false)
       ? { sessionId: wait.session_id, how: 'delivered' as const }
-      : await continueIn(current.spaceId, current.taskId!, message)
+      : await continueIn(current.spaceId, current.taskId!, message, 'notice')
     deps.log(`[commands] ${current.opId.slice(0, 8)} done: task ${current.taskId!.slice(0, 8)}, agent woken (${continued.how})`)
     return save({ ...current, state: 'applied', continued })
   }
@@ -1119,10 +1120,10 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
   }
 
   /** A reopened task's message: to its newest session (resumed when stopped), or a new session started with it. */
-  const continueIn = async (spaceId: string, taskId: string, message: string): Promise<NonNullable<TaskCommand['continued']>> => {
+  const continueIn = async (spaceId: string, taskId: string, message: string, origin: MessageOrigin): Promise<NonNullable<TaskCommand['continued']>> => {
     const newest = deps.newestSessionOn?.(taskId) ?? null
-    if (newest && deps.deliver && await deps.deliver(newest, message).catch(() => false)) return { sessionId: newest, how: 'delivered' }
-    const started = deps.startOnTask ? await deps.startOnTask(spaceId, taskId, message).catch(() => null) : null
+    if (newest && deps.deliver && await deps.deliver(newest, message, origin).catch(() => false)) return { sessionId: newest, how: 'delivered' }
+    const started = deps.startOnTask ? await deps.startOnTask(spaceId, taskId, message, origin).catch(() => null) : null
     if (started) return { sessionId: started, how: 'started' }
     deps.log(`[commands] task ${taskId.slice(0, 8)} : its message reached no session`)
     return { sessionId: newest, how: 'failed' }
@@ -1249,7 +1250,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
               .catch((err: Error) => deps.log(`[commands] ${current.opId.slice(0, 8)} reopen: listing what closed with it failed: ${err.message}`))
           }
         }
-        const continued = current.message && !current.continued ? await continueIn(current.spaceId, current.taskId!, current.message) : current.continued
+        const continued = current.message && !current.continued ? await continueIn(current.spaceId, current.taskId!, current.message, 'user') : current.continued
         save({ ...current, state: 'applied', ...(continued ? { continued } : {}) })
       } else if (command.kind === 'follow_up') {
         const followUp = await makeFollowUp(brain, command)

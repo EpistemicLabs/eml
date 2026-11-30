@@ -134,13 +134,13 @@ describe('send_message', () => {
   it('hands the text to a session of the caller\'s directory, as from a session, and says who wrote', async () => {
     const { ports, requests } = setup('delivered')
     await sendMessage(ports, { to: ' eml-1111 ', text: 'The import is done.' })
-    expect(requests).toEqual([{ target: 'eml-1111', text: 'The import is done.', from: 'eml-9999', caller: 'session', line: 'keep' }])
+    expect(requests).toEqual([{ target: 'eml-1111', text: 'The import is done.', origin: 'session', from: 'eml-9999', caller: 'session', line: 'keep' }])
   })
 
   it('passes on that the caller cannot be messaged back', async () => {
     const { ports, requests } = setup('delivered', { noReply: true })
     await sendMessage(ports, { to: 'eml-1111', text: 'The import is done.' })
-    expect(requests).toEqual([{ target: 'eml-1111', text: 'The import is done.', from: 'eml-9999', caller: 'session', line: 'keep', noReply: true }])
+    expect(requests).toEqual([{ target: 'eml-1111', text: 'The import is done.', origin: 'session', from: 'eml-9999', caller: 'session', line: 'keep', noReply: true }])
   })
 
   it('delivered: the running session has it, and its answer comes another way', async () => {

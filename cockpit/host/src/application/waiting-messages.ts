@@ -2,8 +2,12 @@ import { randomUUID } from 'node:crypto'
 import type { DeliveryOutcome } from '../domain/session-delivery.js'
 import { inOrder, type InLine } from '../domain/waiting-line.js'
 import type { WaitingMessageStore, WaitingMessage } from '../waiting-message-store.js'
+import type { MessageOrigin } from '../domain/message-origin.js'
 import type { MessageRequest } from './deliver-message.js'
 import type { Place } from './start-line.js'
+
+/** Who wrote a message kept by a cockpit that did not note it: no sender of the user's words asks for a place in the line. */
+const keptOrigin = ({ origin, caller, from }: MessageRequest): MessageOrigin => origin ?? (caller === 'outside' ? 'outside' : from ? 'session' : 'notice')
 
 export interface WaitingMessagesDeps {
   store: WaitingMessageStore
@@ -84,7 +88,7 @@ export class WaitingMessages {
       const place = state === 'running' ? null : this.deps.take(one)
       if (!place && state !== 'running') continue
       // A crash between the two hands it over once more after the restart: twice rather than never.
-      const outcome = await this.deps.deliver(message.request)
+      const outcome = await this.deps.deliver({ ...message.request, origin: keptOrigin(message.request) })
         .catch((err: Error) => { this.deps.log(`[line] a message for ${message.sessionId} failed: ${err.message}`); return 'busy' as const })
       place?.done(outcome === 'resumed')
       if (outcome === 'delivered' || outcome === 'resumed') this.forget(message.id)

@@ -826,7 +826,7 @@ class ClaudeSdkRuntime implements SessionRuntime {
     })
   })
 
-  send(id: string, text: string, images: ImageInput[] = []): void {
+  send(id: string, text: string, images: ImageInput[] = [], marked = false): void {
     const content = images.length === 0 ? text : [
       ...images.map(({ mediaType, data }) => ({ type: 'image', source: { type: 'base64', media_type: mediaType, data } })),
       ...(text.trim() ? [{ type: 'text', text }] : []),
@@ -834,6 +834,9 @@ class ClaudeSdkRuntime implements SessionRuntime {
     this.input.push({
       type: 'user',
       uuid: id as SDKUserMessage['uuid'],
+      // Messages that wait together are made one, stored under the last one's id, unless their origins differ
+      // (Claude Code 2.1.326): the user's words and the cockpit's must not become one message.
+      ...(marked ? {} : { origin: { kind: 'human' as const } }),
       message: { role: 'user', content: content as SDKUserMessage['message']['content'] },
       parent_tool_use_id: null,
       session_id: this.request.sessionId,

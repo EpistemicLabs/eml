@@ -302,6 +302,9 @@ describe('Qwen Code chat summary', () => {
       lastMessageAt: '2026-11-18T01:00:05.000Z', lastReply: 'Done.', model: 'qwen/qwen3.8-27b', contextTokens: 16020,
     })
     expect(readChatSummary(null, false).messageCount).toBe(0)
+    const marked = join(dir, 'marked.jsonl')
+    writeFileSync(marked, user('2026-11-18T01:00:00.000Z', '<cockpit-context>\nmessage m1\n</cockpit-context>\n\nPrepare the report'))
+    expect(readChatSummary(marked, false).summary).toBe('Prepare the report')
     expect(readChatSummary(join(dir, 'missing.jsonl'), false).summary).toBeNull()
   })
 

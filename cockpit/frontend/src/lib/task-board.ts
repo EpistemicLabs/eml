@@ -1365,7 +1365,7 @@ export const OPEN_STATUSES: ReadonlySet<string> = new Set(['planned', 'active'])
  * the host may have started the session, so the caller must not start another one.
  */
 export type StartOutcome = { kind: 'started'; sessionId: string | null } | { kind: 'refused'; message: string } | { kind: 'no_route' } | { kind: 'unknown' };
-export async function startTaskSession(task: { id: string; spaceId: string }, opts: { projectId?: string; prompt?: string; title?: string; deskId?: string } = {}): Promise<StartOutcome> {
+export async function startTaskSession(task: { id: string; spaceId: string }, opts: { projectId?: string; prompt?: string; promptByUser?: boolean; title?: string; deskId?: string } = {}): Promise<StartOutcome> {
   try {
     const res = await fetch(`/api/v1/tasks/${encodeURIComponent(task.id)}/start`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ spaceId: task.spaceId, ...opts }),
