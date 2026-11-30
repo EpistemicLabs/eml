@@ -57,6 +57,7 @@ describe('TaskRelated', () => {
     fireEvent.submit(input.closest('form')!);
     await vi.waitFor(() => expect(onAddStep).toHaveBeenCalledWith('Get the signature', expect.any(String)));
     expect(input.value).toBe(' Get the signature ');
+    input.focus();
     onAddStep.mockResolvedValue(true);
     const first = (onAddStep.mock.calls[0] as unknown[])[1];
     await vi.waitFor(() => expect((screen.getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(false));

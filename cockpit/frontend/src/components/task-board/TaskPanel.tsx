@@ -3,7 +3,7 @@
 // Close as done, Not needed. Answering, asking for changes and going on are writing in the chat; without a session the
 // message box starts one. When someone looks again is edited at its line (NextLook), the owner by Take it, steps by
 // Add step. A closed task keeps its chat: writing there reopens it or starts a follow-up, and Reopen still reopens without a message.
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import MainContentTabSwitcher from '@/components/main-content/view/subcomponents/MainContentTabSwitcher';
 import { SessionChat } from '@/components/ui/session-chat';
@@ -21,7 +21,7 @@ import { markSeen, useTurnStore } from '@/stores/useTurnStateStore';
 
 import { ActionBar, type BarAction } from './ActionBar';
 import { ContinueComposer } from './ContinueComposer';
-import { MessageBox } from './MessageBox';
+import { MessageBox, passDraft } from './MessageBox';
 import { NextLook } from './NextLook';
 import { AgentBadge, FromOrigin } from './parts';
 import { ScheduleSection } from './ScheduleSection';
@@ -57,7 +57,7 @@ export function focusReply(): void {
 /** How a closed task ended, in a word. */
 const ENDED: Record<string, string> = { resolved: 'Done', invalidated: 'Dropped', superseded: 'Replaced' };
 
-export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, spaces, sessionId, ask: openedAsk, onClose, onOpenTask, onHandOver, onBar, onTell, onTake, onAddStep, desk, onCloseDone, onDrop, onEndSchedule, onSchedule, onReopen, onContinue }: {
+export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, spaces, sessionId, ask: openedAsk, openedAt, acting = false, onClose, onOpenTask, onHandOver, onBar, onTell, onTake, onAddStep, desk, onCloseDone, onDrop, onEndSchedule, onSchedule, onReopen, onContinue }: {
   task: BoardTask;
   board: Board;
   now: number;
@@ -67,6 +67,10 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   spaces: SpaceInfo[];
   /** Open on this session (the Inbox item that asked), not the newest. */
   sessionId?: string;
+  /** What was opened, a new one with every click. */
+  openedAt?: unknown;
+  /** An action on it is under way: nothing else is clickable until the board shows its effect. */
+  acting?: boolean;
   /** The Inbox row it was opened from (its wait's id). */
   ask?: string;
   /** Closes the task: the × in the chat's toolbar, as on a desk pane. */
@@ -107,9 +111,8 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
     .sort((a, b) => SESSION_ORDER[stateOf(a.id)] - SESSION_ORDER[stateOf(b.id)] || String(b.lastActivity ?? '').localeCompare(String(a.lastActivity ?? '')));
   const remote = (task.runs ?? []).filter((r) => !r.here && !task.sessionIds.includes(r.id));
   const [pick, setPick] = useState<string | null>(sessionId ?? null);
-  // Another row of the same task opens the session that asked there: its answer goes to it.
-  useEffect(() => { setPick(sessionId ?? null); }, [sessionId, openedAsk]);
-  const [acting, setActing] = useState(false);
+  // A row opened, also the same one again, opens the session that asked there: its answer goes to it.
+  useEffect(() => { setPick(sessionId ?? null); }, [sessionId, openedAt]);
   const [showEarlier, setShowEarlier] = useState(false);
   const earlier = task.earlierRuns ?? [];
   // An earlier session of this cockpit opens its chat again; it is put away, so it is not among the open ones.
@@ -142,7 +145,8 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   // It has repeating times: the task closes only by ending them. A wake-up alone ends with the task.
   const scheduled = repeats(task);
   const bound = useBound(task, !closed && !scheduled && !task.schedule?.at && ask?.item.kind === 'review');
-  const elsewhere = own.length === 0 && remote.length > 0;
+  // The session to speak to is another member's: the one that asked, or the only ones there are. A reminder of the viewer's own has none.
+  const elsewhere = ask?.item.sessionId ? remote.some((r) => r.id === ask.item.sessionId) : ask?.item.kind !== 'do' && own.length === 0 && remote.length > 0;
   const others = board.inbox.filter((i) => i.taskId === task.id && i.space === task.spaceId && i.kind !== 'stalled' && (!ask || askKey(i) !== askKey(ask.item))).length;
   const bar = closed ? null : panelBar(task, ask, board.viewer, now, { bound: bound.data?.length ?? 0, others, elsewhere });
   const spaceAgents = board.spaces.find((s) => s.id === task.spaceId)?.agents ?? [];
@@ -151,6 +155,16 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   // What it asks, unless Now says it already; a stalled step's text only says that it stalled.
   const plain = (text: string | undefined) => (text ?? '').replace(/^Review:\s*/, '').replace(/\.$/, '');
   const askText = bar && ask && !ask.parked && ask.item.kind !== 'stalled' && plain(ask.item.text) !== plain(task.statusLine?.now) ? ask.item.text.replace(/^Review:\s*/, '') : '';
+  // The shown ask became another one (the first was answered elsewhere): its session is shown, unless someone is writing in
+  // the chat; then the line says where the answer belongs.
+  const shownAsk = ask ? askKey(ask.item) : null;
+  const askSession = ask?.item.sessionId;
+  useEffect(() => {
+    if (askSession && !document.getElementById(CHAT_ID)?.contains(document.activeElement)) setPick(askSession);
+  }, [shownAsk, askSession]);
+  const otherChat = Boolean(askSession && current && askSession !== current.id && own.some((s) => s.id === askSession));
+  // What was written before there was a session goes into its chat, as long as that holds no text of its own.
+  useMemo(() => { if (current && !closed) passDraft(task.id, current.id); }, [current?.id, closed, task.id]);
   const onDesk = current ? desk.nameOf(current.id) : null;
   const held = hasOpenSteps(task);
   // What the host would refuse at the click is not offered to click: open steps, and ending someone else's routine.
@@ -160,8 +174,8 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
     current && onDesk !== null
       ? { label: 'Bring back here', onSelect: () => desk.back(current.id) }
       : { label: 'Open on desk', disabled: !current, onSelect: () => { if (current) desk.open(current); } },
-    { label: 'Close as done', disabled: cannotClose, onSelect: () => onCloseDone(task) },
-    { label: 'Not needed', disabled: cannotClose, onSelect: () => onDrop(task), destructive: true },
+    { label: 'Close as done', disabled: cannotClose || acting, onSelect: () => onCloseDone(task) },
+    { label: 'Not needed', disabled: cannotClose || acting, onSelect: () => onDrop(task), destructive: true },
   ];
   const menuNote = held ? 'It has open steps: close or move them first.' : cannotClose ? `Its routine is ${task.owner}'s to end.` : null;
 
@@ -254,7 +268,8 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
               </div>
             )}
             {askText && <p className="m-0 text-body">{askText}</p>}
-            {bar && <ActionBar key={`bar-${task.id}-${ask ? askKey(ask.item) : ''}`} bar={bar} now={now} busy={acting} onAct={async (action) => { setActing(true); try { await onBar(task, action, ask?.item ?? null); } finally { setActing(false); } }} />}
+            {otherChat && <p className="m-0 text-ui text-muted-foreground">Another session asks this: <button type="button" className={LINK} onClick={() => setPick(askSession!)}>open its chat</button>.</p>}
+            {bar && <ActionBar key={`bar-${task.id}-${ask ? askKey(ask.item) : ''}`} bar={bar} now={now} busy={acting} onAct={(action) => onBar(task, action, ask?.item ?? null)} />}
             {/* Where it came from and what came out of it; a closed ancestor isn't on the board, so its engram opens.
                 Its key differs from the journal's: siblings sharing a key make React leave copies of the block behind. */}
             <TaskRelated key={`related-${task.id}`} task={task} board={board} onOpen={(r) => (r.task ? onOpenTask(r.task) : go(r.id))} onAddStep={closed ? undefined : (title, opId) => onAddStep(task, title, opId)} />

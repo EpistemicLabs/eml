@@ -46,6 +46,9 @@ const FOLLOW_UP_WAIT_MS = 60_000;
 const UNREAD_UNDO_MS = 8_000;
 /** Open something in the view that is shown now; it stays open when the board is left and shown again. */
 const setOpen = (item: OpenItem | null) => setOpenItem(item, getTaskView());
+/** How long an action's buttons wait for the board to show its effect: a board that does not answer never holds them. */
+const SHOWN_WAIT_MS = 5_000;
+const shownOrLate = (shown: Promise<unknown>) => Promise.race([shown, new Promise((r) => { window.setTimeout(r, SHOWN_WAIT_MS); })]);
 /** The chat of a task just opened needs a moment before its input is there. */
 const REPLY_FOCUS_MS = 100;
 /** A row read here is hidden by its answer: a newer answer of the same session shows again. */
@@ -118,7 +121,7 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
   const answered = useCallback(async (answer: CommandAnswer, done: string, afterUndo?: () => void) => {
     // Resolves once the board shows the effect: until then a second click would act on what was there before.
     const shown = refetch();
-    if (!answer.ok) { say(answer.message); await shown; return; }
+    if (!answer.ok) { say(answer.message); await shownOrLate(shown); return; }
     const carried = answer.carriedQuestion ? ' The open question went with it.' : '';
     say(`${done}${carried}`, {
       label: 'Undo',
@@ -131,12 +134,21 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
         });
       },
     }, answer.undoUntil);
-    await shown;
+    await shownOrLate(shown);
   }, [refetch, say]);
 
   // A close that is asked first which decisions and notes tied to the task stay valid.
   const [keeping, setKeeping] = useState<{ taskId: string; close: (kept: Keep) => Promise<CommandAnswer>; done: string } | null>(null);
   /** A close: the host refuses one with something tied to the task, and then the sheet asks and closes with the answer. */
+  const actingNow = useRef(false);
+  const [acting, setActing] = useState(false);
+  /** One action at a time on the open task, from the click until the board shows it. */
+  const oneAtATime = useCallback(async (work: () => Promise<unknown>) => {
+    if (actingNow.current) return;
+    actingNow.current = true;
+    setActing(true);
+    try { await work(); } finally { actingNow.current = false; setActing(false); }
+  }, []);
   const closing = useCallback(async (t: BoardTask, close: (kept?: Keep) => Promise<CommandAnswer>, done: string) => {
     const answer = await close();
     if (!answer.ok && answer.code === 'bound_items') { setKeeping({ taskId: t.id, close, done }); return; }
@@ -223,17 +235,18 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
   }, [answered]);
 
   /** What acts at once and has no Undo: the answer said, a refusal in the host's words. True once done. */
-  const atOnce = useCallback(async (answer: CommandAnswer, done: string) => {
+  const atOnce = useCallback(async (answer: CommandAnswer, done: string, wait = true) => {
     const shown = refetch();
     say(answer.ok ? done : answer.message);
-    await shown;
+    if (wait) await shownOrLate(shown);
     return answer.ok;
   }, [refetch, say]);
 
   const tellAgent = useCallback(async (t: BoardTask, telling: Telling, opId: string) => {
     const agent = agentName(t.delegate ?? board?.spaces.find((s) => s.id === t.spaceId)?.agents[0]);
     const done = telling.how === 'decide' ? `${agent} is told to decide and goes on.` : telling.how === 'again' ? `${agent} tries again.` : `Sent: ${agent} starts with it.`;
-    return atOnce(await tell(t, telling, opId), done);
+    // A written message is free again as soon as the host has it: its box does not act on the ask shown.
+    return atOnce(await tell(t, telling, opId), done, telling.how !== 'message');
   }, [atOnce, board?.spaces]);
 
   /** The panel's bar, on the viewer's own ask. After what takes a row out of the Inbox, the panel stays on the task. */
@@ -319,7 +332,7 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
   const confirmKeep = async (kept: Keep) => {
     if (!keeping) return;
     setKeeping(null);
-    await answered(await keeping.close(kept), keeping.done);
+    await oneAtATime(async () => answered(await keeping.close(kept), keeping.done));
   };
   const keepTask = keeping ? byId.get(keeping.taskId) : undefined;
   const split = view === 'inbox' && Boolean(task || sessionOnly);
@@ -348,10 +361,12 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
       ask={open?.ask}
       onOpenTask={(t) => openTask(t)}
       onHandOver={(t, mode) => setDialog({ taskId: t.id, mode })}
-      onBar={onBar}
+      acting={acting}
+      openedAt={open}
+      onBar={(t, action, item) => oneAtATime(() => onBar(t, action, item))}
       onTell={tellAgent}
       onTake={async (t) => { await atOnce(await takeTask(t), 'It is yours now.'); }}
-      onAddStep={async (t, title, opId) => atOnce(await addStep(t, title, opId), `Step added: ${title}`)}
+      onAddStep={async (t, title, opId) => atOnce(await addStep(t, title, opId), `Step added: ${title}`, false)}
       desk={{
         nameOf: (id) => desks.find((d) => d.panes.some((p) => p.sessionId === id))?.name ?? null,
         open: (session) => {
@@ -361,10 +376,10 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
         },
         back: (id) => { for (const d of desks) for (const p of d.panes) if (p.sessionId === id) removePane(p.id); say('The chat is back next to the task.'); },
       }}
-      onCloseDone={(t) => void closeDone(t)}
-      onEndSchedule={(t) => void endTaskSchedule(t)}
+      onCloseDone={(t) => void oneAtATime(() => closeDone(t))}
+      onEndSchedule={(t) => void oneAtATime(() => endTaskSchedule(t))}
       onSchedule={scheduleAct}
-      onDrop={(t) => void drop(t)}
+      onDrop={(t) => void oneAtATime(() => drop(t))}
       onReopen={async (t, reason) => answered(await reopenTask(t, reason), 'Reopened: active again, nothing started. Hand it over when an agent should go on.')}
       onContinue={continueFrom}
       onClose={closePanel}

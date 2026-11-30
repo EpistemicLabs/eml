@@ -342,7 +342,9 @@ function watchTaskChanges(client: QueryClient): () => void {
 export function useTaskBoard() {
   const client = useQueryClient();
   useEffect(() => watchTaskChanges(client), [client]);
-  return useQuery({ queryKey: BOARD_KEY, queryFn: ({ signal }) => fetchBoard(signal), refetchInterval: BOARD_POLL_MS });
+  return useQuery({ queryKey: BOARD_KEY, queryFn: ({ signal }) => fetchBoard(signal), refetchInterval: BOARD_POLL_MS,
+    // The cockpit may run on this machine: a browser that says it is offline still reaches it.
+    networkMode: 'always' });
 }
 
 /**

@@ -76,11 +76,17 @@ function AddStep({ onAdd }: { onAdd: (title: string, opId: string) => Promise<bo
   const [title, setTitle] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const op = useRef(newOpId());
+  const form = useRef<HTMLFormElement>(null);
   // The button comes back when the form goes: the focus goes to it, not to the page.
   const back = useRef(false);
   if (title === null) return <button type="button" autoFocus={back.current} className={cn(LINK, 'self-start')} onClick={() => setTitle('')}>+ Add step</button>;
   const write = (text: string) => { op.current = newOpId(); setTitle(text); };
-  const leave = () => { back.current = true; op.current = newOpId(); setTitle(null); };
+  const leave = () => {
+    // Only from inside the form: someone who went on to the chat keeps the cursor there.
+    back.current = form.current?.contains(document.activeElement) ?? false;
+    op.current = newOpId();
+    setTitle(null);
+  };
   const add = async () => {
     if (!title.trim() || busy) return;
     setBusy(true);
@@ -89,8 +95,8 @@ function AddStep({ onAdd }: { onAdd: (title: string, opId: string) => Promise<bo
     if (ok) leave();
   };
   return (
-    <form className="flex flex-wrap items-center gap-2" onKeyDown={escapes(leave)} onSubmit={(e) => { e.preventDefault(); void add(); }}>
-      <input autoFocus type="text" aria-label="Name of the step" placeholder="What has to be done?" maxLength={TASK_NAME_MAX} value={title} onChange={(e) => write(e.target.value)} className={cn(FIELD, 'min-w-0 flex-1')} />
+    <form className="flex flex-wrap items-center gap-2" ref={form} onKeyDown={escapes(() => { if (!busy) leave(); })} onSubmit={(e) => { e.preventDefault(); void add(); }}>
+      <input autoFocus type="text" aria-label="Name of the step" placeholder="What has to be done?" maxLength={TASK_NAME_MAX} readOnly={busy} value={title} onChange={(e) => write(e.target.value)} className={cn(FIELD, 'min-w-0 flex-1')} />
       <button type="submit" className={MINI} disabled={!title.trim() || busy}>Add</button>
       <button type="button" className={MINI} disabled={busy} onClick={leave}>Cancel</button>
     </form>

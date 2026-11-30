@@ -206,6 +206,40 @@ describe('each main button, by what it sends', () => {
     await waitFor(() => expect(screen.getByTestId('session-chat').textContent).toMatch(/^s1 Message Atlas…$/));
   });
 
+  it('17 · clicking the same row again brings its session\'s chat back', async () => {
+    live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }, { id: 's2', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }];
+    serve(task({ sessionIds: ['s1', 's2'] }), [item('review', { sessionId: 's1' })]);
+    await open();
+    fireEvent.click(screen.getAllByRole('button', { name: /Atlas · /, pressed: false })[0]);
+    await waitFor(() => expect(screen.getByTestId('session-chat').textContent).toMatch(/^s2/));
+    expect(screen.getByText(/Another session asks this/)).toBeTruthy();
+    await open();
+    await waitFor(() => expect(screen.getByTestId('session-chat').textContent).toMatch(/^s1/));
+  });
+
+  it('an ask from another member\'s cockpit is never told to the viewer\'s own session', async () => {
+    live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }];
+    serve(task({ sessionIds: ['s1'], runs: [{ id: 'k', member: 'kim', agent: 'nova', state: 'idle', lastActivityAt: null, here: false }] }), [item('question', { sessionId: 'k' })]);
+    await open();
+    expect(screen.queryByRole('button', { name: 'You decide' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Got it' })).toBeTruthy();
+    cleanup(); resetTaskBoardPage(); live.sessions = [];
+    serve(task({ runs: [{ id: 'k', member: 'kim', agent: 'nova', state: 'idle', lastActivityAt: null, here: false }] }), [item('do')]);
+    await open();
+    expect(screen.getByRole('button', { name: 'I did it' })).toBeTruthy();
+  });
+
+  it('a text written before there was a session goes into its chat', async () => {
+    const t = task({ id: 'passed' });
+    const { passDraft } = await import('./MessageBox');
+    serve(t, [item('review', { taskId: 'passed' })]);
+    await open();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Ask for changes…' }), { target: { value: 'Half a thought' } });
+    passDraft('passed', 's-new');
+    expect(localStorage.getItem('cockpit-chat-draft:s-new')).toBe('Half a thought');
+    localStorage.clear();
+  });
+
   it('18 · a task nobody started: Start, and Take it makes it yours', async () => {
     serve(task({ status: 'planned', place: 'not_started', group: 'nobody', owner: undefined, delegate: undefined, goal: undefined }), []);
     setTaskView('now');
