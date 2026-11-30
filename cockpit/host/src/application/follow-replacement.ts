@@ -110,7 +110,7 @@ export function createFollowReplacement(deps: FollowReplacementDeps): FollowRepl
     deps.log(`[follow] ${sessionId.slice(0, 8)} moved from replaced task ${from.slice(0, 8)} to ${to.id.slice(0, 8)}`)
     if (deps.working(sessionId)) {
       const title = to.properties?.display_title ?? to.title ?? null
-      const outcome = await deps.deliver({ target: sessionId, text: movedNotice(from, to.id, title), from: null, caller: 'session' }).catch(() => 'unknown' as const)
+      const outcome = await deps.deliver({ target: sessionId, text: movedNotice(from, to.id, title), origin: 'notice', from: null, caller: 'session' }).catch(() => 'unknown' as const)
       if (outcome !== 'delivered') deps.log(`[follow] ${sessionId.slice(0, 8)} notice not delivered: ${outcome}`)
     }
     return { kind: 'moved', from, to: to.id }

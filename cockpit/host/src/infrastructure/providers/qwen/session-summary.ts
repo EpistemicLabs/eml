@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import { replyLine } from '../../../domain/reply-line.js'
 import type { SessionSummary } from '../../../domain/agent-provider.js'
 import { firstPromptIsGreeting } from '../../../session-greeting.js'
+import { userWords } from './chat-runtime.js'
 
 /**
  * Best-effort display data for a Qwen Code session, read from its chat file
@@ -72,7 +73,8 @@ export function readChatSummary(file: string | null, greeted: boolean | null): S
         const tokens = record.usageMetadata?.promptTokenCount
         if (typeof tokens === 'number') contextTokens = tokens
       }
-      const text = partsText(record.message?.parts)
+      const stored = partsText(record.message?.parts)
+      const text = stored && record.type === 'user' ? userWords(stored) : stored
       if (!text) continue
       messageCount++
       if (typeof record.timestamp === 'string') lastMessageAt = record.timestamp

@@ -60,6 +60,16 @@ export const HIDDEN_OPEN = '<cockpit-context>'
 export const HIDDEN_CLOSE = '</cockpit-context>'
 const HIDDEN_BLOCK = new RegExp(`${HIDDEN_OPEN}[\\s\\S]*?${HIDDEN_CLOSE}\\s*`, 'g')
 
+/**
+ * Qwen Code stores a message under an id of its own (0.29.0), so one the host marked carries its id in a hidden block,
+ * at the very start of the stored text: nothing the user writes gets there, since send() breaks a tag their text opens with.
+ */
+const ID_BLOCK = new RegExp(`^${HIDDEN_OPEN}\nmessage ([a-zA-Z0-9-]+)\n${HIDDEN_CLOSE}`)
+/** A command as it is written; a path that a text starts with (/home/x) is none. */
+const COMMAND = /^\/[\w:-]+(\s|$)/
+const idBlock = (id: string) => hidden(`message ${id}`)
+const harmless = (text: string) => (text.trimStart().startsWith(HIDDEN_OPEN) ? text.replace(HIDDEN_OPEN, `< ${HIDDEN_OPEN.slice(1)}`) : text)
+
 const hidden = (text: string) => `${HIDDEN_OPEN}\n${text}\n${HIDDEN_CLOSE}`
 
 const TOOL_KINDS: Record<string, ToolKind> = {
@@ -264,6 +274,7 @@ export class QwenEventMapper {
 /** A stored conversation (the chat file's records) as events. */
 export function historyEvents(records: Array<Record<string, unknown>>): RuntimeEvent[] {
   const events: RuntimeEvent[] = []
+  const known = new Set<string>()
   let counter = 0
   for (const record of records) {
     const parts = ((record.message as { parts?: unknown } | undefined)?.parts)
@@ -272,7 +283,11 @@ export function historyEvents(records: Array<Record<string, unknown>>): RuntimeE
     if (record.type === 'user') {
       const text = parts.map((part: { text?: unknown }) => (typeof part?.text === 'string' ? part.text : '')).join('')
       const words = userWords(text)
-      if (words !== null) events.push({ kind: 'user_message', id: uuid, text: words, queued: false })
+      // An id counts once: a second message that brings it (typed into the terminal) is not the one the host sent.
+      const sentAs = ID_BLOCK.exec(text)?.[1]
+      const id = sentAs && !known.has(sentAs) ? sentAs : uuid
+      known.add(id)
+      if (words !== null) events.push({ kind: 'user_message', id, text: words, queued: false })
     } else if (record.type === 'assistant') {
       for (const part of parts as Array<{ text?: unknown; thought?: unknown; functionCall?: { id?: unknown; name?: unknown; args?: unknown } }>) {
         if (typeof part?.text === 'string' && part.text && part.thought !== true) {
@@ -638,10 +653,13 @@ class QwenChatRuntime implements SessionRuntime {
     })
   }
 
-  send(id: string, text: string, images: ImageInput[] = []): void {
+  send(id: string, text: string, images: ImageInput[] = [], marked = false): void {
     // What the cockpit adds to a prompt, unseen in the chat: before the user's words.
     const added = this.request.worker?.onPrompt?.() ?? null
-    this.push(added ? `${hidden(added)}\n\n${text}` : text, id, images)
+    // Qwen Code takes a command only at the start of the text: one that can run goes without the block, and shows as
+    // the user's after a reload.
+    const command = added === null && COMMAND.test(text)
+    this.push([...(marked && !command ? [idBlock(id)] : []), ...(added ? [hidden(added)] : []), marked ? text : harmless(text)].join('\n\n'), id, images)
   }
 
   async interrupt(): Promise<void> {

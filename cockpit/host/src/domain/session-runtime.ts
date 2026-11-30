@@ -1,3 +1,4 @@
+import type { CockpitMark } from './message-origin.js'
 import type { WorkerStatus } from './session-attention.js'
 import type { CheckFix, CheckTime, DerivedTurn, EndTurn, Missing } from './turn-end.js'
 /**
@@ -185,8 +186,12 @@ export type RuntimeEvent =
   | { kind: 'conversation'; conversationId: string }
   /** The agent dropped the conversation and goes on in a new one under this id (`/clear`). */
   | { kind: 'conversation_reset'; conversationId: string }
-  /** `images`: what came with it; `url` null for one that can only be counted (a stored conversation). */
-  | { kind: 'user_message'; id: string; text: string; queued: boolean; images?: Array<{ url: string | null }> }
+  /**
+   * `images`: what came with it; `url` null for one that can only be counted (a stored conversation). `origin`: the
+   * user did not write it (domain/message-origin.ts); only the host sets it, a runtime never does.
+   * `replaces`: the id its client showed it under, which the host did not take.
+   */
+  | { kind: 'user_message'; id: string; text: string; queued: boolean; images?: Array<{ url: string | null }>; origin?: CockpitMark; replaces?: string }
   /** Streamed text of a block; a later `text` with the same blockId replaces it. */
   | { kind: 'text_delta'; blockId: string; delta: string }
   | { kind: 'text'; blockId: string; text: string }
@@ -239,7 +244,11 @@ export type PermissionAnswer =
 
 /** One live run of a session. Its events arrive through the `onEvent` it was started with. */
 export interface SessionRuntime {
-  send(id: string, text: string, images?: ImageInput[]): void
+  /**
+   * Its stored conversation gives the message back under `id`. `marked`: the host tells it apart by that id, so a
+   * runtime whose agent stores an id of its own has to carry it along.
+   */
+  send(id: string, text: string, images?: ImageInput[], marked?: boolean): void
   /** Stop the running turn. Messages already queued still run, so they must not be sent again. */
   interrupt(): Promise<void>
   /** Idempotent per request: an answer to a settled or unknown request does nothing. */

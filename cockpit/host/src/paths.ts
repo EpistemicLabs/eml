@@ -136,6 +136,8 @@ export const CHAT_MODELS_FILE = path.join(COCKPIT_HOME, 'chat-models.json')
 export const LIMITS_FILE = path.join(COCKPIT_HOME, 'limits.json')
 // What waits for a place: messages for stopped sessions, and sessions to start (kept-rows.ts). chmod 600.
 export const WAITING_MESSAGES_FILE = path.join(COCKPIT_HOME, 'waiting-messages.json')
+// Which messages in a session's chat the cockpit wrote (cockpit-message-store.ts). chmod 700.
+export const COCKPIT_MESSAGES_DIR = path.join(COCKPIT_HOME, 'cockpit-messages')
 export const WAITING_STARTS_FILE = path.join(COCKPIT_HOME, 'waiting-starts.json')
 // Remote access through tailscale serve (remote-access.ts): allowed origins and users. chmod 600.
 export const REMOTE_FILE = path.join(COCKPIT_HOME, 'remote.json')

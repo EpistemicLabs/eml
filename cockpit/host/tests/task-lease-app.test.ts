@@ -100,7 +100,13 @@ describe('routing a start on a task to its holder', () => {
   it('gives the holding session the prompt as a message', async () => {
     const r = route({ sessions: [entry('s1')] })
     expect(await routeToTaskHolder(r.deps, input)).toMatchObject({ kind: 'routed', session: { sessionId: 's1' } })
-    expect(r.delivered).toEqual([{ target: 's1', text: 'do it', from: 'requester@eml', caller: 'session', line: 'keep' }])
+    expect(r.delivered).toEqual([{ target: 's1', text: 'do it', origin: 'session', from: 'requester@eml', caller: 'session', line: 'keep' }])
+  })
+
+  it('a prompt the user wrote a line of arrives as theirs', async () => {
+    const r = route({ sessions: [entry('s1')] })
+    await routeToTaskHolder(r.deps, { ...input, fromSessionId: null, from: null, promptBy: 'user' })
+    expect(r.delivered).toMatchObject([{ origin: 'user' }])
   })
 
   it('a prompt kept for the holding session is routed; the user\'s own waits for no place', async () => {
@@ -178,7 +184,7 @@ describe('the lease as the host hands it to its entry points', () => {
     const { wired, delivered } = hookups({ sessions: [entry('s1', { title: 'Mail job' })] })
     expect(wired.split.holderOf('t1')).toEqual({ sessionId: 's1', title: 'Mail job' })
     expect(await wired.split.deliver('s1', 'The brief')).toBe('delivered')
-    expect(delivered).toEqual([{ target: 's1', text: 'The brief', from: null, caller: 'session' }])
+    expect(delivered).toEqual([{ target: 's1', text: 'The brief', origin: 'brief', from: null, caller: 'session' }])
   })
 
   it('the owner working on a task now revokes its queued runner requests', () => {

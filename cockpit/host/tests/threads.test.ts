@@ -313,6 +313,7 @@ describe('the session an answer starts', () => {
   it('prepares without acting when the task was never handed over', () => {
     expect(answerSession(base).prompt).toContain('Checkpoint before')
     expect(answerSession(base).prompt).toContain('one answer')
+    expect(answerSession(base).promptBy).toBe('slack')
   })
   it('keeps the limits and the provider of the session that wrote, together with the record\'s', () => {
     expect(answerSession({ ...base, sender: { provider: 'codex', toolProfile: limits } })).toMatchObject({ provider: 'codex', toolProfile: limits })

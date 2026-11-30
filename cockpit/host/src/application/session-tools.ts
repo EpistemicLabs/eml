@@ -74,7 +74,7 @@ export async function sendMessage(ports: SendMessagePorts, input: { to?: unknown
   if (!to || !text.trim()) return { text: SEND_MESSAGE_INCOMPLETE, isError: true }
   if (!ports.directory().some((entry) => entry.address === to)) return { text: notReachable(to), isError: true }
   try {
-    const outcome = await ports.deliver({ target: to, text, from: ports.from, caller: 'session', line: 'keep', ...(ports.noReply ? { noReply: true } : {}) })
+    const outcome = await ports.deliver({ target: to, text, origin: 'session', from: ports.from, caller: 'session', line: 'keep', ...(ports.noReply ? { noReply: true } : {}) })
     return { text: sendMessageAnswer(outcome, to), isError: !wasDelivered(outcome) }
   } catch (error: unknown) {
     return { text: sendMessageFailed(to, reasonOf(error)), isError: true }

@@ -15,19 +15,20 @@ const TURN_CHARS = 1500
 export { BRIEF_TEMPLATE }
 
 export interface Turn {
-  role: 'user' | 'assistant'
+  /** cockpit: a message the cockpit wrote into the chat, not the user. */
+  role: 'user' | 'assistant' | 'cockpit'
   text: string
 }
 
 /** What the transcript gives: a user message or a block of the agent's text (RuntimeEvent). */
-export type TranscriptEvent = { kind: string; id?: string; blockId?: string; text?: string }
+export type TranscriptEvent = { kind: string; id?: string; blockId?: string; text?: string; origin?: { kind: string } }
 
 /** The user and agent text of a transcript, up to and including the picked item, the last BRIEF_TURNS user turns of it. */
 export function turnsFrom(events: TranscriptEvent[], upTo?: string): Turn[] {
   const turns: Turn[] = []
   for (const event of events) {
     const id = event.id ?? event.blockId ?? ''
-    if (event.kind === 'user_message' && event.text?.trim()) turns.push({ role: 'user', text: event.text.trim() })
+    if (event.kind === 'user_message' && event.text?.trim()) turns.push({ role: event.origin ? 'cockpit' : 'user', text: event.text.trim() })
     else if (event.kind === 'text' && event.text?.trim()) {
       const last = turns.at(-1)
       if (last?.role === 'assistant') last.text = `${last.text}\n${event.text.trim()}`
@@ -38,7 +39,7 @@ export function turnsFrom(events: TranscriptEvent[], upTo?: string): Turn[] {
   let users = 0
   let start = 0
   for (let i = turns.length - 1; i >= 0; i--) {
-    if (turns[i].role === 'user' && ++users === BRIEF_TURNS) { start = i; break }
+    if (turns[i].role !== 'assistant' && ++users === BRIEF_TURNS) { start = i; break }
   }
   return turns.slice(start).map((t) => ({ ...t, text: t.text.length > TURN_CHARS ? `${t.text.slice(0, TURN_CHARS)} …` : t.text }))
 }

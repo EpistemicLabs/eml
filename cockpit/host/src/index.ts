@@ -31,6 +31,8 @@ import { sessionsBlockRunner } from './domain/runner-busy.js'
 import { taskLeaseHookups } from './application/task-lease.js'
 import { createRecentOperations, RECENT_OPERATIONS } from './application/recent-operations.js'
 import { StartWorker, workerInChat } from './application/start-worker.js'
+import type { MessageOrigin } from './domain/message-origin.js'
+import { CockpitMessageStore } from './cockpit-message-store.js'
 import { deliverMessage, type MessageRequest } from './application/deliver-message.js'
 import { interruptedWorkers, recoverWorkers } from './application/recover-workers.js'
 import { shutDownOnSignal } from './application/shut-down.js'
@@ -196,6 +198,8 @@ async function main() {
   // wait for it. Until it is done, or if it fails, sessions say what's missing
   // (Settings › Models retries).
   const ledger = new SessionLedger()
+  const cockpitMessages = new CockpitMessageStore(undefined, log)
+  ledger.onRemoved = (sessionId) => cockpitMessages.remove(sessionId)
   // A channel job's session gets the bridge's tools and its limits at every launch (channel-job-launch.ts).
   const channelJobOf = (sessionId: string) => {
     const entry = ledger.get(sessionId)
@@ -428,8 +432,8 @@ async function main() {
     keep: (sessionId, message) => waitingMessages.keep(sessionId, message),
   }, request)
   // The host's own message for a session (no sender), and whether the session has it now.
-  const delivered = (sessionId: string, text: string, reminder = false) =>
-    deliver({ target: sessionId, text, from: null, caller: 'session', ...(reminder ? { reminder: true } : {}) }).then((outcome) => outcome === 'delivered' || outcome === 'resumed')
+  const delivered = (sessionId: string, text: string, origin: MessageOrigin, reminder = false) =>
+    deliver({ target: sessionId, text, origin, from: null, caller: 'session', ...(reminder ? { reminder: true } : {}) }).then((outcome) => outcome === 'delivered' || outcome === 'resumed')
   // Task system: every session works on a brain task (application/session-task.ts).
   const taskBrain = (space: BrainSpace) => {
     const agent = boundAgent({ agents }, space)
@@ -482,12 +486,12 @@ async function main() {
     runComing,
     cancel: (sessionId) => { spawns.revoke(sessionId, 'the owner is asked instead') },
     addressOf: messageAddress,
-    deliver: (sessionId, text, byUser) => deliver({ target: sessionId, text, from: null, caller: 'session', keepAsk: true, ...(byUser ? {} : { line: 'retry' as const }) }),
+    deliver: (sessionId, text, byUser) => deliver({ target: sessionId, text, origin: 'hand_back', from: null, caller: 'session', keepAsk: true, ...(byUser ? {} : { line: 'retry' as const }) }),
     start: (space, task, sessionId, prompt) => {
       const project = projectToRunIn(space, task.scope)
       if ('problem' in project) return project.problem
       const { projectId } = project
-      const request = spawns.add({ id: sessionId, projectId, prompt, title: task.title.slice(0, 60), fromSessionId: null, origin: 'runner', taskId: task.id, ...(space.main ? {} : { spaceId: space.id }) })
+      const request = spawns.add({ id: sessionId, projectId, prompt, promptBy: 'hand_back', title: task.title.slice(0, 60), fromSessionId: null, origin: 'runner', taskId: task.id, ...(space.main ? {} : { spaceId: space.id }) })
       return request.id === sessionId ? null : 'a session is starting on it already'
     },
     show: (sessionId, cards) => chat.showHandBacks(sessionId, cards),
@@ -564,7 +568,7 @@ async function main() {
     ledger,
     contextTokensOf,
     startFresh: (taskId) => taskCommands?.startFresh(taskId) ?? false,
-    deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session', line: 'retry' }),
+    deliver: (sessionId, text) => deliver({ target: sessionId, text, origin: 'brief', from: null, caller: 'session', line: 'retry' }),
     runStarted: () => runRecords.poke(),
     now: () => Date.now(),
   })
@@ -641,7 +645,7 @@ async function main() {
     working: (sessionId) => turns.get(sessionId)?.state === 'working',
     watched: (sessionId) => chat.sessionState(sessionId) === 'running' || bridge.sessionState(sessionId) === 'running',
     seen: (sessionId, since) => (ledger.get(sessionId)?.readAt ?? '') >= since,
-    deliver: (sessionId, text) => delivered(sessionId, text, true),
+    deliver: (sessionId, text) => delivered(sessionId, text, 'reminder', true),
     waiting: (sessionId) => flagged(sessionId),
     // Like a finished worker: one the user pinned or put on the desk stays.
     quiet: (sessionId) => {
@@ -742,6 +746,7 @@ async function main() {
   })
   const threadReader = new ReadThread({ taskOf: (sessionId) => ledger.get(sessionId)?.taskId ?? null, read: (taskId) => threadClient.read(taskId), confirm: (taskId, ids) => threadClient.confirm(taskId, ids), reportsTurns: (sessionId) => ledger.get(sessionId)?.runtime === 'sdk', log })
   const chat = new ChatBridge({
+    cockpitMessages,
     ledger, providers, spaces, sessionEnv,
     events: new InMemoryEventStore(),
     onTurn: (sessionId, state, settleMs) => turns.apply({ sessionId, state, settleMs }),
@@ -830,7 +835,7 @@ async function main() {
     },
     returned: (address, message) => {
       const text = `Your message to session ${message.sessionId.slice(0, 8)} could not be handed over: it waited for a free place, and by then the session had been put away or takes no messages. It began: "${message.request.text.slice(0, 200)}". Send it to the session that works on it now, or tell your user.`
-      void deliver({ target: address, text, from: null, caller: 'session', line: 'keep' }).catch((err: Error) => log(`[line] the sender was not told: ${err.message}`))
+      void deliver({ target: address, text, origin: 'notice', from: null, caller: 'session', line: 'keep' }).catch((err: Error) => log(`[line] the sender was not told: ${err.message}`))
     },
     deliver: (request) => deliver(request),
     left: () => line.poke(),
@@ -912,7 +917,7 @@ async function main() {
       turns.on('turn', check)
     }),
     stop: (sessionId) => chat.isRunning(sessionId) ? chat.end(sessionId, IDLE_STOP) : bridge.end(sessionId),
-    deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session' }),
+    deliver: (sessionId, text) => deliver({ target: sessionId, text, origin: 'notice', from: null, caller: 'session' }),
     timeZone: userTimeZone,
     log,
   }
@@ -1001,7 +1006,7 @@ async function main() {
       const said = [entry?.attention, entry?.lastStatus].find((status) => status && status.at >= since)
       return said ? { kind: said.kind, reason: said.reason } : null
     },
-    deliver: (sessionId, text, opts) => deliver({ target: sessionId, text, from: null, caller: 'session', ...(opts?.keepAsk ? { keepAsk: true } : {}) }),
+    deliver: (sessionId, text, opts) => deliver({ target: sessionId, text, origin: 'schedule', from: null, caller: 'session', ...(opts?.keepAsk ? { keepAsk: true } : {}) }),
     // A new session of the task: in the record's project, else the task's own, with the record's limits. It is linked
     // to the task and to the record (the ledger's jobId is the record's id), so limits, grants and run records hold.
     projectOf: (record, task) => runProjectOf(record, task),
@@ -1232,10 +1237,10 @@ async function main() {
     // Send in a closed task's chat: the message goes to its newest session, or starts one when it has none.
     newestSessionOn: (taskId) => ledger.list().filter((e) => e.taskId === taskId)
       .sort((a, b) => Date.parse(b.lastAttached ?? b.createdAt) - Date.parse(a.lastAttached ?? a.createdAt))[0]?.sessionId ?? null,
-    deliver: (sessionId, text) => delivered(sessionId, text),
+    deliver: (sessionId, text, origin) => delivered(sessionId, text, origin),
     supersedeRunner: taskLease.supersedeRunner,
-    startOnTask: async (spaceId, taskId, prompt) => {
-      const started = await startOnTask({ spaceId, taskId, prompt })
+    startOnTask: async (spaceId, taskId, prompt, promptBy) => {
+      const started = await startOnTask({ spaceId, taskId, prompt, promptBy })
       return started.ok ? started.sessionId : null
     },
     // What the owner said on a task without an open session: a session of theirs beside it, no pane (as a goal check starts).
@@ -1251,7 +1256,7 @@ async function main() {
       // The user's own start waits for nobody and counts; only the machine's memory can refuse it.
       if (startWorker.lowMemory()) return { refusal: 'not_delivered', message: 'there is too little free memory at the moment; try again when a session has ended' }
       // Started here and now, not through the queue: what could not start is said to the page, and nothing starts later.
-      const request: SpawnRequest = { id: randomUUID(), projectId: project.projectId, prompt, title: (task.title ?? taskId).slice(0, 60), fromSessionId: null, origin: 'task', taskId, createdAt: new Date().toISOString(), ...(space.main ? {} : { spaceId: space.id }) }
+      const request: SpawnRequest = { id: randomUUID(), projectId: project.projectId, prompt, title: (task.title ?? taskId).slice(0, 60), promptBy: 'user', fromSessionId: null, origin: 'task', taskId, createdAt: new Date().toISOString(), ...(space.main ? {} : { spaceId: space.id }) }
       // Right before the start, with nothing awaited in between: one session on a task.
       if (spawns.pendingFor(taskId) || openSessionOn(taskId)) return { refusal: 'not_delivered', message: 'a session has just started on it; write in its chat' }
       ledger.expectOwn(request.id)
@@ -1259,7 +1264,7 @@ async function main() {
       return problem ? { refusal: 'not_delivered', message: problem } : { sessionId: request.id }
     },
     say: async (sessionId, text) => {
-      const outcome = await deliver({ target: sessionId, text, from: null, caller: 'session' })
+      const outcome = await deliver({ target: sessionId, text, origin: 'user', from: null, caller: 'session' })
       return outcome === 'delivered' || outcome === 'resumed' ? 'delivered' : outcome === 'unknown' ? 'gone' : 'busy'
     },
     openSessionOn,
@@ -1299,7 +1304,7 @@ async function main() {
   }
   // A session of the user's own on a task, started from the page (a task row, Advance task): the host binds the
   // task and queues it; the page claims it and opens it in chat when that is the user's view (application/start-worker.ts).
-  type StartInput = { spaceId: string; taskId: string; projectId?: string; prompt?: string; title?: string; deskId?: string }
+  type StartInput = { spaceId: string; taskId: string; projectId?: string; prompt?: string; promptBy?: MessageOrigin; title?: string; deskId?: string }
   // One start per task and prompt at a time (application/start-gate.ts): several clients asking at once get one session.
   const startGate = createStartGate<Awaited<ReturnType<typeof startOnTaskOnce>>>()
   const startOnTask = (input: StartInput) => startGate(`${input.spaceId}:${input.taskId}:${input.prompt ?? ''}`, () => startOnTaskOnce(input))
@@ -1318,6 +1323,7 @@ async function main() {
     const request = spawns.add({
       projectId, title: title.slice(0, 60), fromSessionId: null, open: true, origin: 'task', taskId: input.taskId,
       prompt: input.prompt ?? `Work on task ${input.taskId} ("${title}") together with the user, who owns it. Start by saying where it stands and what you would do next.`,
+      ...(input.promptBy ? { promptBy: input.promptBy } : {}),
       ...(input.deskId ? { deskId: input.deskId } : {}),
       ...(space.main ? {} : { spaceId: space.id }),
     })
@@ -1362,7 +1368,7 @@ async function main() {
     const space = spaces.resolve(entry.spaceId)
     const projectPath = space.registry.get(entry.projectId)?.path
     if (!projectPath) return null
-    return provider.chatRuntime.history(ledger.ref(sessionId, projectPath, space.runtime)).catch(() => null)
+    return provider.chatRuntime.history(ledger.ref(sessionId, projectPath, space.runtime)).then((events) => cockpitMessages.mark(sessionId, events), () => null)
   }
   const splitBrief = createSplitBrief({
     transcript: earlierConversation,
@@ -1448,7 +1454,7 @@ async function main() {
       isOpen: isOpenTask,
       held: (task) => heldForAnswer(task, jobStore.get(task.id), (record) => jobRunner.held(record)),
       sessionsOf: (taskId) => answerSessions(sessionsOnTask(ledger.list(), taskId, () => false), jobStore.get(taskId)),
-      deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session', keepAsk: true }),
+      deliver: (sessionId, text) => deliver({ target: sessionId, text, origin: 'slack', from: null, caller: 'session', keepAsk: true }),
       running: sessionRuns,
       place,
       starting: (taskId) => spawns.pendingFor(taskId) !== null || spawns.list().some((request) => request.taskId === taskId),
@@ -1519,7 +1525,7 @@ async function main() {
       ledger.setAttention(sessionId, { kind, reason })
       flagged(sessionId)
     },
-    deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session' }),
+    deliver: (sessionId, text) => deliver({ target: sessionId, text, origin: 'restart', from: null, caller: 'session' }),
     waitForRoom: () => waitForRoom(() => line.takeAhead()),
     log,
   }).then((recovered) => { if (recovered > 0) log(`[worker] ${recovered} worker(s) continue after the restart`) })
