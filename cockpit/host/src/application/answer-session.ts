@@ -43,7 +43,7 @@ export function answerSession(input: {
   const prompt = stepPrompt({ id: task.id, title: name, content: task.content ?? '', startedBy: 'Someone answered in a Slack thread of this task: the cockpit' }, delegationOf(task)?.checkpoint ?? 'before')
   return {
     id: input.id, createdAt: input.at, projectId: input.projectId, prompt: `${prompt}\n\n${input.text}`, title: name.slice(0, 60),
-    fromSessionId: null, origin: 'job', taskId: task.id,
+    promptBy: 'slack', fromSessionId: null, origin: 'job', taskId: task.id,
     ...(record?.limited === true ? { jobId: record.id } : {}),
     ...(provider ? { provider } : {}),
     ...(toolProfile ? { toolProfile } : {}),

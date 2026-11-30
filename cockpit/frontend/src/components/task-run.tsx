@@ -111,6 +111,8 @@ export function TaskRunCard({ engram, projects, onStarted, background = false }:
   const start = () => {
     if (!projectId) return;
     const title = engram.title ?? "Task run";
+    // A line of the user's own makes it their message.
+    const promptByUser = extra.trim() !== "";
     if (deskId === NO_DESK) {
       // Runs on the host; the request goes to the active space (the Tasks view switched to the task's).
       setError(null);
@@ -118,7 +120,7 @@ export function TaskRunCard({ engram, projects, onStarted, background = false }:
       void fetch("/api/tasks/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ opId: runOpId.current, projectId, prompt: runPrompt(engram, extra), title, taskId: engram.id }),
+        body: JSON.stringify({ opId: runOpId.current, projectId, prompt: runPrompt(engram, extra), promptByUser, title, taskId: engram.id }),
       }).then(async (res) => {
         // A task with a session starting, or one whose session cannot take the run, is refused with the host's reason.
         if (!res.ok) {
@@ -148,10 +150,10 @@ export function TaskRunCard({ engram, projects, onStarted, background = false }:
     // In a new desk the starter pane makes way only for a pane opened here; the host's pane arrives a moment later
     // next to it, and removing the desk's only pane first would leave no desk to open it on.
     const fallback = () => {
-      addWorkerPane({ fromSessionId: null, projectId, prompt, title, deskId: target, taskId: engram.id });
+      addWorkerPane({ fromSessionId: null, projectId, prompt, promptByUser, title, deskId: target, taskId: engram.id });
       if (emptyPaneId) removePane(emptyPaneId);
     };
-    if (activeSpace) void startTaskSession({ id: engram.id, spaceId: activeSpace.id }, { projectId, prompt, title, deskId: target }).then((outcome) => {
+    if (activeSpace) void startTaskSession({ id: engram.id, spaceId: activeSpace.id }, { projectId, prompt, promptByUser, title, deskId: target }).then((outcome) => {
       if (outcome.kind === 'no_route') fallback();
       else tellStartProblem(outcome, title);
     });

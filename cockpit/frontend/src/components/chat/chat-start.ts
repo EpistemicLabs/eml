@@ -6,6 +6,8 @@ export interface ChatStart {
   provider: string | null;
   prompt: string | null;
   model: string | null;
+  /** The page wrote the prompt, not the user: it shows as a system line. */
+  byCockpit?: boolean;
 }
 
 /**
@@ -36,7 +38,7 @@ export function chatInitFrame(opts: {
     greet: opts.greet,
     ...(provider ? { provider } : {}),
     // A chat started from a launcher: its first message and model.
-    ...(start?.prompt ? { prompt: start.prompt } : {}),
+    ...(start?.prompt ? { prompt: start.prompt, ...(start.byCockpit ? { promptByCockpit: true } : {}) } : {}),
     ...(start?.model ? { model: start.model } : {}),
     ...(opts.taskId ? { taskId: opts.taskId } : {}),
   };

@@ -26,6 +26,7 @@ import { Composer, EffortPicker, ModelPicker } from './Composer';
 import { TARGET, TOOL_ICONS } from './tool-icons';
 import { CARD_BUTTON } from './card-button';
 import { HandBackCards, ridingNote } from './HandBackCards';
+import { SystemLines } from './SystemLines';
 import { LimitsBadge } from './LimitsBadge';
 import { RestartButton } from './RestartButton';
 import { ToolServersPanel } from './ToolServersPanel';
@@ -477,6 +478,7 @@ const Messages = memo(function Messages({
     <div role="log" aria-live="off" className={cn(COLUMN, 'space-y-4 pt-4 pb-1')}>
       {groups.map((group) => {
         const rendered = renderGroup(group);
+        if (group.kind === 'system') return <Fragment key={`g-${group.id}`}>{rendered}{group.lines.map((line) => marksAfter(line.id))}</Fragment>;
         const id = group.kind === 'item' ? group.item.id : null;
         return id ? <Fragment key={`g-${id}`}>{rendered}{marksAfter(id)}</Fragment> : rendered;
       })}
@@ -500,6 +502,7 @@ const Messages = memo(function Messages({
           );
         }
         if (group.kind === 'tools') return <ToolGroup key={group.id} id={group.id} tools={group.tools} opened={opened} onToggle={toggle} />;
+        if (group.kind === 'system') return <SystemLines key={group.id} lines={group.lines} opened={opened} onToggle={toggle} />;
         if (group.kind === 'status') return <TurnEnd key={group.id} call={group.call} owner={owner} agent={agent} />;
         if (group.kind === 'created') return <Fragment key={group.id}>{renderCreated(group)}</Fragment>;
         if (group.kind === 'sort') {

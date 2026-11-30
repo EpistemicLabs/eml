@@ -1,3 +1,4 @@
+import type { MessageOrigin } from './domain/message-origin.js'
 import type * as http from 'node:http'
 import { randomUUID } from 'node:crypto'
 import type { TaskBoard } from './application/task-board.js'
@@ -97,7 +98,7 @@ export interface TasksApiDeps {
   /** The task state migration (application/task-state-migration.ts): a dry run, then the run. */
   migration?: TaskStateMigration
   /** Start a session of the user's own on a task: the host binds the task, the page opens the pane (in chat when that is the user's view). */
-  startOnTask(input: { spaceId: string; taskId: string; projectId?: string; prompt?: string; title?: string; deskId?: string }): Promise<
+  startOnTask(input: { spaceId: string; taskId: string; projectId?: string; prompt?: string; promptBy?: MessageOrigin; title?: string; deskId?: string }): Promise<
     { ok: true; sessionId: string } | { ok: false; refusal: 'unknown_space' | 'unknown_task' | 'task_closed' | 'no_project'; message?: string }
   >
   /** The time a hand-over's schedule is checked against; the clock without it. */
@@ -364,6 +365,7 @@ export async function handleTasksApi(
       spaceId, taskId: decodeURIComponent(startOn[1]),
       ...(str(body.projectId) ? { projectId: str(body.projectId) } : {}),
       ...(str(body.prompt) ? { prompt: str(body.prompt) } : {}),
+      ...(body.promptByUser === true ? { promptBy: 'user' as const } : {}),
       ...(str(body.title) ? { title: str(body.title) } : {}),
       ...(str(body.deskId) ? { deskId: str(body.deskId) } : {}),
     })

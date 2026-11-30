@@ -27,6 +27,8 @@ describe('chatInitFrame', () => {
   it('brings the launcher\'s first message and model, and asks to wait for the terminal', () => {
     expect(frame({ wait: true, start: { provider: null, prompt: 'Fix the import', model: 'gpt-6-luna' }, provider: 'codex' }))
       .toMatchObject({ whenIdle: true, prompt: 'Fix the import', model: 'gpt-6-luna', provider: 'codex' });
+    expect(frame({ start: { provider: null, prompt: 'Work on task t1', model: null, byCockpit: true } })).toHaveProperty('promptByCockpit', true);
+    expect(frame({ start: { provider: null, prompt: 'mine', model: null } })).not.toHaveProperty('promptByCockpit');
     expect(frame({ start: { provider: null, prompt: null, model: null } })).not.toHaveProperty('prompt');
   });
 

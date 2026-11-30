@@ -6,6 +6,9 @@ import { SORT_PICKS, type SortRow, type SplitRelation } from '@/lib/split';
 import { readable } from '@/lib/task-board';
 import { turnEndOfTool, type TurnEndCall } from './turn-end-line';
 
+/** Who wrote a message that is not the user's (host domain/message-origin.ts). `at`: epoch ms. */
+export interface CockpitMark { kind: string; at: number }
+
 export type ToolStatus = 'running' | 'completed' | 'failed' | 'launched' | 'interrupted';
 export type ToolKind = 'read' | 'edit' | 'execute' | 'search' | 'fetch' | 'agent' | 'other';
 export type Activity = 'idle' | 'working' | 'waiting';
@@ -128,7 +131,7 @@ export type ChatEvent =
   | { kind: 'workflow_task'; taskId: string; toolId?: string | null; name?: string; status?: AgentTaskStatus; running?: number; done?: number; phase?: string | null }
   | { kind: 'agent_tool'; parentToolId: string; toolId: string; toolKind?: ToolKind; title?: string; status: ToolStatus }
   | { kind: 'conversation_reset'; conversationId: string }
-  | { kind: 'user_message'; id: string; text: string; queued: boolean; images?: Array<{ url: string | null }> }
+  | { kind: 'user_message'; id: string; text: string; queued: boolean; images?: Array<{ url: string | null }>; origin?: CockpitMark; replaces?: string }
   | { kind: 'text_delta'; blockId: string; delta: string }
   | { kind: 'text'; blockId: string; text: string }
   | { kind: 'thinking_delta'; blockId: string; delta: string }
@@ -150,7 +153,8 @@ export type ChatEvent =
   | { kind: 'runtime_exit'; expected: boolean };
 
 export type ChatItem =
-  | { type: 'user'; id: string; text: string; queued: boolean; images: Array<{ url: string | null }> }
+  /** `origin`: the cockpit or another session wrote it, so it shows as a system line. Absent: the user. */
+  | { type: 'user'; id: string; text: string; queued: boolean; images: Array<{ url: string | null }>; origin?: CockpitMark }
   | { type: 'assistant'; id: string; text: string; streaming: boolean }
   | { type: 'thinking'; id: string; text: string; streaming: boolean }
   | { type: 'tool'; id: string; name: string; toolKind: ToolKind; title: string; input: Record<string, unknown>; status: ToolStatus; output: string; approval?: RequestOutcome }
@@ -339,15 +343,16 @@ function foldEvent(state: ChatState, event: ChatEvent, seq: number): ChatState {
       };
     case 'user_message': {
       // The view shows a message from the moment it is sent; here it comes back from the host.
-      const shown = indexOfItem(items, 'user', event.id);
+      // The host may have given it another id than the one it was shown under.
+      const shown = indexOfItem(items, 'user', event.replaces ?? event.id);
       if (shown >= 0) {
         const item = items[shown] as Extract<ChatItem, { type: 'user' }>;
-        return { ...state, failed: false, items: replaceAt(items, shown, { ...item, queued: event.queued, images: event.images ?? item.images }) };
+        return { ...state, failed: false, items: replaceAt(items, shown, { ...item, id: event.id, queued: event.queued, images: event.images ?? item.images }) };
       }
       return {
         ...state,
         failed: false,
-        items: [...items, { type: 'user', id: event.id, text: event.text, queued: event.queued, images: event.images ?? [] }],
+        items: [...items, { type: 'user', id: event.id, text: event.text, queued: event.queued, images: event.images ?? [], ...(event.origin ? { origin: event.origin } : {}) }],
       };
     }
     case 'text_delta':
@@ -443,7 +448,11 @@ function foldEvent(state: ChatState, event: ChatEvent, seq: number): ChatState {
 /** What folds into one line and opens on demand: the work behind an answer. */
 export type FoldedItem = Extract<ChatItem, { type: 'tool' | 'thinking' }>;
 
+export interface SystemMessage { id: string; text: string; queued: boolean; origin: CockpitMark }
+
 export type RenderGroup =
+  /** What the cockpit wrote, one after the other. */
+  | { kind: 'system'; id: string; lines: SystemMessage[] }
   | { kind: 'item'; item: Exclude<ChatItem, { type: 'tool' | 'thinking' }> }
   | { kind: 'tools'; id: string; tools: FoldedItem[] }
   | { kind: 'agent'; tool: Extract<ChatItem, { type: 'tool' }> }
@@ -568,6 +577,14 @@ export function groupItems(items: ChatItem[]): RenderGroup[] {
     } else {
       if (item.type === 'user') endTurn();
       flush();
+      if (item.type === 'user' && item.origin) {
+        const last = groups.at(-1);
+        const line = { id: item.id, text: item.text, queued: item.queued, origin: item.origin };
+        // Nothing in between: they fold together once there are several.
+        if (last?.kind === 'system') last.lines.push(line);
+        else groups.push({ kind: 'system', id: item.id, lines: [line] });
+        continue;
+      }
       groups.push({ kind: 'item', item });
     }
   }
@@ -665,6 +682,7 @@ export function wasAtBottom(view: { scrollHeight: number; scrollTop: number; cli
 export function keysToReveal(items: ChatItem[], id: string): string[] {
   for (const group of groupItems(items)) {
     if (group.kind === 'agent' && group.tool.id === id) return [id];
+    if (group.kind === 'system' && group.lines.some((line) => line.id === id)) return [`group:${group.id}`, `system:${id}`];
     if (group.kind === 'tools' && group.tools.some((item) => item.id === id)) {
       return group.tools.length > 1 ? [`group:${group.id}`, id] : [id];
     }
@@ -694,14 +712,14 @@ export function searchItems(items: ChatItem[], query: string): string[] {
 
 /** The user's messages, oldest first, for going back through them with the arrow keys. */
 export function sentMessages(items: ChatItem[]): string[] {
-  return items.flatMap((item) => (item.type === 'user' && item.text ? [item.text] : []));
+  return items.flatMap((item) => (item.type === 'user' && !item.origin && item.text ? [item.text] : []));
 }
 
 /** The newest message of the user, also one with images only. */
 export function latestUserMessageId(items: ChatItem[]): string | null {
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index];
-    if (item.type === 'user') return item.id;
+    if (item.type === 'user' && !item.origin) return item.id;
   }
   return null;
 }

@@ -15,13 +15,15 @@ process.env.EML_COCKPIT_HOME = home
 
 const sdk = vi.hoisted(() => ({
   options: [] as Array<Record<string, unknown>>,
+  prompts: [] as Array<AsyncIterable<unknown> | undefined>,
   dirs: [] as Array<string | undefined>,
   /** Set before a start: the next query's messages come from here until it ends; else it has none. */
   stream: null as null | { push(message: unknown): void; end(): void; messages: AsyncIterable<unknown> },
 }))
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
-  query: (params: { options: Record<string, unknown> }) => {
+  query: (params: { prompt?: AsyncIterable<unknown>; options: Record<string, unknown> }) => {
     sdk.options.push(params.options)
+    sdk.prompts.push(params.prompt)
     const stream = sdk.stream
     sdk.stream = null
     const messages = stream?.messages ?? { [Symbol.asyncIterator]: async function* () { /* no messages */ } }
@@ -103,6 +105,7 @@ describe('the chat view in a space with its own agent', () => {
     isolation = await import('../src/infrastructure/providers/claude/isolation.js')
     const { createClaudeProvider } = await import('../src/infrastructure/providers/claude/index.js')
     const { openBrainSpace, BrainSpaces } = await import('../src/brain-space.js')
+    const { CockpitMessageStore } = await import('../src/cockpit-message-store.js')
     const { SessionLedger } = await import('../src/session-ledger.js')
     const { ChatBridge } = await import('../src/chat-bridge.js')
     const { InMemoryEventStore } = await import('../src/application/session-events.js')
@@ -136,6 +139,7 @@ describe('the chat view in a space with its own agent', () => {
     // The bridge takes the provider's chat runtime: this one in place of the SDK's.
     Object.defineProperty(provider, 'chatRuntime', { value: runtimes })
     const bridge = new ChatBridge({
+      cockpitMessages: new CockpitMessageStore(mkdtempSync(join(tmpdir(), 'cockpit-messages-'))),
       ledger, spaces, sessionEnv: {}, events: new InMemoryEventStore(), onTurn: () => {},
       providers: { get: () => provider, forSession: () => provider } as never,
     }, () => handoff)
@@ -205,6 +209,16 @@ describe('the chat view in a space with its own agent', () => {
     expect(args[0]).toHaveProperty('strict-mcp-config', null)
     expect(args[0]['mcp-config']).toBe('/m')
     expect(args[1]).not.toHaveProperty('strict-mcp-config')
+  })
+
+  it('the user\'s messages name a person as their origin and the cockpit\'s do not, so Claude Code never makes them one', async () => {
+    const start = { sessionId: 's', resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: {}, address: 'a', launch: plainLaunch, space: plainSpace, onEvent: () => {} }
+    const runtime = createClaudeSdkRuntimes().start(start)
+    runtime.send('u1', 'mine')
+    runtime.send('c1', 'a wake', [], true)
+    const sent = sdk.prompts.at(-1)![Symbol.asyncIterator]()
+    expect((await sent.next()).value).toMatchObject({ uuid: 'u1', origin: { kind: 'human' } })
+    expect((await sent.next()).value).not.toHaveProperty('origin')
   })
 
   it('the SDK runtime turns Artifact on unless the session already set it', () => {

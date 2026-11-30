@@ -18,7 +18,7 @@ function setup(patch: Partial<DeliverMessageDeps> = {}) {
   return { deps, sent }
 }
 
-const request: MessageRequest = { target: 's1', text: 'hello', from: null, caller: 'session' }
+const request: MessageRequest = { target: 's1', text: 'hello', origin: 'notice', from: null, caller: 'session' }
 
 describe('deliverMessage', () => {
   it('passes on that the text is the cockpit\'s reminder of a stop, and that it answers nothing', async () => {
@@ -28,7 +28,7 @@ describe('deliverMessage', () => {
     await deliverMessage(deps, request)
     await deliverMessage(deps, { ...request, keepAsk: true })
     await deliverMessage(deps, { ...request, reminder: true, keepAsk: true })
-    expect(got).toEqual([{ reminder: true }, undefined, { keepAsk: true }, { reminder: true, keepAsk: true }])
+    expect(got).toEqual([{ origin: 'notice', reminder: true }, { origin: 'notice' }, { origin: 'notice', keepAsk: true }, { origin: 'notice', reminder: true, keepAsk: true }])
   })
 
   it('hands the message on and reports what came of it', async () => {
@@ -125,7 +125,7 @@ describe('requestMessage', () => {
     const deliver = async (message: MessageRequest) => { seen.push(message); return 'running' as const }
     const answer = await requestMessage({ deliver }, 'session', 'eml-1', { text: 'hello', from: 'eml-2', onlyIfStoppedFor: 's2' })
     expect(answer).toEqual({ status: 409, payload: { outcome: 'running' } })
-    expect(seen).toEqual([{ target: 'eml-1', text: 'hello', from: 'eml-2', caller: 'session', line: 'keep', onlyIfStoppedFor: 's2' }])
+    expect(seen).toEqual([{ target: 'eml-1', text: 'hello', origin: 'session', from: 'eml-2', caller: 'session', line: 'keep', onlyIfStoppedFor: 's2' }])
     await requestMessage({ deliver }, 'session', 'eml-1', { text: 'hello' })
     expect(seen[1]).not.toHaveProperty('onlyIfStoppedFor')
   })

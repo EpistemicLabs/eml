@@ -309,7 +309,7 @@ async function handleSessionActions(req: http.IncomingMessage, res: http.ServerR
     const model = typeof body.model === 'string' && SAFE_MODEL.test(body.model) ? body.model : null
     const sessionId = randomUUID()
     const problem = deps.chat.startWorker({
-      id: sessionId, projectId, prompt, fromSessionId: null, createdAt: new Date().toISOString(),
+      id: sessionId, projectId, prompt, promptBy: 'user', fromSessionId: null, createdAt: new Date().toISOString(),
       ...(provider ? { provider: provider.id } : {}),
       ...(model ? { model } : {}),
       // It names itself; until then the list shows its first prompt.
@@ -377,7 +377,7 @@ async function handleSessionActions(req: http.IncomingMessage, res: http.ServerR
     const body = await readJson(req)
     const text = typeof body.text === 'string' ? body.text.trim() : ''
     if (!text) { json(res, 400, { error: { code: 'INVALID_TEXT', message: 'text is required' } }); return true }
-    const outcome = await deps.deliver({ target: id, text, from: null, caller: 'session' })
+    const outcome = await deps.deliver({ target: id, text, origin: 'user', from: null, caller: 'session' })
     json(res, outcome === 'delivered' || outcome === 'resumed' ? 200 : 409, { outcome })
     return true
   }
@@ -801,14 +801,16 @@ async function runTask(deps: HostDeps, space: BrainSpace | null, body: Record<st
   if (!space.registry.get(projectId)) return { status: 404, payload: { error: { code: 'NO_SUCH_PROJECT', message: `No project ${projectId} in this space` } } }
   // One live session per task (application/task-lease.ts): a task that has its session gets the run's prompt there,
   // as a worker of a session would; a session still starting on it, or a holder that cannot take it, refuses.
+  // The user wrote a line of it.
+  const promptBy = body.promptByUser === true ? 'user' as const : 'brief' as const
   const lease = routeDepsOf({ spawns: deps.spawns, ledger: deps.bridge.ledger, deliver: deps.deliver, ...deps.taskLease })
-  const route = await routeToTaskHolder(lease, { taskId, prompt, fromSessionId: null, from: null })
+  const route = await routeToTaskHolder(lease, { taskId, prompt, promptBy, fromSessionId: null, from: null })
   if (route.kind === 'refused') return { status: 409, payload: { error: route.refusal } }
   if (route.kind === 'routed') return { status: 200, payload: { id: route.session.sessionId, routed: true } }
   const taken = takenSince(lease, taskId, route.replaced)
   if (taken) return { status: 409, payload: { error: taken } }
   const request = deps.spawns.add({
-    projectId, prompt, title: str(body.title), fromSessionId: null, origin: 'runner', taskId,
+    projectId, prompt, promptBy, title: str(body.title), fromSessionId: null, origin: 'runner', taskId,
     ...(space.main ? {} : { spaceId: space.id }),
   })
   return { status: 202, payload: { id: request.id } }

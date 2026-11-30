@@ -315,6 +315,8 @@ describe('task board routes', () => {
     const r = await post('/api/v1/tasks/t1/start', { spaceId: 'main', deskId: 'desk-2', prompt: 'Run the task', projectId: 'bp-ui' })
     expect(r).toEqual({ status: 202, body: { sessionId: 's-started' } })
     expect(starts.at(-1)).toEqual({ spaceId: 'main', taskId: 't1', deskId: 'desk-2', prompt: 'Run the task', projectId: 'bp-ui' })
+    await post('/api/v1/tasks/t1/start', { spaceId: 'main', prompt: 'Run the task. Only the host.', promptByUser: true })
+    expect(starts.at(-1)).toMatchObject({ promptBy: 'user' })
     expect((await post('/api/v1/tasks/closed/start', { spaceId: 'main' })).status).toBe(409)
     expect((await post('/api/v1/tasks/t1/start', {})).status).toBe(400)
   })

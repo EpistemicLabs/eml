@@ -22,6 +22,12 @@ describe('the split brief', () => {
     expect(turnsFrom(transcript).at(-1)).toEqual({ role: 'user', text: 'back to the sidebar' })
   })
 
+  it('a message the cockpit wrote is not the user\'s turn, and counts as one', () => {
+    const turns = turnsFrom([{ kind: 'user_message', id: 'c', text: 'a wake', origin: { kind: 'slack' } }, ...Array.from({ length: BRIEF_TURNS - 1 }, (_, i) => ({ kind: 'user_message', id: `u${i}`, text: 'x' }))])
+    expect(turns[0]).toEqual({ role: 'cockpit', text: 'a wake' })
+    expect(turnsFrom([{ kind: 'user_message', id: 'u', text: 'first' }, ...Array.from({ length: BRIEF_TURNS }, (_, i) => ({ kind: 'user_message', id: `c${i}`, text: 'x', origin: { kind: 'slack' } }))])[0].role).toBe('cockpit')
+  })
+
   it('keeps only the last turns and cuts long ones', () => {
     const many = Array.from({ length: BRIEF_TURNS + 5 }, (_, i) => ({ kind: 'user_message', id: `u${i}`, text: i === BRIEF_TURNS + 4 ? 'x'.repeat(3000) : `turn ${i}` }))
     const turns = turnsFrom(many)
