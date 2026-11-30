@@ -12,7 +12,7 @@ const channelId = z.string().regex(/^[A-Z0-9]{2,40}$/)
 const ts = z.string().regex(/^\d{10}\.\d{6}$/)
 const linkSchema = z.object({ space: id, taskId: id, sessionId: id, channelId, threadTs: ts, ts, url: z.string().regex(/^https:\/\//).max(500).nullable().default(null) })
 const unlinkSchema = z.object({ accountId: id, channelId, threadTs: ts })
-const readSchema = z.object({ ack: z.array(id).max(1_000).default([]) })
+const confirmSchema = z.object({ ids: z.array(id).min(1).max(1_000) })
 
 type Refused = { kind: 'refused'; reason: string; retryable: false }
 type ThreadRouteResult =
@@ -20,6 +20,7 @@ type ThreadRouteResult =
   | LinkThreadResult
   | { kind: 'threads'; threads: (ThreadLink & { waiting: number })[] }
   | { kind: 'unlinked' }
+  | { kind: 'confirmed' }
   | { kind: 'answers'; answers: StoredAnswer[] }
 
 const refused = (reason: string): Refused => ({ kind: 'refused', reason, retryable: false })
@@ -33,7 +34,7 @@ export async function handleThreadRoute(deps: ThreadRouteDeps, log: Log, method:
     log('thread.link', { taskId: parsed.data.taskId, outcome: result.kind })
     return result
   }
-  const route = path.match(/^\/v1\/tasks\/([^/]+)\/(threads|threads\/unlink|answers\/read)$/)
+  const route = path.match(/^\/v1\/tasks\/([^/]+)\/(threads|threads\/unlink|answers\/read|answers\/confirm)$/)
   if (!route?.[1]) return refused('unknown_route')
   const taskId = decodeURIComponent(route[1])
   switch (`${method} ${route[2]}`) {
@@ -46,10 +47,14 @@ export async function handleThreadRoute(deps: ThreadRouteDeps, log: Log, method:
       log('thread.unlink', { taskId, outcome: gone })
       return gone ? { kind: 'unlinked' } : refused('unknown_thread')
     }
-    case 'POST answers/read': {
-      const parsed = readSchema.safeParse(body)
+    case 'POST answers/confirm': {
+      const parsed = confirmSchema.safeParse(body)
       if (!parsed.success) return refused('invalid_request')
-      await deps.threads.confirm(taskId, parsed.data.ack)
+      await deps.threads.confirm(taskId, parsed.data.ids)
+      log('thread.confirm', { taskId, count: parsed.data.ids.length })
+      return { kind: 'confirmed' }
+    }
+    case 'POST answers/read': {
       const answers = await deps.threads.unread(taskId)
       log('thread.read', { taskId, count: answers.length })
       return { kind: 'answers', answers }

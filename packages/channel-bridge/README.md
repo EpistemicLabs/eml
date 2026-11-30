@@ -102,7 +102,8 @@ until it is renewed.
 | `POST /v1/threads/link` `{ space, taskId, sessionId, channelId, threadTs, ts, url }` | cockpit | an agent wrote in a thread; `linked` or `refused` (`no_account`, `several_accounts`) |
 | `GET /v1/tasks/<taskId>/threads` | cockpit | the task's linked threads, each with how many answers are `waiting` for a person |
 | `POST /v1/tasks/<taskId>/threads/unlink` `{ accountId, channelId, threadTs }` | cockpit | takes the thread and its messages off the task |
-| `POST /v1/tasks/<taskId>/answers/read` `{ ack }` | cockpit | the answers not confirmed yet; `ack` confirms those of the last read |
+| `POST /v1/tasks/<taskId>/answers/read` | cockpit | the answers not confirmed yet |
+| `POST /v1/tasks/<taskId>/answers/confirm` `{ ids }` | cockpit | the task has read these |
 | `GET /health` | none | `{ ok: true }` once the bridge listens |
 | `GET /v1/jobs/<jobId>/drafts` | cockpit | the job's drafts waiting for a person, each with the message it answers |
 | `GET /v1/inbox?space=<space>` | cockpit | what no job took of the accounts on in that space, newest first: sender, subject, date and why, never the text |

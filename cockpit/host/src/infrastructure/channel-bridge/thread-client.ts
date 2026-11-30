@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { BridgeApiDeps } from '../../channel-bridge-api.js'
 import type { SentMessage, ThreadAnswer } from '../../domain/sent-thread.js'
 
+const confirmedSchema = z.object({ kind: z.literal('confirmed') })
 const linkSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('linked') }),
   z.object({ kind: z.literal('refused'), reason: z.string() }),
@@ -24,8 +25,13 @@ export class ThreadClient {
     return read.data.kind === 'linked' ? 'linked' : read.data.reason
   }
 
-  async read(taskId: string, ack: string[]): Promise<ThreadAnswer[]> {
-    const answer = await this.post(`/v1/tasks/${encodeURIComponent(taskId)}/answers/read`, { ack })
+  async confirm(taskId: string, ids: string[]): Promise<void> {
+    const read = confirmedSchema.safeParse(await this.post(`/v1/tasks/${encodeURIComponent(taskId)}/answers/confirm`, { ids }))
+    if (!read.success) throw new Error('the channel bridge did not confirm')
+  }
+
+  async read(taskId: string): Promise<ThreadAnswer[]> {
+    const answer = await this.post(`/v1/tasks/${encodeURIComponent(taskId)}/answers/read`, {})
     const read = answersSchema.safeParse(answer)
     if (!read.success) throw new Error('the channel bridge gave no answers')
     return read.data.answers

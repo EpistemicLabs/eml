@@ -256,6 +256,19 @@ describe('reading a thread', () => {
     expect(await account().readThread(thread, ROOT)).toEqual(expected)
   })
 
+  it.each(['internal_error', 'fatal_error', 'service_unavailable', 'request_timeout'])('may work later when Slack says %s, also about the author', async (error) => {
+    slack.replies = [reply()]
+    for (const method of ['users.info', 'conversations.replies']) {
+      slack.fail(method, { error })
+      expect(await account().readThread(thread, ROOT)).toEqual({ kind: 'unavailable', reason: 'unreachable', retryable: true })
+    }
+  })
+
+  it('does not work later when Slack refuses the request itself', async () => {
+    slack.fail('conversations.replies', { error: 'invalid_arguments' })
+    expect(await account().readThread(thread, ROOT)).toEqual({ kind: 'unavailable', reason: 'bad_answer', retryable: false })
+  })
+
   it.each(['channel_not_found', 'thread_not_found', 'not_in_channel'])('is gone for good when Slack says %s', async (error) => {
     slack.fail('conversations.replies', { error })
     expect(await account().readThread(thread, ROOT)).toEqual({ kind: 'gone' })

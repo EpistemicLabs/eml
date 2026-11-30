@@ -25,7 +25,7 @@ export async function catchUpThreads(deps: ReceiveAnswerDeps, account: ThreadAcc
       continue
     }
     if (read.kind === 'unavailable') {
-      if (read.reason === 'unreachable' || read.reason === 'rate_limited') summary.failed += 1
+      if (read.retryable) summary.failed += 1
       else summary.skipped += 1
       continue
     }

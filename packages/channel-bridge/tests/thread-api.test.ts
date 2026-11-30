@@ -84,7 +84,7 @@ afterEach(async () => {
 })
 
 describe('the thread routes', () => {
-  it.each([['/v1/threads/link', linkBody], ['/v1/tasks/task-1/answers/read', {}], ['/v1/tasks/task-1/threads', undefined], ['/v1/tasks/task-1/threads/unlink', {}]])('%s takes the cockpit token only', async (path, body) => {
+  it.each([['/v1/threads/link', linkBody], ['/v1/tasks/task-1/answers/read', {}], ['/v1/tasks/task-1/answers/confirm', { ids: ['a'] }], ['/v1/tasks/task-1/threads', undefined], ['/v1/tasks/task-1/threads/unlink', {}]])('%s takes the cockpit token only', async (path, body) => {
     expect((await call(path, body, 'tool')).status).toBe(401)
     expect((await call(path, body, '')).status).toBe(401)
   })
@@ -129,7 +129,12 @@ describe('from a pushed answer to the agent', () => {
     expect(woken[0]).toMatchObject({ path: '/v1/tasks/task-1/wake', auth: 'Bearer space-token', body: { sessionId: 'session-1' } })
     const read = await call('/v1/tasks/task-1/answers/read', {})
     expect(read.body.answers.map((a: ThreadMessage) => a.ts)).toEqual(['1764480001.000100', '1764480002.000100'])
-    expect((await call('/v1/tasks/task-1/answers/read', { ack: read.body.answers.map((a: { id: string }) => a.id) })).body.answers).toEqual([])
+    const ids = read.body.answers.map((a: { id: string }) => a.id)
+    expect((await call('/v1/tasks/task-2/answers/confirm', { ids })).body).toEqual({ kind: 'confirmed' })
+    expect((await call('/v1/tasks/task-1/answers/read', {})).body.answers).toHaveLength(2)
+    expect((await call('/v1/tasks/task-1/answers/confirm', {})).status).toBe(400)
+    await call('/v1/tasks/task-1/answers/confirm', { ids })
+    expect((await call('/v1/tasks/task-1/answers/read', {})).body.answers).toEqual([])
     expect(logged.join()).not.toMatch(/SECRET|Kim/)
   })
 

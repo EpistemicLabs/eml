@@ -27,14 +27,23 @@ export function forgetThreads(bridge: { script: string; home: string }, deps: Su
   child.on('exit', (code) => { if (code !== 0) deps.log('[bridge] its threads were not forgotten') })
 }
 
+const FORGET_EVERY_MS = 24 * 60 * 60_000
+
+/** Now and once a day, for as long as no bridge runs that would do it: text is deleted in its time also then. */
+export function keepForgetting(forget: () => void, everyMs: number = FORGET_EVERY_MS): { stop(): void } {
+  forget()
+  const timer = setInterval(forget, everyMs)
+  timer.unref()
+  return { stop: () => clearInterval(timer) }
+}
+
 /**
  * Starts the channel bridge next to the host, once its accounts file exists: without one there is
  * nothing to watch, and the bridge stays off.
  */
 export async function startChannelBridge(cockpitUrl: string, log: (line: string) => void): Promise<{ stop(): void } | null> {
   if (!existsSync(CHANNEL_BRIDGE_ACCOUNTS_FILE)) {
-    forgetThreads({ script: CHANNEL_BRIDGE_JS, home: CHANNEL_BRIDGE_HOME }, { spawn: defaultSpawn, log })
-    return null
+    return keepForgetting(() => forgetThreads({ script: CHANNEL_BRIDGE_JS, home: CHANNEL_BRIDGE_HOME }, { spawn: defaultSpawn, log }))
   }
   if (!existsSync(CHANNEL_BRIDGE_JS)) {
     log(`[bridge] ${CHANNEL_BRIDGE_JS} missing — run the host build`)

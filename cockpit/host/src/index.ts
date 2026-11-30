@@ -725,7 +725,7 @@ async function main() {
     log,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()),
   })
-  const threadReader = new ReadThread({ taskOf: (sessionId) => ledger.get(sessionId)?.taskId ?? null, read: (taskId, ack) => threadClient.read(taskId, ack) })
+  const threadReader = new ReadThread({ taskOf: (sessionId) => ledger.get(sessionId)?.taskId ?? null, read: (taskId) => threadClient.read(taskId), confirm: (taskId, ids) => threadClient.confirm(taskId, ids), reportsTurns: (sessionId) => ledger.get(sessionId)?.runtime === 'sdk', log })
   const chat = new ChatBridge({
     ledger, providers, spaces, sessionEnv,
     events: new InMemoryEventStore(),

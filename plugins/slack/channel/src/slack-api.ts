@@ -6,6 +6,8 @@ const answerSchema = z.looseObject({ ok: z.boolean(), error: z.string().optional
 const ACCESS_ERRORS: ReadonlySet<string> = new Set(['invalid_auth', 'not_authed', 'account_inactive', 'token_revoked', 'token_expired', 'missing_scope'])
 
 const MISSING_ERRORS: ReadonlySet<string> = new Set(['channel_not_found', 'thread_not_found', 'message_not_found', 'not_in_channel', 'is_archived', 'user_not_found', 'user_not_visible', 'users_not_found'])
+/** Slack's own trouble, which passes. */
+const PASSING_ERRORS: ReadonlySet<string> = new Set(['internal_error', 'fatal_error', 'service_unavailable', 'request_timeout', 'team_added_to_org'])
 const MAX_WAITS = 3
 const MAX_WAIT_MS = 60_000
 
@@ -47,14 +49,15 @@ export class SlackApi {
     }
     if (!response.ok) return of(unavailable('unreachable'))
     const parsed = answerSchema.safeParse(await response.json().catch(() => null))
-    if (!parsed.success) return of(unavailable('bad_answer'))
+    if (!parsed.success) return of(unavailable('unreachable'))
     if (parsed.data.ok) return of({ kind: 'ok', body: parsed.data })
     if (MISSING_ERRORS.has(parsed.data.error ?? '')) return of({ kind: 'missing' })
     if (parsed.data.error === 'ratelimited') return of(unavailable('rate_limited'))
+    if (PASSING_ERRORS.has(parsed.data.error ?? '')) return of(unavailable('unreachable'))
     return of(unavailable(ACCESS_ERRORS.has(parsed.data.error ?? '') ? 'access_revoked' : 'bad_answer'))
   }
 }
 
 export function unavailable(reason: ChannelUnavailable['reason']): ChannelUnavailable {
-  return { kind: 'unavailable', reason, retryable: reason !== 'access_revoked' }
+  return { kind: 'unavailable', reason, retryable: reason === 'unreachable' || reason === 'rate_limited' }
 }
