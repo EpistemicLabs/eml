@@ -61,6 +61,44 @@ CREATE TABLE IF NOT EXISTS outbox (
   reply_to_message_id TEXT,
   UNIQUE (job_id, idempotency_key)
 );
+
+CREATE TABLE IF NOT EXISTS thread_links (
+  account_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  thread_ts TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  space TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  last_seen_ts TEXT NOT NULL,
+  linked_at TEXT NOT NULL,
+  ended_at TEXT,
+  PRIMARY KEY (account_id, channel_id, thread_ts)
+);
+CREATE INDEX IF NOT EXISTS thread_links_task ON thread_links (task_id);
+
+CREATE TABLE IF NOT EXISTS thread_messages (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  thread_ts TEXT NOT NULL,
+  ts TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  sender_kind TEXT NOT NULL,
+  sender_name TEXT NOT NULL,
+  body TEXT NOT NULL,
+  routing TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  space TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  wake TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  retry_at TEXT,
+  shown INTEGER NOT NULL DEFAULT 0,
+  confirmed INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (account_id, channel_id, ts)
+);
+CREATE INDEX IF NOT EXISTS thread_messages_task ON thread_messages (task_id, confirmed);
+CREATE INDEX IF NOT EXISTS thread_messages_wake ON thread_messages (wake);
 `
 
 /** Opens the bridge's own database; the bridge is its only reader and writer. */
