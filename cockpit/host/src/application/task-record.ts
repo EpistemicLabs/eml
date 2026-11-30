@@ -30,7 +30,7 @@ export interface TaskRecordView {
   held: boolean
   /** A run of it waits to start or has a session. */
   running: boolean
-  /** How many of the kept runs' times never ran. */
+  /** How many of the kept runs never ran. */
   unrun: { skipped: number; missed: number }
 }
 

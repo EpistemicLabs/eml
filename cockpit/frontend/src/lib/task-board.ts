@@ -6,7 +6,7 @@ import { keepPreviousData, type QueryClient, type QueryKey, useQueries, useQuery
 import { runLabel, type RunOutcome, type RunTone } from '@/lib/job-run-label';
 import { DAY_MS } from '@/lib/time';
 import { clock, dayNumber, formatInZone, userTimeZone, wallClock, zonedTime } from '@/lib/time-zone';
-import { NO_ROOM_NOTE, WAITS_FOR_SESSION_NOTE, placeShort, placeText, type LinePlace } from '@/lib/waiting-line';
+import { LEFT_OUT_NOTE, NO_ROOM_NOTE, WAITS_FOR_SESSION_NOTE, placeShort, placeText, type LinePlace } from '@/lib/waiting-line';
 import type { Hue } from '@/shared/view/ui/hue';
 import type { RunningCommand } from '@/stores/useTurnStateStore';
 
@@ -642,7 +642,7 @@ export interface TaskRun {
 }
 
 /** GET /api/v1/tasks/<id>/record: `record` null when this cockpit keeps nothing for the task. Runs newest first. */
-export interface TaskRecordView { record: TaskRecord | null; runs: TaskRun[]; held: boolean; running: boolean; /** Times that never ran, of the runs kept. Absent: an older host. */ unrun?: { skipped: number; missed: number } }
+export interface TaskRecordView { record: TaskRecord | null; runs: TaskRun[]; held: boolean; running: boolean; /** Runs that never ran, of those kept. Absent: an older host. */ unrun?: { skipped: number; missed: number } }
 
 export const RECORD_KEY = ['task-record'] as const;
 /** Runs start and end on the host's clock: the panel asks again this often while a task is open in it. */
@@ -730,7 +730,7 @@ export const recordShows = (record: TaskRecord | null | undefined, now: number):
 /** The run waits until the session that works on the task is done (host domain/job.ts WAITS_FOR_SESSION). */
 export const waitsForSession = (run: Pick<TaskRun, 'status' | 'note'>): boolean => run.status === 'waiting' && run.note === WAITS_FOR_SESSION_NOTE;
 
-/** How many times never ran, of the runs kept; null when every one ran. */
+/** How many runs never ran, of those kept; null when every one ran. */
 export function unrunText(unrun: TaskRecordView['unrun']): string | null {
   const parts = [unrun?.skipped ? `${unrun.skipped} skipped` : null, unrun?.missed ? `${unrun.missed} missed` : null].filter(Boolean);
   return parts.length > 0 ? `${parts.join(', ')} of the runs kept` : null;
@@ -743,7 +743,7 @@ export function runLine(run: TaskRun, now: number, current = false): { text: str
   // Only a run that waits for a place is in the line; any other waiting one says what it waits for.
   const inLine = run.status === 'waiting' && run.note === NO_ROOM_NOTE;
   // These notes say it all.
-  const said = waitsForSession(run) || (run.status === 'skipped' && run.note?.startsWith('left out'));
+  const said = waitsForSession(run) || (run.status === 'skipped' && run.note?.startsWith(LEFT_OUT_NOTE));
   return { text: [when(run.startedAt ?? run.finishedAt ?? run.dueAt, now), by, inLine ? 'waiting for a free place' : said ? null : label.text, inLine ? null : run.note].filter(Boolean).join(' · '), tone: label.tone };
 }
 
@@ -1127,22 +1127,26 @@ export const scheduleZone = (schedule: TaskSchedule | undefined, zone: string = 
   schedule?.time_zone && schedule.time_zone !== zone ? schedule.time_zone : null;
 
 /**
- * A repeating time's clock times in the user's zone ("21:00", "18:00 and 21:00"), when the schedule is read in
- * another one and the rule has fixed times; null otherwise. A time on another day there says so.
+ * A repeating time's clock times in the user's zone ("21:00", "18:00 and 21:00"), as they are on the day of `day` (its
+ * next run), when the schedule is read in another zone (UTC when it names none) and the rule has fixed times; null
+ * otherwise, and for a zone this browser does not know. A time that falls on another day here says so.
  */
-export function yourTimes(cron: string, schedule: TaskSchedule | undefined, now: number, zone: string = userTimeZone()): string | null {
-  const other = scheduleZone(schedule, zone);
+export function yourTimes(cron: string, schedule: TaskSchedule | undefined, day: number, zone: string = userTimeZone()): string | null {
+  const other = schedule?.time_zone ?? 'UTC';
   const [minute, hour] = cron.trim().split(/\s+/);
   const minutes = cronField(minute ?? '', 0, 59), hours = cronField(hour ?? '', 0, 23);
-  if (!other || !minutes || !hours || hour === '*' || minutes.length !== 1 || hours.length > 6) return null;
-  const today = wallClock(now, other);
-  const times = [...hours].sort((a, b) => a - b).map((h) => {
-    const at = zonedTime({ ...today, hour: h, minute: minutes[0] }, other);
-    if (at === null) return null;
-    const shift = dayNumber(at, zone) - dayNumber(at, other);
-    return `${clock(at, zone)}${shift === 0 ? '' : shift > 0 ? ' the next day' : ' the day before'}`;
-  });
-  return times.includes(null) ? null : listed(times as string[]);
+  if (other === zone || !minutes || !hours || hour === '*' || minutes.length !== 1 || hours.length > 6) return null;
+  try {
+    const on = wallClock(day, other), after = wallClock(day + DAY_MS, other);
+    return listed([...hours].sort((a, b) => a - b).map((h) => {
+      // An hour the clocks skip that day is said as it is the day after.
+      const at = zonedTime({ ...on, hour: h, minute: minutes[0] }, other) ?? zonedTime({ ...after, hour: h, minute: minutes[0] }, other)!;
+      const shift = dayNumber(at, zone) - dayNumber(at, other);
+      return `${clock(at, zone)}${shift === 0 ? '' : shift > 0 ? ' the next day' : ' the day before'}`;
+    }));
+  } catch {
+    return null;
+  }
 }
 
 /** A schedule's repeating times in words, one after the other; a rule the words do not fit shows as itself. */

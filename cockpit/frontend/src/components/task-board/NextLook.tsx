@@ -1,8 +1,9 @@
 // When someone looks at the task again, with everything that changes it at that line: look now, another time, no more
 // looks; on a routine also pause, resume, and end it with the task. They apply at once.
 import { useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 
-import { type BoardTask, checkBackWho, dayTime, isDue, nextRunText, repeats, type ScheduleAction, snoozeTimes, useTaskRecord, waitsForSession, when } from '@/lib/task-board';
+import { type BoardTask, checkBackWho, dayTime, isDue, nextRunText, RECORD_KEY, repeats, type ScheduleAction, snoozeTimes, useTaskRecord, waitsForSession, when } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { LINK, Menu, type MenuItem } from '@/shared/view/ui';
 
@@ -27,12 +28,13 @@ export function NextLook({ task, viewer, now, onAct, onEndSchedule, canSet, mine
   const wake = schedule?.at;
   const paused = Boolean(schedule?.paused);
   const routine = repeats(task);
+  const client = useQueryClient();
   const { data } = useTaskRecord(task, routine);
   const button = useRef<HTMLButtonElement>(null);
   // A schedule another member's cockpit holds is not spelled out here: nothing is set over it.
   const settable = wake || (canSet && !paused && !(task.hasSchedule && !schedule));
   const times = snoozeTimes(now);
-  const act = async (action: ScheduleAction) => { setBusy(true); setPicking(false); try { await onAct(action); } finally { setBusy(false); } };
+  const act = async (action: ScheduleAction) => { setBusy(true); setPicking(false); try { await onAct(action); await client.invalidateQueries({ queryKey: [...RECORD_KEY, task.spaceId, task.id] }); } finally { setBusy(false); } };
   const to = (at: string) => void act(wake ? { kind: 'reschedule_wake', at } : { kind: 'set_wake', at });
   const text = paused ? 'paused'
     : wake ? `${checkBackWho(schedule?.by, viewer, { own: 'Reminder for you' })} ${when(wake, now)}`

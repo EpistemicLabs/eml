@@ -68,7 +68,8 @@ export function ScheduleSection({ task, now, onAct, onAddTime }: {
   const ended = crons.length > 0 && isDue(schedule?.ends_at, now);
   const channels = REPLY_CHANNELS.filter((c) => record?.triggers.some((t) => t.type === c));
   const grants = activeGrants(record, now);
-  const runs = (data?.runs ?? []).slice(0, RUNS_SHOWN);
+  const kept = data?.runs ?? [];
+  const runs = kept.slice(0, RUNS_SHOWN);
 
   const unrun = unrunText(data?.unrun);
   const newest = runs[0] ? runLine(runs[0], now, true) : { text: '', tone: 'muted' as const };
@@ -78,7 +79,7 @@ export function ScheduleSection({ task, now, onAct, onAddTime }: {
   if (paused) stands = record?.pausedReason ? <span className="text-you-ink">Paused by the cockpit: {record.pausedReason}</span> : 'Paused: nothing runs until you resume it at Next look.';
   else if (ended && schedule?.at) stands = `Its end has passed (${when(schedule.ends_at, now)}): the repeating times no longer run, the wake-up still does.${next ? ` ${next}` : ''}`;
   else if (ended) stands = `Its end has passed (${when(schedule?.ends_at, now)}): nothing runs any more.`;
-  else if (data?.runs.some(waitsForSession)) stands = 'The run that is due waits until the current session of the task is done.';
+  else if (kept.some(waitsForSession)) stands = 'The run that is due waits until the current session of the task is done.';
   else if (next) stands = `${next}${crons.length > 0 && schedule?.ends_at ? ` · ends ${when(schedule.ends_at, now)}` : ''}`;
 
   return (
@@ -101,7 +102,7 @@ export function ScheduleSection({ task, now, onAct, onAddTime }: {
         <ul aria-label="Repeating times" className="m-0 flex list-none flex-col p-0">
           {crons.map((cron) => {
             const text = timeText(cron);
-            const yours = yourTimes(cron, schedule, now);
+            const yours = yourTimes(cron, schedule, task.nextRunAt ? Date.parse(task.nextRunAt) : now);
             const last = isLastTime(schedule, cron);
             return (
               <li key={cron} className="flex flex-col gap-1">

@@ -14,6 +14,9 @@ export const NO_ROOM_NOTE = 'no room: too little free memory, or the running cap
 /** The note of a run that waits for the task's working session (host domain/job.ts WAITS_FOR_SESSION). */
 export const WAITS_FOR_SESSION_NOTE = 'waits until the current session of the task is done';
 
+/** How the note of a run that was left out begins (host domain/job.ts LEFT_OUT). */
+export const LEFT_OUT_NOTE = 'left out';
+
 const ordinal = (n: number): string => {
   const tens = n % 100;
   const suffix = tens >= 11 && tens <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th';
