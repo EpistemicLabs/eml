@@ -587,7 +587,7 @@ describe('the task board', () => {
     expect(model.inbox).toMatchObject([{ kind: 'stalled', taskId: 'quiet', parentId: 'parent', title: 'Wait for the supplier' }])
   })
 
-  it('a step that waits on someone is no row and covers its main task, until its due date passes (case 16)', async () => {
+  it('a step that waits on someone is no row and covers its main task, until its due date passes', async () => {
     const step = (due?: string) => ({ ...mine('kevin', { ...(due ? { due_date: due } : {}), waits: [{ id: 'w', who: 'outside:Kevin', kind: 'outside', why: 'the text', since: '2026-11-17T08:00:00.000Z' }] }), parent_id: 'parent', updated_at: '2026-11-17T08:00:00.000Z' })
     const quiet = await setup({ main: [mine('parent', { delegate: 'atlas', checkpoint: 'after' }), step()] }).board.refresh()
     expect(quiet.inbox).toEqual([])
@@ -596,7 +596,7 @@ describe('the task board', () => {
     expect(late.inbox).toMatchObject([{ kind: 'stalled', taskId: 'kevin' }])
   })
 
-  it('a step with a check is not stalled, also without a delegate (case 16)', async () => {
+  it('a step with a check is not stalled, also without a delegate', async () => {
     const { board } = setup({ main: [
       mine('parent', { delegate: 'atlas', checkpoint: 'after' }),
       { ...mine('s', { schedule: { at: '2999-01-01T00:00:00.000Z', by: 'atlas' } }), parent_id: 'parent', updated_at: '2026-11-01T08:00:00.000Z' },
@@ -604,7 +604,7 @@ describe('the task board', () => {
     expect((await board.refresh()).inbox).toEqual([])
   })
 
-  it('reads the viewer\'s own ask first, whoever else is asked something more urgent (case 17)', async () => {
+  it('reads the viewer\'s own ask first, whoever else is asked something more urgent', async () => {
     const { board } = setup({ main: [mine('t', { waits: [
       { id: 'a', who: 'dominik', kind: 'question', why: 'Calm enough?', since: '2026-11-10T08:00:00.000Z' },
       { id: 'b', who: 'lasse', kind: 'review', why: 'Filter or open?', since: '2026-11-11T08:00:00.000Z' },

@@ -7,9 +7,9 @@ import { MemoryRouter } from 'react-router';
 
 import type { Board, BoardTask, InboxItem } from '@/lib/task-board';
 
-const live = vi.hoisted(() => ({ sessions: [] as unknown[] }));
+const live = vi.hoisted(() => ({ sessions: [] as unknown[], shown: [] as string[] }));
 vi.mock('@/components/sidebar/useAllSessions', () => ({ useAllSessions: () => ({ sessions: live.sessions, queued: [], refresh: () => {} }) }));
-vi.mock('@/components/ui/session-chat', () => ({ SessionChat: ({ sessionId, placeholder }: { sessionId: string; placeholder?: string }) => <div data-testid="session-chat">{sessionId} {placeholder}</div> }));
+vi.mock('@/components/ui/session-chat', () => ({ SessionChat: ({ sessionId, placeholder }: { sessionId: string; placeholder?: string }) => { live.shown.push(sessionId); return <div data-testid="session-chat">{sessionId} {placeholder}</div>; } }));
 vi.mock('@/lib/queries', () => ({ useEngram: () => ({ data: undefined }) }));
 
 import { getDesks } from '@/stores/usePaneStore';
@@ -29,8 +29,12 @@ const item = (kind: InboxItem['kind'], patch: Partial<InboxItem> = {}): InboxIte
 
 let posts: Array<{ url: string; body: Record<string, unknown> }>;
 let refuse: ((url: string, body: Record<string, unknown>) => Response | null) | null;
-const serve = (t: BoardTask, inbox: InboxItem[], snoozed: InboxItem[] = []) => {
-  const b: Board = { at: new Date(NOW).toISOString(), viewer: 'lasse', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }], projects: [], tasks: [t], inbox, snoozed, events: [], counts: { needsYou: 0, inbox: inbox.length } };
+let gone: () => void;
+let update: (patch: Partial<BoardTask>) => void;
+const serve = (t: BoardTask, inbox: InboxItem[], snoozed: InboxItem[] = [], more: BoardTask[] = []) => {
+  const b: Board = { at: new Date(NOW).toISOString(), viewer: 'lasse', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }], projects: [], tasks: [t, ...more], inbox, snoozed, events: [], counts: { needsYou: 0, inbox: inbox.length } };
+  gone = () => { b.tasks = more; b.inbox = []; window.dispatchEvent(new Event('cockpit:tasks')); };
+  update = (patch) => { b.tasks = [{ ...t, ...patch }, ...more]; window.dispatchEvent(new Event('cockpit:tasks')); };
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/api/v1/tasks/board') return new Response(JSON.stringify(b));
     if (url.startsWith('/api/v1/tasks/t/bound')) return new Response(JSON.stringify({ items: [{ id: 'd1', type: 'decision', title: 'fresh-every-day' }, { id: 'n1', type: 'note', title: 'report-format' }] }));
@@ -52,7 +56,7 @@ beforeEach(() => { posts = []; refuse = null; live.sessions = []; resetTaskBoard
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('each main button, by what it sends', () => {
-  it('1 · a question has none: You decide names its ask, and its session\'s box says Answer', async () => {
+  it('a question has none: You decide names its ask, and its session\'s box says Answer', async () => {
     live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }];
     serve(task({ sessionIds: ['s1'] }), [item('question', { sessionId: 's1' })]);
     const panel = await open();
@@ -62,7 +66,7 @@ describe('each main button, by what it sends', () => {
     await sent('tell', { how: 'decide', waitId: 'w1' });
   });
 
-  it('2 · a question whose session is gone: writing starts one', async () => {
+  it('a question whose session is gone: writing starts one', async () => {
     serve(task(), [item('question')]);
     await open();
     fireEvent.change(screen.getByRole('textbox', { name: 'Answer Atlas…' }), { target: { value: 'Keep it' } });
@@ -82,14 +86,14 @@ describe('each main button, by what it sends', () => {
     expect(box.value).toBe('Keep it');
   });
 
-  it('3, 4 · your move: I did it marks that step done', async () => {
+  it('your move: I did it marks that step done', async () => {
     serve(task(), [item('do')]);
     await open();
     click('I did it');
     await sent('done', { waitId: 'w1' });
   });
 
-  it('5, 8 · a result with nothing coming: Approve closes, with Undo', async () => {
+  it('a result with nothing coming: Approve closes, with Undo', async () => {
     serve(task({ turn: 'review', group: undefined }), [item('review')]);
     await open();
     click('Approve');
@@ -98,7 +102,7 @@ describe('each main button, by what it sends', () => {
     expect(await screen.findByRole('button', { name: 'Undo' })).toBeTruthy();
   });
 
-  it('6 · a result with a check coming: the same Approve, and the line says the check stays', async () => {
+  it('a result with a check coming: the same Approve, and the line says the check stays', async () => {
     serve(task({ turn: 'review', group: undefined, hasSchedule: true, schedule: { at: CHECK, by: 'atlas' } }), [item('review')]);
     const panel = await open();
     expect(panel.getByText(/^Clears the review\. Atlas still checks back/)).toBeTruthy();
@@ -107,7 +111,7 @@ describe('each main button, by what it sends', () => {
     expect(await screen.findByText(/^Approved\. The check .* stays\.$/)).toBeTruthy();
   });
 
-  it('7 · a routine\'s run: Approve approves the run; pause and end sit at its next look', async () => {
+  it('a routine\'s run: Approve approves the run; pause and end sit at its next look', async () => {
     serve(task({ turn: 'review', group: undefined, hasSchedule: true, nextRunAt: CHECK, schedule: { crons: ['0 8 * * *'] } }), [item('review')]);
     await open();
     click('Approve');
@@ -121,7 +125,7 @@ describe('each main button, by what it sends', () => {
     await sent('end-schedule');
   });
 
-  it.each([['Approve', 'approve'], ['Close as done', 'review'], ['Not needed', 'close']])('9 · %s on a task with decisions tied to it asks which stay, and closes with the answer', async (name, url) => {
+  it.each([['Approve', 'approve'], ['Close as done', 'review'], ['Not needed', 'close']])('%s on a task with decisions tied to it asks which stay, and closes with the answer', async (name, url) => {
     refuse = boundRefusal;
     serve(task({ turn: 'review', group: undefined }), [item('review')]);
     const panel = await open();
@@ -133,7 +137,7 @@ describe('each main button, by what it sends', () => {
     expect(posts[1]).toMatchObject({ url, body: { keep: ['d1'], asked: ['d1', 'n1'] } });
   });
 
-  it('9 · what is tied to it that does not load can be tried again', async () => {
+  it('what is tied to it that does not load can be tried again', async () => {
     refuse = boundRefusal;
     serve(task({ hasSchedule: true, schedule: { crons: ['0 8 * * *'] } }), [item('question')]);
     const real = globalThis.fetch;
@@ -158,7 +162,7 @@ describe('each main button, by what it sends', () => {
     expect(document.activeElement).not.toBe(screen.getByRole('textbox'));
   });
 
-  it('9 · Cancel closes nothing', async () => {
+  it('Cancel closes nothing', async () => {
     refuse = boundRefusal;
     serve(task({ turn: 'review', group: undefined }), [item('review')]);
     await open();
@@ -168,14 +172,14 @@ describe('each main button, by what it sends', () => {
     expect(posts).toHaveLength(1);
   });
 
-  it('14 · a stopped agent: Try again', async () => {
+  it('a stopped agent: Try again', async () => {
     serve(task({ group: 'failed' }), [item('stopped')]);
     await open();
     click('Try again');
     await sent('tell', { how: 'again', waitId: 'w1' });
   });
 
-  it('15 · a stalled step: Start asks for the goal and hands it over; Later puts it off', async () => {
+  it('a stalled step: Start asks for the goal and hands it over; Later puts it off', async () => {
     serve(task({ group: 'nobody', delegate: undefined, goal: undefined }), [item('stalled', { key: 'stall:t@x', waitId: undefined })]);
     await open();
     pick('Later', /^Next Monday/);
@@ -188,14 +192,14 @@ describe('each main button, by what it sends', () => {
     await sent('hand-over', { mode: 'now', delegate: 'atlas', goal: 'Listed' });
   });
 
-  it('17 · with two asks on it, the panel acts on the row that was opened', async () => {
+  it('with two asks on it, the panel acts on the row that was opened', async () => {
     serve(task(), [item('question', { key: 'k2', waitId: 'w2', text: 'Another ask' }), item('do')]);
     await open();
     click('I did it');
     await sent('done', { waitId: 'w1' });
   });
 
-  it('17 · opening the other ask of the task opens the session that asked it, and its box says so', async () => {
+  it('opening the other ask of the task opens the session that asked it, and its box says so', async () => {
     live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }, { id: 's2', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }];
     serve(task({ sessionIds: ['s1', 's2'] }), [item('question', { sessionId: 's1' }), item('review', { key: 'k2', waitId: 'w2', sessionId: 's2', text: 'Another ask' })]);
     await open();
@@ -206,7 +210,7 @@ describe('each main button, by what it sends', () => {
     await waitFor(() => expect(screen.getByTestId('session-chat').textContent).toMatch(/^s1 Message Atlas…$/));
   });
 
-  it('17 · clicking the same row again brings its session\'s chat back', async () => {
+  it('clicking the same row again brings its session\'s chat back', async () => {
     live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }, { id: 's2', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }];
     serve(task({ sessionIds: ['s1', 's2'] }), [item('review', { sessionId: 's1' })]);
     await open();
@@ -237,8 +241,8 @@ describe('each main button, by what it sends', () => {
     expect((await screen.findByTestId('session-chat')).textContent).toMatch(/^s2/);
   });
 
-  it('Later stays put while an action is under way, and another task is not held by it', async () => {
-    serve(task(), [item('review')]);
+  it('Later and End routine stay put while an action is under way', async () => {
+    serve(task({ hasSchedule: true, schedule: { crons: ['0 8 * * *'] } }), [item('review')]);
     const real = globalThis.fetch;
     let release = () => {};
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => { if (String(url).endsWith('/got-it')) await new Promise<void>((r) => { release = r; }); return real(url, init); }));
@@ -246,11 +250,76 @@ describe('each main button, by what it sends', () => {
     click('Got it');
     click('Later');
     expect(screen.getAllByRole('menuitem').every((m) => (m as HTMLButtonElement).disabled)).toBe(true);
+    click('Change next look');
+    expect((screen.getByRole('menuitem', { name: 'End routine and close' }) as HTMLButtonElement).disabled).toBe(true);
+    click('Later');
     release();
     await waitFor(() => expect((screen.getAllByRole('menuitem')[0] as HTMLButtonElement).disabled).toBe(false));
   });
 
-  it('a text stays with the task while an earlier session is only looked at', async () => {
+  it('an action under way on one task holds no other task', async () => {
+    serve(task(), [item('review'), item('review', { key: 'task:u@x', taskId: 'u', waitId: 'w9', text: 'Second task' })], [], [task({ id: 'u', title: 'second' })]);
+    const real = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => (String(url).includes('/tasks/t/got-it') ? new Promise<Response>(() => {}) : real(url, init))));
+    await open();
+    click('Got it');
+    expect((screen.getByRole('button', { name: 'Got it' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getAllByText('Second task')[0]);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Got it' }) as HTMLButtonElement).disabled).toBe(false));
+    click('Got it');
+    await waitFor(() => expect(posts.at(-1)).toMatchObject({ body: { waitId: 'w9' } }));
+  });
+
+  it('a sheet whose task left the board still closes it and holds up no other', async () => {
+    refuse = boundRefusal;
+    serve(task(), [item('review')], [], [task({ id: 'u', title: 'second' })]);
+    await open();
+    pick('More task actions', 'Not needed');
+    await screen.findByRole('checkbox', { name: /Fresh every day/ });
+    gone();
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Task' })).toBeNull());
+    click('Close task');
+    await waitFor(() => expect(posts.at(-1)).toMatchObject({ url: 'close', body: { keep: ['d1', 'n1'] } }));
+    await waitFor(() => expect(screen.queryByRole('checkbox')).toBeNull());
+  });
+
+  it('opened without a session, the first chat shown is that of the session that asks', async () => {
+    live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }, { id: 's2', spaceId: 'main', __projectId: 'bp-acme', lastActivity: CHECK }];
+    live.shown = [];
+    const { setOpenItem } = await import('@/stores/useTaskBoardPageStore');
+    serve(task({ sessionIds: ['s1', 's2'] }), [item('question', { sessionId: 's1' })]);
+    setOpenItem({ taskId: 't' }, 'inbox');
+    await screen.findByTestId('session-chat');
+    expect(new Set(live.shown)).toEqual(new Set(['s1']));
+  });
+
+  it('two closes that both have something tied to them ask one after the other, and none is dropped', async () => {
+    refuse = boundRefusal;
+    serve(task(), [item('review'), item('review', { key: 'task:u@x', taskId: 'u', waitId: 'w9', text: 'Second task' })], [], [task({ id: 'u', title: 'second' })]);
+    const real = globalThis.fetch;
+    let release = () => {};
+    let held = false;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/tasks/u/bound')) return new Response(JSON.stringify({ items: [{ id: 'd9', type: 'decision', title: 'theirs' }] }));
+      if (!held && String(url).endsWith('/tasks/t/close')) { held = true; await new Promise<void>((r) => { release = r; }); }
+      return real(url, init);
+    }));
+    await open();
+    pick('More task actions', 'Not needed');
+    fireEvent.click(screen.getAllByText('Second task')[0]);
+    await screen.findByRole('heading', { name: 'second' });
+    pick('More task actions', 'Not needed');
+    await screen.findByRole('checkbox', { name: /theirs/ });
+    release();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole('checkbox', { name: /theirs/ })).toBeTruthy();
+    click('Close task');
+    await screen.findByRole('checkbox', { name: /Fresh every day/ });
+    click('Close task');
+    await waitFor(() => expect(posts.filter((p) => p.body.keep).map((p) => p.body.keep)).toEqual([['d9'], ['d1', 'n1']]));
+  });
+
+  it('a text stays with the task when an earlier session looked at comes back, and the row leads back to it', async () => {
     const at = new Date(NOW - DAY).toISOString();
     live.sessions = [{ id: 'old', spaceId: 'main', __projectId: 'bp-acme', lastActivity: at, archivedAt: at }];
     serve(task({ id: 't', earlierRuns: [{ id: 'old', member: 'lasse', agent: 'atlas', startedAt: at, endedAt: at, endReason: 'finished', result: null, here: true }] }), [item('review')]);
@@ -259,6 +328,13 @@ describe('each main button, by what it sends', () => {
     click(/1 earlier session/);
     click(/Atlas · .* finished/);
     expect(screen.getByTestId('session-chat').textContent).toMatch(/^old/);
+    expect(localStorage.getItem('cockpit-chat-draft:old')).toBeNull();
+    click(/Atlas · .* finished/);
+    expect((screen.getByRole('textbox', { name: 'Ask for changes…' }) as HTMLTextAreaElement).value).toBe('Kept');
+    // Written to, it is open again while its chat is on screen: that chat would not read the text.
+    click(/Atlas · .* finished/);
+    update({ sessionIds: ['old'], displayTitle: 'The board moved' });
+    await screen.findByRole('heading', { name: 'The board moved' });
     expect(localStorage.getItem('cockpit-chat-draft:old')).toBeNull();
   });
 
@@ -273,7 +349,7 @@ describe('each main button, by what it sends', () => {
     localStorage.clear();
   });
 
-  it('18 · a task nobody started: Start, and Take it makes it yours', async () => {
+  it('a task nobody started: Start, and Take it makes it yours', async () => {
     serve(task({ status: 'planned', place: 'not_started', group: 'nobody', owner: undefined, delegate: undefined, goal: undefined }), []);
     setTaskView('now');
     const column = await screen.findByRole('region', { name: 'Not started' });
@@ -284,7 +360,7 @@ describe('each main button, by what it sends', () => {
     await sent('take');
   });
 
-  it('19 · a parked row opens its task: Bring back', async () => {
+  it('a parked row opens its task: Bring back', async () => {
     serve(task({ turn: 'parked', group: undefined }), [], [item('question', { until: 'open' })]);
     fireEvent.click(within((await screen.findByText('Parked · 1')).parentElement!).getByRole('button', { name: 'Show' }));
     fireEvent.click(await screen.findByRole('button', { name: /no date/ }));
@@ -292,10 +368,11 @@ describe('each main button, by what it sends', () => {
     await sent('snooze', { until: 'now', waitId: 'w1' });
   });
 
-  it.each([10, 11, 12, 16])('%i · what waits on others has no row and no button', async (n) => {
-    const patch: Partial<BoardTask> = n === 16 ? { turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'outside:Kevin', kind: 'outside' } }
-      : n === 11 ? { turn: 'agent_scheduled', group: 'mission', hasSchedule: true, nextRunAt: CHECK, schedule: { at: CHECK, by: 'atlas' } }
-        : { turn: 'agent_scheduled', group: 'steps', steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working' }] } };
+  it.each<[string, Partial<BoardTask>]>([
+    ['its steps', { turn: 'agent_scheduled', group: 'steps', steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working' }] } }],
+    ['its check', { turn: 'agent_scheduled', group: 'mission', hasSchedule: true, nextRunAt: CHECK, schedule: { at: CHECK, by: 'atlas' } }],
+    ['someone outside', { turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'outside:Kevin', kind: 'outside' } }],
+  ])('what waits on %s has no row and no button', async (_, patch) => {
     serve(task(patch), []);
     setTaskView('now');
     fireEvent.click(await screen.findByText('The task'));

@@ -89,7 +89,7 @@ describe('rows have no buttons', () => {
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ kind }));
   });
 
-  it('a result in the FYI fold opens its task (case 13), a parked row its task (case 19)', () => {
+  it('a result in the FYI fold opens its task, a parked row its task', () => {
     const done = task({ id: 'check', title: 'morning-check', status: 'resolved', turn: 'done', checkpoint: 'none' });
     const { onOpen, onOpenTask } = show({ ...board([], [done]), snoozed: [item({ title: 'go-live', until: 'open' })] });
     for (const b of screen.getAllByRole('button', { name: 'Show' })) fireEvent.click(b);

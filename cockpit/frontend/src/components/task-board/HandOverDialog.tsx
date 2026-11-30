@@ -8,7 +8,7 @@
 import { useState } from 'react';
 
 import { BUTTON, Dialog, DialogContent, DialogTitle, FOCUS, LABEL, LINK, PRIMARY, RadioCard, FIELD } from '@/shared/view/ui';
-import { agentName, hasName, type BoardTask, type HandOverInput, type HandOverMode, snoozeTimes, taskName, when as whenText, TASK_NAME_MAX } from '@/lib/task-board';
+import { agentName, hasName, type BoardTask, type HandOverInput, type HandOverMode, snoozeTimes, taskName, when as whenText, TASK_GOAL_MAX, TASK_NAME_MAX } from '@/lib/task-board';
 import { inputStamp, useTimeZone } from '@/lib/time-zone';
 import { cn } from '@/lib/utils';
 
@@ -129,7 +129,7 @@ export function HandOverDialog({ task, mode: initialMode, agents, desks, now, on
               {needsGoal && (
                 <label className="flex flex-col gap-1.5">
                   <span className={LABEL}>Goal</span>
-                  <input type="text" autoFocus={!needsName} required value={goal} maxLength={500} placeholder="What has to be true for it to be done?" onChange={(e) => setGoal(e.target.value)} className={FIELD} />
+                  <input type="text" autoFocus={!needsName} required value={goal} maxLength={TASK_GOAL_MAX} placeholder="What has to be true for it to be done?" onChange={(e) => setGoal(e.target.value)} className={FIELD} />
                 </label>
               )}
               <div className="flex flex-col gap-1.5">

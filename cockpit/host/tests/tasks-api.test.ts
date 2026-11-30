@@ -335,6 +335,7 @@ describe('task board routes', () => {
     expect(await sent('set-wake', { at: '2026-11-21T01:00:00Z' })).toMatchObject({ kind: 'set_wake' })
     expect((await post('approve', { keep: ['d1'] })).status).toBe(400)
     expect((await post('hand-over', { mode: 'now', delegate: 'atlas', name: 'x'.repeat(81) })).status).toBe(400)
+    expect((await post('hand-over', { mode: 'now', delegate: 'atlas', checkpoint: 'after', goal: 'x'.repeat(501) })).status).toBe(400)
     expect((await post('approve', { keep: 'all' })).status).toBe(400)
   })
 

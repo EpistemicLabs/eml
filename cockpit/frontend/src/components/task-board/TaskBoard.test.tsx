@@ -171,7 +171,7 @@ describe('the task board', () => {
     await waitFor(() => expect(posts.at(-1)?.url).toBe('/api/v1/commands/op-1/undo'));
   });
 
-  it('handing over a task without a goal asks for it first and sends it along (case 18)', async () => {
+  it('handing over a task without a goal asks for it first and sends it along', async () => {
     mount();
     fireEvent.click(await screen.findByText('Demo meeting prep'));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'More task actions' }));

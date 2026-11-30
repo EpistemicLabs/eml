@@ -1605,14 +1605,14 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     w.commands.submit({ opId: `r-${taskId}`, kind: 'review', spaceId: 'main', taskId, ...more })
   const passed = async (w: ReturnType<typeof world>) => { w.later(UNDO_WINDOW_MS + 1); await w.commands.tick() }
 
-  it('Approve with nothing coming closes the task (case 5)', async () => {
+  it('Approve with nothing coming closes the task', async () => {
     const w = world([owned('t', { waits: [REVIEW] }, 'active')])
     expect(await review(w, 't', { keepCheck: true })).toMatchObject({ ok: true })
     await passed(w)
     expect(w.byId.get('t')!.status).toBe('resolved')
   })
 
-  it('Approve keeps a coming check: the review goes, the wake-up and the task stay (case 6)', async () => {
+  it('Approve keeps a coming check: the review goes, the wake-up and the task stay', async () => {
     const w = world([owned('t', { waits: [REVIEW], schedule: CHECK }, 'active')])
     await review(w, 't', { keepCheck: true })
     await passed(w)
@@ -1640,7 +1640,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     }
   })
 
-  it('a close asks which bound items stay, keeps those, and one bound after the choice stays too (case 9)', async () => {
+  it('a close asks which bound items stay, keeps those, and one bound after the choice stays too', async () => {
     for (const kind of ['review', 'close'] as const) {
       const bound = ['d1', 'd2']
       const w = world([owned('t', { waits: [REVIEW] }, 'active')], { bound })
@@ -1677,7 +1677,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     return { ...w, told, started, state, tell: (how: 'decide' | 'again' | 'message', more: Record<string, unknown>) => w.commands.submit({ opId: 'op-t', kind: 'tell', spaceId: 'main', taskId: 't', tell: how, ...more }) }
   }
 
-  it('You decide tells the session that asked and takes its question off, and no other ask (case 1)', async () => {
+  it('You decide tells the session that asked and takes its question off, and no other ask', async () => {
     const w = talking([owned('t', { waits: [QUESTION, REVIEW] }, 'active')], ['s9', 's2'])
     expect(await w.tell('decide', { waitId: 's2' })).toMatchObject({ ok: true, command: { state: 'applied', continued: { sessionId: 's2', how: 'delivered' } } })
     expect(w.told).toEqual([['s2', expect.stringContaining('Old links or dashboard?')]])
@@ -1685,14 +1685,14 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     expect(w.posts.at(-1)!.body.text).toBe('lasse left the decision to the agent: Old links or dashboard?')
   })
 
-  it('You decide on a question whose session is gone starts one with it (case 2)', async () => {
+  it('You decide on a question whose session is gone starts one with it', async () => {
     const w = talking([owned('t', { waits: [QUESTION] }, 'active')], [])
     expect(await w.tell('decide', { waitId: 's2' })).toMatchObject({ ok: true, command: { continued: { how: 'started' } } })
     expect(w.told).toEqual([])
     expect(w.started).toEqual([{ taskId: 't', prompt: expect.stringContaining('Old links or dashboard?'), id: expect.any(String) }])
   })
 
-  it('Try again sends the stopped agent on in its session and is told what failed (case 14)', async () => {
+  it('Try again sends the stopped agent on in its session and is told what failed', async () => {
     const w = talking([owned('t', { waits: [STOPPED], delegate: 'atlas' }, 'active')], ['s3'])
     await w.tell('again', { waitId: 's3' })
     expect(w.told).toEqual([['s3', expect.stringContaining('permission denied')]])
@@ -1700,7 +1700,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     expect(await w.commands.submit({ opId: 'op-2', kind: 'tell', spaceId: 'main', taskId: 't', tell: 'again', waitId: 's3' })).toMatchObject({ ok: false, refusal: 'unknown_wait' })
   })
 
-  it('a message on a task without a session starts one with the text and the asks, and sets no delegate (case 8)', async () => {
+  it('a message on a task without a session starts one with the text and the asks, and sets no delegate', async () => {
     const w = talking([owned('t', { waits: [REVIEW] }, 'active')], [])
     await w.tell('message', { message: 'Fewer columns' })
     expect(w.started[0].prompt).toMatch(/Fewer columns[\s\S]*review: Four pages are live[\s\S]*eml_get/)
@@ -1800,7 +1800,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     expect(w.byId.get('t')!.properties.waits).toBeUndefined()
   })
 
-  it('Take it makes the viewer the owner of a task nobody owns, and of no other (case 18)', async () => {
+  it('Take it makes the viewer the owner of a task nobody owns, and of no other', async () => {
     const w = world([{ id: 'free', status: 'planned', properties: {} }, { id: 'theirs', status: 'planned', properties: { assignee_ids: ['dominik'] } }])
     const take = (taskId: string) => w.commands.submit({ opId: `t-${taskId}`, kind: 'take', spaceId: 'main', taskId })
     expect(await take('free')).toMatchObject({ ok: true })
