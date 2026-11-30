@@ -340,6 +340,8 @@ export const isOpenRun = (run: JobRun): boolean => run.status === 'waiting' || r
 export const ENDED_BEFORE_START = 'its schedule was ended before it started'
 /** The note of a run that was due when its task was closed some other way and so never started. */
 export const CLOSED_BEFORE_START = 'its task was closed before it started'
+/** How the note of a run that was left out begins. The page tells it by these words, so they stay. */
+export const LEFT_OUT = 'left out'
 /** The note of a repeating time whose task became another member's before its run started. */
 export const MOVED_BEFORE_START = 'its task became another member\'s before it started'
 /** The note of a repeating time that was taken off the schedule before its run started. */

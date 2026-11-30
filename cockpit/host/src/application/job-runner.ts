@@ -3,7 +3,7 @@ import type { DeliveryOutcome } from '../domain/session-delivery.js'
 import type { WorkerStatus } from '../domain/session-attention.js'
 import {
   activeGrants, CLOSED_BEFORE_START, isHeld, isNewRecord, isOpenRun, JOB_LIMITS, newRecord, recordKeeping, readySince, retryDelay, waitsForRoom, waitsForSession,
-  takesTimes, waitsInChannel, closeToNext, HELD_FOR_OK, MOVED_BEFORE_START, NO_ROOM, PAUSED_BEFORE_START, REMOVED_BEFORE_START, SKIPPED_NOT_STARTED, SKIPPED_WORKING, WAITS_FOR_SESSION,
+  takesTimes, waitsInChannel, closeToNext, HELD_FOR_OK, LEFT_OUT, MOVED_BEFORE_START, NO_ROOM, PAUSED_BEFORE_START, REMOVED_BEFORE_START, SKIPPED_NOT_STARTED, SKIPPED_WORKING, WAITS_FOR_SESSION,
   type GrantTool, type Job, type JobRun, type ReplyChannel, type RunFired, type RunNowRefusal, runsLeft, withRunsLeft,
 } from '../domain/job.js'
 import type { InLine } from '../domain/waiting-line.js'
@@ -1153,7 +1153,7 @@ export class JobRunner {
     const after = nextRunOfSchedule(times, Date.parse(next))
     if (Date.parse(next) - now >= closeToNext(Date.parse(next), after === null ? null : Date.parse(after))) return run
     this.deps.log(`[jobs] ${tagOf(run.jobId)}: run ${run.number} is left out, the next regular time is close (${next})`)
-    return this.takeTimesOff(run, crons, 'skipped', `left out: a session of the task worked until shortly before the next run (${formatInZone(Date.parse(next), this.deps.timeZone())})`)
+    return this.takeTimesOff(run, crons, 'skipped', `${LEFT_OUT}: a session of the task worked until shortly before the next run (${formatInZone(Date.parse(next), this.deps.timeZone())})`)
   }
 
   private started(run: JobRun): void {

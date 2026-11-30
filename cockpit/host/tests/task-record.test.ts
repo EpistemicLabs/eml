@@ -46,6 +46,20 @@ beforeEach(() => {
 
 const put = (patch: Partial<Job> = {}) => store.put({ ...newRecord({ id: 't1', spaceId: null }, '2026-11-01T00:00:00.000Z'), ...patch })
 
+describe('times that never ran', () => {
+  it('are counted over every run kept, not only the newest shown', () => {
+    const store = new JobStore(null)
+    store.put(newRecord({ id: 't9', spaceId: null }, '2026-11-01T00:00:00.000Z'))
+    const add = (id: string, status: 'skipped' | 'missed' | 'finished') => store.addRun({ id, jobId: 't9', trigger: 'schedule', number: 0, dueAt: '2026-11-02T00:00:00.000Z', createdAt: '2026-11-02T00:00:00.000Z', status, attempts: 0, nextAttemptAt: null, sessionId: null, startedAt: null, finishedAt: null, outcome: null, note: null })
+    add('a', 'skipped')
+    add('b', 'missed')
+    for (let i = 0; i < 25; i += 1) add(`f${i}`, 'finished')
+    add('c', 'skipped')
+    const records = createTaskRecords({ store, spaceKey: () => null, now: () => 0 } as never)
+    expect(records.view('main', 't9')).toMatchObject({ unrun: { skipped: 2, missed: 1 } })
+  })
+})
+
 describe('a task\'s record, for the page', () => {
   it('shows the record, its newest runs first with their sessions, and whether it is held or running', () => {
     put({ triggers: mail, pendingApproval: true })
@@ -66,9 +80,9 @@ describe('a task\'s record, for the page', () => {
   })
 
   it('answers a task this cockpit keeps nothing for with no record; another space\'s record is none either', () => {
-    expect(records.view('main', 'plain')).toEqual({ record: null, runs: [], held: false, running: false })
+    expect(records.view('main', 'plain')).toEqual({ record: null, runs: [], held: false, running: false, unrun: { skipped: 0, missed: 0 } })
     put()
-    expect(records.view('team', 't1')).toEqual({ record: null, runs: [], held: false, running: false })
+    expect(records.view('team', 't1')).toEqual({ record: null, runs: [], held: false, running: false, unrun: { skipped: 0, missed: 0 } })
     expect(records.view('nowhere', 't1')).toMatchObject({ ok: false, refusal: 'unknown_space' })
   })
 })
@@ -209,7 +223,7 @@ describe('the routes under the task', () => {
     put({ triggers: mail, pendingApproval: true })
     store.addRun(run('r1'))
     expect(await get('/api/v1/tasks/t1/record?spaceId=main')).toMatchObject({ status: 200, body: { record: { id: 't1', triggers: mail, pendingApproval: true }, runs: [{ id: 'r1', session: null }], held: true, running: false } })
-    expect(await get('/api/v1/tasks/plain/record?spaceId=main')).toEqual({ status: 200, body: { record: null, runs: [], held: false, running: false } })
+    expect(await get('/api/v1/tasks/plain/record?spaceId=main')).toEqual({ status: 200, body: { record: null, runs: [], held: false, running: false, unrun: { skipped: 0, missed: 0 } } })
     expect((await get('/api/v1/tasks/t1/record')).status).toBe(400)
     expect(await get('/api/v1/tasks/t1/record?spaceId=nowhere')).toMatchObject({ status: 404, body: { error: { code: 'unknown_space' } } })
   })

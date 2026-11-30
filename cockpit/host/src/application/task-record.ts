@@ -30,6 +30,8 @@ export interface TaskRecordView {
   held: boolean
   /** A run of it waits to start or has a session. */
   running: boolean
+  /** How many of the kept runs never ran. */
+  unrun: { skipped: number; missed: number }
 }
 
 export interface TaskRecordsDeps {
@@ -75,13 +77,14 @@ export function createTaskRecords(deps: TaskRecordsDeps) {
     /** What this cockpit keeps for the task and its last runs. */
     view(spaceId: string, taskId: string): TaskRecordView | Extract<RecordAnswer, { ok: false }> {
       const found = find(spaceId, taskId)
-      if ('ok' in found) return found.refusal === 'no_record' ? { record: null, runs: [], held: false, running: false } : found
+      if ('ok' in found) return found.refusal === 'no_record' ? { record: null, runs: [], held: false, running: false, unrun: { skipped: 0, missed: 0 } } : found
       const runs = deps.store.runs(found.id)
       return {
         record: found,
         runs: [...runs].reverse().slice(0, RUNS_SHOWN).map((run) => ({ ...run, session: run.sessionId ? deps.sessionInfo?.(run.sessionId) ?? null : null })),
         held: deps.held?.(found) ?? false,
         running: runs.some(isOpenRun),
+        unrun: { skipped: runs.filter((run) => run.status === 'skipped').length, missed: runs.filter((run) => run.status === 'missed').length },
       }
     },
 

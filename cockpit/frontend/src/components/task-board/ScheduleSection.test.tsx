@@ -57,6 +57,26 @@ describe('the schedule section of a task', () => {
     expect(section().getByText('Times in Asia/Bangkok.')).toBeTruthy();
   });
 
+  it('shows the user\'s own time beside a time read in another zone', () => {
+    setTimeZoneForTest('Asia/Bangkok');
+    show(task({ schedule: { crons: ['0 18,22 * * 1-5', '0 0 * * *'], time_zone: 'Asia/Makassar' } }));
+    expect(section().getByText('· 17:00 and 21:00 your time')).toBeTruthy();
+    expect(section().getByText('· 23:00 the day before your time')).toBeTruthy();
+  });
+
+  it('says that a due run waits for the current session, and shows a left-out run and how many never ran', async () => {
+    setTimeZoneForTest('Asia/Bangkok');
+    const note = 'left out: a session of the task worked until shortly before the next run (Thu 19 Nov 10:00)';
+    show(task(), { runs: [
+      run({ id: 'w', status: 'waiting', startedAt: null, finishedAt: null, outcome: null, note: 'waits until the current session of the task is done' }),
+      run({ id: 'x', number: 0, status: 'skipped', startedAt: null, finishedAt: at(19, 9, 31), outcome: null, note }),
+    ], unrun: { skipped: 1, missed: 2 } });
+    expect(await section().findByText('The run that is due waits until the current session of the task is done.')).toBeTruthy();
+    expect(section().getByText('08:00 · waits until the current session of the task is done')).toBeTruthy();
+    expect(section().getByText(`09:31 · ${note}`)).toBeTruthy();
+    expect(section().getByText('1 skipped, 2 missed of the runs kept')).toBeTruthy();
+  });
+
   it('removes one of several times at once', async () => {
     const { onAct } = show(task());
     fireEvent.click(section().getByRole('button', { name: 'Remove the time: On weekdays at 08:00' }));
