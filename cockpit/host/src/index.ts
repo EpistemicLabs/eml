@@ -81,7 +81,8 @@ import { StartLine, type Place } from './application/start-line.js'
 import { WaitingAnswers } from './application/waiting-answers.js'
 import { WaitingMessages } from './application/waiting-messages.js'
 import { WaitingMessageStore } from './waiting-message-store.js'
-import { inLine, placeOfTask, type LineRow } from './domain/waiting-line.js'
+import { LineView } from './application/line-view.js'
+import { inLine } from './domain/waiting-line.js'
 import { unattended } from './domain/spawn-request.js'
 import { WorkerStarter } from './worker-start.js'
 import { refreshServiceUnit, runServiceCommand } from './service.js'
@@ -807,7 +808,6 @@ async function main() {
   })
   // The one line of everything the cockpit starts on its own (application/start-line.ts).
   line = new StartLine({ room: startWorker, log })
-  const lineRoom = () => ({ reason: line.reason(), running: running(), cap: cap() })
   turns.on('turn', () => line.poke())
   spawns.on('spawn', () => line.poke())
   spawns.on('revoked', () => line.poke())
@@ -1179,7 +1179,7 @@ async function main() {
     ledgerSessionsOn: (taskId) => ledger.list().filter((e) => e.taskId === taskId).map((e) => e.sessionId),
     replaced: (taskIds) => followReplacement.sweep(taskIds),
     runnerBusy, runnerHeld,
-    inLine: (taskId) => placeOfTask(line.list(), taskId, lineRoom()),
+    places: () => lineView.places(),
     scheduleFacts: (taskId) => scheduleFacts(taskId),
     runnerStartedAt: (taskId) => taskRunner.startedAt(taskId),
     now: () => Date.now(),
@@ -1191,15 +1191,15 @@ async function main() {
       return answer.seq
     },
   })
-  // The board says where a task stands in the line: it is read again when that changed, not at every look.
-  let shownLine = ''
-  setInterval(() => {
-    const waiting = line.list()
-    const now = waiting.length === 0 ? '' : JSON.stringify([waiting.map((one) => one.key), lineRoom()])
-    if (now === shownLine) return
-    shownLine = now
-    void taskBoard.refresh().catch(() => {})
-  }, LINE_SHOWN_MS).unref()
+  const lineView = new LineView({
+    list: () => line.list(),
+    room: () => ({ reason: line.reason(), running: running() + line.given(), cap: cap() }),
+    taskName: (taskId) => taskBoard.nameOf(taskId),
+    title: (key) => spawns.list().find((r) => r.id === key)?.title ?? sessionName(keptMessages.list().find((m) => m.id === key)?.sessionId ?? key.replace(/^resume:/, '')),
+    refresh: () => taskBoard.refreshViewed(TASK_BOARD_VIEWED_MS),
+  })
+  const sessionName = (sessionId: string): string | null => { const entry = ledger.get(sessionId); return entry?.title ?? entry?.agentTitle ?? null }
+  setInterval(() => void lineView.check(), LINE_SHOWN_MS).unref()
   const taskCommandStore = new TaskCommandStore()
   // The task state migration of a space: a dry run its owner sees first, then the run (application/task-state-migration.ts).
   const taskStateMigration = createTaskStateMigration({
@@ -1484,7 +1484,7 @@ async function main() {
   })
 
   const hostDeps: HostDeps =
-    { spaces, bridge, chat, turns, time, providers, reportedModels, memoryUnavailable: memory.unavailable, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => ({ ...lineRoom(), waiting: line.list().map((one): LineRow => ({ key: one.key, kind: one.kind, since: new Date(one.since).toISOString(), name: (one.taskId ? taskBoard.nameOf(one.taskId) : null) ?? spawns.list().find((r) => r.id === one.key)?.title ?? null })) }), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) }, createTask, timeZone: () => userTimeZone(), cycles,
+    { spaces, bridge, chat, turns, time, providers, reportedModels, memoryUnavailable: memory.unavailable, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) }, createTask, timeZone: () => userTimeZone(), cycles,
       taskLease: taskLease.spawn, spawnOperations, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask, migration: taskStateMigration },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),
@@ -1616,6 +1616,7 @@ const TASK_COMMAND_TICK_MS = 1000
  * changes arrive within a second through its watch on the brains' log heads.
  */
 const TASK_BOARD_REFRESH_MS = 60_000
+// How often the board is checked against the waiting line.
 const LINE_SHOWN_MS = 5_000
 const TASK_BOARD_VIEWED_MS = 120_000
 const RECOVERY_GAP_MS = 10_000

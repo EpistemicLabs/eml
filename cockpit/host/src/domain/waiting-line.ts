@@ -19,26 +19,23 @@ export interface InLine {
   taskId?: string
 }
 
-export type LineKind = 'start' | 'run' | 'message' | 'answer' | 'resume'
+export type LineKind = 'start' | 'run' | 'schedule' | 'channel' | 'message' | 'answer' | 'resume'
 
-/** Where one thing stands in the line, as the board and Settings say it. */
-export interface LinePlace {
-  /** 1 is next. */
-  position: number
-  of: number
-  /** Null: a place is free, its turn comes at the next look. */
-  reason: RoomReason
-  running: number
-  /** 0: no cap. */
-  cap: number
-}
+/** Why nothing starts, and how full it is; `running` counts a place given whose session is only starting. */
+export interface LineRoom { reason: RoomReason; running: number; /** 0: no cap. */ cap: number }
 
-export interface LineRow { key: string; name: string | null; kind: LineKind; since: string }
+/** Where one thing stands in the line, as the board says it: 1 is next. */
+export interface LinePlace extends LineRoom { position: number }
 
-/** The place of a task's first one in the line (it may hold several: a run and a message), or null when nothing of it waits. */
-export function placeOfTask(line: readonly InLine[], taskId: string, room: Pick<LinePlace, 'reason' | 'running' | 'cap'>): LinePlace | null {
-  const index = line.findIndex((one) => one.taskId === taskId)
-  return index < 0 ? null : { position: index + 1, of: line.length, ...room }
+export interface LineRow { key: string; name: string | null; kind: LineKind }
+
+/** The place of each task, by the first of it that waits (it may hold several: a run and a message). */
+export function placesByTask(line: readonly InLine[], room: LineRoom): Map<string, LinePlace> {
+  const places = new Map<string, LinePlace>()
+  line.forEach(({ taskId }, index) => {
+    if (taskId && !places.has(taskId)) places.set(taskId, { position: index + 1, ...room })
+  })
+  return places
 }
 
 /** Negative when `a` waits longer. Everyone who asks for places in turn goes by this one order. */

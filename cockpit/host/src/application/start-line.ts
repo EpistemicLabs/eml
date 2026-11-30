@@ -86,6 +86,11 @@ export class StartLine {
     return this.deps.room.reason(this.held)
   }
 
+  /** Places given whose session does not run yet. */
+  given(): number {
+    return this.held
+  }
+
   /** A place for this one, or null: someone waits longer, or there is no room. */
   take(one: InLine): Place | null {
     const line = this.list()

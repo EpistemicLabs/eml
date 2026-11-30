@@ -4,9 +4,12 @@ export type RoomReason = 'cap' | 'memory' | null;
 
 export type LineRoom = { reason: RoomReason; running: number; cap: number };
 
-export type LinePlace = LineRoom & { position: number; of: number };
+export type LinePlace = LineRoom & { position: number };
 
-export type LineRow = { key: string; name: string | null; kind: 'start' | 'run' | 'message' | 'answer' | 'resume'; since: string };
+export type LineRow = { key: string; name: string | null; kind: 'start' | 'run' | 'schedule' | 'channel' | 'message' | 'answer' | 'resume' };
+
+/** The note the host gives a run that waits in the line (host domain/job.ts NO_ROOM). */
+export const NO_ROOM_NOTE = 'no room: too little free memory, or the running cap with every session busy';
 
 const ordinal = (n: number): string => {
   const tens = n % 100;
@@ -18,6 +21,8 @@ const ordinal = (n: number): string => {
 export function roomText({ reason, running, cap }: LineRoom): string | null {
   if (reason === 'memory') return 'too little free memory';
   if (reason !== 'cap') return null;
+  // Nothing can be stopped for it, though fewer run than may: what is starting counts too.
+  if (running < cap) return 'every place is taken';
   return running > cap ? `${running} sessions are running, the limit is ${cap}` : `${running} of ${cap} sessions are running`;
 }
 
@@ -33,7 +38,8 @@ export const placeShort = (place: LinePlace): string =>
   `waits for a free place, ${place.position === 1 ? 'next' : ordinal(place.position)} in line`;
 
 const KIND: Record<LineRow['kind'], string> = {
-  start: 'new session', run: 'scheduled run', message: 'message for a stopped session', answer: 'answer in a thread', resume: 'a session to continue',
+  start: 'new session', run: 'run by hand', schedule: 'scheduled run', channel: 'message from a channel',
+  message: 'message for a stopped session', answer: 'answer in a thread', resume: 'session to continue',
 };
 
 /** One row of the line in Settings: what it is, after its name when it has one. */

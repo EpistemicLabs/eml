@@ -45,7 +45,7 @@ function brainOf(rows: Row[], agents = ['atlas'], projects = [{ id: 'acme', name
   }
 }
 
-function setup(opts: { viewer?: string; main: Row[]; other?: Row[]; unlisted?: Row[]; oldBrain?: boolean; working?: string[]; jobs?: Record<string, string>; openJobs?: string[]; pending?: TaskBoardDeps['pendingCommands']; released?: Record<string, string>; head?: TaskBoardDeps['head']; log?: string[]; busy?: string[]; held?: string[]; ledger?: Record<string, string[]>; runs?: Array<Record<string, unknown>>; schedules?: Record<string, Record<string, unknown>>; started?: Record<string, number>; own?: Record<string, { sessionId: string; continues: true }>; heldFor?: string[]; commands?: Record<string, Array<Array<{ description: string; since: string }>>>; scheduleFacts?: Record<string, { cursor?: string | null; firedWake?: string | null; waitingRunDueAt?: string | null; needsOk?: boolean }>; replaced?: string[][]; inLine?: Record<string, { position: number; of: number; reason: 'cap' | 'memory' | null; running: number; cap: number }> } ) {
+function setup(opts: { viewer?: string; main: Row[]; other?: Row[]; unlisted?: Row[]; oldBrain?: boolean; working?: string[]; jobs?: Record<string, string>; openJobs?: string[]; pending?: TaskBoardDeps['pendingCommands']; released?: Record<string, string>; head?: TaskBoardDeps['head']; log?: string[]; busy?: string[]; held?: string[]; ledger?: Record<string, string[]>; runs?: Array<Record<string, unknown>>; schedules?: Record<string, Record<string, unknown>>; started?: Record<string, number>; own?: Record<string, { sessionId: string; continues: true }>; heldFor?: string[]; commands?: Record<string, Array<Array<{ description: string; since: string }>>>; scheduleFacts?: Record<string, { cursor?: string | null; firedWake?: string | null; waitingRunDueAt?: string | null; needsOk?: boolean }>; replaced?: string[][]; inLine?: Record<string, { position: number; reason: 'cap' | 'memory' | null; running: number; cap: number }> } ) {
   const main = { id: 'main', name: 'Main', shared: false, main: true }
   const ebisu = { id: 'ebisu', name: 'Ebisu', shared: true }
   // A planned task handed over with the flat fields has the delegation core mirrors, with a request (v0.23).
@@ -85,7 +85,7 @@ function setup(opts: { viewer?: string; main: Row[]; other?: Row[]; unlisted?: R
     runnerStartedAt: (taskId) => opts.started?.[taskId] ?? null,
     ...(opts.ledger ? { ledgerSessionsOn: (taskId: string) => opts.ledger![taskId] ?? [] } : {}),
     ...(opts.scheduleFacts ? { scheduleFacts: (taskId: string) => opts.scheduleFacts![taskId] ?? {} } : {}),
-    ...(opts.inLine ? { inLine: (taskId: string) => opts.inLine![taskId] ?? null } : {}),
+    ...(opts.inLine ? { places: () => new Map(Object.entries(opts.inLine!)) } : {}),
     ...(opts.replaced ? { replaced: (taskIds: string[]) => { opts.replaced!.push(taskIds) } } : {}),
   }
   const board = createTaskBoard(deps)
@@ -112,10 +112,20 @@ describe('the task board', () => {
   })
 
   it('says where an open task stands in the waiting line; a closed one, or one that does not wait, says nothing', async () => {
-    const place = { position: 2, of: 3, reason: 'cap' as const, running: 5, cap: 5 }
+    const place = { position: 2, reason: 'cap' as const, running: 5, cap: 5 }
     const { board } = setup({ main: [mine('r', { delegate: 'atlas' }), mine('q'), mine('done', {}, 'resolved')], inLine: { r: place, done: place } })
     const tasks = (await board.refresh()).tasks
     expect(tasks.map((t) => [t.id, t.line]).sort()).toEqual([['done', undefined], ['q', undefined], ['r', place]])
+  })
+
+  it('is read again for the line only while a page looks, and says when it could not be', async () => {
+    const log: string[] = []
+    const { board, clock } = setup({ main: [mine('r')], log })
+    expect(await board.refreshViewed(1000)).toBe(false)
+    await board.get(0)
+    expect(await board.refreshViewed(1000)).toBe(true)
+    clock.now += 1001
+    expect(await board.refreshViewed(1000)).toBe(false)
   })
 
   it('sends a task\'s ended sessions, newest first, at most ten, without the one still running', async () => {

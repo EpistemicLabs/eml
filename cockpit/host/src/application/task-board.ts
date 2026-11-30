@@ -1,4 +1,3 @@
-import type { LinePlace } from '../domain/waiting-line.js'
 import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { BrainSpace } from '../brain-space.js'
 import type { OwnSessionView } from './continue-session.js'
@@ -21,6 +20,7 @@ import {
 } from '../domain/task-turn.js'
 import type { ReopenItem, TaskCommand } from './task-commands.js'
 import { namedReplacement, replacingIds, type ReplaceableTask } from '../domain/task-replacement.js'
+import type { LinePlace } from '../domain/waiting-line.js'
 
 /**
  * The task board's read model (decision whose-turn-derived-in-cockpit-host): the open tasks of every
@@ -237,8 +237,8 @@ export interface TaskBoardDeps {
    * run that waits to start. Without it the next run is the schedule's next time ahead.
    */
   scheduleFacts?(taskId: string): ScheduleFacts
-  /** Where the task stands in the waiting line (application/start-line.ts); null: nothing of it waits. */
-  inLine?(taskId: string): LinePlace | null
+  /** Where the tasks that wait stand in the waiting line (application/line-view.ts), read once per build. */
+  places?(): ReadonlyMap<string, LinePlace>
   now(): number
   log(line: string): void
   /**
@@ -581,6 +581,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
 
   const build = async (): Promise<Board> => {
     const now = deps.now()
+    const places: ReadonlyMap<string, LinePlace> = deps.places?.() ?? new Map()
     const pending = deps.pendingCommands()
     const commandOf = (taskId: string) => pending.filter((c) => c.taskId === taskId).at(-1)
     const board: Board = { at: new Date(now).toISOString(), viewer: deps.viewer, spaces: [], projects: [], tasks: [], closed: [], lineage: [], inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 } }
@@ -761,7 +762,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
           sessionIds: CLOSED_STATUSES.has(row.status) ? deps.ledgerSessionsOn?.(row.id) ?? sessions.map((s) => s.sessionId) : sessions.map((s) => s.sessionId),
           working: live.working,
           ...(() => {
-            const line = CLOSED_STATUSES.has(row.status) ? null : deps.inLine?.(row.id) ?? null
+            const line = CLOSED_STATUSES.has(row.status) ? null : places.get(row.id) ?? null
             return line ? { line } : {}
           })(),
           nextRunAt: live.nextRunAt,
@@ -1005,6 +1006,18 @@ export function createTaskBoard(deps: TaskBoardDeps) {
     onChange(listener: (events: BoardEvent[]) => void): () => void {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
+    },
+
+    /** Read it again now, while a page looks at it. False: nobody looks, or it could not be read. */
+    async refreshViewed(viewedMs: number): Promise<boolean> {
+      if (deps.now() - askedAt > viewedMs) return false
+      try {
+        await refresh()
+        return true
+      } catch (err) {
+        deps.log(`[board] refresh failed: ${(err as Error).message}`)
+        return false
+      }
     },
 
     /** Refresh every `ms` while a page asked for the board within `viewedMs`. */

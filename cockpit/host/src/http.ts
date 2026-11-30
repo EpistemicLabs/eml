@@ -23,7 +23,7 @@ import { sessionName } from './domain/session-name.js'
 import { sessionAddress } from './session-address.js'
 import type { SpawnQueue, SpawnRequest } from './spawn-queue.js'
 import type { Place } from './application/start-line.js'
-import type { LinePlace, LineRow } from './domain/waiting-line.js'
+import type { LineRoom, LineRow } from './domain/waiting-line.js'
 import { CONFIG_DIR, FRONTEND_DIST, HOST_ROOT, COCKPIT_FOLDERS_DIR } from './paths.js'
 import type { PtyBridge } from './pty-bridge.js'
 import { SAFE_MODEL, type ChatBridge } from './chat-bridge.js'
@@ -135,7 +135,7 @@ export interface HostDeps {
   /** A place in the waiting line for a queued start (application/start-line.ts). */
   place(request: SpawnRequest): Place | null
   /** The waiting line as Settings shows it. */
-  waitingLine(): Pick<LinePlace, 'reason' | 'running' | 'cap'> & { waiting: LineRow[] }
+  waitingLine(): LineRoom & { waiting: LineRow[] }
   /** Per-boot secret sessions send with POST /api/spawn. */
   spawnToken: string
   /** What an outside service sends with a message for a session (message-token.ts). */
