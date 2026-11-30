@@ -14,6 +14,8 @@ export interface WaitingMessagesDeps {
   returned(address: string, message: WaitingMessage): void
   /** Hand it over now, past the line (application/deliver-message.ts). */
   deliver(request: MessageRequest): Promise<DeliveryOutcome>
+  /** The task its session works on. */
+  taskOf(sessionId: string): string | null
   /** One left the line: the next may go. */
   left(): void
   log: (line: string) => void
@@ -40,7 +42,7 @@ export class WaitingMessages {
   /** A place for a message that just came, or null: it has to wait. One for the same session that waits goes first. */
   place(sessionId: string): Place | null {
     if (this.deps.store.list().some((m) => m.sessionId === sessionId)) return null
-    return this.deps.take({ key: `message:${randomUUID()}`, since: this.now() })
+    return this.deps.take({ key: `message:${randomUUID()}`, since: this.now(), kind: 'message' })
   }
 
   /** Keep it until its turn comes. */
@@ -53,7 +55,10 @@ export class WaitingMessages {
 
   waiting(): InLine[] {
     const now = this.now()
-    return this.deps.store.list().filter((m) => (this.aside.get(m.id)?.until ?? 0) <= now).map(({ id, since }) => ({ key: id, since }))
+    return this.deps.store.list().filter((m) => (this.aside.get(m.id)?.until ?? 0) <= now).map(({ id, since, sessionId }) => {
+      const taskId = this.deps.taskOf(sessionId)
+      return { key: id, since, kind: 'message' as const, ...(taskId ? { taskId } : {}) }
+    })
   }
 
   /** Hand over what can go; a pass under way is joined. */

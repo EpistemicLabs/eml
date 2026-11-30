@@ -108,6 +108,15 @@ describe('what a card says', () => {
     expect(cardLine(task({ turn: 'needs_you', group: 'nobody', reason: 'no_project', delegate: 'atlas', runner: { kind: 'no_project', scope: 'global' } }), NOW)).toMatch(/^Delegated outside a project/);
     expect(cardLine(task({ turn: 'agent_scheduled', group: 'runner', delegate: 'motti', runner: { kind: 'other_member', owner: 'dominik' } }), NOW)).toBe("Motti is next in line on Dominik's cockpit.");
     expect(cardLine(task({ turn: 'agent_scheduled', group: 'runner', delegate: 'atlas' }), NOW)).toBe('Atlas is next in line for the runner.');
+    // it has its turn from the runner and waits for a place
+    const line = { position: 2, of: 3, reason: 'cap' as const, running: 5, cap: 5 };
+    expect(cardLine(task({ turn: 'agent_scheduled', group: 'runner', delegate: 'atlas', line }), NOW)).toBe('Waits for a free place, 2nd in line: 5 of 5 sessions are running.');
+    // it wins over a status line, which says what the agent did before
+    expect(statusOrTurn(task({ turn: 'agent_scheduled', group: 'runner', delegate: 'atlas', line, statusLine: { now: 'Planned.' } as never }), NOW)).toMatch(/^Waits for a free place/);
+    // a wait on someone stays first, and what needs the owner or works says only that
+    expect(cardLine(task({ turn: 'waiting_on_others', delegate: 'atlas', line, waitingOn: { who: 'outside:Kim', kind: 'outside', why: 'the invoice' } }), NOW)).toMatch(/; Atlas waits for a free place, 2nd in line\.$/);
+    expect(cardLine(task({ turn: 'agent_working', delegate: 'atlas', line }), NOW)).not.toContain('free place');
+    expect(coverageText(task({ turn: 'agent_scheduled', group: 'runner', delegate: 'atlas', line, coverage: { ok: true, how: 'runner' } as never }), NOW)).toBe('Atlas · waits for a free place, 2nd in line');
     // The reason wins over a status line, as a question or a stop does.
     expect(statusOrTurn(blocked({ kind: 'busy' }, { statusLine: { now: 'Planned.' } as BoardTask['statusLine'] }), NOW)).toBe('A session is open on it, so the runner leaves it to that session.');
     expect(coverageText(blocked(dep({ turn: 'review' }), { coverage: { ok: true, how: 'runner' } }), NOW)).toBe('Atlas · after your review of “Open the pr”');

@@ -54,7 +54,7 @@ class Host {
     this.messages = new WaitingMessages({
       store: this.kept, log, now, take: (one) => { this.taken += 1; return this.line.take(one) }, state: (id) => this.states.get(id) ?? (this.running.has(id) ? 'running' : 'stopped'),
       returned: (address) => { this.returned.push(address) },
-      left: () => { this.left += 1 },
+      left: () => { this.left += 1 }, taskOf: (id) => (id === 'session-1' ? 'task-1' : null),
       deliver: async (request) => {
         if (this.outcome === 'resumed' && !this.running.has(request.target)) begin(request.target)
         return this.outcome
@@ -258,12 +258,19 @@ describe('one line for runs, starts and messages', () => {
     host.cap = 5
     const handed: string[] = []
     const messages = new WaitingMessages({
-      store: host.kept, log: () => {}, now: () => host.now, take: () => ({ done: () => {} }), state: () => 'stopped', returned: () => {}, left: () => {},
+      store: host.kept, log: () => {}, now: () => host.now, take: () => ({ done: () => {} }), state: () => 'stopped', returned: () => {}, left: () => {}, taskOf: () => null,
       deliver: async ({ target }) => { handed.push(target); await Promise.resolve(); if (target === 'bad') throw new Error('broken'); return 'resumed' },
     })
     await Promise.all([messages.tick(), messages.tick()])
     expect(handed).toEqual(['bad', 'good'])
     expect(host.kept.list().map((m) => m.sessionId)).toEqual(['bad'])
+  })
+
+  it('each kind says what it is and which task it is for', async () => {
+    host.run('task-9'); await host.all()
+    host.message('session-1')
+    expect(host.line.list().map(({ kind, taskId }) => [kind, taskId])).toEqual([['run', 'task-9'], ['message', 'task-1']])
+    expect(inLine({ id: 'r', createdAt: new Date(5).toISOString(), taskId: 't' })).toEqual({ key: 'r', since: 5, kind: 'start', taskId: 't' })
   })
 
   it('a start revoked or a run ended while it waits is not in the line any more', async () => {
@@ -382,7 +389,7 @@ describe('what is kept over a restart', () => {
 
   it('a kept message says no line and no condition any more: its turn came', () => {
     const f = file()
-    const messages = new WaitingMessages({ store: new WaitingMessageStore(f), take: () => null, state: () => 'stopped', returned: () => {}, left: () => {}, deliver: async () => 'resumed', log: () => {} })
+    const messages = new WaitingMessages({ store: new WaitingMessageStore(f), take: () => null, state: () => 'stopped', returned: () => {}, left: () => {}, taskOf: () => null, deliver: async () => 'resumed', log: () => {} })
     messages.keep('s1', { target: 'eml-1', text: 'hi', from: 'eml-2', caller: 'session', line: 'keep', onlyIfStoppedFor: 's2' })
     expect(JSON.parse(readFileSync(f, 'utf8'))[0].request).toEqual({ target: 's1', text: 'hi', from: 'eml-2', caller: 'session' })
   })

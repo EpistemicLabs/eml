@@ -8,6 +8,7 @@ import { DAY_MS } from '@/lib/time';
 import { clock, dayNumber, formatInZone, userTimeZone, wallClock, zonedTime } from '@/lib/time-zone';
 import type { Hue } from '@/shared/view/ui/hue';
 import type { RunningCommand } from '@/stores/useTurnStateStore';
+import { placeShort, placeText, type LinePlace } from './waiting-line';
 
 export type Turn = 'needs_you' | 'review' | 'agent_working' | 'agent_scheduled' | 'waiting_on_others' | 'parked' | 'done';
 export type TurnGroup = 'asked' | 'failed' | 'own' | 'parent' | 'nobody' | 'steps' | 'mission' | 'routine' | 'at_time' | 'runner' | 'blocked' | 'stale';
@@ -110,6 +111,8 @@ export interface BoardTask {
   working: boolean;
   /** Its next run, worked out by the host. A time in the past is a run that is due and has not started yet (isDue). */
   nextRunAt: string | null;
+  /** It waits for a free place in the cockpit's waiting line. Missing when it does not, or from an older host. */
+  line?: LinePlace;
   /**
    * It has a schedule (the host decides: the task holds one, also a paused one, or one another member's cockpit
    * fires). Not the same as a next run: a paused schedule has none.
@@ -728,7 +731,7 @@ export const recordShows = (record: TaskRecord | null | undefined, now: number):
 export function runLine(run: TaskRun, now: number, current = false): { text: string; tone: RunTone } {
   const label = runLabel({ status: run.status, outcome: run.outcome, attention: run.session?.attention ?? null, sessionKnown: Boolean(run.session) }, current);
   const by = run.trigger === 'manual' ? 'run by hand' : run.trigger === 'schedule' ? null : `on ${run.trigger}`;
-  return { text: [when(run.startedAt ?? run.finishedAt ?? run.dueAt, now), by, label.text, run.note].filter(Boolean).join(' · '), tone: label.tone };
+  return { text: [when(run.startedAt ?? run.finishedAt ?? run.dueAt, now), by, label.text, run.status === 'waiting' && run.note?.startsWith('no room') ? null : run.note].filter(Boolean).join(' · '), tone: label.tone };
 }
 
 /** What a task whose channel waits for the user's OK says on its card, its Plan row and in its panel. */
@@ -988,11 +991,14 @@ export function cardLine(task: BoardTask, now: number): string {
   if (task.reason) return NOBODY[task.reason];
   if (task.group === 'asked' && task.waitingOn?.kind === 'do') return task.waitingOn.why ? `Your move: ${task.waitingOn.why.replace(/\.$/, '')}.` : 'Your move.';
   if (task.group === 'asked') return task.waitingOn?.why || `${agent} asked you something.`;
+  // Where it stands in the line comes before what the agent would do then.
+  if (task.line && task.turn === 'agent_scheduled') return `${placeText(task.line)}.`;
   if (task.group === 'parent') return runnerLine(task) ?? 'Starts when its parent task is active.';
   if (task.group === 'blocked') return runnerLine(task) ?? `${agent} waits before it starts.`;
   if (task.group === 'steps') return `${stepsLine(task, now)}.`;
   if (task.turn === 'waiting_on_others') {
     const waits = sentence(waitText(task, task.owner));
+    if (task.line) return `${waits}; ${agent} ${placeShort(task.line)}.`;
     return task.nextRunAt ? `${waits}; ${runs('checks back')}.` : `${waits}.`;
   }
   if (task.turn === 'agent_scheduled' && task.waitingOn?.kind === 'outside') return `${sentence(waitText(task))}; ${runs('checks again')}.`;
@@ -1099,7 +1105,8 @@ export function repeatsText(schedule: TaskSchedule | undefined, zone: string = u
  * urgent says why it sits where it is — an undo window, a question to answer, a stop, a wait for its parent.
  */
 export function statusOrTurn(task: BoardTask, now: number): string {
-  const urgent = task.pending || task.group === 'asked' || task.reason || task.group === 'parent' || task.group === 'blocked' || task.group === 'steps';
+  const urgent = task.pending || task.group === 'asked' || task.reason || task.group === 'parent' || task.group === 'blocked' || task.group === 'steps'
+    || (task.line && (task.turn === 'agent_scheduled' || task.turn === 'waiting_on_others'));
   return !urgent && task.statusLine ? task.statusLine.now : cardLine(task, now);
 }
 
@@ -1161,6 +1168,7 @@ export function coverageText(task: BoardTask, now: number): string {
   const c = task.coverage;
   const agent = agentName(task.delegate);
   if (c.ok) {
+    if (task.line && task.turn === 'agent_scheduled') return `${agent} · ${placeShort(task.line)}`;
     if (c.how === 'working') return `${agent} working now`;
     if (c.how === 'parked') return c.at ? `parked · back ${when(c.at, now)}` : 'parked until you bring it back';
     if (c.how === 'checks_back') return `${waitText(task)} · ${agent} ${isDue(c.at, now) ? `due since ${when(c.at, now)}` : `checks ${when(c.at, now)}`}`;

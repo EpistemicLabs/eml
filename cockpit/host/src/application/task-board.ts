@@ -1,3 +1,4 @@
+import type { LinePlace } from '../domain/waiting-line.js'
 import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { BrainSpace } from '../brain-space.js'
 import type { OwnSessionView } from './continue-session.js'
@@ -86,6 +87,8 @@ export interface BoardTask {
   important: boolean
   sessionIds: string[]
   working: boolean
+  /** It waits for a free place in the cockpit's waiting line. */
+  line?: LinePlace
   nextRunAt: string | null
   /**
    * It has a schedule (domain/task-schedule.ts hasSchedule), also a paused one. With repeating times Looks good approves
@@ -234,6 +237,8 @@ export interface TaskBoardDeps {
    * run that waits to start. Without it the next run is the schedule's next time ahead.
    */
   scheduleFacts?(taskId: string): ScheduleFacts
+  /** Where the task stands in the waiting line (application/start-line.ts); null: nothing of it waits. */
+  inLine?(taskId: string): LinePlace | null
   now(): number
   log(line: string): void
   /**
@@ -755,6 +760,10 @@ export function createTaskBoard(deps: TaskBoardDeps) {
           // A closed task's sessions are put away (the router archives them as it closes): its chat still shows.
           sessionIds: CLOSED_STATUSES.has(row.status) ? deps.ledgerSessionsOn?.(row.id) ?? sessions.map((s) => s.sessionId) : sessions.map((s) => s.sessionId),
           working: live.working,
+          ...(() => {
+            const line = CLOSED_STATUSES.has(row.status) ? null : deps.inLine?.(row.id) ?? null
+            return line ? { line } : {}
+          })(),
           nextRunAt: live.nextRunAt,
           hasSchedule: schedule !== null,
           ...(schedule ? { schedule } : {}),

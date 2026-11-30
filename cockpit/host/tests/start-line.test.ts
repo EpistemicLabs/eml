@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOLD_MS, StartLine } from '../src/application/start-line.js'
-import type { InLine, RoomReason } from '../src/domain/waiting-line.js'
+import { placeOfTask, type InLine, type RoomReason } from '../src/domain/waiting-line.js'
 
 // One line for all who wait: the longest waiting one gets the place, and only then is room made for it.
 
@@ -183,6 +183,16 @@ describe('the waiting line', () => {
     failed.done(false)
     one.take({ key: 'b', since: 1 })!.done()
     expect(back).toBe(1)
+  })
+
+  it('says where a task stands, by the first of it that waits', () => {
+    requests = [{ key: 'a', since: 1, kind: 'start' }, { key: 'b', since: 2, kind: 'start', taskId: 't' }]
+    runs = [{ key: 'c', since: 3, kind: 'run', taskId: 't' }]
+    line.takeOrHold('resume', () => true, 'u')
+    const room = { reason: 'cap' as const, running: 5, cap: 5 }
+    expect(placeOfTask(line.list(), 't', room)).toEqual({ position: 2, of: 4, ...room })
+    expect(placeOfTask(line.list(), 'u', room)).toMatchObject({ position: 4 })
+    expect(placeOfTask(line.list(), 'other', room)).toBeNull()
   })
 
   it('calls those who wait once for several pokes, and nobody when nothing waits or nothing is free', async () => {

@@ -23,6 +23,7 @@ import { sessionName } from './domain/session-name.js'
 import { sessionAddress } from './session-address.js'
 import type { SpawnQueue, SpawnRequest } from './spawn-queue.js'
 import type { Place } from './application/start-line.js'
+import type { LinePlace, LineRow } from './domain/waiting-line.js'
 import { CONFIG_DIR, FRONTEND_DIST, HOST_ROOT, COCKPIT_FOLDERS_DIR } from './paths.js'
 import type { PtyBridge } from './pty-bridge.js'
 import { SAFE_MODEL, type ChatBridge } from './chat-bridge.js'
@@ -133,6 +134,8 @@ export interface HostDeps {
   workers: StartWorker
   /** A place in the waiting line for a queued start (application/start-line.ts). */
   place(request: SpawnRequest): Place | null
+  /** The waiting line as Settings shows it. */
+  waitingLine(): Pick<LinePlace, 'reason' | 'running' | 'cap'> & { waiting: LineRow[] }
   /** Per-boot secret sessions send with POST /api/spawn. */
   spawnToken: string
   /** What an outside service sends with a message for a session (message-token.ts). */
@@ -1145,14 +1148,14 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
 
     // Settings › Preferences › Sessions: memory ceiling, idle stop, running cap (session-limits.ts).
     if (resource === 'limits' && !id && method === 'GET') {
-      json(res, 200, { limits: readLimits(), ceilingUnavailable: deps.memoryUnavailable ?? null })
+      json(res, 200, { limits: readLimits(), ceilingUnavailable: deps.memoryUnavailable ?? null, line: deps.waitingLine() })
       return true
     }
     if (resource === 'limits' && !id && method === 'PATCH') {
       const body = (await readJson(req)) as unknown
       const result = body && typeof body === 'object' && !Array.isArray(body) ? writeLimits(body as Record<string, unknown>) : 'expected an object'
       if (typeof result === 'string') json(res, 400, { error: { code: 'INVALID_INPUT', message: result } })
-      else json(res, 200, { limits: result, ceilingUnavailable: deps.memoryUnavailable ?? null })
+      else json(res, 200, { limits: result, ceilingUnavailable: deps.memoryUnavailable ?? null, line: deps.waitingLine() })
       return true
     }
 

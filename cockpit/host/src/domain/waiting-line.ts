@@ -13,6 +13,32 @@ export interface InLine {
   key: string
   /** Since when it could have started (epoch ms). */
   since: number
+  /** What it is, for a person reading the line. */
+  kind: LineKind
+  /** The task it is for, when it is for one. */
+  taskId?: string
+}
+
+export type LineKind = 'start' | 'run' | 'message' | 'answer' | 'resume'
+
+/** Where one thing stands in the line, as the board and Settings say it. */
+export interface LinePlace {
+  /** 1 is next. */
+  position: number
+  of: number
+  /** Null: a place is free, its turn comes at the next look. */
+  reason: RoomReason
+  running: number
+  /** 0: no cap. */
+  cap: number
+}
+
+export interface LineRow { key: string; name: string | null; kind: LineKind; since: string }
+
+/** The place of a task's first one in the line (it may hold several: a run and a message), or null when nothing of it waits. */
+export function placeOfTask(line: readonly InLine[], taskId: string, room: Pick<LinePlace, 'reason' | 'running' | 'cap'>): LinePlace | null {
+  const index = line.findIndex((one) => one.taskId === taskId)
+  return index < 0 ? null : { position: index + 1, of: line.length, ...room }
 }
 
 /** Negative when `a` waits longer. Everyone who asks for places in turn goes by this one order. */
@@ -32,4 +58,5 @@ export function isFirst(line: readonly InLine[], one: InLine): boolean {
 }
 
 /** A queued start's place in the line: from when it was asked for. */
-export const inLine = (request: { id: string; createdAt: string }): InLine => ({ key: request.id, since: Date.parse(request.createdAt) })
+export const inLine = (request: { id: string; createdAt: string; taskId?: string }): InLine =>
+  ({ key: request.id, since: Date.parse(request.createdAt), kind: 'start', ...(request.taskId ? { taskId: request.taskId } : {}) })

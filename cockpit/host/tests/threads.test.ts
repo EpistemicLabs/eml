@@ -473,7 +473,7 @@ describe('an answer and the waiting line', () => {
     await answers.ask(answer('t2'))
     state.now = 9
     await answers.ask(answer('t1', 'k2'))
-    expect(line.list()).toEqual([{ key: 'answer:t1', since: 1 }, { key: 'answer:t2', since: 5 }])
+    expect(line.list()).toEqual([{ key: 'answer:t1', since: 1, kind: 'answer', taskId: 't1' }, { key: 'answer:t2', since: 5, kind: 'answer', taskId: 't2' }])
     state.places = 1
     await answers.tick()
     state.places = 1

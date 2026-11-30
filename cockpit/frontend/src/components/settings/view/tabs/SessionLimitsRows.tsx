@@ -4,10 +4,15 @@
 import { useEffect, useState } from 'react';
 
 import { Select } from '@/shared/view/ui';
+import { roomText, rowText, type LineRoom, type LineRow } from '@/lib/waiting-line';
+
 import SettingsRow from '../SettingsRow';
 
 type Limits = { memoryGb: number; idleHours: number; maxRunning: number };
-type Answer = { limits: Limits; ceilingUnavailable: string | null };
+type Answer = { limits: Limits; ceilingUnavailable: string | null; line?: LineRoom & { waiting: LineRow[] } };
+
+// How often the line is read again while the page is open.
+const LINE_MS = 10_000;
 
 const MEMORY = [0, 1, 1.5, 2, 3, 4, 6, 8];
 const IDLE = [0.25, 0.5, 1, 2, 4, 8, 24];
@@ -26,10 +31,12 @@ export default function SessionLimitsRows() {
 
   useEffect(() => {
     let live = true;
-    fetch('/api/limits')
+    const read = () => fetch('/api/limits')
       .then(async (res) => { if (live && res.ok) setAnswer(await res.json() as Answer); })
-      .catch(() => { /* rows stay hidden */ });
-    return () => { live = false; };
+      .catch(() => { /* rows stay hidden, or as they were */ });
+    void read();
+    const timer = setInterval(() => void read(), LINE_MS);
+    return () => { live = false; clearInterval(timer); };
   }, []);
 
   const change = async (patch: Partial<Limits>) => {
@@ -41,7 +48,7 @@ export default function SessionLimitsRows() {
   };
 
   if (!answer) return null;
-  const { limits, ceilingUnavailable } = answer;
+  const { limits, ceilingUnavailable, line } = answer;
   const select = (label: string, value: number, options: number[], text: (n: number) => string, key: keyof Limits) => (
     <Select
       value={value}
@@ -73,6 +80,16 @@ export default function SessionLimitsRows() {
       >
         {select('Sessions running at once', limits.maxRunning, RUNNING, runningLabel, 'maxRunning')}
       </SettingsRow>
+      {line && line.waiting.length > 0 && (
+        <SettingsRow
+          label={`Waiting for a free place: ${line.waiting.length}`}
+          description={roomText(line) ? `Nothing starts now: ${roomText(line)}. Longest waiting first.` : 'Longest waiting first; the next one starts in a moment.'}
+        >
+          <ol className="list-decimal pl-5 text-body" aria-label="Waiting line">
+            {line.waiting.map((row) => <li key={row.key}>{rowText(row)}</li>)}
+          </ol>
+        </SettingsRow>
+      )}
       {problem && <div role="alert" className="px-4 pb-3 text-body text-stopped-ink">{problem}</div>}
     </>
   );

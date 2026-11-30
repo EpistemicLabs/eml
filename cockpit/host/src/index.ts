@@ -81,7 +81,7 @@ import { StartLine, type Place } from './application/start-line.js'
 import { WaitingAnswers } from './application/waiting-answers.js'
 import { WaitingMessages } from './application/waiting-messages.js'
 import { WaitingMessageStore } from './waiting-message-store.js'
-import { inLine } from './domain/waiting-line.js'
+import { inLine, placeOfTask, type LineRow } from './domain/waiting-line.js'
 import { unattended } from './domain/spawn-request.js'
 import { WorkerStarter } from './worker-start.js'
 import { refreshServiceUnit, runServiceCommand } from './service.js'
@@ -423,7 +423,7 @@ async function main() {
       return ledger.get(fromSessionId) !== undefined && agentOf(fromSessionId) === agentOf(sessionId)
     },
     deliver: (sessionId, text, opts) => chat.deliver(sessionId, text, opts),
-    place: (sessionId, how) => (how === 'keep' ? waitingMessages.place(sessionId) : line.takeOrHold(`resume:${sessionId}`, () => !chat.isRunning(sessionId) && ledger.get(sessionId)?.archivedAt === null)),
+    place: (sessionId, how) => (how === 'keep' ? waitingMessages.place(sessionId) : line.takeOrHold(`resume:${sessionId}`, () => !chat.isRunning(sessionId) && ledger.get(sessionId)?.archivedAt === null, ledger.get(sessionId)?.taskId ?? null)),
     keep: (sessionId, message) => waitingMessages.keep(sessionId, message),
   }, request)
   // The host's own message for a session (no sender), and whether the session has it now.
@@ -807,6 +807,7 @@ async function main() {
   })
   // The one line of everything the cockpit starts on its own (application/start-line.ts).
   line = new StartLine({ room: startWorker, log })
+  const lineRoom = () => ({ reason: line.reason(), running: running(), cap: cap() })
   turns.on('turn', () => line.poke())
   spawns.on('spawn', () => line.poke())
   spawns.on('revoked', () => line.poke())
@@ -833,6 +834,7 @@ async function main() {
     },
     deliver: (request) => deliver(request),
     left: () => line.poke(),
+    taskOf: (sessionId) => ledger.get(sessionId)?.taskId ?? null,
   })
   // Before anything can ask for a place: what waits is in the line from the first moment.
   let startedWorkers: WorkerStarter | null = null
@@ -1177,6 +1179,7 @@ async function main() {
     ledgerSessionsOn: (taskId) => ledger.list().filter((e) => e.taskId === taskId).map((e) => e.sessionId),
     replaced: (taskIds) => followReplacement.sweep(taskIds),
     runnerBusy, runnerHeld,
+    inLine: (taskId) => placeOfTask(line.list(), taskId, lineRoom()),
     scheduleFacts: (taskId) => scheduleFacts(taskId),
     runnerStartedAt: (taskId) => taskRunner.startedAt(taskId),
     now: () => Date.now(),
@@ -1188,6 +1191,15 @@ async function main() {
       return answer.seq
     },
   })
+  // The board says where a task stands in the line: it is read again when that changed, not at every look.
+  let shownLine = ''
+  setInterval(() => {
+    const waiting = line.list()
+    const now = waiting.length === 0 ? '' : JSON.stringify([waiting.map((one) => one.key), lineRoom()])
+    if (now === shownLine) return
+    shownLine = now
+    void taskBoard.refresh().catch(() => {})
+  }, LINE_SHOWN_MS).unref()
   const taskCommandStore = new TaskCommandStore()
   // The task state migration of a space: a dry run its owner sees first, then the run (application/task-state-migration.ts).
   const taskStateMigration = createTaskStateMigration({
@@ -1472,7 +1484,7 @@ async function main() {
   })
 
   const hostDeps: HostDeps =
-    { spaces, bridge, chat, turns, time, providers, reportedModels, memoryUnavailable: memory.unavailable, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) }, createTask, timeZone: () => userTimeZone(), cycles,
+    { spaces, bridge, chat, turns, time, providers, reportedModels, memoryUnavailable: memory.unavailable, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => ({ ...lineRoom(), waiting: line.list().map((one): LineRow => ({ key: one.key, kind: one.kind, since: new Date(one.since).toISOString(), name: (one.taskId ? taskBoard.nameOf(one.taskId) : null) ?? spawns.list().find((r) => r.id === one.key)?.title ?? null })) }), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) }, createTask, timeZone: () => userTimeZone(), cycles,
       taskLease: taskLease.spawn, spawnOperations, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask, migration: taskStateMigration },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),
@@ -1604,6 +1616,7 @@ const TASK_COMMAND_TICK_MS = 1000
  * changes arrive within a second through its watch on the brains' log heads.
  */
 const TASK_BOARD_REFRESH_MS = 60_000
+const LINE_SHOWN_MS = 5_000
 const TASK_BOARD_VIEWED_MS = 120_000
 const RECOVERY_GAP_MS = 10_000
 // Waiting longer than this for room, the worker goes anyway: a full machine must not hold it forever.

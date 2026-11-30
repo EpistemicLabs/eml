@@ -28,7 +28,7 @@ export class WaitingAnswers {
     const since = this.waits.get(wake.taskId)?.since ?? this.now()
     let full = false
     const outcome = await this.deps.wake(wake, () => {
-      const place = this.deps.take({ key: `answer:${wake.taskId}`, since })
+      const place = this.deps.take({ key: `answer:${wake.taskId}`, since, kind: 'answer' })
       full = place === null
       return place
     })
@@ -39,7 +39,7 @@ export class WaitingAnswers {
   }
 
   waiting(): InLine[] {
-    return [...this.waits].map(([taskId, { since }]) => ({ key: `answer:${taskId}`, since }))
+    return [...this.waits].map(([taskId, { since }]) => ({ key: `answer:${taskId}`, since, kind: 'answer' as const, taskId }))
   }
 
   /** Those whose turn may have come; a pass under way is joined. */
