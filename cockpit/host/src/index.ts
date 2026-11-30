@@ -933,6 +933,7 @@ async function main() {
   /** When the engine last asked the jobs migration to look through a space it holds (holdsFirstSight below). */
   let lookAskedAt = 0
   const LOOK_ASK_MS = 5 * 60_000
+  const inTurn = (sessionId: string) => isInTurn({ turn: turns.get(sessionId), chatInTurn: chat.inTurn(sessionId), cutOff: Boolean(ledger.get(sessionId)?.turnInFlight), runs: sessionRuns(sessionId) })
   const jobRunner: JobRunner = new JobRunner({
     store: jobStore, log, timeZone: userTimeZone, me: owner,
     spaces: () => spaces.list().map(runnerSpaceOf),
@@ -974,7 +975,7 @@ async function main() {
       return runsBlockRunner(runs, new Set(ledger.list().filter((e) => e.taskId === taskId).map((e) => e.sessionId)), Date.now())
     },
     // Linked: started for the task's record, so each of its launches gets the bridge's tools (withChannelTools).
-    sessionsOf: (taskId) => sessionsOnTask(ledger.list(), taskId, (sessionId) => isInTurn({ turn: turns.get(sessionId), chatInTurn: chat.inTurn(sessionId), cutOff: Boolean(ledger.get(sessionId)?.turnInFlight), runs: sessionRuns(sessionId) }), (sessionId) => turns.get(sessionId)?.since ?? null),
+    sessionsOf: (taskId) => sessionsOnTask(ledger.list(), taskId, inTurn, (sessionId) => turns.get(sessionId)?.since ?? null),
     editSchedule: async (space, taskId, edit, text) => {
       const brain = brainOfRunnerSpace(space)
       if (!brain) throw new Error('its space has no agent')
@@ -992,7 +993,7 @@ async function main() {
     onGrantEnd,
     sessionState: (sessionId) => {
       if (!ledger.has(sessionId)) return 'queued'
-      if (turns.get(sessionId)?.state === 'working') return 'working'
+      if (inTurn(sessionId)) return 'working'
       return chat.isRunning(sessionId) || bridge.isRunning(sessionId) ? 'idle' : 'stopped'
     },
     statusSince: (sessionId, since) => {

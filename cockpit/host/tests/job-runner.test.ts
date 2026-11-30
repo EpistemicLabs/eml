@@ -1089,6 +1089,7 @@ describe('a repeating time due while a session of the task works', () => {
     world.session('mail', 's-work', true)
     await firstSeenThen('2026-11-09T01:00:32Z')
   }
+  const unassign = () => world.patch('mail', { ingested_by: 'other', properties: { ...world.tasks.get('mail')!.properties, assignee_ids: [] } })
   const done = () => {
     world.sessions[0].working = false
     world.states.set('s-work', 'idle')
@@ -1372,6 +1373,51 @@ describe('a repeating time due while a session of the task works', () => {
     for (const time of ['01:05:00', '01:20:00', '02:00:10', '02:10:00', '03:00:10', '03:20:00']) await at(time)
     expect(statuses('mail')).toEqual(['waiting'])
     expect(world.store.get('mail')).toMatchObject({ failures: 0 })
+  })
+
+  it('its task cannot be read before it was ever held, while a session works: it waits, and the wake-up is not used up', async () => {
+    runner = new JobRunner(world.deps({ task: async () => { throw new Error('the brain does not answer') } }))
+    await dueWhileWorking({ ...HOURLY, at: '2026-11-09T01:00:00.000Z', why: 'Check the reply.' })
+    for (const time of ['01:30:00', '02:40:00']) await at(time)
+    expect(runs('mail')).toMatchObject([{ status: 'waiting', note: HELD_NOTE }])
+    expect(world.store.get('mail')).toMatchObject({ failures: 0, firedWake: null })
+  })
+
+  it('free to start but without room, and its task cannot be read: out of the line, and no failure', async () => {
+    await dueWhileWorking()
+    done()
+    world.room = false
+    await at('01:05:00')
+    expect(runner.waiting()).toHaveLength(1)
+    runner = new JobRunner(world.deps({ task: async () => { throw new Error('the brain does not answer') } }))
+    for (const time of ['01:10:00', '02:30:00']) await at(time)
+    expect(runner.waiting()).toEqual([])
+    expect(statuses('mail')).toEqual(['waiting'])
+  })
+
+  it.each<[string, () => void, string[]]>([
+    ['the kind of its space is not known', () => { world.spaces = [{ ...TEAM, shared: null }] }, ['waiting']],
+    ['nobody is assigned and its members cannot be read', () => { world.members = null; unassign() }, ['waiting']],
+    ['nobody is assigned and another member wrote it (its record goes with it)', () => unassign(), []],
+  ])('%s while it waits: it does not start here', async (_what, change, left) => {
+    world.spaces = [TEAM]
+    world.task('mail', HOURLY, { space: 'team' })
+    world.session('mail', 's-work', true)
+    await firstSeenThen('2026-11-09T01:00:32Z')
+    done()
+    change()
+    await at('01:05:00')
+    await at('01:10:00')
+    expect(world.started).toEqual([])
+    expect(statuses('mail')).toEqual(left)
+  })
+
+  it('a wake-up alone whose session stays busy is not tried for ever', async () => {
+    await dueWhileWorking({ ...HOURLY, at: '2026-11-09T01:00:00.000Z', why: 'Check the reply.', by_session: 's-work' })
+    done()
+    world.deliveryOutcome = 'busy'
+    await at('01:45:00')
+    expect(runs('mail').find((r) => r.status === 'waiting')?.note).toMatch(/^its session was busy/)
   })
 
   it('a channel message starts a session: the held run does not start beside it in the same pass', async () => {

@@ -813,10 +813,10 @@ export class JobRunner {
   }
 
   /** A session of the task works: the run waits for it. No attempt counts against it, and it never fails for it. */
-  private hold(run: JobRun, facts: FiringFacts): void {
+  private hold(run: JobRun): void {
     this.lastWorking.set(run.jobId, this.now())
     const current = this.current(run)
-    const waitedFor = facts.sessions.find((s) => s.working)?.sessionId ?? current.waitedFor
+    const waitedFor = this.deps.sessionsOf(run.jobId).find((s) => s.working)?.sessionId ?? current.waitedFor
     if (waitsForSession(current) && current.waitedFor === waitedFor) return
     const { blockedSince: _over, released: _was, ...rest } = current
     this.deps.store.updateRun({ ...rest, status: 'waiting', attempts: 0, sessionId: null, nextAttemptAt: null, note: WAITS_FOR_SESSION, heldSince: current.heldSince ?? new Date(this.now()).toISOString(), ...(waitedFor ? { waitedFor } : {}) })
@@ -986,7 +986,13 @@ export class JobRunner {
         task = await this.deps.task(space, record.taskId)
       } catch (err) {
         // A run that waits for a session goes on waiting as it is.
-        if (waitsForSession(this.current(run))) return 'retry'
+        const current = this.current(run)
+        if (waitsForSession(current)) return 'retry'
+        // So does one that was free to start, or that a working session keeps from it: out of the line, and no failure.
+        if (current.fired?.crons?.length && (current.released || this.deps.sessionsOf(run.jobId).some((s) => s.working))) {
+          this.hold(run)
+          return 'retry'
+        }
         return wait(`its task could not be read: ${(err as Error).message}`)
       }
     }
@@ -999,7 +1005,16 @@ export class JobRunner {
     // It was ended while its task was read.
     if (!this.isWaiting(run)) return 'gone'
     // It became another member's while the run waited: their cockpit fires it, and its wake-up stays on the task.
-    if (run.trigger === 'schedule' && task.properties?.assignee_ids?.[0] && firingOf(space.shared, task, this.deps.me, null) === 'theirs') {
+    const shared = run.trigger === 'schedule' ? await this.kindOf(space) : false
+    const members = shared && !task.properties?.assignee_ids?.[0] ? await this.deps.members?.(space).catch(() => null) ?? null : null
+    const whose = firingOf(shared, task, this.deps.me, members)
+    if (!this.isWaiting(run)) return 'gone'
+    if (run.trigger === 'schedule' && whose === 'unknown') {
+      if (this.current(run).fired?.crons?.length) this.hold(run)
+      else this.park(run, 'it is not known yet whose task it is')
+      return 'retry'
+    }
+    if (run.trigger === 'schedule' && whose === 'theirs') {
       const times = run.fired?.crons ?? []
       if (times.length > 0) this.record(record.id, times.map((c) => c.dueAt).sort()[0], 'skipped', MOVED_BEFORE_START, { crons: times, ...(run.fired?.timeZone ? { timeZone: run.fired.timeZone } : {}) })
       this.drop(this.current(run))
@@ -1042,7 +1057,7 @@ export class JobRunner {
       if (decision.kind === 'skip') {
         // A repeating time waits for the session; a wake-up it carries waits with it.
         if (run.trigger === 'schedule' && this.current(run).fired?.crons?.length) {
-          this.hold(run, facts)
+          this.hold(run)
           return 'retry'
         }
         // A session started working meanwhile. The run's wake-up is not used up: it was never marked as fired, so it
@@ -1114,8 +1129,8 @@ export class JobRunner {
         this.deps.log(`[jobs] ${tagOf(task.id)}: run ${run.number} ${outcome} to ${sessionId} (${decision.kind === 'deliver' ? 'it is working' : decision.line === 'wake' ? 'it set the wake-up' : 'it waits on an answer'})`)
         return 'started'
       }
-      if ((outcome === 'busy' || outcome === 'running') && this.current(run).released) {
-        this.hold(run, facts)
+      if ((outcome === 'busy' || outcome === 'running') && this.current(run).released && this.current(run).fired?.crons?.length) {
+        this.hold(run)
         return 'retry'
       }
       if (outcome === 'busy' || outcome === 'running') return wait('its session was busy (running in a terminal, or switching)', true)
