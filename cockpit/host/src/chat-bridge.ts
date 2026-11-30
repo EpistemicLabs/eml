@@ -493,7 +493,7 @@ export class ChatBridge {
       if (entry.stopAfterTurn && entry.active) continue
       const prompt = entry.worked && !entry.stopAfterTurn && !entry.closing ? this.ctx.handoffBeforeStop?.(entry.sessionId) ?? null : null
       if (prompt) {
-        this.sendMessage(entry, prompt, [], '', { aboutStop: true })
+        this.sendMessage(entry, prompt, { aboutStop: true })
         entry.worked = false
         entry.stopAfterTurn = true
         continue
@@ -597,7 +597,7 @@ export class ChatBridge {
         if (!entry?.clients.has(ws)) return
         if (data.type === 'start') this.ensureStarted(entry)
         else if (data.type === 'send') {
-          this.sendMessage(entry, text(data.text), parseImageNames(data.images), text(data.id))
+          this.sendMessage(entry, text(data.text), { imageNames: parseImageNames(data.images), clientId: text(data.id) })
           this.ctx.userWrote?.(entry.sessionId)
         }
         else if (data.type === 'interrupt') void entry.runtime?.interrupt().catch((error: Error) => this.emit(entry, { kind: 'error', message: error.message }))
@@ -935,7 +935,7 @@ export class ChatBridge {
     const running = this.entries.get(sessionId)
     if (running) {
       if (running.closing) return 'busy'
-      this.sendMessage(running, text, [], '', opts)
+      this.sendMessage(running, text, opts)
       return 'delivered'
     }
     const stored = this.ctx.ledger.get(sessionId)
@@ -961,7 +961,7 @@ export class ChatBridge {
       this.ctx.ledger.setRuntime(sessionId, 'sdk')
       if (stored.worker && !stored.chatMode) this.ctx.ledger.setChatSettings(sessionId, { mode: this.runtimeOf(provider).workerMode })
       this.startRuntime(entry, provider, space, resume)
-      this.sendMessage(entry, text, [], '', opts)
+      this.sendMessage(entry, text, opts)
       this.log(`resumed ${sessionId} for a message`)
     })
     return 'resumed'
@@ -1330,7 +1330,8 @@ export class ChatBridge {
     }
   }
 
-  private sendMessage(entry: ChatEntry, message: string, imageNames: string[] = [], clientId = '', opts: { reminder?: boolean; aboutStop?: boolean; keepAsk?: boolean } = {}): void {
+  private sendMessage(entry: ChatEntry, message: string, opts: { imageNames?: string[]; clientId?: string; reminder?: boolean; aboutStop?: boolean; keepAsk?: boolean } = {}): void {
+    const { imageNames = [], clientId = '' } = opts
     const reminder = opts.reminder === true
     if (!message.trim() && imageNames.length === 0) return
     // Someone wrote to it: an idle stop it was about to make is off.
