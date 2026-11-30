@@ -274,10 +274,12 @@ interface Attachment {
 }
 
 export function Composer({
-  sessionId, running, status, chat, onUse, onSend, onStop, onSetMode, onStopAgent, session, onSetModel, onDraft, note,
+  sessionId, running, status, chat, onUse, onSend, onStop, onSetMode, onStopAgent, session, onSetModel, onDraft, note, placeholder,
 }: {
   sessionId: string;
   running: boolean;
+  /** What the empty input says while no turn runs; its own words without it. */
+  placeholder?: string;
   /** One short line on what is going on; empty when nothing is. */
   status: string | null;
   chat: ChatState;
@@ -456,7 +458,7 @@ export function Composer({
           aria-label="Message"
           rows={1}
           value={draft}
-          placeholder={running ? 'Queue a message…' : agentCommands ? 'Message, or / for commands' : 'Message'}
+          placeholder={running ? 'Queue a message…' : placeholder ? placeholder : agentCommands ? 'Message, or / for commands' : 'Message'}
           onPointerDown={onUse}
           onChange={(event) => {
             if (!draft) onUse();

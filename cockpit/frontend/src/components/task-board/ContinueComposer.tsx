@@ -12,9 +12,13 @@ const LABEL: Record<ContinueHow, string> = { reopen: 'Send', follow_up: 'As foll
 const PRIMARY_LABEL: Record<ContinueHow, string> = { reopen: 'Send', follow_up: 'Start follow-up' };
 const SECONDARY_LABEL: Record<ContinueHow, string> = { reopen: 'Reopen & send', follow_up: 'As follow-up' };
 const PLACEHOLDER: Record<ContinueHow, string> = {
-  reopen: 'Continue… (reopens the task)',
+  reopen: 'Write to reopen it…',
   follow_up: 'What should the follow-up do? (starts a new task)',
 };
+
+/** Enter sends; not while composing, with Shift (a new line), or on a phone, whose Enter is a new line. */
+export const sendsOnEnter = (event: React.KeyboardEvent, compact: boolean): boolean =>
+  !event.nativeEvent.isComposing && !compact && event.key === 'Enter' && !event.shiftKey;
 
 export function ContinueComposer({ mode, onSend }: {
   mode: ContinueMode;
@@ -38,7 +42,7 @@ export function ContinueComposer({ mode, onSend }: {
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing || compact || event.key !== 'Enter' || event.shiftKey) return;
+    if (!sendsOnEnter(event, compact)) return;
     event.preventDefault();
     if (event.altKey) { if (secondary) void send(secondary); }
     else void send(mode.primary);

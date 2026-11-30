@@ -51,7 +51,7 @@ import type { TaskStateMigration } from './application/task-state-migration.js'
  *   POST /api/v1/tasks/<id>/got-it                  { opId, spaceId, waitId }: the owner saw a review, a question or a step of theirs: the wait goes,
  *                                                     the journal says so, the task stays open and no agent is woken; refused
  *                                                     (unknown_wait) when the ask is not open. At once, no undo window
- *   POST /api/v1/tasks/<id>/approve                 { opId, spaceId, keep?, asked? }: approve the result. A coming check stays and the
+ *   POST /api/v1/tasks/<id>/approve                 { opId, spaceId, waitId?, keep?, asked? }: approve the result (waitId: that review). A coming check stays and the
  *                                                     task with it; repeating times: approves that run; nothing coming: it closes.
  *                                                     keep (with asked, what the owner was shown): the bound decisions and notes that
  *                                                     stay; review, close and end-schedule take them too. Without them a close of a
@@ -449,7 +449,7 @@ export async function handleTasksApi(
         const keep = body.keep === undefined ? {} : { keep: body.keep as string[], asked: body.asked as string[] }
         if (verb === 'end-schedule') input = { ...base, kind: 'end_schedule', taskId, ...keep }
         else if (verb === 'close') input = { ...base, kind: 'close', taskId, ...keep, ...(body.endSchedule === true ? { endSchedule: true } : {}) }
-        else input = { ...base, kind: 'review', taskId, ...keep, ...(verb === 'approve' ? { keepCheck: true } : {}) }
+        else input = { ...base, kind: 'review', taskId, ...keep, ...(verb === 'approve' ? { keepCheck: true, ...(str(body.waitId) ? { waitId: str(body.waitId) } : {}) } : {}) }
       } else if (verb === 'pause-schedule' || verb === 'resume-schedule' || verb === 'run-now') {
         input = { ...base, kind: verb === 'pause-schedule' ? 'pause_schedule' : verb === 'resume-schedule' ? 'resume_schedule' : 'run_now', taskId }
       } else if (verb === 'remove-time') {

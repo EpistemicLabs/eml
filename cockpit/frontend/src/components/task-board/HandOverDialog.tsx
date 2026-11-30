@@ -7,8 +7,8 @@
 // session, working on it yourself is Take over: that session opens, no new one starts.
 import { useState } from 'react';
 
-import { BUTTON, Dialog, DialogContent, DialogTitle, FOCUS, LABEL, LINK, PRIMARY, RadioCard } from '@/shared/view/ui';
-import { agentName, type BoardTask, type HandOverInput, type HandOverMode, snoozeTimes, taskName, when as whenText } from '@/lib/task-board';
+import { BUTTON, Dialog, DialogContent, DialogTitle, FOCUS, LABEL, LINK, PRIMARY, RadioCard, FIELD } from '@/shared/view/ui';
+import { agentName, hasName, type BoardTask, type HandOverInput, type HandOverMode, snoozeTimes, taskName, when as whenText, TASK_NAME_MAX } from '@/lib/task-board';
 import { inputStamp, useTimeZone } from '@/lib/time-zone';
 import { cn } from '@/lib/utils';
 
@@ -29,7 +29,6 @@ const modes = (takeOver: boolean): Array<[HandOverMode, string, string]> => [
   takeOver ? ['together', 'Take over', 'its session opens'] : ['together', 'Work on it now', 'with an agent'],
 ];
 const PILL = cn('min-h-(--target-comfortable) rounded-full border border-border bg-card px-3 text-body aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-background', FOCUS);
-const FIELD = 'rounded-lg border border-input bg-background px-2 py-1.5 text-body text-foreground';
 const NEW_DESK = '__new';
 
 
@@ -62,6 +61,8 @@ export function HandOverDialog({ task, mode: initialMode, agents, desks, now, on
   // The task's own session goes on unless the owner starts fresh (only when there is one the agent can carry on in).
   const continuable = task.ownSession?.continues === true;
   const [fresh, setFresh] = useState(false);
+  const [goal, setGoal] = useState('');
+  const [name, setName] = useState('');
   // The host takes over the task's own session whenever it has one (host domain/hand-over.ts), delegated or not.
   const takeOver = Boolean(task.ownSession);
   const question = task.group === 'asked' ? task.waitingOn?.why : undefined;
@@ -77,9 +78,14 @@ export function HandOverDialog({ task, mode: initialMode, agents, desks, now, on
     return { cron: `${minute} ${hour} * * ${repeat === 'weekdays' ? '1-5' : '1'}`, timeZone: cronZone };
   };
 
+  // An agent alone needs a name and a goal: a task without them gets them here, before anything else.
+  const needsName = !hasName(task);
+  const needsGoal = !task.goal?.trim();
+  const lacks = mode !== 'together' && ((needsGoal && !goal.trim()) || (needsName && !name.trim()));
+
   const submit = () => {
-    if (!agent) return;
-    const input: HandOverInput = { mode, delegate: agent, checkpoint, ...(mode === 'schedule' ? { schedule: schedule() } : {}), ...(mode === 'now' && continuable && fresh ? { fresh: true } : {}) };
+    if (!agent || lacks) return;
+    const input: HandOverInput = { mode, delegate: agent, checkpoint, ...(mode === 'schedule' ? { schedule: schedule() } : {}), ...(mode === 'now' && continuable && fresh ? { fresh: true } : {}), ...(mode !== 'together' && needsGoal ? { goal: goal.trim() } : {}), ...(mode !== 'together' && needsName ? { name: name.trim() } : {}) };
     const chosen = mode !== 'together' ? null : desk === NEW_DESK ? { name: deskName.trim() || taskName(task) } : { id: desk };
     if (mode === 'together') input.desk = chosen && 'name' in chosen ? chosen.name : desks.find((d) => d.id === desk)?.name ?? 'Main';
     onSubmit(input, chosen);
@@ -114,6 +120,18 @@ export function HandOverDialog({ task, mode: initialMode, agents, desks, now, on
           )}
           {mode !== 'together' ? (
             <>
+              {needsName && (
+                <label className="flex flex-col gap-1.5">
+                  <span className={LABEL}>Name</span>
+                  <input type="text" autoFocus required value={name} maxLength={TASK_NAME_MAX} placeholder="What the task is called" onChange={(e) => setName(e.target.value)} className={FIELD} />
+                </label>
+              )}
+              {needsGoal && (
+                <label className="flex flex-col gap-1.5">
+                  <span className={LABEL}>Goal</span>
+                  <input type="text" autoFocus={!needsName} required value={goal} maxLength={500} placeholder="What has to be true for it to be done?" onChange={(e) => setGoal(e.target.value)} className={FIELD} />
+                </label>
+              )}
               <div className="flex flex-col gap-1.5">
                 <span className={LABEL}>Agent</span>
                 <div className="flex flex-wrap gap-1.5">
@@ -210,7 +228,7 @@ export function HandOverDialog({ task, mode: initialMode, agents, desks, now, on
         </div>
         <footer className="flex justify-end gap-2 border-t border-border px-5 pb-4 pt-3">
           <button type="button" className={BUTTON} onClick={onClose}>Cancel</button>
-          <button type="button" className={PRIMARY} onClick={submit} disabled={!agent && mode !== 'together'}>{go}</button>
+          <button type="button" className={PRIMARY} onClick={submit} disabled={(!agent && mode !== 'together') || lacks}>{go}</button>
         </footer>
       </DialogContent>
     </Dialog>

@@ -6,7 +6,7 @@ import type { Board, BoardTask, InboxItem } from '@/lib/task-board';
 import { setTimeZoneForTest } from '@/lib/time-zone';
 import { resetTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 
-import { InboxView, type InboxAction, type UnreadProps } from './InboxView';
+import { InboxView, type UnreadProps } from './InboxView';
 
 // The owner's move and the agent's check-back stand side by side.
 
@@ -28,9 +28,9 @@ const unread: UnreadProps = { sessions: [], spaces: [], open: false, onToggle: (
 
 function show(b: Board) {
   const onOpen = vi.fn<(i: InboxItem) => void>();
-  const onAction = vi.fn<(a: InboxAction) => void>();
-  render(<InboxView board={b} now={NOW} compact={false} currentTaskId={null} unread={unread} onOpen={onOpen} onAction={onAction} />);
-  return { onOpen, onAction };
+  const onOpenTask = vi.fn<(t: BoardTask) => void>();
+  render(<InboxView board={b} now={NOW} compact={false} currentTaskId={null} unread={unread} onOpen={onOpen} onOpenTask={onOpenTask} />);
+  return { onOpen, onOpenTask };
 }
 const row = (text: string) => screen.getByText(text).closest('button')!.parentElement!;
 
@@ -38,23 +38,12 @@ beforeEach(() => { setTimeZoneForTest('UTC'); resetTaskBoardPage(); });
 afterEach(() => { cleanup(); setTimeZoneForTest(null); });
 
 describe('a step that is the viewer\'s to take (do)', () => {
-  it('reads Your move, offers Done and Open chat besides parking, and Done names its wait', () => {
-    const { onAction, onOpen } = show(board([item()]));
+  it('reads Your move, and its row is one button that opens it', () => {
+    const { onOpen } = show(board([item()]));
     const r = within(row('Send the signed offer to Acme'));
     expect(r.getByText('Your move')).toBeTruthy();
-    expect(r.queryByRole('button', { name: /Looks good/ })).toBeNull();
-    fireEvent.click(r.getByRole('button', { name: 'Done' }));
-    expect(onAction).toHaveBeenCalledWith({ kind: 'done', item: expect.objectContaining({ waitId: 's1', taskId: 'offer' }) });
-    fireEvent.click(r.getByRole('button', { name: 'Open chat' }));
+    fireEvent.click(r.getByRole('button'));
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ key: 'task:offer@x' }));
-    expect(r.getByRole('button', { name: 'Park until tomorrow' })).toBeTruthy();
-  });
-
-  it('has no Done without the wait\'s id (an older host): it opens the chat instead', () => {
-    show(board([item({ waitId: undefined })]));
-    const r = within(row('Send the signed offer to Acme'));
-    expect(r.queryByRole('button', { name: 'Done' })).toBeNull();
-    expect(r.getByRole('button', { name: 'Open chat' })).toBeTruthy();
   });
 
   it('says when it is due: today, overdue, or the date', () => {
@@ -92,51 +81,23 @@ describe('the check-back under an item', () => {
   });
 });
 
-describe('Looks good on a review', () => {
-  const review = (patch: Partial<InboxItem> = {}) => item({ key: 'r', kind: 'review', text: 'Draft is ready', ...patch });
-
-  it('says that it closes the task and ends the agent\'s check when the task does not repeat', () => {
-    const { onAction } = show(board([review({ checkBack: { at: at(20, 9), by: 'nova' } })], [task({ turn: 'review', group: undefined, hasSchedule: true, schedule: { at: at(20, 9), by: 'nova' } })]));
-    const button = within(row('Draft is ready')).getByRole('button', { name: 'Looks good · closes the task, ends Nova\'s check' });
-    expect(button.getAttribute('title')).toBeNull();
-    fireEvent.click(button);
-    expect(onAction).toHaveBeenCalledWith({ kind: 'review', item: expect.objectContaining({ key: 'r' }) });
+describe('rows have no buttons', () => {
+  it.each(['question', 'review', 'stopped', 'do', 'stalled'] as const)('a %s is one button that opens it', (kind) => {
+    const { onOpen } = show(board([item({ kind, text: 'The row' })]));
+    expect(within(row('The row')).getAllByRole('button')).toHaveLength(1);
+    fireEvent.click(within(row('The row')).getByRole('button'));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ kind }));
   });
 
-  it('reads Looks good on a task with repeating times, and on one without a wake-up', () => {
-    show(board([review({ checkBack: { at: at(20, 9), by: 'nova' }, repeating: true })], [task({ turn: 'review', group: undefined, hasSchedule: true, schedule: { crons: ['0 8 * * 1-5'], at: at(20, 9), by: 'nova' } })]));
-    const button = within(row('Draft is ready')).getByRole('button', { name: 'Looks good' });
-    expect(button.getAttribute('title')).toBe('Approves this run. The task stays open until its schedule ends.');
-    cleanup();
-    show(board([review()]));
-    expect(within(row('Draft is ready')).getByRole('button', { name: 'Looks good' }).getAttribute('title')).toBeNull();
-  });
-});
-
-describe('Got it, and a stalled step', () => {
-  it('offers Got it on a review and a question: it names the wait, the task stays open', () => {
-    const { onAction } = show(board([item({ kind: 'review', text: 'Review: the brief', key: 'r' }), item({ kind: 'question', text: 'Which list?', key: 'q', waitId: 's2' })]));
-    fireEvent.click(within(row('Review: the brief')).getByRole('button', { name: 'Got it' }));
-    expect(onAction).toHaveBeenCalledWith({ kind: 'got_it', item: expect.objectContaining({ waitId: 's1' }) });
-    fireEvent.click(within(row('Which list?')).getByRole('button', { name: 'Got it' }));
-    expect(onAction).toHaveBeenCalledWith({ kind: 'got_it', item: expect.objectContaining({ waitId: 's2' }) });
-    expect(within(row('Review: the brief')).getByRole('button', { name: /Looks good/ })).toBeTruthy();
-  });
-
-  it('offers no Looks good on a review of a task with open steps, and no Got it on a do item', () => {
-    const open = task({ turn: 'review', steps: { covered: true, open: [{ id: 'a', name: 'Delete the legacy service', how: 'working', who: 'nova' }] } });
-    show(board([item({ kind: 'review', text: 'Review: the brief' }), item({ key: 'd', text: 'Sign it' })], [open]));
-    expect(within(row('Review: the brief')).queryByRole('button', { name: /Looks good/ })).toBeNull();
-    expect(within(row('Sign it')).queryByRole('button', { name: 'Got it' })).toBeNull();
-  });
-
-  it('shows a stalled step with Open step and nothing to park', () => {
-    const { onOpen } = show(board([item({ kind: 'stalled', key: 'stall:a@x', title: 'Delete the legacy service', text: 'Step Delete the legacy service stalled: nothing happened on it for 26 h, and nothing will start it.', taskId: 'a', parentId: 'offer', waitId: undefined, sessionId: undefined })]));
-    const r = within(row('Step Delete the legacy service stalled: nothing happened on it for 26 h, and nothing will start it.'));
-    expect(r.getByText('step stalled')).toBeTruthy();
-    expect(r.queryByRole('button', { name: /Park/ })).toBeNull();
-    fireEvent.click(r.getByRole('button', { name: 'Open step' }));
-    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ taskId: 'a' }));
+  it('a result in the FYI fold opens its task (case 13), a parked row its task (case 19)', () => {
+    const done = task({ id: 'check', title: 'morning-check', status: 'resolved', turn: 'done', checkpoint: 'none' });
+    const { onOpen, onOpenTask } = show({ ...board([], [done]), snoozed: [item({ title: 'go-live', until: 'open' })] });
+    for (const b of screen.getAllByRole('button', { name: 'Show' })) fireEvent.click(b);
+    fireEvent.click(screen.getByRole('button', { name: /Morning check · done by nova/ }));
+    expect(onOpenTask).toHaveBeenCalledWith(expect.objectContaining({ id: 'check' }));
+    fireEvent.click(screen.getByRole('button', { name: /Go live/ }));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ until: 'open' }));
+    expect(screen.queryByRole('button', { name: /Bring back/ })).toBeNull();
   });
 });
 

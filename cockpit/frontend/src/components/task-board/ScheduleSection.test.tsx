@@ -28,11 +28,10 @@ function show(t: BoardTask, view: Partial<TaskRecordView> = {}, ok = true, viewe
     return new Response(JSON.stringify({ record: null, runs: [], held: false, running: false, ...view }), { status: 200 });
   }));
   const onAct = vi.fn(async (_task: BoardTask, _action: ScheduleAction) => ok);
-  const onEndSchedule = vi.fn();
   const onAddTime = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><ScheduleSection task={t} now={NOW} viewer={viewer} onAct={onAct} onEndSchedule={onEndSchedule} onAddTime={onAddTime} /></QueryClientProvider>);
-  return { onAct, onEndSchedule, onAddTime, asked };
+  render(<QueryClientProvider client={client}><ScheduleSection task={t} now={NOW} onAct={onAct} onAddTime={onAddTime} /></QueryClientProvider>);
+  return { onAct, onAddTime, asked };
 }
 const section = () => within(screen.getByRole('region', { name: 'Schedule' }));
 
@@ -56,55 +55,6 @@ describe('the schedule section of a task', () => {
     show(task({ schedule: { crons: ['*/20 * * * *'], time_zone: 'Asia/Bangkok' } }));
     expect(section().getByText('*/20 * * * *')).toBeTruthy();
     expect(section().getByText('Times in Asia/Bangkok.')).toBeTruthy();
-  });
-
-  it('shows the wake-up with its reason, and a run whose time has come as due', () => {
-    setTimeZoneForTest('Asia/Bangkok');
-    show(task({ group: 'mission', nextRunAt: at(19, 10, 27), schedule: { at: at(19, 10, 27), why: 'Check whether the supplier answered.', by_session: 's1' } }));
-    expect(section().getByLabelText('Wake-up').textContent).toBe('Wake-up 10:27RescheduleRemoveCheck whether the supplier answered.');
-    expect(section().getByText('Run due since 10:27')).toBeTruthy();
-    expect(section().queryByRole('list', { name: 'Repeating times' })).toBeNull();
-  });
-
-  it('says who the wake-up is for: the agent checks back, or a reminder for the viewer', () => {
-    setTimeZoneForTest('Asia/Bangkok');
-    show(task({ group: 'mission', schedule: { at: at(20, 9), why: 'Did Acme answer?', by: 'nova' } }), {}, true, 'dev-user');
-    expect(section().getByLabelText('Wake-up').textContent).toBe('Nova checks back tomorrow 09:00RescheduleRemoveDid Acme answer?');
-    cleanup();
-    show(task({ group: 'mission', schedule: { at: at(20, 9), why: 'Call the bank', by: 'dev-user' } }), {}, true, 'dev-user');
-    expect(section().getByLabelText('Wake-up').textContent).toBe('Reminder for you tomorrow 09:00RescheduleRemoveCall the bank');
-  });
-
-  it('removes the wake-up at once', async () => {
-    const { onAct } = show(task({ schedule: { at: at(20, 9), by: 'nova' } }), {}, true, 'dev-user');
-    fireEvent.click(section().getByRole('button', { name: 'Remove the wake-up' }));
-    await waitFor(() => expect(onAct).toHaveBeenCalledWith(expect.objectContaining({ id: 'daily' }), { kind: 'remove_wake' }));
-  });
-
-  it('reschedules the wake-up to a date and time read in the user\'s zone, only to a time still to come', async () => {
-    setTimeZoneForTest('Asia/Bangkok');
-    const { onAct } = show(task({ schedule: { at: at(20, 9), by: 'nova' } }), {}, true, 'dev-user');
-    fireEvent.click(section().getByRole('button', { name: 'Reschedule the wake-up' }));
-    const form = within(section().getByRole('group', { name: 'Reschedule the wake-up' }));
-    // It starts at the wake-up's own time, in the user's zone.
-    expect((form.getByLabelText('Date') as HTMLInputElement).value).toBe('2026-11-20');
-    expect((form.getByLabelText('Time') as HTMLInputElement).value).toBe('09:00');
-    expect(form.getByText('Asia/Bangkok')).toBeTruthy();
-    // A time that has passed cannot be saved.
-    fireEvent.change(form.getByLabelText('Date'), { target: { value: '2026-11-18' } });
-    expect((form.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(form.getByLabelText('Date'), { target: { value: '2026-11-23' } });
-    fireEvent.change(form.getByLabelText('Time'), { target: { value: '14:30' } });
-    fireEvent.click(form.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(onAct).toHaveBeenCalledWith(expect.objectContaining({ id: 'daily' }), { kind: 'reschedule_wake', at: '2026-11-23T07:30:00.000Z' }));
-  });
-
-  it('Cancel leaves the wake-up as it is', () => {
-    const { onAct } = show(task({ schedule: { at: at(20, 9), by: 'nova' } }), {}, true, 'dev-user');
-    fireEvent.click(section().getByRole('button', { name: 'Reschedule the wake-up' }));
-    fireEvent.click(within(section().getByRole('group', { name: 'Reschedule the wake-up' })).getByRole('button', { name: 'Cancel' }));
-    expect(section().queryByRole('group', { name: 'Reschedule the wake-up' })).toBeNull();
-    expect(onAct).not.toHaveBeenCalled();
   });
 
   it('removes one of several times at once', async () => {
@@ -132,29 +82,17 @@ describe('the schedule section of a task', () => {
     await waitFor(() => expect(onAct).toHaveBeenCalledTimes(1));
   });
 
-  it('has one Pause, Run now and End for the whole schedule, and Add a time', async () => {
-    const { onAct, onEndSchedule, onAddTime } = show(task());
-    expect(section().queryByRole('button', { name: 'Resume' })).toBeNull();
-    fireEvent.click(section().getByRole('button', { name: 'Pause' }));
-    await waitFor(() => expect(onAct).toHaveBeenLastCalledWith(expect.anything(), { kind: 'pause' }));
-    await waitFor(() => expect((section().getByRole('button', { name: 'Run now' }) as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(section().getByRole('button', { name: 'Run now' }));
-    await waitFor(() => expect(onAct).toHaveBeenLastCalledWith(expect.anything(), { kind: 'run_now' }));
-    fireEvent.click(section().getByRole('button', { name: 'End schedule and close' }));
-    expect(onEndSchedule).toHaveBeenCalledWith(expect.objectContaining({ id: 'daily' }));
+  it('has Add a time; what changes the next look sits at its line, not here', () => {
+    const { onAddTime } = show(task());
+    for (const name of ['Pause', 'Run now', 'End schedule and close']) expect(section().queryByRole('button', { name })).toBeNull();
     fireEvent.click(section().getByRole('button', { name: 'Add a time…' }));
     expect(onAddTime).toHaveBeenCalledWith(expect.objectContaining({ id: 'daily' }));
-    // nothing here can be undone, so nothing offers it
-    expect(section().queryByRole('button', { name: 'Undo' })).toBeNull();
   });
 
-  it('a paused schedule says so and offers Resume; a pause the cockpit made says why', async () => {
-    const { onAct } = show(task({ nextRunAt: null, schedule: { crons: ['0 8 * * 1-5'], paused: true } }));
+  it('a paused schedule says so; a pause the cockpit made says why', async () => {
+    show(task({ nextRunAt: null, schedule: { crons: ['0 8 * * 1-5'], paused: true } }));
     expect(section().getByText('paused')).toBeTruthy();
-    expect(section().getByText('Paused: nothing runs until you resume it.')).toBeTruthy();
-    expect(section().queryByRole('button', { name: 'Pause' })).toBeNull();
-    fireEvent.click(section().getByRole('button', { name: 'Resume' }));
-    await waitFor(() => expect(onAct).toHaveBeenCalledWith(expect.anything(), { kind: 'resume' }));
+    expect(section().getByText('Paused: nothing runs until you resume it at Next look.')).toBeTruthy();
     cleanup();
     show(task({ nextRunAt: null, schedule: { crons: ['0 8 * * 1-5'], paused: true } }), { record: record({ pausedReason: '3 runs in a row failed' }) });
     expect(await screen.findByText('Paused by the cockpit: 3 runs in a row failed')).toBeTruthy();

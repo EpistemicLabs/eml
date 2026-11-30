@@ -67,7 +67,7 @@ export function projectNameOf(board: Pick<Board, 'projects'>, task: BoardTask): 
   return board.projects.find((p) => p.spaceId === task.spaceId && p.id === task.project)?.name ?? (task.project ? readable(task.project) : '');
 }
 
-const needsYou = (t: BoardTask) => t.turn === 'needs_you' || t.turn === 'review';
+const needsYou = (t: BoardTask) => (t.turn === 'needs_you' && !t.place) || t.turn === 'review';
 
 /**
  * The tasks a search finds: every word in the title, the anchor, the project's name or id, or the space. Open

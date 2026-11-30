@@ -73,3 +73,17 @@ describe('the / menu of a runtime without commands', () => {
     expect(screen.queryByRole('button', { name: 'Stop Look' })).toBeNull();
   });
 });
+
+describe('what the empty box says', () => {
+  const box = (running: boolean, placeholder?: string) => {
+    render(<Composer sessionId="s-draft" running={running} placeholder={placeholder} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}} onSend={() => true} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true} onDraft={() => {}} />);
+    return (screen.getByLabelText('Message') as HTMLTextAreaElement).placeholder;
+  };
+  it('is the words it was given, its own without any, and Queue a message while a turn runs', () => {
+    expect(box(false, 'Answer Atlas…')).toBe('Answer Atlas…');
+    cleanup();
+    expect(box(false)).toMatch(/^Message/);
+    cleanup();
+    expect(box(true, 'Answer Atlas…')).toBe('Queue a message…');
+  });
+});

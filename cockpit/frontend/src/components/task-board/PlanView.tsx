@@ -2,7 +2,7 @@
 // split into those nothing moves without the viewer and those an agent covers.
 import { useState } from 'react';
 
-import { type Board, type BoardTask, COVERAGE_META, coverageText, dueLabel, focus, hueOf, NEEDS_OK, projectRows, quietProjects, readable, repeats, resolveFilter, taskName, TURN_META, visibleInPlan } from '@/lib/task-board';
+import { type Board, type BoardTask, COVERAGE_META, coverageText, dueLabel, focus, hueOf, NEEDS_OK, projectRows, quietProjects, readable, repeats, resolveFilter, stateName, taskName, visibleInPlan } from '@/lib/task-board';
 import { ProjectsSection, type PlanSpace } from '@/components/projects/ProjectsSection';
 import type { ProjectActions } from '@/components/projects/useProjectActions';
 import type { ProjectsBySpace } from '@/hooks/useProjectsState';
@@ -149,7 +149,7 @@ function FocusItem({ task, onOpen, chip, side }: { task: BoardTask; onOpen: (tas
 
 function PlanTask({ task, step, viewer, now, onOpen, onClose, onEndSchedule }: { task: BoardTask; step: boolean; viewer: string; now: number; onOpen: (task: BoardTask) => void; onClose: (task: BoardTask) => void; onEndSchedule: (task: BoardTask) => void }) {
   const hue = hueOf(task);
-  const state = task.group === 'nobody' ? 'nobody on it' : task.group === 'asked' ? 'asked you' : task.group === 'parent' ? 'waits for parent' : task.turn ? TURN_META[task.turn].name.toLowerCase() : task.status;
+  const state = task.place ? stateName(task).toLowerCase() : task.group === 'nobody' ? 'nobody on it' : task.group === 'asked' ? 'asked you' : task.group === 'parent' ? 'waits for parent' : task.turn ? stateName(task).toLowerCase() : task.status;
   return (
     // On a phone the title wraps, its chips go under it and Close under those.
     <div className={cn('flex items-center gap-2 rounded-lg border border-transparent pr-2 hover:border-border hover:bg-card max-md:flex-wrap max-md:gap-y-0 max-md:pb-1.5', step && 'ml-6 max-md:ml-4')}>

@@ -32,7 +32,7 @@ export interface SessionChatToolbar {
  */
 export function SessionChat({
   paneId, projectId, sessionId, session, spaceId, toolbar, terminalFallback = null,
-  isActive = true, title = null, composer,
+  isActive = true, title = null, composer, placeholder,
 }: {
   paneId: string;
   projectId: string | null;
@@ -45,6 +45,8 @@ export function SessionChat({
   isActive?: boolean;
   title?: string | null;
   composer?: ReactNode;
+  /** What the session's input says while it is empty and no turn runs; its own words without it. */
+  placeholder?: string;
 }) {
   if (!projectId) return <p className="p-4 text-body text-muted-foreground">This session has no project to open it in.</p>;
   return (
@@ -67,7 +69,7 @@ export function SessionChat({
         />
       ) : sessionId ? (
         // Waits for a turn running in the terminal fallback to end rather than interrupting it.
-        <ChatPane paneId={paneId} projectId={projectId} sessionId={sessionId} session={session} whenIdle isActive={isActive} spaceId={spaceId} composer={composer} />
+        <ChatPane paneId={paneId} projectId={projectId} sessionId={sessionId} session={session} whenIdle isActive={isActive} spaceId={spaceId} composer={composer} placeholder={placeholder} />
       ) : null}
     </div>
   );
