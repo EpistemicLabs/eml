@@ -1,7 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'fs'
-import { join } from 'path'
-import { tmpdir } from 'os'
 import type { ThreadListener, ThreadMessage } from '@engramprotocol/channel-bridge-sdk'
 import { SlackAccount } from '../src/slack-account'
 import { slackChannel } from '../src/index'
@@ -11,11 +8,10 @@ const ROOT = '1764480000.000100'
 const reply = (over: Record<string, unknown> = {}) => ({ ts: '1764480001.000100', thread_ts: ROOT, user: 'U_KIM', text: 'Friday works', ...over })
 
 let slack: FakeSlack
-let dir: string
 let received: ThreadMessage[]
 let stops: (() => void)[]
 
-const account = () => new SlackAccount({ accountId: 'slack-1', spaces: ['atlas'], tokensFile: join(dir, 'tokens.json'), apiBase: slack.url, reconnectMs: 10 })
+const account = () => new SlackAccount({ accountId: 'slack-1', spaces: ['atlas'], userToken: 'xoxp-1', appToken: 'xapp-1', apiBase: slack.url, reconnectMs: 10 })
 function listen(over: Partial<ThreadListener> = {}): void {
   const handle = account().listen({ onConnected: async () => undefined, onMessage: async (m) => { received.push(m) }, ...over })
   stops.push(() => handle.stop())
@@ -27,15 +23,12 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 60))
 beforeEach(async () => {
   slack = new FakeSlack()
   await slack.start()
-  dir = mkdtempSync(join(tmpdir(), 'slack-account-'))
-  writeFileSync(join(dir, 'tokens.json'), JSON.stringify({ userToken: 'xoxp-1', appToken: 'xapp-1' }))
   received = []
   stops = []
 })
 afterEach(async () => {
   for (const stop of stops) stop()
   await slack.stop()
-  rmSync(dir, { recursive: true, force: true })
 })
 
 describe('a pushed message', () => {
@@ -195,16 +188,15 @@ describe('reading a thread', () => {
     slack.fail('users.info', { status: 503 })
     expect(await account().readThread(thread, ROOT)).toMatchObject({ kind: 'unavailable' })
   })
-
-  it('needs both tokens', async () => {
-    writeFileSync(join(dir, 'tokens.json'), JSON.stringify({ userToken: 'xoxb-bot', appToken: 'xapp-1' }))
-    expect(await account().readThread(thread, ROOT)).toMatchObject({ kind: 'unavailable', reason: 'access_revoked' })
-  })
 })
 
 describe('the adapter', () => {
   it('makes an account from an accounts file entry', () => {
-    const config = slackChannel.configSchema.parse({ type: 'slack', accountId: 'slack-1', spaces: ['atlas'], tokensFile: '/x' })
+    const config = slackChannel.configSchema.parse({ type: 'slack', accountId: 'slack-1', spaces: ['atlas'], userToken: 'xoxp-1', appToken: 'xapp-1' })
     expect(slackChannel.createThreads(config, { accountId: 'slack-1', spaces: ['atlas'] })).toMatchObject({ accountId: 'slack-1', spaces: ['atlas'] })
+  })
+
+  it.each([{ userToken: 'xoxb-bot', appToken: 'xapp-1' }, { userToken: 'xoxp-1', appToken: 'xoxp-1' }, { userToken: 'xoxp-1' }])('refuses %j', (tokens) => {
+    expect(slackChannel.configSchema.safeParse({ type: 'slack', ...tokens }).success).toBe(false)
   })
 })

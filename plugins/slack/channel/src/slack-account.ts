@@ -1,11 +1,9 @@
-import { readFileSync } from 'fs'
 import { z } from 'zod'
 import type { ChannelUnavailable, ThreadAccount, ThreadListener, ThreadMessage, ThreadRead, ThreadRef } from '@engramprotocol/channel-bridge-sdk'
 import { SlackApi, unavailable } from './slack-api'
 import { isAnswer, senderKind, slackMessageSchema, slackUserSchema, textOf } from './slack-mapping'
 import type { SlackMessage } from './slack-mapping'
 
-const tokensSchema = z.object({ userToken: z.string().startsWith('xoxp-'), appToken: z.string().startsWith('xapp-') })
 const selfSchema = z.looseObject({ user_id: z.string(), team_id: z.string() })
 const userAnswerSchema = z.looseObject({ user: slackUserSchema })
 const connectionSchema = z.looseObject({ url: z.string().url() })
@@ -24,8 +22,10 @@ const SENDER_MEMORY_MS = 60 * 60_000
 export interface SlackAccountOptions {
   accountId: string
   spaces: readonly string[]
-  /** An owner-only file with the user token and the app token; only read. */
-  tokensFile: string
+  /** Reads messages as the user who installed the app. */
+  userToken: string
+  /** Opens the connection, and can do nothing else. */
+  appToken: string
   apiBase?: string
   reconnectMs?: number
 }
@@ -58,8 +58,7 @@ export class SlackAccount implements ThreadAccount {
       wait = Math.min(wait * 2, MAX_RECONNECT_MS)
     }
     const connect = async (): Promise<void> => {
-      const tokens = this.tokens()
-      const opened = tokens ? await this.api.call('apps.connections.open', tokens.appToken) : unavailable('access_revoked')
+      const opened = await this.api.call('apps.connections.open', this.options.appToken)
       const connection = opened.kind === 'ok' ? connectionSchema.safeParse(opened.body) : null
       if (stopped) return
       if (!connection?.success) return again()
@@ -97,19 +96,17 @@ export class SlackAccount implements ThreadAccount {
   }
 
   async readThread(thread: ThreadRef, after: string): Promise<ThreadRead> {
-    const tokens = this.tokens()
-    if (!tokens) return unavailable('access_revoked')
     const messages: ThreadMessage[] = []
     let cursor = ''
     do {
-      const answer = await this.api.call('conversations.replies', tokens.userToken, { channel: thread.channelId, ts: thread.threadTs, oldest: after, limit: '200', ...(cursor ? { cursor } : {}) })
+      const answer = await this.api.call('conversations.replies', this.options.userToken, { channel: thread.channelId, ts: thread.threadTs, oldest: after, limit: '200', ...(cursor ? { cursor } : {}) })
       if (answer.kind === 'unavailable') return answer
       const page = repliesSchema.safeParse(answer.body)
       if (!page.success) return unavailable('bad_answer')
       for (const message of page.data.messages) {
         // Slack returns the thread's first message with every page, also when it is older than what was asked for.
         if (message.ts <= after || !isAnswer(message)) continue
-        const sender = await this.sender(message, tokens.userToken)
+        const sender = await this.sender(message)
         if ('reason' in sender) return sender
         messages.push({ thread, ts: message.ts, sender, text: textOf(message) })
       }
@@ -123,25 +120,23 @@ export class SlackAccount implements ThreadAccount {
     const channel = z.looseObject({ type: z.literal('message'), channel: z.string() }).safeParse(event)
     const message = slackMessageSchema.safeParse(event)
     if (!channel.success || !message.success || !isAnswer(message.data)) return
-    const tokens = this.tokens()
-    if (!tokens) throw new Error('no tokens')
-    const sender = await this.sender(message.data, tokens.userToken)
+    const sender = await this.sender(message.data)
     if ('reason' in sender) throw new Error(sender.reason)
     await listener.onMessage({ thread: { channelId: channel.data.channel, threadTs: message.data.thread_ts }, ts: message.data.ts, sender, text: textOf(message.data) })
   }
 
-  private async sender(message: SlackMessage, token: string): Promise<Sender | ChannelUnavailable> {
+  private async sender(message: SlackMessage): Promise<Sender | ChannelUnavailable> {
     if (message.user === undefined) return message.bot_id !== undefined ? { kind: 'bot', name: 'a bot' } : { kind: 'unknown', name: 'unknown' }
     const known = this.senders.get(message.user)
     if (known && known.until > Date.now()) return known.sender
     if (!this.self) {
-      const answer = await this.api.call('auth.test', token)
+      const answer = await this.api.call('auth.test', this.options.userToken)
       if (answer.kind === 'unavailable') return answer
       const self = selfSchema.safeParse(answer.body)
       if (!self.success) return unavailable('bad_answer')
       this.self = { userId: self.data.user_id, teamId: self.data.team_id }
     }
-    const answer = await this.api.call('users.info', token, { user: message.user })
+    const answer = await this.api.call('users.info', this.options.userToken, { user: message.user })
     if (answer.kind === 'unavailable') return answer
     const found = userAnswerSchema.safeParse(answer.body)
     if (!found.success) return unavailable('bad_answer')
@@ -149,15 +144,6 @@ export class SlackAccount implements ThreadAccount {
     const sender: Sender = { kind: senderKind(user, this.self), name: user.profile?.real_name || user.name || 'unknown' }
     this.senders.set(message.user, { sender, until: Date.now() + SENDER_MEMORY_MS })
     return sender
-  }
-
-  private tokens(): z.infer<typeof tokensSchema> | null {
-    try {
-      const read = tokensSchema.safeParse(JSON.parse(readFileSync(this.options.tokensFile, 'utf8')))
-      return read.success ? read.data : null
-    } catch {
-      return null
-    }
   }
 }
 
