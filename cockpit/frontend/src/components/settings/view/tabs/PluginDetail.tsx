@@ -25,11 +25,13 @@ import { SignInPicker } from './PluginSpaceCell';
 
 /** The values a gmail sign-in holds for the channel bridge (plugins/gmail/channel). */
 const GMAIL_FIELDS = ['address', 'credentialsFile', 'tokenFile'];
+/** The tokens a slack sign-in holds (plugins/slack/channel): one reads messages, the other opens the connection. */
+const SLACK_FIELDS = ['userToken', 'appToken'];
 
 const partNote = (plugin: PluginView, part: PluginView['parts'][number]) => ({
   pane: 'UI in a pane, next to the sessions',
   mcp: plugin.channel ? 'Tools for your own sessions (a task woken by messages sends through the bridge)' : 'Tools the agent can call',
-  channel: 'Incoming messages wake the matching task; replies leave through the bridge outbox',
+  channel: plugin.channel === 'slack' ? 'An answer in a thread an agent wrote in wakes that thread\'s task' : 'Incoming messages wake the matching task; replies leave through the bridge outbox',
 }[part]);
 
 export default function PluginDetail({ plugin, spaces, connections, onBack }: {
@@ -184,7 +186,7 @@ export default function PluginDetail({ plugin, spaces, connections, onBack }: {
 function AddSignIn({ plugin, another, manual = false }: { plugin: PluginView; another: boolean; manual?: boolean }) {
   const add = useAddConnection();
   const gmail = plugin.channel === 'gmail';
-  const names = gmail ? GMAIL_FIELDS : (plugin.mcp?.settings.filter((s) => s.secret).map((s) => s.name) ?? []);
+  const names = gmail ? GMAIL_FIELDS : plugin.channel === 'slack' ? SLACK_FIELDS : (plugin.mcp?.settings.filter((s) => s.secret).map((s) => s.name) ?? []);
   const [label, setLabel] = useState('');
   const [slug, setSlug] = useState('');
   const [values, setValues] = useState<Record<string, string>>({});

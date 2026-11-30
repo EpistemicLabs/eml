@@ -18,6 +18,13 @@ import { isHeld, type Job, type ReplyChannel, type ReplyMode } from './job.js'
  *        cockpit is down — try again later; a message is never skipped;
  *        refused: no such record, or its task is closed or gone.
  *        The same idempotencyKey within 7 days answers delivered without a second wake.
+ *   POST /v1/tasks/<taskId>/wake  { text, idempotencyKey, sessionId }  → { outcome }
+ *        someone answered in a thread a session of the task wrote in; the task needs no record. delivered: a session
+ *        of the task has it (first the one named, then another, else a new one); retry: it cannot take it now; closed:
+ *        the task is closed; refused: no such task, or no session of it can ever start here. A rejected request (4xx)
+ *        is asked again.
+ *   POST /v1/tasks/closed  { taskIds }  → { closed }
+ *        which of at most 500 tasks are closed; one that does not exist is. 503 while the space's brain does not answer.
  *
  * Every request carries `Authorization: Bearer <token>`, the token of one space
  * (<home>/job-tokens/<brain id>, owner-only), and reaches only that space's jobs.

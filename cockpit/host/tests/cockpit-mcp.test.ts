@@ -81,6 +81,7 @@ beforeAll(async () => {
     callTime: () => ({ now: NOW, zone: 'UTC' }),
     turnWake: async (sessionId, { edit }) => { checks.push([sessionId, edit.kind === 'set' ? edit.when : null]); return { problem: null, saved: null, nextRun: taskHasNextRun } },
     jobs: async (sessionId, input) => { scheduled.push([sessionId, input]); return `Jobs of ${sessionId}: none.` },
+    readThread: async (sessionId) => ({ text: `Answers of ${sessionId}.`, isError: false }),
     directory: (sessionId) => { listed.push(sessionId); return [entry('eml-aaaa', 'Catalogue import'), entry('eml-bbbb', 'Release notes')] },
     addressOf: (sessionId) => `eml-${sessionId}`,
     deliver: async (request) => { delivered.push(request); return 'resumed' },
@@ -213,7 +214,7 @@ describe('cockpit MCP endpoint access', () => {
 })
 
 describe('the tools a terminal session gets', () => {
-  it('lists exactly the four session tools, as the shared definitions describe them, under the server name cockpit', async () => {
+  it('lists exactly the five session tools, as the shared definitions describe them, under the server name cockpit', async () => {
     const { client } = await connect('term-1')
     expect(client.getServerVersion()?.name).toBe('cockpit')
     const { tools } = await client.listTools()
@@ -221,11 +222,12 @@ describe('the tools a terminal session gets', () => {
     expect(tools.map((t) => [t.name, t.description])).toEqual([
       [T.endTurn.name, T.endTurn.description(ZONE)],
       [T.schedule.name, T.schedule.description(ZONE)],
+      [T.threadRead.name, T.threadRead.description()],
       [T.sendMessage.name, T.sendMessage.description()],
       [T.listSessions.name, T.listSessions.description()],
     ])
-    expect(tools.map((t) => t.name)).toEqual(['end_turn', 'schedule', 'send_message', 'list_sessions'])
-    expect(Object.keys(tools[2].inputSchema.properties ?? {})).toEqual(['to', 'text'])
+    expect(tools.map((t) => t.name)).toEqual(['end_turn', 'schedule', 'thread_read', 'send_message', 'list_sessions'])
+    expect(Object.keys(tools[3].inputSchema.properties ?? {})).toEqual(['to', 'text'])
     await client.close()
   })
 
@@ -252,6 +254,12 @@ describe('the tools a terminal session gets', () => {
     expect(stolen.status).toBe(403)
     await one.client.close()
     await two.client.close()
+  })
+
+  it('reads the threads of the calling session\'s task', async () => {
+    const { client } = await connect('term-2')
+    expect((await call(client, 'thread_read', {})).text).toBe('Answers of term-2.')
+    await client.close()
   })
 
   it('hands max_runs on, whatever its value, so the tool can refuse it: a field the schema does not know would be dropped unseen', async () => {

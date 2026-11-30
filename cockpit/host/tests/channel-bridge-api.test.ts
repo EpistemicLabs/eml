@@ -58,6 +58,16 @@ describe('handleBridgeApi', () => {
     expect(seen.at(-1)).toMatchObject({ path: '/v1/outbox/o-1/edit', body: JSON.stringify({ text: 'Changed' }) })
   })
 
+  it('passes a task\'s threads and an unlink through, and an unlink only as a change', async () => {
+    await call('GET', '/api/bridge/tasks/task-1/threads')
+    expect(seen.at(-1)).toMatchObject({ method: 'GET', path: '/v1/tasks/task-1/threads', auth: 'Bearer cockpit-secret' })
+    await call('POST', '/api/bridge/tasks/task-1/threads/unlink', { channelId: 'C1' })
+    expect(seen.at(-1)).toMatchObject({ method: 'POST', path: '/v1/tasks/task-1/threads/unlink', body: JSON.stringify({ channelId: 'C1' }) })
+    const before = seen.length
+    for (const [method, path] of [['GET', '/api/bridge/tasks/task-1/threads/unlink'], ['POST', '/api/bridge/tasks/task-1/answers/read'], ['POST', '/api/bridge/threads/link']] as const) expect((await call(method, path)).status).toBe(404)
+    expect(seen.length).toBe(before)
+  })
+
   it('passes the bridge\'s status on', async () => {
     expect((await call('GET', '/api/bridge/jobs/missing/drafts')).status).toBe(404)
   })

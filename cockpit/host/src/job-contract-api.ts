@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { JOB_TOKENS_DIR } from './paths.js'
 import { CHANNELS, routeOf, type WakeOutcome } from './domain/job-contract.js'
+import type { AnswerWake, AnswerWakeOutcome } from './application/wake-for-answer.js'
 import type { Job, ReplyChannel } from './domain/job.js'
 import type { JobStore } from './job-store.js'
 
@@ -20,6 +21,10 @@ export interface JobContractDeps {
   wake(job: Job, channel: ReplyChannel, text: string, key: string): Promise<WakeOutcome>
   /** The record holds still: its route says paused (application/job-runner.ts held). Without it: what the record itself says. */
   held?(job: Job): boolean
+  /** Someone answered in a thread of a task, which needs no record (application/wake-for-answer.ts); absent: refused. */
+  wakeForAnswer?(wake: AnswerWake): Promise<AnswerWakeOutcome>
+  /** Which of these tasks of the space are closed; rejects while its brain does not answer. */
+  closedTasks?(space: string, taskIds: string[]): Promise<string[]>
   tokensDir?: string
 }
 
@@ -28,6 +33,7 @@ type ReadJson = (req: http.IncomingMessage) => Promise<Record<string, unknown>>
 
 const TOKEN_FILE = /^[0-9a-zA-Z-]+$/
 const MAX_TEXT = 2000
+const MAX_TASKS = 500
 
 /**
  * The spaces the bridge may reach, main first: the local ones. A shared space, or one the host
@@ -137,6 +143,34 @@ export async function handleJobContract(
       return true
     }
     json(res, 200, { outcome: await deps.wake(job, channel, text, key) })
+    return true
+  }
+
+  const answered = url.pathname.match(/^\/v1\/tasks\/([0-9a-f-]{36})\/wake$/)
+  if (answered && method === 'POST' && deps.wakeForAnswer) {
+    const body = await readJson(req)
+    const text = typeof body.text === 'string' ? body.text.trim() : ''
+    const key = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : ''
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
+    if (!text || text.length > MAX_TEXT || !key || key.length > 200 || !sessionId || sessionId.length > 200) {
+      json(res, 400, { error: { code: 'INVALID_WAKE', message: `text (at most ${MAX_TEXT} characters), idempotencyKey and sessionId are required` } })
+      return true
+    }
+    json(res, 200, { outcome: await deps.wakeForAnswer({ space, taskId: answered[1], sessionId, text, key }) })
+    return true
+  }
+  if (url.pathname === '/v1/tasks/closed' && method === 'POST' && deps.closedTasks) {
+    const body = await readJson(req)
+    const ids = Array.isArray(body.taskIds) ? body.taskIds.filter((id): id is string => typeof id === 'string') : []
+    if (ids.length > MAX_TASKS) {
+      json(res, 400, { error: { code: 'TOO_MANY', message: `at most ${MAX_TASKS} taskIds` } })
+      return true
+    }
+    try {
+      json(res, 200, { closed: await deps.closedTasks(space, ids) })
+    } catch {
+      json(res, 503, { error: { code: 'BRAIN_UNAVAILABLE', message: 'The space\'s brain does not answer' } })
+    }
     return true
   }
 

@@ -212,9 +212,9 @@ const SETTLE_MS = 90_000
 // A run's session with no ledger entry this long after its start never will have one.
 const QUEUED_LIMIT_MS = 24 * 60 * 60_000
 // How long a channel event's key keeps the same event from waking the task again.
+export const KEY_MEMORY_MS = 7 * 24 * 60 * 60_000
 // A kept channel message that met an obstacle is tried again after this.
 const PARK_MS = 60_000
-const KEY_MEMORY_MS = 7 * 24 * 60 * 60_000
 /** A wake-up that has been due this long while a session of its task still works is told to the user, once. */
 export const WAKE_WAIT_NOTICE_MS = 60 * 60_000
 /** The journal line when repeating times go because a stored run limit is used up. */

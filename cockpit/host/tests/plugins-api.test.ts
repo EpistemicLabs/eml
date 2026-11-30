@@ -106,7 +106,7 @@ describe('plugin switches', () => {
     const res = await fetch(`${base}/api/plugins`)
     const { plugins } = await res.json()
     expect(Object.fromEntries(plugins.map((p: { id: string; enabled: boolean }) => [p.id, p.enabled]))).toEqual({
-      brain: true, note: true, worktrees: true, repository: false, shell: false, time: false, gmail: false,
+      brain: true, note: true, worktrees: true, repository: false, shell: false, time: false, gmail: false, slack: false,
     })
   })
 
@@ -119,7 +119,7 @@ describe('plugin switches', () => {
   // Switches every plugin on for the tests below.
   it('keeps what the user chose over the default', async () => {
     await patch({ id: 'brain', enabled: false })
-    for (const id of ['note', 'worktrees', 'repository', 'shell', 'time', 'gmail']) await patch({ id, enabled: true })
+    for (const id of ['note', 'worktrees', 'repository', 'shell', 'time', 'gmail', 'slack']) await patch({ id, enabled: true })
     const res = await patch({ id: 'brain', enabled: true })
     expect((await res.json()).plugins.every((p: { enabled: boolean }) => p.enabled)).toBe(true)
   })
