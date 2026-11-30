@@ -168,6 +168,22 @@ export function turnOf(task: TaskFacts, live: LiveFacts, viewer: string, now: nu
   return { turn: 'needs_you', group: 'own' }
 }
 
+/** Where Now shows a task that is the viewer's turn without anyone having asked: nobody started it, or nobody is on it any more. */
+export type Place = 'not_started' | 'nobody'
+
+/**
+ * The place of a task in Needs you that asks nothing: a planned one was never started, an active one has nobody on it
+ * (no agent, no session, no check). Its turn stays needs_you. A task with a wait, a failed run or a parent in the way
+ * has no place: it is where its turn puts it.
+ */
+export function placeOf(task: Pick<TaskFacts, 'status'>, turn: TurnResult | null): Place | undefined {
+  if (turn?.turn !== 'needs_you') return undefined
+  const planned = task.status === 'planned'
+  if (turn.group === 'parent') return planned ? 'not_started' : undefined
+  if (turn.group !== 'own' && turn.group !== 'nobody') return undefined
+  return planned ? 'not_started' : 'nobody'
+}
+
 /** A planned delegated task's turn from the runner's reason not to start it (or none). */
 function runnerTurn(block: RunnerBlock | null): TurnResult {
   if (!block || block.kind === 'other_member') return { turn: 'agent_scheduled', group: 'runner' }

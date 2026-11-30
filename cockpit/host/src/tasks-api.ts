@@ -1,7 +1,7 @@
 import type * as http from 'node:http'
 import { randomUUID } from 'node:crypto'
 import type { TaskBoard } from './application/task-board.js'
-import { NO_PROJECT, SCHEDULE_ON, type CommandInput, type CommandRefusal, type Submitted, type TaskCommands } from './application/task-commands.js'
+import { NO_PROJECT, SCHEDULE_ON, TELL_HOWS, type CommandInput, type CommandRefusal, type Submitted, type TaskCommands } from './application/task-commands.js'
 import type { SplitBrief } from './application/split-brief.js'
 import type { SplitAnswer, SplitSession } from './application/split-session.js'
 import type { SortSession } from './application/sort-session.js'
@@ -125,6 +125,7 @@ const MESSAGES: Record<CommandRefusal, string> = {
   task_working: 'A session of the task is working right now: nothing is started beside it.',
   needs_approval: 'Its channel waits for your OK first.',
   no_project: NO_PROJECT,
+  not_delivered: 'The agent could not be told. Nothing changed.',
   unknown_command: 'No such action to undo.',
   undo_expired: 'Too late to undo: the action already happened.',
 }
@@ -167,7 +168,7 @@ const STATUS: Partial<Record<CommandRefusal, number>> = {
   task_open: 409, superseded: 409, parent_closed: 409, not_owner: 403,
   scheduled: 409, not_scheduled: 409, unknown_time: 409, unknown_wait: 409, schedule_zone: 409, run_open: 409, task_working: 409, needs_approval: 409,
   no_project: 422,
-  no_brain: 503,
+  no_brain: 503, not_delivered: 503,
 }
 
 const RECORD_STATUS: Partial<Record<RecordRefusal, number>> = { unknown_space: 404, unknown_task: 404, no_record: 404, task_closed: 409, no_brain: 503 }
@@ -178,7 +179,7 @@ function answerRecord(json: Json, res: http.ServerResponse, result: RecordAnswer
 }
 
 /** The refusals that pass on their own, so trying again later can help: a brain that does not answer, a run still going, a session at work. */
-const RETRY: ReadonlySet<CommandRefusal> = new Set(['no_brain', 'run_open', 'task_working'])
+const RETRY: ReadonlySet<CommandRefusal> = new Set(['no_brain', 'not_delivered', 'run_open', 'task_working'])
 
 function refuse(json: Json, res: http.ServerResponse, refusal: CommandRefusal, message?: string): void {
   json(res, STATUS[refusal] ?? 400, { error: { code: refusal, message: message ?? MESSAGES[refusal], retry: RETRY.has(refusal) } })
@@ -196,7 +197,7 @@ function answer(json: Json, res: http.ServerResponse, result: Submitted): void {
     ...(c.effects ? { effects: c.effects } : {}),
     ...(c.tookOver ? { sessionId: c.tookOver } : {}),
     // Done: where the agent's wake went (delivered, started, failed), absent when nobody was woken.
-    ...(c.kind === 'done' && c.continued ? { continued: c.continued } : {}),
+    ...((c.kind === 'done' || c.kind === 'tell') && c.continued ? { continued: c.continued } : {}),
   })
 }
 
@@ -400,7 +401,18 @@ export async function handleTasksApi(
     return true
   }
 
-  const task = /^\/api\/v1\/tasks\/([^/]+)\/(hand-over|review|snooze|close|end-schedule|pause-schedule|resume-schedule|run-now|remove-time|remove-wake|reschedule-wake|done|got-it|reopen|follow-up)$/.exec(pathname)
+  // What closing the task would close with it: the page asks which of them stay.
+  const bound = /^\/api\/v1\/tasks\/([^/]+)\/bound$/.exec(pathname)
+  if (bound && method === 'GET') {
+    const spaceId = str(new URL(req.url ?? '', 'http://host').searchParams.get('spaceId'))
+    if (!spaceId) { json(res, 400, { error: { code: 'invalid', message: 'Name the spaceId.', retry: false } }); return true }
+    const items = await deps.commands.bound(spaceId, decodeURIComponent(bound[1]))
+    if (items) json(res, 200, { items })
+    else refuse(json, res, 'no_brain')
+    return true
+  }
+
+  const task = /^\/api\/v1\/tasks\/([^/]+)\/(hand-over|review|approve|snooze|close|end-schedule|pause-schedule|resume-schedule|run-now|remove-time|remove-wake|reschedule-wake|done|got-it|tell|take|add-step|reopen|follow-up)$/.exec(pathname)
   if (task && method === 'POST') {
     const body = await readJson(req)
     const base = { opId: str(body.opId) ?? randomUUID(), spaceId: str(body.spaceId) ?? '' }
@@ -415,11 +427,14 @@ export async function handleTasksApi(
         // One time (at) becomes the task's wake-up, a repeat rule (cron) one of its repeating times (domain/hand-over.ts).
         const spec = readScheduleSpec(body.schedule, deps.now?.() ?? Date.now(), JOB_LIMITS)
         if (spec && 'error' in spec) { refuse(json, res, 'invalid', `schedule: ${spec.error}`); return true }
-        input = { ...base, kind: 'hand_over', taskId, handOver: { mode, delegate, checkpoint: str(body.checkpoint), schedule: spec, desk: str(body.desk), ...(body.fresh === true ? { fresh: true } : {}) } }
-      } else if (verb === 'review' || verb === 'close') {
-        input = { ...base, kind: verb, taskId }
-      } else if (verb === 'end-schedule') {
-        input = { ...base, kind: 'end_schedule', taskId }
+        input = { ...base, kind: 'hand_over', taskId, handOver: { mode, delegate, checkpoint: str(body.checkpoint), schedule: spec, desk: str(body.desk), ...(body.fresh === true ? { fresh: true } : {}), ...(str(body.goal) ? { goal: str(body.goal) } : {}), ...(str(body.name) ? { name: str(body.name)!.slice(0, 80) } : {}) } }
+      } else if (verb === 'review' || verb === 'approve' || verb === 'close' || verb === 'end-schedule') {
+        // keep: the bound decisions and notes that stay valid, a list of ids. Anything else is not a choice the owner made.
+        if (body.keep !== undefined && !(Array.isArray(body.keep) && body.keep.every((id) => typeof id === 'string'))) { refuse(json, res, 'invalid', 'keep is a list of ids'); return true }
+        const keep = body.keep === undefined ? {} : { keep: body.keep as string[] }
+        if (verb === 'end-schedule') input = { ...base, kind: 'end_schedule', taskId, ...keep }
+        else if (verb === 'close') input = { ...base, kind: 'close', taskId, ...keep, ...(body.endSchedule === true ? { endSchedule: true } : {}) }
+        else input = { ...base, kind: 'review', taskId, ...keep, ...(verb === 'approve' ? { keepCheck: true } : {}) }
       } else if (verb === 'pause-schedule' || verb === 'resume-schedule' || verb === 'run-now') {
         input = { ...base, kind: verb === 'pause-schedule' ? 'pause_schedule' : verb === 'resume-schedule' ? 'resume_schedule' : 'run_now', taskId }
       } else if (verb === 'remove-time') {
@@ -440,6 +455,14 @@ export async function handleTasksApi(
         const waitId = str(body.waitId)
         if (!waitId) { refuse(json, res, 'invalid', 'waitId is required: the ask you saw'); return true }
         input = { ...base, kind: 'got_it', taskId, waitId }
+      } else if (verb === 'tell') {
+        const how = TELL_HOWS.find((h) => h === body.how)
+        if (!how) { refuse(json, res, 'invalid', `how is one of ${TELL_HOWS.join(', ')}`); return true }
+        input = { ...base, kind: 'tell', taskId, tell: how, ...(str(body.waitId) ? { waitId: str(body.waitId) } : {}), ...(typeof body.message === 'string' ? { message: body.message } : {}) }
+      } else if (verb === 'take') {
+        input = { ...base, kind: 'take', taskId }
+      } else if (verb === 'add-step') {
+        input = { ...base, kind: 'add_step', taskId, ...(str(body.title) ? { title: str(body.title) } : {}) }
       } else if (verb === 'reopen') {
         const reason = str(body.reason)?.trim().slice(0, 500)
         const message = typeof body.message === 'string' ? body.message : undefined

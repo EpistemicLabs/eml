@@ -1145,6 +1145,20 @@ async function main() {
       const started = await startOnTask({ spaceId, taskId, prompt })
       return started.ok ? started.sessionId : null
     },
+    // What the owner said on a task without an open session: a session beside it, no pane (as a goal check starts).
+    startBeside: async (spaceId, taskId, prompt, sessionId) => {
+      const space = spaces.get(spaceId)
+      if (!space) return 'its space is gone'
+      if (ledger.has(sessionId) || spawns.list().some((r) => r.id === sessionId)) return null
+      const task = await taskBrain(space)?.get(`/engram/${encodeURIComponent(taskId)}`).catch(() => null) as { title?: string | null; scope?: string } | null | undefined
+      if (!task) return 'the task cannot be read'
+      if (!task.scope?.startsWith('project.')) return 'the task has no project to run in'
+      const projectId = projectIdForBrain(task.scope.slice('project.'.length))
+      const problem = ensureTaskProject(space, projectId)
+      if (problem) return problem
+      const request = spawns.add({ id: sessionId, projectId, prompt, title: (task.title ?? taskId).slice(0, 60), fromSessionId: null, origin: 'runner', taskId, ...(space.main ? {} : { spaceId: space.id }) })
+      return request.id === sessionId ? null : 'a session is starting on it already'
+    },
     // End schedule: the task's record here ends with its schedule (application/end-task-record.ts).
     endRecord: (_spaceId, taskId) => endTaskRecord(jobStore, taskId, Date.now(), onGrantEnd),
     // A scheduled hand-over is an explicit act here: this cockpit keeps the task's record from now on.

@@ -1,4 +1,5 @@
 import * as fs from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
 import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { BrainSpace } from '../brain-space.js'
@@ -6,8 +7,8 @@ import { planHandOver, planUndo, type HandOverRefusal, type HandOverRequest, typ
 import type { RunNowRefusal } from '../domain/job.js'
 import { clearWake, hasSchedule, removeCron, scheduleOf, scheduleText, setPaused, setWake } from '../domain/task-schedule.js'
 import { editTaskSchedule } from './task-schedule-write.js'
-import type { Snooze } from '../domain/inbox.js'
-import type { WaitingOn } from '../domain/task-turn.js'
+import { isStallKey, type Snooze } from '../domain/inbox.js'
+import { waitKind, type WaitingOn } from '../domain/task-turn.js'
 import type { DelegationFields, ScheduleFields } from '../domain/delegation.js'
 import { isWaitOf, waitsOf, type Wait } from '../domain/task-waits.js'
 import { ownerOf, ownersFor } from '../domain/task-owner.js'
@@ -35,7 +36,7 @@ import { reviewsOn, SNOOZED_OPEN, waitsBody, withoutWaits, type WaitRef } from '
  * refused, and End schedule clears its schedule and closes it. A task with a wake-up alone (an agent's check-back, a
  * reminder) closes like any other: Looks good and Close close it and end the wake-up with it, and the journal says so.
  *
- * Got it on a review or a question: the owner saw it. The wait goes and the journal says "<owner> got it: <what>";
+ * Got it on a review, a question or a do wait: the owner saw it. The wait goes and the journal says "<owner> got it: <what>";
  * the task is not closed and no agent is woken: it falls back to where its other facts put it (waiting on its steps,
  * its check-back, nobody on it). It acts at once, like Done.
  *
@@ -48,26 +49,41 @@ import { reviewsOn, SNOOZED_OPEN, waitsBody, withoutWaits, type WaitRef } from '
  * the whole schedule, Run now, and Remove for one repeating time. They are the owner's, act at once and have no undo
  * window: Resume undoes a pause, and a removed time is set again by handing the task over with it.
  *
+ * Approve (a review with `keepCheck`) never ends a check: a task with a wake-up stays open, its reviews are
+ * answered, and only a task with nothing coming closes. Plain review stays what Close as done is: it closes the task and
+ * ends the wake-up. `keep` names the bound decisions and notes that stay valid; without it a task that has any is
+ * refused (bound_items) and the page asks. One bound meanwhile stays.
+ *
+ * Tell: what the owner says to the task's agent from the panel. You decide answers an open question, Try again sends a
+ * stopped agent on, a message goes to a task without an open session and starts one, without a delegate. The agent gets
+ * it first and the asks it answers come off after, so an agent that cannot be reached leaves the task as it was.
+ *
+ * Take it makes the viewer the owner of a task nobody owns; Add step makes a planned step of the task, theirs.
+ *
  * Nothing fires on a closed task (application/job-runner.ts): a run that was due when its task closed is skipped.
  */
 
 export const UNDO_WINDOW_MS = 8000
 /** The journal line of a run the owner approved. */
 export const RUN_REVIEWED = 'Run reviewed by the owner: looks good.'
+/** The journal line of a result the owner approved on a task whose check is still to come. */
+export const APPROVED_CHECK_STAYS = 'Result approved by the owner; the check still to come stays.'
 /** What refuses Close on a task with repeating times, at the click and when it got them inside the undo window. */
 export const SCHEDULE_ON = 'Its repeating times are still on: use End schedule and close.'
+/** The most bound decisions and notes the page asks about. */
+const BOUND_LIMIT = 100
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000
 /** Work on it now whose session never opened (the page failed): the agent is released after this. */
 export const TOGETHER_GRACE_MS = 10 * 60 * 1000
 
 /** 'split' and 'sort' are a session's, not the board's: application/split-session.ts and sort-session.ts carry them out. */
-export type CommandKind = 'hand_over' | 'review' | 'snooze' | 'close' | 'end_schedule' | 'pause_schedule' | 'resume_schedule' | 'run_now' | 'remove_time' | 'remove_wake' | 'reschedule_wake' | 'done' | 'got_it' | 'reopen' | 'follow_up' | 'split' | 'sort'
+export type CommandKind = 'hand_over' | 'review' | 'snooze' | 'close' | 'end_schedule' | 'pause_schedule' | 'resume_schedule' | 'run_now' | 'remove_time' | 'remove_wake' | 'reschedule_wake' | 'done' | 'got_it' | 'tell' | 'take' | 'add_step' | 'reopen' | 'follow_up' | 'split' | 'sort'
 
 /** The schedule's controls on the task: they act at once, without an undo window. */
 const SCHEDULE_CONTROLS: readonly CommandKind[] = ['pause_schedule', 'resume_schedule', 'run_now', 'remove_time', 'remove_wake', 'reschedule_wake']
 
-/** What acts at once and has no undo window: the schedule's controls, Done and Got it. */
-const AT_ONCE: readonly CommandKind[] = [...SCHEDULE_CONTROLS, 'done', 'got_it']
+/** What acts at once and has no undo window: the schedule's controls, Done, Got it, what the owner tells the agent, Take it and Add step. */
+const AT_ONCE: readonly CommandKind[] = [...SCHEDULE_CONTROLS, 'done', 'got_it', 'tell', 'take', 'add_step']
 
 /** The longest message a closed task's chat takes for Send or As follow-up. */
 export const MESSAGE_MAX = 20_000
@@ -84,6 +100,16 @@ export interface CommandInput {
   reason?: string
   /** Reopen from the task's chat: the message its newest session gets once the task is open. Follow-up: its brief. */
   message?: string
+  /** A review: Approve, which keeps a coming check (the task then stays open). Without it the review closes the task. */
+  keepCheck?: boolean
+  /** A review, Close, End schedule: the bound decisions and notes that stay valid ([]: none). Left out: refused when there are any. */
+  keep?: string[]
+  /** Close: end the task's repeating times with it (Not needed on a routine). */
+  endSchedule?: boolean
+  /** Tell: what the owner says. A message carries `message`, the others `waitId`. */
+  tell?: TellHow
+  /** Add step: its name. */
+  title?: string
   /** Remove one repeating time: its cron text, as the task's schedule lists it. */
   cron?: string
   /** Reschedule the wake-up: its new time (an instant, ISO). */
@@ -91,6 +117,10 @@ export interface CommandInput {
   /** Done: the id of the do wait the owner did (the Inbox item's waitId). Got it: the review or question they saw. Snooze: the wait to park (none: by the key). */
   waitId?: string
 }
+
+/** You decide on an open question, Try again on a stopped agent, or a message on a task without an open session. */
+export type TellHow = 'decide' | 'again' | 'message'
+export const TELL_HOWS: readonly TellHow[] = ['decide', 'again', 'message']
 
 /** Done: the do wait as it was when the owner chose Done, and whether the task names an agent to wake. */
 export interface DoneWait {
@@ -153,6 +183,14 @@ export interface TaskCommand extends CommandInput {
   continued?: { sessionId: string | null; how: 'delivered' | 'started' | 'failed' }
   /** Done: the wait it takes off, and whether this command took it off (a retry after a crash wakes the agent then). */
   done?: { wait: DoneWait; removed?: boolean }
+  /** A stalled step put off: what it was put off until before, for Undo. */
+  snoozedBefore?: Snooze
+  /** A close with `keep`: what was bound when the owner chose. */
+  askedAbout?: string[]
+  /** Tell: the waits it answers as they stood, the text for the agent, and the id a session it starts gets. */
+  telling?: { waits: WaitRef[]; text: string; said: string; sessionId?: string; startId: string }
+  /** Add step: the step it made. */
+  step?: { taskId: string }
   /** The task a follow-up made, and whether it is linked to the one it follows (a retry skips what is done). */
   followUp?: { taskId: string; linked?: boolean; journaled?: boolean }
   error?: string
@@ -184,6 +222,8 @@ export type CommandRefusal =
   | 'needs_approval'
   /** Run now: a new session would have to start, and the task has no project to run in. */
   | 'no_project'
+  /** Tell: no session could be given the owner's words, nor started with them. The task is as it was. */
+  | 'not_delivered'
   | 'unknown_command'
   | 'undo_expired'
 
@@ -301,6 +341,11 @@ export interface TaskCommandsDeps {
   /** Start a session of the owner's own on the task with this prompt (a task without a session to wake). */
   startOnTask?(spaceId: string, taskId: string, prompt: string): Promise<string | null>
   /**
+   * Start a session of the space's agent beside the task, with no pane and no delegate, under this session id; why it
+   * could not, or null. The same id again starts nothing twice.
+   */
+  startBeside?(spaceId: string, taskId: string, prompt: string, sessionId: string): Promise<string | null>
+  /**
    * End schedule cleared the task's schedule: what this cockpit keeps for it (domain/job.ts: its channel triggers,
    * lent tools, a run that waits to start) ends too. Safe to call again.
    */
@@ -347,6 +392,39 @@ const asHandOverTask = (t: BrainTask): HandOverTask => ({
   ...(t.properties?.schedule ? { schedule: t.properties.schedule } : {}),
   ...(t.properties?.goal ? { goal: t.properties.goal } : {}),
 })
+
+/** A step's name as display_title holds it. */
+const STEP_TITLE_MAX = 80
+/** A step's anchor from its name: kebab, "step" when nothing of it is left. */
+const slugOf = (title: string) => title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'step'
+
+/**
+ * What a tell answers and says: the waits as they stand, the text for the agent and the journal line; null when the ask
+ * it names is not open. A message answers every open ask on the viewer, since no session is left to answer singly.
+ */
+export function planTell(how: TellHow, waits: readonly Wait[], facts: { viewer?: string; waitId?: string; message?: string }): Omit<NonNullable<TaskCommand['telling']>, 'startId'> | null {
+  const mine = waits.filter((w) => (!facts.viewer || w.who === facts.viewer) && waitKind(w) !== 'outside')
+  const who = facts.viewer ?? 'The owner'
+  const refs = (list: readonly Wait[]) => list.map((w) => ({ id: w.id, ...(w.since ? { since: w.since } : {}) }))
+  if (how === 'message') {
+    const asks = mine.filter((w) => w.why?.trim()).map((w) => `- ${waitKind(w)}: ${w.why!.trim()}`)
+    return {
+      waits: refs(mine),
+      said: `${who} wrote: ${facts.message}`,
+      text: [`${who}, who you work for, wrote on this task:`, facts.message!, ...(asks.length > 0 ? [`Open on it until now:\n${asks.join('\n')}`] : [])].join('\n\n'),
+    }
+  }
+  const wait = mine.find((w) => w.id === facts.waitId && (how === 'decide' ? waitKind(w) === 'question' || waitKind(w) === 'go' : waitKind(w) === 'stopped'))
+  if (!wait) return null
+  const what = wait.why?.trim() || (how === 'decide' ? 'the question' : 'no reason given')
+  return {
+    waits: refs([wait]),
+    ...(wait.session_id ? { sessionId: wait.session_id } : {}),
+    ...(how === 'decide'
+      ? { said: `${who} left the decision to the agent: ${what}`, text: `${who} says: you decide. Your question was: "${what}". Use your own judgement, say what you chose and why, and go on.` }
+      : { said: `${who} said: try again. It had stopped: ${what}`, text: `${who} says: try again. The work had stopped: "${what}". See what failed and go on.` }),
+  }
+}
 
 /** A snooze's until that brings a parked wait back now. */
 export const UNPARK = 'now'
@@ -504,15 +582,32 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
     return { patch: { schedule: null }, said: ` The wake-up for ${wake.at}${wake.by ? ` (${wake.by} checks back)` : ''} ends with it.` }
   }
 
+  /** The decisions and notes bound to the task: they close with it, except those the owner keeps. */
+  const boundOn = async (brain: Pick<EmlApi, 'get'>, taskId: string): Promise<ReopenItem[]> => {
+    const listed = await brain.get('/list', { task_id: taskId, binding: 'task', status: 'active', limit: BOUND_LIMIT }) as { engrams?: Array<{ id: string; type?: string; title?: string | null }> } | null
+    return (listed?.engrams ?? []).map((e) => ({ id: e.id, type: e.type ?? 'note', title: e.title ?? null }))
+  }
+
+  /**
+   * The close's `keep`: what the owner kept, as far as it is still bound, and what got bound after they chose (it was
+   * not asked about, so it stays). Nothing when nothing is bound. An older command without `keep` sends none.
+   */
+  const keepOf = async (brain: Pick<EmlApi, 'get'>, command: TaskCommand): Promise<Record<string, unknown>> => {
+    if (command.keep === undefined) return {}
+    const bound = await boundOn(brain, command.taskId!)
+    if (bound.length === 0) return {}
+    const asked = new Set(command.askedAbout ?? [])
+    return { keep: bound.map((b) => b.id).filter((id) => command.keep!.includes(id) || !asked.has(id)) }
+  }
+
   /** Why a task cannot be closed from the board: it has open steps, or decisions and notes bound to it; null when it can. */
-  const closeRefusal = async (brain: Pick<EmlApi, 'get'>, task: BrainTaskWithRelations): Promise<{ ok: false; refusal: CommandRefusal; message: string } | null> => {
+  const closeRefusal = async (brain: Pick<EmlApi, 'get'>, task: BrainTaskWithRelations, keep?: string[]): Promise<{ ok: false; refusal: CommandRefusal; message: string } | null> => {
     const steps = (task.relations ?? []).filter((r) => r.relation === 'part_of' && r.target_id === task.id).map((r) => r.source_id)
     for (const id of steps) {
       const step = await taskOf(brain, id)
       if (step && OPEN.has(step.status)) return { ok: false, refusal: 'open_steps', message: 'This task still has open steps: close or move them first.' }
     }
-    const bound = await brain.get('/list', { task_id: task.id, binding: 'task', status: 'active', limit: 1 }).catch(() => null) as { engrams?: unknown[] } | null
-    if ((bound?.engrams ?? []).length > 0) return { ok: false, refusal: 'bound_items', message: 'Decisions or notes are bound to this task: close it in the chat, which asks which of them stay.' }
+    if (keep === undefined && (await boundOn(brain, task.id).catch(() => [])).length > 0) return { ok: false, refusal: 'bound_items', message: 'Decisions or notes are bound to this task: close it in the chat, which asks which of them stay.' }
     return null
   }
 
@@ -554,6 +649,10 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
     return run
   }
 
+  /** A close with `keep`: what it was asked about, kept on the command. */
+  const asking = async (brain: Pick<EmlApi, 'get'>, input: CommandInput): Promise<{ askedAbout?: string[] }> =>
+    input.keep === undefined ? {} : { askedAbout: (await boundOn(brain, input.taskId!).catch(() => [])).map((b) => b.id) }
+
   const submit = (input: CommandInput): Promise<Submitted> => once(input.opId, () => submitOnce(input))
 
   const submitOnce = async (input: CommandInput): Promise<Submitted> => {
@@ -564,6 +663,12 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       const brain = space ? deps.brain(space) : null
       return brain ? runDone(brain, existing) : { ok: false, refusal: 'no_brain' }
     }
+    if (existing?.kind === 'tell' && existing.state === 'pending') {
+      const space = deps.space(existing.spaceId)
+      const brain = space ? deps.brain(space) : null
+      return brain ? runTell(brain, existing, existing.taskId!) : { ok: false, refusal: 'no_brain' }
+    }
+    if (existing?.kind === 'tell' && existing.state === 'failed') return { ok: false, refusal: 'not_delivered', message: `The agent could not be told: ${existing.error}. Nothing changed.` }
     if (existing) return { ok: true, command: existing }
     const space = deps.space(input.spaceId)
     if (!space) return { ok: false, refusal: 'unknown_space' }
@@ -599,12 +704,14 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       // A routine stays open: the review approves that run, so what would stop a close does not stop it. A wake-up alone
       // ends with the task.
       if (isRoutine(task)) return { ok: true, command: save({ ...base, runOnly: true, approves }) }
+      // Approve with a check coming: the check stays, so the task stays open.
+      if (input.keepCheck && scheduleOf(task)?.at) return { ok: true, command: save({ ...base, runOnly: true, approves }) }
       // What would refuse the close refuses Looks good at the click, as Close does: not after the undo window, when the
       // board already showed it done.
       const withRelations = await brain.get(`/engram/${input.taskId}`, { with_relations: 'true' }).catch(() => null) as BrainTaskWithRelations | null
-      const refused = await closeRefusal(brain, withRelations ?? task)
+      const refused = await closeRefusal(brain, withRelations ?? task, input.keep)
       if (refused) return refused
-      return { ok: true, command: save({ ...base, approves }) }
+      return { ok: true, command: save({ ...base, approves, ...(await asking(brain, input)) }) }
     }
 
     if (input.kind === 'snooze') {
@@ -613,6 +720,14 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       const snooze = input.snooze
       // until "now" brings a parked wait back (the Inbox's "Bring back now").
       if (!snooze || (snooze.until !== SNOOZED_OPEN && snooze.until !== UNPARK && !Number.isFinite(Date.parse(snooze.until)))) return { ok: false, refusal: 'invalid' }
+      // A stalled step has no wait to park: it is put off here, on this cockpit, and only until a date.
+      if (isStallKey(snooze.key)) {
+        if (snooze.until === SNOOZED_OPEN) return { ok: false, refusal: 'invalid', message: 'A stalled step is put off until a date.' }
+        const before = deps.store.snoozes(now).find((s) => s.key === snooze.key)
+        const others = deps.store.snoozes(now).filter((s) => s.key !== snooze.key)
+        deps.store.setSnoozes(snooze.until === UNPARK ? others : [...others, { key: snooze.key, until: snooze.until }])
+        return { ok: true, command: save({ ...base, state: 'applied', ...(before ? { snoozedBefore: before } : {}) }) }
+      }
       const target = parkTarget(snooze.key)
       if (!target) return { ok: false, refusal: 'invalid' }
       const parked = await park(brain, target, input.waitId, snooze.until === UNPARK ? null : snooze.until)
@@ -629,10 +744,14 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       if (!task) return { ok: false, refusal: 'unknown_task' }
       if (task.status !== 'planned' && task.status !== 'active') return { ok: false, refusal: 'task_closed' }
       // Closing it would leave its repeating times on a closed task; a wake-up alone ends with it.
-      if (isRoutine(task)) return { ok: false, refusal: 'scheduled', message: SCHEDULE_ON }
-      const refused = await closeRefusal(brain, task)
+      if (isRoutine(task)) {
+        if (!input.endSchedule) return { ok: false, refusal: 'scheduled', message: SCHEDULE_ON }
+        const notOwner = ownerRefusal(task, 'end its schedule')
+        if (notOwner) return notOwner
+      }
+      const refused = await closeRefusal(brain, task, input.keep)
       if (refused) return refused
-      return { ok: true, command: save(base) }
+      return { ok: true, command: save({ ...base, ...(await asking(brain, input)) }) }
     }
 
     if (input.kind === 'end_schedule') {
@@ -644,9 +763,9 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       if (notOwner) return notOwner
       // Without a schedule its owner is sent on to Close, not stuck.
       if (!isScheduled(task)) return { ok: false, refusal: 'not_scheduled', message: 'It has no schedule to end: close it instead.' }
-      const refused = await closeRefusal(brain, task)
+      const refused = await closeRefusal(brain, task, input.keep)
       if (refused) return refused
-      return { ok: true, command: save(base) }
+      return { ok: true, command: save({ ...base, ...(await asking(brain, input)) }) }
     }
 
     if (input.kind === 'done') {
@@ -669,7 +788,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       const task = await taskOf(brain, input.taskId)
       if (!task) return { ok: false, refusal: 'unknown_task' }
       if (!OPEN.has(task.status)) return { ok: false, refusal: 'task_closed' }
-      const seen = (w: { id: string; who: string; kind?: string }) => w.id === input.waitId && (!deps.viewer || w.who === deps.viewer) && (w.kind === 'review' || w.kind === 'question' || w.kind === undefined)
+      const seen = (w: { id: string; who: string; kind?: string }) => w.id === input.waitId && (!deps.viewer || w.who === deps.viewer) && waitKind(w) !== 'stopped' && waitKind(w) !== 'outside'
       const wait = waitsOf(task.properties).find(seen)
       if (!wait) return { ok: false, refusal: 'unknown_wait', message: 'That ask is not open on the task any more.' }
       const said = `${wait.who} got it: ${wait.why?.trim().replace(/\.$/, '') || 'the ask'}.`
@@ -685,6 +804,45 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         return { ok: false, refusal: 'no_brain', message: `The task could not be written (${(err as Error).message}); try again.` }
       }
       return { ok: true, command: save({ ...base, undoUntil: base.createdAt, state: 'applied' }) }
+    }
+
+    if (input.kind === 'tell') {
+      const message = input.message?.trim()
+      if (!input.taskId || !input.tell || !TELL_HOWS.includes(input.tell)) return { ok: false, refusal: 'invalid' }
+      if (input.tell === 'message' && (!message || message.length > MESSAGE_MAX)) return { ok: false, refusal: 'invalid', message: MESSAGE_RULE }
+      const task = await taskOf(brain, input.taskId)
+      if (!task) return { ok: false, refusal: 'unknown_task' }
+      if (!OPEN.has(task.status)) return { ok: false, refusal: 'task_closed' }
+      const planned = planTell(input.tell, waitsOf(task.properties), { viewer: deps.viewer, waitId: input.waitId, message })
+      if (!planned) return { ok: false, refusal: 'unknown_wait', message: 'That ask is not open on the task any more.' }
+      return runTell(brain, save({ ...base, undoUntil: base.createdAt, telling: { ...planned, startId: randomUUID() } }), nameOf(task))
+    }
+
+    if (input.kind === 'take') {
+      if (!input.taskId || !deps.viewer) return { ok: false, refusal: 'invalid' }
+      const task = await taskOf(brain, input.taskId)
+      if (!task) return { ok: false, refusal: 'unknown_task' }
+      if (!OPEN.has(task.status)) return { ok: false, refusal: 'task_closed' }
+      const owner = task.properties?.assignee_ids?.[0]
+      if (owner && owner !== deps.viewer) return { ok: false, refusal: 'not_owner', message: `${owner} owns it already.` }
+      if (!owner) await track(brain, task.id, { assignee_ids: [deps.viewer] }, `${deps.viewer} took it: they own the task now.`)
+      return { ok: true, command: save({ ...base, undoUntil: base.createdAt, state: 'applied' }) }
+    }
+
+    if (input.kind === 'add_step') {
+      const title = input.title?.trim()
+      if (!input.taskId || !title || title.length > STEP_TITLE_MAX) return { ok: false, refusal: 'invalid', message: `Name the step in at most ${STEP_TITLE_MAX} characters.` }
+      const task = await taskOf(brain, input.taskId)
+      if (!task) return { ok: false, refusal: 'unknown_task' }
+      if (!OPEN.has(task.status)) return { ok: false, refusal: 'task_closed' }
+      const owners = ownersFor(task, deps.viewer ?? ownerOf(task) ?? '')
+      const made = await brain.post('/engram/task', {
+        title: slugOf(title), display_title: title, content: title, scope: task.scope, status: 'planned', parent_id: task.id, assignee_ids: owners,
+      }) as { id: string }
+      // The step is there: a journal line that cannot be written does not undo it.
+      await track(brain, task.id, {}, `The owner added the step "${title}" (${made.id}).`)
+        .catch((err: Error) => deps.log(`[commands] ${input.opId.slice(0, 8)} add step: its journal line failed: ${err.message}`))
+      return { ok: true, command: save({ ...base, undoUntil: base.createdAt, state: 'applied', step: { taskId: made.id } }) }
     }
 
     if (SCHEDULE_CONTROLS.includes(input.kind)) {
@@ -826,6 +984,55 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
     return save({ ...current, state: 'applied', continued })
   }
 
+  /**
+   * A tell carried out: the agent gets the text (the session that asked, else the task's own, as long as it is open; else a
+   * new session started with it), and only then the asks it answers come off. What is done is recorded, so a retry or the
+   * tick after a crash goes on where it stopped.
+   */
+  const runTell = async (brain: Pick<EmlApi, 'get' | 'post'>, command: TaskCommand, name: string): Promise<Submitted> => {
+    const telling = command.telling!
+    let current = command
+    try {
+      if (!current.continued) {
+        const open = [telling.sessionId, deps.ownSession?.(current.taskId!) ?? undefined]
+          .filter((id): id is string => Boolean(id) && deps.sessionOpen?.(id!) !== false)
+        let continued: TaskCommand['continued']
+        for (const id of [...new Set(open)]) {
+          if (!await deps.deliver?.(id, telling.text).catch(() => false)) continue
+          continued = { sessionId: id, how: 'delivered' }
+          break
+        }
+        if (!continued) {
+          const prompt = `${telling.text}\n\nThis is task ${current.taskId} ("${name}"). Read it and its journal first (eml_get); no session was open on it. The task has no new delegate: you work on it with its owner.`
+          const problem = deps.startBeside ? await deps.startBeside(current.spaceId, current.taskId!, prompt, telling.startId) : 'no session can be started here'
+          if (problem) {
+            save({ ...current, state: 'failed', error: problem })
+            deps.log(`[commands] ${current.opId.slice(0, 8)} tell reached no session: ${problem}`)
+            return { ok: false, refusal: 'not_delivered', message: `The agent could not be told: ${problem}. Nothing changed.` }
+          }
+          continued = { sessionId: telling.startId, how: 'started' }
+        }
+        current = save({ ...current, continued })
+      }
+      await trackWaits(brain, current.taskId!, (fresh) => {
+        if (!OPEN.has(fresh.status)) return null
+        const waits = waitsOf(fresh.properties)
+        const left = withoutWaits(waits, telling.waits)
+        // The session's own answer may have taken them off already: the words stay in the journal all the same.
+        const written = journaledSince(fresh as { entries?: Array<{ kind?: string; at?: string; text?: string | null }> }, telling.said, current.createdAt)
+        if (left.length === waits.length && written) return null
+        return { ...(left.length === waits.length ? {} : waitsBody(left)), text: telling.said }
+      })
+      deps.log(`[commands] ${current.opId.slice(0, 8)} tell ${current.tell}: task ${current.taskId!.slice(0, 8)} (${current.continued!.how})`)
+      return { ok: true, command: save({ ...current, state: 'applied' }) }
+    } catch (err) {
+      deps.log(`[commands] ${current.opId.slice(0, 8)} tell failed: ${(err as Error).message}`)
+      // Told already: what is left to write is the tick's, and the page is not asked to say it twice.
+      if (current.continued) return { ok: true, command: current }
+      return { ok: false, refusal: 'no_brain', message: `The task could not be written (${(err as Error).message}); try again.` }
+    }
+  }
+
   /** A reopened task's message: to its newest session (resumed when stopped), or a new session started with it. */
   const continueIn = async (spaceId: string, taskId: string, message: string): Promise<NonNullable<TaskCommand['continued']>> => {
     const newest = deps.newestSessionOn?.(taskId) ?? null
@@ -894,19 +1101,20 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         const task = await taskOf(brain, command.taskId!)
         if (task && (task.status === 'planned' || task.status === 'active')) {
           // Decided now, after the undo window: a routine when it was chosen or by now, and the task stays open.
-          if (command.runOnly || isRoutine(task)) {
+          // Approve: so does a task with a check coming by now.
+          if (command.runOnly || isRoutine(task) || (command.keepCheck && scheduleOf(task)?.at)) {
             // The reviews on the owner are answered; what others wait for, the owner's open questions and a later run's
             // review stay. None of them left (applied before, or answered meanwhile): nothing is written.
             await trackWaits(brain, task.id, (fresh) => {
               if (!OPEN.has(fresh.status)) return null
               const waits = waitsOf(fresh.properties)
               const left = withoutWaits(waits, command.approves ?? reviewsOn(waits, deps.viewer))
-              return left.length === waits.length ? null : { ...waitsBody(left), text: RUN_REVIEWED }
+              return left.length === waits.length ? null : { ...waitsBody(left), text: command.keepCheck && !isRoutine(task) ? APPROVED_CHECK_STAYS : RUN_REVIEWED }
             })
           } else {
             // A wake-up alone ends with the task, as the button said.
             const ends = wakeEnds(task)
-            await track(brain, task.id, { status: 'resolved', outcome: 'Reviewed and closed by the owner', waits: null, ...ends.patch }, `Looks good: the owner reviewed the result and closed the task.${ends.said}`)
+            await track(brain, task.id, { status: 'resolved', outcome: 'Reviewed and closed by the owner', waits: null, ...ends.patch, ...(await keepOf(brain, command)) }, `Looks good: the owner reviewed the result and closed the task.${ends.said}`)
             if (ends.said) deps.endRecord?.(command.spaceId, task.id)
           }
         }
@@ -915,9 +1123,9 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         const task = await taskOf(brain, command.taskId!)
         if (task && (task.status === 'planned' || task.status === 'active')) {
           // It got repeating times inside the undo window.
-          if (isRoutine(task)) return fail(SCHEDULE_ON)
-          const ends = wakeEnds(task)
-          await track(brain, task.id, { status: 'invalidated', outcome: 'Closed by the owner on the task board', waits: null, ...ends.patch }, `Closed on the task board by the owner: not needed.${ends.said}`)
+          if (isRoutine(task) && !command.endSchedule) return fail(SCHEDULE_ON)
+          const ends = isRoutine(task) ? { patch: { schedule: null }, said: ` Its schedule (${scheduleText(scheduleOf(task)!)}) ends with it.` } : wakeEnds(task)
+          await track(brain, task.id, { status: 'invalidated', outcome: 'Closed by the owner on the task board', waits: null, ...ends.patch, ...(await keepOf(brain, command)) }, `Closed on the task board by the owner: not needed.${ends.said}`)
           if (ends.said) deps.endRecord?.(command.spaceId, task.id)
         }
         save({ ...command, state: 'applied' })
@@ -931,7 +1139,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
             ? `The owner ended its schedule (${scheduleText(had)}) and closed the task.`
             : 'Its schedule had ended already; the owner closed the task.'
           const cleared = task.properties?.schedule ? { schedule: null } : {}
-          await track(brain, task.id, { status: 'resolved', outcome: 'Schedule ended and task closed by the owner', waits: null, ...cleared }, what)
+          await track(brain, task.id, { status: 'resolved', outcome: 'Schedule ended and task closed by the owner', waits: null, ...cleared, ...(await keepOf(brain, command)) }, what)
         }
         // What this cockpit kept for the schedule ends with it; safe to do again after a crash in between.
         deps.endRecord?.(command.spaceId, command.taskId!)
@@ -979,7 +1187,10 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       if (now > Date.parse(command.undoUntil) || command.state === 'failed') return { ok: false, refusal: 'undo_expired' }
       // The schedule's controls and Done act at once and have no undo: Resume undoes a pause.
       if (AT_ONCE.includes(command.kind)) return { ok: false, refusal: 'undo_expired' }
-      if (command.kind === 'snooze') {
+      if (command.kind === 'snooze' && isStallKey(command.snooze!.key)) {
+        const others = deps.store.snoozes(now).filter((s) => s.key !== command.snooze!.key)
+        deps.store.setSnoozes(command.snoozedBefore ? [...others, command.snoozedBefore] : others)
+      } else if (command.kind === 'snooze') {
         const space = deps.space(command.spaceId)
         const brain = space ? deps.brain(space) : null
         if (!brain) return { ok: false, refusal: 'no_brain' }
@@ -1031,6 +1242,13 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       }
     },
 
+    /** The decisions and notes bound to a task: a close asks which of them stay. Null when they cannot be read. */
+    async bound(spaceId: string, taskId: string): Promise<ReopenItem[] | null> {
+      const space = deps.space(spaceId)
+      const brain = space ? deps.brain(space) : null
+      return brain ? boundOn(brain, taskId).catch(() => null) : null
+    },
+
     /** Apply the commands whose undo window is over. */
     tick(): Promise<void> {
       if (ticking) return ticking
@@ -1039,7 +1257,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         // A session's split or sort pending here is one that failed part-way: its retry resumes it, not the tick.
         for (const command of deps.store.commands().filter((c) => c.state === 'pending' && c.kind !== 'split' && c.kind !== 'sort' && Date.parse(c.undoUntil) < now)) {
           // A Done left pending (a crash, a brain that did not answer) goes on, unless a call carries it out right now.
-          if (command.kind === 'done') await submit({ opId: command.opId, kind: 'done', spaceId: command.spaceId })
+          if (command.kind === 'done' || command.kind === 'tell') await submit({ opId: command.opId, kind: command.kind, spaceId: command.spaceId })
           else await apply(command)
         }
         await releaseTogether(now)

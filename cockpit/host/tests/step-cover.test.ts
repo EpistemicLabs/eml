@@ -38,13 +38,16 @@ it('a step its own schedule brings back is covered and does not stall, whoever i
     const overdue = '2026-11-28T03:00:00Z'
     expect(coverOf({ turn, nextRunAt: overdue }, NOW)).toBe(turn.turn === 'waiting_on_others' ? 'waits' : null)
     expect(stallOf(step(turn, { nextRunAt: overdue, lastActivity: idle }), NOW)?.why).toBe('idle')
+    if (turn.turn === 'waiting_on_others') expect(stallOf(step(turn, { nextRunAt: overdue, lastActivity: idle, waitingOn: { who: 'outside:Kim' } }), NOW)).toBeNull()
   }
   expect(coverOf({ turn: { turn: 'review' }, nextRunAt: at }, NOW)).toBe('asked')
 })
 
 describe('a stalled step', () => {
   const day = new Date(NOW - STALL_MS).toISOString()
-  it('waits on someone with nothing coming that brings it back, for a day', () => {
+  it('belongs to someone else, with nobody it waits on, for a day; one that waits on someone only past its due date', () => {
+    expect(stallOf(step({ turn: 'waiting_on_others' }, { lastActivity: day, waitingOn: { who: 'outside:Kim' } }), NOW)).toBeNull()
+    expect(stallOf(step({ turn: 'waiting_on_others' }, { lastActivity: day, waitingOn: { who: 'outside:Kim' }, due: '2026-11-27' }), NOW)).toMatchObject({ why: 'due' })
     expect(stallOf(step({ turn: 'waiting_on_others' }, { lastActivity: day }), NOW)).toEqual({ stepId: 's1', name: 'Check the legacy service', since: day, why: 'idle' })
     expect(stallOf(step({ turn: 'waiting_on_others' }, { lastActivity: '2026-11-28T01:00:00Z' }), NOW)).toBeNull()
   })

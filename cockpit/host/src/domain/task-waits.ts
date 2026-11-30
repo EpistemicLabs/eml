@@ -83,6 +83,18 @@ export function urgentWaitOf(props: { waits?: unknown; waiting_on?: unknown } | 
   return rest
 }
 
+/**
+ * The wait `viewer` sees the task by: their own most urgent ask that is not parked (a review only when none is held
+ * back), else the task's most urgent wait. So the row in their Inbox and the task's panel say the same ask, whoever
+ * else is asked too.
+ */
+export function waitFor(props: { waits?: unknown; waiting_on?: unknown } | undefined, viewer: string, now: number, holdReviews = false): WaitingOn | undefined {
+  const own = mostUrgent(waitsOf(props).filter((w) => w.who === viewer && !isParked(w, now) && waitKind(w) !== 'outside' && !(holdReviews && waitKind(w) === 'review')))
+  if (!own) return urgentWaitOf(props)
+  const { id: _id, ...rest } = own
+  return rest
+}
+
 /** The session a wait belongs to: its session_id, else its id. */
 const sessionOf = (w: Wait) => w.session_id ?? w.id
 

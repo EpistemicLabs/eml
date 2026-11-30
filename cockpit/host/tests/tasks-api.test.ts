@@ -36,6 +36,7 @@ const deps = {
       if (input.kind === 'run_now' && RUN_NOW_REFUSALS.includes(input.taskId as never)) return { ok: false, refusal: input.taskId }
       return { ok: true, command: { ...input, state: input.handOver?.mode === 'together' ? 'applied' : 'pending', undoUntil: '2026-11-19T10:00:08.000Z', createdAt: '', ...(input.taskId === 'asked' ? { carriedQuestion: 'Which list?' } : {}), ...(input.taskId === 'solo' ? { tookOver: 's1' } : {}) } }
     },
+    bound: async (spaceId: string, taskId: string) => (spaceId === 'main' ? [{ id: `d-${taskId}`, type: 'decision', title: 'fresh-session-per-day' }] : null),
     undo: async (opId: string) => (opId === 'late' ? { ok: false, refusal: 'undo_expired' } : { ok: true }),
   },
   split: {
@@ -316,5 +317,28 @@ describe('task board routes', () => {
     expect(starts.at(-1)).toEqual({ spaceId: 'main', taskId: 't1', deskId: 'desk-2', prompt: 'Run the task', projectId: 'bp-ui' })
     expect((await post('/api/v1/tasks/closed/start', { spaceId: 'main' })).status).toBe(409)
     expect((await post('/api/v1/tasks/t1/start', {})).status).toBe(400)
+  })
+
+  it('routes the panel\'s buttons, and refuses what it cannot read', async () => {
+    const post = (verb: string, body: Record<string, unknown>) => fetch(`${base}/api/v1/tasks/t1/${verb}`, { method: 'POST', body: JSON.stringify({ opId: `p-${verb}`, spaceId: 'main', ...body }) })
+    const sent = async (verb: string, body: Record<string, unknown>) => { expect((await post(verb, body)).status).toBe(202); return submitted.at(-1) }
+    expect(await sent('approve', { keep: ['d1'] })).toMatchObject({ kind: 'review', keepCheck: true, keep: ['d1'] })
+    expect(await sent('review', {})).not.toHaveProperty('keepCheck')
+    expect(await sent('close', { keep: [], endSchedule: true })).toMatchObject({ kind: 'close', keep: [], endSchedule: true })
+    expect(await sent('end-schedule', { keep: [] })).toMatchObject({ kind: 'end_schedule', keep: [] })
+    expect(await sent('tell', { how: 'decide', waitId: 'w1' })).toMatchObject({ kind: 'tell', tell: 'decide', waitId: 'w1' })
+    expect(await sent('tell', { how: 'message', message: 'Hi' })).toMatchObject({ tell: 'message', message: 'Hi' })
+    expect(await sent('take', {})).toMatchObject({ kind: 'take', taskId: 't1' })
+    expect(await sent('add-step', { title: 'Sign' })).toMatchObject({ kind: 'add_step', title: 'Sign' })
+    expect(await sent('hand-over', { mode: 'now', delegate: 'atlas', checkpoint: 'after', goal: 'Listed', name: 'OMR' })).toMatchObject({ handOver: { goal: 'Listed', name: 'OMR' } })
+    expect((await post('tell', { how: 'shout' })).status).toBe(400)
+    expect((await post('approve', { keep: 'all' })).status).toBe(400)
+  })
+
+  it('lists what closing a task would close with it', async () => {
+    const r = await fetch(`${base}/api/v1/tasks/t1/bound?spaceId=main`)
+    expect(await r.json()).toEqual({ items: [{ id: 'd-t1', type: 'decision', title: 'fresh-session-per-day' }] })
+    expect((await fetch(`${base}/api/v1/tasks/t1/bound?spaceId=other`)).status).toBe(503)
+    expect((await fetch(`${base}/api/v1/tasks/t1/bound`)).status).toBe(400)
   })
 })
