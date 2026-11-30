@@ -16,6 +16,7 @@ export interface LinkThreadRequest {
   threadTs: string
   /** The message the agent sent; answers count from it. */
   ts: string
+  url: string | null
 }
 
 export type LinkThreadResult = { kind: 'linked'; accountId: string } | { kind: 'refused'; reason: 'no_account' | 'several_accounts'; retryable: false }

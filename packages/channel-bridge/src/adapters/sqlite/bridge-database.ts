@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS thread_links (
   space TEXT NOT NULL,
   session_id TEXT NOT NULL,
   last_seen_ts TEXT NOT NULL,
+  url TEXT,
   linked_at TEXT NOT NULL,
   ended_at TEXT,
   PRIMARY KEY (account_id, channel_id, thread_ts)

@@ -5,7 +5,7 @@ import { laterTs } from '../../domain/thread'
 import type { AnswerRouting, ThreadLink } from '../../domain/thread'
 import type { AnswerWake, PendingAnswers, StoredAnswer, ThreadStore } from '../../ports/thread-store'
 
-interface LinkRow { account_id: string; channel_id: string; thread_ts: string; task_id: string; space: string; session_id: string; last_seen_ts: string; linked_at: string; ended_at: string | null }
+interface LinkRow { account_id: string; channel_id: string; thread_ts: string; task_id: string; space: string; session_id: string; last_seen_ts: string; url: string | null; linked_at: string; ended_at: string | null }
 interface MessageRow { id: string; account_id: string; channel_id: string; thread_ts: string; ts: string; task_id: string; sender_kind: string; sender_name: string; body: string; routing: string; received_at: string; shown: number }
 interface PendingRow { id: string; task_id: string; received_at: string; attempts: number; retry_at: string | null; space: string; session_id: string; linked_at: string }
 
@@ -17,12 +17,12 @@ export class SqliteThreadStore implements ThreadStore {
       const held = this.row(link.accountId, link)
       this.db
         .prepare(
-          `INSERT INTO thread_links (account_id, channel_id, thread_ts, task_id, space, session_id, last_seen_ts, linked_at, ended_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+          `INSERT INTO thread_links (account_id, channel_id, thread_ts, task_id, space, session_id, last_seen_ts, url, linked_at, ended_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
            ON CONFLICT (account_id, channel_id, thread_ts) DO UPDATE SET task_id = excluded.task_id, space = excluded.space,
-             session_id = excluded.session_id, last_seen_ts = excluded.last_seen_ts, linked_at = excluded.linked_at, ended_at = NULL`,
+             session_id = excluded.session_id, last_seen_ts = excluded.last_seen_ts, url = excluded.url, linked_at = excluded.linked_at, ended_at = NULL`,
         )
-        .run(link.accountId, link.channelId, link.threadTs, link.taskId, link.space, link.sessionId, held && held.task_id === link.taskId ? held.last_seen_ts : link.lastSeenTs, link.linkedAt)
+        .run(link.accountId, link.channelId, link.threadTs, link.taskId, link.space, link.sessionId, held && held.task_id === link.taskId ? held.last_seen_ts : link.lastSeenTs, link.url, link.linkedAt)
     })()
   }
 
@@ -33,6 +33,10 @@ export class SqliteThreadStore implements ThreadStore {
 
   async linksOfAccount(accountId: string): Promise<ThreadLink[]> {
     return (this.db.prepare('SELECT * FROM thread_links WHERE account_id = ? AND ended_at IS NULL ORDER BY linked_at').all(accountId) as LinkRow[]).map(toLink)
+  }
+
+  async openLinks(): Promise<ThreadLink[]> {
+    return (this.db.prepare('SELECT * FROM thread_links WHERE ended_at IS NULL').all() as LinkRow[]).map(toLink)
   }
 
   async linksOfTask(taskId: string): Promise<ThreadLink[]> {
@@ -146,7 +150,7 @@ export class SqliteThreadStore implements ThreadStore {
 }
 
 function toLink(row: LinkRow): ThreadLink {
-  return { accountId: row.account_id, channelId: row.channel_id, threadTs: row.thread_ts, taskId: row.task_id, space: row.space, sessionId: row.session_id, lastSeenTs: row.last_seen_ts, linkedAt: row.linked_at, endedAt: row.ended_at }
+  return { accountId: row.account_id, channelId: row.channel_id, threadTs: row.thread_ts, taskId: row.task_id, space: row.space, sessionId: row.session_id, lastSeenTs: row.last_seen_ts, url: row.url, linkedAt: row.linked_at, endedAt: row.ended_at }
 }
 
 function toAnswer(row: MessageRow): StoredAnswer {

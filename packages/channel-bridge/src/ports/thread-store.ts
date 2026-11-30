@@ -31,6 +31,8 @@ export interface ThreadStore {
   link(link: Omit<ThreadLink, 'endedAt'>): Promise<void>
   linkOf(accountId: string, thread: ThreadRef): Promise<ThreadLink | null>
   linksOfAccount(accountId: string): Promise<ThreadLink[]>
+  /** Every link that has not ended. */
+  openLinks(): Promise<ThreadLink[]>
   linksOfTask(taskId: string): Promise<ThreadLink[]>
   /** Takes the thread off the task, with the answers it has not been woken for; false when it was not linked to it. */
   unlink(taskId: string, accountId: string, thread: ThreadRef): Promise<boolean>

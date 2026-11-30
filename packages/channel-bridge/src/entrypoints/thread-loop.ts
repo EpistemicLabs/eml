@@ -2,6 +2,7 @@ import type { ThreadAccount } from '@engramprotocol/channel-bridge-sdk'
 import { catchUpThreads } from '../application/catch-up-threads'
 import { dispatchAnswers } from '../application/dispatch-answers'
 import type { DispatchAnswersDeps } from '../application/dispatch-answers'
+import { endClosedTasks } from '../application/end-closed-tasks'
 import { receiveAnswer } from '../application/receive-answer'
 import type { Log } from './bridge-api'
 
@@ -31,11 +32,13 @@ export function listenToThreads(deps: DispatchAnswersDeps, options: ThreadLoopOp
   return { stop: () => { for (const handle of handles) handle.stop() } }
 }
 
-/** One round: wake the tasks whose answers are due, and delete the text of links that ended long enough ago. */
+/** One round: wake the tasks whose answers are due, end the links of closed tasks, and delete the text of links that ended long enough ago. */
 export async function runThreadTick(deps: DispatchAnswersDeps, options: ThreadLoopOptions): Promise<void> {
   try {
     const summary = await dispatchAnswers(deps, { collectMs: options.collectMs })
     if (summary.delivered + summary.retrying + summary.dead > 0) options.log('answers.dispatched', { ...summary })
+    const ended = await endClosedTasks(deps)
+    if (ended > 0) options.log('threads.ended', { count: ended })
     const deleted = await deps.threads.deleteEndedBefore(new Date(Date.parse(deps.clock.now()) - TEXT_KEPT_MS).toISOString())
     if (deleted > 0) options.log('threads.deleted', { count: deleted })
   } catch {

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createServer } from 'http'
 import type { Server } from 'http'
 import type { AddressInfo } from 'net'
-import { mkdtempSync } from 'fs'
+import { mkdtempSync, rmSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import type { ThreadAccount, ThreadListener, ThreadMessage } from '@engramprotocol/channel-bridge-sdk'
@@ -28,6 +28,8 @@ class ScriptedThreads implements ThreadAccount {
   async readThread() { return this.broken ? ({ kind: 'unavailable', reason: 'rate_limited', retryable: true } as const) : ({ kind: 'read', messages: this.missed } as const) }
 }
 
+let dir: string
+let db: ReturnType<typeof openBridgeDatabase>
 let threads: SqliteThreadStore
 let accounts: ScriptedThreads[]
 let clock: FixedClock
@@ -38,6 +40,7 @@ let logged: string[]
 let woken: { path: string; auth: string; body: Record<string, unknown> }[]
 let answer: { status: number; body: unknown }
 let tasks: CockpitHttpClient
+let closedTasks: string[]
 const url = (server: Server) => `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 const up = (server: Server) => new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
 const log = (event: string, fields: Record<string, unknown>) => { logged.push(JSON.stringify({ event, ...fields })) }
@@ -50,17 +53,22 @@ const call = async (path: string, body?: unknown, token = 'cockpit') => {
 const linkBody = { space: 'atlas', taskId: 'task-1', sessionId: 'session-1', ...thread, ts: ROOT }
 
 beforeEach(async () => {
-  threads = new SqliteThreadStore(openBridgeDatabase(join(mkdtempSync(join(tmpdir(), 'thread-api-')), 'bridge.db')))
+  dir = mkdtempSync(join(tmpdir(), 'thread-api-'))
+  db = openBridgeDatabase(join(dir, 'bridge.db'))
+  threads = new SqliteThreadStore(db)
   accounts = [new ScriptedThreads('slack-1', ['atlas'])]
   clock = new FixedClock('2026-11-30T10:00:00.000Z')
   logged = []
   woken = []
+  closedTasks = []
   answer = { status: 200, body: { outcome: 'delivered' } }
   cockpit = createServer(async (req, res) => {
     let text = ''
     for await (const chunk of req) text += String(chunk)
     woken.push({ path: req.url ?? '', auth: req.headers.authorization ?? '', body: JSON.parse(text) as Record<string, unknown> })
-    res.writeHead(answer.status).end(JSON.stringify(answer.body))
+    const closed = req.url === '/v1/tasks/closed'
+    if (closed) woken.pop()
+    res.writeHead(closed ? 200 : answer.status).end(JSON.stringify(closed ? { closed: closedTasks } : answer.body))
   })
   await up(cockpit)
   tasks = new CockpitHttpClient({ url: url(cockpit), spaces: [{ space: 'atlas', token: 'space-token' }] })
@@ -71,10 +79,12 @@ beforeEach(async () => {
 afterEach(async () => {
   await new Promise((resolve) => api.close(resolve))
   await new Promise((resolve) => cockpit.close(resolve))
+  db.close()
+  rmSync(dir, { recursive: true, force: true })
 })
 
 describe('the thread routes', () => {
-  it.each([['/v1/threads/link', linkBody], ['/v1/tasks/task-1/answers/read', {}], ['/v1/tasks/task-1/threads', undefined], ['/v1/tasks/task-1/threads/unlink', {}], ['/v1/tasks/task-1/end', {}]])('%s takes the cockpit token only', async (path, body) => {
+  it.each([['/v1/threads/link', linkBody], ['/v1/tasks/task-1/answers/read', {}], ['/v1/tasks/task-1/threads', undefined], ['/v1/tasks/task-1/threads/unlink', {}]])('%s takes the cockpit token only', async (path, body) => {
     expect((await call(path, body, 'tool')).status).toBe(401)
     expect((await call(path, body, '')).status).toBe(401)
   })
@@ -84,7 +94,7 @@ describe('the thread routes', () => {
     expect((await call('/v1/tasks/task-1/threads')).body.threads).toMatchObject([{ ...thread, taskId: 'task-1' }])
   })
 
-  it.each([{ ts: 'x' }, { channelId: '../x' }, { threadTs: '' }, { taskId: '' }])('refuses a link with %j', async (over) => {
+  it.each([{ ts: 'x' }, { url: 'javascript:alert(1)' }, { channelId: '../x' }, { threadTs: '' }, { taskId: '' }])('refuses a link with %j', async (over) => {
     expect((await call('/v1/threads/link', { ...linkBody, ...over })).status).toBe(400)
   })
 
@@ -146,7 +156,8 @@ describe('from a pushed answer to the agent', () => {
     await call('/v1/threads/link', linkBody)
     listenToThreads(deps(), options())
     await (accounts[0] as ScriptedThreads).listener.onMessage(message('1764480001.000100'))
-    await call('/v1/tasks/task-1/end', {})
+    closedTasks = ['task-1']
+    await runThreadTick(deps(), options())
     clock.advance(29 * 86_400_000)
     await runThreadTick(deps(), options())
     expect(await threads.unread('task-1')).toHaveLength(1)

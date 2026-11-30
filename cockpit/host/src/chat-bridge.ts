@@ -272,6 +272,10 @@ export interface ChatContext {
   clearJobProfile?: (jobId: string) => void
   /** The schedule tool's actions, for the session that calls it (application/jobs.ts); absent: no tool. */
   jobs?: (sessionId: string, input: Record<string, unknown>) => Promise<string>
+  /** The answers in the threads of the session's task (application/read-thread.ts); absent: no tool. */
+  readThread?: (sessionId: string) => Promise<{ text: string; isError: boolean }>
+  /** Every event of a running session as it comes, never of a stored conversation (application/capture-threads.ts). */
+  onSessionEvent?: (sessionId: string, event: RuntimeEvent) => void
   /**
    * How the session has end_turn (application/turn-context.ts endTurnAccess), for the reminder that asks for the
    * call: one that gets it from an MCP server (Codex) is told its name there. Absent: built in.
@@ -1006,6 +1010,7 @@ export class ChatBridge {
       launch, space: sessionSpace,
       worker: this.reporting(entry),
       ...(this.ctx.jobs ? { jobs: (input: Record<string, unknown>) => this.ctx.jobs!(entry.sessionId, input) } : {}),
+      ...(this.ctx.readThread ? { readThread: () => this.ctx.readThread!(entry.sessionId) } : {}),
       ...(this.ctx.callTime ? { timeZone: zoneLabel(this.ctx.callTime().zone) } : {}),
       onEvent: (event) => this.onRuntimeEvent(entry, event),
       onSpawn: (pid) => { entry.pid = pid; this.placeInCeiling(entry, pid) },
@@ -1166,6 +1171,7 @@ export class ChatBridge {
   private onRuntimeEvent(entry: ChatEntry, event: RuntimeEvent): void {
     entry.lastActivity = Date.now()
     if (startsTurn(event)) this.wake(entry)
+    this.ctx.onSessionEvent?.(entry.sessionId, event)
     switch (event.kind) {
       case 'settings':
         if (event.mode) this.ctx.ledger.setChatSettings(entry.sessionId, { mode: event.mode })

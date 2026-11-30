@@ -568,7 +568,7 @@ export async function endTurnReply(worker: Pick<NonNullable<SessionRuntimeStart[
 }
 
 /** end_turn, the schedule tool and the check before a turn ends, in this process: no extra server per session. */
-function workerOptions(worker: NonNullable<SessionRuntimeStart['worker']>, jobs: SessionRuntimeStart['jobs'], zone?: string) {
+function workerOptions(worker: NonNullable<SessionRuntimeStart['worker']>, jobs: SessionRuntimeStart['jobs'], zone?: string, readThread?: SessionRuntimeStart['readThread']) {
   const said = (text: string) => ({ content: [{ type: 'text' as const, text }] })
   const answered = ({ text, isError }: ToolAnswer) => (isError ? { ...said(text), isError: true } : said(text))
   const T = SESSION_TOOLS
@@ -583,7 +583,8 @@ function workerOptions(worker: NonNullable<SessionRuntimeStart['worker']>, jobs:
   // Changes nothing: the chat renders the call as a card, and the user's choice comes back as a message.
   const offerSplit = tool(T.offerSplit.name, T.offerSplit.description(), T.offerSplit.input, async () => said(T.offerSplit.answer))
   const proposeSort = tool(T.proposeSort.name, T.proposeSort.description(), T.proposeSort.input, async () => said(T.proposeSort.answer))
-  const tools = [endTurnTool, status, offerSplit, proposeSort, ...(scheduleTool ? [scheduleTool] : [])]
+  const threadRead = readThread && tool(T.threadRead.name, T.threadRead.description(), T.threadRead.input, async () => answered(await readThread()))
+  const tools = [endTurnTool, status, offerSplit, proposeSort, ...(scheduleTool ? [scheduleTool] : []), ...(threadRead ? [threadRead] : [])]
   const server = createSdkMcpServer({ name: 'cockpit', tools })
   return {
     mcpServers: { cockpit: server },
@@ -654,7 +655,7 @@ class ClaudeSdkRuntime implements SessionRuntime {
         },
         ...(request.resume ? { resume: request.conversationId ?? request.sessionId } : { sessionId: request.sessionId }),
         canUseTool: (toolName, input, options) => this.canUseTool(toolName, input, options),
-        ...(request.worker ? workerOptions(request.worker, request.jobs, request.timeZone) : {}),
+        ...(request.worker ? workerOptions(request.worker, request.jobs, request.timeZone, request.readThread) : {}),
         ...(start.deniedTools.length ? { disallowedTools: start.deniedTools } : {}),
         // Our own spawn: the only way to know when the process has really exited.
         spawnClaudeCodeProcess: (options) => {

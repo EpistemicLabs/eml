@@ -14,7 +14,7 @@ export interface ThreadRouteDeps {
 const id = z.string().min(1).max(200)
 const channelId = z.string().regex(/^[A-Z0-9]{2,40}$/)
 const ts = z.string().regex(/^\d{10}\.\d{6}$/)
-const linkSchema = z.object({ space: id, taskId: id, sessionId: id, channelId, threadTs: ts, ts })
+const linkSchema = z.object({ space: id, taskId: id, sessionId: id, channelId, threadTs: ts, ts, url: z.string().regex(/^https:\/\//).max(500).nullable().default(null) })
 const unlinkSchema = z.object({ accountId: id, channelId, threadTs: ts })
 const readSchema = z.object({ ack: z.array(id).max(1_000).default([]) })
 
@@ -23,7 +23,7 @@ type ThreadRouteResult = Refused | { kind: string; reason?: string; retryable?: 
 
 const refused = (reason: string): Refused => ({ kind: 'refused', reason, retryable: false })
 
-/** The cockpit's side of the threads: link one, read a task's answers, list, unlink, and say that a task closed. */
+/** The cockpit's side of the threads: link one, read a task's answers, list and unlink. */
 export async function handleThreadRoute(deps: ThreadRouteDeps, log: Log, method: string, path: string, body: unknown): Promise<ThreadRouteResult> {
   if (method === 'POST' && path === '/v1/threads/link') {
     const parsed = linkSchema.safeParse(body)
@@ -32,7 +32,7 @@ export async function handleThreadRoute(deps: ThreadRouteDeps, log: Log, method:
     log('thread.link', { taskId: parsed.data.taskId, outcome: result.kind })
     return result
   }
-  const route = path.match(/^\/v1\/tasks\/([^/]+)\/(threads|threads\/unlink|answers\/read|end)$/)
+  const route = path.match(/^\/v1\/tasks\/([^/]+)\/(threads|threads\/unlink|answers\/read)$/)
   if (!route?.[1]) return refused('unknown_route')
   const taskId = decodeURIComponent(route[1])
   switch (`${method} ${route[2]}`) {
@@ -53,9 +53,6 @@ export async function handleThreadRoute(deps: ThreadRouteDeps, log: Log, method:
       log('thread.read', { taskId, count: answers.length })
       return { kind: 'answers', answers } as ThreadRouteResult
     }
-    case 'POST end':
-      await deps.threads.endTask(taskId, deps.clock.now())
-      return { kind: 'ended' }
     default:
       return refused('unknown_route')
   }

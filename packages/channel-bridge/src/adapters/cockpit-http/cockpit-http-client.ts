@@ -26,6 +26,8 @@ const wakeAnswerSchema = z.object({ outcome: z.enum(['delivered', 'retry', 'refu
 
 const taskWakeAnswerSchema = z.object({ outcome: z.enum(['delivered', 'retry', 'closed', 'refused']) })
 
+const closedTasksSchema = z.object({ closed: z.array(z.string()) })
+
 const TIMEOUT_MS = 10_000
 
 export interface CockpitHttpOptions {
@@ -85,7 +87,13 @@ export class CockpitHttpClient implements JobDirectory, Cockpit, TaskWaker {
     return parsed.success ? parsed.data.outcome : 'retry'
   }
 
-  private async post(space: string, path: string, body: Record<string, string>): Promise<{ body: unknown } | 'retry' | 'refused'> {
+  async closedTasks(space: string, taskIds: string[]): Promise<string[] | null> {
+    const answer = await this.post(space, '/v1/tasks/closed', { taskIds })
+    const parsed = typeof answer === 'string' ? null : closedTasksSchema.safeParse(answer.body)
+    return parsed?.success ? parsed.data.closed.filter((id) => taskIds.includes(id)) : null
+  }
+
+  private async post(space: string, path: string, body: Record<string, unknown>): Promise<{ body: unknown } | 'retry' | 'refused'> {
     const token = this.tokenFor(space)
     if (!token) return 'refused'
     let response: Response

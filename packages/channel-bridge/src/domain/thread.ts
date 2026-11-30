@@ -9,6 +9,8 @@ export interface ThreadLink extends ThreadRef {
   sessionId: string
   /** The last message of the thread the bridge has seen, or the agent's own. */
   lastSeenTs: string
+  /** Where a person opens it; null when the channel named no address. */
+  url: string | null
   /** When the link was made or an agent last wrote in the thread. */
   linkedAt: string
   /** Set when the task closed: no answer wakes it any more. */

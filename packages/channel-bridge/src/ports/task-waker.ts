@@ -19,4 +19,6 @@ export interface TaskWakeRequest {
 /** The cockpit wakes a task's session, also a task that has no job. */
 export interface TaskWaker {
   wakeTask(request: TaskWakeRequest): Promise<TaskWakeOutcome>
+  /** Which of these tasks of the space are closed; null while that cannot be said. */
+  closedTasks(space: string, taskIds: string[]): Promise<string[] | null>
 }

@@ -52,7 +52,7 @@ import type { RecordEndTurnDeps } from './application/record-end-turn.js'
 import { createSessionTask } from './application/session-task.js'
 import { brainIdFromProjectId } from './project-registry.js'
 import { createHandBacks, type HandBacks } from './application/hand-backs.js'
-import type { ScheduleFields } from './domain/delegation.js'
+import { delegationOf, type ScheduleFields } from './domain/delegation.js'
 import { JOB_LIMITS } from './domain/job.js'
 import { runComingAt } from './domain/task-schedule.js'
 import { HandBackStore } from './hand-back-store.js'
@@ -102,7 +102,8 @@ import { recordOfSession, sessionJobFacts } from './application/limited-job-scop
 import { repairSessionJobIds } from './application/session-job-repair.js'
 import { sessionMessaging, type ProviderId } from './domain/agent-provider.js'
 import { replyTool } from './domain/session-tools.js'
-import { isHeld, scheduleFactsOf, type GrantTool, type Job } from './domain/job.js'
+import { isOpenTask, nameOfTask } from './domain/schedule-tool.js'
+import { isHeld, newRecord, scheduleFactsOf, type GrantTool, type Job } from './domain/job.js'
 import type { ScheduleFacts } from './domain/task-schedule.js'
 import { createJobMigration, membersOf } from './application/job-migration.js'
 import { openTasks, taskById } from './application/task-read.js'
@@ -112,6 +113,10 @@ import { endRunCount, endTaskRecord } from './application/end-task-record.js'
 import { keepRecord } from './application/record-profile.js'
 import { hasSchedule } from './domain/task-schedule.js'
 import { bridgeServerFor, startChannelBridge } from './infrastructure/channel-bridge/channel-bridge.js'
+import { CaptureThreads } from './application/capture-threads.js'
+import { ReadThread } from './application/read-thread.js'
+import { wakeForAnswer } from './application/wake-for-answer.js'
+import { ThreadClient } from './infrastructure/channel-bridge/thread-client.js'
 import { bridgeFiles, renameBridgeJob } from './channel-bridge-api.js'
 import { createClaudeProvider } from './infrastructure/providers/claude/index.js'
 import type { Notifier } from './notifications.js'
@@ -711,6 +716,18 @@ async function main() {
     turnWake.settle(sessionId, { edit, by: turn.ctx.agent })
   // The models each agent's last chat offered, for the launchers' picker (GET /api/providers/models).
   const reportedModels = new ReportedModels(CHAT_MODELS_FILE)
+  // The threads agents write in (application/capture-threads.ts): a local space's only, as the bridge has no token for another.
+  const threadClient = new ThreadClient(bridgeFiles())
+  const threadCapture = new CaptureThreads({
+    taskOf: (sessionId) => {
+      const entry = ledger.get(sessionId)
+      const space = spaces.resolve(entry?.spaceId ?? null)
+      return entry?.taskId && space.shared === false ? { taskId: entry.taskId, space: space.id } : null
+    },
+    link: (request) => threadClient.link(request),
+    log,
+  })
+  const threadReader = new ReadThread({ taskOf: (sessionId) => ledger.get(sessionId)?.taskId ?? null, read: (taskId, ack) => threadClient.read(taskId, ack) })
   const chat = new ChatBridge({
     ledger, providers, spaces, sessionEnv,
     events: new InMemoryEventStore(),
@@ -746,6 +763,8 @@ async function main() {
     },
     clearJobProfile: (jobId) => clearJobProfile(jobStore, jobId),
     jobs: scheduleFor,
+    readThread: (sessionId) => threadReader.read(sessionId),
+    onSessionEvent: (sessionId, event) => threadCapture.onEvent(sessionId, event),
     endTurnTool,
     modelsOffered: (provider, models) => reportedModels.remember(provider, models),
     terminalRuns: (sessionId): boolean => bridge.isRunning(sessionId),
@@ -775,6 +794,7 @@ async function main() {
   })
   // The local records of scheduled tasks and their runs (domain/job.ts, jobs.json version 2). A version 1 file
   // converted at this start keeps the spaces the cockpit has now: only those get the look for left-over schedules.
+  const ANSWER_KEY_MS = 7 * 24 * 60 * 60_000
   const jobStore = new JobStore(undefined, spaces.list().map((space) => (space.main ? null : space.id)))
   // A ledger jobId names a record or a version 1 job that still waits; any other id is replaced at start by the
   // session's task id when it has one (application/session-job-repair.ts).
@@ -1338,6 +1358,33 @@ async function main() {
   const brainMcp = createBrainMcpHandler({ spaces, agents, ledger, providers, serverVersion: ABOUT.version })
   // The cockpit's own session tools for terminal sessions (cockpit-mcp.ts). Which providers' terminal sessions it
   // serves is theirs to say (capability terminalTools): the others are refused with the provider's reason.
+  // Answers in threads an agent wrote in (application/wake-for-answer.ts). A shared space has no bridge token, so it gets none.
+  const localTask = async (spaceId: string, taskId: string): Promise<RunnerTask | null> => {
+    const space = spaces.get(spaceId)
+    const brain = space ? taskBrain(space) : null
+    if (!brain) throw new Error('its space has no agent')
+    return taskById<RunnerTask>(brain, taskId)
+  }
+  const jobSessionsOf = (taskId: string): string[] => sessionsOnTask(ledger.list(), taskId, () => false).map((session) => session.sessionId)
+  const startForAnswer = (spaceId: string, task: RunnerTask, text: string): string | null => {
+    const space = spaces.get(spaceId)
+    if (!space) return 'its space is gone'
+    const record = jobStore.get(task.id) ?? newRecord({ id: task.id, spaceId: space.main ? null : space.id }, new Date().toISOString())
+    const projectId = runProjectOf(record, task)
+    if (!projectId) return 'the task has no project to run in'
+    const problem = ensureTaskProject(space, projectId)
+    if (problem) return problem
+    const prompt = stepPrompt({ id: task.id, title: nameOfTask(task), content: task.content ?? '', startedBy: 'Someone answered in a Slack thread of this task.', ofJob: false }, delegationOf(task)?.checkpoint ?? 'none')
+    spawns.add({
+      id: randomUUID(), projectId, prompt: `${prompt}\n\n${text}`, title: nameOfTask(task).slice(0, 60), fromSessionId: null, origin: 'job', taskId: task.id,
+      ...(record.limited === true ? { jobId: record.id } : {}),
+      ...(record.provider ? { provider: record.provider } : {}),
+      ...(record.toolProfile ? { toolProfile: record.toolProfile } : {}),
+      ...(space.main ? {} : { spaceId: space.id }),
+    })
+    return null
+  }
+
   const cockpitMcp = createCockpitMcpHandler({
     spaces, ledger,
     chatTurns: { said: (sessionId, turn) => chat.said(sessionId, turn) },
@@ -1354,6 +1401,7 @@ async function main() {
     deliver,
     receives: (sessionId) => sessionMessaging(providers.forSession(sessionId), ledger.get(sessionId)).supported,
     timeZone: () => zoneLabel(userTimeZone()),
+    readThread: (sessionId) => threadReader.read(sessionId),
     serverVersion: ABOUT.version,
   })
 
@@ -1368,7 +1416,30 @@ async function main() {
       },
       push: { store: pushStore, notifier: pushNotifier },
       // The channel bridge: a message for a task goes to a session by the four-line order, never skipped (application/job-runner.ts wake).
-      jobContract: { store: jobStore, spaceIds: jobSpaceIds, wake: (record, channel, text, key) => jobRunner.wake(record, channel, text, key), held: (record) => jobRunner.held(record) },
+      jobContract: { store: jobStore, spaceIds: jobSpaceIds, wake: (record, channel, text, key) => jobRunner.wake(record, channel, text, key), held: (record) => jobRunner.held(record),
+        // Someone answered in a Slack thread an agent wrote in for a task; the task needs no record.
+        wakeForAnswer: (wake) => wakeForAnswer<RunnerTask>({
+          task: (space, taskId) => localTask(space, taskId),
+          isOpen: isOpenTask,
+          sessionsOf: (taskId) => jobSessionsOf(taskId),
+          deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session', keepAsk: true }),
+          running: sessionRuns,
+          hasRoom: () => startWorker.hasRoom(),
+          starting: (taskId) => spawns.list().some((request) => request.taskId === taskId),
+          start: (space, task, text) => startForAnswer(space, task, text),
+          seen: (taskId, key) => jobStore.seenKey(taskId, key, Date.now() - ANSWER_KEY_MS),
+          remember: (taskId, key) => jobStore.rememberKey(taskId, key, new Date().toISOString(), Date.now() - ANSWER_KEY_MS),
+          log,
+        }, wake),
+        closedTasks: async (space, taskIds) => {
+          const closed: string[] = []
+          for (const taskId of taskIds) {
+            const task = await localTask(space, taskId)
+            if (!task || !isOpenTask(task)) closed.push(taskId)
+          }
+          return closed
+        },
+      },
     }
   const host = createHostServer(hostDeps, origins)
 

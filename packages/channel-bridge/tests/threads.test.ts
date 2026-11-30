@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest'
-import { mkdtempSync } from 'fs'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { mkdtempSync, rmSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import type { SenderKind, ThreadAccount, ThreadMessage } from '@engramprotocol/channel-bridge-sdk'
@@ -9,25 +9,36 @@ import { FixedClock } from '../src/adapters/memory/fixed-clock'
 import { routeAnswer } from '../src/domain/thread'
 import { receiveAnswer } from '../src/application/receive-answer'
 import { catchUpThreads } from '../src/application/catch-up-threads'
+import { endClosedTasks } from '../src/application/end-closed-tasks'
 import { dispatchAnswers } from '../src/application/dispatch-answers'
 import type { TaskWakeOutcome, TaskWakeRequest } from '../src/ports/task-waker'
 
 const thread = { channelId: 'C1', threadTs: '1764480000.000100' }
-const link = { accountId: 'slack', ...thread, taskId: 'task-1', space: 'atlas', sessionId: 'session-1', lastSeenTs: '1764480000.000100', linkedAt: '2026-11-30T10:00:00.000Z' }
+const link = { accountId: 'slack', ...thread, taskId: 'task-1', space: 'atlas', sessionId: 'session-1', lastSeenTs: '1764480000.000100', url: null, linkedAt: '2026-11-30T10:00:00.000Z' }
 const answer = (ts: string, kind: SenderKind = 'member', text = 'Friday works'): ThreadMessage => ({ thread, ts, sender: { kind, name: 'Kim' }, text })
 
+let dir: string
+let db: ReturnType<typeof openBridgeDatabase>
 let threads: SqliteThreadStore
 let clock: FixedClock
 let wakes: TaskWakeRequest[]
 let outcome: TaskWakeOutcome
+let closed: string[] | null = []
 const COLLECT = { collectMs: 120_000 }
-const deps = () => ({ threads, clock, tasks: { wakeTask: async (r: TaskWakeRequest) => { wakes.push(r); return outcome } } })
+const deps = () => ({ threads, clock, tasks: { closedTasks: async (_space: string, ids: string[]) => closed && ids.filter((id) => closed?.includes(id)), wakeTask: async (r: TaskWakeRequest) => { wakes.push(r); return outcome } } })
 
 beforeEach(() => {
-  threads = new SqliteThreadStore(openBridgeDatabase(join(mkdtempSync(join(tmpdir(), 'threads-')), 'bridge.db')))
+  dir = mkdtempSync(join(tmpdir(), 'threads-'))
+  db = openBridgeDatabase(join(dir, 'bridge.db'))
+  threads = new SqliteThreadStore(db)
   clock = new FixedClock('2026-11-30T10:00:00.000Z')
   wakes = []
   outcome = 'delivered'
+  closed = []
+})
+afterEach(() => {
+  db.close()
+  rmSync(dir, { recursive: true, force: true })
 })
 const at = (iso: string) => { clock = new FixedClock(iso) }
 
@@ -186,5 +197,18 @@ describe('links', () => {
     expect(await threads.deleteEndedBefore('2026-11-02T00:00:00.000Z')).toBe(1)
     expect(await threads.linksOfTask('task-1')).toEqual([])
     expect(await threads.linksOfTask('task-2')).toHaveLength(1)
+  })
+})
+
+describe('a task that was closed without another answer', () => {
+  it('ends its links, and no other task\'s; nothing ends while that cannot be said', async () => {
+    await threads.link(link)
+    await threads.link({ ...link, channelId: 'C2', taskId: 'task-2' })
+    closed = null
+    expect(await endClosedTasks(deps())).toBe(0)
+    closed = ['task-1']
+    expect(await endClosedTasks(deps())).toBe(1)
+    expect((await threads.openLinks()).map((l) => l.taskId)).toEqual(['task-2'])
+    expect(await endClosedTasks(deps())).toBe(0)
   })
 })
