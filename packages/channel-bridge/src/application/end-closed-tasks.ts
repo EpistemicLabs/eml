@@ -1,7 +1,7 @@
 import type { DispatchAnswersDeps } from './dispatch-answers'
 
 /** The most tasks the cockpit answers for in one request. */
-export const TASKS_PER_REQUEST = 500
+const TASKS_PER_REQUEST = 500
 
 /** Ends the links of tasks that were closed meanwhile, so their threads are watched no longer and their text goes in time. */
 export async function endClosedTasks(deps: DispatchAnswersDeps): Promise<number> {

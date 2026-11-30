@@ -3,8 +3,8 @@ import type Database from 'better-sqlite3'
 import type { ThreadMessage, ThreadRef } from '@engramprotocol/channel-bridge-sdk'
 import { laterTs } from '../../domain/thread'
 import type { AnswerRouting, ThreadLink } from '../../domain/thread'
-import { READ_LIMIT } from '../../ports/thread-store'
-import { parseAnswerRouting, parseSenderKind } from './stored-shapes'
+import { CONTEXT_LIMIT, READ_LIMIT } from '../../ports/thread-store'
+import { parseSenderKind } from './stored-shapes'
 import type { AnswerWake, PendingAnswers, StoredAnswer, ThreadStore } from '../../ports/thread-store'
 
 interface LinkRow { account_id: string; channel_id: string; thread_ts: string; task_id: string; space: string; session_id: string; last_seen_ts: string; url: string | null; linked_at: string; ended_at: string | null }
@@ -22,7 +22,7 @@ export class SqliteThreadStore implements ThreadStore {
           `INSERT INTO thread_links (account_id, channel_id, thread_ts, task_id, space, session_id, last_seen_ts, url, linked_at, ended_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
            ON CONFLICT (account_id, channel_id, thread_ts) DO UPDATE SET task_id = excluded.task_id, space = excluded.space,
-             session_id = excluded.session_id, last_seen_ts = excluded.last_seen_ts, url = excluded.url, linked_at = excluded.linked_at, ended_at = NULL`,
+             session_id = excluded.session_id, last_seen_ts = excluded.last_seen_ts, url = excluded.url, linked_at = excluded.linked_at, ended_at = NULL, absent_at = NULL`,
         )
         .run(link.accountId, link.channelId, link.threadTs, link.taskId, link.space, link.sessionId, held && held.task_id === link.taskId ? held.last_seen_ts : link.lastSeenTs, link.url, link.linkedAt)
     })()
@@ -63,7 +63,7 @@ export class SqliteThreadStore implements ThreadStore {
           `INSERT INTO thread_messages (id, account_id, channel_id, thread_ts, ts, task_id, sender_kind, sender_name, body, routing, received_at, wake, space, session_id)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account_id, channel_id, ts) DO NOTHING`,
         )
-        .run(randomUUID(), link.accountId, link.channelId, link.threadTs, message.ts, link.taskId, message.sender.kind, message.sender.name, routing === 'inbox' ? '' : message.text, routing, receivedAt, routing === 'wake' ? 'pending' : null, link.space, link.sessionId)
+        .run(randomUUID(), link.accountId, link.channelId, link.threadTs, message.ts, link.taskId, message.sender.kind, routing === 'inbox' ? '' : message.sender.name, routing === 'inbox' ? '' : message.text, routing, receivedAt, routing === 'wake' ? 'pending' : null, link.space, link.sessionId)
       const seen = this.row(link.accountId, link)?.last_seen_ts ?? link.lastSeenTs
       this.db.prepare('UPDATE thread_links SET last_seen_ts = ? WHERE account_id = ? AND channel_id = ? AND thread_ts = ?').run(laterTs(seen, message.ts), link.accountId, link.channelId, link.threadTs)
       return saved.changes > 0
@@ -107,7 +107,9 @@ export class SqliteThreadStore implements ThreadStore {
 
   async unread(taskId: string): Promise<StoredAnswer[]> {
     return this.db.transaction(() => {
-      const rows = this.db.prepare("SELECT * FROM thread_messages WHERE task_id = ? AND confirmed = 0 AND routing IN ('wake', 'context') ORDER BY rowid LIMIT ?").all(taskId, READ_LIMIT) as MessageRow[]
+      const of = (routing: AnswerRouting, order: string, limit: number) =>
+        this.db.prepare(`SELECT *, rowid AS position FROM thread_messages WHERE task_id = ? AND confirmed = 0 AND routing = ? ORDER BY rowid ${order} LIMIT ?`).all(taskId, routing, limit) as (MessageRow & { position: number })[]
+      const rows = [...of('wake', 'ASC', READ_LIMIT), ...of('context', 'DESC', CONTEXT_LIMIT)].sort((x, y) => x.position - y.position)
       this.each(rows.map((row) => row.id), 'UPDATE thread_messages SET shown = 1 WHERE id = ?', [])
       return rows.map(toAnswer)
     })()
@@ -128,27 +130,25 @@ export class SqliteThreadStore implements ThreadStore {
   async deleteBefore(at: string): Promise<number> {
     return this.db.transaction(() => {
       let messages = 0
-      for (const row of this.db.prepare('SELECT * FROM thread_links WHERE ended_at < ?').all(at) as LinkRow[]) {
+      for (const row of this.db.prepare('SELECT * FROM thread_links WHERE ended_at < ? OR absent_at < ?').all(at, at) as LinkRow[]) {
         messages += this.deleteMessages(row.account_id, toLink(row))
         this.db.prepare('DELETE FROM thread_links WHERE account_id = ? AND channel_id = ? AND thread_ts = ?').run(row.account_id, row.channel_id, row.thread_ts)
       }
       return messages + this.db.prepare(
-        `DELETE FROM thread_messages WHERE received_at < ? AND (confirmed = 1 OR NOT EXISTS (
+        `DELETE FROM thread_messages WHERE received_at < ? AND (confirmed = 1 OR routing = 'context' OR NOT EXISTS (
            SELECT 1 FROM thread_links l WHERE l.account_id = thread_messages.account_id AND l.channel_id = thread_messages.channel_id
              AND l.thread_ts = thread_messages.thread_ts AND l.task_id = thread_messages.task_id))`,
       ).run(at).changes
     })()
   }
 
-  async keepOnly(accounts: readonly { accountId: string; spaces: readonly string[] }[]): Promise<void> {
+  async markPresent(accounts: readonly { accountId: string; spaces: readonly string[] }[], at: string): Promise<void> {
     this.db.transaction(() => {
       for (const row of this.db.prepare('SELECT * FROM thread_links').all() as LinkRow[]) {
-        if (accounts.some((account) => account.accountId === row.account_id && account.spaces.includes(row.space))) continue
-        this.deleteMessages(row.account_id, toLink(row))
-        this.db.prepare('DELETE FROM thread_links WHERE account_id = ? AND channel_id = ? AND thread_ts = ?').run(row.account_id, row.channel_id, row.thread_ts)
+        const present = accounts.some((account) => account.accountId === row.account_id && account.spaces.includes(row.space))
+        this.db.prepare('UPDATE thread_links SET absent_at = CASE WHEN ? THEN NULL ELSE COALESCE(absent_at, ?) END WHERE account_id = ? AND channel_id = ? AND thread_ts = ?')
+          .run(present ? 1 : 0, at, row.account_id, row.channel_id, row.thread_ts)
       }
-      const kept = accounts.map((account) => account.accountId)
-      this.db.prepare(`DELETE FROM thread_messages WHERE account_id NOT IN (${kept.map(() => '?').join(', ')})`).run(...kept)
     })()
   }
 
@@ -179,7 +179,6 @@ function toLink(row: LinkRow): ThreadLink {
 
 function toAnswer(row: MessageRow): StoredAnswer {
   return {
-    id: row.id, accountId: row.account_id, thread: { channelId: row.channel_id, threadTs: row.thread_ts }, ts: row.ts, taskId: row.task_id,
-    sender: { kind: parseSenderKind(row.sender_kind), name: row.sender_name }, text: row.body, routing: parseAnswerRouting(row.routing), receivedAt: row.received_at, shown: row.shown === 1,
+    id: row.id, ts: row.ts, sender: { kind: parseSenderKind(row.sender_kind), name: row.sender_name }, text: row.body, receivedAt: row.received_at, shown: row.shown === 1,
   }
 }

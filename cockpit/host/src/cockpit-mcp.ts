@@ -15,7 +15,7 @@ import type { SessionLedger } from './session-ledger.js'
 
 /**
  * The cockpit MCP endpoint: the cockpit's own session tools (domain/session-tools.ts:
- * end_turn, schedule, send_message, list_sessions) over Streamable HTTP
+ * end_turn, schedule, thread_read, send_message, list_sessions) over Streamable HTTP
  * (/mcp/cockpit), for a session whose agent CLI gets them from an MCP server:
  * one that runs in a terminal, and a chat session of the same providers
  * (Codex through its app-server, providers/codex/chat-runtime.ts). Claude

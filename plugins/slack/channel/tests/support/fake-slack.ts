@@ -20,6 +20,10 @@ export class FakeSlack {
   pageSize = 100
   /** Opens connections without a hello. */
   silent = false
+  /** Answers a connection's handshake with an error. */
+  refuseSockets = false
+  /** Never answers a close. */
+  deaf = false
   private failures = new Map<string, { status?: number; error?: string; retryAfter?: number }>()
   private server!: Server
   private sockets!: WebSocketServer
@@ -28,9 +32,10 @@ export class FakeSlack {
 
   async start(): Promise<void> {
     this.server = createServer((req, res) => void this.answer(req).then(([status, body, retryAfter]) => { res.writeHead(status, { 'content-type': 'application/json', ...(retryAfter ? { 'retry-after': String(retryAfter) } : {}) }); res.end(JSON.stringify(body)) }))
-    this.sockets = new WebSocketServer({ server: this.server })
+    this.sockets = new WebSocketServer({ server: this.server, verifyClient: () => !this.refuseSockets })
     this.sockets.on('connection', (socket) => {
       this.open.push(socket)
+      if (this.deaf) (socket as unknown as { _receiver: { removeAllListeners(event: string): void } })._receiver.removeAllListeners('conclude')
       socket.on('message', (data) => this.acks.push((JSON.parse(String(data)) as { envelope_id: string }).envelope_id))
       socket.on('close', () => { this.open = this.open.filter((other) => other !== socket) })
       if (!this.silent) socket.send(JSON.stringify({ type: 'hello', num_connections: this.open.length }))

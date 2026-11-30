@@ -102,11 +102,12 @@ describe('job contract v1', () => {
     it('needs a space token, a text and a key', async () => {
       expect((await post(`/v1/tasks/${JOB_ID}/wake`, wake, null)).status).toBe(401)
       expect((await post(`/v1/tasks/${JOB_ID}/wake`, wake, 'x')).status).toBe(401)
-      for (const over of [{ text: '' }, { text: 'x'.repeat(2001) }, { idempotencyKey: '' }]) expect((await post(`/v1/tasks/${JOB_ID}/wake`, { ...wake, ...over }, token(SPACE))).status).toBe(400)
+      for (const over of [{ text: '' }, { text: 'x'.repeat(2001) }, { idempotencyKey: '' }, { sessionId: '' }, { sessionId: 'x'.repeat(201) }]) expect((await post(`/v1/tasks/${JOB_ID}/wake`, { ...wake, ...over }, token(SPACE))).status).toBe(400)
       expect(answerWakes).toEqual([])
     })
     it('says which tasks are closed, and says nothing while the brain does not answer', async () => {
       expect((await post('/v1/tasks/closed', { taskIds: [JOB_ID, 'x'] }, token(SPACE))).body).toEqual({ closed: [JOB_ID] })
+      expect((await post('/v1/tasks/closed', { taskIds: Array.from({ length: 501 }, () => JOB_ID) }, token(SPACE))).status).toBe(400)
       brainDown = true
       expect((await post('/v1/tasks/closed', { taskIds: [JOB_ID] }, token(SPACE))).status).toBe(503)
     })

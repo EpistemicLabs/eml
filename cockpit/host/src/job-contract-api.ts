@@ -152,8 +152,8 @@ export async function handleJobContract(
     const text = typeof body.text === 'string' ? body.text.trim() : ''
     const key = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : ''
     const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
-    if (!text || text.length > MAX_TEXT || !key || key.length > 200) {
-      json(res, 400, { error: { code: 'INVALID_WAKE', message: `text (at most ${MAX_TEXT} characters) and idempotencyKey are required` } })
+    if (!text || text.length > MAX_TEXT || !key || key.length > 200 || !sessionId || sessionId.length > 200) {
+      json(res, 400, { error: { code: 'INVALID_WAKE', message: `text (at most ${MAX_TEXT} characters), idempotencyKey and sessionId are required` } })
       return true
     }
     json(res, 200, { outcome: await deps.wakeForAnswer({ space, taskId: answered[1], sessionId, text, key }) })

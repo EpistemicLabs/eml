@@ -7,8 +7,8 @@ export const slackMessageSchema = z.looseObject({
   user: z.string().optional(),
   bot_id: z.string().optional(),
   subtype: z.string().optional(),
-  text: z.string().default(''),
-  files: z.array(z.looseObject({ name: z.string().nullish(), permalink: z.string().optional() })).default([]),
+  text: z.string().nullish().transform((text) => text ?? ''),
+  files: z.array(z.looseObject({ name: z.string().nullish(), permalink: z.string().optional() })).nullish().transform((files) => files ?? []),
 })
 export type SlackMessage = z.infer<typeof slackMessageSchema>
 

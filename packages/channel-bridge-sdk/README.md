@@ -17,3 +17,15 @@ bridge creates accounts with.
 
 Message text from outside is untrusted: a channel maps it to `text` as data, and the bridge never
 hands it to a session as instructions.
+
+## Channels that push messages of threads
+
+A chat channel (Slack, `plugins/slack/channel`) implements `ThreadAccount` and a `ThreadAdapter` made with
+`defineThreadAdapter`. It owes the bridge four things:
+
+- `listen` keeps a connection open until stopped, however it ends. Each time one opens it calls `onConnected` and hands
+  nothing over before that settled; when it rejects, the connection counts as failed.
+- A message goes to `onMessage` only when `wants` says someone waits for its thread; of another one nothing is looked up.
+  Messages go one after the other, and one is acknowledged only once `onMessage` resolved.
+- `readThread` brings the answers after a message id, oldest first. `gone` is for a thread that can never be read again.
+- A sender that cannot be told apart now is an error, never `unknown`: `unknown` is for someone who does not exist there.

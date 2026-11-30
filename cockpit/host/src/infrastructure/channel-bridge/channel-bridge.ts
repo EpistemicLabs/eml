@@ -1,11 +1,10 @@
-import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import * as path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { McpServerSpec } from '../../domain/tool-profile.js'
 import { BRAIN_WATCHDOG_JS, CHANNEL_BRIDGE_ACCOUNTS_FILE, CHANNEL_BRIDGE_HOME, CHANNEL_BRIDGE_JS, CHANNEL_BRIDGE_MCP_JS, JOB_TOKENS_DIR } from '../../paths.js'
 import { getFreePort } from '../../ports.js'
-import { defaultSpawn, superviseChannelBridge } from './channel-bridge-process.js'
+import { defaultSpawn, superviseChannelBridge, type SuperviseDeps } from './channel-bridge-process.js'
 
 /** The bridge's MCP server for one job's session: only paths and the job id, never a token. */
 export function bridgeServerFor(jobId: string): Omit<McpServerSpec, 'type'> {
@@ -20,17 +19,21 @@ export function bridgeServerFor(jobId: string): Omit<McpServerSpec, 'type'> {
   }
 }
 
+/** Without an account the bridge stays off, so it is run once for what it would delete: the threads it still holds. */
+export function forgetThreads(bridge: { script: string; home: string }, deps: SuperviseDeps): void {
+  if (!existsSync(bridge.script) || !existsSync(path.join(bridge.home, 'bridge.db'))) return
+  const child = deps.spawn([bridge.script, 'forget-threads'], { ...process.env, CHANNEL_BRIDGE_HOME: bridge.home })
+  child.on('error', () => deps.log('[bridge] its threads were not forgotten'))
+  child.on('exit', (code) => { if (code !== 0) deps.log('[bridge] its threads were not forgotten') })
+}
+
 /**
  * Starts the channel bridge next to the host, once its accounts file exists: without one there is
  * nothing to watch, and the bridge stays off.
  */
 export async function startChannelBridge(cockpitUrl: string, log: (line: string) => void): Promise<{ stop(): void } | null> {
   if (!existsSync(CHANNEL_BRIDGE_ACCOUNTS_FILE)) {
-    if (existsSync(CHANNEL_BRIDGE_JS) && existsSync(path.join(CHANNEL_BRIDGE_HOME, 'bridge.db'))) {
-      spawn(process.execPath, [CHANNEL_BRIDGE_JS, 'forget-threads'], { env: { ...process.env, CHANNEL_BRIDGE_HOME }, stdio: 'ignore' })
-        .on('error', (err) => log(`[bridge] its threads were not forgotten: ${err.message}`))
-        .on('exit', (code) => { if (code !== 0) log('[bridge] its threads were not forgotten') })
-    }
+    forgetThreads({ script: CHANNEL_BRIDGE_JS, home: CHANNEL_BRIDGE_HOME }, { spawn: defaultSpawn, log })
     return null
   }
   if (!existsSync(CHANNEL_BRIDGE_JS)) {

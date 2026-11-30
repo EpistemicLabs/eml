@@ -17,6 +17,7 @@ export async function receiveAnswer(deps: ReceiveAnswerDeps, account: Pick<Threa
   const link = await linkFor(deps, account, message.thread)
   if (!link) return 'not_linked'
   const routing = routeAnswer(message.sender.kind, link)
+  if (routing === null) return 'not_linked'
   return (await deps.threads.saveAnswer(link, message, routing, deps.clock.now())) ? routing : 'duplicate'
 }
 

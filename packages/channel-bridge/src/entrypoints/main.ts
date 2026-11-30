@@ -15,7 +15,7 @@ import { adapterFor, threadAdapterFor } from './channel-adapters'
 import { createBridgeApi } from './bridge-api'
 import type { Log } from './bridge-api'
 import { startBridgeLoop } from './bridge-loop'
-import { listenToThreads, runThreadTick } from './thread-loop'
+import { listenToThreads, runThreadTick, TEXT_KEPT_MS } from './thread-loop'
 
 const COLLECT_MS = 120_000
 const EVERY_MS = 60_000
@@ -68,7 +68,7 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<{ stop
   writeFileSync(join(home, 'url'), `http://127.0.0.1:${port}`, { mode: 0o600 })
   const loop = startBridgeLoop(deps, { accounts, collectMs: COLLECT_MS, everyMs: EVERY_MS, log })
   const threadOptions = { accounts: threadAccounts, collectMs: COLLECT_MS, log }
-  await deps.threads.keepOnly(configured)
+  await deps.threads.markPresent(configured, deps.clock.now())
   const listening = listenToThreads(deps, threadOptions)
   let ticking = false
   const threadTimer = setInterval(() => {
@@ -89,12 +89,14 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<{ stop
   }
 }
 
-/** No account is left: what was kept of threads goes, and the bridge does not start. */
-export async function forgetThreads(home: string): Promise<void> {
+/** No account is left, so the bridge does not start: its threads count as gone, and what is kept no longer goes. */
+export async function forgetThreads(home: string, now = new Date().toISOString()): Promise<void> {
   const file = join(home, 'bridge.db')
   if (!existsSync(file)) return
   const db = openBridgeDatabase(file)
-  await new SqliteThreadStore(db).keepOnly([])
+  const threads = new SqliteThreadStore(db)
+  await threads.markPresent([], now)
+  await threads.deleteBefore(new Date(Date.parse(now) - TEXT_KEPT_MS).toISOString())
   db.close()
 }
 

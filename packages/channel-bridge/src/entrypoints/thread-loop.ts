@@ -6,7 +6,8 @@ import { endClosedTasks } from '../application/end-closed-tasks'
 import { linkFor, receiveAnswer } from '../application/receive-answer'
 import type { Log } from './bridge-api'
 
-const TEXT_KEPT_MS = 30 * 24 * 60 * 60_000
+/** How long text is kept once nothing needs it. */
+export const TEXT_KEPT_MS = 30 * 24 * 60 * 60_000
 
 export interface ThreadLoopOptions {
   accounts: readonly ThreadAccount[]

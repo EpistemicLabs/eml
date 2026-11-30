@@ -3,6 +3,7 @@ import type { ThreadListener, ThreadMessage } from '@engramprotocol/channel-brid
 import { SlackAccount } from '../src/slack-account'
 import type { SlackAccountOptions } from '../src/slack-account'
 import { slackChannel } from '../src/index'
+import { senderKind } from '../src/slack-mapping'
 import { FakeSlack } from './support/fake-slack'
 
 const ROOT = '1764480000.000100'
@@ -159,6 +160,21 @@ describe('messages that must not get lost or in the way', () => {
 })
 
 describe('the connection', () => {
+  it('whose handshake fails is tried again', async () => {
+    slack.refuseSockets = true
+    listen()
+    await vi.waitFor(() => expect(slack.calls.filter((c) => c.method === 'apps.connections.open').length).toBeGreaterThan(2))
+    slack.refuseSockets = false
+    await connected()
+  })
+
+  it('that is dead is replaced without waiting for its end', async () => {
+    slack.deaf = true
+    let connects = 0
+    listen({ onConnected: async () => { connects += 1 } }, { renewMs: 30 })
+    await vi.waitFor(() => expect(connects).toBeGreaterThan(1))
+  })
+
   it('that never says hello is opened again', async () => {
     slack.silent = true
     listen({}, { helloMs: 30 })
@@ -245,6 +261,27 @@ describe('reading a thread', () => {
     expect(await account().readThread(thread, ROOT)).toEqual({ kind: 'gone' })
   })
 
+  it('skips a message it cannot read, and takes empty fields for none', async () => {
+    slack.replies = [{ ts: 5 }, reply({ text: null, files: null }), reply({ ts: '1764480002.000100' })]
+    const read = await account().readThread(thread, ROOT)
+    expect(read.kind === 'read' && read.messages.map((m) => m.text)).toEqual(['', 'Friday works'])
+  })
+
+  it('asks again who someone is after a while: a member may have become a guest', async () => {
+    slack.replies = [reply()]
+    const a = account({ senderMemoryMs: -1 })
+    await a.readThread(thread, ROOT)
+    slack.users.U_KIM = { id: 'U_KIM', team_id: 'T1', is_restricted: true }
+    const read = await a.readThread(thread, ROOT)
+    expect(read.kind === 'read' && read.messages[0]?.sender.kind).toBe('guest')
+  })
+
+  it('waits a minute at most', async () => {
+    slack.fail('conversations.replies', { status: 429, retryAfter: 600 })
+    await account().readThread(thread, ROOT)
+    expect(slept[0]).toBe(60_000)
+  })
+
   it('waits as long as Slack asks for, and not forever', async () => {
     slack.fail('conversations.replies', { status: 429, retryAfter: 7 })
     expect(await account().readThread(thread, ROOT)).toMatchObject({ reason: 'rate_limited' })
@@ -261,6 +298,16 @@ describe('reading a thread', () => {
     slack.replies = [reply()]
     slack.fail('users.info', { status: 503 })
     expect(await account().readThread(thread, ROOT)).toMatchObject({ kind: 'unavailable' })
+  })
+})
+
+describe('senderKind', () => {
+  it.each([
+    [{ id: 'U', team_id: 'T1', is_stranger: true }, 'external'], [{ id: 'U', team_id: 'T2' }, 'external'], [{ id: 'U', team_id: 'T2', is_bot: true }, 'external'],
+    [{ id: 'U', team_id: 'T1', is_restricted: true }, 'guest'], [{ id: 'U', team_id: 'T1', is_ultra_restricted: true }, 'guest'],
+    [{ id: 'U' }, 'unknown'], [{ id: 'U', team_id: 'T1' }, 'member'], [{ id: 'U_ME', team_id: 'T1' }, 'self'],
+  ])('%j is %s', (user, kind) => {
+    expect(senderKind(user, { userId: 'U_ME', teamId: 'T1' })).toBe(kind)
   })
 })
 

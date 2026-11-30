@@ -39,10 +39,10 @@ as context and wake nobody; a guest's, another company's or an unknown sender's 
 kept, and so is any answer after the task closed. When a connection opens, what was written meanwhile is read per thread before pushed messages
 are taken; a thread that cannot be read any more ends its link. An answer is stored once and its wake is part of the
 same row. A task that cannot take an answer now is asked again for as long as it is open. A link ends when its task
-closes, and its messages are deleted 30 days later; one its task has read is deleted after 30 days in any case.
-Without its sign-in, or in a space where the plugin is off, nothing of a thread is kept. The bridge asks the cockpit
-(`POST /v1/tasks/closed` `{ taskIds }`, at most 500, answers `{ closed }`) which tasks are closed; a wake answers
-`{ outcome }`: `delivered`, `retry`, `closed` or `refused`. A space needs exactly one chat account to link threads.
+closes, and its messages are deleted 30 days later; one its task has read, and context, after 30 days in any case.
+A link
+whose sign-in went, or whose space has the plugin off, counts as gone from the next start and is deleted 30 days later
+unless it is back by then. A space needs exactly one chat account to link threads.
 
 A slack entry of the accounts file has `userToken` (read scopes only) and `appToken` (`connections:write`). Each cockpit
 needs a Slack app of its own: of several connections of one app, Slack sends each message to any one.
@@ -100,7 +100,7 @@ until it is renewed.
 | `POST /v1/jobs/<jobId>/messages/<messageId>/reply` `{ text }` | tool | `drafted`, `sent`, `failed` or `refused` |
 | `POST /v1/jobs/<jobId>/messages/new` `{ to, subject, text }` | tool | a new mail from the space's mail account to a contact of the job; `drafted`, `sent`, `failed` or `refused` (`no_account`, `several_accounts` too) |
 | `POST /v1/threads/link` `{ space, taskId, sessionId, channelId, threadTs, ts, url }` | cockpit | an agent wrote in a thread; `linked` or `refused` (`no_account`, `several_accounts`) |
-| `GET /v1/tasks/<taskId>/threads` | cockpit | the task's linked threads |
+| `GET /v1/tasks/<taskId>/threads` | cockpit | the task's linked threads, each with how many answers are `waiting` for a person |
 | `POST /v1/tasks/<taskId>/threads/unlink` `{ accountId, channelId, threadTs }` | cockpit | takes the thread and its messages off the task |
 | `POST /v1/tasks/<taskId>/answers/read` `{ ack }` | cockpit | the answers not confirmed yet; `ack` confirms those of the last read |
 | `GET /health` | none | `{ ok: true }` once the bridge listens |
@@ -125,17 +125,20 @@ against the same examples in `tests/fixtures/job-contract.v1.json`. Every reques
 | --- | --- |
 | `GET /v1/jobs?space=<space>&channel=mail` | the space's open jobs with a mail trigger: `[{ jobId, space, matches, reply }]` |
 | `POST /v1/jobs/<jobId>/wake` `{ text, idempotencyKey }` | `{ outcome: 'delivered' \| 'retry' \| 'refused' }` |
+| `POST /v1/tasks/<taskId>/wake` `{ text, idempotencyKey, sessionId }` | `{ outcome: 'delivered' \| 'retry' \| 'closed' \| 'refused' }` |
+| `POST /v1/tasks/closed` `{ taskIds }` (at most 500) | `{ closed }`: those that are closed or do not exist |
 
 The bridge reads routes tolerantly: a match kind or reply mode it does not know is left out or
 counts as draft, a route it cannot read is skipped. A wake's text names counts only. The same
 `idempotencyKey` twice is one wake. A 4xx other than 408 and 429 refuses a wake; 408, 429, 5xx, an
-unreadable answer or an unreachable cockpit retry it.
+unreadable answer or an unreachable cockpit retry it. For a task's wake every status but 200 retries.
 
 ## Data kept
 
 The bridge's database holds incoming messages (sender, subject, text), outgoing drafts and sends,
-sync cursors and open wakes. Nothing is deleted yet; how long messages and drafts are kept is still
-to be decided.
+sync cursors and open wakes. Nothing of mail is deleted yet; how long messages and drafts are kept is
+still to be decided. Of threads it holds links and answers, deleted as *Threads* says; of someone an
+agent may not read, neither text nor name.
 
 ## Rules the code holds
 

@@ -66,14 +66,24 @@ describe('main', () => {
       const link = { space: 'atlas', taskId: 'task-1', sessionId: 's-1', channelId: 'C1', threadTs: '1764480000.000100', ts: '1764480000.000100' }
       const slack = { type: 'slack', accountId: 'slack-1', spaces: ['atlas'], userToken: 'xoxp-1', appToken: 'xapp-1' }
       await run([slack, { ...slack, accountId: 'slack-2', userToken: 'xoxb-SECRET' }], async (post) => {
-        expect(await post('/v1/threads/link', link)).toEqual({ kind: 'linked', accountId: 'slack-1' })
+        expect(await post('/v1/threads/link', link)).toEqual({ kind: 'linked' })
       })
       expect(lines.join()).toContain('account.unusable')
       expect(lines.join()).not.toContain('SECRET')
       const db = () => openBridgeDatabase(join(root, 'home', 'bridge.db'))
       const links = () => { const open = db(); const n = (open.prepare('SELECT COUNT(*) AS n FROM thread_links').get() as { n: number }).n; open.close(); return n }
       expect(links()).toBe(1)
-      await forgetThreads(join(root, 'home'))
+      const absent = () => { const open = db(); const row = open.prepare('SELECT absent_at FROM thread_links').get() as { absent_at: string | null }; open.close(); return row.absent_at }
+      // Configured but unusable is still there; gone is gone, and back again is there.
+      await run([{ ...slack, userToken: 'xoxb-1' }], async () => undefined)
+      expect(absent()).toBeNull()
+      await run([], async () => undefined)
+      expect(absent()).not.toBeNull()
+      await run([slack], async () => undefined)
+      expect(absent()).toBeNull()
+      await forgetThreads(join(root, 'home'), '2026-01-01T00:00:00.000Z')
+      expect(links()).toBe(1)
+      await forgetThreads(join(root, 'home'), '2026-03-01T00:00:00.000Z')
       expect(links()).toBe(0)
       await forgetThreads(join(root, 'no-home'))
     } finally {

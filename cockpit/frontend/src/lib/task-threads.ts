@@ -6,7 +6,7 @@ export interface TaskThread {
   url: string | null;
   linkedAt: string;
   endedAt: string | null;
-  /** Answers no agent is woken for: a guest's, another company's, or after the task closed. Read them in Slack. */
+  /** Answers no agent is woken for: a guest's, another company's, or one after the link ended. Read them in Slack. */
   waiting: number;
 }
 

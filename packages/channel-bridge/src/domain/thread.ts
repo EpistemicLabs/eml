@@ -13,22 +13,22 @@ export interface ThreadLink extends ThreadRef {
   url: string | null
   /** When the link was made or an agent last wrote in the thread. */
   linkedAt: string
-  /** Set when the task closed: no answer wakes it any more. */
+  /** Set when the task closed or the thread cannot be read any more: no answer wakes the task. */
   endedAt: string | null
 }
 
 /**
  * What an answer in a linked thread does. Only a full member's answer wakes the agent. The account's own messages
  * (the agents post as the user) are kept as context and wake nobody, so an agent cannot answer itself; a bot's wake
- * nobody either. A guest, another company or an unknown sender, and any answer after the task closed, is for a person: it is counted
+ * nobody either. After the link ended both are dropped (null). A guest, another company or an unknown sender, and any answer after the task closed, is for a person: it is counted
  * at the task, and its text is not kept, since no agent may read it and the person reads it in Slack.
  */
 export type AnswerRouting = 'wake' | 'context' | 'inbox'
 
-export function routeAnswer(sender: SenderKind, link: Pick<ThreadLink, 'endedAt'>): AnswerRouting {
-  if (sender === 'self' || sender === 'bot') return 'context'
-  if (sender !== 'member' || link.endedAt !== null) return 'inbox'
-  return 'wake'
+export function routeAnswer(sender: SenderKind, link: Pick<ThreadLink, 'endedAt'>): AnswerRouting | null {
+  const ended = link.endedAt !== null
+  if (sender === 'self' || sender === 'bot') return ended ? null : 'context'
+  return sender !== 'member' || ended ? 'inbox' : 'wake'
 }
 
 /** The later of two message ids: a thread's last seen message never goes back. Seconds and fraction have fixed widths. */

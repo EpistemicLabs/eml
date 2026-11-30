@@ -7,7 +7,7 @@ import type { SlackMessage } from './slack-mapping'
 const selfSchema = z.looseObject({ user_id: z.string(), team_id: z.string() })
 const userAnswerSchema = z.looseObject({ user: slackUserSchema })
 const connectionSchema = z.looseObject({ url: z.string().url() })
-const repliesSchema = z.looseObject({ messages: z.array(slackMessageSchema), response_metadata: z.looseObject({ next_cursor: z.string().default('') }).optional() })
+const repliesSchema = z.looseObject({ messages: z.array(z.unknown()), response_metadata: z.looseObject({ next_cursor: z.string().default('') }).optional() })
 const envelopeSchema = z.looseObject({
   type: z.string(),
   envelope_id: z.string().optional(),
@@ -34,6 +34,7 @@ export interface SlackAccountOptions {
   reconnectMs?: number
   helloMs?: number
   renewMs?: number
+  senderMemoryMs?: number
   sleep?: (ms: number) => Promise<void>
 }
 
@@ -61,6 +62,7 @@ export class SlackAccount implements ThreadAccount {
     let wait = first
     const again = () => {
       if (stopped) return
+      if (timer) clearTimeout(timer)
       timer = setTimeout(() => void connect(), wait)
       wait = Math.min(wait * 2, MAX_RECONNECT_MS)
     }
@@ -71,31 +73,37 @@ export class SlackAccount implements ThreadAccount {
       if (!connection?.success) return again()
       const ws = new WebSocket(connection.data.url)
       socket = ws
-      let guard = setTimeout(() => ws.close(), this.options.helloMs ?? HELLO_MS)
-      // One message after the other: a later one that is stored first would hide an earlier one from the next catch-up.
+      // A failed handshake brings only an error, and a close on a dead line takes minutes: whichever comes first ends it, once.
+      let over = false
+      const end = () => {
+        if (over) return
+        over = true
+        clearTimeout(guard)
+        ws.close()
+        again()
+      }
+      let guard = setTimeout(end, this.options.helloMs ?? HELLO_MS)
+      // Pushed messages wait until what was missed is fetched, and go one after the other: a later one that is stored first would hide an earlier one from the next catch-up.
       let queue: Promise<void> = Promise.resolve()
-      // Pushed messages wait until what was missed is fetched: one that went first would hide an older one from the fetch.
       ws.onmessage = ({ data }) => {
         const parsed = parseEnvelope(data)
-        if (!parsed) return
+        if (!parsed || over) return
         if (parsed.type === 'hello') {
-          // A connection that cannot be caught up counts as a failed one, so the next waits longer.
           clearTimeout(guard)
-          guard = setTimeout(() => ws.close(), this.options.renewMs ?? RENEW_MS)
+          guard = setTimeout(end, this.options.renewMs ?? RENEW_MS)
+          // A connection that cannot be caught up counts as a failed one, so the next waits longer.
           queue = listener.onConnected().then(() => { wait = first })
-          queue.catch(() => ws.close())
-        } else if (parsed.type === 'disconnect') ws.close()
+          queue.catch(end)
+        } else if (parsed.type === 'disconnect') end()
         else if (parsed.envelope_id !== undefined) {
           const envelopeId = parsed.envelope_id
           // One that could not be stored is not acknowledged and ends the connection: the next one's catch-up brings it.
           queue = queue.then(() => this.handle(parsed.payload?.event, listener)).then(() => ws.send(JSON.stringify({ envelope_id: envelopeId })))
-          queue.catch(() => ws.close())
+          queue.catch(end)
         }
       }
-      ws.onclose = () => {
-        clearTimeout(guard)
-        again()
-      }
+      ws.onerror = end
+      ws.onclose = end
     }
     void connect()
     return {
@@ -116,7 +124,11 @@ export class SlackAccount implements ThreadAccount {
       if (answer.kind === 'unavailable') return answer
       const page = repliesSchema.safeParse(answer.body)
       if (!page.success) return unavailable('bad_answer')
-      for (const message of page.data.messages) {
+      for (const raw of page.data.messages) {
+        // One message of a shape that cannot be read hides no other.
+        const parsed = slackMessageSchema.safeParse(raw)
+        if (!parsed.success) continue
+        const message = parsed.data
         // Slack returns the thread's first message with every page, also when it is older than what was asked for.
         if (message.ts <= after || !isAnswer(message)) continue
         const sender = await this.sender(message)
@@ -162,7 +174,7 @@ export class SlackAccount implements ThreadAccount {
   }
 
   private remember(userId: string, sender: Sender): Sender {
-    this.senders.set(userId, { sender, until: Date.now() + SENDER_MEMORY_MS })
+    this.senders.set(userId, { sender, until: Date.now() + (this.options.senderMemoryMs ?? SENDER_MEMORY_MS) })
     return sender
   }
 }

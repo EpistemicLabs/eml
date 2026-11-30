@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS thread_links (
   url TEXT,
   linked_at TEXT NOT NULL,
   ended_at TEXT,
+  absent_at TEXT,
   PRIMARY KEY (account_id, channel_id, thread_ts)
 );
 CREATE INDEX IF NOT EXISTS thread_links_task ON thread_links (task_id);

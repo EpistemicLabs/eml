@@ -90,7 +90,7 @@ describe('the thread routes', () => {
   })
 
   it('links a thread and lists it at its task', async () => {
-    expect(await call('/v1/threads/link', linkBody)).toEqual({ status: 200, body: { kind: 'linked', accountId: 'slack-1' } })
+    expect(await call('/v1/threads/link', linkBody)).toEqual({ status: 200, body: { kind: 'linked' } })
     expect((await call('/v1/tasks/task-1/threads')).body.threads).toMatchObject([{ ...thread, taskId: 'task-1' }])
   })
 
@@ -131,6 +131,17 @@ describe('from a pushed answer to the agent', () => {
     expect(read.body.answers.map((a: ThreadMessage) => a.ts)).toEqual(['1764480001.000100', '1764480002.000100'])
     expect((await call('/v1/tasks/task-1/answers/read', { ack: read.body.answers.map((a: { id: string }) => a.id) })).body.answers).toEqual([])
     expect(logged.join()).not.toMatch(/SECRET|Kim/)
+  })
+
+  it('waits for the messages of linked threads only, where the account is on', async () => {
+    await call('/v1/threads/link', linkBody)
+    const [account] = accounts as [ScriptedThreads]
+    listenToThreads(deps(), options())
+    expect(await account.listener.wants(thread)).toBe(true)
+    expect(await account.listener.wants({ channelId: 'C2', threadTs: ROOT })).toBe(false)
+    const off = new ScriptedThreads('slack-1', ['other'])
+    listenToThreads(deps(), { ...options(), accounts: [off] })
+    expect(await off.listener.wants(thread)).toBe(false)
   })
 
   it('a connection on which a thread could not be read counts as failed', async () => {

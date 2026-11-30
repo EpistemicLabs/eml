@@ -283,9 +283,9 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
             {askText && <p className="m-0 text-body">{askText}</p>}
             {otherChat && <p className="m-0 text-ui text-muted-foreground">Another session asks this: <button type="button" className={LINK} onClick={() => setPick(askSession!)}>open its chat</button>.</p>}
             {bar && <ActionBar key={`bar-${task.id}-${ask ? askKey(ask.item) : ''}`} bar={bar} now={now} busy={acting} onAct={(action) => onBar(task, action, ask?.item ?? null)} />}
+            <TaskThreads key={`threads-${task.id}`} taskId={task.id} />
             {/* Where it came from and what came out of it; a closed ancestor isn't on the board, so its engram opens.
                 Its key differs from the journal's: siblings sharing a key make React leave copies of the block behind. */}
-            <TaskThreads key={`threads-${task.id}`} taskId={task.id} />
             <TaskRelated key={`related-${task.id}`} task={task} board={board} onOpen={(r) => (r.task ? onOpenTask(r.task) : go(r.id))} onAddStep={closed ? undefined : (title, opId) => onAddStep(task, title, opId)} />
             <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 rounded-xl border border-border px-3 py-2.5 text-body">
               <dt className={LABEL}>Owner</dt>

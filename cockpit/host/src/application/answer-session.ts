@@ -1,7 +1,8 @@
 import type { Job } from '../domain/job.js'
 import type { ProviderId } from '../domain/agent-provider.js'
 import { delegationOf } from '../domain/delegation.js'
-import { nameOfTask } from '../domain/schedule-tool.js'
+import { nameOfTask, narrowedProfile } from '../domain/schedule-tool.js'
+import { scheduleOf } from '../domain/task-schedule.js'
 import type { SpawnRequest } from '../domain/spawn-request.js'
 import type { ToolProfile } from '../domain/tool-profile.js'
 import type { RunnerTask } from './job-runner.js'
@@ -37,7 +38,8 @@ export function answerSession(input: {
   const { task, record, sender } = input
   const name = nameOfTask(task)
   const provider = record?.provider ?? sender?.provider ?? null
-  const toolProfile = record?.toolProfile ?? sender?.toolProfile ?? null
+  const toolProfile = narrowedProfile(record?.toolProfile ?? null, sender?.toolProfile ?? null, undefined)
+  if (toolProfile === 'invalid') throw new Error('the tool limits of the session an answer starts cannot be read')
   const prompt = stepPrompt({ id: task.id, title: name, content: task.content ?? '', startedBy: 'Someone answered in a Slack thread of this task: the cockpit' }, delegationOf(task)?.checkpoint ?? 'before')
   return {
     id: input.id, createdAt: input.at, projectId: input.projectId, prompt: `${prompt}\n\n${input.text}`, title: name.slice(0, 60),
@@ -57,4 +59,21 @@ export async function closedTasks(taskIds: readonly string[], task: (id: string)
     if (!found || !isOpen(found)) closed.push(id)
   }
   return closed
+}
+
+/** What an answer waits for: the user's OK, the end of the cockpit's pause after failures, or the schedule's own pause. */
+export function heldForAnswer(task: RunnerTask, record: Job | undefined, recordHeld: (record: Job) => boolean): boolean {
+  return (record !== undefined && recordHeld(record)) || scheduleOf(task)?.paused === true
+}
+
+/**
+ * The task a session's threads are linked to: of a session in a space known to be local. A session of a space that is
+ * gone belongs to no other one, and a shared space's threads are nobody's.
+ */
+export function linkTarget<Space extends { id: string; shared: boolean | null }>(
+  entry: { taskId: string | null; spaceId?: string | null } | undefined, spaces: { main: Space; get(id: string): Space | null | undefined },
+): { taskId: string; space: string } | null {
+  if (!entry?.taskId) return null
+  const space = entry.spaceId ? spaces.get(entry.spaceId) : spaces.main
+  return space?.shared === false ? { taskId: entry.taskId, space: space.id } : null
 }

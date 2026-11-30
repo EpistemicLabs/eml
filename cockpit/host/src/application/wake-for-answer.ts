@@ -16,10 +16,14 @@ export interface AnswerWakeDeps<Task> {
   hasRoom(): boolean
   /** A session of the task is about to start: it reads the answer too, so none is started beside it. */
   starting(taskId: string): boolean
+  /** Why no session of the task can ever start here; null when one can. */
+  cannotStart(space: string, task: Task, wake: AnswerWake): string | null
   /** Starts a session of the task now, in place of the one that wrote; why it could not, or null when it runs. */
   start(space: string, task: Task, wake: AnswerWake): string | null
   seen(taskId: string, key: string): boolean
   remember(taskId: string, key: string): void
+  /** The tasks an answer is being handed to: the bridge may ask again before a slow start is through. */
+  busy: Set<string>
   log(line: string): void
 }
 
@@ -38,6 +42,16 @@ export interface AnswerWake {
  */
 export async function wakeForAnswer<Task>(deps: AnswerWakeDeps<Task>, wake: AnswerWake): Promise<AnswerWakeOutcome> {
   if (deps.seen(wake.taskId, wake.key)) return 'delivered'
+  if (deps.busy.has(wake.taskId)) return 'retry'
+  deps.busy.add(wake.taskId)
+  try {
+    return await handOver(deps, wake)
+  } finally {
+    deps.busy.delete(wake.taskId)
+  }
+}
+
+async function handOver<Task>(deps: AnswerWakeDeps<Task>, wake: AnswerWake): Promise<AnswerWakeOutcome> {
   let task: Task | null
   try {
     task = await deps.task(wake.space, wake.taskId)
@@ -58,6 +72,11 @@ export async function wakeForAnswer<Task>(deps: AnswerWakeDeps<Task>, wake: Answ
       return 'delivered'
     }
     if (outcome === 'busy' || outcome === 'running' || deps.running(sessionId)) return 'retry'
+  }
+  const never = deps.cannotStart(wake.space, task, wake)
+  if (never) {
+    deps.log(`[threads] ${wake.taskId.slice(0, 8)}: no session can start: ${never}`)
+    return 'refused'
   }
   if (deps.starting(wake.taskId) || !deps.hasRoom()) return 'retry'
   const problem = deps.start(wake.space, task, wake)

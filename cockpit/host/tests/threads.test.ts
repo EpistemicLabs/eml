@@ -2,8 +2,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { sentMessage, isThreadSend } from '../src/domain/sent-thread.js'
 import { CaptureThreads } from '../src/application/capture-threads.js'
 import { wakeForAnswer, type AnswerWakeDeps } from '../src/application/wake-for-answer.js'
-import { answerSession, answerSessions, closedTasks } from '../src/application/answer-session.js'
+import { answerSession, answerSessions, closedTasks, heldForAnswer, linkTarget } from '../src/application/answer-session.js'
 import { ThreadClient } from '../src/infrastructure/channel-bridge/thread-client.js'
+import { EventEmitter } from 'node:events'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { forgetThreads } from '../src/infrastructure/channel-bridge/channel-bridge.js'
 import * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { ReadThread } from '../src/application/read-thread.js'
@@ -100,7 +105,7 @@ describe('wakeForAnswer', () => {
     const deps: AnswerWakeDeps<{ open: boolean }> = {
       task: async () => ({ open: true }), isOpen: (task) => task.open, held: () => false, sessionsOf: () => ['s-new', 's-sender'],
       deliver: async (id) => { sent.push(id); return outcomes[id] ?? 'resumed' },
-      running: () => false, hasRoom: () => true, starting: () => false, start: (_space, _task, wake) => { started.push(wake.text); return null },
+      running: () => false, hasRoom: () => true, starting: () => false, cannotStart: () => null, busy: new Set<string>(), start: (_space, _task, wake) => { started.push(wake.text); return null },
       seen: (_task, key) => keys.has(key), remember: (_task, key) => { keys.add(key) }, log: () => {}, ...over,
     }
     return { sent, started, wake: (key = 'k-1') => wakeForAnswer(deps, { space: 'atlas', taskId: 'task-1', sessionId: 's-sender', text: 'one answer', key }) }
@@ -168,6 +173,22 @@ describe('wakeForAnswer', () => {
     expect(await wake()).toBe('retry')
     expect(started).toEqual([])
   })
+  it('hands a task one answer at a time, so a bridge that asks again too early wakes it once', async () => {
+    let finish = () => {}
+    const { sent, wake } = world({ task: () => new Promise((resolve) => { finish = () => resolve({ open: true }) }) })
+    const first = wake()
+    expect(await wake()).toBe('retry')
+    finish()
+    expect(await first).toBe('delivered')
+    expect(await wake()).toBe('delivered')
+    expect(sent).toEqual(['s-sender'])
+  })
+  it('makes no room for a session that can never start', async () => {
+    let asked = 0
+    const { wake } = world({ sessionsOf: () => [], cannotStart: () => 'no project', hasRoom: () => { asked += 1; return true } })
+    expect(await wake()).toBe('refused')
+    expect(asked).toBe(0)
+  })
   it('a running session needs no room', async () => {
     expect(await world({ hasRoom: () => false, running: () => true }).wake()).toBe('delivered')
   })
@@ -185,12 +206,28 @@ describe('thread_read', () => {
     expect(text).toContain('from="Kim x b"')
     expect(text).toContain('only your user')
   })
-  it('confirms with a read what the session\'s last one showed', async () => {
+  const ended = (reason: 'success' | 'interrupted'): RuntimeEvent => ({ kind: 'turn_end', reason })
+  it('confirms what the session saw once its turn ended, and only that session\'s', async () => {
     const { acks, reader } = world()
     await reader.read('s-1')
+    await reader.read('s-1')
+    reader.onEvent('s-2', ended('success'))
+    await reader.read('s-1')
+    reader.onEvent('s-1', ended('success'))
     await reader.read('s-2')
     await reader.read('s-1')
-    expect(acks).toEqual([[], [], ['a-1']])
+    await reader.read('s-1')
+    expect(acks).toEqual([[], [], [], [], ['a-1'], []])
+  })
+  it('does not confirm what a turn that was cut off saw', async () => {
+    const { acks, reader } = world()
+    await reader.read('s-1')
+    reader.onEvent('s-1', ended('interrupted'))
+    await reader.read('s-1')
+    expect(acks).toEqual([[], []])
+  })
+  it('says that there may be more', async () => {
+    expect((await world(Array.from({ length: 200 }, () => answer)).reader.read('s-1')).text).toContain('There may be more')
   })
   it('marks what was shown before', async () => {
     expect((await world([{ ...answer, shown: true }]).reader.read('s-1')).text).toContain('shown-before="true"')
@@ -209,16 +246,18 @@ describe('thread_read', () => {
 describe('the session an answer starts', () => {
   const task = { id: 'task-1', title: 'ask', display_title: 'Ask', content: 'Ask Kim.', status: 'active', scope: 'project.p', properties: {} } as never
   const base = { id: 's-9', at: '2026-11-30T10:00:00.000Z', task, text: 'one answer', projectId: 'p', spaceId: null, record: undefined, sender: undefined }
-  const limits = { deny: ['Bash'] } as never
+  const limits = { deniedTools: ['Bash'], mcpServers: null }
 
   it('prepares without acting when the task was never handed over', () => {
     expect(answerSession(base).prompt).toContain('Checkpoint before')
     expect(answerSession(base).prompt).toContain('one answer')
   })
-  it('keeps the limits and the provider of the session that wrote, and the record\'s before those', () => {
+  it('keeps the limits and the provider of the session that wrote, together with the record\'s', () => {
     expect(answerSession({ ...base, sender: { provider: 'codex', toolProfile: limits } })).toMatchObject({ provider: 'codex', toolProfile: limits })
-    const own = { deny: ['Web'] } as never
-    expect(answerSession({ ...base, sender: { toolProfile: limits }, record: { id: 'task-1', toolProfile: own, limited: true } })).toMatchObject({ toolProfile: own, jobId: 'task-1' })
+    const own = { deniedTools: ['WebFetch'], mcpServers: ['eml'] }
+    const both = answerSession({ ...base, sender: { toolProfile: limits }, record: { id: 'task-1', toolProfile: own, limited: true } })
+    expect(both.jobId).toBe('task-1')
+    expect(both.toolProfile).toEqual({ deniedTools: ['WebFetch', 'Bash'], mcpServers: ['eml'] })
   })
   it('of a limited task only sessions with its limits get an answer', () => {
     const sessions = [{ sessionId: 'own', linked: false }, { sessionId: 'limited', linked: true }]
@@ -265,6 +304,11 @@ describe('ThreadClient', () => {
     await expect(client.link(request)).rejects.toThrow()
     await stop()
   })
+  it.each([{}, [], null, { kind: 'odd' }])('an answer to a link that is %j is tried again', async (odd) => {
+    const { client, stop } = await world(odd)
+    await expect(client.link(request)).rejects.toThrow()
+    await stop()
+  })
   it('reads a task\'s answers, and takes no other shape for them', async () => {
     const answers = [{ id: 'a-1', sender: { kind: 'member', name: 'Kim' }, text: 'ok', receivedAt: 'x', shown: false }]
     const good = await world({ kind: 'answers', answers })
@@ -277,5 +321,42 @@ describe('ThreadClient', () => {
   })
   it('says so when the bridge does not run', async () => {
     await expect(new ThreadClient({ url: () => null, cockpitToken: () => null }).read('task-1', [])).rejects.toThrow('does not run')
+  })
+})
+
+describe('which answers wait, and which threads are linked', () => {
+  const task = (paused: boolean) => ({ id: 't', properties: { schedule: { crons: ['0 8 * * *'], paused } } }) as never
+  it('a held record or a paused schedule waits', () => {
+    const record = { id: 't' } as never
+    expect([heldForAnswer(task(false), undefined, () => true), heldForAnswer(task(false), record, () => false), heldForAnswer(task(false), record, () => true), heldForAnswer(task(true), undefined, () => false)]).toEqual([false, false, true, true])
+  })
+  it('only a local space\'s session links, and one of a space that is gone links nothing', () => {
+    const local = { id: 'main', shared: false }
+    const spaces = { main: local, get: (id: string) => ({ shared: { id: 'shared', shared: true }, unknown: { id: 'unknown', shared: null } } as Record<string, { id: string; shared: boolean | null }>)[id] }
+    expect(linkTarget({ taskId: 't', spaceId: null }, { ...spaces, main: local as { id: string; shared: boolean | null } })).toEqual({ taskId: 't', space: 'main' })
+    for (const spaceId of ['shared', 'unknown', 'gone']) expect(linkTarget({ taskId: 't', spaceId }, { ...spaces, main: local as { id: string; shared: boolean | null } })).toBeNull()
+    expect(linkTarget({ taskId: null }, { ...spaces, main: local as { id: string; shared: boolean | null } })).toBeNull()
+    expect(linkTarget({ taskId: 't', spaceId: null }, { ...spaces, main: { id: 'main', shared: null } })).toBeNull()
+  })
+})
+
+describe('forgetThreads', () => {
+  const run = (files: string[], code = 0) => {
+    const dir = mkdtempSync(join(tmpdir(), 'forget-'))
+    for (const file of files) writeFileSync(join(dir, file), '')
+    const spawned: { args: string[]; home?: string }[] = []
+    const lines: string[] = []
+    const child = Object.assign(new EventEmitter(), { stdout: null, stderr: null, kill: () => true })
+    forgetThreads({ script: join(dir, 'bridge.cjs'), home: dir }, { spawn: (args, env) => { spawned.push({ args: args.slice(1), home: env.CHANNEL_BRIDGE_HOME }); return child }, log: (line) => { lines.push(line) } })
+    child.emit('exit', code)
+    rmSync(dir, { recursive: true, force: true })
+    return { spawned, lines, dir }
+  }
+  it('runs the bridge once for it, when there is something it may hold', () => {
+    const { spawned, lines, dir } = run(['bridge.cjs', 'bridge.db'])
+    expect(spawned).toEqual([{ args: ['forget-threads'], home: dir }])
+    expect(lines).toEqual([])
+    expect(run(['bridge.cjs']).spawned).toEqual([])
+    expect(run(['bridge.cjs', 'bridge.db'], 1).lines).toHaveLength(1)
   })
 })

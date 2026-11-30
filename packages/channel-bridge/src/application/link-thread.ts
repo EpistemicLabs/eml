@@ -19,7 +19,7 @@ export interface LinkThreadRequest {
   url: string | null
 }
 
-export type LinkThreadResult = { kind: 'linked'; accountId: string } | { kind: 'refused'; reason: 'no_account' | 'several_accounts'; retryable: false }
+export type LinkThreadResult = { kind: 'linked' } | { kind: 'refused'; reason: 'no_account' | 'several_accounts'; retryable: false }
 
 /** An agent wrote in a thread for a task. The space needs exactly one chat account: of several, which one it was sent with is not known. */
 export async function linkThread(deps: LinkThreadDeps, request: LinkThreadRequest): Promise<LinkThreadResult> {
@@ -29,5 +29,5 @@ export async function linkThread(deps: LinkThreadDeps, request: LinkThreadReques
   if (accounts.length > 1) return { kind: 'refused', reason: 'several_accounts', retryable: false }
   const { ts, ...thread } = request
   await deps.threads.link({ ...thread, accountId: account.accountId, lastSeenTs: ts, linkedAt: deps.clock.now() })
-  return { kind: 'linked', accountId: account.accountId }
+  return { kind: 'linked' }
 }

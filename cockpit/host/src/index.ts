@@ -103,7 +103,6 @@ import { repairSessionJobIds } from './application/session-job-repair.js'
 import { sessionMessaging, type ProviderId } from './domain/agent-provider.js'
 import { replyTool } from './domain/session-tools.js'
 import { isOpenTask } from './domain/schedule-tool.js'
-import { scheduleOf } from './domain/task-schedule.js'
 import { isHeld, newRecord, scheduleFactsOf, type GrantTool, type Job } from './domain/job.js'
 import type { ScheduleFacts } from './domain/task-schedule.js'
 import { createJobMigration, membersOf } from './application/job-migration.js'
@@ -116,7 +115,7 @@ import { hasSchedule } from './domain/task-schedule.js'
 import { bridgeServerFor, startChannelBridge } from './infrastructure/channel-bridge/channel-bridge.js'
 import { CaptureThreads } from './application/capture-threads.js'
 import { ReadThread } from './application/read-thread.js'
-import { answerSession, answerSessions, closedTasks } from './application/answer-session.js'
+import { answerSession, answerSessions, closedTasks, heldForAnswer, linkTarget } from './application/answer-session.js'
 import { wakeForAnswer, type AnswerWake } from './application/wake-for-answer.js'
 import { ThreadClient } from './infrastructure/channel-bridge/thread-client.js'
 import { bridgeFiles, renameBridgeJob } from './channel-bridge-api.js'
@@ -721,12 +720,7 @@ async function main() {
   // The threads agents write in (application/capture-threads.ts): a local space's only, as the bridge has no token for another.
   const threadClient = new ThreadClient(bridgeFiles())
   const threadCapture = new CaptureThreads({
-    taskOf: (sessionId) => {
-      const entry = ledger.get(sessionId)
-      // A session of a space that is gone belongs to no other one.
-      const space = entry?.spaceId ? spaces.get(entry.spaceId) : spaces.main
-      return entry?.taskId && space?.shared === false ? { taskId: entry.taskId, space: space.id } : null
-    },
+    taskOf: (sessionId) => linkTarget(ledger.get(sessionId), spaces),
     link: (request) => threadClient.link(request),
     log,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()),
@@ -768,7 +762,7 @@ async function main() {
     clearJobProfile: (jobId) => clearJobProfile(jobStore, jobId),
     jobs: scheduleFor,
     readThread: (sessionId) => threadReader.read(sessionId),
-    onSessionEvent: (sessionId, event) => threadCapture.onEvent(sessionId, event),
+    onSessionEvent: (sessionId, event) => { threadCapture.onEvent(sessionId, event); threadReader.onEvent(sessionId, event) },
     endTurnTool,
     modelsOffered: (provider, models) => reportedModels.remember(provider, models),
     terminalRuns: (sessionId): boolean => bridge.isRunning(sessionId),
@@ -1359,8 +1353,6 @@ async function main() {
   })
 
   const brainMcp = createBrainMcpHandler({ spaces, agents, ledger, providers, serverVersion: ABOUT.version })
-  // The cockpit's own session tools for terminal sessions (cockpit-mcp.ts). Which providers' terminal sessions it
-  // serves is theirs to say (capability terminalTools): the others are refused with the provider's reason.
   // Answers in threads an agent wrote in (application/wake-for-answer.ts). A shared space has no bridge token, so it gets none.
   const localTask = async (spaceId: string, taskId: string): Promise<RunnerTask | null> => {
     const space = spaces.get(spaceId)
@@ -1368,20 +1360,26 @@ async function main() {
     if (!brain) throw new Error('its space has no agent')
     return taskById<RunnerTask>(brain, taskId)
   }
-  const startForAnswer = (spaceId: string, task: RunnerTask, wake: AnswerWake): string | null => {
+  const answerProject = (task: RunnerTask, wake: AnswerWake): string | null =>
+    runProjectOf(jobStore.get(task.id) ?? newRecord({ id: task.id, spaceId: null }, new Date().toISOString()), task) ?? ledger.get(wake.sessionId)?.projectId ?? null
+  const cannotStartForAnswer = (spaceId: string, task: RunnerTask, wake: AnswerWake): string | null => {
     const space = spaces.get(spaceId)
+    const projectId = answerProject(task, wake)
     if (!space) return 'its space is gone'
-    const record = jobStore.get(task.id)
-    const sender = ledger.get(wake.sessionId)
-    const projectId = runProjectOf(record ?? newRecord({ id: task.id, spaceId: null }, new Date().toISOString()), task) ?? sender?.projectId ?? null
-    if (!projectId) return 'the task has no project to run in'
-    const problem = ensureTaskProject(space, projectId)
-    if (problem) return problem
+    return projectId ? ensureTaskProject(space, projectId) : 'the task has no project to run in'
+  }
+  const startForAnswer = (spaceId: string, task: RunnerTask, wake: AnswerWake): string | null => {
+    const projectId = answerProject(task, wake)
+    const space = spaces.get(spaceId)
+    if (!space || !projectId) return cannotStartForAnswer(spaceId, task, wake)
     // Started here and now, with nothing awaited in between: one session on a task, and a wake counts only once it runs.
     if (spawns.pendingFor(task.id)) return 'a session is starting on it already'
-    return startWorker.start(answerSession({ id: randomUUID(), at: new Date().toISOString(), task, text: wake.text, projectId, spaceId: space.main ? null : space.id, record, sender }))
+    return startWorker.start(answerSession({ id: randomUUID(), at: new Date().toISOString(), task, text: wake.text, projectId, spaceId: space.main ? null : space.id, record: jobStore.get(task.id), sender: ledger.get(wake.sessionId) }))
   }
+  const answersBusy = new Set<string>()
 
+  // The cockpit's own session tools for terminal sessions (cockpit-mcp.ts). Which providers' terminal sessions it
+  // serves is theirs to say (capability terminalTools): the others are refused with the provider's reason.
   const cockpitMcp = createCockpitMcpHandler({
     spaces, ledger,
     chatTurns: { said: (sessionId, turn) => chat.said(sessionId, turn) },
@@ -1418,13 +1416,15 @@ async function main() {
         wakeForAnswer: (wake) => wakeForAnswer<RunnerTask>({
           task: (space, taskId) => localTask(space, taskId),
           isOpen: isOpenTask,
-          held: (task) => { const record = jobStore.get(task.id); return (record ? jobRunner.held(record) : false) || scheduleOf(task)?.paused === true },
+          held: (task) => heldForAnswer(task, jobStore.get(task.id), (record) => jobRunner.held(record)),
           sessionsOf: (taskId) => answerSessions(sessionsOnTask(ledger.list(), taskId, () => false), jobStore.get(taskId)),
           deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session', keepAsk: true }),
           running: sessionRuns,
           hasRoom: () => startWorker.hasRoom(),
           starting: (taskId) => spawns.pendingFor(taskId) !== null || spawns.list().some((request) => request.taskId === taskId),
+          cannotStart: cannotStartForAnswer,
           start: startForAnswer,
+          busy: answersBusy,
           seen: (taskId, key) => jobStore.seenKey(taskId, key, Date.now() - KEY_MEMORY_MS),
           remember: (taskId, key) => jobStore.rememberKey(taskId, key, new Date().toISOString(), Date.now() - KEY_MEMORY_MS),
           log,

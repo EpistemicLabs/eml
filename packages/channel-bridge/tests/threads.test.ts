@@ -1,7 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, rmSync } from 'fs'
-import { join } from 'path'
-import { tmpdir } from 'os'
 import type { SenderKind, ThreadAccount, ThreadMessage } from '@engramprotocol/channel-bridge-sdk'
 import { openBridgeDatabase } from '../src/adapters/sqlite/bridge-database'
 import { SqliteThreadStore } from '../src/adapters/sqlite/sqlite-thread-store'
@@ -17,7 +14,6 @@ const thread = { channelId: 'C1', threadTs: '1764480000.000100' }
 const link = { accountId: 'slack', ...thread, taskId: 'task-1', space: 'atlas', sessionId: 'session-1', lastSeenTs: '1764480000.000100', url: null, linkedAt: '2026-11-30T10:00:00.000Z' }
 const answer = (ts: string, kind: SenderKind = 'member', text = 'Friday works'): ThreadMessage => ({ thread, ts, sender: { kind, name: 'Kim' }, text })
 
-let dir: string
 let db: ReturnType<typeof openBridgeDatabase>
 let threads: SqliteThreadStore
 let clock: FixedClock
@@ -29,8 +25,7 @@ const COLLECT = { collectMs: 120_000 }
 const deps = () => ({ threads, clock, tasks: { closedTasks: async (_space: string, ids: string[]) => closed && ids.filter((id) => closed?.includes(id)), wakeTask: async (r: TaskWakeRequest) => { wakes.push(r); return outcome } } })
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'threads-'))
-  db = openBridgeDatabase(join(dir, 'bridge.db'))
+  db = openBridgeDatabase(':memory:')
   threads = new SqliteThreadStore(db)
   clock = new FixedClock('2026-11-30T10:00:00.000Z')
   wakes = []
@@ -39,7 +34,6 @@ beforeEach(() => {
 })
 afterEach(() => {
   db.close()
-  rmSync(dir, { recursive: true, force: true })
 })
 const at = (iso: string) => { clock = new FixedClock(iso) }
 
@@ -194,14 +188,14 @@ describe('catching up', () => {
     const asked: string[] = []
     const summary = await catchUpThreads(deps(), account(async (_t, after) => { asked.push(after); return { kind: 'read', messages: [answer('1764480001.000100'), answer('1764480003.000100')] } }))
     expect(asked).toEqual(['1764480001.000100'])
-    expect(summary).toEqual({ threads: 1, found: 1, failed: 0, ended: 0 })
+    expect(summary).toEqual({ threads: 1, found: 1, failed: 0, skipped: 0, ended: 0 })
   })
 
   it('goes on with the other threads when one cannot be read, and keeps that one to be asked again', async () => {
     await threads.link(link)
     await threads.link({ ...link, channelId: 'C2', linkedAt: '2026-11-30T10:01:00.000Z' })
     const summary = await catchUpThreads(deps(), account(async (t) => t.channelId === 'C1' ? { kind: 'unavailable', reason: 'rate_limited', retryable: true } : { kind: 'read', messages: [{ ...answer('1764480003.000100'), thread: t }] }))
-    expect(summary).toEqual({ threads: 2, found: 1, failed: 1, ended: 0 })
+    expect(summary).toEqual({ threads: 2, found: 1, failed: 1, skipped: 0, ended: 0 })
     expect((await threads.linkOf('slack', thread))?.lastSeenTs).toBe('1764480000.000100')
   })
 })
@@ -210,8 +204,8 @@ describe('a thread that cannot be read any more', () => {
   it('ends its link and does not count as failed', async () => {
     await threads.link(link)
     const gone: ThreadAccount = { ...slack, listen: () => ({ stop() {} }), readThread: async () => ({ kind: 'gone' }) }
-    expect(await catchUpThreads(deps(), gone)).toEqual({ threads: 1, found: 0, failed: 0, ended: 1 })
-    expect(await catchUpThreads(deps(), gone)).toEqual({ threads: 0, found: 0, failed: 0, ended: 0 })
+    expect(await catchUpThreads(deps(), gone)).toEqual({ threads: 1, found: 0, failed: 0, skipped: 0, ended: 1 })
+    expect(await catchUpThreads(deps(), gone)).toEqual({ threads: 0, found: 0, failed: 0, skipped: 0, ended: 0 })
   })
 })
 
@@ -245,14 +239,44 @@ describe('what is kept', () => {
     expect(bodies()).toEqual(['unread'])
   })
 
-  it.each([['the sign-in is gone', []], ['the plugin is off in the space', [{ accountId: 'slack', spaces: ['other'] }]]])('nothing when %s', async (_why, accounts) => {
+  it.each([['the sign-in is gone', []], ['the plugin is off in the space', [{ accountId: 'slack', spaces: ['other'] }]]])('nothing 30 days after %s', async (_why, accounts) => {
     await threads.link(link)
     await receiveAnswer(deps(), slack, answer('1764480001.000100'))
-    await threads.keepOnly([slack])
+    await threads.markPresent(accounts, '2026-12-01T00:00:00.000Z')
+    await threads.markPresent(accounts, '2026-12-20T00:00:00.000Z')
+    await threads.deleteBefore('2026-11-30T09:00:00.000Z')
     expect(bodies()).toHaveLength(1)
-    await threads.keepOnly(accounts)
+    await threads.deleteBefore('2026-12-01T00:00:01.000Z')
     expect(bodies()).toEqual([])
     expect(await threads.openLinks()).toEqual([])
+  })
+
+  it('everything of a space that was away for a while', async () => {
+    await threads.link(link)
+    await receiveAnswer(deps(), slack, answer('1764480001.000100'))
+    await threads.markPresent([], '2026-12-01T00:00:00.000Z')
+    await threads.markPresent([slack], '2026-12-01T00:01:00.000Z')
+    await threads.deleteBefore('2027-12-01T00:00:00.000Z')
+    expect(bodies()).toHaveLength(1)
+  })
+
+  it('no own or bot message once the link has ended, and no name of someone an agent may not read', async () => {
+    await threads.link(link)
+    await receiveAnswer(deps(), slack, answer('1764480001.000100', 'guest'))
+    expect(JSON.stringify(db.prepare('SELECT * FROM thread_messages').all())).not.toContain('Kim')
+    await threads.endTask('task-1', '2026-12-01T00:00:00.000Z')
+    for (const kind of ['self', 'bot'] as const) expect(await receiveAnswer(deps(), slack, answer(`176448000${kind.length}.000100`, kind))).toBe('not_linked')
+    expect(bodies()).toEqual([''])
+  })
+
+  it('a read shows the answer however much context came before it', async () => {
+    await threads.link(link)
+    for (let n = 0; n < 300; n++) await receiveAnswer(deps(), slack, answer(`1764481${String(n).padStart(3, '0')}.000100`, 'bot', `bot ${n}`))
+    await receiveAnswer(deps(), slack, answer('1764482000.000100', 'member', 'the answer'))
+    const read = await threads.unread('task-1')
+    expect(read).toHaveLength(21)
+    expect(read[0]?.text).toBe('bot 280')
+    expect(read.at(-1)?.text).toBe('the answer')
   })
 
   it('a read brings a limited number, and the rest with the next', async () => {
@@ -262,6 +286,28 @@ describe('what is kept', () => {
     expect(first).toHaveLength(200)
     await threads.confirm('task-1', first.map((m) => m.id))
     expect((await threads.unread('task-1')).map((m) => m.shown)).toEqual([false])
+  })
+})
+
+describe('a thread of a kind the account may not read', () => {
+  it('stops no other, and no new connection is needed for it', async () => {
+    await threads.link(link)
+    const account: ThreadAccount = { ...slack, listen: () => ({ stop() {} }), readThread: async () => ({ kind: 'unavailable', reason: 'access_revoked', retryable: false }) }
+    expect(await catchUpThreads(deps(), account)).toEqual({ threads: 1, found: 0, failed: 0, skipped: 1, ended: 0 })
+  })
+  it('is not asked for where the account is off in its space', async () => {
+    await threads.link(link)
+    const account: ThreadAccount = { accountId: 'slack', spaces: ['other'], listen: () => ({ stop() {} }), readThread: async () => { throw new Error('asked') } }
+    expect(await catchUpThreads(deps(), account)).toMatchObject({ threads: 0 })
+  })
+})
+
+describe('closed tasks', () => {
+  it('are asked for in parts the cockpit answers', async () => {
+    for (let n = 0; n < 501; n++) await threads.link({ ...link, channelId: `C${n}`, taskId: `task-${n}` })
+    const sizes: number[] = []
+    await endClosedTasks({ ...deps(), tasks: { ...deps().tasks, closedTasks: async (_space, ids) => { sizes.push(ids.length); return [] } } })
+    expect(sizes).toEqual([500, 1])
   })
 })
 
