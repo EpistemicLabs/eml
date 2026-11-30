@@ -48,8 +48,8 @@ export function Menu({ label, items, className, children, header, footer, align 
     if (refocus) trigger.current?.focus();
   }, []);
 
-  React.useLayoutEffect(() => {
-    if (!open || !trigger.current) return;
+  const position = React.useCallback(() => {
+    if (!trigger.current) return;
     const rect = trigger.current.getBoundingClientRect();
     const width = menu.current?.offsetWidth ?? 0, height = menu.current?.scrollHeight ?? 0;
     // Kept inside the window on every side: at an edge it moves in, and one taller than the room scrolls.
@@ -57,8 +57,12 @@ export function Menu({ label, items, className, children, header, footer, align 
     const below = window.innerHeight - rect.bottom - EDGE, above = rect.top - EDGE;
     const up = height > below && above > below;
     setPlace(up ? { bottom: window.innerHeight - rect.top, left, maxHeight: above } : { top: rect.bottom, left, maxHeight: below });
-    enabled()[0]?.focus();
-  }, [open, align]);
+  }, [align]);
+
+  React.useLayoutEffect(() => { if (open) position(); else setPlace(null); }, [open, position]);
+  // Once it shows: a hidden entry takes no focus.
+  const placed = place !== null;
+  React.useLayoutEffect(() => { if (open && placed) enabled()[0]?.focus({ preventScroll: true }); }, [open, placed]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -66,9 +70,9 @@ export function Menu({ label, items, className, children, header, footer, align 
       const target = event.target as Node;
       if (!menu.current?.contains(target) && !trigger.current?.contains(target)) close(false);
     };
-    // Esc closes it wherever the focus is; what it hangs from scrolling or the window changing leaves it behind.
+    // Esc closes it wherever the focus is. It follows its button when the page scrolls or the window changes.
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } };
-    const moved = (event: Event) => { if (!menu.current?.contains(event.target as Node)) close(false); };
+    const moved = (event: Event) => { if (!menu.current?.contains(event.target as Node)) position(); };
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('keydown', escape, true);
     document.addEventListener('scroll', moved, true);
@@ -79,7 +83,7 @@ export function Menu({ label, items, className, children, header, footer, align 
       document.removeEventListener('scroll', moved, true);
       window.removeEventListener('resize', moved);
     };
-  }, [open, close]);
+  }, [open, close, position]);
 
   const onMenuKey = (event: React.KeyboardEvent) => {
     const list = enabled();

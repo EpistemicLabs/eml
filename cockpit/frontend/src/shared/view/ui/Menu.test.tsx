@@ -34,12 +34,20 @@ describe('Menu', () => {
     expect(show({}, { width: 200, height: 5000 }).style.maxHeight).toBe(`${window.innerHeight - 88}px`);
   });
 
-  it('closes on Esc wherever the focus is, on a click beside it and when the page scrolls', () => {
-    for (const leave of [() => fireEvent.keyDown(document.body, { key: 'Escape' }), () => fireEvent.pointerDown(screen.getByText('beside')), () => fireEvent.scroll(document)]) {
+  it('closes on Esc wherever the focus is, and on a click beside it', () => {
+    for (const leave of [() => fireEvent.keyDown(document.body, { key: 'Escape' }), () => fireEvent.pointerDown(screen.getByText('beside'))]) {
       show();
       leave();
       expect(screen.queryByRole('menu')).toBeNull();
       cleanup();
     }
+  });
+
+  it('follows its button when the page scrolls, and its first entry has the focus', () => {
+    const { style } = show();
+    expect(document.activeElement?.textContent).toBe('One');
+    vi.spyOn(HTMLButtonElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 100, right: 130, top: 20, bottom: 50 } as DOMRect);
+    fireEvent.scroll(document);
+    expect(style.top).toBe('50px');
   });
 });

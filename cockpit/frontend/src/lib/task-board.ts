@@ -831,6 +831,10 @@ export function when(iso: string | null | undefined, now: number, zone: string =
   return `${formatInZone(at, { day: 'numeric', month: 'short' }, zone)} ${hhmm}`;
 }
 
+/** A moment with its day, for a menu whose entries name the day themselves: "Tue 1 Dec, 09:00". */
+export const dayTime = (iso: string, zone: string = userTimeZone()): string =>
+  `${formatInZone(Date.parse(iso), { weekday: 'short', day: 'numeric', month: 'short' }, zone).replace(',', '')}, ${clock(Date.parse(iso), zone)}`;
+
 /** A due date (a calendar day, no zone of its own): "today", "tomorrow", "in 3 days", "3 days late", or the date. Today is the user's. */
 export function dueLabel(due: string, now: number, zone: string = userTimeZone()): string {
   const date = Date.parse(`${due.slice(0, 10)}T00:00:00Z`);

@@ -48,6 +48,8 @@ const board = (): Board => ({
 
 let posts: Array<{ url: string; body: Record<string, unknown> }>;
 beforeEach(() => {
+  // A toast without an Undo stays for --duration-toast, which jsdom does not set.
+  document.documentElement.style.setProperty('--duration-toast', '5s');
   posts = [];
   live.sessions = [];
   live.seen = [];

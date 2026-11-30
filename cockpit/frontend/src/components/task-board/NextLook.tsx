@@ -2,7 +2,7 @@
 // looks; on a routine also pause, resume, and end it with the task. They apply at once.
 import { useState } from 'react';
 
-import { type BoardTask, checkBackWho, isDue, nextRunText, repeats, type ScheduleAction, snoozeTimes, when } from '@/lib/task-board';
+import { type BoardTask, checkBackWho, dayTime, isDue, nextRunText, repeats, type ScheduleAction, snoozeTimes, when } from '@/lib/task-board';
 import { LINK, Menu, type MenuItem } from '@/shared/view/ui';
 
 import { PickTime } from './PickTime';
@@ -31,8 +31,8 @@ export function NextLook({ task, viewer, now, onAct, onEndSchedule, canSet }: {
   const items: MenuItem[] = [
     ...(task.hasSchedule && !paused ? [{ label: 'Look now', onSelect: () => void act({ kind: 'run_now' }) }] : []),
     ...(wake || canSet ? [
-      { label: `Tomorrow: ${when(times.tomorrow, now)}`, onSelect: () => to(times.tomorrow) },
-      { label: `Next Monday: ${when(times.monday, now)}`, onSelect: () => to(times.monday) },
+      { label: `Tomorrow: ${dayTime(times.tomorrow)}`, onSelect: () => to(times.tomorrow) },
+      { label: `Next Monday: ${dayTime(times.monday)}`, onSelect: () => to(times.monday) },
       { label: 'Pick a date…', onSelect: () => setPicking(true) },
     ] : []),
     ...(wake ? [{ label: 'No more looks', onSelect: () => void act({ kind: 'remove_wake' }) }] : []),

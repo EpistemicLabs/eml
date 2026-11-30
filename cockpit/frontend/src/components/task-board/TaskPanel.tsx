@@ -141,6 +141,9 @@ export function TaskPanel({ task, board, now, sessions, spaces, sessionId, ask: 
   const bar = closed ? null : panelBar(task, ask, board.viewer, now, bound.data?.length ?? 0);
   const spaceAgents = board.spaces.find((s) => s.id === task.spaceId)?.agents ?? [];
   const hint = messageHint(task, ask, spaceAgents[0]);
+  // What it asks, unless Now says it already; a stalled step's text only says that it stalled.
+  const plain = (text: string | undefined) => (text ?? '').replace(/^Review:\s*/, '').replace(/\.$/, '');
+  const askText = bar && ask && !ask.parked && ask.item.kind !== 'stalled' && plain(ask.item.text) !== plain(task.statusLine?.now) ? ask.item.text.replace(/^Review:\s*/, '') : '';
   const onDesk = current ? desk.nameOf(current.id) : null;
   const held = hasOpenSteps(task);
   // What the host would refuse at the click is not offered to click: open steps, and ending someone else's routine.
@@ -243,9 +246,7 @@ export function TaskPanel({ task, board, now, sessions, spaces, sessionId, ask: 
                 {task.statusLine.next && <span className="text-ui text-muted-foreground">Next: {task.statusLine.next}</span>}
               </div>
             )}
-            {bar && ask && !ask.parked && ask.item.kind !== 'stalled' && ask.item.text && ask.item.text !== task.statusLine?.now && (
-              <p aria-label="What it asks" className="m-0 text-body">{ask.item.text}</p>
-            )}
+            {askText && <p aria-label="What it asks" className="m-0 text-body">{askText}</p>}
             {bar && <ActionBar key={`bar-${task.id}`} bar={bar} now={now} onAct={(action) => onBar(task, action, ask?.item ?? null)} />}
             {/* Where it came from and what came out of it; a closed ancestor isn't on the board, so its engram opens.
                 Its key differs from the journal's: siblings sharing a key make React leave copies of the block behind. */}
