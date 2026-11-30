@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { BrainSpace } from '../brain-space.js'
 import {
-  batchMessage, blocksStep, CLOSE_WINDOW_MS, handBackId, headline, inOrder, isPutOff, isUnread, journalLine, MAX_ATTEMPTS, planOf, REDELIVER_MS, ridingAlong, urgencyOf,
+  batchMessage, blocksStep, CLOSE_WINDOW_MS, handBackId, headline, inOrder, isPutOff, isUnread, journalEntry, MAX_ATTEMPTS, planOf, REDELIVER_MS, ridingAlong, urgencyOf,
   type HandBack, type HandBackTrigger, type HandBackUrgency, type ParentFacts,
 } from '../domain/hand-back.js'
 import type { DeliveryOutcome } from '../domain/session-delivery.js'
@@ -18,11 +18,11 @@ import { trackWaits } from './task-waits.js'
  *
  *   recorded   from the step's end_turn (the router calls turnEnded; a failure leaves the turn unrouted, so it is tried
  *              again), and from its close, whoever closed it and wherever: found in the brain on the runner's tick
- *   journaled  one line on the main task, written with the row and tried again until it is there
+ *   journaled  one entry on the main task, written with the row and tried again until it is there
  *   delivered  to the main task's newest open session, a helper's too, by its urgency and whether the owner is in the chat
  *
  * In a shared space a row is delivered only where the main task's owner works. A close is recorded there too; a step's
- * for_parent for another member's main task stays the journal line.
+ * for_parent for another member's main task stays the journal entry.
  *
  * A main task that has neither an open session here nor a delegate gets a session of the space's agent started once its
  * last step closed. It only checks the goal, adds one step or asks the owner, and does not become the delegate (goalOnly).
@@ -204,13 +204,13 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
     }))
   }
 
-  /** The line in the main task's journal. A write that landed before is recognised by the row's id. */
+  /** The entry in the main task's journal. A write that landed before is recognised by the row's id. */
   const journal = async (brain: Brain, row: HandBack) => {
     if (writing.has(row.id)) return
     writing.add(row.id)
     try {
       const parent = await get(brain, row.parentId)
-      if (!(parent.entries ?? []).some((e) => (e.text ?? '').includes(`[hand-back ${row.id}]`))) await brain.post(`/task/${row.parentId}/track`, { text: journalLine(row) })
+      if (!(parent.entries ?? []).some((e) => (e.text ?? '').includes(`[hand-back ${row.id}]`))) await brain.post(`/task/${row.parentId}/track`, { text: journalEntry(row) })
       store.update([row.id], { journaledAt: iso() })
     } finally { writing.delete(row.id) }
   }
@@ -230,7 +230,7 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
     const kept = store.get(row.id)!
     if (fresh) deps.log(`[hand-back] ${row.id} from step ${step.id.slice(0, 8)} to ${parent.id.slice(0, 8)}: ${row.trigger}, ${row.urgency}${row.state === 'orphaned' ? ', journal only' : ''}`)
     if (!kept.journaledAt) {
-      // The row is kept: a line that cannot be written now is written on a later tick.
+      // The row is kept: an entry that cannot be written now is written on a later tick.
       await journal(brain, kept).catch((err: Error) => deps.log(`[hand-back] ${row.id} not journaled, tried again: ${err.message}`))
     }
     push(parent.id)
@@ -505,7 +505,7 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
       if (never) store.markGoalSession(row.deliveredTo, false)
       const attempts = never ? row.attempts - 1 : row.attempts
       store.update([row.id], again ? { state: 'pending', deliveredTo: null, attempts } : { state: 'orphaned' })
-      deps.log(`[hand-back] ${row.id} ${again ? 'delivered, but no turn ended: again' : 'given up, its line stays in the journal'}`)
+      deps.log(`[hand-back] ${row.id} ${again ? 'delivered, but no turn ended: again' : 'given up, its entry stays in the journal'}`)
     }
   }
 

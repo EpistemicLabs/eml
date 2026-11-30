@@ -689,7 +689,7 @@ the launchers starts a chat with either). The cockpit owns its copy the same way
 ## Steps hand back to their main task
 
 A step (a `part_of` sub-task) says in `end_turn.for_parent` what its main task should take from it. That, a failure and the
-step's close become a hand-back (`application/hand-backs.ts`): one line in the main task's journal, and delivery, at least
+step's close become a hand-back (`application/hand-backs.ts`): an entry in the main task's journal with all its points, and delivery, at least
 once, to the main task's newest open session. While the owner is in that chat it waits as a quiet card above the message box,
 at most 5 minutes (90 seconds when the step waits on the answer), never over a draft; a running turn is never cut into.
 Nobody has the main task open: its delegate's session is started. Without a delegate a session of the
