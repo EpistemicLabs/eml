@@ -489,6 +489,7 @@ async function main() {
       ledger.archive(sessionId)
     },
     routed: (sessionId, at) => ledger.clearUnrouted(sessionId, at),
+    bringsBack: (task) => ({ nextRun: runComing(task), steps: taskBoard.stepsRead(task.id) }),
     handBack: (space, brain, sessionId, call, saidAt) => handBacks.turnEnded(space, brain, sessionId, call, saidAt),
   })
   // The task board's commands (application/task-commands.ts), made below; the runner asks them first.

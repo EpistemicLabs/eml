@@ -560,6 +560,9 @@ describe('the task board', () => {
     expect(model.counts.needsYou).toBe(0)
     expect(board.stepsOf('parent')).toEqual({ open: 2, covered: true })
     expect(board.stepsOf('step-a')).toBeNull()
+    expect(board.stepsRead('parent')).toEqual({ open: 2, covered: true })
+    expect(board.stepsRead('step-a')).toBeNull()
+    expect(board.stepsRead('not-there')).toBeUndefined()
   })
 
   it('shows the wait beside a review held back, not the review', async () => {

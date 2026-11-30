@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Capability, ProviderCapabilities } from '../src/domain/agent-provider.js'
 import { createTurnContexts, endTurnAccess, hasEndTurnTool, turnContextOf } from '../src/application/turn-context.js'
 
-function setup(opts: { agent?: string | null; task?: Record<string, unknown> | null; fail?: () => boolean; steps?: { open: number; covered: boolean } | null } = {}) {
+function setup(opts: { noBrain?: boolean; agent?: string | null; task?: Record<string, unknown> | null; fail?: () => boolean; steps?: { open: number; covered: boolean } | null } = {}) {
   const gets: string[] = []
   let now = 0
   const brain = {
@@ -18,7 +18,7 @@ function setup(opts: { agent?: string | null; task?: Record<string, unknown> | n
   const space = { id: 'team', agent: opts.agent === undefined ? 'nova' : opts.agent }
   const contexts = createTurnContexts({
     ledger: { get: (id: string) => (id === 's1' ? { spaceId: 'team', taskId: 't1' } : id === 's2' ? { spaceId: 'team', taskId: null } : undefined) as never },
-    spaces: { resolve: () => space as never }, brain: () => brain as never, owner: 'kim', now: () => now,
+    spaces: { resolve: () => space as never }, brain: () => (opts.noBrain ? null : brain) as never, owner: 'kim', now: () => now,
     ...(opts.steps !== undefined ? { stepsOf: (taskId: string) => (taskId === 't1' ? opts.steps! : null) } : {}),
   })
   return { contexts, gets, space, tick: (ms: number) => { now += ms } }
@@ -28,7 +28,7 @@ describe('turn context', () => {
   it('is this member, the space\'s agent, its users and agents, and the task\'s checkpoint', async () => {
     const { contexts } = setup({ task: { id: 't1', status: 'active', title: 'refund', properties: { display_title: 'Refund from Acme', checkpoint: 'before' } } })
     expect(await contexts.of('s1')).toEqual({
-      ctx: { owner: 'kim', agent: 'nova', members: ['kim', 'sam', 'nova', 'echo'], checkpoint: 'before' },
+      ctx: { owner: 'kim', agent: 'nova', members: ['kim', 'sam', 'nova', 'echo'], checkpoint: 'before', taskId: 't1' },
       task: { id: 't1', name: 'Refund from Acme', open: true },
     })
   })
@@ -42,6 +42,10 @@ describe('turn context', () => {
   it('a session without a task, or whose task cannot be read, has none; a closed task is not open', async () => {
     expect((await setup().contexts.of('s2')).task).toBeNull()
     expect((await setup({ task: null }).contexts.of('s1')).task).toBeNull()
+    // Which task it is stays known, for the wait the router derives from it.
+    expect((await setup({ task: null }).contexts.of('s1')).ctx.taskId).toBe('t1')
+    expect((await setup({ noBrain: true }).contexts.of('s1')).ctx.taskId).toBe('t1')
+    expect((await setup().contexts.of('s2')).ctx).not.toHaveProperty('taskId')
     expect((await setup({ task: { id: 't1', status: 'resolved', title: 'Refund' } }).contexts.of('s1')).task).toEqual({ id: 't1', name: 'Refund', open: false })
   })
 

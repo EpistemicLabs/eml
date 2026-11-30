@@ -115,7 +115,7 @@ describe('a session following its replaced task (host)', () => {
     { id: 'new', status: 'active', title: 'sub-task-results', properties: { display_title: 'Bring sub-task results to the parent' }, relations: [supersedes('new', 'old')] },
   ]
 
-  const setup = (opts: { tasks?: Task[]; working?: string[]; pending?: SpawnRequest[]; outcome?: DeliveryOutcome; contextTokens?: number | null } = {}) => {
+  const setup = (opts: { tasks?: Task[]; working?: string[]; pending?: SpawnRequest[]; outcome?: DeliveryOutcome; contextTokens?: number | null; bringsBack?: Parameters<Router['createTaskRouter']>[0]['bringsBack'] } = {}) => {
     // The ledger is kept in the home's file: each case starts from an empty one.
     rmSync(join(home, 'sessions.json'), { force: true })
     const ledger = new SessionLedger()
@@ -134,7 +134,7 @@ describe('a session following its replaced task (host)', () => {
       log: (l) => logs.push(l),
     })
     const r = router.createTaskRouter({
-      ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, owner: 'lasse', follow,
+      ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, owner: 'lasse', follow, bringsBack: opts.bringsBack,
       finished: (id) => finished.push(id), log: (l) => logs.push(l), now: () => new Date('2026-11-27T15:10:00Z'),
     })
     /** A router as after a host restart: it remembers nothing it routed before. */
@@ -177,6 +177,22 @@ describe('a session following its replaced task (host)', () => {
     for (const id of ['on-open', 'away', 'job', 'on-split']) expect(await follow.follow(id)).toEqual({ kind: 'stays' })
     expect(ledger.get('on-split')!.taskId).toBe('split')
     expect(brain.posts).toEqual([])
+  })
+
+  it('derives a moved turn\'s wait from what brings the replacing task back, not from what its call was answered with', async () => {
+    const call = { result: 'Mail sent', ask: { who: 'outside:Kim', what: 'answer' } }
+    const ctx = { owner: 'lasse', agent: 'atlas', members: ['lasse', 'atlas'], taskId: 'old' }
+    const covered = { open: 1, covered: true }
+    const waitsAfter = async (answered: object, replacing: object) => {
+      const { ledger, brain, r } = setup({ bringsBack: (task) => (task.id === 'new' ? replacing : {}) })
+      ledger.recordSpawn('s1', null, 'bp-eml', 'claude', true, 'old')
+      await r.turnEnded('s1', '', call, { ctx: { ...ctx, ...answered } })
+      return brain.posts.filter((p) => p.path === '/task/new/track').flatMap((p) => (p.body.waits ?? []) as Array<{ who: string }>).map((w) => w.who)
+    }
+    expect(await waitsAfter({}, { nextRun: true })).toEqual(['Kim'])
+    expect(await waitsAfter({}, { steps: covered })).toEqual(['Kim'])
+    expect(await waitsAfter({ nextRun: true }, {})).toEqual([])
+    expect(await waitsAfter({ steps: covered }, {})).toEqual([])
   })
 
   it('does not move a session beside the session that holds the replacement, nor beside a request starting on it', async () => {
