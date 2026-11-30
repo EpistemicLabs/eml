@@ -35,10 +35,14 @@ A chat channel that pushes messages (Slack, `plugins/slack/channel`) implements 
 agent wrote in for a task is linked to that task by the cockpit, which reads the send tool's answer. A message of a
 thread that is not linked is dropped: nothing of it is stored or logged. Of a linked one, a full member's answer wakes
 the task (`POST /v1/tasks/<id>/wake` on the cockpit, which needs no job); the account's own messages and bots are kept
-as context and wake nobody; a guest's, another company's or an unknown sender's waits for a person, as does any answer
-after the task closed. When a connection opens, what was written meanwhile is read per thread before pushed messages
-are taken. An answer is stored once and its wake is part of the same row. A link ends when its task closes, and its
-messages are deleted 30 days later. A space needs exactly one chat account to link threads.
+as context and wake nobody; a guest's, another company's or an unknown sender's is counted for a person and its text not
+kept, and so is any answer after the task closed. When a connection opens, what was written meanwhile is read per thread before pushed messages
+are taken; a thread that cannot be read any more ends its link. An answer is stored once and its wake is part of the
+same row. A task that cannot take an answer now is asked again for as long as it is open. A link ends when its task
+closes, and its messages are deleted 30 days later; one its task has read is deleted after 30 days in any case.
+Without its sign-in, or in a space where the plugin is off, nothing of a thread is kept. The bridge asks the cockpit
+(`POST /v1/tasks/closed` `{ taskIds }`, at most 500, answers `{ closed }`) which tasks are closed; a wake answers
+`{ outcome }`: `delivered`, `retry`, `closed` or `refused`. A space needs exactly one chat account to link threads.
 
 A slack entry of the accounts file has `userToken` (read scopes only) and `appToken` (`connections:write`). Each cockpit
 needs a Slack app of its own: of several connections of one app, Slack sends each message to any one.

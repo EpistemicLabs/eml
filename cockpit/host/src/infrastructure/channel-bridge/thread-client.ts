@@ -1,5 +1,10 @@
+import { z } from 'zod'
 import type { BridgeApiDeps } from '../../channel-bridge-api.js'
-import type { LinkedThread, SentMessage, ThreadAnswer } from '../../domain/sent-thread.js'
+import type { SentMessage, ThreadAnswer } from '../../domain/sent-thread.js'
+
+const answersSchema = z.object({
+  answers: z.array(z.object({ id: z.string(), sender: z.object({ kind: z.string(), name: z.string() }), text: z.string(), receivedAt: z.string(), shown: z.boolean() })),
+})
 
 const TIMEOUT_MS = 10_000
 
@@ -9,34 +14,27 @@ export class ThreadClient {
 
   /** What came of it, for the log: ids and outcomes, never a message. */
   async link(request: SentMessage & { taskId: string; space: string; sessionId: string }): Promise<string> {
-    const answer = await this.call('POST', '/v1/threads/link', { ...request })
-    return String(answer.kind === 'linked' ? 'linked' : answer.reason)
+    const answer = await this.post('/v1/threads/link', { ...request })
+    if (answer.kind === 'linked') return 'linked'
+    if (answer.retryable === true) throw new Error('the channel bridge could not link it now')
+    return String(answer.reason)
   }
 
   async read(taskId: string, ack: string[]): Promise<ThreadAnswer[]> {
-    const answer = await this.call('POST', `/v1/tasks/${encodeURIComponent(taskId)}/answers/read`, { ack })
-    if (!Array.isArray(answer.answers)) throw new Error('the channel bridge gave no answers')
-    return answer.answers as ThreadAnswer[]
+    const answer = await this.post(`/v1/tasks/${encodeURIComponent(taskId)}/answers/read`, { ack })
+    const read = answersSchema.safeParse(answer)
+    if (!read.success) throw new Error('the channel bridge gave no answers')
+    return read.data.answers
   }
 
-  async list(taskId: string): Promise<LinkedThread[]> {
-    const answer = await this.call('GET', `/v1/tasks/${encodeURIComponent(taskId)}/threads`)
-    return Array.isArray(answer.threads) ? (answer.threads as LinkedThread[]) : []
-  }
-
-  async unlink(taskId: string, thread: Pick<LinkedThread, 'accountId' | 'channelId' | 'threadTs'>): Promise<boolean> {
-    const { accountId, channelId, threadTs } = thread
-    return (await this.call('POST', `/v1/tasks/${encodeURIComponent(taskId)}/threads/unlink`, { accountId, channelId, threadTs })).kind === 'unlinked'
-  }
-
-  private async call(method: 'GET' | 'POST', path: string, body?: Record<string, unknown>): Promise<Record<string, unknown>> {
+  private async post(path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
     const url = this.bridge.url()
     const token = this.bridge.cockpitToken()
     if (!url || !token) throw new Error('the channel bridge does not run')
     const response = await fetch(`${url}${path}`, {
-      method,
+      method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      ...(body ? { body: JSON.stringify(body) } : {}),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
     const answer: unknown = await response.json().catch(() => null)

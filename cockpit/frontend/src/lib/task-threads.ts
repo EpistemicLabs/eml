@@ -6,6 +6,8 @@ export interface TaskThread {
   url: string | null;
   linkedAt: string;
   endedAt: string | null;
+  /** Answers no agent is woken for: a guest's, another company's, or after the task closed. Read them in Slack. */
+  waiting: number;
 }
 
 /** Throws when the bridge does not answer; a cockpit without a bridge has no threads. */

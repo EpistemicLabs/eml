@@ -1,0 +1,60 @@
+import type { Job } from '../domain/job.js'
+import type { ProviderId } from '../domain/agent-provider.js'
+import { delegationOf } from '../domain/delegation.js'
+import { nameOfTask } from '../domain/schedule-tool.js'
+import type { SpawnRequest } from '../domain/spawn-request.js'
+import type { ToolProfile } from '../domain/tool-profile.js'
+import type { RunnerTask } from './job-runner.js'
+import { stepPrompt } from './task-runner.js'
+
+/** A session of the task as far as it decides who may get an answer. */
+export interface AnswerSession { sessionId: string; linked: boolean }
+
+/**
+ * The task's sessions that may get text from outside: all of them, but of a limited task only those started for its
+ * record, since only they run with its limits.
+ */
+export function answerSessions(sessions: readonly AnswerSession[], record: Pick<Job, 'limited'> | undefined): string[] {
+  return sessions.filter((session) => record?.limited !== true || session.linked).map((session) => session.sessionId)
+}
+
+/**
+ * The session that takes an answer when none of the task's does. It may use no more than the one that wrote in the
+ * thread and no more than the task's record allows, and it prepares without acting unless the task was handed over
+ * with another checkpoint: an answer from a colleague is no order to act.
+ */
+export function answerSession(input: {
+  id: string
+  at: string
+  task: RunnerTask
+  text: string
+  projectId: string
+  /** Null: the main space. */
+  spaceId: string | null
+  record: Pick<Job, 'id' | 'limited' | 'provider' | 'toolProfile'> | undefined
+  sender: { provider?: ProviderId | null; toolProfile?: ToolProfile | null } | undefined
+}): SpawnRequest {
+  const { task, record, sender } = input
+  const name = nameOfTask(task)
+  const provider = record?.provider ?? sender?.provider ?? null
+  const toolProfile = record?.toolProfile ?? sender?.toolProfile ?? null
+  const prompt = stepPrompt({ id: task.id, title: name, content: task.content ?? '', startedBy: 'Someone answered in a Slack thread of this task: the cockpit' }, delegationOf(task)?.checkpoint ?? 'before')
+  return {
+    id: input.id, createdAt: input.at, projectId: input.projectId, prompt: `${prompt}\n\n${input.text}`, title: name.slice(0, 60),
+    fromSessionId: null, origin: 'job', taskId: task.id,
+    ...(record?.limited === true ? { jobId: record.id } : {}),
+    ...(provider ? { provider } : {}),
+    ...(toolProfile ? { toolProfile } : {}),
+    ...(input.spaceId ? { spaceId: input.spaceId } : {}),
+  }
+}
+
+/** Which of the tasks are closed. One that is gone counts as closed: nothing can wake it any more. */
+export async function closedTasks(taskIds: readonly string[], task: (id: string) => Promise<{ status?: string | null } | null>, isOpen: (task: { status?: string | null }) => boolean): Promise<string[]> {
+  const closed: string[] = []
+  for (const id of taskIds) {
+    const found = await task(id)
+    if (!found || !isOpen(found)) closed.push(id)
+  }
+  return closed
+}

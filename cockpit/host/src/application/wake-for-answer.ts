@@ -6,7 +6,9 @@ export interface AnswerWakeDeps<Task> {
   /** The task, null when there is none. Rejects when its brain does not answer. */
   task(space: string, taskId: string): Promise<Task | null>
   isOpen(task: Task): boolean
-  /** The task's sessions here that are not put away, newest first. */
+  /** It must not run now: it waits for the user's OK, or its schedule is paused. */
+  held(task: Task): boolean
+  /** The task's sessions here that may get outside text and are not put away, newest first. */
   sessionsOf(taskId: string): string[]
   /** Its question to the user stays open: an answer from a colleague is none of the user's. */
   deliver(sessionId: string, text: string): Promise<DeliveryOutcome>
@@ -14,8 +16,8 @@ export interface AnswerWakeDeps<Task> {
   hasRoom(): boolean
   /** A session of the task is about to start: it reads the answer too, so none is started beside it. */
   starting(taskId: string): boolean
-  /** Why no new session of the task could start; null when it did. */
-  start(space: string, task: Task, text: string): string | null
+  /** Starts a session of the task now, in place of the one that wrote; why it could not, or null when it runs. */
+  start(space: string, task: Task, wake: AnswerWake): string | null
   seen(taskId: string, key: string): boolean
   remember(taskId: string, key: string): void
   log(line: string): void
@@ -44,6 +46,7 @@ export async function wakeForAnswer<Task>(deps: AnswerWakeDeps<Task>, wake: Answ
   }
   if (!task) return 'refused'
   if (!deps.isOpen(task)) return 'closed'
+  if (deps.held(task)) return 'retry'
   const own = deps.sessionsOf(wake.taskId)
   const order = own.includes(wake.sessionId) ? [wake.sessionId, ...own.filter((id) => id !== wake.sessionId)] : own
   for (const sessionId of order) {
@@ -54,10 +57,10 @@ export async function wakeForAnswer<Task>(deps: AnswerWakeDeps<Task>, wake: Answ
       deps.log(`[threads] ${wake.taskId.slice(0, 8)}: answer ${outcome} to ${sessionId}`)
       return 'delivered'
     }
-    if (outcome === 'busy' || outcome === 'running') return 'retry'
+    if (outcome === 'busy' || outcome === 'running' || deps.running(sessionId)) return 'retry'
   }
   if (deps.starting(wake.taskId) || !deps.hasRoom()) return 'retry'
-  const problem = deps.start(wake.space, task, wake.text)
+  const problem = deps.start(wake.space, task, wake)
   if (problem) {
     deps.log(`[threads] ${wake.taskId.slice(0, 8)}: no session could start: ${problem}`)
     return 'retry'

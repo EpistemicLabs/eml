@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync, statSync, mkdirSync, writeFileSync, readFileSync }
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { createServer } from 'net'
-import { main } from '../src/entrypoints/main'
+import { openBridgeDatabase } from '../src/adapters/sqlite/bridge-database'
+import { forgetThreads, main } from '../src/entrypoints/main'
 
 async function freePort(): Promise<number> {
   const server = createServer()
@@ -43,6 +44,40 @@ describe('main', () => {
         await bridge.stop()
       }
     } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('runs a slack account, keeps the others when one is unusable, and forgets the threads of one that is gone', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'channel-bridge-main-'))
+    const lines: string[] = []
+    const write = process.stdout.write
+    process.stdout.write = ((line: string) => { lines.push(String(line)); return true }) as typeof process.stdout.write
+    try {
+      mkdirSync(join(root, 'job-tokens'))
+      writeFileSync(join(root, 'job-tokens', 'atlas'), 'space-token')
+      const run = async (accounts: object[], work: (post: (path: string, body: object) => Promise<any>) => Promise<void>) => {
+        const port = await freePort()
+        writeFileSync(join(root, 'accounts.json'), JSON.stringify(accounts))
+        const bridge = await main({ CHANNEL_BRIDGE_HOME: join(root, 'home'), CHANNEL_BRIDGE_PORT: String(port), COCKPIT_URL: 'http://127.0.0.1:1', COCKPIT_JOB_TOKENS_DIR: join(root, 'job-tokens'), CHANNEL_BRIDGE_ACCOUNTS_FILE: join(root, 'accounts.json') })
+        const token = readFileSync(join(root, 'home', 'cockpit-token'), 'utf8')
+        try { await work(async (path, body) => (await fetch(`http://127.0.0.1:${port}${path}`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(body) })).json()) } finally { await bridge.stop() }
+      }
+      const link = { space: 'atlas', taskId: 'task-1', sessionId: 's-1', channelId: 'C1', threadTs: '1764480000.000100', ts: '1764480000.000100' }
+      const slack = { type: 'slack', accountId: 'slack-1', spaces: ['atlas'], userToken: 'xoxp-1', appToken: 'xapp-1' }
+      await run([slack, { ...slack, accountId: 'slack-2', userToken: 'xoxb-SECRET' }], async (post) => {
+        expect(await post('/v1/threads/link', link)).toEqual({ kind: 'linked', accountId: 'slack-1' })
+      })
+      expect(lines.join()).toContain('account.unusable')
+      expect(lines.join()).not.toContain('SECRET')
+      const db = () => openBridgeDatabase(join(root, 'home', 'bridge.db'))
+      const links = () => { const open = db(); const n = (open.prepare('SELECT COUNT(*) AS n FROM thread_links').get() as { n: number }).n; open.close(); return n }
+      expect(links()).toBe(1)
+      await forgetThreads(join(root, 'home'))
+      expect(links()).toBe(0)
+      await forgetThreads(join(root, 'no-home'))
+    } finally {
+      process.stdout.write = write
       rmSync(root, { recursive: true, force: true })
     }
   })

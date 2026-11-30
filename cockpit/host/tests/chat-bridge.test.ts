@@ -161,6 +161,7 @@ function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRunti
     handBacks: opts.handBacks,
     presence: opts.presence,
     answered: opts.answered,
+    onSessionEvent: opts.onSessionEvent,
     // A fixed moment, so the times in these calls stay ahead of it.
     callTime: () => ({ now: Date.parse('2026-11-25T08:00:00Z'), zone: opts.zone ?? 'UTC' }),
   } as unknown as ChatContext
@@ -182,6 +183,17 @@ function connect(bridge: ChatBridge, init: object = {}): FakeSocket {
   ws.client({ type: 'init', paneId: 'pane', projectId: 'p1', sessionId: 's1', ...init })
   return ws
 }
+
+describe('the events of a running session', () => {
+  it('are handed on as they come, with the session they are of', async () => {
+    const seen: unknown[] = []
+    const { bridge, runtimes } = setup({ runtimeOf: 'sdk', onSessionEvent: (id, event) => { seen.push([id, event.kind]) } })
+    connect(bridge)
+    await flush()
+    runtimes[0].emit({ kind: 'tool_result', toolId: 't-1', status: 'completed', output: '{}' })
+    expect(seen).toContainEqual(['s1', 'tool_result'])
+  })
+})
 
 describe('what a task\'s steps handed back, in the chat', () => {
   const card = { id: 'h1', text: 'The links work.' } as never

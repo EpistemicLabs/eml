@@ -89,6 +89,15 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<{ stop
   }
 }
 
+/** No account is left: what was kept of threads goes, and the bridge does not start. */
+export async function forgetThreads(home: string): Promise<void> {
+  const file = join(home, 'bridge.db')
+  if (!existsSync(file)) return
+  const db = openBridgeDatabase(file)
+  await new SqliteThreadStore(db).keepOnly([])
+  db.close()
+}
+
 /**
  * What every entry of the accounts file has; the rest belongs to the adapter its `type` names. An
  * account lists the spaces where its plugin is on (`spaces`); a file written before that names one
@@ -160,7 +169,8 @@ function spaceTokens(dir: string): { space: string; token: string }[] {
 }
 
 if (require.main === module) {
-  main().catch((err: unknown) => {
+  const run = process.argv[2] === 'forget-threads' ? forgetThreads(required(process.env, 'CHANNEL_BRIDGE_HOME')) : main()
+  run.catch((err: unknown) => {
     process.stderr.write(`${err instanceof Error ? err.message : 'failed to start'}\n`)
     process.exit(1)
   })

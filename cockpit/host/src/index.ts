@@ -52,7 +52,7 @@ import type { RecordEndTurnDeps } from './application/record-end-turn.js'
 import { createSessionTask } from './application/session-task.js'
 import { brainIdFromProjectId } from './project-registry.js'
 import { createHandBacks, type HandBacks } from './application/hand-backs.js'
-import { delegationOf, type ScheduleFields } from './domain/delegation.js'
+import type { ScheduleFields } from './domain/delegation.js'
 import { JOB_LIMITS } from './domain/job.js'
 import { runComingAt } from './domain/task-schedule.js'
 import { HandBackStore } from './hand-back-store.js'
@@ -86,7 +86,7 @@ import { runAgentCommand } from './agent-command.js'
 import { scheduleUpdateChecks } from './app-update.js'
 import { platform } from './infrastructure/platform/index.js'
 import { JobStore, jobsSetAsideNotice } from './job-store.js'
-import { JobRunner, runProjectOf, type RunnerSpace, type RunnerTask } from './application/job-runner.js'
+import { JobRunner, KEY_MEMORY_MS, runProjectOf, type RunnerSpace, type RunnerTask } from './application/job-runner.js'
 import { sessionsOnTask } from './domain/firing-order.js'
 import { createTaskRecords } from './application/task-record.js'
 import { editTaskSchedule } from './application/task-schedule-write.js'
@@ -102,7 +102,8 @@ import { recordOfSession, sessionJobFacts } from './application/limited-job-scop
 import { repairSessionJobIds } from './application/session-job-repair.js'
 import { sessionMessaging, type ProviderId } from './domain/agent-provider.js'
 import { replyTool } from './domain/session-tools.js'
-import { isOpenTask, nameOfTask } from './domain/schedule-tool.js'
+import { isOpenTask } from './domain/schedule-tool.js'
+import { scheduleOf } from './domain/task-schedule.js'
 import { isHeld, newRecord, scheduleFactsOf, type GrantTool, type Job } from './domain/job.js'
 import type { ScheduleFacts } from './domain/task-schedule.js'
 import { createJobMigration, membersOf } from './application/job-migration.js'
@@ -115,7 +116,8 @@ import { hasSchedule } from './domain/task-schedule.js'
 import { bridgeServerFor, startChannelBridge } from './infrastructure/channel-bridge/channel-bridge.js'
 import { CaptureThreads } from './application/capture-threads.js'
 import { ReadThread } from './application/read-thread.js'
-import { wakeForAnswer } from './application/wake-for-answer.js'
+import { answerSession, answerSessions, closedTasks } from './application/answer-session.js'
+import { wakeForAnswer, type AnswerWake } from './application/wake-for-answer.js'
 import { ThreadClient } from './infrastructure/channel-bridge/thread-client.js'
 import { bridgeFiles, renameBridgeJob } from './channel-bridge-api.js'
 import { createClaudeProvider } from './infrastructure/providers/claude/index.js'
@@ -721,11 +723,13 @@ async function main() {
   const threadCapture = new CaptureThreads({
     taskOf: (sessionId) => {
       const entry = ledger.get(sessionId)
-      const space = spaces.resolve(entry?.spaceId ?? null)
-      return entry?.taskId && space.shared === false ? { taskId: entry.taskId, space: space.id } : null
+      // A session of a space that is gone belongs to no other one.
+      const space = entry?.spaceId ? spaces.get(entry.spaceId) : spaces.main
+      return entry?.taskId && space?.shared === false ? { taskId: entry.taskId, space: space.id } : null
     },
     link: (request) => threadClient.link(request),
     log,
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()),
   })
   const threadReader = new ReadThread({ taskOf: (sessionId) => ledger.get(sessionId)?.taskId ?? null, read: (taskId, ack) => threadClient.read(taskId, ack) })
   const chat = new ChatBridge({
@@ -794,7 +798,6 @@ async function main() {
   })
   // The local records of scheduled tasks and their runs (domain/job.ts, jobs.json version 2). A version 1 file
   // converted at this start keeps the spaces the cockpit has now: only those get the look for left-over schedules.
-  const ANSWER_KEY_MS = 7 * 24 * 60 * 60_000
   const jobStore = new JobStore(undefined, spaces.list().map((space) => (space.main ? null : space.id)))
   // A ledger jobId names a record or a version 1 job that still waits; any other id is replaced at start by the
   // session's task id when it has one (application/session-job-repair.ts).
@@ -1365,24 +1368,18 @@ async function main() {
     if (!brain) throw new Error('its space has no agent')
     return taskById<RunnerTask>(brain, taskId)
   }
-  const jobSessionsOf = (taskId: string): string[] => sessionsOnTask(ledger.list(), taskId, () => false).map((session) => session.sessionId)
-  const startForAnswer = (spaceId: string, task: RunnerTask, text: string): string | null => {
+  const startForAnswer = (spaceId: string, task: RunnerTask, wake: AnswerWake): string | null => {
     const space = spaces.get(spaceId)
     if (!space) return 'its space is gone'
-    const record = jobStore.get(task.id) ?? newRecord({ id: task.id, spaceId: space.main ? null : space.id }, new Date().toISOString())
-    const projectId = runProjectOf(record, task)
+    const record = jobStore.get(task.id)
+    const sender = ledger.get(wake.sessionId)
+    const projectId = runProjectOf(record ?? newRecord({ id: task.id, spaceId: null }, new Date().toISOString()), task) ?? sender?.projectId ?? null
     if (!projectId) return 'the task has no project to run in'
     const problem = ensureTaskProject(space, projectId)
     if (problem) return problem
-    const prompt = stepPrompt({ id: task.id, title: nameOfTask(task), content: task.content ?? '', startedBy: 'Someone answered in a Slack thread of this task.', ofJob: false }, delegationOf(task)?.checkpoint ?? 'none')
-    spawns.add({
-      id: randomUUID(), projectId, prompt: `${prompt}\n\n${text}`, title: nameOfTask(task).slice(0, 60), fromSessionId: null, origin: 'job', taskId: task.id,
-      ...(record.limited === true ? { jobId: record.id } : {}),
-      ...(record.provider ? { provider: record.provider } : {}),
-      ...(record.toolProfile ? { toolProfile: record.toolProfile } : {}),
-      ...(space.main ? {} : { spaceId: space.id }),
-    })
-    return null
+    // Started here and now, with nothing awaited in between: one session on a task, and a wake counts only once it runs.
+    if (spawns.pendingFor(task.id)) return 'a session is starting on it already'
+    return startWorker.start(answerSession({ id: randomUUID(), at: new Date().toISOString(), task, text: wake.text, projectId, spaceId: space.main ? null : space.id, record, sender }))
   }
 
   const cockpitMcp = createCockpitMcpHandler({
@@ -1421,24 +1418,18 @@ async function main() {
         wakeForAnswer: (wake) => wakeForAnswer<RunnerTask>({
           task: (space, taskId) => localTask(space, taskId),
           isOpen: isOpenTask,
-          sessionsOf: (taskId) => jobSessionsOf(taskId),
+          held: (task) => { const record = jobStore.get(task.id); return (record ? jobRunner.held(record) : false) || scheduleOf(task)?.paused === true },
+          sessionsOf: (taskId) => answerSessions(sessionsOnTask(ledger.list(), taskId, () => false), jobStore.get(taskId)),
           deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session', keepAsk: true }),
           running: sessionRuns,
           hasRoom: () => startWorker.hasRoom(),
-          starting: (taskId) => spawns.list().some((request) => request.taskId === taskId),
-          start: (space, task, text) => startForAnswer(space, task, text),
-          seen: (taskId, key) => jobStore.seenKey(taskId, key, Date.now() - ANSWER_KEY_MS),
-          remember: (taskId, key) => jobStore.rememberKey(taskId, key, new Date().toISOString(), Date.now() - ANSWER_KEY_MS),
+          starting: (taskId) => spawns.pendingFor(taskId) !== null || spawns.list().some((request) => request.taskId === taskId),
+          start: startForAnswer,
+          seen: (taskId, key) => jobStore.seenKey(taskId, key, Date.now() - KEY_MEMORY_MS),
+          remember: (taskId, key) => jobStore.rememberKey(taskId, key, new Date().toISOString(), Date.now() - KEY_MEMORY_MS),
           log,
         }, wake),
-        closedTasks: async (space, taskIds) => {
-          const closed: string[] = []
-          for (const taskId of taskIds) {
-            const task = await localTask(space, taskId)
-            if (!task || !isOpenTask(task)) closed.push(taskId)
-          }
-          return closed
-        },
+        closedTasks: (space, taskIds) => closedTasks(taskIds, (id) => localTask(space, id), (task) => isOpenTask({ status: task.status ?? '' })),
       },
     }
   const host = createHostServer(hostDeps, origins)

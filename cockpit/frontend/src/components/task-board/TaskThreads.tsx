@@ -35,6 +35,7 @@ export function TaskThreads({ taskId }: { taskId: string }) {
               <span className="min-w-0">
                 {thread.url ? <a className={LINK} href={thread.url} target="_blank" rel="noreferrer">{name}</a> : name}
                 {thread.endedAt && <span className="text-caption text-muted-foreground"> · ended</span>}
+                {thread.waiting > 0 && <span className="text-caption text-muted-foreground"> · {thread.waiting === 1 ? '1 answer' : `${thread.waiting} answers`} for you in Slack</span>}
                 {failed === key(thread) && <span role="alert" className="text-caption text-muted-foreground"> · not unlinked, try again</span>}
               </span>
               <button type="button" className={MINI} aria-label={`Unlink ${name}`} onClick={() => void unlink(thread)}>Unlink</button>

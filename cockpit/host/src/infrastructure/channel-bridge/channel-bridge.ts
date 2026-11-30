@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import * as path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -24,7 +25,14 @@ export function bridgeServerFor(jobId: string): Omit<McpServerSpec, 'type'> {
  * nothing to watch, and the bridge stays off.
  */
 export async function startChannelBridge(cockpitUrl: string, log: (line: string) => void): Promise<{ stop(): void } | null> {
-  if (!existsSync(CHANNEL_BRIDGE_ACCOUNTS_FILE)) return null
+  if (!existsSync(CHANNEL_BRIDGE_ACCOUNTS_FILE)) {
+    if (existsSync(CHANNEL_BRIDGE_JS) && existsSync(path.join(CHANNEL_BRIDGE_HOME, 'bridge.db'))) {
+      spawn(process.execPath, [CHANNEL_BRIDGE_JS, 'forget-threads'], { env: { ...process.env, CHANNEL_BRIDGE_HOME }, stdio: 'ignore' })
+        .on('error', (err) => log(`[bridge] its threads were not forgotten: ${err.message}`))
+        .on('exit', (code) => { if (code !== 0) log('[bridge] its threads were not forgotten') })
+    }
+    return null
+  }
   if (!existsSync(CHANNEL_BRIDGE_JS)) {
     log(`[bridge] ${CHANNEL_BRIDGE_JS} missing — run the host build`)
     return null

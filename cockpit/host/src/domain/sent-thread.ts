@@ -45,13 +45,3 @@ export interface ThreadAnswer {
   receivedAt: string
   shown: boolean
 }
-
-/** A thread linked to a task. */
-export interface LinkedThread {
-  accountId: string
-  channelId: string
-  threadTs: string
-  url: string | null
-  linkedAt: string
-  endedAt: string | null
-}

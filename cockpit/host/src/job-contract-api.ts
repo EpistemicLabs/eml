@@ -161,7 +161,11 @@ export async function handleJobContract(
   }
   if (url.pathname === '/v1/tasks/closed' && method === 'POST' && deps.closedTasks) {
     const body = await readJson(req)
-    const ids = Array.isArray(body.taskIds) ? body.taskIds.filter((id): id is string => typeof id === 'string').slice(0, MAX_TASKS) : []
+    const ids = Array.isArray(body.taskIds) ? body.taskIds.filter((id): id is string => typeof id === 'string') : []
+    if (ids.length > MAX_TASKS) {
+      json(res, 400, { error: { code: 'TOO_MANY', message: `at most ${MAX_TASKS} taskIds` } })
+      return true
+    }
     try {
       json(res, 200, { closed: await deps.closedTasks(space, ids) })
     } catch {

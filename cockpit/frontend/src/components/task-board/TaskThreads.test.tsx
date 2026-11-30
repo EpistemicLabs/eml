@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 
 import { TaskThreads } from './TaskThreads';
 
-const thread = { accountId: 'slack-1', channelId: 'C1', threadTs: '1764480000.000100', url: 'https://team.slack.com/archives/C1/p1', linkedAt: '2026-11-30T10:00:00.000Z', endedAt: null };
+const thread = { accountId: 'slack-1', channelId: 'C1', threadTs: '1764480000.000100', url: 'https://team.slack.com/archives/C1/p1', linkedAt: '2026-11-30T10:00:00.000Z', endedAt: null, waiting: 0 };
 const answer = (status: number, body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -13,6 +13,12 @@ describe('TaskThreads', () => {
     vi.stubGlobal('fetch', vi.fn(() => answer(200, { threads: [thread] })));
     render(<TaskThreads taskId="t-1" />);
     expect((await screen.findByRole('link')).getAttribute('href')).toBe(thread.url);
+  });
+
+  it('says how many answers wait for the person', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => answer(200, { threads: [{ ...thread, waiting: 2 }] })));
+    render(<TaskThreads taskId="t-1" />);
+    expect(await screen.findByText(/2 answers for you in Slack/)).toBeTruthy();
   });
 
   it.each([[200, { threads: [] }], [503, {}], [404, {}], [500, {}]])('draws nothing for %s', async (status, body) => {
