@@ -29,6 +29,8 @@ const MORE_FROM = 200
  */
 export class ReadThread {
   private readonly shown = new Map<string, { taskId: string; ids: string[] }>()
+  /** Counts the turns that ended: a read that was still under way when its turn ended showed nobody anything. */
+  private readonly turns = new Map<string, number>()
   private readonly owed = new Map<string, Set<string>>()
 
   constructor(private readonly deps: ReadThreadDeps) {}
@@ -37,6 +39,7 @@ export class ReadThread {
     const taskId = this.deps.taskOf(sessionId)
     if (!taskId) return { text: 'This session works on no task, so it has no threads.', isError: true }
     if (!this.deps.reportsTurns(sessionId)) await this.settle(sessionId)
+    const turn = this.turns.get(sessionId) ?? 0
     let answers: ThreadAnswer[]
     try {
       await this.confirm(taskId, [])
@@ -44,15 +47,17 @@ export class ReadThread {
     } catch (err) {
       return { text: `The answers could not be read: ${err instanceof Error ? err.message : 'unknown error'}. Try again in a minute.`, isError: true }
     }
-    this.shown.set(sessionId, { taskId, ids: answers.map((answer) => answer.id) })
+    if ((this.turns.get(sessionId) ?? 0) === turn) this.shown.set(sessionId, { taskId, ids: answers.map((answer) => answer.id) })
     if (answers.length === 0) return { text: 'No new answers in this task\'s threads.', isError: false }
     const more = answers.length >= MORE_FROM ? ['There may be more: read again in your next turn.'] : []
     return { text: [NOTE, ...answers.map(wrap), ...more].join('\n\n'), isError: false }
   }
 
   onEvent(sessionId: string, event: RuntimeEvent): void {
+    if (event.kind !== 'turn_end' && event.kind !== 'runtime_exit') return
+    this.turns.set(sessionId, (this.turns.get(sessionId) ?? 0) + 1)
     if (event.kind === 'turn_end' && event.reason === 'success') void this.settle(sessionId)
-    else if (event.kind === 'turn_end' || event.kind === 'runtime_exit') this.shown.delete(sessionId)
+    else this.shown.delete(sessionId)
   }
 
   private async settle(sessionId: string): Promise<void> {
@@ -66,6 +71,9 @@ export class ReadThread {
     if (owed.size === 0) return
     this.owed.set(taskId, owed)
     await this.deps.confirm(taskId, [...owed])
-    this.owed.delete(taskId)
+    // Only what was sent: another session of the task may owe more by now.
+    const left = [...(this.owed.get(taskId) ?? [])].filter((id) => !owed.has(id))
+    if (left.length > 0) this.owed.set(taskId, new Set(left))
+    else this.owed.delete(taskId)
   }
 }

@@ -24,7 +24,7 @@ export class FakeSlack {
   refuseSockets = false
   /** Never answers a close. */
   deaf = false
-  private failures = new Map<string, { status?: number; error?: string; retryAfter?: number }>()
+  private failures = new Map<string, { status?: number; error?: string; retryAfter?: number; garbage?: boolean }>()
   private server!: Server
   private sockets!: WebSocketServer
   private open: ServerSocket[] = []
@@ -58,7 +58,7 @@ export class FakeSlack {
     return this.open.length
   }
 
-  fail(method: string, how: { status?: number; error?: string; retryAfter?: number } | null): void {
+  fail(method: string, how: { status?: number; error?: string; retryAfter?: number; garbage?: boolean } | null): void {
     if (how) this.failures.set(method, how)
     else this.failures.delete(method)
   }
@@ -80,6 +80,7 @@ export class FakeSlack {
     const method = (req.url ?? '').slice(1)
     this.calls.push({ method, params, token: (req.headers.authorization ?? '').slice(7) })
     const failure = this.failures.get(method)
+    if (failure?.garbage) return [200, { page: 'an error page' }]
     if (failure) return [failure.status ?? 200, { ok: false, error: failure.error }, failure.retryAfter]
     switch (method) {
       case 'auth.test': return [200, { ok: true, user_id: 'U_ME', team_id: 'T1' }]

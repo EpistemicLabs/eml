@@ -264,6 +264,11 @@ describe('reading a thread', () => {
     }
   })
 
+  it('may work later when what came back is no answer of Slack', async () => {
+    slack.fail('conversations.replies', { garbage: true })
+    expect(await account().readThread(thread, ROOT)).toMatchObject({ reason: 'unreachable', retryable: true })
+  })
+
   it('does not work later when Slack refuses the request itself', async () => {
     slack.fail('conversations.replies', { error: 'invalid_arguments' })
     expect(await account().readThread(thread, ROOT)).toEqual({ kind: 'unavailable', reason: 'bad_answer', retryable: false })

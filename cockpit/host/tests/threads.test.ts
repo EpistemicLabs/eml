@@ -251,6 +251,41 @@ describe('thread_read', () => {
     await reader.read('s-1')
     expect(acks).toEqual([['task-1', ['a-1']]])
   })
+  it('a read that was under way when its turn was cut off is not confirmed by a later turn', async () => {
+    let finish = (_answers: typeof answer[]) => {}
+    const acks: unknown[] = []
+    const reader = new ReadThread({ taskOf: () => 'task-1', reportsTurns: () => true, log: () => {}, read: () => new Promise((resolve) => { finish = resolve }), confirm: async (_task, ids) => { acks.push(ids) } })
+    const reading = reader.read('s-1')
+    await settled()
+    reader.onEvent('s-1', ended('interrupted'))
+    finish([answer])
+    await reading
+    reader.onEvent('s-1', ended('success'))
+    await settled()
+    expect(acks).toEqual([])
+  })
+  it('what one session owes is not forgotten when another\'s confirm goes through', async () => {
+    const calls: { ids: string[]; done: (ok: boolean) => void }[] = []
+    let next = 'a'
+    const reader = new ReadThread({
+      taskOf: () => 'task-1', reportsTurns: () => true, log: () => {}, read: async () => [{ ...answer, id: next }],
+      confirm: (_task, ids) => new Promise((resolve, reject) => { calls.push({ ids, done: (ok) => (ok ? resolve() : reject(new Error('down'))) }) }),
+    })
+    await reader.read('s-1')
+    next = 'b'
+    await reader.read('s-2')
+    reader.onEvent('s-1', ended('success'))
+    reader.onEvent('s-2', ended('success'))
+    calls[0]?.done(true)
+    await settled()
+    calls[1]?.done(false)
+    await settled()
+    const again = reader.read('s-3')
+    await settled()
+    expect(calls[2]?.ids).toContain('b')
+    calls[2]?.done(true)
+    await again
+  })
   it('says that there may be more', async () => {
     expect((await world(Array.from({ length: 200 }, () => answer)).reader.read('s-1')).text).toContain('There may be more')
   })

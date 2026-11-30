@@ -289,6 +289,14 @@ describe('what is kept', () => {
   })
 })
 
+describe('a thread that could not be read for a passing reason', () => {
+  it.each(['unreachable', 'rate_limited', 'bad_answer'] as const)('counts as failed whatever it is called: %s', async (reason) => {
+    await threads.link(link)
+    const account: ThreadAccount = { ...slack, listen: () => ({ stop() {} }), readThread: async () => ({ kind: 'unavailable', reason, retryable: true }) }
+    expect(await catchUpThreads(deps(), account)).toMatchObject({ failed: 1, skipped: 0 })
+  })
+})
+
 describe('a thread of a kind the account may not read', () => {
   it('stops no other, and no new connection is needed for it', async () => {
     await threads.link(link)

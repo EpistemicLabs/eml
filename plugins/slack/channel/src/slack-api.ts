@@ -7,7 +7,7 @@ const ACCESS_ERRORS: ReadonlySet<string> = new Set(['invalid_auth', 'not_authed'
 
 const MISSING_ERRORS: ReadonlySet<string> = new Set(['channel_not_found', 'thread_not_found', 'message_not_found', 'not_in_channel', 'is_archived', 'user_not_found', 'user_not_visible', 'users_not_found'])
 /** Slack's own trouble, which passes. */
-const PASSING_ERRORS: ReadonlySet<string> = new Set(['internal_error', 'fatal_error', 'service_unavailable', 'request_timeout', 'team_added_to_org'])
+const PASSING_ERRORS: ReadonlySet<string> = new Set(['internal_error', 'fatal_error', 'service_unavailable', 'request_timeout'])
 const MAX_WAITS = 3
 const MAX_WAIT_MS = 60_000
 
