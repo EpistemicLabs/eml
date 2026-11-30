@@ -524,6 +524,24 @@ describe('a step that closes', () => {
       await steps.check(w.space, w.brain as never)
       expect(waits(w)).toEqual([])
     })
+    it('its open question counts also while its row lies under a draft; a start that never came about leaves no mark', async () => {
+      const { w, steps, id } = await closed()
+      w.hb.presence(id, w, { draft: true, input: true })
+      w.run('task.track', { id: w.parent, waits: [{ id, who: 'lasse', kind: 'question', why: 'Which one?' }] })
+      w.hb.sessionTurnEnded(id, 'error')
+      await w.later(31 * 60)
+      await w.later(31 * 60)
+      await steps.check(w.space, w.brain as never)
+      expect(waits(w)).toEqual([id])
+      const lost = await held()
+      lost.state.starting = false
+      lost.state.lost = true
+      await lost.later(62)
+      const first = lost.rows()[0].deliveredTo!
+      await lost.later(62)
+      const store = new HandBackStore(lost.file, 0)
+      expect([store.isGoalSession(first), store.isGoalSession(store.rows()[0].deliveredTo)]).toEqual([false, true])
+    })
     it('a delegate set meanwhile ends the limits and the follow-up', async () => {
       const { w, id } = await closed()
       w.hb.sessionTurnEnded(id, 'success')

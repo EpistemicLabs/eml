@@ -491,17 +491,18 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
     for (const row of store.rows()) {
       if (row.state !== 'delivered' || !row.deliveredAt || !row.deliveredTo) continue
       const state = deps.sessionState(row.deliveredTo)
-      // A start that still waits for room has its rows with it. One that never came about gives them back soon.
       // The owner put the session away: that is a no to the goal check.
       if (state === 'gone' && store.isGoalSession(row.deliveredTo) && deps.existed(row.deliveredTo)) {
         store.update([row.id], { state: 'acked', dismissed: true })
         continue
       }
+      // A start that still waits for room has its rows with it. One that never came about gives them back soon.
       if (state === 'pending' || (state === 'open' && deps.running(row.deliveredTo) && inHands(row))) continue
       if (deps.now() - Date.parse(row.deliveredAt) < (state === 'gone' ? RETRY_MS : REDELIVER_MS)) continue
       // A session that never came about had nothing: that was no try.
       const never = state === 'gone' && !deps.existed(row.deliveredTo)
       const again = never || row.attempts < MAX_ATTEMPTS
+      if (never) store.markGoalSession(row.deliveredTo, false)
       const attempts = never ? row.attempts - 1 : row.attempts
       store.update([row.id], again ? { state: 'pending', deliveredTo: null, attempts } : { state: 'orphaned' })
       deps.log(`[hand-back] ${row.id} ${again ? 'delivered, but no turn ended: again' : 'given up, its line stays in the journal'}`)
@@ -551,7 +552,8 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
       const row = store.rows().find((r) => r.parentId === parentId && r.lastStep && r.id === handBackId(r.stepId, `closed:${closedAt}`))
       // Closed after the closes were last read: its row comes with the next look.
       if (!row) return Date.parse(closedAt) >= (checkedAt.get(spaceId) ?? Infinity) ? 'for_now' : 'no'
-      const goal = !delegate && store.isGoalSession(row.deliveredTo) ? row.deliveredTo : null
+      const at = row.deliveredTo ?? deps.sessionOn(parentId)
+      const goal = !delegate && store.isGoalSession(at) ? at : null
       // Nobody looks after a session that only checks the goal: what it asked is known once its turn is routed.
       if (goal && row.state !== 'delivered' && deps.running(goal)) return 'for_now'
       const ended: TakesOver = goal ? { unlessAskedBy: goal } : 'no'
@@ -564,7 +566,7 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
       if (!isUnread(row)) return ended
       const sessionId = deps.sessionOn(parentId)
       // Not delivered for half an hour, for whatever reason: the owner is asked after all.
-      return (sessionId ? deps.reachable(sessionId) : true) && deps.now() - Date.parse(row.createdAt) < REDELIVER_MS ? 'for_now' : 'no'
+      return (sessionId ? deps.reachable(sessionId) : true) && deps.now() - Date.parse(row.createdAt) < REDELIVER_MS ? 'for_now' : ended
     },
 
     async tick() {
