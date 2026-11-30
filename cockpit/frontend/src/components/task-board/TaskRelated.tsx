@@ -1,9 +1,10 @@
 // The Related block of an opened task: the whole tree it is in, from the root, every level, drawn like the tasks card's
 // (solid line = sub-task, dashed = spun off). The open task is marked; every other row opens that task here. In a big
 // tree the branches that are done fold to one line each, which opens on a click.
-import { useMemo, useState, type ReactElement } from 'react';
+import { useMemo, useRef, useState, type ReactElement } from 'react';
 
-import { type Board, type BoardTask, STEP_TITLE_MAX } from '@/lib/task-board';
+import { type Board, type BoardTask, newOpId, TASK_NAME_MAX } from '@/lib/task-board';
+import { escapes } from '@/lib/escapes';
 import { cn } from '@/lib/utils';
 import { FIELD, LABEL, LINK, MINI, Tree, TreeItem } from '@/shared/view/ui';
 import { lineOf, relWord, TaskNodeContent, TreeLegend } from '@/components/task-tree/TaskNodeContent';
@@ -16,7 +17,7 @@ export function TaskRelated({ task, board, onOpen, onAddStep }: {
   board: Pick<Board, 'tasks' | 'lineage'> & { closed?: Board['closed'] };
   onOpen: (item: RelatedTask) => void;
   /** Adds a step of the task; true once it is there. Left out on a closed task. */
-  onAddStep?: (title: string) => Promise<boolean>;
+  onAddStep?: (title: string, opId: string) => Promise<boolean>;
 }) {
   const related = useMemo(() => relatedOf(task, board), [task, board]);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
@@ -71,22 +72,27 @@ export function TaskRelated({ task, board, onOpen, onAddStep }: {
   );
 }
 
-function AddStep({ onAdd }: { onAdd: (title: string) => Promise<boolean> }) {
+function AddStep({ onAdd }: { onAdd: (title: string, opId: string) => Promise<boolean> }) {
   const [title, setTitle] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  if (title === null) return <button type="button" className={cn(LINK, 'self-start')} onClick={() => setTitle('')}>+ Add step</button>;
+  const op = useRef(newOpId());
+  // The button comes back when the form goes: the focus goes to it, not to the page.
+  const back = useRef(false);
+  if (title === null) return <button type="button" autoFocus={back.current} className={cn(LINK, 'self-start')} onClick={() => setTitle('')}>+ Add step</button>;
+  const write = (text: string) => { op.current = newOpId(); setTitle(text); };
+  const leave = () => { back.current = true; op.current = newOpId(); setTitle(null); };
   const add = async () => {
     if (!title.trim() || busy) return;
     setBusy(true);
-    const ok = await onAdd(title.trim());
+    const ok = await onAdd(title.trim(), op.current);
     setBusy(false);
-    if (ok) setTitle(null);
+    if (ok) leave();
   };
   return (
-    <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void add(); }}>
-      <input autoFocus type="text" aria-label="Name of the step" placeholder="What has to be done?" maxLength={STEP_TITLE_MAX} value={title} onChange={(e) => setTitle(e.target.value)} className={cn(FIELD, 'min-w-0 flex-1')} />
+    <form className="flex flex-wrap items-center gap-2" onKeyDown={escapes(leave)} onSubmit={(e) => { e.preventDefault(); void add(); }}>
+      <input autoFocus type="text" aria-label="Name of the step" placeholder="What has to be done?" maxLength={TASK_NAME_MAX} value={title} onChange={(e) => write(e.target.value)} className={cn(FIELD, 'min-w-0 flex-1')} />
       <button type="submit" className={MINI} disabled={!title.trim() || busy}>Add</button>
-      <button type="button" className={MINI} disabled={busy} onClick={() => setTitle(null)}>Cancel</button>
+      <button type="button" className={MINI} disabled={busy} onClick={leave}>Cancel</button>
     </form>
   );
 }

@@ -152,3 +152,24 @@ describe('scheduling a hand-over', () => {
     expect(onSubmit.mock.calls[0][0].schedule).toEqual({ cron: '0 9 * * 1-5', timeZone: 'Asia/Bangkok' });
   });
 });
+
+describe('a task without a name or a goal', () => {
+  it('asks for both first, with the cursor in the first, and sends them along', () => {
+    const onSubmit = open(task({ title: 'session-2026-11-25-2ee4035f', goal: undefined }));
+    const go = screen.getByRole('button', { name: 'Delegate to Atlas' }) as HTMLButtonElement;
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Name' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Goal' }), { target: { value: 'Orders sync' } });
+    expect(go.disabled).toBe(true);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: ' Fix the sync ' } });
+    fireEvent.click(go);
+    expect(onSubmit).toHaveBeenCalledWith({ mode: 'now', delegate: 'atlas', checkpoint: 'after', goal: 'Orders sync', name: 'Fix the sync' }, null);
+  });
+
+  it('asks for neither on a task that has them, nor when the owner works on it themselves', () => {
+    open(task());
+    expect(screen.queryByRole('textbox')).toBeNull();
+    cleanup();
+    open(task({ goal: undefined }), 'together');
+    expect(screen.queryByRole('textbox', { name: 'Goal' })).toBeNull();
+  });
+});

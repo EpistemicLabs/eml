@@ -2,6 +2,7 @@
 // Next look's "Pick a date…".
 import { useState } from 'react';
 
+import { escapes } from '@/lib/escapes';
 import { inputStamp, parseInZone, useTimeZone } from '@/lib/time-zone';
 import { cn } from '@/lib/utils';
 import { FIELD, MINI } from '@/shared/view/ui';
@@ -20,8 +21,8 @@ export function PickTime({ label, start, now, busy = false, onPick, onCancel }: 
   const at = parseInZone(`${value.date}T${value.time}`, zone);
   const ok = at !== null && at > now;
   return (
-    <div role="group" aria-label={label} className="flex flex-wrap items-center gap-2 text-ui">
-      <input type="date" aria-label="Date" value={value.date} min={inputStamp(now, zone).date} onChange={(e) => setValue({ ...value, date: e.target.value })} className={cn(FIELD, 'w-auto')} />
+    <div role="group" aria-label={label} onKeyDown={escapes(onCancel)} className="flex flex-wrap items-center gap-2 text-ui">
+      <input autoFocus type="date" aria-label="Date" value={value.date} min={inputStamp(now, zone).date} onChange={(e) => setValue({ ...value, date: e.target.value })} className={cn(FIELD, 'w-auto')} />
       <input type="time" aria-label="Time" value={value.time} onChange={(e) => setValue({ ...value, time: e.target.value })} className={cn(FIELD, 'w-auto')} />
       <span className="text-caption text-muted-foreground">{zone}</span>
       <button type="button" className={MINI} disabled={busy || !ok} title={ok ? undefined : 'Pick a time that is still to come.'} onClick={() => { if (at !== null) onPick(new Date(at).toISOString()); }}>Save</button>

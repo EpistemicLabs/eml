@@ -55,12 +55,16 @@ describe('TaskRelated', () => {
     const input = screen.getByRole('textbox', { name: 'Name of the step' }) as HTMLInputElement;
     fireEvent.change(input, { target: { value: ' Get the signature ' } });
     fireEvent.submit(input.closest('form')!);
-    await vi.waitFor(() => expect(onAddStep).toHaveBeenCalledWith('Get the signature'));
+    await vi.waitFor(() => expect(onAddStep).toHaveBeenCalledWith('Get the signature', expect.any(String)));
     expect(input.value).toBe(' Get the signature ');
     onAddStep.mockResolvedValue(true);
+    const first = (onAddStep.mock.calls[0] as unknown[])[1];
     await vi.waitFor(() => expect((screen.getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.submit(input.closest('form')!);
-    expect(await screen.findByRole('button', { name: '+ Add step' })).toBeTruthy();
+    // the same click again is the same operation: the host adds one step
+    await vi.waitFor(() => expect((onAddStep.mock.calls[1] as unknown[])[1]).toBe(first));
+    const again = await screen.findByRole('button', { name: '+ Add step' });
+    expect(document.activeElement).toBe(again);
   });
 
   it('opens the clicked task, and has no fold arrows', () => {

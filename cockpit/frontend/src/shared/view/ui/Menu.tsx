@@ -23,7 +23,7 @@ const EDGE = 8;
  * room), takes the arrow keys, Home and End, closes on Escape, Tab or a click beside it, and gives
  * the focus back to the button. It portals to the body, so a scrolling or clipped parent can't cut it.
  */
-export function Menu({ label, items, className, children, header, footer, align = 'end' }: {
+export function Menu({ label, items, className, children, header, footer, align = 'end', buttonRef }: {
   label: string;
   items: MenuItem[];
   className?: string;
@@ -35,10 +35,13 @@ export function Menu({ label, items, className, children, header, footer, align 
   footer?: React.ReactNode;
   /** Which edge of the button the menu lines up with: its right edge (default) or its left. */
   align?: 'start' | 'end';
+  /** Its button, for a form it opens to give the focus back to. */
+  buttonRef?: React.RefObject<HTMLButtonElement | null>;
 }) {
   const [open, setOpen] = React.useState(false);
   const [place, setPlace] = React.useState<{ top?: number; bottom?: number; left: number; maxHeight: number } | null>(null);
-  const trigger = React.useRef<HTMLButtonElement>(null);
+  const ownButton = React.useRef<HTMLButtonElement>(null);
+  const trigger = buttonRef ?? ownButton;
   const menu = React.useRef<HTMLDivElement>(null);
   const menuId = React.useId();
 
@@ -46,18 +49,20 @@ export function Menu({ label, items, className, children, header, footer, align 
   const close = React.useCallback((refocus = true) => {
     setOpen(false);
     if (refocus) trigger.current?.focus();
-  }, []);
+  }, [trigger]);
 
   const position = React.useCallback(() => {
     if (!trigger.current) return;
     const rect = trigger.current.getBoundingClientRect();
+    // Its button was scrolled out of the window: there is nothing left to hang from.
+    if (rect.bottom < 0 || rect.top > window.innerHeight) { close(false); return; }
     const width = menu.current?.offsetWidth ?? 0, height = menu.current?.scrollHeight ?? 0;
     // Kept inside the window on every side: at an edge it moves in, and one taller than the room scrolls.
     const left = Math.max(EDGE, Math.min(align === 'start' ? rect.left : rect.right - width, window.innerWidth - width - EDGE));
     const below = window.innerHeight - rect.bottom - EDGE, above = rect.top - EDGE;
     const up = height > below && above > below;
     setPlace(up ? { bottom: window.innerHeight - rect.top, left, maxHeight: above } : { top: rect.bottom, left, maxHeight: below });
-  }, [align]);
+  }, [align, close, trigger]);
 
   React.useLayoutEffect(() => { if (open) position(); else setPlace(null); }, [open, position]);
   // Once it shows: a hidden entry takes no focus.
@@ -83,7 +88,7 @@ export function Menu({ label, items, className, children, header, footer, align 
       document.removeEventListener('scroll', moved, true);
       window.removeEventListener('resize', moved);
     };
-  }, [open, close, position]);
+  }, [open, close, position, trigger]);
 
   const onMenuKey = (event: React.KeyboardEvent) => {
     const list = enabled();

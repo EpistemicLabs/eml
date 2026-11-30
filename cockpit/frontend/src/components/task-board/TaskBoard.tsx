@@ -9,7 +9,7 @@ import { useAllSessions } from '@/components/sidebar/useAllSessions';
 import type { ProjectsBySpace } from '@/hooks/useProjectsState';
 import { projectIdOfBrain } from '@/lib/project-lead';
 import { markSessionRead, restoreSessionRead } from '@/lib/session-actions';
-import { addStep, agentName, approve, type Board, type BoardTask, type InboxItem, type Keep, changeRecord, closeTask, closedAsTask, type ContinueHow, continueTask, endSchedule, followUpTask, gotIt, markDone, removeWake, repeats, rescheduleWake, setWake, reopenTask, type CommandAnswer, handOver, type HandOverInput, type HandOverMode, pauseSchedule, removeTime, resumeSchedule, reviewDone, runNow, type ScheduleAction, scheduleDone, snooze, takeTask, taskName, tell, type Telling, undo, useTaskBoard, when } from '@/lib/task-board';
+import { addStep, agentName, approve, askKey, newOpId, type Board, type BoardTask, type InboxItem, type Keep, changeRecord, closeTask, closedAsTask, type ContinueHow, continueTask, endSchedule, followUpTask, gotIt, markDone, removeWake, repeats, rescheduleWake, setWake, reopenTask, type CommandAnswer, handOver, type HandOverInput, type HandOverMode, pauseSchedule, removeTime, resumeSchedule, reviewDone, runNow, type ScheduleAction, scheduleDone, snooze, takeTask, taskName, tell, type Telling, undo, useTaskBoard, when } from '@/lib/task-board';
 import { durationMs } from '@/lib/time';
 import { useTimeZone } from '@/lib/time-zone';
 import { answerTime, readBefore, unreadAnswers, unreadFoldOpen } from '@/lib/unread-answers';
@@ -92,7 +92,11 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
   const say = useCallback((text: string, action?: ToastMessage['action'], until?: string) => setToast({ id: crypto.randomUUID(), text, action, until, ms: durationMs('--duration-toast') }), []);
 
   const closePanel = useCallback(() => setOpen(null), []);
+  // The cursor goes into a question's chat a moment after it opens, unless something else was opened by then.
+  const replyFocus = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(replyFocus.current), []);
   const openTask = useCallback((t: BoardTask, sessionId?: string, ask?: string) => {
+    window.clearTimeout(replyFocus.current);
     // The task's journal and chat load from its own space.
     const space = spaces.find((s) => s.id === t.spaceId);
     if (space && paneSpaceKey(space) !== getActiveSpaceId()) switchSpace(space);
@@ -111,9 +115,10 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
   }, [panelRequest, board, byId, openTask]);
 
   /** Show a command's answer: an Undo toast until its deadline, or why it was refused. */
-  const answered = useCallback((answer: CommandAnswer, done: string, afterUndo?: () => void) => {
-    void refetch();
-    if (!answer.ok) { say(answer.message); return; }
+  const answered = useCallback(async (answer: CommandAnswer, done: string, afterUndo?: () => void) => {
+    // Resolves once the board shows the effect: until then a second click would act on what was there before.
+    const shown = refetch();
+    if (!answer.ok) { say(answer.message); await shown; return; }
     const carried = answer.carriedQuestion ? ' The open question went with it.' : '';
     say(`${done}${carried}`, {
       label: 'Undo',
@@ -126,6 +131,7 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
         });
       },
     }, answer.undoUntil);
+    await shown;
   }, [refetch, say]);
 
   // A close that is asked first which decisions and notes tied to the task stay valid.
@@ -134,7 +140,7 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
   const closing = useCallback(async (t: BoardTask, close: (kept?: Keep) => Promise<CommandAnswer>, done: string) => {
     const answer = await close();
     if (!answer.ok && answer.code === 'bound_items') { setKeeping({ taskId: t.id, close, done }); return; }
-    answered(answer, done);
+    await answered(answer, done);
   }, [answered]);
   const endTaskSchedule = useCallback((t: BoardTask) => closing(t, (k) => endSchedule(t, k), 'Schedule ended, task closed.'), [closing]);
   const closeDone = useCallback((t: BoardTask) => (repeats(t) ? endTaskSchedule(t) : closing(t, (k) => reviewDone(t, k), 'Closed as done.')), [closing, endTaskSchedule]);
@@ -213,20 +219,21 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
   // Parking puts the snooze on the task's wait in the brain, so it holds on every device and for every member.
   const park = useCallback(async (item: InboxItem, until: string) => {
     const said = until === 'open' ? 'Parked with no date: bring it back from the Inbox\'s Parked fold.' : until === 'now' ? 'Brought back.' : `Parked until ${when(until, Date.now())}.`;
-    answered(await snooze(item, until), said);
+    await answered(await snooze(item, until), said);
   }, [answered]);
 
   /** What acts at once and has no Undo: the answer said, a refusal in the host's words. True once done. */
-  const atOnce = useCallback((answer: CommandAnswer, done: string) => {
-    void refetch();
+  const atOnce = useCallback(async (answer: CommandAnswer, done: string) => {
+    const shown = refetch();
     say(answer.ok ? done : answer.message);
+    await shown;
     return answer.ok;
   }, [refetch, say]);
 
-  const tellAgent = useCallback(async (t: BoardTask, telling: Telling) => {
+  const tellAgent = useCallback(async (t: BoardTask, telling: Telling, opId: string) => {
     const agent = agentName(t.delegate ?? board?.spaces.find((s) => s.id === t.spaceId)?.agents[0]);
     const done = telling.how === 'decide' ? `${agent} is told to decide and goes on.` : telling.how === 'again' ? `${agent} tries again.` : `Sent: ${agent} starts with it.`;
-    return atOnce(await tell(t, telling), done);
+    return atOnce(await tell(t, telling, opId), done);
   }, [atOnce, board?.spaces]);
 
   /** The panel's bar, on the viewer's own ask. After what takes a row out of the Inbox, the panel stays on the task. */
@@ -234,17 +241,17 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
     if (action.kind === 'start') setDialog({ taskId: t.id, mode: 'now' });
     else if (action.kind === 'approve') {
       const check = t.schedule?.at;
-      await closing(t, (k) => approve(t, k), repeats(t) ? 'Run approved. The task stays open.' : check ? `Approved. The check ${when(check, Date.now())} stays.` : 'Approved: closed as done.');
+      await closing(t, (k) => approve(t, item?.waitId, k), repeats(t) ? 'Run approved. The task stays open.' : check ? `Approved. The check ${when(check, Date.now())} stays.` : 'Approved: closed as done.');
     } else if (action.kind === 'bring_back') {
       await park(item ?? { key: `task:${t.id}@`, kind: 'question', space: t.spaceId, title: t.title, text: '', since: '', taskId: t.id }, 'now');
     } else if (!item) return;
     else if (action.kind === 'later') await park(item, action.until);
-    else if (action.kind === 'got_it') atOnce(await gotIt(item), 'Got it: out of your Inbox, the task stays open.');
+    else if (action.kind === 'got_it') await atOnce(await gotIt(item), 'Got it: out of your Inbox, the task stays open.');
     else if (action.kind === 'done') {
       const by = item.checkBack?.by && item.checkBack.by !== board?.viewer ? item.checkBack.by : undefined;
       const agent = t.delegate ?? by;
-      atOnce(await markDone(item), item.sessionId || t.delegate ? `Done: ${agent ? agentName(agent) : 'the agent'} is told.` : 'Done: the reminder is off.');
-    } else await tellAgent(t, { how: action.kind, waitId: item.waitId ?? '' });
+      await atOnce(await markDone(item), item.sessionId || t.delegate ? `Done: ${agent ? agentName(agent) : 'the agent'} is told.` : 'Done: the reminder is off.');
+    } else await tellAgent(t, { how: action.kind, waitId: item.waitId ?? '' }, newOpId());
   }, [closing, park, atOnce, tellAgent, board?.viewer]);
 
   const unreadSessions = useMemo(
@@ -305,9 +312,14 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
   const openItem = (item: InboxItem) => {
     const t = item.taskId ? byId.get(item.taskId) : undefined;
     if (!t) return;
-    openTask(t, item.sessionId, item.waitId);
+    openTask(t, item.sessionId, askKey(item));
     // A question is answered in the chat, so the cursor is there. Not on a phone, where the keyboard would cover it.
-    if ((item.kind === 'question') && !item.until && !compact) window.setTimeout(focusReply, REPLY_FOCUS_MS);
+    if (item.kind === 'question' && !item.until && !compact) replyFocus.current = window.setTimeout(focusReply, REPLY_FOCUS_MS);
+  };
+  const confirmKeep = async (kept: Keep) => {
+    if (!keeping) return;
+    setKeeping(null);
+    await answered(await keeping.close(kept), keeping.done);
   };
   const keepTask = keeping ? byId.get(keeping.taskId) : undefined;
   const split = view === 'inbox' && Boolean(task || sessionOnly);
@@ -330,6 +342,7 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
       board={board}
       now={now}
       sessions={sessions ?? []}
+      sessionsLoaded={sessions !== null && sessions !== undefined}
       spaces={spaces}
       sessionId={open?.sessionId}
       ask={open?.ask}
@@ -337,8 +350,8 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
       onHandOver={(t, mode) => setDialog({ taskId: t.id, mode })}
       onBar={onBar}
       onTell={tellAgent}
-      onTake={async (t) => { atOnce(await takeTask(t), 'It is yours now.'); }}
-      onAddStep={async (t, title) => atOnce(await addStep(t, title), `Step added: ${title}`)}
+      onTake={async (t) => { await atOnce(await takeTask(t), 'It is yours now.'); }}
+      onAddStep={async (t, title, opId) => atOnce(await addStep(t, title, opId), `Step added: ${title}`)}
       desk={{
         nameOf: (id) => desks.find((d) => d.panes.some((p) => p.sessionId === id))?.name ?? null,
         open: (session) => {
@@ -409,7 +422,7 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
           onSubmit={(input, desk) => void submitHandOver(dialogTask, input, desk)}
         />
       )}
-      {keeping && keepTask && <KeepDialog task={keepTask} onClose={() => setKeeping(null)} onConfirm={(kept) => { setKeeping(null); void keeping.close(kept).then((a) => answered(a, keeping.done)); }} />}
+      {keeping && keepTask && <KeepDialog task={keepTask} onClose={() => setKeeping(null)} onConfirm={(kept) => void confirmKeep(kept)} />}
       <Toast message={toast} onDone={(id) => setToast((t) => (t?.id === id ? null : t))} />
     </div>
   );

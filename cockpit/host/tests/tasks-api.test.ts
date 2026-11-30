@@ -322,7 +322,7 @@ describe('task board routes', () => {
   it('routes the panel\'s buttons, and refuses what it cannot read', async () => {
     const post = (verb: string, body: Record<string, unknown>) => fetch(`${base}/api/v1/tasks/t1/${verb}`, { method: 'POST', body: JSON.stringify({ opId: `p-${verb}`, spaceId: 'main', ...body }) })
     const sent = async (verb: string, body: Record<string, unknown>) => { expect((await post(verb, body)).status).toBe(202); return submitted.at(-1) }
-    expect(await sent('approve', { keep: ['d1'], asked: ['d1', 'd2'] })).toMatchObject({ kind: 'review', keepCheck: true, keep: ['d1'], asked: ['d1', 'd2'] })
+    expect(await sent('approve', { waitId: 'w1', keep: ['d1'], asked: ['d1', 'd2'] })).toMatchObject({ waitId: 'w1', kind: 'review', keepCheck: true, keep: ['d1'], asked: ['d1', 'd2'] })
     expect(await sent('review', {})).not.toHaveProperty('keepCheck')
     expect(await sent('close', { keep: [], asked: [], endSchedule: true })).toMatchObject({ kind: 'close', keep: [], endSchedule: true })
     expect(await sent('end-schedule', { keep: [], asked: [] })).toMatchObject({ kind: 'end_schedule', keep: [] })

@@ -711,7 +711,9 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       if (task.status !== 'planned' && task.status !== 'active') return { ok: false, refusal: 'task_closed' }
       // Which reviews it answers is fixed now: applied twice (a crash in between), or after a later run asked for its
       // own review, it takes off these and nothing else.
-      const approves = reviewsOn(waitsOf(task.properties), deps.viewer)
+      // Approve names the review it was clicked on: another one on the task stays.
+      const reviews = reviewsOn(waitsOf(task.properties), deps.viewer)
+      const approves = input.keepCheck && input.waitId ? reviews.filter((r) => r.id === input.waitId) : reviews
       // A routine stays open: the review approves that run, so what would stop a close does not stop it. A wake-up alone
       // ends with the task.
       if (isRoutine(task)) return { ok: true, command: save({ ...base, runOnly: true, approves }) }

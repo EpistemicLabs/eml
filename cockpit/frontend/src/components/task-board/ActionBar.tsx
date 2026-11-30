@@ -1,6 +1,6 @@
 // The buttons of an open task, right under Now: at most one filled, beside it You decide, Got it and Later, and a line
 // that says what they do. What a task offers comes from panelBar (lib/task-board.ts).
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { dayTime, type MainAction, type PanelBar, snoozeTimes } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
@@ -11,20 +11,20 @@ import { PickTime } from './PickTime';
 /** What the viewer chose. `until`: 'open' or an instant (ISO). */
 export type BarAction = { kind: MainAction | 'decide' | 'got_it' } | { kind: 'later'; until: string };
 
-export function ActionBar({ bar, now, onAct }: {
+export function ActionBar({ bar, now, busy, onAct }: {
   bar: PanelBar;
   now: number;
-  /** Carries it out; the buttons wait for it, so a second click never sends it twice. */
+  /** An action is under way until the board shows its effect: a second click sends nothing and reaches no other ask. */
+  busy: boolean;
   onAct: (action: BarAction) => Promise<void>;
 }) {
-  const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
+  const laterButton = useRef<HTMLButtonElement>(null);
   const times = snoozeTimes(now);
   const act = async (action: BarAction) => {
     if (busy) return;
-    setBusy(true);
     setPicking(false);
-    try { await onAct(action); } finally { setBusy(false); }
+    await onAct(action);
   };
   const later = (until: string) => void act({ kind: 'later', until });
   const buttons = bar.main || bar.decide || bar.gotIt || bar.later;
@@ -33,10 +33,10 @@ export function ActionBar({ bar, now, onAct }: {
       {buttons && (
         <div className="flex flex-wrap gap-2">
           {bar.main && <button type="button" className={PRIMARY} disabled={busy} onClick={() => void act({ kind: bar.main! })}>{bar.label}</button>}
-          {bar.decide && <button type="button" className={BUTTON} disabled={busy} title="The agent uses its own judgement and goes on." onClick={() => void act({ kind: 'decide' })}>You decide</button>}
+          {bar.decide && <button type="button" className={BUTTON} disabled={busy} onClick={() => void act({ kind: 'decide' })}>You decide</button>}
           {bar.gotIt && <button type="button" className={BUTTON} disabled={busy} onClick={() => void act({ kind: 'got_it' })}>Got it</button>}
           {bar.later && (
-            <Menu label="Later" align="start" className={cn(BUTTON, 'inline-flex size-auto')} items={[
+            <Menu label="Later" align="start" buttonRef={laterButton} className={cn(BUTTON, 'inline-flex size-auto')} items={[
               { label: `Tomorrow: ${dayTime(times.tomorrow)}`, onSelect: () => later(times.tomorrow) },
               { label: `Next Monday: ${dayTime(times.monday)}`, onSelect: () => later(times.monday) },
               { label: 'Pick a date…', onSelect: () => setPicking(true) },
@@ -45,9 +45,10 @@ export function ActionBar({ bar, now, onAct }: {
           )}
         </div>
       )}
-      {picking && <PickTime label="Later: pick a date" start={times.tomorrow} now={now} busy={busy} onPick={later} onCancel={() => setPicking(false)} />}
+      {picking && bar.later && <PickTime label="Later: pick a date" start={times.tomorrow} now={now} busy={busy} onPick={later} onCancel={() => { setPicking(false); laterButton.current?.focus(); }} />}
       <p className="m-0 text-ui text-muted-foreground">
         {bar.effect}
+        {bar.decide && <span className="block">You decide: the agent uses its own judgement and goes on.</span>}
         {bar.gotIt && <span className="block">Got it: out of your Inbox, the task stays as it is.</span>}
       </p>
     </div>

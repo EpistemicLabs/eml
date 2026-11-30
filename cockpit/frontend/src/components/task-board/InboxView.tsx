@@ -33,7 +33,8 @@ const isDated = (iso: string) => Number.isFinite(Date.parse(iso));
 const datedFirst = (items: InboxItem[]) => [...items.filter((i) => isDated(i.since)), ...items.filter((i) => !isDated(i.since))];
 
 /** A row of the FYI and Parked folds: it opens its task. */
-const FOLD_ROW = 'flex w-full items-baseline gap-2.5 border-t border-border px-3 py-2 text-left text-ui text-muted-foreground hover:bg-muted';
+const FOLD_ROW = 'border-t border-border px-3 py-2 text-ui text-muted-foreground hover:bg-muted';
+const FOLD_BUTTON = cn('flex w-full items-baseline gap-2.5 text-left', FOCUS);
 
 /** A row's key: two waits of one task without a time share the item's key. */
 const rowKey = (item: InboxItem) => `${item.key}:${item.waitId ?? ''}`;
@@ -97,17 +98,17 @@ export function InboxView({ board, now, compact, currentTaskId, unread, onOpen, 
         })}
         <Fold label={`FYI · ${results.length} result${results.length === 1 ? '' : 's'}, nothing to do`} open={showFyi} onToggle={() => setFold('fyi', !showFyi)} />
         {showFyi && results.map((t) => (
-          <button key={t.id} type="button" onClick={() => onOpenTask(t)} className={cn(FOLD_ROW, FOCUS)}>
+          <div key={t.id} className={FOLD_ROW}><button type="button" onClick={() => onOpenTask(t)} className={FOLD_BUTTON}>
             <time className="w-16 shrink-0 tabular-nums text-caption">{when(t.updatedAt, now)}</time>
             <span><b className="font-medium text-foreground">{taskName(t)}</b> · done by {t.delegate}</span>
-          </button>
+          </button></div>
         ))}
         {board.snoozed.length > 0 && <Fold label={`Parked · ${board.snoozed.length}`} open={showSnoozed} onToggle={() => setFold('snoozed', !showSnoozed)} />}
         {showSnoozed && board.snoozed.map((item) => (
-          <button key={rowKey(item)} type="button" onClick={() => onOpen(item)} className={cn(FOLD_ROW, FOCUS)}>
+          <div key={rowKey(item)} className={FOLD_ROW}><button type="button" onClick={() => onOpen(item)} className={FOLD_BUTTON}>
             <span className="w-24 shrink-0 tabular-nums text-caption">{item.until === 'open' ? 'no date' : `back ${when(item.until, now)}`}</span>
             <b className="min-w-0 flex-1 font-medium text-foreground">{readable(item.title)}</b>
-          </button>
+          </button></div>
         ))}
         <UnreadFold sessions={unread.sessions} board={board} spaces={unread.spaces} now={now} open={unread.open} compact={compact} onToggle={unread.onToggle} onOpen={unread.onOpen} onMarkAllRead={unread.onMarkAllRead} />
       </div>

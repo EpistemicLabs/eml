@@ -48,7 +48,7 @@ export function taskCounts(project: Project, board: Board | undefined): { open: 
   const brainId = project.brainProjectId;
   if (!board || !brainId) return { open: 0, you: 0 };
   const tasks = board.tasks.filter((t) => t.project === brainId && t.status !== 'resolved' && t.status !== 'invalidated');
-  return { open: tasks.length, you: tasks.filter((t) => t.turn === 'needs_you' || t.turn === 'review').length };
+  return { open: tasks.length, you: tasks.filter((t) => (t.turn === 'needs_you' && !t.place) || t.turn === 'review').length };
 }
 
 /** The newest sessions of the space, for "Continue a session". */

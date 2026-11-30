@@ -16,6 +16,10 @@ const PLACEHOLDER: Record<ContinueHow, string> = {
   follow_up: 'What should the follow-up do? (starts a new task)',
 };
 
+/** Enter sends; not while composing, with Shift (a new line), or on a phone, whose Enter is a new line. */
+export const sendsOnEnter = (event: React.KeyboardEvent, compact: boolean): boolean =>
+  !event.nativeEvent.isComposing && !compact && event.key === 'Enter' && !event.shiftKey;
+
 export function ContinueComposer({ mode, onSend }: {
   mode: ContinueMode;
   /** Send the text the chosen way; `restore` puts it back into the input (after Undo). False: it stays. */
@@ -38,7 +42,7 @@ export function ContinueComposer({ mode, onSend }: {
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing || compact || event.key !== 'Enter' || event.shiftKey) return;
+    if (!sendsOnEnter(event, compact)) return;
     event.preventDefault();
     if (event.altKey) { if (secondary) void send(secondary); }
     else void send(mode.primary);

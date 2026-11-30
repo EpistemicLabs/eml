@@ -7,8 +7,8 @@
 // session, working on it yourself is Take over: that session opens, no new one starts.
 import { useState } from 'react';
 
-import { BUTTON, Dialog, DialogContent, DialogTitle, FOCUS, LABEL, LINK, PRIMARY, RadioCard } from '@/shared/view/ui';
-import { agentName, canDelegate, type BoardTask, type HandOverInput, type HandOverMode, snoozeTimes, taskName, when as whenText } from '@/lib/task-board';
+import { BUTTON, Dialog, DialogContent, DialogTitle, FOCUS, LABEL, LINK, PRIMARY, RadioCard, FIELD } from '@/shared/view/ui';
+import { agentName, hasName, type BoardTask, type HandOverInput, type HandOverMode, snoozeTimes, taskName, when as whenText, TASK_NAME_MAX } from '@/lib/task-board';
 import { inputStamp, useTimeZone } from '@/lib/time-zone';
 import { cn } from '@/lib/utils';
 
@@ -29,7 +29,6 @@ const modes = (takeOver: boolean): Array<[HandOverMode, string, string]> => [
   takeOver ? ['together', 'Take over', 'its session opens'] : ['together', 'Work on it now', 'with an agent'],
 ];
 const PILL = cn('min-h-(--target-comfortable) rounded-full border border-border bg-card px-3 text-body aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-background', FOCUS);
-const FIELD = 'rounded-lg border border-input bg-background px-2 py-1.5 text-body text-foreground';
 const NEW_DESK = '__new';
 
 
@@ -80,7 +79,7 @@ export function HandOverDialog({ task, mode: initialMode, agents, desks, now, on
   };
 
   // An agent alone needs a name and a goal: a task without them gets them here, before anything else.
-  const needsName = !canDelegate({ ...task, goal: 'x' });
+  const needsName = !hasName(task);
   const needsGoal = !task.goal?.trim();
   const lacks = mode !== 'together' && ((needsGoal && !goal.trim()) || (needsName && !name.trim()));
 
@@ -124,13 +123,13 @@ export function HandOverDialog({ task, mode: initialMode, agents, desks, now, on
               {needsName && (
                 <label className="flex flex-col gap-1.5">
                   <span className={LABEL}>Name</span>
-                  <input type="text" value={name} maxLength={80} placeholder="What the task is called" onChange={(e) => setName(e.target.value)} className={FIELD} />
+                  <input type="text" autoFocus required value={name} maxLength={TASK_NAME_MAX} placeholder="What the task is called" onChange={(e) => setName(e.target.value)} className={FIELD} />
                 </label>
               )}
               {needsGoal && (
                 <label className="flex flex-col gap-1.5">
                   <span className={LABEL}>Goal</span>
-                  <input type="text" autoFocus value={goal} maxLength={500} placeholder="What has to be true for it to be done?" onChange={(e) => setGoal(e.target.value)} className={FIELD} />
+                  <input type="text" autoFocus={!needsName} required value={goal} maxLength={500} placeholder="What has to be true for it to be done?" onChange={(e) => setGoal(e.target.value)} className={FIELD} />
                 </label>
               )}
               <div className="flex flex-col gap-1.5">

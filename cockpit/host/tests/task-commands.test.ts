@@ -1630,6 +1630,16 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     expect(w.byId.get('old')!.status).toBe('resolved')
   })
 
+  it('Approve answers the review it was clicked on and leaves another one, with a check or a routine', async () => {
+    const other = { ...REVIEW, id: 's8', session_id: 's8' }
+    for (const schedule of [CHECK, { crons: ['0 8 * * *'], time_zone: 'UTC' }]) {
+      const w = world([owned('t', { waits: [REVIEW, other], schedule }, 'active')])
+      await review(w, 't', { keepCheck: true, waitId: 's1' })
+      await passed(w)
+      expect(w.byId.get('t')!.properties.waits).toEqual([other])
+    }
+  })
+
   it('a close asks which bound items stay, keeps those, and one bound after the choice stays too (case 9)', async () => {
     for (const kind of ['review', 'close'] as const) {
       const bound = ['d1', 'd2']

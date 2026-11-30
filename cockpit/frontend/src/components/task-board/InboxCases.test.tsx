@@ -93,7 +93,7 @@ describe('each main button, by what it sends', () => {
     serve(task({ turn: 'review', group: undefined }), [item('review')]);
     await open();
     click('Approve');
-    await sent('approve');
+    await sent('approve', { waitId: 'w1' });
     expect(posts[0].body).not.toHaveProperty('keep');
     expect(await screen.findByRole('button', { name: 'Undo' })).toBeTruthy();
   });
@@ -133,6 +133,31 @@ describe('each main button, by what it sends', () => {
     expect(posts[1]).toMatchObject({ url, body: { keep: ['d1'], asked: ['d1', 'n1'] } });
   });
 
+  it('9 · what is tied to it that does not load can be tried again', async () => {
+    refuse = boundRefusal;
+    serve(task({ hasSchedule: true, schedule: { crons: ['0 8 * * *'] } }), [item('question')]);
+    const real = globalThis.fetch;
+    let down = true;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => (down && String(url).includes('/bound') ? new Response('{}', { status: 503 }) : real(url, init))));
+    await open();
+    pick('More task actions', 'Not needed');
+    expect((await screen.findByRole('alert')).textContent).toContain('did not load');
+    expect((screen.getByRole('button', { name: 'Close task' }) as HTMLButtonElement).disabled).toBe(true);
+    down = false;
+    click('Try again');
+    expect(await screen.findByRole('checkbox', { name: /Fresh every day/ })).toBeTruthy();
+  });
+
+  it('a question row puts the cursor in the box, and no other row does', async () => {
+    serve(task(), [item('question'), item('review', { key: 'k2', waitId: 'w2', text: 'Another ask' })]);
+    await open();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox')));
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.click(screen.getAllByText('Another ask')[0]);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(document.activeElement).not.toBe(screen.getByRole('textbox'));
+  });
+
   it('9 · Cancel closes nothing', async () => {
     refuse = boundRefusal;
     serve(task({ turn: 'review', group: undefined }), [item('review')]);
@@ -168,6 +193,17 @@ describe('each main button, by what it sends', () => {
     await open();
     click('I did it');
     await sent('done', { waitId: 'w1' });
+  });
+
+  it('17 · opening the other ask of the task opens the session that asked it, and its box says so', async () => {
+    live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }, { id: 's2', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }];
+    serve(task({ sessionIds: ['s1', 's2'] }), [item('question', { sessionId: 's1' }), item('review', { key: 'k2', waitId: 'w2', sessionId: 's2', text: 'Another ask' })]);
+    await open();
+    expect(screen.getByTestId('session-chat').textContent).toBe('s1 Answer Atlas…');
+    fireEvent.click(screen.getAllByText('Another ask')[0]);
+    await waitFor(() => expect(screen.getByTestId('session-chat').textContent).toBe('s2 Ask for changes…'));
+    fireEvent.click(screen.getAllByRole('button', { name: /Atlas · / })[0]);
+    await waitFor(() => expect(screen.getByTestId('session-chat').textContent).toMatch(/^s1 Message Atlas…$/));
   });
 
   it('18 · a task nobody started: Start, and Take it makes it yours', async () => {
@@ -218,6 +254,73 @@ describe('the quiet buttons', () => {
     expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual([expect.stringMatching(/^Tomorrow: /), expect.stringMatching(/^Next Monday: /), 'Pick a date…']);
   });
 
+  it('the buttons wait until the board shows the effect, and a date picker never carries over to another ask', async () => {
+    let boardAsked = 0;
+    serve(task(), [item('question'), item('review', { key: 'k2', waitId: 'w2', text: 'Another ask' })]);
+    const real = globalThis.fetch;
+    let release = () => {};
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/v1/tasks/board' && ++boardAsked > 1) await new Promise<void>((r) => { release = r; });
+      return real(url, init);
+    }));
+    await open();
+    boardAsked = 1;
+    click('Got it');
+    await sent('got-it', { waitId: 'w1' });
+    await waitFor(() => expect(boardAsked).toBeGreaterThan(1));
+    expect((screen.getByRole('button', { name: 'Got it' }) as HTMLButtonElement).disabled).toBe(true);
+    release();
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Got it' }) as HTMLButtonElement).disabled).toBe(false));
+    pick('Later', 'Pick a date…');
+    expect(screen.getByRole('group', { name: 'Later: pick a date' })).toBeTruthy();
+    fireEvent.click(screen.getAllByText('Another ask')[0]);
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Later: pick a date' })).toBeNull());
+  });
+
+  it('Esc leaves the date picker and gives the focus back, and leaves the task open', async () => {
+    serve(task(), [item('review')]);
+    await open();
+    pick('Later', 'Pick a date…');
+    fireEvent.keyDown(screen.getByLabelText('Date'), { key: 'Escape' });
+    expect(screen.queryByRole('group', { name: 'Later: pick a date' })).toBeNull();
+    expect(document.activeElement?.textContent).toBe('Later ▾');
+    expect(screen.getByRole('region', { name: 'Task' })).toBeTruthy();
+  });
+
+  it('an unsent text survives closing the task, and sending it again is the same operation', async () => {
+    refuse = () => new Response(JSON.stringify({ error: { code: 'x', message: 'no', retry: true } }), { status: 503 });
+    serve(task(), [item('review')]);
+    await open();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Ask for changes…' }), { target: { value: 'Fewer columns' } });
+    click('Send');
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(false));
+    click('Send');
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[0].body.opId).toBe(posts[1].body.opId);
+    click('Close this pane');
+    await open();
+    expect((screen.getByRole('textbox', { name: 'Ask for changes…' }) as HTMLTextAreaElement).value).toBe('Fewer columns');
+    refuse = null;
+    click('Send');
+    await waitFor(() => expect((screen.getByRole('textbox', { name: 'Ask for changes…' }) as HTMLTextAreaElement).value).toBe(''));
+  });
+
+  it('the next look offers nothing the host would refuse: someone else\'s task, a paused routine, a session at work', async () => {
+    serve(task({ owner: 'kim', hasSchedule: true, schedule: { at: CHECK, by: 'atlas' } }), [item('question')]);
+    await open();
+    expect(screen.queryByRole('button', { name: /next look/ })).toBeNull();
+    cleanup(); resetTaskBoardPage();
+    serve(task({ hasSchedule: true, schedule: { crons: ['0 8 * * *'], paused: true } }), [item('question')]);
+    await open();
+    click('Change next look');
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Resume', 'End routine and close']);
+    cleanup(); resetTaskBoardPage();
+    serve(task({ working: true, hasSchedule: true, nextRunAt: CHECK, schedule: { at: CHECK, by: 'atlas' } }), [item('question')]);
+    await open();
+    click('Change next look');
+    expect((screen.getByRole('menuitem', { name: 'Look now' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('Later: tomorrow, no date, or a date picked', async () => {
     serve(task(), [item('review')]);
     await open();
@@ -263,7 +366,7 @@ describe('the quiet buttons', () => {
     posts = [];
     serve(task(), [item('question')]);
     await open();
-    pick('Change next look', /^Next Monday/);
+    pick('Set next look', /^Next Monday/);
     await sent('set-wake');
   });
 

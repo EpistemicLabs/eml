@@ -671,7 +671,7 @@ it('a session whose review is held back is not a review on its tab', () => {
 
 describe('the panel\'s bar (panelBar)', () => {
   const item = (patch: object) => ({ item: { key: 'task:t@x', kind: 'question' as const, space: 'main', title: 't', text: '', since: '', taskId: 't', waitId: 'w', ...patch }, parked: false });
-  const bar = (patch: Partial<BoardTask>, own: ReturnType<typeof item> | null, bound = 0) => panelBar(task(patch), own, 'lasse', NOW, bound);
+  const bar = (patch: Partial<BoardTask>, own: ReturnType<typeof item> | null, facts: Parameters<typeof panelBar>[4] = {}) => panelBar(task(patch), own, 'lasse', NOW, facts);
   const offers = (b: ReturnType<typeof bar>) => [b.label || null, b.decide, b.gotIt, b.later, b.noDate];
   it('has at most one main button by kind, Got it and Later where they mean something', () => {
     expect(offers(bar({}, item({ kind: 'question' })))).toEqual([null, true, true, true, true]);
@@ -688,10 +688,11 @@ describe('the panel\'s bar (panelBar)', () => {
 
   it('says what Approve does: closes, keeps the check, approves the run, or asks first (cases 5, 6, 7, 9)', () => {
     const review = item({ kind: 'review' });
-    expect(bar({}, review).effect).toBe('Closes the task as done. You can undo for 8 seconds.');
-    expect(bar({ hasSchedule: true, schedule: { at: local(20, 9), by: 'atlas' } }, review, 2).effect).toBe('Clears the review. Atlas still checks back tomorrow 09:00.');
+    expect(bar({}, review).effect).toBe('Closes the task as done. You can undo for a few seconds.');
+    expect(bar({}, review, { others: 1 }).effect).toBe('Closes the task as done. You can undo for a few seconds. Its 1 other open ask to you ends with it.');
+    expect(bar({ hasSchedule: true, schedule: { at: local(20, 9), by: 'atlas' } }, review, { bound: 2 }).effect).toBe('Clears the review. Atlas still checks back tomorrow 09:00.');
     expect(bar({ hasSchedule: true, schedule: { crons: ['0 8 * * *'] }, nextRunAt: local(20, 8) }, review).effect).toBe('Approves this run. The routine goes on: next run tomorrow 08:00.');
-    expect(bar({}, review, 2).effect).toBe('Closes the task, and asks first which of the 2 decisions and notes tied to it stay valid.');
+    expect(bar({}, review, { bound: 2 }).effect).toBe('Closes the task, and asks first which of the 2 decisions and notes tied to it stay valid.');
     expect(bar({ steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working' }] } }, review).main).toBeNull();
   });
 
@@ -702,12 +703,23 @@ describe('the panel\'s bar (panelBar)', () => {
 
   it('reads the row it was opened from, then its session\'s, then the first live one (case 17)', () => {
     const rows = [item({ waitId: 'a', sessionId: 's1' }).item, item({ waitId: 'b', sessionId: 's2' }).item], parked = [item({ waitId: 'c', sessionId: 's3' }).item];
-    const own = (opened?: object) => { const o = ownItem({ id: 't', spaceId: 'main' }, { inbox: rows, snoozed: parked }, opened); return [o?.item.waitId, o?.parked]; };
+    const own = (opened?: object) => { const o = ownItem(task({ id: 't', turn: 'needs_you' }), { inbox: rows, snoozed: parked }, opened); return [o?.item.waitId, o?.parked]; };
     expect(own({ ask: 'c' })).toEqual(['c', true]);
     expect(own({ sessionId: 's2' })).toEqual(['b', false]);
     expect(own({ ask: 'gone', sessionId: 's3' })).toEqual(['a', false]);
     expect(own()).toEqual(['a', false]);
-    expect(ownItem({ id: 'x', spaceId: 'main' }, { inbox: rows, snoozed: parked })).toBeNull();
+    expect(ownItem(task({ id: 'x' }), { inbox: rows, snoozed: parked })).toBeNull();
+  });
+
+  it('a parked ask stands for the task only when the task is parked, and another member\'s parking is theirs to end', () => {
+    const snoozed = [item({ waitId: 'c' }).item];
+    expect(ownItem(task({ id: 't', turn: 'agent_working' }), { inbox: [], snoozed })).toBeNull();
+    expect(ownItem(task({ id: 't', turn: 'parked' }), { inbox: [], snoozed })?.parked).toBe(true);
+    expect(bar({ turn: 'parked', group: undefined, waitingOn: { who: 'kim' } }, null).main).toBeNull();
+  });
+
+  it('a session on another cockpit cannot be told anything from here; seeing it and putting it off stay', () => {
+    for (const kind of ['question', 'do', 'stopped']) expect(bar({}, item({ kind }), { elsewhere: true })).toMatchObject({ main: null, decide: false, later: true });
   });
 
   it('names the message box by kind', () => {
