@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { Channel } from '@engramprotocol/channel-bridge-sdk'
 import type { JobRoute, MailMatch, ReplyMode } from '../../domain/routing'
 import type { Cockpit, WakeOutcome, WakeRequest } from '../../ports/cockpit'
+import type { TaskWakeOutcome, TaskWaker, TaskWakeRequest } from '../../ports/task-waker'
 import type { DirectoryUnavailable, JobDirectory, RouteAnswer, RoutesAnswer } from '../../ports/job-directory'
 
 /**
@@ -23,6 +24,8 @@ const matchSchema = z.discriminatedUnion('kind', [
 const replyModeSchema = z.enum(['send', 'draft'])
 const wakeAnswerSchema = z.object({ outcome: z.enum(['delivered', 'retry', 'refused']) })
 
+const taskWakeAnswerSchema = z.object({ outcome: z.enum(['delivered', 'retry', 'closed', 'refused']) })
+
 const TIMEOUT_MS = 10_000
 
 export interface CockpitHttpOptions {
@@ -32,7 +35,7 @@ export interface CockpitHttpOptions {
 }
 
 /** The cockpit's job routes and wake endpoint over loopback HTTP. */
-export class CockpitHttpClient implements JobDirectory, Cockpit {
+export class CockpitHttpClient implements JobDirectory, Cockpit, TaskWaker {
   constructor(private readonly options: CockpitHttpOptions) {}
 
   async routesInSpace(space: string, channel: Channel): Promise<RoutesAnswer> {
@@ -68,14 +71,29 @@ export class CockpitHttpClient implements JobDirectory, Cockpit {
    * A request it rejects (an unknown job, a missing or wrong token) is refused: trying again cannot help.
    */
   async wakeJob(request: WakeRequest): Promise<WakeOutcome> {
-    const token = this.tokenFor(request.space)
+    const answer = await this.post(request.space, `/v1/jobs/${encodeURIComponent(request.jobId)}/wake`, { text: request.text, idempotencyKey: request.idempotencyKey })
+    if (typeof answer === 'string') return answer
+    const parsed = wakeAnswerSchema.safeParse(answer.body)
+    return parsed.success ? parsed.data.outcome : 'retry'
+  }
+
+  /** As wakeJob. A cockpit that does not know the route yet refuses, so the answer stays for a person. */
+  async wakeTask(request: TaskWakeRequest): Promise<TaskWakeOutcome> {
+    const answer = await this.post(request.space, `/v1/tasks/${encodeURIComponent(request.taskId)}/wake`, { text: request.text, idempotencyKey: request.idempotencyKey, sessionId: request.sessionId })
+    if (typeof answer === 'string') return answer
+    const parsed = taskWakeAnswerSchema.safeParse(answer.body)
+    return parsed.success ? parsed.data.outcome : 'retry'
+  }
+
+  private async post(space: string, path: string, body: Record<string, string>): Promise<{ body: unknown } | 'retry' | 'refused'> {
+    const token = this.tokenFor(space)
     if (!token) return 'refused'
     let response: Response
     try {
-      response = await fetch(`${this.options.url}/v1/jobs/${encodeURIComponent(request.jobId)}/wake`, {
+      response = await fetch(`${this.options.url}${path}`, {
         method: 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ text: request.text, idempotencyKey: request.idempotencyKey }),
+        body: JSON.stringify(body),
         signal: AbortSignal.timeout(TIMEOUT_MS),
       })
     } catch {
@@ -84,8 +102,7 @@ export class CockpitHttpClient implements JobDirectory, Cockpit {
     if (response.status === 408 || response.status === 429) return 'retry'
     if (response.status >= 400 && response.status < 500) return 'refused'
     if (!response.ok) return 'retry'
-    const answer = wakeAnswerSchema.safeParse(await response.json().catch(() => null))
-    return answer.success ? answer.data.outcome : 'retry'
+    return { body: await response.json().catch(() => null) }
   }
 
   private tokenFor(space: string): string | null {
