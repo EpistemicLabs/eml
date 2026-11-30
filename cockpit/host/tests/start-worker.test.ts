@@ -92,6 +92,7 @@ describe('StartWorker', () => {
   it('a place given and not running yet counts against the cap', () => {
     const { state, worker } = capped()
     state.running = 4
+    expect([worker.reason(0), worker.reason(1)]).toEqual([null, 'cap'])
     expect(worker.take(0)).toBe(true)
     expect(worker.take(1)).toBe(false)
   })
@@ -104,6 +105,18 @@ describe('StartWorker', () => {
     expect(worker.take()).toBe(false)
     state.now += SETTLE_MEMORY_MS
     expect(worker.take()).toBe(true)
+  })
+
+  it('a start that failed takes no memory; what the user starts is judged by the memory there is', () => {
+    const { state, worker } = capped({ atCap: () => false })
+    state.free = MIN_FREE_MEMORY + SESSION_MEMORY - 1
+    worker.take()
+    expect(worker.reason()).toBe('memory')
+    expect(worker.lowMemory()).toBe(false)
+    worker.giveBack()
+    expect(worker.reason()).toBeNull()
+    state.free = MIN_FREE_MEMORY - 1
+    expect(worker.lowMemory()).toBe(true)
   })
 
   it('makes no room while free memory is low: stopping a session would not be enough reason to start one', () => {

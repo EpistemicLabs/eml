@@ -195,6 +195,7 @@ async function queueSpawn(deps: SpawnDeps, body: Record<string, unknown>): Promi
     ...(body.wakeable === true ? { wakeable: true } : {}),
     ...(toolProfile ? { toolProfile } : {}),
     ...(givenTask ? { taskId: givenTask } : {}),
+    ...(stepOf ? { stepOf } : {}),
     // Named for a further space only; main is the default on both sides.
     ...(space.main ? {} : { spaceId: space.id }),
   })
@@ -311,14 +312,17 @@ export async function handleSpawnApi(
     }
     const request = deps.spawns.claim(claim[1])
     if (!request) {
-      place?.done()
       json(res, 409, { error: { code: 'ALREADY_CLAIMED', message: 'Taken by another tab or expired' } })
       return true
     }
     // It runs in the chat on the host from here on; the tab only opens a pane on it. No terminal fallback: a start
     // that fails answers with why.
-    const problem = deps.workers.start(request)
-    place?.done()
+    let problem: string | null = 'it did not start'
+    try {
+      problem = deps.workers.start(request)
+    } finally {
+      place?.done(problem === null)
+    }
     if (problem === null) json(res, 200, { ...request, runtime: 'sdk' })
     else json(res, 500, { error: { code: 'NOT_STARTED', message: `${request.title ?? 'The session'} could not start: ${problem}` } })
     return true

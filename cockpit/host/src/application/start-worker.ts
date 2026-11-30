@@ -70,6 +70,17 @@ export class StartWorker {
     return true
   }
 
+  /** What the last place was taken for did not start: its memory is free. */
+  giveBack(): void {
+    this.given.pop()
+  }
+
+  /** Too little free memory as it stands, whatever was just started. */
+  lowMemory(): boolean {
+    const free = this.deps.freeMemory()
+    return free !== null && free < MIN_FREE_MEMORY
+  }
+
   private now(): number {
     return (this.deps.now ?? Date.now)()
   }

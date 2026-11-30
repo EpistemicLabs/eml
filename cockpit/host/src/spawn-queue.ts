@@ -1,7 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
-import * as fs from 'node:fs'
-import * as path from 'node:path'
+import { KeptRows } from './kept-rows.js'
 import type { SpawnRequest } from './domain/spawn-request.js'
 import { unattended } from './domain/spawn-request.js'
 import { decideAdd, pendingHolder } from './domain/task-lease.js'
@@ -23,13 +22,23 @@ export type { SpawnRequest }
 
 const MAX_AGE_MS = 24 * 60 * 60 * 1000
 
+const isKept = (row: unknown): row is SpawnRequest => {
+  const request = row as Partial<SpawnRequest> | null
+  return !!request && typeof request.id === 'string' && typeof request.prompt === 'string' && typeof request.projectId === 'string'
+    && typeof request.createdAt === 'string' && unattended(request as SpawnRequest)
+}
+
 export class SpawnQueue extends EventEmitter {
   private pending = new Map<string, SpawnRequest>()
   private tabs = 0
 
-  constructor(private readonly file: string | null = null, private readonly log: (line: string) => void = () => {}) {
+  private kept: KeptRows<SpawnRequest> | null
+
+  /** Without a file (tests) nothing is kept. */
+  constructor(file: string | null = null, private readonly log: (line: string) => void = () => {}) {
     super()
-    if (file) this.load(file)
+    this.kept = file ? new KeptRows(file, isKept, log) : null
+    this.load()
   }
 
   /** An open tab follows the requests (/api/events); call the returned function when it leaves. */
@@ -109,33 +118,25 @@ export class SpawnQueue extends EventEmitter {
     }
   }
 
-  private load(file: string): void {
-    let raw: string
+  touch(): void {
+    this.kept?.touch()
+  }
+
+  /** The queue goes on in memory when the file cannot be opened; it is not overwritten then. */
+  private load(): void {
     try {
-      raw = fs.readFileSync(file, 'utf8')
+      for (const request of this.kept?.load() ?? []) this.pending.set(request.id, request)
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') this.log(`[worker] ${path.basename(file)} could not be read: ${(err as Error).message}`)
-      return
-    }
-    try {
-      for (const request of JSON.parse(raw) as SpawnRequest[]) {
-        if (typeof request?.id === 'string' && typeof request.prompt === 'string' && typeof request.createdAt === 'string' && unattended(request)) this.pending.set(request.id, request)
-      }
-    } catch (err) {
-      fs.renameSync(file, `${file}.unreadable-${Date.now()}`)
-      this.log(`[worker] ${path.basename(file)} could not be read and was set aside: ${(err as Error).message}`)
+      this.log(`[worker] what waits is kept in memory only: ${(err as NodeJS.ErrnoException).code}`)
+      this.kept = null
     }
   }
 
-  /** The queue goes on in memory when the file cannot be written. */
   private persist(): void {
-    if (!this.file) return
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true })
-      fs.writeFileSync(`${this.file}.tmp`, JSON.stringify([...this.pending.values()].filter((r) => unattended(r)), null, 2), { mode: 0o600 })
-      fs.renameSync(`${this.file}.tmp`, this.file)
+      this.kept?.save([...this.pending.values()].filter((r) => unattended(r)))
     } catch (err) {
-      this.log(`[worker] ${path.basename(this.file)} could not be written: ${(err as Error).message}`)
+      this.log(`[worker] what waits could not be written: ${(err as NodeJS.ErrnoException).code}`)
     }
   }
 }

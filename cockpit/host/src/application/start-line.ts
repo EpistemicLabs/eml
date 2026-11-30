@@ -1,7 +1,10 @@
 import { inOrder, isFirst, type InLine, type RoomReason } from '../domain/waiting-line.js'
 
 /** A place someone got: held until what it was for runs (or did not start). */
-export interface Place { done(): void }
+export interface Place {
+  /** `ran`: what it was for runs; false gives back what it was counted with. Only the first call counts. */
+  done(ran?: boolean): void
+}
 
 /** The machine's room (application/start-worker.ts). Asking changes nothing; taking may stop a session at rest. */
 export interface Room {
@@ -9,6 +12,8 @@ export interface Room {
   reason(held: number): RoomReason
   /** Make the room certain; false when it is gone by now. */
   take(held: number): boolean
+  /** What a place was taken for did not start: it takes no memory. */
+  giveBack?(): void
 }
 
 export interface StartLineDeps {
@@ -20,7 +25,7 @@ export interface StartLineDeps {
 const CHECK_MS = 30_000
 const POKE_MS = 500
 /** Who asks again by itself keeps its turn this long without asking; after that it does not hold the line up. */
-export const HOLD_MS = 3 * 60_000
+export const HOLD_MS = 90_000
 
 /**
  * Gives out the places, one line for all. It keeps no list of its own: what waits is asked of those who hold it
@@ -34,7 +39,7 @@ export class StartLine {
   private readonly sources: Array<() => readonly InLine[]> = []
   private readonly callers: Array<() => void> = []
   /** Askers that keep no list: they ask again by themselves. */
-  private readonly asked = new Map<string, { since: number; at: number }>()
+  private readonly asked = new Map<string, { since: number; at: number; waits: () => boolean }>()
   private held = 0
   private timer: NodeJS.Timeout | null = null
   private soon: NodeJS.Timeout | null = null
@@ -65,14 +70,14 @@ export class StartLine {
   /** A place may be free: those who wait are called in a moment, once for several. */
   poke(): void {
     if (this.soon || this.list().length === 0) return
-    this.soon = setTimeout(() => { this.soon = null; this.callAll() }, POKE_MS)
+    this.soon = setTimeout(() => { this.soon = null; if (this.reason() === null) this.callAll() }, POKE_MS)
     this.soon.unref()
   }
 
   /** What waits, longest first. */
   list(): InLine[] {
     const listed = this.sources.flatMap((source) => source())
-    for (const [key, { at }] of this.asked) if (this.now() - at > HOLD_MS) this.asked.delete(key)
+    for (const [key, { at, waits }] of this.asked) if (this.now() - at > HOLD_MS || !waits()) this.asked.delete(key)
     return inOrder([...listed, ...[...this.asked].map(([key, { since }]) => ({ key, since }))])
   }
 
@@ -91,13 +96,13 @@ export class StartLine {
     return this.give()
   }
 
-  /** As `take`, for one that keeps no list and asks again by itself: its turn counts from when it first asked. */
-  takeOrHold(key: string): Place | null {
+  /** As `take`, for one that keeps no list and asks again by itself: its turn counts from when it first asked. `waits`: it still needs a place. */
+  takeOrHold(key: string, waits: () => boolean): Place | null {
     const at = this.now()
     const since = this.asked.get(key)?.since ?? at
     const place = this.take({ key, since })
     if (place) this.asked.delete(key)
-    else this.asked.set(key, { since, at })
+    else this.asked.set(key, { since, at, waits })
     return place
   }
 
@@ -110,17 +115,24 @@ export class StartLine {
     this.held += 1
     let open = true
     return {
-      done: () => {
+      done: (ran = true) => {
         if (!open) return
         open = false
         this.held -= 1
+        if (!ran) this.deps.room.giveBack?.()
         this.poke()
       },
     }
   }
 
   private callAll(): void {
-    for (const call of this.callers) call()
+    for (const call of this.callers) {
+      try {
+        call()
+      } catch (err) {
+        this.deps.log(`[line] ${(err as Error).message}`)
+      }
+    }
   }
 
   /** Said when it changes, not at every look. */

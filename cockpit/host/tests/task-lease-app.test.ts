@@ -103,6 +103,13 @@ describe('routing a start on a task to its holder', () => {
     expect(r.delivered).toEqual([{ target: 's1', text: 'do it', from: 'requester@eml', caller: 'session', line: 'keep' }])
   })
 
+  it('a prompt kept for the holding session is routed; the user\'s own waits for no place', async () => {
+    expect(await routeToTaskHolder(route({ sessions: [entry('s1')], outcome: 'waits' }).deps, input)).toMatchObject({ kind: 'routed' })
+    const own = route({ sessions: [entry('s1')] })
+    await routeToTaskHolder(own.deps, { ...input, fromSessionId: null, from: null })
+    expect(own.delivered[0]).not.toHaveProperty('line')
+  })
+
   it('refuses, saying whether a retry helps: a request starting (yes), the requester itself (never), an unreachable holder (only while busy)', async () => {
     const starting = await routeToTaskHolder(route({ pending: [request('r1', { origin: 'runner' })] }).deps, input)
     expect(starting).toMatchObject({ kind: 'refused', refusal: { code: 'TASK_STARTING', retry: true } })

@@ -124,6 +124,8 @@ export interface StaleFacts {
   together: boolean
   /** A hand-over of it can still be undone, or one was undone after the request was queued. */
   held: boolean
+  /** The task was closed since the request was made. */
+  closed?: boolean
   /** The task's lease-holding session, if any. */
   session: Pick<LeaseSession, 'sessionId' | 'createdAt'> | null
 }
@@ -134,6 +136,7 @@ export interface StaleFacts {
  */
 export function staleRunnerRequest(request: Pick<SpawnRequest, 'id' | 'origin' | 'createdAt'>, facts: StaleFacts): string | null {
   if (request.origin !== 'runner') return null
+  if (facts.closed) return 'its task was closed'
   if (facts.together) return 'the owner works on the task now'
   if (facts.held) return 'its hand-over was changed or undone'
   const session = facts.session

@@ -110,6 +110,17 @@ describe('worker start without a tab', () => {
     expect(bridge.started).toHaveLength(1)
   })
 
+  it('a start that failed gives its place back as one that does not run', () => {
+    const given: Array<boolean | undefined> = []
+    const places = { startWorker: (r: SpawnRequest) => (r.prompt === 'do it' ? 'not signed in' : null), sweepIdleWorkers: () => 0, place: () => ({ done: (ran?: boolean) => { given.push(ran) } }) }
+    const starter = new WorkerStarter({ spawns, bridge: places, turnOf: () => ({ state: 'idle', since: null }), log: () => {} })
+    request(spawns)
+    starter.tick()
+    spawns.add({ projectId: 'bp-eml', prompt: 'other', title: null, fromSessionId: 'requester' })
+    starter.tick()
+    expect(given).toEqual([false, true])
+  })
+
   it('sweeps idle workers with the one-hour default on every check', () => {
     starter.tick()
     expect(bridge.idleSweeps).toEqual([60 * 60 * 1000])

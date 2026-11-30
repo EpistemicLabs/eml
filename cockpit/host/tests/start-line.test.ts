@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOLD_MS, StartLine } from '../src/application/start-line.js'
 import type { InLine, RoomReason } from '../src/domain/waiting-line.js'
 
@@ -14,9 +14,10 @@ describe('the waiting line', () => {
   let calls: number
   let logged: string[]
   let line: StartLine
+  let waits: boolean
 
   beforeEach(() => {
-    places = 0; why = 'cap'; taken = 0; now = 1_000_000; requests = []; runs = []; calls = 0; logged = []
+    places = 0; why = 'cap'; taken = 0; now = 1_000_000; requests = []; runs = []; calls = 0; logged = []; waits = true
     line = new StartLine({
       now: () => now, log: (l) => logged.push(l),
       room: { reason: (held) => (places - taken - held > 0 ? null : why), take: (held) => places - taken - held > 0 },
@@ -72,7 +73,7 @@ describe('the waiting line', () => {
   })
 
   it('who asks again by itself keeps its turn between two tries, and gives it up when it stops asking', () => {
-    expect(line.takeOrHold('resume')).toBeNull()
+    expect(line.takeOrHold('resume', () => waits)).toBeNull()
     now += 1000
     requests = [{ key: 'later', since: now }]
     places = 1
@@ -82,12 +83,12 @@ describe('the waiting line', () => {
   })
 
   it('its turn counts from the first time it asked', () => {
-    expect(line.takeOrHold('resume')).toBeNull()
+    expect(line.takeOrHold('resume', () => waits)).toBeNull()
     now += 1000
     requests = [{ key: 'later', since: now }]
     now += 1000
     places = 1
-    const place = line.takeOrHold('resume')
+    const place = line.takeOrHold('resume', () => waits)
     expect(place).not.toBeNull()
     place!.done()
     expect(line.list().map((o) => o.key)).toEqual(['later'])
@@ -119,12 +120,81 @@ describe('the waiting line', () => {
     expect(logged[1]).toContain('too little free memory')
   })
 
-  it('calls those who wait once for several pokes, and nobody when nothing waits', async () => {
+  it('an asker that needs no place any more holds nobody up', () => {
+    expect(line.takeOrHold('resume', () => waits)).toBeNull()
+    requests = [{ key: 'later', since: now + 1 }]
+    places = 1
+    expect(line.take(requests[0])).toBeNull()
+    waits = false
+    expect(line.take(requests[0])).not.toBeNull()
+  })
+
+  it('a newcomer of the same moment does not pass one that is listed', () => {
+    requests = [{ key: 'z-listed', since: 5 }]
+    places = 1
+    expect(line.take({ key: 'a-newcomer', since: 5 })).toBeNull()
+    expect(line.take(requests[0])).not.toBeNull()
+  })
+
+  it('two of the same moment are settled by the key, so one of them is always first', () => {
+    requests = [{ key: 'b', since: 5 }, { key: 'a', since: 5 }]
+    places = 1
+    expect(line.take(requests[0])).toBeNull()
+    expect(line.take(requests[1])).not.toBeNull()
+  })
+
+  it('calls on those who wait every 30 seconds, and when a place given is settled', () => {
+    vi.useFakeTimers()
+    try {
+      line.start()
+      vi.advanceTimersByTime(60_000)
+      expect(calls).toBe(4)
+      line.stop()
+      vi.advanceTimersByTime(60_000)
+      expect(calls).toBe(4)
+      requests = [{ key: 'a', since: 1 }, { key: 'b', since: 2 }]
+      places = 2
+      line.take(requests[0])!.done()
+      vi.advanceTimersByTime(600)
+      expect(calls).toBe(6)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('one who asks and throws does not keep the others from asking', async () => {
+    const heard: string[] = []
+    const loud = new StartLine({ log: (l) => logged.push(l), room: { reason: () => null, take: () => true } })
+    loud.add(() => [{ key: 'a', since: 1 }], () => { throw new Error('broken') })
+    loud.add(() => [], () => heard.push('second'))
+    loud.poke()
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    loud.stop()
+    expect(heard).toEqual(['second'])
+    expect(logged).toContain('[line] broken')
+  })
+
+  it('what did not start gives back what it was counted with, once', () => {
+    let back = 0
+    const one = new StartLine({ log: () => {}, room: { reason: () => null, take: () => true, giveBack: () => { back += 1 } } })
+    const failed = one.take({ key: 'a', since: 1 })!
+    failed.done(false)
+    expect(back).toBe(1)
+    failed.done(false)
+    one.take({ key: 'b', since: 1 })!.done()
+    expect(back).toBe(1)
+  })
+
+  it('calls those who wait once for several pokes, and nobody when nothing waits or nothing is free', async () => {
     const until = () => new Promise((resolve) => setTimeout(resolve, 600))
     line.poke()
     await until()
     expect(calls).toBe(0)
     runs = [{ key: 'run', since: 1 }]
+    line.poke()
+    await until()
+    expect(calls).toBe(0)
+    places = 1
     line.poke()
     line.poke()
     await until()

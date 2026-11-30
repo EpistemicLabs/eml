@@ -1,6 +1,5 @@
-import * as fs from 'node:fs'
-import * as path from 'node:path'
 import type { MessageRequest } from './application/deliver-message.js'
+import { KeptRows } from './kept-rows.js'
 import { WAITING_MESSAGES_FILE } from './paths.js'
 
 /** A message that waits for a place to resume its session. */
@@ -18,24 +17,14 @@ const isMessage = (m: unknown): m is WaitingMessage => {
     && typeof message.since === 'number' && typeof message.request?.text === 'string'
 }
 
-/**
- * waiting-messages.json: rewritten whole, owner-only. A file that cannot be read is set aside, never overwritten: its
- * messages are still owed to someone.
- */
+/** waiting-messages.json (kept-rows.ts). */
 export class WaitingMessageStore {
-  private messages: WaitingMessage[] = []
+  private readonly kept: KeptRows<WaitingMessage>
+  private messages: WaitingMessage[]
 
-  constructor(readonly file = WAITING_MESSAGES_FILE, now = Date.now()) {
-    let raw: string | null = null
-    try {
-      raw = fs.readFileSync(file, 'utf8')
-      const parsed = JSON.parse(raw) as unknown
-      if (!Array.isArray(parsed)) throw new Error('not a list of messages')
-      this.messages = parsed.filter(isMessage)
-    } catch (err) {
-      if (raw === null && (err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
-      if (raw !== null) fs.renameSync(file, `${file}.unreadable-${now}`)
-    }
+  constructor(file = WAITING_MESSAGES_FILE, log: (line: string) => void = () => {}) {
+    this.kept = new KeptRows(file, isMessage, log)
+    this.messages = this.kept.load()
   }
 
   list(): readonly WaitingMessage[] {
@@ -50,17 +39,13 @@ export class WaitingMessageStore {
     this.change(this.messages.filter((m) => m.id !== id))
   }
 
+  touch(): void {
+    this.kept.touch()
+  }
+
   /** What could not be written did not happen: memory and file say the same. */
   private change(messages: WaitingMessage[]): void {
-    const before = this.messages
+    this.kept.save(messages)
     this.messages = messages
-    try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true })
-      fs.writeFileSync(`${this.file}.tmp`, JSON.stringify(messages, null, 2), { mode: 0o600 })
-      fs.renameSync(`${this.file}.tmp`, this.file)
-    } catch (err) {
-      this.messages = before
-      throw err
-    }
   }
 }

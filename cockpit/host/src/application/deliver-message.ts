@@ -45,9 +45,9 @@ export interface DeliverMessageDeps {
   sameReach(fromSessionId: string, sessionId: string): boolean
   deliver(sessionId: string, text: string, opts?: { reminder?: boolean; keepAsk?: boolean }): Promise<DeliveryOutcome>
   /** A place for a stopped session, or null: it has to wait. */
-  place?(sessionId: string, line: 'keep' | 'retry'): Place | null
+  place(sessionId: string, line: 'keep' | 'retry'): Place | null
   /** Keep the message until its session's turn comes. */
-  keep?(sessionId: string, request: MessageRequest): void
+  keep(sessionId: string, request: MessageRequest): void
   /** The tool the session answers another session with, as it knows it; absent: SendMessage (Claude Code's own). */
   replyTool?(sessionId: string): string
 }
@@ -68,18 +68,21 @@ export async function deliverMessage(deps: DeliverMessageDeps, request: MessageR
   }
   if (!deps.canReceive(session.sessionId)) return 'refused'
   if (deps.terminalRuns(session.sessionId)) return 'busy'
-  const waitsForPlace = request.line !== undefined && deps.place !== undefined && !deps.chatRuns(session.sessionId)
-  const place = waitsForPlace ? deps.place!(session.sessionId, request.line!) : null
-  if (waitsForPlace && !place) {
-    if (request.line !== 'keep' || !deps.keep) return 'busy'
+  const line = deps.chatRuns(session.sessionId) ? undefined : request.line
+  const place = line ? deps.place(session.sessionId, line) : null
+  if (line && !place) {
+    if (line === 'retry') return 'busy'
     deps.keep(session.sessionId, request)
     return 'waits'
   }
   const replyTool = deps.replyTool?.(session.sessionId) ?? 'SendMessage'
+  let ran = false
   try {
-    return await deps.deliver(session.sessionId, withSender(request, replyTool), request.reminder || request.keepAsk ? { ...(request.reminder ? { reminder: true } : {}), ...(request.keepAsk ? { keepAsk: true } : {}) } : undefined)
+    const outcome = await deps.deliver(session.sessionId, withSender(request, replyTool), request.reminder || request.keepAsk ? { ...(request.reminder ? { reminder: true } : {}), ...(request.keepAsk ? { keepAsk: true } : {}) } : undefined)
+    ran = outcome === 'resumed'
+    return outcome
   } finally {
-    place?.done()
+    place?.done(ran)
   }
 }
 

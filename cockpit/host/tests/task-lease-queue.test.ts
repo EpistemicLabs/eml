@@ -86,17 +86,19 @@ describe('fencing a queued runner request when it is about to start', () => {
   let sessions: LeaseEntry[]
   let together: Set<string>
   let starter: WorkerStarter
+  let closed: Set<string>
 
   beforeEach(() => {
     spawns = new SpawnQueue()
     bridge = new FakeBridge()
     sessions = []
     together = new Set()
+    closed = new Set()
     // The host's own check, as index.ts wires it.
     const { stale } = createTaskLease({
       pending: () => spawns.list(), sessions: () => sessions,
       commands: () => ({ together: (t) => together.has(t), held: () => false, undoneSince: () => false }),
-      working: () => false, end: async () => {}, answered: () => {},
+      working: () => false, end: async () => {}, answered: () => {}, closed: (r) => closed.has(r.taskId ?? ''),
     })
     starter = new WorkerStarter({ spawns, bridge, stale, log: () => {}, turnOf: () => ({ state: 'done', since: null }) })
   })
@@ -119,6 +121,14 @@ describe('fencing a queued runner request when it is about to start', () => {
     bridge.room = true
     starter.tick()
     expect(bridge.started).toEqual([])
+  })
+
+  it('drops a runner request whose task was closed while it waited', () => {
+    runnerRequest(spawns)
+    closed.add('t1')
+    starter.tick()
+    expect(bridge.started).toEqual([])
+    expect(spawns.list()).toEqual([])
   })
 
   it('starts a runner request when nothing changed', () => {

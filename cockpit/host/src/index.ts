@@ -81,6 +81,7 @@ import { StartLine, type Place } from './application/start-line.js'
 import { WaitingMessages } from './application/waiting-messages.js'
 import { WaitingMessageStore } from './waiting-message-store.js'
 import { inLine } from './domain/waiting-line.js'
+import { unattended } from './domain/spawn-request.js'
 import { WorkerStarter } from './worker-start.js'
 import { refreshServiceUnit, runServiceCommand } from './service.js'
 import { SERVICE_ENV } from './domain/autostart.js'
@@ -415,7 +416,7 @@ async function main() {
       return ledger.get(fromSessionId) !== undefined && agentOf(fromSessionId) === agentOf(sessionId)
     },
     deliver: (sessionId, text, opts) => chat.deliver(sessionId, text, opts),
-    place: (sessionId, how) => (how === 'keep' ? waitingMessages.place(sessionId) : line.takeOrHold(`resume:${sessionId}`)),
+    place: (sessionId, how) => (how === 'keep' ? waitingMessages.place(sessionId) : line.takeOrHold(`resume:${sessionId}`, () => !chat.isRunning(sessionId) && ledger.get(sessionId)?.archivedAt === null)),
     keep: (sessionId, message) => waitingMessages.keep(sessionId, message),
   }, request)
   // The host's own message for a session (no sender), and whether the session has it now.
@@ -564,6 +565,10 @@ async function main() {
     pending: () => spawns.list(),
     sessions: () => ledger.list(),
     commands: () => taskCommands,
+    closed: (request) => {
+      const seen = request.taskId ? taskBoard.waitsSeen(request.spaceId ?? null, request.taskId) : null
+      return seen !== null && !seen.open && Date.parse(seen.at) > Date.parse(request.createdAt)
+    },
     working: (sessionId) => turns.get(sessionId)?.state === 'working',
     end: (sessionId, reason) => endAndPutAway(sessionId, reason),
     answered: (sessionId) => { void taskRouter.answered(sessionId) },
@@ -787,13 +792,31 @@ async function main() {
   turns.on('turn', () => line.poke())
   spawns.on('spawn', () => line.poke())
   // What waited before a restart is started under the session that asked for it.
-  for (const request of spawns.list()) if (request.fromSessionId) ledger.expectParent(request.id, request.fromSessionId)
+  for (const request of spawns.list()) {
+    if (ledger.has(request.id)) spawns.revoke(request.id, 'it was started before the restart')
+    else if (request.stepOf) ledger.expectTaskParent(request.id, request.stepOf)
+    if (request.fromSessionId && !ledger.has(request.id)) ledger.expectParent(request.id, request.fromSessionId)
+  }
+  const keptMessages = new WaitingMessageStore(undefined, log)
+  setInterval(() => { spawns.touch(); keptMessages.touch() }, 60_000).unref()
   waitingMessages = new WaitingMessages({
-    store: new WaitingMessageStore(), log,
+    store: keptMessages, log,
     take: (one) => line.take(one),
-    running: (sessionId) => chat.isRunning(sessionId),
+    state: (sessionId) => {
+      const entry = ledger.get(sessionId)
+      if (!entry || entry.archivedAt || !sessionMessaging(providers.forSession(sessionId), entry).supported) return 'gone'
+      if (bridge.isRunning(sessionId) || sessionHandoff.switching(sessionId)) return 'busy'
+      return chat.isRunning(sessionId) ? 'running' : 'stopped'
+    },
+    returned: (address, message) => {
+      const text = `Your message to session ${message.sessionId.slice(0, 8)} could not be handed over: it waited for a free place, and by then the session had been put away or takes no messages. It began: "${message.request.text.slice(0, 200)}". Send it to the session that works on it now, or tell your user.`
+      void deliver({ target: address, text, from: null, caller: 'session', line: 'keep' }).catch((err: Error) => log(`[line] the sender was not told: ${err.message}`))
+    },
     deliver: (request) => deliver(request),
   })
+  // Before anything can ask for a place: what waits is in the line from the first moment.
+  let startedWorkers: WorkerStarter | null = null
+  line.add(() => startedWorkers?.waiting() ?? spawns.list().filter((r) => unattended(r)).map(inLine), () => startedWorkers?.tick())
   line.add(() => waitingMessages.waiting(), () => void waitingMessages.tick().catch((err: Error) => log(`[line] messages: ${err.message}`)))
   // The local records of scheduled tasks and their runs (domain/job.ts, jobs.json version 2). A version 1 file
   // converted at this start keeps the spaces the cockpit has now: only those get the look for left-over schedules.
@@ -988,6 +1011,7 @@ async function main() {
       flagged(sessionId)
     },
   })
+  line.add(() => jobRunner.waiting(), () => void jobRunner.tick().catch((err: Error) => log(`[jobs] ${err.message}`)))
   // The user's per-machine settings of a scheduled task, on its record (application/task-record.ts).
   const taskRecords = createTaskRecords({
     store: jobStore, now: () => Date.now(),
@@ -1192,7 +1216,7 @@ async function main() {
       if ('problem' in project) return { refusal: 'no_project', message: project.problem }
       if (spawns.pendingFor(taskId)) return { refusal: 'not_delivered', message: 'a session is starting on it already' }
       // The user's own start waits for nobody and counts; only the machine's memory can refuse it.
-      if (startWorker.reason() === 'memory') return { refusal: 'not_delivered', message: 'there is too little free memory at the moment; try again when a session has ended' }
+      if (startWorker.lowMemory()) return { refusal: 'not_delivered', message: 'there is too little free memory at the moment; try again when a session has ended' }
       // Started here and now, not through the queue: what could not start is said to the page, and nothing starts later.
       const request: SpawnRequest = { id: randomUUID(), projectId: project.projectId, prompt, title: (task.title ?? taskId).slice(0, 60), fromSessionId: null, origin: 'task', taskId, createdAt: new Date().toISOString(), ...(space.main ? {} : { spaceId: space.id }) }
       // Right before the start, with nothing awaited in between: one session on a task.
@@ -1431,8 +1455,7 @@ async function main() {
     },
   })
   workers.start()
-  line.add(() => workers.waiting(), () => workers.tick())
-  line.add(() => jobRunner.waiting(), () => void jobRunner.tick())
+  startedWorkers = workers
   line.start()
   // A jobs.json that could not be parsed, or whose version this cockpit does not know, is set aside, never
   // overwritten, and the user is told once (job-store.ts).
@@ -1517,7 +1540,7 @@ const RECOVERY_GAP_MS = 10_000
 const RECOVERY_WAIT_MS = 10 * 60_000
 let recoveries = 0
 
-async function waitForRoom(take: () => Place | null): Promise<void> {
+async function waitForRoom(take: () => Place | null): Promise<Place | null> {
   const pause = () => new Promise<void>((resolve) => { setTimeout(resolve, RECOVERY_GAP_MS).unref() })
   if (recoveries++ > 0) await pause()
   const until = Date.now() + RECOVERY_WAIT_MS
@@ -1526,7 +1549,7 @@ async function waitForRoom(take: () => Place | null): Promise<void> {
     await pause()
     place = take()
   }
-  place?.done()
+  return place
 }
 
 async function runDiagnoseCommand(argv: string[]): Promise<boolean> {

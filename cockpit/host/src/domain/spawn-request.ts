@@ -44,6 +44,8 @@ export interface SpawnRequest {
   taskId?: string
   /** The record whose run this is (origin 'job'): the task's id (domain/job.ts); what its session's channel tools act for. */
   jobId?: string
+  /** The worker's task is to be a step of this task (spawn --step). */
+  stepOf?: string
   createdAt: string
 }
 

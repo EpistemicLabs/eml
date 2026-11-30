@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { DeliveryOutcome } from '../domain/session-delivery.js'
 import type { WorkerStatus } from '../domain/session-attention.js'
 import {
-  activeGrants, CLOSED_BEFORE_START, isHeld, isNewRecord, isOpenRun, JOB_LIMITS, newRecord, recordKeeping, readySince, retryDelay, waitsForRoom, HELD_FOR_OK, NO_ROOM, PAUSED_BEFORE_START, SKIPPED_NOT_STARTED, SKIPPED_WORKING,
+  activeGrants, CLOSED_BEFORE_START, isHeld, isNewRecord, isOpenRun, JOB_LIMITS, newRecord, recordKeeping, readySince, retryDelay, waitsForRoom, waitsInChannel, HELD_FOR_OK, NO_ROOM, PAUSED_BEFORE_START, SKIPPED_NOT_STARTED, SKIPPED_WORKING,
   type GrantTool, type Job, type JobRun, type ReplyChannel, type RunFired, type RunNowRefusal, runsLeft, withRunsLeft,
 } from '../domain/job.js'
 import type { InLine } from '../domain/waiting-line.js'
@@ -71,7 +71,7 @@ export function runProjectOf(record: Pick<Job, 'projectId'>, task: { scope?: str
 }
 
 /** What came of trying to start a run. gone: its task is closed or gone. skipped: a session of the task was working. */
-type Attempt = 'started' | 'retry' | 'failed' | 'gone' | 'skipped'
+type Attempt = 'started' | 'retry' | 'no_room' | 'failed' | 'gone' | 'skipped'
 
 /** Where a run's session stands. */
 export type RunSessionState = 'queued' | 'working' | 'idle' | 'stopped'
@@ -209,9 +209,11 @@ const TICK_MS = 30_000
 const DERIVE_MS = 55_000
 // A run's session that has stopped working this long without a status is finished all the same.
 const SETTLE_MS = 90_000
-// A queued worker that has not started in this time never will (the spawn queue drops it after a day).
+// A run's session with no ledger entry this long after its start never will have one.
 const QUEUED_LIMIT_MS = 24 * 60 * 60_000
 // How long a channel event's key keeps the same event from waking the task again.
+// A kept channel message that met an obstacle is tried again after this.
+const PARK_MS = 60_000
 const KEY_MEMORY_MS = 7 * 24 * 60 * 60_000
 /** A wake-up that has been due this long while a session of its task still works is told to the user, once. */
 export const WAKE_WAIT_NOTICE_MS = 60 * 60_000
@@ -220,9 +222,6 @@ const RUNS_USED_UP = 'Its repeating times ended after the runs they were set to 
 
 /** A task in a log line: its id, never its name. */
 const tagOf = (taskId: string): string => `task ${taskId.slice(0, 8)}`
-
-/** A channel message that waits for its turn in the line. */
-const waitsInChannel = (run: JobRun): boolean => waitsForRoom(run) && run.idempotencyKey !== undefined
 
 /** The run in the waiting line. */
 const placeOf = (run: JobRun): InLine => ({ key: run.id, since: readySince(run) })
@@ -293,7 +292,7 @@ export class JobRunner {
         this.update(run, { status: 'started', startedAt: run.startedAt ?? new Date(this.now()).toISOString() })
         continue
       }
-      if (run.attempts >= 2) this.failRun(run, 'cut off by a cockpit restart while starting')
+      if (run.attempts >= 2 && run.idempotencyKey === undefined) this.failRun(run, 'cut off by a cockpit restart while starting')
       else this.update(run, { status: 'waiting', sessionId: null, nextAttemptAt: new Date(this.now()).toISOString(), blockedSince: undefined, note: 'retried after a cockpit restart' })
     }
   }
@@ -362,37 +361,47 @@ export class JobRunner {
     if (this.deps.store.seenKey(record.id, key, now - KEY_MEMORY_MS)) return 'delivered'
     // One message of a channel waits per task, the newest: the bridge folds what came since into it, and it keeps the
     // turn of the first one.
-    const waits = this.deps.store.runs(record.id).find((r) => r.status === 'waiting' && r.trigger === channel && r.idempotencyKey !== undefined)
-    if (waits && this.waking.has(waits.id)) return 'retry'
-    if (waits) this.update(waits, { idempotencyKey: key, message })
-    const run = waits ? this.current(waits) : this.addRun(record.id, channel, now, { idempotencyKey: key, message })
-    this.waking.add(run.id)
-    const result = await this.attempt(this.deps.store.get(record.id) ?? record, run, { once: true, known: task }).finally(() => this.waking.delete(run.id))
+    const ofChannel = this.deps.store.runs(record.id).filter((r) => r.trigger === channel && r.idempotencyKey !== undefined)
+    if (ofChannel.some((r) => this.waking.has(r.id))) return 'retry'
+    const kept = ofChannel.find(waitsInChannel)
+    if (kept) this.update(kept, { idempotencyKey: key, message })
+    const run = kept ? this.current(kept) : this.addRun(record.id, channel, now, { idempotencyKey: key, message })
+    const result = await this.startChannelRun(record, run, task)
     await this.flush()
-    if (result === 'started') {
-      this.deps.store.rememberKey(record.id, key, new Date(now).toISOString(), now - KEY_MEMORY_MS)
-      return 'delivered'
-    }
+    if (result === 'started') return 'delivered'
     if (result === 'gone') return 'refused'
     // Without room it keeps its turn in the line: the bridge's own tries grow rare and end. Once it started, the
-    // bridge's next try is answered delivered.
-    if (result === 'retry' && !waitsForRoom(this.current(run))) this.drop(this.current(run))
+    // bridge's next try is answered delivered. One that meets another obstacle at once is the bridge's to try again.
+    if (result === 'retry' && !kept) this.drop(this.current(run))
     return 'retry'
   }
 
-  /** The turn of a channel message that waited for room; what else keeps it from starting is the bridge's to try again. */
+  /** The turn of a channel message the cockpit keeps: the bridge may have given it up by now, so nothing drops it. */
   private async channelTurn(record: Job, run: JobRun): Promise<Attempt> {
     if (this.held(record)) {
-      this.drop(run)
+      this.park(run, 'its task is paused or waits for the user\'s OK')
       return 'retry'
     }
+    return this.startChannelRun(record, run)
+  }
+
+  private async startChannelRun(record: Job, run: JobRun, task?: RunnerTask): Promise<Attempt> {
     this.waking.add(run.id)
-    const result = await this.attempt(record, run, { once: true }).finally(() => this.waking.delete(run.id))
-    if (result === 'started') {
-      const now = this.now()
-      this.deps.store.rememberKey(record.id, run.idempotencyKey!, new Date(now).toISOString(), now - KEY_MEMORY_MS)
-    } else if (result === 'retry' && !waitsForRoom(this.current(run))) this.drop(this.current(run))
-    return result
+    try {
+      const result = await this.attempt(this.deps.store.get(record.id) ?? record, run, { once: true, ...(task ? { known: task } : {}) })
+      if (result === 'started') {
+        const now = this.now()
+        this.deps.store.rememberKey(record.id, run.idempotencyKey!, new Date(now).toISOString(), now - KEY_MEMORY_MS)
+      } else if (result === 'retry') this.park(this.current(run), 'its task or session cannot take it now')
+      return result
+    } finally {
+      this.waking.delete(run.id)
+    }
+  }
+
+  /** Out of the line for a moment, so it holds nobody up, and kept: no attempt counts against it. */
+  private park(run: JobRun, why: string): void {
+    this.update(run, { status: 'waiting', attempts: 0, sessionId: null, note: why, nextAttemptAt: new Date(this.now() + PARK_MS).toISOString() })
   }
 
   /** The runs that wait for a place. */
@@ -579,7 +588,7 @@ export class JobRunner {
       if (JSON.stringify(current?.crons ?? []) !== JSON.stringify(crons)) throw new Error('its repeating times changed since they were read')
       return current
     }
-    if (left === 0 && store.runs(task.id).some(isOpenRun)) return 'holds'
+    if (left === 0 && store.runs(task.id).some((run) => isOpenRun(run) && !waitsInChannel(run))) return 'holds'
     const gone = `Was set to end after ${left} more run${left === 1 ? '' : 's'}. That limit no longer exists`
     const body = `${gone}: its repeating times go on until ${schedule.ends_at ? 'the end date of the schedule, or until you remove them on the task' : 'you remove them on the task'}.`
     // The line is there already when its write went through and the answer was lost: it is not written again.
@@ -860,8 +869,8 @@ export class JobRunner {
   }
 
   /**
-   * Try to start one waiting run by the four-line order. `once`: a channel wake, which the bridge retries itself, so
-   * a run that cannot start now gets no later attempt here. `known`: the task as just read, to save reading it again.
+   * Try to start one waiting run by the four-line order. `once`: a channel run, whose
+   * obstacles its caller handles (startChannelRun): no hour runs against it. `known`: the task as just read, to save reading it again.
    */
   private async attempt(record: Job, run: JobRun, opts: { once?: boolean; known?: RunnerTask } = {}): Promise<Attempt> {
     const { once = false, known } = opts
@@ -880,7 +889,7 @@ export class JobRunner {
     // No room is never a failure: no attempt is counted, no pause grows, and the hour below does not run.
     const waitForRoom = (): Attempt => {
       this.waitForRoom(this.current(run))
-      return 'retry'
+      return 'no_room'
     }
     // Waiting for the user's OK holds the repeating times (derive takes them off what is due): a run of one that
     // waited already when the hold was set is not started. Its time is kept as skipped and its number given back, as
@@ -982,11 +991,13 @@ export class JobRunner {
         this.update(run, { status: 'starting', attempts: this.current(run).attempts + 1, sessionId, newSession: true, saidWake })
         const checkpoint = delegationOf(task)?.checkpoint ?? 'none'
         const prompt = stepPrompt({ id: task.id, title: name, content: task.content ?? '', startedBy: startedBy(run), ofJob: true }, checkpoint)
-        let problem: string | null
+        let problem: string | null = 'it did not start'
         try {
           problem = this.deps.startWorker(this.deps.store.get(record.id) ?? record, task, sessionId, `${prompt}\n\n${message}`)
+        } catch (err) {
+          problem = (err as Error).message
         } finally {
-          place.done()
+          place.done(problem === null)
         }
         if (problem) {
           this.failRun(this.current(run), `the worker could not start: ${problem}`)
@@ -1001,7 +1012,11 @@ export class JobRunner {
       if (!place && !this.deps.sessionRuns(sessionId)) return waitForRoom()
       const before = this.current(run)
       this.update(run, { status: 'starting', attempts: before.attempts + 1, sessionId, newSession: false, saidWake })
-      const outcome = await this.deps.deliver(sessionId, message).finally(() => place?.done())
+      const outcome = await this.deps.deliver(sessionId, message).catch((err: Error) => {
+        this.deps.log(`[jobs] ${tagOf(task.id)}: run ${run.number} could not be delivered: ${err.message}`)
+        return 'busy' as const
+      })
+      place?.done(outcome === 'resumed')
       if (outcome === 'delivered' || outcome === 'resumed') {
         this.started(run)
         this.deps.log(`[jobs] ${tagOf(task.id)}: run ${run.number} ${outcome} to ${sessionId} (${decision.kind === 'deliver' ? 'it is working' : decision.line === 'wake' ? 'it set the wake-up' : 'it waits on an answer'})`)

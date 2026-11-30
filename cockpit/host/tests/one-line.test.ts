@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, readFileSync, statSync, writeFileSync, readdirSync } from 'node:fs'
+import { mkdtempSync, readFileSync, statSync, writeFileSync, readdirSync, utimesSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JobRunner } from '../src/application/job-runner.js'
@@ -24,6 +24,9 @@ class Host {
   started: string[] = []
   outcome: DeliveryOutcome = 'resumed'
   logged: string[] = []
+  states = new Map<string, 'busy' | 'gone'>()
+  returned: string[] = []
+  taken = 0
   store!: JobStore
   spawns!: SpawnQueue
   line!: StartLine
@@ -48,7 +51,8 @@ class Host {
     })
     const begin = (id: string) => { this.running.add(id); this.started.push(id) }
     this.messages = new WaitingMessages({
-      store: this.kept, log, now, take: (one) => this.line.take(one), running: (id) => this.running.has(id),
+      store: this.kept, log, now, take: (one) => { this.taken += 1; return this.line.take(one) }, state: (id) => this.states.get(id) ?? (this.running.has(id) ? 'running' : 'stopped'),
+      returned: (address) => { this.returned.push(address) },
       deliver: async (request) => {
         if (this.outcome === 'resumed' && !this.running.has(request.target)) begin(request.target)
         return this.outcome
@@ -190,12 +194,73 @@ describe('one line for runs, starts and messages', () => {
     expect(host.messages.place('session-1')).toBeNull()
     host.message('session-1')
     host.cap = 5
+    host.now += 1
     expect(host.messages.place('session-1')).toBeNull()
     expect(host.messages.place('session-2')).toBeNull()
     await host.all()
     const place = host.messages.place('session-2')
     expect(place).not.toBeNull()
     place!.done()
+  })
+
+  it('two requests of the same moment both start, whatever order they came in', async () => {
+    host.request('b'); host.request('a')
+    const at = new Date(host.now).toISOString()
+    for (const r of host.spawns.list()) r.createdAt = at
+    await host.all()
+    host.cap = 1
+    await host.all()
+    host.cap = 2
+    await host.all()
+    expect(host.started.sort()).toEqual(['a', 'b'])
+  })
+
+  it('a session that cannot take its message costs no place, and is asked more and more rarely', async () => {
+    host.message('session-1')
+    host.states.set('session-1', 'busy')
+    host.cap = 5
+    host.taken = 0
+    for (let i = 0; i < 10; i += 1) { host.now += 31_000; await host.all() }
+    expect(host.taken).toBe(0)
+    expect(host.kept.list()).toHaveLength(1)
+    host.states.delete('session-1')
+    host.now += 31 * 60_000
+    await host.all()
+    expect(host.started).toEqual(['session-1'])
+  })
+
+  it('a message set aside for a moment is still not overtaken by a later one for its session', async () => {
+    host.message('session-1')
+    host.states.set('session-1', 'busy')
+    host.cap = 5
+    await host.all()
+    expect(host.line.list()).toEqual([])
+    expect(host.messages.place('session-1')).toBeNull()
+  })
+
+  it('a message whose session was put away wakes nothing and goes back to its sender', async () => {
+    host.messages.keep('session-1', { target: 'session-1', text: 'hello', from: 'eml-sender', caller: 'session' })
+    host.states.set('session-1', 'gone')
+    host.cap = 5
+    await host.all()
+    expect(host.started).toEqual([])
+    expect(host.kept.list()).toEqual([])
+    expect(host.returned).toEqual(['eml-sender'])
+  })
+
+  it('two passes at once hand a message over once, and one that throws holds nobody up', async () => {
+    host.message('bad')
+    host.now += 1
+    host.message('good')
+    host.cap = 5
+    const handed: string[] = []
+    const messages = new WaitingMessages({
+      store: host.kept, log: () => {}, now: () => host.now, take: () => ({ done: () => {} }), state: () => 'stopped', returned: () => {},
+      deliver: async ({ target }) => { handed.push(target); await Promise.resolve(); if (target === 'bad') throw new Error('broken'); return 'resumed' },
+    })
+    await Promise.all([messages.tick(), messages.tick()])
+    expect(handed).toEqual(['bad', 'good'])
+    expect(host.kept.list().map((m) => m.sessionId)).toEqual(['bad'])
   })
 
   it('a start revoked or a run ended while it waits is not in the line any more', async () => {
@@ -250,9 +315,71 @@ describe('what is kept over a restart', () => {
     expect(readdirSync(join(g, '..'))[0]).toMatch(/unreadable/)
   })
 
+  it('a file that is there but cannot be opened is left alone: the queue goes on in memory', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kept-'))
+    const said: string[] = []
+    const queue = new SpawnQueue(dir, (l) => said.push(l))
+    queue.add({ ...ask, fromSessionId: 'asker' })
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain('in memory only')
+    expect(() => new WaitingMessageStore(dir)).toThrow()
+    expect(queue.list()).toHaveLength(1)
+  })
+
+  const message = { id: 'message:1', sessionId: 's1', request: { target: 's1', text: 'Secret text', from: null, caller: 'session' as const }, since: 1 }
+
+  it('a broken file is said without what it holds', () => {
+    const f = file()
+    writeFileSync(f, '[{"prompt": Secret customer text}]')
+    const said: string[] = []
+    new SpawnQueue(f, (l) => said.push(l))
+    expect(said).toHaveLength(1)
+    expect(said[0]).not.toContain('Secret')
+  })
+
+  it('what waited while the cockpit was down for more than a day is set aside; while it runs nothing grows old', () => {
+    for (const touched of [false, true]) {
+      const f = file()
+      const queue = new SpawnQueue(f)
+      queue.add({ ...ask, fromSessionId: 'asker' })
+      const g = file()
+      const store = new WaitingMessageStore(g)
+      store.add(message)
+      const old = new Date(Date.now() - 25 * 60 * 60 * 1000)
+      utimesSync(f, old, old)
+      utimesSync(g, old, old)
+      if (touched) { queue.touch(); store.touch() }
+      const said: string[] = []
+      expect(new SpawnQueue(f, (l) => said.push(l)).list()).toHaveLength(touched ? 1 : 0)
+      expect(new WaitingMessageStore(g, (l) => said.push(l)).list()).toHaveLength(touched ? 1 : 0)
+      expect(said).toHaveLength(touched ? 0 : 2)
+      expect(readdirSync(join(f, '..')).some((name) => name.includes('.old-'))).toBe(!touched)
+    }
+  })
+
+  it('kept messages are owner-only, survive, and rows that are none are dropped', () => {
+    const f = file()
+    new WaitingMessageStore(f).add(message)
+    if (process.platform !== 'win32') expect(statSync(f).mode & 0o777).toBe(0o600)
+    writeFileSync(f, JSON.stringify([message, { id: 1 }, null]))
+    expect(new WaitingMessageStore(f).list()).toEqual([message])
+  })
+
+  it('a message that cannot be written is not kept, and the sender hears it; a request goes on in memory', () => {
+    const f = file()
+    const store = new WaitingMessageStore(f)
+    const queue = new SpawnQueue(f)
+    rmSync(join(f, '..'), { recursive: true })
+    writeFileSync(join(f, '..'), 'a file where the folder was')
+    expect(() => store.add(message)).toThrow()
+    expect(store.list()).toEqual([])
+    queue.add({ ...ask, fromSessionId: 'asker' })
+    expect(queue.list()).toHaveLength(1)
+  })
+
   it('a kept message says no line and no condition any more: its turn came', () => {
     const f = file()
-    const messages = new WaitingMessages({ store: new WaitingMessageStore(f), take: () => null, running: () => false, deliver: async () => 'resumed', log: () => {} })
+    const messages = new WaitingMessages({ store: new WaitingMessageStore(f), take: () => null, state: () => 'stopped', returned: () => {}, deliver: async () => 'resumed', log: () => {} })
     messages.keep('s1', { target: 'eml-1', text: 'hi', from: 'eml-2', caller: 'session', line: 'keep', onlyIfStoppedFor: 's2' })
     expect(JSON.parse(readFileSync(f, 'utf8'))[0].request).toEqual({ target: 's1', text: 'hi', from: 'eml-2', caller: 'session' })
   })

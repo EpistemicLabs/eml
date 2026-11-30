@@ -30,6 +30,8 @@ export interface TaskLeaseDeps {
   commands(): LeaseCommands | null
   /** The session is in a turn right now. */
   working(sessionId: string): boolean
+  /** The request's task was read as closed after the request was made. */
+  closed?(request: SpawnRequest): boolean
   /** Stop the session and put it away. */
   end(sessionId: string, reason: string): Promise<void>
   /** The session was put away: its wait on the task is over (application/task-router.ts answered). */
@@ -54,6 +56,7 @@ export function createTaskLease(deps: TaskLeaseDeps): TaskLease {
       if (!request.taskId) return null
       const commands = deps.commands()
       return staleRunnerRequest(request, {
+        closed: deps.closed?.(request) ?? false,
         together: commands?.together(request.taskId) ?? false,
         held: Boolean(commands?.held(request.taskId) || commands?.undoneSince(request.taskId, request.createdAt)),
         session: leaseSessionOf(deps.sessions(), request.taskId),

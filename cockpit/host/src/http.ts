@@ -959,7 +959,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
         return { ...sessionView(deps, entry.projectId ? owner.registry.get(entry.projectId) : undefined, entry), spaceId: owner.id }
       })
       .sort((a, b) => b.lastActivity.localeCompare(a.lastActivity))
-    // Workers waiting for free memory have no entry yet: their parents count them.
+    // Workers waiting for a place have no entry yet: their parents count them.
     const queued = deps.spawns.list().flatMap((request) => (request.fromSessionId && !request.open ? [{ id: request.id, parentSessionId: request.fromSessionId }] : []))
     json(res, 200, { sessions, queued })
     return true

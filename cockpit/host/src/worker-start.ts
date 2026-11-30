@@ -1,5 +1,5 @@
 import type { SpawnQueue, SpawnRequest } from './spawn-queue.js'
-import { inLine, type InLine } from './domain/waiting-line.js'
+import { before, inLine, type InLine } from './domain/waiting-line.js'
 import type { Place } from './application/start-line.js'
 import { unattended } from './domain/spawn-request.js'
 import type { WorkerTurnOf } from './pty-bridge.js'
@@ -86,14 +86,16 @@ export class WorkerStarter {
         continue
       }
       const place = this.deps.bridge.place(request)
-      if (!place) return
+      if (!place) continue
+      let started = false
       try {
         if (!this.deps.spawns.claim(request.id)) continue
         const problem = this.deps.bridge.startWorker(request)
+        started = problem === null
         if (problem) this.deps.log(`[worker] could not start ${request.id}: ${problem}`)
         else this.deps.log(`[worker] started ${request.id} without a pane (no tab took it)`)
       } finally {
-        place.done()
+        place.done(started)
       }
     }
   }
@@ -109,6 +111,6 @@ export class WorkerStarter {
     return this.deps.spawns.list()
       .filter((request) => unattended(request))
       .filter((request) => !request.open || noTabs || this.now() - Date.parse(request.createdAt) >= this.graceMs)
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .sort((a, b) => before(inLine(a), inLine(b)))
   }
 }
