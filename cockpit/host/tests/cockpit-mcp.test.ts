@@ -226,8 +226,8 @@ describe('the tools a terminal session gets', () => {
       [T.sendMessage.name, T.sendMessage.description()],
       [T.listSessions.name, T.listSessions.description()],
     ])
-    expect(tools.map((t) => t.name)).toEqual(['end_turn', 'schedule', 'send_message', 'list_sessions'])
-    expect(Object.keys(tools[2].inputSchema.properties ?? {})).toEqual(['to', 'text'])
+    expect(tools.map((t) => t.name)).toEqual(['end_turn', 'schedule', 'thread_read', 'send_message', 'list_sessions'])
+    expect(Object.keys(tools[3].inputSchema.properties ?? {})).toEqual(['to', 'text'])
     await client.close()
   })
 
