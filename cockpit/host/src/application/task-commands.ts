@@ -911,7 +911,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         if (!deps.schedule) return noSchedule
         const result = await deps.schedule.runNow(input.spaceId, task)
         if (result === 'unknown_space') return { ok: false, refusal: 'unknown_space' }
-        if (result === 'run_open') return { ok: false, refusal: 'run_open', message: 'Its last run is still going: wait for it to finish.' }
+        if (result === 'run_open') return { ok: false, refusal: 'run_open', message: 'Its last run is still going or waits to start: wait for it to finish.' }
         if (result === 'task_working') return { ok: false, refusal: 'task_working', message: 'A session of the task is working right now: nothing is started beside it.' }
         if (result === 'needs_approval') return { ok: false, refusal: 'needs_approval', message: 'Its channel waits for your OK first.' }
         if (result === 'no_project') return { ok: false, refusal: 'no_project', message: NO_PROJECT }

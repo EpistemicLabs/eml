@@ -86,12 +86,20 @@ export const SCHEDULE_TASK_RULE = 'While the task has a schedule, never close it
  * The line that names what fired, and after it what belongs to the firing: the wake-up's reason (what the session
  * that set it wanted done then) and a channel message's text (counts, never content).
  */
-export function firedText(run: Pick<JobRun, 'number' | 'trigger' | 'dueAt' | 'fired' | 'message'>, task: { id: string; name: string }, now: number, zone: string): string {
+export function firedText(run: Pick<JobRun, 'number' | 'trigger' | 'dueAt' | 'fired' | 'message' | 'waitedFor'>, task: { id: string; name: string }, now: number, zone: string): string {
   const line = `[From the cockpit, not from your user: run ${run.number} for task "${task.name}" (${task.id.slice(0, 8)}). `
     + `What fired: ${firedWords(run, now, zone)}. Nobody may be watching: ${JOB_HEADER_STATUS}. ${SCHEDULE_TASK_RULE}]`
   const why = run.fired?.wake?.why?.trim()
-  return [line, ...(why ? [`The wake-up's reason: ${why}`] : []), ...(run.message ? [run.message] : [])].join('\n\n')
+  const waited = run.waitedFor ? `This run waited until session ${run.waitedFor.slice(0, 8)}, which worked on this task, was done: read the task's journal first and do only what is left.` : null
+  return [line, ...(waited ? [waited] : []), ...(why ? [`The wake-up's reason: ${why}`] : []), ...(run.message ? [run.message] : [])].join('\n\n')
 }
+
+/**
+ * What a session that waits on the user's answer reads with a run: the run answers nothing, and what the session says
+ * at its turn's end takes the place of its question (a session has one wait).
+ */
+export const openQuestionText = (asks: string | null): string =>
+  `Your question to the user is still open${asks ? `: ${asks}` : ''}. This run does not answer it: ask it again when you end the turn.`
 
 /** Who started a new session for a run, as the prompt built from its task begins (stepPrompt's startedBy). */
 export function startedBy(run: Pick<JobRun, 'trigger'>): string {

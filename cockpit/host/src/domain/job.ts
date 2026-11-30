@@ -142,7 +142,7 @@ export type RunStatus =
   | 'failed'
   /** Due too long ago to still run: the cockpit was down, or there was no room for it. */
   | 'missed'
-  /** A repeating time due while a session of the task was working, or while its previous run had not started; or its task closed before it started. */
+  /** A repeating time that never ran: its previous run had not started, the next time was close when it could, its schedule was paused or the time taken off, or its task closed. */
   | 'skipped'
 
 export interface JobRun {
@@ -166,6 +166,12 @@ export interface JobRun {
   outcome: WorkerStatus | null
   /** Why it failed, was skipped or missed, or waits. */
   note: string | null
+  /** It waits for the task's working session, since when; absent once that is over. */
+  heldSince?: string
+  /** It waited for a working session and is free to start: times that come due meanwhile still join it. */
+  released?: boolean
+  /** The last session of the task here that it waited for, kept afterwards: its text names it. Absent when only a session elsewhere worked. */
+  waitedFor?: string
   /** Since when something other than room keeps it from starting (a busy session, an unreadable task); absent: nothing does. */
   blockedSince?: string
   /** Its session was started for this run (a new one); absent or false: a session that existed got it as a message. */
@@ -201,6 +207,10 @@ export const JOB_LIMITS = {
   maxAheadMs: 366 * 24 * 60 * 60_000,
   /** A repeating run due longer ago than this (the cockpit was down, or it found no room) is missed instead of run late. */
   lateLimitMs: 6 * 60 * 60_000,
+  /** A run that waited for a working session is left out when the next regular time is closer than this. */
+  nextCloseMs: 30 * 60_000,
+  /** A run that waited for a working session starts once the task's sessions have been quiet this long. */
+  quietMs: 2 * 60_000,
   /** A run kept from starting for this long by something other than room fails. Waiting for room never fails it. */
   retryWindowMs: 60 * 60_000,
   /** Failed runs in a row before the job pauses itself. */
@@ -222,6 +232,18 @@ export function retryDelay(attempts: number): number {
 
 /** The note of a run that waits for a place: for room, or for its turn. Stored runs are told by it, so its words stay. */
 export const NO_ROOM = 'no room: too little free memory, or the running cap with every session busy'
+
+/** The note of a run that waits for the task's working session. The page tells it by its words, so they stay. */
+export const WAITS_FOR_SESSION = 'waits until the current session of the task is done'
+
+/** It waits for the task's working session: asked about at every pass, and not in the waiting line, so it holds nobody up. */
+export const waitsForSession = (run: Pick<JobRun, 'status' | 'heldSince'>): boolean => run.status === 'waiting' && run.heldSince !== undefined
+
+/** It waits, or waited, for a working session and has not started: times that come due join it. */
+export const takesTimes = (run: Pick<JobRun, 'status' | 'heldSince' | 'released'>): boolean => run.status === 'waiting' && (run.heldSince !== undefined || run.released === true)
+
+/** How close the next regular time must be for a run that waited to be left out: half the interval for routines more often than hourly. */
+export const closeToNext = (next: number, afterNext: number | null): number => Math.min(JOB_LIMITS.nextCloseMs, afterNext === null ? Infinity : (afterNext - next) / 2)
 
 /** It waits for nothing but room: it is asked about at every pass, whatever nextAttemptAt says. */
 export const waitsForRoom = (run: Pick<JobRun, 'status' | 'note'>): boolean => run.status === 'waiting' && run.note === NO_ROOM
@@ -318,7 +340,11 @@ export const isOpenRun = (run: JobRun): boolean => run.status === 'waiting' || r
 export const ENDED_BEFORE_START = 'its schedule was ended before it started'
 /** The note of a run that was due when its task was closed some other way and so never started. */
 export const CLOSED_BEFORE_START = 'its task was closed before it started'
-/** The note of a time that came due while a session of the task was in a turn (the four-line order, line a). */
+/** The note of a repeating time whose task became another member's before its run started. */
+export const MOVED_BEFORE_START = 'its task became another member\'s before it started'
+/** The note of a repeating time that was taken off the schedule before its run started. */
+export const REMOVED_BEFORE_START = 'its time was taken off the schedule before it started'
+/** The note of a run by hand, or a wake-up, met by a session of the task in a turn (the four-line order, line a). */
 export const SKIPPED_WORKING = 'a session of the task was working'
 /** The note of a time that came due while the task's previous run still waited to start. */
 export const SKIPPED_NOT_STARTED = 'the previous run had not started yet'

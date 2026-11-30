@@ -2,9 +2,9 @@
  * The four-line order (decision task-schedules-live-in-the-brain): what the cockpit does when a task comes due.
  * The first line that applies decides.
  *
- *   a. A session of the task is working now → a repeating time that is due (and a run started by hand) is skipped
- *      and recorded. The wake-up is not: it carries a reason, like a message, so it stays due on the task and fires
- *      in the first pass where a later line can give it to a session (application/job-runner.ts deriveTask). A
+ *   a. A session of the task is working now → nothing starts beside it. A repeating time waits as one run until the
+ *      task's sessions are done (application/job-runner.ts); a run started by hand is refused. The wake-up stays due
+ *      on the task and fires in the first pass where a later line can give it to a session. A
  *      channel message from the bridge is never skipped either: it goes to that session with its next turn when the
  *      session has the bridge's tools (see below).
  *   b. A session of the task waits on an answer (a wait of kind question or go, not a review) → that session
@@ -47,6 +47,8 @@ export interface FiringSession {
    * the channel bridge's tools. A channel message only goes to such a session.
    */
   linked: boolean
+  /** What it asks the user, when it waits on an answer. */
+  asks?: string | null
 }
 
 /** A session as the cockpit's ledger has it, as far as the order reads it. */
@@ -56,11 +58,21 @@ export interface LedgerSession { sessionId: string; taskId: string | null; creat
  * This cockpit's sessions on the task that the order may give a firing to: those not put away, newest first. Each is
  * working when it is in a turn, and linked when it was started for the task's record (its jobId is the task's id).
  */
-export function sessionsOnTask(entries: readonly LedgerSession[], taskId: string, working: (sessionId: string) => boolean): Array<{ sessionId: string; working: boolean; linked: boolean }> {
+export function sessionsOnTask(entries: readonly LedgerSession[], taskId: string, working: (sessionId: string) => boolean, turnSince: (sessionId: string) => string | null = () => null): Array<{ sessionId: string; working: boolean; linked: boolean; turnEndedAt: string | null }> {
   return entries.filter((entry) => entry.taskId === taskId && !entry.archivedAt)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .map((entry) => ({ sessionId: entry.sessionId, working: working(entry.sessionId), linked: entry.jobId === taskId }))
+    .map((entry) => {
+      const inTurn = working(entry.sessionId)
+      return { sessionId: entry.sessionId, working: inTurn, linked: entry.jobId === taskId, turnEndedAt: inTurn ? null : turnSince(entry.sessionId) }
+    })
 }
+
+/**
+ * A session is in a turn: working, stopped in the middle of one at a permission prompt or a question card, or cut off in
+ * one by a restart and about to carry on.
+ */
+export const isInTurn = (session: { turn: { state: string } | undefined; chatInTurn: boolean; cutOff: boolean; runs: boolean }): boolean =>
+  session.turn?.state === 'working' || session.chatInTurn || session.cutOff || (session.turn?.state === 'waiting' && session.runs)
 
 export interface Fired {
   /** A time came due: a repeating time, the wake-up, or a run the owner started by hand. */
@@ -80,7 +92,7 @@ export interface FiringFacts {
 }
 
 export type FiringDecision =
-  /** Line a, a time: nothing runs now. The caller records a repeating time as skipped and keeps the wake-up due. */
+  /** Line a, a time: nothing runs now. The caller lets a repeating time wait and keeps the wake-up due. */
   | { kind: 'skip' }
   /** Line a, a message: the working session gets it with its next turn. */
   | { kind: 'deliver'; sessionId: string }
