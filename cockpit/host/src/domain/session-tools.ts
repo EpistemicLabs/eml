@@ -170,12 +170,13 @@ export function sendMessageAnswer(outcome: DeliveryOutcome, to: string): string 
     case 'busy': return `Not sent: ${to} cannot take it right now (it runs in a terminal, or is switching). Send it again later, or tell your user what you wanted it to know.`
     case 'unknown': return notReachable(to)
     case 'refused': return `Not sent: ${to} does not run in chat, so the cockpit cannot hand it a message. Sending again will not help: tell your user what you wanted it to know.`
+    case 'waits': return `Kept, do not send it again: ${to} had stopped and the cockpit has no free place for it now. It gets your message when its turn in the waiting line comes. ${NO_REPLY_HERE}`
     case 'running': return `Not sent: ${to} runs, and the cockpit took this message only for a stopped session. Send it again.`
   }
 }
 
-/** Whether the session has the message after this outcome. */
-export const wasDelivered = (outcome: DeliveryOutcome): boolean => outcome === 'delivered' || outcome === 'resumed'
+/** Whether the session has the message after this outcome, or will get it without another send. */
+export const wasDelivered = (outcome: DeliveryOutcome): boolean => outcome === 'delivered' || outcome === 'resumed' || outcome === 'waits'
 
 /**
  * Every tool by what it is, for whoever registers it. `description` takes the user's time zone as a session is told

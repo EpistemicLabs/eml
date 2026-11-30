@@ -25,7 +25,9 @@ async function main(): Promise<void> {
   if (!answer) fail(CLI, `cockpit host unreachable at ${process.env.COCKPIT_URL}`)
   if (answer.status === 409) fail(CLI, 'that session cannot take it right now (it runs in a terminal, or is switching); try again later, or use SendMessage')
   if (answer.status >= 400) fail(CLI, answer.body.error?.message ?? answer.body.outcome ?? `HTTP ${answer.status}`)
-  process.stdout.write(`Message ${answer.body.outcome}.\n`)
+  process.stdout.write(answer.body.outcome === 'waits'
+    ? 'Message kept: the session had stopped and there is no free place for it now. It gets the message when its turn comes; do not send it again.\n'
+    : `Message ${answer.body.outcome}.\n`)
 }
 
 void main()

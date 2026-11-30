@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MIN_FREE_MEMORY, StartWorker, TOOL_PROFILE_NEEDS_CHAT } from '../src/application/start-worker.js'
+import { MIN_FREE_MEMORY, SESSION_MEMORY, SETTLE_MEMORY_MS, StartWorker, TOOL_PROFILE_NEEDS_CHAT } from '../src/application/start-worker.js'
 import type { SpawnRequest } from '../src/domain/spawn-request.js'
 
 const request: SpawnRequest = { id: 'w1', projectId: 'p', prompt: 'do it', title: null, fromSessionId: 'requester', createdAt: '' }
@@ -53,34 +53,65 @@ describe('StartWorker', () => {
   })
 
   it('has room above the memory floor, and where memory cannot be told', () => {
-    expect(setup({ free: MIN_FREE_MEMORY }).worker.hasRoom()).toBe(true)
-    expect(setup({ free: MIN_FREE_MEMORY - 1 }).worker.hasRoom()).toBe(false)
-    expect(setup({ free: null }).worker.hasRoom()).toBe(true)
+    expect(setup({ free: MIN_FREE_MEMORY }).worker.reason()).toBeNull()
+    expect(setup({ free: MIN_FREE_MEMORY - 1 }).worker.reason()).toBe('memory')
+    expect(setup({ free: null }).worker.reason()).toBeNull()
   })
 
-  it('at the running cap, has room only once a quiet session made way', () => {
-    let quiet = false
-    let stopped = 0
+  const capped = (patch: Partial<ConstructorParameters<typeof StartWorker>[0]> = {}) => {
+    const state = { quiet: 0, stopped: 0, running: 5, free: null as number | null, now: 0 }
     const worker = new StartWorker({
-      chat: { startWorker: () => null }, runsInChat: () => true,
-      freeMemory: () => null, log: () => {},
-      atCap: () => true,
-      makeRoom: () => { if (quiet) stopped += 1; return quiet },
+      chat: { startWorker: () => null }, runsInChat: () => true, log: () => {}, now: () => state.now,
+      freeMemory: () => state.free,
+      atCap: (held) => state.running + held >= 5,
+      canMakeRoom: () => state.quiet > 0,
+      makeRoom: () => { if (state.quiet === 0) return false; state.quiet -= 1; state.running -= 1; state.stopped += 1; return true },
+      ...patch,
     })
-    expect(worker.hasRoom()).toBe(false)
-    quiet = true
-    expect(worker.hasRoom()).toBe(true)
-    expect(stopped).toBe(1)
+    return { state, worker }
+  }
+
+  it('asking stops no session, however often; taking stops one', () => {
+    const { state, worker } = capped()
+    expect(worker.reason()).toBe('cap')
+    state.quiet = 1
+    for (let i = 0; i < 5; i += 1) expect(worker.reason()).toBeNull()
+    expect(state.stopped).toBe(0)
+    expect(worker.take()).toBe(true)
+    expect(state.stopped).toBe(1)
+  })
+
+  it('over the cap one start costs one stop', () => {
+    const { state, worker } = capped()
+    state.running = 7
+    state.quiet = 3
+    expect(worker.take()).toBe(true)
+    expect(state).toMatchObject({ stopped: 1, running: 6 })
+  })
+
+  it('a place given and not running yet counts against the cap', () => {
+    const { state, worker } = capped()
+    state.running = 4
+    expect(worker.take(0)).toBe(true)
+    expect(worker.take(1)).toBe(false)
+  })
+
+  it('several starts on little memory go one by one: one just started counts with what it will take', () => {
+    const { state, worker } = capped({ atCap: () => false })
+    state.free = MIN_FREE_MEMORY + SESSION_MEMORY - 1
+    expect(worker.take()).toBe(true)
+    expect(worker.reason()).toBe('memory')
+    expect(worker.take()).toBe(false)
+    state.now += SETTLE_MEMORY_MS
+    expect(worker.take()).toBe(true)
   })
 
   it('makes no room while free memory is low: stopping a session would not be enough reason to start one', () => {
-    let asked = 0
-    const worker = new StartWorker({
-      chat: { startWorker: () => null }, runsInChat: () => true,
-      freeMemory: () => MIN_FREE_MEMORY - 1, log: () => {},
-      atCap: () => true, makeRoom: () => { asked += 1; return true },
-    })
-    expect(worker.hasRoom()).toBe(false)
-    expect(asked).toBe(0)
+    const { state, worker } = capped()
+    state.free = MIN_FREE_MEMORY - 1
+    state.quiet = 1
+    expect(worker.take()).toBe(false)
+    expect(worker.reason()).toBe('memory')
+    expect(state.stopped).toBe(0)
   })
 })

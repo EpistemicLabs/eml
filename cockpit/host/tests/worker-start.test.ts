@@ -17,9 +17,7 @@ class FakeBridge {
     return 0
   }
   room = true
-  hasRoom(): boolean {
-    return this.room
-  }
+  place(): { done(): void } | null { return this.room ? { done: () => {} } : null }
 }
 
 const request = (spawns: SpawnQueue, fromSessionId: string | null = 'requester', open = true) =>

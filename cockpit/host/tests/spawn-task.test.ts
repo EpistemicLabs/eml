@@ -196,7 +196,7 @@ describe('spawning a worker with a task', () => {
       const started: string[] = []
       const handled = await mods.handleSpawnApi(
         { headers: {} } as never, {} as never,
-        { ...deps, stale: () => 'the owner works on the task now', outsideToken: 'o', workers: { hasRoom: () => true, start: (r: { id: string }) => { started.push(r.id); return null } } } as never,
+        { ...deps, stale: () => 'the owner works on the task now', outsideToken: 'o', place: () => ({ done: () => {} }), workers: { start: (r: { id: string }) => { started.push(r.id); return null } } } as never,
         `/api/spawns/${runner.id}/claim`, 'POST', (_res, status, payload) => answers.push([status, payload]), async () => ({}),
       )
       expect(handled).toBe(true)
@@ -212,7 +212,7 @@ describe('spawning a worker with a task', () => {
       const answers: Array<[number, unknown]> = []
       await mods.handleSpawnApi(
         { headers: {} } as never, {} as never,
-        { ...deps, outsideToken: 'o', workers: { hasRoom: () => true, start: () => 'Claude Code is not signed in' } } as never,
+        { ...deps, outsideToken: 'o', place: () => ({ done: () => {} }), workers: { start: () => 'Claude Code is not signed in' } } as never,
         `/api/spawns/${request.id}/claim`, 'POST', (_res, status, payload) => answers.push([status, payload]), async () => ({}),
       )
       expect(answers).toEqual([[500, { error: { code: 'NOT_STARTED', message: 'Getting started could not start: Claude Code is not signed in' } }]])
@@ -224,7 +224,7 @@ describe('spawning a worker with a task', () => {
       const answers: Array<[number, unknown]> = []
       await mods.handleSpawnApi(
         { headers: {} } as never, {} as never,
-        { ...deps, outsideToken: 'o', workers: { hasRoom: () => true, start: () => null } } as never,
+        { ...deps, outsideToken: 'o', place: () => ({ done: () => {} }), workers: { start: () => null } } as never,
         `/api/spawns/${request.id}/claim`, 'POST', (_res, status, payload) => answers.push([status, payload]), async () => ({}),
       )
       expect(answers[0][0]).toBe(200)

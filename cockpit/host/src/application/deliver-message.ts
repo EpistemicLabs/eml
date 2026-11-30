@@ -1,4 +1,5 @@
 import type { DeliveryOutcome } from '../domain/session-delivery.js'
+import type { Place } from './start-line.js'
 
 export interface MessageRequest {
   /** A session id or address. */
@@ -22,6 +23,12 @@ export interface MessageRequest {
   reminder?: boolean
   /** The message answers nothing the session asked (a hand-back, application/hand-backs.ts): its open question stays. */
   keepAsk?: boolean
+  /**
+   * A stopped session needs a place to resume, and the message waits for its turn (application/start-line.ts): `keep`
+   * keeps it until then (outcome waits), `retry` answers busy and the sender asks again. Absent: the user's own
+   * message, or one whose place the caller holds; it waits for nobody.
+   */
+  line?: 'keep' | 'retry'
 }
 
 export interface DeliverMessageDeps {
@@ -37,6 +44,10 @@ export interface DeliverMessageDeps {
   /** Whether SendMessage gets from one to the other while both run: spaces with their own agent are apart. */
   sameReach(fromSessionId: string, sessionId: string): boolean
   deliver(sessionId: string, text: string, opts?: { reminder?: boolean; keepAsk?: boolean }): Promise<DeliveryOutcome>
+  /** A place for a stopped session, or null: it has to wait. */
+  place?(sessionId: string, line: 'keep' | 'retry'): Place | null
+  /** Keep the message until its session's turn comes. */
+  keep?(sessionId: string, request: MessageRequest): void
   /** The tool the session answers another session with, as it knows it; absent: SendMessage (Claude Code's own). */
   replyTool?(sessionId: string): string
 }
@@ -57,8 +68,19 @@ export async function deliverMessage(deps: DeliverMessageDeps, request: MessageR
   }
   if (!deps.canReceive(session.sessionId)) return 'refused'
   if (deps.terminalRuns(session.sessionId)) return 'busy'
+  const waitsForPlace = request.line !== undefined && deps.place !== undefined && !deps.chatRuns(session.sessionId)
+  const place = waitsForPlace ? deps.place!(session.sessionId, request.line!) : null
+  if (waitsForPlace && !place) {
+    if (request.line !== 'keep' || !deps.keep) return 'busy'
+    deps.keep(session.sessionId, request)
+    return 'waits'
+  }
   const replyTool = deps.replyTool?.(session.sessionId) ?? 'SendMessage'
-  return deps.deliver(session.sessionId, withSender(request, replyTool), request.reminder || request.keepAsk ? { ...(request.reminder ? { reminder: true } : {}), ...(request.keepAsk ? { keepAsk: true } : {}) } : undefined)
+  try {
+    return await deps.deliver(session.sessionId, withSender(request, replyTool), request.reminder || request.keepAsk ? { ...(request.reminder ? { reminder: true } : {}), ...(request.keepAsk ? { keepAsk: true } : {}) } : undefined)
+  } finally {
+    place?.done()
+  }
 }
 
 /** A woken session reads this as a prompt, so it has to say that no user wrote it and how to answer. */

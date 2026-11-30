@@ -21,7 +21,8 @@ import { attentionShown, needsAnswer, wasSpawned, worksAlone } from './domain/se
 import { listAgentsContext, searchResult, searchSessions, type DirectoryEntry } from './domain/session-directory.js'
 import { sessionName } from './domain/session-name.js'
 import { sessionAddress } from './session-address.js'
-import type { SpawnQueue } from './spawn-queue.js'
+import type { SpawnQueue, SpawnRequest } from './spawn-queue.js'
+import type { Place } from './application/start-line.js'
 import { CONFIG_DIR, FRONTEND_DIST, HOST_ROOT, COCKPIT_FOLDERS_DIR } from './paths.js'
 import type { PtyBridge } from './pty-bridge.js'
 import { SAFE_MODEL, type ChatBridge } from './chat-bridge.js'
@@ -130,6 +131,8 @@ export interface HostDeps {
   /** Worker-session requests from sessions (spawn-api.ts). */
   spawns: SpawnQueue
   workers: StartWorker
+  /** A place in the waiting line for a queued start (application/start-line.ts). */
+  place(request: SpawnRequest): Place | null
   /** Per-boot secret sessions send with POST /api/spawn. */
   spawnToken: string
   /** What an outside service sends with a message for a session (message-token.ts). */
@@ -814,7 +817,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
   const parts = url.pathname.split('/').filter(Boolean) // ['api', ...]
   if (parts[0] !== 'api') return false
   const [, resource, id] = parts
-  if (await handleSpawnApi(req, res, { workers: deps.workers, outsideToken: deps.outsideToken, deliver: deps.deliver, spawns: deps.spawns, spawnToken: deps.spawnToken, spaces: deps.spaces, ledger: deps.bridge.ledger, providers: deps.providers, sessionNamed: deps.sessionNamed, createTask: deps.createTask, operations: deps.spawnOperations, ...deps.taskLease }, url.pathname, method, json, readJson)) return true
+  if (await handleSpawnApi(req, res, { workers: deps.workers, place: deps.place, outsideToken: deps.outsideToken, deliver: deps.deliver, spawns: deps.spawns, spawnToken: deps.spawnToken, spaces: deps.spaces, ledger: deps.bridge.ledger, providers: deps.providers, sessionNamed: deps.sessionNamed, createTask: deps.createTask, operations: deps.spawnOperations, ...deps.taskLease }, url.pathname, method, json, readJson)) return true
   // The home's agents and the agent upgrade's leftovers (agents-api.ts).
   if (await handleAgentsApi(req, res, { agents: deps.agents, spaces: deps.spaces }, url.pathname, method, json, readJson)) return true
   if (deps.jobs && await handleJobsApi(req, res, deps.jobs, url.pathname, method, json, readJson)) return true

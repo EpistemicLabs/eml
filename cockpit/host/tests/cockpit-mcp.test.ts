@@ -309,7 +309,7 @@ describe('a chat session whose agent CLI gets the tools here', () => {
   it('can be answered: its message does not tell the receiver otherwise', async () => {
     const { client } = await connect('chat-codex', TOKEN_A, ruledUrl)
     await call(client, 'send_message', { to: 'eml-aaaa', text: 'The notes are ready.' })
-    expect(delivered).toEqual([{ target: 'eml-aaaa', text: 'The notes are ready.', from: 'eml-chat-codex', caller: 'session' }])
+    expect(delivered).toEqual([{ target: 'eml-aaaa', text: 'The notes are ready.', from: 'eml-chat-codex', caller: 'session', line: 'keep' }])
     await client.close()
   })
 
@@ -318,7 +318,7 @@ describe('a chat session whose agent CLI gets the tools here', () => {
     try {
       const { client } = await connect('chat-codex', TOKEN_A, ruledUrl)
       await call(client, 'send_message', { to: 'eml-aaaa', text: 'The notes are ready.' })
-      expect(delivered).toEqual([{ target: 'eml-aaaa', text: 'The notes are ready.', from: 'eml-chat-codex', caller: 'session', noReply: true }])
+      expect(delivered).toEqual([{ target: 'eml-aaaa', text: 'The notes are ready.', from: 'eml-chat-codex', caller: 'session', line: 'keep', noReply: true }])
       await client.close()
     } finally {
       receivable.add('chat-codex')
@@ -365,7 +365,7 @@ describe('send_message and list_sessions from a terminal session', () => {
     const { client } = await connect('term-1')
     const answer = await call(client, 'send_message', { to: 'eml-bbbb', text: 'The notes are ready.' })
     expect(answer).toEqual({ text: expect.stringMatching(/^Delivered: eml-bbbb had stopped/), isError: false })
-    expect(delivered).toEqual([{ target: 'eml-bbbb', text: 'The notes are ready.', from: 'eml-term-1', caller: 'session', noReply: true }])
+    expect(delivered).toEqual([{ target: 'eml-bbbb', text: 'The notes are ready.', from: 'eml-term-1', caller: 'session', line: 'keep', noReply: true }])
     await client.close()
   })
 

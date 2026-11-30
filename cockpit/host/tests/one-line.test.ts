@@ -1,0 +1,259 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { mkdtempSync, readFileSync, statSync, writeFileSync, readdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { JobRunner } from '../src/application/job-runner.js'
+import { StartLine } from '../src/application/start-line.js'
+import { WaitingMessages } from '../src/application/waiting-messages.js'
+import { newRecord } from '../src/domain/job.js'
+import type { DeliveryOutcome } from '../src/domain/session-delivery.js'
+import { inLine } from '../src/domain/waiting-line.js'
+import { JobStore } from '../src/job-store.js'
+import { SpawnQueue } from '../src/spawn-queue.js'
+import { WaitingMessageStore } from '../src/waiting-message-store.js'
+import { WorkerStarter } from '../src/worker-start.js'
+
+// Scheduled runs, queued starts and kept messages through one line, as index.ts wires them. The machine is fake:
+// `cap` sessions may run, `running` do.
+
+class Host {
+  dir = mkdtempSync(join(tmpdir(), 'one-line-'))
+  now = Date.now()
+  cap = 0
+  running = new Set<string>()
+  started: string[] = []
+  outcome: DeliveryOutcome = 'resumed'
+  logged: string[] = []
+  store!: JobStore
+  spawns!: SpawnQueue
+  line!: StartLine
+  workers!: WorkerStarter
+  jobs!: JobRunner
+  messages!: WaitingMessages
+  kept!: WaitingMessageStore
+
+  constructor() { this.boot() }
+
+  /** Start the host, or start it again on the same files. */
+  boot(): void {
+    this.line?.stop()
+    const log = (l: string) => { this.logged.push(l) }
+    const now = () => this.now
+    this.store = new JobStore(join(this.dir, 'jobs.json'))
+    this.spawns = new SpawnQueue(join(this.dir, 'starts.json'), log)
+    this.kept = new WaitingMessageStore(join(this.dir, 'messages.json'))
+    this.line = new StartLine({
+      log, now,
+      room: { reason: (held) => (this.running.size + held >= this.cap ? 'cap' : null), take: (held) => this.running.size + held < this.cap },
+    })
+    const begin = (id: string) => { this.running.add(id); this.started.push(id) }
+    this.messages = new WaitingMessages({
+      store: this.kept, log, now, take: (one) => this.line.take(one), running: (id) => this.running.has(id),
+      deliver: async (request) => {
+        if (this.outcome === 'resumed' && !this.running.has(request.target)) begin(request.target)
+        return this.outcome
+      },
+    })
+    this.workers = new WorkerStarter({
+      spawns: this.spawns, log, now, turnOf: () => ({ state: 'idle', since: null }),
+      bridge: { startWorker: (r) => { begin(r.id); return null }, place: (r) => this.line.take(inLine(r)), sweepIdleWorkers: () => 0 },
+    })
+    this.jobs = new JobRunner({
+      store: this.store, now, me: 'member', spaces: () => [{ key: null, name: 'Main', shared: false }],
+      openTasks: async () => [], sessionsOf: () => [], editSchedule: async () => {},
+      task: async (_space, id) => ({ id, title: id, content: 'x', status: 'active', scope: 'project.eml', properties: {} }) as never,
+      place: (run) => this.line.take(run), sessionState: (id) => (this.running.has(id) ? 'working' : 'queued'), sessionRuns: (id) => this.running.has(id),
+      statusSince: () => null, deliver: async () => 'resumed', startWorker: (record, _task, id) => { this.running.add(id); this.started.push(record.id); return null },
+      notify: () => {}, flag: () => {}, log, timeZone: () => 'UTC',
+    })
+    this.line.add(() => this.messages.waiting(), () => {})
+    this.line.add(() => this.workers.waiting(), () => {})
+    this.line.add(() => this.jobs.waiting(), () => {})
+  }
+
+  run(id: string): void {
+    const at = new Date(this.now).toISOString()
+    this.store.put(newRecord({ id, spaceId: null }, at))
+    this.store.addRun({ id: `run-${id}`, jobId: id, trigger: 'manual', number: 1, dueAt: at, createdAt: at, status: 'waiting', attempts: 0, nextAttemptAt: null, sessionId: null, startedAt: null, finishedAt: null, outcome: null, note: null })
+  }
+
+  request(id: string): void {
+    this.spawns.add({ id, projectId: 'p', prompt: 'do it', title: null, fromSessionId: 'asker' })
+    // The queue stamps the real time; the line is read on this one.
+    const request = this.spawns.list().find((r) => r.id === id)!
+    request.createdAt = new Date(this.now).toISOString()
+  }
+
+  message(sessionId: string): void {
+    this.messages.keep(sessionId, { target: sessionId, text: 'hello', from: null, caller: 'session', line: 'keep' })
+  }
+
+  /** Everyone asks, in an order that is not the line's. */
+  async all(): Promise<void> {
+    this.now += 1000
+    this.workers.tick()
+    await this.jobs.tick()
+    await this.messages.tick()
+  }
+}
+
+describe('one line for runs, starts and messages', () => {
+  let host: Host
+  beforeEach(() => { host = new Host() })
+
+  /** Frees one place at a time and lists what started. */
+  const order = async (times: number) => {
+    for (let i = 0; i < times; i += 1) {
+      host.cap += 1
+      await host.all()
+      await host.all()
+    }
+    return host.started
+  }
+
+  it('whoever waited longest starts first, whichever kind it is', async () => {
+    host.run('run-1'); await host.all()
+    host.request('start-2'); await host.all()
+    host.message('session-3'); await host.all()
+    host.run('run-4'); await host.all()
+    host.request('start-5'); await host.all()
+    expect(host.started).toEqual([])
+    expect(await order(5)).toEqual(['run-1', 'start-2', 'session-3', 'run-4', 'start-5'])
+  })
+
+  it('requests arriving all the time do not starve a scheduled run', async () => {
+    host.run('old'); await host.all()
+    for (let i = 0; i < 20; i += 1) { host.request(`new-${i}`); await host.all() }
+    host.cap = 1
+    await host.all()
+    expect(host.started).toEqual(['old'])
+  })
+
+  it('a run is started only when its session is, and until then it waits: no second line', async () => {
+    host.run('run-1'); await host.all()
+    expect(host.store.runs('run-1')[0]).toMatchObject({ status: 'waiting', startedAt: null })
+    expect(host.spawns.list()).toEqual([])
+    host.cap = 1
+    await host.all()
+    const run = host.store.runs('run-1')[0]
+    expect(run.status).toBe('started')
+    expect(host.running.has(run.sessionId!)).toBe(true)
+  })
+
+  it('a restart keeps what waits and its order', async () => {
+    host.request('start-1'); await host.all()
+    host.run('run-2'); await host.all()
+    host.message('session-3'); await host.all()
+    const before = host.line.list().map((o) => o.key)
+    // The queue's file is written as requests come and go: once more, with the times of this clock.
+    host.spawns.add({ id: 'claimed', projectId: 'p', prompt: 'x', title: null, fromSessionId: 'asker' })
+    host.spawns.claim('claimed')
+    host.boot()
+    expect(host.line.list().map((o) => o.key)).toEqual(before)
+    expect(await order(3)).toEqual(['start-1', 'run-2', 'session-3'])
+  })
+
+  it('a message for a session that runs by now goes out without a place, before its turn', async () => {
+    host.run('run-1'); await host.all()
+    host.message('session-2'); await host.all()
+    host.running.add('session-2')
+    await host.all()
+    expect(host.kept.list()).toEqual([])
+    expect(host.started).toEqual([])
+  })
+
+  it('a message its session cannot take now holds nobody up, and is tried again', async () => {
+    host.message('session-1'); await host.all()
+    host.run('run-2'); await host.all()
+    host.outcome = 'busy'
+    host.cap = 1
+    await host.all()
+    await host.all()
+    expect(host.started).toEqual(['run-2'])
+    host.outcome = 'resumed'
+    host.cap = 2
+    host.now += 31_000
+    await host.all()
+    expect(host.started).toEqual(['run-2', 'session-1'])
+  })
+
+  it('a message whose session is gone is dropped and said', async () => {
+    host.message('session-1')
+    host.outcome = 'unknown'
+    host.cap = 1
+    await host.all()
+    expect(host.kept.list()).toEqual([])
+    expect(host.logged.some((l) => l.includes('cannot arrive any more (unknown)'))).toBe(true)
+  })
+
+  it('a later message for the same session does not overtake the one that waits', async () => {
+    expect(host.messages.place('session-1')).toBeNull()
+    host.message('session-1')
+    host.cap = 5
+    expect(host.messages.place('session-1')).toBeNull()
+    expect(host.messages.place('session-2')).toBeNull()
+    await host.all()
+    const place = host.messages.place('session-2')
+    expect(place).not.toBeNull()
+    place!.done()
+  })
+
+  it('a start revoked or a run ended while it waits is not in the line any more', async () => {
+    host.request('start-1'); await host.all()
+    host.run('run-2'); await host.all()
+    host.spawns.revoke('start-1', 'taken over')
+    host.store.updateRun({ ...host.store.runs('run-2')[0], status: 'skipped' })
+    expect(host.line.list()).toEqual([])
+  })
+})
+
+describe('what is kept over a restart', () => {
+  const file = () => join(mkdtempSync(join(tmpdir(), 'kept-')), 'kept.json')
+  const ask = { projectId: 'p', prompt: 'secret work', title: null }
+
+  it('a request that starts without a tab is kept, owner-only; one that waits for a tab is not', () => {
+    const f = file()
+    const queue = new SpawnQueue(f)
+    const worker = queue.add({ ...ask, fromSessionId: 'asker' })
+    queue.add({ ...ask, fromSessionId: null })
+    expect(new SpawnQueue(f).list()).toEqual([worker])
+    if (process.platform !== 'win32') expect(statSync(f).mode & 0o777).toBe(0o600)
+  })
+
+  it('one that was claimed or revoked does not come back', () => {
+    const f = file()
+    const queue = new SpawnQueue(f)
+    queue.claim(queue.add({ ...ask, fromSessionId: 'asker' }).id)
+    queue.revoke(queue.add({ ...ask, fromSessionId: 'asker' }).id, 'x')
+    expect(new SpawnQueue(f).list()).toEqual([])
+  })
+
+  it('waiting for room ends no request, however long; one that waits for a tab ends after a day', () => {
+    const queue = new SpawnQueue()
+    const worker = queue.add({ ...ask, fromSessionId: 'asker' })
+    const own = queue.add({ ...ask, fromSessionId: null })
+    const old = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString()
+    worker.createdAt = old
+    own.createdAt = old
+    expect(queue.list()).toEqual([worker])
+  })
+
+  it('a file that cannot be read is set aside, and the queue and the messages start empty', () => {
+    const f = file()
+    writeFileSync(f, '{ broken')
+    const said: string[] = []
+    expect(new SpawnQueue(f, (l) => said.push(l)).list()).toEqual([])
+    expect(said[0]).toContain('set aside')
+    const g = file()
+    writeFileSync(g, '{ broken')
+    expect(new WaitingMessageStore(g).list()).toEqual([])
+    expect(readdirSync(join(g, '..'))[0]).toMatch(/unreadable/)
+  })
+
+  it('a kept message says no line and no condition any more: its turn came', () => {
+    const f = file()
+    const messages = new WaitingMessages({ store: new WaitingMessageStore(f), take: () => null, running: () => false, deliver: async () => 'resumed', log: () => {} })
+    messages.keep('s1', { target: 'eml-1', text: 'hi', from: 'eml-2', caller: 'session', line: 'keep', onlyIfStoppedFor: 's2' })
+    expect(JSON.parse(readFileSync(f, 'utf8'))[0].request).toEqual({ target: 's1', text: 'hi', from: 'eml-2', caller: 'session' })
+  })
+})

@@ -136,7 +136,7 @@ class World {
         this.setSchedule(taskId, next)
         this.edits.push({ taskId, schedule: next, ...(line ? { text: line } : {}) })
       },
-      hasRoom: () => this.room,
+      place: () => (this.room ? { done: () => {} } : null),
       sessionState: (id) => this.states.get(id) ?? 'queued',
       sessionRuns: (id) => ['working', 'idle'].includes(this.states.get(id) ?? ''),
       statusSince: (id) => { const kind = this.statuses.get(id); return kind ? { kind, reason: kind === 'review' ? 'Brief written' : null } : null },
@@ -1747,7 +1747,7 @@ describe('carrying a run out', () => {
     expect(runs('hand').map((r) => r.status)).toEqual(['waiting'])
   })
 
-  it('the run that waited longest gets the room, and when it finds none no later one does', async () => {
+  it('the run that waited longest is asked about first', async () => {
     world.task('second', { at: '2026-11-09T01:05:00.000Z' })
     world.task('first', { at: '2026-11-09T01:00:00.000Z' })
     world.room = false
@@ -1758,13 +1758,9 @@ describe('carrying a run out', () => {
     const [listedFirst, listedLast] = world.store.allRuns()
     world.store.updateRun({ ...listedFirst, dueAt: '2026-11-09T01:05:00.000Z', createdAt: '2026-11-09T01:05:00.000Z' })
     world.store.updateRun({ ...listedLast, dueAt: '2026-11-09T01:00:00.000Z', createdAt: '2026-11-09T01:00:00.000Z' })
-    const answers = [false, true]
-    const deps = world.deps({ hasRoom: () => answers.shift() ?? true })
-    const asked = new JobRunner(deps)
-    await asked.tick()
-    expect(world.started).toEqual([])
-    const places = [true, false]
-    await new JobRunner(world.deps({ hasRoom: () => places.shift() ?? false })).tick()
+    const asked: string[] = []
+    await new JobRunner(world.deps({ place: (run) => { asked.push(run.key); return asked.length === 1 ? { done: () => {} } : null } })).tick()
+    expect(asked).toEqual([listedLast.id, listedFirst.id])
     expect(world.started.map((s) => s.task.id)).toEqual([listedLast.jobId])
   })
 
@@ -1876,7 +1872,7 @@ describe('carrying a run out', () => {
 
     it('that is ended while the pass reads its task stays ended', async () => {
       await waitAt({ at: '2026-11-10T00:00:00.000Z' })
-      const deps = world.deps({ hasRoom: () => true })
+      const deps = world.deps({ place: () => ({ done: () => {} }) })
       const read = deps.task
       deps.task = async (space, id) => {
         const task = await read(space, id)
@@ -1931,7 +1927,7 @@ describe('carrying a run out', () => {
       const [run] = runs('t')
       world.now += 30_000
       await new JobRunner(world.deps({
-        hasRoom: () => true,
+        place: () => ({ done: () => {} }),
         workingElsewhere: async () => {
           world.store.updateRun({ ...run, status: 'skipped' })
           return false
@@ -2382,14 +2378,54 @@ describe('a channel message from the bridge', () => {
     expect(world.started).toEqual([])
   })
 
-  it('asks for a retry without room, and drops the run that never happened', async () => {
+  it('without room the bridge keeps the message and the run keeps its turn; once it started, the next try is answered delivered', async () => {
     listen()
     world.room = false
     expect(await wake()).toBe('retry')
-    expect(runs('mail')).toEqual([])
+    expect(runs('mail')).toMatchObject([{ status: 'waiting', note: expect.stringMatching(/^no room/) }])
+    expect(await wake()).toBe('retry')
+    expect(runs('mail')).toHaveLength(1)
     world.room = true
+    await runner.tick()
+    expect(world.started).toHaveLength(1)
     expect(await wake()).toBe('delivered')
+    expect(world.started).toHaveLength(1)
     expect(runs('mail')[0].number).toBe(1)
+  })
+
+  it('a message that waits for room keeps the turn of the first when the bridge folds a newer one into it', async () => {
+    listen()
+    world.room = false
+    await runner.wake(world.store.get('mail')!, 'mail', 'one new message', 'k1')
+    const since = runs('mail')[0].createdAt
+    world.now += HOUR
+    await runner.wake(world.store.get('mail')!, 'mail', 'two new messages', 'k2')
+    expect(runs('mail')).toMatchObject([{ createdAt: since, message: 'two new messages', idempotencyKey: 'k2' }])
+    expect(runner.waiting()).toEqual([{ key: runs('mail')[0].id, since: Date.parse(since) }])
+    world.room = true
+    await runner.tick()
+    expect(world.started[0].text).toContain('two new messages')
+  })
+
+  it('a message that waits for room is dropped when its task is paused by then: the bridge has it', async () => {
+    listen({}, WEEKDAYS_8)
+    world.room = false
+    expect(await wake()).toBe('retry')
+    world.setSchedule('mail', { ...WEEKDAYS_8, paused: true })
+    world.room = true
+    await runner.tick()
+    expect(world.started).toEqual([])
+    expect(runs('mail')).toEqual([])
+  })
+
+  it('a message that waits for room makes no repeating time be skipped, and does not refuse Run now', async () => {
+    listen({}, HOURLY)
+    await runner.tick()
+    world.room = false
+    expect(await wake()).toBe('retry')
+    world.now += HOUR
+    await runner.tick()
+    expect(runs('mail').map((r) => [r.trigger, r.status]).sort()).toEqual([['mail', 'waiting'], ['schedule', 'waiting']])
   })
 
   it('asks for a retry while the record waits for the user\'s OK, is paused after failures, or the task\'s schedule is paused', async () => {

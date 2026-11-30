@@ -133,6 +133,8 @@ export const AGENTS_FILE = path.join(COCKPIT_HOME, 'agents.json')
 // The models each agent's last chat offered, for the launchers' picker (reported-models.ts).
 export const CHAT_MODELS_FILE = path.join(COCKPIT_HOME, 'chat-models.json')
 // How much a session may hold: memory ceiling, idle stop, running cap (session-limits.ts).
+export const WAITING_MESSAGES_FILE = path.join(COCKPIT_HOME, 'waiting-messages.json')
+export const WAITING_STARTS_FILE = path.join(COCKPIT_HOME, 'waiting-starts.json')
 export const LIMITS_FILE = path.join(COCKPIT_HOME, 'limits.json')
 // Remote access through tailscale serve (remote-access.ts): allowed origins and users. chmod 600.
 export const REMOTE_FILE = path.join(COCKPIT_HOME, 'remote.json')

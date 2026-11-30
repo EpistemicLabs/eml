@@ -77,7 +77,7 @@ class FakeBridge {
   room = true
   startWorker(request: SpawnRequest): string | null { this.started.push(request); return null }
   sweepIdleWorkers(): number { return 0 }
-  hasRoom(): boolean { return this.room }
+  place(): { done(): void } | null { return this.room ? { done: () => {} } : null }
 }
 
 describe('fencing a queued runner request when it is about to start', () => {
