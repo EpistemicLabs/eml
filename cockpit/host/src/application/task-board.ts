@@ -963,6 +963,11 @@ export function createTaskBoard(deps: TaskBoardDeps) {
       return steps ? { open: steps.open.length, covered: steps.covered } : null
     },
 
+    /** The same, telling a task without open steps (null) from one the last board does not hold (undefined). */
+    stepsRead(taskId: string): { open: number; covered: boolean } | null | undefined {
+      return current?.tasks.some((t) => t.id === taskId) ? this.stepsOf(taskId) : undefined
+    },
+
     /** Whether the task is handed to an agent (it names a delegate), from the last board; null when it holds no such task. */
     delegated(taskId: string): boolean | null {
       const task = current?.tasks.find((t) => t.id === taskId) ?? current?.closed.find((t) => t.id === taskId)

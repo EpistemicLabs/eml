@@ -79,6 +79,8 @@ export interface TurnContext {
   agent: string
   members: readonly string[]
   checkpoint?: string
+  /** The session's task as the call was read: a session that moved to another task since is read anew there. */
+  taskId?: string
   /** The task has a next run from its schedule: a step for someone else counts without a check (deriveTurn). */
   nextRun?: boolean
   /**

@@ -246,6 +246,74 @@ describe('task router', () => {
     })
   })
 
+  describe('what brings the task back without a check', () => {
+    const CALL = { result: 'Mail sent', ask: { who: 'outside:Kim', what: 'answer' } }
+    const CTX = { owner: OWNER, agent: 'atlas', members: [OWNER, 'atlas'], taskId: 't-k' }
+    const COVERED = { open: 2, covered: true }
+    const BLOCK = '### Handoff\nResult: Mail sent\nAsk: [outside:Kim] answer'
+    const routed = async (back: Record<string, unknown>, call: unknown, ctx?: Record<string, unknown>, properties: Props = {}) => {
+      const ledger = new SessionLedger()
+      ledger.recordSpawn('s-k', null, 'bp-eml', 'claude', true, 't-k')
+      const brain = fakeBrain({ id: 't-k', status: 'active', properties })
+      const r = router.createTaskRouter({ ledger, spaces: { resolve: () => ({ shared: false, agent: 'atlas' }) as never }, brain: () => brain, owner: OWNER, bringsBack: () => back, log: () => {} })
+      await r.turnEnded('s-k', call ? '' : BLOCK, call as never, ctx ? { ctx: ctx as never } : undefined)
+      return waitsOfTask(brain).map((w) => [w.who, w.kind])
+    }
+    const KIM = [['Kim', 'outside']]
+
+    it.each<[string, Record<string, unknown>, unknown, Record<string, unknown> | undefined, unknown[]]>([
+      ['a call answered with a next run', { nextRun: true }, CALL, { ...CTX, nextRun: true }, KIM],
+      ['a call answered with covered steps, which the board has not read again yet', {}, CALL, { ...CTX, steps: COVERED }, KIM],
+      ['a call answered with a next run that is gone', { nextRun: false }, CALL, { ...CTX, nextRun: true }, []],
+      ['a call answered with steps that are not covered', {}, CALL, { ...CTX, steps: { open: 1, covered: false } }, []],
+      ['a call answered with neither stays without a wait, whatever the task has since', { nextRun: true, steps: COVERED }, CALL, CTX, []],
+      ['a call answered with covered steps that closed since', { steps: null }, CALL, { ...CTX, steps: COVERED }, []],
+      ['a call answered with covered steps that are not covered any more', { steps: { open: 1, covered: false } }, CALL, { ...CTX, steps: COVERED }, []],
+      ['a call answered on a task the session has moved off since: its steps do not count here', {}, CALL, { ...CTX, taskId: 't-old', steps: COVERED }, []],
+      ['a call without a kept context reads the task', { nextRun: true }, CALL, undefined, KIM],
+      ['a block on a task with a next run', { nextRun: true }, null, undefined, KIM],
+      ['a block on a task with covered steps', { steps: COVERED }, null, undefined, KIM],
+      ['a block on a task with neither', {}, null, undefined, []],
+    ])('%s', async (_row, back, call, ctx, expected) => {
+      expect(await routed(back, call, ctx)).toEqual(expected)
+    })
+
+    it('routes the same call again when its answer changed, in both directions', async () => {
+      const back = { nextRun: true }
+      const ledger = new SessionLedger()
+      ledger.recordSpawn('s-k', null, 'bp-eml', 'claude', true, 't-k')
+      const brain = fakeBrain({ id: 't-k', status: 'active', properties: {} })
+      const r = router.createTaskRouter({ ledger, spaces: { resolve: () => ({ shared: false, agent: 'atlas' }) as never }, brain: () => brain, owner: OWNER, bringsBack: () => back, log: () => {} })
+      const after = async (ctx: object) => { await r.turnEnded('s-k', '', CALL, { ctx: ctx as never }); return waitsOfTask(brain).map((w) => w.who) }
+      expect(await after(CTX)).toEqual([])
+      expect(await after({ ...CTX, nextRun: true })).toEqual(['Kim'])
+      expect(await after(CTX)).toEqual([])
+      expect(await after({ ...CTX, steps: COVERED })).toEqual(['Kim'])
+    })
+
+    it('a schedule that cannot be read stops no question from reaching the owner', async () => {
+      const ledger = new SessionLedger()
+      ledger.recordSpawn('s-k', null, 'bp-eml', 'claude', true, 't-k')
+      const brain = fakeBrain({ id: 't-k', status: 'active', properties: {} })
+      const logs: string[] = []
+      const r = router.createTaskRouter({ ledger, spaces: { resolve: () => ({ shared: false, agent: 'atlas' }) as never }, brain: () => brain, owner: OWNER, bringsBack: () => { throw new Error('bad cron') }, log: (l) => logs.push(l) })
+      await r.turnEnded('s-k', '', { result: 'x', questions: ['Go?'] })
+      expect(waitsOfTask(brain).map((w) => w.why)).toEqual(['Go?'])
+      expect(logs.join()).toContain('bad cron')
+    })
+
+    it('replaces the wait the session had, instead of removing it', async () => {
+      const before = { waits: [{ id: 's-k', who: OWNER, kind: 'review', why: 'Review: x', since: '2026-11-17T08:00:00.000Z', session_id: 's-k' }] }
+      expect(await routed({ nextRun: true }, CALL, { ...CTX, nextRun: true }, before)).toEqual(KIM)
+    })
+
+    it('waitContext keeps the main task and takes the checkpoint as the task has it now', () => {
+      const who = { ...CTX, checkpoint: 'before', parent: { answers: true }, nextRun: true, steps: COVERED }
+      expect(router.waitContext(who, { id: 't-k', checkpoint: 'after', now: { nextRun: true } })).toEqual({ ...who, checkpoint: 'after' })
+      expect(router.waitContext(who, { id: 't-other', now: {} })).toEqual({ ...CTX, parent: { answers: true } })
+    })
+  })
+
   describe('from a block that names who is next', () => {
     it.each<[string, string, Props | null]>([
       ['a member, with the time the agent looks again', 'Next: [dominik] sign it @ 2026-11-27T10:00', { who: 'dominik', kind: 'outside', why: 'sign it' }],
