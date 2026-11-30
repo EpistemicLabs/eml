@@ -11,6 +11,9 @@ export type LineRow = { key: string; name: string | null; kind: 'start' | 'run' 
 /** The note the host gives a run that waits in the line (host domain/job.ts NO_ROOM). */
 export const NO_ROOM_NOTE = 'no room: too little free memory, or the running cap with every session busy';
 
+/** The note of a run that waits for the task's working session (host domain/job.ts WAITS_FOR_SESSION). */
+export const WAITS_FOR_SESSION_NOTE = 'waits until the current session of the task is done';
+
 const ordinal = (n: number): string => {
   const tens = n % 100;
   const suffix = tens >= 11 && tens <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th';

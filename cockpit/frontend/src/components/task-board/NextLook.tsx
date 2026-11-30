@@ -2,7 +2,7 @@
 // looks; on a routine also pause, resume, and end it with the task. They apply at once.
 import { useRef, useState } from 'react';
 
-import { type BoardTask, checkBackWho, dayTime, isDue, nextRunText, repeats, type ScheduleAction, snoozeTimes, when } from '@/lib/task-board';
+import { type BoardTask, checkBackWho, dayTime, isDue, nextRunText, repeats, type ScheduleAction, snoozeTimes, useTaskRecord, waitsForSession, when } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { LINK, Menu, type MenuItem } from '@/shared/view/ui';
 
@@ -27,6 +27,7 @@ export function NextLook({ task, viewer, now, onAct, onEndSchedule, canSet, mine
   const wake = schedule?.at;
   const paused = Boolean(schedule?.paused);
   const routine = repeats(task);
+  const { data } = useTaskRecord(task, routine);
   const button = useRef<HTMLButtonElement>(null);
   // A schedule another member's cockpit holds is not spelled out here: nothing is set over it.
   const settable = wake || (canSet && !paused && !(task.hasSchedule && !schedule));
@@ -35,6 +36,7 @@ export function NextLook({ task, viewer, now, onAct, onEndSchedule, canSet, mine
   const to = (at: string) => void act(wake ? { kind: 'reschedule_wake', at } : { kind: 'set_wake', at });
   const text = paused ? 'paused'
     : wake ? `${checkBackWho(schedule?.by, viewer, { own: 'Reminder for you' })} ${when(wake, now)}`
+      : data?.runs?.some(waitsForSession) ? 'waits until the current session is done'
       : task.nextRunAt ? (isDue(task.nextRunAt, now) ? nextRunText(task.nextRunAt, now) : when(task.nextRunAt, now)) : 'none set';
   const items: MenuItem[] = !mine ? [] : [
     ...(task.hasSchedule && !paused ? [{ label: 'Look now', disabled: task.working || task.needsOk, onSelect: () => void act({ kind: 'run_now' }) }] : []),

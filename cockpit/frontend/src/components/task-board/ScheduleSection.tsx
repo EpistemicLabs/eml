@@ -6,7 +6,7 @@
 import { type ReactNode, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
-import { activeGrants, type BoardTask, type GrantTool, GRANT_TOOLS, isDue, isLastTime, NEEDS_OK, nextRunText, RECORD_KEY, type RecordChange, recordShows, REPLY_CHANNELS, runLine, type ScheduleAction, scheduleZone, timeText, useTaskRecord, when } from '@/lib/task-board';
+import { activeGrants, type BoardTask, type GrantTool, GRANT_TOOLS, isDue, isLastTime, NEEDS_OK, nextRunText, RECORD_KEY, type RecordChange, recordShows, REPLY_CHANNELS, runLine, type ScheduleAction, scheduleZone, timeText, unrunText, useTaskRecord, waitsForSession, when, yourTimes } from '@/lib/task-board';
 import type { RunTone } from '@/lib/job-run-label';
 import { cn } from '@/lib/utils';
 import { Chip, FIELD, FOCUS, HUE, LABEL, LINK, MINI, PRIMARY } from '@/shared/view/ui';
@@ -70,6 +70,7 @@ export function ScheduleSection({ task, now, onAct, onAddTime }: {
   const grants = activeGrants(record, now);
   const runs = (data?.runs ?? []).slice(0, RUNS_SHOWN);
 
+  const unrun = unrunText(data?.unrun);
   const newest = runs[0] ? runLine(runs[0], now, true) : { text: '', tone: 'muted' as const };
 
   const next = task.nextRunAt ? (isDue(task.nextRunAt, now) ? `Run ${nextRunText(task.nextRunAt, now)}` : `Next run ${when(task.nextRunAt, now)}`) : '';
@@ -77,6 +78,7 @@ export function ScheduleSection({ task, now, onAct, onAddTime }: {
   if (paused) stands = record?.pausedReason ? <span className="text-you-ink">Paused by the cockpit: {record.pausedReason}</span> : 'Paused: nothing runs until you resume it at Next look.';
   else if (ended && schedule?.at) stands = `Its end has passed (${when(schedule.ends_at, now)}): the repeating times no longer run, the wake-up still does.${next ? ` ${next}` : ''}`;
   else if (ended) stands = `Its end has passed (${when(schedule?.ends_at, now)}): nothing runs any more.`;
+  else if (data?.runs.some(waitsForSession)) stands = 'The run that is due waits until the current session of the task is done.';
   else if (next) stands = `${next}${crons.length > 0 && schedule?.ends_at ? ` · ends ${when(schedule.ends_at, now)}` : ''}`;
 
   return (
@@ -99,11 +101,12 @@ export function ScheduleSection({ task, now, onAct, onAddTime }: {
         <ul aria-label="Repeating times" className="m-0 flex list-none flex-col p-0">
           {crons.map((cron) => {
             const text = timeText(cron);
+            const yours = yourTimes(cron, schedule, now);
             const last = isLastTime(schedule, cron);
             return (
               <li key={cron} className="flex flex-col gap-1">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                  <span title={cron}>{text}</span>
+                  <span title={cron}>{text}{yours && <span className="text-muted-foreground"> · {yours} your time</span>}</span>
                   {asking !== cron && (
                     <button type="button" className={LINK} disabled={busy} aria-label={`Remove the time: ${text}`}
                       onClick={() => (last ? setAsking(cron) : void act({ kind: 'remove_time', cron }))}>Remove</button>
@@ -141,6 +144,7 @@ export function ScheduleSection({ task, now, onAct, onAddTime }: {
               </ul>
             )
             : <p className="m-0 mt-1 pl-3.5">No earlier run.</p>}
+          {unrun && <p className="m-0 mt-1 pl-3.5 tabular-nums">{unrun}</p>}
         </details>
       )}
 
