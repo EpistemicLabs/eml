@@ -19,7 +19,8 @@ import { waitsBody, waitsOf, withoutReviewsOn, type Wait } from '../domain/task-
  * says so once, for whoever checks back, and that close has its answer. A review held back until then shows by itself,
  * a parked one when its date comes.
  * While the main task's agent gets the last step's hand-back (application/hand-backs.ts), it checks the goal itself and
- * nobody is asked: that holds for a main task with an open session or a delegate. The rest are asked as above.
+ * nobody is asked. The owner is, when the hand-back does not arrive, or when the session that only checks the goal of a
+ * main task without an agent ended its turn and asked nothing.
  * A close that leaves only dropped steps brings nothing back.
  *
  * Derived from the brain alone, so a restart neither loses nor repeats it: a main task qualifies when it is active,
@@ -90,8 +91,27 @@ export function answeredSince(task: Pick<WaitTask, 'entries'>, owner: string, cl
   return false
 }
 
-/** Whether the main task's agent has the close: it got the hand-back (yes), it is on its way (for_now), or nobody gets it (no). */
-export type TakesOver = 'yes' | 'for_now' | 'no'
+/**
+ * Whether the main task's agent has the close: it got the hand-back (yes), it is on its way (for_now),
+ * it got it and nobody looks after it, so the owner is asked unless that session did (unlessAskedBy), or nobody gets it (no).
+ */
+export type TakesOver = 'yes' | 'for_now' | 'no' | { unlessAskedBy: string }
+
+/** The owner has an ask on the task, or got one since the close, whatever its kind: one that is new is one more than the journal's line before it held. */
+function askedSince(task: Task, owner: string, closedAt: string, sessionId: string): boolean {
+  // The session's own wait counts whatever its time: asked again in the same words, it keeps its first.
+  const open = (w: Wait) => w.who === owner && waitKind(w) !== 'outside' && w.snoozed_until === undefined && ((w.session_id ?? w.id) === sessionId || (w.since ?? '') >= closedAt)
+  if (waitsOf(task.properties).some(open)) return true
+  let before = 0
+  for (const e of changes(task)) {
+    const text = e.text ?? ''
+    if (!text.startsWith('waits → ')) continue
+    const now = text.slice('waits → '.length).split(', ').filter((w) => w.startsWith(`${owner} · `) && !w.startsWith(`${owner} · outside`)).length
+    if ((e.at ?? '') >= closedAt && now > before) return true
+    before = now
+  }
+  return false
+}
 
 export interface StepsDoneDeps {
   /** This cockpit's member. */
@@ -186,8 +206,9 @@ export function createStepsDone(deps: StepsDoneDeps): StepsDone {
       if (answered) return null
       // Not answered: should the hand-back not reach the agent after all, a later tick asks.
       const taken = deps.takesOver?.(space.id, parentId, closed.at, task.properties?.delegate) ?? 'no'
-      answered = taken === 'yes'
-      if (taken !== 'no') return null
+      // What it asked the owner is asking them, also once they saw it.
+      answered = taken === 'yes' || (typeof taken === 'object' && askedSince(task, owner, closed.at, taken.unlessAskedBy))
+      if (answered || taken === 'for_now') return null
       leftToCheck = runComingAt(task.properties?.schedule, deps.scheduleFacts(parentId), now, JOB_LIMITS.lateLimitMs) !== null
       if (leftToCheck) return { text: LEFT_TO_CHECK }
       const waits = waitsOf(task.properties)

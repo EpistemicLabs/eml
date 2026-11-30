@@ -1104,6 +1104,11 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       return deps.store.commands().filter((c) => c.kind === 'hand_over' && c.state === 'applied' && c.taskId === taskId && c.brief).at(-1)?.brief
     },
 
+    /** The owner is closing or approving the task, and can still undo it. */
+    ending(taskId: string): boolean {
+      return deps.store.commands().some((c) => c.state === 'pending' && c.taskId === taskId && (c.kind === 'close' || c.kind === 'review' || c.kind === 'end_schedule'))
+    },
+
     /** The commands still in their undo window, for the board to show their effect. */
     pending(): TaskCommand[] {
       const now = deps.now()

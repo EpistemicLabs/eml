@@ -692,7 +692,8 @@ A step (a `part_of` sub-task) says in `end_turn.for_parent` what its main task s
 step's close become a hand-back (`application/hand-backs.ts`): one line in the main task's journal, and delivery, at least
 once, to the main task's newest open session. While the owner is in that chat it waits as a quiet card above the message box,
 at most 5 minutes (90 seconds when the step waits on the answer), never over a draft; a running turn is never cut into.
-Nobody has the main task open: its delegate's session is started. The thresholds are `settings` in
+Nobody has the main task open: its delegate's session is started. Without a delegate a session of the
+space's agent is started after the last step closes: it only checks the goal, adds one step or asks the owner. The thresholds are `settings` in
 `~/.eml-cockpit/hand-backs.json` (seconds, read at start): `inputSeconds`, `messageSeconds`, `holdSeconds`,
 `blockingSeconds`, `settleSeconds`.
 

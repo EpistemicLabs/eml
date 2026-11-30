@@ -21,7 +21,7 @@ function world(opts: { delegate?: string | null; session?: boolean; owner?: stri
   let n = 0
   const task = (over: Record<string, unknown> = {}) => run('engram.create', { type: 'task', title: `task-${++n}`, content: 'a task', scope: 'project.eml', status: 'active', properties: { assignee_ids: [opts.owner ?? 'lasse'], ...(opts.delegate ? { delegate: opts.delegate } : {}) }, ...over }).id as string
   const step = (parent: string) => task({ parent_id: parent })
-  const state = { now: Date.now() + 1000, running: new Set<string>(), starting: false, reachable: true, outcome: 'delivered' as string, down: false, failPost: false, clients: 1, pending: new Set<string>(), known: new Set<string>(['main', 'next']), onRead: null as null | (() => void), problem: null as string | null, lost: false, gate: null as null | Promise<void>, reads: 0 }
+  const state = { now: Date.now() + 1000, running: new Set<string>(), starting: false, reachable: true, outcome: 'delivered' as string, down: false, failPost: false, clients: 1, pending: new Set<string>(), runComing: false, cancelled: [] as string[], known: new Set<string>(['main', 'next']), onRead: null as null | (() => void), problem: null as string | null, lost: false, gate: null as null | Promise<void>, reads: 0 }
   const read = (id: string) => {
     const e = eml.engrams.getRaw(id)
     const relations = eml.db.prepare('SELECT source_id, target_id, relation FROM relations WHERE source_id = ? OR target_id = ?').all(id, id)
@@ -67,6 +67,7 @@ function world(opts: { delegate?: string | null; session?: boolean; owner?: stri
     addressOf: (id) => `eml-${id}`,
     deliver: async (to, text) => { if (state.outcome === 'delivered') sent.push({ to, text }); return state.outcome as never },
     start: (_space, t, id, prompt) => { if (state.problem) return state.problem; started.push(prompt); if (!state.lost) sessions.set(id, t.id); return null },
+    runComing: () => state.runComing, cancel: (id) => { state.cancelled.push(id); state.pending.delete(id) },
     show: (_id, cards) => { shown.push(cards); return state.clients > 0 },
   })
   // A host that just started holds back for a minute: it starts well before what the tests do.
@@ -350,13 +351,237 @@ describe('a step that closes', () => {
     await done(w).check(w.space, w.brain as never)
     expect(waits(w)).toEqual([])
   })
-  it('a main task without a delegate and a session is still the owner\'s', async () => {
-    const w = world({ session: false })
-    w.close(w.a)
-    await w.check()
-    await w.later(6)
-    await done(w).check(w.space, w.brain as never)
-    expect([waits(w), w.started]).toEqual([['steps-done'], []])
+  describe('without a delegate and a session', () => {
+    const closed = async () => {
+      const w = world({ session: false })
+      w.close(w.a)
+      await w.check()
+      await w.later(6)
+      return { w, steps: done(w), id: w.rows()[0].deliveredTo! }
+    }
+    it('starts one session that only checks the goal, and asks the owner nothing meanwhile', async () => {
+      const { w, steps } = await closed()
+      await w.later(61)
+      await steps.check(w.space, w.brain as never)
+      expect([w.started.length, waits(w)]).toEqual([1, []])
+      expect(w.started[0]).toContain('check its goal')
+      expect(w.started[0]).toContain('you do not become it')
+      expect(w.read(w.parent).properties.delegate).toBeUndefined()
+    })
+    it('asks the owner when that session said nothing, but not beside its question or while its turn is routed', async () => {
+      const { w, steps, id } = await closed()
+      w.hb.sessionTurnEnded(id, 'success')
+      w.state.running.add(id)
+      await steps.check(w.space, w.brain as never)
+      expect(waits(w)).toEqual([])
+      w.state.running.clear()
+      w.run('task.track', { id: w.parent, waits: [{ id, who: 'lasse', kind: 'question', why: 'Which one?', since: new Date(w.state.now).toISOString() }] })
+      await steps.check(w.space, w.brain as never)
+      expect(waits(w)).toEqual([id])
+      // Seen with Got it: they were asked.
+      w.run('task.track', { id: w.parent, waits: null })
+      await steps.check(w.space, w.brain as never)
+      expect(waits(w)).toEqual([])
+      const quiet = await closed()
+      quiet.w.hb.sessionTurnEnded(quiet.id, 'success')
+      await quiet.steps.check(quiet.w.space, quiet.w.brain as never)
+      expect(waits(quiet.w)).toEqual(['steps-done'])
+    })
+    it('a step it added keeps the owner out of it, and its close goes to the same session with the same limits', async () => {
+      const { w, steps, id } = await closed()
+      w.hb.sessionTurnEnded(id, 'success')
+      const b = w.step(w.parent)
+      await steps.check(w.space, w.brain as never)
+      expect(waits(w)).toEqual([])
+      w.state.now += 1000
+      w.close(b)
+      await w.check()
+      await w.later(6)
+      expect([w.started.length, w.sent.map((s) => s.to)]).toEqual([1, [id]])
+      expect(w.sent[0].text).toContain('you do not become it')
+      w.hb.sessionTurnEnded(id, 'success')
+      await steps.check(w.space, w.brain as never)
+      expect(waits(w)).toEqual(['steps-done'])
+    })
+    const held = async () => {
+      const w = world({ session: false })
+      w.state.starting = true
+      w.close(w.a)
+      await w.check()
+      await w.later(6)
+      return w
+    }
+    it('starts nothing on a close that is over: a step is open again, or the owner was asked, however late', async () => {
+      const open = await held()
+      open.step(open.parent)
+      open.state.starting = false
+      await open.later(62)
+      expect(open.started).toEqual([])
+      const asked = await held()
+      asked.state.now += 31 * 60_000
+      await done(asked).check(asked.space, asked.brain as never)
+      expect(waits(asked)).toEqual(['steps-done'])
+      asked.run('task.track', { id: asked.parent, waits: null })
+      asked.state.starting = false
+      asked.restart()
+      await asked.later(3 * 24 * 3600)
+      expect(asked.started).toEqual([])
+    })
+    it('leaves the goal to a run of its own that is coming', async () => {
+      const w = await held()
+      w.state.starting = false
+      w.state.runComing = true
+      await w.later(62)
+      expect([w.started, w.hb.takesOver('main', w.parent, w.read(w.a).entries.find((e: any) => e.text.startsWith('resolved')).at, undefined)]).toEqual([[], 'no'])
+    })
+    it('the owner\'s own session reads no limits, also after a start that failed or was taken back', async () => {
+      for (const fails of ['problem', 'lost'] as const) {
+        const w = await held()
+        w.state.starting = false
+        if (fails === 'problem') w.state.problem = 'no'
+        else w.state.lost = true
+        await w.later(62)
+        w.sessions.set('main', w.parent)
+        await w.later(62)
+        await w.later(62)
+        expect(w.sent.map((s) => s.to)).toEqual(['main'])
+        expect(w.sent[0].text).not.toContain('you do not become it')
+        w.hb.sessionTurnEnded('main', 'success')
+        await done(w).check(w.space, w.brain as never)
+        expect(waits(w)).toEqual([])
+      }
+    })
+    it('a stopped session that asked after all is not asked over; one put away starts no other', async () => {
+      const { w, steps, id } = await closed()
+      w.hb.sessionTurnEnded(id, 'interrupted')
+      w.run('task.track', { id: w.parent, waits: [{ id, who: 'lasse', kind: 'question', why: 'Which one?' }] })
+      await steps.check(w.space, w.brain as never)
+      expect(waits(w)).toEqual([id])
+      const away = await closed()
+      away.w.hb.sessionTurnEnded(away.id, 'error')
+      away.w.state.known.add(away.id)
+      away.w.sessions.delete(away.id)
+      for (let i = 0; i < 5; i++) await away.w.later(62)
+      expect(away.w.started).toHaveLength(1)
+      await away.steps.check(away.w.space, away.w.brain as never)
+      expect(waits(away.w)).toEqual(['steps-done'])
+    })
+    it('a start that waits for room half an hour is taken back, and the owner is asked', async () => {
+      const w = await held()
+      w.state.starting = false
+      w.state.lost = true
+      await w.later(62)
+      const id = w.rows()[0].deliveredTo!
+      w.state.pending.add(id)
+      await w.later(31 * 60)
+      expect(w.state.cancelled).toEqual([id])
+      await done(w).check(w.space, w.brain as never)
+      await w.later(600)
+      expect([waits(w), w.started.length]).toEqual([['steps-done'], 1])
+    })
+    it('keeps its limits and is followed up after a failed turn, and when its first row is long gone', async () => {
+      const failed = await closed()
+      failed.w.hb.sessionTurnEnded(failed.id, 'error')
+      await failed.w.later(31 * 60)
+      expect(failed.w.sent[0].text).toContain('you do not become it')
+      failed.w.hb.sessionTurnEnded(failed.id, 'success')
+      await failed.steps.check(failed.w.space, failed.w.brain as never)
+      expect(waits(failed.w)).toEqual(['steps-done'])
+      const store = new HandBackStore(failed.w.file, 0)
+      expect(store.isGoalSession(failed.id)).toBe(true)
+      store.add({ ...store.rows()[0], id: 'later' }, failed.w.state.now + 15 * 24 * 3600_000)
+      expect([store.rows().map((r) => r.id), new HandBackStore(failed.w.file, 0).isGoalSession(failed.id)]).toEqual([['later'], true])
+    })
+    it('several rows waiting for room are taken back once and start nothing again', async () => {
+      const w = world({ session: false })
+      const b = w.step(w.parent)
+      w.close(w.a)
+      await w.check()
+      await new Promise((r) => setTimeout(r, 5))
+      w.close(b)
+      w.state.lost = true
+      await w.check()
+      await w.later(6)
+      const id = w.rows()[0].deliveredTo!
+      w.state.pending.add(id)
+      for (let i = 0; i < 40; i++) await w.later(5 * 60)
+      await done(w).check(w.space, w.brain as never)
+      expect([w.started.length, w.state.cancelled, waits(w)]).toEqual([1, [id], ['steps-done']])
+    })
+    it('an old or parked ask of someone else is not its asking', async () => {
+      const { w, steps, id } = await closed()
+      w.run('task.track', { id: w.parent, waits: [{ id: 'old', who: 'lasse', kind: 'question', why: 'Older?', since: '2020-01-01T00:00:00.000Z', snoozed_until: 'open' }] })
+      w.hb.sessionTurnEnded(id, 'success')
+      // The wait above was written after the close; as it was before it, the journal says nothing new.
+      const before = { ...w.brain, get: async (path: string, q?: Record<string, unknown>) => { const t = await w.brain.get(path, q) as any; return t?.id === w.parent ? { ...t, entries: t.entries.filter((e: any) => !e.text.startsWith('waits')) } : t } }
+      await steps.check(w.space, before as never)
+      expect(waits(w)).toContain('steps-done')
+    })
+    it('what it asks next after a stop is waited for while its turn is routed', async () => {
+      const { w, steps, id } = await closed()
+      w.hb.sessionTurnEnded(id, 'interrupted')
+      w.state.running.add(id)
+      await steps.check(w.space, w.brain as never)
+      expect(waits(w)).toEqual([])
+    })
+    it('its open question counts also while its row lies under a draft; a start that never came about leaves no mark', async () => {
+      const { w, steps, id } = await closed()
+      w.hb.presence(id, w, { draft: true, input: true })
+      w.run('task.track', { id: w.parent, waits: [{ id, who: 'lasse', kind: 'question', why: 'Which one?' }] })
+      w.hb.sessionTurnEnded(id, 'error')
+      await w.later(31 * 60)
+      await w.later(31 * 60)
+      await steps.check(w.space, w.brain as never)
+      expect(waits(w)).toEqual([id])
+      const lost = await held()
+      lost.state.starting = false
+      lost.state.lost = true
+      await lost.later(62)
+      const first = lost.rows()[0].deliveredTo!
+      await lost.later(62)
+      const store = new HandBackStore(lost.file, 0)
+      expect([store.isGoalSession(first), store.isGoalSession(store.rows()[0].deliveredTo)]).toEqual([false, true])
+    })
+    it('a delegate set meanwhile ends the limits and the follow-up', async () => {
+      const { w, id } = await closed()
+      w.hb.sessionTurnEnded(id, 'success')
+      const at = w.read(w.a).entries.find((e: any) => e.text.startsWith('resolved')).at
+      expect(w.hb.takesOver('main', w.parent, at, 'atlas')).toBe('yes')
+      expect(w.hb.takesOver('main', w.parent, at, undefined)).toEqual({ unlessAskedBy: id })
+    })
+    it('an asked owner settles it: the steps are not read on every look', async () => {
+      const { w, steps, id } = await closed()
+      w.hb.sessionTurnEnded(id, 'success')
+      w.run('task.track', { id: w.parent, waits: [{ id, who: 'lasse', kind: 'question', why: 'Which one?' }] })
+      await steps.check(w.space, w.brain as never)
+      w.state.reads = 0
+      await steps.check(w.space, w.brain as never)
+      expect(w.state.reads).toBe(0)
+    })
+    it('an update while steps are open starts nothing; a start that fails asks the owner after half an hour', async () => {
+      const w = world({ session: false })
+      w.state.problem = 'no project'
+      w.close(w.a)
+      await w.check()
+      await w.later(6)
+      const steps = done(w)
+      await steps.check(w.space, w.brain as never)
+      expect(waits(w)).toEqual([])
+      w.state.now += 31 * 60_000
+      await steps.check(w.space, w.brain as never)
+      expect(waits(w)).toEqual(['steps-done'])
+      const v = world({ session: false })
+      await v.end(v.call())
+      await v.later(6)
+      expect(v.started).toEqual([])
+    })
+    it('a session started for a delegate reads no such limits', async () => {
+      const w = world({ delegate: 'atlas', session: false })
+      w.close(w.a)
+      await w.check()
+      await w.later(6)
+      expect(w.started[0]).not.toContain('you do not become it')
+    })
   })
 })
 

@@ -52,6 +52,9 @@ import type { RecordEndTurnDeps } from './application/record-end-turn.js'
 import { createSessionTask } from './application/session-task.js'
 import { brainIdFromProjectId } from './project-registry.js'
 import { createHandBacks, type HandBacks } from './application/hand-backs.js'
+import type { ScheduleFields } from './domain/delegation.js'
+import { JOB_LIMITS } from './domain/job.js'
+import { runComingAt } from './domain/task-schedule.js'
 import { HandBackStore } from './hand-back-store.js'
 import { newestSessionOf } from './domain/own-session.js'
 import { createTaskRouter } from './application/task-router.js'
@@ -443,7 +446,11 @@ async function main() {
     running: (sessionId) => turns.get(sessionId)?.state === 'working' || chat.inTurn(sessionId) || taskRouter.routing(sessionId)
       // A turn a restart cut off carries on by itself (application/recover-workers.ts); one not routed yet may hold a question.
       || Boolean(ledger.get(sessionId)?.turnInFlight || ledger.get(sessionId)?.unrouted),
-    starting: (taskId) => spawns.pendingFor(taskId) !== null || runnerHeld(taskId),
+    starting: (taskId) => spawns.pendingFor(taskId) !== null || runnerHeld(taskId)
+      // The owner is closing it, or approving it: the undo window is not over.
+      || Boolean(taskCommands?.ending(taskId)),
+    runComing: (task) => runComingAt((task.properties as { schedule?: ScheduleFields | null } | undefined)?.schedule, scheduleFacts(task.id), Date.now(), JOB_LIMITS.lateLimitMs) !== null,
+    cancel: (sessionId) => { spawns.revoke(sessionId, 'the owner is asked instead') },
     addressOf: messageAddress,
     deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session', keepAsk: true }),
     start: (space, task, sessionId, prompt) => {

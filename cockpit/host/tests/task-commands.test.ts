@@ -410,6 +410,8 @@ describe('looks good, snooze, close', () => {
     const w = world([owned('t1', { delegate: 'atlas' }, 'active'), owned('t2')])
     await w.commands.submit({ opId: 'op-c1', kind: 'close', spaceId: 'main', taskId: 't1' })
     await w.commands.submit({ opId: 'op-c2', kind: 'close', spaceId: 'main', taskId: 't2' })
+    // Nothing starts on a task its owner is closing, for as long as they can undo it.
+    expect(['t1', 't2', 'p1'].map((id) => w.commands.ending(id))).toEqual([true, true, false])
     expect(await w.commands.undo('op-c2')).toEqual({ ok: true })
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()

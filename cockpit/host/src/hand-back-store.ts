@@ -10,6 +10,8 @@ interface HandBacksFile {
   /** Since when this cockpit records hand-backs: a step that closed before is not handed back. */
   since: string
   rows: HandBack[]
+  /** The sessions started on a main task without an agent: they only check the goal. */
+  goalSessions?: string[]
   /** The thresholds (domain/hand-back.ts HandBackSettings); the person may edit them here, they are read at start. */
   settings?: unknown
 }
@@ -33,7 +35,7 @@ export class HandBackStore {
       raw = fs.readFileSync(file, 'utf8')
       const parsed = JSON.parse(raw) as Partial<HandBacksFile>
       if (!Array.isArray(parsed.rows) || typeof parsed.since !== 'string') throw new Error('not a hand-backs file')
-      this.data = { since: parsed.since, rows: parsed.rows.filter(isRow), settings: parsed.settings }
+      this.data = { since: parsed.since, rows: parsed.rows.filter(isRow), goalSessions: Array.isArray(parsed.goalSessions) ? parsed.goalSessions.filter((id) => typeof id === 'string') : [], settings: parsed.settings }
     } catch (err) {
       if (raw === null && (err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
       if (raw !== null) fs.renameSync(file, `${file}.unreadable-${now}`)
@@ -46,25 +48,32 @@ export class HandBackStore {
   rows(): readonly HandBack[] { return this.data.rows }
   get(id: string): HandBack | undefined { return this.data.rows.find((r) => r.id === id) }
 
+  isGoalSession(sessionId: string | null): boolean { return sessionId !== null && (this.data.goalSessions ?? []).includes(sessionId) }
+
+  markGoalSession(sessionId: string, is: boolean): void {
+    const others = (this.data.goalSessions ?? []).filter((id) => id !== sessionId)
+    this.change({ goalSessions: is ? [...others, sessionId] : others })
+  }
+
   /** Adds the row; false when this hand-back is recorded already. */
   add(row: HandBack, now: number): boolean {
     if (this.get(row.id)) return false
     const keep = (r: HandBack) => (r.state !== 'acked' && r.state !== 'orphaned') || now - Date.parse(r.createdAt) < KEEP_MS
-    this.replace([...this.data.rows.filter(keep), row])
+    this.change({ rows: [...this.data.rows.filter(keep), row] })
     return true
   }
 
   update(ids: readonly string[], patch: Partial<HandBack> | ((row: HandBack) => Partial<HandBack>)): void {
     if (ids.length === 0) return
-    this.replace(this.data.rows.map((r) => (ids.includes(r.id) ? { ...r, ...(typeof patch === 'function' ? patch(r) : patch) } : r)))
+    this.change({ rows: this.data.rows.map((r) => (ids.includes(r.id) ? { ...r, ...(typeof patch === 'function' ? patch(r) : patch) } : r)) })
   }
 
   /** What could not be written did not happen: memory and file say the same. */
-  private replace(rows: HandBack[]): void {
-    const before = this.data.rows
-    this.data.rows = rows
+  private change(patch: Partial<HandBacksFile>): void {
+    const before = this.data
+    this.data = { ...before, ...patch }
     try { this.persist() } catch (err) {
-      this.data.rows = before
+      this.data = before
       throw err
     }
   }
