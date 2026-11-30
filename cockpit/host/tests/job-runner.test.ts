@@ -212,6 +212,15 @@ describe('deriving what is due', () => {
     })])
   })
 
+  it('fires a wake-up and a repeating time while the task is parked: parking snoozes attention only', async () => {
+    const parked = [{ id: 's', who: 'member', kind: 'question', why: 'Before the sale?', snoozed_until: 'open' }]
+    world.task('daily', WEEKDAYS_8, { properties: { waits: parked } })
+    world.task('check', { at: '2026-11-09T23:30:00.000Z', by: 'atlas' }, { properties: { waits: parked } })
+    await firstSeenThen('2026-11-10T00:00:30Z')
+    await runner.tick()
+    expect(world.started.map((s) => s.task.id).sort()).toEqual(['check', 'daily'])
+  })
+
   it('starts the session with the record\'s project and limits, for the task and the record', async () => {
     world.task('daily', WEEKDAYS_8)
     await runner.tick()

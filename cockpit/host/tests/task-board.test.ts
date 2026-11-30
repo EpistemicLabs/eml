@@ -410,7 +410,7 @@ describe('the task board', () => {
     expect(turn('at-nine')).toMatchObject({ turn: 'agent_scheduled', group: 'at_time', nextRunAt: '2026-11-20T01:00:00.000Z' })
     expect(turn('own')).toMatchObject({ turn: 'needs_you', group: 'own' })
     expect(turn('closed')?.turn).toBe('done')
-    expect(model.counts).toEqual({ needsYou: 2, inbox: 2 })
+    expect(model.counts).toEqual({ needsYou: 1, inbox: 2 })
     expect(model.inbox.map((i) => [i.kind, i.taskId])).toEqual([['question', 'asked'], ['review', 'review']])
     expect(model.spaces).toEqual([{ id: 'main', name: 'Main', agents: ['atlas'] }, { id: 'ebisu', name: 'Ebisu', agents: [] }])
     expect(model.projects).toContainEqual({ spaceId: 'main', id: 'acme', name: 'Acme', goal: 'keep the customer' })
@@ -579,7 +579,7 @@ describe('the task board', () => {
     const { board } = setup({
       main: [
         mine('parent', { delegate: 'atlas', checkpoint: 'after' }),
-        { ...mine('quiet', { display_title: 'Wait for the supplier', waits: [{ id: 'w', who: 'outside:Kim', kind: 'outside', why: 'reply', since: '2026-11-17T08:00:00.000Z' }] }), parent_id: 'parent', updated_at: '2026-11-17T08:00:00.000Z' },
+        { ...mine('quiet', { display_title: 'Wait for the supplier', }), parent_id: 'parent', updated_at: '2026-11-17T08:00:00.000Z' },
       ],
     })
     const model = await board.refresh()
@@ -587,11 +587,59 @@ describe('the task board', () => {
     expect(model.inbox).toMatchObject([{ kind: 'stalled', taskId: 'quiet', parentId: 'parent', title: 'Wait for the supplier' }])
   })
 
+  it('a step that waits on someone is no row and covers its main task, until its due date passes (case 16)', async () => {
+    const step = (due?: string) => ({ ...mine('kevin', { ...(due ? { due_date: due } : {}), waits: [{ id: 'w', who: 'outside:Kevin', kind: 'outside', why: 'the text', since: '2026-11-17T08:00:00.000Z' }] }), parent_id: 'parent', updated_at: '2026-11-17T08:00:00.000Z' })
+    const quiet = await setup({ main: [mine('parent', { delegate: 'atlas', checkpoint: 'after' }), step()] }).board.refresh()
+    expect(quiet.inbox).toEqual([])
+    expect(quiet.tasks.find((t) => t.id === 'parent')).toMatchObject({ group: 'steps' })
+    const late = await setup({ main: [mine('parent', { delegate: 'atlas', checkpoint: 'after' }), step('2026-11-01')] }).board.refresh()
+    expect(late.inbox).toMatchObject([{ kind: 'stalled', taskId: 'kevin' }])
+  })
+
+  it('a step with a check is not stalled, also without a delegate (case 16)', async () => {
+    const { board } = setup({ main: [
+      mine('parent', { delegate: 'atlas', checkpoint: 'after' }),
+      { ...mine('s', { schedule: { at: '2999-01-01T00:00:00.000Z', by: 'atlas' } }), parent_id: 'parent', updated_at: '2026-11-01T08:00:00.000Z' },
+    ] })
+    expect((await board.refresh()).inbox).toEqual([])
+  })
+
+  it('reads the viewer\'s own ask first, whoever else is asked something more urgent (case 17)', async () => {
+    const { board } = setup({ main: [mine('t', { waits: [
+      { id: 'a', who: 'dominik', kind: 'question', why: 'Calm enough?', since: '2026-11-10T08:00:00.000Z' },
+      { id: 'b', who: 'lasse', kind: 'review', why: 'Filter or open?', since: '2026-11-11T08:00:00.000Z' },
+    ] })] })
+    const model = await board.refresh()
+    expect(model.tasks[0]).toMatchObject({ turn: 'review', waitingOn: { who: 'lasse', why: 'Filter or open?' } })
+    expect(model.inbox).toMatchObject([{ waitId: 'b', kind: 'review' }])
+  })
+
+  it('shows what Approve and a tell will do while they are pending', async () => {
+    const at = { opId: 'o', spaceId: 'main', undoUntil: '2026-11-19T10:00:08Z', state: 'pending' as const, createdAt: '' }
+    const review = { id: 'r', who: 'lasse', kind: 'review', why: 'Done' }, question = { id: 'q', who: 'lasse', kind: 'question', why: 'Which?' }
+    const { board } = setup({ main: [mine('kept', { delegate: 'atlas', checkpoint: 'after', waits: [review] }), mine('told', { waits: [question] })], jobs: { kept: '2026-12-01T10:00:00.000Z' }, pending: () => [
+      { ...at, kind: 'review', taskId: 'kept', keepCheck: true },
+      { ...at, opId: 'o2', kind: 'tell', taskId: 'told', telling: { waits: [{ id: 'q' }], text: 'x', said: 'x' } },
+    ] })
+    const model = await board.refresh()
+    expect(model.inbox).toEqual([])
+    expect(model.tasks.map((t) => [t.id, t.status, t.turn])).toEqual(expect.arrayContaining([['kept', 'active', 'agent_scheduled']]))
+  })
+
+  it('names where Now shows what asks nobody: never started, or nobody on it', async () => {
+    const { board } = setup({ main: [mine('plan', {}, 'planned'), mine('seen', { delegate: 'atlas', checkpoint: 'after' }), mine('own'), mine('ask', { waits: [{ id: 'q', who: 'lasse', kind: 'question', why: 'x' }] })] })
+    const model = await board.refresh()
+    expect(Object.fromEntries(model.tasks.map((t) => [t.id, t.place]))).toEqual({ plan: 'not_started', seen: 'nobody', own: 'nobody', ask: undefined })
+    expect(model.counts.needsYou).toBe(1)
+  })
+
   it('puts the tasks of every space on the board and in the counts, a shared one too', async () => {
     const { board } = setup({ main: [], other: [mine('portfolio', {}, 'planned')] })
     const model = await board.refresh()
     expect(model.tasks).toEqual([expect.objectContaining({ id: 'portfolio', spaceId: 'ebisu', turn: 'needs_you' })])
-    expect(model.counts.needsYou).toBe(1)
+    // nobody started it: Not started, not Needs you
+    expect(model.tasks[0].place).toBe('not_started')
+    expect(model.counts.needsYou).toBe(0)
   })
 
   it('reports turn changes since the last refresh as events, newest first', async () => {

@@ -88,6 +88,9 @@ export function itemKey(item: { taskId: string; since?: string }): string {
   return `task:${item.taskId}@${item.since ?? ''}`
 }
 
+/** A stalled step's item has no wait behind it: its key names the step and since when nothing happened on it. */
+export const isStallKey = (key: string): boolean => key.startsWith('stall:')
+
 /** How long ago a moment was, in hours or days, for a stall's text. */
 function ago(since: string, now: number): string {
   const hours = Math.max(1, Math.floor((now - Date.parse(since)) / 3_600_000))
@@ -115,8 +118,12 @@ export function stallItems(tasks: readonly StallTask[], viewer: string, now: num
 }
 
 export function inboxItems(tasks: InboxTask[], viewer: string, snoozes: Snooze[], now: number, stalls: readonly StallTask[] = []): { live: InboxItem[]; snoozed: InboxItem[] } {
-  const items: InboxItem[] = [...stallItems(stalls, viewer, now)]
   const snoozedUntil = new Map(snoozes.filter((s) => Date.parse(s.until) > now).map((s) => [s.key, s.until] as const))
+  // A stalled step is put off by its key on this cockpit; once it moved, its key is another one.
+  const items: InboxItem[] = stallItems(stalls, viewer, now).map((i) => {
+    const until = snoozedUntil.get(i.key)
+    return until ? { ...i, until } : i
+  })
   for (const t of tasks) for (const w of t.waits) {
     if (w.who !== viewer) continue
     const kind = waitKind(w)

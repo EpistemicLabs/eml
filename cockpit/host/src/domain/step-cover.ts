@@ -17,8 +17,8 @@ import type { TurnResult } from './task-turn.js'
  * One that nobody is on (Needs you · nobody, the owner's own, a parent not active) and nothing brings back is not
  * covered: then the main task stays where it would be without steps, so nothing hides that someone has to move.
  *
- * A covered step can still stall: it is open, nothing works on it, nothing will start it at a time, and nothing
- * happened on it for STALL_MS, or its due date has passed. A stalled step counts as not covered, and puts one row on
+ * A step can still stall: it is open, nothing works on it, nothing will start it at a time, it waits on nobody, and
+ * nothing happened on it for STALL_MS, or its due date has passed. A stalled step counts as not covered, and puts one row on
  * the owner's Inbox ("Step <name> stalled").
  */
 
@@ -87,8 +87,9 @@ export function stallOf(step: StepFacts, now: number): Stall | null {
   const since = step.lastActivity ?? null
   // Past its due date: the day it was due is over (in UTC, as the board reads due dates).
   if (step.due && step.due.slice(0, 10) < new Date(now).toISOString().slice(0, 10)) return { stepId: step.id, name: step.name, since: since ?? step.due, why: 'due', due: step.due }
-  // Something will start it at a time: it is not stalled while that time is ahead.
-  if (how === 'checks_back' || how === 'runner' || how === 'parked') return null
+  // Something will start it at a time: it is not stalled while that time is ahead. A wait on someone is no stall
+  // either, however long it takes: only its due date makes it the owner's.
+  if (how === 'checks_back' || how === 'runner' || how === 'parked' || (how === 'waits' && step.waitingOn?.who)) return null
   const at = since ? Date.parse(since) : NaN
   if (Number.isFinite(at) && now - at >= STALL_MS) return { stepId: step.id, name: step.name, since: since!, why: 'idle' }
   return null

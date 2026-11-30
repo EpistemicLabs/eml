@@ -66,6 +66,9 @@ export interface HandOverRequest {
   desk?: string
   /** Delegate now: start a new session even when the task has its own open session to continue (domain/own-session.ts). */
   fresh?: boolean
+  /** The task's goal and name, set with the hand-over on a task that has none (Start on a task nobody started). */
+  goal?: string
+  name?: string
 }
 
 export interface HandOverTask {
@@ -102,6 +105,8 @@ export interface TaskPatch {
   status?: string
   delegation?: DelegationFields | null; schedule?: ScheduleFields | null
   waits?: Wait[] | null
+  goal?: string
+  display_title?: string
 }
 
 export interface HandOverPlan {
@@ -134,9 +139,11 @@ export function planHandOver(task: HandOverTask, req: HandOverRequest, ctx: Hand
   // Asked for without a desk when there is no own session (it was put away since the page looked): the page offers one.
   if (req.mode === 'together' && !req.desk && !ctx.ownSession) return { ok: false, refusal: 'no_session' }
   // The agent works on it alone: only a task with a name and a goal is handed over (decision session-kind-follows-task-delegate).
-  if (req.mode !== 'together' && !readyToDelegate(task)) return { ok: false, refusal: 'not_ready' }
+  const given: { goal?: string; displayTitle?: string } = req.mode === 'together' ? {} : { ...(req.goal?.trim() && !task.goal?.trim() ? { goal: req.goal.trim() } : {}), ...(req.name?.trim() && !readyToDelegate({ ...task, goal: 'x' }) ? { displayTitle: req.name.trim() } : {}) }
+  if (req.mode !== 'together' && !readyToDelegate({ ...task, ...given })) return { ok: false, refusal: 'not_ready' }
 
-  const patch: TaskPatch = {}
+  // Only what the task lacks: a goal or a name it has is not rewritten here.
+  const patch: TaskPatch = { ...(given.goal ? { goal: given.goal } : {}), ...(given.displayTitle ? { display_title: given.displayTitle } : {}) }
   const lines: string[] = []
   const schedule = task.schedule ?? null
   if (req.mode === 'now') patch.delegation = { agent: req.delegate, checkpoint: req.checkpoint, requested_at: ctx.now }
@@ -208,7 +215,7 @@ export const continuedBrief = (question: string): string =>
 const waitsOfTask = (task: HandOverTask): Wait[] => task.waits ?? waitsOf({ waiting_on: task.waitingOn })
 
 /** The change that puts a task back as it was before a hand-over, its delegation and its schedule. */
-export function planUndo(before: HandOverTask): { patch: Required<TaskPatch>; journal: string } {
+export function planUndo(before: HandOverTask): { patch: Required<Omit<TaskPatch, 'goal' | 'display_title'>>; journal: string } {
   const delegation = before.delegation ?? (before.delegate ? { agent: before.delegate, ...(before.checkpoint ? { checkpoint: before.checkpoint } : {}) } : null)
   return {
     patch: { delegation, schedule: before.schedule ?? null, waits: waitsBody(waitsOfTask(before)).waits, status: before.status },

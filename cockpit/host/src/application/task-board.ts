@@ -7,7 +7,7 @@ import { isStale, liveFactsOf, openRunsByTask, runsOf, sessionOfRun, type RunFac
 import { lastStartsOf, requestOpen, type DelegationFields, type ScheduleFields } from '../domain/delegation.js'
 import { runComingAt, scheduleOf, type ScheduleFacts } from '../domain/task-schedule.js'
 import { JOB_LIMITS } from '../domain/job.js'
-import { reviewsOn, urgentWaitOf, waitsOf, withoutReviewsOn, withoutWaits } from '../domain/task-waits.js'
+import { reviewsOn, urgentWaitOf, waitFor, waitsOf, withoutReviewsOn, withoutWaits } from '../domain/task-waits.js'
 import { inboxItems, type InboxItem, type Snooze, type StallTask } from '../domain/inbox.js'
 import { stepsSummary, type StepCover, type StepFacts, type StepsSummary } from '../domain/step-cover.js'
 import { statusLine, type StatusLine } from '../domain/status-line.js'
@@ -15,8 +15,8 @@ import { taskNameOf } from '../domain/task-title.js'
 import type { TaskWaitsSeen } from '../domain/session-attention.js'
 import type { RunningCommand } from '../domain/session-runtime.js'
 import {
-  coverageOf, isHeldReview, isImportant, turnOf, urgencyOf,
-  type Coverage, type LiveFacts, type NobodyReason, type TaskFacts, type Turn, type TurnGroup, type WaitingOn,
+  coverageOf, isHeldReview, isImportant, placeOf, turnOf, urgencyOf,
+  type Coverage, type LiveFacts, type NobodyReason, type Place, type TaskFacts, type Turn, type TurnGroup, type WaitingOn,
 } from '../domain/task-turn.js'
 import type { ReopenItem, TaskCommand } from './task-commands.js'
 import { namedReplacement, replacingIds, type ReplaceableTask } from '../domain/task-replacement.js'
@@ -70,6 +70,10 @@ export interface BoardTask {
   waitingOn?: WaitingOn
   updatedAt: string | null
   turn: Turn | null
+  /** Where Now shows it instead of Needs you: nobody started it, or nobody is on it (domain/task-turn.ts placeOf). */
+  place?: Place
+  /** Its delegation has an open request: the runner is to start its delegate. */
+  requested?: true
   group?: TurnGroup
   reason?: NobodyReason
   /**
@@ -506,8 +510,8 @@ export function createTaskBoard(deps: TaskBoardDeps) {
   /** A pending command's effect on the task, shown before it is applied. */
   const overlay = (row: Row, command: TaskCommand | undefined, agents: string[]): Row => {
     if (!command || command.state !== 'pending') return row
-    if (command.kind === 'review' && (command.runOnly || (scheduleOf(row)?.crons?.length ?? 0) > 0)) {
-      // A routine: the review approves that run and the task stays open, without the reviews it answers.
+    if (command.kind === 'review' && (command.runOnly || (scheduleOf(row)?.crons?.length ?? 0) > 0 || (command.keepCheck && scheduleOf(row)?.at))) {
+      // A routine, or Approve with a check coming: the review approves that run and the task stays open, without the reviews it answers.
       const props = row.properties ?? {}
       const all = waitsOf(props)
       const waits = withoutWaits(all, command.approves ?? reviewsOn(all, deps.viewer))
@@ -515,6 +519,12 @@ export function createTaskBoard(deps: TaskBoardDeps) {
     }
     if (command.kind === 'review' || command.kind === 'end_schedule') return { ...row, status: 'resolved', updated_at: command.createdAt || row.updated_at }
     if (command.kind === 'close') return { ...row, status: 'invalidated' }
+    if (command.kind === 'tell' && command.telling) {
+      // Said already: the asks it answers come off as soon as its session is there.
+      const props = row.properties ?? {}
+      const waits = withoutWaits(waitsOf(props), command.telling.waits)
+      return { ...row, properties: { ...props, waits: waits.length > 0 ? waits : undefined, waiting_on: urgentWaitOf({ waits }) } }
+    }
     if (command.kind === 'reopen') {
       const { waiting_on: _wait, outcome: _outcome, ...props } = row.properties ?? {}
       return { ...row, status: 'active', properties: props }
@@ -528,8 +538,8 @@ export function createTaskBoard(deps: TaskBoardDeps) {
         ...(props.schedule ? { schedule: props.schedule } : {}),
       }, command.handOver, { agents, now: command.createdAt || new Date(deps.now()).toISOString() })
       if (!planned.ok) return row
-      const { status, waits, delegation, schedule } = planned.plan.patch
-      const next = { ...props } as NonNullable<Row['properties']>
+      const { status, waits, delegation, schedule, goal, display_title } = planned.plan.patch
+      const next = { ...props, ...(goal ? { goal } : {}), ...(display_title ? { display_title } : {}) } as NonNullable<Row['properties']>
       if (schedule !== undefined) next.schedule = schedule
       // The flat fields follow the delegation, as core keeps them (packages/core task-state.ts).
       if (delegation === null) { delete next.delegation; delete next.delegate; delete next.checkpoint }
@@ -663,7 +673,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
           owner: props.assignee_ids?.[0],
           delegate: props.delegate,
           checkpoint: props.checkpoint,
-          waitingOn: urgentWaitOf(props),
+          waitingOn: waitFor(props, deps.viewer, now, (openSteps.get(row.id) ?? []).length > 0 && OPEN_STATUSES.has(row.status)),
           priority: props.priority,
           due: props.due_date,
           closedAt: row.status === 'resolved' ? row.updated_at : undefined,
@@ -683,7 +693,8 @@ export function createTaskBoard(deps: TaskBoardDeps) {
             id: child.id, name: child.properties?.display_title ?? child.title ?? child.id,
             turn: step?.turn ?? { turn: 'needs_you', group: 'nobody' },
             ...(child.properties?.delegate ? { delegate: child.properties.delegate } : {}),
-            ...(step?.facts.waitingOn ? { waitingOn: step.facts.waitingOn } : {}),
+            // A review held back is nobody's move: it is no wait on someone.
+            ...(step?.facts.waitingOn && !isHeldReview(step.facts, deps.viewer) ? { waitingOn: step.facts.waitingOn } : {}),
             nextRunAt: step?.live.nextRunAt ?? null,
             ...(child.properties?.due_date ? { due: child.properties.due_date } : {}),
             lastActivity: lastActivityOf(child.updated_at, runs.get(child.id) ?? []),
@@ -727,11 +738,13 @@ export function createTaskBoard(deps: TaskBoardDeps) {
           updatedAt: row.updated_at ?? null,
           ...(facts.owner ? { owner: facts.owner } : {}),
           ...(facts.delegate ? { delegate: facts.delegate } : {}),
+          ...(facts.requested ? { requested: true as const } : {}),
           ...(facts.checkpoint ? { checkpoint: facts.checkpoint } : {}),
           ...(facts.priority ? { priority: facts.priority } : {}),
           ...(facts.due ? { due: facts.due } : {}),
           ...(facts.waitingOn ? { waitingOn: facts.waitingOn } : {}),
           turn: turn?.turn ?? null,
+          ...(() => { const place = placeOf(facts, turn); return place ? { place } : {} })(),
           ...(turn?.group ? { group: turn.group } : {}),
           ...(turn?.reason ? { reason: turn.reason } : {}),
           // A wait on someone or a job's next run already put it in its turn; the card needs the other reasons.
@@ -833,7 +846,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
     const inbox = inboxItems(inboxTasks, deps.viewer, deps.snoozes(), now, stallTasks)
     board.inbox = inbox.live
     board.snoozed = inbox.snoozed
-    board.counts = { needsYou: board.tasks.filter((t) => t.turn === 'needs_you').length, inbox: inbox.live.length }
+    board.counts = { needsYou: board.tasks.filter((t) => t.turn === 'needs_you' && !t.place).length, inbox: inbox.live.length }
 
     // What moved since the last refresh; the first build only records where everything stands.
     const changes: BoardEvent[] = []
@@ -961,6 +974,12 @@ export function createTaskBoard(deps: TaskBoardDeps) {
     stepsOf(taskId: string): { open: number; covered: boolean } | null {
       const steps = current?.tasks.find((t) => t.id === taskId)?.steps
       return steps ? { open: steps.open.length, covered: steps.covered } : null
+    },
+
+    /** The task's delegation has an open request, from the last board; true while that does not say (not built yet, or without the task). */
+    requested(taskId: string): boolean {
+      const task = current?.tasks.find((t) => t.id === taskId)
+      return task ? task.requested === true : true
     },
 
     /** The same, telling a task without open steps (null) from one the last board does not hold (undefined). */
