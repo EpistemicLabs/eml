@@ -14,6 +14,8 @@ export interface WaitingMessagesDeps {
   returned(address: string, message: WaitingMessage): void
   /** Hand it over now, past the line (application/deliver-message.ts). */
   deliver(request: MessageRequest): Promise<DeliveryOutcome>
+  /** One left the line: the next may go. */
+  left(): void
   log: (line: string) => void
   now?: () => number
 }
@@ -94,6 +96,7 @@ export class WaitingMessages {
   private forget(id: string): void {
     this.aside.delete(id)
     this.deps.store.remove(id)
+    this.deps.left()
   }
 
   /** The sender was told it would arrive, so it hears that it does not. */

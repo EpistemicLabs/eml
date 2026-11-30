@@ -27,6 +27,7 @@ class Host {
   states = new Map<string, 'busy' | 'gone'>()
   returned: string[] = []
   taken = 0
+  left = 0
   store!: JobStore
   spawns!: SpawnQueue
   line!: StartLine
@@ -53,6 +54,7 @@ class Host {
     this.messages = new WaitingMessages({
       store: this.kept, log, now, take: (one) => { this.taken += 1; return this.line.take(one) }, state: (id) => this.states.get(id) ?? (this.running.has(id) ? 'running' : 'stopped'),
       returned: (address) => { this.returned.push(address) },
+      left: () => { this.left += 1 },
       deliver: async (request) => {
         if (this.outcome === 'resumed' && !this.running.has(request.target)) begin(request.target)
         return this.outcome
@@ -246,6 +248,7 @@ describe('one line for runs, starts and messages', () => {
     expect(host.started).toEqual([])
     expect(host.kept.list()).toEqual([])
     expect(host.returned).toEqual(['eml-sender'])
+    expect(host.left).toBe(1)
   })
 
   it('two passes at once hand a message over once, and one that throws holds nobody up', async () => {
@@ -255,7 +258,7 @@ describe('one line for runs, starts and messages', () => {
     host.cap = 5
     const handed: string[] = []
     const messages = new WaitingMessages({
-      store: host.kept, log: () => {}, now: () => host.now, take: () => ({ done: () => {} }), state: () => 'stopped', returned: () => {},
+      store: host.kept, log: () => {}, now: () => host.now, take: () => ({ done: () => {} }), state: () => 'stopped', returned: () => {}, left: () => {},
       deliver: async ({ target }) => { handed.push(target); await Promise.resolve(); if (target === 'bad') throw new Error('broken'); return 'resumed' },
     })
     await Promise.all([messages.tick(), messages.tick()])
@@ -379,7 +382,7 @@ describe('what is kept over a restart', () => {
 
   it('a kept message says no line and no condition any more: its turn came', () => {
     const f = file()
-    const messages = new WaitingMessages({ store: new WaitingMessageStore(f), take: () => null, state: () => 'stopped', returned: () => {}, deliver: async () => 'resumed', log: () => {} })
+    const messages = new WaitingMessages({ store: new WaitingMessageStore(f), take: () => null, state: () => 'stopped', returned: () => {}, left: () => {}, deliver: async () => 'resumed', log: () => {} })
     messages.keep('s1', { target: 'eml-1', text: 'hi', from: 'eml-2', caller: 'session', line: 'keep', onlyIfStoppedFor: 's2' })
     expect(JSON.parse(readFileSync(f, 'utf8'))[0].request).toEqual({ target: 's1', text: 'hi', from: 'eml-2', caller: 'session' })
   })

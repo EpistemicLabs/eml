@@ -791,6 +791,7 @@ async function main() {
   line = new StartLine({ room: startWorker, log })
   turns.on('turn', () => line.poke())
   spawns.on('spawn', () => line.poke())
+  spawns.on('revoked', () => line.poke())
   // What waited before a restart is started under the session that asked for it.
   for (const request of spawns.list()) {
     if (ledger.has(request.id)) spawns.revoke(request.id, 'it was started before the restart')
@@ -813,6 +814,7 @@ async function main() {
       void deliver({ target: address, text, from: null, caller: 'session', line: 'keep' }).catch((err: Error) => log(`[line] the sender was not told: ${err.message}`))
     },
     deliver: (request) => deliver(request),
+    left: () => line.poke(),
   })
   // Before anything can ask for a place: what waits is in the line from the first moment.
   let startedWorkers: WorkerStarter | null = null
