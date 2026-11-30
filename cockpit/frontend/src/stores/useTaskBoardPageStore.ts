@@ -7,7 +7,8 @@ import { useSyncExternalStore } from 'react';
 import type { TaskView } from './useTaskViewStore';
 
 /** A task (with the session to show, if one was picked), or a session that has no task. */
-export type OpenItem = { taskId: string; sessionId?: string } | { taskId?: undefined; sessionId: string };
+/** `ask`: the Inbox row it was opened from (its wait's id), so the panel reads that ask among several. */
+export type OpenItem = { taskId: string; sessionId?: string; ask?: string } | { taskId?: undefined; sessionId: string; ask?: undefined };
 
 export type FoldName = 'fyi' | 'snoozed' | 'unread';
 

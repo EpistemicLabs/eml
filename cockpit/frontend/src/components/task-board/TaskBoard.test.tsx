@@ -138,8 +138,7 @@ describe('the task board', () => {
     await waitFor(() => expect(document.activeElement?.id).toBe('task-board-title'));
     // The question is the Waiting on line; with no session on it in this fixture, the panel says how to answer.
     expect(within(sheet).getByText('Waiting on')).toBeTruthy();
-    expect(within(sheet).getByText(/Its session is gone/)).toBeTruthy();
-    expect(within(sheet).getByRole('button', { name: 'Work on it now' })).toBeTruthy();
+    expect(within(sheet).getByRole('textbox', { name: 'Answer Atlas…' })).toBeTruthy();
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
@@ -157,7 +156,8 @@ describe('the task board', () => {
     mount();
     fireEvent.click(await screen.findByText('Acme cancellation rescue'));
     const sheet = await screen.findByRole('dialog');
-    fireEvent.click(within(sheet).getAllByRole('button', { name: 'Run Atlas now' })[0]);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'More task actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
     const dialog = await screen.findByText(/asked you something that is still open/);
     expect(dialog).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Delegate to Atlas anyway' }));
@@ -169,12 +169,16 @@ describe('the task board', () => {
     await waitFor(() => expect(posts.at(-1)?.url).toBe('/api/v1/commands/op-1/undo'));
   });
 
-  it('offers nothing that hands a task without a goal to an agent alone: only working on it yourself', async () => {
+  it('handing over a task without a goal asks for it first and sends it along (case 18)', async () => {
     mount();
     fireEvent.click(await screen.findByText('Demo meeting prep'));
-    const sheet = await screen.findByRole('dialog');
-    for (const name of ['Delegate', 'Schedule…', 'Run Atlas now']) expect(within(sheet).queryByRole('button', { name })).toBeNull();
-    expect(within(sheet).getByRole('button', { name: 'Work on it now' })).toBeTruthy();
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'More task actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
+    const go = await screen.findByRole('button', { name: 'Delegate to Atlas' });
+    expect((go as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Goal' }), { target: { value: 'The deck is ready.' } });
+    fireEvent.click(go);
+    await waitFor(() => expect(posts[0]?.body).toMatchObject({ mode: 'now', delegate: 'atlas', goal: 'The deck is ready.' }));
   });
 
   it('schedules an agent once (a wake-up), or as a routine (a repeating time); how a run goes on is the model\'s, not asked', async () => {
@@ -187,7 +191,9 @@ describe('the task board', () => {
     mount();
     fireEvent.click(await screen.findByText('Demo meeting prep'));
     const sheet = await screen.findByRole('dialog');
-    fireEvent.click(within(sheet).getAllByRole('button', { name: 'Schedule…' })[0]);
+    const schedule = async () => { fireEvent.click(within((await screen.findAllByRole('dialog'))[0]).getByRole('button', { name: 'More task actions' })); fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' })); fireEvent.click(await screen.findByRole('button', { name: /^Schedule/ })); };
+    expect(sheet).toBeTruthy();
+    await schedule();
     // The host takes a time and its zone, nothing else: no "until the goal is reached", no session choice.
     expect(await screen.findByRole('button', { name: 'Once' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Until the goal is reached' })).toBeNull();
@@ -198,50 +204,11 @@ describe('the task board', () => {
     expect((posts[0].body as { schedule: { at: string } }).schedule.at).toMatch(/T09:00$/);
 
     // a routine: Repeat… adds a repeating time, no goal
-    fireEvent.click(within(await screen.findByRole('dialog')).getAllByRole('button', { name: 'Schedule…' })[0]);
+    await schedule();
     fireEvent.click(await screen.findByRole('button', { name: 'Repeat…' }));
     expect(screen.queryByRole('button', { name: 'Starts a new session' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
     await waitFor(() => expect((posts[1]?.body as { schedule?: unknown } | undefined)?.schedule).toEqual({ cron: '0 9 * * 1-5', timeZone: expect.any(String) }));
-  });
-
-  it.each([
-    ['the wait of the session it shows, when two ask the same', { session_id: 's1', since: iso(5) }, [{ sessionId: 's2', waitId: 's2', since: iso(5) }, { sessionId: 's1', waitId: 's1', since: iso(5) }], 's1', 'task:asked@k'],
-    ['the wait that began when it says, when two ask the same', { since: iso(9) }, [{ waitId: 's2', since: iso(5) }, { waitId: 's1', since: iso(9) }], 's1', 'task:asked@k'],
-    ['a wait the Inbox does not list by its moment', { why: 'Outside', since: iso(7) }, [{ waitId: 's2', since: iso(5) }], undefined, `task:asked@${iso(7)}`],
-  ])('parks from the task panel %s', async (_, wait, inbox, waitId, key) => {
-    const tasks = board().tasks.map((t) => (t.id === 'asked' ? { ...t, waitingOn: { who: 'lasse', kind: 'question', why: 'One last check on Thursday?', ...wait } } : t));
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === '/api/v1/tasks/board') return new Response(JSON.stringify({ ...board(), tasks, inbox: inbox.map((i) => ({ ...board().inbox[0], key: 'task:asked@k', ...i })) }), { status: 200 });
-      if (init?.method === 'POST') { posts.push({ url, body: JSON.parse(String(init.body)) }); return new Response('{}', { status: 200 }); }
-      return new Response('{}', { status: 404 });
-    }));
-    mount();
-    fireEvent.click(await screen.findByText('Acme cancellation rescue'));
-    fireEvent.click(await screen.findByRole('button', { name: "Park this task's wait" }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Park, no date' }));
-    await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/asked/snooze'));
-    expect([posts[0].body.waitId, posts[0].body.key]).toEqual([waitId, key]);
-  });
-
-  it.each([
-    ['the wait the panel shows, not the task\'s newer one', [{ text: 'Review: draft', kind: 'review', waitId: 's2' }, { text: 'One last check on Thursday?', kind: 'question', waitId: 's1' }], [], 's1'],
-    ['by the task when the Inbox lists only another, parked wait', [], [{ text: 'Parked already', kind: 'question', waitId: 's2', until: 'open' }], undefined],
-  ])('parks from the task panel %s', async (_, inbox, snoozed, waitId) => {
-    const item = (i: object) => ({ ...board().inbox[0], key: 'task:asked@', since: '', ...i });
-    const tasks = board().tasks.map((t) => (t.id === 'asked' ? { ...t, waitingOn: { who: 'lasse', kind: 'question', why: 'One last check on Thursday?' } } : t));
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === '/api/v1/tasks/board') return new Response(JSON.stringify({ ...board(), tasks, inbox: inbox.map(item), snoozed: snoozed.map(item) }), { status: 200 });
-      if (init?.method === 'POST') { posts.push({ url, body: JSON.parse(String(init.body)) }); return new Response('{}', { status: 200 }); }
-      return new Response('{}', { status: 404 });
-    }));
-    mount();
-    fireEvent.click(await screen.findByText('Acme cancellation rescue'));
-    fireEvent.click(await screen.findByRole('button', { name: "Park this task's wait" }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Park, no date' }));
-    await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/asked/snooze'));
-    expect(posts[0].body.key).toBe('task:asked@');
-    expect(posts[0].body.waitId).toBe(waitId);
   });
 
   it('keeps a working card in Agent working next to the Stale group, before it', async () => {
@@ -253,16 +220,6 @@ describe('the task board', () => {
     expect(text).toContain('Kit v4 rollout');
     expect(text).toContain('Stale: no activity for over an hour · 1');
     expect(text.indexOf('Kit v4 rollout')).toBeLessThan(text.indexOf('Stale: no activity'));
-  });
-
-  it('parks from the task panel with the Inbox item the host keyed', async () => {
-    mount();
-    fireEvent.click(await screen.findByText('Acme cancellation rescue'));
-    fireEvent.click(await screen.findByRole('button', { name: "Park this task's wait" }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Park until tomorrow' }));
-    await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/asked/snooze'));
-    expect(posts[0].body).toMatchObject({ key: 'task:asked@x', spaceId: 'main' });
-    expect(new Date(String(posts[0].body.until)).getHours()).toBe(9);
   });
 
   describe('take over', () => {
@@ -281,33 +238,14 @@ describe('the task board', () => {
     }));
     const pending = (more: Record<string, unknown> = {}) => new Response(JSON.stringify({ opId: 'op-1', state: 'applied', undoUntil: new Date(Date.now() + 8000).toISOString(), ...more }), { status: 202 });
 
-    it('takes over the task\'s own session from the panel: no desk, and the panel says the turn finishes first', async () => {
-      serve(() => pending({ sessionId: 's1' }));
-      mount();
-      fireEvent.click(await screen.findByText('Kit v4 rollout'));
-      const sheet = await screen.findByRole('dialog');
-      fireEvent.click(within(sheet).getByRole('button', { name: 'Take over' }));
-      await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/running/hand-over'));
-      expect(posts[0].body).toMatchObject({ mode: 'together', delegate: 'atlas', checkpoint: 'after' });
-      expect(posts[0].body).not.toHaveProperty('desk');
-      expect(await screen.findByText('Taken over: Atlas finishes the turn it is in, then the session is yours.')).toBeTruthy();
-    });
-
-    it('offers the desk dialog when the session was put away since the board looked', async () => {
-      serve(() => new Response(JSON.stringify({ error: { code: 'no_session', message: 'The task has no open session to take over: pick a desk to start one.', retry: false } }), { status: 409 }));
-      mount();
-      fireEvent.click(await screen.findByText('Kit v4 rollout'));
-      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Take over' }));
-      expect(await screen.findByText('Open its session in which desk?')).toBeTruthy();
-    });
-
     it('from the dialog, opens the task\'s own session in the chosen desk, and Undo closes that pane', async () => {
       const { getDesks } = await import('@/stores/usePaneStore');
-      // waiting for its next step (not in a turn): the panel offers Schedule…, whose dialog has the Take over tab
+      // waiting for its next step (not in a turn): the ⋯ menu has Hand over…, whose dialog has the Take over tab
       serve((url) => (url.includes('/undo') ? new Response(JSON.stringify({ state: 'undone' }), { status: 200 }) : pending({ sessionId: 's1' })), { turn: 'needs_you', group: 'own', working: false })
       mount();
       fireEvent.click(await screen.findByText('Kit v4 rollout'));
-      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Schedule…' }));
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'More task actions' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
       fireEvent.click(await screen.findByRole('button', { name: /^Take overits session opens/ }));
       fireEvent.click(screen.getAllByRole('button', { name: 'Take over' }).at(-1)!);
       await waitFor(() => expect(posts[0]?.body).toMatchObject({ mode: 'together' }));
@@ -333,8 +271,8 @@ describe('the task board', () => {
     mount();
     fireEvent.click(await screen.findByText('Demo meeting prep'));
     const sheet = await screen.findByRole('dialog');
-    expect(within(sheet).queryByRole('button', { name: 'Delegate now' })).toBeNull();
-    fireEvent.click(within(sheet).getAllByRole('button', { name: 'Hand to Atlas' })[0]);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'More task actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Delegate to Atlas' }));
     await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/mine/hand-over'));
     expect(posts[0].body).toMatchObject({ mode: 'now', delegate: 'atlas' });
@@ -357,41 +295,9 @@ describe('the task board', () => {
     if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle)
     expect(screen.getByText('no date')).toBeTruthy();
     expect(screen.getByText(/^back /)).toBeTruthy();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Bring back now' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: /^no date/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Bring back' }));
     await waitFor(() => expect(posts[0]?.body).toMatchObject({ key: 'task:asked@x', waitId: 's1', until: 'now' }));
-  });
-
-  it('parks an Inbox item until tomorrow 09:00, or with no date', async () => {
-    setTaskView('inbox');
-    mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Park until tomorrow' }));
-    await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/asked/snooze'));
-    const until = new Date(String(posts[0].body.until));
-    expect([until.getHours(), until.getMinutes()]).toEqual([9, 0]);
-    expect(posts[0].body.key).toBe('task:asked@x');
-    fireEvent.click(await screen.findByRole('button', { name: 'Park, no date' }));
-    await waitFor(() => expect(posts[1]?.body.until).toBe('open'));
-  });
-
-  it('marks a step that is the viewer\'s done at once from the Inbox: no Undo, the agent is told', async () => {
-    const step = { key: 'task:asked@do', kind: 'do' as const, space: 'main', title: 'acme-cancellation-rescue', text: 'Call Acme back', since: iso(4), taskId: 'asked', sessionId: 's1', waitId: 's1', checkBack: { at: new Date(NOW.getTime() + DAY).toISOString(), by: 'atlas' } };
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === '/api/v1/tasks/board') return new Response(JSON.stringify({ ...board(), inbox: [step], counts: { needsYou: 2, inbox: 1 } }), { status: 200 });
-      if (init?.method === 'POST') { posts.push({ url, body: JSON.parse(String(init.body)) }); return new Response(JSON.stringify({ opId: 'op-1', state: 'applied', undoUntil: NOW.toISOString() }), { status: 200 }); }
-      return new Response('{}', { status: 404 });
-    }));
-    // A toast without an Undo stays for --duration-toast, which jsdom does not set.
-    document.documentElement.style.setProperty('--duration-toast', '5s');
-    setTaskView('inbox');
-    mount();
-    const row = (await screen.findByText('Call Acme back')).closest('button')!.parentElement!;
-    expect(within(row).getByText('Your move')).toBeTruthy();
-    expect(within(row).getByText(/^Atlas checks back /)).toBeTruthy();
-    fireEvent.click(within(row).getByRole('button', { name: 'Done' }));
-    await waitFor(() => expect(posts[0]).toEqual({ url: '/api/v1/tasks/asked/done', body: { opId: expect.any(String), spaceId: 'main', waitId: 's1' } }));
-    const status = await screen.findByRole('status');
-    await waitFor(() => expect(status.textContent).toContain('Marked done: Atlas is told.'));
-    expect(within(status).queryByRole('button', { name: 'Undo' })).toBeNull();
   });
 
   it('lists a stopped agent in the Inbox as a kind of its own, counted and opened like a question', async () => {
@@ -405,9 +311,6 @@ describe('the task board', () => {
     const row = (await screen.findByText('No activity for 1 h')).closest('button')!;
     expect(within(row).getByText('stopped')).toBeTruthy();
     expect(screen.getByRole('button', { name: /^Inbox/ }).textContent).toContain('2');
-    // Nothing to approve on a stop: it parks like a question, and has no Looks good.
-    expect(screen.queryByRole('button', { name: 'Looks good' })).toBeNull();
-    expect(screen.getAllByRole('button', { name: 'Park until tomorrow' })).toHaveLength(2);
     fireEvent.click(row);
     // Beside the list, as a question opens.
     await waitFor(() => expect(document.getElementById('task-board-title')?.textContent).toContain('Kit v4 rollout'));
@@ -621,7 +524,7 @@ describe('the Unread fold', () => {
       serve(() => doneBoard(), () => new Date(Date.now() + 8000).toISOString());
       mount();
       fireEvent.click(await screen.findByText('Build unread fold'));
-      const box = await screen.findByRole('textbox', { name: 'Continue… (reopens the task)' });
+      const box = await screen.findByRole('textbox', { name: 'Write to reopen it…' });
       fireEvent.change(box, { target: { value: 'One more fix' } });
       fireEvent.keyDown(box, { key: 'Enter' });
       await waitFor(() => expect(posts[0]).toEqual({ url: '/api/v1/tasks/done/reopen', body: expect.objectContaining({ spaceId: 'main', message: 'One more fix' }) }));
@@ -629,7 +532,7 @@ describe('the Unread fold', () => {
       await waitFor(() => expect(status.textContent).toContain('Reopened: its session gets your message once Undo is over.'));
       await act(async () => { fireEvent.click(within(status).getByRole('button', { name: 'Undo' })); });
       await waitFor(() => expect(posts.at(-1)?.url).toBe('/api/v1/commands/op-1/undo'));
-      await waitFor(() => expect((screen.getByRole('textbox', { name: 'Continue… (reopens the task)' }) as HTMLTextAreaElement).value).toBe('One more fix'));
+      await waitFor(() => expect((screen.getByRole('textbox', { name: 'Write to reopen it…' }) as HTMLTextAreaElement).value).toBe('One more fix'));
     });
 
     it('As follow-up opens the new task once the board has it, not an older follow-up', async () => {
@@ -637,7 +540,7 @@ describe('the Unread fold', () => {
       serve(() => tasks, () => new Date(Date.now() - 1).toISOString());
       mount();
       fireEvent.click(await screen.findByText('Build unread fold'));
-      const box = await screen.findByRole('textbox', { name: 'Continue… (reopens the task)' });
+      const box = await screen.findByRole('textbox', { name: 'Write to reopen it…' });
       fireEvent.change(box, { target: { value: 'Now the phone layout' } });
       fireEvent.keyDown(box, { key: 'Enter', altKey: true });
       await waitFor(() => expect(posts[0]).toEqual({ url: '/api/v1/tasks/done/follow-up', body: expect.objectContaining({ message: 'Now the phone layout' }) }));
@@ -671,6 +574,7 @@ describe('the Unread fold', () => {
       }
       return new Response('{}', { status: 404 });
     }));
+    const look = async (entry: string) => { fireEvent.click(await screen.findByRole('button', { name: 'Change next look' })); fireEvent.click(screen.getByRole('menuitem', { name: entry })); };
     const withRoutine = (patch: Partial<BoardTask> = {}): Board => ({ ...board(), tasks: [...board().tasks, routine(patch)] });
 
     it('the ⋯ menu ends its schedule and closes it, with Undo', async () => {
@@ -678,9 +582,7 @@ describe('the Unread fold', () => {
       mount();
       fireEvent.click(await screen.findByText('Daily brief'));
       fireEvent.click(await screen.findByRole('button', { name: 'More task actions' }));
-      expect(screen.queryByRole('menuitem', { name: 'Done' })).toBeNull();
-      expect(screen.queryByRole('menuitem', { name: 'Not needed' })).toBeNull();
-      fireEvent.click(screen.getByRole('menuitem', { name: 'End schedule and close' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Close as done' }));
       await waitFor(() => expect(posts[0]).toEqual({ url: '/api/v1/tasks/daily/end-schedule', body: { opId: expect.any(String), spaceId: 'main' } }));
       const status = await screen.findByRole('status');
       await waitFor(() => expect(status.textContent).toContain('Schedule ended, task closed.'));
@@ -693,7 +595,7 @@ describe('the Unread fold', () => {
       mount();
       fireEvent.click(await screen.findByText('Daily brief'));
       fireEvent.click(await screen.findByRole('button', { name: 'More task actions' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: 'End schedule and close' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Close as done' }));
       const status = await screen.findByRole('status');
       await waitFor(() => expect(status.textContent).toContain('Two steps are still open.'));
       expect(within(status).queryByRole('button', { name: 'Undo' })).toBeNull();
@@ -704,7 +606,7 @@ describe('the Unread fold', () => {
       mount();
       fireEvent.click(await screen.findByText('Daily brief'));
       const section = within(await screen.findByRole('region', { name: 'Schedule' }));
-      fireEvent.click(section.getByRole('button', { name: 'Pause' }));
+      await look('Pause');
       await waitFor(() => expect(posts[0]).toEqual({ url: '/api/v1/tasks/daily/pause-schedule', body: { opId: expect.any(String), spaceId: 'main' } }));
       const status = await screen.findByRole('status');
       await waitFor(() => expect(status.textContent).toContain('Schedule paused: nothing runs until you resume it.'));
@@ -721,15 +623,14 @@ describe('the Unread fold', () => {
       serve(withRoutine({ schedule: { crons: ['0 8 * * 1-5'], at, by: 'atlas' } }));
       mount();
       fireEvent.click(await screen.findByText('Daily brief'));
-      const section = within(await screen.findByRole('region', { name: 'Schedule' }));
-      fireEvent.click(section.getByRole('button', { name: 'Remove the wake-up' }));
+      await look('No more looks');
       await waitFor(() => expect(posts[0]).toEqual({ url: '/api/v1/tasks/daily/remove-wake', body: { opId: expect.any(String), spaceId: 'main' } }));
       const status = await screen.findByRole('status');
       await waitFor(() => expect(status.textContent).toContain('Wake-up removed.'));
       expect(within(status).queryByRole('button', { name: 'Undo' })).toBeNull();
-      await waitFor(() => expect((section.getByRole('button', { name: 'Reschedule the wake-up' }) as HTMLButtonElement).disabled).toBe(false));
-      fireEvent.click(section.getByRole('button', { name: 'Reschedule the wake-up' }));
-      const form = within(section.getByRole('group', { name: 'Reschedule the wake-up' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Change next look' })).toBeTruthy());
+      await look('Pick a date…');
+      const form = within(screen.getByRole('group', { name: 'Next look: pick a date' }));
       fireEvent.click(form.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(posts[1]).toEqual({ url: '/api/v1/tasks/daily/reschedule-wake', body: { opId: expect.any(String), spaceId: 'main', at: expect.any(String) } }));
       // the form starts at the wake-up's own time, to the minute
@@ -741,7 +642,7 @@ describe('the Unread fold', () => {
       serve(withRoutine({ nextRunAt: null, schedule: { crons: ['0 8 * * 1-5'], paused: true } }));
       mount();
       fireEvent.click(await screen.findByText('Daily brief'));
-      fireEvent.click(within(await screen.findByRole('region', { name: 'Schedule' })).getByRole('button', { name: 'Resume' }));
+      await look('Resume');
       await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/daily/resume-schedule'));
       await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Schedule resumed.'));
     });
@@ -750,7 +651,7 @@ describe('the Unread fold', () => {
       serve(withRoutine(), { code: 'task_working', message: 'A session of the task is working right now: nothing is started beside it.' });
       mount();
       fireEvent.click(await screen.findByText('Daily brief'));
-      fireEvent.click(within(await screen.findByRole('region', { name: 'Schedule' })).getByRole('button', { name: 'Run now' }));
+      await look('Look now');
       await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/daily/run-now'));
       const status = await screen.findByRole('status');
       await waitFor(() => expect(status.textContent).toContain('A session of the task is working right now: nothing is started beside it.'));
@@ -761,46 +662,21 @@ describe('the Unread fold', () => {
       serve(withRoutine(), { code: 'no_project', message: 'The task has no project to run in: move it into a project first.' });
       mount();
       fireEvent.click(await screen.findByText('Daily brief'));
-      fireEvent.click(within(await screen.findByRole('region', { name: 'Schedule' })).getByRole('button', { name: 'Run now' }));
+      await look('Look now');
       const status = await screen.findByRole('status');
       await waitFor(() => expect(status.textContent).toContain('The task has no project to run in: move it into a project first.'));
       expect(status.textContent).not.toContain('Run started');
     });
 
-    it('the section\'s End schedule and close is the one End: it closes the task, with Undo', async () => {
+    it('End routine and close sits at its next look: it closes the task, with Undo', async () => {
       serve(withRoutine());
       mount();
       fireEvent.click(await screen.findByText('Daily brief'));
-      fireEvent.click(within(await screen.findByRole('region', { name: 'Schedule' })).getByRole('button', { name: 'End schedule and close' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Change next look' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'End routine and close' }));
       await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/daily/end-schedule'));
       const status = await screen.findByRole('status');
       expect(await within(status).findByRole('button', { name: 'Undo' })).toBeTruthy();
-    });
-
-    const inReview = (): Board => withRoutine({ turn: 'review', group: undefined, waitingOn: { who: 'lasse', kind: 'review', why: 'Review: brief written' } });
-
-    it('Looks good in the panel approves the run and says the task stays open', async () => {
-      serve(inReview());
-      mount();
-      fireEvent.click(await screen.findByText('Daily brief'));
-      expect(screen.queryByRole('button', { name: 'Looks good, done' })).toBeNull();
-      fireEvent.click(await screen.findByRole('button', { name: 'Looks good' }));
-      await waitFor(() => expect(posts[0]).toEqual({ url: '/api/v1/tasks/daily/review', body: { opId: expect.any(String), spaceId: 'main' } }));
-      const status = await screen.findByRole('status');
-      await waitFor(() => expect(status.textContent).toContain('Run approved. The task stays open.'));
-      expect(status.textContent).not.toContain('Closed');
-    });
-
-    it('Looks good in the Inbox approves the run and says the task stays open', async () => {
-      serve({ ...inReview(), inbox: [{ key: 'task:daily@x', kind: 'review', space: 'main', title: 'daily-brief', text: 'Brief written', since: iso(5), taskId: 'daily' }] });
-      setTaskView('inbox');
-      mount();
-      const inboxButton = await screen.findByRole('button', { name: 'Looks good' });
-      expect(inboxButton.getAttribute('title')).toBe('Approves this run. The task stays open until its schedule ends.');
-      fireEvent.click(inboxButton);
-      await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/daily/review'));
-      const status = await screen.findByRole('status');
-      await waitFor(() => expect(status.textContent).toContain('Run approved. The task stays open.'));
     });
 
     it('Plan offers End schedule and close on its row, and Close on the others', async () => {

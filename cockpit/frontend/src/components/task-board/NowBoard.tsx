@@ -1,6 +1,6 @@
 // Now: every moving task by whose turn it is, starting with what needs the viewer; the Owner and
 // Space picks (shared with Plan) narrow every column and its counts.
-import { type Board, type BoardTask, columns, dueLabel, GROUP_META, inFilter, NEEDS_OK, originName, readable, resolveFilter, statusOrTurn, taskName, TURN_META } from '@/lib/task-board';
+import { type Board, type BoardTask, COLUMN_META, columns, dueLabel, GROUP_META, inFilter, NEEDS_OK, originName, readable, resolveFilter, statusOrTurn, taskName } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { commandsNote } from '@/lib/working-now';
 import { Chip, Dot, Empty, FOCUS, HUE, LABEL } from '@/shared/view/ui';
@@ -20,16 +20,16 @@ export function NowBoard({ board, now, onOpen, movedId }: { board: Board; now: n
         {/* On a phone the columns stack: one column per screen width, no sideways scrolling. */}
         <div className="grid min-w-min grid-flow-col gap-3 max-md:min-w-0 max-md:grid-flow-row max-md:grid-cols-1! max-md:gap-6" style={{ gridTemplateColumns: cols.map((c) => (c.tasks.length ? 'minmax(var(--container-board-col), 1fr)' : 'var(--container-board-col-slim)')).join(' ') }}>
           {cols.map((col) => {
-            const meta = TURN_META[col.turn];
+            const meta = COLUMN_META[col.key];
             return (
-              <section key={col.turn} aria-label={meta.name} className="flex min-w-0 flex-col gap-2">
+              <section key={col.key} aria-label={meta.name} className="flex min-w-0 flex-col gap-2">
                 <div className={cn('sticky top-0 z-(--z-raised) flex items-center gap-2 border-b-2 bg-background px-0.5 pb-1.5 pt-2', HUE[meta.hue].rule)}>
-                  <Dot hue={meta.hue} live={col.turn === 'agent_working' && col.tasks.length > 0} />
+                  <Dot hue={meta.hue} live={col.key === 'agent_working' && col.tasks.length > 0} />
                   <h2 title={meta.name} className="m-0 min-w-0 truncate text-body font-semibold">{meta.name}</h2>
                   <span className="ml-auto text-ui tabular-nums text-muted-foreground">{col.tasks.length}</span>
                 </div>
                 {col.tasks.length > 0 && <p className="m-0 mx-0.5 text-ui text-muted-foreground">{meta.rule}</p>}
-                {col.tasks.length === 0 && <Empty>{col.turn === 'agent_working' ? 'No agent is working right now.' : 'Empty.'}</Empty>}
+                {col.tasks.length === 0 && <Empty>{col.key === 'agent_working' ? 'No agent is working right now.' : 'Empty.'}</Empty>}
                 {/* Tasks outside the column's groups first (an agent working), then each group. */}
                 {col.groups.length > 0 && col.tasks.filter((t) => !col.groups.some((g) => g.group === t.group))
                   .map((t) => <Card key={t.id} task={t} now={now} viewer={board.viewer} from={originName(t, board)} onOpen={onOpen} moved={movedId === t.id} />)}

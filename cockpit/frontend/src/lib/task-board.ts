@@ -11,6 +11,8 @@ import type { RunningCommand } from '@/stores/useTurnStateStore';
 
 export type Turn = 'needs_you' | 'review' | 'agent_working' | 'agent_scheduled' | 'waiting_on_others' | 'parked' | 'done';
 export type TurnGroup = 'asked' | 'failed' | 'own' | 'parent' | 'nobody' | 'steps' | 'mission' | 'routine' | 'at_time' | 'runner' | 'blocked' | 'stale';
+/** A task in Needs you that asks nothing: nobody started it, or nobody is on it any more. */
+export type Place = 'not_started' | 'nobody';
 export type NobodyReason = 'stopped' | 'idle' | 'no_checkpoint' | 'not_handed_over' | 'no_owner' | 'no_project' | 'step_dropped';
 export type CoverageGroup = 'ask' | 'review' | 'due' | 'high' | 'blocked' | 'idle' | 'nofollow' | 'stopped' | 'owner' | 'mine';
 export type Coverage =
@@ -95,6 +97,8 @@ export interface BoardTask {
   waitingOn?: WaitingOn;
   updatedAt: string | null;
   turn: Turn | null;
+  /** Where Now shows it instead of Needs you (host domain/task-turn.ts placeOf); missing from an older host. */
+  place?: Place;
   group?: TurnGroup;
   reason?: NobodyReason;
   /** A planned delegated task the runner does not start: why. Missing when it is next in line, or from an older host. */
@@ -460,6 +464,9 @@ export interface HandOverInput {
   desk?: string;
   /** Delegate now: start a new session even when the task has its own session to continue (Start fresh). */
   fresh?: boolean;
+  /** Set with the hand-over on a task that has none: an agent alone needs to know what done means. */
+  goal?: string;
+  name?: string;
 }
 
 export const handOver = (task: Pick<BoardTask, 'id' | 'spaceId'>, input: HandOverInput, opId = newOpId()) =>
@@ -473,16 +480,48 @@ export const takeOverDone = (agent: string | undefined): string => `Taken over: 
 export const takeOver = (task: Pick<BoardTask, 'id' | 'spaceId' | 'delegate' | 'checkpoint'>, opId = newOpId()) =>
   handOver(task, { mode: 'together', delegate: task.delegate ?? '', checkpoint: (task.checkpoint as HandOverInput['checkpoint'] | undefined) ?? 'after' }, opId);
 /** Looks good: closes the task as done, after the undo window. On a scheduled task it approves that run only and the task stays open. */
-export const reviewDone = (task: Pick<BoardTask, 'id' | 'spaceId'>, opId = newOpId()) =>
-  post(`/api/v1/tasks/${encodeURIComponent(task.id)}/review`, { opId, spaceId: task.spaceId });
+export const reviewDone = (task: Pick<BoardTask, 'id' | 'spaceId'>, keep?: Keep, opId = newOpId()) =>
+  post(`/api/v1/tasks/${encodeURIComponent(task.id)}/review`, { opId, spaceId: task.spaceId, ...keep });
+/**
+ * Approve a result, after the undo window: with a check coming the review goes and the check and the task stay, with
+ * repeating times it approves that run, with nothing coming the task closes. `keep`: the bound decisions and notes that
+ * stay valid when it closes; without it the host refuses a task that has any (code bound_items), and the page asks.
+ */
+export const approve = (task: Pick<BoardTask, 'id' | 'spaceId'>, keep?: Keep, opId = newOpId()) =>
+  post(`/api/v1/tasks/${encodeURIComponent(task.id)}/approve`, { opId, spaceId: task.spaceId, ...keep });
+/** What the owner tells the agent: you decide (a question), try again (a stop), or a message on a task without a session. At once. */
+export type Telling = { how: 'decide' | 'again'; waitId: string } | { how: 'message'; message: string };
+export const tell = (task: Pick<BoardTask, 'id' | 'spaceId'>, telling: Telling, opId = newOpId()) =>
+  post(`/api/v1/tasks/${encodeURIComponent(task.id)}/tell`, { opId, spaceId: task.spaceId, ...telling });
+/** The viewer becomes the owner of a task nobody owns. At once. */
+export const takeTask = (task: Pick<BoardTask, 'id' | 'spaceId'>, opId = newOpId()) =>
+  post(`/api/v1/tasks/${encodeURIComponent(task.id)}/take`, { opId, spaceId: task.spaceId });
+/** A new planned step of the task, the viewer's, with no agent. At once. */
+export const addStep = (task: Pick<BoardTask, 'id' | 'spaceId'>, title: string, opId = newOpId()) =>
+  post(`/api/v1/tasks/${encodeURIComponent(task.id)}/add-step`, { opId, spaceId: task.spaceId, title });
+/** The longest name a step takes (host task-commands.ts STEP_TITLE_MAX). */
+export const STEP_TITLE_MAX = 80;
+
+/** The decisions and notes bound to a task: they close with it, except those the owner keeps. */
+export async function fetchBound(task: Pick<BoardTask, 'id' | 'spaceId'>, signal?: AbortSignal): Promise<ReopenItem[]> {
+  const res = await fetch(`/api/v1/tasks/${encodeURIComponent(task.id)}/bound?${new URLSearchParams({ spaceId: task.spaceId })}`, { headers: { Accept: 'application/json' }, signal });
+  if (!res.ok) throw new Error(`What is tied to the task did not load (HTTP ${res.status}).`);
+  return ((await res.json()) as { items: ReopenItem[] }).items;
+}
+/** What is bound to the task, while `enabled` (a review shown in the panel). */
+export function useBound(task: Pick<BoardTask, 'id' | 'spaceId'>, enabled: boolean) {
+  return useQuery({ queryKey: ['task-bound', task.spaceId, task.id] as const, queryFn: ({ signal }) => fetchBound(task, signal), enabled });
+}
 export const snooze = (item: InboxItem, until: string, opId = newOpId()) =>
   post(`/api/v1/tasks/${encodeURIComponent(item.taskId ?? '')}/snooze`, { opId, spaceId: item.space, key: item.key, until, ...(item.waitId ? { waitId: item.waitId } : {}) });
+/** A close's answer to what is tied to the task: the ids that stay, of those the viewer was asked about. */
+export interface Keep { keep: string[]; asked: string[] }
 /** Drops a task that is not needed (invalidated), after the undo window. The host refuses it on a scheduled task (code scheduled). */
-export const closeTask = (task: Pick<BoardTask, 'id' | 'spaceId'>, opId = newOpId()) =>
-  post(`/api/v1/tasks/${encodeURIComponent(task.id)}/close`, { opId, spaceId: task.spaceId });
+export const closeTask = (task: Pick<BoardTask, 'id' | 'spaceId'>, opts: Partial<Keep> & { endSchedule?: boolean } = {}, opId = newOpId()) =>
+  post(`/api/v1/tasks/${encodeURIComponent(task.id)}/close`, { opId, spaceId: task.spaceId, ...opts });
 /** Ends a task's schedule and closes the task as done, after the undo window. */
-export const endSchedule = (task: Pick<BoardTask, 'id' | 'spaceId'>, opId = newOpId()) =>
-  post(`/api/v1/tasks/${encodeURIComponent(task.id)}/end-schedule`, { opId, spaceId: task.spaceId });
+export const endSchedule = (task: Pick<BoardTask, 'id' | 'spaceId'>, keep?: Keep, opId = newOpId()) =>
+  post(`/api/v1/tasks/${encodeURIComponent(task.id)}/end-schedule`, { opId, spaceId: task.spaceId, ...keep });
 /**
  * The schedule's controls (host application/task-commands.ts). They act at once and cannot be undone: the answer's
  * undoUntil is the moment they were made, so the page offers no Undo. Resume undoes Pause.
@@ -505,6 +544,9 @@ export const removeWake = (task: Pick<BoardTask, 'id' | 'spaceId'>, opId = newOp
   post(`/api/v1/tasks/${encodeURIComponent(task.id)}/remove-wake`, { opId, spaceId: task.spaceId });
 export const rescheduleWake = (task: Pick<BoardTask, 'id' | 'spaceId'>, at: string, opId = newOpId()) =>
   post(`/api/v1/tasks/${encodeURIComponent(task.id)}/reschedule-wake`, { opId, spaceId: task.spaceId, at });
+/** A next look on a task that has none: its agent, else the space's, looks then. At once. */
+export const setWake = (task: Pick<BoardTask, 'id' | 'spaceId'>, at: string, opId = newOpId()) =>
+  post(`/api/v1/tasks/${encodeURIComponent(task.id)}/set-wake`, { opId, spaceId: task.spaceId, at });
 /** The owner did the step a do wait asks for: the wait goes and the task's agent is woken; its check-back stays. */
 export const markDone = (item: Pick<InboxItem, 'taskId' | 'space' | 'waitId'>, opId = newOpId()) =>
   post(`/api/v1/tasks/${encodeURIComponent(item.taskId ?? '')}/done`, { opId, spaceId: item.space, waitId: item.waitId ?? '' });
@@ -647,6 +689,7 @@ export type ScheduleAction =
   | { kind: 'remove_time'; cron: string }
   | { kind: 'remove_wake' }
   | { kind: 'reschedule_wake'; at: string }
+  | { kind: 'set_wake'; at: string }
   | { kind: 'record'; change: RecordChange };
 
 /** What the page says once a schedule control or a setting of the task's record went through. */
@@ -656,6 +699,7 @@ export function scheduleDone(task: Pick<BoardTask, 'schedule'>, action: Schedule
   if (action.kind === 'run_now') return 'Run started: how it goes shows under its last runs.';
   if (action.kind === 'remove_time') return isLastTime(task.schedule, action.cron) ? 'Time removed and schedule ended. The task stays open.' : 'Time removed.';
   if (action.kind === 'remove_wake') return 'Wake-up removed.';
+  if (action.kind === 'set_wake') return `Next look set: ${when(action.at, Date.now())}.`;
   if (action.kind === 'reschedule_wake') return `Wake-up moved to ${when(action.at, Date.now())}.`;
   const c = action.change;
   if (c.kind === 'approve') return 'Approved: its messages wake the task from now.';
@@ -700,6 +744,19 @@ export const TURN_META: Record<Turn, { name: string; rule: string; hue: Hue }> =
   done: { name: 'Done · 24 h', rule: 'Reviewed by you, or closed in the last 24 hours.', hue: 'done' },
 };
 
+/** Now's columns: whose turn it is, and the two places of what asks nobody. */
+export type ColumnKey = Turn | Place;
+const PLACE_META: Record<Place, { name: string; rule: string; hue: Hue }> = {
+  nobody: { name: 'Nobody on it', rule: 'In progress, but no agent works on it and no check is set. Write in its chat or hand it over.', hue: 'stopped' },
+  not_started: { name: 'Not started', rule: 'Planned. Nobody started it yet.', hue: 'waiting' },
+};
+export const COLUMN_META: Record<ColumnKey, { name: string; rule: string; hue: Hue }> = { ...TURN_META, ...PLACE_META };
+const COLUMN_ORDER: readonly ColumnKey[] = ['needs_you', 'review', 'agent_working', 'agent_scheduled', 'waiting_on_others', 'nobody', 'not_started', 'parked', 'done'];
+/** The column a task is in; null: none (it has no turn). */
+export const columnOf = (task: Pick<BoardTask, 'turn' | 'place'>): ColumnKey | null => task.place ?? task.turn;
+/** Whose turn it is, in words, as the panel, the trees and Plan say it. */
+export const stateName = (task: Pick<BoardTask, 'turn' | 'place' | 'status'>): string => { const key = columnOf(task); return key ? COLUMN_META[key].name : task.status; };
+
 export const GROUP_META: Record<TurnGroup, { name: string; hue: Hue }> = {
   asked: { name: 'Asked you', hue: 'you' },
   own: { name: 'Your own tasks', hue: 'mark' },
@@ -716,7 +773,9 @@ export const GROUP_META: Record<TurnGroup, { name: string; hue: Hue }> = {
 };
 
 /** The hue of a task: its turn's, except a stopped or stuck one is red. */
-export function hueOf(task: Pick<BoardTask, 'turn' | 'group' | 'status'>): Hue {
+export function hueOf(task: Pick<BoardTask, 'turn' | 'group' | 'status'> & { place?: Place }): Hue {
+  // Nobody started it, or it is the viewer's own: nothing went wrong.
+  if (task.place === 'not_started' || (task.place === 'nobody' && task.group === 'own')) return 'waiting';
   if (task.group === 'nobody' || task.group === 'parent' || task.group === 'stale') return 'stopped';
   if (task.turn) return TURN_META[task.turn].hue;
   return task.status === 'active' ? 'mark' : 'waiting';
@@ -815,17 +874,6 @@ export function checkBackWho(by: string | null | undefined, viewer: string | und
 /** Who a wake-up is for and when, in words: "Nova checks back tomorrow 09:00", "Reminder 09:00", "Wake-up 09:00". */
 export function checkBackText(check: CheckBack, viewer: string | undefined, now: number, own?: string): string {
   return `${checkBackWho(check.by, viewer, own ? { own } : {})} ${when(check.at, now)}`;
-}
-
-/**
- * The approve button of a review in the Inbox: on a task without repeating times Looks good closes it, and a
- * wake-up it has ends with it, which the button says. With repeating times it approves one run.
- */
-export function looksGoodLabel(item: Pick<InboxItem, 'checkBack' | 'repeating'>, viewer: string | undefined): string {
-  const check = item.checkBack;
-  if (!check || item.repeating) return 'Looks good';
-  const whose = !check.by ? 'the check' : viewer && check.by === viewer ? 'your reminder' : `${agentName(check.by)}'s check`;
-  return `Looks good · closes the task, ends ${whose}`;
 }
 
 /** A next run whose time has come: the host holds it as due until it starts (a run waiting for room, a time not fired yet). */
@@ -1066,7 +1114,7 @@ export function cardTime(task: BoardTask, now: number): { label: string; future:
 // ---- Now: the columns ----
 
 export interface Column {
-  turn: Turn;
+  key: ColumnKey;
   tasks: BoardTask[];
   groups: Array<{ group: TurnGroup; tasks: BoardTask[] }>;
 }
@@ -1078,11 +1126,11 @@ const latest = (t: BoardTask) => t.waitingOn?.since ?? t.updatedAt ?? '';
 
 /** The board's tasks by whose turn it is, newest first, with the groups inside Needs you and Agent scheduled. */
 export function columns(tasks: BoardTask[]): Column[] {
-  return TURN_ORDER.map((turn) => {
-    const list = tasks.filter((t) => t.turn === turn).sort((a, b) => latest(b).localeCompare(latest(a)));
-    const order = turn === 'needs_you' ? NEEDS_YOU_GROUPS : turn === 'agent_scheduled' ? SCHEDULED_GROUPS : turn === 'agent_working' ? WORKING_GROUPS : [];
+  return COLUMN_ORDER.map((key) => {
+    const list = tasks.filter((t) => columnOf(t) === key).sort((a, b) => latest(b).localeCompare(latest(a)));
+    const order = key === 'needs_you' || key === 'nobody' ? NEEDS_YOU_GROUPS : key === 'agent_scheduled' ? SCHEDULED_GROUPS : key === 'agent_working' ? WORKING_GROUPS : [];
     const groups = order.map((group) => ({ group, tasks: list.filter((t) => t.group === group) })).filter((g) => g.tasks.length > 0);
-    return { turn, tasks: list, groups };
+    return { key, tasks: list, groups };
   });
 }
 
@@ -1197,7 +1245,7 @@ export function projectRows(tasks: BoardTask[], projects: Board['projects']): Pr
       key, spaceId: first.spaceId, spaceName: first.spaceName, id: first.project,
       name: p?.name ?? (first.project ? readable(first.project) : 'No project'), goal: p?.goal ?? null,
       open: list.length,
-      needsYou: list.filter((t) => t.turn === 'needs_you').length,
+      needsYou: list.filter((t) => t.turn === 'needs_you' && !t.place).length,
       delegated: list.filter((t) => t.delegate).length,
       waiting: list.filter((t) => t.turn === 'waiting_on_others').length,
       high: list.filter((t) => t.priority === 'high').length,
@@ -1305,38 +1353,74 @@ const PLACEHOLDER_TITLE = /^session-\d{4}-\d{2}-\d{2}-[0-9a-f]{8}$/;
 export const canDelegate = (task: Pick<BoardTask, 'title' | 'displayTitle' | 'goal'>): boolean =>
   Boolean(task.goal?.trim()) && !(PLACEHOLDER_TITLE.test(task.title) && !task.displayTitle?.trim());
 
-export type PanelAction = 'looks_good' | 'hand_to' | 'run_now' | 'delegate_now' | 'schedule' | 'together' | 'take_over';
+/** The one filled button of a task's panel, by what the task needs of the viewer. */
+export type MainAction = 'done' | 'approve' | 'again' | 'start' | 'bring_back';
+const MAIN_LABEL: Record<MainAction, string> = { done: 'I did it', approve: 'Approve', again: 'Try again', start: 'Start', bring_back: 'Bring back' };
 
-/** Working on the task yourself: Take over on a task the agent works on alone with its own session, Work on it now on one without a session. */
-function workAction(task: BoardTask): Array<'together' | 'take_over'> {
-  if (task.delegate) return [task.ownSession ? 'take_over' : 'together'];
-  return task.ownSession ? [] : ['together'];
+/** What the panel offers right under Now: at most one filled button, the quiet ones beside it, and what they do in a line. */
+export interface PanelBar {
+  main: MainAction | null;
+  label: string;
+  decide: boolean;
+  gotIt: boolean;
+  /** Later, and whether it may be without a date. */
+  later: boolean;
+  noDate: boolean;
+  effect: string;
 }
 
-/** The actions that hand the task to an agent alone, which the host refuses on a task without a name or a goal. */
-const DELEGATING = new Set<PanelAction>(['hand_to', 'run_now', 'delegate_now', 'schedule']);
-
-/** The actions a task's state calls for: none while an agent asks (the chat answers), Hand to after Work on it now, … */
-export function panelActions(task: BoardTask, hasSession: boolean): PanelAction[] {
-  const ready = canDelegate(task);
-  return actionsFor(task, hasSession).filter((a) => ready || !DELEGATING.has(a));
+/**
+ * The viewer's own Inbox item of a task, live or parked: the row it was opened from (`ask`, its wait's id), the one of the
+ * session it was opened on, else the first of the list (the host's order) that is still live.
+ */
+export function ownItem(task: Pick<BoardTask, 'id' | 'spaceId'>, board: Pick<Board, 'inbox' | 'snoozed'>, opened: { ask?: string; sessionId?: string } = {}): { item: InboxItem; parked: boolean } | null {
+  const of = (items: InboxItem[], parked: boolean) => items.filter((i) => i.taskId === task.id && i.space === task.spaceId).map((item) => ({ item, parked }));
+  const all = [...of(board.inbox, false), ...of(board.snoozed, true)];
+  return (opened.ask && all.find((o) => o.item.waitId === opened.ask))
+    || (opened.sessionId && all.find((o) => !o.parked && o.item.sessionId === opened.sessionId))
+    || all[0] || null;
 }
 
-function actionsFor(task: BoardTask, hasSession: boolean): PanelAction[] {
-  // Asked: the answer goes into the chat. With its session gone, work on it or run the agent again (the question goes along).
-  if (task.group === 'asked') return hasSession ? [] : ['together', 'run_now'];
-  // Open steps: it cannot be closed yet (the host refuses it at the click), so Looks good is not offered.
-  if (task.turn === 'review') return hasOpenSteps(task) ? [] : ['looks_good'];
-  // Waiting on its steps: they move it; the owner can still work on it.
-  if (task.group === 'steps') return workAction(task);
-  if (task.handTo) return ['hand_to', 'schedule', ...workAction(task)];
-  if (task.turn === 'agent_working' && task.group !== 'stale') return workAction(task);
-  if (task.turn === 'parked') return [];
-  if (task.delegate) {
-    // Scheduled: the Delegate line changes the schedule; run it now or work on it.
-    if (task.nextRunAt || task.schedule) return ['run_now', ...workAction(task)];
-    return ['run_now', 'schedule', ...workAction(task)];
+/** Nobody started it: the panel offers Start. An older host does not say where Now shows it. */
+const notStarted = (task: BoardTask): boolean => task.place === 'not_started' || (!task.place && task.status === 'planned' && task.turn === 'needs_you' && task.group !== 'asked' && task.group !== 'failed');
+
+/** What Approve does on the task, in a line. `bound`: how many decisions and notes are tied to it. */
+function approveEffect(task: BoardTask, viewer: string, now: number, bound: number): string {
+  if (repeats(task)) return `Approves this run. The routine goes on${task.nextRunAt ? `: ${nextRunText(task.nextRunAt, now, 'next run')}` : ''}.`;
+  const at = task.schedule?.at;
+  if (at) return `Clears the review. ${task.schedule?.by && task.schedule.by !== viewer ? `${agentName(task.schedule.by)} still checks back` : 'The task still comes back'} ${when(at, now)}.`;
+  if (bound > 0) return `Closes the task, and asks first which of the ${bound} decisions and notes tied to it stay valid.`;
+  return 'Closes the task as done. You can undo for 8 seconds.';
+}
+
+/** The panel's buttons for an open task. */
+export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolean } | null, viewer: string, now: number, bound = 0): PanelBar {
+  const agent = agentName(task.delegate);
+  const bar = (main: MainAction | null, effect: string, rest: Partial<PanelBar> = {}): PanelBar =>
+    ({ main, label: main ? MAIN_LABEL[main] : '', decide: false, gotIt: false, later: false, noDate: false, effect, ...rest });
+  if (own?.parked) return bar('bring_back', 'Puts it back into your Inbox.');
+  if (own) {
+    const { item } = own;
+    const asks = { gotIt: Boolean(item.waitId), later: true, noDate: true };
+    if (item.kind === 'do') return bar(item.waitId ? 'done' : null, item.sessionId || task.delegate ? `Tells ${agent} you did it, and ${task.delegate ? agent : 'the agent'} goes on. The task stays open.` : 'Clears the reminder. No agent is on this task, so it stays with you.', asks);
+    if (item.kind === 'review') return hasOpenSteps(task) ? bar(null, 'The review waits for its open steps.', asks) : bar('approve', approveEffect(task, viewer, now, bound), asks);
+    if (item.kind === 'stopped') return bar(item.waitId ? 'again' : null, `${agent} continues and is told what failed.`, { later: true });
+    if (item.kind === 'stalled') return bar('start', 'Opens the start window: the goal first, then who works on it.', { later: true });
+    return bar(null, 'Write your answer in the chat.', { ...asks, decide: Boolean(item.waitId) });
   }
-  return ['delegate_now', 'schedule', ...workAction(task)];
+  if (task.turn === 'parked') return bar('bring_back', 'Puts it back into your Inbox.');
+  if (notStarted(task)) return bar('start', 'Asks for the goal, then who works on it.');
+  if (task.place === 'nobody') return bar(null, 'Nobody is on it. Write in its chat or hand it over to go on.');
+  return bar(null, 'Nothing to do.');
 }
 
+/** What the message box next to an open task says, by what the task needs of the viewer. */
+export function messageHint(task: Pick<BoardTask, 'delegate'>, own: { item: InboxItem; parked: boolean } | null, spaceAgent?: string): string {
+  const agent = agentName(task.delegate ?? spaceAgent);
+  const kind = own && !own.parked ? own.item.kind : null;
+  if (kind === 'question') return `Answer ${agent}…`;
+  if (kind === 'review') return 'Ask for changes…';
+  if (kind === 'stopped') return `Tell ${agent} what to do differently…`;
+  if (kind === 'stalled') return `Write to start ${agent}…`;
+  return `Message ${agent}…`;
+}

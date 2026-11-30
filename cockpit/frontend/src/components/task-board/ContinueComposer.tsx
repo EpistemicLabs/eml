@@ -12,7 +12,7 @@ const LABEL: Record<ContinueHow, string> = { reopen: 'Send', follow_up: 'As foll
 const PRIMARY_LABEL: Record<ContinueHow, string> = { reopen: 'Send', follow_up: 'Start follow-up' };
 const SECONDARY_LABEL: Record<ContinueHow, string> = { reopen: 'Reopen & send', follow_up: 'As follow-up' };
 const PLACEHOLDER: Record<ContinueHow, string> = {
-  reopen: 'Continue… (reopens the task)',
+  reopen: 'Write to reopen it…',
   follow_up: 'What should the follow-up do? (starts a new task)',
 };
 

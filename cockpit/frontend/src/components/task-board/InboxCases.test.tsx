@@ -1,0 +1,288 @@
+// @vitest-environment jsdom
+// The cases of the Inbox, each button by what it really sends to the host.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router';
+
+import type { Board, BoardTask, InboxItem } from '@/lib/task-board';
+
+const live = vi.hoisted(() => ({ sessions: [] as unknown[] }));
+vi.mock('@/components/sidebar/useAllSessions', () => ({ useAllSessions: () => ({ sessions: live.sessions, queued: [], refresh: () => {} }) }));
+vi.mock('@/components/ui/session-chat', () => ({ SessionChat: ({ sessionId, placeholder }: { sessionId: string; placeholder?: string }) => <div data-testid="session-chat">{sessionId} {placeholder}</div> }));
+vi.mock('@/lib/queries', () => ({ useEngram: () => ({ data: undefined }) }));
+
+import { getDesks } from '@/stores/usePaneStore';
+import { resetTaskBoardPage } from '@/stores/useTaskBoardPageStore';
+import { setTaskView } from '@/stores/useTaskViewStore';
+
+import { TaskBoard } from './TaskBoard';
+
+const NOW = Date.now();
+const DAY = 24 * 3600_000;
+const CHECK = new Date(NOW + 2 * DAY).toISOString();
+const task = (patch: Partial<BoardTask> = {}): BoardTask => ({
+  id: 't', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'the-task', status: 'active', parentId: null, updatedAt: new Date(NOW).toISOString(),
+  turn: 'needs_you', group: 'asked', coverage: { ok: false, group: 'ask' }, urgency: 0, important: false, sessionIds: [], working: false, nextRunAt: null, hasSchedule: false, owner: 'lasse', delegate: 'atlas', goal: 'Done', ...patch,
+});
+const item = (kind: InboxItem['kind'], patch: Partial<InboxItem> = {}): InboxItem => ({ key: 'task:t@x', kind, space: 'main', title: 'the-task', text: 'What it asks', since: new Date(NOW - 60_000).toISOString(), taskId: 't', waitId: 'w1', ...patch });
+
+let posts: Array<{ url: string; body: Record<string, unknown> }>;
+let refuse: ((url: string, body: Record<string, unknown>) => Response | null) | null;
+const serve = (t: BoardTask, inbox: InboxItem[], snoozed: InboxItem[] = []) => {
+  const b: Board = { at: new Date(NOW).toISOString(), viewer: 'lasse', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }], projects: [], tasks: [t], inbox, snoozed, events: [], counts: { needsYou: 0, inbox: inbox.length } };
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/v1/tasks/board') return new Response(JSON.stringify(b));
+    if (url.startsWith('/api/v1/tasks/t/bound')) return new Response(JSON.stringify({ items: [{ id: 'd1', type: 'decision', title: 'fresh-every-day' }, { id: 'n1', type: 'note', title: 'report-format' }] }));
+    if (init?.method !== 'POST') return new Response('{}', { status: 404 });
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    posts.push({ url: url.replace('/api/v1/tasks/t/', ''), body });
+    return refuse?.(url, body) ?? new Response(JSON.stringify({ opId: 'op', state: 'pending', undoUntil: new Date(Date.now() + 8000).toISOString() }), { status: 202 });
+  }));
+  setTaskView('inbox');
+  render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TaskBoard /></QueryClientProvider></MemoryRouter>);
+};
+const open = async () => { fireEvent.click((await screen.findAllByText('What it asks'))[0]); return within(await screen.findByRole('region', { name: 'Task' })); };
+const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+const pick = (menu: string, entry: string | RegExp) => { click(menu); fireEvent.click(screen.getByRole('menuitem', { name: entry })); };
+const sent = async (url: string, body: object = {}) => { await waitFor(() => expect(posts.length).toBeGreaterThan(0)); expect(posts[0]).toMatchObject({ url, body: { spaceId: 'main', ...body } }); };
+const boundRefusal = (_url: string, body: Record<string, unknown>) => (body.keep ? null : new Response(JSON.stringify({ error: { code: 'bound_items', message: 'x', retry: false } }), { status: 409 }));
+
+beforeEach(() => { posts = []; refuse = null; live.sessions = []; resetTaskBoardPage(); document.documentElement.style.setProperty('--duration-toast', '5s'); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe('each main button, by what it sends', () => {
+  it('1 · a question has none: You decide names its ask, and its session\'s box says Answer', async () => {
+    live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }];
+    serve(task({ sessionIds: ['s1'] }), [item('question', { sessionId: 's1' })]);
+    const panel = await open();
+    expect(panel.queryByRole('button', { name: /Approve|I did it|Try again|Start/ })).toBeNull();
+    expect(screen.getByTestId('session-chat').textContent).toBe('s1 Answer Atlas…');
+    click('You decide');
+    await sent('tell', { how: 'decide', waitId: 'w1' });
+  });
+
+  it('2 · a question whose session is gone: writing starts one', async () => {
+    serve(task(), [item('question')]);
+    await open();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Answer Atlas…' }), { target: { value: 'Keep it' } });
+    click('Send');
+    await sent('tell', { how: 'message', message: 'Keep it' });
+    await waitFor(() => expect((screen.getByRole('textbox', { name: 'Answer Atlas…' }) as HTMLTextAreaElement).value).toBe(''));
+  });
+
+  it('a message the host could not pass on stays in the box', async () => {
+    refuse = () => new Response(JSON.stringify({ error: { code: 'not_delivered', message: 'The agent could not be told.', retry: true } }), { status: 503 });
+    serve(task(), [item('question')]);
+    await open();
+    const box = screen.getByRole('textbox', { name: 'Answer Atlas…' }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'Keep it' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(await screen.findByText('The agent could not be told.')).toBeTruthy();
+    expect(box.value).toBe('Keep it');
+  });
+
+  it('3, 4 · your move: I did it marks that step done', async () => {
+    serve(task(), [item('do')]);
+    await open();
+    click('I did it');
+    await sent('done', { waitId: 'w1' });
+  });
+
+  it('5, 8 · a result with nothing coming: Approve closes, with Undo', async () => {
+    serve(task({ turn: 'review', group: undefined }), [item('review')]);
+    await open();
+    click('Approve');
+    await sent('approve');
+    expect(posts[0].body).not.toHaveProperty('keep');
+    expect(await screen.findByRole('button', { name: 'Undo' })).toBeTruthy();
+  });
+
+  it('6 · a result with a check coming: the same Approve, and the line says the check stays', async () => {
+    serve(task({ turn: 'review', group: undefined, hasSchedule: true, schedule: { at: CHECK, by: 'atlas' } }), [item('review')]);
+    const panel = await open();
+    expect(panel.getByText(/^Clears the review\. Atlas still checks back/)).toBeTruthy();
+    click('Approve');
+    await sent('approve');
+    expect(await screen.findByText(/^Approved\. The check .* stays\.$/)).toBeTruthy();
+  });
+
+  it('7 · a routine\'s run: Approve approves the run; pause and end sit at its next look', async () => {
+    serve(task({ turn: 'review', group: undefined, hasSchedule: true, nextRunAt: CHECK, schedule: { crons: ['0 8 * * *'] } }), [item('review')]);
+    await open();
+    click('Approve');
+    await sent('approve');
+    posts = [];
+    pick('Change next look', 'Pause');
+    await sent('pause-schedule');
+    posts = [];
+    await waitFor(() => { click('Change next look'); expect((screen.getByRole('menuitem', { name: 'End routine and close' }) as HTMLButtonElement).disabled).toBe(false); });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'End routine and close' }));
+    await sent('end-schedule');
+  });
+
+  it.each([['Approve', 'approve'], ['Close as done', 'review'], ['Not needed', 'close']])('9 · %s on a task with decisions tied to it asks which stay, and closes with the answer', async (name, url) => {
+    refuse = boundRefusal;
+    serve(task({ turn: 'review', group: undefined }), [item('review')]);
+    const panel = await open();
+    expect(await panel.findByText(/asks first which of the 2 decisions and notes/)).toBeTruthy();
+    if (name === 'Approve') click('Approve'); else pick('More task actions', name);
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Report format/ }));
+    click('Close task');
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toMatchObject({ url, body: { keep: ['d1'], asked: ['d1', 'n1'] } });
+  });
+
+  it('9 · Cancel closes nothing', async () => {
+    refuse = boundRefusal;
+    serve(task({ turn: 'review', group: undefined }), [item('review')]);
+    await open();
+    click('Approve');
+    await screen.findByRole('checkbox', { name: /Fresh every day/ });
+    click('Cancel');
+    expect(posts).toHaveLength(1);
+  });
+
+  it('14 · a stopped agent: Try again', async () => {
+    serve(task({ group: 'failed' }), [item('stopped')]);
+    await open();
+    click('Try again');
+    await sent('tell', { how: 'again', waitId: 'w1' });
+  });
+
+  it('15 · a stalled step: Start asks for the goal and hands it over; Later puts it off', async () => {
+    serve(task({ group: 'nobody', delegate: undefined, goal: undefined }), [item('stalled', { key: 'stall:t@x', waitId: undefined })]);
+    await open();
+    pick('Later', /^Next Monday/);
+    await sent('snooze', { key: 'stall:t@x' });
+    posts = [];
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(false));
+    click('Start');
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Goal' }), { target: { value: 'Listed' } });
+    click('Delegate to Atlas');
+    await sent('hand-over', { mode: 'now', delegate: 'atlas', goal: 'Listed' });
+  });
+
+  it('17 · with two asks on it, the panel acts on the row that was opened', async () => {
+    serve(task(), [item('question', { key: 'k2', waitId: 'w2', text: 'Another ask' }), item('do')]);
+    await open();
+    click('I did it');
+    await sent('done', { waitId: 'w1' });
+  });
+
+  it('18 · a task nobody started: Start, and Take it makes it yours', async () => {
+    serve(task({ status: 'planned', place: 'not_started', group: 'nobody', owner: undefined, delegate: undefined, goal: undefined }), []);
+    setTaskView('now');
+    const column = await screen.findByRole('region', { name: 'Not started' });
+    fireEvent.click(within(column).getByText('The task'));
+    const panel = within(await screen.findByRole('region', { name: 'Task' }));
+    expect(panel.getByRole('button', { name: 'Start' })).toBeTruthy();
+    click('Take it');
+    await sent('take');
+  });
+
+  it('19 · a parked row opens its task: Bring back', async () => {
+    serve(task({ turn: 'parked', group: undefined }), [], [item('question', { until: 'open' })]);
+    fireEvent.click(within((await screen.findByText('Parked · 1')).parentElement!).getByRole('button', { name: 'Show' }));
+    fireEvent.click(await screen.findByRole('button', { name: /no date/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Bring back' }));
+    await sent('snooze', { until: 'now', waitId: 'w1' });
+  });
+
+  it.each([10, 11, 12, 16])('%i · what waits on others has no row and no button', async (n) => {
+    const patch: Partial<BoardTask> = n === 16 ? { turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'outside:Kevin', kind: 'outside' } }
+      : n === 11 ? { turn: 'agent_scheduled', group: 'mission', hasSchedule: true, nextRunAt: CHECK, schedule: { at: CHECK, by: 'atlas' } }
+        : { turn: 'agent_scheduled', group: 'steps', steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working' }] } };
+    serve(task(patch), []);
+    setTaskView('now');
+    fireEvent.click(await screen.findByText('The task'));
+    const bar = within(await screen.findByRole('group', { name: 'What to do' }));
+    expect(bar.queryAllByRole('button')).toEqual([]);
+    expect(bar.getByText('Nothing to do.')).toBeTruthy();
+  });
+});
+
+describe('the quiet buttons', () => {
+  it.each(['question', 'review', 'do'] as const)('Got it on a %s takes that ask off', async (kind) => {
+    serve(task(), [item(kind)]);
+    await open();
+    click('Got it');
+    await sent('got-it', { waitId: 'w1' });
+  });
+
+  it.each(['stopped', 'stalled'] as const)('a %s has no Got it and no Later without a date', async (kind) => {
+    serve(task(), [item(kind)]);
+    await open();
+    expect(screen.queryByRole('button', { name: 'Got it' })).toBeNull();
+    click('Later');
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual([expect.stringMatching(/^Tomorrow: /), expect.stringMatching(/^Next Monday: /), 'Pick a date…']);
+  });
+
+  it('Later: tomorrow, no date, or a date picked', async () => {
+    serve(task(), [item('review')]);
+    await open();
+    pick('Later', /^Tomorrow/);
+    await sent('snooze', { key: 'task:t@x', waitId: 'w1' });
+    posts = [];
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Got it' }) as HTMLButtonElement).disabled).toBe(false));
+    pick('Later', 'No date');
+    await sent('snooze', { until: 'open' });
+    posts = [];
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Got it' }) as HTMLButtonElement).disabled).toBe(false));
+    pick('Later', 'Pick a date…');
+    const form = within(screen.getByRole('group', { name: 'Later: pick a date' }));
+    fireEvent.change(form.getByLabelText('Date'), { target: { value: '2020-01-01' } });
+    expect((form.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(form.getByLabelText('Date'), { target: { value: '2099-01-01' } });
+    fireEvent.click(form.getByRole('button', { name: 'Save' }));
+    await sent('snooze');
+    expect(String(posts[0].body.until)).toMatch(/^(2098-12-31|2099-01-0[12])T/);
+  });
+
+  it('a click while the first one is under way sends nothing twice', async () => {
+    serve(task(), [item('do')]);
+    await open();
+    const button = screen.getByRole('button', { name: 'I did it' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await sent('done');
+    expect(posts).toHaveLength(1);
+  });
+
+  it('a next look is looked at now, moved, removed, or set where there is none', async () => {
+    serve(task({ hasSchedule: true, nextRunAt: CHECK, schedule: { at: CHECK, by: 'atlas' } }), [item('question')]);
+    await open();
+    for (const [entry, url] of [['Look now', 'run-now'], [/^Tomorrow/, 'reschedule-wake'], ['No more looks', 'remove-wake']] as const) {
+      posts = [];
+      await waitFor(() => { if (!screen.queryByRole('menu')) click('Change next look'); expect((screen.getByRole('menuitem', { name: entry }) as HTMLButtonElement).disabled).toBe(false); });
+      fireEvent.click(screen.getByRole('menuitem', { name: entry }));
+      await sent(url);
+    }
+    cleanup();
+    resetTaskBoardPage();
+    posts = [];
+    serve(task(), [item('question')]);
+    await open();
+    pick('Change next look', /^Next Monday/);
+    await sent('set-wake');
+  });
+
+  it('Open on desk shows the same session in a pane, and Bring back here takes it off again', async () => {
+    live.sessions = [{ id: 's-desk', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }];
+    serve(task({ sessionIds: ['s-desk'] }), [item('question', { sessionId: 's-desk' })]);
+    await open();
+    const panes = () => getDesks().flatMap((d) => d.panes).filter((p) => p.sessionId === 's-desk');
+    pick('More task actions', 'Open on desk');
+    await waitFor(() => expect(panes()).toHaveLength(1));
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Bring back here' }))[0]);
+    await waitFor(() => expect(panes()).toHaveLength(0));
+    expect(posts).toEqual([]);
+  });
+
+  it('Not needed on a routine ends its schedule with it', async () => {
+    serve(task({ hasSchedule: true, schedule: { crons: ['0 8 * * *'] } }), [item('question')]);
+    await open();
+    pick('More task actions', 'Not needed');
+    await sent('close', { endSchedule: true });
+  });
+});

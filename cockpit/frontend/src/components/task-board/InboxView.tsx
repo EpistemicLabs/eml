@@ -1,15 +1,15 @@
 // Inbox: only what is the viewer's turn — questions, results to review, steps that are theirs to take
 // ("Your move") and agents that stopped. An item clears itself when its session is answered, the result
-// reviewed, the step marked done or the task closed. Under an item, the task's wake-up: the owner's move
+// reviewed, the step marked done or the task closed. A row has no buttons: it opens its task, whose panel has them. Under an item, the task's wake-up: the owner's move
 // and the agent's check-back stand side by side.
 import { Clock } from 'lucide-react';
 
 import type { AllSession } from '@/components/sidebar/allSessions';
 import { projectNameOf } from '@/lib/open-task';
-import { askDueLabel, type Board, type BoardTask, checkBackText, fyi, hasOpenSteps, type InboxItem, looksGoodLabel, originName, repeats, readable, taskName, when } from '@/lib/task-board';
+import { askDueLabel, type Board, type BoardTask, checkBackText, fyi, type InboxItem, originName, readable, taskName, when } from '@/lib/task-board';
 import { dayNumber, formatInZone, userTimeZone } from '@/lib/time-zone';
 import { cn } from '@/lib/utils';
-import { Chip, FOCUS, LABEL, MINI } from '@/shared/view/ui';
+import { Chip, FOCUS, LABEL } from '@/shared/view/ui';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
 import { setFold, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 
@@ -26,20 +26,14 @@ export interface UnreadProps {
   onMarkAllRead: () => void;
 }
 
-export type InboxAction =
-  /** Park the item's wait (on every device): until tomorrow or Monday 09:00, open-ended, or bring it back now. */
-  | { kind: 'snooze'; item: InboxItem; until: 'tomorrow' | 'monday' | 'open' | 'now' }
-  | { kind: 'review'; item: InboxItem }
-  /** The viewer did the step a do item asks for: acts at once, the task's agent is woken. */
-  | { kind: 'done'; item: InboxItem }
-  /** The viewer saw a review or a question: the ask goes, the task stays open, nobody is woken. Acts at once. */
-  | { kind: 'got_it'; item: InboxItem };
-
 /** A wait's time that can be read; a wait may carry none, or a text that is no date. */
 const isDated = (iso: string) => Number.isFinite(Date.parse(iso));
 
 /** The items as the list shows them: the host's order, those without a readable time last, so that heading appears once. */
 const datedFirst = (items: InboxItem[]) => [...items.filter((i) => isDated(i.since)), ...items.filter((i) => !isDated(i.since))];
+
+/** A row of the FYI and Parked folds: it opens its task. */
+const FOLD_ROW = 'flex w-full items-baseline gap-2.5 border-t border-border px-3 py-2 text-left text-ui text-muted-foreground hover:bg-muted';
 
 /** A row's key: two waits of one task without a time share the item's key. */
 const rowKey = (item: InboxItem) => `${item.key}:${item.waitId ?? ''}`;
@@ -62,15 +56,15 @@ const KIND: Record<InboxItem['kind'], { label: string; hue: 'you' | 'review' | '
 /** A kind this build does not know (a newer host) reads as a question: it is the viewer's turn either way. */
 const kindOf = (item: InboxItem) => KIND[item.kind] ?? KIND.question;
 
-export function InboxView({ board, now, compact, currentTaskId, unread, onOpen, onAction }: {
+export function InboxView({ board, now, compact, currentTaskId, unread, onOpen, onOpenTask }: {
   board: Board;
   now: number;
-  /** The list sits next to an open task (split): actions wrap under the text, as they do whenever the list is narrow. */
+  /** The list sits next to an open task (split): a row's text is cut after two lines. */
   compact: boolean;
   currentTaskId: string | null;
   unread: UnreadProps;
   onOpen: (item: InboxItem) => void;
-  onAction: (action: InboxAction) => void;
+  onOpenTask: (task: BoardTask) => void;
 }) {
   // Kept outside the page: leaving for a desk and coming back finds the folds as they were.
   const { fyi: showFyi, snoozed: showSnoozed } = useTaskBoardPage().folds;
@@ -80,8 +74,7 @@ export function InboxView({ board, now, compact, currentTaskId, unread, onOpen, 
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      {/* A container: a row's actions sit beside its text only where the list itself is wide enough. */}
-      <div className="@container flex flex-col overflow-hidden rounded-xl border border-border bg-card">
+      <div className="flex flex-col overflow-hidden rounded-xl border border-border bg-card">
         {board.inbox.length === 0 && (
           <div className="m-3 rounded-xl border border-dashed border-border p-3 text-ui text-muted-foreground">
             <b className="block text-heading font-semibold text-foreground">Nothing needs you</b>
@@ -98,24 +91,23 @@ export function InboxView({ board, now, compact, currentTaskId, unread, onOpen, 
           return (
             <div key={rowKey(item)}>
               {showHead && <div className={cn(LABEL, 'bg-muted px-3 py-2')}>{head}</div>}
-              <Item item={item} task={task} project={task ? projectNameOf(board, task) : ''} from={task ? originName(task, board) : null} viewer={board.viewer} now={now} compact={compact} current={!!item.taskId && item.taskId === currentTaskId} onOpen={onOpen} onAction={onAction} />
+              <Item item={item} task={task} project={task ? projectNameOf(board, task) : ''} from={task ? originName(task, board) : null} viewer={board.viewer} now={now} compact={compact} current={!!item.taskId && item.taskId === currentTaskId} onOpen={onOpen} />
             </div>
           );
         })}
         <Fold label={`FYI · ${results.length} result${results.length === 1 ? '' : 's'}, nothing to do`} open={showFyi} onToggle={() => setFold('fyi', !showFyi)} />
         {showFyi && results.map((t) => (
-          <div key={t.id} className="flex items-baseline gap-2.5 border-t border-border px-3 py-2 text-ui text-muted-foreground">
+          <button key={t.id} type="button" onClick={() => onOpenTask(t)} className={cn(FOLD_ROW, FOCUS)}>
             <time className="w-16 shrink-0 tabular-nums text-caption">{when(t.updatedAt, now)}</time>
             <span><b className="font-medium text-foreground">{taskName(t)}</b> · done by {t.delegate}</span>
-          </div>
+          </button>
         ))}
         {board.snoozed.length > 0 && <Fold label={`Parked · ${board.snoozed.length}`} open={showSnoozed} onToggle={() => setFold('snoozed', !showSnoozed)} />}
         {showSnoozed && board.snoozed.map((item) => (
-          <div key={rowKey(item)} className="flex flex-wrap items-baseline gap-2.5 border-t border-border px-3 py-2 text-ui text-muted-foreground">
+          <button key={rowKey(item)} type="button" onClick={() => onOpen(item)} className={cn(FOLD_ROW, FOCUS)}>
             <span className="w-24 shrink-0 tabular-nums text-caption">{item.until === 'open' ? 'no date' : `back ${when(item.until, now)}`}</span>
             <b className="min-w-0 flex-1 font-medium text-foreground">{readable(item.title)}</b>
-            <button type="button" className={MINI} onClick={() => onAction({ kind: 'snooze', item, until: 'now' })}>Bring back now</button>
-          </div>
+          </button>
         ))}
         <UnreadFold sessions={unread.sessions} board={board} spaces={unread.spaces} now={now} open={unread.open} compact={compact} onToggle={unread.onToggle} onOpen={unread.onOpen} onMarkAllRead={unread.onMarkAllRead} />
       </div>
@@ -123,15 +115,14 @@ export function InboxView({ board, now, compact, currentTaskId, unread, onOpen, 
   );
 }
 
-function Item({ item, task, project, from, viewer, now, compact, current, onOpen, onAction }: {
+function Item({ item, task, project, from, viewer, now, compact, current, onOpen }: {
   item: InboxItem; task: BoardTask | undefined; project: string; from: string | null; viewer: string; now: number; compact: boolean; current: boolean;
-  onOpen: (item: InboxItem) => void; onAction: (action: InboxAction) => void;
+  onOpen: (item: InboxItem) => void;
 }) {
   const kind = kindOf(item);
   const due = item.due ? askDueLabel(item.due, now) : null;
   return (
-    // Actions wrap under the text when the list sits next to an open task or is narrow (a phone, a small window).
-    <div className={cn('grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 border-t border-border px-3 py-3 hover:bg-muted', !compact && '@3xl:grid-cols-[auto_minmax(0,1fr)_auto]', current && 'border-l-2 border-l-mark bg-mark/10')}>
+    <div className={cn('grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 border-t border-border px-3 py-3 hover:bg-muted', current && 'border-l-2 border-l-mark bg-mark/10')}>
       <span aria-hidden className="mt-1.5 size-2 rounded-full bg-mark" />
       <button type="button" onClick={() => onOpen(item)} className={cn('flex min-w-0 flex-col gap-1 text-left', FOCUS)}>
         <span className="text-heading font-semibold">{readable(item.title)}</span>
@@ -151,25 +142,6 @@ function Item({ item, task, project, from, viewer, now, compact, current, onOpen
           </span>
         )}
       </button>
-      <span className={cn('col-start-2 flex flex-wrap justify-start gap-1.5', !compact && '@3xl:col-start-auto @3xl:self-center @3xl:justify-end')}>
-        {item.kind === 'do' && item.waitId && <button type="button" className={MINI} title="You did it: the agent is told and goes on." onClick={() => onAction({ kind: 'done', item })}>Done</button>}
-        {item.kind === 'do' && <button type="button" className={MINI} onClick={() => onOpen(item)}>Open chat</button>}
-        {item.kind === 'review' && !hasOpenSteps(task) && <button type="button" className={MINI} title={reviewTitle(item, task)} onClick={() => onAction({ kind: 'review', item })}>{looksGoodLabel(item, viewer)}</button>}
-        {(item.kind === 'review' || item.kind === 'question') && item.waitId && <button type="button" className={MINI} title="You saw it: the ask goes, the task stays open." onClick={() => onAction({ kind: 'got_it', item })}>Got it</button>}
-        {/* A stalled step is derived from the step itself: it clears once the step moves, so there is nothing to park. */}
-        {item.kind === 'stalled' ? <button type="button" className={MINI} onClick={() => onOpen(item)}>Open step</button> : <>
-          <button type="button" className={MINI} onClick={() => onAction({ kind: 'snooze', item, until: 'tomorrow' })}>Park until tomorrow</button>
-          <button type="button" className={MINI} onClick={() => onAction({ kind: 'snooze', item, until: 'monday' })}>Park until Monday</button>
-          <button type="button" className={MINI} onClick={() => onAction({ kind: 'snooze', item, until: 'open' })}>Park, no date</button>
-        </>}
-      </span>
     </div>
   );
-}
-
-/** What Looks good does, as its tooltip: approve one run of a routine, else close the task. */
-function reviewTitle(item: InboxItem, task: BoardTask | undefined): string | undefined {
-  // An older host does not say whether the task repeats: its schedule on the board does.
-  const routine = item.repeating || (!item.checkBack && task !== undefined && repeats(task));
-  return routine ? 'Approves this run. The task stays open until its schedule ends.' : undefined;
 }

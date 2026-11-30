@@ -9,7 +9,7 @@ import { useAllSessions } from '@/components/sidebar/useAllSessions';
 import type { ProjectsBySpace } from '@/hooks/useProjectsState';
 import { projectIdOfBrain } from '@/lib/project-lead';
 import { markSessionRead, restoreSessionRead } from '@/lib/session-actions';
-import { agentName, type Board, type BoardTask, type InboxItem, changeRecord, closeTask, closedAsTask, type ContinueHow, continueTask, endSchedule, followUpTask, gotIt, markDone, removeWake, repeats, rescheduleWake, reopenTask, type CommandAnswer, handOver, type HandOverInput, type HandOverMode, pauseSchedule, removeTime, resumeSchedule, reviewDone, runNow, type ScheduleAction, scheduleDone, snooze, snoozeTimes, takeOver, takeOverDone, taskName, undo, useTaskBoard } from '@/lib/task-board';
+import { addStep, agentName, approve, type Board, type BoardTask, type InboxItem, type Keep, changeRecord, closeTask, closedAsTask, type ContinueHow, continueTask, endSchedule, followUpTask, gotIt, markDone, removeWake, repeats, rescheduleWake, setWake, reopenTask, type CommandAnswer, handOver, type HandOverInput, type HandOverMode, pauseSchedule, removeTime, resumeSchedule, reviewDone, runNow, type ScheduleAction, scheduleDone, snooze, takeTask, taskName, tell, type Telling, undo, useTaskBoard, when } from '@/lib/task-board';
 import { durationMs } from '@/lib/time';
 import { useTimeZone } from '@/lib/time-zone';
 import { answerTime, readBefore, unreadAnswers, unreadFoldOpen } from '@/lib/unread-answers';
@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils';
 import { nextRuns, type WorkingRow, workingNow } from '@/lib/working-now';
 import { Sheet } from '@/shared/view/ui/Sheet';
 import { Toast, type ToastMessage } from '@/shared/view/ui/Toast';
-import { addPaneToDesk, addWorkerPane, ensureDeskBySlug, getActiveSpaceId, removePane, useDesks } from '@/stores/usePaneStore';
+import { addPaneToDesk, addWorkerPane, ensureDeskBySlug, getActiveDesk, getActiveSpaceId, removePane, useDesks } from '@/stores/usePaneStore';
 import { paneSpaceKey, switchSpace, useSpaces } from '@/stores/useSpaceStore';
 import { openItemIn, type OpenItem, setFold, setOpenItem, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 import { clearTaskPanelRequest, getTaskView, setTaskView, taskPanelRequestTask, useTaskPanelRequest, useTaskView, type TaskView } from '@/stores/useTaskViewStore';
@@ -25,8 +25,10 @@ import { useTurnStore } from '@/stores/useTurnStateStore';
 import { useCompactLayout } from '@/hooks/useCompactLayout';
 import { BUTTON, FOCUS, LABEL, PRIMARY } from '@/shared/view/ui';
 
-import { InboxView, type InboxAction, type UnreadProps } from './InboxView';
+import type { BarAction } from './ActionBar';
+import { InboxView, type UnreadProps } from './InboxView';
 import { HandOverDialog } from './HandOverDialog';
+import { KeepDialog } from './KeepDialog';
 import { NowBoard } from './NowBoard';
 import { PlanView } from './PlanView';
 import { SessionPanel } from './SessionPanel';
@@ -44,6 +46,8 @@ const FOLLOW_UP_WAIT_MS = 60_000;
 const UNREAD_UNDO_MS = 8_000;
 /** Open something in the view that is shown now; it stays open when the board is left and shown again. */
 const setOpen = (item: OpenItem | null) => setOpenItem(item, getTaskView());
+/** The chat of a task just opened needs a moment before its input is there. */
+const REPLY_FOCUS_MS = 100;
 /** A row read here is hidden by its answer: a newer answer of the same session shows again. */
 const readKey = (session: AllSession) => `${session.id}@${answerTime(session)}`;
 
@@ -88,11 +92,11 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
   const say = useCallback((text: string, action?: ToastMessage['action'], until?: string) => setToast({ id: crypto.randomUUID(), text, action, until, ms: durationMs('--duration-toast') }), []);
 
   const closePanel = useCallback(() => setOpen(null), []);
-  const openTask = useCallback((t: BoardTask, sessionId?: string) => {
+  const openTask = useCallback((t: BoardTask, sessionId?: string, ask?: string) => {
     // The task's journal and chat load from its own space.
     const space = spaces.find((s) => s.id === t.spaceId);
     if (space && paneSpaceKey(space) !== getActiveSpaceId()) switchSpace(space);
-    setOpen({ taskId: t.id, ...(sessionId ? { sessionId } : {}) });
+    setOpen({ taskId: t.id, ...(sessionId ? { sessionId } : {}), ...(ask ? { ask } : {}) });
   }, [spaces]);
 
   // ⌘K asked for a task's panel (a closed one): open it once the board has it.
@@ -124,9 +128,17 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
     }, answer.undoUntil);
   }, [refetch, say]);
 
-  /** Looks good: closes the task (a wake-up ends with it), or on a task with repeating times approves that run only. */
-  const review = useCallback(async (t: BoardTask, closed: string) => answered(await reviewDone(t), repeats(t) ? 'Run approved. The task stays open.' : closed), [answered]);
-  const endTaskSchedule = useCallback(async (t: BoardTask) => answered(await endSchedule(t), 'Schedule ended, task closed.'), [answered]);
+  // A close that is asked first which decisions and notes tied to the task stay valid.
+  const [keeping, setKeeping] = useState<{ taskId: string; close: (kept: Keep) => Promise<CommandAnswer>; done: string } | null>(null);
+  /** A close: the host refuses one with something tied to the task, and then the sheet asks and closes with the answer. */
+  const closing = useCallback(async (t: BoardTask, close: (kept?: Keep) => Promise<CommandAnswer>, done: string) => {
+    const answer = await close();
+    if (!answer.ok && answer.code === 'bound_items') { setKeeping({ taskId: t.id, close, done }); return; }
+    answered(answer, done);
+  }, [answered]);
+  const endTaskSchedule = useCallback((t: BoardTask) => closing(t, (k) => endSchedule(t, k), 'Schedule ended, task closed.'), [closing]);
+  const closeDone = useCallback((t: BoardTask) => (repeats(t) ? endTaskSchedule(t) : closing(t, (k) => reviewDone(t, k), 'Closed as done.')), [closing, endTaskSchedule]);
+  const drop = useCallback((t: BoardTask) => closing(t, (k) => closeTask(t, { ...k, ...(repeats(t) ? { endSchedule: true } : {}) }), 'Closed: not needed.'), [closing]);
 
   /**
    * The schedule's controls and the settings this cockpit keeps for the task: they apply at once and cannot be undone,
@@ -138,6 +150,7 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
         : action.kind === 'run_now' ? await runNow(t)
           : action.kind === 'remove_time' ? await removeTime(t, action.cron)
             : action.kind === 'remove_wake' ? await removeWake(t)
+              : action.kind === 'set_wake' ? await setWake(t, action.at)
               : action.kind === 'reschedule_wake' ? await rescheduleWake(t, action.at)
                 : await changeRecord(t, action.change);
     void refetch();
@@ -198,34 +211,41 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
   }, [answered, spaces, sessions]);
 
   // Parking puts the snooze on the task's wait in the brain, so it holds on every device and for every member.
-  const park = useCallback(async (item: InboxItem, when: 'tomorrow' | 'monday' | 'open' | 'now') => {
-    const times = snoozeTimes(Date.now());
-    const until = when === 'tomorrow' ? times.tomorrow : when === 'monday' ? times.monday : when;
-    const said = when === 'tomorrow' ? 'Parked until tomorrow 09:00.' : when === 'monday' ? 'Parked until Monday 09:00.' : when === 'open' ? 'Parked with no date: bring it back from the Inbox\'s Parked fold.' : 'Brought back.';
+  const park = useCallback(async (item: InboxItem, until: string) => {
+    const said = until === 'open' ? 'Parked with no date: bring it back from the Inbox\'s Parked fold.' : until === 'now' ? 'Brought back.' : `Parked until ${when(until, Date.now())}.`;
     answered(await snooze(item, until), said);
   }, [answered]);
 
-  const onInboxAction = useCallback(async (a: InboxAction) => {
-    if (a.kind === 'review') {
-      const t = a.item.taskId ? byId.get(a.item.taskId) : undefined;
-      if (t) await review(t, 'Closed as reviewed.');
-    } else if (a.kind === 'done') {
-      // Done acts at once, without an undo window: the agent is woken with it.
-      const answer = await markDone(a.item);
-      void refetch();
-      const t = a.item.taskId ? byId.get(a.item.taskId) : undefined;
-      const by = a.item.checkBack?.by && a.item.checkBack.by !== board?.viewer ? a.item.checkBack.by : undefined;
-      const agent = t?.delegate ?? by;
-      say(answer.ok ? `Marked done: ${agent ? agentName(agent) : 'the agent'} is told.` : answer.message);
-    } else if (a.kind === 'got_it') {
-      // Got it acts at once: the ask goes, the task stays open and falls back to where it stands.
-      const answer = await gotIt(a.item);
-      void refetch();
-      say(answer.ok ? 'Got it: the ask is off, the task stays open.' : answer.message);
-    } else {
-      await park(a.item, a.until);
-    }
-  }, [review, park, byId, refetch, say, board?.viewer]);
+  /** What acts at once and has no Undo: the answer said, a refusal in the host's words. True once done. */
+  const atOnce = useCallback((answer: CommandAnswer, done: string) => {
+    void refetch();
+    say(answer.ok ? done : answer.message);
+    return answer.ok;
+  }, [refetch, say]);
+
+  const tellAgent = useCallback(async (t: BoardTask, telling: Telling) => {
+    const agent = agentName(t.delegate ?? board?.spaces.find((s) => s.id === t.spaceId)?.agents[0]);
+    const done = telling.how === 'decide' ? `${agent} is told to decide and goes on.` : telling.how === 'again' ? `${agent} tries again.` : `Sent: ${agent} starts with it.`;
+    return atOnce(await tell(t, telling), done);
+  }, [atOnce, board?.spaces]);
+
+  /** The panel's bar, on the viewer's own ask. After what takes a row out of the Inbox, the panel stays on the task. */
+  const onBar = useCallback(async (t: BoardTask, action: BarAction, item: InboxItem | null) => {
+    if (action.kind === 'start') setDialog({ taskId: t.id, mode: 'now' });
+    else if (action.kind === 'approve') {
+      const check = t.schedule?.at;
+      await closing(t, (k) => approve(t, k), repeats(t) ? 'Run approved. The task stays open.' : check ? `Approved. The check ${when(check, Date.now())} stays.` : 'Approved: closed as done.');
+    } else if (action.kind === 'bring_back') {
+      await park(item ?? { key: `task:${t.id}@`, kind: 'question', space: t.spaceId, title: t.title, text: '', since: '', taskId: t.id }, 'now');
+    } else if (!item) return;
+    else if (action.kind === 'later') await park(item, action.until);
+    else if (action.kind === 'got_it') atOnce(await gotIt(item), 'Got it: out of your Inbox, the task stays open.');
+    else if (action.kind === 'done') {
+      const by = item.checkBack?.by && item.checkBack.by !== board?.viewer ? item.checkBack.by : undefined;
+      const agent = t.delegate ?? by;
+      atOnce(await markDone(item), item.sessionId || t.delegate ? `Done: ${agent ? agentName(agent) : 'the agent'} is told.` : 'Done: the reminder is off.');
+    } else await tellAgent(t, { how: action.kind, waitId: item.waitId ?? '' });
+  }, [closing, park, atOnce, tellAgent, board?.viewer]);
 
   const unreadSessions = useMemo(
     () => (board && sessions ? unreadAnswers(sessions, board, turns, now).filter((s) => !readHere.has(readKey(s))) : []),
@@ -282,6 +302,14 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
     );
   }
 
+  const openItem = (item: InboxItem) => {
+    const t = item.taskId ? byId.get(item.taskId) : undefined;
+    if (!t) return;
+    openTask(t, item.sessionId, item.waitId);
+    // A question is answered in the chat, so the cursor is there. Not on a phone, where the keyboard would cover it.
+    if ((item.kind === 'question') && !item.until && !compact) window.setTimeout(focusReply, REPLY_FOCUS_MS);
+  };
+  const keepTask = keeping ? byId.get(keeping.taskId) : undefined;
   const split = view === 'inbox' && Boolean(task || sessionOnly);
   const unread: UnreadProps = {
     sessions: unreadSessions,
@@ -304,27 +332,28 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
       sessions={sessions ?? []}
       spaces={spaces}
       sessionId={open?.sessionId}
+      ask={open?.ask}
       onOpenTask={(t) => openTask(t)}
       onHandOver={(t, mode) => setDialog({ taskId: t.id, mode })}
-      onTakeOver={async (t) => {
-        const answer = await takeOver(t);
-        // Its session was put away since the board looked: the dialog starts one in a desk instead.
-        if (!answer.ok && answer.code === 'no_session') { setDialog({ taskId: t.id, mode: 'together' }); return false; }
-        answered(answer, takeOverDone(t.delegate));
-        return answer.ok;
+      onBar={onBar}
+      onTell={tellAgent}
+      onTake={async (t) => { atOnce(await takeTask(t), 'It is yours now.'); }}
+      onAddStep={async (t, title) => atOnce(await addStep(t, title), `Step added: ${title}`)}
+      desk={{
+        nameOf: (id) => desks.find((d) => d.panes.some((p) => p.sessionId === id))?.name ?? null,
+        open: (session) => {
+          const desk = getActiveDesk();
+          const pane = addPaneToDesk(desk.id, { sessionId: session.id, projectId: session.__projectId ?? null, paneView: 'chat' });
+          say(`The chat is on desk ${desk.name} too.`, { label: 'Undo', run: () => removePane(pane) });
+        },
+        back: (id) => { for (const d of desks) for (const p of d.panes) if (p.sessionId === id) removePane(p.id); say('The chat is back next to the task.'); },
       }}
-      onReview={(t) => void review(t, 'Closed as done.')}
+      onCloseDone={(t) => void closeDone(t)}
       onEndSchedule={(t) => void endTaskSchedule(t)}
       onSchedule={scheduleAct}
-      onDrop={async (t) => answered(await closeTask(t), 'Closed: not needed.')}
+      onDrop={(t) => void drop(t)}
       onReopen={async (t, reason) => answered(await reopenTask(t, reason), 'Reopened: active again, nothing started. Hand it over when an agent should go on.')}
       onContinue={continueFrom}
-      onPark={async (t, until) => {
-        // The Inbox item of the wait the panel shows; a wait the Inbox does not list (someone outside) by the task alone.
-        const item = board.inbox.find((i) => i.taskId === t.id && i.space === t.spaceId && i.sessionId === t.waitingOn?.session_id && i.text === (t.waitingOn?.why ?? '') && i.since === (t.waitingOn?.since ?? ''))
-          ?? { key: `task:${t.id}@${t.waitingOn?.since ?? ''}`, kind: 'question' as const, space: t.spaceId, title: t.title, text: '', since: '', taskId: t.id };
-        await park(item, until);
-      }}
       onClose={closePanel}
     />
   ) : sessionOnly ? (
@@ -346,7 +375,7 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
           <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-1 gap-4 lg:grid-cols-(--grid-inbox-working-split) lg:gap-(--gap-shell)">
             <div className="hidden min-h-0 min-w-0 overflow-y-auto lg:block">{workingColumn}</div>
             <div className="hidden min-h-0 min-w-0 overflow-y-auto lg:block">
-              <InboxView board={board} now={now} compact currentTaskId={task?.id ?? null} unread={unread} onOpen={(item) => { const t = item.taskId ? byId.get(item.taskId) : undefined; if (t) openTask(t, item.sessionId); }} onAction={onInboxAction} />
+              <InboxView board={board} now={now} compact currentTaskId={task?.id ?? null} unread={unread} onOpen={openItem} onOpenTask={(t) => openTask(t)} />
             </div>
             <section aria-labelledby={TASK_TITLE_ID} className="flex min-h-(--size-split-panel-min) min-w-0 flex-col gap-2.5">
               {panel}
@@ -357,12 +386,12 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
             {/* Wide: a column left of the list. Narrow: a strip of cards above it, gone while nothing works. */}
             <div className="hidden min-w-0 lg:sticky lg:top-(--gap-shell) lg:block">{workingColumn}</div>
             <div className="min-w-0 lg:hidden"><WorkingStrip rows={working} now={now} onOpen={openWorking} /></div>
-            <InboxView board={board} now={now} compact={false} currentTaskId={null} unread={unread} onOpen={(item) => { const t = item.taskId ? byId.get(item.taskId) : undefined; if (t) openTask(t, item.sessionId); }} onAction={onInboxAction} />
+            <InboxView board={board} now={now} compact={false} currentTaskId={null} unread={unread} onOpen={openItem} onOpenTask={(t) => openTask(t)} />
           </div>
         ) : view === 'now' ? (
           <NowBoard board={board} now={now} onOpen={(t) => openTask(t)} movedId={board.events[0]?.taskId ?? null} />
         ) : (
-          <PlanView board={board} now={now} onOpen={(t) => openTask(t)} onCloseTask={async (t) => answered(await closeTask(t), 'Closed: not needed.')} onEndSchedule={(t) => void endTaskSchedule(t)} projects={projects} projectActions={projectActions} />
+          <PlanView board={board} now={now} onOpen={(t) => openTask(t)} onCloseTask={(t) => void drop(t)} onEndSchedule={(t) => void endTaskSchedule(t)} projects={projects} projectActions={projectActions} />
         )}
       </div>
 
@@ -380,6 +409,7 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
           onSubmit={(input, desk) => void submitHandOver(dialogTask, input, desk)}
         />
       )}
+      {keeping && keepTask && <KeepDialog task={keepTask} onClose={() => setKeeping(null)} onConfirm={(kept) => { setKeeping(null); void keeping.close(kept).then((a) => answered(a, keeping.done)); }} />}
       <Toast message={toast} onDone={(id) => setToast((t) => (t?.id === id ? null : t))} />
     </div>
   );

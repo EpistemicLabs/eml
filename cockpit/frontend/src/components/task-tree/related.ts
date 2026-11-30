@@ -1,7 +1,6 @@
-// A task's Related block: where it came from (its parent, or the task it was spun off from, and further up)
-// and what came out of it (its sub-tasks and the tasks spun off from it). Pure, so the rules are tested
-// without a browser. Same links as the tasks card's trees (taskTree.ts): parentId first, else originId.
-import { OPEN_STATUSES, taskName, type Board, type BoardTask } from '@/lib/task-board';
+// A task's Related block: the whole tree it is in, from the root down. Pure, so the rules are tested without a
+// browser. Same links as the tasks card's trees (taskTree.ts): parentId first, else originId.
+import { closedAsTask, OPEN_STATUSES, taskName, type Board, type BoardTask } from '@/lib/task-board';
 import { taskState, type NodeState, type TaskLike } from '@/components/tasks-card/taskTree';
 
 export interface RelatedTask {
@@ -10,53 +9,69 @@ export interface RelatedTask {
   state: NodeState;
   /** How it hangs from the row above it. */
   rel: 'sub' | 'spun' | null;
-  /** The board's task, to open in the task view; missing for a closed ancestor (only its engram opens). */
+  /** The board's task, to open in the task view; missing for a closed ancestor it does not list (only its engram opens). */
   task?: BoardTask;
 }
 
+export interface RelatedNode extends RelatedTask {
+  open: boolean;
+  children: RelatedNode[];
+}
+
 export interface Related {
-  /** Top first; the last one is the task this one came from. */
-  origins: RelatedTask[];
-  /** How this task hangs from the last origin. */
-  rel: 'sub' | 'spun' | null;
-  /** Open children, the person's turn first, then the agent's, then the rest. */
-  open: RelatedTask[];
-  done: RelatedTask[];
+  root: RelatedNode;
+  /** Of the whole tree, whatever is folded. */
+  total: number;
+  done: number;
 }
 
 /** A chain longer than this is a loop in the data. */
 const MAX_DEPTH = 32;
+/** From this many tasks on, done branches fold to one line. */
+export const FOLD_FROM = 15;
 
+const upOf = (t: Pick<TaskLike, 'parentId' | 'originId'>) => t.parentId ?? t.originId ?? null;
 const relOf = (t: Pick<TaskLike, 'parentId' | 'originId'>): 'sub' | 'spun' | null => (t.parentId ? 'sub' : t.originId ? 'spun' : null);
 
 const ORDER: Record<string, number> = { you: 0, stopped: 0, agent: 1 };
 
 /** Null when the task has no origin and no children. */
-export function relatedOf(task: TaskLike, board: Pick<Board, 'tasks' | 'lineage'>): Related | null {
+export function relatedOf(task: TaskLike, board: Pick<Board, 'tasks' | 'lineage'> & { closed?: Board['closed'] }): Related | null {
   const all = new Map<string, { like: TaskLike; task?: BoardTask }>();
   for (const t of board.lineage ?? []) if (t.spaceId === task.spaceId) all.set(t.id, { like: { ...t } });
+  for (const c of board.closed ?? []) if (c.spaceId === task.spaceId) { const t = closedAsTask(c); all.set(t.id, { like: t, task: t }); }
   for (const t of board.tasks) if (t.spaceId === task.spaceId) all.set(t.id, { like: t, task: t });
-  const item = (like: TaskLike, task?: BoardTask): RelatedTask => ({ id: like.id, title: taskName(like), state: taskState(like), rel: relOf(like), ...(task ? { task } : {}) });
+  if (!all.has(task.id)) all.set(task.id, { like: task });
 
-  const origins: RelatedTask[] = [];
-  const seen = new Set([task.id]);
-  let node: TaskLike = task;
+  const kids = new Map<string, string[]>();
+  for (const { like } of all.values()) { const up = upOf(like); if (up) kids.set(up, [...(kids.get(up) ?? []), like.id]); }
+
+  let root = task.id;
+  const above = new Set([root]);
   for (let i = 0; i < MAX_DEPTH; i++) {
-    const up = node.parentId ?? node.originId ?? null;
-    const next = up ? all.get(up) : undefined;
-    if (!next || seen.has(next.like.id)) break;
-    seen.add(next.like.id);
-    origins.unshift(item(next.like, next.task));
-    node = next.like;
+    const up = upOf(all.get(root)!.like);
+    if (!up || above.has(up) || !all.has(up)) break;
+    above.add(up);
+    root = up;
   }
 
-  const children = [...all.values()]
-    .filter(({ like }) => like.id !== task.id && (like.parentId === task.id || (!like.parentId && like.originId === task.id)))
-    .map(({ like, task: t }) => ({ open: OPEN_STATUSES.has(like.status), row: item(like, t) }));
-  const open = children.filter((c) => c.open).map((c) => c.row)
-    .sort((a, b) => (ORDER[a.state.hue] ?? 2) - (ORDER[b.state.hue] ?? 2));
-  const done = children.filter((c) => !c.open).map((c) => c.row);
-
-  if (origins.length === 0 && open.length === 0 && done.length === 0) return null;
-  return { origins, rel: relOf(task), open, done };
+  let total = 0, done = 0;
+  const placed = new Set<string>();
+  const node = (id: string, depth: number): RelatedNode => {
+    placed.add(id);
+    const { like, task: t } = all.get(id)!;
+    const open = OPEN_STATUSES.has(like.status);
+    total += 1;
+    if (!open) done += 1;
+    const children = depth >= MAX_DEPTH ? [] : (kids.get(id) ?? []).filter((k) => !placed.has(k)).map((k) => node(k, depth + 1));
+    // Open ones first, the person's turn before the agent's, the rest as the board lists them.
+    children.sort((a, b) => Number(b.open) - Number(a.open) || (a.open ? (ORDER[a.state.hue] ?? 2) - (ORDER[b.state.hue] ?? 2) : 0));
+    return { id, title: taskName(like), state: taskState(like), rel: relOf(like), ...(t ? { task: t } : {}), open, children };
+  };
+  const tree = node(root, 0);
+  return total === 1 ? null : { root: tree, total, done };
 }
+
+/** A branch that is done to its last task, and without the task that is open in the panel. */
+export const isDoneBranch = (n: RelatedNode, current: string): boolean => !n.open && n.id !== current && n.children.every((c) => isDoneBranch(c, current));
+export const sizeOf = (n: RelatedNode): number => 1 + n.children.reduce((sum, c) => sum + sizeOf(c), 0);

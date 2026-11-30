@@ -5,7 +5,7 @@
 // sessions, each under the session that started it. Pure, so the rules (where a
 // tree starts, what a filter hides, which rows stay because a desk session is in them) are tested
 // without a browser.
-import { agentName, checkBackText, checkBackWho, hueOf, OPEN_STATUSES, stepsLine, taskName, TURN_META, when, type Board, type BoardTask, type LineageTask } from '@/lib/task-board';
+import { agentName, checkBackText, checkBackWho, hueOf, OPEN_STATUSES, stateName, stepsLine, taskName, when, type Board, type BoardTask, type LineageTask } from '@/lib/task-board';
 import type { Hue } from '@/shared/view/ui/hue';
 import type { AllSession } from '@/components/sidebar/allSessions';
 
@@ -109,7 +109,7 @@ export interface TreeInput {
 }
 
 export type TaskLike = Pick<BoardTask, 'id' | 'spaceId' | 'project' | 'title' | 'status' | 'parentId'> &
-  Partial<Pick<BoardTask, 'turn' | 'group' | 'sessionIds' | 'originId' | 'displayTitle' | 'waitingOn' | 'schedule' | 'owner' | 'steps' | 'heldReview'>>;
+  Partial<Pick<BoardTask, 'turn' | 'place' | 'group' | 'sessionIds' | 'originId' | 'displayTitle' | 'waitingOn' | 'schedule' | 'owner' | 'steps' | 'heldReview'>>;
 
 /** A tree deeper than this is a loop in the data, not a real tree. */
 const MAX_DEPTH = 32;
@@ -120,10 +120,10 @@ export function taskState(task: TaskLike): NodeState {
   if (task.status === 'invalidated') return { hue: 'done', hollow: false, label: 'Dropped' };
   if (task.status === 'superseded') return { hue: 'done', hollow: false, label: 'Replaced' };
   // Review is the person's turn too: amber like Needs you, so a finished result never looks like work in progress.
-  const hue = task.turn === 'review' ? 'you' : hueOf({ turn: task.turn ?? null, group: task.group, status: task.status });
+  const hue = task.turn === 'review' ? 'you' : hueOf({ turn: task.turn ?? null, place: task.place, group: task.group, status: task.status });
   if (!task.turn) return task.status === 'planned' ? { hue: 'waiting', hollow: true, label: 'Parked' } : { hue, hollow: false, label: 'Active' };
   const hollow = task.turn === 'agent_scheduled' || task.turn === 'waiting_on_others';
-  return { hue, hollow, label: task.group === 'steps' ? 'Waiting on its steps' : TURN_META[task.turn].name };
+  return { hue, hollow, label: task.group === 'steps' ? 'Waiting on its steps' : stateName({ turn: task.turn, place: task.place, status: task.status }) };
 }
 
 /**

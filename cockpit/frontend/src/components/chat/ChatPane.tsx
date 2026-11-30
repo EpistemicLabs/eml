@@ -564,7 +564,7 @@ const Messages = memo(function Messages({
 });
 
 export function ChatPane({
-  paneId, projectId, sessionId, session, isActive, whenIdle = false, spaceId, composer,
+  paneId, projectId, sessionId, session, isActive, whenIdle = false, spaceId, composer, placeholder,
 }: {
   paneId: string; projectId: string; sessionId: string; session: ProjectSession | null; isActive: boolean; whenIdle?: boolean;
   /** Outside the desks (the task panel): the session's space, which a pane takes from its desk. */
@@ -574,6 +574,8 @@ export function ChatPane({
    * reopens the task or starts a follow-up instead of going to the session straight away.
    */
   composer?: React.ReactNode;
+  /** What its input says while it is empty and no turn runs. */
+  placeholder?: string;
 }) {
   const { chat, connection, switching, problem, terminalBusy, toolServers, toolServersError, toolServerSignIns, handBacks } = useChatSession(sessionId);
   const { start, send, interrupt, answer, setMode, setModel, setEffort, stopAgent, reconnect, takeOver, restart, askToolServers, changeToolServer, finishToolServerSignIn, presence, handBack } = useChatSocket(paneId, projectId, sessionId, whenIdle, spaceId);
@@ -841,6 +843,7 @@ export function ChatPane({
           </div>
         ) : (
         <Composer
+          placeholder={placeholder}
           sessionId={sessionId}
           running={running}
           status={status}

@@ -15,6 +15,9 @@ export type MenuItem = {
   disabled?: boolean;
 };
 
+/** The space a menu keeps to the window's edge. */
+const EDGE = 8;
+
 /**
  * A ··· button with a menu of actions. The menu opens below the button (above when there is no
  * room), takes the arrow keys, Home and End, closes on Escape, Tab or a click beside it, and gives
@@ -34,7 +37,7 @@ export function Menu({ label, items, className, children, header, footer, align 
   align?: 'start' | 'end';
 }) {
   const [open, setOpen] = React.useState(false);
-  const [place, setPlace] = React.useState<{ top?: number; bottom?: number; right?: number; left?: number } | null>(null);
+  const [place, setPlace] = React.useState<{ top?: number; bottom?: number; left: number; maxHeight: number } | null>(null);
   const trigger = React.useRef<HTMLButtonElement>(null);
   const menu = React.useRef<HTMLDivElement>(null);
   const menuId = React.useId();
@@ -48,9 +51,12 @@ export function Menu({ label, items, className, children, header, footer, align 
   React.useLayoutEffect(() => {
     if (!open || !trigger.current) return;
     const rect = trigger.current.getBoundingClientRect();
-    const edge = align === 'start' ? { left: rect.left } : { right: window.innerWidth - rect.right };
-    const height = menu.current?.offsetHeight ?? 0;
-    setPlace(rect.bottom + height > window.innerHeight ? { bottom: window.innerHeight - rect.top, ...edge } : { top: rect.bottom, ...edge });
+    const width = menu.current?.offsetWidth ?? 0, height = menu.current?.scrollHeight ?? 0;
+    // Kept inside the window on every side: at an edge it moves in, and one taller than the room scrolls.
+    const left = Math.max(EDGE, Math.min(align === 'start' ? rect.left : rect.right - width, window.innerWidth - width - EDGE));
+    const below = window.innerHeight - rect.bottom - EDGE, above = rect.top - EDGE;
+    const up = height > below && above > below;
+    setPlace(up ? { bottom: window.innerHeight - rect.top, left, maxHeight: above } : { top: rect.bottom, left, maxHeight: below });
     enabled()[0]?.focus();
   }, [open, align]);
 
@@ -60,8 +66,19 @@ export function Menu({ label, items, className, children, header, footer, align 
       const target = event.target as Node;
       if (!menu.current?.contains(target) && !trigger.current?.contains(target)) close(false);
     };
+    // Esc closes it wherever the focus is; what it hangs from scrolling or the window changing leaves it behind.
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } };
+    const moved = (event: Event) => { if (!menu.current?.contains(event.target as Node)) close(false); };
     document.addEventListener('pointerdown', outside, true);
-    return () => document.removeEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', escape, true);
+    document.addEventListener('scroll', moved, true);
+    window.addEventListener('resize', moved);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('keydown', escape, true);
+      document.removeEventListener('scroll', moved, true);
+      window.removeEventListener('resize', moved);
+    };
   }, [open, close]);
 
   const onMenuKey = (event: React.KeyboardEvent) => {
@@ -72,7 +89,6 @@ export function Menu({ label, items, className, children, header, footer, align 
     else if (event.key === 'ArrowUp') go(at - 1);
     else if (event.key === 'Home') go(0);
     else if (event.key === 'End') go(list.length - 1);
-    else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
     else if (event.key === 'Tab') close(false);
   };
 
@@ -100,7 +116,7 @@ export function Menu({ label, items, className, children, header, footer, align 
           aria-label={label}
           onKeyDown={onMenuKey}
           style={place ? { ...place, position: 'fixed' } : { position: 'fixed', visibility: 'hidden' }}
-          className={cn(POPOVER, 'min-w-(--size-menu) text-body')}
+          className={cn(POPOVER, 'min-w-(--size-menu) overflow-y-auto text-body')}
         >
           {header}
           {items.map((item) => (

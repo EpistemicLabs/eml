@@ -30,13 +30,15 @@ const board = (p: BoardTask): Board => ({
 });
 
 const client = new QueryClient();
+/** The panel's handlers a test does not look at. */
+const acts = { onBar: async () => {}, onTell: async () => true, onTake: () => {}, onAddStep: async () => true, onCloseDone: () => {}, desk: { nameOf: () => null, open: () => {}, back: () => {} } };
 afterEach(() => { cleanup(); live.engram = undefined; });
 
 describe('the task panel', () => {
   it('shows the Related block once while the journal and the question box come and go', () => {
     const panel = (t: BoardTask) => (
       <MemoryRouter><QueryClientProvider client={client}>
-        <TaskPanel task={t} board={board(t)} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onReview={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
+        <TaskPanel {...acts} task={t} board={board(t)} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
       </QueryClientProvider></MemoryRouter>
     );
     const { rerender } = render(panel(parent));
@@ -49,49 +51,22 @@ describe('the task panel', () => {
     }
   });
 
-  describe('the mode buttons', () => {
-    const show = (t: BoardTask, onTakeOver = vi.fn(async () => true), onHandOver = vi.fn()) => {
-      render(
-        <MemoryRouter><QueryClientProvider client={client}>
-          <TaskPanel task={t} board={board(t)} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={onHandOver} onTakeOver={onTakeOver} onReview={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
-        </QueryClientProvider></MemoryRouter>,
-      );
-      return { onTakeOver, onHandOver };
-    };
-
-    it('a task with you shows Delegate (it has a name and a goal), never Take over', () => {
-      const { onHandOver } = show(task({ goal: 'Orders sync', ownSession: { sessionId: 's1', continues: true } }));
-      fireEvent.click(screen.getByRole('button', { name: 'Delegate' }));
-      expect(onHandOver).toHaveBeenCalledWith(expect.objectContaining({ id: 't' }), 'now');
-      expect(screen.queryByRole('button', { name: 'Take over' })).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Work on it now' })).toBeNull();
-    });
-
-    it('a task the agent works on alone shows Take over, which takes over its own session', async () => {
-      const t = task({ turn: 'agent_working', group: undefined, delegate: 'atlas', checkpoint: 'after', ownSession: { sessionId: 's1', continues: true } });
-      const { onTakeOver } = show(t);
-      expect(screen.queryByRole('button', { name: 'Delegate' })).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: 'Take over' }));
-      await vi.waitFor(() => expect(onTakeOver).toHaveBeenCalledWith(expect.objectContaining({ id: 't' })));
-    });
-  });
-
   describe('a closed task', () => {
     const closed = (patch: Partial<BoardTask>) => task({ id: 'c', status: 'invalidated', turn: null, group: undefined, closedAt: new Date(NOW).toISOString(), outcome: 'Not needed', delegate: 'atlas', checkpoint: 'after', ...patch });
     const show = (t: BoardTask, onReopen = vi.fn(), viewer = 'lasse', onContinue = vi.fn(async () => true)) => {
       render(
         <MemoryRouter><QueryClientProvider client={client}>
-          <TaskPanel task={t} board={{ ...board(parent), viewer, closed: [] }} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onReview={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={onReopen} onContinue={onContinue} />
+          <TaskPanel {...acts} task={t} board={{ ...board(parent), viewer, closed: [] }} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={onReopen} onContinue={onContinue} />
         </QueryClientProvider></MemoryRouter>,
       );
       return onReopen;
     };
-    const input = () => screen.getByRole('textbox', { name: /Continue…|What should the follow-up do/ });
+    const input = () => screen.getByRole('textbox', { name: /Write to reopen it|What should the follow-up do/ });
 
     it('keeps an input under its chat: Enter reopens with the message, ⌥Enter starts a follow-up', async () => {
       const onContinue = vi.fn(async () => true);
       show(closed({ status: 'resolved' }), vi.fn(), 'lasse', onContinue);
-      expect(input().getAttribute('placeholder')).toBe('Continue… (reopens the task)');
+      expect(input().getAttribute('placeholder')).toBe('Write to reopen it…');
       fireEvent.change(input(), { target: { value: 'one more fix' } });
       fireEvent.keyDown(input(), { key: 'Enter' });
       await vi.waitFor(() => expect(onContinue).toHaveBeenCalledWith(expect.objectContaining({ id: 'c' }), 'one more fix', 'reopen', expect.any(Function)));
@@ -124,7 +99,7 @@ describe('the task panel', () => {
       expect(screen.getByText(/can't be reopened: a follow-up starts a new task/)).toBeTruthy();
       cleanup();
       show(closed({ owner: 'dominik' }));
-      expect(screen.queryByRole('textbox', { name: /Continue…|What should the follow-up do/ })).toBeNull();
+      expect(screen.queryByRole('textbox', { name: /Write to reopen it|What should the follow-up do/ })).toBeNull();
     });
 
     it('says how it ended and reopens with the reason; no hand-over buttons', () => {
@@ -155,8 +130,8 @@ describe('the task panel', () => {
       const onOpenTask = vi.fn();
       render(
         <MemoryRouter><QueryClientProvider client={client}>
-          <TaskPanel task={closed({ blocked: 'superseded', status: 'superseded', replacedBy: 'parent' })} board={{ ...board(parent), viewer: 'lasse', closed: [] }} now={NOW} sessions={[]} spaces={[]}
-            onClose={() => {}} onOpenTask={onOpenTask} onHandOver={() => {}} onReview={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
+          <TaskPanel {...acts} task={closed({ blocked: 'superseded', status: 'superseded', replacedBy: 'parent' })} board={{ ...board(parent), viewer: 'lasse', closed: [] }} now={NOW} sessions={[]} spaces={[]}
+            onClose={() => {}} onOpenTask={onOpenTask} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
         </QueryClientProvider></MemoryRouter>,
       );
       expect(screen.queryByRole('button', { name: /^Start follow-up/ })).toBeNull();
@@ -172,8 +147,8 @@ describe('the task panel', () => {
       const showWith = (t: BoardTask, closedList: unknown[], onOpenTask = vi.fn()) => {
         render(
           <MemoryRouter><QueryClientProvider client={client}>
-            <TaskPanel task={t} board={{ ...board(parent), viewer: 'lasse', closed: closedList as never }} now={NOW} sessions={[]} spaces={[]}
-              onClose={() => {}} onOpenTask={onOpenTask} onHandOver={() => {}} onReview={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
+            <TaskPanel {...acts} task={t} board={{ ...board(parent), viewer: 'lasse', closed: closedList as never }} now={NOW} sessions={[]} spaces={[]}
+              onClose={() => {}} onOpenTask={onOpenTask} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
           </QueryClientProvider></MemoryRouter>,
         );
         return onOpenTask;
@@ -202,9 +177,9 @@ describe('the task panel', () => {
     it('under its session\'s chat: the input for the owner; for someone else\'s task or one being reopened, a note', () => {
       const withSession = (patch: Partial<BoardTask>, viewer = 'lasse') => render(
         <MemoryRouter><QueryClientProvider client={client}>
-          <TaskPanel task={closed({ status: 'resolved', sessionIds: ['s1'], ...patch })} board={{ ...board(parent), viewer, closed: [] }} now={NOW} spaces={[]}
+          <TaskPanel {...acts} task={closed({ status: 'resolved', sessionIds: ['s1'], ...patch })} board={{ ...board(parent), viewer, closed: [] }} now={NOW} spaces={[]}
             sessions={[{ id: 's1', spaceId: 'main', __projectId: 'acme', lastActivity: new Date(NOW).toISOString() } as never]}
-            onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onReview={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
+            onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
         </QueryClientProvider></MemoryRouter>,
       );
       withSession({});
@@ -226,42 +201,39 @@ describe('the task panel', () => {
 
   describe('the ⋯ menu', () => {
     const show = (t: BoardTask) => {
-      const onReview = vi.fn();
-      const onDrop = vi.fn();
-      const onEndSchedule = vi.fn();
+      const on = { onHandOver: vi.fn(), onDrop: vi.fn(), onCloseDone: vi.fn() };
       render(
         <MemoryRouter><QueryClientProvider client={client}>
-          <TaskPanel task={t} board={board(t)} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onReview={onReview} onDrop={onDrop} onEndSchedule={onEndSchedule} onReopen={() => {}} onContinue={async () => true} />
+          <TaskPanel {...acts} {...on} task={t} board={board(t)} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
         </QueryClientProvider></MemoryRouter>,
       );
-      return { onReview, onDrop, onEndSchedule };
+      return on;
     };
+    const entries = () => { fireEvent.click(screen.getByRole('button', { name: 'More task actions' })); return screen.getAllByRole('menuitem').map((m) => `${m.textContent}${(m as HTMLButtonElement).disabled ? ' (off)' : ''}`); };
+    const pick = (name: string) => { fireEvent.click(screen.getByRole('button', { name: 'More task actions' })); fireEvent.click(screen.getByRole('menuitem', { name })); };
 
-    it('closes an open task as done, or as not needed', () => {
-      const { onReview, onDrop } = show(task({ id: 'o' }));
-      fireEvent.click(screen.getByRole('button', { name: 'More task actions' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Done' }));
-      expect(onReview).toHaveBeenCalledWith(expect.objectContaining({ id: 'o' }));
-      fireEvent.click(screen.getByRole('button', { name: 'More task actions' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Not needed' }));
-      expect(onDrop).toHaveBeenCalledWith(expect.objectContaining({ id: 'o' }));
-    });
-
-    it('has no Done in review (Looks good, done is there), and no menu on a closed task', () => {
-      show(task({ id: 'r', turn: 'review' }));
-      fireEvent.click(screen.getByRole('button', { name: 'More task actions' }));
-      expect(screen.queryByRole('menuitem', { name: 'Done' })).toBeNull();
-      expect(screen.getByRole('menuitem', { name: 'Not needed' })).toBeTruthy();
+    it('is the same four entries on every open task, and each does what it says', () => {
+      const on = show(task({ id: 'o' }));
+      expect(entries()).toEqual(['Hand over…', 'Open on desk (off)', 'Close as done', 'Not needed']);
+      fireEvent.keyDown(document, { key: 'Escape' });
+      pick('Hand over…');
+      expect(on.onHandOver).toHaveBeenCalledWith(expect.objectContaining({ id: 'o' }), 'now');
+      pick('Close as done');
+      expect(on.onCloseDone).toHaveBeenCalledWith(expect.objectContaining({ id: 'o' }));
+      pick('Not needed');
+      expect(on.onDrop).toHaveBeenCalledWith(expect.objectContaining({ id: 'o' }));
       cleanup();
       show(task({ id: 'c', status: 'resolved', turn: null }));
       expect(screen.queryByRole('button', { name: 'More task actions' })).toBeNull();
     });
 
-    it('has no Done and no Looks good while the task has open steps: it waits on them', () => {
-      show(task({ id: 'p', delegate: 'atlas', turn: 'agent_scheduled', group: 'steps', coverage: { ok: true, how: 'steps' }, steps: { covered: true, open: [{ id: 'a', name: 'Delete the legacy service', how: 'working', who: 'atlas' }] } }));
-      expect(screen.queryByRole('button', { name: /Looks good/ })).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: 'More task actions' }));
-      expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Not needed']);
+    it('closes nothing the host would refuse: open steps, and a routine someone else owns', () => {
+      show(task({ id: 'p', turn: 'agent_scheduled', group: 'steps', steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working', who: 'atlas' }] } }));
+      expect(entries()).toEqual(['Hand over…', 'Open on desk (off)', 'Close as done (off)', 'Not needed (off)']);
+      expect(screen.getByText('It has open steps: close or move them first.')).toBeTruthy();
+      cleanup();
+      show(task({ id: 'r', owner: 'dominik', hasSchedule: true, schedule: { crons: ['0 8 * * *'] } }));
+      expect(entries()).toEqual(['Hand over…', 'Open on desk (off)', 'Close as done (off)', 'Not needed (off)']);
     });
 
     it('does not say a review held back is waiting on you', () => {
@@ -274,73 +246,14 @@ describe('the task panel', () => {
       expect(screen.getByText(/a result to review/)).toBeTruthy();
     });
 
-    it('has only End schedule and close while its schedule is on, in review and with a paused job too', () => {
-      const next = new Date(NOW + DAY_MS).toISOString();
-      const { onReview, onDrop, onEndSchedule } = show(task({ id: 's', turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', nextRunAt: next, hasSchedule: true }));
-      fireEvent.click(screen.getByRole('button', { name: 'More task actions' }));
-      expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['End schedule and close']);
-      expect(screen.getByText('No more runs. The task closes as done.')).toBeTruthy();
-      fireEvent.click(screen.getByRole('menuitem', { name: 'End schedule and close' }));
-      expect(onEndSchedule).toHaveBeenCalledWith(expect.objectContaining({ id: 's' }));
-      expect(onReview).not.toHaveBeenCalled();
-      expect(onDrop).not.toHaveBeenCalled();
-      cleanup();
-      show(task({ id: 'sr', turn: 'review', group: undefined, delegate: 'atlas', nextRunAt: next, hasSchedule: true }));
-      fireEvent.click(screen.getByRole('button', { name: 'More task actions' }));
-      expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['End schedule and close']);
-      cleanup();
-      // Its job is paused: no next run, and still only its schedule's end closes it.
-      show(task({ id: 'sp', delegate: 'atlas', nextRunAt: null, hasSchedule: true }));
-      fireEvent.click(screen.getByRole('button', { name: 'More task actions' }));
-      expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['End schedule and close']);
-      cleanup();
-      // A next run the host does not count (a schedule left by a job that ended): it closes like any task.
-      show(task({ id: 'sl', delegate: 'atlas', nextRunAt: next }));
-      fireEvent.click(screen.getByRole('button', { name: 'More task actions' }));
-      expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Done', 'Not needed']);
-      cleanup();
-      // A wake-up alone does not hold the task open: it ends with the task.
-      show(task({ id: 'sw', delegate: 'atlas', nextRunAt: next, hasSchedule: true, schedule: { at: next, by: 'atlas' } }));
-      fireEvent.click(screen.getByRole('button', { name: 'More task actions' }));
-      expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Done', 'Not needed']);
-    });
   });
 
-  describe('Looks good', () => {
-    const show = (t: BoardTask) => {
-      const onReview = vi.fn();
-      render(
-        <MemoryRouter><QueryClientProvider client={client}>
-          <TaskPanel task={t} board={board(t)} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onReview={onReview} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
-        </QueryClientProvider></MemoryRouter>,
-      );
-      return onReview;
-    };
-    const inReview = (patch: Partial<BoardTask>) => task({ id: 'r', turn: 'review', group: undefined, delegate: 'atlas', waitingOn: { who: 'lasse', kind: 'review', why: 'Review: done' }, ...patch });
-
-    it('reads Looks good, done on a task without a schedule', () => {
-      const onReview = show(inReview({}));
-      const button = screen.getByRole('button', { name: 'Looks good, done' });
-      expect(button.getAttribute('title')).toBeNull();
-      fireEvent.click(button);
-      expect(onReview).toHaveBeenCalledWith(expect.objectContaining({ id: 'r' }));
-    });
-
-    it('reads Looks good while its schedule is on, also without a next run, and says the task stays open', () => {
-      const onReview = show(inReview({ hasSchedule: true }));
-      expect(screen.queryByRole('button', { name: 'Looks good, done' })).toBeNull();
-      const button = screen.getByRole('button', { name: 'Looks good' });
-      expect(button.getAttribute('title')).toBe('Approves this run. The task stays open until its schedule ends.');
-      fireEvent.click(button);
-      expect(onReview).toHaveBeenCalledWith(expect.objectContaining({ id: 'r' }));
-    });
-  });
 });
 
 describe('the task panel on the task state model (v0.23)', () => {
-  const show = (t: BoardTask, handlers: { onHandOver?: () => void; onPark?: (task: BoardTask, until: string) => void } = {}) => render(
+  const show = (t: BoardTask, handlers: { onHandOver?: () => void } = {}) => render(
     <MemoryRouter><QueryClientProvider client={client}>
-      <TaskPanel task={t} board={board(t)} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={handlers.onHandOver ?? (() => {})} onReview={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onSchedule={async () => true} onReopen={() => {}} onContinue={async () => true} onPark={handlers.onPark} />
+      <TaskPanel {...acts} task={t} board={board(t)} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={handlers.onHandOver ?? (() => {})} onDrop={() => {}} onEndSchedule={() => {}} onSchedule={async () => true} onReopen={() => {}} onContinue={async () => true} />
     </QueryClientProvider></MemoryRouter>,
   );
 
@@ -350,17 +263,16 @@ describe('the task panel on the task state model (v0.23)', () => {
     ] }));
     expect(screen.getByLabelText('Sessions on it').textContent).toBe("Motti · silent · Dominik's cockpit");
     expect(screen.getByText('You · 3 questions from Atlas')).toBeTruthy();
-    // asked, with its session gone: no Run/Schedule row, but a way to answer
-    expect(screen.queryByRole('button', { name: 'Schedule…' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Work on it now' })).toBeTruthy();
+    // its session runs on another cockpit: nothing here starts a second one
+    expect(screen.queryByRole('textbox')).toBeNull();
   });
 
   it('orders its own session tabs by attention: the one the task waits on first, named needs input', () => {
     const session = (id: string, minutesAgo: number) => ({ id, spaceId: 'main', __projectId: 'bp-acme', state: 'ended', summary: id, createdAt: new Date(NOW - 3_600_000).toISOString(), lastActivity: new Date(NOW - minutesAgo * 60_000).toISOString(), readAt: null, resultAt: null, attention: null }) as never;
     render(
       <MemoryRouter><QueryClientProvider client={client}>
-        <TaskPanel task={task({ group: 'asked', delegate: 'atlas', sessionIds: ['newer', 'asking'], waitingOn: { who: 'lasse', kind: 'question', why: 'Go?', session_id: 'asking' } })}
-          board={board(parent)} now={NOW} sessions={[session('newer', 1), session('asking', 30)]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onReview={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
+        <TaskPanel {...acts} task={task({ group: 'asked', delegate: 'atlas', sessionIds: ['newer', 'asking'], waitingOn: { who: 'lasse', kind: 'question', why: 'Go?', session_id: 'asking' } })}
+          board={board(parent)} now={NOW} sessions={[session('newer', 1), session('asking', 30)]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
       </QueryClientProvider></MemoryRouter>,
     );
     expect([...screen.getByLabelText('Sessions on it').querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Atlas · needs input', 'Atlas · idle']);
@@ -371,10 +283,10 @@ describe('the task panel on the task state model (v0.23)', () => {
     const put = { id: 'old', spaceId: 'main', __projectId: 'bp-acme', state: 'ended', summary: 'old', createdAt: at, lastActivity: at, readAt: null, resultAt: null, attention: null, archivedAt: at } as never;
     render(
       <MemoryRouter><QueryClientProvider client={client}>
-        <TaskPanel task={task({ turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', earlierRuns: [
+        <TaskPanel {...acts} task={task({ turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', earlierRuns: [
           { id: 'old', member: 'lasse', agent: 'atlas', startedAt: at, endedAt: at, endReason: 'finished', result: '4 mails need you', here: true },
           { id: 'theirs', member: 'dominik', agent: 'motti', startedAt: at, endedAt: at, endReason: 'finished', result: null, here: false },
-        ] })} board={board(parent)} now={NOW} sessions={[put]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onReview={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
+        ] })} board={board(parent)} now={NOW} sessions={[put]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
       </QueryClientProvider></MemoryRouter>,
     );
     fireEvent.click(screen.getByRole('button', { name: /2 earlier sessions/ }));
@@ -408,27 +320,15 @@ describe('the task panel on the task state model (v0.23)', () => {
     expect(screen.queryByText(/still running/)).toBeNull();
   });
 
-  it('offers what the state calls for: a scheduled task has no Schedule…, a review only Looks good', () => {
-    show(task({ turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', goal: 'Brief sent', nextRunAt: new Date(NOW + DAY_MS).toISOString(), hasSchedule: true, schedule: { crons: ['0 8 * * 1-5'] } }));
-    expect(screen.queryByRole('button', { name: 'Schedule…' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Run Atlas now' })).toBeTruthy();
-    // its times are in the Schedule section, not on the Delegate line
-    expect(within(screen.getByRole('region', { name: 'Schedule' })).getByText('On weekdays at 08:00')).toBeTruthy();
-    cleanup();
-    show(task({ turn: 'review', group: undefined, delegate: 'atlas', waitingOn: { who: 'lasse', kind: 'review', why: 'Review: done' } }));
-    expect(screen.getAllByRole('button').map((b) => b.textContent)).toContain('Looks good, done');
-    expect(screen.queryByRole('button', { name: 'Run Atlas now' })).toBeNull();
-  });
-
-  it('says a mission works until its goal, shows its wake-up, offers Add a time and Park for the viewer\'s wait', () => {
+  it('says a mission works until its goal, shows its wake-up, offers Add a time', () => {
     const onHandOver = vi.fn();
-    const onPark = vi.fn();
     const at = new Date(NOW + DAY_MS).toISOString();
     show(task({ turn: 'agent_scheduled', group: 'mission', delegate: 'atlas', goal: 'Orders sync both ways', nextRunAt: at, hasSchedule: true, schedule: { at, why: 'Check whether the supplier answered.', by_session: 's1' },
-      waitingOn: { who: 'lasse', kind: 'question', why: 'Which warehouse?', since: new Date(NOW - 60_000).toISOString() } }), { onHandOver, onPark });
+      waitingOn: { who: 'lasse', kind: 'question', why: 'Which warehouse?', since: new Date(NOW - 60_000).toISOString() } }), { onHandOver });
     expect(screen.getByText('until the goal is reached')).toBeTruthy();
     const section = within(screen.getByRole('region', { name: 'Schedule' }));
-    expect(section.getByLabelText('Wake-up').textContent).toMatch(/^Wake-up tomorrow \d\d:\d\dRescheduleRemoveCheck whether the supplier answered\.$/);
+    expect(screen.getByText(/^Wake-up tomorrow \d\d:\d\d$/)).toBeTruthy();
+    expect(screen.getByText('Check whether the supplier answered.')).toBeTruthy();
     expect(section.getByText(/^Next run tomorrow /)).toBeTruthy();
     expect(section.queryByRole('list', { name: 'Repeating times' })).toBeNull();
     // the goal sits under the title
@@ -436,7 +336,6 @@ describe('the task panel on the task state model (v0.23)', () => {
     expect(screen.getByText(/You · Which warehouse\?/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Add a time…' }));
     expect(onHandOver).toHaveBeenCalledWith(expect.objectContaining({ id: 't' }), 'schedule');
-    expect(screen.getByRole('button', { name: /Park this task's wait/ })).toBeTruthy();
   });
 });
 
@@ -444,7 +343,7 @@ describe('a task without a schedule', () => {
   it('shows no Schedule section, and none on a closed task that had one', () => {
     const panel = (t: BoardTask) => render(
       <MemoryRouter><QueryClientProvider client={client}>
-        <TaskPanel task={t} board={board(t)} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onReview={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onSchedule={async () => true} onReopen={() => {}} onContinue={async () => true} />
+        <TaskPanel {...acts} task={t} board={board(t)} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onSchedule={async () => true} onReopen={() => {}} onContinue={async () => true} />
       </QueryClientProvider></MemoryRouter>,
     );
     panel(task({ goal: 'Shipped' }));
