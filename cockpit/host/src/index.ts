@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // First: a host without a console sends its output to its log file from here on (log-file.ts).
-import { randomUUID } from 'node:crypto'
 import './log-file.js'
+import { randomUUID } from 'node:crypto'
 import { timeLogLines } from './log-times.js'
 import { randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
