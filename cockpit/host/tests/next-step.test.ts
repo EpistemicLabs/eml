@@ -248,10 +248,10 @@ describe('next-step check', () => {
   it('archives a routine\'s worker that only waits on someone else: the next run looks after it', async () => {
     const CRONS = { crons: ['0 8 * * *'], time_zone: 'UTC' }
     let run = 0
-    const quietOf = async (props: (id: string) => Record<string, unknown>) => {
+    const quietOf = async (props: (id: string) => Record<string, unknown>, scheduleFacts?: { needsOk?: boolean; waitingRunDueAt?: string }) => {
       // A session of its own per case: what an earlier one put away is skipped.
       const id = `j3-${++run}`
-      const w = setup({ t1: { id: 't1', status: 'active', properties: { delegate: 'atlas', ...props(id) } } })
+      const w = setup({ t1: { id: 't1', status: 'active', properties: { delegate: 'atlas', ...props(id) } } }, scheduleFacts ? { scheduleFacts } : {})
       w.ledger.recordSpawn(id, null, 'bp-eml', 'claude', true, 't1')
       w.ledger.setJobId(id, 'job-1')
       w.ledger.setAttention(id, { kind: 'done', reason: 'Mail sent' })
@@ -274,6 +274,9 @@ describe('next-step check', () => {
     expect(await quietOf((id) => ({ schedule: { at: AT }, waits: [own(id)] }))).toBe(false)
     // Repeating times past their end bring no run; only a reminder is ahead.
     expect(await quietOf((id) => ({ schedule: { ...CRONS, ends_at: '2026-11-18T00:00:00.000Z', at: AT, by: 'lasse' }, waits: [own(id)] }))).toBe(false)
+    // Nor do repeating times that wait for the user's OK, or a run that waits to start when nothing repeats.
+    expect(await quietOf((id) => ({ schedule: { ...CRONS, at: AT, by_session: 'other' }, waits: [own(id)] }), { needsOk: true })).toBe(false)
+    expect(await quietOf((id) => ({ schedule: { at: AT, by_session: 'other' }, waits: [own(id)] }), { waitingRunDueAt: '2026-11-19T09:45:00.000Z' })).toBe(false)
     // A wait on the owner that another session set keeps it, whatever its kind.
     expect(await quietOf((id) => ({ schedule: CRONS, waits: [own(id), own('other', { who: 'lasse' })] }))).toBe(false)
   })
