@@ -65,7 +65,8 @@ class World {
   alerts: string[] = []
   flagged: string[] = []
   ended: string[] = []
-  store = new JobStore(join(mkdtempSync(join(tmpdir(), 'jobs-')), 'jobs.json'))
+  file = join(mkdtempSync(join(tmpdir(), 'jobs-')), 'jobs.json')
+  store = new JobStore(this.file)
 
   task(id: string, schedule: ScheduleFields | null, patch: Partial<RunnerTask> & { space?: string | null; owner?: string[] } = {}): WorldTask {
     const { space = null, owner = ['member'], properties, ...rest } = patch
@@ -170,6 +171,16 @@ const statuses = (id: string) => runs(id).map((r) => r.status)
 const firstSeenThen = async (at: string) => {
   await runner.tick()
   world.now = Date.parse(at)
+  await runner.tick()
+}
+
+/** The session of the task works past the time, and is quiet again only shortly before the next one: left out. */
+const leftOutLater = async (taskId: string) => {
+  world.session(taskId, 's-work', true)
+  await runner.tick()
+  world.sessions[0].working = false
+  world.states.set('s-work', 'idle')
+  world.now = Date.parse('2026-11-09T01:45:00Z')
   await runner.tick()
 }
 
@@ -706,9 +717,7 @@ describe('deriving what is due', () => {
       expect(statuses('routine')).toEqual(['waiting'])
       world.store.put(withRunsLeft(world.store.get('routine')!, 0))
       world.room = true
-      world.session('routine', 's-work', true)
-      world.now += 2 * MIN
-      await runner.tick()
+      await leftOutLater('routine')
       expect(statuses('routine')).toEqual(['skipped'])
       world.now += MIN
       await runner.tick()
@@ -852,9 +861,7 @@ describe('deriving what is due', () => {
       await runner.tick()
       expect(statuses('routine')).toEqual(['waiting'])
       world.room = true
-      world.session('routine', 's-work', true)
-      world.now += 2 * MIN
-      await runner.tick()
+      await leftOutLater('routine')
       expect(statuses('routine')).toEqual(['skipped'])
       expect(runsLeft(world.store.get('routine'))).toBe(4)
     })
@@ -868,7 +875,7 @@ describe('deriving what is due', () => {
       await runner.tick()
       world.room = true
       if (wake) world.store.put({ ...world.store.get('plain')!, pendingApproval: true })
-      else world.session('plain', 's-work', true)
+      else await leftOutLater('plain')
       world.now += 2 * MIN
       await runner.tick()
       expect(statuses('plain')).toContain('skipped')
@@ -1073,21 +1080,223 @@ describe('who fires: the task\'s owner, by the one rule (the first assignee, els
   })
 })
 
-describe('the four-line order', () => {
-  it('a: skips a due time while a session of the task works, records it, and does not fire it later', async () => {
-    world.task('daily', WEEKDAYS_8)
-    world.session('daily', 's-work', true)
-    await firstSeenThen('2026-11-10T00:00:30Z')
-    expect(world.started).toEqual([])
-    expect(world.delivered).toEqual([])
-    expect(runs('daily')).toEqual([expect.objectContaining({ status: 'skipped', number: 0, dueAt: '2026-11-10T00:00:00.000Z', note: 'a session of the task was working', fired: expect.objectContaining({ crons: [expect.objectContaining({ cron: '0 8 * * 1-5' })] }) })])
-    expect(world.store.get('daily')).toMatchObject({ runCount: 0, cursor: '2026-11-10T00:00:30.000Z' })
+const HELD_NOTE = 'waits until the current session of the task is done'
+
+describe('a repeating time due while a session of the task works', () => {
+  /** Due at 01:00:00Z, seen at 01:00:32Z, while s-work is in a turn. */
+  const dueWhileWorking = async (schedule: ScheduleFields = HOURLY) => {
+    world.task('mail', schedule)
+    world.session('mail', 's-work', true)
+    await firstSeenThen('2026-11-09T01:00:32Z')
+  }
+  const done = () => {
     world.sessions[0].working = false
-    world.now += MIN
+    world.states.set('s-work', 'idle')
+  }
+  const at = async (time: string) => {
+    world.now = Date.parse(`2026-11-09T${time}Z`)
     await runner.tick()
-    expect(statuses('daily')).toEqual(['skipped'])
+  }
+
+  it('two seconds before its turn ends: waits, and starts once after two quiet minutes', async () => {
+    await dueWhileWorking()
+    expect(runs('mail')).toMatchObject([{ status: 'waiting', note: HELD_NOTE, dueAt: '2026-11-09T01:00:00.000Z', waitedFor: 's-work' }])
+    done()
+    await at('01:01:00')
+    await at('01:02:30')
+    expect(world.started).toEqual([])
+    await at('01:02:40')
+    expect(world.started).toHaveLength(1)
+    expect(world.started[0].text).toContain('This run waited until session s-work, which worked on this task, was done')
+    await at('01:10:00')
+    expect(world.started).toHaveLength(1)
   })
 
+  it('is not in the waiting line while it waits, and takes its place there with the time it was due', async () => {
+    await dueWhileWorking()
+    expect(runner.waiting()).toEqual([])
+    done()
+    world.room = false
+    await at('01:05:00')
+    expect(runner.waiting()).toMatchObject([{ since: Date.parse('2026-11-09T01:00:32Z') }])
+  })
+
+  it('does not start between two turns of a session the user talks with', async () => {
+    await dueWhileWorking()
+    done()
+    await at('01:02:00')
+    world.sessions[0].working = true
+    await at('01:03:00')
+    done()
+    await at('01:04:30')
+    expect(world.started).toEqual([])
+    await at('01:05:00')
+    expect(world.started).toHaveLength(1)
+  })
+
+  it('counts a turn that ended between two passes', async () => {
+    await dueWhileWorking()
+    done()
+    const sessionsOf = world.deps().sessionsOf
+    runner = new JobRunner(world.deps({ sessionsOf: (id) => sessionsOf(id).map((s) => ({ ...s, turnEndedAt: '2026-11-09T01:09:30.000Z' })) }))
+    await at('01:05:00')
+    await at('01:10:00')
+    expect(world.started).toEqual([])
+    await at('01:11:30')
+    expect(world.started).toHaveLength(1)
+  })
+
+  it('times that come due meanwhile join it: one run, each cron with its latest time', async () => {
+    await dueWhileWorking({ crons: ['0 * * * *', '30 2 * * *'], time_zone: 'UTC' })
+    await at('02:00:10')
+    await at('02:30:10')
+    done()
+    await at('02:31:00')
+    expect(runs('mail')).toHaveLength(1)
+    expect(runs('mail')[0].fired?.crons).toEqual([{ cron: '0 * * * *', dueAt: '2026-11-09T02:00:00.000Z' }, { cron: '30 2 * * *', dueAt: '2026-11-09T02:30:00.000Z' }])
+  })
+
+  it.each([['01:29:00', 1, 'started'], ['01:31:00', 0, 'skipped']])('quiet at %s with the next time at 02:00: %s start', async (time, starts, status) => {
+    await dueWhileWorking()
+    done()
+    await at(time)
+    expect(world.started).toHaveLength(starts)
+    expect(statuses('mail')).toEqual([status])
+    if (status === 'skipped') {
+      expect(runs('mail')[0].note).toBe('left out: a session of the task worked until shortly before the next run (Mon 9 Nov 10:00)')
+      expect(world.store.get('mail')).toMatchObject({ runCount: 0 })
+    }
+  })
+
+  it.each([['01:07:00', 1], ['01:08:00', 0]])('every 15 minutes, quiet at %s: %s start', async (time, starts) => {
+    await dueWhileWorking({ crons: ['*/15 * * * *'], time_zone: 'UTC' })
+    done()
+    await at(time)
+    expect(world.started).toHaveLength(starts)
+  })
+
+  it('a restart while it waits: it survives, and the quiet time starts anew', async () => {
+    await dueWhileWorking()
+    done()
+    world.now = Date.parse('2026-11-09T01:20:00Z')
+    world.store = new JobStore(world.file)
+    runner = new JobRunner(world.deps())
+    runner.recover()
+    await runner.tick()
+    expect(world.started).toEqual([])
+    await at('01:22:10')
+    expect(world.started).toHaveLength(1)
+  })
+
+  it.each([['question'], ['go']])('the session ends with a %s: it gets the run, its question stays and is named', async (kind) => {
+    await dueWhileWorking()
+    done()
+    world.wait('mail', 's-work', kind)
+    const kept: unknown[] = []
+    const deps = world.deps()
+    runner = new JobRunner({ ...deps, deliver: async (id, text, opts) => { kept.push(opts); return deps.deliver(id, text) } })
+    await at('01:03:00')
+    await at('01:05:10')
+    expect(world.started).toEqual([])
+    expect(world.delivered).toEqual([{ sessionId: 's-work', text: expect.stringContaining('Your question to the user is still open: asks.') }])
+    expect(kept).toEqual([{ keepAsk: true }])
+  })
+
+  it.each([['review'], ['stopped']])('the session ends with a %s: a new session starts', async (kind) => {
+    await dueWhileWorking()
+    done()
+    world.wait('mail', 's-work', kind)
+    await at('01:05:00')
+    expect(world.delivered).toEqual([])
+    expect(world.started).toHaveLength(1)
+  })
+
+  it('a wake-up due together: one run brings both, once', async () => {
+    await dueWhileWorking({ ...HOURLY, at: '2026-11-09T01:00:00.000Z', why: 'Check the reply.' })
+    expect(runs('mail')).toHaveLength(1)
+    done()
+    await at('01:05:00')
+    expect(world.started).toHaveLength(1)
+    expect(world.started[0].text).toContain('The wake-up\'s reason: Check the reply.')
+    expect(world.scheduleOf('mail')).toEqual(HOURLY)
+  })
+
+  it('a wake-up that comes due while the run waits joins it', async () => {
+    await dueWhileWorking({ ...HOURLY, at: '2026-11-09T01:10:00.000Z', why: 'Check the reply.' })
+    await at('01:10:10')
+    expect(runs('mail')).toMatchObject([{ fired: { wake: { why: 'Check the reply.' } } }])
+  })
+
+  it('a wake-up it carries still fires when the times are left out', async () => {
+    await dueWhileWorking({ ...HOURLY, at: '2026-11-09T01:00:00.000Z', why: 'Check the reply.' })
+    done()
+    await at('01:45:00')
+    expect(statuses('mail').sort()).toEqual(['skipped', 'started'])
+    expect(world.started[0].text).toContain('The wake-up\'s reason: Check the reply.')
+    expect(world.started[0].text).not.toContain('the repeating time')
+  })
+
+  it('a wake-up that waits with it is told after an hour, once', async () => {
+    await dueWhileWorking({ crons: ['0 1 * * *'], time_zone: 'UTC', at: '2026-11-09T01:00:00.000Z', why: 'Check the reply.' })
+    for (const time of ['02:01:00', '02:02:00']) await at(time)
+    expect(world.alerts.filter((a) => a.includes('has waited an hour'))).toHaveLength(1)
+  })
+
+  it('a session that never ends: after six hours the time is missed and told, a later one goes on', async () => {
+    await dueWhileWorking({ crons: ['0 1 * * *', '0 5 * * *'], time_zone: 'UTC' })
+    await at('05:00:10')
+    await at('07:01:00')
+    expect(runs('mail').map((r) => [r.status, r.fired?.crons?.map((c) => c.cron)])).toEqual([['waiting', ['0 5 * * *']], ['missed', ['0 1 * * *']]])
+    expect(world.alerts.filter((a) => a.startsWith('missed'))).toHaveLength(1)
+    await at('11:01:00')
+    expect(statuses('mail')).toEqual(['missed', 'missed'])
+    expect(world.store.get('mail')).toMatchObject({ runCount: 0, failures: 0 })
+  })
+
+  it('never fails for waiting: no attempt and no window, however long within the six hours', async () => {
+    await dueWhileWorking({ crons: ['0 1 * * *'], time_zone: 'UTC' })
+    for (const time of ['02:30:00', '04:30:00', '06:30:00']) await at(time)
+    expect(runs('mail')).toMatchObject([{ status: 'waiting', attempts: 0 }])
+  })
+
+  it('released without room, then a session works again: it waits for that one', async () => {
+    await dueWhileWorking()
+    done()
+    world.room = false
+    await at('01:05:00')
+    expect(runs('mail')[0].note).toMatch(/^no room/)
+    world.sessions[0].working = true
+    await at('01:06:00')
+    expect(runs('mail')[0].note).toBe(HELD_NOTE)
+    expect(runner.waiting()).toEqual([])
+  })
+
+  it.each<[string, () => void, string]>([
+    ['paused', () => world.setSchedule('mail', { ...HOURLY, paused: true }), 'its schedule was paused before it started'],
+    ['its time removed', () => world.setSchedule('mail', { crons: ['0 9 * * *'], time_zone: 'UTC' }), 'its time was taken off the schedule before it started'],
+    ['waiting for the OK', () => world.store.put({ ...world.store.get('mail')!, pendingApproval: true }), 'the task waits for the user\'s OK: its repeating times do not run until it is given'],
+  ])('%s while it waits: it does not start, and the history says why', async (_what, change, note) => {
+    await dueWhileWorking()
+    change()
+    done()
+    await at('01:05:00')
+    await at('01:10:00')
+    expect(world.started).toEqual([])
+    expect(runs('mail').map((r) => [r.status, r.note])).toEqual([['skipped', note]])
+  })
+
+  it('its task closed while it waits: it does not start, and nothing of it is left waiting', async () => {
+    await dueWhileWorking()
+    world.patch('mail', { status: 'resolved' })
+    done()
+    await at('01:05:00')
+    await at('01:10:00')
+    expect(world.started).toEqual([])
+    expect(runs('mail')).toEqual([])
+  })
+})
+
+describe('the four-line order', () => {
   it('a: a wake-up due while a session works is not skipped: it stays due, pass after pass without a row, and fires once when the session stops', async () => {
     world.task('once', { at: '2026-11-09T02:00:00.000Z', why: 'Check the reply.', by_session: 's-work' })
     world.session('once', 's-work', true)
@@ -1182,24 +1391,6 @@ describe('the four-line order', () => {
     expect(world.scheduleOf('once')).toBeNull()
   })
 
-  it('a: repeating times and the wake-up due together while a session works: the times are skipped and recorded, the wake-up stays', async () => {
-    world.task('mixed', { ...HOURLY, at: '2026-11-09T01:00:00.000Z', why: 'Check the reply.' })
-    world.session('mixed', 's-work', true)
-    await firstSeenThen('2026-11-09T01:00:10Z')
-    expect(runs('mixed')).toEqual([expect.objectContaining({ status: 'skipped', number: 0, note: 'a session of the task was working', fired: { crons: [{ cron: '0 * * * *', dueAt: '2026-11-09T01:00:00.000Z' }], timeZone: 'UTC' } })])
-    expect(world.scheduleOf('mixed')?.at).toBe('2026-11-09T01:00:00.000Z')
-    world.now += MIN
-    await runner.tick()
-    expect(runs('mixed')).toHaveLength(1)
-    world.sessions[0].working = false
-    world.states.set('s-work', 'stopped')
-    world.now += MIN
-    await runner.tick()
-    expect(statuses('mixed')).toEqual(['skipped', 'started'])
-    expect(world.started[0].text).toContain('The wake-up\'s reason: Check the reply.')
-    expect(world.scheduleOf('mixed')).toEqual(HOURLY)
-  })
-
   it('a: a wake-up whose run finds a session working meanwhile is not used up: the run is taken back and the wake-up fires later', async () => {
     world.task('once', { at: '2026-11-09T02:00:00.000Z', why: 'Check the reply.' })
     world.session('once', 's-late')
@@ -1282,12 +1473,25 @@ describe('the four-line order', () => {
     expect(world.started).toEqual([])
   })
 
-  it('a: skips a time while another member\'s session works on the task elsewhere', async () => {
+  it('a: a time waits while another member\'s session works on the task elsewhere', async () => {
     world.spaces = [TEAM]
     world.task('shared', WEEKDAYS_8, { space: 'team' })
     world.elsewhere.add('shared')
     await firstSeenThen('2026-11-10T00:00:30Z')
-    expect(statuses('shared')).toEqual(['skipped'])
+    expect(statuses('shared')).toEqual(['waiting'])
+    world.elsewhere.delete('shared')
+    world.now += 3 * MIN
+    await runner.tick()
+    expect(world.started).toHaveLength(1)
+  })
+
+  it('a: when it cannot be read whether another member works on the task, a time waits', async () => {
+    world.spaces = [TEAM]
+    world.task('shared', WEEKDAYS_8, { space: 'team' })
+    runner = new JobRunner(world.deps({ workingElsewhere: async () => { throw new Error('no answer') } }))
+    await firstSeenThen('2026-11-10T00:00:30Z')
+    expect(world.started).toEqual([])
+    expect(statuses('shared')).toEqual(['waiting'])
   })
 
   it('skips a time while the task\'s previous run still waits to start, and says so', async () => {
@@ -1390,19 +1594,15 @@ describe('the four-line order', () => {
     expect(runs('both')).toHaveLength(1)
   })
 
-  it('a run that waited for room is skipped when a session of the task works by the time it can start', async () => {
+  it('a run that waited for room waits for the session when one of the task works by the time it can start', async () => {
     world.task('daily', WEEKDAYS_8)
     world.room = false
     await firstSeenThen('2026-11-10T00:00:30Z')
-    expect(statuses('daily')).toEqual(['waiting'])
     world.room = true
     world.session('daily', 's-work', true)
     world.now += 2 * MIN
     await runner.tick()
-    // skipped like a time that never got a run: without a run number, and its number is free again
-    expect(runs('daily').map((r) => [r.status, r.number, r.note])).toEqual([['skipped', 0, 'a session of the task was working']])
-    expect(runs('daily')[0].fired).toEqual({ crons: [{ cron: '0 8 * * 1-5', dueAt: '2026-11-10T00:00:00.000Z' }], timeZone: ZONE })
-    expect(world.store.get('daily')).toMatchObject({ runCount: 0 })
+    expect(runs('daily').map((r) => [r.status, r.number, r.note])).toEqual([['waiting', 1, HELD_NOTE]])
   })
 
   it('a wake-up that joins a run while its start is under way has fired only if the text the session got named it: unnamed, it stays on the task and fires on its own', async () => {
@@ -2187,7 +2387,7 @@ describe('the log', () => {
     world.now = Date.parse('2026-11-09T01:00:30Z')
     await runner.tick()
     expect(logs).toContain('[jobs] task aaaa1111: run 1 is due')
-    expect(logs).toContain('[jobs] task bbbb2222: a time due 2026-11-09T01:00:00.000Z is skipped, a session of the task was working')
+    expect(logs).toContain('[jobs] task bbbb2222: run 1 waits, a session of the task was working')
     expect(logs).toContain('[jobs] task cccc3333: its record is removed (no schedule, no channel, no open run)')
     expect(logs).toContain('[jobs] space team: the brain server has not said yet whether it is shared: nothing fires here until it has')
     expect(logs.filter((line) => /Task |slug-|Main|Team/.test(line))).toEqual([])

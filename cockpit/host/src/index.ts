@@ -974,7 +974,7 @@ async function main() {
       return runsBlockRunner(runs, new Set(ledger.list().filter((e) => e.taskId === taskId).map((e) => e.sessionId)), Date.now())
     },
     // Linked: started for the task's record, so each of its launches gets the bridge's tools (withChannelTools).
-    sessionsOf: (taskId) => sessionsOnTask(ledger.list(), taskId, (sessionId) => turns.get(sessionId)?.state === 'working'),
+    sessionsOf: (taskId) => sessionsOnTask(ledger.list(), taskId, (sessionId) => turns.get(sessionId)?.state === 'working', (sessionId) => { const turn = turns.get(sessionId); return turn && turn.state !== 'working' ? turn.since : null }),
     editSchedule: async (space, taskId, edit, text) => {
       const brain = brainOfRunnerSpace(space)
       if (!brain) throw new Error('its space has no agent')
@@ -1000,7 +1000,7 @@ async function main() {
       const said = [entry?.attention, entry?.lastStatus].find((status) => status && status.at >= since)
       return said ? { kind: said.kind, reason: said.reason } : null
     },
-    deliver: (sessionId, text) => deliver({ target: sessionId, text, from: null, caller: 'session' }),
+    deliver: (sessionId, text, opts) => deliver({ target: sessionId, text, from: null, caller: 'session', ...(opts?.keepAsk ? { keepAsk: true } : {}) }),
     // A new session of the task: in the record's project, else the task's own, with the record's limits. It is linked
     // to the task and to the record (the ledger's jobId is the record's id), so limits, grants and run records hold.
     projectOf: (record, task) => runProjectOf(record, task),

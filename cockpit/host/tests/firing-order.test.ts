@@ -209,7 +209,7 @@ describe('this cockpit\'s sessions on a task', () => {
   it('a session is working when it is in a turn, and linked when it was started for the task\'s record', () => {
     const entries = [entry('run', { jobId: 't1' }), entry('own', { createdAt: '2026-11-19T08:00:00.000Z' }), entry('elsewhere', { createdAt: '2026-11-18T08:00:00.000Z', jobId: 't2' })]
     expect(sessionsOnTask(entries, 't1', (id) => id === 'own')).toEqual([
-      { sessionId: 'run', working: false, linked: true }, { sessionId: 'own', working: true, linked: false }, { sessionId: 'elsewhere', working: false, linked: false },
+      { sessionId: 'run', working: false, linked: true, turnEndedAt: null }, { sessionId: 'own', working: true, linked: false, turnEndedAt: null }, { sessionId: 'elsewhere', working: false, linked: false, turnEndedAt: null },
     ])
   })
 })
