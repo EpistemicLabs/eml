@@ -65,8 +65,8 @@ import { reviewsOn, SNOOZED_OPEN, waitsBody, withoutWaits, type WaitRef } from '
 export const UNDO_WINDOW_MS = 8000
 /** The journal line of a run the owner approved. */
 export const RUN_REVIEWED = 'Run reviewed by the owner: looks good.'
-/** The journal line of a result the owner approved on a task whose check is still to come. */
-export const APPROVED_CHECK_STAYS = 'Result approved by the owner; the check still to come stays.'
+/** The journal line of a result the owner approved on a task whose check is still to come; it begins as an approved run's does, so what reads that answer reads this one. */
+export const APPROVED_CHECK_STAYS = `${RUN_REVIEWED} The check still to come stays.`
 /** What refuses Close on a task with repeating times, at the click and when it got them inside the undo window. */
 export const SCHEDULE_ON = 'Its repeating times are still on: use End schedule and close.'
 /** The bound decisions and notes are read this many at a time. */

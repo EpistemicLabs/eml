@@ -5,7 +5,7 @@ import { JOB_LIMITS } from '../domain/job.js'
 import { runComingAt, type ScheduleFacts } from '../domain/task-schedule.js'
 import { waitKind } from '../domain/task-turn.js'
 import { childrenOf, type TaskRelations } from '../domain/task-relations.js'
-import { APPROVED_CHECK_STAYS, RUN_REVIEWED } from './task-commands.js'
+import { RUN_REVIEWED } from './task-commands.js'
 import { trackWaits, type WaitTask } from './task-waits.js'
 import { waitsBody, waitsOf, withoutReviewsOn, type Wait } from '../domain/task-waits.js'
 
@@ -80,7 +80,7 @@ export function answeredSince(task: Pick<WaitTask, 'entries'>, owner: string, cl
   for (const e of task.entries ?? []) {
     const text = e.text ?? ''
     const since = (e.at ?? '') >= closedAt
-    if (e.kind === 'note' && since && (text.startsWith(CAME_BACK) || text === LEFT_TO_CHECK || text.startsWith(RUN_REVIEWED) || text.startsWith(APPROVED_CHECK_STAYS))) return true
+    if (e.kind === 'note' && since && (text.startsWith(CAME_BACK) || text === LEFT_TO_CHECK || text.startsWith(RUN_REVIEWED))) return true
     if (e.kind !== 'change') continue
     if (since && CLOSED.test(text)) return true
     if (!text.startsWith('waits → ')) continue
