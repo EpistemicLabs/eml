@@ -2,7 +2,7 @@
 // belong to (taskTree.ts), drawn like a Related block. A row's dot is its state, the number the pane it is open in; the
 // active pane's row is marked. A click focuses the session's pane or opens it, and a task without a session here opens
 // its panel: no click starts an agent. Collapsed, the card is a rail of dots.
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { allSessionState, commandWord, MARK_WORD, sessionMark, waitsForCommand, workingWord, type AllSession } from '@/components/sidebar/allSessions';
 import { useAllSessions } from '@/components/sidebar/useAllSessions';
@@ -11,8 +11,8 @@ import { closedAsTask, useClosedTasks, useTaskBoard } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { Dot, Empty, FOCUS, Switch, Tree, TreeItem } from '@/shared/view/ui';
 import { lineOf, TaskNodeContent } from '@/components/task-tree/TaskNodeContent';
-import { sizeOf } from '@/components/task-tree/related';
-import { PanelLeftClose, PanelLeftOpen, Search } from 'lucide-react';
+import { DoneRow } from '@/components/task-tree/DoneRow';
+import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Search } from 'lucide-react';
 import { openTaskSearch, tellOnDesk } from '@/components/command-palette/openTask';
 import { MOD } from '@/components/top-bar/shortcuts';
 import { openSessionInSpace, useActiveDesk, useActivePane } from '@/stores/usePaneStore';
@@ -79,7 +79,13 @@ function PaneNumber({ n, current }: { n: number; current: boolean }) {
 export function TasksCard({ projects: bySpace }: { projects: ProjectsBySpace }) {
   const desk = useActiveDesk();
   const activePane = useActivePane();
-  const { collapsed } = useTasksCard();
+  const { collapsed, place } = useTasksCard();
+  const CloseIcon = place === 'right' ? PanelRightClose : PanelLeftClose;
+  const OpenIcon = place === 'right' ? PanelRightOpen : PanelLeftOpen;
+  // Pressed, the button goes and its counterpart comes: the focus goes there. The shortcut leaves the focus where it is.
+  const pressed = useRef(false);
+  const toggle = () => { pressed.current = true; toggleTasksCard(); };
+  const focusIfPressed = (el: HTMLButtonElement | null) => { if (el && pressed.current) { pressed.current = false; el.focus(); } };
   const spaces = useSpaces();
   const { data: board, isPending } = useTaskBoard();
   const { sessions } = useAllSessions(true);
@@ -173,7 +179,8 @@ export function TasksCard({ projects: bySpace }: { projects: ProjectsBySpace }) 
   const selectNode = (node: TreeNode) => {
     if (isClosedTask(node)) { openClosedTask(node); return; }
     const leaf = node.sessions.find((s) => s.current) ?? node.sessions.find((s) => s.open) ?? node.sessions[0];
-    if (leaf) { openSession(leaf); return; }
+    // An open task's session that was put away does not come back by a click on the task.
+    if (leaf && (leaf.open || !leaf.archived || node.kind === 'session')) { openSession(leaf); return; }
     // No session here, perhaps one in another member's cockpit: the task's panel, where it can be started.
     requestTaskPanel(node.id);
     setTopView('tasks');
@@ -193,13 +200,13 @@ export function TasksCard({ projects: bySpace }: { projects: ProjectsBySpace }) 
 
   const renderNode = (node: TreeNode) => {
     const leaves = leavesOf(node);
-    const shown = leaves.length ? undefined : node.sessions.find((s) => s.current) ?? node.sessions.find((s) => s.open);
-    const session = shown ?? (leaves.length ? undefined : node.sessions[0]);
+    const isFolded = folded.includes(node.key);
+    const shown = leaves.length && !isFolded ? undefined : node.sessions.find((s) => s.current) ?? node.sessions.find((s) => s.open);
+    const session = shown ?? (leaves.length ? undefined : node.sessions.find((s) => !s.archived));
     const pane = shown && paneOf(shown);
     const done = node.children.filter(isDoneBranch);
     const doneKey = `${node.key}:done`;
     const unfolded = folded.includes(doneKey);
-    const doneWords = `${done.reduce((sum, c) => sum + sizeOf(c), 0)} done`;
     const words = [node.state.label, ...(node.chips ?? []).map((c) => c.words), node.otherProject ? `in ${node.otherProject}` : ''].filter(Boolean);
     const hasChildren = leaves.length > 0 || node.children.length > 0;
     return (
@@ -208,7 +215,7 @@ export function TasksCard({ projects: bySpace }: { projects: ProjectsBySpace }) 
         line={lineOf(node.rel)}
         label={[node.title, ...words, session ? sessionWords(session) : ''].filter(Boolean).join(', ')}
         selected={Boolean(shown?.current)}
-        expanded={hasChildren ? !folded.includes(node.key) : undefined}
+        expanded={hasChildren ? !isFolded : undefined}
         quietToggle
         onToggle={() => toggleFold(node.key)}
         onSelect={() => selectNode(node)}
@@ -232,15 +239,7 @@ export function TasksCard({ projects: bySpace }: { projects: ProjectsBySpace }) 
           );
         })}
         {node.children.filter((c) => !done.includes(c)).map(renderNode)}
-        {done.length > 0 && (
-          <TreeItem
-            key={doneKey}
-            line="solid"
-            label={`${doneWords}, ${unfolded ? 'hide' : 'show'}`}
-            onSelect={() => toggleFold(doneKey)}
-            content={<span className="min-w-0 flex-1 truncate text-caption text-muted-foreground">{unfolded ? '▾' : '▸'} {doneWords}</span>}
-          />
-        )}
+        {done.length > 0 && <DoneRow key={doneKey} branches={done} open={unfolded} onToggle={() => toggleFold(doneKey)} />}
         {unfolded && done.map(renderNode)}
       </TreeItem>
     );
@@ -250,13 +249,14 @@ export function TasksCard({ projects: bySpace }: { projects: ProjectsBySpace }) 
     const byId = new Map<string, TreeNode>();
     const collect = (n: TreeNode) => { if (!byId.has(n.id)) byId.set(n.id, n); n.children.forEach(collect); };
     sections.forEach((section) => section.nodes.forEach(collect));
-    const nodes = [...byId.values()];
+    // Until the board is in, a session with a task would show as a bare session and then change.
+    const nodes = isPending ? [] : [...byId.values()];
     const openDots = [...paneNumbers].flatMap(([sessionId, n]) => {
       const node = nodes.find((x) => x.sessions.some((s) => s.id === sessionId));
       const leaf = node?.sessions.find((s) => s.id === sessionId);
       return node && leaf ? [{ node, leaf, n }] : [];
     });
-    const needYou = nodes.filter((n) => n.state.hue === 'you' && !n.sessions.some((s) => s.open));
+    const needYou = nodes.filter((n) => n.needsYou && !n.sessions.some((s) => s.open));
     const dot = (key: string, words: string, state: NodeState, current: boolean, open: () => void) => (
       <button key={key} type="button" title={words} aria-label={words} aria-current={current || undefined} onClick={open} className={cn(ICON, current && 'bg-muted', FOCUS)}>
         <Dot hue={state.hue} hollow={state.hollow} />
@@ -264,9 +264,9 @@ export function TasksCard({ projects: bySpace }: { projects: ProjectsBySpace }) 
     );
     return (
       <aside aria-label={`Tasks on ${desk.name}`} className="glass flex h-full w-(--size-sidebar-rail) flex-col items-center gap-2 overflow-y-auto rounded-xl py-3">
-        <button type="button" aria-label="Open the tasks card" title="Open the tasks card (G then T)" onClick={toggleTasksCard} className={cn(ICON, FOCUS)}><PanelLeftOpen aria-hidden className="size-4" /></button>
+        <button ref={focusIfPressed} type="button" aria-label="Open the tasks card" title="Open the tasks card (G then T)" onClick={toggle} className={cn(ICON, FOCUS)}><OpenIcon aria-hidden className="size-4" /></button>
         {openDots.map(({ node, leaf, n }) => dot(leaf.id, `${node.title}, ${node.state.label}, pane ${n}`, node.state, leaf.current, () => openSession(leaf)))}
-        {needYou.length > 0 && <hr className="w-5 shrink-0 border-border" />}
+        {openDots.length > 0 && needYou.length > 0 && <hr className="w-5 shrink-0 border-border" />}
         {needYou.map((node) => dot(node.key, `${node.title}, ${node.state.label}`, node.state, false, () => selectNode(node)))}
       </aside>
     );
@@ -276,7 +276,7 @@ export function TasksCard({ projects: bySpace }: { projects: ProjectsBySpace }) 
     <aside aria-label={`Tasks on ${desk.name}`} className="glass flex h-full w-(--size-tasks-card) flex-col overflow-hidden rounded-xl">
       <div className="flex items-center gap-2 px-3 pt-3 pb-2">
         <h2 className="min-w-0 flex-1 truncate text-body font-semibold text-foreground">Tasks · {desk.name}</h2>
-        <button type="button" aria-label="Collapse the tasks card" title="Collapse the tasks card (G then T)" onClick={toggleTasksCard} className={cn(ICON, FOCUS)}><PanelLeftClose aria-hidden className="size-4" /></button>
+        <button ref={focusIfPressed} type="button" aria-label="Collapse the tasks card" title="Collapse the tasks card (G then T)" onClick={toggle} className={cn(ICON, FOCUS)}><CloseIcon aria-hidden className="size-4" /></button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 pb-2">
         {/* Until the board is in, a session with a task would show as a bare session and then jump. */}

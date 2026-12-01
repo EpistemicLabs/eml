@@ -272,6 +272,17 @@ describe('Show done in the tasks card tree', () => {
     expect(titles(tasksOfUi.nodes)).toEqual(['old']);
   });
 
+  it('loads the closed tasks of a project whose desk session\'s task is closed', () => {
+    const closed = [{ id: 'old', spaceId: 'main', project: 'ui' }] as unknown as Board['closed'];
+    expect(deskTaskProjects({ board: { ...board([])!, closed }, sessions: [session('a', { taskId: 'old' })], desk: desk('a'), projects: [] })).toEqual([{ spaceId: 'main', project: 'ui' }]);
+  });
+
+  it('marks a step whose parent is closed as the viewer\'s turn, and nothing that only lacks an agent', () => {
+    const tree = [task('root', { sessionIds: ['s'], status: 'resolved', turn: 'done' }), task('step', { parentId: 'root', group: 'parent' }), task('stopped', { parentId: 'root', turn: 'needs_you', group: 'nobody', place: 'nobody' })];
+    const [ui] = buildTaskTree(input({ board: board(tree), sessions: [session('s', { taskId: 'root' })], desk: desk('s') }));
+    expect(ui.nodes[0].children.map((n) => [n.id, n.needsYou]).sort()).toEqual([['step', true], ['stopped', false]]);
+  });
+
   it('names the brain projects of the desk\'s sessions, from their task or their cockpit project', () => {
     const s = [session('a', { taskId: 'live' }), session('b', { projectId: 'p-ui' }), session('c', { spaceId: 'eml', projectId: 'p-eml' }), session('d', { taskId: 'gone' })];
     const b = board([task('live', { project: 'code' })]);

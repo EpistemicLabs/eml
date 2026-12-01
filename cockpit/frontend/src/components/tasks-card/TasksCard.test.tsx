@@ -210,6 +210,51 @@ describe('the tasks card', () => {
     expect(row(/^1 done, hide/)).toBeTruthy();
   });
 
+  it('gives several open sessions of a task rows of their own with their panes; folded, the task shows the active one', async () => {
+    live.desk = { ...live.desk, activePaneId: 'p3', panes: [...live.desk.panes, { id: 'p2', projectId: 'p-ui', sessionId: 's-a', paneView: 'chat' }, { id: 'p3', projectId: 'p-ui', sessionId: 's-b', paneView: 'chat' }] };
+    renderCard();
+    await screen.findByRole('tree', { name: 'EML UI/UX' });
+    expect(row(/^Board v3, session open on this desk in pane 2/).textContent).toBe('Board v32');
+    expect(row(/^Board v4, session open on this desk in pane 3/).getAttribute('aria-selected')).toBe('true');
+    expect(row(/^Task board mock/).getAttribute('aria-selected')).toBe('false');
+    fireEvent.click(row(/^Task board mock/).querySelector('[data-tree-toggle]')!);
+    expect(row(/^Task board mock, Agent working, session open on this desk in pane 3/).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('opens a task\'s newest session, and its panel when its only session was put away', async () => {
+    live.sessions = [live.sessions[0], { id: 's-a', spaceId: 'main', projectId: 'p-ui', summary: 'Old', taskId: 'task-board-mock', lastActivity: '2026-11-01' }, { id: 's-b', spaceId: 'main', projectId: 'p-ui', summary: 'New', taskId: 'task-board-mock', lastActivity: '2026-11-02' }];
+    renderCard();
+    await screen.findByRole('tree', { name: 'EML UI/UX' });
+    fireEvent.click(row(/^Task board mock/).querySelector('[data-tree-row]')!);
+    expect(live.opened).toEqual([[null, { surface: 'session', projectId: 'p-ui', sessionId: 's-b' }]]);
+    cleanup();
+    live.sessions = [live.sessions[0], { id: 's-a', spaceId: 'main', projectId: 'p-ui', summary: 'Old', taskId: 'task-board-mock', archivedAt: '2026-11-03' }];
+    renderCard();
+    await screen.findByRole('tree', { name: 'EML UI/UX' });
+    fireEvent.click(screen.getByRole('switch', { name: 'Show done' }));
+    fireEvent.click(row(/^Task board mock/).querySelector('[data-tree-row]')!);
+    expect(live.opened).toHaveLength(1);
+    expect(live.panels).toEqual([['panel', 'task-board-mock', undefined], ['view', 'tasks']]);
+  });
+
+  it('moves the focus between the collapse and the open button when one is pressed', async () => {
+    renderCard();
+    await screen.findByRole('tree', { name: 'EML UI/UX' });
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse the tasks card' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open the tasks card' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open the tasks card' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Collapse the tasks card' }));
+  });
+
+  it('keeps a fold arrow\'s place while it is hidden, and shows it on a folded row', async () => {
+    await renderAll();
+    const arrow = () => row(/^Task board mock/).querySelector('[data-tree-toggle]')!;
+    expect(arrow().className).toMatch(/(^| )flex( |$)/);
+    expect(arrow().className).toContain('opacity-0');
+    fireEvent.click(arrow());
+    expect(arrow().className).not.toContain('opacity-0');
+  });
+
   it('folds a branch and remembers it for the desk', async () => {
     await renderAll();
     fireEvent.click(row(/^Task board mock/).querySelector('[data-tree-toggle]')!);

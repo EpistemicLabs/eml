@@ -1,7 +1,7 @@
 // A task's Related block: the whole tree it is in, from the root down. Pure, so the rules are tested without a
 // browser. Same links as the tasks card's trees (taskTree.ts): parentId first, else originId.
 import { closedAsTask, OPEN_STATUSES, taskName, type Board, type BoardTask } from '@/lib/task-board';
-import { taskState, type NodeState, type TaskLike } from '@/components/tasks-card/taskTree';
+import { byTurn, taskState, type NodeState, type TaskLike } from '@/components/tasks-card/taskTree';
 
 export interface RelatedTask {
   id: string;
@@ -33,8 +33,6 @@ export const FOLD_FROM = 15;
 const upOf = (t: Pick<TaskLike, 'parentId' | 'originId'>) => t.parentId ?? t.originId ?? null;
 const relOf = (t: Pick<TaskLike, 'parentId' | 'originId'>): 'sub' | 'spun' | null => (t.parentId ? 'sub' : t.originId ? 'spun' : null);
 
-const ORDER: Record<string, number> = { you: 0, stopped: 0, agent: 1 };
-
 /** Null when the task has no origin and no children. */
 export function relatedOf(task: TaskLike, board: Pick<Board, 'tasks' | 'lineage'> & { closed?: Board['closed'] }): Related | null {
   const all = new Map<string, { like: TaskLike; task?: BoardTask }>();
@@ -65,7 +63,7 @@ export function relatedOf(task: TaskLike, board: Pick<Board, 'tasks' | 'lineage'
     if (!open) done += 1;
     const children = depth >= MAX_DEPTH ? [] : (kids.get(id) ?? []).filter((k) => !placed.has(k)).map((k) => node(k, depth + 1));
     // Open ones first, the person's turn before the agent's, the rest as the board lists them.
-    children.sort((a, b) => Number(b.open) - Number(a.open) || (a.open ? (ORDER[a.state.hue] ?? 2) - (ORDER[b.state.hue] ?? 2) : 0));
+    children.sort(byTurn);
     return { id, title: taskName(like), state: taskState(like), rel: relOf(like), ...(t ? { task: t } : {}), open, children };
   };
   const tree = node(root, 0);
@@ -74,5 +72,6 @@ export function relatedOf(task: TaskLike, board: Pick<Board, 'tasks' | 'lineage'
 
 /** A branch that is done to its last task, and without the task that is open in the panel. */
 export const isDoneBranch = (n: RelatedNode, current: string): boolean => !n.open && n.id !== current && n.children.every((c) => isDoneBranch(c, current));
-interface Branch { children: Branch[] }
+/** A row and what hangs from it. */
+export interface Branch { children: Branch[] }
 export const sizeOf = (n: Branch): number => 1 + n.children.reduce((sum, c) => sum + sizeOf(c), 0);

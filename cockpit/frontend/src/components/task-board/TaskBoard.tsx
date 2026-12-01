@@ -106,7 +106,7 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
     setOpen({ taskId: t.id, ...(sessionId ? { sessionId } : {}), ...(ask ? { ask } : {}) });
   }, [spaces]);
 
-  // ⌘K asked for a task's panel (a closed one): open it once the board has it.
+  // ⌘K or the tasks card asked for a task's panel: open it once the board has it.
   const panelRequest = useTaskPanelRequest();
   useEffect(() => {
     if (!panelRequest || !board) return;

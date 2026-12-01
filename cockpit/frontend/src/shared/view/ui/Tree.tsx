@@ -147,8 +147,9 @@ export function TreeItem({
             aria-hidden
             onClick={(e) => { e.stopPropagation(); onToggle?.(); }}
             className={cn(
-              'size-(--target-min) flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground',
-              quietToggle && expanded ? 'hidden group-hover/row:flex pointer-coarse:flex [:focus-visible>[data-tree-row]>&]:flex' : 'flex',
+              'flex size-(--target-min) flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground',
+              // Its place stays: an arrow that came in on hover would move the row under the pointer.
+              quietToggle && expanded && 'opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100 [:focus-visible>[data-tree-row]>&]:opacity-100',
             )}
           >
             <ChevronRight className={cn('size-3 transition-transform duration-(--duration-fast)', expanded && 'rotate-90')} />

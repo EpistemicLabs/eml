@@ -17,32 +17,28 @@ export function relWord(rel: 'sub' | 'spun' | null | undefined): string {
   return rel === 'spun' ? 'spun off' : rel === 'sub' ? 'sub-task' : '';
 }
 
-export function TaskNodeContent({ state, title, muted = false, aside, titleData, wrap = false, below }: {
+export function TaskNodeContent({ state, title, muted = false, aside, below }: {
   state: NodeState;
   title: ReactNode;
-  /** The title in the muted colour (not on the desk, or done); the row's name says why. */
+  /** The title in the muted colour (done); the row's name says why. */
   muted?: boolean;
-  /** A short caption at the end of the row: another project, or how it relates. */
+  /** A short caption at the end of the row: the pane it is open in, or how it relates. */
   aside?: ReactNode;
-  /** Marks the title element (tests and styles find it by this attribute). */
-  titleData?: Record<`data-${string}`, string | boolean>;
-  /** The title wraps to two lines instead of being cut (the tasks card: a display title is about 60 characters). */
-  wrap?: boolean;
-  /** A line under the title: the tasks card's wait and wake-up chips, a step's latest result in a Related block. */
+  /** A line under the title: a step's latest result in a Related block. */
   below?: ReactNode;
 }) {
-  const name = <span {...titleData} className={cn('min-w-0 flex-1 font-medium', wrap ? 'line-clamp-2 break-words' : 'truncate', muted ? 'text-muted-foreground' : 'text-foreground')}>{title}</span>;
+  const name = <span className={cn('min-w-0 flex-1 truncate font-medium', muted ? 'text-muted-foreground' : 'text-foreground')}>{title}</span>;
   const end = aside && <span className="flex-shrink-0 truncate text-caption font-normal text-muted-foreground">{aside}</span>;
   // Two lines: the dot stays on the first, where the tree's connector ends.
-  const tall = wrap || Boolean(below);
+  const tall = Boolean(below);
   return (
     <span className={cn('flex min-w-0 flex-1 gap-2', tall ? 'items-start py-1' : 'items-center')}>
       <span className={cn('flex shrink-0', tall && 'h-lh items-center')}><Dot hue={state.hue} hollow={state.hollow} /></span>
       {below
-        // Not wrapped, the caption stays beside the title and the line below has the whole width.
-        ? <span className="flex min-w-0 flex-1 flex-col gap-1"><span className="flex min-w-0 items-center gap-2">{name}{!wrap && end}</span>{below}</span>
+        // The caption stays beside the title and the line below has the whole width.
+        ? <span className="flex min-w-0 flex-1 flex-col gap-1"><span className="flex min-w-0 items-center gap-2">{name}{end}</span>{below}</span>
         : name}
-      {!(below && !wrap) && end}
+      {!below && end}
     </span>
   );
 }
