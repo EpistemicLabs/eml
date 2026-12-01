@@ -372,7 +372,7 @@ describe('Working now', () => {
     return new Response('{}', { status: 404 });
   }));
 
-  it('lists the sessions working now left of the Inbox, with the next runs, and opens a row beside the list', async () => {
+  it('lists the sessions working now as the last fold of the Inbox, with the next runs, and opens a row beside the list', async () => {
     live.sessions = [{ id: 'w1', spaceId: 'main', summary: 'w1', state: 'running', turnState: 'working', turnSince: iso(4), worker: true, taskId: 'running' }];
     withRunning();
     setTaskView('inbox');
@@ -386,6 +386,26 @@ describe('Working now', () => {
     fireEvent.click(within(column).getByText('Kit v4 rollout'));
     expect((await screen.findByTestId('session-chat')).textContent).toContain('w1');
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Kit v4 rollout');
+  });
+
+  it('comes last in the list, folds to its count, and stays folded after leaving the Inbox', async () => {
+    live.sessions = [
+      { id: 'w1', spaceId: 'main', summary: 'w1', state: 'running', turnState: 'working', turnSince: iso(4), worker: true, taskId: 'running' },
+      { id: 'u1', spaceId: 'main', __projectId: 'bp-acme', state: 'ended', summary: 'Session u1', createdAt: iso(90), lastActivity: iso(5), attention: { kind: 'done', reason: 'Answer of u1', at: iso(5) }, readAt: null, resultAt: null },
+    ];
+    withRunning();
+    setTaskView('inbox');
+    const { unmount } = mount();
+    const fold = await screen.findByRole('complementary', { name: 'Working now' });
+    expect(screen.getByRole('button', { name: /unread answers/ }).compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(within(fold).getByRole('button', { name: 'Hide working now' }));
+    expect(within(fold).queryByText('Kit v4 rollout')).toBeNull();
+    expect(within(fold).queryByText('Weekly report')).toBeNull();
+    expect(within(fold).getByText('1')).toBeTruthy();
+    unmount();
+    mount();
+    const again = await screen.findByRole('complementary', { name: 'Working now' });
+    expect(within(again).getByRole('button', { name: 'Show working now' }).getAttribute('aria-expanded')).toBe('false');
   });
 
   it('says so when no agent is working, and names the next run', async () => {

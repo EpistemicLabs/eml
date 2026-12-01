@@ -226,10 +226,9 @@ html.dark {
   --gap-tooltip: 6px;
   /* The shell's one gap: around the sidebar and the tasks card, and the task views' edges and columns. */
   --gap-shell: calc(var(--spacing) * 2);
-  /* The Inbox with its Working now column on the left; open, the list and the task share the rest. */
-  --grid-inbox-working: var(--size-working-column) minmax(0, 1fr);
-  --grid-inbox-working-split: var(--size-working-column) minmax(0, 4fr) minmax(0, 6fr);
-  --size-working-column: 17rem;
+  /* The Inbox with a task open: the list is 20% narrower than when a 17rem column stood left of it and it
+     had 4 of 10 parts of the rest (.4 * .8 = .32); the task and its chat get everything else. */
+  --grid-inbox-split: minmax(0, calc((100% - 17rem - 2 * var(--gap-shell)) * .32)) minmax(0, 1fr);
   /* The Inbox's task panel fills the board's height, never shorter than this. */
   --size-split-panel-min: 35rem;
   /* The opened task: the task on the left, its session's chat on the right. */

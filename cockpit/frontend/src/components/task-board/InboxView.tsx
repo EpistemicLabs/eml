@@ -2,6 +2,7 @@
 // ("Your move") and agents that stopped. An item clears itself when its session is answered, the result
 // reviewed, the step marked done or the task closed. A row has no buttons: it opens its task, whose panel has them. Under an item, the task's wake-up: the owner's move
 // and the agent's check-back stand side by side.
+import type { ReactNode } from 'react';
 import { Clock } from 'lucide-react';
 
 import type { AllSession } from '@/components/sidebar/allSessions';
@@ -57,13 +58,15 @@ const KIND: Record<InboxItem['kind'], { label: string; hue: 'you' | 'review' | '
 /** A kind this build does not know (a newer host) reads as a question: it is the viewer's turn either way. */
 const kindOf = (item: InboxItem) => KIND[item.kind] ?? KIND.question;
 
-export function InboxView({ board, now, compact, currentTaskId, unread, onOpen, onOpenTask }: {
+export function InboxView({ board, now, compact, currentTaskId, unread, working, onOpen, onOpenTask }: {
   board: Board;
   now: number;
   /** The list sits next to an open task (split): a row's text is cut after two lines. */
   compact: boolean;
   currentTaskId: string | null;
   unread: UnreadProps;
+  /** The last fold of the list: the agents working now. */
+  working?: ReactNode;
   onOpen: (item: InboxItem) => void;
   onOpenTask: (task: BoardTask) => void;
 }) {
@@ -111,6 +114,7 @@ export function InboxView({ board, now, compact, currentTaskId, unread, onOpen, 
           </button></div>
         ))}
         <UnreadFold sessions={unread.sessions} board={board} spaces={unread.spaces} now={now} open={unread.open} compact={compact} onToggle={unread.onToggle} onOpen={unread.onOpen} onMarkAllRead={unread.onMarkAllRead} />
+        {working}
       </div>
     </div>
   );
