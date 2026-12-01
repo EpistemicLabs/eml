@@ -488,6 +488,10 @@ class QwenChatRuntime implements SessionRuntime {
   private running = false
   /** Stopped before that: the turn is stopped as it starts. */
   private stopOnStart = false
+  /** The message of the turn begun last; null for a follow-up. */
+  private current: string | null = null
+  /** That message, when its turn was stopped before it ran: the agent most likely never read it. */
+  private cut: string | null = null
   /** Stopped while a turn was ending: the message that waited then does not run; one sent after the stop does. */
   private stopNext: { message: { text: string } | null } | null = null
   /** A turn just ended, and whether it goes back is not decided yet. */
@@ -577,6 +581,9 @@ class QwenChatRuntime implements SessionRuntime {
           this.turns = Math.max(0, this.turns - 1)
           this.running = false
           this.stopOnStart = false
+          const { cut } = this
+          this.cut = null
+          if (cut !== null) this.request.worker?.onDropped?.(cut)
           // It may send the turn back: that text goes before any message that waits.
           this.ending = true
           try { await this.turnEnded(message) } finally { this.ending = false }
@@ -625,6 +632,7 @@ class QwenChatRuntime implements SessionRuntime {
     if (back) this.stopNext = null
     if (goesBack && !this.closing && !this.exitReported) {
       for (const event of events) if (event !== end && event.kind !== 'activity') this.emit(event)
+      this.current = null
       this.push(hidden(back))
     } else {
       for (const event of events) this.emit(event)
@@ -715,6 +723,7 @@ class QwenChatRuntime implements SessionRuntime {
 
   private pushPrompt(id: string, text: string, images: ImageInput[], marked: boolean, added: string | null): void {
     if (this.closing) return
+    this.current = text
     // Qwen Code takes a command only at the start of the text: one that can run goes without the block, and shows as
     // the user's after a reload.
     const command = added === null && COMMAND.test(text)
@@ -733,7 +742,10 @@ class QwenChatRuntime implements SessionRuntime {
       return
     }
     if (!this.query || this.turns === 0) return
-    if (!this.running) this.stopOnStart = true
+    if (!this.running) {
+      this.stopOnStart = true
+      this.cut = this.current
+    }
     this.mapper.noteInterrupt()
     await this.query.interrupt()
   }

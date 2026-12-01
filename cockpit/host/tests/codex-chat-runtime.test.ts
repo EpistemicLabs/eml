@@ -356,7 +356,8 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
   })
 
   it('a stop between the answer and the turn/started of a turn stops it as it starts', async () => {
-    const { runtime, server } = start({}, (fake) => { fake.turnsEnd = false; fake.startsLate = true })
+    const dropped: string[] = []
+    const { runtime, server } = start({ worker: { onDropped: (t) => { dropped.push(t) }, onTurnEnding: async () => null, endTurn: async () => { throw new Error('not here') }, report: () => {} } }, (fake) => { fake.turnsEnd = false; fake.startsLate = true })
     runtime.send('m1', 'first')
     await flush()
     await runtime.interrupt()
@@ -364,6 +365,8 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
     server.startTurn()
     await flush()
     expect(server.requestsOf('turn/interrupt')).toEqual([{ threadId: server.threadId, turnId: 'turn-1' }])
+    // It most likely never reached the agent; one whose turn ran, or that failed, did.
+    expect(dropped).toEqual(['first'])
     // It stops that turn alone, also one that ended without a word that it began.
     runtime.send('m1b', 'between')
     await flush()
@@ -375,6 +378,9 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
     server.startTurn()
     await flush()
     expect(server.requestsOf('turn/interrupt')).toHaveLength(1)
+    await runtime.interrupt()
+    await flush()
+    expect(dropped).toEqual(['first'])
     await runtime.close()
   })
 

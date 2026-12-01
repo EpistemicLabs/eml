@@ -451,7 +451,7 @@ describe('where a task\'s steps stand, with a prompt', () => {
     expect(String(await onPrompt('/compact'))).not.toContain('send it')
     ws.client({ type: 'send', id: 'm2', text: 'and now?' })
     const next = String(await onPrompt('and now?'))
-    expect(next).toContain('stopped before you read it')
+    expect(next).toContain('stopped, probably before you read it')
     expect(next).toContain('"send it"')
     expect(next).toContain('where they stand')
     ws.client({ type: 'send', id: 'm3', text: 'again' })
@@ -479,9 +479,38 @@ describe('where a task\'s steps stand, with a prompt', () => {
     runtimes[0].emit({ kind: 'turn_end', reason: 'interrupted' })
     ws.client({ type: 'send', id: 'm3', text: 'third' })
     const next = String(await onPrompt('third'))
-    expect(next.match(/stopped before you read it/g)).toHaveLength(3)
+    expect(next.match(/stopped, probably before you read it/g)).toHaveLength(3)
     expect(next.indexOf('"first"')).toBeLessThan(next.indexOf('"second"'))
     expect(next).not.toContain('say where it stands')
+  })
+
+  it('a message the agent takes up after all is not told beside itself, alone or joined with another', async () => {
+    for (const [prompt, told] of [['send it', []], ['send it\nand quickly', []], ['something else', ['send it']], ['do not send it yet', ['send it']]] as const) {
+      const { ws, runtimes, onPrompt, reading } = await opened()
+      reading.wait = new Promise<void>(() => {})
+      ws.client({ type: 'send', id: 'm1', text: 'send it' })
+      void onPrompt('send it')
+      runtimes[0].emit({ kind: 'turn_end', reason: 'interrupted' })
+      reading.wait = undefined
+      const text = String(await onPrompt(prompt))
+      expect([prompt, ['send it'].filter((t) => text.includes(`"${t}"`))]).toEqual([prompt, told])
+    }
+  })
+
+  it('a message a runtime stopped after it was handed over is told too, once, with what had gone with it', async () => {
+    const { ws, runtimes, onPrompt } = await opened()
+    const drop = runtimes[0].start.worker!.onDropped!
+    ws.client({ type: 'send', id: 'm1', text: 'first' })
+    await onPrompt('first')
+    drop('first')
+    drop('first')
+    ws.client({ type: 'send', id: 'm2', text: 'second' })
+    expect(String(await onPrompt('second')).match(/"first"/g)).toHaveLength(1)
+    drop('second')
+    ws.client({ type: 'send', id: 'm3', text: 'third' })
+    const next = String(await onPrompt('third'))
+    expect(next.indexOf('"first"')).toBeGreaterThan(-1)
+    expect(next.indexOf('"first"')).toBeLessThan(next.indexOf('"second"'))
   })
 
   it('a process that went while a message was read for leaves it for the next one', async () => {

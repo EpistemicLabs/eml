@@ -172,8 +172,9 @@ describe('the Qwen Code chat runtime', () => {
   const reading = (back: Array<string | null> = []) => {
     const gates: Array<(added: string | null) => void> = []
     const asked: Array<string | undefined> = []
-    const worker = { onPrompt: (text?: string) => { asked.push(text); return new Promise<string | null>((r) => { gates.push(r) }) }, endTurn: async () => { throw new Error('unused') }, report: () => {}, onTurnEnding: () => back.shift() ?? null }
-    return { ...started({ worker: worker as never }), gates, asked }
+    const dropped: string[] = []
+    const worker = { onPrompt: (text?: string) => { asked.push(text); return new Promise<string | null>((r) => { gates.push(r) }) }, endTurn: async () => { throw new Error('unused') }, report: () => {}, onTurnEnding: () => back.shift() ?? null, onDropped: (t: string) => { dropped.push(t) } }
+    return { ...started({ worker: worker as never }), gates, asked, dropped }
   }
   const result = () => fixture('two-turns.jsonl').find((message) => message.type === 'result')!
 
@@ -268,7 +269,7 @@ describe('the Qwen Code chat runtime', () => {
   })
 
   it('a stop before the CLI took the message up is sent again as it does, and only for that turn', async () => {
-    const { runtime, cli, gates } = reading()
+    const { runtime, cli, gates, dropped } = reading()
     const stops = () => cli().controls.filter((c) => c === 'interrupt').length
     const messages = fixture('two-turns.jsonl')
     const init = messages.find((message) => message.type === 'system' && message.subtype === 'init')
@@ -282,6 +283,7 @@ describe('the Qwen Code chat runtime', () => {
     await vi.waitFor(() => expect(stops()).toBe(2))
     cli().send(result)
     await flush()
+    expect(dropped).toEqual(['first'])
     runtime.send('m2', 'second')
     await vi.waitFor(() => expect(gates).toHaveLength(2))
     gates[1](null)
@@ -304,6 +306,10 @@ describe('the Qwen Code chat runtime', () => {
     await runtime.interrupt()
     cli().send(init)
     await vi.waitFor(() => expect(stops()).toBe(5))
+    cli().send(result)
+    await flush()
+    // The second ran: it is not told.
+    expect(dropped).toEqual(['first', 'third'])
     await runtime.close()
   })
 

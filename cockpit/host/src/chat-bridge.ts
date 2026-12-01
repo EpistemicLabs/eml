@@ -200,9 +200,11 @@ interface ChatEntry {
   /** The lines of the read the chat showed last. */
   shownSteps?: string
   /** The read that runs for a prompt: the prompt, when it is a message, and what else goes with it. */
-  reading?: { text: string | null; added: string | null } | null
-  /** What was stopped before the agent read it: it goes with its next prompt. */
-  unread?: string | null
+  reading?: TakenPrompt | null
+  /** The prompt the agent took up last. */
+  taken?: TakenPrompt | null
+  /** What was stopped before the agent read it, oldest first: it goes with its next prompt. */
+  unread: Unread[]
   /** The memory ceiling its process started with, and the kills at it already reported; null: none. */
   ceiling: { limits: SessionLimits; kills: number } | null
   /** A ceiling notice the agent has not seen yet: it goes with its next prompt. */
@@ -217,6 +219,17 @@ interface ChatEntry {
   ownTurns?: boolean
   /** What it read before may be gone from its conversation, unseen (SessionRuntimeFactory.forgetsUnseen). */
   forgetsUnseen?: boolean
+}
+
+/** A message that was stopped before the agent read it, or a note of the cockpit's that went with one. */
+type Unread = { text: string } | { text: null; added: string }
+
+/** A prompt as the agent took it up: its message, what is told of it when it is stopped, and what went with it. */
+interface TakenPrompt {
+  prompt: string | null
+  text: string | null
+  unread: Unread[]
+  notes: string | null
 }
 
 export interface ChatContext {
@@ -309,9 +322,12 @@ export interface ChatContext {
 const MAX_PROMPTS = 50
 const UNREAD_MAX = 4_000
 
+/** The message is the prompt, or one of those an agent CLI joined in it. */
+const isPart = (message: string, prompt: string): boolean => `\n${prompt.trim()}\n`.includes(`\n${message.trim()}\n`)
+
 /** A message that was stopped before the agent read it, as it reads it with the next one. */
 const stoppedUnread = (text: string): string =>
-  `The cockpit: this message was sent to you and stopped before you read it. Do not act on it by itself: when it answers something you asked, or asks for work, find out first whether it still holds.\n"${text.slice(0, UNREAD_MAX)}"`
+  `The cockpit: this message was sent to you and stopped, probably before you read it. Do not act on it by itself: when it answers something you asked, or asks for work, find out first whether it still holds.\n"${text.slice(0, UNREAD_MAX)}"`
 
 /**
  * The message a prompt is, taken off with those before it (the agent took them up already); without its text, the oldest.
@@ -787,7 +803,7 @@ export class ChatBridge {
     const resume = this.ctx.ledger.has(sessionId) && provider.canResume(this.ctx.ledger.ref(sessionId, null, space.runtime))
     const entry: ChatEntry = {
       sessionId, provider: provider.id, spaceId: space.id, projectId, projectPath, runtime: null, clients: new Set([ws]), active: false,
-      openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, aboutStop: false, keepAsk: false, prompts: [], ceiling: null, ceilingNote: null, pid: null,
+      openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, aboutStop: false, keepAsk: false, prompts: [], unread: [], ceiling: null, ceilingNote: null, pid: null,
     }
     if (opts.taskId) entry.taskId = opts.taskId
     this.entries.set(sessionId, entry)
@@ -922,7 +938,7 @@ export class ChatBridge {
     void this.handoff().enter('sdk', sessionId, () => {
       const entry: ChatEntry = {
         sessionId, provider: provider.id, spaceId: space.id, projectId, projectPath: path, runtime: null, clients: new Set(), active: false,
-        openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, aboutStop: false, keepAsk: false, prompts: [], ceiling: null, ceilingNote: null, pid: null,
+        openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, aboutStop: false, keepAsk: false, prompts: [], unread: [], ceiling: null, ceilingNote: null, pid: null,
       }
       this.entries.set(sessionId, entry)
       this.ctx.events.reset(sessionId)
@@ -978,7 +994,7 @@ export class ChatBridge {
     await this.handoff().enter('sdk', sessionId, async () => {
       const entry: ChatEntry = {
         sessionId, provider: provider.id, spaceId: space.id, projectId, projectPath: path, runtime: null, clients: new Set(), active: false,
-        openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, aboutStop: false, keepAsk: false, prompts: [], ceiling: null, ceilingNote: null, pid: null,
+        openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, aboutStop: false, keepAsk: false, prompts: [], unread: [], ceiling: null, ceilingNote: null, pid: null,
       }
       this.entries.set(sessionId, entry)
       this.ctx.events.reset(sessionId)
@@ -1107,12 +1123,15 @@ export class ChatBridge {
         const lifted = entry.liftNote ? `The cockpit: ${entry.liftNote}` : null
         entry.liftNote = null
         // A command goes as it is: what waits stays for the next message.
-        const unread = text !== undefined && COMMAND.test(text) ? null : entry.unread ?? null
-        if (unread) entry.unread = null
-        const added = [unread, ceiling, lifted, name].filter(Boolean).join('\n\n') || null
+        const waits = text !== undefined && COMMAND.test(text) ? [] : entry.unread.splice(0)
+        // One that the agent takes up after all (Claude Code runs a waiting message after a stop) is not told beside itself.
+        const unread = waits.filter((u) => !(u.text !== null && text !== undefined && isPart(u.text, text)))
+        const added = [...unread.map((u) => (u.text === null ? u.added : stoppedUnread(u.text))), ceiling, lifted, name].filter(Boolean).join('\n\n') || null
+        const taken: TakenPrompt = { prompt: prompt?.text ?? null, text: prompt?.reads ? prompt.text : null, unread, notes: [ceiling, lifted].filter((n) => n !== null).join('\n\n') || null }
+        entry.taken = taken
         // Where the steps of its task stand goes with whatever it is asked, so it never answers from an old picture.
         if (!(prompt ? prompt.reads : !entry.aboutStop) || !this.ctx.ledger.get(entry.sessionId)?.taskId) return added
-        const reading = { text: prompt?.reads ? prompt.text : null, added }
+        const reading = taken
         entry.reading = reading
         return this.ctx.stepReads.forPrompt(entry.sessionId, entry.forgetsUnseen === true).then((read) => {
           // Stopped meanwhile: nothing of it reaches the agent, so the chat shows no read for it.
@@ -1127,8 +1146,11 @@ export class ChatBridge {
         })
       },
       onDropped: (text) => {
-        const prompt = entry.reading ?? takePrompt(entry.prompts, text)
-        this.dropped(entry, prompt && ('reads' in prompt ? (prompt.reads ? prompt.text : null) : prompt.text))
+        // Read for, still waiting, or just handed over: a runtime may stop it in each.
+        const taken = entry.reading ?? (entry.taken?.prompt === text ? entry.taken : null)
+        if (taken) return this.dropped(entry, taken)
+        const prompt = takePrompt(entry.prompts, text)
+        if (prompt?.reads) entry.unread.push({ text: prompt.text })
       },
       endTurn: (call) => recordEndTurn({
         turnOf: () => this.turnOf(entry),
@@ -1188,10 +1210,10 @@ export class ChatBridge {
    * A message was stopped before the agent read any of it. What it answered is answered for the cockpit, so it goes along
    * with the next prompt, with what the cockpit had added to it.
    */
-  private dropped(entry: ChatEntry, text: string | null): void {
-    const added = entry.reading?.added ?? null
+  private dropped(entry: ChatEntry, taken: TakenPrompt): void {
     entry.reading = null
-    entry.unread = [entry.unread, added, text && stoppedUnread(text)].filter(Boolean).join('\n\n') || null
+    entry.taken = null
+    entry.unread.unshift(...taken.unread, ...(taken.notes ? [{ text: null, added: taken.notes }] : []), ...(taken.text !== null ? [{ text: taken.text }] : []))
   }
 
   /** The line of a read in the chat, after the message it went with; kept for a conversation that is read back. */
@@ -1327,7 +1349,7 @@ export class ChatBridge {
       case 'turn_end': {
         entry.active = false
         // A runtime whose agent asks for the read itself (Claude Code) was stopped while it ran.
-        if (event.reason === 'interrupted' && entry.reading) this.dropped(entry, entry.reading.text)
+        if (event.reason === 'interrupted' && entry.reading) this.dropped(entry, entry.reading)
         entry.turnEnded?.()
         // A closing session's turn is settled by close(): cut off by a host going down, over otherwise.
         if (!entry.closing) this.ctx.ledger.setTurnInFlight(entry.sessionId, false)
@@ -1382,7 +1404,7 @@ export class ChatBridge {
         this.reportCeilingKills(entry, !event.expected)
         if (!event.expected) this.ctx.memory?.release(entry.sessionId)
         // The process went before the agent read it.
-        if (entry.reading) this.dropped(entry, entry.reading.text)
+        if (entry.reading) this.dropped(entry, entry.reading)
         entry.runtime = null
         entry.active = false
         entry.prompts = []

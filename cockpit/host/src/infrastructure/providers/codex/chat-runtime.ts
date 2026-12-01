@@ -164,6 +164,10 @@ class CodexChatRuntime implements SessionRuntime {
   private begun = 0
   /** Stopped before Codex said that the turn runs: it is stopped as it starts. */
   private stopOnStart = false
+  /** The message of the turn begun last; null for a follow-up. */
+  private current: string | null = null
+  /** That message, when its turn was stopped before it ran: the agent most likely never read it. */
+  private cut: string | null = null
   /** A turn just ended, and whether it goes back is not decided yet. */
   private ending = false
   /** Stopped meanwhile: the message that waited then does not run; one sent after the stop does. */
@@ -341,6 +345,9 @@ class CodexChatRuntime implements SessionRuntime {
   private async turnEnded(end: Extract<RuntimeEvent, { kind: 'turn_end' }>): Promise<void> {
     this.turnId = null
     this.stopOnStart = false
+    const { cut } = this
+    this.cut = null
+    if (cut !== null && end.reason === 'interrupted') this.request.worker?.onDropped?.(cut)
     this.ending = true
     const worker = this.request.worker
     const back = end.reason === 'success' && worker && !this.closing
@@ -395,6 +402,7 @@ class CodexChatRuntime implements SessionRuntime {
   /** What the cockpit adds goes before the user's words, as its own item. */
   private startTurn(client: AppServerClient, next: Queued, added: string | null): void {
     if (!this.threadId) return
+    this.current = next.text
     const params: TurnStartParams = {
       threadId: this.threadId,
       input: [...(added ? [hidden(added)] : []), ...next.input],
@@ -473,6 +481,7 @@ class CodexChatRuntime implements SessionRuntime {
     // Codex names the turn a moment after it took it.
     if (!this.turnId) {
       this.stopOnStart = true
+      this.cut = this.current
       return
     }
     await this.client.request('turn/interrupt', { threadId: this.threadId, turnId: this.turnId })
