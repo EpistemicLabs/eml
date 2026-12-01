@@ -63,7 +63,7 @@ describe('a task the cockpit creates for a spawned worker', () => {
     const holds = createWorkerTaskHolds(() => clock)
     const started: string[] = []
     const ticks: Array<Promise<void>> = []
-    const runner = () => createTaskRunner({
+    const runner = () => createTaskRunner({ stepQuestions: { check: async () => {} },
       spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brain, me: 'lasse', log: () => {},
       held: (id, requestedAt) => holds.holds(id, requestedAt),
       start: (_space, step) => { started.push(step.id); return null },

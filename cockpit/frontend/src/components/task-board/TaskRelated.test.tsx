@@ -88,10 +88,10 @@ describe('TaskRelated', () => {
       step('today', latest('The change is ready')), step('earlier', latest('The script is ready', '2026-11-30T05:55:00Z')),
       step('closed', { status: 'resolved', ...latest('of a closed one') }), step('spun', { parentId: null, originId: 'root', ...latest('of a spun-off one') }), step('none', {}),
     ] }} />);
-    expect(screen.getByText('12:52 · The change is ready').className).toContain('truncate');
-    expect(screen.getByText('yesterday 12:55 · The script is ready')).toBeTruthy();
-    expect(screen.queryByText(/ · of a/)).toBeNull();
-    expect(screen.queryByText(/of the root/)).toBeNull();
+    expect(screen.getByTitle('The change is ready').textContent).toBe('12:52 · The change is ready');
+    expect(screen.getByTitle('The change is ready').className).toContain('truncate');
+    expect(screen.getByTitle('The script is ready').textContent).toBe('yesterday 12:55 · The script is ready');
+    expect(screen.queryByTitle(/of a|of the root/)).toBeNull();
     expect(row(/^Today|^today/).getAttribute('aria-label')).toMatch(/12:52 · The change is ready$/);
     setTimeZoneForTest(null);
   });

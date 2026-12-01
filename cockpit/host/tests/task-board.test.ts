@@ -88,7 +88,7 @@ function setup(opts: { viewer?: string; main: Row[]; other?: Row[]; unlisted?: R
     ...(opts.inLine ? { places: () => new Map(Object.entries(opts.inLine!)) } : {}),
     ...(opts.replaced ? { replaced: (taskIds: string[]) => { opts.replaced!.push(taskIds) } } : {}),
   }
-  const board = createTaskBoard(deps)
+  const board = createTaskBoard({ unrouted: () => [], askedAt: () => null, ...deps })
   return { board, brains, clock }
 }
 

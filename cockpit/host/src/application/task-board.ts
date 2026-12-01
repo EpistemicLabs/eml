@@ -229,9 +229,9 @@ export interface TaskBoardDeps {
   /** The items the task's latest board reopen listed for the chat (application/task-commands.ts reopenedWith). */
   reopenedWith?(taskId: string): ReopenItem[]
   /** Turns of this host's sessions that ended and are not in the journal yet. */
-  unrouted?(): UnroutedTurn[]
+  unrouted(): UnroutedTurn[]
   /** When a session here asked what it asks now: a question asked again in the same words keeps its first time. */
-  askedAt?(sessionId: string): string | null
+  askedAt(sessionId: string): string | null
   /** The runner's busy check: a session works on the task already, here or in another member's run (index.ts shares it with the runner). */
   runnerBusy?(taskId: string, runs?: readonly RunFacts[]): boolean
   /** The runner's held check: an undoable hand-over, the owner works on it with the agent, or a worker is about to start on it. */
@@ -725,7 +725,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
 
       // The steps below a task, as its agent reads them: what its next message reads, and what is news since an ask.
       const above = await ancestors(brain, rows, closedAbove).catch((err: Error) => { throw new BrainUnreachable(err.message) })
-      const tree = stepTree([...rows, ...above], deps.unrouted?.() ?? [], now)
+      const tree = stepTree([...rows, ...above], deps.unrouted(), now)
       const kids = new Set([...rows, ...above].map((r) => r.parent_id))
       const below = (id: string): TreeStep[] => (kids.has(id) ? tree(id) : [])
 

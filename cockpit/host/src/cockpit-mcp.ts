@@ -77,8 +77,8 @@ export interface CockpitMcpDeps {
   jobs?: (sessionId: string, input: Record<string, unknown>) => Promise<string>
   /** The answers in the threads of the calling session's task (application/read-thread.ts); absent: no tool. */
   readThread?: (sessionId: string) => Promise<ToolAnswer>
-  /** The whole tree of the calling session's task (application/step-reads.ts); absent: no tool. */
-  readTree?: (sessionId: string) => Promise<ToolAnswer>
+  /** The whole tree of the calling session's task (application/step-reads.ts). */
+  readTree: (sessionId: string) => Promise<ToolAnswer>
   /** The sessions the caller may message, without itself (http.ts directoryEntries). */
   directory(sessionId: string): DirectoryEntry[]
   /** The caller's own address, as the receiver of its message reads it. */
@@ -125,10 +125,7 @@ export function createCockpitMcpHandler(deps: CockpitMcpDeps) {
     if (readThread) {
       server.registerTool(T.threadRead.name, { description: T.threadRead.description(), inputSchema: T.threadRead.input }, async () => answered(await readThread(sessionId)))
     }
-    const readTree = deps.readTree
-    if (readTree) {
-      server.registerTool(T.readTree.name, { description: T.readTree.description(), inputSchema: T.readTree.input }, async () => answered(await readTree(sessionId)))
-    }
+    server.registerTool(T.readTree.name, { description: T.readTree.description(), inputSchema: T.readTree.input }, async () => answered(await deps.readTree(sessionId)))
     server.registerTool(T.sendMessage.name, { description: T.sendMessage.description(), inputSchema: T.sendMessage.input },
       async (input) => answered(await sendMessage({
         directory: () => deps.directory(sessionId),

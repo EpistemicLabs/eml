@@ -34,7 +34,7 @@ import { StartWorker, workerInChat } from './application/start-worker.js'
 import type { MessageOrigin } from './domain/message-origin.js'
 import { CockpitMessageStore } from './cockpit-message-store.js'
 import { deliverMessage, type MessageRequest } from './application/deliver-message.js'
-import { interruptedWorkers, recoverWorkers } from './application/recover-workers.js'
+import { giveUpTurn, interruptedWorkers, recoverWorkers } from './application/recover-workers.js'
 import { shutDownOnSignal } from './application/shut-down.js'
 import type { SpawnRequest } from './domain/spawn-request.js'
 import type { RuntimeEvent } from './domain/session-runtime.js'
@@ -135,7 +135,8 @@ import { createClaudeProvider } from './infrastructure/providers/claude/index.js
 import type { Notifier } from './notifications.js'
 import { PushStore } from './push-store.js'
 import { PushNotifier, notifySessions } from './application/push-notifier.js'
-import { routeUnrouted } from './application/unrouted-turns.js'
+import { askedAt } from './domain/session-attention.js'
+import { routeUnrouted, unroutedOf } from './application/unrouted-turns.js'
 import { sessionFacts, withProject } from './application/session-facts.js'
 import { sendPush, vapidSubject } from './infrastructure/push/web-push.js'
 import { createTaskCommands, TaskCommandStore, type TaskCommands } from './application/task-commands.js'
@@ -492,7 +493,7 @@ async function main() {
     },
   })
   // Where a task's steps stand, read for each prompt to its sessions, and the whole tree for a step (application/step-reads.ts).
-  const unroutedTurns = () => ledger.list().flatMap((e) => (e.taskId && e.unrouted?.call ? [{ taskId: e.taskId, at: e.unrouted.at, call: e.unrouted.call }] : []))
+  const unroutedTurns = () => unroutedOf(ledger.list())
   const stepReads = createStepReads({
     taskOf: (sessionId) => { const entry = ledger.get(sessionId); return entry?.taskId ? { taskId: entry.taskId, space: spaces.resolve(entry.spaceId) } : null },
     brain: taskBrain, log, now: () => Date.now(),
@@ -1181,7 +1182,7 @@ async function main() {
   // The task board (application/task-board.ts) and its commands with Undo (application/task-commands.ts).
   const taskBoard = createTaskBoard({
     unrouted: unroutedTurns,
-    askedAt: (sessionId) => { const asked = ledger.get(sessionId)?.attention; return asked && (asked.kind === 'question' || asked.kind === 'review') ? asked.at : null },
+    askedAt: (sessionId) => askedAt(ledger.get(sessionId)?.attention ?? null),
     spaces: () => spaces.list(),
     brain: taskBrain,
     viewer: owner,
@@ -1531,11 +1532,8 @@ async function main() {
     interrupted: () => interruptedWorkers(ledger.list()),
     markRetried: (sessionId) => ledger.markTurnRetried(sessionId),
     giveUp: (sessionId, kind, reason) => {
-      ledger.setTurnInFlight(sessionId, false)
-      ledger.setAttention(sessionId, { kind, reason })
+      giveUpTurn(ledger, sessionId, kind, reason)
       flagged(sessionId)
-      // Nothing else of this turn reaches its task: the left-over routing puts it on the owner, again until it lands.
-      ledger.setUnrouted(sessionId, { call: { result: reason, failed: reason }, ctx: null })
     },
     deliver: (sessionId, text) => deliver({ target: sessionId, text, origin: 'restart', from: null, caller: 'session' }),
     waitForRoom: () => waitForRoom(() => line.takeAhead()),
