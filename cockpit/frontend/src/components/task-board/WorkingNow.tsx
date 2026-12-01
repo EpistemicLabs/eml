@@ -1,4 +1,4 @@
-// The Inbox's Working now: a column left of the list on a wide screen, a strip of cards above it on a
+// The Inbox's Working now: the last fold of the list on a wide screen, a strip of cards above it on a
 // narrow one. A row opens in the Inbox split as an Inbox item does. Grey: agents working need nothing.
 // A session waiting for a command it started is a row too, with the working hue but no pulse.
 import { type BoardTask, isDue, taskName, when } from '@/lib/task-board';
@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 import { commandLine, type WorkingRow, workingCount, workingFor } from '@/lib/working-now';
 import { Chip, Dot, FOCUS, LABEL, LINK } from '@/shared/view/ui';
 
-/** How many scheduled runs the column lists; the rest are in Now. */
+/** How many scheduled runs the fold lists; the rest are in Now. */
 export const NEXT_RUNS_SHOWN = 3;
 
 function Letter({ row, small }: { row: WorkingRow; small?: boolean }) {
@@ -23,32 +23,37 @@ const kindLabel = (row: WorkingRow) => (row.kind === 'member' ? `on ${row.member
 /** Some row works itself, not only waits for a command: the header's dot pulses. */
 const someWork = (rows: WorkingRow[]) => rows.some((row) => !row.command);
 
-export function WorkingColumn({ rows, next, now, current, onOpen, onOpenTask, onShowNow }: {
+export function WorkingFold({ rows, next, now, current, open, onToggle, onOpen, onOpenTask, onShowNow }: {
   rows: WorkingRow[];
   next: BoardTask[];
   now: number;
   /** The row open in the split. */
   current: string | null;
+  open: boolean;
+  onToggle: () => void;
   onOpen: (row: WorkingRow) => void;
   onOpenTask: (task: BoardTask) => void;
   onShowNow: () => void;
 }) {
   const shown = next.slice(0, NEXT_RUNS_SHOWN);
   return (
-    <aside aria-label="Working now" className="flex flex-col overflow-hidden rounded-xl border border-border bg-card">
-      <header className="flex items-center gap-2 bg-muted px-3 py-2">
+    <aside aria-label="Working now" className="hidden flex-col lg:flex">
+      <header className="flex items-center gap-2 border-t border-border bg-muted px-3 py-2">
         {rows.length > 0 && <Dot hue="agent" live={someWork(rows)} />}
         <span className={LABEL}>Working now</span>
         <span className="text-caption tabular-nums text-foreground">{workingCount(rows)}</span>
-        <span className="ml-auto text-caption text-muted-foreground">all spaces</span>
+        <span className="text-caption text-muted-foreground">all spaces</span>
+        <button type="button" onClick={onToggle} aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} working now`} className={cn('ml-auto min-h-(--target-min) text-ui font-semibold text-mark-ink underline underline-offset-2', FOCUS)}>
+          {open ? 'Hide' : 'Show'}
+        </button>
       </header>
-      {rows.length === 0 && (
+      {open && rows.length === 0 && (
         <p className="m-0 px-3 py-3 text-ui text-muted-foreground">
           <b className="block font-semibold text-foreground">No agent is working</b>
           {next[0] ? `${isDue(next[0].nextRunAt, now) ? 'Run due since' : 'Next run'} ${when(next[0].nextRunAt, now)}: ${taskName(next[0])}` : 'Agents you start or schedule show up here.'}
         </p>
       )}
-      {rows.map((row) => (
+      {open && rows.map((row) => (
         <button
           key={row.key}
           type="button"
@@ -68,7 +73,7 @@ export function WorkingColumn({ rows, next, now, current, onOpen, onOpenTask, on
           </span>
         </button>
       ))}
-      {shown.length > 0 && (
+      {open && shown.length > 0 && (
         <div className="flex flex-col border-t border-border pb-1">
           <span className={cn(LABEL, 'px-3 pt-2.5 pb-1')}>Next runs</span>
           {shown.map((t) => (

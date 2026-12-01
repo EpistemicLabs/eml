@@ -33,7 +33,7 @@ import { NowBoard } from './NowBoard';
 import { PlanView } from './PlanView';
 import { SessionPanel } from './SessionPanel';
 import { UnreadDot } from './parts';
-import { WorkingColumn, WorkingStrip } from './WorkingNow';
+import { WorkingFold, WorkingStrip } from './WorkingNow';
 import { focusReply, TaskPanel, TASK_TITLE_ID } from './TaskPanel';
 
 type View = TaskView;
@@ -348,8 +348,8 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
     onMarkAllRead: markAllRead,
   };
   const currentWorking = working.find((r) => (r.sessionId ? r.sessionId === (open?.sessionId ?? sessionOnly) : r.task?.id === task?.id))?.key ?? null;
-  const workingColumn = (
-    <WorkingColumn rows={working} next={upcoming} now={now} current={split ? currentWorking : null} onOpen={openWorking} onOpenTask={(t) => openTask(t)} onShowNow={() => setTaskView('now')} />
+  const workingFold = (
+    <WorkingFold open={page.folds.working} onToggle={() => setFold('working', !page.folds.working)} rows={working} next={upcoming} now={now} current={split ? currentWorking : null} onOpen={openWorking} onOpenTask={(t) => openTask(t)} onShowNow={() => setTaskView('now')} />
   );
   const panel = task ? (
     <TaskPanel
@@ -403,21 +403,19 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
       <div className={cn('flex w-full flex-col gap-4', compact ? 'px-4 pt-3' : 'px-(--gap-shell) pt-(--gap-shell)', split ? (compact ? 'min-h-0 flex-1 pb-3' : 'min-h-0 flex-1 pb-(--gap-shell)') : 'pb-10')}>
         {compact && <ControlBar board={board} unread={unreadSessions.length} view={open && !split ? null : view} onView={setTaskView} />}
         {split ? (
-          <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-1 gap-4 lg:grid-cols-(--grid-inbox-working-split) lg:gap-(--gap-shell)">
-            <div className="hidden min-h-0 min-w-0 overflow-y-auto lg:block">{workingColumn}</div>
+          <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-1 gap-4 lg:grid-cols-(--grid-inbox-split) lg:gap-(--gap-shell)">
             <div className="hidden min-h-0 min-w-0 overflow-y-auto lg:block">
-              <InboxView board={board} now={now} compact currentTaskId={task?.id ?? null} unread={unread} onOpen={openItem} onOpenTask={(t) => openTask(t)} />
+              <InboxView board={board} now={now} compact currentTaskId={task?.id ?? null} unread={unread} working={workingFold} onOpen={openItem} onOpenTask={(t) => openTask(t)} />
             </div>
             <section aria-labelledby={TASK_TITLE_ID} className="flex min-h-(--size-split-panel-min) min-w-0 flex-col gap-2.5">
               {panel}
             </section>
           </div>
         ) : view === 'inbox' ? (
-          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-(--grid-inbox-working) lg:gap-(--gap-shell)">
-            {/* Wide: a column left of the list. Narrow: a strip of cards above it, gone while nothing works. */}
-            <div className="hidden min-w-0 lg:sticky lg:top-(--gap-shell) lg:block">{workingColumn}</div>
+          <div className="flex min-w-0 flex-col gap-4">
+            {/* Wide: the list's last fold. Narrow: a strip of cards above it, gone while nothing works. */}
             <div className="min-w-0 lg:hidden"><WorkingStrip rows={working} now={now} onOpen={openWorking} /></div>
-            <InboxView board={board} now={now} compact={false} currentTaskId={null} unread={unread} onOpen={openItem} onOpenTask={(t) => openTask(t)} />
+            <InboxView board={board} now={now} compact={false} currentTaskId={null} unread={unread} working={workingFold} onOpen={openItem} onOpenTask={(t) => openTask(t)} />
           </div>
         ) : view === 'now' ? (
           <NowBoard board={board} now={now} onOpen={(t) => openTask(t)} movedId={board.events[0]?.taskId ?? null} />

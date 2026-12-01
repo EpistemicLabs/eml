@@ -5,14 +5,14 @@ import { getTaskBoardPage, openItemIn, resetTaskBoardPage, setFold, setOpenItem 
 beforeEach(() => resetTaskBoardPage());
 
 describe('the task board page store', () => {
-  it('starts with nothing open, FYI and Snoozed folded, and Unread left to the Inbox', () => {
-    expect(getTaskBoardPage()).toEqual({ open: null, folds: { fyi: false, snoozed: false, unread: null } });
+  it('starts with nothing open, FYI and Snoozed folded, Unread left to the Inbox, and Working now open', () => {
+    expect(getTaskBoardPage()).toEqual({ open: null, folds: { fyi: false, snoozed: false, unread: null, working: true } });
   });
 
   it('keeps each fold as it was set', () => {
     setFold('unread', false);
     setFold('snoozed', true);
-    expect(getTaskBoardPage().folds).toEqual({ fyi: false, snoozed: true, unread: false });
+    expect(getTaskBoardPage().folds).toEqual({ fyi: false, snoozed: true, unread: false, working: true });
   });
 
   it('shows the open item only in the view it was opened in', () => {
