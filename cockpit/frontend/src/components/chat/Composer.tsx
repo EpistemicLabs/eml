@@ -273,6 +273,9 @@ interface Attachment {
   name: string | null;
 }
 
+/** A command as it is written (host domain/session-runtime.ts COMMAND). */
+export const COMMAND = /^\/[\w:-]+(\s|$)/;
+
 export function Composer({
   sessionId, running, status, chat, onUse, onSend, onStop, onSetMode, onStopAgent, session, onSetModel, onDraft, note, placeholder,
 }: {
@@ -316,7 +319,7 @@ export function Composer({
     return () => { open.forEach((preview) => URL.revokeObjectURL(preview)); open.clear(); };
   }, []);
   // A command goes to the agent as it is: nothing goes along.
-  const along = draft.trim() && !/^\/[\w:-]+(\s|$)/.test(draft.trim()) ? note : null;
+  const along = draft.trim() && !COMMAND.test(draft) ? note : null;
   const holds = !!draft.trim() || attachments.length > 0;
   useEffect(() => { onDraft?.(holds); }, [holds, onDraft]);
   // The field grows with its text; the stylesheet's max-height bounds it.

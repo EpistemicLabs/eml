@@ -11,7 +11,7 @@ import { HandBackStore } from '../src/hand-back-store.js'
 const NOW = Date.parse('2026-11-29T10:00:00Z')
 const ago = (s: number) => new Date(NOW - s * 1000).toISOString()
 const row = (over: Partial<HandBack> = {}): HandBack => ({
-  id: 'h1', spaceId: 'main', parentId: 'p', stepId: 's', stepName: 'Repair links', stepSessionId: 'sess', trigger: 'closed', urgency: 'normal', result: 'Repaired.',
+  id: 'h1', spaceId: 'main', parentId: 'p', stepId: 's', stepName: 'Repair links', trigger: 'closed', urgency: 'normal', result: 'Repaired.',
   items: [], lastStep: true, createdAt: ago(60), journaledAt: null, state: 'pending', heldSince: null,
   deliveredAt: null, deliveredTo: null, attempts: 0, ...over,
 })
@@ -115,7 +115,7 @@ describe('the store', () => {
   })
   it('rows of an older version that were on their way start nothing: kept on their step, the file before beside it, once', () => {
     const dir = home(), file = join(dir, 'hand-backs.json')
-    const older = (id: string, over: object) => ({ ...row({ id, lastStep: false, trigger: 'update', ...over }), laterSince: null, wanted: true })
+    const older = (id: string, over: object) => ({ ...row({ id, lastStep: false, trigger: 'update', ...over }), laterSince: null, wanted: true, stepSessionId: 'sess' })
     const before = JSON.stringify({ since: ago(9), rows: [
       older('unread', {}), older('shown', { state: 'shown', trigger: 'closed', urgency: 'fyi' }), older('given', { state: 'delivered', trigger: 'failed', deliveredTo: 'm', deliveredAt: ago(5) }),
       older('done', { state: 'acked' }), row({ id: 'last' }), row({ id: 'last-given', state: 'delivered' }),

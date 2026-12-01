@@ -39,14 +39,21 @@ const answer = (status: number, data: unknown): ReadAnswer => ({ status, body: J
 
 const flag = (value: string | undefined): boolean | undefined => value === 'true' ? true : (value === 'false' ? false : undefined)
 
-/** A journal note that is a handoff with a Result or a Failed line (the cockpit writes one as a turn ends), bold or in a list or not. */
-function isResult(text: string): boolean {
+/**
+ * A journal note that is a handoff with a Result or a Failed line (the cockpit writes one as a turn ends). It reads what
+ * the cockpit's parseHandoff reads (cockpit/host/src/domain/handoff.ts): the last block, up to a closing fence. The
+ * cockpit's handoff-parity.test.ts holds the two together.
+ */
+export function isResult(text: string): boolean {
   const lines = text.split('\n').map((line) => line.trim())
-  const heading = lines.findIndex((line) => /^#{1,6} ?Handoff ?:?$/i.test(line.replace(/\s+/g, ' ')))
-  return heading >= 0 && lines.slice(heading + 1).some((line) => /^(?:[-*] )?\**(?:Result|Failed)\**\s?:\**\s?\S/i.test(line.slice(0, 80)))
+  const heading = lines.map((line) => /^#{1,6}\s*Handoff\s*:?$/i.test(line)).lastIndexOf(true)
+  if (heading === -1) return false
+  const body = lines.slice(heading + 1)
+  const fence = body.findIndex((line) => /^```[a-z]*$/i.test(line))
+  return (fence === -1 ? body : body.slice(0, fence)).some((line) => /^(?:[-*]\s+)?\**(?:Result|Failed)\**\s*:\**\s*\S/i.test(line))
 }
 
-/** The line core writes as a task closes or is replaced; a later edit of it writes others. */
+/** The line core writes as a task closes or is replaced (steps-done.ts of the cockpit reads the same ones); a later edit of it writes others. */
 const CLOSED = /^(?:(?:resolved|invalidated): |superseded by )/
 
 /** GET /list: the query checked by the route, review_due already read from it. */

@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 
 import type { Board, BoardTask, InboxItem } from '@/lib/task-board';
 
@@ -30,6 +30,8 @@ const item = (kind: InboxItem['kind'], patch: Partial<InboxItem> = {}): InboxIte
 let posts: Array<{ url: string; body: Record<string, unknown> }>;
 let refuse: ((url: string, body: Record<string, unknown>) => Response | null) | null;
 let gone: () => void;
+let where = '';
+const Where = () => { const at = useLocation(); where = `${at.pathname}${at.search}`; return null; };
 let update: (patch: Partial<BoardTask>) => void;
 const serve = (t: BoardTask, inbox: InboxItem[], snoozed: InboxItem[] = [], more: BoardTask[] = [], closed: Board['closed'] = []) => {
   const b: Board = { at: new Date(NOW).toISOString(), viewer: 'lasse', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }], projects: [], tasks: [t, ...more], closed, inbox, snoozed, events: [], counts: { needsYou: 0, inbox: inbox.length } };
@@ -44,7 +46,7 @@ const serve = (t: BoardTask, inbox: InboxItem[], snoozed: InboxItem[] = [], more
     return refuse?.(url, body) ?? new Response(JSON.stringify({ opId: 'op', state: 'pending', undoUntil: new Date(Date.now() + 8000).toISOString() }), { status: 202 });
   }));
   setTaskView('inbox');
-  render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TaskBoard /></QueryClientProvider></MemoryRouter>);
+  render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TaskBoard /><Where /></QueryClientProvider></MemoryRouter>);
 };
 const open = async () => { fireEvent.click((await screen.findAllByText('What it asks'))[0]); return within(await screen.findByRole('region', { name: 'Task' })); };
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
@@ -558,6 +560,14 @@ describe('a step has news since the ask', () => {
     const panel = await open();
     fireEvent.click(panel.getByRole('button', { name: /has news since this question/ }));
     expect(await screen.findByRole('heading', { name: 'Checked list' })).toBeTruthy();
+  });
+
+  it('one the board does not hold opens as its engram, also when another space has a task of that id', async () => {
+    serve(task(), [item('question', { news: { ...news, taskId: 'elsewhere' } })], [], [{ ...links, id: 'elsewhere', spaceId: 'other' }], [{ id: 'elsewhere', spaceId: 'other', spaceName: 'Other', project: null, title: 'not-this-one', status: 'resolved', closedAt: new Date(NOW).toISOString(), parentId: null, originId: null, sessionIds: [] }]);
+    const panel = await open();
+    fireEvent.click(panel.getByRole('button', { name: /has news since this question/ }));
+    await waitFor(() => expect(where).toContain('elsewhere'));
+    expect(screen.queryByRole('heading', { name: 'Repair the links' })).toBeNull();
   });
 
   it('none without news', async () => {

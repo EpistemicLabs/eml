@@ -59,7 +59,6 @@ function world(opts: { delegate?: string | null; session?: boolean; owner?: stri
   const make = () => createHandBacks({
     store: new HandBackStore(file, 0), me: 'lasse', space: () => space, brain: () => brain as never, log: (l) => logs.push(l), now: () => state.now,
     sessionOn: (taskId) => [...sessions].reverse().find(([, t]) => t === taskId)?.[0] ?? null,
-    taskOf: (id) => sessions.get(id) ?? null,
     sessionState: (id) => (state.pending.has(id) ? 'pending' : sessions.has(id) ? 'open' : 'gone'),
     existed: (id) => sessions.has(id) || state.known.has(id),
     reachable: () => state.reachable, running: (id) => state.running.has(id), starting: () => state.starting,
@@ -667,6 +666,19 @@ describe('what a second look found', () => {
     await w.check()
     await w.later(6)
     expect(w.sent.map((x) => x.to)).toEqual(['main'])
+  })
+  it('a later edit of a step that closed long ago wakes nobody', async () => {
+    const w = world()
+    w.close(w.a)
+    w.state.now += 8 * 24 * 3600_000
+    const { get } = w.brain
+    const edited = { ...w.brain, get: async (path: string, q?: Record<string, unknown>) => {
+      const found = await get.call(w.brain, path, q) as { engrams?: Array<{ id: string }> }
+      return found.engrams ? { engrams: found.engrams.map((t) => ({ ...t, updated_at: new Date(w.state.now).toISOString() })) } : found
+    } }
+    await w.hb.check(w.space, edited as never)
+    await w.later(6)
+    expect([w.rows(), w.sent]).toEqual([[], []])
   })
   it('only the main task one level up is woken', async () => {
     const w = world()

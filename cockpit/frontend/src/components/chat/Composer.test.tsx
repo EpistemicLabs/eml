@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
-import { BackgroundChip, commandMenuNote, Composer } from './Composer';
+import { COMMAND, BackgroundChip, commandMenuNote, Composer } from './Composer';
 import { EMPTY_CHAT, reduceChat, type ChatEvent, type ChatState } from './chat-state';
 
 const fold = (events: ChatEvent[]): ChatState => events.reduce((state, event, index) => reduceChat(state, event, index + 1), EMPTY_CHAT);
@@ -32,6 +34,11 @@ describe('the draft the host is told of', () => {
     expect(screen.getByText('The agent reads 4 steps before it answers')).toBeTruthy();
     expect(screen.getByLabelText('Message').getAttribute('aria-describedby')).toBe(screen.getByText('The agent reads 4 steps before it answers').id);
   });
+});
+
+it('takes for a command what the host does', () => {
+  const host = /export const COMMAND = \/(.+)\/\n/.exec(readFileSync('../host/src/domain/session-runtime.ts', 'utf8'))![1];
+  expect(COMMAND.source).toBe(host);
 });
 
 it('what goes along shows only beside a message it goes with: not for an empty box, not for a command', () => {
