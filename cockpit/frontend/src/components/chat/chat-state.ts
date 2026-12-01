@@ -465,7 +465,10 @@ function foldEvent(state: ChatState, event: ChatEvent, seq: number): ChatState {
 /** What folds into one line and opens on demand: the work behind an answer. */
 export type FoldedItem = Extract<ChatItem, { type: 'tool' | 'thinking' }>;
 
-export interface SystemMessage { id: string; text: string; queued: boolean; origin: CockpitMark }
+export type StepsRead = Extract<ChatItem, { type: 'steps_read' }>;
+
+/** `read`: the steps that were read for it; they are part of its line. */
+export interface SystemMessage { id: string; text: string; queued: boolean; origin: CockpitMark; read?: StepsRead }
 
 export type RenderGroup =
   /** What the cockpit wrote, one after the other. */
@@ -499,7 +502,7 @@ export function createdTaskName(created: { title: string; displayTitle?: string 
 }
 
 /** The cockpit's read_tree tool, under whatever name the runtime gives its server. */
-export const isTreeRead = (item: Pick<Extract<ChatItem, { type: 'tool' }>, 'name'>): boolean => /(^|__)read_tree$/.test(item.name);
+export const isTreeRead = (item: Pick<Extract<ChatItem, { type: 'tool' }>, 'name'>): boolean => /(^|__cockpit__)read_tree$/.test(item.name);
 
 /** One topic of a sort the agent proposed (the cockpit's propose_sort tool). */
 export type SortProposal = SortRow;
@@ -600,6 +603,12 @@ export function groupItems(items: ChatItem[]): RenderGroup[] {
     } else if ((item.type === 'permission' || item.type === 'question') && item.outcome) {
       continue;
     } else {
+      const before = groups.at(-1);
+      const message = before?.kind === 'system' ? before.lines.at(-1) : undefined;
+      if (item.type === 'steps_read' && message && run.length === 0 && stepsReadId(message.id) === item.id) {
+        message.read = item;
+        continue;
+      }
       if (item.type === 'user') endTurn();
       flush();
       if (item.type === 'user' && item.origin) {
@@ -708,7 +717,7 @@ export function keysToReveal(items: ChatItem[], id: string): string[] {
   for (const group of groupItems(items)) {
     if ((group.kind === 'agent' || group.kind === 'tree') && group.tool.id === id) return [id];
     if (group.kind === 'item' && group.item.type === 'steps_read' && group.item.id === id) return [id];
-    if (group.kind === 'system' && group.lines.some((line) => line.id === id)) return [`group:${group.id}`, `system:${id}`];
+    if (group.kind === 'system' && group.lines.some((line) => line.id === id || line.read?.id === id)) return [`group:${group.id}`, `system:${group.lines.find((line) => line.id === id || line.read?.id === id)!.id}`];
     if (group.kind === 'tools' && group.tools.some((item) => item.id === id)) {
       return group.tools.length > 1 ? [`group:${group.id}`, id] : [id];
     }
@@ -730,7 +739,8 @@ export function searchItems(items: ChatItem[], query: string): string[] {
   if (!needle) return [];
   return items.filter((item) => {
     const text = item.type === 'tool' ? `${item.title}\n${item.output}`
-      : item.type === 'steps_read' ? item.lines.join('\n')
+      // What nothing changed since is found where it was read.
+      : item.type === 'steps_read' ? (item.same ? '' : item.lines.join('\n'))
       : item.type === 'user' || item.type === 'assistant' || item.type === 'thinking' ? item.text
         : '';
     return text.toLowerCase().includes(needle);

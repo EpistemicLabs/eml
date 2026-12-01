@@ -93,6 +93,8 @@ describe('TaskRelated', () => {
     expect(screen.getByTitle('The script is ready').textContent).toBe('yesterday 12:55 · The script is ready');
     expect(screen.queryByTitle(/of a|of the root/)).toBeNull();
     expect(row(/^Today|^today/).getAttribute('aria-label')).toMatch(/12:52 · The change is ready$/);
+    // The caption stays once, beside the title.
+    expect(row(/^Today|^today/).textContent!.match(/sub-task/g)).toHaveLength(1);
     setTimeZoneForTest(null);
   });
 

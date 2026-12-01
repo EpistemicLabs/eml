@@ -37,6 +37,7 @@ vi.mock('./SplitDialog', () => ({
 }));
 
 import { ChatPane, readsNote } from './ChatPane';
+import { receiveEvent } from './chat-store';
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -103,6 +104,15 @@ it('says under the message box how many steps the agent reads, in one, several a
   rerender(pane('s-without-task'));
   expect(screen.getByTestId('note').textContent).toBe('');
   live.board = undefined;
+});
+
+it('draws a read of the steps and one of the whole tree', async () => {
+  receiveEvent('s-reads', 1, { kind: 'user_message', id: 'm', text: 'where do we stand?', queued: false });
+  receiveEvent('s-reads', 2, { kind: 'steps_read', id: 'm', at: 0, count: 4, same: false, lines: ['- a'] });
+  receiveEvent('s-reads', 3, { kind: 'tool_call', toolId: 't', name: 'mcp__cockpit__read_tree', toolKind: 'other', title: '', input: { before: 'loading it' } });
+  render(<QueryClientProvider client={new QueryClient()}><ChatPane paneId="p1" projectId="proj" sessionId="s-reads" session={null} isActive /></QueryClientProvider>);
+  expect(await screen.findByRole('button', { name: /^Read 4 steps/ })).toBeTruthy();
+  expect(screen.getByRole('button', { name: /^Checking the whole tree before loading it/ })).toBeTruthy();
 });
 
 it('tells the host of input in the pane, at most every five seconds', () => {

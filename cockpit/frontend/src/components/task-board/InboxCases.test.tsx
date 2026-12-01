@@ -31,8 +31,8 @@ let posts: Array<{ url: string; body: Record<string, unknown> }>;
 let refuse: ((url: string, body: Record<string, unknown>) => Response | null) | null;
 let gone: () => void;
 let update: (patch: Partial<BoardTask>) => void;
-const serve = (t: BoardTask, inbox: InboxItem[], snoozed: InboxItem[] = [], more: BoardTask[] = []) => {
-  const b: Board = { at: new Date(NOW).toISOString(), viewer: 'lasse', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }], projects: [], tasks: [t, ...more], inbox, snoozed, events: [], counts: { needsYou: 0, inbox: inbox.length } };
+const serve = (t: BoardTask, inbox: InboxItem[], snoozed: InboxItem[] = [], more: BoardTask[] = [], closed: Board['closed'] = []) => {
+  const b: Board = { at: new Date(NOW).toISOString(), viewer: 'lasse', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }], projects: [], tasks: [t, ...more], closed, inbox, snoozed, events: [], counts: { needsYou: 0, inbox: inbox.length } };
   gone = () => { b.tasks = more; b.inbox = []; window.dispatchEvent(new Event('cockpit:tasks')); };
   update = (patch) => { b.tasks = [{ ...t, ...patch }, ...more]; window.dispatchEvent(new Event('cockpit:tasks')); };
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -551,6 +551,13 @@ describe('a step has news since the ask', () => {
     const panel = await open();
     expect(panel.getByRole('button', { name: /^A step has news since this ask · / })).toBeTruthy();
     expect(panel.getByRole('button', { name: 'I did it' })).toHaveProperty('disabled', false);
+  });
+
+  it('a step that closed opens too', async () => {
+    serve(task(), [item('question', { news: { ...news, taskId: 'done' } })], [], [], [{ id: 'done', spaceId: 'main', spaceName: 'Main', project: null, title: 'checked-list', status: 'resolved', closedAt: new Date(NOW).toISOString(), parentId: 't', originId: null, sessionIds: [] }]);
+    const panel = await open();
+    fireEvent.click(panel.getByRole('button', { name: /has news since this question/ }));
+    expect(await screen.findByRole('heading', { name: 'Checked list' })).toBeTruthy();
   });
 
   it('none without news', async () => {

@@ -197,6 +197,8 @@ interface ChatEntry {
   keepAsk: boolean
   /** The messages sent that the agent has not taken up yet, oldest first: a read names the one it goes with. */
   prompts: Array<{ id: string; text: string; reads: boolean }>
+  /** The lines of the read the chat showed last. */
+  shownSteps?: string
   /** The memory ceiling its process started with, and the kills at it already reported; null: none. */
   ceiling: { limits: SessionLimits; kills: number } | null
   /** A ceiling notice the agent has not seen yet: it goes with its next prompt. */
@@ -1155,8 +1157,10 @@ export class ChatBridge {
 
   /** The line of a read in the chat, after the message it went with; kept for a conversation that is read back. */
   private showRead(entry: ChatEntry, id: string, { at, count, same, lines }: StepsRead): void {
-    // Nothing new: the lines are those of the read before it.
-    const line = { at, count, same, lines: same ? [] : lines }
+    // Nothing new: the lines are those of the line before it. A read without a line of its own may stand between the two.
+    const shown = JSON.stringify(lines)
+    const line = { at, count, same, lines: same && entry.shownSteps === shown ? [] : lines }
+    entry.shownSteps = shown
     this.ctx.stepsRead.add(entry.sessionId, id, line)
     this.emit(entry, { kind: 'steps_read', id, ...line })
   }
@@ -1226,6 +1230,7 @@ export class ChatBridge {
         this.ctx.ledger.bindProviderSession(entry.sessionId, event.conversationId)
         return
       case 'conversation_reset':
+        this.ctx.stepReads.forget(entry.sessionId)
         this.ctx.ledger.bindProviderSession(entry.sessionId, event.conversationId)
         break
       case 'activity': {

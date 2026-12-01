@@ -10,6 +10,9 @@ import { FIELD, LABEL, LINK, MINI, Tree, TreeItem } from '@/shared/view/ui';
 import { lineOf, relWord, TaskNodeContent, TreeLegend } from '@/components/task-tree/TaskNodeContent';
 import { FOLD_FROM, isDoneBranch, relatedOf, type RelatedNode, type RelatedTask, sizeOf } from '@/components/task-tree/related';
 
+/** A row's name is read out on every arrow key. */
+const shortened = (text: string): string => (text.length > 120 ? `${text.slice(0, 119)}…` : text);
+
 export const RELATED_LABEL_ID = 'task-related-label';
 
 export function TaskRelated({ task, board, now = Date.now(), onOpen, onAddStep }: {
@@ -47,7 +50,7 @@ export function TaskRelated({ task, board, now = Date.now(), onOpen, onAddStep }
       <TreeItem
         key={n.id}
         line={root ? undefined : lineOf(n.rel)}
-        label={[here ? `This task, ${n.title}` : n.title, n.state.label, aside, result].filter(Boolean).join(', ')}
+        label={[here ? `This task, ${n.title}` : n.title, n.state.label, aside, result && shortened(result)].filter(Boolean).join(', ')}
         selected={here}
         onSelect={here ? undefined : () => onOpen(n)}
         expanded={children.length > 0 ? true : undefined}

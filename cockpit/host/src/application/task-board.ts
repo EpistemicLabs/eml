@@ -487,9 +487,9 @@ export function createTaskBoard(deps: TaskBoardDeps) {
     }
   }
 
-  /** The closed ancestors of the space's tasks with a session that the lists left out, up to LINEAGE_DEPTH. */
   /** Closed tasks above open ones, as a build read them: one that reopens is in the lists, so it is not looked up here. */
   const closedAbove = new Map<string, TreeRow | null>()
+  /** The closed ancestors of the space's tasks with a session that the lists left out, up to LINEAGE_DEPTH. */
   const missingAncestors = async (brain: Pick<EmlApi, 'get'>, spaceId: string, tasks: BoardTask[]): Promise<LineageTask[]> => {
     const known = new Set(tasks.map((t) => t.id))
     const found: LineageTask[] = []

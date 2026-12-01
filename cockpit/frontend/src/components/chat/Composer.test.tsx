@@ -34,6 +34,16 @@ describe('the draft the host is told of', () => {
   });
 });
 
+it('what goes along shows only beside a message it goes with: not for an empty box, not for a command', () => {
+  const note = 'The agent reads 4 steps before it answers';
+  render(<Composer sessionId="s-along" running={false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}} onSend={() => true} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true} note={note} />);
+  const box = screen.getByLabelText('Message');
+  for (const [value, shows] of [['', false], ['send it', true], ['/compact', false], ['/home/x is ready', true]] as const) {
+    fireEvent.change(box, { target: { value } });
+    expect([value, screen.queryByText(note) !== null, box.hasAttribute('aria-describedby')]).toEqual([value, shows, shows]);
+  }
+});
+
 describe('BackgroundChip', () => {
   it('shows nothing while nothing runs in the background', () => {
     const { container } = render(<BackgroundChip chat={EMPTY_CHAT} onStop={() => {}} />);

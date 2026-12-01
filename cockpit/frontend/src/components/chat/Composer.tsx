@@ -293,7 +293,7 @@ export function Composer({
   onSetModel: (model: string) => boolean;
   /** The box holds something not sent yet, or no longer does. */
   onDraft?: (holds: boolean) => void;
-  /** What goes along with the next message, under the box. */
+  /** What goes along with the message in the box, under it. */
   note?: string | null;
 }) {
   const compact = useCompactLayout();
@@ -315,6 +315,8 @@ export function Composer({
     const open = previews.current;
     return () => { open.forEach((preview) => URL.revokeObjectURL(preview)); open.clear(); };
   }, []);
+  // A command goes to the agent as it is: nothing goes along.
+  const along = draft.trim() && !/^\/[\w:-]+(\s|$)/.test(draft.trim()) ? note : null;
   const holds = !!draft.trim() || attachments.length > 0;
   useEffect(() => { onDraft?.(holds); }, [holds, onDraft]);
   // The field grows with its text; the stylesheet's max-height bounds it.
@@ -457,7 +459,7 @@ export function Composer({
         <textarea
           ref={input}
           aria-label="Message"
-          aria-describedby={note ? noteId : undefined}
+          aria-describedby={along ? noteId : undefined}
           rows={1}
           value={draft}
           placeholder={running ? 'Queue a message…' : placeholder ? placeholder : agentCommands ? 'Message, or / for commands' : 'Message'}
@@ -532,7 +534,7 @@ export function Composer({
             </button>
           )}
         </div>
-        {note && <p id={noteId} className="m-0 px-3 pb-2 text-ui break-words text-muted-foreground">{note}</p>}
+        {along && <div id={noteId} className="px-3 pb-2 text-ui break-words text-muted-foreground">{along}</div>}
       </div>
     </div>
   );
