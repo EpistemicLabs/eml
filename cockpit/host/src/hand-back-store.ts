@@ -76,9 +76,9 @@ export class HandBackStore {
   }
 
   /**
-   * Rows of an older version that were still on their way (updates, failures, a close that was not the last one): what
-   * they say is in their steps' journals, where the main task's agent reads it. They start nothing any more. The file as
-   * it was is kept beside it for KEEP_MS, for a return to the version before.
+   * Rows of an older version that were still on their way (updates, failures, a close that was not the last one). They
+   * wake nobody any more; one not yet in the main task's journal is still written there (application/hand-backs.ts check).
+   * The file as it was is kept beside it for KEEP_MS, for a return to the version before.
    */
   private keepOnSteps(raw: string): void {
     const rows = this.data.rows.map((r) => (isOlder(r) ? { ...r, state: 'acked' as const } : r))

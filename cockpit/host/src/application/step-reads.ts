@@ -56,7 +56,7 @@ const READ_MS = 2_000
 const PAGE = 500
 /** Closed tasks are read a page at a time, and at most so many of a status: a space where more closes in a week shows the newest. */
 export const CLOSED_PAGE = 100
-export const CLOSED_ROWS = 600
+const CLOSED_ROWS = 600
 const MAX_UP = 32
 
 /**
@@ -69,8 +69,21 @@ export const refused = (err: unknown): boolean => {
 }
 
 /** A closed list, newest first, reaches back as far as a closed step shows. */
-export const reachesBack = (rows: readonly TreeRow[], limit: number, now: number): boolean =>
+const reachesBack = (rows: readonly TreeRow[], limit: number, now: number): boolean =>
   rows.length < limit || now - Date.parse(rows.at(-1)?.updated_at ?? '') > CLOSED_SHOWN_MS
+
+/**
+ * A closed list, newest first, from its first page on (`first`, read with `limit`) as far back as a closed step shows,
+ * and no further page once there are CLOSED_ROWS.
+ */
+export async function closedPages<R extends TreeRow>(first: readonly R[], limit: number, now: number, page: (offset: number) => Promise<R[]>): Promise<R[]> {
+  const rows = [...first]
+  for (let last = first, size = limit; !reachesBack(last, size, now) && rows.length < CLOSED_ROWS; size = CLOSED_PAGE) {
+    last = await page(rows.length)
+    rows.push(...last)
+  }
+  return rows
+}
 
 /** Every open task of the space, and those closed lately. */
 export async function treeRows(brain: Brain, now: number): Promise<TreeRow[]> {
@@ -78,12 +91,14 @@ export async function treeRows(brain: Brain, now: number): Promise<TreeRow[]> {
     const closed = status !== 'planned' && status !== 'active'
     const limit = closed ? CLOSED_PAGE : PAGE
     const query = { type: 'task', status, with_parent: 'true', order_by: 'updated_at', limit: String(limit) }
-    const page = async (extra: Record<string, string>) => {
+    const page = async (extra: Record<string, string>): Promise<TreeRow[]> => {
+      const read = async (offset: number) => (await brain.get('/list', { ...query, ...extra, offset: String(offset) }) as { engrams?: TreeRow[] }).engrams ?? []
+      if (closed) return closedPages(await read(0), limit, now, read)
       const rows: TreeRow[] = []
-      for (let offset = 0; ; offset += limit) {
-        const found = (await brain.get('/list', { ...query, ...extra, offset: String(offset) }) as { engrams?: TreeRow[] }).engrams ?? []
+      for (;;) {
+        const found = await read(rows.length)
         rows.push(...found)
-        if (closed ? reachesBack(found, limit, now) || rows.length >= CLOSED_ROWS : found.length < limit) return rows
+        if (found.length < limit) return rows
       }
     }
     // A server from before latest_result refuses it: the newest note is the result when it is a handoff.
@@ -107,7 +122,7 @@ export async function ancestors(brain: Brain, rows: readonly TreeRow[], cache = 
       const known = listed.get(id) ?? cache.get(id)
       if (known !== undefined) return known
       const task = await (brain.get(`/engram/${encodeURIComponent(id)}`, { with_relations: 'true' }) as Promise<TaskRelations & TreeRow>)
-                .catch((err: unknown) => { if (!refused(err)) throw err; return err as { status: number } })
+        .catch((err: unknown) => { if (!refused(err)) throw err; return err as { status: number } })
       // Only a task that is not there stays gone; another refusal may pass.
       if (!('id' in task)) {
         if (task.status === 404) cache.set(id, null)

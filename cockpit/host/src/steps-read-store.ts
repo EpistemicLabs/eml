@@ -22,7 +22,8 @@ const isLine = (row: unknown): row is StepsReadLine & { id: string } => {
 
 /**
  * The reads that went with a session's messages, by the message's id: a stored conversation does not show them, so the
- * lines are put back from here. One append-only file per session, owner-only; it goes with the session.
+ * lines are put back from here. One file per session, owner-only, appended to and cut to its newest reads when it grows too
+ * large; it goes with the session.
  */
 export class StepsReadStore {
   constructor(private readonly dir = STEPS_READ_DIR, private readonly log: (line: string) => void = () => {}) {}

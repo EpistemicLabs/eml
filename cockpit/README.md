@@ -692,18 +692,19 @@ A step (a `part_of` sub-task) keeps its result: its last `end_turn` call, with `
 with it, is in its own journal. It wakes nobody. A step that has a question, is stuck or failed asks its owner, from any level.
 
 A session on a task with steps reads where they stand with every prompt it gets (`application/step-reads.ts`): direct steps
-with result and points, deeper ones a line each, read from the steps themselves. It waits for that at most 2 seconds; without an
-answer the prompt goes all the same and says so. Nothing new since the session's last read is one line. The chat shows each
-read as a grey line (`steps-reads/` keeps them). `read_tree` gives a step the whole tree, from the top, before it changes
-something live or shared. An ask in the Inbox says when a step below has news since; it never blocks.
+with result and points, deeper ones a line each, read from the steps themselves. It waits for that at most 2 seconds; without
+an answer the prompt goes all the same and says so. Nothing new since the session's last read is one line (a Qwen Code
+session gets all of it each time: it does not report every compaction). The chat shows each read as a grey line
+(`steps-reads/` keeps them). `read_tree` gives a step the whole tree, from the top, before it changes something live or
+shared. An ask in the Inbox says when a step below has news since; it never blocks.
 
 When the last step closes, its main task's agent is woken to check the goal, one level up (`application/hand-backs.ts`):
-delivered at least once to the main task's newest open session, held while the owner is in that chat (at most 5 minutes, never
-over a draft), never into a running turn. Nobody has it open: its delegate's session is started. Without a delegate a session
-of the space's agent only checks the goal, adds one step or asks the owner. The thresholds are `settings` in
+delivered at least once to the main task's newest open session, held while the owner is in that chat (at most 5 minutes,
+never over a draft), never into a running turn. Nobody has it open: its delegate's session is started. Without a delegate a
+session of the space's agent only checks the goal, adds one step or asks the owner. The thresholds are `settings` in
 `~/.eml-cockpit/hand-backs.json` (seconds, read at start): `inputSeconds`, `messageSeconds`, `holdSeconds`, `settleSeconds`.
-Rows of an older version that were on their way are kept on their steps at the first start; the file as it was is beside it
-for 14 days (`hand-backs.json.before-steps`).
+Rows of an older version that were on their way wake nobody; one not yet in the main task's journal is written there. The
+file as it was is beside it for 14 days (`hand-backs.json.before-steps`).
 
 ## What it touches
 

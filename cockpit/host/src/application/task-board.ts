@@ -19,7 +19,7 @@ import {
   coverageOf, isHeldReview, isImportant, placeOf, turnOf, urgencyOf,
   type Coverage, type LiveFacts, type NobodyReason, type Place, type TaskFacts, type Turn, type TurnGroup, type WaitingOn,
 } from '../domain/task-turn.js'
-import { ancestors, CLOSED_PAGE, CLOSED_ROWS, reachesBack, refused } from './step-reads.js'
+import { ancestors, CLOSED_PAGE, closedPages, refused } from './step-reads.js'
 import type { ReopenItem, TaskCommand } from './task-commands.js'
 import { namedReplacement, replacingIds, type ReplaceableTask } from '../domain/task-replacement.js'
 import type { LinePlace } from '../domain/waiting-line.js'
@@ -287,6 +287,9 @@ const OPEN_LIMIT = 500
 const RESOLVED_LIMIT = 50
 /** How many dropped (invalidated) and replaced (superseded) tasks per space the board keeps for Reopen and ⌘K. */
 const CLOSED_LIMIT = 50
+/** How the lists are read: with each task's origin, the closed ones newest first, every page alike. */
+const ORIGINS = { with_origin: 'true' }
+const LATEST = { order_by: 'updated_at', ...ORIGINS }
 const CLOSED_STATUSES = new Set(['resolved', 'invalidated', 'superseded'])
 const OPEN_STATUSES = new Set(['planned', 'active'])
 
@@ -496,6 +499,18 @@ export function createTaskBoard(deps: TaskBoardDeps) {
   let closedAboveAt = 0
   /** Per space, its tasks that closed lately, as a build read them. */
   const closedLately = new Map<string, { at: number; rows: Row[] }>()
+  /**
+   * The board shows the newest closed tasks; a step that closed before those, but lately, still counts as below its task.
+   * They change little, so they are read again after a minute, with the newest ones: more tasks may have closed since.
+   */
+  const closedLatelyOf = async (brain: Pick<EmlApi, 'get'>, spaceId: string, now: number, shown: Record<string, [rows: Row[], limit: number]>): Promise<Row[]> => {
+    const kept = closedLately.get(spaceId)
+    if (kept && now - kept.at < CLOSED_LATELY_MS) return kept.rows
+    const lists = await Promise.all(Object.entries(shown).map(([status, [rows, limit]]) =>
+      closedPages(rows, limit, now, (offset) => list(brain, status, { ...LATEST, limit: CLOSED_PAGE, offset }))))
+    closedLately.set(spaceId, { at: now, rows: lists.flat() })
+    return lists.flat()
+  }
   /** The closed ancestors of the space's tasks with a session that the lists left out, up to LINEAGE_DEPTH. */
   const missingAncestors = async (brain: Pick<EmlApi, 'get'>, spaceId: string, tasks: BoardTask[]): Promise<LineageTask[]> => {
     const known = new Set(tasks.map((t) => t.id))
@@ -615,11 +630,9 @@ export function createTaskBoard(deps: TaskBoardDeps) {
       for (const p of await objects(brain, 'project')) {
         slice.projects.push({ spaceId: space.id, id: String(p.id), name: String(p.name ?? p.id), goal: typeof p.goal === 'string' ? p.goal : null })
       }
-      const origins = { with_origin: 'true' }
-      const latest = { order_by: 'updated_at', ...origins }
       const [planned, active, resolved, invalidated, superseded] = await Promise.all([
-        list(brain, 'planned', origins), list(brain, 'active', origins), list(brain, 'resolved', { ...latest, limit: RESOLVED_LIMIT }),
-        list(brain, 'invalidated', { ...latest, limit: CLOSED_LIMIT }), list(brain, 'superseded', { ...latest, limit: CLOSED_LIMIT }),
+        list(brain, 'planned', ORIGINS), list(brain, 'active', ORIGINS), list(brain, 'resolved', { ...LATEST, limit: RESOLVED_LIMIT }),
+        list(brain, 'invalidated', { ...LATEST, limit: CLOSED_LIMIT }), list(brain, 'superseded', { ...LATEST, limit: CLOSED_LIMIT }),
       ])
       const rows = [...planned, ...active, ...resolved, ...invalidated, ...superseded].map((row) => overlay(row, commandOf(row.id), agents))
       // What a task's facts read of the others: open and resolved ones, as before closed tasks were listed.
@@ -736,19 +749,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
       }
 
       // The steps below a task, as its agent reads them: what its next message reads, and what is news since an ask.
-      // The board shows the newest closed tasks; a step that closed before those, but lately, still counts as below its
-      // task. They change little: read again after a minute. With the newest ones, as more tasks may have closed since.
-      const kept = closedLately.get(space.id)
-      const older = kept && now - kept.at < CLOSED_LATELY_MS ? kept.rows : (await Promise.all(([['resolved', resolved, RESOLVED_LIMIT], ['invalidated', invalidated, CLOSED_LIMIT], ['superseded', superseded, CLOSED_LIMIT]] as const).map(async ([status, shown, limit]) => {
-        const found = [...shown]
-        for (let page: Row[] = shown, size: number = limit; !reachesBack(page, size, now) && found.length < CLOSED_ROWS;) {
-          size = CLOSED_PAGE
-          page = await list(brain, status, { ...latest, limit: size, offset: found.length })
-          found.push(...page)
-        }
-        return found
-      }))).flat()
-      if (older !== kept?.rows) closedLately.set(space.id, { at: now, rows: older })
+      const older = await closedLatelyOf(brain, space.id, now, { resolved: [resolved, RESOLVED_LIMIT], invalidated: [invalidated, CLOSED_LIMIT], superseded: [superseded, CLOSED_LIMIT] })
       const above = await ancestors(brain, [...rows, ...older], closedAbove).catch((err: Error) => { throw new BrainUnreachable(err.message) })
       const tree = stepTree([...rows, ...older, ...above], deps.unrouted(), now)
       const kids = new Set([...rows, ...older, ...above].map((r) => r.parent_id))
