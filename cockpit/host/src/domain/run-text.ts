@@ -14,9 +14,16 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 const two = (n: number) => String(n).padStart(2, '0')
 const list = (items: string[]) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
 
+/** The step of minutes that go evenly through the whole hour from :00 (0, 5, 10 …); null for any others. */
+function minuteStep(minutes: readonly number[]): number | null {
+  const step = 60 / minutes.length
+  return minutes.length > 1 && step > 1 && minutes.every((m, i) => m === i * step) ? step : null
+}
+
 /**
  * A repeating time in words: "on weekdays at 08:00", "every day at 18:00 and 22:00", "every Monday and Thursday at
- * 09:30", "on day 1 of every month at 07:00", "every hour at :15". Null for a cron none of these shapes fit (and for
+ * 09:30", "on day 1 of every month at 07:00", "every hour at :15", "every 5 minutes between
+ * 08:00 and 18:55 on weekdays". Null for a cron none of these shapes fit (and for
  * what is not a cron): the caller then shows the cron text alone.
  */
 export function cronInWords(cron: string): string | null {
@@ -25,11 +32,17 @@ export function cronInWords(cron: string): string | null {
   let spec
   try { spec = parseCron(cron) } catch { return null }
   const [minute, hour, day, month, weekday] = fields
-  if (month !== '*' || spec.minutes.length !== 1) return null
-  const everyHour = hour === '*'
+  if (month !== '*') return null
+  const step = minuteStep(spec.minutes)
+  if (step === null && spec.minutes.length !== 1) return null
+  const hours = [...spec.hours].sort((a, b) => a - b)
+  if (step !== null && hours.length < 24 && hours.at(-1)! - hours[0] !== hours.length - 1) return null
+  const everyHour = step !== null || hour === '*'
   if (!everyHour && spec.hours.length > 6) return null
   const m = spec.minutes[0]
-  const at = everyHour ? `every hour at :${two(m)}` : `at ${list([...spec.hours].sort((a, b) => a - b).map((h) => `${two(h)}:${two(m)}`))}`
+  const at = step !== null
+    ? `every ${step} minutes${hours.length < 24 ? ` between ${two(hours[0])}:00 and ${two(hours.at(-1)!)}:${two(spec.minutes.at(-1)!)}` : ''}`
+    : everyHour ? `every hour at :${two(m)}` : `at ${list([...spec.hours].sort((a, b) => a - b).map((h) => `${two(h)}:${two(m)}`))}`
   let days: string
   if (day === '*' && weekday === '*') days = everyHour ? '' : 'every day'
   else if (day === '*') {

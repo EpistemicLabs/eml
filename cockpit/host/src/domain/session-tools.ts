@@ -66,11 +66,11 @@ export const scheduleToolDescription = (zone?: string) => 'Schedule work for lat
   + 'Use it when the user asks for something at a time or on a rhythm ("every weekday at 8:00 write the daily brief", "on Friday 10:00 check whether the customer answered"), '
   + 'not for work you can do now. '
   + 'Actions: create, list, update, pause, resume, delete, run_now, finish (the last six take job: the task\'s id or exact name; pause and resume hold the task\'s whole schedule, delete and finish end it and leave the task open). '
-  + 'create needs prompt and exactly one of cron (a repeating time, five fields: minute hour day-of-month month day-of-week, e.g. "0 8 * * 1-5"; at most every 15 min) '
+  + 'create needs prompt and exactly one of cron (a repeating time, five fields: minute hour day-of-month month day-of-week, e.g. "0 8 * * 1-5"; at most every 5 min for all of a task\'s times together; more often than every 15 min only when the user asked for it: each run costs) '
   + 'or at (the wake-up, e.g. "2026-11-13T10:00"; it replaces the one the task had). Times read in timezone (an IANA name), by default the user\'s own' + (zone ? ` (${zone})` : '') + '; pass it when the user names another. '
   + 'The task: task_id (one that exists), or target self (the task this session works on); without either a new task is made from name and prompt, in project (by default this one\'s). '
   + 'A run reads the task, so the prompt goes into it: a repeating time\'s as its own paragraph of the task\'s text, a wake-up\'s as its reason. Write it so it stands alone (what to do, where, and what to report). '
-  + 'A repeating time starts a new session per run; a wake-up continues the session that set it if that session works on the task. '
+  + 'A repeating time starts a new session per run, unless runs_in is same (only when the user asked for it): then each run goes to the session of the run before it, and a new one starts when that is gone, very long or waits with a review. What runs must remember goes into a file or the task, not only into the session. A wake-up continues the session that set it if that session works on the task. '
   + 'by: who the wake-up is for. Leave it out for yourself: the cockpit runs you on the task then. Name the user\'s handle for a reminder: at the time the task lands in their Inbox as their move. '
   + 'A wake-up stays until it fires, you remove it (update, finish) or the task closes: handing the task over or ending a turn does not remove it. '
   + 'update: cron replaces the task\'s repeating times with that one, at replaces its wake-up. '
@@ -101,6 +101,7 @@ const SCHEDULE_TOOL_INPUT = {
   goal: z.string().optional().describe('What has to be true for the task to be done; set when the task has none.'),
   deny_tools: z.array(z.string()).optional(),
   notify: z.enum(['needs-me', 'always', 'never']).optional(),
+  runs_in: z.enum(['new', 'same']).optional().describe('Repeating times: new (default, a new session per run) or same (continue the session of the last run).'),
   mail: z.object({ domains: z.array(z.string()).optional(), addresses: z.array(z.string()).optional() }).optional()
     .describe('Mail that starts the task: sender domains (e.g. example.com) and addresses.'),
 }

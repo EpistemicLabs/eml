@@ -9,6 +9,8 @@ import {
 import type { InLine } from '../domain/waiting-line.js'
 import type { Place } from './start-line.js'
 import { delegationOf, type DelegationFields, type ScheduleFields } from '../domain/delegation.js'
+import type { ToolProfile } from '../domain/tool-profile.js'
+import { LONG_CONTEXT_TOKENS } from '../domain/own-session.js'
 import { decideFiring, type Fired, type FiringFacts } from '../domain/firing-order.js'
 import { firedText, openQuestionText, startedBy } from '../domain/run-text.js'
 import { formatDuration, formatInZone } from '../domain/schedule.js'
@@ -187,6 +189,10 @@ export interface JobRunnerDeps {
    * no session can start. Run now asks before it answers. Without it nothing is known beforehand.
    */
   projectOf?(record: Job, task: RunnerTask): string | null
+  /** The limits a session was started with (its ledger entry's); null: none. */
+  toolProfileOf?(sessionId: string): ToolProfile | null
+  /** How many tokens the session's conversation fills; null: not known. Without it no session counts as very long. */
+  contextTokensOf?(sessionId: string): number | null
   /** Lent tools went back (their time is up, or the session reported done): the host takes them from the session. */
   onGrantEnd?(record: Job, tools: GrantTool[]): void
   /** Tell the user (notifications.ts): a run that needs them, a failure, a pause. */
@@ -225,6 +231,10 @@ const RUNS_USED_UP = 'Its repeating times ended after the runs they were set to 
 
 /** A task in a log line: its id, never its name. */
 const tagOf = (taskId: string): string => `task ${taskId.slice(0, 8)}`
+
+/** What the record keeps of a run that started a new session for a repeating time or Run now: the session `sameSession` continues. */
+const runSessionOf = (run: JobRun): Pick<Job, 'runSession'> =>
+  (run.newSession && run.sessionId && (run.trigger === 'manual' || (run.trigger === 'schedule' && run.fired?.crons?.length)) ? { runSession: run.sessionId } : {})
 
 /** The run in the waiting line. */
 const placeOf = (run: JobRun): InLine => ({ key: run.id, since: readySince(run), kind: run.trigger === 'schedule' ? 'schedule' : run.trigger === 'manual' ? 'run' : 'channel', taskId: run.jobId })
@@ -300,6 +310,8 @@ export class JobRunner {
       if (run.sessionId && run.newSession && this.deps.sessionState(run.sessionId) !== 'queued') {
         this.saidWakeFired(run)
         this.update(run, { status: 'started', startedAt: run.startedAt ?? new Date(this.now()).toISOString() })
+        const record = this.deps.store.get(run.jobId)
+        if (record) this.deps.store.put({ ...record, ...runSessionOf(run) })
         continue
       }
       if (run.attempts >= 2 && run.idempotencyKey === undefined) this.failRun(run, 'cut off by a cockpit restart while starting')
@@ -317,7 +329,7 @@ export class JobRunner {
     const record = this.deps.store.get(task.id) ?? newRecord({ id: task.id, spaceId: space.key }, new Date(now).toISOString())
     if (record.pendingApproval) return 'needs_approval'
     if (this.deps.store.runs(task.id).some((run) => isOpenRun(run) && !waitsInChannel(run))) return 'run_open'
-    const facts = await this.factsOf(space, task, { times: true, wake: null, message: false }, new Set())
+    const facts = await this.factsOf(space, task, { times: true, wake: null, message: false, repeats: true }, new Set())
     const decision = decideFiring(facts)
     if (decision.kind === 'skip') return 'task_working'
     if (decision.kind === 'start' && this.deps.projectOf && this.deps.projectOf(record, task) === null) return 'no_project'
@@ -809,7 +821,19 @@ export class JobRunner {
       return { sessionId: session.sessionId, working: session.working, wait: wait ? waitKind(wait) : null, wakeable: !unwakeable.has(session.sessionId), linked: session.linked === true, asks: wait?.why ?? null }
     })
     const workingElsewhere = elsewhere && !sessions.some((s) => s.working)
-    return { fired, sessions, workingElsewhere }
+    return { fired, sessions, workingElsewhere, continues: fired.repeats ? this.continuedSession(task.id) : null }
+  }
+
+  /** The session a repeating time of the task continues; null: it starts a new one (the default, or that one's context is very long). */
+  private continuedSession(taskId: string): string | null {
+    const record = this.deps.store.get(taskId)
+    if (!record?.sameSession || !record.runSession) return null
+    // It keeps the tools it was started with. Limits set or lifted since, on the record or on it alone: a new one starts with the record's.
+    const profile = this.deps.toolProfileOf?.(record.runSession) ?? null
+    if (JSON.stringify(profile) !== JSON.stringify(record.toolProfile ?? null)) return null
+    let tokens: number | null = null
+    try { tokens = this.deps.contextTokensOf?.(record.runSession) ?? null } catch { /* not known */ }
+    return tokens !== null && tokens >= LONG_CONTEXT_TOKENS ? null : record.runSession
   }
 
   /** A session of the task works: the run waits for it. No attempt counts against it, and it never fails for it. */
@@ -1043,6 +1067,7 @@ export class JobRunner {
       times: run.trigger === 'schedule' || run.trigger === 'manual',
       wake: run.fired?.wake ? { bySession: run.fired.wake.bySession } : null,
       message: run.trigger !== 'schedule' && run.trigger !== 'manual',
+      repeats: run.trigger === 'manual' || Boolean(run.fired?.crons?.length),
     }
     const message = firedText(run, { id: task.id, name }, now, this.deps.timeZone())
     // The wake-up this text names. Only it has fired once a session has the text: one that joins the run after this
@@ -1126,8 +1151,15 @@ export class JobRunner {
       place?.done(outcome === 'resumed')
       if (outcome === 'delivered' || outcome === 'resumed') {
         this.started(run)
-        this.deps.log(`[jobs] ${tagOf(task.id)}: run ${run.number} ${outcome} to ${sessionId} (${decision.kind === 'deliver' ? 'it is working' : decision.line === 'wake' ? 'it set the wake-up' : 'it waits on an answer'})`)
+        this.deps.log(`[jobs] ${tagOf(task.id)}: run ${run.number} ${outcome} to ${sessionId} (${decision.kind === 'deliver' ? 'it is working' : decision.line === 'wake' ? 'it set the wake-up' : decision.line === 'same' ? 'it ran the last time' : 'it waits on an answer'})`)
         return 'started'
+      }
+      // The continued session is open in a terminal, or switching: no reason to wait for it. Should it be in a turn by
+      // now, the order says so when it is asked again.
+      if ((outcome === 'busy' || outcome === 'running') && decision.kind === 'resume' && decision.line === 'same') {
+        unwakeable.add(sessionId)
+        this.update(run, { status: 'waiting', attempts: before.attempts, sessionId: null })
+        continue
       }
       if ((outcome === 'busy' || outcome === 'running') && this.current(run).released && this.current(run).fired?.crons?.length) {
         this.hold(run)
@@ -1164,7 +1196,7 @@ export class JobRunner {
     this.saidWakeFired(run)
     this.update(run, { status: 'started', startedAt: at, note: null })
     const record = this.deps.store.get(run.jobId)
-    if (record) this.deps.store.put({ ...record, lastRunAt: at })
+    if (record) this.deps.store.put({ ...record, ...runSessionOf(this.current(run)), lastRunAt: at })
   }
 
   /**

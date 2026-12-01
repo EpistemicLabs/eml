@@ -261,6 +261,20 @@ describe('a repeating time that cannot be taken', () => {
     expect(cronRefusal('0 0 31 2 *', 'UTC', NOW, gap)).toBe('that cron never fires')
     expect(cronRefusal('*/10 * * * *', 'UTC', NOW, gap)).toBe('that cron fires every 10 min; at most every 15 min')
   })
+  it('is judged together with the task\'s other times, in both directions', () => {
+    const five = 5 * 60_000
+    const refused = (cron: string, others: string[]) => cronRefusal(cron, 'UTC', NOW, five, others) !== null
+    expect(refused('2-59/5 * * * *', ['*/5 * * * *'])).toBe(true)
+    expect(refused('*/5 * * * *', ['2 8 * * *'])).toBe(true)
+    expect(refused('2 8 * * *', ['*/5 * * * *'])).toBe(true)
+    expect(refused('5 8 * * *', ['0 8 * * *'])).toBe(false)
+    expect(refused('0 8 * * *', ['*/5 * * * *'])).toBe(false) // the same minute is one firing
+    expect(refused('*/5 * * * *', ['*/5 * * * *'])).toBe(false)
+    // whatever the time it is asked at, and over midnight
+    for (const hour of [7, 19]) expect(cronRefusal('3-59/10 18-23 * * *', 'UTC', Date.parse(`2026-11-09T${String(hour).padStart(2, '0')}:00:00Z`), five, ['*/10 8-18 * * *'])).not.toBeNull()
+    expect(refused('58 23 * * *', ['0 0 * * *'])).toBe(true)
+    expect(refused('2 8 * * 1', ['0 8 * * 5'])).toBe(false)
+  })
 })
 
 describe('a schedule as stored and in words', () => {

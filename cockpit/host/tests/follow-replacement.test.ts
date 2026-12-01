@@ -342,7 +342,7 @@ describe('a session following its replaced task (host)', () => {
     })
 
     it('moves the session after all when the holder\'s context is very long: the holder is put away and the turn is routed there', async () => {
-      const { ledger, brain, r, putAway, delivered, finished } = setup({ contextTokens: 150_000 })
+      const { ledger, brain, r, putAway, delivered, finished } = setup({ contextTokens: 210_000 })
       ledger.recordSpawn('holder', null, 'bp-eml', 'claude', true, 'new')
       ledger.recordSpawn('s1', null, 'bp-eml', 'claude', true, 'old')
       await r.turnEnded('s1', HANDOFF)

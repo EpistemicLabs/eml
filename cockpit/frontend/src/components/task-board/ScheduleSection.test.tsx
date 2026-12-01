@@ -52,8 +52,8 @@ describe('the schedule section of a task', () => {
 
   it('names the zone the times are read in when it is not the user\'s, and shows a rule the words do not fit as itself', () => {
     setTimeZoneForTest('Europe/Berlin');
-    show(task({ schedule: { crons: ['*/20 * * * *'], time_zone: 'Asia/Bangkok' } }));
-    expect(section().getByText('*/20 * * * *')).toBeTruthy();
+    show(task({ schedule: { crons: ['*/20 8,18 * * *'], time_zone: 'Asia/Bangkok' } }));
+    expect(section().getByText('*/20 8,18 * * *')).toBeTruthy();
     expect(section().getByText('Times in Asia/Bangkok.')).toBeTruthy();
   });
 
@@ -187,6 +187,12 @@ describe('the schedule section of a task', () => {
       await waitFor(() => expect(again.onAct).toHaveBeenCalledWith(expect.anything(), { kind: 'record', change: { kind: 'reply', channel: 'mail', mode: 'draft' } }));
       // not limited, but the record shows: it can be limited from here
       expect(sends.getByRole('button', { name: 'Limit it' })).toBeTruthy();
+    });
+
+    it('says which session a run goes to, and switches it', async () => {
+      const { onAct } = show(task(), { record: record({}) });
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue the same one' }));
+      await waitFor(() => expect(onAct).toHaveBeenLastCalledWith(expect.anything(), { kind: 'record', change: { kind: 'same-session', same: true } }));
     });
 
     it('a limited task lends Chrome or Messages for an hour, takes them back, and asks before its limits go', async () => {

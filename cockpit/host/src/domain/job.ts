@@ -94,6 +94,13 @@ export interface Job {
   cursor: string | null
   /** The wake-up (`at`) fired last, set when a run that carries it got to a session: it fires once, also when the brain write that clears it failed. */
   firedWake: string | null
+  /**
+   * A repeating time continues the session the last run started instead of starting a new one (domain/firing-order.ts).
+   * Absent or false, the default: every run starts a new session.
+   */
+  sameSession?: boolean
+  /** The session the last run of a repeating time or Run now started: the one `sameSession` continues. */
+  runSession?: string
   /** When its last run started; null before the first. */
   lastRunAt: string | null
   /** Runs started or waiting to start, over its whole life. */
@@ -201,8 +208,8 @@ export interface RunFired {
 export const JOB_LIMITS = {
   /** Open tasks with a schedule per space. */
   perSpace: 100,
-  /** A repeating schedule fires at most this often. */
-  minGapMs: 15 * 60_000,
+  /** A task's repeating times fire at most this often, all of them together. */
+  minGapMs: 5 * 60_000,
   /** A one-time run at most this far ahead. */
   maxAheadMs: 366 * 24 * 60 * 60_000,
   /** A repeating run due longer ago than this (the cockpit was down, or it found no room) is missed instead of run late. */

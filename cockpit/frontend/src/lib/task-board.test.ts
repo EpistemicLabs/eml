@@ -457,19 +457,19 @@ describe('a task holds its schedule', () => {
     expect(cronWords('0 7 1 * *')).toBe('on day 1 of every month at 07:00');
     expect(cronWords('15 * * * *')).toBe('every hour at :15');
     expect(cronWords('15 * * * 1')).toBe('every hour at :15 on Monday');
-    expect(cronWords('*/5 * * * *')).toBeNull();
+    expect(cronWords('*/5 * * * *')).toBe('every 5 minutes');
     expect(cronWords('0 8 1 * 1')).toBeNull();
     expect(cronWords('0 8 * 6 *')).toBeNull();
     expect(cronWords('0 25 * * *')).toBeNull();
     expect(cronWords('not a cron')).toBeNull();
     expect(timeText('0 8 * * 1-5')).toBe('On weekdays at 08:00');
-    expect(timeText('*/5 * * * *')).toBe('*/5 * * * *');
+    expect(timeText('*/20 8,18 * * *')).toBe('*/20 8,18 * * *');
   });
 
   it('says several repeating times one after the other, and names their zone only when it is not the user\'s', () => {
     setTimeZoneForTest('Asia/Makassar');
-    const schedule = { crons: ['0 13 * * 1-5', '0 18,22 * * 1-5', '*/5 * * * *'], time_zone: 'Asia/Makassar' };
-    expect(repeatsText(schedule)).toBe('Repeats on weekdays at 13:00; on weekdays at 18:00 and 22:00; (*/5 * * * *)');
+    const schedule = { crons: ['0 13 * * 1-5', '0 18,22 * * 1-5', '*/20 8,18 * * *'], time_zone: 'Asia/Makassar' };
+    expect(repeatsText(schedule)).toBe('Repeats on weekdays at 13:00; on weekdays at 18:00 and 22:00; (*/20 8,18 * * *)');
     expect(scheduleZone(schedule)).toBeNull();
     setTimeZoneForTest('Europe/Berlin');
     expect(scheduleZone(schedule)).toBe('Asia/Makassar');

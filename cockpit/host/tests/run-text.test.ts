@@ -39,7 +39,7 @@ describe('cronInWords', () => {
   })
 
   it('has no words for what these shapes do not fit, or for what is no cron', () => {
-    for (const cron of ['*/15 * * * *', '0,30 8 * * *', '0 8 * 1 *', '0 8 1 * 1', '0 0-23 * * *', '0 8 1-10 * *', 'not a cron', '0 8 * *', '61 8 * * *']) expect(cronInWords(cron)).toBeNull()
+    for (const cron of ['*/7 * * * *', '*/15 8,18 * * *', '0 8 * 1 *', '0 8 1 * 1', '0 0-23 * * *', '0 8 1-10 * *', 'not a cron', '0 8 * *', '61 8 * * *']) expect(cronInWords(cron)).toBeNull()
   })
 })
 
@@ -50,8 +50,8 @@ describe('firedWords', () => {
   })
 
   it('shows a cron it has no words for as its text alone, and reads times in the user\'s zone when the schedule names none', () => {
-    const fired = { crons: [{ cron: '*/30 * * * *', dueAt: '2026-11-09T00:00:00.000Z' }] }
-    expect(firedWords(run({ fired }), NOW, 'Europe/Berlin')).toBe('the repeating time (cron "*/30 * * * *", Europe/Berlin), due Mon 9 Nov 01:00')
+    const fired = { crons: [{ cron: '*/7 * * * *', dueAt: '2026-11-09T00:00:00.000Z' }] }
+    expect(firedWords(run({ fired }), NOW, 'Europe/Berlin')).toBe('the repeating time (cron "*/7 * * * *", Europe/Berlin), due Mon 9 Nov 01:00')
   })
 
   it('names every time of one firing: the wake-up first, then each repeating time', () => {

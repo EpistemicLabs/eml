@@ -989,6 +989,8 @@ async function main() {
     },
     // Linked: started for the task's record, so each of its launches gets the bridge's tools (withChannelTools).
     sessionsOf: (taskId) => sessionsOnTask(ledger.list(), taskId, inTurn, (sessionId) => turns.get(sessionId)?.since ?? null),
+    contextTokensOf,
+    toolProfileOf: (sessionId) => ledger.get(sessionId)?.toolProfile ?? null,
     editSchedule: async (space, taskId, edit, text) => {
       const brain = brainOfRunnerSpace(space)
       if (!brain) throw new Error('its space has no agent')

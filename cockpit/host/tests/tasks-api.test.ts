@@ -160,7 +160,7 @@ describe('task board routes', () => {
     expect(await post('/api/v1/tasks/asked/hand-over', { opId: 'op-bad', spaceId: 'main', mode: 'schedule', delegate: 'atlas', schedule: { at: '2026-11-19T09:00', timeZone: 'UTC' } }))
       .toMatchObject({ status: 400, body: { error: { code: 'invalid', message: expect.stringMatching(/^schedule: at: .* has passed$/) } } })
     expect((await post('/api/v1/tasks/asked/hand-over', { opId: 'op-bad1', spaceId: 'main', mode: 'schedule', delegate: 'atlas', schedule: { cron: '* * * * *', timeZone: 'UTC' } })).body.error.message)
-      .toBe('schedule: that cron fires every 1 min; at most every 15 min')
+      .toBe('schedule: that cron fires every 1 min; at most every 5 min')
   })
 
   it('takes End schedule and close under a kebab-case route like its siblings, and refuses Close on a task whose repeating times are on with a code to branch on', async () => {

@@ -148,8 +148,7 @@ export function staleRunnerRequest(request: Pick<SpawnRequest, 'id' | 'origin' |
 
 /**
  * Whether a session's worker for a task that a session holds goes to that session as a message (deliver), or the
- * holder is put away and the worker starts in its place (replace): its context is very long, where carrying on soon
- * means compaction (domain/own-session.ts LONG_CONTEXT_TOKENS). Either way one session is left on the task.
+ * holder is put away and the worker starts in its place (replace): its context is very long (domain/own-session.ts LONG_CONTEXT_TOKENS). Either way one session is left on the task.
  */
 export function routeToHolder(contextTokens: number | null): 'deliver' | 'replace' {
   return contextTokens !== null && contextTokens >= LONG_CONTEXT_TOKENS ? 'replace' : 'deliver'

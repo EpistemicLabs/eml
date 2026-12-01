@@ -121,6 +121,12 @@ describe('the user\'s own decisions on a record', () => {
     expect(store.list()).toEqual([])
   })
 
+  it('continues the same session, and back', () => {
+    put({})
+    expect(records.setSameSession('main', 't1', true)).toMatchObject({ ok: true, record: { sameSession: true } })
+    expect(records.setSameSession('main', 't1', false)).toMatchObject({ ok: true, record: { sameSession: false } })
+  })
+
   it('frees a limited task again, and what was lent for the limit goes back', async () => {
     put({ limited: true, grants: [{ tool: 'chrome', until: '2026-11-26T11:00:00.000Z', reason: null }, { tool: 'SendMessage', until: '2026-11-26T09:00:00.000Z', reason: null }] })
     expect(await records.setLimited('main', 't1', false)).toMatchObject({ ok: true, text: 'Its sessions are no longer limited.', record: { limited: false, grants: [] } })

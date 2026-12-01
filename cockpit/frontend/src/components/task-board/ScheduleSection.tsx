@@ -124,6 +124,15 @@ export function ScheduleSection({ task, now, onAct, onAddTime }: {
       )}
       {crons.length > 0 && zone && <span className="text-caption text-muted-foreground">Times in {zone}.</span>}
 
+      {crons.length > 0 && record && (
+        <div className="flex flex-wrap items-baseline gap-x-2 text-ui text-muted-foreground">
+          <span>{record.sameSession ? 'Its runs continue the same session.' : 'Each run starts a new session.'}</span>
+          <button type="button" className={LINK} disabled={busy} onClick={() => void change({ kind: 'same-session', same: !record.sameSession })}>
+            {record.sameSession ? 'Start a new one each time' : 'Continue the same one'}
+          </button>
+        </div>
+      )}
+
       {stands && <div className="text-ui text-muted-foreground">{stands}</div>}
 
       <div className="flex flex-wrap items-center gap-2">
