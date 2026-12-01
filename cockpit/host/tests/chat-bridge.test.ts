@@ -513,6 +513,15 @@ describe('where a task\'s steps stand, with a prompt', () => {
     }
   })
 
+  it('what had gone with a prompt that is none of the messages is told again when that is stopped', async () => {
+    const { ws, bridge, runtimes, onPrompt } = await opened()
+    ;(bridge as unknown as { entries: Map<string, { ceilingNote: string | null }> }).entries.get('s1')!.ceilingNote = 'A tool was stopped.'
+    expect(String(await onPrompt('not one of them'))).toContain('A tool was stopped.')
+    runtimes[0].start.worker!.onDropped!('not one of them')
+    ws.client({ type: 'send', id: 'm1', text: 'next' })
+    expect(String(await onPrompt('next'))).toContain('A tool was stopped.')
+  })
+
   it('a message a runtime stopped after it was handed over is told too, once, with what had gone with it', async () => {
     const { ws, runtimes, onPrompt } = await opened()
     const drop = runtimes[0].start.worker!.onDropped!

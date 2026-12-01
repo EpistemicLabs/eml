@@ -54,7 +54,7 @@ export interface StepReads {
 
 const READ_MS = 2_000
 const PAGE = 500
-/** Closed tasks are read a page at a time, and at most so many of a status: a space where more closes in a week shows the newest. */
+/** Closed tasks are read a page at a time, and from so many of a status on no further page: a space where more closes in a week shows the newest. */
 export const CLOSED_PAGE = 100
 const CLOSED_ROWS = 600
 const MAX_UP = 32

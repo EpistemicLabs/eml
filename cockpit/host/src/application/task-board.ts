@@ -508,8 +508,9 @@ export function createTaskBoard(deps: TaskBoardDeps) {
     if (kept && now - kept.at < CLOSED_LATELY_MS) return kept.rows
     const lists = await Promise.all(Object.entries(shown).map(([status, [rows, limit]]) =>
       closedPages(rows, limit, now, (offset) => list(brain, status, { ...LATEST, limit: CLOSED_PAGE, offset }))))
-    closedLately.set(spaceId, { at: now, rows: lists.flat() })
-    return lists.flat()
+    const rows = lists.flat()
+    closedLately.set(spaceId, { at: now, rows })
+    return rows
   }
   /** The closed ancestors of the space's tasks with a session that the lists left out, up to LINEAGE_DEPTH. */
   const missingAncestors = async (brain: Pick<EmlApi, 'get'>, spaceId: string, tasks: BoardTask[]): Promise<LineageTask[]> => {
