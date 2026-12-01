@@ -227,7 +227,7 @@ type Unread = { text: string } | { text: null; added: string }
 /** A prompt as the agent took it up: its message, what is told of it when it is stopped, and what went with it. */
 interface TakenPrompt {
   prompt: string | null
-  text: string | null
+  texts: string[]
   unread: Unread[]
   notes: string | null
 }
@@ -331,21 +331,24 @@ const stoppedUnread = (text: string): string =>
 
 /**
  * The message a prompt is, taken off with those before it (the agent took them up already); without its text, the oldest.
- * An agent CLI may trim a prompt, or join messages that waited together: then it is the last of them. A prompt that is
+ * An agent CLI may trim a prompt, or join messages that waited together: then it is all of them. A prompt that is
  * none of them (a background task came back) takes nothing.
  */
-export function takePrompt<P extends { text: string }>(prompts: P[], text?: string): P | null {
-  if (text === undefined) return prompts.shift() ?? null
+export function takePrompts<P extends { text: string }>(prompts: P[], text?: string): P[] {
+  if (text === undefined) return prompts.splice(0, 1)
   const wanted = text.trim()
   for (let first = 0; first < prompts.length; first++) {
     let joined = ''
     for (let last = first; last < prompts.length && joined.length <= wanted.length; last++) {
       joined = last === first ? prompts[last].text.trim() : `${joined}\n${prompts[last].text.trim()}`
-      if (joined === wanted) return prompts.splice(0, last + 1).at(-1)!
+      if (joined === wanted) return prompts.splice(0, last + 1).slice(first)
     }
   }
-  return null
+  return []
 }
+
+/** The message a prompt is; of joined ones the last. */
+export const takePrompt = <P extends { text: string }>(prompts: P[], text?: string): P | null => takePrompts(prompts, text).at(-1) ?? null
 
 type ClientMessage = {
   id?: unknown
@@ -1110,7 +1113,8 @@ export class ChatBridge {
   private reporting(entry: ChatEntry): NonNullable<SessionRuntimeStart['worker']> {
     return {
       onPrompt: (text) => {
-        const prompt = takePrompt(entry.prompts, text)
+        const joined = takePrompts(entry.prompts, text)
+        const prompt = joined.at(-1) ?? null
         // Between two messages it may have looked at rest: a host that stops now takes this one up again.
         if (prompt) this.ctx.ledger.setTurnInFlight(entry.sessionId, true)
         const stored = this.ctx.ledger.get(entry.sessionId)
@@ -1127,7 +1131,7 @@ export class ChatBridge {
         // One that the agent takes up after all (Claude Code runs a waiting message after a stop) is not told beside itself.
         const unread = waits.filter((u) => !(u.text !== null && text !== undefined && isPart(u.text, text)))
         const added = [...unread.map((u) => (u.text === null ? u.added : stoppedUnread(u.text))), ceiling, lifted, name].filter(Boolean).join('\n\n') || null
-        const taken: TakenPrompt = { prompt: prompt?.text ?? null, text: prompt?.reads ? prompt.text : null, unread, notes: [ceiling, lifted].filter((n) => n !== null).join('\n\n') || null }
+        const taken: TakenPrompt = { prompt: text ?? prompt?.text ?? null, texts: joined.filter((p) => p.reads).map((p) => p.text), unread, notes: [ceiling, lifted].filter((n) => n !== null).join('\n\n') || null }
         entry.taken = taken
         // Where the steps of its task stand goes with whatever it is asked, so it never answers from an old picture.
         if (!(prompt ? prompt.reads : !entry.aboutStop) || !this.ctx.ledger.get(entry.sessionId)?.taskId) return added
@@ -1213,7 +1217,7 @@ export class ChatBridge {
   private dropped(entry: ChatEntry, taken: TakenPrompt): void {
     entry.reading = null
     entry.taken = null
-    entry.unread.unshift(...taken.unread, ...(taken.notes ? [{ text: null, added: taken.notes }] : []), ...(taken.text !== null ? [{ text: taken.text }] : []))
+    entry.unread.unshift(...taken.unread, ...(taken.notes ? [{ text: null, added: taken.notes }] : []), ...taken.texts.map((text) => ({ text })))
   }
 
   /** The line of a read in the chat, after the message it went with; kept for a conversation that is read back. */
@@ -1350,6 +1354,8 @@ export class ChatBridge {
         entry.active = false
         // A runtime whose agent asks for the read itself (Claude Code) was stopped while it ran.
         if (event.reason === 'interrupted' && entry.reading) this.dropped(entry, entry.reading)
+        // Its prompt is done with: one stopped later with the same words is another one.
+        entry.taken = null
         entry.turnEnded?.()
         // A closing session's turn is settled by close(): cut off by a host going down, over otherwise.
         if (!entry.closing) this.ctx.ledger.setTurnInFlight(entry.sessionId, false)

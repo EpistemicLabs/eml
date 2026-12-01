@@ -443,6 +443,42 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
     await runtime.close()
   })
 
+  it('a stop for a turn that is then refused, with nothing waiting, never reaches a later one', async () => {
+    const { runtime, server } = start({}, (fake) => { fake.turnsEnd = false; fake.startsLate = true })
+    server.answer('turn/start', () => { throw new RefusedRequest(-32600, 'no model') })
+    await flush()
+    runtime.send('m1', 'first')
+    await runtime.interrupt()
+    server.answer('turn/start', () => ({ turn: { id: 'turn-2' } }))
+    runtime.send('m2', 'second')
+    await flush()
+    server.notify('turn/started', { threadId: server.threadId, turn: { id: 'turn-2' } })
+    await flush()
+    expect(server.requestsOf('turn/start')).toHaveLength(2)
+    expect(server.requestsOf('turn/interrupt')).toEqual([])
+    await runtime.close()
+  })
+
+  it('a stop as a turn ended with nothing waiting does not keep the next turn from going back', async () => {
+    let decide = (_: string | null) => {}
+    const { runtime, server } = start({ worker: { onTurnEnding: () => new Promise<string | null>((r) => { decide = r }), endTurn: async () => { throw new Error('not here') }, report: () => {} } }, (fake) => { fake.turnsEnd = false })
+    runtime.send('m1', 'first')
+    await flush()
+    server.completeTurn()
+    await flush()
+    await runtime.interrupt()
+    decide(null)
+    await flush()
+    runtime.send('m2', 'second')
+    await flush()
+    server.completeTurn()
+    await flush()
+    decide('Call end_turn.')
+    await flush()
+    expect(server.requestsOf('turn/start').map((p) => p.input)).toEqual([[text('first')], [text('second')], [hiddenText('Call end_turn.')]])
+    await runtime.close()
+  })
+
   it('a stop for a turn that is then refused never reaches the next one', async () => {
     const { runtime, server } = start({}, (fake) => { fake.turnsEnd = false; fake.startsLate = true })
     let refused = false

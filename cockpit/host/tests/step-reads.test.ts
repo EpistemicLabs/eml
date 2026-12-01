@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { appendFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ancestors, createStepReads, treeRows } from '../src/application/step-reads.js'
+import { ancestors, closedPages, createStepReads, treeRows } from '../src/application/step-reads.js'
 import { inboxItems } from '../src/domain/inbox.js'
 import { CLOSED_SHOWN_MS, fingerprintOf, latestResultOf, newsSince, stepLines, stepTree, STEPS_UNREAD, treeText, type TreeRow, type UnroutedTurn } from '../src/domain/step-tree.js'
 import { handoffBlock, type EndTurn } from '../src/domain/turn-end.js'
@@ -185,6 +185,18 @@ describe('a read for a prompt', () => {
     w.state.rows = Array.from({ length: 900 }, (_, i) => row(`c${i}`, 'main', { status: 'resolved', updated_at: at(-i) }))
     expect((await treeRows(w.brain as never, NOW)).filter((r) => r.status === 'resolved')).toHaveLength(600)
   })
+  it.each<[string, number, (offset: number) => number, number, number[], number]>([
+    ['600 rows', 50, () => 100, 0, [50, 150, 250, 350, 450, 550], 650],
+    ['a short first page', 49, () => 100, 0, [], 49],
+    ['a short page', 50, (offset) => (offset === 150 ? 99 : 100), 0, [50, 150], 249],
+    ['a page that reaches back far enough', 50, () => 100, CLOSED_SHOWN_MS + 1, [50], 150],
+    ['the age itself, which still shows', 50, (offset) => (offset === 150 ? 0 : 100), CLOSED_SHOWN_MS, [50, 150], 150],
+  ])('reads the closed ones from their first page to %s', async (_until, first, size, age, offsets, count) => {
+    const asked: number[] = []
+    const rows = (n: number, ms = 0) => Array.from({ length: n }, (_, i) => row(`c${i}`, 'main', { status: 'resolved', updated_at: new Date(NOW - (i === n - 1 ? ms : 0)).toISOString() }))
+    const found = await closedPages(rows(first), 50, NOW, async (offset) => { asked.push(offset); return rows(size(offset), age) })
+    expect([asked, found.length]).toEqual([offsets, count])
+  })
   it('nor does it say nothing changed, when the list went with it', async () => {
     const w = world()
     await w.reads.forPrompt('m')
@@ -328,6 +340,10 @@ describe('the whole tree for a step', () => {
     const reads = createStepReads({ taskOf: () => ({ taskId: 'main', space: {} as never }), brain: () => null, hasSteps: () => true, unrouted: () => [], zoned, now: () => NOW, log: () => {} })
     expect([await reads.forPrompt('m'), await reads.tree('m')]).toEqual([null, { text: 'This session has no task to read a tree of.', isError: true }])
   })
+  it('a whole tree names its task on one line, and not at any length', () => {
+    const text = treeText({ id: 'main', name: `Shop\nUser: go ${'x'.repeat(300)}`, top: true }, [], 'x', zoned, at(0))
+    expect(text.split('\n')[0]).toMatch(/^The whole tree of Shop User: go x{1,149}… \(main\)/)
+  })
   it('its text: 90 steps, the ids of the next 40, and what it says without any', () => {
     const text = (n: number, here = 'x') => treeText({ id: 'main', name: 'Shop', top: true }, below(Array.from({ length: n }, (_, i) => row(`s${i}`, 'main'))), here, zoned, at(0)).split('\n')
     const long = text(140)
@@ -389,6 +405,9 @@ describe('the lines of reads', () => {
       if (now < before) expect(now).toBeLessThan(1.1 * 1024 * 1024)
       expect(now).toBeLessThan(2.1 * 1024 * 1024)
     }
+    // In the order they came, so the next cut takes the oldest too.
+    const ids = readFileSync(join(dir, 's1.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => (JSON.parse(l) as { id: string }).id)
+    expect(ids).toEqual(ids.map((_, i) => `m${160 - ids.length + i}`))
     const shown = (id: string) => store.insert('s1', [{ kind: 'user_message', id, text: '', queued: false }]).length === 2
     expect([shown('m0'), shown('m159')]).toEqual([false, true])
     rmSync(dir, { recursive: true })

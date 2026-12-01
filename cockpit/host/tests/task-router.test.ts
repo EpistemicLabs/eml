@@ -146,6 +146,16 @@ describe('task router', () => {
     expect(brain.posts).toEqual([])
   })
 
+  it.each([
+    ['a step that failed as it closed', { result: 'Tried.', failed: 'No access.' }, null],
+    ['one that says both with the same words', { result: 'No access.', failed: 'No access.' }, { owner: 'lasse', agent: 'atlas', members: [] }],
+  ])('%s is no cut: it is written', async (_what, call, ctx) => {
+    const { ledger, brain, r } = setup({ id: 't1', status: 'resolved', properties: {} })
+    ledger.recordSpawn('s1', null, 'bp-eml', 'claude', false, 't1')
+    await r.turnEnded('s1', '', call, { ctx })
+    expect(brain.posts.map((p) => p.body.text)).toEqual([expect.stringContaining('Failed: No access.')])
+  })
+
   it('a step that closed itself in its turn keeps its result and points in its journal, once', async () => {
     const finished: string[] = []
     const { ledger, brain } = setup({ id: 't1', status: 'resolved', properties: {} })

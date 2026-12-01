@@ -484,6 +484,22 @@ describe('where a task\'s steps stand, with a prompt', () => {
     expect(next).not.toContain('say where it stands')
   })
 
+  it('of messages the agent took up as one, each is told when that is stopped, and none from before them', async () => {
+    const { ws, runtimes, onPrompt, reading } = await opened()
+    ws.client({ type: 'send', id: 'm0', text: 'taken up' })
+    ws.client({ type: 'send', id: 'm1', text: 'first' })
+    ws.client({ type: 'send', id: 'm2', text: 'second' })
+    reading.wait = new Promise<void>(() => {})
+    void onPrompt('first\nsecond')
+    runtimes[0].emit({ kind: 'turn_end', reason: 'interrupted' })
+    reading.wait = undefined
+    ws.client({ type: 'send', id: 'm3', text: 'third' })
+    const next = String(await onPrompt('third'))
+    expect(next.indexOf('"first"')).toBeGreaterThan(-1)
+    expect(next.indexOf('"first"')).toBeLessThan(next.indexOf('"second"'))
+    expect(next).not.toContain('"taken up"')
+  })
+
   it('a message the agent takes up after all is not told beside itself, alone or joined with another', async () => {
     for (const [prompt, told] of [['send it', []], ['send it\nand quickly', []], ['something else', ['send it']], ['do not send it yet', ['send it']]] as const) {
       const { ws, runtimes, onPrompt, reading } = await opened()
@@ -523,6 +539,77 @@ describe('where a task\'s steps stand, with a prompt', () => {
     ws.client({ type: 'send', id: 'm2', text: 'second' })
     await flush()
     expect(String(await runtimes.at(-1)!.start.worker?.onPrompt?.('second'))).toContain('"first"')
+  })
+
+  it('a message taken up after the one before it was stopped is under way, for a host that stops now', async () => {
+    const { ws, runtimes, onPrompt, ledgerEntries } = await opened()
+    const inFlight = () => (ledgerEntries.get('s1') as { inFlight?: boolean }).inFlight
+    ws.client({ type: 'send', id: 'm1', text: 'first' })
+    ws.client({ type: 'send', id: 'm2', text: 'second' })
+    runtimes[0].start.worker!.onDropped!('first')
+    runtimes[0].emit({ kind: 'turn_end', reason: 'interrupted' })
+    expect(inFlight()).toBe(false)
+    await onPrompt('second')
+    expect(inFlight()).toBe(true)
+  })
+
+  it.each(['ceilingNote', 'liftNote'])('the %s that went with a stopped message goes with the next one, once', async (note) => {
+    const { ws, bridge, runtimes, onPrompt } = await opened()
+    ;(bridge as unknown as { entries: Map<string, Record<string, unknown>> }).entries.get('s1')![note] = 'A tool was stopped.'
+    ws.client({ type: 'send', id: 'm1', text: 'first' })
+    await onPrompt('first')
+    runtimes[0].start.worker!.onDropped!('first')
+    ws.client({ type: 'send', id: 'm2', text: 'second' })
+    expect(String(await onPrompt('second')).match(/A tool was stopped\./g)).toHaveLength(1)
+    runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
+    ws.client({ type: 'send', id: 'm3', text: 'third' })
+    expect(String(await onPrompt('third'))).not.toContain('A tool was stopped.')
+  })
+
+  it.each(['say where it stands', '/compact'])('a reminder or a command stopped after it was handed over is not passed on: %s', async (text) => {
+    const { ws, bridge, runtimes, onPrompt } = await opened()
+    if (text.startsWith('/')) ws.client({ type: 'send', id: 'm1', text })
+    else await bridge.deliver('s1', text, { origin: 'notice', reminder: true })
+    await onPrompt(text)
+    runtimes[0].start.worker!.onDropped!(text)
+    ws.client({ type: 'send', id: 'm2', text: 'next' })
+    expect(String(await onPrompt('next'))).not.toContain(text)
+  })
+
+  it.each([['error', false], ['interrupted', true]] as const)('a turn that failed (%s) or whose read did is not told as stopped', async (reason, reject) => {
+    const { ws, runtimes, onPrompt, reading } = await opened()
+    Object.assign(reading, reject ? { reject } : { wait: new Promise<void>(() => {}) })
+    ws.client({ type: 'send', id: 'm1', text: 'first' })
+    const read = onPrompt('first')
+    if (reject) await read
+    runtimes[0].emit({ kind: 'turn_end', reason })
+    Object.assign(reading, { reject: false, wait: undefined })
+    ws.client({ type: 'send', id: 'm2', text: 'second' })
+    expect(String(await onPrompt('second'))).not.toContain('"first"')
+  })
+
+  it('a long message that was stopped is told by its first 4000 characters', async () => {
+    const { ws, runtimes, onPrompt } = await opened()
+    const text = 'x'.repeat(5000)
+    ws.client({ type: 'send', id: 'm1', text })
+    runtimes[0].start.worker!.onDropped!(text)
+    ws.client({ type: 'send', id: 'm2', text: 'next' })
+    expect(/"(x+)"/.exec(String(await onPrompt('next')))?.[1]).toHaveLength(4000)
+  })
+
+  it('a message stopped after a turn with the same words tells nothing of that turn again', async () => {
+    const { ws, bridge, runtimes, onPrompt } = await opened()
+    ;(bridge as unknown as { entries: Map<string, { ceilingNote: string | null }> }).entries.get('s1')!.ceilingNote = 'A tool was stopped.'
+    ws.client({ type: 'send', id: 'm1', text: 'again' })
+    await onPrompt('again')
+    runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
+    ws.client({ type: 'send', id: 'm2', text: 'again' })
+    runtimes[0].start.worker!.onDropped!('again')
+    runtimes[0].emit({ kind: 'turn_end', reason: 'interrupted' })
+    ws.client({ type: 'send', id: 'm3', text: 'next' })
+    const next = String(await onPrompt('next'))
+    expect(next.match(/"again"/g)).toHaveLength(1)
+    expect(next).not.toContain('A tool was stopped.')
   })
 
   it('a runtime that may forget unseen gets all of it each time', async () => {

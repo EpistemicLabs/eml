@@ -337,6 +337,61 @@ describe('the Qwen Code chat runtime', () => {
     }
   })
 
+  it('a stop for a turn that ended without a word that it began never reaches the next one', async () => {
+    const { runtime, cli } = started()
+    const stops = () => cli().controls.filter((c) => c === 'interrupt').length
+    runtime.send('m1', 'first')
+    await flush()
+    await runtime.interrupt()
+    cli().send(result())
+    await flush()
+    runtime.send('m2', 'second')
+    await vi.waitFor(() => expect(cli().texts).toEqual(['first', 'second']))
+    cli().send(fixture('two-turns.jsonl').find((message) => message.type === 'system' && message.subtype === 'init'))
+    await flush()
+    expect(stops()).toBe(1)
+    await runtime.close()
+  })
+
+  it('a follow-up stopped before it ran does not tell the message before it as stopped', async () => {
+    const { runtime, cli, gates, dropped } = reading(['Call end_turn.'])
+    runtime.send('m1', 'first')
+    gates[0](null)
+    await vi.waitFor(() => expect(cli().texts).toEqual(['first']))
+    cli().send(result())
+    await vi.waitFor(() => expect(cli().texts).toHaveLength(2))
+    await runtime.interrupt()
+    cli().send(result())
+    await flush()
+    expect(dropped).toEqual([])
+    await runtime.close()
+  })
+
+  it('a stop as a turn ended with nothing waiting does not keep the next turn from going back', async () => {
+    let decide = (_: string | null) => {}
+    const { runtime, cli } = started({
+      worker: { onPrompt: () => null, endTurn: async () => { throw new Error('unused') }, report: () => {}, onTurnEnding: () => new Promise<string | null>((r) => { decide = r }) as never },
+    })
+    runtime.send('m1', 'first')
+    await flush()
+    cli().send(result())
+    await flush()
+    await runtime.interrupt()
+    decide(null)
+    await flush()
+    runtime.send('m2', 'second')
+    await vi.waitFor(() => expect(cli().texts).toHaveLength(2))
+    cli().send(result())
+    await flush()
+    decide('Call end_turn.')
+    await vi.waitFor(() => expect(cli().texts.at(-1)).toContain('Call end_turn.'))
+    await runtime.close()
+  })
+
+  it('may forget unseen what it read, and says so', () => {
+    expect(createQwenChatRuntimes().forgetsUnseen).toBe(true)
+  })
+
   it('a stop with nothing waiting drops no message that is sent after it', async () => {
     let decide = (_: string | null) => {}
     const { runtime, cli } = started({
