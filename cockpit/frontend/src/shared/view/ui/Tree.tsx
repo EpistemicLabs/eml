@@ -136,7 +136,7 @@ export function TreeItem({
         onClick={onSelect}
         className={cn(
           // The picked row has a fill and a heavier title (Lasse: no bar). The transparent edge keeps the rows aligned.
-          'group/row flex min-h-(--target-min) min-w-0 cursor-pointer items-center gap-1 rounded-md border-l-2 border-transparent pr-1 pl-1 text-ui text-foreground hover:bg-muted',
+          'group/row relative flex min-h-(--target-min) min-w-0 cursor-pointer items-center gap-1 rounded-md border-l-2 border-transparent pr-1 pl-1 text-ui text-foreground hover:bg-muted',
           selected && 'bg-muted font-semibold',
         )}
       >
@@ -148,7 +148,8 @@ export function TreeItem({
             onClick={(e) => { e.stopPropagation(); onToggle?.(); }}
             className={cn(
               'flex size-(--target-min) flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground',
-              // Its place stays: an arrow that came in on hover would move the row under the pointer.
+              // Over the title's end, left of a caption, so the row never moves under the pointer.
+              quietToggle && 'absolute top-0 right-7 bg-muted',
               quietToggle && expanded && 'opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100 [:focus-visible>[data-tree-row]>&]:opacity-100',
             )}
           >
