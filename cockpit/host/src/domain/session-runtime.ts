@@ -221,6 +221,8 @@ export type RuntimeEvent =
   | { kind: 'usage'; inputTokens: number; outputTokens: number }
   | { kind: 'turn_end'; reason: 'success' | 'interrupted' | 'error' }
   | { kind: 'compaction' }
+  /** The steps of the session's task were read for the message `id`; `count` 0: they could not be read. `lines`: where they stood. */
+  | { kind: 'steps_read'; id: string; at: number; count: number; same: boolean; lines: string[] }
   /** The stored conversation is in; everything after it is live. */
   | { kind: 'history_end' }
   /** Whether a process runs the session: none yet (a read-only view), or one just starting. `capabilities` says it is ready. */
@@ -308,8 +310,8 @@ export interface SessionRuntimeStart {
   onSpawn?: (pid: number) => void
   /** The session reports how it stands. Only a worker is sent back when it stays silent. */
   worker?: {
-    /** Added to the next prompt, unseen in the chat; null: nothing. */
-    onPrompt?: () => string | null
+    /** Added to the next prompt, unseen in the chat; null: nothing. `text`: the prompt, where the runtime knows it. A read it waits for is a promise. */
+    onPrompt?: (text?: string) => string | null | Promise<string | null>
     /** An end_turn call (domain/turn-end.ts): recorded, and what its answer has to say. Rejects with the reason when nothing was recorded. */
     endTurn(call: EndTurn): Promise<EndTurnRecorded>
     /** The older session_status call: the status as given, its reason as the result. */
@@ -320,6 +322,8 @@ export interface SessionRuntimeStart {
   /** The schedule tool's actions for this session (application/jobs.ts); the answer is what the agent reads. */
   jobs?: (input: Record<string, unknown>) => Promise<string>
   /** The answers in the threads of the session's task (application/read-thread.ts); absent: no tool. */
+  /** The whole tree of the session's task (the read_tree tool). */
+  readTree?: () => Promise<{ text: string; isError: boolean }>
   readThread?: () => Promise<{ text: string; isError: boolean }>
   /** The user's time zone as the session's tools name it, "Asia/Bangkok (UTC+7)" (domain/schedule.ts zoneLabel). */
   timeZone?: string

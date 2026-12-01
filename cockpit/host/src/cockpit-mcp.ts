@@ -15,7 +15,7 @@ import type { SessionLedger } from './session-ledger.js'
 
 /**
  * The cockpit MCP endpoint: the cockpit's own session tools (domain/session-tools.ts:
- * end_turn, schedule, thread_read, send_message, list_sessions) over Streamable HTTP
+ * end_turn, schedule, thread_read, read_tree, send_message, list_sessions) over Streamable HTTP
  * (/mcp/cockpit), for a session whose agent CLI gets them from an MCP server:
  * one that runs in a terminal, and a chat session of the same providers
  * (Codex through its app-server, providers/codex/chat-runtime.ts). Claude
@@ -77,6 +77,8 @@ export interface CockpitMcpDeps {
   jobs?: (sessionId: string, input: Record<string, unknown>) => Promise<string>
   /** The answers in the threads of the calling session's task (application/read-thread.ts); absent: no tool. */
   readThread?: (sessionId: string) => Promise<ToolAnswer>
+  /** The whole tree of the calling session's task (application/step-reads.ts); absent: no tool. */
+  readTree?: (sessionId: string) => Promise<ToolAnswer>
   /** The sessions the caller may message, without itself (http.ts directoryEntries). */
   directory(sessionId: string): DirectoryEntry[]
   /** The caller's own address, as the receiver of its message reads it. */
@@ -122,6 +124,10 @@ export function createCockpitMcpHandler(deps: CockpitMcpDeps) {
     const readThread = deps.readThread
     if (readThread) {
       server.registerTool(T.threadRead.name, { description: T.threadRead.description(), inputSchema: T.threadRead.input }, async () => answered(await readThread(sessionId)))
+    }
+    const readTree = deps.readTree
+    if (readTree) {
+      server.registerTool(T.readTree.name, { description: T.readTree.description(), inputSchema: T.readTree.input }, async () => answered(await readTree(sessionId)))
     }
     server.registerTool(T.sendMessage.name, { description: T.sendMessage.description(), inputSchema: T.sendMessage.input },
       async (input) => answered(await sendMessage({

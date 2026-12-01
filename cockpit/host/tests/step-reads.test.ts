@@ -1,0 +1,196 @@
+import { describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createStepReads, treeRows } from '../src/application/step-reads.js'
+import { inboxItems } from '../src/domain/inbox.js'
+import { PromptOrder } from '../src/infrastructure/providers/prompt-order.js'
+import { CLOSED_SHOWN_MS, fingerprintOf, latestResultOf, newsSince, stepLines, stepsBelow, STEPS_UNREAD, type TreeRow, type UnroutedTurn } from '../src/domain/step-tree.js'
+import { handoffBlock, type EndTurn } from '../src/domain/turn-end.js'
+import { StepsReadStore } from '../src/steps-read-store.js'
+
+const NOW = Date.parse('2026-12-01T12:00:00Z')
+const at = (min: number) => new Date(NOW + min * 60_000).toISOString()
+const zoned = (t: string) => t.slice(11, 16)
+const handoff = (call: Partial<EndTurn>, min = -10) => ({ text: handoffBlock({ result: 'Half done.', ...call }, { owner: 'lasse', agent: 'atlas', members: [] }), at: at(min) })
+const row = (id: string, parent: string | null, over: Partial<TreeRow> = {}): TreeRow => ({ id, title: id, status: 'active', parent_id: parent, updated_at: at(-10), latest_result: null, ...over })
+const below = (rows: TreeRow[], unrouted: UnroutedTurn[] = []) => stepsBelow('main', rows, unrouted, NOW)
+
+describe('the steps below a task', () => {
+  it('direct ones with result and points, deeper ones a line each, read from the steps at every level', () => {
+    const rows = [
+      row('mid', 'main', { latest_result: handoff({ result: 'Waits on its step.', for_parent: [{ kind: 'fact', text: 'The change is ready.', ref: 'pr-1' }] }, -600) }),
+      row('deep', 'mid', { latest_result: handoff({ result: 'The first test works.', for_parent: [{ kind: 'fact', text: 'not shown' }] }) }),
+      row('other', 'elsewhere'),
+    ]
+    expect(stepLines(below(rows), zoned)).toEqual([
+      '- mid (mid): open, 02:00: Waits on its step.', '    fact: The change is ready. (pr-1)', '  - deep (deep): open, 11:50: The first test works.',
+    ])
+  })
+  it('the result is the newest handoff\'s, what went wrong when it failed, and an outcome once closed', () => {
+    expect(latestResultOf({ latest_result: handoff({ failed: 'No access' }) })?.text).toBe('Failed: No access')
+    expect(latestResultOf({ latest_result: null, latest_note: handoff({}) })).toBeNull()
+    expect(latestResultOf({ latest_note: handoff({}) })?.text).toBe('Half done.')
+    expect(latestResultOf({ latest_note: { text: 'just a note', at: at(0) } })).toBeNull()
+    expect(below([row('s', 'main', { status: 'resolved', properties: { outcome: 'Live.' }, latest_result: handoff({}) })])[0].result).toEqual({ text: 'Live.', at: at(-10) })
+  })
+  it('a turn that ended a moment ago is ahead of the journal, an older one is not', () => {
+    const rows = [row('s', 'main', { latest_result: handoff({}) })]
+    const turn = (min: number): UnroutedTurn => ({ taskId: 's', at: at(min), call: { result: 'The links work.', for_parent: [{ kind: 'fact', text: 'All 5.' }] } })
+    expect(below(rows, [turn(-1)])[0]).toMatchObject({ result: { text: 'The links work.' }, points: ['fact: All 5.'] })
+    expect(below(rows, [turn(-20)])[0].result?.text).toBe('Half done.')
+  })
+  it('a close of long ago is left out, its open steps are not; a loop ends', () => {
+    const old = row('old', 'main', { status: 'resolved', updated_at: new Date(NOW - CLOSED_SHOWN_MS - 1).toISOString() })
+    expect(below([old, row('under', 'old')]).map((s) => s.id)).toEqual(['under'])
+    expect(below([row('a', 'main'), row('b', 'a'), row('a', 'b'), row('main', 'b')]).map((s) => s.id)).toEqual(['a', 'b'])
+  })
+  it('says how much a big tree leaves out', () => {
+    const rows = Array.from({ length: 200 }, (_, i) => row(`s${i}`, i < 100 ? 'main' : 's0'))
+    const lines = stepLines(below(rows), zoned)
+    expect(lines).toHaveLength(91)
+    expect(lines.at(-1)).toMatch(/^- and 110 more/)
+  })
+  it('the order of the lists changes nothing, a wait or a result does', () => {
+    const a = row('a', 'main'), b = row('b', 'main')
+    expect(fingerprintOf(below([a, b]))).toBe(fingerprintOf(below([b, a])))
+    expect(fingerprintOf(below([a]))).not.toBe(fingerprintOf(below([{ ...a, properties: { waits: [{ id: 'x', who: 'Kim' }] } }])))
+  })
+})
+
+const world = (opts: { hasSteps?: boolean | null; old?: boolean } = {}) => {
+  const state = { rows: [row('s', 'main', { title: 'Repair the links', latest_result: handoff({ result: 'Looking.' }) })], down: false, hang: false, calls: 0, unrouted: [] as UnroutedTurn[], now: NOW, task: 'main' }
+  const brain = {
+    async get(path: string, q?: Record<string, unknown>) {
+      state.calls++
+      if (state.hang) return new Promise(() => {})
+      if (state.down) throw new Error('down')
+      if (path === '/list') {
+        if (opts.old && q?.with_latest_result) throw Object.assign(new Error('unknown parameter'), { status: 400 })
+        return { engrams: state.rows.filter((r) => r.status === q?.status).map((r) => (opts.old ? { ...r, latest_result: undefined, latest_note: r.latest_result } : r)).slice(Number(q?.offset ?? 0), Number(q?.offset ?? 0) + Number(q?.limit)) }
+      }
+      const found = state.rows.find((r) => r.id === path.split('/')[2])
+      return { ...(found ?? row('main', null, { title: 'Shop' })), relations: found?.parent_id ? [{ relation: 'part_of', source_id: found.id, target_id: found.parent_id }] : [] }
+    },
+  }
+  const logs: string[] = []
+  const reads = createStepReads({ taskOf: () => ({ taskId: state.task, space: {} as never }), brain: () => brain as never, hasSteps: () => opts.hasSteps ?? null, unrouted: () => state.unrouted, zoned, now: () => state.now, log: (l) => logs.push(l), readMs: 20 })
+  return { state, reads, logs, brain }
+}
+
+describe('a read for a prompt', () => {
+  it('a draft is open, a step reports, the owner writes "send it": the agent reads the new result first', async () => {
+    const w = world()
+    expect((await w.reads.forPrompt('m'))!.text).toContain('Looking.')
+    w.state.rows[0] = { ...w.state.rows[0], latest_result: handoff({ result: 'The links work again.' }, -1) }
+    const read = (await w.reads.forPrompt('m'))!
+    expect(read).toMatchObject({ count: 1, same: false })
+    expect(read.text).toContain('Repair the links (s): open, 11:59: The links work again.')
+    expect(read.text).toMatch(/do not act on the answer\. Say what changed and ask again/)
+    expect(read.text).toMatch(/not your user's word/)
+  })
+  it('nothing new is one line; everything again after what the session read is gone, and per session', async () => {
+    const w = world()
+    await w.reads.forPrompt('m')
+    w.state.now += 60_000
+    const same = (await w.reads.forPrompt('m'))!
+    expect([same.same, same.text, same.lines.length]).toEqual([true, 'The cockpit: the steps of your task were read; nothing changed since 12:00.', 1])
+    w.reads.forget('m')
+    expect((await w.reads.forPrompt('m'))!.same).toBe(false)
+    expect((await w.reads.forPrompt('other'))!.same).toBe(false)
+    w.state.task = 'moved'
+    expect(await w.reads.forPrompt('m')).toBeNull()
+  })
+  it('a brain that is down or hangs holds nothing up and says so; the next read is whole', async () => {
+    const w = world()
+    await w.reads.forPrompt('m')
+    for (const how of ['down', 'hang'] as const) {
+      w.state[how] = true
+      expect(await w.reads.forPrompt('m')).toMatchObject({ text: STEPS_UNREAD, count: 0, lines: [] })
+      w.state[how] = false
+    }
+    expect((await w.reads.forPrompt('m'))!.same).toBe(false)
+  })
+  it('a task the board says has no steps is not read; one without any reads nothing', async () => {
+    const none = world({ hasSteps: false })
+    expect([await none.reads.forPrompt('m'), none.state.calls]).toEqual([null, 0])
+    const empty = world()
+    empty.state.rows = []
+    expect(await empty.reads.forPrompt('m')).toBeNull()
+  })
+  it('a server from before latest_result gives the newest note', async () => {
+    expect((await world({ old: true }).reads.forPrompt('m'))!.text).toContain('Looking.')
+  })
+  it('reads every page of open tasks, and closed ones only as far back as they show', async () => {
+    const w = world()
+    w.state.rows = [...Array.from({ length: 501 }, (_, i) => row(`o${i}`, 'main')), ...Array.from({ length: 401 }, (_, i) => row(`c${i}`, 'main', { status: 'resolved', updated_at: new Date(NOW - (i < 200 ? 0 : CLOSED_SHOWN_MS + 1)).toISOString() }))]
+    expect((await treeRows(w.brain as never, NOW)).length).toBe(501 + 400)
+  })
+})
+
+describe('the whole tree for a step', () => {
+  it('from the root, with this task marked, also what closed lately', async () => {
+    const w = world()
+    w.state.rows = [row('mid', 'main'), row('s', 'mid'), row('live', 'main', { status: 'resolved', properties: { outcome: 'Live on every number.' } })]
+    w.state.task = 's'
+    const { text, isError } = await w.reads.tree('s')
+    expect(isError).toBe(false)
+    for (const part of ['The whole tree of Shop (main)', 's (s): open, no result yet [this task]', 'live (live): done, 11:50: Live on every number.', 'stop and ask your user']) expect(text).toContain(part)
+  })
+  it('says so when it cannot be read', async () => {
+    const w = world()
+    w.state.down = true
+    expect(await w.reads.tree('s')).toMatchObject({ isError: true, text: expect.stringContaining('do not act on anything live') })
+  })
+})
+
+describe('the hint on an ask', () => {
+  const steps = below([row('s', 'main', { latest_result: handoff({ result: 'The links work.' }, -5) })])
+  const items = (kind: string, since: string, askedAt: string | null = null) => inboxItems([{
+    id: 'main', space: 'x', title: 'Shop', waits: [{ id: 'm', who: 'lasse', kind: kind as never, why: 'Send it?', since }], newsSince: (t) => newsSince(steps, t), askedAt: () => askedAt,
+  }], 'lasse', [], NOW).live[0].news
+  it('names the newest result since it was asked, for a question, a go and a step of theirs', () => {
+    for (const kind of ['question', 'go', 'do']) expect(items(kind, at(-6))).toEqual({ taskId: 's', name: 's', text: 'The links work.', at: at(-5) })
+    for (const kind of ['review', 'stopped']) expect(items(kind, at(-6))).toBeUndefined()
+  })
+  it('says nothing about news from before, also when the same question was asked again after it', () => {
+    expect(items('question', at(-4))).toBeUndefined()
+    expect(items('question', at(-6), at(-1))).toBeUndefined()
+    expect(items('question', at(-6), at(-9))).toBeDefined()
+  })
+})
+
+describe('the order of prompts', () => {
+  it('keeps the order they were sent in, whatever each waits for; a stop waits for them', async () => {
+    const order = new PromptOrder()
+    const out: Array<string | null> = []
+    order.send(null, () => out.push('at once'))
+    expect(out).toEqual(['at once'])
+    let ready = (_: string) => {}
+    order.send(new Promise((r) => { ready = r }), (a) => out.push(a))
+    order.send(Promise.reject(new Error('down')), (a) => out.push(a))
+    order.send('third', (a) => out.push(a))
+    expect(out).toHaveLength(1)
+    const stopped = order.settled().then(() => out.push('stop'))
+    ready('first')
+    await stopped
+    expect(out).toEqual(['at once', 'first', null, 'third', 'stop'])
+    order.send('now', (a) => out.push(a))
+    expect(out.at(-1)).toBe('now')
+  })
+})
+
+describe('the lines of reads', () => {
+  it('come back after their messages, over a restart, and go with the session', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cockpit-steps-reads-'))
+    const line = { at: NOW, count: 4, same: false, lines: ['- a'] }
+    new StepsReadStore(dir).add('s1', 'm1', line)
+    const events = [{ kind: 'user_message', id: 'm0', text: 'a', queued: false }, { kind: 'user_message', id: 'm1', text: 'b', queued: false }, { kind: 'text', text: 'c' }] as never
+    const store = new StepsReadStore(dir)
+    expect(store.insert('s1', events).map((e) => e.kind)).toEqual(['user_message', 'user_message', 'steps_read', 'text'])
+    expect(store.insert('s1', events)[2]).toEqual({ kind: 'steps_read', id: 'm1', ...line })
+    store.remove('s1')
+    expect(store.insert('s1', events)).toHaveLength(3)
+    rmSync(dir, { recursive: true })
+  })
+})

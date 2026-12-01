@@ -121,6 +121,18 @@ describe('task router', () => {
     return { ledger, brain, r, logs }
   }
 
+  it('a session that was cut off and does not go on puts its open task on the owner, once', async () => {
+    const { ledger, brain, r } = setup({ id: 't1', status: 'active', properties: {} })
+    ledger.recordSpawn('s1', null, 'bp-eml', 'claude', false, 't1')
+    for (let i = 0; i < 2; i++) await r.gaveUp('s1', 'Cut off by host restarts twice in one turn.')
+    expect(brain.posts).toHaveLength(1)
+    expect(waitsOfTask(brain)).toMatchObject([{ id: 's1', who: 'lasse', kind: 'stopped', why: 'Cut off by host restarts twice in one turn.' }])
+    const closed = setup({ id: 't1', status: 'resolved', properties: {} })
+    closed.ledger.recordSpawn('s1', null, 'bp-eml', 'claude', false, 't1')
+    await closed.r.gaveUp('s1', 'Cut off.')
+    expect(closed.brain.posts).toEqual([])
+  })
+
   it('puts the task on the user for a [lasse] question and writes the handoff once; the session itself is not marked as waiting', async () => {
     const { ledger, brain, r } = setup({ id: 't1', status: 'active', properties: {} })
     ledger.recordSpawn('s1', null, 'bp-eml', 'claude', false, 't1')

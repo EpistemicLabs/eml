@@ -19,7 +19,7 @@ const DIRECTORY = [
 describe('the tool definitions', () => {
   it('have one name each, as the agent calls them', () => {
     expect(Object.values(SESSION_TOOLS).map((tool) => tool.name))
-      .toEqual(['end_turn', 'session_status', 'schedule', 'offer_split', 'propose_sort', 'send_message', 'thread_read', 'list_sessions'])
+      .toEqual(['end_turn', 'session_status', 'schedule', 'offer_split', 'propose_sort', 'send_message', 'thread_read', 'read_tree', 'list_sessions'])
   })
 
   it('name the user\'s time zone where a tool reads times', () => {

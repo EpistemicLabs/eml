@@ -54,6 +54,9 @@ import type { RecordEndTurnDeps } from './application/record-end-turn.js'
 import { createSessionTask } from './application/session-task.js'
 import { brainIdFromProjectId } from './project-registry.js'
 import { createHandBacks, type HandBacks } from './application/hand-backs.js'
+import { createStepReads } from './application/step-reads.js'
+import { createStepQuestions } from './application/step-questions.js'
+import { StepsReadStore } from './steps-read-store.js'
 import type { ScheduleFields } from './domain/delegation.js'
 import { JOB_LIMITS } from './domain/job.js'
 import { runComingAt } from './domain/task-schedule.js'
@@ -144,7 +147,7 @@ import { claudeOneShot } from './infrastructure/providers/claude/one-shot.js'
 import { HttpClient } from '@engramprotocol/mcp-server'
 import { createTaskBoard } from './application/task-board.js'
 import { createRunRecords, type RunRecords } from './application/run-records.js'
-import { zoneLabel } from './domain/schedule.js'
+import { formatInZone, zoneLabel } from './domain/schedule.js'
 import { createTaskStateMigration } from './application/task-state-migration.js'
 import { liveFactsOf, runsBlockRunner, runsOf, type RunFacts } from './domain/runs.js'
 import { parseHandoff } from './domain/handoff.js'
@@ -199,7 +202,8 @@ async function main() {
   // (Settings › Models retries).
   const ledger = new SessionLedger()
   const cockpitMessages = new CockpitMessageStore(undefined, log)
-  ledger.onRemoved = (sessionId) => cockpitMessages.remove(sessionId)
+  const stepsRead = new StepsReadStore(undefined, log)
+  ledger.onRemoved = (sessionId) => { cockpitMessages.remove(sessionId); stepsRead.remove(sessionId) }
   // A channel job's session gets the bridge's tools and its limits at every launch (channel-job-launch.ts).
   const channelJobOf = (sessionId: string) => {
     const entry = ledger.get(sessionId)
@@ -448,7 +452,6 @@ async function main() {
   const sessionTask = createSessionTask({
     ledger, spaces, brain: taskBrain, jobTask: (jobId) => jobStore.get(jobId)?.taskId ?? null, me: owner, endTurnTool,
     workerDelegate: (spaceId) => spaces.resolve(spaceId).agent ?? null, workerHolds, zone: () => zoneLabel(userTimeZone()),
-    handBacks: (sessionId, taskId) => handBacks.forContext(sessionId, taskId),
   })
   // How another session answers this one: its address, when it can be handed a message at all.
   const messageAddress = (sessionId: string): string | null => {
@@ -468,7 +471,7 @@ async function main() {
   // Whether the task's schedule has a run coming (domain/task-schedule.ts runComingAt).
   const runComing = (task: { id: string; properties?: object }): boolean =>
     runComingAt((task.properties as { schedule?: ScheduleFields | null } | undefined)?.schedule, scheduleFacts(task.id), Date.now(), JOB_LIMITS.lateLimitMs) !== null
-  // What the steps of a main task hand back to it (application/hand-backs.ts).
+  // A main task's agent checks the goal once its last step closed (application/hand-backs.ts).
   const handBacks: HandBacks = createHandBacks({
     store: new HandBackStore(), me: owner, log, now: () => Date.now(), brain: taskBrain,
     space: (spaceId) => spaces.get(spaceId),
@@ -485,8 +488,7 @@ async function main() {
       || Boolean(taskCommands?.ending(taskId)),
     runComing,
     cancel: (sessionId) => { spawns.revoke(sessionId, 'the owner is asked instead') },
-    addressOf: messageAddress,
-    deliver: (sessionId, text, byUser) => deliver({ target: sessionId, text, origin: 'hand_back', from: null, caller: 'session', keepAsk: true, ...(byUser ? {} : { line: 'retry' as const }) }),
+    deliver: (sessionId, text) => deliver({ target: sessionId, text, origin: 'hand_back', from: null, caller: 'session', keepAsk: true, line: 'retry' }),
     start: (space, task, sessionId, prompt) => {
       const project = projectToRunIn(space, task.scope)
       if ('problem' in project) return project.problem
@@ -494,12 +496,21 @@ async function main() {
       const request = spawns.add({ id: sessionId, projectId, prompt, promptBy: 'hand_back', title: task.title.slice(0, 60), fromSessionId: null, origin: 'runner', taskId: task.id, ...(space.main ? {} : { spaceId: space.id }) })
       return request.id === sessionId ? null : 'a session is starting on it already'
     },
-    show: (sessionId, cards) => chat.showHandBacks(sessionId, cards),
   })
+  // Where a task's steps stand, read for each prompt to its sessions, and the whole tree for a step (application/step-reads.ts).
+  const unroutedTurns = () => ledger.list().flatMap((e) => (e.taskId && e.unrouted?.call ? [{ taskId: e.taskId, at: e.unrouted.at, call: e.unrouted.call }] : []))
+  const stepReads = createStepReads({
+    taskOf: (sessionId) => { const entry = ledger.get(sessionId); return entry?.taskId ? { taskId: entry.taskId, space: spaces.resolve(entry.spaceId) } : null },
+    brain: taskBrain, log, now: () => Date.now(),
+    hasSteps: (taskId) => taskBoard.hasSteps(taskId),
+    unrouted: unroutedTurns,
+    zoned: (at) => formatInZone(Date.parse(at), userTimeZone()),
+  })
+  const stepQuestions = createStepQuestions({ me: owner, log })
   // The router: whose turn it is after a session's turn, written into its task (application/task-router.ts).
   // Whom an end_turn call is read against: this member, the space's agent, its users and agents (application/turn-context.ts).
   // Covered open steps count in place of a check: the board last read them (application/task-board.ts stepsOf).
-  const turnContexts = createTurnContexts({ ledger, spaces, brain: taskBrain, owner, stepsOf: (taskId) => taskBoard.stepsOf(taskId), parentAnswers: (space, parentId) => handBacks.answers(space, parentId) })
+  const turnContexts = createTurnContexts({ ledger, spaces, brain: taskBrain, owner, stepsOf: (taskId) => taskBoard.stepsOf(taskId) })
   // A session whose task another task replaced goes on there (application/follow-replacement.ts). The turns, the
   // context reads and the lease are made further down; these are only called once sessions run.
   const followReplacement = createFollowReplacement({
@@ -520,7 +531,6 @@ async function main() {
     },
     routed: (sessionId, at) => ledger.clearUnrouted(sessionId, at),
     bringsBack: (task) => ({ nextRun: runComing(task), steps: taskBoard.stepsRead(task.id) }),
-    handBack: (space, brain, sessionId, call, saidAt) => handBacks.turnEnded(space, brain, sessionId, call, saidAt),
   })
   // The task board's commands (application/task-commands.ts), made below; the runner asks them first.
   let taskCommands: TaskCommands | null = null
@@ -620,6 +630,7 @@ async function main() {
     resume: (sessionId, step) => continueSession.resume(sessionId, step),
     handBacks,
     // A main task whose last step closed comes back to its owner for review (application/steps-done.ts).
+    stepQuestions,
     stepsDone: createStepsDone({ me: owner, takesOver: (spaceId, parentId, closedAt, delegate) => handBacks.takesOver(spaceId, parentId, closedAt, delegate), working: (taskId) => liveFactsOf(taskSessions(taskId), [], null, Date.now()).working, scheduleFacts: (taskId) => scheduleFacts(taskId), now: () => Date.now(), log }),
   })
   taskRunner.every(RUNNER_TICK_MS)
@@ -765,6 +776,8 @@ async function main() {
     userWrote: (sessionId) => userWrote(sessionId),
     presence: (sessionId, client, seen) => handBacks.presence(sessionId, client, seen),
     handBacks,
+    stepReads: { reads: (sessionId) => { const entry = ledger.get(sessionId); return Boolean(entry?.taskId) && taskBoard.hasSteps(entry!.taskId!) !== false }, forPrompt: (id) => stepReads.forPrompt(id), forget: (id) => stepReads.forget(id), tree: (id) => stepReads.tree(id) },
+    stepsRead,
     handoffBeforeStop: (sessionId) => sessionTask.handoffBeforeStop(sessionId),
     onExit: (sessionId) => { turns.forget(sessionId); line?.poke() },
     memory,
@@ -1173,6 +1186,8 @@ async function main() {
 
   // The task board (application/task-board.ts) and its commands with Undo (application/task-commands.ts).
   const taskBoard = createTaskBoard({
+    unrouted: unroutedTurns,
+    askedAt: (sessionId) => { const asked = ledger.get(sessionId)?.attention; return asked && (asked.kind === 'question' || asked.kind === 'review') ? asked.at : null },
     spaces: () => spaces.list(),
     brain: taskBrain,
     viewer: owner,
@@ -1486,6 +1501,7 @@ async function main() {
     deliver,
     receives: (sessionId) => sessionMessaging(providers.forSession(sessionId), ledger.get(sessionId)).supported,
     timeZone: () => zoneLabel(userTimeZone()),
+    readTree: (sessionId) => stepReads.tree(sessionId),
     readThread: (sessionId) => threadReader.read(sessionId),
     serverVersion: ABOUT.version,
   })
@@ -1524,6 +1540,8 @@ async function main() {
       ledger.setTurnInFlight(sessionId, false)
       ledger.setAttention(sessionId, { kind, reason })
       flagged(sessionId)
+      // Nothing else of this turn reaches its task: without this nobody would be asked.
+      void taskRouter.gaveUp(sessionId, reason)
     },
     deliver: (sessionId, text) => deliver({ target: sessionId, text, origin: 'restart', from: null, caller: 'session' }),
     waitForRoom: () => waitForRoom(() => line.takeAhead()),

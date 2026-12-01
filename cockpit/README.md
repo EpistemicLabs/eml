@@ -686,16 +686,23 @@ the launchers starts a chat with either). The cockpit owns its copy the same way
   way); that folder and `~/.eml-cockpit/tasks` are the only places outside the project a sandboxed
   session may write to.
 
-## Steps hand back to their main task
+## Steps keep their results
 
-A step (a `part_of` sub-task) says in `end_turn.for_parent` what its main task should take from it. That, a failure and the
-step's close become a hand-back (`application/hand-backs.ts`): an entry in the main task's journal with all its points, and delivery, at least
-once, to the main task's newest open session. While the owner is in that chat it waits as a quiet card above the message box,
-at most 5 minutes (90 seconds when the step waits on the answer), never over a draft; a running turn is never cut into.
-Nobody has the main task open: its delegate's session is started. Without a delegate a session of the
-space's agent is started after the last step closes: it only checks the goal, adds one step or asks the owner. The thresholds are `settings` in
-`~/.eml-cockpit/hand-backs.json` (seconds, read at start): `inputSeconds`, `messageSeconds`, `holdSeconds`,
-`blockingSeconds`, `settleSeconds`.
+A step (a `part_of` sub-task) keeps its result: its last `end_turn` call, with `for_parent` for what its main task should read
+with it, is in its own journal. It wakes nobody. A step that has a question, is stuck or failed asks its owner, from any level.
+
+A session on a task with steps reads where they stand with every prompt it gets (`application/step-reads.ts`): direct steps
+with result and points, deeper ones a line each, read from the steps themselves. It waits for that at most 2 seconds; without an
+answer the prompt goes all the same and says so. Nothing new since the session's last read is one line. The chat shows each
+read as a grey line (`steps-reads/` keeps them). `read_tree` gives a step the whole tree, from the top, before it changes
+something live or shared. An ask in the Inbox says when a step below has news since; it never blocks.
+
+When the last step closes, its main task's agent is woken to check the goal, one level up (`application/hand-backs.ts`):
+delivered at least once to the main task's newest open session, held while the owner is in that chat (at most 5 minutes, never
+over a draft), never into a running turn. Nobody has it open: its delegate's session is started. Without a delegate a session
+of the space's agent only checks the goal, adds one step or asks the owner. The thresholds are `settings` in
+`~/.eml-cockpit/hand-backs.json` (seconds, read at start): `inputSeconds`, `messageSeconds`, `holdSeconds`, `settleSeconds`.
+Rows of an older version that were on their way are kept on their steps at the first start; the file as it was is beside it.
 
 ## What it touches
 
@@ -706,7 +713,7 @@ the app's `CLAUDE_CONFIG_DIR`, pre-seeded with onboarding/theme and per-project 
 `spawn-inbox/` = worker requests from sandboxed sessions, read and removed at once; `tasks/` = task-run files;
 `channel-bridge/` = the channel bridge's database, tokens, address and accounts file;
 `bin/node` = a link to the host's node for the session hooks (their text names it and `app/current/…`, so it survives updates);
-`projects.json` = the project registry; `sessions.json` = the session ledger; `hand-backs.json` = what steps handed back;
+`projects.json` = the project registry; `sessions.json` = the session ledger; `hand-backs.json` = the last steps' closes on their way to a main task;
 `waiting-starts.json` and `waiting-messages.json` = what waits for a place (set aside when the cockpit was down for more than a day); `config` = the
 brain tokens (the spaces' and the agents'), the human's handle and the spaces' agent bindings, chmod
 600; `eml/spaces/<id>/config` = the host's hook routes + the space's MCP token for the session hooks,

@@ -39,6 +39,9 @@ const answer = (status: number, data: unknown): ReadAnswer => ({ status, body: J
 
 const flag = (value: string | undefined): boolean | undefined => value === 'true' ? true : (value === 'false' ? false : undefined)
 
+/** A journal note that is a handoff with a Result line (the cockpit writes one as a turn ends), bold or in a list or not. */
+const HANDOFF_WITH_RESULT = /^[ \t]*#{1,6}[ \t]*Handoff[ \t]*:?[ \t]*$[\s\S]*^[ \t]*(?:[-*][ \t]+)?\**Result\**[ \t]*:\**[ \t]*\S/im
+
 /** GET /list: the query checked by the route, review_due already read from it. */
 function list(eml: EML, { q, reviewDue }: { q: Query, reviewDue: boolean | undefined }): ReadAnswer {
   const results = eml.engrams.query({
@@ -70,15 +73,20 @@ function list(eml: EML, { q, reviewDue }: { q: Query, reviewDue: boolean | undef
   // so the cockpit draws task trees without a call per task.
   // with_latest_note=true: a task carries its newest journal note (latest_note {text, at}, or null), so the
   // cockpit shows where each task stands without a call per task.
-  if (q.with_parent === 'true' || q.with_origin === 'true' || q.with_latest_note === 'true') {
+  // with_latest_result=true: a task carries its newest handoff with a Result (latest_result {text, at}, or null): the
+  // newest note may be a progress note written after it.
+  if (q.with_parent === 'true' || q.with_origin === 'true' || q.with_latest_note === 'true' || q.with_latest_result === 'true') {
     const linked = results.map((e) => {
       if (e.type !== 'task') return e
       const relations = q.with_parent === 'true' || q.with_origin === 'true' ? eml.engrams.relationsOf(e.id).filter((r) => r.source_id === e.id) : []
-      const note = q.with_latest_note === 'true' ? eml.engrams.entries(e.id, ['note']).at(-1) : undefined
+      const notes = q.with_latest_note === 'true' || q.with_latest_result === 'true' ? eml.engrams.entries(e.id, ['note']) : []
+      const note = notes.at(-1)
+      const result = q.with_latest_result === 'true' ? notes.filter((n) => HANDOFF_WITH_RESULT.test(n.text ?? '')).at(-1) : undefined
       return {
         ...e,
         ...(q.with_parent === 'true' ? { parent_id: relations.find((r) => r.relation === 'part_of')?.target_id ?? null } : {}),
         ...(q.with_origin === 'true' ? { origin_task_id: relations.find((r) => r.relation === 'derived_from' && r.target_engram?.type === 'task')?.target_id ?? null } : {}),
+        ...(q.with_latest_result === 'true' ? { latest_result: result ? { text: result.text, at: result.at } : null } : {}),
         ...(q.with_latest_note === 'true' ? { latest_note: note ? { text: note.text, at: note.at } : null } : {}),
       }
     })

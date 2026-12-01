@@ -524,6 +524,18 @@ describe('v0.19 REST', () => {
       expect(plain.find((r) => r.id === task.id)).not.toHaveProperty('latest_note')
     })
 
+    it('with_latest_result carries the newest handoff with a result, also when a note came after it', async () => {
+      const task = (await create(validTask({ title: 'result-task' }))).body as { id: string }
+      const quiet = (await create(validTask({ title: 'no-result-task' }))).body as { id: string }
+      const handoff = '### Handoff\nResult: The links work.'
+      for (const text of ['first', '### Handoff\nResult: Older.', handoff, '### Handoff\nChecked: nothing', 'a note on the way']) expect((await post(`/task/${task.id}/track`, { text })).status).toBeLessThan(300)
+      const rows = ((await get('/list?type=task&with_latest_result=true&limit=500')).body as { engrams: Array<{ id: string; latest_result?: { text: string; at: string } | null }> }).engrams
+      expect(rows.find((r) => r.id === task.id)?.latest_result).toMatchObject({ text: handoff, at: expect.any(String) })
+      expect(rows.find((r) => r.id === quiet.id)?.latest_result).toBeNull()
+      const plain = ((await get('/list?type=task&limit=500')).body as { engrams: Array<{ id: string }> }).engrams
+      expect(plain.find((r) => r.id === task.id)).not.toHaveProperty('latest_result')
+    })
+
     it('v0.20: review_due on every row, filtered both ways; label is gone', async () => {
       const stale = await create(validDecision({ title: 'rest-stale', properties: { review_due_at: '2020-01-01T00:00:00.000Z' } }))
       const fresh = await create(validDecision({ title: 'rest-fresh' }))

@@ -75,8 +75,6 @@ export interface TaskRouterDeps {
   routed?(sessionId: string, at: string): void
   /** Where a session on a replaced task goes on (application/follow-replacement.ts); without it a replaced task is routed as closed. */
   follow?: Pick<FollowReplacement, 'follow' | 'handOver'>
-  /** What the step's turn has for its main task is recorded (application/hand-backs.ts); it throws when the brain does not answer, and the turn stays unrouted. */
-  handBack?(space: BrainSpace, brain: Pick<EmlApi, 'get' | 'post'>, sessionId: string, call: EndTurn, saidAt: string | null): Promise<void>
   /** What brings the task back up as it is now: a run coming from its schedule, its open steps (TaskBoard.stepsRead). */
   bringsBack?(task: WaitTask): BringsBack
   log(line: string): void
@@ -181,6 +179,8 @@ export interface TaskRouter {
    * against for its answer; the wait is derived from the same. Never throws.
    */
   turnEnded(sessionId: string, message: string, call?: EndTurn | null, turn?: { unsaid?: boolean; ctx?: TurnContext | null; keepAsk?: boolean }): Promise<void>
+  /** The session's turn was cut off and it does not go on: its task is the owner's as stopped. Never throws. */
+  gaveUp(sessionId: string, why: string): Promise<void>
   /** Whether a turn end of the session is being routed right now (application/unrouted-turns.ts leaves it alone). */
   routing(sessionId: string): boolean
   /** The user answered the session, or it was put away: a wait it set on its task is over. Never throws. */
@@ -303,7 +303,6 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
       // No one place to go on: the replaced task is routed as any closed one.
       return route(sessionId, message, call, unsaid, callCtx, saidAt, true)
     }
-    if (call) await deps.handBack?.(space, brain, sessionId, call, saidAt)
     lastRouted.set(sessionId, key)
 
     if (closed) {
@@ -364,6 +363,23 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
         const left = (inFlight.get(sessionId) ?? 1) - 1
         if (left > 0) inFlight.set(sessionId, left)
         else inFlight.delete(sessionId)
+      }
+    },
+
+    async gaveUp(sessionId, why) {
+      try {
+        const entry = deps.ledger.get(sessionId)
+        const brain = entry?.taskId ? deps.brain(deps.spaces.resolve(entry.spaceId)) : null
+        if (!entry?.taskId || !brain) return
+        await serial(entry.taskId, () => trackWaits(brain, entry.taskId!, (task) => {
+          if (task.status !== 'planned' && task.status !== 'active') return null
+          const waits = waitsOf(task.properties)
+          const after = withSessionWait(waits, { who: deps.owner, kind: 'stopped', why: why.slice(0, WHY_MAX), since: now().toISOString(), session_id: sessionId })
+          return sameWaits(after, waits) ? null : waitsBody(after)
+        }))
+        deps.log(`[router] ${sessionId.slice(0, 8)} gave up: task ${entry.taskId.slice(0, 8)} waits on ${deps.owner}`)
+      } catch (err) {
+        deps.log(`[router] ${sessionId.slice(0, 8)} gave up, not written: ${(err as Error).message}`)
       }
     },
 

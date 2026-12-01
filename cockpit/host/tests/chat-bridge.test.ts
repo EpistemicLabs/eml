@@ -90,7 +90,7 @@ class FakeSocket extends EventEmitter {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve))
 
-function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; presence?: ChatContext['presence']; answered?: ChatContext['answered'] } = {}) {
+function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered'] } = {}) {
   const runtimes: FakeRuntime[] = []
   const factory: SessionRuntimeFactory = {
     workerMode: 'auto',
@@ -166,6 +166,8 @@ function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRunti
     endTurnTool: opts.endTurnTool,
     modelsOffered: opts.modelsOffered,
     handBacks: opts.handBacks,
+    stepReads: opts.stepReads,
+    stepsRead: opts.stepsRead,
     presence: opts.presence,
     answered: opts.answered,
     onSessionEvent: opts.onSessionEvent,
@@ -258,33 +260,27 @@ describe('the events of a running session', () => {
   })
 })
 
-describe('what a task\'s steps handed back, in the chat', () => {
-  const card = { id: 'h1', text: 'The links work.' } as never
-  const opened = async (act = async () => {}) => {
+describe('where a task\'s steps stand, with a prompt', () => {
+  const opened = async () => {
     const calls: unknown[][] = []
+    const forgotten: string[] = []
+    const kept: unknown[] = []
+    const reading = { reads: true, count: 4, reject: false }
     const made = setup({
       runtimeOf: 'sdk', handoffBeforeStop: () => 'write your handoff',
-      handBacks: {
-        cards: () => [card], act: async (...args) => { calls.push(['act', ...args]); await act() },
-        rideAlong: () => 'handed back', sessionTurnEnded: (id, how) => { calls.push(['ended', how]) },
+      handBacks: { sessionTurnEnded: (id, how) => { calls.push(['ended', how]) } },
+      stepReads: {
+        reads: () => reading.reads, forget: (id) => { forgotten.push(id) }, tree: async () => ({ text: 'The tree.', isError: false }),
+        forPrompt: async () => { if (reading.reject) throw new Error('down'); return { text: 'where they stand', count: reading.count, lines: ['- a'], same: false, at: 7 } },
       },
+      stepsRead: { add: (...args) => { kept.push(args) }, insert: (_id, events) => [...events, { kind: 'notice', text: 'put back' }] },
       presence: (_id, _client, seen) => { calls.push(['presence', seen]) }, answered: () => { calls.push(['answered']) },
     })
     const ws = connect(made.bridge)
     await flush()
-    return { ...made, ws, calls, onPrompt: () => made.runtimes[0].start.worker?.onPrompt?.() ?? null }
+    return { ...made, ws, calls, forgotten, kept, reading, onPrompt: async (text?: string) => (await made.runtimes[0].start.worker?.onPrompt?.(text)) ?? null }
   }
-
-  it('answers with its cards, and shows changed ones to whoever has it open', async () => {
-    const { ws, bridge } = await opened()
-    ws.client({ type: 'hand_backs' })
-    expect(ws.frames.at(-1)).toEqual({ type: 'hand_backs', cards: [card] })
-    expect(bridge.showHandBacks('s1', [])).toBe(true)
-    expect(ws.frames.at(-1)).toEqual({ type: 'hand_backs', cards: [] })
-    ws.emit('close')
-    expect(bridge.showHandBacks('s1', [])).toBe(false)
-    expect(bridge.showHandBacks('other', [])).toBe(false)
-  })
+  const lines = (ws: { events(): unknown[] }) => ws.events().filter((e) => (e as { kind: string }).kind === 'steps_read')
 
   it('takes the presence of a client, and that it is gone', async () => {
     const { ws, calls } = await opened()
@@ -293,33 +289,67 @@ describe('what a task\'s steps handed back, in the chat', () => {
     expect(calls).toEqual([['presence', { draft: true, input: false }], ['presence', null]])
   })
 
-  it('takes the known actions with ids as text, at most a hundred; what fails shows in the chat', async () => {
-    const { ws, calls } = await opened(async () => { throw new Error('not now') })
-    ws.client({ type: 'hand_back', action: 'erase', ids: ['h1'] })
-    expect(calls).toEqual([])
-    ws.client({ type: 'hand_back', action: 'bring_in', ids: ['h1', 3, ...Array(200).fill('x')] })
-    await flush()
-    expect((calls[0][3] as string[]).length).toBe(100)
-    expect(calls[0].slice(0, 3)).toEqual(['act', 's1', 'bring_in'])
-    expect(ws.events().at(-1)).toEqual({ kind: 'error', message: 'not now' })
-  })
-
-  it('goes with a prompt, but not with a reminder or the one before an idle stop', async () => {
-    const { ws, bridge, runtimes, onPrompt } = await opened()
+  it('goes with every prompt, as a line after its message, but not with a reminder or the one before an idle stop', async () => {
+    const { ws, bridge, runtimes, onPrompt, kept } = await opened()
     ws.client({ type: 'send', id: 'm1', text: 'hello' })
-    expect(onPrompt()).toContain('handed back')
-    expect(ws.events().some((e) => JSON.stringify(e).includes('handed back'))).toBe(false)
-    expect(bridge.inTurn('s1')).toBe(true)
-    runtimes[0].emit({ kind: 'text', text: 'hi' })
+    expect(await onPrompt('hello')).toContain('where they stand')
+    expect(lines(ws)).toEqual([{ kind: 'steps_read', id: 'm1', at: 7, count: 4, same: false, lines: ['- a'] }])
+    expect(kept).toEqual([['s1', 'm1', { at: 7, count: 4, same: false, lines: ['- a'] }]])
     runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
-    expect(bridge.inTurn('s1')).toBe(false)
+    for (const origin of ['session', 'schedule', 'slack', 'hand_back', 'restart'] as const) {
+      await bridge.deliver('s1', `from ${origin}`, { origin })
+      expect(await onPrompt(`from ${origin}`)).toContain('where they stand')
+      runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
+    }
     await bridge.deliver('s1', 'say where it stands', { origin: 'notice', reminder: true })
-    expect(onPrompt()).not.toContain('handed back')
+    expect(await onPrompt('say where it stands')).not.toContain('where they stand')
     runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
     ws.emit('close')
     bridge.sweepIdle(Date.now() + 61 * 60 * 1000)
     expect(runtimes[0].sent.at(-1)).toBe('write your handoff')
-    expect(onPrompt()).not.toContain('handed back')
+    expect(await onPrompt('write your handoff')).not.toContain('where they stand')
+  })
+
+  it('a message typed during a turn gets the line at its own message, also when a background task came first', async () => {
+    const { ws, onPrompt } = await opened()
+    ws.client({ type: 'send', id: 'm1', text: 'hello' })
+    await onPrompt('hello')
+    ws.client({ type: 'send', id: 'm2', text: 'send it' })
+    expect(await onPrompt('<task-notification>')).toContain('where they stand')
+    expect(lines(ws)).toHaveLength(1)
+    await onPrompt('send it')
+    expect(lines(ws).map((l) => (l as { id: string }).id)).toEqual(['m1', 'm2'])
+  })
+
+  it('a command goes as it is, and a read that fails takes nothing from the prompt', async () => {
+    const { ws, onPrompt, reading } = await opened()
+    ws.client({ type: 'send', id: 'm1', text: '/compact' })
+    expect(await onPrompt('/compact')).not.toContain('where they stand')
+    ws.client({ type: 'send', id: 'm2', text: 'hello' })
+    reading.reject = true
+    expect(String(await onPrompt('hello'))).not.toContain('where they stand')
+    expect(lines(ws)).toEqual([])
+  })
+
+  it('nothing to read keeps the prompt synchronous', async () => {
+    const { ws, runtimes, reading } = await opened()
+    reading.reads = false
+    ws.client({ type: 'send', id: 'm1', text: 'hello' })
+    expect(runtimes[0].start.worker?.onPrompt?.('hello')).not.toBeInstanceOf(Promise)
+  })
+
+  it('what it read is forgotten after a compaction, a stopped or failed turn and a crash, not after a good one', async () => {
+    const { ws, runtimes, forgotten } = await opened()
+    ws.client({ type: 'send', id: 'm1', text: 'hello' })
+    runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
+    expect(forgotten).toEqual([])
+    const happens: RuntimeEvent[] = [{ kind: 'compaction' }, { kind: 'turn_end', reason: 'interrupted' }, { kind: 'turn_end', reason: 'error' }, { kind: 'runtime_exit', expected: false }]
+    happens.forEach((event, i) => { runtimes[0].emit(event); expect(forgotten).toHaveLength(i + 1) })
+  })
+
+  it('offers the whole tree', async () => {
+    const { runtimes } = await opened()
+    expect(await runtimes[0].start.readTree?.()).toEqual({ text: 'The tree.', isError: false })
   })
 
   it('a message that answers nothing leaves what the session asked', async () => {

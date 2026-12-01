@@ -150,6 +150,21 @@ describe('the Qwen Code chat runtime', () => {
     await runtime.close()
   })
 
+  it('waits for what is read for a prompt and keeps the order', async () => {
+    let ready = (_: string) => {}
+    const added = [new Promise<string>((r) => { ready = r }), null]
+    const { runtime, cli } = started({
+      worker: { onPrompt: () => added.shift() ?? null, endTurn: async () => { throw new Error('unused') }, report: () => {}, onTurnEnding: () => null },
+    })
+    runtime.send('m1', 'first')
+    runtime.send('m2', 'second')
+    await flush()
+    expect(cli().texts).toEqual([])
+    ready('The steps.')
+    await vi.waitFor(() => expect(cli().texts).toEqual([`${HIDDEN_OPEN}\nThe steps.\n${HIDDEN_CLOSE}\n\nfirst`, 'second']))
+    await runtime.close()
+  })
+
   it('sends a worker back before its turn counts as ended, and says no end for that turn', async () => {
     let asked = 0
     const { runtime, cli, events } = started({

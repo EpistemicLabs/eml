@@ -7,6 +7,7 @@ import type {
   ImageInput, ModelOption, ModeOption, PermissionAnswer, Question, RuntimeEvent, RuntimeFeature, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, ToolKind,
   ToolServer, ToolServerSignIn,
 } from '../../../domain/session-runtime.js'
+import { PromptOrder } from '../prompt-order.js'
 import type { SessionRef } from '../../../domain/agent-provider.js'
 import { findChat, readChatRecords } from './chats.js'
 import { qwenRuntime } from './runtime.js'
@@ -479,6 +480,7 @@ interface OpenRequest {
 
 class QwenChatRuntime implements SessionRuntime {
   private input = new InputQueue()
+  private readonly order = new PromptOrder()
   private mapper = new QwenEventMapper()
   private requests = new Map<string, OpenRequest>()
   private query: Query | null = null
@@ -655,7 +657,11 @@ class QwenChatRuntime implements SessionRuntime {
 
   send(id: string, text: string, images: ImageInput[] = [], marked = false): void {
     // What the cockpit adds to a prompt, unseen in the chat: before the user's words.
-    const added = this.request.worker?.onPrompt?.() ?? null
+    this.order.send(this.request.worker?.onPrompt?.(text) ?? null, (added) => this.pushPrompt(id, text, images, marked, added))
+  }
+
+  private pushPrompt(id: string, text: string, images: ImageInput[], marked: boolean, added: string | null): void {
+    if (this.closing) return
     // Qwen Code takes a command only at the start of the text: one that can run goes without the block, and shows as
     // the user's after a reload.
     const command = added === null && COMMAND.test(text)
@@ -663,6 +669,7 @@ class QwenChatRuntime implements SessionRuntime {
   }
 
   async interrupt(): Promise<void> {
+    await this.order.settled()
     if (!this.query || this.turns === 0) return
     this.mapper.noteInterrupt()
     await this.query.interrupt()

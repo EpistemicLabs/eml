@@ -302,6 +302,36 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
     await runtime.close()
   })
 
+  it('waits for what is read for a prompt, keeps the order, and a stop reaches the turn it starts', async () => {
+    let ready = (_: string) => {}
+    const added = [new Promise<string>((r) => { ready = r }), null]
+    const worker = { onPrompt: () => added.shift() ?? null, onTurnEnding: () => null, endTurn: async () => { throw new Error('not here') }, report: () => {} }
+    const { runtime, server } = start({ worker }, (fake) => { fake.turnsEnd = false })
+    runtime.send('m1', 'first')
+    runtime.send('m2', 'second')
+    await flush()
+    expect(server.requestsOf('turn/start')).toEqual([])
+    const stopped = runtime.interrupt()
+    ready('The steps.')
+    await stopped
+    await flush()
+    expect(server.requestsOf('turn/start')[0].input).toEqual([hiddenText('The steps.'), text('first')])
+    expect(methods(server)).toContain('turn/interrupt')
+    await runtime.close()
+  })
+
+  it('sends nothing for a prompt whose read comes after the session closed', async () => {
+    let ready = (_: string) => {}
+    const worker = { onPrompt: () => new Promise<string>((r) => { ready = r }), onTurnEnding: () => null, endTurn: async () => { throw new Error('not here') }, report: () => {} }
+    const { runtime, server } = start({ worker })
+    runtime.send('m1', 'first')
+    await flush()
+    await runtime.close()
+    ready('late')
+    await flush()
+    expect(server.requestsOf('turn/start')).toEqual([])
+  })
+
   it('sends a turn back when the bridge asks for it, and says no end for the turn it sent back', async () => {
     const asked = ['Say how this stands.', null, null]
     let endings = 0

@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import * as path from 'node:path'
+import { PromptOrder } from '../prompt-order.js'
 import { CODEX_CONFIG_DIR } from '../../../paths.js'
 import type {
   ImageInput, ModelOption, ModeOption, PermissionAnswer, RuntimeEvent, RuntimeFeature, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, ToolServer,
@@ -149,6 +150,7 @@ class CodexChatRuntime implements SessionRuntime {
   // The sandbox the thread reported at its start, when that is the workspace one: roots and network as config.toml has them.
   private workspace: SandboxPolicy | null = null
   private queue: Queued[] = []
+  private readonly order = new PromptOrder()
   private ready = false
   // A turn runs, is being started, or its end is being settled: the next message waits.
   private busy = false
@@ -388,7 +390,11 @@ class CodexChatRuntime implements SessionRuntime {
 
   send(id: string, text: string, images: ImageInput[] = []): void {
     // What the cockpit adds to a prompt, unseen in the chat: before the user's words, as its own item.
-    const added = this.request.worker?.onPrompt?.() ?? null
+    this.order.send(this.request.worker?.onPrompt?.(text) ?? null, (added) => this.enqueue(id, text, images, added))
+  }
+
+  private enqueue(id: string, text: string, images: ImageInput[], added: string | null): void {
+    if (this.closing) return
     const notes = this.notes.splice(0)
     this.queue.push({
       id,
@@ -403,6 +409,7 @@ class CodexChatRuntime implements SessionRuntime {
   }
 
   async interrupt(): Promise<void> {
+    await this.order.settled()
     // A turn that is just being started has no id yet.
     await this.starting
     if (!this.client || !this.threadId || !this.turnId) return

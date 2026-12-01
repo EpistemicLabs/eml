@@ -10,6 +10,7 @@ import { JOB_LIMITS } from '../domain/job.js'
 import { reviewsOn, urgentWaitOf, waitFor, waitsOf, withoutReviewsOn, withoutWaits } from '../domain/task-waits.js'
 import { inboxItems, type InboxItem, type Snooze, type StallTask } from '../domain/inbox.js'
 import { stepsSummary, type StepCover, type StepFacts, type StepsSummary } from '../domain/step-cover.js'
+import { latestResultOf, newsSince, stepsBelow, type LatestResult, type TreeStep, type UnroutedTurn } from '../domain/step-tree.js'
 import { statusLine, type StatusLine } from '../domain/status-line.js'
 import { taskNameOf } from '../domain/task-title.js'
 import type { TaskWaitsSeen } from '../domain/session-attention.js'
@@ -57,6 +58,10 @@ export interface BoardTask {
   displayTitle?: string
   /** Where it stands: the first sentence of its newest handoff's Result, else of its newest note. */
   statusLine?: StatusLine
+  /** An open task's latest result: what its last turn left (domain/step-tree.ts). */
+  latest?: LatestResult
+  /** How many steps below it its agent reads with its next message. */
+  reads?: number
   status: string
   owner?: string
   delegate?: string
@@ -222,6 +227,10 @@ export interface TaskBoardDeps {
   ownSessionOf?(taskId: string): OwnSessionView | null
   /** The items the task's latest board reopen listed for the chat (application/task-commands.ts reopenedWith). */
   reopenedWith?(taskId: string): ReopenItem[]
+  /** Turns of this host's sessions that ended and are not in the journal yet. */
+  unrouted?(): UnroutedTurn[]
+  /** When a session here asked what it asks now: a question asked again in the same words keeps its first time. */
+  askedAt?(sessionId: string): string | null
   /** The runner's busy check: a session works on the task already, here or in another member's run (index.ts shares it with the runner). */
   runnerBusy?(taskId: string, runs?: readonly RunFacts[]): boolean
   /** The runner's held check: an undoable hand-over, the owner works on it with the agent, or a worker is about to start on it. */
@@ -269,6 +278,8 @@ const HEAD_WAIT_MS = 25_000
 /** The longest the watch rests between two tries on a brain that does not answer: it is back within seconds of the brain. */
 const WATCH_REST_MAX_MS = 10_000
 const MAX_EVENTS = 40
+/** A board older than this does not say that a task has no steps: one may have been added since. */
+const BOARD_FRESH_MS = 15_000
 const OPEN_LIMIT = 500
 const RESOLVED_LIMIT = 50
 /** How many dropped (invalidated) and replaced (superseded) tasks per space the board keeps for Reopen and ⌘K. */
@@ -296,6 +307,7 @@ interface Row {
   origin_task_id?: string | null
   updated_at?: string
   latest_note?: { text: string; at: string } | null
+  latest_result?: { text: string; at: string } | null
   properties?: {
     display_title?: string
     assignee_ids?: string[]
@@ -446,16 +458,19 @@ export function createTaskBoard(deps: TaskBoardDeps) {
     new Map(await Promise.all(rows.filter((r) => r.status === 'superseded').map(async (r) => [r.id, namedReplacement(await replacingOf(brain, r.id), isOpen)] as const)))
 
   const list = async (brain: Pick<EmlApi, 'get'>, status: string, extra: Record<string, string | number> = {}) => {
-    const query: Record<string, string | number> = { type: 'task', status, with_parent: 'true', with_latest_note: 'true', limit: OPEN_LIMIT, ...extra }
+    const query: Record<string, string | number> = { type: 'task', status, with_parent: 'true', with_latest_note: 'true', with_latest_result: 'true', limit: OPEN_LIMIT, ...extra }
     try {
       return ((await brain.get('/list', query)) as { engrams?: Row[] }).engrams ?? []
     } catch (err) {
       // Only a refusal is worth a second try: a brain that did not answer the first would not answer it either.
       if (!refused(err)) throw new BrainUnreachable((err as Error)?.message ?? String(err))
-      // A brain server from before with_origin / with_latest_note refuses the parameter: the tasks still
-      // count, without origins and status lines.
-      deps.log(`[board] /list with_origin/with_latest_note failed (${(err as Error).message}); listing without them`)
-      const { with_origin: _origin, with_latest_note: _note, ...plain } = query
+      // A brain server from before with_latest_result, with_origin or with_latest_note refuses the parameter: the tasks
+      // still count, without them.
+      deps.log(`[board] /list with the newest parameters failed (${(err as Error).message}); listing without them`)
+      const { with_latest_result: _result, ...older } = query
+      const again = await orWhenRefused(brain.get('/list', older), null) as { engrams?: Row[] } | null
+      if (again) return again.engrams ?? []
+      const { with_origin: _origin, with_latest_note: _note, ...plain } = older
       return ((await orWhenRefused(brain.get('/list', plain), { engrams: [] })) as { engrams?: Row[] }).engrams ?? []
     }
   }
@@ -715,6 +730,11 @@ export function createTaskBoard(deps: TaskBoardDeps) {
         return { facts, live, schedule, steps, turn: turnOf(facts, live, deps.viewer, now) }
       }
 
+      // The steps below a task, as its agent reads them: what its next message reads, and what is news since an ask.
+      const unrouted = deps.unrouted?.() ?? []
+      const kids = new Set(rows.map((r) => r.parent_id))
+      const below = (id: string): TreeStep[] => (kids.has(id) ? stepsBelow(id, rows, unrouted, now) : [])
+
       const spaceTasks: BoardTask[] = []
       for (const row of rows) {
         const props = row.properties ?? {}
@@ -737,6 +757,8 @@ export function createTaskBoard(deps: TaskBoardDeps) {
           title: row.title ?? row.id,
           ...(props.display_title ? { displayTitle: props.display_title } : {}),
           ...(() => { const line = statusLine(row.latest_note); return line ? { statusLine: line } : {} })(),
+          ...(() => { const latest = OPEN_STATUSES.has(row.status) ? latestResultOf(row) : null; return latest ? { latest } : {} })(),
+          ...(() => { const n = OPEN_STATUSES.has(row.status) ? below(row.id).length : 0; return n ? { reads: n } : {} })(),
           status: row.status,
           parentId,
           originId,
@@ -804,6 +826,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
             ...(schedule?.at ? { wake: { at: schedule.at, by: schedule.by ?? null } } : {}),
             ...(schedule?.crons?.length ? { repeating: true } : {}),
             ...(steps ? { holdReviews: true } : {}),
+            ...(kids.has(row.id) ? { newsSince: (since: string) => newsSince(below(row.id), since), askedAt: deps.askedAt } : {}),
           })
           if (steps?.stalls.length) slice.stallTasks.push({ id: row.id, space: space.id, ...(facts.owner ? { owner: facts.owner } : {}), stalls: steps.stalls })
         }
@@ -990,6 +1013,13 @@ export function createTaskBoard(deps: TaskBoardDeps) {
     requested(taskId: string): boolean {
       const task = current?.tasks.find((t) => t.id === taskId)
       return task ? task.requested === true : true
+    },
+
+    /** Whether the task has steps, open or closed lately, from the last board; null when it does not say. */
+    hasSteps(taskId: string): boolean | null {
+      if (!current) return null
+      if (current.tasks.some((t) => t.parentId === taskId) || current.closed.some((t) => t.parentId === taskId)) return true
+      return current.tasks.some((t) => t.id === taskId) && deps.now() - Date.parse(current.at) < BOARD_FRESH_MS ? false : null
     },
 
     /** The same, telling a task without open steps (null) from one the last board does not hold (undefined). */

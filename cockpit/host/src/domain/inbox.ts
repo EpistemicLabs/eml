@@ -1,6 +1,7 @@
 import { waitKind } from './task-turn.js'
 import { isParked, type Wait } from './task-waits.js'
 import type { Stall } from './step-cover.js'
+import type { TreeStep } from './step-tree.js'
 
 /**
  * The Inbox holds what waits for the viewer to answer or look at: a question or a go an agent
@@ -45,6 +46,10 @@ export interface InboxTask {
   repeating?: boolean
   /** The task has open steps: a review asked of it is held back until the last one closes. */
   holdReviews?: boolean
+  /** The newest news of a step below it since a moment; absent: it has no steps. */
+  newsSince?(since: string): TreeStep | null
+  /** When a session asked what it asks now, where this cockpit knows it. */
+  askedAt?(sessionId: string): string | null
 }
 
 /** A main task's stalled steps, for its owner. */
@@ -80,6 +85,8 @@ export interface InboxItem {
   checkBack?: CheckBack
   /** The task has repeating times: Looks good approves one run instead of closing it. */
   repeating?: true
+  /** A step below the task has news since it asked: shown, never judged and never in the way. */
+  news?: { taskId: string; name: string; text: string; at: string }
   /** A stalled step: the main task it is a step of (taskId is the step). */
   parentId?: string
 }
@@ -117,6 +124,14 @@ export function stallItems(tasks: readonly StallTask[], viewer: string, now: num
   })))
 }
 
+/** A question, a go or a step of theirs: what they answer may be overtaken by what a step found since. */
+function newsOf(t: InboxTask, w: Wait, kind: string): Pick<InboxItem, 'news'> {
+  if (!t.newsSince || kind === 'review' || kind === 'stopped' || !w.since) return {}
+  const again = t.askedAt?.(w.session_id ?? w.id)
+  const step = t.newsSince(again && again > w.since ? again : w.since)
+  return step?.result ? { news: { taskId: step.id, name: step.name, text: step.result.text, at: step.result.at } } : {}
+}
+
 export function inboxItems(tasks: InboxTask[], viewer: string, snoozes: Snooze[], now: number, stalls: readonly StallTask[] = []): { live: InboxItem[]; snoozed: InboxItem[] } {
   const snoozedUntil = new Map(snoozes.filter((s) => Date.parse(s.until) > now).map((s) => [s.key, s.until] as const))
   // A stalled step is put off by its key on this cockpit; once it moved, its key is another one.
@@ -147,6 +162,7 @@ export function inboxItems(tasks: InboxTask[], viewer: string, snoozes: Snooze[]
       ...(w.due ? { due: w.due } : {}),
       ...(t.wake ? { checkBack: t.wake } : {}),
       ...(t.repeating ? { repeating: true as const } : {}),
+      ...newsOf(t, w, kind),
     })
   }
   items.sort((a, b) => b.since.localeCompare(a.since))
