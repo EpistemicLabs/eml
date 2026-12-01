@@ -1,11 +1,11 @@
-// The tasks card's model: for each project with a session open on the desk, the trees those sessions
+// The tasks card's model: for each project with a session open on the desk, the whole trees those sessions
 // belong to (with All tasks, every open tree of those projects; with Show done, also their closed trees and
 // finished sessions, below the open work, newest first). A tree is tasks from the origin task down (a sub-task under its parent, a spun-off task
 // under the task it came from) with each task's sessions; a session without a task is a tree of
 // sessions, each under the session that started it. Pure, so the rules (where a
-// tree starts, what a filter hides, which rows stay because a desk session is in them) are tested
+// tree starts, which trees a filter adds, which done branches fold) are tested
 // without a browser.
-import { agentName, checkBackText, checkBackWho, hueOf, OPEN_STATUSES, stateName, stepsLine, taskName, when, type Board, type BoardTask, type LineageTask } from '@/lib/task-board';
+import { agentName, checkBackText, checkBackWho, closedAsTask, hueOf, OPEN_STATUSES, stateName, stepsLine, taskName, when, type Board, type BoardTask, type LineageTask } from '@/lib/task-board';
 import type { Hue } from '@/shared/view/ui/hue';
 import type { AllSession } from '@/components/sidebar/allSessions';
 
@@ -31,7 +31,7 @@ export interface NodeState {
 }
 
 /**
- * A chip under a task's name: whose move it waits on ("Your move", "Review", "Waiting on Sam"), and a clock when the
+ * What a task's row says besides its state, in its name and tooltip: whose move it waits on ("Your move", "Review", "Waiting on Sam"), and a clock when the
  * task has a wake-up (who and when). The owner's move and the agent's check-back stand side by side. `words`: what a
  * screen reader says for it.
  */
@@ -51,6 +51,8 @@ export interface SessionLeaf {
   open: boolean;
   /** In the desk's active pane. */
   current: boolean;
+  /** Put away. */
+  archived: boolean;
 }
 
 export interface TreeNode {
@@ -66,7 +68,9 @@ export interface TreeNode {
   otherProject: string | null;
   sessions: SessionLeaf[];
   children: TreeNode[];
-  /** A task's wait and wake-up chips; none on a session or a closed task. */
+  /** A task that is the viewer's turn now: a question, a step to take, a result to review. */
+  needsYou?: boolean;
+  /** A task's wait and wake-up, said in the row's name; none on a session or a closed task. */
   chips?: NodeChip[];
 }
 
@@ -88,18 +92,18 @@ export interface ClosedTasks {
 }
 
 export interface TreeInput {
-  board: Pick<Board, 'tasks' | 'lineage' | 'projects'> | null;
+  board: (Pick<Board, 'tasks' | 'lineage' | 'projects'> & { closed?: Board['closed'] }) | null;
   sessions: AllSession[];
   desk: DeskSession[];
   projects: ProjectName[];
   activeSessionId: string | null;
-  /** Closed tasks stay in the tree, and the desk projects' closed trees and finished sessions show below the open ones. */
+  /** The desk projects' closed trees and finished sessions show below the open ones. */
   showDone: boolean;
   /** The closed tasks of the desk's projects, loaded while Show done is on. */
   closed?: ClosedTasks;
   /** Show done: how many finished session trees without a task a section shows. */
   doneLimit?(sectionKey: string): number;
-  /** Every open task of the desk's projects, with all their sessions; off, only what leads to a desk session. */
+  /** Every open tree of the desk's projects; off, only the whole trees of what is open on the desk. */
   allTasks: boolean;
   /** A session's own state, for trees without tasks. */
   stateOfSession(session: AllSession): NodeState;
@@ -161,6 +165,30 @@ const taskKey = (spaceId: string, id: string) => `${spaceId}/${id}`;
 /** A finished session's dot: put away, so grey like a closed task. */
 const FINISHED: NodeState = { hue: 'done', hollow: false, label: 'Finished' };
 
+/** A closed (done, dropped or replaced) task's row. */
+export const isClosedTask = (n: TreeNode): boolean => n.kind === 'task' && n.state.hue === 'done';
+
+/** A branch that is done to its last task and has nothing open on the desk: it folds into its parent's "N done". */
+export const isDoneBranch = (n: TreeNode): boolean => isClosedTask(n) && !n.sessions.some((s) => s.open) && n.children.every(isDoneBranch);
+
+/** The tasks of these trees: how many, and how many are closed. */
+export function countTasks(nodes: TreeNode[]): { total: number; done: number } {
+  const count = { total: 0, done: 0 };
+  const walk = (n: TreeNode) => {
+    if (n.kind === 'task') { count.total += 1; if (isClosedTask(n)) count.done += 1; }
+    n.children.forEach(walk);
+  };
+  nodes.forEach(walk);
+  return count;
+}
+
+/** The order of every task tree: open tasks first, the person's turn before the agent's, the rest as the board lists them. */
+const TURN_ORDER: Partial<Record<Hue, number>> = { you: 0, stopped: 0, agent: 1 };
+export const byTurn = (a: { state: NodeState }, b: { state: NodeState }): number => {
+  const closed = (n: { state: NodeState }) => n.state.hue === 'done';
+  return Number(closed(a)) - Number(closed(b)) || (closed(a) ? 0 : (TURN_ORDER[a.state.hue] ?? 2) - (TURN_ORDER[b.state.hue] ?? 2));
+};
+
 /** How many closed trees or finished session trees a section shows before "Show older". */
 export const DONE_PAGE = 20;
 
@@ -175,7 +203,7 @@ const brainProjectOf = (projects: ProjectName[], spaceId: string, projectId: str
 export function deskTaskProjects(input: Pick<TreeInput, 'board' | 'sessions' | 'desk' | 'projects'>): Array<{ spaceId: string; project: string }> {
   const found = new Map<string, { spaceId: string; project: string }>();
   const byId = new Map(input.sessions.map((s) => [s.id, s]));
-  const known = [...(input.board?.tasks ?? []), ...(input.board?.lineage ?? [])];
+  const known = [...(input.board?.tasks ?? []), ...(input.board?.lineage ?? []), ...(input.board?.closed ?? [])];
   for (const d of input.desk) {
     const s = byId.get(d.sessionId);
     if (!s) continue;
@@ -196,6 +224,7 @@ export function buildTaskTree(input: TreeInput): TreeSection[] {
 
   const tasks = new Map<string, TaskLike>();
   for (const t of board?.tasks ?? []) tasks.set(taskKey(t.spaceId, t.id), t);
+  for (const c of board?.closed ?? []) if (!tasks.has(taskKey(c.spaceId, c.id))) tasks.set(taskKey(c.spaceId, c.id), closedAsTask(c));
   for (const t of board?.lineage ?? []) if (!tasks.has(taskKey(t.spaceId, t.id))) tasks.set(taskKey(t.spaceId, t.id), fromLineage(t));
   const closedTasks = input.showDone ? input.closed?.tasks ?? [] : [];
   for (const t of closedTasks) if (!tasks.has(taskKey(t.spaceId, t.id))) tasks.set(taskKey(t.spaceId, t.id), t);
@@ -217,7 +246,8 @@ export function buildTaskTree(input: TreeInput): TreeSection[] {
       projectId: s.projectId ?? null,
       title: s.summary || 'Untitled session',
       open: Boolean(onDesk),
-      current: s.id === input.activeSessionId,
+      current: Boolean(onDesk) && s.id === input.activeSessionId,
+      archived: Boolean(s.archivedAt),
     };
   };
 
@@ -225,21 +255,18 @@ export function buildTaskTree(input: TreeInput): TreeSection[] {
   const sessionsOfTask = (t: TaskLike): AllSession[] => {
     const ids = new Set(t.sessionIds ?? []);
     for (const s of live) if (s.spaceId === t.spaceId && s.taskId === t.id) ids.add(s.id);
-    return [...ids].map((id) => sessionById.get(id)).filter((s): s is AllSession => Boolean(s));
+    // Live ones first, the newest first: what a click on the task opens, as ⌘K does.
+    return [...ids].map((id) => sessionById.get(id)).filter((s): s is AllSession => Boolean(s))
+      .sort((a, b) => Number(Boolean(a.archivedAt)) - Number(Boolean(b.archivedAt)) || (b.lastActivity ?? '').localeCompare(a.lastActivity ?? ''));
   };
-  const childrenOf = (t: TaskLike): TaskLike[] =>
-    [...tasks.values()].filter((k) => k.spaceId === t.spaceId && k.id !== t.id && (k.parentId === t.id || (!k.parentId && k.originId === t.id)));
-  const deskInTask = new Map<string, boolean>();
-  const holdsDeskSession = (t: TaskLike, depth = 0): boolean => {
-    const key = taskKey(t.spaceId, t.id);
-    const known = deskInTask.get(key);
-    if (known !== undefined) return known;
-    deskInTask.set(key, false);
-    const found = sessionsOfTask(t).some((s) => deskIds.has(s.id))
-      || (depth < MAX_DEPTH && childrenOf(t).some((k) => holdsDeskSession(k, depth + 1)));
-    deskInTask.set(key, found);
-    return found;
-  };
+  const kidsOf = new Map<string, TaskLike[]>();
+  for (const t of tasks.values()) {
+    const up = t.parentId ?? t.originId;
+    if (!up || up === t.id) continue;
+    const key = taskKey(t.spaceId, up);
+    kidsOf.set(key, [...(kidsOf.get(key) ?? []), t]);
+  }
+  const childrenOf = (t: TaskLike): TaskLike[] => kidsOf.get(taskKey(t.spaceId, t.id)) ?? [];
   const rootOfTask = (t: TaskLike): TaskLike => {
     let node = t;
     const seen = new Set([taskKey(t.spaceId, t.id)]);
@@ -252,7 +279,6 @@ export function buildTaskTree(input: TreeInput): TreeSection[] {
     }
     return node;
   };
-  const isClosedShown = (t: TaskLike) => input.showDone && !OPEN_STATUSES.has(t.status);
   /** Where a closed tree starts: its topmost closed task, stopping below an open one. */
   const closedRootOf = (t: TaskLike): TaskLike => {
     let node = t;
@@ -266,16 +292,10 @@ export function buildTaskTree(input: TreeInput): TreeSection[] {
     }
     return node;
   };
-  // `whole`: a closed tree Show done added, with every branch and session in it.
-  const taskNode = (t: TaskLike, section: string, project: string | null, path: Set<string>, whole = false): TreeNode => {
+  const taskNode = (t: TaskLike, section: string, project: string | null, path: Set<string>): TreeNode => {
     const key = taskKey(t.spaceId, t.id);
     const nextPath = new Set(path).add(key);
-    const kids = path.size < MAX_DEPTH
-      ? childrenOf(t).filter((k) => !nextPath.has(taskKey(k.spaceId, k.id))
-        // Off, only the desk's: a branch stays only when a session open on the desk is in it.
-        && (whole || isClosedShown(k) || (input.allTasks ? OPEN_STATUSES.has(k.status) || holdsDeskSession(k) : holdsDeskSession(k))))
-      : [];
-    const sessions = sessionsOfTask(t).filter((s) => whole || input.allTasks || deskIds.has(s.id)).map(leaf);
+    const kids = path.size < MAX_DEPTH ? childrenOf(t).filter((k) => !nextPath.has(taskKey(k.spaceId, k.id))) : [];
     return {
       key: `${section}:${key}`,
       kind: 'task',
@@ -284,10 +304,10 @@ export function buildTaskTree(input: TreeInput): TreeSection[] {
       state: taskState(t),
       rel: t.parentId ? 'sub' : t.originId ? 'spun' : null,
       otherProject: t.project !== project ? brainProjectName(t.spaceId, t.project) : null,
-      sessions,
+      sessions: sessionsOfTask(t).map(leaf),
+      needsYou: OPEN_STATUSES.has(t.status) && ((t.turn === 'needs_you' && !t.place) || t.turn === 'review'),
       chips: taskChips(t, input.viewer, input.now ?? Date.now()),
-      // A closed branch Show done keeps is shown whole, like a closed tree of its own.
-      children: kids.map((k) => taskNode(k, section, project, nextPath, whole || isClosedShown(k))),
+      children: kids.map((k) => taskNode(k, section, project, nextPath)).sort(byTurn),
     };
   };
 
@@ -427,7 +447,7 @@ export function buildTaskTree(input: TreeInput): TreeSection[] {
       nodes.forEach(walk);
       for (const root of closedRoots.values()) {
         if (shown.has(root.id)) continue;
-        const node = taskNode(root, key, project?.id ?? null, new Set(), true);
+        const node = taskNode(root, key, project?.id ?? null, new Set());
         walk(node);
         nodes.push(node);
       }

@@ -58,7 +58,7 @@ export default function PreferencesTab({
           </SettingsRow>
           <SettingsRow
             label="Tasks card"
-            description="The task trees of the sessions on a desk. G then T shows or hides it (⌘T in the installed app)."
+            description="The task trees of the sessions on a desk. G then T collapses or opens it (⌘T in the installed app)."
           >
             <Select
               value={tasksCard.shown ? tasksCard.place : 'hidden'}

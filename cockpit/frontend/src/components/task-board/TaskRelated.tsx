@@ -7,8 +7,9 @@ import { type Board, type BoardTask, newOpId, TASK_NAME_MAX, when } from '@/lib/
 import { escapes } from '@/lib/escapes';
 import { cn } from '@/lib/utils';
 import { FIELD, LABEL, LINK, MINI, Tree, TreeItem } from '@/shared/view/ui';
+import { DoneRow } from '@/components/task-tree/DoneRow';
 import { lineOf, relWord, TaskNodeContent, TreeLegend } from '@/components/task-tree/TaskNodeContent';
-import { FOLD_FROM, isDoneBranch, relatedOf, type RelatedNode, type RelatedTask, sizeOf } from '@/components/task-tree/related';
+import { FOLD_FROM, isDoneBranch, relatedOf, type RelatedNode, type RelatedTask } from '@/components/task-tree/related';
 
 /** A row's name is read out on every arrow key. */
 const shortened = (text: string): string => (text.length > 120 ? `${text.slice(0, 119)}…` : text);
@@ -33,11 +34,9 @@ export function TaskRelated({ task, board, now = Date.now(), onOpen, onAddStep }
     const open = unfolded.has(n.id);
     const children = n.children.filter((c) => !done.includes(c)).map((c) => row(c, false));
     if (done.length > 0) {
-      const words = `${done.reduce((sum, c) => sum + sizeOf(c), 0)} done`;
       children.push(
-        <TreeItem key="done" line="solid" label={`${words}, ${open ? 'hide' : 'show'}`}
-          onSelect={() => setUnfolded((prev) => { const next = new Set(prev); if (open) next.delete(n.id); else next.add(n.id); return next; })}
-          content={<span className="min-w-0 flex-1 truncate text-caption text-muted-foreground">{open ? '▾' : '▸'} {words}</span>} />,
+        <DoneRow key="done" branches={done} open={open}
+          onToggle={() => setUnfolded((prev) => { const next = new Set(prev); if (open) next.delete(n.id); else next.add(n.id); return next; })} />,
         ...(open ? done.map((c) => row(c, false)) : []),
       );
     }

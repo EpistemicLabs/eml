@@ -1,33 +1,32 @@
-// The tasks card next to the sidebar: for each project with a session open on this desk, the trees
-// those sessions belong to (taskTree.ts). A row's dot is its state; the active pane's row is marked;
-// a click focuses the session's pane or opens it, and a task without a session starts one on it.
-import { useCallback, useMemo, useState } from 'react';
+// The tasks card next to the sidebar: for each project with a session open on this desk, the whole trees those sessions
+// belong to (taskTree.ts), drawn like a Related block. A row's dot is its state, the number the pane it is open in; the
+// active pane's row is marked. A click focuses the session's pane or opens it, and a task without a session here opens
+// its panel: no click starts an agent. Collapsed, the card is a rail of dots.
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { allSessionState, commandWord, MARK_WORD, sessionMark, waitsForCommand, workingWord, type AllSession } from '@/components/sidebar/allSessions';
 import { useAllSessions } from '@/components/sidebar/useAllSessions';
 import { projectsOfSpace, type ProjectsBySpace } from '@/hooks/useProjectsState';
-import { projectIdOfBrain } from '@/lib/project-lead';
-import { closedAsTask, startTaskSession, taskName, useClosedTasks, useTaskBoard } from '@/lib/task-board';
+import { closedAsTask, useClosedTasks, useTaskBoard } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
-import { Chip, Empty, FOCUS, LABEL, Switch, Tree, TreeItem } from '@/shared/view/ui';
+import { Dot, Empty, FOCUS, Switch, Tree, TreeItem } from '@/shared/view/ui';
 import { lineOf, TaskNodeContent } from '@/components/task-tree/TaskNodeContent';
-import { Clock, Search } from 'lucide-react';
-import { openTaskSearch, tellOnDesk, tellStartProblem } from '@/components/command-palette/openTask';
+import { DoneRow } from '@/components/task-tree/DoneRow';
+import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Search } from 'lucide-react';
+import { openTaskSearch, tellOnDesk } from '@/components/command-palette/openTask';
 import { MOD } from '@/components/top-bar/shortcuts';
-import { addWorkerPane, openSessionInSpace, useActiveDesk, useActivePane } from '@/stores/usePaneStore';
+import { openSessionInSpace, useActiveDesk, useActivePane } from '@/stores/usePaneStore';
 import { paneSpaceKey, useSpaces } from '@/stores/useSpaceStore';
+import { toggleTasksCard, useTasksCard } from '@/stores/useTasksCardStore';
 import { requestTaskPanel } from '@/stores/useTaskViewStore';
 import { setTopView } from '@/stores/useTopViewStore';
 import { useTurnStore } from '@/stores/useTurnStateStore';
 
 import {
-  moreOpenTasks, buildTaskTree, deskTaskProjects, DONE_PAGE, type ClosedTasks, type DeskSession, type NodeState, type ProjectName, type SessionLeaf, type TreeNode,
+  moreOpenTasks, buildTaskTree, countTasks, deskTaskProjects, DONE_PAGE, isClosedTask, isDoneBranch, type ClosedTasks, type DeskSession, type NodeState, type ProjectName, type SessionLeaf, type TreeNode,
 } from './taskTree';
 
 const FOLDS_KEY = 'cockpit-tasks-card-folds';
-
-/** A closed (done, dropped or replaced) task's row: it opens the task's panel, where Reopen is. */
-const isClosedTask = (node: TreeNode) => node.kind === 'task' && node.state.hue === 'done';
 
 function readFolds(deskId: string): string[] {
   try {
@@ -68,9 +67,25 @@ function writeSwitches(deskId: string, switches: Switches) {
   } catch { /* storage blocked: the switches last for this visit */ }
 }
 
+const ICON = 'flex size-(--target-min) shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground';
+
+/** The number of the pane a session is open in. */
+function PaneNumber({ n, current }: { n: number; current: boolean }) {
+  return (
+    <span aria-hidden className={cn('block min-w-4 rounded-md border px-1 text-center text-caption tabular-nums', current ? 'border-foreground bg-foreground text-background' : 'border-border-strong text-foreground')}>{n}</span>
+  );
+}
+
 export function TasksCard({ projects: bySpace }: { projects: ProjectsBySpace }) {
   const desk = useActiveDesk();
   const activePane = useActivePane();
+  const { collapsed, place } = useTasksCard();
+  const CloseIcon = place === 'right' ? PanelRightClose : PanelLeftClose;
+  const OpenIcon = place === 'right' ? PanelRightOpen : PanelLeftOpen;
+  // Pressed, the button goes and its counterpart comes: the focus goes there. The shortcut leaves the focus where it is.
+  const pressed = useRef(false);
+  const toggle = () => { pressed.current = true; toggleTasksCard(); };
+  const focusIfPressed = (el: HTMLButtonElement | null) => { if (el && pressed.current) { pressed.current = false; el.focus(); } };
   const spaces = useSpaces();
   const { data: board, isPending } = useTaskBoard();
   const { sessions } = useAllSessions(true);
@@ -164,79 +179,117 @@ export function TasksCard({ projects: bySpace }: { projects: ProjectsBySpace }) 
   const selectNode = (node: TreeNode) => {
     if (isClosedTask(node)) { openClosedTask(node); return; }
     const leaf = node.sessions.find((s) => s.current) ?? node.sessions.find((s) => s.open) ?? node.sessions[0];
-    if (leaf) { openSession(leaf); return; }
-    const task = node.kind === 'task' ? board?.tasks.find((t) => t.id === node.id) : undefined;
-    if (!task?.project) return;
-    // A task without a session: the host starts one on it with the task bound, in the chat; an older host can't,
-    // so then a chat pane starts it with the prompt (the task-run path).
-    const prompt = `Work on task ${task.id} ("${taskName(task)}") together with the user. Start by saying where it stands and what you would do next.`;
-    void startTaskSession(task, { projectId: projectIdOfBrain(task.project), prompt, title: taskName(task), deskId: desk.id }).then((outcome) => {
-      tellStartProblem(outcome, taskName(task));
-      if (outcome.kind !== 'no_route') return;
-      addWorkerPane({
-        fromSessionId: null, projectId: projectIdOfBrain(task.project!), title: taskName(task), deskId: desk.id, taskId: task.id, prompt,
-        ...(spaceKeyOf(task.spaceId) !== null ? { spaceId: spaceKeyOf(task.spaceId) } : {}),
-      });
-    });
+    // An open task's session that was put away does not come back by a click on the task.
+    if (leaf && (leaf.open || !leaf.archived || node.kind === 'session')) { openSession(leaf); return; }
+    // No session here, perhaps one in another member's cockpit: the task's panel, where it can be started.
+    requestTaskPanel(node.id);
+    setTopView('tasks');
   };
 
-  const sessionWords = (leaf: SessionLeaf) => (leaf.open ? 'session open on this desk' : 'session');
+  const paneNumbers = new Map(desk.panes.flatMap((p, i) => (p.sessionId && p.paneView === 'chat' ? [[p.sessionId, i + 1] as const] : [])));
+  const paneOf = (leaf: SessionLeaf) => paneNumbers.get(leaf.id);
+  const sessionWords = (leaf: SessionLeaf) => (leaf.open ? `session open on this desk in pane ${paneOf(leaf)}` : 'session');
+
+  /** A task's sessions that are rows of their own: several at once, or a closed task's, whose row opens its panel. */
+  const leavesOf = (node: TreeNode): SessionLeaf[] => {
+    const open = node.sessions.filter((s) => s.open);
+    if (isClosedTask(node)) return showDone || allTasks ? node.sessions : open;
+    if (allTasks) return node.sessions.length > 1 ? node.sessions : [];
+    return open.length > 1 ? open : [];
+  };
 
   const renderNode = (node: TreeNode) => {
-    // A closed task's row opens its panel, so its sessions are rows of their own, even a single one.
-    const one = node.sessions.length === 1 && !isClosedTask(node) ? node.sessions[0] : null;
-    const leaves = one ? [] : node.sessions;
+    const leaves = leavesOf(node);
+    const isFolded = folded.includes(node.key);
+    const shown = leaves.length && !isFolded ? undefined : node.sessions.find((s) => s.current) ?? node.sessions.find((s) => s.open);
+    const session = shown ?? (leaves.length ? undefined : node.sessions.find((s) => !s.archived));
+    const pane = shown && paneOf(shown);
+    const done = node.children.filter(isDoneBranch);
+    const doneKey = `${node.key}:done`;
+    const unfolded = folded.includes(doneKey);
+    const words = [node.state.label, ...(node.chips ?? []).map((c) => c.words), node.otherProject ? `in ${node.otherProject}` : ''].filter(Boolean);
     const hasChildren = leaves.length > 0 || node.children.length > 0;
-    const title = node.title;
-    const onDesk = node.sessions.some((s) => s.open);
-    const chips = node.chips?.length ? (
-      <span className="flex flex-wrap gap-1" aria-hidden>
-        {node.chips.map((c) => (c.kind === 'steps'
-          ? <span key={c.kind} title={c.label} className="line-clamp-2 min-w-0 basis-full text-caption text-muted-foreground">{c.label}</span>
-          : <Chip key={c.kind} hue={c.hue}>{c.kind === 'clock' && <Clock aria-hidden className="size-3 shrink-0" />}<span className="tabular-nums">{c.label}</span></Chip>
-        ))}
-      </span>
-    ) : undefined;
     return (
       <TreeItem
         key={node.key}
         line={lineOf(node.rel)}
-        label={`${title}, ${node.state.label}${node.chips?.length ? `, ${node.chips.map((c) => c.words).join(', ')}` : ''}${node.otherProject ? `, in ${node.otherProject}` : ''}${one ? `, ${sessionWords(one)}` : ''}`}
-        selected={Boolean(one?.current)}
-        expanded={hasChildren ? !folded.includes(node.key) : undefined}
+        label={[node.title, ...words, session ? sessionWords(session) : ''].filter(Boolean).join(', ')}
+        selected={Boolean(shown?.current)}
+        expanded={hasChildren ? !isFolded : undefined}
+        quietToggle
         onToggle={() => toggleFold(node.key)}
         onSelect={() => selectNode(node)}
-        // On the desk: the text colour; not on the desk: muted (the row's name says it too).
-        content={<TaskNodeContent state={node.state} title={title} muted={!onDesk} aside={node.otherProject} titleData={{ 'data-on-desk': onDesk }} wrap below={chips} />}
+        content={(
+          <span title={[node.title, ...words].join(' · ')} className="flex min-w-0 flex-1">
+            <TaskNodeContent state={node.state} title={node.title} muted={isClosedTask(node)} aside={pane && <PaneNumber n={pane} current={Boolean(shown?.current)} />} />
+          </span>
+        )}
       >
-        {leaves.map((leaf) => (
-          <TreeItem
-            key={`${node.key}:${leaf.id}`}
-            label={`${leaf.title}, ${sessionWords(leaf)}`}
-            selected={leaf.current}
-            onSelect={() => openSession(leaf)}
-            content={(
-              <span data-on-desk={leaf.open} className={cn('min-w-0 flex-1 truncate', leaf.open ? 'text-foreground' : 'text-muted-foreground')}>{leaf.title}</span>
-            )}
-          />
-        ))}
-        {node.children.map(renderNode)}
+        {leaves.map((leaf) => {
+          const n = paneOf(leaf);
+          return (
+            <TreeItem
+              key={`${node.key}:${leaf.id}`}
+              line="solid"
+              label={`${leaf.title}, ${sessionWords(leaf)}`}
+              selected={leaf.current}
+              onSelect={() => openSession(leaf)}
+              content={<><span title={leaf.title} className="min-w-0 flex-1 truncate text-muted-foreground">{leaf.title}</span>{n && <PaneNumber n={n} current={leaf.current} />}</>}
+            />
+          );
+        })}
+        {node.children.filter((c) => !done.includes(c)).map(renderNode)}
+        {done.length > 0 && <DoneRow key={doneKey} branches={done} open={unfolded} onToggle={() => toggleFold(doneKey)} />}
+        {unfolded && done.map(renderNode)}
       </TreeItem>
     );
   };
 
+  if (collapsed) {
+    const byId = new Map<string, TreeNode>();
+    const collect = (n: TreeNode) => { if (!byId.has(n.id)) byId.set(n.id, n); n.children.forEach(collect); };
+    sections.forEach((section) => section.nodes.forEach(collect));
+    // Until the board is in, a session with a task would show as a bare session and then change.
+    const nodes = isPending ? [] : [...byId.values()];
+    const openDots = [...paneNumbers].flatMap(([sessionId, n]) => {
+      const node = nodes.find((x) => x.sessions.some((s) => s.id === sessionId));
+      const leaf = node?.sessions.find((s) => s.id === sessionId);
+      return node && leaf ? [{ node, leaf, n }] : [];
+    });
+    const needYou = nodes.filter((n) => n.needsYou && !n.sessions.some((s) => s.open));
+    const dot = (key: string, words: string, state: NodeState, current: boolean, open: () => void) => (
+      <button key={key} type="button" title={words} aria-label={words} aria-current={current || undefined} onClick={open} className={cn(ICON, current && 'bg-muted', FOCUS)}>
+        <Dot hue={state.hue} hollow={state.hollow} />
+      </button>
+    );
+    return (
+      <aside aria-label={`Tasks on ${desk.name}`} className="glass flex h-full w-(--size-sidebar-rail) flex-col items-center gap-2 overflow-y-auto rounded-xl py-3">
+        <button ref={focusIfPressed} type="button" aria-label="Open the tasks card" title="Open the tasks card (G then T)" onClick={toggle} className={cn(ICON, FOCUS)}><OpenIcon aria-hidden className="size-4" /></button>
+        {openDots.map(({ node, leaf, n }) => dot(leaf.id, `${node.title}, ${node.state.label}, pane ${n}`, node.state, leaf.current, () => openSession(leaf)))}
+        {openDots.length > 0 && needYou.length > 0 && <hr className="w-5 shrink-0 border-border" />}
+        {needYou.map((node) => dot(node.key, `${node.title}, ${node.state.label}`, node.state, false, () => selectNode(node)))}
+      </aside>
+    );
+  }
+
   return (
     <aside aria-label={`Tasks on ${desk.name}`} className="glass flex h-full w-(--size-tasks-card) flex-col overflow-hidden rounded-xl">
-      <div className="px-3 pt-3 pb-2">
-        <h2 className="truncate text-body font-semibold text-foreground">Tasks · {desk.name}</h2>
+      <div className="flex items-center gap-2 px-3 pt-3 pb-2">
+        <h2 className="min-w-0 flex-1 truncate text-body font-semibold text-foreground">Tasks · {desk.name}</h2>
+        <button ref={focusIfPressed} type="button" aria-label="Collapse the tasks card" title="Collapse the tasks card (G then T)" onClick={toggle} className={cn(ICON, FOCUS)}><CloseIcon aria-hidden className="size-4" /></button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 pb-2">
         {/* Until the board is in, a session with a task would show as a bare session and then jump. */}
         {isPending && <Empty>Loading tasks…</Empty>}
         {!isPending && sections.length === 0 && <Empty>No sessions on this desk yet.</Empty>}
-        {!isPending && sections.map((section) => (
+        {!isPending && sections.map((section) => {
+          const count = countTasks(section.nodes);
+          return (
           <section key={section.key} aria-label={section.title} className="flex flex-col gap-1">
-            <h3 className={cn(LABEL, 'px-2 text-foreground')}>{section.title}</h3>
+            <div className="flex items-baseline justify-between gap-2 px-1">
+              <h3 className="min-w-0 truncate text-ui font-semibold text-foreground">{section.title}</h3>
+              {count.total > 1 && <span className="shrink-0 text-caption text-muted-foreground tabular-nums">{count.done} of {count.total} done</span>}
+            </div>
             <Tree label={section.title}>{section.nodes.map(renderNode)}</Tree>
             {(() => {
               const more = moreOpenTasks(section, board?.tasks ?? []);
@@ -252,7 +305,8 @@ export function TasksCard({ projects: bySpace }: { projects: ProjectsBySpace }) 
               </button>
             )}
           </section>
-        ))}
+          );
+        })}
         {!isPending && (
           <button type="button" onClick={() => openTaskSearch()} className={cn('flex min-h-(--target-comfortable) items-center gap-2 rounded-lg border border-dashed border-border px-2 text-ui text-muted-foreground hover:text-foreground', FOCUS)}>
             <Search aria-hidden className="size-3.5" />
