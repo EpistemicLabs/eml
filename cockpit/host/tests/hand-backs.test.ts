@@ -101,6 +101,16 @@ describe('while the owner is in the chat', () => {
     expect(w.sent).toHaveLength(1)
     expect(w.logs.some((l) => l.includes('delivered at the limit'))).toBe(true)
   })
+  it('a turn that ran long uses up none of the five minutes', async () => {
+    const w = world()
+    w.state.running.add('main')
+    await w.last()
+    for (let i = 0; i < 3; i++) await w.later(300)
+    w.state.running.clear()
+    const typing = {}
+    for (let s = 0; s < 280; s += 10) { w.hb.presence('main', typing, { draft: false, input: true }); await w.later(10) }
+    expect(w.sent).toEqual([])
+  })
   it('never over a draft; the draft of a client that is gone does not count', async () => {
     const w = await here()
     const client = {}
@@ -194,6 +204,31 @@ describe('a step that closes', () => {
     expect(w.sent).toHaveLength(1)
     expect(w.sent[0].text).toContain('check its goal')
   })
+  it('a dropped last one says so; when every step was dropped there is no goal to check', async () => {
+    const w = world()
+    const b = w.step(w.parent)
+    w.close(w.a)
+    await new Promise((r) => setTimeout(r, 5))
+    w.close(b, 'invalidated')
+    await w.check()
+    expect(w.rows()).toMatchObject([{ result: 'Dropped: All good.', lastStep: true }])
+    const none = world()
+    none.close(none.a, 'invalidated')
+    await none.check()
+    expect(none.rows()).toEqual([])
+  })
+  it('a line that could not be written is written later, once', async () => {
+    const w = world()
+    w.state.failPost = true
+    await w.last()
+    expect([w.rows().length, w.notes(w.parent)]).toEqual([1, []])
+    expect(w.logs.join()).toContain('not journaled, tried again')
+    w.state.failPost = false
+    await w.check()
+    await w.check()
+    expect(w.notes(w.parent)).toHaveLength(1)
+  })
+
   const done = (w: ReturnType<typeof world>) => createStepsDone({ me: 'lasse', working: () => false, scheduleFacts: () => ({}), now: () => w.state.now, log: () => {}, takesOver: (s, p, at, d) => w.hb.takesOver(s, p, at, d) })
   const waits = (w: ReturnType<typeof world>) => (w.read(w.parent).properties.waits ?? []).map((x: { id: string }) => x.id)
 
@@ -677,6 +712,39 @@ describe('a question left waiting on the main task', () => {
     await createStepQuestions({ me: 'lasse', log: () => {} }).check({ shared: true, main: false }, w.brain as never)
     expect(w.read(w.a).properties.waits[0].who).toBe(MAIN_TASK)
   })
+  const ask = (w: ReturnType<typeof world>, id: string) => w.run('task.track', { id, waits: [{ id: 'old', who: MAIN_TASK, kind: 'outside', why: 'Rewrite?' }] })
+  const who = (w: ReturnType<typeof world>, id: string) => w.read(id).properties.waits[0].who
+  it('one that cannot be written keeps no other from its owner, is said once and written later; a planned step too', async () => {
+    const w = world()
+    const b = w.step(w.parent)
+    w.run('task.track', { id: b, status: 'planned', text: 'later' })
+    for (const id of [w.a, b]) ask(w, id)
+    const logs: string[] = []
+    const questions = createStepQuestions({ me: 'kim', log: (l) => logs.push(l) })
+    const broken = { ...w.brain, post: async (path: string, body: Record<string, unknown>) => { if (path.includes(b)) throw new Error('down'); return w.brain.post(path, body) } }
+    for (let i = 0; i < 2; i++) await questions.check({ shared: false, main: true }, broken as never)
+    expect([who(w, w.a), who(w, b), logs.filter((l) => l.includes('could not go')).length]).toEqual(['lasse', MAIN_TASK, 1])
+    await questions.check({ shared: false, main: true }, w.brain as never)
+    expect(who(w, b)).toBe('lasse')
+    ask(w, b)
+    await questions.check({ shared: false, main: true }, broken as never)
+    expect(logs.filter((l) => l.includes('could not go'))).toHaveLength(2)
+  })
+  it('is this member\'s own on a step without an owner, and in a shared space on their steps; one answered meanwhile stays', async () => {
+    const posts: Array<Record<string, unknown>> = []
+    const waits = [{ id: 'old', who: MAIN_TASK, kind: 'outside', why: 'Rewrite?' }]
+    const check = async (space: { shared: boolean | null; main: boolean }, listed: object, now: object = listed) => {
+      posts.length = 0
+      const brain = { get: async (path: string, q?: { status?: string }) => (path === '/list' ? { engrams: q?.status === 'active' ? [{ id: 's', properties: listed }] : [] } : { id: 's', status: 'active', properties: now }), post: async (_p: string, body: Record<string, unknown>) => { posts.push(body) } }
+      await createStepQuestions({ me: 'lasse', log: () => {} }).check(space, brain as never)
+      return posts.flatMap((p) => (p.waits as Array<{ who: string }>).map((x) => x.who))
+    }
+    expect(await check({ shared: false, main: true }, { waits })).toEqual(['lasse'])
+    expect(await check({ shared: null, main: true }, { waits })).toEqual(['lasse'])
+    expect(await check({ shared: true, main: false }, { waits, assignee_ids: ['lasse'] })).toEqual(['lasse'])
+    expect(await check({ shared: true, main: false }, { waits })).toEqual([])
+    expect(await check({ shared: false, main: true }, { waits }, { waits: [{ id: 'x', who: 'Kim' }] })).toEqual([])
+  })
   it('is left alone while it is not known whether the space is shared, and a brain that is down stops nothing else', async () => {
     const w = world()
     w.run('task.track', { id: w.a, waits: [{ id: 'step-a', who: MAIN_TASK, kind: 'outside', why: 'Rewrite?' }], assignee_ids: ['kim'] })
@@ -687,6 +755,11 @@ describe('a question left waiting on the main task', () => {
     w.state.down = true
     for (let i = 0; i < 2; i++) await questions.check({ shared: false, main: false }, w.brain as never)
     expect(logs).toHaveLength(1)
+    w.state.down = false
+    await questions.check({ shared: null, main: false }, w.brain as never)
+    w.state.down = true
+    await questions.check({ shared: false, main: false }, w.brain as never)
+    expect(logs).toHaveLength(2)
   })
 })
 

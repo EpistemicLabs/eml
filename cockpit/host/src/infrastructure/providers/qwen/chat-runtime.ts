@@ -484,6 +484,8 @@ class QwenChatRuntime implements SessionRuntime {
   private waiting: Array<{ text: string; push: (added: string | null) => void }> = []
   /** The next message's read runs. */
   private taking: Promise<void> | null = null
+  /** A turn just ended, and whether it goes back is not decided yet. */
+  private ending = false
   private mapper = new QwenEventMapper()
   private requests = new Map<string, OpenRequest>()
   private query: Query | null = null
@@ -567,7 +569,9 @@ class QwenChatRuntime implements SessionRuntime {
       for await (const message of query) {
         if (message.type === 'result') {
           this.turns = Math.max(0, this.turns - 1)
-          await this.turnEnded(message)
+          // It may send the turn back: that text goes before any message that waits.
+          this.ending = true
+          try { await this.turnEnded(message) } finally { this.ending = false }
           this.next()
           continue
         }
@@ -668,7 +672,7 @@ class QwenChatRuntime implements SessionRuntime {
 
   /** Starts the next message's turn, once none runs. */
   private next(): void {
-    if (this.closing || this.taking || this.turns > 0) return
+    if (this.closing || this.taking || this.ending || this.turns > 0) return
     const message = this.waiting.shift()
     if (!message) return
     const added = this.request.worker?.onPrompt?.(message.text) ?? null

@@ -66,16 +66,16 @@ describe('task runner', () => {
   it('a space\'s closes are handed back before its main tasks are asked about, and not asked about when that failed', async () => {
     const order: string[] = []
     let fails = false
-    const runner = mod.createTaskRunner({ stepQuestions: { check: async () => {} },
+    const runner = mod.createTaskRunner({ stepQuestions: { check: async () => { order.push('questions') } },
       spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brainOf([]), me: 'lasse', log: () => {}, start: () => null,
       handBacks: { check: async () => { order.push('closes'); if (fails) throw new Error('down') }, tick: async () => { order.push('deliver') } },
       stepsDone: { check: async () => { order.push('asked') } },
     })
     await runner.tick()
-    expect(order).toEqual(['closes', 'deliver', 'asked'])
+    expect(order).toEqual(['questions', 'closes', 'deliver', 'asked'])
     fails = true
     await runner.tick()
-    expect(order.slice(3)).toEqual(['closes'])
+    expect(order.slice(4)).toEqual(['questions', 'closes'])
   })
 
   it('asks after each space\'s steps whether a main task\'s last step closed (steps done)', async () => {

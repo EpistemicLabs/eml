@@ -183,4 +183,22 @@ describe('turns left over by a host going down', () => {
     ledger.clearUnrouted('s6', first)
     expect(ledger.get('s6')!.unrouted).toBeUndefined()
   })
+
+  it('a closed step\'s result is in its journal once, also when the write landed and its answer was lost', async () => {
+    const { ledger, brain, leftovers } = world()
+    brain.task.status = 'resolved'
+    ledger.recordSpawn('closed-1', null, 'bp-eml', 'claude', true, 't1')
+    ledger.setUnrouted('closed-1', { call: { result: 'Checked.' }, ctx: null })
+    brain.lostAnswer = true
+    await leftovers()
+    await leftovers()
+    expect([brain.posts.length, ledger.get('closed-1')!.unrouted]).toEqual([1, undefined])
+  })
+
+  it('gives a read of the tasks what their sessions said, without those that said nothing or have no task', () => {
+    const said = (call: unknown) => ({ at: 'then', call, ctx: null }) as never
+    expect(unrouted.unroutedOf([
+      { taskId: 't1', unrouted: said({ result: 'Done.' }) }, { taskId: 't2', unrouted: said(null) }, { taskId: null, unrouted: said({ result: 'x' }) }, { taskId: 't3' },
+    ])).toEqual([{ taskId: 't1', at: 'then', call: { result: 'Done.' } }])
+  })
 })

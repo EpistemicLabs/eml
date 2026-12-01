@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { batchMessage, DEFAULT_SETTINGS, journalEntry, planOf, settingsOf, type HandBack, type ParentFacts } from '../src/domain/hand-back.js'
@@ -143,8 +143,24 @@ describe('the store', () => {
     expect(readdirSync(dir)).not.toContain('hand-backs.json.before-steps')
     rmSync(dir, { recursive: true })
   })
-  it('replays a recorded day: 58 hand-backs, of which only the last steps\' closes start a turn', () => {
-    const day = JSON.parse(readFileSync(new URL('./fixtures/hand-backs-one-day.json', import.meta.url), 'utf8')) as Array<{ main: string; step: string; trigger: HandBack['trigger']; urgency: HandBack['urgency']; lastStep: boolean; atSeconds: number }>
+  it('the file before is owner-only, written once, and stays while it is young; the rows of a disk that was full are put away at the next start', () => {
+    const dir = home(), file = join(dir, 'hand-backs.json'), kept = `${file}.before-steps`
+    const older = (id: string) => JSON.stringify({ since: ago(9), rows: [row({ id, lastStep: false, trigger: 'update' })] })
+    writeFileSync(file, older('a'))
+    mkdirSync(`${file}.tmp`)
+    expect(new HandBackStore(file, NOW).rows()[0].state).toBe('acked')
+    expect(readFileSync(file, 'utf8')).toBe(older('a'))
+    rmSync(`${file}.tmp`, { recursive: true })
+    new HandBackStore(file, NOW)
+    expect(JSON.parse(readFileSync(file, 'utf8')).rows[0].state).toBe('acked')
+    if (process.platform !== 'win32') expect(statSync(kept).mode & 0o777).toBe(0o600)
+    writeFileSync(file, older('b'))
+    new HandBackStore(file, Date.now() + 13 * 24 * 3600_000)
+    expect(readFileSync(kept, 'utf8')).toBe(older('a'))
+    rmSync(dir, { recursive: true })
+  })
+  it('of a recorded day\'s 58 rows only the last steps\' closes stay, and only they start a turn', () => {
+    const day = JSON.parse(readFileSync(new URL('./fixtures/hand-backs-one-day.json', import.meta.url), 'utf8')) as Array<{ main: string; step: string; trigger: HandBack['trigger']; urgency: HandBack['urgency']; lastStep: boolean }>
     const rows = day.map((d, i) => row({ id: `r${i}`, parentId: d.main, stepId: d.step, trigger: d.trigger, urgency: d.urgency, lastStep: d.lastStep }))
     const dir = home(), file = join(dir, 'hand-backs.json')
     writeFileSync(file, JSON.stringify({ since: ago(9), rows }))

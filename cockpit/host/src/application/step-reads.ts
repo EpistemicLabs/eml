@@ -89,24 +89,25 @@ export async function treeRows(brain: Brain, now: number): Promise<TreeRow[]> {
 
 /** The closed tasks above open ones that the lists leave out: an open step is found also below one that closed long ago. */
 export async function ancestors(brain: Brain, rows: readonly TreeRow[], cache = new Map<string, TreeRow | null>()): Promise<TreeRow[]> {
-  const known = new Set(rows.map((r) => r.id))
+  const listed = new Map(rows.map((r) => [r.id, r]))
   const found: TreeRow[] = []
+  const seen = new Set<string>()
   let wanted = rows.filter((r) => r.status === 'planned' || r.status === 'active').map((r) => r.parent_id)
   for (let up = 0; up < MAX_UP; up++) {
-    const ids = [...new Set(wanted.filter((id): id is string => Boolean(id) && !known.has(id!)))]
+    const ids = [...new Set(wanted.filter((id): id is string => Boolean(id) && !seen.has(id!)))]
     if (ids.length === 0) break
-    ids.forEach((id) => known.add(id))
+    ids.forEach((id) => seen.add(id))
     const links = (await Promise.all(ids.map(async (id): Promise<TreeRow | null> => {
-      const known = cache.get(id)
+      const known = listed.get(id) ?? cache.get(id)
       if (known !== undefined) return known
       const task = await (brain.get(`/engram/${encodeURIComponent(id)}`, { with_relations: 'true' }) as Promise<TaskRelations & TreeRow>)
-        .catch((err: unknown) => { if (!refused(err)) throw err; return null })
+        .catch((err: unknown) => { if ((err as { status?: unknown }).status !== 404) throw err; return null })
       // It is not shown itself: only its place in the tree is needed.
       const link = task && { id: task.id, title: task.title, status: task.status, parent_id: parentOf(task), updated_at: '' }
       cache.set(id, link)
       return link
     }))).filter((t) => t !== null)
-    found.push(...links)
+    found.push(...links.filter((t) => !listed.has(t.id)))
     wanted = links.map((t) => t.parent_id)
   }
   return found
@@ -148,8 +149,9 @@ export function createStepReads(deps: StepReadsDeps): StepReads {
         withSteps.add(on.taskId)
         const lines = stepLines(steps, deps.zoned)
         const print = fingerprintOf(steps)
-        const same = before?.taskId === on.taskId && before.print === print
-        if (!same && (forgotten.get(sessionId) ?? 0) === generation) last.set(sessionId, { taskId: on.taskId, print, at, lines })
+        const held = (forgotten.get(sessionId) ?? 0) === generation
+        const same = held && before?.taskId === on.taskId && before.print === print
+        if (!same && held) last.set(sessionId, { taskId: on.taskId, print, at, lines })
         return { text: same ? stepsSame(deps.zoned(new Date(before!.at).toISOString())) : stepsChanged(lines), count: steps.length, lines, same, at }
       } catch (err) {
         deps.log(`[steps] of ${on.taskId.slice(0, 8)} not read for ${sessionId.slice(0, 8)}: ${(err as Error).message}`)

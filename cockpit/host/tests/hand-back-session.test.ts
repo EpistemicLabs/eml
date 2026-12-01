@@ -56,6 +56,7 @@ describe('a step that is closed', () => {
     }
     await recordEndTurn(closed(true), 's1', call)
     await recordEndTurn(closed(), 's1', { result: 'x', questions: ['q?'] })
+    await recordEndTurn({ ...closed(true), turnOf: async () => ({ ctx: { ...ctx, step: true as const }, task: { id: 't', name: 't', open: true } }) }, 's1', { result: 'x', questions: ['q?'] })
   })
 })
 

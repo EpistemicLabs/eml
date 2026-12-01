@@ -371,7 +371,7 @@ class CodexChatRuntime implements SessionRuntime {
     this.modelChanged = false
     this.effortChanged = false
     // The turn's id comes with turn/started, right after the answer.
-    this.starting = client.request('turn/start', params).then(() => {}, (error: unknown) => {
+    const starting = client.request('turn/start', params).then(() => {}, (error: unknown) => {
       if (this.closing || this.exitReported) return
       this.modeChanged ||= carried.mode
       this.modelChanged ||= carried.model
@@ -381,7 +381,8 @@ class CodexChatRuntime implements SessionRuntime {
       this.emit({ kind: 'activity', state: 'idle' })
       this.busy = false
       this.pump()
-    }).finally(() => { this.starting = null })
+    }).finally(() => { if (this.starting === starting) this.starting = null })
+    this.starting = starting
   }
 
   /** What changed since the thread's last turn, for the next one. A turn takes the sandbox as a whole policy. */

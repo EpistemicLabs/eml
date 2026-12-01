@@ -50,8 +50,9 @@ export async function recoverWorkers(deps: RecoverWorkersDeps): Promise<number> 
  * The session's turn was cut off and it does not go on. Nothing else of the turn reaches its task: the left-over routing
  * (application/unrouted-turns.ts) puts it on the owner as stopped, again until it lands.
  */
-export function giveUpTurn(ledger: Pick<SessionLedger, 'setTurnInFlight' | 'setAttention' | 'setUnrouted'>, sessionId: string, kind: Attention, reason: string): void {
+export function giveUpTurn(ledger: Pick<SessionLedger, 'get' | 'setTurnInFlight' | 'setAttention' | 'setUnrouted'>, sessionId: string, kind: Attention, reason: string): void {
   ledger.setTurnInFlight(sessionId, false)
   ledger.setAttention(sessionId, { kind, reason })
-  ledger.setUnrouted(sessionId, { call: { result: reason, failed: reason }, ctx: null })
+  // What it said before it was cut off comes first: a question it asked is not replaced by the cut.
+  if (!ledger.get(sessionId)?.unrouted?.call) ledger.setUnrouted(sessionId, { call: { result: reason, failed: reason }, ctx: null })
 }

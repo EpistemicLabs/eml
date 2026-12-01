@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { WebSocket } from 'ws'
 import './setup-home.js'
 import { GREETING_PROMPT } from '../src/session-greeting.js'
-import { ChatBridge, HELPERS_BACK_SETTLE_MS, IDLE_STOP, RESTART_NOTICE, liftNotice, parseAnswer, type ChatContext } from '../src/chat-bridge.js'
+import { ChatBridge, HELPERS_BACK_SETTLE_MS, IDLE_STOP, RESTART_NOTICE, liftNotice, parseAnswer, type ChatContext, takePrompt } from '../src/chat-bridge.js'
 import { InMemoryEventStore } from '../src/application/session-events.js'
 import { SessionHandoff } from '../src/application/session-handoff.js'
 import { TurnTracker } from '../src/turn-state.js'
@@ -349,13 +349,86 @@ describe('where a task\'s steps stand, with a prompt', () => {
     expect(lines(ws).map((l) => (l as { id: string }).id)).toEqual(['m1', 'm3'])
   })
 
-  it('what it read is forgotten after a compaction, a stopped or failed turn and a crash, not after a good one', async () => {
+  it('what it read is forgotten after a compaction, a stopped or failed turn, a new conversation and a crash, not after a good one', async () => {
     const { ws, runtimes, forgotten } = await opened()
     ws.client({ type: 'send', id: 'm1', text: 'hello' })
     runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
     expect(forgotten).toEqual([])
-    const happens: RuntimeEvent[] = [{ kind: 'compaction' }, { kind: 'turn_end', reason: 'interrupted' }, { kind: 'turn_end', reason: 'error' }, { kind: 'runtime_exit', expected: false }]
+    const happens: RuntimeEvent[] = [{ kind: 'compaction' }, { kind: 'turn_end', reason: 'interrupted' }, { kind: 'turn_end', reason: 'error' }, { kind: 'conversation_reset', conversationId: 'c2' } as RuntimeEvent, { kind: 'runtime_exit', expected: false }]
     happens.forEach((event, i) => { runtimes[0].emit(event); expect(forgotten).toHaveLength(i + 1) })
+  })
+
+  it('are put back after the messages of a conversation that is read back', async () => {
+    const { bridge } = setup({ runtimeOf: 'sdk', transcript: true, history: [{ kind: 'user_message', id: 'u1', text: 'a', queued: false }, { kind: 'history_end' }], stepsRead: { add: () => {}, insert: (id, events) => [{ kind: 'notice', text: `reads of ${id}` }, ...events] } })
+    const ws = connect(bridge)
+    await flush()
+    expect(ws.events().filter((e) => ['notice', 'user_message'].includes(e.kind))).toEqual([{ kind: 'notice', text: 'reads of s1' }, { kind: 'user_message', id: 'u1', text: 'a', queued: false }])
+  })
+
+  it.each(['read', 'nothing to read', 'failed'] as const)('what else goes with the prompt goes beside it: %s', async (how) => {
+    const { ws, onPrompt, reading, bridge, runtimes } = await opened()
+    ;(bridge as unknown as { ctx: ChatContext }).ctx.stepReads.forPrompt = async () => {
+      if (how === 'failed') throw new Error('down')
+      return how === 'read' ? { text: 'where they stand', count: reading.count, lines: [], same: false, at: 7 } : null
+    }
+    ;(bridge as unknown as { entries: Map<string, { ceilingNote: string | null }> }).entries.get('s1')!.ceilingNote = 'A tool was stopped.'
+    ws.client({ type: 'send', id: 'm1', text: 'hello' })
+    const text = await onPrompt('hello')
+    expect([text?.includes('A tool was stopped.'), text?.includes('where they stand')]).toEqual([true, how === 'read'])
+    expect(runtimes).toHaveLength(1)
+  })
+
+  it('a read in which nothing changed shows no lines again, unless the chat has not shown these', async () => {
+    const { ws, onPrompt, bridge, kept } = await opened()
+    let read = { text: 'x', count: 4, lines: ['- a'], same: false, at: 8 }
+    ;(bridge as unknown as { ctx: ChatContext }).ctx.stepReads.forPrompt = async () => read
+    const ask = async (id: string) => { ws.client({ type: 'send', id, text: id }); await onPrompt(id) }
+    await ask('m1')
+    read = { ...read, same: true }
+    await ask('m2')
+    // A read for a prompt that is none of the messages has no line.
+    read = { ...read, same: false, lines: ['- b'] }
+    await onPrompt('<task-notification>')
+    read = { ...read, same: true }
+    await ask('m3')
+    await ask('m4')
+    expect(lines(ws).map((l) => { const { id, same, lines } = l as { id: string; same: boolean; lines: string[] }; return [id, same, lines] }))
+      .toEqual([['m1', false, ['- a']], ['m2', true, []], ['m3', true, ['- b']], ['m4', true, []]])
+    expect(kept.map((k) => (k as unknown[])[1])).toEqual(['m1', 'm2', 'm3', 'm4'])
+    expect((kept[1] as unknown[])[2]).toEqual({ at: 8, count: 4, same: true, lines: [] })
+  })
+
+  it('a prompt that is none of the messages shows no line, and gets none before a stop', async () => {
+    const { ws, onPrompt, bridge, runtimes } = await opened()
+    ws.client({ type: 'send', id: 'm1', text: 'hello' })
+    await onPrompt('hello')
+    runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
+    await bridge.deliver('s1', 'say where it stands', { origin: 'notice', reminder: true })
+    expect(String(await onPrompt('<task-notification>'))).not.toContain('where they stand')
+    expect(lines(ws)).toHaveLength(1)
+  })
+
+  it('a crash drops the messages the agent never took up, and at most 51 wait', async () => {
+    const { ws, runtimes, bridge } = await opened()
+    const prompts = () => (bridge as unknown as { entries: Map<string, { prompts: unknown[] }> }).entries.get('s1')!.prompts
+    for (let i = 0; i < 60; i++) ws.client({ type: 'send', id: `m${i}`, text: `t${i}` })
+    expect(prompts()).toHaveLength(51)
+    const before = prompts()
+    expect(before.at(-1)).toMatchObject({ text: 't59' })
+    const entry = (bridge as unknown as { entries: Map<string, { prompts: unknown[] }> }).entries.get('s1')!
+    runtimes[0].emit({ kind: 'runtime_exit', expected: false })
+    expect(entry.prompts).toEqual([])
+  })
+
+  it.each([
+    ['its text', ['a', 'b', 'c'], 'b', 'b', ['c']], ['a trimmed text', [' a \n', 'b'], 'a', ' a \n', ['b']], ['a text with space around it', ['a', 'b'], 'a \n', 'a', ['b']],
+    ['two joined', ['a', 'b', 'c'], 'a\nb', 'b', ['c']], ['joined ones after another', ['a', 'b ', ' c', 'd'], 'b\nc', ' c', ['d']],
+    ['the first of two alike', ['a', 'a'], 'a', 'a', ['a']], ['an image alone before it', ['', 'a'], 'a', 'a', []],
+    ['not a part of one', ['ab'], 'a', null, ['ab']], ['none of them', ['a', 'b'], 'x', null, ['a', 'b']],
+    ['a run that does not go on', ['a', 'b', 'c'], 'a\nc', null, ['a', 'b', 'c']], ['no text: the oldest', ['a', 'b'], undefined, 'a', ['b']], ['nothing sent', [], undefined, null, []],
+  ])('takes the message a prompt is: %s', (_what, texts, text, taken, left) => {
+    const prompts = texts.map((t) => ({ text: t }))
+    expect([takePrompt(prompts, text)?.text ?? null, prompts.map((p) => p.text)]).toEqual([taken, left])
   })
 
   it('offers the whole tree', async () => {
@@ -432,7 +505,7 @@ describe('ChatBridge', () => {
     await flush()
     expect(runtimes[0].start.worker?.onPrompt?.() ?? '').toContain('name it in a few words')
     ;(ledgerEntries.get('s1') as unknown as { taskId: string }).taskId = 'task-1'
-    expect(runtimes[0].start.worker?.onPrompt?.() ?? null).toBeNull()
+    expect(await runtimes[0].start.worker?.onPrompt?.()).toBeNull()
   })
 
   it('starts a new chat from the launcher with its own first message and model, without the greeting', async () => {

@@ -148,6 +148,9 @@ describe('task router', () => {
     for (let i = 0; i < 2; i++) await r.turnEnded('s1', '', call)
     expect(brain.posts.map((p) => p.body.text)).toEqual([expect.stringContaining('open_point: Two links are left.')])
     expect(finished).toEqual(['s1'])
+    // What it asks there is still open.
+    await r.turnEnded('s1', '', { result: 'x', for_parent: [{ kind: 'question', text: 'Which one?' }] })
+    expect(finished).toEqual(['s1'])
   })
 
   it('puts the task on the user for a [lasse] question and writes the handoff once; the session itself is not marked as waiting', async () => {

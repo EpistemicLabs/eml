@@ -548,6 +548,44 @@ describe('v0.19 REST', () => {
       expect(plain.find((r) => r.id === task.id)).not.toHaveProperty('latest_result')
     })
 
+    type Result = { id: string; closed_at: string | null; latest_result: { text: string } | null }
+    const results = async (): Promise<Result[]> => ((await get('/list?type=task&with_latest_result=true&limit=500')).body as { engrams: Result[] }).engrams
+    const newTask = async (title: string) => ((await create(validTask({ title }))).body as { id: string }).id
+
+    it.each([
+      ['bold', '## **Handoff**\nResult: x', false], ['a bold label', '### Handoff\n**Result:** x', true], ['in a list', '### Handoff\n- Result: x', true], ['a colon', '  #  handoff:  \n\n  result : x', true],
+      ['failed alone', '### Handoff\nFailed: x', true], ['an empty result', '### Handoff\nResult:', false], ['before the heading', 'Result: x\n### Handoff', false], ['no heading', 'Result: x', false], ['in a sentence', '### Handoff\nThe Result: x', false],
+    ])('a note is a result or not: %s', async (what, text, is) => {
+      const id = await newTask(`result-form ${what}`)
+      await post(`/task/${id}/track`, { text })
+      expect((await results()).find((r) => r.id === id)!.latest_result?.text ?? null).toBe(is ? text : null)
+    })
+
+    it('closed_at is when a task closed, dropped or was replaced, newest close last, whatever was edited since', async () => {
+      const close = { status: 'resolved', outcome: 'Done.', text: 'done', keep: [] }
+      const closedAt = async (id: string) => (await results()).find((r) => r.id === id)!.closed_at
+      const pause = () => new Promise((resolve) => setTimeout(resolve, 10))
+      const id = await newTask('closes-twice')
+      await post(`/task/${id}/track`, close)
+      const first = (await closedAt(id))!
+      await pause()
+      await post(`/task/${id}/track`, { priority: 'high' })
+      expect(await closedAt(id)).toBe(first)
+      await post(`/task/${id}/track`, { status: 'active', text: 'again' })
+      expect(await closedAt(id)).toBeNull()
+      await pause()
+      await post(`/task/${id}/track`, close)
+      expect((await closedAt(id))! > first).toBe(true)
+      const dropped = await newTask('dropped')
+      await post(`/task/${dropped}/track`, { ...close, status: 'invalidated' })
+      expect(await closedAt(dropped)).toEqual(expect.any(String))
+      const replaced = await newTask('replaced')
+      expect((await create(validTask({ title: 'replacing', supersedes: [replaced] }))).status).toBeLessThan(300)
+      expect(await closedAt(replaced)).toEqual(expect.any(String))
+      const plain = ((await get('/list?type=task&with_parent=true&limit=500')).body as { engrams: Array<{ id: string }> }).engrams
+      expect(plain.find((r) => r.id === id)).not.toHaveProperty('closed_at')
+    })
+
     it('v0.20: review_due on every row, filtered both ways; label is gone', async () => {
       const stale = await create(validDecision({ title: 'rest-stale', properties: { review_due_at: '2020-01-01T00:00:00.000Z' } }))
       const fresh = await create(validDecision({ title: 'rest-fresh' }))

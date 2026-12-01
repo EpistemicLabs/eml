@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attentionAfterTurn, attentionShown, missingReply, shouldAskForStatus, stillRunning, wasSpawned, worksAlone } from '../src/domain/session-attention.js'
+import { askedAt, attentionAfterTurn, attentionShown, missingReply, shouldAskForStatus, stillRunning, wasSpawned, worksAlone } from '../src/domain/session-attention.js'
 
 describe('shouldAskForStatus', () => {
   const quiet = { alone: true, clients: 0, declared: false, asked: false }
@@ -152,4 +152,10 @@ describe('attentionShown', () => {
     expect(shown(asked, seen({ open: false, at: '2026-11-25T09:00:00.000Z' }))).toBe(asked)
     expect(shown(null, seen())).toBeNull()
   })
+})
+
+it('says when a session asked: a question or a step of the user\'s, nothing else', () => {
+  const kinds = ['question', 'review', 'done', 'failed', 'waiting']
+  expect(kinds.map((kind) => askedAt({ kind, at: 'then' }))).toEqual(['then', 'then', null, null, null])
+  expect(askedAt(null)).toBeNull()
 })

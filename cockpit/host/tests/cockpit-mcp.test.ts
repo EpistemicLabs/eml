@@ -82,6 +82,7 @@ beforeAll(async () => {
     turnWake: async (sessionId, { edit }) => { checks.push([sessionId, edit.kind === 'set' ? edit.when : null]); return { problem: null, saved: null, nextRun: taskHasNextRun } },
     jobs: async (sessionId, input) => { scheduled.push([sessionId, input]); return `Jobs of ${sessionId}: none.` },
     readThread: async (sessionId) => ({ text: `Answers of ${sessionId}.`, isError: false }),
+    readTree: async (sessionId) => ({ text: `Tree of ${sessionId}.`, isError: sessionId === 'term-1' }),
     directory: (sessionId) => { listed.push(sessionId); return [entry('eml-aaaa', 'Catalogue import'), entry('eml-bbbb', 'Release notes')] },
     addressOf: (sessionId) => `eml-${sessionId}`,
     deliver: async (request) => { delivered.push(request); return 'resumed' },
@@ -105,6 +106,7 @@ beforeAll(async () => {
     served: (sessionId) => notServedRule(ledger.get(sessionId), { capabilities: capabilities[ledger.get(sessionId)?.provider ?? 'claude'] }),
     turnOf: async () => ({ ctx: CTX, task: null }),
     callTime: () => ({ now: NOW, zone: 'UTC' }),
+    readTree: async (sessionId) => ({ text: `Tree of ${sessionId}.`, isError: false }),
     directory: () => [entry('eml-aaaa', 'Catalogue import')],
     addressOf: (sessionId) => `eml-${sessionId}`,
     deliver: async (request) => { delivered.push(request); return 'delivered' },
@@ -214,7 +216,7 @@ describe('cockpit MCP endpoint access', () => {
 })
 
 describe('the tools a terminal session gets', () => {
-  it('lists exactly the five session tools, as the shared definitions describe them, under the server name cockpit', async () => {
+  it('lists exactly the six session tools, as the shared definitions describe them, under the server name cockpit', async () => {
     const { client } = await connect('term-1')
     expect(client.getServerVersion()?.name).toBe('cockpit')
     const { tools } = await client.listTools()
@@ -223,11 +225,12 @@ describe('the tools a terminal session gets', () => {
       [T.endTurn.name, T.endTurn.description(ZONE)],
       [T.schedule.name, T.schedule.description(ZONE)],
       [T.threadRead.name, T.threadRead.description()],
+      [T.readTree.name, T.readTree.description()],
       [T.sendMessage.name, T.sendMessage.description()],
       [T.listSessions.name, T.listSessions.description()],
     ])
-    expect(tools.map((t) => t.name)).toEqual(['end_turn', 'schedule', 'thread_read', 'send_message', 'list_sessions'])
-    expect(Object.keys(tools[3].inputSchema.properties ?? {})).toEqual(['to', 'text'])
+    expect(tools.map((t) => t.name)).toEqual(['end_turn', 'schedule', 'thread_read', 'read_tree', 'send_message', 'list_sessions'])
+    expect(Object.keys(tools[4].inputSchema.properties ?? {})).toEqual(['to', 'text'])
     await client.close()
   })
 
@@ -262,6 +265,14 @@ describe('the tools a terminal session gets', () => {
     await client.close()
   })
 
+  it('reads the tree of the calling session\'s task, and says when it could not', async () => {
+    for (const id of ['term-1', 'term-2']) {
+      const { client } = await connect(id)
+      expect(await call(client, 'read_tree', { before: 'loading the live model' })).toEqual({ text: `Tree of ${id}.`, isError: id === 'term-1' })
+      await client.close()
+    }
+  })
+
   it('hands max_runs on, whatever its value, so the tool can refuse it: a field the schema does not know would be dropped unseen', async () => {
     const { client } = await connect('term-1')
     for (const max_runs of [3, '3', null]) await call(client, 'schedule', { action: 'list', max_runs })
@@ -286,16 +297,16 @@ describe('a chat session whose agent CLI gets the tools here', () => {
     expect([builtIn.status, (await builtIn.json()).error.message]).toEqual([409, CHAT_HAS_ITS_OWN])
   })
 
-  it('gets the two tools the chat renders as cards on top; a terminal session keeps the four', async () => {
+  it('gets the two tools the chat renders as cards on top; a terminal session keeps the others', async () => {
     const chat = await connect('chat-codex', TOKEN_A, ruledUrl)
     const T = SESSION_TOOLS
     const { tools } = await chat.client.listTools()
     // No schedule here: this endpoint was built without the jobs.
-    expect(tools.map((t) => t.name)).toEqual(['end_turn', 'send_message', 'list_sessions', 'offer_split', 'propose_sort'])
+    expect(tools.map((t) => t.name)).toEqual(['end_turn', 'read_tree', 'send_message', 'list_sessions', 'offer_split', 'propose_sort'])
     expect(tools.slice(-2).map((t) => t.description)).toEqual([T.offerSplit.description(), T.proposeSort.description()])
     expect(await call(chat.client, 'propose_sort', { reason: 'Three topics', rows: [{ topic: 'Notes', pick: 'keep' }] })).toEqual({ text: T.proposeSort.answer, isError: false })
     const terminal = await connect('term-1', TOKEN_A, ruledUrl)
-    expect((await terminal.client.listTools()).tools.map((t) => t.name)).toEqual(['end_turn', 'send_message', 'list_sessions'])
+    expect((await terminal.client.listTools()).tools.map((t) => t.name)).toEqual(['end_turn', 'read_tree', 'send_message', 'list_sessions'])
     await chat.client.close()
     await terminal.client.close()
   })
