@@ -19,7 +19,7 @@ import {
   coverageOf, isHeldReview, isImportant, placeOf, turnOf, urgencyOf,
   type Coverage, type LiveFacts, type NobodyReason, type Place, type TaskFacts, type Turn, type TurnGroup, type WaitingOn,
 } from '../domain/task-turn.js'
-import { ancestors, refused } from './step-reads.js'
+import { ancestors, reachesBack, refused } from './step-reads.js'
 import type { ReopenItem, TaskCommand } from './task-commands.js'
 import { namedReplacement, replacingIds, type ReplaceableTask } from '../domain/task-replacement.js'
 import type { LinePlace } from '../domain/waiting-line.js'
@@ -279,6 +279,8 @@ const HEAD_WAIT_MS = 25_000
 /** The longest the watch rests between two tries on a brain that does not answer: it is back within seconds of the brain. */
 const WATCH_REST_MAX_MS = 10_000
 const MAX_EVENTS = 40
+/** How long the place of a closed task above open ones is taken as read. */
+const CLOSED_ABOVE_MS = 5 * 60_000
 const OPEN_LIMIT = 500
 const RESOLVED_LIMIT = 50
 /** How many dropped (invalidated) and replaced (superseded) tasks per space the board keeps for Reopen and ⌘K. */
@@ -489,6 +491,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
 
   /** Closed tasks above open ones, as a build read them: one that reopens is in the lists, so it is not looked up here. */
   const closedAbove = new Map<string, TreeRow | null>()
+  let closedAboveAt = 0
   /** The closed ancestors of the space's tasks with a session that the lists left out, up to LINEAGE_DEPTH. */
   const missingAncestors = async (brain: Pick<EmlApi, 'get'>, spaceId: string, tasks: BoardTask[]): Promise<LineageTask[]> => {
     const known = new Set(tasks.map((t) => t.id))
@@ -589,6 +592,11 @@ export function createTaskBoard(deps: TaskBoardDeps) {
 
   const build = async (): Promise<Board> => {
     const now = deps.now()
+    // A closed task that moved is read anew before long.
+    if (now - closedAboveAt >= CLOSED_ABOVE_MS) {
+      closedAbove.clear()
+      closedAboveAt = now
+    }
     const places: ReadonlyMap<string, LinePlace> = deps.places?.() ?? new Map()
     const pending = deps.pendingCommands()
     const commandOf = (taskId: string) => pending.filter((c) => c.taskId === taskId).at(-1)
@@ -724,9 +732,18 @@ export function createTaskBoard(deps: TaskBoardDeps) {
       }
 
       // The steps below a task, as its agent reads them: what its next message reads, and what is news since an ask.
-      const above = await ancestors(brain, rows, closedAbove).catch((err: Error) => { throw new BrainUnreachable(err.message) })
-      const tree = stepTree([...rows, ...above], deps.unrouted(), now)
-      const kids = new Set([...rows, ...above].map((r) => r.parent_id))
+      // The board shows the newest closed tasks; a step that closed before those, but lately, still counts as below its task.
+      const older = (await Promise.all(([['resolved', resolved, RESOLVED_LIMIT], ['invalidated', invalidated, CLOSED_LIMIT], ['superseded', superseded, CLOSED_LIMIT]] as const).map(async ([status, shown, limit]) => {
+        const found: Row[] = []
+        for (let page: Row[] = shown; !reachesBack(page, found.length === 0 ? limit : OPEN_LIMIT, now);) {
+          page = await list(brain, status, { ...latest, limit: OPEN_LIMIT, offset: shown.length + found.length })
+          found.push(...page)
+        }
+        return found
+      }))).flat()
+      const above = await ancestors(brain, [...rows, ...older], closedAbove).catch((err: Error) => { throw new BrainUnreachable(err.message) })
+      const tree = stepTree([...rows, ...older, ...above], deps.unrouted(), now)
+      const kids = new Set([...rows, ...older, ...above].map((r) => r.parent_id))
       const below = (id: string): TreeStep[] => (kids.has(id) ? tree(id) : [])
 
       const spaceTasks: BoardTask[] = []

@@ -81,7 +81,7 @@ export class HandBackStore {
    * it was is kept beside it for KEEP_MS, for a return to the version before.
    */
   private keepOnSteps(raw: string): void {
-    const rows = this.data.rows.map((r) => (isOlder(r) ? { ...r, state: 'acked' as const, journaledAt: r.journaledAt ?? r.createdAt } : r))
+    const rows = this.data.rows.map((r) => (isOlder(r) ? { ...r, state: 'acked' as const } : r))
     try {
       if (!fs.existsSync(this.before)) {
         fs.writeFileSync(`${this.before}.tmp`, raw, { mode: 0o600 })

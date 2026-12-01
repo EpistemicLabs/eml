@@ -90,11 +90,12 @@ class FakeSocket extends EventEmitter {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve))
 
-function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered'] } = {}) {
+function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered'] } = {}) {
   const runtimes: FakeRuntime[] = []
   const factory: SessionRuntimeFactory = {
     workerMode: 'auto',
     ...(opts.reportsTurns ? { reportsTurns: true } : {}),
+    ...(opts.forgetsUnseen ? { forgetsUnseen: true } : {}),
     start: (request) => { const runtime = new FakeRuntime(request); runtimes.push(runtime); return runtime },
     history: async () => opts.history ?? [{ kind: 'history_end' }],
   }
@@ -429,6 +430,23 @@ describe('where a task\'s steps stand, with a prompt', () => {
   ])('takes the message a prompt is: %s', (_what, texts, text, taken, left) => {
     const prompts = texts.map((t) => ({ text: t }))
     expect([takePrompt(prompts, text)?.text ?? null, prompts.map((p) => p.text)]).toEqual([taken, left])
+  })
+
+  it('a runtime that may forget unseen gets all of it each time', async () => {
+    const asked: boolean[] = []
+    const start = (forgetsUnseen: boolean) => setup({
+      runtimeOf: 'sdk', stepReads: { forget: () => {}, tree: async () => ({ text: '', isError: false }), forPrompt: async (_id, whole) => { asked.push(whole); return null } },
+      ...(forgetsUnseen ? { forgetsUnseen } : {}),
+    })
+    for (const forgets of [true, false]) {
+      const made = start(forgets)
+      Object.assign(made.ledgerEntries.get('s1')!, { taskId: 't1' })
+      const ws = connect(made.bridge)
+      await flush()
+      ws.client({ type: 'send', id: 'm1', text: 'hello' })
+      await made.runtimes[0].start.worker?.onPrompt?.('hello')
+    }
+    expect(asked).toEqual([true, false])
   })
 
   it('offers the whole tree', async () => {

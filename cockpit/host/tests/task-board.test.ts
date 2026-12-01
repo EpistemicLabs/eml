@@ -915,6 +915,36 @@ describe('the task board', () => {
       expect(await news({ main: rows(), askedAt: (id) => (id === 'sess' ? '2026-11-19T09:35:00Z' : null) })).toBeUndefined()
       expect(await news({ main: rows().slice(0, 1) })).toBeUndefined()
     })
+    it('an ask keeps its news when many newer tasks closed since, as far back as a closed step shows', async () => {
+      const day = 24 * 3600_000
+      const closed = (id: string, ms: number, over = {}) => ({ ...mine(id, { outcome: 'Done.' }, 'resolved'), updated_at: new Date(Date.parse('2026-11-19T10:00:00Z') - ms).toISOString(), ...over })
+      const build = async (days: number) => {
+        const { board, brains } = setup({ main: [
+          mine('p', { waiting_on: { ...asks.waiting_on, since: '2026-11-01T00:00:00Z' } }),
+          ...Array.from({ length: 700 }, (_, i) => closed(`n${i}`, i * 1000)), closed('s', days * day, { parent_id: 'p', closed_at: new Date(Date.parse('2026-11-19T10:00:00Z') - days * day).toISOString() }),
+        ] })
+        const brain = brains.get('main')!
+        const { get } = brain
+        // As the server answers: a page of them.
+        brain.get = async (path: string, query?: Record<string, unknown>) => {
+          const found = await get.call(brain, path, query) as { engrams?: unknown[] }
+          return found.engrams && query?.limit ? { engrams: found.engrams.slice(Number(query.offset ?? 0), Number(query.offset ?? 0) + Number(query.limit)) } : found as never
+        }
+        const model = await board.refresh()
+        return [model.inbox.find((i) => i.taskId === 'p')?.news?.taskId, model.tasks.find((t) => t.id === 'p')?.reads, model.closed.length]
+      }
+      expect(await build(1)).toEqual(['s', 1, 50])
+      expect(await build(8)).toEqual([undefined, undefined, 50])
+    })
+    it('a closed task above a step that moved is found where it is now, within minutes', async () => {
+      const unlisted: Row[] = [{ id: 'old', status: 'resolved', parent_id: 'p' }]
+      const { board, clock } = setup({ main: [mine('p'), mine('q'), { ...mine('s'), parent_id: 'old' }], unlisted })
+      const reads = async () => { const { tasks } = await board.refresh(); return ['p', 'q'].map((id) => tasks.find((t) => t.id === id)!.reads) }
+      expect(await reads()).toEqual([1, undefined])
+      unlisted[0].parent_id = 'q'
+      clock.now += 5 * 60_000
+      expect(await reads()).toEqual([undefined, 1])
+    })
     it('counts a step below one that closed long ago', async () => {
       const { board } = setup({ main: [mine('p'), { ...mine('s'), parent_id: 'old' }], unlisted: [{ id: 'old', status: 'resolved', parent_id: 'p' }] })
       expect((await board.refresh()).tasks.find((t) => t.id === 'p')!.reads).toBe(1)

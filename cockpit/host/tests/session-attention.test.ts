@@ -156,6 +156,8 @@ describe('attentionShown', () => {
 
 it('says when a session asked: a question or a step of the user\'s, nothing else', () => {
   const kinds = ['question', 'review', 'done', 'failed', 'waiting']
-  expect(kinds.map((kind) => askedAt({ kind, at: 'then' }))).toEqual(['then', 'then', null, null, null])
+  expect(kinds.map((kind) => askedAt({ kind, reason: 'Which one?', at: 'then' }))).toEqual(['then', 'then', null, null, null])
   expect(askedAt(null)).toBeNull()
+  // The chat's own flag on a turn that said nothing is no ask.
+  expect(askedAt({ kind: 'review', reason: null, at: 'then' })).toBeNull()
 })

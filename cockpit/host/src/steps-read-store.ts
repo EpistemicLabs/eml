@@ -11,6 +11,9 @@ export interface StepsReadLine {
   lines: string[]
 }
 
+const MAX_BYTES = 2 * 1024 * 1024
+const KEPT_LINES = 100
+
 const isLine = (row: unknown): row is StepsReadLine & { id: string } => {
   const r = row as Partial<StepsReadLine & { id: string }> | null
   return !!r && typeof r === 'object' && typeof r.id === 'string' && typeof r.at === 'number' && typeof r.count === 'number'
@@ -27,6 +30,7 @@ export class StepsReadStore {
   add(sessionId: string, id: string, line: StepsReadLine): void {
     try {
       fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 })
+      this.trim(sessionId)
       // The line break goes first: a line a crash cut off cannot swallow the next one.
       fs.appendFileSync(this.file(sessionId), `\n${JSON.stringify({ id, ...line })}`, { mode: 0o600 })
     } catch (err) {
@@ -50,6 +54,15 @@ export class StepsReadStore {
     } catch (err) {
       this.log(`[steps] the reads of ${sessionId} could not be removed: ${(err as NodeJS.ErrnoException).code}`)
     }
+  }
+
+  /** A chat of months does not grow the file for good: its newest reads stay. */
+  private trim(sessionId: string): void {
+    const file = this.file(sessionId)
+    if ((fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) < MAX_BYTES) return
+    const kept = fs.readFileSync(file, 'utf8').split('\n').slice(-KEPT_LINES).join('\n')
+    fs.writeFileSync(`${file}.tmp`, kept, { mode: 0o600 })
+    fs.renameSync(`${file}.tmp`, file)
   }
 
   private read(sessionId: string): Map<string, StepsReadLine> {

@@ -93,8 +93,14 @@ export const flat = (text: string, max: number): string => {
 }
 
 /** Its entry in the main task's journal: the step's result, then every point. The id makes a retried write recognisable. */
-export const journalEntry = (row: HandBack): string =>
-  `From step ${row.stepName} (${row.stepId}): closed: ${flat(row.result, 500)} [hand-back ${row.id}]`
+export function journalEntry(row: HandBack): string {
+  const what = row.trigger === 'closed' ? 'closed: ' : row.trigger === 'failed' ? 'failed: ' : ''
+  return [
+    `From step ${row.stepName} (${row.stepId}): ${what}${flat(row.result, 500)} [hand-back ${row.id}]`,
+    // Only a row of an older version has points: they may be nowhere else.
+    ...row.items.map((i) => `- ${i.kind}: ${flat(i.text, 200)}${i.ref ? ` (${flat(i.ref, 200)})` : ''}`),
+  ].join('\n')
+}
 
 // ── When it goes out ─────────────────────────────────────────────────────────
 

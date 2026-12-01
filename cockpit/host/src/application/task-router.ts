@@ -264,7 +264,9 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
       // A closed task waits on nobody.
       if (closed) {
         // Its result and what it leaves for the main task are read from its journal, also when it closed itself first.
-        const block = call ? handoffBlock(call, who) : null
+        // A cut that came after the close (giveUpTurn) says nothing about the step.
+        const cut = call !== null && callCtx === null && call.failed !== undefined && call.failed === call.result
+        const block = call && !cut ? handoffBlock(call, who) : null
         const text = block && !(saidAt && journaledSince(task as JournaledTask, block, saidAt)) ? { text: block } : {}
         return waits.length > 0 || 'text' in text ? { ...(waits.length > 0 ? waitsBody([]) : {}), ...text } : null
       }

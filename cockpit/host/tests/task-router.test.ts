@@ -139,6 +139,13 @@ describe('task router', () => {
     expect(brain.posts).toHaveLength(1)
   })
 
+  it('a cut that came after the step closed itself writes nothing over its result', async () => {
+    const { ledger, brain, r } = setup({ id: 't1', status: 'resolved', properties: {} })
+    ledger.recordSpawn('s1', null, 'bp-eml', 'claude', false, 't1')
+    await r.turnEnded('s1', '', { result: 'Cut off.', failed: 'Cut off.' }, { ctx: null })
+    expect(brain.posts).toEqual([])
+  })
+
   it('a step that closed itself in its turn keeps its result and points in its journal, once', async () => {
     const finished: string[] = []
     const { ledger, brain } = setup({ id: 't1', status: 'resolved', properties: {} })

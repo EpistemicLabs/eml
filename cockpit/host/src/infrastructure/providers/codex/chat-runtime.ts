@@ -158,6 +158,16 @@ class CodexChatRuntime implements SessionRuntime {
   // A turn runs, is being started, or its end is being settled: the next message waits.
   private busy = false
   private turnId: string | null = null
+  /** The read for the next message's turn; a stop drops that message before anything of it reached the agent. */
+  private reading: { dropped: boolean } | null = null
+  /** Counts the turns begun, so a stop never reaches a later one. */
+  private begun = 0
+  /** Stopped before Codex said that the turn runs: it is stopped as it starts. */
+  private stopOnStart = false
+  /** A turn just ended, and whether it goes back is not decided yet. */
+  private ending = false
+  /** Stopped meanwhile: what would run next does not. */
+  private stopNext = false
   private starting: Promise<void> | null = null
   private closing = false
   private exitReported = false
@@ -307,6 +317,10 @@ class CodexChatRuntime implements SessionRuntime {
     if (method === 'turn/started' && own) {
       const id = (params as { turn?: { id?: unknown } } | null)?.turn?.id
       if (typeof id === 'string') this.turnId = id
+      if (this.stopOnStart) {
+        this.stopOnStart = false
+        void this.interrupt().catch((error: unknown) => this.emit({ kind: 'error', message: error instanceof Error ? error.message : String(error) }))
+      }
     }
     // Signed in: the thread's servers connect anew at its next turn.
     if (method === 'mcpServer/oauthLogin/completed' && (params as { success?: unknown } | null)?.success === true) {
@@ -326,15 +340,29 @@ class CodexChatRuntime implements SessionRuntime {
    */
   private async turnEnded(end: Extract<RuntimeEvent, { kind: 'turn_end' }>): Promise<void> {
     this.turnId = null
+    this.stopOnStart = false
+    this.ending = true
     const worker = this.request.worker
     const back = end.reason === 'success' && worker && !this.closing
       ? await Promise.resolve().then(() => worker.onTurnEnding()).catch(() => null)
       : null
-    if (back && !this.closing && !this.exitReported) {
+    this.ending = false
+    // Stopped meanwhile: it does not go back, and that was the stop.
+    if (back && !this.stopNext && !this.closing && !this.exitReported) {
       this.queue.unshift({ id: null, text: null, input: [hidden(back)] })
     } else {
+      if (back) this.stopNext = false
       this.emit(end)
     }
+    this.busy = false
+    this.pump()
+    this.stopNext = false
+  }
+
+  /** The message that was about to run does not: its turn is over before it began. */
+  private drop(): void {
+    this.emit({ kind: 'turn_end', reason: 'interrupted' })
+    this.emit({ kind: 'activity', state: 'idle' })
     this.busy = false
     this.pump()
   }
@@ -346,13 +374,20 @@ class CodexChatRuntime implements SessionRuntime {
     const next = this.queue.shift()
     if (!next) return
     this.busy = true
+    this.begun += 1
+    if (this.stopNext) {
+      this.stopNext = false
+      return this.drop()
+    }
     // Read now, not as it was sent: a turn before it may have run for long.
     const added = next.text === null ? null : this.request.worker?.onPrompt?.(next.text) ?? null
     if (!(added instanceof Promise)) return this.startTurn(client, next, added)
-    this.starting = added.catch(() => null).then((read) => {
-      if (this.closing || this.exitReported) return
-      this.startTurn(client, next, read)
-      return this.starting ?? undefined
+    const reading = { dropped: false }
+    this.reading = reading
+    void added.catch(() => null).then((read) => {
+      if (reading.dropped) return
+      this.reading = null
+      if (!this.closing && !this.exitReported) this.startTurn(client, next, read)
     })
   }
 
@@ -421,9 +456,23 @@ class CodexChatRuntime implements SessionRuntime {
   }
 
   async interrupt(): Promise<void> {
-    // A turn that is just being started has no id yet.
+    if (this.reading) {
+      this.reading.dropped = true
+      this.reading = null
+      return this.drop()
+    }
+    if (this.ending) {
+      this.stopNext = true
+      return
+    }
+    const turn = this.begun
     await this.starting
-    if (!this.client || !this.threadId || !this.turnId) return
+    if (!this.client || !this.threadId || !this.busy || this.begun !== turn || this.ending) return
+    // Codex names the turn a moment after it took it.
+    if (!this.turnId) {
+      this.stopOnStart = true
+      return
+    }
     await this.client.request('turn/interrupt', { threadId: this.threadId, turnId: this.turnId })
   }
 

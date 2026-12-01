@@ -302,21 +302,18 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
     await runtime.close()
   })
 
-  it('waits for what is read for a prompt, keeps the order, and a stop reaches the turn it starts', async () => {
+  it('waits for what is read for a prompt and keeps the order', async () => {
     let ready = (_: string) => {}
     const added = [new Promise<string>((r) => { ready = r }), null]
     const worker = { onPrompt: () => added.shift() ?? null, onTurnEnding: () => null, endTurn: async () => { throw new Error('not here') }, report: () => {} }
-    const { runtime, server } = start({ worker }, (fake) => { fake.turnsEnd = false })
+    const { runtime, server } = start({ worker })
     runtime.send('m1', 'first')
     runtime.send('m2', 'second')
     await flush()
     expect(server.requestsOf('turn/start')).toEqual([])
-    const stopped = runtime.interrupt()
     ready('The steps.')
-    await stopped
     await flush()
-    expect(server.requestsOf('turn/start')[0].input).toEqual([hiddenText('The steps.'), text('first')])
-    expect(methods(server)).toContain('turn/interrupt')
+    expect(server.requestsOf('turn/start').map((p) => p.input)).toEqual([[hiddenText('The steps.'), text('first')], [text('second')]])
     await runtime.close()
   })
 
@@ -343,24 +340,60 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
     return { worker, gates, asked }
   }
 
-  it('a stop while the read runs waits for the turn it starts; a read that fails takes nothing but its addition', async () => {
+  it('a stop while the read runs drops that message at once, and the next one runs; a read that fails takes nothing but its addition', async () => {
     const r = reading()
-    const { runtime, server } = start({ worker: { ...r.worker, onPrompt: (prompt) => (prompt === 'first' ? Promise.reject(new Error('down')) : r.worker.onPrompt(prompt)) } }, (fake) => { fake.turnsEnd = false })
+    const { runtime, server, events } = start({ worker: { ...r.worker, onPrompt: (prompt) => (prompt === 'first' ? r.worker.onPrompt(prompt) : Promise.reject(new Error('down'))) } }, (fake) => { fake.turnsEnd = false })
+    runtime.send('m1', 'first')
+    runtime.send('m2', 'second')
+    await flush()
+    await runtime.interrupt()
+    expect(events.filter((e) => e.kind === 'turn_end')).toEqual([{ kind: 'turn_end', reason: 'interrupted' }])
+    r.gates[0]('late')
+    await flush()
+    expect(server.turnTexts()).toEqual([['second']])
+    expect(server.requestsOf('turn/interrupt')).toEqual([])
+    await runtime.close()
+  })
+
+  it('a stop between the answer and the turn/started of a turn stops it as it starts', async () => {
+    const { runtime, server } = start({}, (fake) => { fake.turnsEnd = false; fake.startsLate = true })
     runtime.send('m1', 'first')
     await flush()
-    expect(server.turnTexts()).toEqual([['first']])
-    server.completeTurn()
+    await runtime.interrupt()
+    expect(server.requestsOf('turn/interrupt')).toEqual([])
+    server.startTurn()
+    await flush()
+    expect(server.requestsOf('turn/interrupt')).toEqual([{ threadId: server.threadId, turnId: 'turn-1' }])
+    // It stops that turn alone, also one that ended without a word that it began.
+    runtime.send('m1b', 'between')
+    await flush()
+    await runtime.interrupt()
+    server.completeTurn('failed')
     await flush()
     runtime.send('m2', 'second')
     await flush()
-    const stopped = runtime.interrupt()
+    server.startTurn()
     await flush()
-    expect(server.requestsOf('turn/interrupt')).toEqual([])
-    r.gates[0](null)
-    await stopped
-    expect(server.requestsOf('turn/interrupt')).toEqual([{ threadId: server.threadId, turnId: 'turn-2' }])
-    expect(r.asked).toEqual(['second'])
+    expect(server.requestsOf('turn/interrupt')).toHaveLength(1)
     await runtime.close()
+  })
+
+  it('a stop while it is decided whether the turn goes back ends that, or else drops the message that waits', async () => {
+    for (const [back, starts, ends] of [['Call end_turn.', [['first'], ['second']], ['success']], [null, [['first']], ['success', 'interrupted']]] as const) {
+      let decide = (_: string | null) => {}
+      const { runtime, server, events } = start({ worker: { onTurnEnding: () => new Promise<string | null>((r) => { decide = r }), endTurn: async () => { throw new Error('not here') }, report: () => {} } }, (fake) => { fake.turnsEnd = false })
+      runtime.send('m1', 'first')
+      await flush()
+      runtime.send('m2', 'second')
+      server.completeTurn()
+      await flush()
+      await runtime.interrupt()
+      decide(back)
+      await flush()
+      expect(server.turnTexts()).toEqual(starts)
+      expect(events.flatMap((e) => (e.kind === 'turn_end' ? [e.reason] : []))).toEqual(ends)
+      await runtime.close()
+    }
   })
 
   it('a refused turn/start says so, and the next message is read for and sent', async () => {
@@ -379,20 +412,23 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
     await runtime.close()
   })
 
-  it('after a refused turn/start a stop still reaches the next message while it is read for', async () => {
-    const r = reading()
-    const { runtime } = start({ worker: r.worker }, (fake) => { fake.answer('turn/start', () => { throw new RefusedRequest(-32600, 'no model') }) })
+  it('a stop for a turn that is then refused never reaches the next one', async () => {
+    const { runtime, server } = start({}, (fake) => { fake.turnsEnd = false; fake.startsLate = true })
+    let refused = false
+    server.answer('turn/start', () => {
+      if (!refused) { refused = true; throw new RefusedRequest(-32600, 'no model') }
+      return { turn: { id: 'turn-2' } }
+    })
+    await flush()
     runtime.send('m1', 'first')
     runtime.send('m2', 'second')
+    const stop = runtime.interrupt()
     await flush()
-    r.gates[0](null)
-    await flush()
-    let stopped = false
-    const stop = runtime.interrupt().then(() => { stopped = true })
-    await flush()
-    expect(stopped).toBe(false)
-    r.gates[1](null)
     await stop
+    expect(server.requestsOf('turn/start')).toHaveLength(2)
+    server.notify('turn/started', { threadId: server.threadId, turn: { id: 'turn-2' } })
+    await flush()
+    expect(server.requestsOf('turn/interrupt')).toEqual([])
     await runtime.close()
   })
 

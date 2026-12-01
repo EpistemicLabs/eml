@@ -253,20 +253,78 @@ describe('the Qwen Code chat runtime', () => {
     await runtime.close()
   })
 
-  it('a stop while the read runs stops the turn it starts; with a turn running it waits for no read', async () => {
-    const { runtime, cli, gates } = reading()
+  it('a stop while the read runs drops that message at once, and the next one is read for', async () => {
+    const { runtime, cli, gates, events } = reading()
     runtime.send('m1', 'first')
-    await flush()
-    const stopped = runtime.interrupt()
-    await flush()
-    expect(cli().controls).not.toContain('interrupt')
-    gates[0](null)
-    await stopped
-    expect(cli().controls).toContain('interrupt')
     runtime.send('m2', 'second')
+    await flush()
     await runtime.interrupt()
-    expect([cli().controls.filter((c) => c === 'interrupt').length, gates.length]).toEqual([2, 1])
+    expect(events.filter((e) => e.kind === 'turn_end')).toEqual([{ kind: 'turn_end', reason: 'interrupted' }])
+    gates[0]('late')
+    gates[1](null)
+    await vi.waitFor(() => expect(cli().texts).toEqual(['second']))
+    expect(cli().controls).not.toContain('interrupt')
     await runtime.close()
+  })
+
+  it('a stop before the CLI took the message up is sent again as it does, and only for that turn', async () => {
+    const { runtime, cli, gates } = reading()
+    const stops = () => cli().controls.filter((c) => c === 'interrupt').length
+    const messages = fixture('two-turns.jsonl')
+    const init = messages.find((message) => message.type === 'system' && message.subtype === 'init')
+    const result = messages.find((message) => message.type === 'result')
+    runtime.send('m1', 'first')
+    gates[0](null)
+    await vi.waitFor(() => expect(cli().texts).toEqual(['first']))
+    await runtime.interrupt()
+    expect(stops()).toBe(1)
+    cli().send(init)
+    await vi.waitFor(() => expect(stops()).toBe(2))
+    cli().send(result)
+    await flush()
+    runtime.send('m2', 'second')
+    await vi.waitFor(() => expect(gates).toHaveLength(2))
+    gates[1](null)
+    await vi.waitFor(() => expect(cli().texts).toHaveLength(2))
+    cli().send(init)
+    await flush()
+    expect(stops()).toBe(2)
+    // Once it runs, one is enough.
+    await runtime.interrupt()
+    cli().send(init)
+    await flush()
+    expect(stops()).toBe(3)
+    // The next turn has to be taken up again.
+    cli().send(result)
+    await flush()
+    runtime.send('m3', 'third')
+    await vi.waitFor(() => expect(gates).toHaveLength(3))
+    gates[2](null)
+    await vi.waitFor(() => expect(cli().texts).toHaveLength(3))
+    await runtime.interrupt()
+    cli().send(init)
+    await vi.waitFor(() => expect(stops()).toBe(5))
+    await runtime.close()
+  })
+
+  it('a stop while it is decided whether the turn goes back ends that, or else drops the message that waits', async () => {
+    for (const [back, texts] of [['Call end_turn.', ['first', 'second']], [null, ['first']]] as const) {
+      let decide = (_: string | null) => {}
+      const { runtime, cli, events } = started({
+        worker: { onPrompt: () => null, endTurn: async () => { throw new Error('unused') }, report: () => {}, onTurnEnding: () => new Promise<string | null>((r) => { decide = r }) as never },
+      })
+      runtime.send('m1', 'first')
+      await flush()
+      cli().send(fixture('two-turns.jsonl').find((message) => message.type === 'result'))
+      await flush()
+      runtime.send('m2', 'second')
+      await runtime.interrupt()
+      decide(back)
+      await vi.waitFor(() => expect(cli().texts).toEqual(texts))
+      await flush()
+      expect(events.flatMap((e) => (e.kind === 'turn_end' ? [e.reason] : []))).toEqual(back ? ['success'] : ['success', 'interrupted'])
+      await runtime.close()
+    }
   })
 
   it('a message sent while it is decided whether the turn goes back waits behind that', async () => {

@@ -763,12 +763,17 @@ describe('a question left waiting on the main task', () => {
   })
 })
 
-it('a row of an older version that was no close is not written into the main task as one', async () => {
+it('a row of an older version that was not written yet still is, as what it was, with its points', async () => {
   const w = world()
   await w.last()
-  const before = w.notes(w.parent).length
-  new HandBackStore(w.file, 0).add({ ...w.rows()[0], id: 'old', trigger: 'update', lastStep: false, state: 'orphaned', journaledAt: null }, w.state.now)
+  for (const [id, trigger] of [['older-update', 'update'], ['older-failed', 'failed']] as const) {
+    new HandBackStore(w.file, 0).add({ ...w.rows()[0], id, trigger, lastStep: false, state: 'acked', journaledAt: null, result: 'Looking.', items: [{ kind: 'open_point', text: 'Two links are left.', ref: 'doc' }] }, w.state.now)
+  }
   w.restart()
   await w.check()
-  expect(w.notes(w.parent)).toHaveLength(before)
+  await w.check()
+  expect(w.notes(w.parent).slice(1)).toEqual([
+    expect.stringMatching(/: Looking\. \[hand-back older-update\]\n- open_point: Two links are left\. \(doc\)$/),
+    expect.stringMatching(/: failed: Looking\. \[hand-back older-failed\]\n- open_point/),
+  ])
 })

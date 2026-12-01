@@ -174,6 +174,12 @@ describe('a read for a prompt', () => {
     known.state.down = true
     expect(await known.reads.forPrompt('m')).toMatchObject({ text: STEPS_UNREAD })
   })
+  it('a session that may have forgotten unseen gets all of it every time', async () => {
+    const w = world()
+    await w.reads.forPrompt('m', true)
+    const again = (await w.reads.forPrompt('m', true))!
+    expect([again.same, again.text.includes('Looking.')]).toEqual([false, true])
+  })
   it('nor does it say nothing changed, when the list went with it', async () => {
     const w = world()
     await w.reads.forPrompt('m')
@@ -188,10 +194,12 @@ describe('a read for a prompt', () => {
   })
   it('only a task that is not there is remembered as gone: a refusal that passes is not', async () => {
     const cache = new Map()
-    for (const status of [429, 401, 503]) {
-      await expect(ancestors({ get: async () => { throw Object.assign(new Error('no'), { status }) } } as never, [row('s', 'up')], cache)).rejects.toThrow('no')
-    }
+    const refuses = (status: number) => ancestors({ get: async () => { throw Object.assign(new Error('no'), { status }) } } as never, [row('s', 'up')], cache)
+    for (const status of [429, 401]) expect(await refuses(status)).toEqual([])
+    await expect(refuses(503)).rejects.toThrow('no')
     expect(cache.size).toBe(0)
+    await refuses(404)
+    expect(cache.get('up')).toBeNull()
   })
   it('what is forgotten while a read runs does not count as read', async () => {
     const w = world()
@@ -363,6 +371,18 @@ describe('the news of the steps', () => {
 })
 
 describe('the lines of reads', () => {
+  it('of a chat of months keep to a size: the newest stay', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cockpit-steps-reads-'))
+    const store = new StepsReadStore(dir)
+    const lines = ['x'.repeat(50_000)]
+    for (let i = 0; i < 60; i++) store.add('s1', `m${i}`, { at: i, count: 1, same: false, lines })
+    const big = statSync(join(dir, 's1.jsonl')).size
+    for (let i = 60; i < 160; i++) store.add('s1', `m${i}`, { at: i, count: 1, same: false, lines: [] })
+    expect(statSync(join(dir, 's1.jsonl')).size).toBeLessThan(big)
+    const shown = (id: string) => store.insert('s1', [{ kind: 'user_message', id, text: '', queued: false }]).length === 2
+    expect([shown('m0'), shown('m159')]).toEqual([false, true])
+    rmSync(dir, { recursive: true })
+  })
   const line = { at: NOW, count: 4, same: false, lines: ['- a'] }
   const events = ['m1', 'm2'].map((id) => ({ kind: 'user_message', id, text: id, queued: false })) as never
   it('a line a crash cut off or of another shape takes none of the others with it; the file is the owner\'s alone', () => {

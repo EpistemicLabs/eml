@@ -44,8 +44,8 @@ export interface StepReadsDeps {
 }
 
 export interface StepReads {
-  /** Read for a prompt the session is given now; null: its task has no steps. Never rejects. */
-  forPrompt(sessionId: string): Promise<StepsRead | null>
+  /** Read for a prompt the session is given now; null: its task has no steps. `whole`: all of it, also when nothing changed. Never rejects. */
+  forPrompt(sessionId: string, whole?: boolean): Promise<StepsRead | null>
   /** The session's conversation no longer holds what it read (compacted, stopped, failed). */
   forget(sessionId: string): void
   /** The whole tree of the session's task, from the root. */
@@ -66,6 +66,10 @@ export const refused = (err: unknown): boolean => {
   return typeof status === 'number' && status >= 400 && status < 500
 }
 
+/** A closed list, newest first, reaches back as far as a closed step shows. */
+export const reachesBack = (rows: readonly TreeRow[], limit: number, now: number): boolean =>
+  rows.length < limit || now - Date.parse(rows.at(-1)?.updated_at ?? '') > CLOSED_SHOWN_MS
+
 /** Every open task of the space, and those closed lately. */
 export async function treeRows(brain: Brain, now: number): Promise<TreeRow[]> {
   const list = async (status: string): Promise<TreeRow[]> => {
@@ -77,7 +81,7 @@ export async function treeRows(brain: Brain, now: number): Promise<TreeRow[]> {
       for (let offset = 0; ; offset += limit) {
         const found = (await brain.get('/list', { ...query, ...extra, offset: String(offset) }) as { engrams?: TreeRow[] }).engrams ?? []
         rows.push(...found)
-        if (found.length < limit || (closed && now - Date.parse(found.at(-1)?.updated_at ?? '') > CLOSED_SHOWN_MS)) return rows
+        if (closed ? reachesBack(found, limit, now) : found.length < limit) return rows
       }
     }
     // A server from before latest_result refuses it: the newest note is the result when it is a handoff.
@@ -101,9 +105,14 @@ export async function ancestors(brain: Brain, rows: readonly TreeRow[], cache = 
       const known = listed.get(id) ?? cache.get(id)
       if (known !== undefined) return known
       const task = await (brain.get(`/engram/${encodeURIComponent(id)}`, { with_relations: 'true' }) as Promise<TaskRelations & TreeRow>)
-        .catch((err: unknown) => { if ((err as { status?: unknown }).status !== 404) throw err; return null })
+                .catch((err: unknown) => { if (!refused(err)) throw err; return err as { status: number } })
+      // Only a task that is not there stays gone; another refusal may pass.
+      if (!('id' in task)) {
+        if (task.status === 404) cache.set(id, null)
+        return null
+      }
       // It is not shown itself: only its place in the tree is needed.
-      const link = task && { id: task.id, title: task.title, status: task.status, parent_id: parentOf(task), updated_at: '' }
+      const link = { id: task.id, title: task.title, status: task.status, parent_id: parentOf(task), updated_at: '' }
       cache.set(id, link)
       return link
     }))).filter((t) => t !== null)
@@ -130,7 +139,7 @@ export function createStepReads(deps: StepReadsDeps): StepReads {
   }
 
   return {
-    async forPrompt(sessionId) {
+    async forPrompt(sessionId, whole = false) {
       const on = deps.taskOf(sessionId)
       if (!on) return null
       const at = deps.now()
@@ -150,7 +159,7 @@ export function createStepReads(deps: StepReadsDeps): StepReads {
         const lines = stepLines(steps, deps.zoned)
         const print = fingerprintOf(steps)
         const held = (forgotten.get(sessionId) ?? 0) === generation
-        const same = held && before?.taskId === on.taskId && before.print === print
+        const same = !whole && held && before?.taskId === on.taskId && before.print === print
         if (!same && held) last.set(sessionId, { taskId: on.taskId, print, at, lines })
         return { text: same ? stepsSame(deps.zoned(new Date(before!.at).toISOString())) : stepsChanged(lines), count: steps.length, lines, same, at }
       } catch (err) {

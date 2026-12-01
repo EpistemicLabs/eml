@@ -183,7 +183,7 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
   const check: HandBacks['check'] = async (space, brain) => {
     const began = deps.now()
     // A main task that closed or changed hands since, and a line that could not be written.
-    for (const row of store.rows().filter((r) => r.spaceId === space.id && r.trigger === 'closed' && (isUnread(r) || !r.journaledAt))) {
+    for (const row of store.rows().filter((r) => r.spaceId === space.id && (isUnread(r) || !r.journaledAt))) {
       try {
         if (!row.journaledAt) await journal(brain, row)
         if (isUnread(row) && !deliverable(space, await get(brain, row.parentId))) {

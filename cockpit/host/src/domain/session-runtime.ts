@@ -357,6 +357,8 @@ export interface SessionRuntimeFactory {
    * app-server runs them only once they are trusted). Absent: the hooks say it (Claude Code).
    */
   readonly reportsTurns?: boolean
+  /** It does not report every compaction or cleared conversation: what a session read before may be gone, unseen. */
+  readonly forgetsUnseen?: boolean
   start(request: SessionRuntimeStart): SessionRuntime
   /** The session's stored conversation as events, oldest first, ending with `history_end`. */
   history(session: SessionRef): Promise<RuntimeEvent[]>

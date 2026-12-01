@@ -123,7 +123,7 @@ describe('the store', () => {
     writeFileSync(file, before)
     for (let i = 0; i < 2; i++) {
       expect(new HandBackStore(file, NOW + i).rows().map((r) => [r.id, r.state, r.journaledAt !== null])).toEqual([
-        ['unread', 'acked', true], ['shown', 'acked', true], ['given', 'acked', true], ['done', 'acked', false], ['last', 'pending', false], ['last-given', 'delivered', false],
+        ['unread', 'acked', false], ['shown', 'acked', false], ['given', 'acked', false], ['done', 'acked', false], ['last', 'pending', false], ['last-given', 'delivered', false],
       ])
     }
     expect(readdirSync(dir).sort()).toEqual(['hand-backs.json', 'hand-backs.json.before-steps'])

@@ -211,6 +211,8 @@ interface ChatEntry {
   liftNote?: string | null
   /** Its runtime reports its turns (SessionRuntimeFactory.reportsTurns): the bridge says working and done, not its hooks. */
   ownTurns?: boolean
+  /** What it read before may be gone from its conversation, unseen (SessionRuntimeFactory.forgetsUnseen). */
+  forgetsUnseen?: boolean
 }
 
 export interface ChatContext {
@@ -238,7 +240,7 @@ export interface ChatContext {
   }
   /** Where the steps of the session's task stand, read for each prompt it is given (application/step-reads.ts). */
   stepReads: {
-    forPrompt(sessionId: string): Promise<StepsRead | null>
+    forPrompt(sessionId: string, whole: boolean): Promise<StepsRead | null>
     forget(sessionId: string): void
     tree(sessionId: string): Promise<{ text: string; isError: boolean }>
   }
@@ -1031,6 +1033,7 @@ export class ChatBridge {
     }
     const stored = this.ctx.ledger.get(sessionId)
     entry.ownTurns = runtimes.reportsTurns === true
+    entry.forgetsUnseen = runtimes.forgetsUnseen === true
     this.emit(entry, { kind: 'process', state: 'starting' })
     entry.runtime = runtimes.start({
       sessionId, resume, conversationId: providerSessionId, mode: stored?.chatMode ?? null, model: stored?.chatModel ?? null, effort: stored?.chatEffort ?? null,
@@ -1083,6 +1086,8 @@ export class ChatBridge {
     return {
       onPrompt: (text) => {
         const prompt = takePrompt(entry.prompts, text)
+        // Between two messages it may have looked at rest: a host that stops now takes this one up again.
+        if (prompt) this.ctx.ledger.setTurnInFlight(entry.sessionId, true)
         const stored = this.ctx.ledger.get(entry.sessionId)
         // A greeted session was already told to name itself once the user's reply shows the topic; a session with a
         // task is called by its task, which its task context asks it to name.
@@ -1095,7 +1100,7 @@ export class ChatBridge {
         const added = [ceiling, lifted, name].filter(Boolean).join('\n\n') || null
         // Where the steps of its task stand goes with whatever it is asked, so it never answers from an old picture.
         if (!(prompt ? prompt.reads : !entry.aboutStop) || !this.ctx.ledger.get(entry.sessionId)?.taskId) return added
-        return this.ctx.stepReads.forPrompt(entry.sessionId).then((read) => {
+        return this.ctx.stepReads.forPrompt(entry.sessionId, entry.forgetsUnseen === true).then((read) => {
           if (!read) return added
           if (prompt) this.showRead(entry, prompt.id, read)
           return [added, read.text].filter(Boolean).join('\n\n')
