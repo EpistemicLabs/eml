@@ -42,7 +42,7 @@ export function useTaskView(): { view: TaskView; picks: number } {
   return useSyncExternalStore(subscribe, () => state);
 }
 
-// A task to open in the board's panel from elsewhere (⌘K on a closed task, the tasks card's Show done): the board
+// A task to open in the board's panel from elsewhere (⌘K on a closed task, the tasks card's closed tasks and tasks without a session): the board
 // takes it once it has loaded. `task`: the task itself, for a closed one older than the board's own lists.
 let panelRequest: string | null = null;
 let panelTask: BoardTask | null = null;

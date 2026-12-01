@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { AllSession } from '@/components/sidebar/allSessions';
 import type { Board, BoardTask } from '@/lib/task-board';
 
-import { buildTaskTree, deskTaskProjects, moreOpenTasks, taskChips, taskState, type TaskLike, type TreeInput, type TreeNode } from './taskTree';
+import { buildTaskTree, countTasks, deskTaskProjects, isDoneBranch, moreOpenTasks, taskChips, taskState, type TaskLike, type TreeInput, type TreeNode } from './taskTree';
 
 const task = (id: string, patch: Partial<BoardTask> = {}): BoardTask => ({
   id, spaceId: 'main', spaceName: 'Main', project: 'ui', title: id, status: 'active', parentId: null, originId: null, rel: null,
@@ -61,30 +61,44 @@ describe('the tasks card tree', () => {
     expect(sections[0].nodes[0].key).not.toBe(sections[1].nodes[0].key);
   });
 
-  it('lists a task\'s sessions, only the desk\'s ones when asked, and marks the active pane\'s one', () => {
+  it('lists a task\'s sessions, open on the desk or not, and marks the active pane\'s one', () => {
     const many = [task('root', { sessionIds: ['a', 'b'] })];
     const two = [session('a', { taskId: 'root' }), session('b', { taskId: 'root' })];
     const all = buildTaskTree(input({ board: board(many), sessions: two, desk: desk('a'), activeSessionId: 'a' }));
     expect(all[0].nodes[0].sessions.map((s) => [s.id, s.open, s.current])).toEqual([['a', true, true], ['b', false, false]]);
-    const onlyOpen = buildTaskTree(input({ board: board(many), sessions: two, desk: desk('a'), allTasks: false }));
-    expect(onlyOpen[0].nodes[0].sessions.map((s) => s.id)).toEqual(['a']);
+    const off = buildTaskTree(input({ board: board(many), sessions: two, desk: desk('a'), allTasks: false }));
+    expect(off[0].nodes[0].sessions.map((s) => [s.id, s.open])).toEqual([['a', true], ['b', false]]);
   });
 
-  it('with only the desk\'s sessions, keeps just the branches that lead to one', () => {
+  it('shows the whole tree of what is open on the desk, with the branches that have nothing open there', () => {
     const [ui] = buildTaskTree(input({ board: board(tasks), sessions, desk: desk('s-owner'), allTasks: false }));
-    expect(titles(ui.nodes)).toEqual([['root', ['owner']]]);
-    expect(ui.nodes[0].sessions).toEqual([]);
+    expect(titles(ui.nodes)).toEqual([['root', ['owner', ['loop', ['step']]]]]);
+    expect(ui.nodes[0].sessions.map((l) => [l.id, l.open])).toEqual([['s-root', false]]);
   });
 
-  it('hides done tasks unless asked, but keeps one that holds a desk session', () => {
-    const withDone = [
+  it('keeps done tasks in the tree, the board\'s closed ones too, and folds only branches done to the last with nothing open on the desk', () => {
+    const tree = [
       task('root', { sessionIds: ['s-root'] }),
-      task('old', { parentId: 'root', status: 'resolved', turn: 'done' }),
       task('finished', { parentId: 'root', status: 'resolved', turn: 'done', sessionIds: ['s-fin'] }),
+      task('half', { parentId: 'root', status: 'resolved', turn: 'done' }),
+      task('open-below', { parentId: 'half' }),
     ];
+    const closed = [{ id: 'old', spaceId: 'main', spaceName: 'Main', project: 'ui', title: 'old', status: 'resolved', closedAt: null, parentId: 'root', originId: null, sessionIds: [] }] as unknown as Board['closed'];
     const s = [session('s-root', { taskId: 'root' }), session('s-fin', { taskId: 'finished' })];
-    expect(titles(buildTaskTree(input({ board: board(withDone), sessions: s, desk: desk('s-root', 's-fin') }))[0].nodes)).toEqual([['root', ['finished']]]);
-    expect(titles(buildTaskTree(input({ board: board(withDone), sessions: s, desk: desk('s-root'), showDone: true }))[0].nodes)).toEqual([['root', ['old', 'finished']]]);
+    const [ui] = buildTaskTree(input({ board: { ...board(tree)!, closed }, sessions: s, desk: desk('s-root', 's-fin'), allTasks: false }));
+    expect(ui.nodes[0].children.map((n) => [n.id, isDoneBranch(n)]).sort()).toEqual([['finished', false], ['half', false], ['old', true]]);
+    expect(countTasks(ui.nodes)).toEqual({ total: 5, done: 3 });
+  });
+
+  it('orders a tree like a Related block: open first, the person\'s turn before the agent\'s', () => {
+    const tree = [
+      task('root', { sessionIds: ['s-root'] }),
+      task('closed', { parentId: 'root', status: 'resolved', turn: 'done' }),
+      task('working', { parentId: 'root', turn: 'agent_working' }),
+      task('mine', { parentId: 'root', turn: 'review' }),
+    ];
+    const [ui] = buildTaskTree(input({ board: board(tree), sessions: [session('s-root', { taskId: 'root' })], desk: desk('s-root'), allTasks: false }));
+    expect(ui.nodes[0].children.map((n) => n.id)).toEqual(['mine', 'working', 'closed']);
   });
 
   it('reaches a closed origin the board only has as lineage', () => {
@@ -256,6 +270,17 @@ describe('Show done in the tasks card tree', () => {
     const tasksOfUi = sections[1];
     expect(tasksOfUi).toMatchObject({ key: 't:main/ui', project: { spaceId: 'main', id: 'ui' } });
     expect(titles(tasksOfUi.nodes)).toEqual(['old']);
+  });
+
+  it('loads the closed tasks of a project whose desk session\'s task is closed', () => {
+    const closed = [{ id: 'old', spaceId: 'main', project: 'ui' }] as unknown as Board['closed'];
+    expect(deskTaskProjects({ board: { ...board([])!, closed }, sessions: [session('a', { taskId: 'old' })], desk: desk('a'), projects: [] })).toEqual([{ spaceId: 'main', project: 'ui' }]);
+  });
+
+  it('marks a step whose parent is closed as the viewer\'s turn, and nothing that only lacks an agent', () => {
+    const tree = [task('root', { sessionIds: ['s'], status: 'resolved', turn: 'done' }), task('step', { parentId: 'root', group: 'parent' }), task('stopped', { parentId: 'root', turn: 'needs_you', group: 'nobody', place: 'nobody' })];
+    const [ui] = buildTaskTree(input({ board: board(tree), sessions: [session('s', { taskId: 'root' })], desk: desk('s') }));
+    expect(ui.nodes[0].children.map((n) => [n.id, n.needsYou]).sort()).toEqual([['step', true], ['stopped', false]]);
   });
 
   it('names the brain projects of the desk\'s sessions, from their task or their cockpit project', () => {

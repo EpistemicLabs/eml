@@ -10,7 +10,6 @@ const live = vi.hoisted(() => ({
   turns: {} as Record<string, unknown>,
   opened: [] as unknown[],
   posts: [] as Array<{ url: string; body: Record<string, unknown> }>,
-  startStatus: 202,
   started: [] as unknown[],
   closedAsks: [] as string[],
   told: [] as string[],
@@ -42,6 +41,8 @@ vi.mock('@/components/command-palette/openTask', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   tellOnDesk: (text: string) => { live.told.push(text); },
 }));
+
+import { setTasksCardPlace } from '@/stores/useTasksCardStore';
 
 import { TasksCard } from './TasksCard';
 
@@ -75,7 +76,6 @@ beforeEach(() => {
   live.closedAsks = [];
   live.told = [];
   live.panels = [];
-  live.startStatus = 202;
   live.sessions = [
     { id: 's-root', spaceId: 'main', projectId: 'p-ui', summary: 'Session review', taskId: 'session-review-ui' },
     { id: 's-a', spaceId: 'main', projectId: 'p-ui', summary: 'Board v3', taskId: 'task-board-mock' },
@@ -90,9 +90,10 @@ beforeEach(() => {
       const tasks = [{ id: 'old-research', spaceId: 'main', spaceName: 'Main', project: 'ui', title: 'old-research', status: 'resolved', closedAt: '2026-11-20T00:00:00Z', parentId: null, originId: null, sessionIds: [] }];
       return new Response(JSON.stringify({ tasks, more: limit < 40 }), { status: 200 });
     }
-    if (url.endsWith('/start')) { live.posts.push({ url, body: JSON.parse(String(init?.body)) }); return new Response(JSON.stringify({ sessionId: 's-x' }), { status: live.startStatus }); }
+    if (url.endsWith('/start')) { live.posts.push({ url, body: JSON.parse(String(init?.body)) }); return new Response(JSON.stringify({ sessionId: 's-x' }), { status: 202 }); }
     return new Response('{}', { status: 404 });
   }));
+  setTasksCardPlace('left');
   try { localStorage.clear(); } catch { /* no storage */ }
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -126,7 +127,7 @@ describe('the tasks card', () => {
     expect(dot?.className).not.toContain('animate-live');
   });
 
-  it('shows a task\'s wait and its wake-up as chips under its name, and says them in the row\'s name', async () => {
+  it('says a task\'s wait and its wake-up in the row\'s name and tooltip, and shows no text under it', async () => {
     const soon = new Date(Date.now() + 2 * 60 * 60_000).toISOString();
     vi.mocked(fetch).mockImplementation(async (url) => {
       if (url === '/api/v1/tasks/board') {
@@ -138,11 +139,11 @@ describe('the tasks card', () => {
     renderCard();
     await screen.findByRole('tree', { name: 'EML UI/UX' });
     const r = await waitFor(() => { const found = row(/^Session review ui, Needs you, Your move, Atlas checks back /); expect(found).toBeTruthy(); return found; });
-    expect(r.textContent).toContain('Your move');
-    expect(r.textContent).toMatch(/Atlas · (tomorrow )?\d\d:\d\d/);
+    expect(r.textContent).not.toContain('Your move');
+    expect(r.querySelector('[title]')!.getAttribute('title')).toContain('Needs you · Your move · Atlas checks back');
   });
 
-  it('shows on which step a task waits as a line under its name, and says it in the row\'s name', async () => {
+  it('says on which step a task waits in the row\'s name, without a line under it', async () => {
     const steps = { covered: true, open: [{ id: 'x', name: 'Build it', how: 'working', who: 'atlas' }] };
     vi.mocked(fetch).mockImplementation(async (url) => {
       if (url !== '/api/v1/tasks/board') return new Response('{}', { status: 404 });
@@ -151,7 +152,7 @@ describe('the tasks card', () => {
     });
     renderCard();
     const r = await waitFor(() => { const found = row(/^Session review ui, Waiting on its steps, Waiting on step “Build it” · Atlas working/); expect(found).toBeTruthy(); return found; });
-    expect(r.textContent).toContain('Waiting on step “Build it” · Atlas working');
+    expect(r.textContent).not.toContain('Waiting on step');
   });
 
   it('shows the desk\'s project with its task tree, the active pane\'s row marked', async () => {
@@ -160,27 +161,98 @@ describe('the tasks card', () => {
     expect(row(/^Media viewer, Parked/).className).toContain('before:border-dashed');
     expect(row(/^Task board mock, Agent working/).getAttribute('aria-expanded')).toBe('true');
     expect(row(/^Board v3, session$/)).toBeTruthy();
-    expect(row(/^Session review ui, Needs you/).querySelector('[data-on-desk]')!.className).toContain('text-foreground');
-    expect(row(/^Board v3, session$/).querySelector('[data-on-desk]')!.className).toContain('text-muted-foreground');
-    expect(row(/^Media viewer, Parked/).querySelector('[data-on-desk]')!.className).toContain('text-muted-foreground');
+    expect(row(/^Session review ui, Needs you/).querySelector('[data-tree-row]')!.textContent).toBe('Session review ui1');
+    expect(row(/^Media viewer, Parked/).querySelector('[data-tree-row]')!.textContent).toBe('Media viewer');
     expect(row(/^Session review ui, Needs you, session open on this desk/)).toBeTruthy();
   });
 
-  it('focuses or opens a session on click, and starts one on a task without a session', async () => {
+  it('opens a session on click; a task without one opens its panel and starts nothing', async () => {
     await renderAll();
     fireEvent.click(row(/^Board v4/).querySelector('[data-tree-row]')!);
     expect(live.opened).toEqual([[null, { surface: 'session', projectId: 'p-ui', sessionId: 's-b' }]]);
     fireEvent.click(row(/^Media viewer/).querySelector('[data-tree-row]')!);
-    await waitFor(() => expect(live.posts).toHaveLength(1));
-    expect(live.posts[0]).toMatchObject({ url: '/api/v1/tasks/media-viewer/start', body: { spaceId: 'main', projectId: 'bp-ui', deskId: 'desk-1' } });
+    expect(live.panels).toEqual([['panel', 'media-viewer', undefined], ['view', 'tasks']]);
+    expect(live.posts).toEqual([]);
     expect(live.started).toEqual([]);
   });
 
-  it('falls back to a terminal pane on the task when the host cannot start it', async () => {
-    live.startStatus = 404;
+  it('collapses to a rail: a dot per open session, then one per other task that needs you, each opening its task', async () => {
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      if (url !== '/api/v1/tasks/board') return new Response('{}', { status: 404 });
+      const b = board();
+      return new Response(JSON.stringify({ ...b, tasks: b.tasks.map((t) => (t.id === 'task-board-mock' ? { ...t, turn: 'review' } : t)) }), { status: 200 });
+    });
+    renderCard();
+    await screen.findByRole('tree', { name: 'EML UI/UX' });
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse the tasks card' }));
+    expect(screen.queryByRole('tree')).toBeNull();
+    const rail = screen.getByRole('complementary', { name: 'Tasks on Desk 1' });
+    expect(rail.className).toContain('h-full');
+    expect([...rail.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Open the tasks card', 'Session review ui, Needs you, pane 1', 'Task board mock, Review']);
+    fireEvent.click(screen.getByRole('button', { name: 'Task board mock, Review' }));
+    expect(live.opened).toEqual([[null, { surface: 'session', projectId: 'p-ui', sessionId: 's-a' }]]);
+    fireEvent.click(screen.getByRole('button', { name: 'Open the tasks card' }));
+    expect(await screen.findByRole('tree', { name: 'EML UI/UX' })).toBeTruthy();
+  });
+
+  it('folds done branches to one line that opens', async () => {
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      if (url !== '/api/v1/tasks/board') return new Response('{}', { status: 404 });
+      const b = board();
+      return new Response(JSON.stringify({ ...b, tasks: [...b.tasks, task('old-step', { parentId: 'session-review-ui', status: 'resolved', turn: 'done' })] }), { status: 200 });
+    });
+    renderCard();
+    await screen.findByRole('tree', { name: 'EML UI/UX' });
+    expect(screen.getByText('1 of 4 done')).toBeTruthy();
+    expect(screen.queryByText('Old step')).toBeNull();
+    fireEvent.click(row(/^1 done, show/).querySelector('[data-tree-row]')!);
+    expect(screen.getByText('Old step')).toBeTruthy();
+    expect(row(/^1 done, hide/)).toBeTruthy();
+  });
+
+  it('gives several open sessions of a task rows of their own with their panes; folded, the task shows the active one', async () => {
+    live.desk = { ...live.desk, activePaneId: 'p3', panes: [...live.desk.panes, { id: 'p2', projectId: 'p-ui', sessionId: 's-a', paneView: 'chat' }, { id: 'p3', projectId: 'p-ui', sessionId: 's-b', paneView: 'chat' }] };
+    renderCard();
+    await screen.findByRole('tree', { name: 'EML UI/UX' });
+    expect(row(/^Board v3, session open on this desk in pane 2/).textContent).toBe('Board v32');
+    expect(row(/^Board v4, session open on this desk in pane 3/).getAttribute('aria-selected')).toBe('true');
+    expect(row(/^Task board mock/).getAttribute('aria-selected')).toBe('false');
+    fireEvent.click(row(/^Task board mock/).querySelector('[data-tree-toggle]')!);
+    expect(row(/^Task board mock, Agent working, session open on this desk in pane 3/).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('opens a task\'s newest session, and its panel when its only session was put away', async () => {
+    live.sessions = [live.sessions[0], { id: 's-a', spaceId: 'main', projectId: 'p-ui', summary: 'Old', taskId: 'task-board-mock', lastActivity: '2026-11-01' }, { id: 's-b', spaceId: 'main', projectId: 'p-ui', summary: 'New', taskId: 'task-board-mock', lastActivity: '2026-11-02' }];
+    renderCard();
+    await screen.findByRole('tree', { name: 'EML UI/UX' });
+    fireEvent.click(row(/^Task board mock/).querySelector('[data-tree-row]')!);
+    expect(live.opened).toEqual([[null, { surface: 'session', projectId: 'p-ui', sessionId: 's-b' }]]);
+    cleanup();
+    live.sessions = [live.sessions[0], { id: 's-a', spaceId: 'main', projectId: 'p-ui', summary: 'Old', taskId: 'task-board-mock', archivedAt: '2026-11-03' }];
+    renderCard();
+    await screen.findByRole('tree', { name: 'EML UI/UX' });
+    fireEvent.click(screen.getByRole('switch', { name: 'Show done' }));
+    fireEvent.click(row(/^Task board mock/).querySelector('[data-tree-row]')!);
+    expect(live.opened).toHaveLength(1);
+    expect(live.panels).toEqual([['panel', 'task-board-mock', undefined], ['view', 'tasks']]);
+  });
+
+  it('moves the focus between the collapse and the open button when one is pressed', async () => {
+    renderCard();
+    await screen.findByRole('tree', { name: 'EML UI/UX' });
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse the tasks card' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open the tasks card' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open the tasks card' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Collapse the tasks card' }));
+  });
+
+  it('keeps a fold arrow\'s place while it is hidden, and shows it on a folded row', async () => {
     await renderAll();
-    fireEvent.click(row(/^Media viewer/).querySelector('[data-tree-row]')!);
-    await waitFor(() => expect(live.started).toEqual([expect.objectContaining({ taskId: 'media-viewer', projectId: 'bp-ui', deskId: 'desk-1', fromSessionId: null })]));
+    const arrow = () => row(/^Task board mock/).querySelector('[data-tree-toggle]')!;
+    expect(arrow().className).toMatch(/(^| )flex( |$)/);
+    expect(arrow().className).toContain('opacity-0');
+    fireEvent.click(arrow());
+    expect(arrow().className).not.toContain('opacity-0');
   });
 
   it('folds a branch and remembers it for the desk', async () => {
@@ -194,16 +266,22 @@ describe('the tasks card', () => {
     expect(row(/^Task board mock/).getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('shows only the desk\'s trees until All tasks is on, then every open task and no more-link', async () => {
+  it('shows the whole trees of the desk, and with All tasks every other open tree and no more-link', async () => {
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      if (url !== '/api/v1/tasks/board') return new Response('{}', { status: 404 });
+      const b = board();
+      return new Response(JSON.stringify({ ...b, tasks: [...b.tasks, task('lone')] }), { status: 200 });
+    });
     renderCard();
     await screen.findByRole('tree', { name: 'EML UI/UX' });
+    expect(row(/^Media viewer, Parked/)).toBeTruthy();
     expect(screen.queryByText('Board v3')).toBeNull();
-    expect(screen.getByRole('button', { name: '2 more open tasks in EML UI/UX' })).toBeTruthy();
+    expect(screen.queryByText('lone')).toBeNull();
+    expect(screen.getByRole('button', { name: '1 more open task in EML UI/UX' })).toBeTruthy();
     fireEvent.click(screen.getByRole('switch', { name: 'All tasks' }));
     expect(screen.getByText('Board v3')).toBeTruthy();
-    expect(row(/^Media viewer, Parked/)).toBeTruthy();
+    expect(screen.getByText('lone')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /more open task/ })).toBeNull();
-    expect(screen.queryByRole('switch', { name: 'All sessions' })).toBeNull();
   });
 
   it('keeps Show done and All tasks per desk', async () => {

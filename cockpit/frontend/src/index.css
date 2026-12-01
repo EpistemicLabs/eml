@@ -253,7 +253,7 @@ html.dark {
   --text-field-touch: 16px;
   /* area: tasks card */
   /* The tasks card next to the sidebar: the task trees of the sessions on the desk. */
-  --size-tasks-card: 15rem;
+  --size-tasks-card: 18rem;
   /* A tree row's children sit this far in; the connector's elbow meets the middle of a one-line row. */
   --tree-indent: 0.875rem;
   /* The connector's arm runs to just before the row's dot; the fold arrow sits at the row's end. */

@@ -93,7 +93,7 @@ export type TreeLine = 'solid' | 'dashed';
  * the row is the control).
  */
 export function TreeItem({
-  content, label, expanded, foldable = true, onToggle, onSelect, selected = false, line, children,
+  content, label, expanded, foldable = true, quietToggle = false, onToggle, onSelect, selected = false, line, children,
 }: {
   content: ReactNode;
   /** The row's accessible name when its content says more than the name (an icon's title, say). */
@@ -101,6 +101,8 @@ export function TreeItem({
   expanded?: boolean;
   /** False: the children always show and the row has no fold arrow. */
   foldable?: boolean;
+  /** The fold arrow shows only while the row is pointed at or focused, when it is folded, and on a touch screen. */
+  quietToggle?: boolean;
   onToggle?: () => void;
   onSelect?: () => void;
   selected?: boolean;
@@ -134,7 +136,7 @@ export function TreeItem({
         onClick={onSelect}
         className={cn(
           // The picked row has a fill and a heavier title (Lasse: no bar). The transparent edge keeps the rows aligned.
-          'flex min-h-(--target-min) min-w-0 cursor-pointer items-center gap-1 rounded-md border-l-2 border-transparent pr-1 pl-1 text-ui text-foreground hover:bg-muted',
+          'group/row relative flex min-h-(--target-min) min-w-0 cursor-pointer items-center gap-1 rounded-md border-l-2 border-transparent pr-1 pl-1 text-ui text-foreground hover:bg-muted',
           selected && 'bg-muted font-semibold',
         )}
       >
@@ -144,7 +146,12 @@ export function TreeItem({
             data-tree-toggle
             aria-hidden
             onClick={(e) => { e.stopPropagation(); onToggle?.(); }}
-            className="flex size-(--target-min) flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+            className={cn(
+              'flex size-(--target-min) flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground',
+              // Over the title's end, left of a caption, so the row never moves under the pointer.
+              quietToggle && 'absolute top-0 right-7 bg-muted',
+              quietToggle && expanded && 'opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100 [:focus-visible>[data-tree-row]>&]:opacity-100',
+            )}
           >
             <ChevronRight className={cn('size-3 transition-transform duration-(--duration-fast)', expanded && 'rotate-90')} />
           </span>

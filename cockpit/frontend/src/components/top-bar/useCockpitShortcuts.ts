@@ -1,6 +1,6 @@
 // The app-wide shortcuts that are not the desks' (DeskTabBar) or ⌘K's (CommandPalette):
 // ⌘. opens the Inbox and ⌘, Settings, both in the capture phase so a focused terminal cannot
-// swallow them, and ⌘T shows or hides the tasks card in an installed app (a browser tab keeps ⌘T);
+// swallow them, and ⌘T collapses or opens the tasks card in an installed app (a browser tab keeps ⌘T);
 // G then I / N / P picks a task view, G then T toggles the tasks card and ? opens the shortcut
 // sheet, all only when nobody types (inputs, a terminal's hidden textarea, editable text).
 import { useEffect } from 'react';
