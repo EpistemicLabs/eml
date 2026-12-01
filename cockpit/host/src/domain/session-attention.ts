@@ -107,3 +107,7 @@ export function attentionShown<A extends { kind: WorkerStatus; at: string }>(
   if (!needsAnswer(attention.kind)) return attention
   return task.sessions.has(facts.sessionId) ? attention : null
 }
+
+/** When a session asked what it asks now, a question or a step of the user's; null: it asks nothing. A flag the chat set by itself has no reason. */
+export const askedAt = (attention: { kind: string; reason: string | null; at: string } | null): string | null =>
+  attention && attention.reason !== null && (attention.kind === 'question' || attention.kind === 'review') ? attention.at : null

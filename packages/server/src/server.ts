@@ -398,6 +398,7 @@ const ALLOWED_LIST_PARAMS = new Set([
   'with_parent', // v0.22: each task with its parent's id (part_of), for the cockpit's Tasks view
   'with_origin', // each task with the task it was spun off from (derived_from), for the cockpit's task trees
   'with_latest_note', // v0.22: each task with its newest journal note (text, at), for the cockpit's status line
+  'with_latest_result', // each task with its newest handoff that has a Result (text, at): what its last turn left, whatever was noted since
 ])
 
 const ALLOWED_PROJECT_ENGRAMS_PARAMS = new Set([

@@ -155,6 +155,20 @@ describe('session task', () => {
     expect(ledger.get(id(14))!.taskAuto).toBeUndefined()
   })
 
+  it('tells a main task\'s chat session that its steps are read for it, and one in a terminal to read them itself', async () => {
+    const brain = fakeBrain()
+    brain.tasks.set('main', { id: 'main', title: 'shop', content: 'x', status: 'active', properties: {}, relations: [{ relation: 'part_of', source_id: 'step', target_id: 'main' }] })
+    brain.tasks.set('step', { id: 'step', title: 'links', content: 'x', status: 'active', properties: {} })
+    const { ledger, tasks } = setup({ shared: false }, brain)
+    ledger.recordSpawn(id(30), null, 'bp-eml', 'claude', false, 'main')
+    for (const [runtime, says, not] of [['sdk', 'with each message you get', 'Read where they stand'], ['terminal', 'Read where they stand', 'with each message you get']] as const) {
+      ledger.get(id(30))!.runtime = runtime
+      const text = await tasks.context(id(30))
+      expect(text).toContain(says)
+      expect(text).not.toContain(not)
+    }
+  })
+
   it('tells a step its parent\'s name and goal, and leaves out a parent it cannot read', async () => {
     const brain = fakeBrain()
     brain.tasks.set('rescue', { id: 'rescue', title: 'acme-rescue', content: 'Keep Acme.', status: 'active', properties: { display_title: 'Keep Acme as a customer', goal: 'Acme renewed.' } })

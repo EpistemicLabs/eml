@@ -146,6 +146,8 @@ export type ChatEvent =
   | { kind: 'usage'; inputTokens: number; outputTokens: number }
   | { kind: 'turn_end'; reason: 'success' | 'interrupted' | 'error' }
   | { kind: 'compaction' }
+  /** The steps of the session's task were read for the message `id`; `count` 0: they could not be read. `at`: epoch ms. */
+  | { kind: 'steps_read'; id: string; at: number; count: number; same: boolean; lines: string[] }
   | { kind: 'history_end' }
   | { kind: 'process'; state: 'stopped' | 'starting' }
   | { kind: 'notice'; text: string }
@@ -158,6 +160,8 @@ export type ChatItem =
   | { type: 'assistant'; id: string; text: string; streaming: boolean }
   | { type: 'thinking'; id: string; text: string; streaming: boolean }
   | { type: 'tool'; id: string; name: string; toolKind: ToolKind; title: string; input: Record<string, unknown>; status: ToolStatus; output: string; approval?: RequestOutcome }
+  /** The read of the task's steps that went with a message; it stands right after it. */
+  | { type: 'steps_read'; id: string; at: number; count: number; same: boolean; lines: string[] }
   | { type: 'permission'; id: string; toolId?: string | null; toolName: string; title: string; input: Record<string, unknown>; reason: string | null; alwaysScope: string | null; denyStopsTurn?: boolean; outcome: RequestOutcome | null }
   | { type: 'question'; id: string; questions: Question[]; outcome: RequestOutcome | null }
   | { type: 'notice'; id: string; text: string }
@@ -200,6 +204,9 @@ function indexOfItem(items: ChatItem[], type: ChatItem['type'], id: string): num
   }
   return -1;
 }
+
+/** A read has its message's id, so its line has one of its own. */
+const stepsReadId = (messageId: string): string => `steps:${messageId}`;
 
 function replaceAt(items: ChatItem[], index: number, item: ChatItem): ChatItem[] {
   const next = items.slice();
@@ -392,6 +399,16 @@ function foldEvent(state: ChatState, event: ChatEvent, seq: number): ChatState {
       const item = items[index] as Extract<ChatItem, { type: 'tool' }>;
       return { ...state, items: replaceAt(items, index, { ...item, status: event.status, output: event.output }) };
     }
+    case 'steps_read': {
+      // Nothing new: the host sends no lines again, they are those of the read before it.
+      const before = event.same && event.lines.length === 0 ? [...items].reverse().find((i) => i.type === 'steps_read' && i.lines.length > 0) : undefined;
+      const lines = before?.type === 'steps_read' ? before.lines : event.lines;
+      const item: ChatItem = { type: 'steps_read', id: stepsReadId(event.id), at: event.at, count: event.count, same: event.same, lines };
+      const shown = indexOfItem(items, 'steps_read', item.id);
+      if (shown >= 0) return { ...state, items: replaceAt(items, shown, item) };
+      const message = indexOfItem(items, 'user', event.id);
+      return { ...state, items: message < 0 ? [...items, item] : [...items.slice(0, message + 1), item, ...items.slice(message + 1)] };
+    }
     case 'permission_request':
       return {
         ...state,
@@ -448,7 +465,10 @@ function foldEvent(state: ChatState, event: ChatEvent, seq: number): ChatState {
 /** What folds into one line and opens on demand: the work behind an answer. */
 export type FoldedItem = Extract<ChatItem, { type: 'tool' | 'thinking' }>;
 
-export interface SystemMessage { id: string; text: string; queued: boolean; origin: CockpitMark }
+export type StepsRead = Extract<ChatItem, { type: 'steps_read' }>;
+
+/** `read`: the steps that were read for it; they are part of its line. */
+export interface SystemMessage { id: string; text: string; queued: boolean; origin: CockpitMark; read?: StepsRead }
 
 export type RenderGroup =
   /** What the cockpit wrote, one after the other. */
@@ -456,6 +476,8 @@ export type RenderGroup =
   | { kind: 'item'; item: Exclude<ChatItem, { type: 'tool' | 'thinking' }> }
   | { kind: 'tools'; id: string; tools: FoldedItem[] }
   | { kind: 'agent'; tool: Extract<ChatItem, { type: 'tool' }> }
+  /** The agent read the whole tree before it acts (the cockpit's read_tree tool): one line. */
+  | { kind: 'tree'; tool: Extract<ChatItem, { type: 'tool' }> }
   /** Where the agent ended its turn: one line under the turn's reply. */
   | { kind: 'status'; id: string; call: TurnEndCall }
   | { kind: 'offer'; id: string; offer: SplitOffer }
@@ -478,6 +500,9 @@ export function createdTaskOfTool(item: Extract<ChatItem, { type: 'tool' }>): { 
 export function createdTaskName(created: { title: string; displayTitle?: string }, live: { title: string; displayTitle?: string } | undefined): string {
   return live?.displayTitle ?? created.displayTitle ?? readable(live?.title ?? created.title);
 }
+
+/** The cockpit's read_tree tool, under whatever name the runtime gives its server. */
+export const isTreeRead = (item: Pick<Extract<ChatItem, { type: 'tool' }>, 'name'>): boolean => /(^|__cockpit__)read_tree$/.test(item.name);
 
 /** One topic of a sort the agent proposed (the cockpit's propose_sort tool). */
 export type SortProposal = SortRow;
@@ -563,6 +588,9 @@ export function groupItems(items: ChatItem[]): RenderGroup[] {
       } else if (created) {
         flush();
         groups.push({ kind: 'created', id: item.id, ...created });
+      } else if (isTreeRead(item)) {
+        flush();
+        groups.push({ kind: 'tree', tool: item });
       } else if (item.toolKind === 'agent') {
         flush();
         groups.push({ kind: 'agent', tool: item });
@@ -575,6 +603,12 @@ export function groupItems(items: ChatItem[]): RenderGroup[] {
     } else if ((item.type === 'permission' || item.type === 'question') && item.outcome) {
       continue;
     } else {
+      const before = groups.at(-1);
+      const message = before?.kind === 'system' ? before.lines.at(-1) : undefined;
+      if (item.type === 'steps_read' && message && run.length === 0 && stepsReadId(message.id) === item.id) {
+        message.read = item;
+        continue;
+      }
       if (item.type === 'user') endTurn();
       flush();
       if (item.type === 'user' && item.origin) {
@@ -681,8 +715,9 @@ export function wasAtBottom(view: { scrollHeight: number; scrollTop: number; cli
 /** What has to be open to see an item: its row, and the group it is folded into. */
 export function keysToReveal(items: ChatItem[], id: string): string[] {
   for (const group of groupItems(items)) {
-    if (group.kind === 'agent' && group.tool.id === id) return [id];
-    if (group.kind === 'system' && group.lines.some((line) => line.id === id)) return [`group:${group.id}`, `system:${id}`];
+    if ((group.kind === 'agent' || group.kind === 'tree') && group.tool.id === id) return [id];
+    if (group.kind === 'item' && group.item.type === 'steps_read' && group.item.id === id) return [id];
+    if (group.kind === 'system' && group.lines.some((line) => line.id === id || line.read?.id === id)) return [`group:${group.id}`, `system:${group.lines.find((line) => line.id === id || line.read?.id === id)!.id}`];
     if (group.kind === 'tools' && group.tools.some((item) => item.id === id)) {
       return group.tools.length > 1 ? [`group:${group.id}`, id] : [id];
     }
@@ -704,6 +739,8 @@ export function searchItems(items: ChatItem[], query: string): string[] {
   if (!needle) return [];
   return items.filter((item) => {
     const text = item.type === 'tool' ? `${item.title}\n${item.output}`
+      // What nothing changed since is found where it was read.
+      : item.type === 'steps_read' ? (item.same ? '' : item.lines.join('\n'))
       : item.type === 'user' || item.type === 'assistant' || item.type === 'thinking' ? item.text
         : '';
     return text.toLowerCase().includes(needle);

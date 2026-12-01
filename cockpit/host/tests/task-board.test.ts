@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { createTaskBoard, type TaskBoardDeps } from '../src/application/task-board.js'
 
-type Row = { id: string; status: string; title?: string; scope?: string; parent_id?: string | null; origin_task_id?: string | null; updated_at?: string; latest_note?: { text: string; at: string } | null; properties?: Record<string, unknown> }
+type Row = { id: string; status: string; title?: string; scope?: string; parent_id?: string | null; origin_task_id?: string | null; updated_at?: string; latest_note?: { text: string; at: string } | null; latest_result?: { text: string; at: string } | null; properties?: Record<string, unknown> }
 
 /** A brain with listed tasks and, by id only, tasks the lists leave out (closed long ago). */
 function brainOf(rows: Row[], agents = ['atlas'], projects = [{ id: 'acme', name: 'Acme', goal: 'keep the customer' }], unlisted: Row[] = [], knowsOrigin = true, runs: Array<Record<string, unknown>> = []) {
@@ -45,7 +45,7 @@ function brainOf(rows: Row[], agents = ['atlas'], projects = [{ id: 'acme', name
   }
 }
 
-function setup(opts: { viewer?: string; main: Row[]; other?: Row[]; unlisted?: Row[]; oldBrain?: boolean; working?: string[]; jobs?: Record<string, string>; openJobs?: string[]; pending?: TaskBoardDeps['pendingCommands']; released?: Record<string, string>; head?: TaskBoardDeps['head']; log?: string[]; busy?: string[]; held?: string[]; ledger?: Record<string, string[]>; runs?: Array<Record<string, unknown>>; schedules?: Record<string, Record<string, unknown>>; started?: Record<string, number>; own?: Record<string, { sessionId: string; continues: true }>; heldFor?: string[]; commands?: Record<string, Array<Array<{ description: string; since: string }>>>; scheduleFacts?: Record<string, { cursor?: string | null; firedWake?: string | null; waitingRunDueAt?: string | null; needsOk?: boolean }>; replaced?: string[][]; inLine?: Record<string, { position: number; reason: 'cap' | 'memory' | null; running: number; cap: number }> } ) {
+function setup(opts: { viewer?: string; main: Row[]; other?: Row[]; unlisted?: Row[]; oldBrain?: boolean; working?: string[]; jobs?: Record<string, string>; openJobs?: string[]; pending?: TaskBoardDeps['pendingCommands']; released?: Record<string, string>; head?: TaskBoardDeps['head']; log?: string[]; busy?: string[]; held?: string[]; ledger?: Record<string, string[]>; runs?: Array<Record<string, unknown>>; schedules?: Record<string, Record<string, unknown>>; started?: Record<string, number>; own?: Record<string, { sessionId: string; continues: true }>; heldFor?: string[]; commands?: Record<string, Array<Array<{ description: string; since: string }>>>; scheduleFacts?: Record<string, { cursor?: string | null; firedWake?: string | null; waitingRunDueAt?: string | null; needsOk?: boolean }>; replaced?: string[][]; inLine?: Record<string, { position: number; reason: 'cap' | 'memory' | null; running: number; cap: number }>; unrouted?: ReturnType<TaskBoardDeps['unrouted']>; askedAt?: TaskBoardDeps['askedAt'] } ) {
   const main = { id: 'main', name: 'Main', shared: false, main: true }
   const ebisu = { id: 'ebisu', name: 'Ebisu', shared: true }
   // A planned task handed over with the flat fields has the delegation core mirrors, with a request (v0.23).
@@ -88,7 +88,7 @@ function setup(opts: { viewer?: string; main: Row[]; other?: Row[]; unlisted?: R
     ...(opts.inLine ? { places: () => new Map(Object.entries(opts.inLine!)) } : {}),
     ...(opts.replaced ? { replaced: (taskIds: string[]) => { opts.replaced!.push(taskIds) } } : {}),
   }
-  const board = createTaskBoard(deps)
+  const board = createTaskBoard({ unrouted: () => opts.unrouted ?? [], askedAt: opts.askedAt ?? (() => null), ...deps })
   return { board, brains, clock }
 }
 
@@ -874,7 +874,9 @@ describe('the task board', () => {
       { id: 'old-parent', spaceId: 'main', project: 'acme', title: 'old-parent', status: 'resolved', parentId: null, originId: 'oldest' },
       { id: 'oldest', spaceId: 'main', project: 'other', title: 'oldest', status: 'invalidated', parentId: null, originId: null },
     ])
-    expect(brains.get('main')!.fetched).not.toContain('gone')
+    // What is above an open task is looked up once for the steps below it, and shown for none without a session.
+    await board.refresh()
+    expect(brains.get('main')!.fetched.filter((id) => id === 'gone')).toHaveLength(1)
   })
 
   it('carries the display title and the status line from the newest handoff; the Inbox reads the display title', async () => {
@@ -892,6 +894,111 @@ describe('the task board', () => {
     expect(plain).not.toHaveProperty('displayTitle')
     expect(plain).not.toHaveProperty('statusLine')
     expect(model.inbox.find((i) => i.taskId === 'named')?.title).toBe('Ship the Acme widget release')
+  })
+
+  describe('the steps of a task', () => {
+    const said = (text: string, min: number) => ({ text: `### Handoff\nResult: ${text}`, at: `2026-11-19T09:${min}:00Z` })
+    const asks = { waiting_on: { who: 'lasse', kind: 'question', why: 'Send it?', since: '2026-11-19T09:20:00Z', session_id: 'sess' } }
+    const rows = () => [
+      { ...mine('p', asks), latest_result: said('Drafted.', 10) }, { ...mine('s'), parent_id: 'p', latest_result: said('The links work.', 30) },
+      { ...mine('d'), parent_id: 's' }, { ...mine('x', {}, 'resolved'), parent_id: 's', latest_result: said('Closed.', 15) }, { ...mine('sub'), parent_id: 'x' },
+    ]
+    it('an open task has its latest result and how many steps its agent reads; a closed one neither', async () => {
+      const { tasks } = await setup({ main: rows() }).board.refresh()
+      const of = (id: string) => { const t = tasks.find((t) => t.id === id)!; return [t.latest?.text, t.reads] }
+      expect([of('p'), of('s'), of('d'), of('x')]).toEqual([['Drafted.', 4], ['The links work.', 3], [undefined, undefined], [undefined, undefined]])
+    })
+    it('an ask names what a step found since, also a turn that is not in its journal yet, and nothing from before it was asked', async () => {
+      const news = async (over: Parameters<typeof setup>[0] = { main: rows() }) => (await setup(over).board.refresh()).inbox.find((i) => i.taskId === 'p')?.news
+      expect(await news()).toEqual({ taskId: 's', name: 's', text: 'The links work.', at: '2026-11-19T09:30:00Z' })
+      expect(await news({ main: rows(), unrouted: [{ taskId: 'd', at: '2026-11-19T09:40:00Z', call: { result: 'Just done.' } }] })).toMatchObject({ taskId: 'd', text: 'Just done.' })
+      expect(await news({ main: rows(), askedAt: (id) => (id === 'sess' ? '2026-11-19T09:35:00Z' : null) })).toBeUndefined()
+      expect(await news({ main: rows().slice(0, 1) })).toBeUndefined()
+    })
+    const closed = (id: string, ms: number, over = {}) => ({ ...mine(id, { outcome: 'Done.' }, 'resolved'), updated_at: new Date(Date.parse('2026-11-19T10:00:00Z') - ms).toISOString(), ...over })
+    /** As the server answers: a page of them. The queries of the pages after the first are noted. */
+    const paged = (brain: ReturnType<typeof brainOf>) => {
+      const pages: Array<Record<string, unknown>> = []
+      const { get } = brain
+      brain.get = async (path: string, query?: Record<string, unknown>) => {
+        if (path === '/list' && query?.offset) pages.push(query)
+        const found = await get.call(brain, path, query) as { engrams?: unknown[] }
+        return found.engrams && query?.limit ? { engrams: found.engrams.slice(Number(query.offset ?? 0), Number(query.offset ?? 0) + Number(query.limit)) } : found as never
+      }
+      return pages
+    }
+    it('an ask keeps its news when many newer tasks closed since, as far back as a closed step shows', async () => {
+      const day = 24 * 3600_000
+      const build = async (days: number, newer = 400) => {
+        const { board, brains, clock } = setup({ main: [
+          mine('p', { waiting_on: { ...asks.waiting_on, since: '2026-11-01T00:00:00Z' } }),
+          ...Array.from({ length: newer }, (_, i) => closed(`n${i}`, i * 1000)), closed('s', days * day, { parent_id: 'p', closed_at: new Date(Date.parse('2026-11-19T10:00:00Z') - days * day).toISOString() }),
+        ] })
+        const pages = paged(brains.get('main')!)
+        await board.refresh()
+        // Within the minute the pages are not read again.
+        const read = pages.length
+        const model = await board.refresh()
+        expect(pages).toHaveLength(read)
+        clock.now += 60_000
+        await board.refresh()
+        expect(pages.length).toBeGreaterThan(read)
+        return [model.inbox.find((i) => i.taskId === 'p')?.news?.taskId, model.tasks.find((t) => t.id === 'p')?.reads, model.closed.length]
+      }
+      expect(await build(1)).toEqual(['s', 1, 50])
+      expect(await build(8)).toEqual([undefined, undefined, 50])
+      // So many in a week: only the newest are read.
+      expect(await build(1, 900)).toEqual([undefined, undefined, 50])
+    })
+    it.each(['resolved', 'invalidated', 'superseded'])('counts a step that was %s before many newer ones, read like those, and an open one below it', async (status) => {
+      const { board, brains } = setup({ main: [mine('p'), { ...mine('under'), parent_id: 's' }, ...Array.from({ length: 160 }, (_, i) => closed(`n${i}`, i * 1000, { status })), closed('s', 3600_000, { status, parent_id: 'p' })] })
+      const pages = paged(brains.get('main')!)
+      expect((await board.refresh()).tasks.find((t) => t.id === 'p')!.reads).toBe(2)
+      expect(new Set(pages.map((q) => JSON.stringify([q.status, q.order_by, q.with_origin, q.with_latest_result])))).toEqual(new Set([JSON.stringify([status, 'updated_at', 'true', 'true'])]))
+      // It is in the pages: it is not looked up again.
+      expect(brains.get('main')!.fetched).not.toContain('s')
+    })
+    it('a closed task above a step that moved is found where it is now, within minutes', async () => {
+      const unlisted: Row[] = [{ id: 'old', status: 'resolved', parent_id: 'p' }]
+      const { board, clock } = setup({ main: [mine('p'), mine('q'), { ...mine('s'), parent_id: 'old' }], unlisted })
+      const reads = async () => { const { tasks } = await board.refresh(); return ['p', 'q'].map((id) => tasks.find((t) => t.id === id)!.reads) }
+      expect(await reads()).toEqual([1, undefined])
+      unlisted[0].parent_id = 'q'
+      clock.now += 5 * 60_000
+      expect(await reads()).toEqual([undefined, 1])
+    })
+    it('counts a step below one that closed long ago', async () => {
+      const { board } = setup({ main: [mine('p'), { ...mine('s'), parent_id: 'old' }], unlisted: [{ id: 'old', status: 'resolved', parent_id: 'p' }] })
+      expect((await board.refresh()).tasks.find((t) => t.id === 'p')!.reads).toBe(1)
+    })
+    it('a brain that does not answer for what is above keeps the space as it was', async () => {
+      const { board, brains } = setup({ main: [mine('p')] })
+      await board.refresh()
+      const brain = brains.get('main')!
+      brain.rows.push({ ...mine('s'), parent_id: 'old' })
+      const { get } = brain
+      brain.get = async (path: string, query?: Record<string, unknown>) => { if (path === '/engram/old') throw Object.assign(new Error('down'), { status: 503 }); return get.call(brain, path, query) }
+      const model = await board.refresh()
+      expect([model.tasks.map((t) => t.id), model.spaces[0].stale]).toEqual([['p'], true])
+    })
+    it('says which task has steps, open or closed, from the last board; before one it does not say', async () => {
+      const { board } = setup({ main: [mine('p'), { ...mine('s'), parent_id: 'p' }, mine('q'), { ...mine('c', {}, 'invalidated'), parent_id: 'q' }, mine('none')] })
+      expect(board.hasSteps('p')).toBe(false)
+      await board.refresh()
+      expect(['p', 'q', 'none', 'unknown'].map((id) => board.hasSteps(id))).toEqual([true, true, false, false])
+    })
+    it('a server from before latest_result is asked without it alone, so origins and status lines stay', async () => {
+      const { board, brains } = setup({ main: [{ ...mine('p'), latest_note: said('Drafted.', 10) }] })
+      const brain = brains.get('main')!
+      const { get } = brain
+      brain.get = async (path: string, query?: Record<string, unknown>) => { if (query && 'with_latest_result' in query) throw Object.assign(new Error('unknown'), { status: 400 }); return get.call(brain, path, query) }
+      expect((await board.refresh()).tasks[0]).toMatchObject({ statusLine: { now: 'Drafted' }, latest: { text: 'Drafted.' } })
+      expect(brain.queries.length).toBeGreaterThan(0)
+      expect(brain.queries.every((q) => q.with_latest_note === 'true')).toBe(true)
+      const now = setup({ main: [] })
+      await now.board.refresh()
+      expect(now.brains.get('main')!.queries.every((q) => q.with_latest_result === 'true')).toBe(true)
+    })
   })
 
   describe('a brain that does not answer', () => {

@@ -1,4 +1,5 @@
 import type { SessionLedger } from '../session-ledger.js'
+import type { UnroutedTurn } from '../domain/step-tree.js'
 import type { TaskRouter } from './task-router.js'
 
 /**
@@ -22,6 +23,10 @@ export interface UnroutedTurnsDeps {
   log(line: string): void
   now?: () => number
 }
+
+/** What sessions said that their tasks do not have yet, for a read of those tasks (application/step-reads.ts). */
+export const unroutedOf = (entries: readonly Pick<ReturnType<SessionLedger['list']>[number], 'taskId' | 'unrouted'>[]): UnroutedTurn[] =>
+  entries.flatMap((e) => (e.taskId && e.unrouted?.call ? [{ taskId: e.taskId, at: e.unrouted.at, call: e.unrouted.call }] : []))
 
 /** Routes every left-over turn that is due; resolves with how many it tried once each was. Never throws. */
 export async function routeUnrouted(deps: UnroutedTurnsDeps): Promise<number> {

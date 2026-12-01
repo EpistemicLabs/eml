@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createSdkMcpServer, query, getSessionMessages, tool, type CanUseTool, type PermissionMode, type PermissionResult, type Query, type SDKMessage, type SDKUserMessage, type SessionMessage, type SlashCommand } from '@anthropic-ai/claude-agent-sdk'
+import { createSdkMcpServer, query, getSessionMessages, tool, type CanUseTool, type HookInput, type PermissionMode, type PermissionResult, type Query, type SDKMessage, type SDKUserMessage, type SessionMessage, type SlashCommand } from '@anthropic-ai/claude-agent-sdk'
 import { CONFIG_DIR } from '../../../paths.js'
 import type {
   ImageInput, CommandInfo, ModeOption, PermissionAnswer, Question, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, RuntimeFeature, ToolKind, ToolServer, ToolServerSignIn,
@@ -568,7 +568,7 @@ export async function endTurnReply(worker: Pick<NonNullable<SessionRuntimeStart[
 }
 
 /** end_turn, the schedule tool and the check before a turn ends, in this process: no extra server per session. */
-function workerOptions(worker: NonNullable<SessionRuntimeStart['worker']>, jobs: SessionRuntimeStart['jobs'], zone?: string, readThread?: SessionRuntimeStart['readThread']) {
+function workerOptions(worker: NonNullable<SessionRuntimeStart['worker']>, jobs: SessionRuntimeStart['jobs'], zone?: string, readThread?: SessionRuntimeStart['readThread'], readTree?: SessionRuntimeStart['readTree']) {
   const said = (text: string) => ({ content: [{ type: 'text' as const, text }] })
   const answered = ({ text, isError }: ToolAnswer) => (isError ? { ...said(text), isError: true } : said(text))
   const T = SESSION_TOOLS
@@ -584,7 +584,8 @@ function workerOptions(worker: NonNullable<SessionRuntimeStart['worker']>, jobs:
   const offerSplit = tool(T.offerSplit.name, T.offerSplit.description(), T.offerSplit.input, async () => said(T.offerSplit.answer))
   const proposeSort = tool(T.proposeSort.name, T.proposeSort.description(), T.proposeSort.input, async () => said(T.proposeSort.answer))
   const threadRead = readThread && tool(T.threadRead.name, T.threadRead.description(), T.threadRead.input, async () => answered(await readThread()))
-  const tools = [endTurnTool, status, offerSplit, proposeSort, ...(scheduleTool ? [scheduleTool] : []), ...(threadRead ? [threadRead] : [])]
+  const treeRead = readTree && tool(T.readTree.name, T.readTree.description(), T.readTree.input, async () => answered(await readTree()))
+  const tools = [endTurnTool, status, offerSplit, proposeSort, ...(scheduleTool ? [scheduleTool] : []), ...(threadRead ? [threadRead] : []), ...(treeRead ? [treeRead] : [])]
   const server = createSdkMcpServer({ name: 'cockpit', tools })
   return {
     mcpServers: { cockpit: server },
@@ -592,8 +593,8 @@ function workerOptions(worker: NonNullable<SessionRuntimeStart['worker']>, jobs:
     allowedTools: tools.map((t) => `mcp__cockpit__${t.name}`),
     hooks: {
       UserPromptSubmit: [{
-        hooks: [async () => {
-          const additionalContext = worker.onPrompt?.()
+        hooks: [async (input: HookInput) => {
+          const additionalContext = await worker.onPrompt?.('prompt' in input && typeof input.prompt === 'string' ? input.prompt : undefined)
           return additionalContext ? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit' as const, additionalContext } } : {}
         }],
       }],
@@ -655,7 +656,7 @@ class ClaudeSdkRuntime implements SessionRuntime {
         },
         ...(request.resume ? { resume: request.conversationId ?? request.sessionId } : { sessionId: request.sessionId }),
         canUseTool: (toolName, input, options) => this.canUseTool(toolName, input, options),
-        ...(request.worker ? workerOptions(request.worker, request.jobs, request.timeZone, request.readThread) : {}),
+        ...(request.worker ? workerOptions(request.worker, request.jobs, request.timeZone, request.readThread, request.readTree) : {}),
         ...(start.deniedTools.length ? { disallowedTools: start.deniedTools } : {}),
         // Our own spawn: the only way to know when the process has really exited.
         spawnClaudeCodeProcess: (options) => {

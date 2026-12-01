@@ -9,6 +9,7 @@ import {
 
 import SessionStatusBar from '@/components/main-content/view/subcomponents/SessionStatusBar';
 import { useCompactLayout } from '@/hooks/useCompactLayout';
+import { count } from '@/lib/count';
 import { cn } from '@/lib/utils';
 import { buttonVariants, FIELD, FOCUS } from '@/shared/view/ui';
 import type { ProjectSession } from '@/types/app';
@@ -25,8 +26,7 @@ import { useChatSession } from './chat-store';
 import { Composer, EffortPicker, ModelPicker } from './Composer';
 import { TARGET, TOOL_ICONS } from './tool-icons';
 import { CARD_BUTTON } from './card-button';
-import { HandBackCards, ridingNote } from './HandBackCards';
-import { SystemLines } from './SystemLines';
+import { StepsReadLine, SystemLines, TreeReadLine } from './SystemLines';
 import { LimitsBadge } from './LimitsBadge';
 import { RestartButton } from './RestartButton';
 import { ToolServersPanel } from './ToolServersPanel';
@@ -434,6 +434,10 @@ function TurnEnd({ call, owner, agent }: { call: TurnEndCall; owner: string | nu
   );
 }
 
+/** What goes with the next message, for the line under the message box; null for nothing. */
+export const readsNote = (reads: number | undefined): string | null =>
+  reads ? `The agent reads ${count(reads, 'step')} before it answers` : null;
+
 /** The newest item's id: where a split from the end of the chat is marked. */
 const latestItemId = (items: ChatItem[]): string | null => items.at(-1)?.id ?? null;
 
@@ -503,6 +507,7 @@ const Messages = memo(function Messages({
         }
         if (group.kind === 'tools') return <ToolGroup key={group.id} id={group.id} tools={group.tools} opened={opened} onToggle={toggle} />;
         if (group.kind === 'system') return <SystemLines key={group.id} lines={group.lines} opened={opened} onToggle={toggle} />;
+        if (group.kind === 'tree') return <TreeReadLine key={group.tool.id} item={group.tool} opened={opened.has(group.tool.id)} onToggle={toggle} />;
         if (group.kind === 'status') return <TurnEnd key={group.id} call={group.call} owner={owner} agent={agent} />;
         if (group.kind === 'created') return <Fragment key={group.id}>{renderCreated(group)}</Fragment>;
         if (group.kind === 'sort') {
@@ -554,6 +559,8 @@ const Messages = memo(function Messages({
             return <PermissionCard key={item.id} item={item} onAnswer={onAnswer} />;
           case 'question':
             return <QuestionCard key={item.id} item={item} onAnswer={onAnswer} />;
+          case 'steps_read':
+            return <StepsReadLine key={item.id} item={item} opened={opened.has(item.id)} onToggle={toggle} />;
           case 'notice':
             return <div key={item.id} className="px-1 text-muted-foreground">{item.text}</div>;
           case 'error':
@@ -580,8 +587,8 @@ export function ChatPane({
   /** What its input says while it is empty and no turn runs. */
   placeholder?: string;
 }) {
-  const { chat, connection, switching, problem, terminalBusy, toolServers, toolServersError, toolServerSignIns, handBacks } = useChatSession(sessionId);
-  const { start, send, interrupt, answer, setMode, setModel, setEffort, stopAgent, reconnect, takeOver, restart, askToolServers, changeToolServer, finishToolServerSignIn, presence, handBack } = useChatSocket(paneId, projectId, sessionId, whenIdle, spaceId);
+  const { chat, connection, switching, problem, terminalBusy, toolServers, toolServersError, toolServerSignIns } = useChatSession(sessionId);
+  const { start, send, interrupt, answer, setMode, setModel, setEffort, stopAgent, reconnect, takeOver, restart, askToolServers, changeToolServer, finishToolServerSignIn, presence } = useChatSocket(paneId, projectId, sessionId, whenIdle, spaceId);
   const pinRef = useRef<(() => void) | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [serversOpen, setServersOpen] = useState(false);
@@ -687,7 +694,7 @@ export function ChatPane({
     if (send(SORT_LATER_MESSAGE, [])) setSorts((prev) => ({ ...prev, [id]: 'Later.' }));
   }, [send]);
 
-  // The host holds a step's update back while someone types, scrolls or clicks here, or has a draft (host hand-backs.ts).
+  // The host holds the last step's close back while someone types, scrolls or clicks here, or has a draft (host hand-backs.ts).
   const draftRef = useRef(false);
   const inputToldAt = useRef(0);
   const onDraft = useCallback((holds: boolean) => { draftRef.current = holds; presence(holds, false); }, [presence]);
@@ -833,7 +840,6 @@ export function ChatPane({
             onClose={() => setServersOpen(false)}
           />
         )}
-        <HandBackCards cards={handBacks} onAct={handBack} />
         {composer ?? (<>
         {terminalBusy ? (
           <div role="status" className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2">
@@ -859,7 +865,7 @@ export function ChatPane({
           session={session}
           onSetModel={setModel}
           onDraft={onDraft}
-          note={ridingNote(handBacks)}
+          note={readsNote(board?.tasks.find((t) => t.sessionIds.includes(sessionId))?.reads)}
         />
         )}
         {!compact && <SessionStatusBar

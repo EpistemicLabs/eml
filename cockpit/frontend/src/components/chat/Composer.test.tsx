@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
-import { BackgroundChip, commandMenuNote, Composer } from './Composer';
+import { COMMAND, BackgroundChip, commandMenuNote, Composer } from './Composer';
 import { EMPTY_CHAT, reduceChat, type ChatEvent, type ChatState } from './chat-state';
 
 const fold = (events: ChatEvent[]): ChatState => events.reduce((state, event, index) => reduceChat(state, event, index + 1), EMPTY_CHAT);
@@ -27,10 +29,26 @@ describe('the draft the host is told of', () => {
   it('is told at once when an earlier one is still in the box, and the note shows under it', () => {
     localStorage.setItem('cockpit-chat-draft:s-draft', 'kept');
     const told = vi.fn();
-    render(composer(told, '1 update goes with your next message'));
+    render(composer(told, 'The agent reads 4 steps before it answers'));
     expect(told).toHaveBeenLastCalledWith(true);
-    expect(screen.getByText('1 update goes with your next message')).toBeTruthy();
+    expect(screen.getByText('The agent reads 4 steps before it answers')).toBeTruthy();
+    expect(screen.getByLabelText('Message').getAttribute('aria-describedby')).toBe(screen.getByText('The agent reads 4 steps before it answers').id);
   });
+});
+
+it('takes for a command what the host does', () => {
+  const host = /export const COMMAND = \/(.+)\/\n/.exec(readFileSync('../host/src/domain/session-runtime.ts', 'utf8'))![1];
+  expect(COMMAND.source).toBe(host);
+});
+
+it('what goes along shows only beside a message it goes with: not for an empty box, not for a command', () => {
+  const note = 'The agent reads 4 steps before it answers';
+  render(<Composer sessionId="s-along" running={false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}} onSend={() => true} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true} note={note} />);
+  const box = screen.getByLabelText('Message');
+  for (const [value, shows] of [['', false], ['send it', true], ['/compact', false], ['/home/x is ready', true]] as const) {
+    fireEvent.change(box, { target: { value } });
+    expect([value, screen.queryByText(note) !== null, box.hasAttribute('aria-describedby')]).toEqual([value, shows, shows]);
+  }
 });
 
 describe('BackgroundChip', () => {

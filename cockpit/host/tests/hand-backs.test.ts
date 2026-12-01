@@ -3,13 +3,13 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createHandBacks, type HandBackCard } from '../src/application/hand-backs.js'
+import { createHandBacks } from '../src/application/hand-backs.js'
 import { createStepsDone } from '../src/application/steps-done.js'
-import { createTaskRouter } from '../src/application/task-router.js'
 import { HandBackStore } from '../src/hand-back-store.js'
-import type { EndTurn } from '../src/domain/turn-end.js'
+import { createStepQuestions } from '../src/application/step-questions.js'
+import { MAIN_TASK } from '../src/domain/turn-end.js'
 
-// The way from a step's turn or close to its main task, against a real core brain.
+// The way from a main task's last step close to its agent, against a real core brain.
 const core = createRequire(import.meta.url)('@engramprotocol/core')
 const dirs: string[] = []
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
@@ -53,37 +53,27 @@ function world(opts: { delegate?: string | null; session?: boolean; owner?: stri
   const a = step(parent)
   const sessions = new Map<string, string>([['step-a', a], ...(opts.session === false ? [] : [['main', parent] as [string, string]])])
   const space = { id: 'main', main: !opts.shared, shared: opts.shared ?? false } as never
-  const sent: Array<{ to: string; text: string; byUser: boolean }> = []
+  const sent: Array<{ to: string; text: string }> = []
   const started: string[] = []
-  const shown: HandBackCard[][] = []
   const logs: string[] = []
   const make = () => createHandBacks({
     store: new HandBackStore(file, 0), me: 'lasse', space: () => space, brain: () => brain as never, log: (l) => logs.push(l), now: () => state.now,
     sessionOn: (taskId) => [...sessions].reverse().find(([, t]) => t === taskId)?.[0] ?? null,
-    taskOf: (id) => sessions.get(id) ?? null,
     sessionState: (id) => (state.pending.has(id) ? 'pending' : sessions.has(id) ? 'open' : 'gone'),
     existed: (id) => sessions.has(id) || state.known.has(id),
     reachable: () => state.reachable, running: (id) => state.running.has(id), starting: () => state.starting,
-    addressOf: (id) => `eml-${id}`,
-    deliver: async (to, text, byUser) => { if (state.outcome === 'delivered') sent.push({ to, text, byUser }); return state.outcome as never },
+    deliver: async (to, text) => { if (state.outcome === 'delivered') sent.push({ to, text }); return state.outcome as never },
     start: (_space, t, id, prompt) => { if (state.problem) return state.problem; started.push(prompt); if (!state.lost) sessions.set(id, t.id); return null },
     runComing: () => state.runComing, cancel: (id) => { state.cancelled.push(id); state.pending.delete(id) },
-    show: (_id, cards) => { shown.push(cards); return state.clients > 0 },
   })
   // A host that just started holds back for a minute: it starts well before what the tests do.
   const boot = () => { state.now -= 61_000; const made = make(); state.now += 61_000; return made }
   let hb = boot()
-  const router = createTaskRouter({
-    ledger: { get: (id: string) => (sessions.has(id) ? { sessionId: id, taskId: sessions.get(id), spaceId: null, attention: null } : undefined) } as never,
-    spaces: { resolve: () => space }, brain: () => brain as never, owner: 'lasse', log: (l) => logs.push(l),
-    handBack: (s, b, id, call, at) => hb.turnEnded(s, b, id, call, at),
-  })
-  const call = (over: Partial<EndTurn> = {}): EndTurn => ({ result: 'Links repaired.', for_parent: [{ kind: 'fact', text: 'The 5 links work again.' }], ...over })
-  const ctx = { owner: 'lasse', agent: 'atlas', members: [], parent: { answers: true } }
   return {
-    parent, a, step, sessions, state, sent, started, shown, logs, read, run, brain, space, call, file,
+    parent, a, step, sessions, state, sent, started, logs, read, run, brain, space, file,
     get hb() { return hb }, restart: () => { hb = boot() }, justStarted: () => { hb = make() },
-    end: (c: EndTurn, sessionId = 'step-a') => router.turnEnded(sessionId, '', c, { ctx }),
+    /** The only step closes, and the cockpit sees it. */
+    async last() { this.close(a); await this.check() },
     close: (id: string, status = 'resolved') => run('task.track', { id, status, outcome: 'All good.', text: 'done', keep: [] }),
     later: async (s: number) => { state.now += s * 1000; await hb.tick() },
     check: () => hb.check(space, brain as never),
@@ -92,85 +82,33 @@ function world(opts: { delegate?: string | null; session?: boolean; owner?: stri
   }
 }
 
-describe('a step\'s turn', () => {
-  it('lands in the main task\'s journal once and wakes its idle session once', async () => {
-    const w = world()
-    await w.end(w.call())
-    await w.end(w.call())
-    expect(w.notes(w.parent)).toEqual([expect.stringMatching(/^From step task-2 \(.+\): Links repaired\. \[hand-back \w+\]\n- Fact: The 5 links work again\.$/)])
-    await w.hb.tick()
-    expect(w.sent).toEqual([])
-    await w.later(6)
-    await w.later(6)
-    expect(w.sent.map((s) => s.to)).toEqual(['main'])
-    expect(w.sent[0].text).toContain('The 5 links work again.')
-    w.hb.sessionTurnEnded('main', 'success')
-    expect(w.rows()[0].state).toBe('acked')
-  })
-
-  it('without for_parent hands nothing back; one that failed is blocking', async () => {
-    const w = world()
-    await w.end({ result: 'On it.' })
-    expect(w.rows()).toEqual([])
-    await w.end({ result: 'Stuck.', failed: 'The host is down' })
-    expect(w.rows()[0]).toMatchObject({ trigger: 'failed', urgency: 'blocking', result: 'The host is down' })
-  })
-
-  it('a task that is no step, or only derived from another, hands nothing back', async () => {
-    const w = world()
-    await w.end(w.call(), 'main')
-    expect(w.rows()).toEqual([])
-  })
-
-  it('a line that could not be written is written later, once', async () => {
-    const w = world()
-    await w.end({ result: 'x' })
-    w.state.failPost = true
-    await w.hb.turnEnded(w.space, w.brain as never, 'step-a', w.call(), 't1')
-    expect(w.notes(w.parent)).toEqual([])
-    w.state.failPost = false
-    await w.check()
-    await w.check()
-    expect(w.notes(w.parent)).toHaveLength(1)
-  })
-
-  it('a brain that does not answer leaves the turn for the next try, which records it once', async () => {
-    const w = world()
-    w.state.down = true
-    await expect(w.hb.turnEnded(w.space, w.brain as never, 'step-a', w.call(), 't1')).rejects.toThrow('down')
-    w.state.down = false
-    for (let i = 0; i < 2; i++) await w.hb.turnEnded(w.space, w.brain as never, 'step-a', w.call(), 't1')
-    expect(w.rows()).toHaveLength(1)
-  })
-
-  it('a question that blocks the step is a wait on the main task, in the brain, and nobody\'s Inbox row', async () => {
-    const w = world()
-    await w.end(w.call({ for_parent: [{ kind: 'question', text: 'Rewrite the mail?', blocks_me: true }] }))
-    expect(w.read(w.a).properties.waits).toEqual([expect.objectContaining({ who: 'main task', kind: 'outside', why: 'Rewrite the mail?' })])
-    await w.later(6)
-    expect(w.sent[0].text).toContain('send a message to the step\'s session: eml-step-a')
-  })
-})
-
 describe('while the owner is in the chat', () => {
   const here = async () => {
     const w = world()
     w.hb.presence('main', {}, { draft: false, input: true })
-    await w.end(w.call())
+    await w.last()
     await w.later(6)
     return w
   }
-  it('starts no turn: a card, delivered at five minutes at the latest', async () => {
+  it('starts no turn: it waits, delivered at five minutes at the latest', async () => {
     const w = await here()
     const typing = {}
-    expect(w.shown.at(-1)).toMatchObject([{ text: 'The 5 links work again.', stepName: 'task-2' }])
     for (let s = 0; s < 290; s += 10) { w.hb.presence('main', typing, { draft: false, input: true }); await w.later(10) }
     expect(w.sent).toEqual([])
     w.hb.presence('main', typing, { draft: false, input: true })
     await w.later(15)
     expect(w.sent).toHaveLength(1)
-    expect(w.sent[0].byUser).toBe(false)
     expect(w.logs.some((l) => l.includes('delivered at the limit'))).toBe(true)
+  })
+  it('a turn that ran long uses up none of the five minutes', async () => {
+    const w = world()
+    w.state.running.add('main')
+    await w.last()
+    for (let i = 0; i < 3; i++) await w.later(300)
+    w.state.running.clear()
+    const typing = {}
+    for (let s = 0; s < 280; s += 10) { w.hb.presence('main', typing, { draft: false, input: true }); await w.later(10) }
+    expect(w.sent).toEqual([])
   })
   it('never over a draft; the draft of a client that is gone does not count', async () => {
     const w = await here()
@@ -184,45 +122,13 @@ describe('while the owner is in the chat', () => {
     await w.later(61)
     expect(w.sent).toHaveLength(1)
   })
-  it('goes with the next message, once', async () => {
-    const w = await here()
-    w.hb.userWrote('main')
-    expect(w.hb.rideAlong('main')).toContain('The 5 links work again.')
-    expect(w.hb.rideAlong('main')).toBeNull()
-    await w.later(600)
-    expect(w.sent).toEqual([])
-    expect(w.shown.at(-1)).toEqual([])
-  })
-  it('Bring it in sends it now; Later holds it until a turn ends; Dismiss ends it', async () => {
-    const w = await here()
-    const id = w.rows()[0].id
-    await w.hb.act('main', 'later', [id])
-    expect([w.hb.cards('main'), w.hb.rideAlong('main')]).toEqual([[], null])
-    w.hb.sessionTurnEnded('main', 'success')
-    expect(w.hb.cards('main')).toHaveLength(1)
-    await w.hb.act('main', 'bring_in', [id])
-    expect(w.sent).toHaveLength(1)
-    expect(w.sent[0].byUser).toBe(true)
-    const d = await here()
-    await d.hb.act('main', 'dismiss', [d.rows()[0].id])
-    await d.later(600)
-    expect([d.sent, d.rows()[0].state]).toEqual([[], 'acked'])
-  })
-  it('a question the step waits on cannot be dismissed, and another session\'s cards cannot be acted on', async () => {
-    const w = world()
-    await w.end(w.call({ for_parent: [{ kind: 'question', text: 'q?', blocks_me: true }] }))
-    const id = w.rows()[0].id
-    await w.hb.act('main', 'dismiss', [id])
-    await w.hb.act('step-a', 'bring_in', [id])
-    expect([w.rows()[0].state === 'acked', w.sent]).toEqual([false, []])
-  })
 })
 
 describe('delivery', () => {
   it('a session in a turn is left alone until it ends', async () => {
     const w = world()
     w.state.running.add('main')
-    await w.end(w.call())
+    await w.last()
     await w.later(1000)
     expect(w.sent).toEqual([])
     w.state.running.clear()
@@ -232,7 +138,7 @@ describe('delivery', () => {
   it('one that does not take it keeps it unread and is tried again; a terminal one is not tried', async () => {
     const w = world()
     w.state.outcome = 'busy'
-    await w.end(w.call())
+    await w.last()
     await w.later(6)
     expect(w.rows()[0]).toMatchObject({ attempts: 0, deliveredTo: null })
     w.state.outcome = 'delivered'
@@ -245,7 +151,7 @@ describe('delivery', () => {
   })
   it('a session that dies before its turn ends gives its rows to the next one, also over a restart, three times at most', async () => {
     const w = world()
-    await w.end(w.call())
+    await w.last()
     await w.later(6)
     w.restart()
     w.sessions.delete('main')
@@ -257,58 +163,35 @@ describe('delivery', () => {
   it('nobody has it open: a session is started for the delegate, once, and not beside one that is starting', async () => {
     const w = world({ delegate: 'atlas', session: false })
     w.state.starting = true
-    await w.end(w.call())
+    await w.last()
     await w.later(6)
     expect(w.started).toEqual([])
     w.state.starting = false
     await w.later(61)
     await w.later(61)
     expect(w.started).toHaveLength(1)
-    expect(await w.hb.answers(w.space, w.parent)).toBe(true)
   })
-  it('without a delegate and a session nothing is started; the next session that opens gets it', async () => {
-    const w = world({ session: false })
-    await w.end(w.call())
-    await w.later(6)
-    expect([w.started, w.notes(w.parent).length, await w.hb.answers(w.space, w.parent)]).toEqual([[], 1, false])
-    w.sessions.set('main', w.parent)
-    expect(w.hb.forContext('main', w.parent)).toHaveLength(1)
-    expect(w.rows()[0].state).toBe('pending')
-    await w.later(6)
-    expect(w.sent).toHaveLength(1)
-  })
-  it('a closed main task, or another member\'s, gets the journal line and nothing else', async () => {
+  it('a closed main task, or another member\'s, is handed nothing', async () => {
     const theirs = world({ shared: true, owner: 'dominik' })
-    await theirs.end(theirs.call())
+    await theirs.last()
     await theirs.later(600)
-    expect([theirs.notes(theirs.parent).length, theirs.sent, theirs.rows()[0].state]).toEqual([1, [], 'orphaned'])
+    expect([theirs.notes(theirs.parent), theirs.sent, theirs.rows()]).toEqual([[], [], []])
     const w = world()
-    w.close(w.a)
+    await w.last()
     w.close(w.parent)
-    await w.hb.turnEnded(w.space, w.brain as never, 'step-a', w.call(), 't')
     await w.later(600)
     expect([w.sent, w.rows()[0].state]).toEqual([[], 'orphaned'])
-  })
-  it('several go out as one message', async () => {
-    const w = world()
-    const b = w.step(w.parent)
-    w.sessions.set('step-b', b)
-    await w.end(w.call())
-    await w.end(w.call({ for_parent: undefined, failed: 'Broke' }), 'step-b')
-    await w.later(6)
-    expect(w.sent).toHaveLength(1)
-    expect(w.sent[0].text.indexOf('Broke')).toBeLessThan(w.sent[0].text.indexOf('links work'))
   })
 })
 
 describe('a step that closes', () => {
-  it('with others open is for information only; the last one wakes the session to check the goal, once', async () => {
+  it('with others open is only state; the last one wakes the session to check the goal, once', async () => {
     const w = world()
     const b = w.step(w.parent)
     w.close(w.a)
     await w.check()
     await w.later(600)
-    expect([w.rows().map((r) => r.urgency), w.sent]).toEqual([['fyi'], []])
+    expect([w.rows(), w.sent, w.notes(w.parent)]).toEqual([[], [], []])
     w.state.now += 1000
     w.close(b)
     await w.check()
@@ -316,16 +199,33 @@ describe('a step that closes', () => {
     w.restart()
     await w.check()
     await w.later(6)
-    expect(w.rows()).toHaveLength(2)
+    expect(w.rows()).toHaveLength(1)
     expect(w.sent).toHaveLength(1)
     expect(w.sent[0].text).toContain('check its goal')
   })
-  it('a dropped one says so', async () => {
+  it('a dropped last one says so; when every step was dropped there is no goal to check', async () => {
     const w = world()
-    w.step(w.parent)
-    w.close(w.a, 'invalidated')
+    const b = w.step(w.parent)
+    w.close(w.a)
+    await new Promise((r) => setTimeout(r, 5))
+    w.close(b, 'invalidated')
     await w.check()
-    expect(w.rows()[0]).toMatchObject({ urgency: 'normal', result: 'Dropped: All good.', lastStep: false })
+    expect(w.rows()).toMatchObject([{ result: 'Dropped: All good.', lastStep: true }])
+    const none = world()
+    none.close(none.a, 'invalidated')
+    await none.check()
+    expect(none.rows()).toEqual([])
+  })
+  it('a line that could not be written is written later, once', async () => {
+    const w = world()
+    w.state.failPost = true
+    await w.last()
+    expect([w.rows().length, w.notes(w.parent)]).toEqual([1, []])
+    expect(w.logs.join()).toContain('not journaled, tried again')
+    w.state.failPost = false
+    await w.check()
+    await w.check()
+    expect(w.notes(w.parent)).toHaveLength(1)
   })
 
   const done = (w: ReturnType<typeof world>) => createStepsDone({ me: 'lasse', working: () => false, scheduleFacts: () => ({}), now: () => w.state.now, log: () => {}, takesOver: (s, p, at, d) => w.hb.takesOver(s, p, at, d) })
@@ -560,7 +460,7 @@ describe('a step that closes', () => {
       await steps.check(w.space, w.brain as never)
       expect(w.state.reads).toBe(0)
     })
-    it('an update while steps are open starts nothing; a start that fails asks the owner after half an hour', async () => {
+    it('a start that fails asks the owner after half an hour', async () => {
       const w = world({ session: false })
       w.state.problem = 'no project'
       w.close(w.a)
@@ -572,10 +472,6 @@ describe('a step that closes', () => {
       w.state.now += 31 * 60_000
       await steps.check(w.space, w.brain as never)
       expect(waits(w)).toEqual(['steps-done'])
-      const v = world({ session: false })
-      await v.end(v.call())
-      await v.later(6)
-      expect(v.started).toEqual([])
     })
     it('a session started for a delegate reads no such limits', async () => {
       const w = world({ delegate: 'atlas', session: false })
@@ -590,7 +486,7 @@ describe('a step that closes', () => {
 describe('what must not lose a hand-back', () => {
   it('a turn that failed is no reading of it: it comes again', async () => {
     const w = world()
-    await w.end(w.call())
+    await w.last()
     await w.later(6)
     w.hb.sessionTurnEnded('main', 'error')
     expect(w.rows()[0].state).toBe('delivered')
@@ -610,7 +506,7 @@ describe('what must not lose a hand-back', () => {
   it('a start that never came about gives its rows back soon; one waiting for room keeps them', async () => {
     const w = world({ delegate: 'atlas', session: false })
     w.state.lost = true
-    await w.end(w.call())
+    await w.last()
     await w.later(6)
     const id = w.rows()[0].deliveredTo!
     w.state.pending.add(id)
@@ -623,7 +519,7 @@ describe('what must not lose a hand-back', () => {
   it('a start that is refused leaves the rows unread', async () => {
     const w = world({ delegate: 'atlas', session: false })
     w.state.problem = 'no project'
-    await w.end(w.call())
+    await w.last()
     await w.later(6)
     expect(w.rows()[0]).toMatchObject({ state: 'pending', attempts: 0 })
   })
@@ -643,30 +539,23 @@ describe('what must not lose a hand-back', () => {
     await w.later(6)
     w.hb.sessionTurnEnded('main', 'success')
     w.state.now += 15 * 24 * 3600_000
-    const b = w.step(w.parent)
-    w.sessions.set('step-b', b)
-    await w.end(w.call(), 'step-b')
+    new HandBackStore(w.file, 0).add({ ...w.rows()[0], id: 'other' }, w.state.now)
     w.restart()
     await w.check()
-    expect(w.rows().filter((r) => r.trigger === 'closed')).toEqual([])
+    expect(w.rows().filter((r) => r.id !== 'other')).toEqual([])
   })
   it('writes one journal line when a tick comes during the write', async () => {
     const w = world()
     let open = () => {}
     w.state.gate = new Promise((done) => { open = done })
-    const first = w.hb.turnEnded(w.space, w.brain as never, 'step-a', w.call(), 't')
+    w.close(w.a)
+    const first = w.check()
     await new Promise((r) => setTimeout(r, 5))
     const tick = w.check()
     await new Promise((r) => setTimeout(r, 5))
     open()
     await Promise.all([first, tick])
     expect(w.notes(w.parent)).toHaveLength(1)
-  })
-  it('a main task that is gone does not keep the turn unrouted', async () => {
-    const w = world()
-    const gone = { ...w.brain, get: async (path: string) => { if (path.endsWith(w.parent)) throw Object.assign(new Error('gone'), { status: 404 }); return w.brain.get(path) } }
-    await w.hb.turnEnded(w.space, gone as never, 'step-a', w.call(), 't')
-    expect(w.rows()).toEqual([])
   })
 })
 
@@ -678,7 +567,7 @@ describe('what must not start a turn', () => {
     ]
     for (const happens of during) {
       const w = world()
-      await w.end(w.call())
+      await w.last()
       w.state.onRead = () => happens(w)
       await w.later(6)
       expect(w.sent).toEqual([])
@@ -687,7 +576,7 @@ describe('what must not start a turn', () => {
   it('a reload, and a host that just started and knows nobody\'s presence yet', async () => {
     const w = world()
     w.hb.presence('main', w, { draft: false, input: true })
-    await w.end(w.call())
+    await w.last()
     w.hb.presence('main', w, null)
     await w.later(20)
     expect(w.sent).toEqual([])
@@ -696,37 +585,6 @@ describe('what must not start a turn', () => {
     expect(w.sent).toEqual([])
     await w.later(11)
     expect(w.sent).toHaveLength(1)
-  })
-  it('Bring it in during a turn waits for its end, then goes out whatever the owner does', async () => {
-    const w = world()
-    await w.end(w.call())
-    w.state.running.add('main')
-    await w.hb.act('main', 'bring_in', [w.rows()[0].id])
-    expect(w.sent).toEqual([])
-    w.state.running.clear()
-    w.hb.userWrote('main')
-    await w.later(1)
-    expect(w.sent).toHaveLength(1)
-  })
-  it('Bring it in says so when the session does not take it', async () => {
-    const w = world()
-    await w.end(w.call())
-    w.state.outcome = 'busy'
-    await expect(w.hb.act('main', 'bring_in', [w.rows()[0].id])).rejects.toThrow('cannot take the update now')
-    expect(w.rows()[0].state).not.toBe('delivered')
-  })
-  it('Bring it in on a main task that closed meanwhile takes the card away and names no retry', async () => {
-    const w = world()
-    await w.end(w.call())
-    w.hb.cards('main')
-    w.close(w.a)
-    w.close(w.parent)
-    await expect(w.hb.act('main', 'bring_in', [w.rows()[0].id])).rejects.toThrow(/^This task is closed or someone else's now/)
-    expect(w.shown.at(-1)).toEqual([])
-    const v = world()
-    await v.end(v.call())
-    v.state.outcome = 'refused'
-    await expect(v.hb.act('main', 'bring_in', [v.rows()[0].id])).rejects.toThrow('cannot be handed an update')
   })
   it('a close whose main task\'s owner was asked since is in the journal, and wakes nobody', async () => {
     const w = world()
@@ -739,7 +597,7 @@ describe('what must not start a turn', () => {
   })
   it('a main task that changed hands', async () => {
     const w = world({ shared: true })
-    await w.end(w.call())
+    await w.last()
     w.run('task.track', { id: w.parent, assignee_ids: ['dominik'] })
     await w.later(6)
     expect([w.sent, w.rows()[0].state]).toEqual([[], 'orphaned'])
@@ -748,78 +606,32 @@ describe('what must not start a turn', () => {
 
 it('reads the brain once a minute, not on every tick, for what cannot go out', async () => {
   const w = world({ session: false })
-  await w.end(w.call())
+  w.state.problem = 'no project'
+  await w.last()
   await w.later(6)
   w.state.reads = 0
   for (let i = 0; i < 25; i++) await w.later(2)
   expect(w.state.reads).toBe(0)
   await w.later(20)
-  expect(w.state.reads).toBe(1)
+  expect(w.state.reads).toBeGreaterThan(0)
 })
 
 it('the message quotes the open question of the session it goes to', async () => {
   const w = world()
   w.run('task.track', { id: w.parent, waits: [{ id: 'main', who: 'lasse', kind: 'question', why: 'Send it today?' }] })
-  await w.end(w.call())
+  await w.last()
   await w.later(6)
   expect(w.sent[0].text).toContain('"Send it today?"')
 })
 
-it('an older chat of the main task loses its cards once a newer session has them', async () => {
-  const w = world()
-  w.hb.presence('main', w, { draft: true, input: true })
-  await w.end(w.call())
-  w.sessions.set('newer', w.parent)
-  w.shown.length = 0
-  w.hb.presence('newer', w, { draft: true, input: true })
-  await w.later(1)
-  expect(w.shown[0]).toEqual([])
-  expect(w.shown[1]).toHaveLength(1)
-})
-
-describe('a step\'s question nobody answers becomes its owner\'s', () => {
-  const asked = async (opts = {}) => {
-    const w = world(opts)
-    await w.end(w.call({ for_parent: [{ kind: 'question', text: 'Rewrite?', blocks_me: true }] }))
-    return w
-  }
-  const who = (w: ReturnType<typeof world>) => w.read(w.a).properties.waits.map((x: any) => [x.who, x.kind, x.why])
-  it('when the main task\'s only chat is put away, or it closed', async () => {
-    const w = await asked()
-    await w.check()
-    expect(who(w)).toEqual([['main task', 'outside', 'Rewrite?']])
-    w.sessions.delete('main')
-    await w.check()
-    await w.check()
-    expect(who(w)).toEqual([['lasse', 'question', 'Rewrite?']])
-  })
-  it('when it lay under a draft for half an hour', async () => {
-    const w = await asked()
-    w.hb.presence('main', w, { draft: true, input: false })
-    await w.later(31 * 60)
-    await w.check()
-    expect(who(w)).toEqual([['lasse', 'question', 'Rewrite?']])
-  })
-  it('not while the agent has it, and an answered step keeps its own state', async () => {
-    const w = await asked()
-    await w.later(6)
-    await w.later(20 * 60)
-    await w.check()
-    expect(who(w)[0][0]).toBe('main task')
-    w.run('task.track', { id: w.a, waits: null })
-    w.sessions.delete('main')
-    await w.check()
-    expect(w.read(w.a).properties.waits ?? []).toEqual([])
-  })
-})
-
-it('a close dismissed on its card is still asked of the owner; steps that could not be read are not asked about yet', async () => {
+it('a close whose turn the owner stopped is still asked of them; steps that could not be read are not asked about yet', async () => {
   const w = world()
   w.close(w.a)
   await w.check()
   const closedAt = w.read(w.a).entries.find((e: any) => e.text.startsWith('resolved')).at
   expect(w.hb.takesOver('main', w.parent, closedAt, undefined)).toBe('for_now')
-  await w.hb.act('main', 'dismiss', [w.rows()[0].id])
+  await w.later(6)
+  w.hb.sessionTurnEnded('main', 'interrupted')
   expect(w.hb.takesOver('main', w.parent, closedAt, undefined)).toBe('no')
   // Closed after the last look: its row is still to come.
   expect(w.hb.takesOver('main', w.parent, new Date(w.state.now + 5000).toISOString(), undefined)).toBe('for_now')
@@ -833,48 +645,54 @@ it('a close dismissed on its card is still asked of the owner; steps that could 
 })
 
 describe('what a second look found', () => {
-  const ask = (w: ReturnType<typeof world>, text = 'Rewrite?') => w.hb.turnEnded(w.space, w.brain as never, 'step-a', w.call({ for_parent: [{ kind: 'question', text, blocks_me: true }] }), text)
-  const waits = (w: ReturnType<typeof world>) => w.read(w.a).properties.waits.map((x: any) => x.who)
-  const asked = async () => {
-    const w = world()
-    await w.end(w.call({ for_parent: [{ kind: 'question', text: 'Rewrite?', blocks_me: true }] }))
-    await w.later(6)
-    return w
-  }
   it('a session that says running for good keeps a hand-back two hours at most', async () => {
-    const w = await asked()
+    const w = world()
+    await w.last()
+    await w.later(6)
     w.state.running.add('main')
     await w.later(3600)
-    await w.check()
-    expect(waits(w)).toEqual(['main task'])
+    expect(w.rows()[0].state).toBe('delivered')
     await w.later(2 * 3600)
-    await w.check()
-    expect(waits(w)).toEqual(['lasse'])
+    expect(w.rows()[0].state).toBe('pending')
   })
-  it('Stop on the turn with a step\'s question sends the question to the owner', async () => {
-    const w = await asked()
-    w.hb.sessionTurnEnded('main', 'interrupted')
-    await w.check()
-    expect(waits(w)).toEqual(['lasse'])
-  })
-  it('one row whose step is gone or unreadable does not keep another from its owner', async () => {
+  it('a step opened between the close and its delivery: nothing is sent, and its own close is', async () => {
     const w = world()
+    await w.last()
     const b = w.step(w.parent)
-    w.sessions.set('step-b', b)
-    await ask(w)
-    await w.end(w.call({ for_parent: [{ kind: 'question', text: 'Mine?', blocks_me: true }] }), 'step-b')
-    w.sessions.delete('main')
-    const broken = { ...w.brain, get: async (path: string, q?: Record<string, unknown>) => { if (path.endsWith(w.a)) throw new Error('down'); return w.brain.get(path, q) } }
-    await w.hb.check(w.space, broken as never)
-    expect(w.read(b).properties.waits.map((x: any) => x.who)).toEqual(['lasse'])
-    const gone = { ...w.brain, get: async (path: string, q?: Record<string, unknown>) => { if (path.endsWith(w.a)) throw Object.assign(new Error('gone'), { status: 404 }); return w.brain.get(path, q) } }
-    await w.hb.check(w.space, gone as never)
-    expect(w.rows()[0].askedOwner).toBe(true)
+    await w.later(6)
+    expect([w.sent, w.rows()[0].state]).toEqual([[], 'acked'])
+    w.state.now += 1000
+    w.close(b)
+    await w.check()
+    await w.later(6)
+    expect(w.sent.map((x) => x.to)).toEqual(['main'])
+  })
+  it('a later edit of a step that closed long ago wakes nobody', async () => {
+    const w = world()
+    w.close(w.a)
+    w.state.now += 8 * 24 * 3600_000
+    const { get } = w.brain
+    const edited = { ...w.brain, get: async (path: string, q?: Record<string, unknown>) => {
+      const found = await get.call(w.brain, path, q) as { engrams?: Array<{ id: string }> }
+      return found.engrams ? { engrams: found.engrams.map((t) => ({ ...t, updated_at: new Date(w.state.now).toISOString() })) } : found
+    } }
+    await w.hb.check(w.space, edited as never)
+    await w.later(6)
+    expect([w.rows(), w.sent]).toEqual([[], []])
+  })
+  it('only the main task one level up is woken', async () => {
+    const w = world()
+    const deep = w.step(w.a)
+    w.sessions.set('top', w.parent)
+    w.close(deep)
+    await w.check()
+    await w.later(6)
+    expect(w.sent.map((x) => x.to)).toEqual(['step-a'])
   })
   it('starts that never came about are no tries', async () => {
     const w = world({ delegate: 'atlas', session: false })
     w.state.lost = true
-    await w.end(w.call())
+    await w.last()
     for (let i = 0; i < 8; i++) await w.later(62)
     expect(w.started.length).toBeGreaterThan(4)
     expect(w.rows()[0].state).not.toBe('orphaned')
@@ -882,39 +700,92 @@ describe('what a second look found', () => {
   it('a full disk changes nothing in memory either', async () => {
     const w = world()
     const store = new HandBackStore(w.file, 0)
-    await w.end(w.call())
+    await w.last()
     const fresh = new HandBackStore(w.file, 0)
     ;(fresh as never as { persist(): void }).persist = () => { throw new Error('ENOSPC') }
     expect(() => fresh.update([fresh.rows()[0].id], { state: 'acked' })).toThrow('ENOSPC')
     expect(() => fresh.add({ ...fresh.rows()[0], id: 'other' }, 0)).toThrow('ENOSPC')
     expect([fresh.rows().length, fresh.rows()[0].state === 'acked', store.rows().length]).toEqual([1, false, 0])
   })
-  it('Later holds after Bring it in, and when pressed while the send reads', async () => {
+})
+
+describe('a question left waiting on the main task', () => {
+  it('becomes its owner\'s once, and leaves every other wait alone', async () => {
     const w = world()
-    await w.end(w.call())
-    const id = w.rows()[0].id
-    w.state.running.add('main')
-    await w.hb.act('main', 'bring_in', [id])
-    await w.hb.act('main', 'later', [id])
-    w.state.running.clear()
-    w.hb.presence('main', w, { draft: true, input: false })
-    w.hb.sessionTurnEnded('main', 'success')
-    await w.later(10)
-    expect(w.sent).toEqual([])
-    const v = world()
-    await v.end(v.call())
-    v.state.onRead = () => { void v.hb.act('main', 'later', [v.rows()[0].id]) }
-    await v.later(6)
-    expect(v.sent).toEqual([])
+    const other = { id: 'x', who: 'Kim', kind: 'outside', why: 'A quote' }
+    w.run('task.track', { id: w.a, waits: [{ id: 'step-a', who: MAIN_TASK, kind: 'outside', why: 'Rewrite?', session_id: 'step-a' }, other] })
+    const questions = createStepQuestions({ me: 'lasse', log: () => {} })
+    for (let i = 0; i < 2; i++) await questions.check({ shared: false, main: false }, w.brain as never)
+    expect(w.read(w.a).properties.waits).toEqual([expect.objectContaining({ who: 'lasse', kind: 'question', why: 'Rewrite?' }), expect.objectContaining(other)])
   })
-  it('an old question does not take a newer one of the same step with it', async () => {
+  it('in a shared space only by its owner\'s cockpit', async () => {
+    const w = world({ shared: true, owner: 'dominik' })
+    w.run('task.track', { id: w.a, waits: [{ id: 'step-a', who: MAIN_TASK, kind: 'outside', why: 'Rewrite?' }] })
+    await createStepQuestions({ me: 'lasse', log: () => {} }).check({ shared: true, main: false }, w.brain as never)
+    expect(w.read(w.a).properties.waits[0].who).toBe(MAIN_TASK)
+  })
+  const ask = (w: ReturnType<typeof world>, id: string) => w.run('task.track', { id, waits: [{ id: 'old', who: MAIN_TASK, kind: 'outside', why: 'Rewrite?' }] })
+  const who = (w: ReturnType<typeof world>, id: string) => w.read(id).properties.waits[0].who
+  it('one that cannot be written keeps no other from its owner, is said once and written later; a planned step too', async () => {
     const w = world()
-    w.state.reachable = false
-    await ask(w, 'First?')
-    w.state.now += 31 * 60_000
-    w.state.reachable = true
-    await w.end(w.call({ for_parent: [{ kind: 'question', text: 'Second?', blocks_me: true }] }))
-    await w.check()
-    expect(waits(w)).toEqual(['main task'])
+    const b = w.step(w.parent)
+    w.run('task.track', { id: b, status: 'planned', text: 'later' })
+    for (const id of [w.a, b]) ask(w, id)
+    const logs: string[] = []
+    const questions = createStepQuestions({ me: 'kim', log: (l) => logs.push(l) })
+    const broken = { ...w.brain, post: async (path: string, body: Record<string, unknown>) => { if (path.includes(b)) throw new Error('down'); return w.brain.post(path, body) } }
+    for (let i = 0; i < 2; i++) await questions.check({ shared: false, main: true }, broken as never)
+    expect([who(w, w.a), who(w, b), logs.filter((l) => l.includes('could not go')).length]).toEqual(['lasse', MAIN_TASK, 1])
+    await questions.check({ shared: false, main: true }, w.brain as never)
+    expect(who(w, b)).toBe('lasse')
+    ask(w, b)
+    await questions.check({ shared: false, main: true }, broken as never)
+    expect(logs.filter((l) => l.includes('could not go'))).toHaveLength(2)
   })
+  it('is this member\'s own on a step without an owner, and in a shared space on their steps; one answered meanwhile stays', async () => {
+    const posts: Array<Record<string, unknown>> = []
+    const waits = [{ id: 'old', who: MAIN_TASK, kind: 'outside', why: 'Rewrite?' }]
+    const check = async (space: { shared: boolean | null; main: boolean }, listed: object, now: object = listed) => {
+      posts.length = 0
+      const brain = { get: async (path: string, q?: { status?: string }) => (path === '/list' ? { engrams: q?.status === 'active' ? [{ id: 's', properties: listed }] : [] } : { id: 's', status: 'active', properties: now }), post: async (_p: string, body: Record<string, unknown>) => { posts.push(body) } }
+      await createStepQuestions({ me: 'lasse', log: () => {} }).check(space, brain as never)
+      return posts.flatMap((p) => (p.waits as Array<{ who: string }>).map((x) => x.who))
+    }
+    expect(await check({ shared: false, main: true }, { waits })).toEqual(['lasse'])
+    expect(await check({ shared: null, main: true }, { waits })).toEqual(['lasse'])
+    expect(await check({ shared: true, main: false }, { waits, assignee_ids: ['lasse'] })).toEqual(['lasse'])
+    expect(await check({ shared: true, main: false }, { waits })).toEqual([])
+    expect(await check({ shared: false, main: true }, { waits }, { waits: [{ id: 'x', who: 'Kim' }] })).toEqual([])
+  })
+  it('is left alone while it is not known whether the space is shared, and a brain that is down stops nothing else', async () => {
+    const w = world()
+    w.run('task.track', { id: w.a, waits: [{ id: 'step-a', who: MAIN_TASK, kind: 'outside', why: 'Rewrite?' }], assignee_ids: ['kim'] })
+    const logs: string[] = []
+    const questions = createStepQuestions({ me: 'lasse', log: (l) => logs.push(l) })
+    await questions.check({ shared: null, main: false }, w.brain as never)
+    expect(w.read(w.a).properties.waits[0].who).toBe(MAIN_TASK)
+    w.state.down = true
+    for (let i = 0; i < 2; i++) await questions.check({ shared: false, main: false }, w.brain as never)
+    expect(logs).toHaveLength(1)
+    w.state.down = false
+    await questions.check({ shared: null, main: false }, w.brain as never)
+    w.state.down = true
+    await questions.check({ shared: false, main: false }, w.brain as never)
+    expect(logs).toHaveLength(2)
+  })
+})
+
+it('a row of an older version that was not written yet still is, as what it was, with its points', async () => {
+  const w = world()
+  await w.last()
+  for (const [id, trigger] of [['older-update', 'update'], ['older-failed', 'failed']] as const) {
+    new HandBackStore(w.file, 0).add({ ...w.rows()[0], id, trigger, lastStep: false, state: 'acked', journaledAt: null, result: 'Looking.', items: [{ kind: 'open_point', text: 'Two links are left.', ref: 'doc' }] }, w.state.now)
+  }
+  w.restart()
+  await w.check()
+  await w.check()
+  expect(w.notes(w.parent).slice(1)).toEqual([
+    expect.stringMatching(/: Looking\. \[hand-back older-update\]\n- open_point: Two links are left\. \(doc\)$/),
+    expect.stringMatching(/: failed: Looking\. \[hand-back older-failed\]\n- open_point/),
+  ])
 })

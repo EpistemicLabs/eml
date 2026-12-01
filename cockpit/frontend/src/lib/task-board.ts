@@ -84,6 +84,10 @@ export interface BoardTask {
   displayTitle?: string;
   /** Where it stands: the first sentence of its newest handoff's Result (with its Next), else of its newest note. */
   statusLine?: StatusLine;
+  /** An open task's latest result: what its last turn left. Missing when it has none, or from an older host. */
+  latest?: { text: string; at: string };
+  /** How many steps below it its agent reads with its next message; missing for none. */
+  reads?: number;
   status: string;
   owner?: string;
   delegate?: string;
@@ -245,6 +249,8 @@ export interface InboxItem {
   repeating?: true;
   /** A stalled step: its main task. */
   parentId?: string;
+  /** A step below the task has news since it asked: shown, and in nobody's way. */
+  news?: { taskId: string; name: string; text: string; at: string };
 }
 
 /** A closed ancestor of a task with a session, which the board's lists leave out (host Board.lineage). */

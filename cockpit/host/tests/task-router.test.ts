@@ -121,6 +121,55 @@ describe('task router', () => {
     return { ledger, brain, r, logs }
   }
 
+  it('a session that was cut off and does not go on puts its task on the owner, also when the brain was down at first', async () => {
+    const { ledger, brain, r } = setup({ id: 't1', status: 'active', properties: {} })
+    ledger.recordSpawn('s1', null, 'bp-eml', 'claude', false, 't1')
+    const why = 'Cut off by host restarts twice in one turn.'
+    ledger.setUnrouted('s1', { call: { result: why, failed: why }, ctx: null })
+    const { routeUnrouted } = await import('../src/application/unrouted-turns.js')
+    const left = () => routeUnrouted({ ledger, router: r, working: () => false, log: () => {} })
+    const { post } = brain
+    brain.post = async () => { throw new Error('down') }
+    await left()
+    expect(ledger.get('s1')!.unrouted).toBeDefined()
+    brain.post = post
+    await left()
+    await left()
+    expect(waitsOfTask(brain)).toMatchObject([{ id: 's1', who: 'lasse', kind: 'stopped', why }])
+    expect(brain.posts).toHaveLength(1)
+  })
+
+  it('a cut that came after the step closed itself writes nothing over its result', async () => {
+    const { ledger, brain, r } = setup({ id: 't1', status: 'resolved', properties: {} })
+    ledger.recordSpawn('s1', null, 'bp-eml', 'claude', false, 't1')
+    await r.turnEnded('s1', '', { result: 'Cut off.', failed: 'Cut off.' }, { ctx: null })
+    expect(brain.posts).toEqual([])
+  })
+
+  it.each([
+    ['a step that failed as it closed', { result: 'Tried.', failed: 'No access.' }, null],
+    ['one that says both with the same words', { result: 'No access.', failed: 'No access.' }, { owner: 'lasse', agent: 'atlas', members: [] }],
+  ])('%s is no cut: it is written', async (_what, call, ctx) => {
+    const { ledger, brain, r } = setup({ id: 't1', status: 'resolved', properties: {} })
+    ledger.recordSpawn('s1', null, 'bp-eml', 'claude', false, 't1')
+    await r.turnEnded('s1', '', call, { ctx })
+    expect(brain.posts.map((p) => p.body.text)).toEqual([expect.stringContaining('Failed: No access.')])
+  })
+
+  it('a step that closed itself in its turn keeps its result and points in its journal, once', async () => {
+    const finished: string[] = []
+    const { ledger, brain } = setup({ id: 't1', status: 'resolved', properties: {} })
+    ledger.recordSpawn('s1', null, 'bp-eml', 'claude', false, 't1')
+    const r = router.createTaskRouter({ ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, owner: OWNER, finished: (id) => finished.push(id), log: () => {} })
+    const call = { result: 'Checked.', for_parent: [{ kind: 'open_point' as const, text: 'Two links are left.' }] }
+    for (let i = 0; i < 2; i++) await r.turnEnded('s1', '', call)
+    expect(brain.posts.map((p) => p.body.text)).toEqual([expect.stringContaining('open_point: Two links are left.')])
+    expect(finished).toEqual(['s1'])
+    // What it asks there is still open.
+    await r.turnEnded('s1', '', { result: 'x', for_parent: [{ kind: 'question', text: 'Which one?' }] })
+    expect(finished).toEqual(['s1'])
+  })
+
   it('puts the task on the user for a [lasse] question and writes the handoff once; the session itself is not marked as waiting', async () => {
     const { ledger, brain, r } = setup({ id: 't1', status: 'active', properties: {} })
     ledger.recordSpawn('s1', null, 'bp-eml', 'claude', false, 't1')

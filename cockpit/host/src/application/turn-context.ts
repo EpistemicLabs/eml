@@ -67,8 +67,6 @@ export interface TurnContextDeps {
   owner: string
   /** The task's open steps and whether each is covered, from the task board (TaskBoard.stepsOf); null for none. */
   stepsOf?: (taskId: string) => { open: number; covered: boolean } | null
-  /** The main task of a step has an agent here or an open session that can answer its questions (application/hand-backs.ts answers). */
-  parentAnswers?: (space: BrainSpace, parentId: string) => Promise<boolean>
   now?: () => number
 }
 
@@ -117,11 +115,9 @@ export function createTurnContexts(deps: TurnContextDeps): TurnContexts {
       let gone = false
       const task = await brain.get(`/engram/${encodeURIComponent(entry!.taskId!)}`, { with_relations: 'true' }).catch((err: unknown) => { gone = (err as { status?: number })?.status === 404; return null }) as Task | null
       if (!task?.id) return { ctx: { ...turnContextOf(who), ...onTask }, task: null, ...(gone ? {} : { unread: true }) }
-      const parentId = parentOf(task)
-      const parent = parentId ? { answers: await deps.parentAnswers?.(space, parentId).catch(() => false) ?? false } : null
       const steps = deps.stepsOf?.(task.id) ?? null
       return {
-        ctx: { ...turnContextOf({ ...who, checkpoint: task.properties?.checkpoint }), ...onTask, ...(steps ? { steps } : {}), ...(parent ? { parent } : {}) },
+        ctx: { ...turnContextOf({ ...who, checkpoint: task.properties?.checkpoint }), ...onTask, ...(steps ? { steps } : {}), ...(parentOf(task) ? { step: true as const } : {}) },
         task: { id: task.id, name: task.properties?.display_title ?? task.title ?? task.id, open: task.status === 'planned' || task.status === 'active' },
       }
     },

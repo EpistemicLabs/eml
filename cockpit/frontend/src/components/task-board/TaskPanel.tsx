@@ -152,6 +152,15 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   const spaceAgents = board.spaces.find((s) => s.id === task.spaceId)?.agents ?? [];
   // What the box says is about the ask only where the ask's own session is the one shown.
   const hint = messageHint(task, !ask?.item.sessionId || !current || ask.item.sessionId === current.id ? ask : null, spaceAgents[0]);
+  // A step below it saved something after it asked: what the answer is about may have changed.
+  const news = ask?.item.news;
+  const openStep = (id: string) => {
+    const open = board.tasks.find((t) => t.id === id && t.spaceId === task.spaceId);
+    const done = open ? undefined : board.closed?.find((t) => t.id === id && t.spaceId === task.spaceId);
+    if (open) onOpenTask(open);
+    else if (done) onOpenTask(closedAsTask(done));
+    else go(id);
+  };
   // What it asks, unless Now says it already; a stalled step's text only says that it stalled.
   const plain = (text: string | undefined) => (text ?? '').replace(/^Review:\s*/, '').replace(/\.$/, '');
   const askText = bar && ask && !ask.parked && ask.item.kind !== 'stalled' && plain(ask.item.text) !== plain(task.statusLine?.now) ? ask.item.text.replace(/^Review:\s*/, '') : '';
@@ -282,11 +291,17 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
             )}
             {askText && <p className="m-0 text-body">{askText}</p>}
             {otherChat && <p className="m-0 text-ui text-muted-foreground">Another session asks this: <button type="button" className={LINK} onClick={() => setPick(askSession!)}>open its chat</button>.</p>}
+            {bar && news && (
+              <button type="button" onClick={() => openStep(news.taskId)}
+                className={cn('min-h-(--target-min) -mx-1 max-w-full self-start rounded px-1 py-0.5 text-left text-ui font-medium break-words text-you-ink underline underline-offset-2 max-md:min-h-(--target-touch)', FOCUS)}>
+                A step has news since this {ask?.item.kind === 'do' ? 'ask' : 'question'} · {readable(news.name)} · <span className="tabular-nums">{when(news.at, now)}</span>
+              </button>
+            )}
             {bar && <ActionBar key={`bar-${task.id}-${ask ? askKey(ask.item) : ''}`} bar={bar} now={now} busy={acting} onAct={(action) => onBar(task, action, ask?.item ?? null)} />}
             <TaskThreads key={`threads-${task.id}`} taskId={task.id} />
             {/* Where it came from and what came out of it; a closed ancestor isn't on the board, so its engram opens.
                 Its key differs from the journal's: siblings sharing a key make React leave copies of the block behind. */}
-            <TaskRelated key={`related-${task.id}`} task={task} board={board} onOpen={(r) => (r.task ? onOpenTask(r.task) : go(r.id))} onAddStep={closed ? undefined : (title, opId) => onAddStep(task, title, opId)} />
+            <TaskRelated key={`related-${task.id}`} task={task} board={board} now={now} onOpen={(r) => (r.task ? onOpenTask(r.task) : go(r.id))} onAddStep={closed ? undefined : (title, opId) => onAddStep(task, title, opId)} />
             <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 rounded-xl border border-border px-3 py-2.5 text-body">
               <dt className={LABEL}>Owner</dt>
               <dd className="m-0 flex flex-wrap items-baseline gap-2">{task.owner ? (task.owner === board.viewer ? 'You' : task.owner) : <><span className="text-muted-foreground">nobody</span>{!closed && <button type="button" className={LINK} onClick={() => onTake(task)}>Take it</button>}</>}</dd>

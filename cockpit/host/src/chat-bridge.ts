@@ -4,6 +4,7 @@ import { sessionMessaging, type AgentProvider, type ProviderId, type TurnState }
 import type {
   EventStore, ModelOption, PermissionAnswer, RunningCommand, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, WorkflowWait,
 } from './domain/session-runtime.js'
+import { COMMAND } from './domain/session-runtime.js'
 import type { SessionHandoff } from './application/session-handoff.js'
 import type { ProviderRegistry } from './infrastructure/providers/registry.js'
 import { sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
@@ -17,7 +18,8 @@ import { promptOrigin, unattended, type SpawnRequest } from './domain/spawn-requ
 import { chatSessionShouldStop, IDLE_MS, sessionToStopForRoom } from './domain/session-lifecycle.js'
 import { ceilingNotice, heapCapEnv, type SessionLimits, type SessionMemory } from './domain/session-memory.js'
 import type { DeliveryOutcome } from './domain/session-delivery.js'
-import { HAND_BACK_ACTIONS, type HandBackAction, type HandBackCard } from './application/hand-backs.js'
+import type { StepsRead } from './application/step-reads.js'
+import type { StepsReadStore } from './steps-read-store.js'
 import { attentionAfterTurn, missingReply, shouldAskForStatus, stillRunning, type WorkerStatus } from './domain/session-attention.js'
 import { END_TURN_TOOL, LEGACY_STATUS_TOOL, reminder, type EndTurn, type EndTurnAccess, type Missing, type TurnContext, type WakeEdit } from './domain/turn-end.js'
 import type { WakeSettled } from './application/turn-wake.js'
@@ -189,10 +191,20 @@ interface ChatEntry {
   worked: boolean
   /** It was asked for its handoff before an idle stop: it stops once that turn is over. */
   stopAfterTurn: boolean
-  /** Its prompt is the cockpit's about a stop (a reminder, the handoff before an idle stop): no hand-back goes with it. */
+  /** Its prompt is the cockpit's about a stop (a reminder, the handoff before an idle stop): no read of its steps goes with it. */
   aboutStop: boolean
   /** Its turn answers nothing the session asked (a hand-back): without a word of its own, what it asked stays as it was. */
   keepAsk: boolean
+  /** The messages sent that the agent has not taken up yet, oldest first: a read names the one it goes with. */
+  prompts: Array<{ id: string; text: string; reads: boolean }>
+  /** The lines of the read the chat showed last. */
+  shownSteps?: string
+  /** The read that runs for a prompt: the prompt, when it is a message, and what else goes with it. */
+  reading?: TakenPrompt | null
+  /** The prompt the agent took up last. */
+  taken?: TakenPrompt | null
+  /** What was stopped before the agent read it, oldest first: it goes with its next prompt. */
+  unread: Unread[]
   /** The memory ceiling its process started with, and the kills at it already reported; null: none. */
   ceiling: { limits: SessionLimits; kills: number } | null
   /** A ceiling notice the agent has not seen yet: it goes with its next prompt. */
@@ -205,6 +217,19 @@ interface ChatEntry {
   liftNote?: string | null
   /** Its runtime reports its turns (SessionRuntimeFactory.reportsTurns): the bridge says working and done, not its hooks. */
   ownTurns?: boolean
+  /** What it read before may be gone from its conversation, unseen (SessionRuntimeFactory.forgetsUnseen). */
+  forgetsUnseen?: boolean
+}
+
+/** A message that was stopped before the agent read it, or a note of the cockpit's that went with one. */
+type Unread = { text: string } | { text: null; added: string }
+
+/** A prompt as the agent took it up: its message, what is told of it when it is stopped, and what went with it. */
+interface TakenPrompt {
+  prompt: string | null
+  texts: string[]
+  unread: Unread[]
+  notes: string | null
 }
 
 export interface ChatContext {
@@ -226,14 +251,18 @@ export interface ChatContext {
   onCommands?: (sessionId: string, commands: RunningCommand[]) => void
   /** The user's client says what it sees: a draft in its box, input in the pane; null when it is gone (application/hand-backs.ts). */
   presence?: (sessionId: string, client: object, seen: { draft: boolean; input: boolean } | null) => void
-  /** The quiet cards of the session: what its task's steps handed back and nobody has read. */
+  /** The last step's close, which the session was given, is done with as its turn ends (application/hand-backs.ts). */
   handBacks?: {
-    cards(sessionId: string): HandBackCard[]
-    act(sessionId: string, action: HandBackAction, ids: string[]): Promise<void>
-    /** What goes with the prompt the session is given now, unseen in the chat. */
-    rideAlong(sessionId: string): string | null
     sessionTurnEnded(sessionId: string, how: 'success' | 'interrupted' | 'error'): void
   }
+  /** Where the steps of the session's task stand, read for each prompt it is given (application/step-reads.ts). */
+  stepReads: {
+    forPrompt(sessionId: string, whole: boolean): Promise<StepsRead | null>
+    forget(sessionId: string): void
+    tree(sessionId: string): Promise<{ text: string; isError: boolean }>
+  }
+  /** Keeps the line of each read, for a conversation that is read back. */
+  stepsRead: Pick<StepsReadStore, 'add' | 'insert'>
   /** A turn finished with this text: the task router reads its end_turn call, else its handoff (application/task-router.ts). */
   turnDone?: (sessionId: string, text: string, turn: TurnEndFacts) => void
   /** Whether the session works on its own, by its task as the brain has it now (domain/session-attention.ts worksAlone). */
@@ -289,8 +318,37 @@ export interface ChatContext {
   modelsOffered?: (provider: ProviderId, models: ModelOption[]) => void
 }
 
-/** The most cards one action names. */
-const MAX_HAND_BACKS = 100
+/** The most messages waiting to be taken up that a read is matched with. */
+const MAX_PROMPTS = 50
+const UNREAD_MAX = 4_000
+
+/** The message is the prompt, or one of those an agent CLI joined in it. */
+const isPart = (message: string, prompt: string): boolean => `\n${prompt.trim()}\n`.includes(`\n${message.trim()}\n`)
+
+/** A message that was stopped before the agent read it, as it reads it with the next one. */
+const stoppedUnread = (text: string): string =>
+  `The cockpit: this message was sent to you and stopped, probably before you read it. Do not act on it by itself: when it answers something you asked, or asks for work, find out first whether it still holds.\n"${text.slice(0, UNREAD_MAX)}"`
+
+/**
+ * The message a prompt is, taken off with those before it (the agent took them up already); without its text, the oldest.
+ * An agent CLI may trim a prompt, or join messages that waited together: then it is all of them. A prompt that is
+ * none of them (a background task came back) takes nothing.
+ */
+export function takePrompts<P extends { text: string }>(prompts: P[], text?: string): P[] {
+  if (text === undefined) return prompts.splice(0, 1)
+  const wanted = text.trim()
+  for (let first = 0; first < prompts.length; first++) {
+    let joined = ''
+    for (let last = first; last < prompts.length && joined.length <= wanted.length; last++) {
+      joined = last === first ? prompts[last].text.trim() : `${joined}\n${prompts[last].text.trim()}`
+      if (joined === wanted) return prompts.splice(0, last + 1).slice(first)
+    }
+  }
+  return []
+}
+
+/** The message a prompt is; of joined ones the last. */
+export const takePrompt = <P extends { text: string }>(prompts: P[], text?: string): P | null => takePrompts(prompts, text).at(-1) ?? null
 
 type ClientMessage = {
   id?: unknown
@@ -329,8 +387,6 @@ type ClientMessage = {
   /** presence: the message box holds a draft; the pane had input since the last one. */
   draft?: unknown
   input?: unknown
-  /** hand_back: the cards `action` is for. */
-  ids?: unknown
 }
 
 function send(ws: WebSocket | null, message: Record<string, unknown>): void {
@@ -528,14 +584,6 @@ export class ChatBridge {
     return entry !== undefined && (entry.active || entry.openRequests.size > 0)
   }
 
-  /** Every client of the session shows these cards now; false when none has it open. */
-  showHandBacks(sessionId: string, cards: HandBackCard[]): boolean {
-    const entry = this.entries.get(sessionId)
-    if (!entry || entry.clients.size === 0) return false
-    for (const ws of entry.clients) send(ws, { type: 'hand_backs', cards })
-    return true
-  }
-
   /** Sessions whose process runs now. */
   runningCount(): number {
     let running = 0
@@ -631,13 +679,6 @@ export class ChatBridge {
           void this.restart(entry).catch((error: Error) => this.emit(entry, { kind: 'error', message: error.message }))
         }
         else if (data.type === 'presence') this.ctx.presence?.(entry.sessionId, ws, { draft: data.draft === true, input: data.input === true })
-        else if (data.type === 'hand_back') {
-          const action = HAND_BACK_ACTIONS.find((known) => known === data.action)
-          const ids = Array.isArray(data.ids) ? data.ids.filter((id): id is string => typeof id === 'string').slice(0, MAX_HAND_BACKS) : []
-          // What went wrong shows in the conversation; the card stays.
-          if (action) void this.ctx.handBacks?.act(entry.sessionId, action, ids).catch((error: Error) => this.emit(entry, { kind: 'error', message: error.message }))
-        }
-        else if (data.type === 'hand_backs') send(ws, { type: 'hand_backs', cards: this.ctx.handBacks?.cards(entry.sessionId) ?? [] })
         else if (data.type === 'tool_servers') void this.sendToolServers(entry, ws)
         else if (data.type === 'tool_server') void this.changeToolServer(entry, ws, text(data.name), text(data.action), text(data.code))
       } catch (error) {
@@ -765,7 +806,7 @@ export class ChatBridge {
     const resume = this.ctx.ledger.has(sessionId) && provider.canResume(this.ctx.ledger.ref(sessionId, null, space.runtime))
     const entry: ChatEntry = {
       sessionId, provider: provider.id, spaceId: space.id, projectId, projectPath, runtime: null, clients: new Set([ws]), active: false,
-      openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, aboutStop: false, keepAsk: false, ceiling: null, ceilingNote: null, pid: null,
+      openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, aboutStop: false, keepAsk: false, prompts: [], unread: [], ceiling: null, ceilingNote: null, pid: null,
     }
     if (opts.taskId) entry.taskId = opts.taskId
     this.entries.set(sessionId, entry)
@@ -900,7 +941,7 @@ export class ChatBridge {
     void this.handoff().enter('sdk', sessionId, () => {
       const entry: ChatEntry = {
         sessionId, provider: provider.id, spaceId: space.id, projectId, projectPath: path, runtime: null, clients: new Set(), active: false,
-        openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, aboutStop: false, keepAsk: false, ceiling: null, ceilingNote: null, pid: null,
+        openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, aboutStop: false, keepAsk: false, prompts: [], unread: [], ceiling: null, ceilingNote: null, pid: null,
       }
       this.entries.set(sessionId, entry)
       this.ctx.events.reset(sessionId)
@@ -956,7 +997,7 @@ export class ChatBridge {
     await this.handoff().enter('sdk', sessionId, async () => {
       const entry: ChatEntry = {
         sessionId, provider: provider.id, spaceId: space.id, projectId, projectPath: path, runtime: null, clients: new Set(), active: false,
-        openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, aboutStop: false, keepAsk: false, ceiling: null, ceilingNote: null, pid: null,
+        openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, aboutStop: false, keepAsk: false, prompts: [], unread: [], ceiling: null, ceilingNote: null, pid: null,
       }
       this.entries.set(sessionId, entry)
       this.ctx.events.reset(sessionId)
@@ -984,7 +1025,8 @@ export class ChatBridge {
   /** The session's earlier conversation, as its provider stored it. */
   private async earlier(entry: ChatEntry, provider: AgentProvider, space: BrainSpace): Promise<RuntimeEvent[]> {
     const events = await this.runtimeOf(provider).history(this.ctx.ledger.ref(entry.sessionId, entry.projectPath, space.runtime))
-    return this.ctx.cockpitMessages.mark(entry.sessionId, events)
+    const marked = this.ctx.cockpitMessages.mark(entry.sessionId, events)
+    return this.ctx.stepsRead.insert(entry.sessionId, marked)
   }
 
   private startRuntime(entry: ChatEntry, provider: AgentProvider, space: BrainSpace, resume: boolean): void {
@@ -1019,6 +1061,7 @@ export class ChatBridge {
     }
     const stored = this.ctx.ledger.get(sessionId)
     entry.ownTurns = runtimes.reportsTurns === true
+    entry.forgetsUnseen = runtimes.forgetsUnseen === true
     this.emit(entry, { kind: 'process', state: 'starting' })
     entry.runtime = runtimes.start({
       sessionId, resume, conversationId: providerSessionId, mode: stored?.chatMode ?? null, model: stored?.chatModel ?? null, effort: stored?.chatEffort ?? null,
@@ -1027,6 +1070,7 @@ export class ChatBridge {
       launch, space: sessionSpace,
       worker: this.reporting(entry),
       ...(this.ctx.jobs ? { jobs: (input: Record<string, unknown>) => this.ctx.jobs!(entry.sessionId, input) } : {}),
+      readTree: () => this.ctx.stepReads.tree(entry.sessionId),
       ...(this.ctx.readThread ? { readThread: () => this.ctx.readThread!(entry.sessionId) } : {}),
       ...(this.ctx.callTime ? { timeZone: zoneLabel(this.ctx.callTime().zone) } : {}),
       onEvent: (event) => this.onRuntimeEvent(entry, event),
@@ -1068,7 +1112,11 @@ export class ChatBridge {
 
   private reporting(entry: ChatEntry): NonNullable<SessionRuntimeStart['worker']> {
     return {
-      onPrompt: () => {
+      onPrompt: (text) => {
+        const joined = takePrompts(entry.prompts, text)
+        const prompt = joined.at(-1) ?? null
+        // Between two messages it may have looked at rest: a host that stops now takes this one up again.
+        if (prompt) this.ctx.ledger.setTurnInFlight(entry.sessionId, true)
         const stored = this.ctx.ledger.get(entry.sessionId)
         // A greeted session was already told to name itself once the user's reply shows the topic; a session with a
         // task is called by its task, which its task context asks it to name.
@@ -1078,9 +1126,35 @@ export class ChatBridge {
         entry.ceilingNote = null
         const lifted = entry.liftNote ? `The cockpit: ${entry.liftNote}` : null
         entry.liftNote = null
-        // What its task's steps handed back goes with whatever it is asked next.
-        const handed = entry.aboutStop ? null : this.ctx.handBacks?.rideAlong(entry.sessionId) ?? null
-        return [ceiling, lifted, name, handed].filter(Boolean).join('\n\n') || null
+        // A command goes as it is: what waits stays for the next message.
+        const waits = text !== undefined && COMMAND.test(text) ? [] : entry.unread.splice(0)
+        // One that the agent takes up after all (Claude Code runs a waiting message after a stop) is not told beside itself.
+        const unread = waits.filter((u) => !(u.text !== null && text !== undefined && isPart(u.text, text)))
+        const added = [...unread.map((u) => (u.text === null ? u.added : stoppedUnread(u.text))), ceiling, lifted, name].filter(Boolean).join('\n\n') || null
+        const taken: TakenPrompt = { prompt: text ?? prompt?.text ?? null, texts: joined.filter((p) => p.reads).map((p) => p.text), unread, notes: [ceiling, lifted].filter((n) => n !== null).join('\n\n') || null }
+        entry.taken = taken
+        // Where the steps of its task stand goes with whatever it is asked, so it never answers from an old picture.
+        if (!(prompt ? prompt.reads : !entry.aboutStop) || !this.ctx.ledger.get(entry.sessionId)?.taskId) return added
+        const reading = taken
+        entry.reading = reading
+        return this.ctx.stepReads.forPrompt(entry.sessionId, entry.forgetsUnseen === true).then((read) => {
+          // Stopped meanwhile: nothing of it reaches the agent, so the chat shows no read for it.
+          const stopped = entry.reading !== reading
+          if (!stopped) entry.reading = null
+          if (!read) return added
+          if (prompt && !stopped) this.showRead(entry, prompt.id, read)
+          return [added, read.text].filter(Boolean).join('\n\n')
+        }, () => {
+          if (entry.reading === reading) entry.reading = null
+          return added
+        })
+      },
+      onDropped: (text) => {
+        // Read for, still waiting, or just handed over: a runtime may stop it in each.
+        const taken = entry.reading ?? (entry.taken?.prompt === text ? entry.taken : null)
+        if (taken) return this.dropped(entry, taken)
+        const prompt = takePrompt(entry.prompts, text)
+        if (prompt?.reads) entry.unread.push({ text: prompt.text })
       },
       endTurn: (call) => recordEndTurn({
         turnOf: () => this.turnOf(entry),
@@ -1134,6 +1208,26 @@ export class ChatBridge {
     // Kept until the router wrote it into the task, so a host going down before the turn's end loses nothing.
     this.ctx.ledger.setUnrouted(sessionId, { call, ctx })
     return true
+  }
+
+  /**
+   * A message was stopped before the agent read any of it. What it answered is answered for the cockpit, so it goes along
+   * with the next prompt, with what the cockpit had added to it.
+   */
+  private dropped(entry: ChatEntry, taken: TakenPrompt): void {
+    entry.reading = null
+    entry.taken = null
+    entry.unread.unshift(...taken.unread, ...(taken.notes ? [{ text: null, added: taken.notes }] : []), ...taken.texts.map((text) => ({ text })))
+  }
+
+  /** The line of a read in the chat, after the message it went with; kept for a conversation that is read back. */
+  private showRead(entry: ChatEntry, id: string, { at, count, same, lines }: StepsRead): void {
+    // Nothing new: the lines are those of the line before it. A read without a line of its own may stand between the two.
+    const shown = JSON.stringify(lines)
+    const line = { at, count, same, lines: same && entry.shownSteps === shown ? [] : lines }
+    entry.shownSteps = shown
+    this.ctx.stepsRead.add(entry.sessionId, id, line)
+    this.emit(entry, { kind: 'steps_read', id, ...line })
   }
 
   /** Whether the session works on its own now; without the reader (tests), by how it was started. */
@@ -1201,6 +1295,7 @@ export class ChatBridge {
         this.ctx.ledger.bindProviderSession(entry.sessionId, event.conversationId)
         return
       case 'conversation_reset':
+        this.ctx.stepReads.forget(entry.sessionId)
         this.ctx.ledger.bindProviderSession(entry.sessionId, event.conversationId)
         break
       case 'activity': {
@@ -1243,6 +1338,10 @@ export class ChatBridge {
         this.helpersChanged(entry)
         break
       }
+      case 'compaction':
+        // What it read of its steps is no longer in its conversation: the next prompt brings all of it.
+        this.ctx.stepReads.forget(entry.sessionId)
+        break
       case 'tool_call':
         // The reply comes after the call: what was written before it is not it.
         if (END_OF_TURN_TOOLS.some((name) => event.name === name || event.name.endsWith(`__${name}`))) entry.replyText = ''
@@ -1253,6 +1352,10 @@ export class ChatBridge {
         break
       case 'turn_end': {
         entry.active = false
+        // A runtime whose agent asks for the read itself (Claude Code) was stopped while it ran.
+        if (event.reason === 'interrupted' && entry.reading) this.dropped(entry, entry.reading)
+        // Its prompt is done with: one stopped later with the same words is another one.
+        entry.taken = null
         entry.turnEnded?.()
         // A closing session's turn is settled by close(): cut off by a host going down, over otherwise.
         if (!entry.closing) this.ctx.ledger.setTurnInFlight(entry.sessionId, false)
@@ -1285,7 +1388,8 @@ export class ChatBridge {
         }
         // A host going down: what the turn said stays unrouted in the ledger and is routed once the host is back.
         if (entry.closing && this.ctx.ledger.get(entry.sessionId)?.unrouted) this.log(`turn of ${entry.sessionId} ended while it closed: routed after the restart`)
-        // Before the router: what this turn was given is done with, and what it hands back itself comes after.
+        if (event.reason !== 'success') this.ctx.stepReads.forget(entry.sessionId)
+        // What this turn was given is done with before the router runs.
         if (!entry.closing) this.ctx.handBacks?.sessionTurnEnded(entry.sessionId, event.reason === 'interrupted' ? 'interrupted' : event.reason === 'error' || entry.aboutStop ? 'error' : 'success')
         // An interrupted turn left nothing to look at, and a host going down is not its end.
         if (!entry.closing && event.reason !== 'interrupted') {
@@ -1305,8 +1409,12 @@ export class ChatBridge {
         // Before the exit shows: the session may have been the process the kernel stopped.
         this.reportCeilingKills(entry, !event.expected)
         if (!event.expected) this.ctx.memory?.release(entry.sessionId)
+        // The process went before the agent read it.
+        if (entry.reading) this.dropped(entry, entry.reading)
         entry.runtime = null
         entry.active = false
+        entry.prompts = []
+        this.ctx.stepReads.forget(entry.sessionId)
         entry.openRequests.clear()
         entry.backgroundTasks.clear()
         entry.runningAgents.clear()
@@ -1382,6 +1490,8 @@ export class ChatBridge {
       entry.active = true
       this.emit(entry, { kind: 'activity', state: 'working' })
     }
+    // A command goes as it is: some agents take one only at the start of the text.
+    entry.prompts = [...entry.prompts.slice(-MAX_PROMPTS), { id, text: message, reads: !entry.aboutStop && !COMMAND.test(message) }]
     entry.runtime?.send(id, message, images.map(({ mediaType, data }) => ({ mediaType, data })), origin !== null)
   }
 

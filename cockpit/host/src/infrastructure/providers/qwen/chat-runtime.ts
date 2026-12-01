@@ -1,3 +1,4 @@
+import { COMMAND } from '../../../domain/session-runtime.js'
 import { spawn } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as readline from 'node:readline'
@@ -65,12 +66,12 @@ const HIDDEN_BLOCK = new RegExp(`${HIDDEN_OPEN}[\\s\\S]*?${HIDDEN_CLOSE}\\s*`, '
  * at the very start of the stored text: nothing the user writes gets there, since send() breaks a tag their text opens with.
  */
 const ID_BLOCK = new RegExp(`^${HIDDEN_OPEN}\nmessage ([a-zA-Z0-9-]+)\n${HIDDEN_CLOSE}`)
-/** A command as it is written; a path that a text starts with (/home/x) is none. */
-const COMMAND = /^\/[\w:-]+(\s|$)/
 const idBlock = (id: string) => hidden(`message ${id}`)
 const harmless = (text: string) => (text.trimStart().startsWith(HIDDEN_OPEN) ? text.replace(HIDDEN_OPEN, `< ${HIDDEN_OPEN.slice(1)}`) : text)
 
-const hidden = (text: string) => `${HIDDEN_OPEN}\n${text}\n${HIDDEN_CLOSE}`
+/** Text from a task cannot end the block it stands in. */
+const withoutTags = (text: string) => text.replaceAll(HIDDEN_OPEN, `< ${HIDDEN_OPEN.slice(1)}`).replaceAll(HIDDEN_CLOSE, `< ${HIDDEN_CLOSE.slice(1)}`)
+const hidden = (text: string) => `${HIDDEN_OPEN}\n${withoutTags(text)}\n${HIDDEN_CLOSE}`
 
 const TOOL_KINDS: Record<string, ToolKind> = {
   read_file: 'read', read_many_files: 'read', read_mcp_resource: 'read', zoom_image: 'read',
@@ -479,6 +480,22 @@ interface OpenRequest {
 
 class QwenChatRuntime implements SessionRuntime {
   private input = new InputQueue()
+  /** Messages that wait for the turn before them: what the cockpit adds is read as their own turn starts. */
+  private waiting: Array<{ text: string; push: (added: string | null) => void }> = []
+  /** The next message's read runs; a stop drops that message before anything of it reached the agent. */
+  private taking: { dropped: boolean; text: string } | null = null
+  /** The CLI took the turn up: a stop before that reaches nothing there. */
+  private running = false
+  /** Stopped before that: the turn is stopped as it starts. */
+  private stopOnStart = false
+  /** The message of the turn begun last; null for a follow-up. */
+  private current: string | null = null
+  /** That message, when its turn was stopped before it ran: the agent most likely never read it. */
+  private cut: string | null = null
+  /** Stopped while a turn was ending: the message that waited then does not run; one sent after the stop does. */
+  private stopNext: { message: { text: string } | null } | null = null
+  /** A turn just ended, and whether it goes back is not decided yet. */
+  private ending = false
   private mapper = new QwenEventMapper()
   private requests = new Map<string, OpenRequest>()
   private query: Query | null = null
@@ -562,10 +579,26 @@ class QwenChatRuntime implements SessionRuntime {
       for await (const message of query) {
         if (message.type === 'result') {
           this.turns = Math.max(0, this.turns - 1)
-          await this.turnEnded(message)
+          this.running = false
+          this.stopOnStart = false
+          const { cut } = this
+          this.cut = null
+          if (cut !== null) this.request.worker?.onDropped?.(cut)
+          // It may send the turn back: that text goes before any message that waits.
+          this.ending = true
+          try { await this.turnEnded(message) } finally { this.ending = false }
+          const stopped = this.stopNext
+          this.stopNext = null
+          if (stopped?.message && this.waiting[0] === stopped.message) this.drop(this.waiting.shift()!.text)
+          else this.next()
           continue
         }
-        if (message.type === 'system' && message.subtype === 'init') this.init = { servers: message.mcp_servers, tools: message.tools }
+        if (message.type === 'system' && message.subtype === 'init') {
+          this.init = { servers: message.mcp_servers, tools: message.tools }
+          this.running = true
+          if (this.stopOnStart) void this.interrupt().catch(() => {})
+          this.stopOnStart = false
+        }
         for (const event of this.mapper.map(message)) this.emit(event)
       }
     } catch (error) {
@@ -594,8 +627,12 @@ class QwenChatRuntime implements SessionRuntime {
     const back = end?.kind === 'turn_end' && end.reason === 'success' && worker && !this.closing
       ? await Promise.resolve().then(() => worker.onTurnEnding()).catch(() => null)
       : null
-    if (back && !this.closing && !this.exitReported) {
+    // Stopped meanwhile: it does not go back, and that was the stop.
+    const goesBack = back && !this.stopNext
+    if (back) this.stopNext = null
+    if (goesBack && !this.closing && !this.exitReported) {
       for (const event of events) if (event !== end && event.kind !== 'activity') this.emit(event)
+      this.current = null
       this.push(hidden(back))
     } else {
       for (const event of events) this.emit(event)
@@ -655,7 +692,38 @@ class QwenChatRuntime implements SessionRuntime {
 
   send(id: string, text: string, images: ImageInput[] = [], marked = false): void {
     // What the cockpit adds to a prompt, unseen in the chat: before the user's words.
-    const added = this.request.worker?.onPrompt?.() ?? null
+    if (!this.request.worker?.onPrompt) return this.pushPrompt(id, text, images, marked, null)
+    this.waiting.push({ text, push: (added) => this.pushPrompt(id, text, images, marked, added) })
+    this.next()
+  }
+
+  /** Starts the next message's turn, once none runs. */
+  private next(): void {
+    if (this.closing || this.taking || this.ending || this.turns > 0) return
+    const message = this.waiting.shift()
+    if (!message) return
+    const added = this.request.worker?.onPrompt?.(message.text) ?? null
+    if (!(added instanceof Promise)) return message.push(added)
+    const taking = { dropped: false, text: message.text }
+    this.taking = taking
+    void added.catch(() => null).then((read) => {
+      if (taking.dropped) return
+      this.taking = null
+      message.push(read)
+    })
+  }
+
+  /** The message that was about to run does not: its turn is over before it began. */
+  private drop(text: string): void {
+    this.request.worker?.onDropped?.(text)
+    this.emit({ kind: 'turn_end', reason: 'interrupted' })
+    this.emit({ kind: 'activity', state: 'idle' })
+    this.next()
+  }
+
+  private pushPrompt(id: string, text: string, images: ImageInput[], marked: boolean, added: string | null): void {
+    if (this.closing) return
+    this.current = text
     // Qwen Code takes a command only at the start of the text: one that can run goes without the block, and shows as
     // the user's after a reload.
     const command = added === null && COMMAND.test(text)
@@ -663,7 +731,21 @@ class QwenChatRuntime implements SessionRuntime {
   }
 
   async interrupt(): Promise<void> {
+    if (this.taking) {
+      const { text } = this.taking
+      this.taking.dropped = true
+      this.taking = null
+      return this.drop(text)
+    }
+    if (this.ending) {
+      this.stopNext = { message: this.waiting[0] ?? null }
+      return
+    }
     if (!this.query || this.turns === 0) return
+    if (!this.running) {
+      this.stopOnStart = true
+      this.cut = this.current
+    }
     this.mapper.noteInterrupt()
     await this.query.interrupt()
   }
@@ -783,6 +865,7 @@ export function createQwenChatRuntimes(spawnProcess: SpawnQwen = spawnQwen, host
     workerMode: WORKER_MODE,
     // The runtime knows when a turn starts and ends; the hooks' turn signals are left out for it.
     reportsTurns: true,
+    forgetsUnseen: true,
     start: (request) => new QwenChatRuntime(request, spawnProcess, host),
     // Every Qwen Code session keeps its conversation in the one Qwen home (index.ts launch).
     async history({ providerSessionId, sessionId }: SessionRef) {

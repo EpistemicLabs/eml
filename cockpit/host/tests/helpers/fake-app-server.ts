@@ -43,6 +43,9 @@ export class FakeAppServer extends EventEmitter {
   /** A turn ends by itself as soon as it started; off: the test ends it (`completeTurn`). */
   turnsEnd = true
   private answers = new Map<string, Answer>()
+  /** turn/started comes in a chunk of its own after the answer, as the real server sends it: startTurn() sends it. */
+  startsLate = false
+  startTurn: () => void = () => {}
   private turns = 0
   private requests = 0
   private buffer = ''
@@ -75,7 +78,8 @@ export class FakeAppServer extends EventEmitter {
     this.answer('thread/resume', (params) => thread(params.threadId as string, params))
     this.answer('turn/start', () => {
       const turn = { id: `turn-${++this.turns}`, items: [], itemsView: 'notLoaded', status: 'inProgress', error: null }
-      queueMicrotask(() => {
+      this.startTurn = () => this.notify('turn/started', { threadId: this.threadId, turn })
+      if (!this.startsLate) queueMicrotask(() => {
         this.notify('thread/status/changed', { threadId: this.threadId, status: { type: 'active', activeFlags: [] } })
         this.notify('turn/started', { threadId: this.threadId, turn })
         if (this.turnsEnd) this.completeTurn()

@@ -142,6 +142,7 @@ describe('the chat view in a space with its own agent', () => {
       cockpitMessages: new CockpitMessageStore(mkdtempSync(join(tmpdir(), 'cockpit-messages-'))),
       ledger, spaces, sessionEnv: {}, events: new InMemoryEventStore(), onTurn: () => {},
       providers: { get: () => provider, forSession: () => provider } as never,
+      stepReads: { forPrompt: async () => null, forget: () => {}, tree: async () => ({ text: '', isError: false }) }, stepsRead: { add: () => {}, insert: (_id, events) => events },
     }, () => handoff)
     const terminal = { isRunning: () => false, end: async () => {} }
     const handoff = new SessionHandoff({ terminal, sdk: bridge })

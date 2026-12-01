@@ -5,7 +5,7 @@ import type { BrainSpace, BrainSpaces } from '../brain-space.js'
 import { parseHandoff, type Handoff } from '../domain/handoff.js'
 import { needsAnswer } from '../domain/session-attention.js'
 import type { WaitKind } from '../domain/task-turn.js'
-import { deriveTurn, fromHandoff, handoffBlock, waitsOnSteps, WHY_MAX, type EndTurn, type TurnContext } from '../domain/turn-end.js'
+import { deriveTurn, forParentQuestions, fromHandoff, handoffBlock, waitsOnSteps, WHY_MAX, type EndTurn, type TurnContext } from '../domain/turn-end.js'
 import { mostUrgent, sameWaits, waitsBody, waitsOf, withoutSession, withSessionWait, type Wait } from '../domain/task-waits.js'
 import type { SessionLedger } from '../session-ledger.js'
 import { COCKPIT_HOME } from '../paths.js'
@@ -75,8 +75,6 @@ export interface TaskRouterDeps {
   routed?(sessionId: string, at: string): void
   /** Where a session on a replaced task goes on (application/follow-replacement.ts); without it a replaced task is routed as closed. */
   follow?: Pick<FollowReplacement, 'follow' | 'handOver'>
-  /** What the step's turn has for its main task is recorded (application/hand-backs.ts); it throws when the brain does not answer, and the turn stays unrouted. */
-  handBack?(space: BrainSpace, brain: Pick<EmlApi, 'get' | 'post'>, sessionId: string, call: EndTurn, saidAt: string | null): Promise<void>
   /** What brings the task back up as it is now: a run coming from its schedule, its open steps (TaskBoard.stepsRead). */
   bringsBack?(task: WaitTask): BringsBack
   log(line: string): void
@@ -264,7 +262,14 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
         return null
       }
       // A closed task waits on nobody.
-      if (closed) return waits.length > 0 ? waitsBody([]) : null
+      if (closed) {
+        // Its result and what it leaves for the main task are read from its journal, also when it closed itself first.
+        // A cut that came after the close (giveUpTurn) says nothing about the step.
+        const cut = call !== null && callCtx === null && call.failed !== undefined && call.failed === call.result
+        const block = call && !cut ? handoffBlock(call, who) : null
+        const text = block && !(saidAt && journaledSince(task as JournaledTask, block, saidAt)) ? { text: block } : {}
+        return waits.length > 0 || 'text' in text ? { ...(waits.length > 0 ? waitsBody([]) : {}), ...text } : null
+      }
       // A status the session gave before the task was reopened belongs to the closed task: it must not
       // put a wait on the reopened one.
       const reopened = reopenedAt(task as { entries?: Array<{ kind?: string; at?: string; text?: string }> })
@@ -303,12 +308,11 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
       // No one place to go on: the replaced task is routed as any closed one.
       return route(sessionId, message, call, unsaid, callCtx, saidAt, true)
     }
-    if (call) await deps.handBack?.(space, brain, sessionId, call, saidAt)
     lastRouted.set(sessionId, key)
 
     if (closed) {
       const said = call ?? written
-      const asks = (said?.questions?.length ?? 0) > 0 || Boolean(call?.failed) || (!call && attention !== null && needsAnswer(attention.kind))
+      const asks = (said?.questions?.length ?? 0) > 0 || Boolean(call?.failed) || (call !== null && forParentQuestions(call).length > 0) || (!call && attention !== null && needsAnswer(attention.kind))
       if (!asks) {
         deps.finished?.(sessionId)
         deps.log(`[router] ${sessionId.slice(0, 8)} task=${task.id.slice(0, 8)} closed, finished`)

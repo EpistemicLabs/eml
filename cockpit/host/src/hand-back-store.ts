@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { settingsOf, type HandBack, type HandBackSettings } from './domain/hand-back.js'
+import { isUnread, settingsOf, type HandBack, type HandBackSettings } from './domain/hand-back.js'
 import { COCKPIT_HOME } from './paths.js'
 
 /** Rows nobody waits for any more are dropped after this. */
@@ -21,6 +21,9 @@ const isRow = (r: unknown): r is HandBack => {
   return !!row && typeof row === 'object' && [row.id, row.spaceId, row.parentId, row.stepId, row.createdAt, row.state].every((v) => typeof v === 'string') && Array.isArray(row.items)
 }
 
+/** On its way, and not the close of a last step: only an older version records such a row. */
+const isOlder = (r: HandBack): boolean => !r.lastStep && (isUnread(r) || r.state === 'delivered')
+
 /**
  * hand-backs.json: the hand-backs of this cockpit's main tasks, one row each. Rewritten whole, owner-only. A file that
  * cannot be read is set aside, never overwritten: its rows are still owed to someone.
@@ -31,16 +34,20 @@ export class HandBackStore {
   constructor(readonly file = path.join(COCKPIT_HOME, 'hand-backs.json'), now = Date.now()) {
     this.data = { since: new Date(now).toISOString(), rows: [] }
     let raw: string | null = null
+    let older = false
     try {
       raw = fs.readFileSync(file, 'utf8')
       const parsed = JSON.parse(raw) as Partial<HandBacksFile>
       if (!Array.isArray(parsed.rows) || typeof parsed.since !== 'string') throw new Error('not a hand-backs file')
       this.data = { since: parsed.since, rows: parsed.rows.filter(isRow), goalSessions: Array.isArray(parsed.goalSessions) ? parsed.goalSessions.filter((id) => typeof id === 'string') : [], settings: parsed.settings }
+      older = this.data.rows.some(isOlder)
     } catch (err) {
       if (raw === null && (err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
       if (raw !== null) fs.renameSync(file, `${file}.unreadable-${now}`)
       this.persist()
     }
+    if (older) this.keepOnSteps(raw!)
+    this.dropBefore(now)
   }
 
   get since(): string { return this.data.since }
@@ -67,6 +74,35 @@ export class HandBackStore {
     if (ids.length === 0) return
     this.change({ rows: this.data.rows.map((r) => (ids.includes(r.id) ? { ...r, ...(typeof patch === 'function' ? patch(r) : patch) } : r)) })
   }
+
+  /**
+   * Rows of an older version that were still on their way (updates, failures, a close that was not the last one). They
+   * wake nobody any more; one not yet in the main task's journal is still written there (application/hand-backs.ts check).
+   * The file as it was is kept beside it for KEEP_MS, for a return to the version before.
+   */
+  private keepOnSteps(raw: string): void {
+    const rows = this.data.rows.map((r) => (isOlder(r) ? { ...r, state: 'acked' as const } : r))
+    try {
+      if (!fs.existsSync(this.before)) {
+        fs.writeFileSync(`${this.before}.tmp`, raw, { mode: 0o600 })
+        fs.renameSync(`${this.before}.tmp`, this.before)
+      }
+      this.change({ rows })
+    } catch (err) {
+      // A full disk must not keep the host from starting: nothing old goes out, and the next start writes it.
+      this.data = { ...this.data, rows }
+      console.error(`[hand-back] the older rows could not be put away, tried again at the next start: ${(err as NodeJS.ErrnoException).code}`)
+    }
+  }
+
+  /** The file as an older version left it goes once its rows would have. */
+  private dropBefore(now: number): void {
+    try {
+      if (now - fs.statSync(this.before).mtimeMs > KEEP_MS) fs.rmSync(this.before)
+    } catch { /* there is none */ }
+  }
+
+  private get before(): string { return `${this.file}.before-steps` }
 
   /** What could not be written did not happen: memory and file say the same. */
   private change(patch: Partial<HandBacksFile>): void {

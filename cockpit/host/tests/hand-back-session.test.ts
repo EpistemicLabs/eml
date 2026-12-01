@@ -2,59 +2,72 @@ import { describe, expect, it } from 'vitest'
 import { recordEndTurn } from '../src/application/record-end-turn.js'
 import { stepsContext, taskContext } from '../src/application/session-task.js'
 import { createTurnContexts } from '../src/application/turn-context.js'
-import { deriveTurn, MAIN_TASK } from '../src/domain/turn-end.js'
-import type { HandBack } from '../src/domain/hand-back.js'
+import { deriveTurn } from '../src/domain/turn-end.js'
 
 const ctx = { owner: 'lasse', agent: 'atlas', members: [] }
 const step = (id: string, status: string, properties = {}) => ({ id, title: id, content: '', status, properties })
-const row = { id: 'h1', stepId: 'a', stepName: 'Repair links', stepSessionId: 'x', trigger: 'update', urgency: 'normal', result: 'Repaired.', items: [{ kind: 'fact', text: 'They work again.' }], createdAt: '' } as unknown as HandBack
 const call = { result: 'x', for_parent: [{ kind: 'fact' as const, text: 'y' }] }
 
 describe('the start context', () => {
-  it('lists unread hand-backs, then the steps that wait on the agent, open ones and closed ones with their outcome', () => {
-    const text = stepsContext([
-      step('done', 'resolved', { outcome: 'Shipped.' }), step('open', 'active', { delegate: 'atlas' }),
-      step('asks', 'active', { waits: [{ id: 's', who: MAIN_TASK, kind: 'outside', why: 'Which one?' }] }),
-    ], [row]).join('\n')
-    const order = ['hand-back h1', 'asks (asks): waits on you: Which one?', 'open (open): active, atlas works on it', 'done (done): done: Shipped.'].map((part) => text.indexOf(part))
+  it('lists the open steps, then the closed ones with their outcome', () => {
+    const text = stepsContext([step('done', 'resolved', { outcome: 'Shipped.' }), step('open', 'active', { delegate: 'atlas' })]).join('\n')
+    const order = ['updates wake nobody', 'open (open): active, atlas works on it', 'done (done): done: Shipped.'].map((part) => text.indexOf(part))
     expect(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1]))).toBe(true)
   })
   it('lists nothing for a task without steps, and says when there are more than fit', () => {
-    expect(stepsContext([], [])).toEqual([])
-    expect(stepsContext(Array.from({ length: 32 }, (_, i) => step(`s${i}`, 'active')), []).at(-1)).toBe('- and 2 more')
+    expect(stepsContext([])).toEqual([])
+    expect(stepsContext(Array.from({ length: 32 }, (_, i) => step(`s${i}`, 'active'))).at(-1)).toBe('- and 2 more')
+  })
+  it('a terminal session is told to read them itself', () => {
+    const text = stepsContext([step('open', 'active')], false).join('\n')
+    expect(text).toContain('Read where they stand')
+    expect(text).not.toContain('with each message you get')
   })
   it('explains for_parent to a step only', () => {
     const of = (parent: ReturnType<typeof step> | null) => taskContext(step('t', 'active') as never, false, { owner: 'lasse', tool: true }, false, parent)
-    expect(of(step('p', 'active'))).toContain('## For the main task')
+    const text = of(step('p', 'active'))
+    expect(text).toContain('## For the main task')
+    for (const part of ['read_tree', 'A question is always your user\'s']) expect(text).toContain(part)
+    for (const gone of ['blocks_me', 'question (about']) expect(text).not.toContain(gone)
     expect(of(null)).not.toContain('for_parent')
   })
 })
 
 describe('an end_turn call with for_parent', () => {
-  const deps = (parent?: { answers: boolean }) => {
+  const deps = (step?: true) => {
     const kept: unknown[] = []
-    return { kept, turnOf: async () => ({ ctx: { ...ctx, ...(parent ? { parent } : {}) }, task: null }), keep: (_id: string, said: unknown) => { kept.push(said) } }
+    return { kept, turnOf: async () => ({ ctx: { ...ctx, ...(step ? { step } : {}) }, task: null }), keep: (_id: string, said: unknown) => { kept.push(said) } }
   }
   it('is refused whole on a task that is no step, and recorded on one that is', async () => {
     const none = deps()
     await expect(recordEndTurn(none, 's1', call)).rejects.toThrow('only for a step')
     expect(none.kept).toEqual([])
     await expect(recordEndTurn({ ...none, turnOf: async () => ({ ctx, task: null, unread: true }) }, 's1', call)).rejects.toThrow('could not be read')
-    const some = deps({ answers: true })
+    const some = deps(true)
     expect((await recordEndTurn(some, 's1', call)).derived).toEqual(deriveTurn(call, ctx))
   })
 })
 
+describe('a step that is closed', () => {
+  const closed = (step?: true) => ({ turnOf: async () => ({ ctx: { ...ctx, ...(step ? { step } : {}) }, task: { id: 't', name: 't', open: false } }), keep: () => {} })
+  it('cannot ask there, where nobody would see it, and is told what to do; a result alone is taken', async () => {
+    for (const asks of [{ questions: ['q?'] }, { failed: 'No access' }, { for_parent: [{ kind: 'question' as const, text: 'q?' }] }]) {
+      await expect(recordEndTurn(closed(true), 's1', { result: 'x', ...asks })).rejects.toThrow('reopen it')
+    }
+    await recordEndTurn(closed(true), 's1', call)
+    await recordEndTurn(closed(), 's1', { result: 'x', questions: ['q?'] })
+    await recordEndTurn({ ...closed(true), turnOf: async () => ({ ctx: { ...ctx, step: true as const }, task: { id: 't', name: 't', open: true } }) }, 's1', { result: 'x', questions: ['q?'] })
+  })
+})
+
 describe('whom a step\'s call is read against', () => {
-  const of = async (relation: string, answers: () => Promise<boolean>) => (await createTurnContexts({
+  const of = async (relation: string) => (await createTurnContexts({
     ledger: { get: () => ({ spaceId: null, taskId: 't' }) as never }, spaces: { resolve: () => ({ id: 'main', agent: 'atlas' }) as never },
     brain: () => ({ get: async (path: string) => (path.startsWith('/object') ? { objects: [] } : { id: 't', status: 'active', relations: [{ relation, source_id: 't', target_id: 'p' }] }) }) as never,
-    owner: 'lasse', parentAnswers: answers,
-  }).of('s')).ctx.parent
-  it('names the main task of a part_of step alone; a main task that cannot be read answers nothing', async () => {
-    expect(await of('part_of', async () => true)).toEqual({ answers: true })
-    expect(await of('part_of', async () => { throw new Error('down') })).toEqual({ answers: false })
-    expect(await of('derived_from', async () => true)).toBeUndefined()
+    owner: 'lasse',
+  }).of('s')).ctx.step
+  it('knows a part_of step alone', async () => {
+    expect([await of('part_of'), await of('derived_from')]).toEqual([true, undefined])
   })
 })
 

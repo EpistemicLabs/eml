@@ -127,3 +127,10 @@ describe('an item whose wait has no readable time', () => {
     errors.mockRestore();
   });
 });
+
+it('says that a step has news since the question, in words, and nothing without any', () => {
+  const news = { taskId: 'links', name: 'repair-the-links', text: 'The links work again', at: at(19, 9, 53) };
+  show(board([item({ kind: 'question', text: 'Send the mail?', news }), item({ key: 'b', kind: 'question', text: 'Another one?' })]));
+  expect(within(row('Send the mail?')).getByText('A step has news since then · Repair the links: "The links work again"')).toBeTruthy();
+  expect(within(row('Another one?')).queryByText(/has news/)).toBeNull();
+});

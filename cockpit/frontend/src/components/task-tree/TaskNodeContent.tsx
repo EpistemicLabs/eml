@@ -28,16 +28,21 @@ export function TaskNodeContent({ state, title, muted = false, aside, titleData,
   titleData?: Record<`data-${string}`, string | boolean>;
   /** The title wraps to two lines instead of being cut (the tasks card: a display title is about 60 characters). */
   wrap?: boolean;
-  /** A line under the title: the tasks card's wait and wake-up chips. */
+  /** A line under the title: the tasks card's wait and wake-up chips, a step's latest result in a Related block. */
   below?: ReactNode;
 }) {
   const name = <span {...titleData} className={cn('min-w-0 flex-1 font-medium', wrap ? 'line-clamp-2 break-words' : 'truncate', muted ? 'text-muted-foreground' : 'text-foreground')}>{title}</span>;
+  const end = aside && <span className="flex-shrink-0 truncate text-caption font-normal text-muted-foreground">{aside}</span>;
+  // Two lines: the dot stays on the first, where the tree's connector ends.
+  const tall = wrap || Boolean(below);
   return (
-    <span className={cn('flex min-w-0 flex-1 gap-2', wrap ? 'items-start py-1' : 'items-center')}>
-      {/* Wrapped, the dot stays on the title's first line. */}
-      <span className={cn('flex shrink-0', wrap && 'h-lh items-center')}><Dot hue={state.hue} hollow={state.hollow} /></span>
-      {below ? <span className="flex min-w-0 flex-1 flex-col gap-1">{name}{below}</span> : name}
-      {aside && <span className="flex-shrink-0 truncate text-caption font-normal text-muted-foreground">{aside}</span>}
+    <span className={cn('flex min-w-0 flex-1 gap-2', tall ? 'items-start py-1' : 'items-center')}>
+      <span className={cn('flex shrink-0', tall && 'h-lh items-center')}><Dot hue={state.hue} hollow={state.hollow} /></span>
+      {below
+        // Not wrapped, the caption stays beside the title and the line below has the whole width.
+        ? <span className="flex min-w-0 flex-1 flex-col gap-1"><span className="flex min-w-0 items-center gap-2">{name}{!wrap && end}</span>{below}</span>
+        : name}
+      {!(below && !wrap) && end}
     </span>
   );
 }

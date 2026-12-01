@@ -1,5 +1,6 @@
 import type { DeliveryOutcome } from '../domain/session-delivery.js'
 import type { Place } from './start-line.js'
+import type { SessionLedger } from '../session-ledger.js'
 import type { Attention } from '../domain/session-attention.js'
 
 export const RECOVERY_MESSAGE = 'The host restarted and cut off your turn. First check what was already done, since something may have gone through without you seeing it. Then continue.'
@@ -43,4 +44,15 @@ export async function recoverWorkers(deps: RecoverWorkersDeps): Promise<number> 
     } else deps.giveUp(sessionId, 'failed', 'Cut off by a host restart, and it could not be resumed.')
   }
   return recovered
+}
+
+/**
+ * The session's turn was cut off and it does not go on. Nothing else of the turn reaches its task: the left-over routing
+ * (application/unrouted-turns.ts) puts it on the owner as stopped, again until it lands.
+ */
+export function giveUpTurn(ledger: Pick<SessionLedger, 'get' | 'setTurnInFlight' | 'setAttention' | 'setUnrouted'>, sessionId: string, kind: Attention, reason: string): void {
+  ledger.setTurnInFlight(sessionId, false)
+  ledger.setAttention(sessionId, { kind, reason })
+  // What it said before it was cut off comes first: a question it asked is not replaced by the cut.
+  if (!ledger.get(sessionId)?.unrouted?.call) ledger.setUnrouted(sessionId, { call: { result: reason, failed: reason }, ctx: null })
 }
