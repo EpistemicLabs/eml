@@ -27,9 +27,10 @@ describe('the draft the host is told of', () => {
   it('is told at once when an earlier one is still in the box, and the note shows under it', () => {
     localStorage.setItem('cockpit-chat-draft:s-draft', 'kept');
     const told = vi.fn();
-    render(composer(told, '1 update goes with your next message'));
+    render(composer(told, 'The agent reads 4 steps before it answers'));
     expect(told).toHaveBeenLastCalledWith(true);
-    expect(screen.getByText('1 update goes with your next message')).toBeTruthy();
+    expect(screen.getByText('The agent reads 4 steps before it answers')).toBeTruthy();
+    expect(screen.getByLabelText('Message').getAttribute('aria-describedby')).toBe(screen.getByText('The agent reads 4 steps before it answers').id);
   });
 });
 

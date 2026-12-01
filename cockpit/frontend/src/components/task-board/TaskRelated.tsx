@@ -3,7 +3,7 @@
 // tree the branches that are done fold to one line each, which opens on a click.
 import { useMemo, useRef, useState, type ReactElement } from 'react';
 
-import { type Board, type BoardTask, newOpId, TASK_NAME_MAX } from '@/lib/task-board';
+import { type Board, type BoardTask, newOpId, TASK_NAME_MAX, when } from '@/lib/task-board';
 import { escapes } from '@/lib/escapes';
 import { cn } from '@/lib/utils';
 import { FIELD, LABEL, LINK, MINI, Tree, TreeItem } from '@/shared/view/ui';
@@ -12,9 +12,10 @@ import { FOLD_FROM, isDoneBranch, relatedOf, type RelatedNode, type RelatedTask,
 
 export const RELATED_LABEL_ID = 'task-related-label';
 
-export function TaskRelated({ task, board, onOpen, onAddStep }: {
+export function TaskRelated({ task, board, now = Date.now(), onOpen, onAddStep }: {
   task: BoardTask;
   board: Pick<Board, 'tasks' | 'lineage'> & { closed?: Board['closed'] };
+  now?: number;
   onOpen: (item: RelatedTask) => void;
   /** Adds a step of the task; true once it is there. Left out on a closed task. */
   onAddStep?: (title: string, opId: string) => Promise<boolean>;
@@ -38,16 +39,20 @@ export function TaskRelated({ task, board, onOpen, onAddStep }: {
       );
     }
     const aside = root ? '' : relWord(n.rel);
+    // An open step's latest result; a closed one's is a click away.
+    const latest = !root && n.open && n.rel === 'sub' ? n.task?.latest : undefined;
+    const result = latest && `${when(latest.at, now)} · ${latest.text}`;
     return (
       <TreeItem
         key={n.id}
         line={root ? undefined : lineOf(n.rel)}
-        label={[here ? `This task, ${n.title}` : n.title, n.state.label, aside].filter(Boolean).join(', ')}
+        label={[here ? `This task, ${n.title}` : n.title, n.state.label, aside, result].filter(Boolean).join(', ')}
         selected={here}
         onSelect={here ? undefined : () => onOpen(n)}
         expanded={children.length > 0 ? true : undefined}
         foldable={false}
-        content={<TaskNodeContent state={n.state} title={n.title} muted={!n.open} aside={[n.state.label, aside].filter(Boolean).join(' · ')} />}
+        content={<TaskNodeContent state={n.state} title={n.title} muted={!n.open} aside={[n.state.label, aside].filter(Boolean).join(' · ')}
+          below={result && <span title={latest.text} className="block truncate text-ui font-normal text-muted-foreground tabular-nums">{result}</span>} />}
       >
         {children}
       </TreeItem>

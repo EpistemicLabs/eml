@@ -1,7 +1,7 @@
 // The input: text, the `/` command menu, the mode switch and what runs in the
 // background, one container. The model picker sits in the status bar below it,
 // and on a phone, where there is no status bar, behind the context chip.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowUp, Brain, Check, ChevronDown, Cpu, Gauge, Loader2, Paperclip, Shield, Square, Terminal, Users, Workflow, X } from 'lucide-react';
 
 import { contextWindow, formatAge, formatTokens, modelLabel } from '@/components/main-content/view/subcomponents/SessionStatusBar';
@@ -419,6 +419,7 @@ export function Composer({
     else if (event.key === 'Escape' && running) { event.preventDefault(); onStop(); }
   };
 
+  const noteId = useId();
   // --size-tab (28 px) to see; on a phone the ::after keeps the tap area at --target-touch.
   const iconButton = cn("relative flex size-(--size-tab) flex-shrink-0 items-center justify-center rounded-full after:absolute after:-inset-2 after:content-[''] md:after:hidden", FOCUS);
   return (
@@ -456,6 +457,7 @@ export function Composer({
         <textarea
           ref={input}
           aria-label="Message"
+          aria-describedby={note ? noteId : undefined}
           rows={1}
           value={draft}
           placeholder={running ? 'Queue a message…' : placeholder ? placeholder : agentCommands ? 'Message, or / for commands' : 'Message'}
@@ -512,7 +514,6 @@ export function Composer({
           </ChipMenu>
           <BackgroundChip chat={chat} onStop={onStopAgent} />
           <div role="status" className={cn('min-w-0 flex-1 truncate px-1', compact ? 'text-left text-foreground' : 'text-right text-muted-foreground')}>{status}</div>
-          {note && <span className={cn('truncate text-muted-foreground', compact && 'sr-only')}>{note}</span>}
           {compact && <ContextChip chat={chat} session={session} onSetModel={onSetModel} />}
           {running && (
             <button type="button" aria-label="Stop" onClick={onStop} className={cn(iconButton, 'border border-border hover:bg-muted')}>
@@ -531,6 +532,7 @@ export function Composer({
             </button>
           )}
         </div>
+        {note && <p id={noteId} className="m-0 px-3 pb-2 text-ui break-words text-muted-foreground">{note}</p>}
       </div>
     </div>
   );

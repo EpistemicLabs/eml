@@ -533,3 +533,29 @@ describe('the quiet buttons', () => {
     await sent('close', { endSchedule: true });
   });
 });
+
+describe('a step has news since the ask', () => {
+  const news = { taskId: 'links', name: 'repair-the-links', text: 'The links work again', at: new Date(NOW - 30_000).toISOString() };
+  const links = task({ id: 'links', title: 'repair-the-links', parentId: 't', turn: 'agent_working', group: undefined });
+
+  it('a question: the hint opens that step and disables nothing', async () => {
+    serve(task(), [item('question', { news })], [], [links]);
+    const panel = await open();
+    expect(panel.getByRole('button', { name: 'You decide' })).toHaveProperty('disabled', false);
+    fireEvent.click(panel.getByRole('button', { name: /^A step has news since this question · Repair the links · / }));
+    expect(await screen.findByRole('heading', { name: 'Repair the links' })).toBeTruthy();
+  });
+
+  it('a step of the viewer\'s own: since this ask', async () => {
+    serve(task(), [item('do', { news })], [], [links]);
+    const panel = await open();
+    expect(panel.getByRole('button', { name: /^A step has news since this ask · / })).toBeTruthy();
+    expect(panel.getByRole('button', { name: 'I did it' })).toHaveProperty('disabled', false);
+  });
+
+  it('none without news', async () => {
+    serve(task(), [item('question')], [], [links]);
+    const panel = await open();
+    expect(panel.queryByRole('button', { name: /has news/ })).toBeNull();
+  });
+});

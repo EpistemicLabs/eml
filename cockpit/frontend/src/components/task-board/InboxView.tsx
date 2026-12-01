@@ -128,6 +128,7 @@ function Item({ item, task, project, from, viewer, now, compact, current, onOpen
       <button type="button" onClick={() => onOpen(item)} className={cn('flex min-w-0 flex-col gap-1 text-left', FOCUS)}>
         <span className="text-heading font-semibold">{readable(item.title)}</span>
         <span className={cn('text-body text-muted-foreground', compact && 'line-clamp-2')}>{item.text}</span>
+        {item.news && <span className={cn('text-ui font-medium break-words text-you-ink', compact && 'line-clamp-3')}>A step has news since then · {readable(item.news.name)}: "{item.news.text}"</span>}
         <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-ui text-muted-foreground">
           <Chip hue={kind.hue}>{kind.label}</Chip>
           {project && <Chip>{project}</Chip>}

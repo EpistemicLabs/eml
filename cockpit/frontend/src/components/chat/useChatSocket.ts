@@ -4,9 +4,8 @@ import * as paneStore from '@/stores/usePaneStore';
 import { readSettings } from '@/components/settings/utils/settingsStorage';
 import { chatInitFrame, clearChatStart, peekChatStart } from './chat-start';
 
-import { receiveEvent, resetChat, resumePoint, setConnection, setProblem, setSwitching, setHandBacks, setLimits, setTerminalBusy, setToolServerSignIn, setToolServers, showSentMessage, type SessionLimits } from './chat-store';
+import { receiveEvent, resetChat, resumePoint, setConnection, setProblem, setSwitching, setLimits, setTerminalBusy, setToolServerSignIn, setToolServers, showSentMessage, type SessionLimits } from './chat-store';
 import type { ChatEvent, ToolServer } from './chat-state';
-import type { HandBackAction, HandBackCard } from './HandBackCards';
 
 // Reasons the host closes with on purpose: the session went elsewhere, so
 // reconnecting would take it back.
@@ -100,12 +99,11 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
       };
       socket.onmessage = (message) => {
         if (disposed || typeof message.data !== 'string') return;
-        const frame = JSON.parse(message.data) as { type: string; state?: 'working' | 'waiting'; seq?: number; event?: ChatEvent; epoch?: number; reason?: string; message?: string; servers?: ToolServer[]; error?: string | null; name?: string; url?: string; takesCode?: boolean; cards?: HandBackCard[] } & Partial<SessionLimits>;
+        const frame = JSON.parse(message.data) as { type: string; state?: 'working' | 'waiting'; seq?: number; event?: ChatEvent; epoch?: number; reason?: string; message?: string; servers?: ToolServer[]; error?: string | null; name?: string; url?: string; takesCode?: boolean } & Partial<SessionLimits>;
         if (frame.type === 'joined') {
           joinedRef.current = true;
           clearChatStart(sessionId);
           if (draftRef.current) socket.send(JSON.stringify({ type: 'presence', draft: true, input: false }));
-          socket.send(JSON.stringify({ type: 'hand_backs' }));
           for (const waiting of waitingRef.current.splice(0)) socket.send(JSON.stringify(waiting));
           return;
         }
@@ -123,7 +121,6 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
           for (const waiting of waitingRef.current) if (waiting.type === 'send') showSentMessage(sessionId, waiting.id as string, waiting.text as string);
         }
         else if (frame.type === 'switching') setSwitching(sessionId, frame.reason ?? 'Switching…');
-        else if (frame.type === 'hand_backs') setHandBacks(sessionId, frame.cards ?? []);
         else if (frame.type === 'tool_servers') setToolServers(sessionId, frame.servers ?? [], frame.error ?? null);
         else if (frame.type === 'tool_server_sign_in' && frame.name && frame.url) setToolServerSignIn(sessionId, frame.name, { url: frame.url, takesCode: frame.takesCode === true });
         else if (frame.type === 'limits') setLimits(sessionId, { deniedTools: frame.deniedTools ?? [], mcpServers: frame.mcpServers ?? null, job: frame.job ?? null, liftable: frame.liftable === true });
@@ -189,12 +186,11 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
     setModel: useCallback((model: string) => sendFrame({ type: 'set_model', model }), [sendFrame]),
     setEffort: useCallback((effort: string) => sendFrame({ type: 'set_effort', effort }), [sendFrame]),
     stopAgent: useCallback((taskId: string) => sendFrame({ type: 'stop_agent', taskId }), [sendFrame]),
-    // Whether the box holds a draft, and that the pane had input just now: the host holds a step's update back meanwhile.
+    // Whether the box holds a draft, and that the pane had input just now: the host holds the last step's close back meanwhile.
     presence: useCallback((draft: boolean, input: boolean) => {
       draftRef.current = draft;
       if (joinedRef.current) sendFrame({ type: 'presence', draft, input });
     }, [sendFrame]),
-    handBack: useCallback((action: HandBackAction, ids: string[]) => sendFrame({ type: 'hand_back', action, ids }), [sendFrame]),
     restart: useCallback(() => sendFrame({ type: 'restart' }), [sendFrame]),
     askToolServers: useCallback(() => sendFrame({ type: 'tool_servers' }), [sendFrame]),
     changeToolServer: useCallback((name: string, action: ToolServerAction) => sendFrame({ type: 'tool_server', name, action }), [sendFrame]),

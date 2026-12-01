@@ -13,21 +13,22 @@ const panes = vi.hoisted(() => ({
   removePane: vi.fn(),
   getDeskOfPane: vi.fn(() => undefined),
 }));
+const live = vi.hoisted(() => ({ board: undefined as unknown }));
 const presence = vi.hoisted(() => vi.fn());
 const split = vi.hoisted(() => ({ result: null as Record<string, unknown> | null, undoSplit: vi.fn(async () => ({ ok: true })) }));
 
 vi.mock('@/stores/usePaneStore', () => panes);
 vi.mock('@/stores/useSpaceStore', () => ({ useSpaces: () => [] }));
-vi.mock('@/lib/task-board', () => ({ useTaskBoard: () => ({ data: undefined }), closeTask: vi.fn() }));
+vi.mock('@/lib/task-board', () => ({ useTaskBoard: () => ({ data: live.board }), closeTask: vi.fn() }));
 vi.mock('@/lib/split', async (importActual) => ({ ...(await importActual<typeof import('@/lib/split')>()), undoSplit: split.undoSplit }));
 vi.mock('@/hooks/useCompactLayout', () => ({ useCompactLayout: () => false }));
 vi.mock('@/components/main-content/view/subcomponents/SessionStatusBar', () => ({ default: () => null }));
 vi.mock('./useChatSocket', () => {
   const noop = () => {};
-  return { useChatSocket: () => ({ start: noop, send: () => true, interrupt: noop, answer: noop, setMode: () => true, setModel: () => true, setEffort: noop, stopAgent: noop, reconnect: noop, takeOver: noop, restart: noop, askToolServers: noop, changeToolServer: noop, finishToolServerSignIn: noop, presence: presence, handBack: noop }) };
+  return { useChatSocket: () => ({ start: noop, send: () => true, interrupt: noop, answer: noop, setMode: () => true, setModel: () => true, setEffort: noop, stopAgent: noop, reconnect: noop, takeOver: noop, restart: noop, askToolServers: noop, changeToolServer: noop, finishToolServerSignIn: noop, presence: presence }) };
 });
 vi.mock('./Composer', () => ({
-  Composer: ({ onSend }: { onSend: (text: string, images: string[]) => boolean }) => <button type="button" onClick={() => onSend('/split', [])}>Split command</button>,
+  Composer: ({ onSend, note }: { onSend: (text: string, images: string[]) => boolean; note: string | null }) => <><button type="button" onClick={() => onSend('/split', [])}>Split command</button><span data-testid="note">{note}</span></>,
   ModelPicker: () => null,
   EffortPicker: () => null,
 }));
@@ -35,7 +36,7 @@ vi.mock('./SplitDialog', () => ({
   SplitDialog: ({ onDone }: { onDone: (result: unknown) => void }) => <button type="button" onClick={() => onDone(split.result)}>Finish split</button>,
 }));
 
-import { ChatPane } from './ChatPane';
+import { ChatPane, readsNote } from './ChatPane';
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -91,6 +92,17 @@ describe('a split in the chat pane', () => {
     expect(panes.paneHoldingSession).toHaveBeenCalledWith('s-new');
     expect(panes.removePane).toHaveBeenCalledWith('pane-new');
   });
+});
+
+it('says under the message box how many steps the agent reads, in one, several and none', () => {
+  expect([undefined, 0, 1, 4].map(readsNote)).toEqual([null, null, 'The agent reads 1 step before it answers', 'The agent reads 4 steps before it answers']);
+  live.board = { viewer: 'me', tasks: [{ id: 'other', sessionIds: ['s-x'], reads: 9 }, { id: 'main', sessionIds: ['s-note'], reads: 4 }] };
+  const pane = (sessionId: string) => <QueryClientProvider client={new QueryClient()}><ChatPane paneId="p1" projectId="proj" sessionId={sessionId} session={null} isActive /></QueryClientProvider>;
+  const { rerender } = render(pane('s-note'));
+  expect(screen.getByTestId('note').textContent).toBe('The agent reads 4 steps before it answers');
+  rerender(pane('s-without-task'));
+  expect(screen.getByTestId('note').textContent).toBe('');
+  live.board = undefined;
 });
 
 it('tells the host of input in the pane, at most every five seconds', () => {

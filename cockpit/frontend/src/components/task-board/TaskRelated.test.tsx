@@ -4,6 +4,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import type { BoardTask } from '@/lib/task-board';
 
+import { setTimeZoneForTest } from '@/lib/time-zone';
+
 import { TaskRelated } from './TaskRelated';
 
 const t = (patch: Partial<BoardTask>): BoardTask => ({
@@ -74,6 +76,24 @@ describe('TaskRelated', () => {
     fireEvent.click(row(/^Emulator test/).querySelector('[data-tree-row]')!);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 'k1' }));
     expect(document.querySelector('[data-tree-toggle]')).toBeNull();
+  });
+
+  it('shows an open step\'s latest result under it, not a closed one\'s, the root\'s or a spun-off task\'s', () => {
+    setTimeZoneForTest('Asia/Bangkok');
+    const now = Date.parse('2026-12-01T07:00:00Z');
+    const latest = (text: string, at = '2026-12-01T05:52:00Z') => ({ latest: { text, at } });
+    const step = (id: string, patch: Partial<BoardTask>) => t({ id, title: id, parentId: 'root', ...patch });
+    const root = t({ id: 'root', title: 'root', ...latest('of the root') });
+    render(<TaskRelated task={root} now={now} onOpen={() => {}} board={{ tasks: [root,
+      step('today', latest('The change is ready')), step('earlier', latest('The script is ready', '2026-11-30T05:55:00Z')),
+      step('closed', { status: 'resolved', ...latest('of a closed one') }), step('spun', { parentId: null, originId: 'root', ...latest('of a spun-off one') }), step('none', {}),
+    ] }} />);
+    expect(screen.getByText('12:52 · The change is ready').className).toContain('truncate');
+    expect(screen.getByText('yesterday 12:55 · The script is ready')).toBeTruthy();
+    expect(screen.queryByText(/ · of a/)).toBeNull();
+    expect(screen.queryByText(/of the root/)).toBeNull();
+    expect(row(/^Today|^today/).getAttribute('aria-label')).toMatch(/12:52 · The change is ready$/);
+    setTimeZoneForTest(null);
   });
 
   it('says so in one line when there is nothing related', () => {
