@@ -54,7 +54,9 @@ export interface StepReads {
 
 const READ_MS = 2_000
 const PAGE = 500
-const CLOSED_PAGE = 200
+/** Closed tasks are read a page at a time, and at most so many of a status: a space where more closes in a week shows the newest. */
+export const CLOSED_PAGE = 100
+export const CLOSED_ROWS = 600
 const MAX_UP = 32
 
 /**
@@ -81,7 +83,7 @@ export async function treeRows(brain: Brain, now: number): Promise<TreeRow[]> {
       for (let offset = 0; ; offset += limit) {
         const found = (await brain.get('/list', { ...query, ...extra, offset: String(offset) }) as { engrams?: TreeRow[] }).engrams ?? []
         rows.push(...found)
-        if (closed ? reachesBack(found, limit, now) : found.length < limit) return rows
+        if (closed ? reachesBack(found, limit, now) || rows.length >= CLOSED_ROWS : found.length < limit) return rows
       }
     }
     // A server from before latest_result refuses it: the newest note is the result when it is a handoff.

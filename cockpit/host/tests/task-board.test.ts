@@ -918,23 +918,35 @@ describe('the task board', () => {
     it('an ask keeps its news when many newer tasks closed since, as far back as a closed step shows', async () => {
       const day = 24 * 3600_000
       const closed = (id: string, ms: number, over = {}) => ({ ...mine(id, { outcome: 'Done.' }, 'resolved'), updated_at: new Date(Date.parse('2026-11-19T10:00:00Z') - ms).toISOString(), ...over })
-      const build = async (days: number) => {
-        const { board, brains } = setup({ main: [
+      let lists = 0
+      const build = async (days: number, newer = 400) => {
+        const { board, brains, clock } = setup({ main: [
           mine('p', { waiting_on: { ...asks.waiting_on, since: '2026-11-01T00:00:00Z' } }),
-          ...Array.from({ length: 700 }, (_, i) => closed(`n${i}`, i * 1000)), closed('s', days * day, { parent_id: 'p', closed_at: new Date(Date.parse('2026-11-19T10:00:00Z') - days * day).toISOString() }),
+          ...Array.from({ length: newer }, (_, i) => closed(`n${i}`, i * 1000)), closed('s', days * day, { parent_id: 'p', closed_at: new Date(Date.parse('2026-11-19T10:00:00Z') - days * day).toISOString() }),
         ] })
         const brain = brains.get('main')!
+        lists = 0
         const { get } = brain
         // As the server answers: a page of them.
         brain.get = async (path: string, query?: Record<string, unknown>) => {
+          if (path === '/list' && query?.offset) lists += 1
           const found = await get.call(brain, path, query) as { engrams?: unknown[] }
           return found.engrams && query?.limit ? { engrams: found.engrams.slice(Number(query.offset ?? 0), Number(query.offset ?? 0) + Number(query.limit)) } : found as never
         }
+        await board.refresh()
+        // Within the minute the pages are not read again.
+        const read = lists
         const model = await board.refresh()
+        expect(lists).toBe(read)
+        clock.now += 60_000
+        await board.refresh()
+        expect(lists).toBeGreaterThan(read)
         return [model.inbox.find((i) => i.taskId === 'p')?.news?.taskId, model.tasks.find((t) => t.id === 'p')?.reads, model.closed.length]
       }
       expect(await build(1)).toEqual(['s', 1, 50])
       expect(await build(8)).toEqual([undefined, undefined, 50])
+      // So many in a week: only the newest are read.
+      expect(await build(1, 900)).toEqual([undefined, undefined, 50])
     })
     it('a closed task above a step that moved is found where it is now, within minutes', async () => {
       const unlisted: Row[] = [{ id: 'old', status: 'resolved', parent_id: 'p' }]

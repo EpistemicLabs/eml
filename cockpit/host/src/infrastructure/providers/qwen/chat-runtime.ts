@@ -483,13 +483,13 @@ class QwenChatRuntime implements SessionRuntime {
   /** Messages that wait for the turn before them: what the cockpit adds is read as their own turn starts. */
   private waiting: Array<{ text: string; push: (added: string | null) => void }> = []
   /** The next message's read runs; a stop drops that message before anything of it reached the agent. */
-  private taking: { dropped: boolean } | null = null
+  private taking: { dropped: boolean; text: string } | null = null
   /** The CLI took the turn up: a stop before that reaches nothing there. */
   private running = false
   /** Stopped before that: the turn is stopped as it starts. */
   private stopOnStart = false
-  /** Stopped while a turn was ending: what would run next does not. */
-  private stopNext = false
+  /** Stopped while a turn was ending: the message that waited then does not run; one sent after the stop does. */
+  private stopNext: { message: { text: string } | null } | null = null
   /** A turn just ended, and whether it goes back is not decided yet. */
   private ending = false
   private mapper = new QwenEventMapper()
@@ -581,8 +581,8 @@ class QwenChatRuntime implements SessionRuntime {
           this.ending = true
           try { await this.turnEnded(message) } finally { this.ending = false }
           const stopped = this.stopNext
-          this.stopNext = false
-          if (stopped && this.waiting.shift()) this.drop()
+          this.stopNext = null
+          if (stopped?.message && this.waiting[0] === stopped.message) this.drop(this.waiting.shift()!.text)
           else this.next()
           continue
         }
@@ -622,7 +622,7 @@ class QwenChatRuntime implements SessionRuntime {
       : null
     // Stopped meanwhile: it does not go back, and that was the stop.
     const goesBack = back && !this.stopNext
-    if (back) this.stopNext = false
+    if (back) this.stopNext = null
     if (goesBack && !this.closing && !this.exitReported) {
       for (const event of events) if (event !== end && event.kind !== 'activity') this.emit(event)
       this.push(hidden(back))
@@ -696,7 +696,7 @@ class QwenChatRuntime implements SessionRuntime {
     if (!message) return
     const added = this.request.worker?.onPrompt?.(message.text) ?? null
     if (!(added instanceof Promise)) return message.push(added)
-    const taking = { dropped: false }
+    const taking = { dropped: false, text: message.text }
     this.taking = taking
     void added.catch(() => null).then((read) => {
       if (taking.dropped) return
@@ -706,7 +706,8 @@ class QwenChatRuntime implements SessionRuntime {
   }
 
   /** The message that was about to run does not: its turn is over before it began. */
-  private drop(): void {
+  private drop(text: string): void {
+    this.request.worker?.onDropped?.(text)
     this.emit({ kind: 'turn_end', reason: 'interrupted' })
     this.emit({ kind: 'activity', state: 'idle' })
     this.next()
@@ -722,12 +723,13 @@ class QwenChatRuntime implements SessionRuntime {
 
   async interrupt(): Promise<void> {
     if (this.taking) {
+      const { text } = this.taking
       this.taking.dropped = true
       this.taking = null
-      return this.drop()
+      return this.drop(text)
     }
     if (this.ending) {
-      this.stopNext = true
+      this.stopNext = { message: this.waiting[0] ?? null }
       return
     }
     if (!this.query || this.turns === 0) return

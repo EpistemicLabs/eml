@@ -266,13 +266,13 @@ describe('where a task\'s steps stand, with a prompt', () => {
     const calls: unknown[][] = []
     const forgotten: string[] = []
     const kept: unknown[] = []
-    const reading = { count: 4, reject: false }
+    const reading: { count: number; reject: boolean; wait?: Promise<void> } = { count: 4, reject: false }
     const made = setup({
       runtimeOf: 'sdk', handoffBeforeStop: () => 'write your handoff',
       handBacks: { sessionTurnEnded: (id, how) => { calls.push(['ended', how]) } },
       stepReads: {
         forget: (id) => { forgotten.push(id) }, tree: async () => ({ text: 'The tree.', isError: false }),
-        forPrompt: async () => { if (reading.reject) throw new Error('down'); return { text: 'where they stand', count: reading.count, lines: ['- a'], same: false, at: 7 } },
+        forPrompt: async () => { await reading.wait; if (reading.reject) throw new Error('down'); return { text: 'where they stand', count: reading.count, lines: ['- a'], same: false, at: 7 } },
       },
       stepsRead: { add: (...args) => { kept.push(args) }, insert: (_id, events) => [...events, { kind: 'notice', text: 'put back' }] },
       presence: (_id, _client, seen) => { calls.push(['presence', seen]) }, answered: () => { calls.push(['answered']) },
@@ -430,6 +430,70 @@ describe('where a task\'s steps stand, with a prompt', () => {
   ])('takes the message a prompt is: %s', (_what, texts, text, taken, left) => {
     const prompts = texts.map((t) => ({ text: t }))
     expect([takePrompt(prompts, text)?.text ?? null, prompts.map((p) => p.text)]).toEqual([taken, left])
+  })
+
+  it('a message stopped before the agent read it goes with the next one, with what the cockpit had added, and shows no read', async () => {
+    let ready = () => {}
+    const made = await opened()
+    Object.assign(made.ledgerEntries.get('s1')!, { taskId: 't1' })
+    const { ws, runtimes, reading, onPrompt } = made
+    reading.wait = new Promise<void>((r) => { ready = r })
+    ws.client({ type: 'send', id: 'm1', text: 'send it' })
+    const late = onPrompt('send it')
+    // Claude Code: the turn ends while the hook reads.
+    runtimes[0].emit({ kind: 'turn_end', reason: 'interrupted' })
+    ready()
+    await late
+    reading.wait = undefined
+    expect(lines(ws)).toEqual([])
+    // A command goes as it is.
+    ws.client({ type: 'send', id: 'c', text: '/compact' })
+    expect(String(await onPrompt('/compact'))).not.toContain('send it')
+    ws.client({ type: 'send', id: 'm2', text: 'and now?' })
+    const next = String(await onPrompt('and now?'))
+    expect(next).toContain('stopped before you read it')
+    expect(next).toContain('"send it"')
+    expect(next).toContain('where they stand')
+    ws.client({ type: 'send', id: 'm3', text: 'again' })
+    expect(String(await onPrompt('again'))).not.toContain('send it')
+  })
+
+  it('a runtime says which message it dropped, read for or not; a reminder is not passed on', async () => {
+    const { ws, bridge, runtimes, onPrompt, reading } = await opened()
+    reading.wait = new Promise<void>(() => {})
+    ws.client({ type: 'send', id: 'm1', text: 'first' })
+    void onPrompt('first')
+    runtimes[0].start.worker?.onDropped?.('first')
+    runtimes[0].emit({ kind: 'turn_end', reason: 'interrupted' })
+    // It goes with the next one, and stays when that is stopped too.
+    ws.client({ type: 'send', id: 'm1b', text: 'between' })
+    void onPrompt('between')
+    runtimes[0].start.worker?.onDropped?.('between')
+    runtimes[0].emit({ kind: 'turn_end', reason: 'interrupted' })
+    reading.wait = undefined
+    ws.client({ type: 'send', id: 'm2', text: 'second' })
+    runtimes[0].start.worker?.onDropped?.('second')
+    runtimes[0].emit({ kind: 'turn_end', reason: 'interrupted' })
+    await bridge.deliver('s1', 'say where it stands', { origin: 'notice', reminder: true })
+    runtimes[0].start.worker?.onDropped?.('say where it stands')
+    runtimes[0].emit({ kind: 'turn_end', reason: 'interrupted' })
+    ws.client({ type: 'send', id: 'm3', text: 'third' })
+    const next = String(await onPrompt('third'))
+    expect(next.match(/stopped before you read it/g)).toHaveLength(3)
+    expect(next.indexOf('"first"')).toBeLessThan(next.indexOf('"second"'))
+    expect(next).not.toContain('say where it stands')
+  })
+
+  it('a process that went while a message was read for leaves it for the next one', async () => {
+    const { ws, runtimes, onPrompt, reading } = await opened()
+    reading.wait = new Promise<void>(() => {})
+    ws.client({ type: 'send', id: 'm1', text: 'first' })
+    void onPrompt('first')
+    runtimes[0].emit({ kind: 'runtime_exit', expected: false })
+    reading.wait = undefined
+    ws.client({ type: 'send', id: 'm2', text: 'second' })
+    await flush()
+    expect(String(await runtimes.at(-1)!.start.worker?.onPrompt?.('second'))).toContain('"first"')
   })
 
   it('a runtime that may forget unseen gets all of it each time', async () => {

@@ -12,7 +12,7 @@ export interface StepsReadLine {
 }
 
 const MAX_BYTES = 2 * 1024 * 1024
-const KEPT_LINES = 100
+const KEPT_BYTES = 1024 * 1024
 
 const isLine = (row: unknown): row is StepsReadLine & { id: string } => {
   const r = row as Partial<StepsReadLine & { id: string }> | null
@@ -60,8 +60,14 @@ export class StepsReadStore {
   private trim(sessionId: string): void {
     const file = this.file(sessionId)
     if ((fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) < MAX_BYTES) return
-    const kept = fs.readFileSync(file, 'utf8').split('\n').slice(-KEPT_LINES).join('\n')
-    fs.writeFileSync(`${file}.tmp`, kept, { mode: 0o600 })
+    const kept: string[] = []
+    let size = 0
+    for (const line of fs.readFileSync(file, 'utf8').split('\n').reverse()) {
+      size += Buffer.byteLength(line) + 1
+      if (size > KEPT_BYTES) break
+      kept.unshift(line)
+    }
+    fs.writeFileSync(`${file}.tmp`, kept.join('\n'), { mode: 0o600 })
     fs.renameSync(`${file}.tmp`, file)
   }
 

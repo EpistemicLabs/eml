@@ -379,7 +379,7 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
   })
 
   it('a stop while it is decided whether the turn goes back ends that, or else drops the message that waits', async () => {
-    for (const [back, starts, ends] of [['Call end_turn.', [['first'], ['second']], ['success']], [null, [['first']], ['success', 'interrupted']]] as const) {
+    for (const [back, starts, ends] of [['Call end_turn.', [['first'], ['second']], ['success']], [null, [['first'], ['later']], ['success', 'interrupted']]] as const) {
       let decide = (_: string | null) => {}
       const { runtime, server, events } = start({ worker: { onTurnEnding: () => new Promise<string | null>((r) => { decide = r }), endTurn: async () => { throw new Error('not here') }, report: () => {} } }, (fake) => { fake.turnsEnd = false })
       runtime.send('m1', 'first')
@@ -388,12 +388,37 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
       server.completeTurn()
       await flush()
       await runtime.interrupt()
+      // One sent after the stop is not what was stopped.
+      runtime.send('m3', 'later')
       decide(back)
       await flush()
       expect(server.turnTexts()).toEqual(starts)
       expect(events.flatMap((e) => (e.kind === 'turn_end' ? [e.reason] : []))).toEqual(ends)
       await runtime.close()
     }
+  })
+
+  it('a stop with nothing waiting drops no message that is sent after it; one that it drops is said', async () => {
+    let decide = (_: string | null) => {}
+    const dropped: string[] = []
+    const { runtime, server } = start({ worker: { onDropped: (t) => { dropped.push(t) }, onTurnEnding: () => new Promise<string | null>((r) => { decide = r }), endTurn: async () => { throw new Error('not here') }, report: () => {} } }, (fake) => { fake.turnsEnd = false })
+    runtime.send('m1', 'first')
+    await flush()
+    server.completeTurn()
+    await flush()
+    await runtime.interrupt()
+    runtime.send('m2', 'second')
+    decide(null)
+    await flush()
+    expect(server.turnTexts()).toEqual([['first'], ['second']])
+    runtime.send('m3', 'third')
+    server.completeTurn()
+    await flush()
+    await runtime.interrupt()
+    decide(null)
+    await flush()
+    expect(dropped).toEqual(['third'])
+    await runtime.close()
   })
 
   it('a refused turn/start says so, and the next message is read for and sent', async () => {

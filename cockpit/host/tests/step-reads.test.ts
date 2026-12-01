@@ -180,6 +180,11 @@ describe('a read for a prompt', () => {
     const again = (await w.reads.forPrompt('m', true))!
     expect([again.same, again.text.includes('Looking.')]).toEqual([false, true])
   })
+  it('of a space where more closes in a week than fits reads the newest', async () => {
+    const w = world()
+    w.state.rows = Array.from({ length: 900 }, (_, i) => row(`c${i}`, 'main', { status: 'resolved', updated_at: at(-i) }))
+    expect((await treeRows(w.brain as never, NOW)).filter((r) => r.status === 'resolved')).toHaveLength(600)
+  })
   it('nor does it say nothing changed, when the list went with it', async () => {
     const w = world()
     await w.reads.forPrompt('m')
@@ -280,7 +285,7 @@ describe('a read for a prompt', () => {
   it('reads every page of open tasks, and closed ones only as far back as they show', async () => {
     const w = world()
     w.state.rows = [...Array.from({ length: 501 }, (_, i) => row(`o${i}`, 'main')), ...Array.from({ length: 401 }, (_, i) => row(`c${i}`, 'main', { status: 'resolved', updated_at: new Date(NOW - (i < 200 ? 0 : CLOSED_SHOWN_MS + 1)).toISOString() }))]
-    expect((await treeRows(w.brain as never, NOW)).filter((r) => r.parent_id === 'main').length).toBe(501 + 400)
+    expect((await treeRows(w.brain as never, NOW)).filter((r) => r.parent_id === 'main').length).toBe(501 + 300)
   })
 })
 
@@ -376,9 +381,14 @@ describe('the lines of reads', () => {
     const store = new StepsReadStore(dir)
     const lines = ['x'.repeat(50_000)]
     for (let i = 0; i < 60; i++) store.add('s1', `m${i}`, { at: i, count: 1, same: false, lines })
-    const big = statSync(join(dir, 's1.jsonl')).size
-    for (let i = 60; i < 160; i++) store.add('s1', `m${i}`, { at: i, count: 1, same: false, lines: [] })
-    expect(statSync(join(dir, 's1.jsonl')).size).toBeLessThan(big)
+    for (let i = 60; i < 160; i++) {
+      const before = statSync(join(dir, 's1.jsonl')).size
+      store.add('s1', `m${i}`, { at: i, count: 1, same: false, lines })
+      // Cut to half its limit, so not at every message.
+      const now = statSync(join(dir, 's1.jsonl')).size
+      if (now < before) expect(now).toBeLessThan(1.1 * 1024 * 1024)
+      expect(now).toBeLessThan(2.1 * 1024 * 1024)
+    }
     const shown = (id: string) => store.insert('s1', [{ kind: 'user_message', id, text: '', queued: false }]).length === 2
     expect([shown('m0'), shown('m159')]).toEqual([false, true])
     rmSync(dir, { recursive: true })

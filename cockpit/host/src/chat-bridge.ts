@@ -199,6 +199,10 @@ interface ChatEntry {
   prompts: Array<{ id: string; text: string; reads: boolean }>
   /** The lines of the read the chat showed last. */
   shownSteps?: string
+  /** The read that runs for a prompt: the prompt, when it is a message, and what else goes with it. */
+  reading?: { text: string | null; added: string | null } | null
+  /** What was stopped before the agent read it: it goes with its next prompt. */
+  unread?: string | null
   /** The memory ceiling its process started with, and the kills at it already reported; null: none. */
   ceiling: { limits: SessionLimits; kills: number } | null
   /** A ceiling notice the agent has not seen yet: it goes with its next prompt. */
@@ -303,6 +307,11 @@ export interface ChatContext {
 
 /** The most messages waiting to be taken up that a read is matched with. */
 const MAX_PROMPTS = 50
+const UNREAD_MAX = 4_000
+
+/** A message that was stopped before the agent read it, as it reads it with the next one. */
+const stoppedUnread = (text: string): string =>
+  `The cockpit: this message was sent to you and stopped before you read it. Do not act on it by itself: when it answers something you asked, or asks for work, find out first whether it still holds.\n"${text.slice(0, UNREAD_MAX)}"`
 
 /**
  * The message a prompt is, taken off with those before it (the agent took them up already); without its text, the oldest.
@@ -1097,14 +1106,29 @@ export class ChatBridge {
         entry.ceilingNote = null
         const lifted = entry.liftNote ? `The cockpit: ${entry.liftNote}` : null
         entry.liftNote = null
-        const added = [ceiling, lifted, name].filter(Boolean).join('\n\n') || null
+        // A command goes as it is: what waits stays for the next message.
+        const unread = text !== undefined && COMMAND.test(text) ? null : entry.unread ?? null
+        if (unread) entry.unread = null
+        const added = [unread, ceiling, lifted, name].filter(Boolean).join('\n\n') || null
         // Where the steps of its task stand goes with whatever it is asked, so it never answers from an old picture.
         if (!(prompt ? prompt.reads : !entry.aboutStop) || !this.ctx.ledger.get(entry.sessionId)?.taskId) return added
+        const reading = { text: prompt?.reads ? prompt.text : null, added }
+        entry.reading = reading
         return this.ctx.stepReads.forPrompt(entry.sessionId, entry.forgetsUnseen === true).then((read) => {
+          // Stopped meanwhile: nothing of it reaches the agent, so the chat shows no read for it.
+          const stopped = entry.reading !== reading
+          if (!stopped) entry.reading = null
           if (!read) return added
-          if (prompt) this.showRead(entry, prompt.id, read)
+          if (prompt && !stopped) this.showRead(entry, prompt.id, read)
           return [added, read.text].filter(Boolean).join('\n\n')
-        }, () => added)
+        }, () => {
+          if (entry.reading === reading) entry.reading = null
+          return added
+        })
+      },
+      onDropped: (text) => {
+        const prompt = entry.reading ?? takePrompt(entry.prompts, text)
+        this.dropped(entry, prompt && ('reads' in prompt ? (prompt.reads ? prompt.text : null) : prompt.text))
       },
       endTurn: (call) => recordEndTurn({
         turnOf: () => this.turnOf(entry),
@@ -1158,6 +1182,16 @@ export class ChatBridge {
     // Kept until the router wrote it into the task, so a host going down before the turn's end loses nothing.
     this.ctx.ledger.setUnrouted(sessionId, { call, ctx })
     return true
+  }
+
+  /**
+   * A message was stopped before the agent read any of it. What it answered is answered for the cockpit, so it goes along
+   * with the next prompt, with what the cockpit had added to it.
+   */
+  private dropped(entry: ChatEntry, text: string | null): void {
+    const added = entry.reading?.added ?? null
+    entry.reading = null
+    entry.unread = [entry.unread, added, text && stoppedUnread(text)].filter(Boolean).join('\n\n') || null
   }
 
   /** The line of a read in the chat, after the message it went with; kept for a conversation that is read back. */
@@ -1292,6 +1326,8 @@ export class ChatBridge {
         break
       case 'turn_end': {
         entry.active = false
+        // A runtime whose agent asks for the read itself (Claude Code) was stopped while it ran.
+        if (event.reason === 'interrupted' && entry.reading) this.dropped(entry, entry.reading.text)
         entry.turnEnded?.()
         // A closing session's turn is settled by close(): cut off by a host going down, over otherwise.
         if (!entry.closing) this.ctx.ledger.setTurnInFlight(entry.sessionId, false)
@@ -1345,6 +1381,8 @@ export class ChatBridge {
         // Before the exit shows: the session may have been the process the kernel stopped.
         this.reportCeilingKills(entry, !event.expected)
         if (!event.expected) this.ctx.memory?.release(entry.sessionId)
+        // The process went before the agent read it.
+        if (entry.reading) this.dropped(entry, entry.reading.text)
         entry.runtime = null
         entry.active = false
         entry.prompts = []

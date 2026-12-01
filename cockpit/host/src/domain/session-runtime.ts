@@ -312,6 +312,8 @@ export interface SessionRuntimeStart {
   worker?: {
     /** Added to the next prompt, unseen in the chat; null: nothing. `text`: the prompt, where the runtime knows it. A read it waits for is a promise. */
     onPrompt?: (text?: string) => string | null | Promise<string | null>
+    /** A message was stopped before anything of it reached the agent. */
+    onDropped?: (text: string) => void
     /** An end_turn call (domain/turn-end.ts): recorded, and what its answer has to say. Rejects with the reason when nothing was recorded. */
     endTurn(call: EndTurn): Promise<EndTurnRecorded>
     /** The older session_status call: the status as given, its reason as the result. */

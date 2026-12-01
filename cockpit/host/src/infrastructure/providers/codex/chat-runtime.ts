@@ -159,15 +159,15 @@ class CodexChatRuntime implements SessionRuntime {
   private busy = false
   private turnId: string | null = null
   /** The read for the next message's turn; a stop drops that message before anything of it reached the agent. */
-  private reading: { dropped: boolean } | null = null
+  private reading: { dropped: boolean; text: string | null } | null = null
   /** Counts the turns begun, so a stop never reaches a later one. */
   private begun = 0
   /** Stopped before Codex said that the turn runs: it is stopped as it starts. */
   private stopOnStart = false
   /** A turn just ended, and whether it goes back is not decided yet. */
   private ending = false
-  /** Stopped meanwhile: what would run next does not. */
-  private stopNext = false
+  /** Stopped meanwhile: the message that waited then does not run; one sent after the stop does. */
+  private stopNext: { message: Queued | null } | null = null
   private starting: Promise<void> | null = null
   private closing = false
   private exitReported = false
@@ -351,16 +351,17 @@ class CodexChatRuntime implements SessionRuntime {
     if (back && !this.stopNext && !this.closing && !this.exitReported) {
       this.queue.unshift({ id: null, text: null, input: [hidden(back)] })
     } else {
-      if (back) this.stopNext = false
+      if (back) this.stopNext = null
       this.emit(end)
     }
     this.busy = false
     this.pump()
-    this.stopNext = false
+    this.stopNext = null
   }
 
   /** The message that was about to run does not: its turn is over before it began. */
-  private drop(): void {
+  private drop(text: string | null): void {
+    if (text !== null) this.request.worker?.onDropped?.(text)
     this.emit({ kind: 'turn_end', reason: 'interrupted' })
     this.emit({ kind: 'activity', state: 'idle' })
     this.busy = false
@@ -375,14 +376,14 @@ class CodexChatRuntime implements SessionRuntime {
     if (!next) return
     this.busy = true
     this.begun += 1
-    if (this.stopNext) {
-      this.stopNext = false
-      return this.drop()
+    if (this.stopNext && this.stopNext.message === next) {
+      this.stopNext = null
+      return this.drop(next.text)
     }
     // Read now, not as it was sent: a turn before it may have run for long.
     const added = next.text === null ? null : this.request.worker?.onPrompt?.(next.text) ?? null
     if (!(added instanceof Promise)) return this.startTurn(client, next, added)
-    const reading = { dropped: false }
+    const reading = { dropped: false, text: next.text }
     this.reading = reading
     void added.catch(() => null).then((read) => {
       if (reading.dropped) return
@@ -457,12 +458,13 @@ class CodexChatRuntime implements SessionRuntime {
 
   async interrupt(): Promise<void> {
     if (this.reading) {
+      const { text } = this.reading
       this.reading.dropped = true
       this.reading = null
-      return this.drop()
+      return this.drop(text)
     }
     if (this.ending) {
-      this.stopNext = true
+      this.stopNext = { message: this.queue[0] ?? null }
       return
     }
     const turn = this.begun
