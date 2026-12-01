@@ -45,8 +45,6 @@ export interface HandBacksDeps {
   brain(space: BrainSpace): Brain | null
   /** The newest open session on a task, a helper's too (domain/own-session.ts newestSessionOf). */
   sessionOn(taskId: string): string | null
-  /** The task a session works on. */
-  taskOf(sessionId: string): string | null
   /** Whether a session is there (open), only asked for yet (pending), or neither. */
   sessionState(sessionId: string): 'open' | 'pending' | 'gone'
   /** The session was there once, put away or not. */
@@ -135,7 +133,7 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
 
   const record = async (space: BrainSpace, brain: Brain, step: Task, parent: Task, what: { key: string; result: string; answered: boolean }) => {
     const row: HandBack = {
-      id: handBackId(step.id, what.key), spaceId: space.id, parentId: parent.id, stepId: step.id, stepName: nameOf(step), stepSessionId: null,
+      id: handBackId(step.id, what.key), spaceId: space.id, parentId: parent.id, stepId: step.id, stepName: nameOf(step),
       trigger: 'closed', urgency: 'normal', result: what.result, items: [], lastStep: true, createdAt: iso(), journaledAt: null,
       state: !deliverable(space, parent) ? 'orphaned' : what.answered ? 'acked' : 'pending',
       heldSince: null, deliveredAt: null, deliveredTo: null, attempts: 0,
@@ -185,7 +183,7 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
   const check: HandBacks['check'] = async (space, brain) => {
     const began = deps.now()
     // A main task that closed or changed hands since, and a line that could not be written.
-    for (const row of store.rows().filter((r) => r.spaceId === space.id && (isUnread(r) || !r.journaledAt))) {
+    for (const row of store.rows().filter((r) => r.spaceId === space.id && r.trigger === 'closed' && (isUnread(r) || !r.journaledAt))) {
       try {
         if (!row.journaledAt) await journal(brain, row)
         if (isUnread(row) && !deliverable(space, await get(brain, row.parentId))) {

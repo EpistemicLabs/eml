@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { batchMessage, DEFAULT_SETTINGS, journalEntry, planOf, settingsOf, type HandBack, type ParentFacts } from '../src/domain/hand-back.js'
@@ -31,9 +31,11 @@ describe('for_parent', () => {
     for (const bad of [[{ kind: 'idea', text: 'x' }], [{ kind: 'fact' }], [{ kind: 'fact', text: 'x'.repeat(201) }], Array(6).fill(item)]) expect(read(bad).ok).toBe(false)
   })
   it('a question that blocks the step is its owner\'s, also beside another ask, and is a next trigger', () => {
-    for (const c of [question, { ...question, ask: { who: 'outside:Kim', what: 'A quote' } }, { ...question, ask: { who: 'lasse', what: 'Sign', kind: 'do' as const } }]) {
-      expect(deriveTurn(c, step)).toMatchObject({ status: 'question', wait: { who: 'lasse', kind: 'question', why: 'Rewrite the mail?' } })
+    for (const asked of [question, { ...question, for_parent: [{ kind: 'question' as const, text: 'Rewrite the mail?' }] }]) {
+      expect(deriveTurn(asked, step)).toMatchObject({ status: 'question', wait: { who: 'lasse', kind: 'question', why: 'Rewrite the mail?' } })
+      expect(missingOf(asked, { taskOpen: true, ctx: step })).toEqual([])
     }
+    expect(deriveTurn({ ...question, ask: { who: 'lasse', what: 'Sign', kind: 'do', due: '2026-12-03' } }, step).wait).toEqual({ who: 'lasse', kind: 'question', why: 'Rewrite the mail? · lasse: Sign', due: '2026-12-03' })
     expect(missingOf(question, { taskOpen: true, ctx: step })).toEqual([])
     expect(deriveTurn({ ...question, questions: ['Mine?'] }, step).wait).toMatchObject({ who: 'lasse', kind: 'question', why: 'Mine?' })
   })
@@ -120,12 +122,25 @@ describe('the store', () => {
     ] })
     writeFileSync(file, before)
     for (let i = 0; i < 2; i++) {
-      expect(new HandBackStore(file, NOW + i).rows().map((r) => [r.id, r.state, r.keptOnStep ?? false])).toEqual([
+      expect(new HandBackStore(file, NOW + i).rows().map((r) => [r.id, r.state, r.journaledAt !== null])).toEqual([
         ['unread', 'acked', true], ['shown', 'acked', true], ['given', 'acked', true], ['done', 'acked', false], ['last', 'pending', false], ['last-given', 'delivered', false],
       ])
     }
-    expect(readdirSync(dir).sort()).toEqual(['hand-backs.json', `hand-backs.json.before-steps-${NOW}`])
-    expect(readFileSync(join(dir, `hand-backs.json.before-steps-${NOW}`), 'utf8')).toBe(before)
+    expect(readdirSync(dir).sort()).toEqual(['hand-backs.json', 'hand-backs.json.before-steps'])
+    expect(readFileSync(join(dir, 'hand-backs.json.before-steps'), 'utf8')).toBe(before)
+    rmSync(dir, { recursive: true })
+  })
+  it('a disk that takes nothing starts the host all the same, and nothing old goes out; the file before goes after two weeks', () => {
+    const dir = home(), file = join(dir, 'hand-backs.json')
+    writeFileSync(file, JSON.stringify({ since: ago(9), rows: [row({ lastStep: false, trigger: 'update' })] }))
+    // A folder in its place: the copy cannot be written there.
+    mkdirSync(`${file}.before-steps.tmp`)
+    expect(new HandBackStore(file, NOW).rows().map((r) => r.state)).toEqual(['acked'])
+    rmSync(`${file}.before-steps.tmp`, { recursive: true })
+    new HandBackStore(file, NOW)
+    expect(readdirSync(dir)).toContain('hand-backs.json.before-steps')
+    new HandBackStore(file, Date.now() + 15 * 24 * 3600_000)
+    expect(readdirSync(dir)).not.toContain('hand-backs.json.before-steps')
     rmSync(dir, { recursive: true })
   })
   it('replays a recorded day: 58 hand-backs, of which only the last steps\' closes start a turn', () => {

@@ -1,3 +1,4 @@
+import { COMMAND } from '../../../domain/session-runtime.js'
 import { spawn } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as readline from 'node:readline'
@@ -7,7 +8,6 @@ import type {
   ImageInput, ModelOption, ModeOption, PermissionAnswer, Question, RuntimeEvent, RuntimeFeature, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, ToolKind,
   ToolServer, ToolServerSignIn,
 } from '../../../domain/session-runtime.js'
-import { PromptOrder } from '../prompt-order.js'
 import type { SessionRef } from '../../../domain/agent-provider.js'
 import { findChat, readChatRecords } from './chats.js'
 import { qwenRuntime } from './runtime.js'
@@ -66,12 +66,12 @@ const HIDDEN_BLOCK = new RegExp(`${HIDDEN_OPEN}[\\s\\S]*?${HIDDEN_CLOSE}\\s*`, '
  * at the very start of the stored text: nothing the user writes gets there, since send() breaks a tag their text opens with.
  */
 const ID_BLOCK = new RegExp(`^${HIDDEN_OPEN}\nmessage ([a-zA-Z0-9-]+)\n${HIDDEN_CLOSE}`)
-/** A command as it is written; a path that a text starts with (/home/x) is none. */
-const COMMAND = /^\/[\w:-]+(\s|$)/
 const idBlock = (id: string) => hidden(`message ${id}`)
 const harmless = (text: string) => (text.trimStart().startsWith(HIDDEN_OPEN) ? text.replace(HIDDEN_OPEN, `< ${HIDDEN_OPEN.slice(1)}`) : text)
 
-const hidden = (text: string) => `${HIDDEN_OPEN}\n${text}\n${HIDDEN_CLOSE}`
+/** Text from a task cannot end the block it stands in. */
+const withoutTags = (text: string) => text.replaceAll(HIDDEN_OPEN, `< ${HIDDEN_OPEN.slice(1)}`).replaceAll(HIDDEN_CLOSE, `< ${HIDDEN_CLOSE.slice(1)}`)
+const hidden = (text: string) => `${HIDDEN_OPEN}\n${withoutTags(text)}\n${HIDDEN_CLOSE}`
 
 const TOOL_KINDS: Record<string, ToolKind> = {
   read_file: 'read', read_many_files: 'read', read_mcp_resource: 'read', zoom_image: 'read',
@@ -480,7 +480,10 @@ interface OpenRequest {
 
 class QwenChatRuntime implements SessionRuntime {
   private input = new InputQueue()
-  private readonly order = new PromptOrder()
+  /** Messages that wait for the turn before them: what the cockpit adds is read as their own turn starts. */
+  private waiting: Array<{ text: string; push: (added: string | null) => void }> = []
+  /** The next message's read runs. */
+  private taking: Promise<void> | null = null
   private mapper = new QwenEventMapper()
   private requests = new Map<string, OpenRequest>()
   private query: Query | null = null
@@ -565,6 +568,7 @@ class QwenChatRuntime implements SessionRuntime {
         if (message.type === 'result') {
           this.turns = Math.max(0, this.turns - 1)
           await this.turnEnded(message)
+          this.next()
           continue
         }
         if (message.type === 'system' && message.subtype === 'init') this.init = { servers: message.mcp_servers, tools: message.tools }
@@ -657,7 +661,19 @@ class QwenChatRuntime implements SessionRuntime {
 
   send(id: string, text: string, images: ImageInput[] = [], marked = false): void {
     // What the cockpit adds to a prompt, unseen in the chat: before the user's words.
-    this.order.send(this.request.worker?.onPrompt?.(text) ?? null, (added) => this.pushPrompt(id, text, images, marked, added))
+    if (!this.request.worker?.onPrompt) return this.pushPrompt(id, text, images, marked, null)
+    this.waiting.push({ text, push: (added) => this.pushPrompt(id, text, images, marked, added) })
+    this.next()
+  }
+
+  /** Starts the next message's turn, once none runs. */
+  private next(): void {
+    if (this.closing || this.taking || this.turns > 0) return
+    const message = this.waiting.shift()
+    if (!message) return
+    const added = this.request.worker?.onPrompt?.(message.text) ?? null
+    if (!(added instanceof Promise)) return message.push(added)
+    this.taking = added.catch(() => null).then((read) => { this.taking = null; message.push(read) })
   }
 
   private pushPrompt(id: string, text: string, images: ImageInput[], marked: boolean, added: string | null): void {
@@ -669,7 +685,8 @@ class QwenChatRuntime implements SessionRuntime {
   }
 
   async interrupt(): Promise<void> {
-    await this.order.settled()
+    // A turn that is just being started is stopped once it runs.
+    if (this.turns === 0) await this.taking
     if (!this.query || this.turns === 0) return
     this.mapper.noteInterrupt()
     await this.query.interrupt()

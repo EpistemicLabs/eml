@@ -1,10 +1,10 @@
 import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { BrainSpace } from '../brain-space.js'
 import {
-  CLOSED_SHOWN_MS, fingerprintOf, stepLines, stepsBelow, stepsChanged, stepsSame, STEPS_UNREAD, treeText,
+  CLOSED_SHOWN_MS, fingerprintOf, stepLines, stepTree, stepsChanged, stepsSame, STEPS_UNREAD, treeText,
   type TreeRow, type TreeStep, type UnroutedTurn,
 } from '../domain/step-tree.js'
-import { parentOf, type TaskRelations } from '../domain/task-relations.js'
+import { childrenOf, parentOf, type TaskRelations } from '../domain/task-relations.js'
 import type { ToolAnswer } from './session-tools.js'
 
 /**
@@ -32,8 +32,8 @@ export interface StepsRead {
 export interface StepReadsDeps {
   taskOf(sessionId: string): { taskId: string; space: BrainSpace } | null
   brain(space: BrainSpace): Brain | null
-  /** Whether the task has steps, as the board last read it; null: not known, so it is read. */
-  hasSteps(taskId: string): boolean | null
+  /** The board holds steps of the task; false: it does not say, so the task's own links are read. */
+  hasSteps(taskId: string): boolean
   /** Turns of this host's sessions that ended and are not in the journal yet. */
   unrouted(): UnroutedTurn[]
   /** A time as the user reads it, in their zone. */
@@ -52,14 +52,18 @@ export interface StepReads {
   tree(sessionId: string): Promise<ToolAnswer>
 }
 
-export const READ_MS = 2_000
+const READ_MS = 2_000
 const PAGE = 500
 const CLOSED_PAGE = 200
 const MAX_UP = 32
 
-const refused = (err: unknown): boolean => {
-  const status = (err as { status?: number })?.status
-  return status !== undefined && status >= 400 && status < 500
+/**
+ * True when the brain answered and refused the read (a 4xx): an older server without the route or the parameter, or
+ * an engram that is not there. Anything else (a timeout, no connection, a 5xx) is a brain that did not answer.
+ */
+export const refused = (err: unknown): boolean => {
+  const status = (err as { status?: unknown } | null)?.status
+  return typeof status === 'number' && status >= 400 && status < 500
 }
 
 /** Every open task of the space, and those closed lately. */
@@ -79,14 +83,44 @@ export async function treeRows(brain: Brain, now: number): Promise<TreeRow[]> {
     // A server from before latest_result refuses it: the newest note is the result when it is a handoff.
     return page({ with_latest_result: 'true' }).catch((err: unknown) => { if (!refused(err)) throw err; return page({ with_latest_note: 'true' }) })
   }
-  return (await Promise.all(['planned', 'active', 'resolved', 'invalidated'].map(list))).flat()
+  const rows = (await Promise.all(['planned', 'active', 'resolved', 'invalidated', 'superseded'].map(list))).flat()
+  return [...rows, ...await ancestors(brain, rows)]
+}
+
+/** The closed tasks above open ones that the lists leave out: an open step is found also below one that closed long ago. */
+export async function ancestors(brain: Brain, rows: readonly TreeRow[], cache = new Map<string, TreeRow | null>()): Promise<TreeRow[]> {
+  const known = new Set(rows.map((r) => r.id))
+  const found: TreeRow[] = []
+  let wanted = rows.filter((r) => r.status === 'planned' || r.status === 'active').map((r) => r.parent_id)
+  for (let up = 0; up < MAX_UP; up++) {
+    const ids = [...new Set(wanted.filter((id): id is string => Boolean(id) && !known.has(id!)))]
+    if (ids.length === 0) break
+    ids.forEach((id) => known.add(id))
+    const links = (await Promise.all(ids.map(async (id): Promise<TreeRow | null> => {
+      const known = cache.get(id)
+      if (known !== undefined) return known
+      const task = await (brain.get(`/engram/${encodeURIComponent(id)}`, { with_relations: 'true' }) as Promise<TaskRelations & TreeRow>)
+        .catch((err: unknown) => { if (!refused(err)) throw err; return null })
+      // It is not shown itself: only its place in the tree is needed.
+      const link = task && { id: task.id, title: task.title, status: task.status, parent_id: parentOf(task), updated_at: '' }
+      cache.set(id, link)
+      return link
+    }))).filter((t) => t !== null)
+    found.push(...links)
+    wanted = links.map((t) => t.parent_id)
+  }
+  return found
 }
 
 export function createStepReads(deps: StepReadsDeps): StepReads {
+  /** Grows when a session's conversation no longer holds what it read: a read that runs meanwhile does not count as read. */
+  const forgotten = new Map<string, number>()
+  /** Tasks that had steps when they were read: should the brain not answer, their agent is told. */
+  const withSteps = new Set<string>()
   const last = new Map<string, { taskId: string; print: string; at: number; lines: string[] }>()
 
   const below = async (brain: Brain, taskId: string): Promise<TreeStep[]> =>
-    stepsBelow(taskId, await treeRows(brain, deps.now()), deps.unrouted(), deps.now())
+    stepTree(await treeRows(brain, deps.now()), deps.unrouted(), deps.now())(taskId)
 
   const within = <T>(work: Promise<T>): Promise<T> => {
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -97,27 +131,39 @@ export function createStepReads(deps: StepReadsDeps): StepReads {
   return {
     async forPrompt(sessionId) {
       const on = deps.taskOf(sessionId)
-      if (!on || deps.hasSteps(on.taskId) === false) return null
+      if (!on) return null
       const at = deps.now()
+      const before = last.get(sessionId)
+      const generation = forgotten.get(sessionId) ?? 0
+      let hasSteps = withSteps.has(on.taskId) || deps.hasSteps(on.taskId)
       try {
         const brain = deps.brain(on.space)
         if (!brain) return null
-        const steps = await within(below(brain, on.taskId))
+        const steps = await within((async () => {
+          // Most tasks have no steps: their own links say so, without a list.
+          if (!hasSteps) hasSteps = childrenOf(await brain.get(`/engram/${encodeURIComponent(on.taskId)}`, { with_relations: 'true' }) as TaskRelations).length > 0
+          return hasSteps ? below(brain, on.taskId) : []
+        })())
         if (steps.length === 0) return null
+        withSteps.add(on.taskId)
         const lines = stepLines(steps, deps.zoned)
         const print = fingerprintOf(steps)
-        const before = last.get(sessionId)
         const same = before?.taskId === on.taskId && before.print === print
-        if (!same) last.set(sessionId, { taskId: on.taskId, print, at, lines })
+        if (!same && (forgotten.get(sessionId) ?? 0) === generation) last.set(sessionId, { taskId: on.taskId, print, at, lines })
         return { text: same ? stepsSame(deps.zoned(new Date(before!.at).toISOString())) : stepsChanged(lines), count: steps.length, lines, same, at }
       } catch (err) {
         deps.log(`[steps] of ${on.taskId.slice(0, 8)} not read for ${sessionId.slice(0, 8)}: ${(err as Error).message}`)
         last.delete(sessionId)
+        // Whether it has steps is not known: the agent is not sent after some that may not be there.
+        if (!hasSteps) return null
         return { text: STEPS_UNREAD, count: 0, lines: [], same: false, at }
       }
     },
 
-    forget(sessionId) { last.delete(sessionId) },
+    forget(sessionId) {
+      last.delete(sessionId)
+      forgotten.set(sessionId, (forgotten.get(sessionId) ?? 0) + 1)
+    },
 
     async tree(sessionId) {
       const on = deps.taskOf(sessionId)
@@ -127,11 +173,15 @@ export function createStepReads(deps: StepReadsDeps): StepReads {
         const get = (id: string) => brain.get(`/engram/${encodeURIComponent(id)}`, { with_relations: 'true' }) as Promise<TaskRelations & TreeRow>
         let root = await get(on.taskId)
         const seen = new Set([root.id])
+        let top = true
         for (let up = parentOf(root); up && !seen.has(up) && seen.size < MAX_UP; up = parentOf(root)) {
           seen.add(up)
-          root = await get(up)
+          const above = await get(up).catch((err: unknown) => { if ((err as { status?: number })?.status !== 404) throw err; return null })
+          top = above !== null
+          if (!above) break
+          root = above
         }
-        return { text: treeText({ id: root.id, name: root.properties?.display_title ?? root.title ?? root.id }, await below(brain, root.id), on.taskId, deps.zoned), isError: false }
+        return { text: treeText({ id: root.id, name: root.properties?.display_title ?? root.title ?? root.id, top }, await below(brain, root.id), on.taskId, deps.zoned, new Date(deps.now()).toISOString()), isError: false }
       } catch (err) {
         deps.log(`[steps] tree of ${on.taskId.slice(0, 8)} not read: ${(err as Error).message}`)
         return { text: 'The tree could not be read just now. Try again; if it fails again, do not act on anything live or shared and ask your user.', isError: true }

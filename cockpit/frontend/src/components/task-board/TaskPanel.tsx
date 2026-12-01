@@ -293,7 +293,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
             {otherChat && <p className="m-0 text-ui text-muted-foreground">Another session asks this: <button type="button" className={LINK} onClick={() => setPick(askSession!)}>open its chat</button>.</p>}
             {bar && news && (
               <button type="button" onClick={() => openStep(news.taskId)}
-                className={cn('min-h-(--target-min) max-w-full self-start rounded px-1 py-0.5 text-left text-ui font-medium break-words text-you-ink underline underline-offset-2 max-md:min-h-(--target-touch)', FOCUS)}>
+                className={cn('min-h-(--target-min) -mx-1 max-w-full self-start rounded px-1 py-0.5 text-left text-ui font-medium break-words text-you-ink underline underline-offset-2 max-md:min-h-(--target-touch)', FOCUS)}>
                 A step has news since this {ask?.item.kind === 'do' ? 'ask' : 'question'} · {readable(news.name)} · <span className="tabular-nums">{when(news.at, now)}</span>
               </button>
             )}

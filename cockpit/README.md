@@ -702,7 +702,8 @@ delivered at least once to the main task's newest open session, held while the o
 over a draft), never into a running turn. Nobody has it open: its delegate's session is started. Without a delegate a session
 of the space's agent only checks the goal, adds one step or asks the owner. The thresholds are `settings` in
 `~/.eml-cockpit/hand-backs.json` (seconds, read at start): `inputSeconds`, `messageSeconds`, `holdSeconds`, `settleSeconds`.
-Rows of an older version that were on their way are kept on their steps at the first start; the file as it was is beside it.
+Rows of an older version that were on their way are kept on their steps at the first start; the file as it was is beside it
+for 14 days (`hand-backs.json.before-steps`).
 
 ## What it touches
 
@@ -713,7 +714,8 @@ the app's `CLAUDE_CONFIG_DIR`, pre-seeded with onboarding/theme and per-project 
 `spawn-inbox/` = worker requests from sandboxed sessions, read and removed at once; `tasks/` = task-run files;
 `channel-bridge/` = the channel bridge's database, tokens, address and accounts file;
 `bin/node` = a link to the host's node for the session hooks (their text names it and `app/current/…`, so it survives updates);
-`projects.json` = the project registry; `sessions.json` = the session ledger; `hand-backs.json` = the last steps' closes on their way to a main task;
+`projects.json` = the project registry; `sessions.json` = the session ledger; `hand-backs.json` = the last steps' closes on their way to a main task (`.before-steps`: an older version's, kept 14 days);
+`steps-reads/` = the reads a chat shows, one owner-only file per session, removed with it;
 `waiting-starts.json` and `waiting-messages.json` = what waits for a place (set aside when the cockpit was down for more than a day); `config` = the
 brain tokens (the spaces' and the agents'), the human's handle and the spaces' agent bindings, chmod
 600; `eml/spaces/<id>/config` = the host's hook routes + the space's MCP token for the session hooks,

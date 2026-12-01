@@ -5,7 +5,7 @@ import type { BrainSpace, BrainSpaces } from '../brain-space.js'
 import { parseHandoff, type Handoff } from '../domain/handoff.js'
 import { needsAnswer } from '../domain/session-attention.js'
 import type { WaitKind } from '../domain/task-turn.js'
-import { deriveTurn, fromHandoff, handoffBlock, waitsOnSteps, WHY_MAX, type EndTurn, type TurnContext } from '../domain/turn-end.js'
+import { deriveTurn, forParentQuestions, fromHandoff, handoffBlock, waitsOnSteps, WHY_MAX, type EndTurn, type TurnContext } from '../domain/turn-end.js'
 import { mostUrgent, sameWaits, waitsBody, waitsOf, withoutSession, withSessionWait, type Wait } from '../domain/task-waits.js'
 import type { SessionLedger } from '../session-ledger.js'
 import { COCKPIT_HOME } from '../paths.js'
@@ -179,8 +179,6 @@ export interface TaskRouter {
    * against for its answer; the wait is derived from the same. Never throws.
    */
   turnEnded(sessionId: string, message: string, call?: EndTurn | null, turn?: { unsaid?: boolean; ctx?: TurnContext | null; keepAsk?: boolean }): Promise<void>
-  /** The session's turn was cut off and it does not go on: its task is the owner's as stopped. Never throws. */
-  gaveUp(sessionId: string, why: string): Promise<void>
   /** Whether a turn end of the session is being routed right now (application/unrouted-turns.ts leaves it alone). */
   routing(sessionId: string): boolean
   /** The user answered the session, or it was put away: a wait it set on its task is over. Never throws. */
@@ -264,7 +262,12 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
         return null
       }
       // A closed task waits on nobody.
-      if (closed) return waits.length > 0 ? waitsBody([]) : null
+      if (closed) {
+        // Its result and what it leaves for the main task are read from its journal, also when it closed itself first.
+        const block = call ? handoffBlock(call, who) : null
+        const text = block && !(saidAt && journaledSince(task as JournaledTask, block, saidAt)) ? { text: block } : {}
+        return waits.length > 0 || 'text' in text ? { ...(waits.length > 0 ? waitsBody([]) : {}), ...text } : null
+      }
       // A status the session gave before the task was reopened belongs to the closed task: it must not
       // put a wait on the reopened one.
       const reopened = reopenedAt(task as { entries?: Array<{ kind?: string; at?: string; text?: string }> })
@@ -307,7 +310,7 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
 
     if (closed) {
       const said = call ?? written
-      const asks = (said?.questions?.length ?? 0) > 0 || Boolean(call?.failed) || (!call && attention !== null && needsAnswer(attention.kind))
+      const asks = (said?.questions?.length ?? 0) > 0 || Boolean(call?.failed) || (call !== null && forParentQuestions(call).length > 0) || (!call && attention !== null && needsAnswer(attention.kind))
       if (!asks) {
         deps.finished?.(sessionId)
         deps.log(`[router] ${sessionId.slice(0, 8)} task=${task.id.slice(0, 8)} closed, finished`)
@@ -363,23 +366,6 @@ export function createTaskRouter(deps: TaskRouterDeps): TaskRouter {
         const left = (inFlight.get(sessionId) ?? 1) - 1
         if (left > 0) inFlight.set(sessionId, left)
         else inFlight.delete(sessionId)
-      }
-    },
-
-    async gaveUp(sessionId, why) {
-      try {
-        const entry = deps.ledger.get(sessionId)
-        const brain = entry?.taskId ? deps.brain(deps.spaces.resolve(entry.spaceId)) : null
-        if (!entry?.taskId || !brain) return
-        await serial(entry.taskId, () => trackWaits(brain, entry.taskId!, (task) => {
-          if (task.status !== 'planned' && task.status !== 'active') return null
-          const waits = waitsOf(task.properties)
-          const after = withSessionWait(waits, { who: deps.owner, kind: 'stopped', why: why.slice(0, WHY_MAX), since: now().toISOString(), session_id: sessionId })
-          return sameWaits(after, waits) ? null : waitsBody(after)
-        }))
-        deps.log(`[router] ${sessionId.slice(0, 8)} gave up: task ${entry.taskId.slice(0, 8)} waits on ${deps.owner}`)
-      } catch (err) {
-        deps.log(`[router] ${sessionId.slice(0, 8)} gave up, not written: ${(err as Error).message}`)
       }
     },
 

@@ -265,17 +265,18 @@ describe('where a task\'s steps stand, with a prompt', () => {
     const calls: unknown[][] = []
     const forgotten: string[] = []
     const kept: unknown[] = []
-    const reading = { reads: true, count: 4, reject: false }
+    const reading = { count: 4, reject: false }
     const made = setup({
       runtimeOf: 'sdk', handoffBeforeStop: () => 'write your handoff',
       handBacks: { sessionTurnEnded: (id, how) => { calls.push(['ended', how]) } },
       stepReads: {
-        reads: () => reading.reads, forget: (id) => { forgotten.push(id) }, tree: async () => ({ text: 'The tree.', isError: false }),
+        forget: (id) => { forgotten.push(id) }, tree: async () => ({ text: 'The tree.', isError: false }),
         forPrompt: async () => { if (reading.reject) throw new Error('down'); return { text: 'where they stand', count: reading.count, lines: ['- a'], same: false, at: 7 } },
       },
       stepsRead: { add: (...args) => { kept.push(args) }, insert: (_id, events) => [...events, { kind: 'notice', text: 'put back' }] },
       presence: (_id, _client, seen) => { calls.push(['presence', seen]) }, answered: () => { calls.push(['answered']) },
     })
+    Object.assign(made.ledgerEntries.get('s1')!, { taskId: 't1' })
     const ws = connect(made.bridge)
     await flush()
     return { ...made, ws, calls, forgotten, kept, reading, onPrompt: async (text?: string) => (await made.runtimes[0].start.worker?.onPrompt?.(text)) ?? null }
@@ -302,12 +303,12 @@ describe('where a task\'s steps stand, with a prompt', () => {
       runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
     }
     await bridge.deliver('s1', 'say where it stands', { origin: 'notice', reminder: true })
-    expect(await onPrompt('say where it stands')).not.toContain('where they stand')
+    expect(String(await onPrompt('say where it stands'))).not.toContain('where they stand')
     runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
     ws.emit('close')
     bridge.sweepIdle(Date.now() + 61 * 60 * 1000)
     expect(runtimes[0].sent.at(-1)).toBe('write your handoff')
-    expect(await onPrompt('write your handoff')).not.toContain('where they stand')
+    expect(String(await onPrompt('write your handoff'))).not.toContain('where they stand')
   })
 
   it('a message typed during a turn gets the line at its own message, also when a background task came first', async () => {
@@ -324,18 +325,28 @@ describe('where a task\'s steps stand, with a prompt', () => {
   it('a command goes as it is, and a read that fails takes nothing from the prompt', async () => {
     const { ws, onPrompt, reading } = await opened()
     ws.client({ type: 'send', id: 'm1', text: '/compact' })
-    expect(await onPrompt('/compact')).not.toContain('where they stand')
+    expect(String(await onPrompt('/compact'))).not.toContain('where they stand')
     ws.client({ type: 'send', id: 'm2', text: 'hello' })
     reading.reject = true
     expect(String(await onPrompt('hello'))).not.toContain('where they stand')
     expect(lines(ws)).toEqual([])
   })
 
-  it('nothing to read keeps the prompt synchronous', async () => {
-    const { ws, runtimes, reading } = await opened()
-    reading.reads = false
+  it('without a task nothing is read, and the prompt stays synchronous', async () => {
+    const { ws, runtimes, ledgerEntries } = await opened()
+    Object.assign(ledgerEntries.get('s1')!, { taskId: null })
     ws.client({ type: 'send', id: 'm1', text: 'hello' })
     expect(runtimes[0].start.worker?.onPrompt?.('hello')).not.toBeInstanceOf(Promise)
+  })
+
+  it('a trimmed prompt, and two that the agent took up as one, get the line at their last message', async () => {
+    const { ws, onPrompt } = await opened()
+    ws.client({ type: 'send', id: 'm1', text: 'one \n\n' })
+    ws.client({ type: 'send', id: 'm2', text: 'two' })
+    ws.client({ type: 'send', id: 'm3', text: 'three' })
+    await onPrompt('one')
+    await onPrompt('two\nthree')
+    expect(lines(ws).map((l) => (l as { id: string }).id)).toEqual(['m1', 'm3'])
   })
 
   it('what it read is forgotten after a compaction, a stopped or failed turn and a crash, not after a good one', async () => {

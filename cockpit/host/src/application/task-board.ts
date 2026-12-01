@@ -10,7 +10,7 @@ import { JOB_LIMITS } from '../domain/job.js'
 import { reviewsOn, urgentWaitOf, waitFor, waitsOf, withoutReviewsOn, withoutWaits } from '../domain/task-waits.js'
 import { inboxItems, type InboxItem, type Snooze, type StallTask } from '../domain/inbox.js'
 import { stepsSummary, type StepCover, type StepFacts, type StepsSummary } from '../domain/step-cover.js'
-import { latestResultOf, newsSince, stepsBelow, type LatestResult, type TreeStep, type UnroutedTurn } from '../domain/step-tree.js'
+import { latestResultOf, newsSince, stepTree, type LatestResult, type TreeRow, type TreeStep, type UnroutedTurn } from '../domain/step-tree.js'
 import { statusLine, type StatusLine } from '../domain/status-line.js'
 import { taskNameOf } from '../domain/task-title.js'
 import type { TaskWaitsSeen } from '../domain/session-attention.js'
@@ -19,6 +19,7 @@ import {
   coverageOf, isHeldReview, isImportant, placeOf, turnOf, urgencyOf,
   type Coverage, type LiveFacts, type NobodyReason, type Place, type TaskFacts, type Turn, type TurnGroup, type WaitingOn,
 } from '../domain/task-turn.js'
+import { ancestors, refused } from './step-reads.js'
 import type { ReopenItem, TaskCommand } from './task-commands.js'
 import { namedReplacement, replacingIds, type ReplaceableTask } from '../domain/task-replacement.js'
 import type { LinePlace } from '../domain/waiting-line.js'
@@ -278,8 +279,6 @@ const HEAD_WAIT_MS = 25_000
 /** The longest the watch rests between two tries on a brain that does not answer: it is back within seconds of the brain. */
 const WATCH_REST_MAX_MS = 10_000
 const MAX_EVENTS = 40
-/** A board older than this does not say that a task has no steps: one may have been added since. */
-const BOARD_FRESH_MS = 15_000
 const OPEN_LIMIT = 500
 const RESOLVED_LIMIT = 50
 /** How many dropped (invalidated) and replaced (superseded) tasks per space the board keeps for Reopen and ⌘K. */
@@ -308,6 +307,7 @@ interface Row {
   updated_at?: string
   latest_note?: { text: string; at: string } | null
   latest_result?: { text: string; at: string } | null
+  closed_at?: string | null
   properties?: {
     display_title?: string
     assignee_ids?: string[]
@@ -406,15 +406,6 @@ interface SpaceSlice {
 /** A read of a space's brain that got no answer (a timeout, no connection, a server error): the space keeps its last state. */
 class BrainUnreachable extends Error {}
 
-/**
- * True when the brain answered and refused the read (a 4xx): an older server without the route or the parameter, or
- * an engram that is not there. Anything else — a timeout, no connection, a 5xx — is a brain that did not answer.
- */
-const refused = (err: unknown): boolean => {
-  const status = (err as { status?: unknown } | null)?.status
-  return typeof status === 'number' && status >= 400 && status < 500
-}
-
 /** The read's answer, `fallback` when the brain refused it; a brain that did not answer is BrainUnreachable. */
 const orWhenRefused = <T, F>(read: Promise<T>, fallback: F): Promise<T | F> =>
   read.catch((err) => {
@@ -497,6 +488,8 @@ export function createTaskBoard(deps: TaskBoardDeps) {
   }
 
   /** The closed ancestors of the space's tasks with a session that the lists left out, up to LINEAGE_DEPTH. */
+  /** Closed tasks above open ones, as a build read them: one that reopens is in the lists, so it is not looked up here. */
+  const closedAbove = new Map<string, TreeRow | null>()
   const missingAncestors = async (brain: Pick<EmlApi, 'get'>, spaceId: string, tasks: BoardTask[]): Promise<LineageTask[]> => {
     const known = new Set(tasks.map((t) => t.id))
     const found: LineageTask[] = []
@@ -731,9 +724,10 @@ export function createTaskBoard(deps: TaskBoardDeps) {
       }
 
       // The steps below a task, as its agent reads them: what its next message reads, and what is news since an ask.
-      const unrouted = deps.unrouted?.() ?? []
-      const kids = new Set(rows.map((r) => r.parent_id))
-      const below = (id: string): TreeStep[] => (kids.has(id) ? stepsBelow(id, rows, unrouted, now) : [])
+      const above = await ancestors(brain, rows, closedAbove).catch((err: Error) => { throw new BrainUnreachable(err.message) })
+      const tree = stepTree([...rows, ...above], deps.unrouted?.() ?? [], now)
+      const kids = new Set([...rows, ...above].map((r) => r.parent_id))
+      const below = (id: string): TreeStep[] => (kids.has(id) ? tree(id) : [])
 
       const spaceTasks: BoardTask[] = []
       for (const row of rows) {
@@ -1015,11 +1009,9 @@ export function createTaskBoard(deps: TaskBoardDeps) {
       return task ? task.requested === true : true
     },
 
-    /** Whether the task has steps, open or closed lately, from the last board; null when it does not say. */
-    hasSteps(taskId: string): boolean | null {
-      if (!current) return null
-      if (current.tasks.some((t) => t.parentId === taskId) || current.closed.some((t) => t.parentId === taskId)) return true
-      return current.tasks.some((t) => t.id === taskId) && deps.now() - Date.parse(current.at) < BOARD_FRESH_MS ? false : null
+    /** The last board holds steps of the task; false: it does not say. */
+    hasSteps(taskId: string): boolean {
+      return Boolean(current?.tasks.some((t) => t.parentId === taskId) || current?.closed.some((t) => t.parentId === taskId))
     },
 
     /** The same, telling a task without open steps (null) from one the last board does not hold (undefined). */

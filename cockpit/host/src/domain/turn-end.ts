@@ -92,11 +92,11 @@ export interface TurnContext {
   step?: true
 }
 
-/** Whom a step's wait named before steps asked their owner: an older cockpit or session still writes it (application/step-questions.ts). */
+/** Whom a wait names that an older cockpit or session wrote on a step: application/step-questions.ts makes it its owner's. */
 export const MAIN_TASK = 'main task'
 
-/** The questions a step of an older session says it cannot go on without. */
-export const blockingQuestions = (call: Pick<EndTurn, 'for_parent'>): ForParent[] => (call.for_parent ?? []).filter((i) => i.kind === 'question' && i.blocks_me)
+/** The questions a session of an older version puts there: they are its owner's, whether the step waits on them or not. */
+export const forParentQuestions = (call: Pick<EndTurn, 'for_parent'>): ForParent[] => (call.for_parent ?? []).filter((i) => i.kind === 'question')
 
 /** Every open step of the task is covered: it waits on them, and that brings it back up as a check would. */
 export const waitsOnSteps = (ctx: Pick<TurnContext, 'steps'>): boolean => (ctx.steps?.open ?? 0) > 0 && ctx.steps!.covered === true
@@ -273,7 +273,7 @@ export function readEndTurn(raw: unknown): { ok: true; call: EndTurn } | { ok: f
     const item = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
     const [itemKind, line, ref] = [text(item.kind).toLowerCase(), oneLine(text(item.text)), text(item.ref)]
     if (!itemKind && !line) continue
-    if (!(FOR_PARENT_KINDS as readonly string[]).includes(itemKind)) return refused(`for_parent kind "${itemKind}" is none of ${FOR_PARENT_KINDS.join(', ')}.`)
+    if (!(FOR_PARENT_KINDS as readonly string[]).includes(itemKind)) return refused(`for_parent kind "${itemKind}" is none of fact, proposal, open_point; a question goes in questions.`)
     if (!line) return refused('a for_parent item has no text.')
     if (line.length > FOR_PARENT_TEXT_MAX) return refused(`a for_parent text has ${line.length} characters; keep it to one line of at most ${FOR_PARENT_TEXT_MAX} and put the rest in the step's task.`)
     items.push({ kind: itemKind as ForParentKind, text: line, ...(ref ? { ref: oneLine(ref) } : {}), ...(itemKind === 'question' && item.blocks_me === true ? { blocks_me: true } : {}) })
@@ -355,9 +355,9 @@ export function deriveTurn(call: EndTurn, ctx: TurnContext): DerivedTurn {
     const kind = ctx.checkpoint === 'before' ? 'go' : 'question'
     return { status: 'question', wait: wait(ctx.owner, kind, call.questions.map(shortQuestion).join(' · ')), wake }
   }
-  // A question the step cannot go on without is its owner's, from any level, also beside another ask.
-  const blocking = blockingQuestions(call)
-  if (blocking.length > 0) return { status: 'question', wait: wait(ctx.owner, 'question', blocking.map((q) => shortQuestion(q.text)).join(' · ')), wake }
+  // A question of an older session's for_parent is its owner's, from any level; an ask beside it goes with it.
+  const asked = forParentQuestions(call)
+  if (asked.length > 0) return { status: 'question', wait: wait(ctx.owner, 'question', [...asked.map((q) => shortQuestion(q.text)), ...(ask ? [`${withoutOutside(ask.who)}: ${ask.what || call.result}`] : [])].join(' · '), ask?.due), wake }
   if (ask) {
     const who = whoOf(ask.who, ctx)
     if (who.kind === 'owner') {
@@ -382,7 +382,7 @@ export function deriveTurn(call: EndTurn, ctx: TurnContext): DerivedTurn {
  */
 export function missingOf(call: EndTurn | null, facts: { taskOpen: boolean; ctx: Pick<TurnContext, 'owner' | 'agent' | 'members' | 'steps'>; nextRun?: boolean }): Array<'call' | 'next' | 'when'> {
   if (!call) return ['call']
-  if (call.failed || call.questions?.length || blockingQuestions(call).length > 0) return []
+  if (call.failed || call.questions?.length || forParentQuestions(call).length > 0) return []
   const { ask, check } = askAndCheckOf(call, facts.ctx)
   // Covered open steps bring the task back when the last one closes (application/steps-done.ts), as a check would.
   const checks = (check !== undefined && check !== 'none') || facts.nextRun === true || waitsOnSteps(facts.ctx)

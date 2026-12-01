@@ -532,6 +532,18 @@ describe('v0.19 REST', () => {
       const rows = ((await get('/list?type=task&with_latest_result=true&limit=500')).body as { engrams: Array<{ id: string; latest_result?: { text: string; at: string } | null }> }).engrams
       expect(rows.find((r) => r.id === task.id)?.latest_result).toMatchObject({ text: handoff, at: expect.any(String) })
       expect(rows.find((r) => r.id === quiet.id)?.latest_result).toBeNull()
+      const failed = '### Handoff\nFailed: No access.'
+      expect((await post(`/task/${task.id}/track`, { text: failed })).status).toBeLessThan(300)
+      await post(`/task/${task.id}/track`, { text: `# Handoff${' '.repeat(50_000)}x` })
+      await post(`/task/${quiet.id}/track`, { status: 'resolved', outcome: 'Done.', text: 'done', keep: [] })
+      await post(`/task/${quiet.id}/track`, { priority: 'high' })
+      const started = Date.now()
+      const later = ((await get('/list?type=task&with_latest_result=true&limit=500')).body as { engrams: Array<{ id: string; updated_at: string; closed_at: string | null; latest_result?: { text: string } | null }> }).engrams
+      expect(Date.now() - started).toBeLessThan(1000)
+      expect(later.find((r) => r.id === task.id)).toMatchObject({ latest_result: { text: failed }, closed_at: null })
+      const closed = later.find((r) => r.id === quiet.id)!
+      expect(closed.closed_at).not.toBeNull()
+      expect(closed.closed_at! <= closed.updated_at).toBe(true)
       const plain = ((await get('/list?type=task&limit=500')).body as { engrams: Array<{ id: string }> }).engrams
       expect(plain.find((r) => r.id === task.id)).not.toHaveProperty('latest_result')
     })

@@ -91,10 +91,10 @@ export { displayTitleOf, kebabTitle }
 const STEPS_LISTED = 30
 
 /**
- * The steps of a main task, as they are now: the open ones, then the closed ones with their outcome. Their results come
- * with each prompt (application/step-reads.ts).
+ * The steps of a main task, as they are now: the open ones, then the closed ones with their outcome. In the chat their
+ * results come with each prompt (application/step-reads.ts); a terminal session reads them itself.
  */
-export function stepsContext(steps: readonly Task[]): string[] {
+export function stepsContext(steps: readonly Task[], chat = true): string[] {
   if (steps.length === 0) return []
   const isOpen = (s: Task) => s.status === 'planned' || s.status === 'active'
   const rank = (s: Task) => (isOpen(s) ? 0 : 1)
@@ -108,7 +108,9 @@ export function stepsContext(steps: readonly Task[]): string[] {
   return [
     '',
     '## Steps',
-    'The cockpit reads where they stand, at every level, with each message you get. Their updates wake nobody; you are woken when the last one is done.',
+    chat
+      ? 'The cockpit reads where they stand, at every level, with each message you get. Their updates wake nobody; you are woken when the last one is done.'
+      : 'Their updates wake nobody. Read where they stand (eml_get) before you act on an answer or send, change or publish anything.',
     ...sorted.slice(0, STEPS_LISTED).map(line),
     ...(sorted.length > STEPS_LISTED ? [`- and ${sorted.length - STEPS_LISTED} more`] : []),
   ]
@@ -301,7 +303,7 @@ export function createSessionTask(deps: SessionTaskDeps): SessionTask {
       const steps = (await Promise.all(childrenOf(task).map((id) => (t.brain.get(`/engram/${id}`) as Promise<Task>).catch(() => null)))).filter((s): s is Task => s !== null)
       const entry = deps.ledger.get(sessionId)
       const agent = deps.spaces.resolve(entry?.spaceId ?? null).agent
-      return taskContext(task, isPlaceholder(task), { owner: deps.me, agent, tool: deps.endTurnTool(sessionId), zone: deps.zone?.() ?? null }, entry?.worker === true, parent, stepsContext(steps))
+      return taskContext(task, isPlaceholder(task), { owner: deps.me, agent, tool: deps.endTurnTool(sessionId), zone: deps.zone?.() ?? null }, entry?.worker === true, parent, stepsContext(steps, entry?.runtime === 'sdk'))
     },
 
     async renamed(sessionId, title) {

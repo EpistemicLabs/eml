@@ -47,7 +47,7 @@ interface Listed {
   id: string
   parent_id?: string | null
   updated_at?: string
-  properties?: { assignee_ids?: string[] }
+  properties?: { assignee_ids?: string[]; waits?: unknown; waiting_on?: unknown }
 }
 
 type Task = WaitTask & { properties?: { assignee_ids?: string[]; delegate?: string; schedule?: ScheduleFields | null } }
@@ -132,7 +132,7 @@ export interface StepsDone {
 }
 
 /** The tasks of a status, newest change first, back to `after`; all of them without it. */
-async function listed(brain: Pick<EmlApi, 'get'>, status: string, after = ''): Promise<Listed[]> {
+export async function listed(brain: Pick<EmlApi, 'get'>, status: string, after = ''): Promise<Listed[]> {
   const found: Listed[] = []
   for (let offset = 0; ; offset += PAGE) {
     const query = { type: 'task', status, with_parent: 'true', order_by: 'updated_at', limit: String(PAGE), offset: String(offset) }

@@ -79,9 +79,9 @@ export interface TaskRunnerDeps {
   ownSession?(taskId: string): string | null
   /** A session of the task was continued for this request already (application/continue-session.ts continuedFor). */
   continuedFor?(taskId: string, requestedAt: string): boolean
-  /** After a space's steps: a main task's last step that closed goes to its agent (application/hand-backs.ts), before stepsDone asks about it. */
   /** Questions an older version left on a main task's agent become their owner's (application/step-questions.ts). */
   stepQuestions?: { check(space: BrainSpace, brain: Pick<EmlApi, 'get' | 'post'>): Promise<void> }
+  /** After a space's steps: a main task's last step that closed goes to its agent (application/hand-backs.ts), before stepsDone asks about it. */
   handBacks?: { check(space: BrainSpace, brain: Pick<EmlApi, 'get' | 'post'>): Promise<void>; tick(): Promise<void> }
   /** After a space's steps: bring back the main tasks whose last step closed (application/steps-done.ts). */
   stepsDone?: Pick<StepsDone, 'check'>

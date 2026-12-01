@@ -38,7 +38,7 @@ export class StepsReadStore {
   insert(sessionId: string, events: RuntimeEvent[]): RuntimeEvent[] {
     const known = this.read(sessionId)
     if (known.size === 0) return events
-    return events.flatMap((event) => {
+    return events.flatMap((event): RuntimeEvent[] => {
       const line = event.kind === 'user_message' ? known.get(event.id) : undefined
       return line && event.kind === 'user_message' ? [event, { kind: 'steps_read' as const, id: event.id, ...line }] : [event]
     })

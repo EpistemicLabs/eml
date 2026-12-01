@@ -322,9 +322,9 @@ export interface SessionRuntimeStart {
   /** The schedule tool's actions for this session (application/jobs.ts); the answer is what the agent reads. */
   jobs?: (input: Record<string, unknown>) => Promise<string>
   /** The answers in the threads of the session's task (application/read-thread.ts); absent: no tool. */
+  readThread?: () => Promise<{ text: string; isError: boolean }>
   /** The whole tree of the session's task (the read_tree tool). */
   readTree?: () => Promise<{ text: string; isError: boolean }>
-  readThread?: () => Promise<{ text: string; isError: boolean }>
   /** The user's time zone as the session's tools name it, "Asia/Bangkok (UTC+7)" (domain/schedule.ts zoneLabel). */
   timeZone?: string
 }
@@ -379,3 +379,6 @@ export interface EventStore {
   epoch(sessionId: string): number
   forget(sessionId: string): void
 }
+
+/** A command as it is written; a path that a text starts with (/home/x) is none. A command goes as it is, with nothing added. */
+export const COMMAND = /^\/[\w:-]+(\s|$)/

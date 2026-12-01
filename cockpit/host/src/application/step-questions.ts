@@ -2,20 +2,19 @@ import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { BrainSpace } from '../brain-space.js'
 import { waitsBody, waitsOf } from '../domain/task-waits.js'
 import { MAIN_TASK } from '../domain/turn-end.js'
+import { listed } from './steps-done.js'
 import { trackWaits } from './task-waits.js'
 
 /**
- * A step asks its owner. Before that a question could wait on the main task's agent, and a session or a cockpit of an
- * older version still writes such a wait: each becomes its owner's question, so none waits on someone who does not look.
- * In a shared space only the step's owner's cockpit writes it.
+ * A step asks its owner. A wait on its main task's agent, which a session or a cockpit of an older version writes, becomes
+ * its owner's question, so none waits on someone who does not look. In a shared space only the step's owner's cockpit
+ * writes it; one whose sharing is not known yet is left alone.
  */
 
 interface Row {
   id: string
   properties?: { assignee_ids?: string[]; waits?: unknown; waiting_on?: unknown }
 }
-
-const PAGE = 500
 
 export interface StepQuestionsDeps {
   /** This cockpit's member. */
@@ -24,7 +23,7 @@ export interface StepQuestionsDeps {
 }
 
 export interface StepQuestions {
-  check(space: Pick<BrainSpace, 'shared'>, brain: Pick<EmlApi, 'get' | 'post'>): Promise<void>
+  check(space: Pick<BrainSpace, 'shared' | 'main'>, brain: Pick<EmlApi, 'get' | 'post'>): Promise<void>
 }
 
 const onMainTask = (props: Row['properties']): boolean => waitsOf(props).some((w) => w.who === MAIN_TASK)
@@ -33,17 +32,21 @@ export function createStepQuestions(deps: StepQuestionsDeps): StepQuestions {
   const failed = new Set<string>()
   return {
     async check(space, brain) {
-      const rows: Row[] = []
-      for (const status of ['planned', 'active']) {
-        for (let offset = 0; ; offset += PAGE) {
-          const page = (await brain.get('/list', { type: 'task', status, limit: String(PAGE), offset: String(offset) }) as { engrams?: Row[] }).engrams ?? []
-          rows.push(...page)
-          if (page.length < PAGE) break
-        }
+      let rows: Row[]
+      try {
+        rows = [...await listed(brain, 'planned'), ...await listed(brain, 'active')]
+      } catch (err) {
+        // Nothing else of the space's tick waits for this.
+        if (!failed.has('list')) deps.log(`[steps] the questions of steps were not checked, tried again: ${(err as Error).message}`)
+        failed.add('list')
+        return
       }
+      failed.delete('list')
       for (const row of rows.filter((r) => onMainTask(r.properties))) {
-        const owner = row.properties?.assignee_ids?.[0] ?? deps.me
-        if (space.shared && owner !== deps.me) continue
+        const assignee = row.properties?.assignee_ids?.[0]
+        const mine = space.shared === false || space.main
+        if (!mine && assignee !== deps.me) continue
+        const owner = assignee ?? deps.me
         try {
           await trackWaits(brain, row.id, (task) => (onMainTask(task.properties)
             ? waitsBody(waitsOf(task.properties).map((w) => (w.who === MAIN_TASK ? { ...w, who: owner, kind: 'question' as const } : w)))

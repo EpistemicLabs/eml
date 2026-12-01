@@ -4,6 +4,7 @@ import { sessionMessaging, type AgentProvider, type ProviderId, type TurnState }
 import type {
   EventStore, ModelOption, PermissionAnswer, RunningCommand, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, WorkflowWait,
 } from './domain/session-runtime.js'
+import { COMMAND } from './domain/session-runtime.js'
 import type { SessionHandoff } from './application/session-handoff.js'
 import type { ProviderRegistry } from './infrastructure/providers/registry.js'
 import { sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
@@ -235,8 +236,6 @@ export interface ChatContext {
   }
   /** Where the steps of the session's task stand, read for each prompt it is given (application/step-reads.ts). */
   stepReads?: {
-    /** Its task has steps, or that is not known. */
-    reads(sessionId: string): boolean
     forPrompt(sessionId: string): Promise<StepsRead | null>
     forget(sessionId: string): void
     tree(sessionId: string): Promise<{ text: string; isError: boolean }>
@@ -300,13 +299,23 @@ export interface ChatContext {
 
 /** The most messages waiting to be taken up that a read is matched with. */
 const MAX_PROMPTS = 50
-const COMMAND = /^\/[\w:-]+(\s|$)/
 
-/** The message a prompt is, taken off with those before it (the agent took them up already); without its text, the oldest. A prompt that is none of them (a background task came back) takes nothing. */
+/**
+ * The message a prompt is, taken off with those before it (the agent took them up already); without its text, the oldest.
+ * An agent CLI may trim a prompt, or join messages that waited together: then it is the last of them. A prompt that is
+ * none of them (a background task came back) takes nothing.
+ */
 export function takePrompt<P extends { text: string }>(prompts: P[], text?: string): P | null {
-  const found = text === undefined ? (prompts.length > 0 ? 0 : -1) : prompts.findIndex((p) => p.text === text)
-  if (found === -1) return null
-  return prompts.splice(0, found + 1).at(-1) ?? null
+  if (text === undefined) return prompts.shift() ?? null
+  const wanted = text.trim()
+  for (let first = 0; first < prompts.length; first++) {
+    let joined = ''
+    for (let last = first; last < prompts.length && joined.length <= wanted.length; last++) {
+      joined = last === first ? prompts[last].text.trim() : `${joined}\n${prompts[last].text.trim()}`
+      if (joined === wanted) return prompts.splice(0, last + 1).at(-1)!
+    }
+  }
+  return null
 }
 
 type ClientMessage = {
@@ -1083,7 +1092,7 @@ export class ChatBridge {
         entry.liftNote = null
         const added = [ceiling, lifted, name].filter(Boolean).join('\n\n') || null
         // Where the steps of its task stand goes with whatever it is asked, so it never answers from an old picture.
-        if (!(prompt ? prompt.reads : !entry.aboutStop) || !this.ctx.stepReads?.reads(entry.sessionId)) return added
+        if (!(prompt ? prompt.reads : !entry.aboutStop) || !this.ctx.stepReads || !this.ctx.ledger.get(entry.sessionId)?.taskId) return added
         return this.ctx.stepReads.forPrompt(entry.sessionId).then((read) => {
           if (!read) return added
           if (prompt) this.showRead(entry, prompt.id, read)
@@ -1146,8 +1155,10 @@ export class ChatBridge {
 
   /** The line of a read in the chat, after the message it went with; kept for a conversation that is read back. */
   private showRead(entry: ChatEntry, id: string, { at, count, same, lines }: StepsRead): void {
-    this.ctx.stepsRead?.add(entry.sessionId, id, { at, count, same, lines })
-    this.emit(entry, { kind: 'steps_read', id, at, count, same, lines })
+    // Nothing new: the lines are those of the read before it.
+    const line = { at, count, same, lines: same ? [] : lines }
+    this.ctx.stepsRead?.add(entry.sessionId, id, line)
+    this.emit(entry, { kind: 'steps_read', id, ...line })
   }
 
   /** Whether the session works on its own now; without the reader (tests), by how it was started. */
@@ -1303,8 +1314,8 @@ export class ChatBridge {
         }
         // A host going down: what the turn said stays unrouted in the ledger and is routed once the host is back.
         if (entry.closing && this.ctx.ledger.get(entry.sessionId)?.unrouted) this.log(`turn of ${entry.sessionId} ended while it closed: routed after the restart`)
-        // Before the router: what this turn was given is done with, and what it hands back itself comes after.
         if (event.reason !== 'success') this.ctx.stepReads?.forget(entry.sessionId)
+        // What this turn was given is done with before the router runs.
         if (!entry.closing) this.ctx.handBacks?.sessionTurnEnded(entry.sessionId, event.reason === 'interrupted' ? 'interrupted' : event.reason === 'error' || entry.aboutStop ? 'error' : 'success')
         // An interrupted turn left nothing to look at, and a host going down is not its end.
         if (!entry.closing && event.reason !== 'interrupted') {

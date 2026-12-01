@@ -10,7 +10,7 @@ import type { ForParent } from './turn-end.js'
  *   pending    nobody has it yet
  *   shown      as pending (rows of an older version, whose card was shown)
  *   delivered  a session of the main task got it
- *   acked      that session ended a turn since, or it is kept on its step (keptOnStep)
+ *   acked      that session ended a turn since, or it was on its way when an older version recorded it (hand-back-store.ts)
  *   orphaned   nobody will get it: the main task closed, it is another member's, or it was delivered MAX_ATTEMPTS times
  *              without a turn's end. Its entry stays in the journal.
  *
@@ -31,8 +31,6 @@ export interface HandBack {
   parentId: string
   stepId: string
   stepName: string
-  /** The step's session, for the reply; null for a step closed outside a session. */
-  stepSessionId: string | null
   trigger: HandBackTrigger
   urgency: HandBackUrgency
   /** The step's outcome, its result, or what went wrong, in one line. */
@@ -51,8 +49,6 @@ export interface HandBack {
   attempts: number
   /** The owner stopped the turn it started, or the goal is not to be checked: nobody works on it. */
   dismissed?: boolean
-  /** A row of an older version that was still on its way: what it says is in its step's journal, where it is read. */
-  keptOnStep?: boolean
 }
 
 /** How the thresholds are named in hand-backs.json, under settings (all in seconds). */
@@ -90,7 +86,8 @@ export const isUnread = (row: Pick<HandBack, 'state'>): boolean => row.state ===
 /** The row's id: the same hand-back recorded again (a route tried again, a restart) is the same row. */
 export const handBackId = (stepId: string, what: string): string => createHash('sha256').update(`${stepId}\n${what}`).digest('hex').slice(0, 16)
 
-const flat = (text: string, max = 200) => {
+/** A text on one line, cut to `max` characters. */
+export const flat = (text: string, max: number): string => {
   const one = text.replace(/\s+/g, ' ').trim()
   return one.length > max ? `${one.slice(0, max - 1)}…` : one
 }

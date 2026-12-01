@@ -41,7 +41,8 @@ export function TaskRelated({ task, board, now = Date.now(), onOpen, onAddStep }
     const aside = root ? '' : relWord(n.rel);
     // An open step's latest result; a closed one's is a click away.
     const latest = !root && n.open && n.rel === 'sub' ? n.task?.latest : undefined;
-    const result = latest && `${when(latest.at, now)} · ${latest.text}`;
+    const at = latest && when(latest.at, now);
+    const result = latest && `${at} · ${latest.text}`;
     return (
       <TreeItem
         key={n.id}
@@ -52,7 +53,7 @@ export function TaskRelated({ task, board, now = Date.now(), onOpen, onAddStep }
         expanded={children.length > 0 ? true : undefined}
         foldable={false}
         content={<TaskNodeContent state={n.state} title={n.title} muted={!n.open} aside={[n.state.label, aside].filter(Boolean).join(' · ')}
-          below={result && <span title={latest.text} className="block truncate text-ui font-normal text-muted-foreground tabular-nums">{result}</span>} />}
+          below={result && <span title={latest.text} className="block truncate text-ui font-normal text-muted-foreground"><span className="tabular-nums">{at}</span> · {latest.text}</span>} />}
       >
         {children}
       </TreeItem>

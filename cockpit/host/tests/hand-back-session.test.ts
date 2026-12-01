@@ -18,6 +18,11 @@ describe('the start context', () => {
     expect(stepsContext([])).toEqual([])
     expect(stepsContext(Array.from({ length: 32 }, (_, i) => step(`s${i}`, 'active'))).at(-1)).toBe('- and 2 more')
   })
+  it('a terminal session is told to read them itself', () => {
+    const text = stepsContext([step('open', 'active')], false).join('\n')
+    expect(text).toContain('Read where they stand')
+    expect(text).not.toContain('with each message you get')
+  })
   it('explains for_parent to a step only', () => {
     const of = (parent: ReturnType<typeof step> | null) => taskContext(step('t', 'active') as never, false, { owner: 'lasse', tool: true }, false, parent)
     const text = of(step('p', 'active'))
@@ -40,6 +45,17 @@ describe('an end_turn call with for_parent', () => {
     await expect(recordEndTurn({ ...none, turnOf: async () => ({ ctx, task: null, unread: true }) }, 's1', call)).rejects.toThrow('could not be read')
     const some = deps(true)
     expect((await recordEndTurn(some, 's1', call)).derived).toEqual(deriveTurn(call, ctx))
+  })
+})
+
+describe('a step that is closed', () => {
+  const closed = (step?: true) => ({ turnOf: async () => ({ ctx: { ...ctx, ...(step ? { step } : {}) }, task: { id: 't', name: 't', open: false } }), keep: () => {} })
+  it('cannot ask there, where nobody would see it, and is told what to do; a result alone is taken', async () => {
+    for (const asks of [{ questions: ['q?'] }, { failed: 'No access' }, { for_parent: [{ kind: 'question' as const, text: 'q?' }] }]) {
+      await expect(recordEndTurn(closed(true), 's1', { result: 'x', ...asks })).rejects.toThrow('reopen it')
+    }
+    await recordEndTurn(closed(true), 's1', call)
+    await recordEndTurn(closed(), 's1', { result: 'x', questions: ['q?'] })
   })
 })
 

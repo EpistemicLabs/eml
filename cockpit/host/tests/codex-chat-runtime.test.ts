@@ -320,6 +320,22 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
     await runtime.close()
   })
 
+  it('a message sent during a turn is read for as its own turn starts, and a stop meanwhile stops the turn that runs', async () => {
+    const texts = ['old', 'new']
+    const worker = { onPrompt: () => Promise.resolve(texts.shift() ?? null), onTurnEnding: () => null, endTurn: async () => { throw new Error('not here') }, report: () => {} }
+    const { runtime, server } = start({ worker }, (fake) => { fake.turnsEnd = false })
+    runtime.send('m1', 'first')
+    await flush()
+    runtime.send('m2', 'second')
+    await flush()
+    expect(texts).toEqual(['new'])
+    await runtime.interrupt()
+    expect(server.requestsOf('turn/interrupt')).toHaveLength(1)
+    await flush()
+    expect(server.requestsOf('turn/start').map((params) => params.input)).toEqual([[hiddenText('old'), text('first')], [hiddenText('new'), text('second')]])
+    await runtime.close()
+  })
+
   it('sends nothing for a prompt whose read comes after the session closed', async () => {
     let ready = (_: string) => {}
     const worker = { onPrompt: () => new Promise<string>((r) => { ready = r }), onTurnEnding: () => null, endTurn: async () => { throw new Error('not here') }, report: () => {} }

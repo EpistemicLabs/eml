@@ -453,11 +453,6 @@ async function main() {
     ledger, spaces, brain: taskBrain, jobTask: (jobId) => jobStore.get(jobId)?.taskId ?? null, me: owner, endTurnTool,
     workerDelegate: (spaceId) => spaces.resolve(spaceId).agent ?? null, workerHolds, zone: () => zoneLabel(userTimeZone()),
   })
-  // How another session answers this one: its address, when it can be handed a message at all.
-  const messageAddress = (sessionId: string): string | null => {
-    const entry = ledger.get(sessionId)
-    return entry && sessionMessaging(providers.forSession(sessionId), entry).supported ? sessionAddress(sessionId, entry.projectId) : null
-  }
   /** The task's newest open session, a helper's too. */
   const openSessionOn = (taskId: string): string | null =>
     newestSessionOf(ledger.list().map((e) => ({ sessionId: e.sessionId, taskId: e.taskId, createdAt: e.createdAt, archived: Boolean(e.archivedAt) })), taskId)?.sessionId ?? null
@@ -476,7 +471,6 @@ async function main() {
     store: new HandBackStore(), me: owner, log, now: () => Date.now(), brain: taskBrain,
     space: (spaceId) => spaces.get(spaceId),
     sessionOn: (taskId) => openSessionOn(taskId),
-    taskOf: (sessionId) => ledger.get(sessionId)?.taskId ?? null,
     sessionState: (sessionId) => (spawns.list().some((r) => r.id === sessionId) ? 'pending' : ledger.get(sessionId) && !ledger.get(sessionId)!.archivedAt ? 'open' : 'gone'),
     existed: (sessionId) => ledger.has(sessionId),
     reachable: (sessionId) => sessionMessaging(providers.forSession(sessionId), ledger.get(sessionId)).supported && !bridge.isRunning(sessionId),
@@ -628,9 +622,9 @@ async function main() {
     ownSession: (taskId) => continueSession.toContinue(taskId),
     continuedFor: (taskId, requestedAt) => continueSession.continuedFor(taskId, requestedAt),
     resume: (sessionId, step) => continueSession.resume(sessionId, step),
+    stepQuestions,
     handBacks,
     // A main task whose last step closed comes back to its owner for review (application/steps-done.ts).
-    stepQuestions,
     stepsDone: createStepsDone({ me: owner, takesOver: (spaceId, parentId, closedAt, delegate) => handBacks.takesOver(spaceId, parentId, closedAt, delegate), working: (taskId) => liveFactsOf(taskSessions(taskId), [], null, Date.now()).working, scheduleFacts: (taskId) => scheduleFacts(taskId), now: () => Date.now(), log }),
   })
   taskRunner.every(RUNNER_TICK_MS)
@@ -776,7 +770,7 @@ async function main() {
     userWrote: (sessionId) => userWrote(sessionId),
     presence: (sessionId, client, seen) => handBacks.presence(sessionId, client, seen),
     handBacks,
-    stepReads: { reads: (sessionId) => { const entry = ledger.get(sessionId); return Boolean(entry?.taskId) && taskBoard.hasSteps(entry!.taskId!) !== false }, forPrompt: (id) => stepReads.forPrompt(id), forget: (id) => stepReads.forget(id), tree: (id) => stepReads.tree(id) },
+    stepReads,
     stepsRead,
     handoffBeforeStop: (sessionId) => sessionTask.handoffBeforeStop(sessionId),
     onExit: (sessionId) => { turns.forget(sessionId); line?.poke() },
@@ -1540,8 +1534,8 @@ async function main() {
       ledger.setTurnInFlight(sessionId, false)
       ledger.setAttention(sessionId, { kind, reason })
       flagged(sessionId)
-      // Nothing else of this turn reaches its task: without this nobody would be asked.
-      void taskRouter.gaveUp(sessionId, reason)
+      // Nothing else of this turn reaches its task: the left-over routing puts it on the owner, again until it lands.
+      ledger.setUnrouted(sessionId, { call: { result: reason, failed: reason }, ctx: null })
     },
     deliver: (sessionId, text) => deliver({ target: sessionId, text, origin: 'restart', from: null, caller: 'session' }),
     waitForRoom: () => waitForRoom(() => line.takeAhead()),

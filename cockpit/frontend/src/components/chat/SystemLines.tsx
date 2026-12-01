@@ -89,18 +89,25 @@ export function StepsReadLine({ item, opened, onToggle }: LineProps<'steps_read'
 const beforeWhat = (value: unknown): string =>
   (typeof value === 'string' ? value : '').replace(/\s+/g, ' ').trim().replace(/^before\s+/i, '').replace(/[\s.]+$/, '');
 
-/** The agent read the whole tree before it acts. Its time shows where the host gives one. */
+/** When the tree was read, as the tool's answer says it (host domain/step-tree.ts treeText). */
+const readAt = (output: string): number | null => {
+  const at = Date.parse(/read at [^(\n]*\((\d{4}-\d\d-\d\dT[\d:.]+Z)\)/.exec(output)?.[1] ?? '');
+  return Number.isFinite(at) ? at : null;
+};
+
+/** The agent read the whole tree before it acts. */
 export function TreeReadLine({ item, opened, onToggle }: LineProps<'tool'>) {
   const { zone } = useTimeZone();
   const before = beforeWhat(item.input.before);
   const then = before && ` before ${before}`;
   const failed = item.status === 'failed';
+  const at = readAt(item.output);
   const what = failed ? `The tree could not be read${then}`
     : item.status === 'running' ? `Checking the whole tree${then}…`
       : item.status === 'interrupted' ? `The check of the whole tree${then} was stopped`
         : `Checked the whole tree${then}`;
   return (
-    <GreyLine id={item.id} label={`${what}${item.at !== undefined ? ` · ${clock(item.at, zone)}` : ''}`}
+    <GreyLine id={item.id} label={`${what}${at !== null ? ` · ${clock(at, zone)}` : ''}`}
       body={item.output || (item.status === 'running' ? 'Reading…' : 'No output')} opened={opened} failed={failed} onToggle={onToggle} />
   );
 }

@@ -668,13 +668,34 @@ describe('a question left waiting on the main task', () => {
     const other = { id: 'x', who: 'Kim', kind: 'outside', why: 'A quote' }
     w.run('task.track', { id: w.a, waits: [{ id: 'step-a', who: MAIN_TASK, kind: 'outside', why: 'Rewrite?', session_id: 'step-a' }, other] })
     const questions = createStepQuestions({ me: 'lasse', log: () => {} })
-    for (let i = 0; i < 2; i++) await questions.check({ shared: false }, w.brain as never)
+    for (let i = 0; i < 2; i++) await questions.check({ shared: false, main: false }, w.brain as never)
     expect(w.read(w.a).properties.waits).toEqual([expect.objectContaining({ who: 'lasse', kind: 'question', why: 'Rewrite?' }), expect.objectContaining(other)])
   })
   it('in a shared space only by its owner\'s cockpit', async () => {
     const w = world({ shared: true, owner: 'dominik' })
     w.run('task.track', { id: w.a, waits: [{ id: 'step-a', who: MAIN_TASK, kind: 'outside', why: 'Rewrite?' }] })
-    await createStepQuestions({ me: 'lasse', log: () => {} }).check({ shared: true }, w.brain as never)
+    await createStepQuestions({ me: 'lasse', log: () => {} }).check({ shared: true, main: false }, w.brain as never)
     expect(w.read(w.a).properties.waits[0].who).toBe(MAIN_TASK)
   })
+  it('is left alone while it is not known whether the space is shared, and a brain that is down stops nothing else', async () => {
+    const w = world()
+    w.run('task.track', { id: w.a, waits: [{ id: 'step-a', who: MAIN_TASK, kind: 'outside', why: 'Rewrite?' }], assignee_ids: ['kim'] })
+    const logs: string[] = []
+    const questions = createStepQuestions({ me: 'lasse', log: (l) => logs.push(l) })
+    await questions.check({ shared: null, main: false }, w.brain as never)
+    expect(w.read(w.a).properties.waits[0].who).toBe(MAIN_TASK)
+    w.state.down = true
+    for (let i = 0; i < 2; i++) await questions.check({ shared: false, main: false }, w.brain as never)
+    expect(logs).toHaveLength(1)
+  })
+})
+
+it('a row of an older version that was no close is not written into the main task as one', async () => {
+  const w = world()
+  await w.last()
+  const before = w.notes(w.parent).length
+  new HandBackStore(w.file, 0).add({ ...w.rows()[0], id: 'old', trigger: 'update', lastStep: false, state: 'orphaned', journaledAt: null }, w.state.now)
+  w.restart()
+  await w.check()
+  expect(w.notes(w.parent)).toHaveLength(before)
 })

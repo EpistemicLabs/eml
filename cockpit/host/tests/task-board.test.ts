@@ -874,7 +874,9 @@ describe('the task board', () => {
       { id: 'old-parent', spaceId: 'main', project: 'acme', title: 'old-parent', status: 'resolved', parentId: null, originId: 'oldest' },
       { id: 'oldest', spaceId: 'main', project: 'other', title: 'oldest', status: 'invalidated', parentId: null, originId: null },
     ])
-    expect(brains.get('main')!.fetched).not.toContain('gone')
+    // What is above an open task is looked up once for the steps below it, and shown for none without a session.
+    await board.refresh()
+    expect(brains.get('main')!.fetched.filter((id) => id === 'gone')).toHaveLength(1)
   })
 
   it('carries the display title and the status line from the newest handoff; the Inbox reads the display title', async () => {

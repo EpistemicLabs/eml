@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process'
 import * as path from 'node:path'
-import { PromptOrder } from '../prompt-order.js'
 import { CODEX_CONFIG_DIR } from '../../../paths.js'
 import type {
   ImageInput, ModelOption, ModeOption, PermissionAnswer, RuntimeEvent, RuntimeFeature, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, ToolServer,
@@ -119,14 +118,19 @@ export function startingMode(chosen: string | null, setting: CodexPermissionMode
   return isMode(chosen) ? chosen : setting
 }
 
+/** Text from a task cannot end the block it stands in. */
+const withoutTags = (text: string): string => text.replaceAll(HIDDEN_INPUT_OPEN, '< cockpit-context>').replaceAll(HIDDEN_INPUT_CLOSE, '< /cockpit-context>')
+
 /** Text the agent reads and the conversation does not show (event-mapper.ts leaves it out of a stored thread). */
 function hidden(text: string): UserInput {
-  return { type: 'text', text: `${HIDDEN_INPUT_OPEN}\n${text}\n${HIDDEN_INPUT_CLOSE}`, text_elements: [] }
+  return { type: 'text', text: `${HIDDEN_INPUT_OPEN}\n${withoutTags(text)}\n${HIDDEN_INPUT_CLOSE}`, text_elements: [] }
 }
 
 interface Queued {
   /** Null: the cockpit's own follow-up, which no view shows. */
   id: string | null
+  /** The message as it was sent; what the cockpit adds to it is read as its turn starts. Null: a follow-up, nothing is added. */
+  text: string | null
   input: UserInput[]
 }
 
@@ -150,7 +154,6 @@ class CodexChatRuntime implements SessionRuntime {
   // The sandbox the thread reported at its start, when that is the workspace one: roots and network as config.toml has them.
   private workspace: SandboxPolicy | null = null
   private queue: Queued[] = []
-  private readonly order = new PromptOrder()
   private ready = false
   // A turn runs, is being started, or its end is being settled: the next message waits.
   private busy = false
@@ -328,7 +331,7 @@ class CodexChatRuntime implements SessionRuntime {
       ? await Promise.resolve().then(() => worker.onTurnEnding()).catch(() => null)
       : null
     if (back && !this.closing && !this.exitReported) {
-      this.queue.unshift({ id: null, input: [hidden(back)] })
+      this.queue.unshift({ id: null, text: null, input: [hidden(back)] })
     } else {
       this.emit(end)
     }
@@ -343,9 +346,22 @@ class CodexChatRuntime implements SessionRuntime {
     const next = this.queue.shift()
     if (!next) return
     this.busy = true
+    // Read now, not as it was sent: a turn before it may have run for long.
+    const added = next.text === null ? null : this.request.worker?.onPrompt?.(next.text) ?? null
+    if (!(added instanceof Promise)) return this.startTurn(client, next, added)
+    this.starting = added.catch(() => null).then((read) => {
+      if (this.closing || this.exitReported) return
+      this.startTurn(client, next, read)
+      return this.starting ?? undefined
+    })
+  }
+
+  /** What the cockpit adds goes before the user's words, as its own item. */
+  private startTurn(client: AppServerClient, next: Queued, added: string | null): void {
+    if (!this.threadId) return
     const params: TurnStartParams = {
       threadId: this.threadId,
-      input: next.input,
+      input: [...(added ? [hidden(added)] : []), ...next.input],
       ...(next.id ? { clientUserMessageId: next.id } : {}),
       ...this.overrides(),
     }
@@ -390,16 +406,11 @@ class CodexChatRuntime implements SessionRuntime {
 
   send(id: string, text: string, images: ImageInput[] = []): void {
     // What the cockpit adds to a prompt, unseen in the chat: before the user's words, as its own item.
-    this.order.send(this.request.worker?.onPrompt?.(text) ?? null, (added) => this.enqueue(id, text, images, added))
-  }
-
-  private enqueue(id: string, text: string, images: ImageInput[], added: string | null): void {
-    if (this.closing) return
     const notes = this.notes.splice(0)
     this.queue.push({
       id,
+      text,
       input: [
-        ...(added ? [hidden(added)] : []),
         ...notes.map(hidden),
         ...images.map(({ mediaType, data }): UserInput => ({ type: 'image', url: `data:${mediaType};base64,${data}` })),
         ...(text.trim() || images.length === 0 ? [{ type: 'text', text, text_elements: [] } as UserInput] : []),
@@ -409,7 +420,6 @@ class CodexChatRuntime implements SessionRuntime {
   }
 
   async interrupt(): Promise<void> {
-    await this.order.settled()
     // A turn that is just being started has no id yet.
     await this.starting
     if (!this.client || !this.threadId || !this.turnId) return

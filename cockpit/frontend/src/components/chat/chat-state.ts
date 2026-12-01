@@ -136,7 +136,7 @@ export type ChatEvent =
   | { kind: 'text'; blockId: string; text: string }
   | { kind: 'thinking_delta'; blockId: string; delta: string }
   | { kind: 'thinking'; blockId: string; text: string }
-  | { kind: 'tool_call'; toolId: string; name: string; toolKind: ToolKind; title: string; input: Record<string, unknown>; at?: number }
+  | { kind: 'tool_call'; toolId: string; name: string; toolKind: ToolKind; title: string; input: Record<string, unknown> }
   | { kind: 'tool_output_delta'; toolId: string; delta: string }
   | { kind: 'tool_result'; toolId: string; status: 'completed' | 'failed' | 'launched'; output: string }
   | { kind: 'permission_request'; requestId: string; toolId: string | null; toolName: string; title: string; input: Record<string, unknown>; reason: string | null; alwaysScope: string | null; denyStopsTurn?: boolean }
@@ -159,7 +159,7 @@ export type ChatItem =
   | { type: 'user'; id: string; text: string; queued: boolean; images: Array<{ url: string | null }>; origin?: CockpitMark }
   | { type: 'assistant'; id: string; text: string; streaming: boolean }
   | { type: 'thinking'; id: string; text: string; streaming: boolean }
-  | { type: 'tool'; id: string; name: string; toolKind: ToolKind; title: string; input: Record<string, unknown>; status: ToolStatus; output: string; approval?: RequestOutcome; at?: number }
+  | { type: 'tool'; id: string; name: string; toolKind: ToolKind; title: string; input: Record<string, unknown>; status: ToolStatus; output: string; approval?: RequestOutcome }
   /** The read of the task's steps that went with a message; it stands right after it. */
   | { type: 'steps_read'; id: string; at: number; count: number; same: boolean; lines: string[] }
   | { type: 'permission'; id: string; toolId?: string | null; toolName: string; title: string; input: Record<string, unknown>; reason: string | null; alwaysScope: string | null; denyStopsTurn?: boolean; outcome: RequestOutcome | null }
@@ -382,7 +382,7 @@ function foldEvent(state: ChatState, event: ChatEvent, seq: number): ChatState {
         ...state,
         items: [...items, {
           type: 'tool', id: event.toolId, name: event.name, toolKind: event.toolKind, title: event.title,
-          input: event.input, status: 'running', output: '', ...(event.at !== undefined ? { at: event.at } : {}),
+          input: event.input, status: 'running', output: '',
         }],
       };
     case 'tool_output_delta': {
@@ -400,7 +400,10 @@ function foldEvent(state: ChatState, event: ChatEvent, seq: number): ChatState {
       return { ...state, items: replaceAt(items, index, { ...item, status: event.status, output: event.output }) };
     }
     case 'steps_read': {
-      const item: ChatItem = { type: 'steps_read', id: stepsReadId(event.id), at: event.at, count: event.count, same: event.same, lines: event.lines };
+      // Nothing new: the host sends no lines again, they are those of the read before it.
+      const before = event.same && event.lines.length === 0 ? [...items].reverse().find((i) => i.type === 'steps_read' && i.lines.length > 0) : undefined;
+      const lines = before?.type === 'steps_read' ? before.lines : event.lines;
+      const item: ChatItem = { type: 'steps_read', id: stepsReadId(event.id), at: event.at, count: event.count, same: event.same, lines };
       const shown = indexOfItem(items, 'steps_read', item.id);
       if (shown >= 0) return { ...state, items: replaceAt(items, shown, item) };
       const message = indexOfItem(items, 'user', event.id);

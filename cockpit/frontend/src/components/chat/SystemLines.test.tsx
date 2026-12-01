@@ -118,9 +118,14 @@ describe('the steps read for a message', () => {
   });
 });
 
+it('a read with nothing new opens to the steps of the one before it', () => {
+  const items = chat(said('a'), read('a'), said('b'), read('b', { same: true, lines: [] })).items;
+  expect(items[3]).toMatchObject({ type: 'steps_read', same: true, lines: ['- Hearing test', '  - Build the hearing'] });
+});
+
 describe('the whole tree read before something live', () => {
   beforeEach(() => setTimeZoneForTest('Asia/Bangkok'));
-  const call = (before: string): ChatEvent => ({ kind: 'tool_call', toolId: 't', name: 'mcp__cockpit__read_tree', toolKind: 'other', title: 'read_tree', input: { before }, at: Date.parse('2026-12-01T15:43:00Z') });
+  const call = (before: string): ChatEvent => ({ kind: 'tool_call', toolId: 't', name: 'mcp__cockpit__read_tree', toolKind: 'other', title: 'read_tree', input: { before } });
   const result = (status: 'completed' | 'failed', output: string): ChatEvent => ({ kind: 'tool_result', toolId: 't', status, output });
   const show = (opened: boolean, ...events: ChatEvent[]) => {
     const { items } = chat(...events);
@@ -133,9 +138,9 @@ describe('the whole tree read before something live', () => {
   };
 
   it.each(['loading the model', 'Before loading the model.', ' before loading the model '])('"%s" is one line that opens to the result', (before) => {
-    show(true, call(before), result('completed', 'The whole tree\n  - Switch the model'));
+    show(true, call(before), result('completed', 'The whole tree of Voices (t), read at 22:43 (2026-12-01T15:43:00.000Z).\n  - Switch the model'));
     expect(screen.getByRole('button', { name: 'Checked the whole tree before loading the model · 22:43' }).getAttribute('aria-expanded')).toBe('true');
-    expect(document.querySelector('.whitespace-pre-wrap')!.textContent).toBe('The whole tree\n  - Switch the model');
+    expect(document.querySelector('.whitespace-pre-wrap')!.textContent).toBe('The whole tree of Voices (t), read at 22:43 (2026-12-01T15:43:00.000Z).\n  - Switch the model');
   });
 
   it('does not say it was checked while it runs', () => {
