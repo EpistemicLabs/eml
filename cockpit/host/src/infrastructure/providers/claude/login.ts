@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import { execFile } from 'node:child_process'
 import { AGENTS_FILE, CLAUDE_LOGIN_FILE, COCKPIT_HOME, CONFIG_DIR } from '../../../paths.js'
+import { chromeByDefault, writeChromeByDefault } from './chrome-default.js'
 import { CLAUDE_BIN } from './runtime.js'
 
 /**
@@ -46,6 +47,8 @@ export interface ClaudeLoginStatus {
   /** The space's own agent keeps its own login: the setup-token mode does not reach its sessions. */
   ownLogin: boolean
   permissionMode: PermissionMode
+  /** Sessions on the shared config get Claude in Chrome. */
+  chrome: boolean
   token: { set: boolean; prefix: string | null }
   account: ClaudeAccount | null
 }
@@ -132,16 +135,20 @@ export function writePermissionMode(raw: unknown): string | null {
   return null
 }
 
-export interface AgentPatch { mode?: unknown; permissionMode?: unknown }
+export interface AgentPatch { mode?: unknown; permissionMode?: unknown; chrome?: unknown }
 
-/** PATCH body of /api/agents/login: { mode?, permissionMode? }. Stored keys of settings that are gone (chatView, renderer, remoteControl) are ignored. */
+/** PATCH body of /api/agents/login: { mode?, permissionMode?, chrome? }. Stored keys of settings that are gone (chatView, renderer, remoteControl) are ignored. */
 export function writeAgentPatch(body: AgentPatch | null): string | null {
-  if (body?.mode === undefined && body?.permissionMode === undefined) return 'Nothing to change.'
+  if (body?.mode === undefined && body?.permissionMode === undefined && body?.chrome === undefined) return 'Nothing to change.'
   if (body.mode !== undefined) {
     const error = writeLoginMode(body.mode)
     if (error) return error
   }
-  return body.permissionMode !== undefined ? writePermissionMode(body.permissionMode) : null
+  if (body.permissionMode !== undefined) {
+    const error = writePermissionMode(body.permissionMode)
+    if (error) return error
+  }
+  return body.chrome !== undefined ? writeChromeByDefault(body.chrome) : null
 }
 
 /** The token a session gets injected — only in token mode. */
@@ -202,6 +209,7 @@ export async function claudeLoginStatus(configDir: string | null = CONFIG_DIR): 
     mode,
     ownLogin: configDir !== CONFIG_DIR,
     permissionMode: readPermissionMode(),
+    chrome: chromeByDefault(),
     token: { set: token !== null, prefix: token ? `${token.slice(0, 16)}…` : null },
     account: configDir ? await readAccount(mode, configDir) : null,
   }

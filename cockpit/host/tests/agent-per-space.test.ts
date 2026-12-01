@@ -61,6 +61,7 @@ describe('a space with its own agent', () => {
     const launch = provider.launch(launchReq(sessionSpace(space)))
     expect(launch.args).toEqual([
       '--mcp-config', space.files.mcpConfig,
+      '--chrome',
       '--settings', space.files.settings, '--setting-sources', 'user,project,local',
       '--permission-mode', 'auto',
       '--name', 'eml-abc1',

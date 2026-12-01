@@ -25,6 +25,8 @@ type LoginStatus = {
   /** The active space's own agent keeps its own login; the setup-token does not apply to it. Missing from an older host. */
   ownLogin?: boolean;
   permissionMode: PermissionMode;
+  /** Sessions on the shared config get Claude in Chrome. Missing from an older host. */
+  chrome?: boolean;
   token: { set: boolean; prefix: string | null };
   account: Account | null;
 };
@@ -81,6 +83,7 @@ export default function ClaudeSettings({ claude }: { claude: AgentProviderInfo }
   const removeToken = () => run(() => api.clearClaudeLogin());
   const setMode = (mode: LoginMode) => run(() => api.setLoginMode(mode));
   const setPermissionMode = (mode: PermissionMode) => run(() => api.setPermissionMode(mode));
+  const setChrome = (on: boolean) => run(() => api.setClaudeChrome(on));
   const bypass = status?.permissionMode === 'bypassPermissions';
 
   // The setup-token signs in the shared config's sessions only, never a space's own agent.
@@ -145,6 +148,19 @@ export default function ClaudeSettings({ claude }: { claude: AgentProviderInfo }
           <div className="px-4 py-3 text-body text-muted-foreground">
             Worker sessions opened by another session always run in auto mode — nobody is watching them.
           </div>
+          {status?.ownLogin !== true && (
+            <SettingsRow
+              label="Claude in Chrome"
+              description="Sessions, scheduled runs and workers included, can use your Chrome: every site it is signed in to on the connected browser."
+            >
+              <Switch
+                checked={status?.chrome === true}
+                onChange={(checked: boolean) => void setChrome(checked)}
+                ariaLabel="Claude in Chrome"
+                disabled={busy || status?.chrome === undefined}
+              />
+            </SettingsRow>
+          )}
         </SettingsCard>
       </SettingsSection>
 

@@ -232,30 +232,16 @@ describe('the chat view in a space with its own agent', () => {
     expect(envs[1].CLAUDE_CODE_ARTIFACT).toBe('0')
   })
 
-  it('the SDK runtime passes the Chrome flag only when the setting is on and no agent is strict', () => {
+  it('the SDK runtime passes the Chrome flag when the launch says so', () => {
     const factory = createClaudeSdkRuntimes()
-    const dir = mkdtempSync(join(home, 'chrome-'))
-    const env = { CLAUDE_CONFIG_DIR: dir }
-    const start = { sessionId: 's', resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env, address: 'a', launch: plainLaunch, space: plainSpace, onEvent: () => {} }
+    const start = { sessionId: 's', resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: {}, address: 'a', launch: plainLaunch, space: plainSpace, onEvent: () => {} }
     const chromeArg = () => (sdk.options.at(-1)?.extraArgs as Record<string, unknown>)
-
-    factory.start(start)
-    expect(chromeArg()).not.toHaveProperty('chrome')
-
-    writeFileSync(join(dir, '.claude.json'), JSON.stringify({ claudeInChromeDefaultEnabled: false }))
-    factory.start(start)
-    expect(chromeArg()).not.toHaveProperty('chrome')
-
-    writeFileSync(join(dir, '.claude.json'), JSON.stringify({ claudeInChromeDefaultEnabled: true }))
-    factory.start(start)
-    expect(chromeArg()).toHaveProperty('chrome', null)
-
-    factory.start({ ...start, launch: limitedLaunch })
-    expect(chromeArg()).not.toHaveProperty('chrome')
-
-    writeFileSync(join(dir, '.claude.json'), JSON.stringify({}))
-    factory.start({ ...start, launch: { ...limitedLaunch, chrome: true } })
-    expect(chromeArg()).toHaveProperty('chrome', null)
+    for (const launch of [plainLaunch, limitedLaunch]) {
+      factory.start({ ...start, launch })
+      expect(chromeArg()).not.toHaveProperty('chrome')
+      factory.start({ ...start, launch: { ...launch, chrome: true } })
+      expect(chromeArg()).toHaveProperty('chrome', null)
+    }
   })
 
   describe('the SDK runtime follows a workflow run\'s journal', () => {

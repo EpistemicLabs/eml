@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import type { AgentProvider, SessionSpace } from '../src/domain/agent-provider.js'
@@ -34,6 +34,7 @@ describe('Claude Code provider', () => {
     const launch = provider.launch({ sessionId: 'abc-1', address: 'eml-abc1', space, providerSessionId: null, resume: false, initialPrompt: null, unattended: false })
     expect(launch.args).toEqual([
       '--mcp-config', space.files.mcpConfig,
+      '--chrome',
       '--settings', space.files.settings, '--setting-sources', 'user,project,local',
       '--permission-mode', 'auto',
       '--name', 'eml-abc1',
@@ -48,6 +49,55 @@ describe('Claude Code provider', () => {
     expect(launch.env.CLAUDE_CODE_NO_FLICKER).toBe('1')
     // The brain reaches Claude Code through the space's mcp.json, not the session env.
     expect(Object.values(launch.env).join(' ')).not.toContain(space.token)
+  })
+
+  describe('Claude in Chrome on the shared config', () => {
+    const file = () => join(configDir, '.claude.json')
+    const start = (unattended: boolean) =>
+      provider.launch({ sessionId: 'chrome-1', address: 'eml-chrome', space, providerSessionId: null, resume: false, initialPrompt: null, unattended })
+    afterEach(() => rmSync(file(), { force: true }))
+
+    it.each([
+      ['no file', null, true],
+      ['no choice', '{}', true],
+      ['an explicit on', '{"claudeInChromeDefaultEnabled":true}', true],
+      ['an explicit off', '{"claudeInChromeDefaultEnabled":false}', false],
+      ['a file that cannot be read', '{"claudeInChrome', false],
+      ['an empty file', '', false],
+      ['a file that is no object', '[]', false],
+    ])('%s: the same for chat, terminal, the user and an unwatched run', async (_name, content, on) => {
+      const { claudeStartOptions } = await import('../src/infrastructure/providers/claude/sdk-runtime.js')
+      mkdirSync(configDir, { recursive: true })
+      if (content !== null) writeFileSync(file(), content)
+      for (const unattended of [false, true]) {
+        const launch = start(unattended)
+        expect(launch.args.includes('--chrome')).toBe(on)
+        expect(claudeStartOptions({ env: launch.env, launch, space }).chrome).toBe(on)
+      }
+    })
+
+    it('the switch writes an off, goes back to the default, and keeps everything else', async () => {
+      const { writeAgentPatch } = await import('../src/infrastructure/providers/claude/login.js')
+      mkdirSync(configDir, { recursive: true })
+      writeFileSync(file(), '{"theme":"light"}')
+      expect(writeAgentPatch({ chrome: false })).toBeNull()
+      expect(JSON.parse(readFileSync(file(), 'utf8'))).toEqual({ theme: 'light', claudeInChromeDefaultEnabled: false })
+      expect(start(false).args).not.toContain('--chrome')
+      expect(writeAgentPatch({ chrome: true })).toBeNull()
+      expect(JSON.parse(readFileSync(file(), 'utf8'))).toEqual({ theme: 'light' })
+      expect(writeAgentPatch({ chrome: 'yes' })).toContain('true or false')
+    })
+
+    it('neither the switch, a host start nor a trusted project writes over a file that cannot be read', async () => {
+      const { writeAgentPatch } = await import('../src/infrastructure/providers/claude/login.js')
+      const { ensureProjectTrusted, writeIsolationFiles } = await import('../src/infrastructure/providers/claude/isolation.js')
+      mkdirSync(configDir, { recursive: true })
+      writeFileSync(file(), '{"claudeInChromeDefaultEnabled":false,')
+      expect(writeAgentPatch({ chrome: true })).toContain('cannot be read')
+      ensureProjectTrusted('/work')
+      writeIsolationFiles('http://127.0.0.1:1/hook', 'token')
+      expect(readFileSync(file(), 'utf8')).toBe('{"claudeInChromeDefaultEnabled":false,')
+    })
   })
 
   it('gives a limited session browser control only when it was lent for now', () => {
