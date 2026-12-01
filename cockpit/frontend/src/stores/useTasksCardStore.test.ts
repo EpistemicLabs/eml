@@ -13,18 +13,18 @@ const key = (k: string) => document.body.dispatchEvent(new KeyboardEvent('keydow
 describe('the tasks card place', () => {
   it('sits next to the sidebar by default and is remembered', () => {
     const { result } = renderHook(() => useTasksCard());
-    expect(result.current).toEqual({ place: 'left', shown: true });
+    expect(result.current).toEqual({ place: 'left', shown: true, collapsed: false });
     act(() => setTasksCardPlace('right'));
-    expect(JSON.parse(localStorage.getItem('cockpit-tasks-card')!)).toEqual({ place: 'right', shown: true });
+    expect(JSON.parse(localStorage.getItem('cockpit-tasks-card')!)).toEqual({ place: 'right', shown: true, collapsed: false });
   });
 
-  it('hides and comes back where it was with G then T', () => {
+  it('collapses and opens again where it was with G then T', () => {
     act(() => setTasksCardPlace('right'));
     const { result } = renderHook(() => { useCockpitShortcuts(() => {}); return useTasksCard(); });
     act(() => { key('g'); key('t'); });
-    expect(result.current).toEqual({ place: 'right', shown: false });
+    expect(result.current).toEqual({ place: 'right', shown: true, collapsed: true });
     act(() => { key('g'); key('t'); });
-    expect(result.current).toEqual({ place: 'right', shown: true });
+    expect(result.current).toEqual({ place: 'right', shown: true, collapsed: false });
   });
 
   it('shows again when a place is picked', () => {

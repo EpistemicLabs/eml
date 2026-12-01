@@ -74,4 +74,5 @@ export function relatedOf(task: TaskLike, board: Pick<Board, 'tasks' | 'lineage'
 
 /** A branch that is done to its last task, and without the task that is open in the panel. */
 export const isDoneBranch = (n: RelatedNode, current: string): boolean => !n.open && n.id !== current && n.children.every((c) => isDoneBranch(c, current));
-export const sizeOf = (n: RelatedNode): number => 1 + n.children.reduce((sum, c) => sum + sizeOf(c), 0);
+interface Branch { children: Branch[] }
+export const sizeOf = (n: Branch): number => 1 + n.children.reduce((sum, c) => sum + sizeOf(c), 0);
