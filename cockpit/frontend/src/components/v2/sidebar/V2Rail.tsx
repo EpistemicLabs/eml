@@ -1,5 +1,5 @@
 // The collapsed sidebar (mockup SidebarV2Collapsed): the open sidebar's rows at the same heights —
-// EML box, New task, search, the four pages, a divider where "Desks" stands, each desk as its
+// EML in black type, New task, search, the four pages, a divider where "Desks" stands, each desk as its
 // shortcut (an open desk's sessions as rows of their markers, a ring for one with nothing to show),
 // the gear at the foot. Counts show as an orange dot (the number is in the tooltip).
 import { Search, Settings } from 'lucide-react';
@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils';
 import { FOCUS } from '@/shared/view/ui';
 
 import { markerLabel } from '../markers';
-import { BadgeMarker, RowMarker } from '../MarkerView';
+import { BadgeMarker, SessionMarker } from '../MarkerView';
 import { deskKey, type useV2Desks } from './useV2Desks';
 import { useV2Nav } from './useV2Nav';
 import { V2_KBD } from './styles';
@@ -26,8 +26,8 @@ export function V2Rail({ desks, onOpen, onNewTask, onShowSettings }: {
   const nav = useV2Nav();
   return (
     <div className="flex h-full w-(--size-v2-rail) flex-col gap-px px-2 py-2.5">
-      <button type="button" onClick={onOpen} aria-label="EML Cockpit: show sidebar" title="Show sidebar" className={cn('mb-1.5 grid h-8 flex-shrink-0 place-items-center rounded-md', FOCUS)}>
-        <span className="grid size-7.5 place-items-center rounded-lg bg-foreground text-caption font-bold tracking-label text-background">EML</span>
+      <button type="button" onClick={onOpen} aria-label="EML Cockpit: show sidebar" title="Show sidebar" className={cn('mb-1.5 grid h-8 flex-shrink-0 place-items-center rounded-md text-heading font-bold tracking-label text-foreground', FOCUS)}>
+        EML
       </button>
       <button type="button" onClick={onNewTask} aria-label="New task" title="New task" className={cn('mb-1 grid h-8 flex-shrink-0 place-items-center rounded-lg border border-border bg-card text-heading font-semibold text-foreground', FOCUS)}>
         +
@@ -68,9 +68,7 @@ export function V2Rail({ desks, onOpen, onNewTask, onShowSettings }: {
                 const sLabel = [s.name, markerLabel(s.marker, 'session')].filter(Boolean).join(' · ');
                 return (
                   <button key={s.pane.id} type="button" onClick={() => desks.openSession(desk, s.pane)} aria-label={sLabel} title={sLabel} className={CELL}>
-                    {s.marker.kind === 'none'
-                      ? <span aria-hidden className="block size-(--size-v2-dot) rounded-full border border-(--color-v2-faint)" />
-                      : <RowMarker marker={s.marker} label={null} />}
+                    <SessionMarker marker={s.marker} label={null} />
                   </button>
                 );
               })}

@@ -10,7 +10,7 @@ import { FOCUS, Menu } from '@/shared/view/ui';
 import type { DeskState } from '@/stores/usePaneStore';
 
 import { markerLabel } from '../markers';
-import { BadgeMarker, RowMarker } from '../MarkerView';
+import { BadgeMarker, RowMarker, SessionMarker } from '../MarkerView';
 import { deskKey, type useV2Desks } from './useV2Desks';
 import { useV2Nav } from './useV2Nav';
 import { V2_ICON_BUTTON, V2_KBD, V2_KEYCOL, V2_LABEL, V2_LEAD, V2_RENAME, V2_ROW, V2_TAG } from './styles';
@@ -153,7 +153,7 @@ function DeskRow({ desk, index, desks }: { desk: DeskState; index: number; desks
           title={markerLabel(s.marker, 'session') ? `${s.name} · ${markerLabel(s.marker, 'session')}` : s.name}
           className={cn(V2_ROW, 'pl-7')}>
           {/* A session's marker stands before its name, under the desk name's start. */}
-          <span className={V2_LEAD}><RowMarker marker={s.marker} label={markerLabel(s.marker, 'session')} /></span>
+          <span className={V2_LEAD}><SessionMarker marker={s.marker} label={markerLabel(s.marker, 'session')} /></span>
           <span className={V2_LABEL}>{s.name}</span>
         </button>
       ))}

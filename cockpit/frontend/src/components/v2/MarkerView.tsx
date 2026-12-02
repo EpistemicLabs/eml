@@ -22,6 +22,12 @@ export function RowMarker({ marker, label, showCount = false }: { marker: Marker
   return <span {...a11y} className={cn(DOT, dotTone(marker))} />;
 }
 
+/** A desk session's marker: its row marker, or a grey ring when it has nothing to show. */
+export function SessionMarker({ marker, label }: { marker: Marker; label: string | null }) {
+  if (marker.kind === 'none') return <span aria-hidden className="block size-(--size-v2-dot) rounded-full border border-(--color-v2-faint)" />;
+  return <RowMarker marker={marker} label={label} />;
+}
+
 /** A marker on a desk's shortcut badge or a rail icon: top right, a dot or "!". */
 export function BadgeMarker({ marker, label, showCount = false }: { marker: Marker; label: string | null; showCount?: boolean }) {
   if (marker.kind === 'none') return null;
