@@ -16,6 +16,8 @@ import { findChat } from './chats.js'
 import { qwenRuntime } from './runtime.js'
 import { readChatSummary } from './session-summary.js'
 import { qwenEndpointSet, qwenSandboxed, qwenSettings, readQwenApiKey, readQwenSettings } from './settings.js'
+import { qwenPluginEntries, qwenServerArgs } from './plugin-servers.js'
+import type { McpServerConfig } from '../../../domain/space-plugins.js'
 
 /**
  * Qwen Code as an agent provider, for open and own models behind an
@@ -88,6 +90,30 @@ function merge(base: Json, patch: Json): Json {
       : value
   }
   return out
+}
+
+/** The plugin servers settings.json holds now, by space (writeQwenPluginServers). */
+let pluginServerNames: Record<string, string[]> = {}
+/** Which entries of settings.json are plugin servers, so the next write replaces exactly those. */
+const PLUGIN_SERVERS_FILE = path.join(QWEN_CONFIG_DIR, 'plugin-servers.json')
+
+/**
+ * Writes the spaces' plugin servers into the shared settings.json; a session starts only its own space's
+ * (plugin-servers.ts, --allowed-mcp-server-names). Called at boot once the spaces are open and after every change
+ * of a space's plugins.
+ */
+export function writeQwenPluginServers(bySpace: Record<string, Record<string, McpServerConfig>>): void {
+  // Without Qwen Code set up (prepare writes settings.json) there is nothing to start.
+  if (!fs.existsSync(SETTINGS_JSON)) return
+  const { servers, names } = qwenPluginEntries(bySpace)
+  let previous: string[] = []
+  try { previous = JSON.parse(fs.readFileSync(PLUGIN_SERVERS_FILE, 'utf8')) as string[] } catch { /* none yet */ }
+  const settings = readSettings()
+  const current = settings.mcpServers && typeof settings.mcpServers === 'object' ? { ...settings.mcpServers as Json } : {}
+  for (const name of previous) delete current[name]
+  writeSettings({ ...settings, mcpServers: { ...current, ...servers } })
+  fs.writeFileSync(PLUGIN_SERVERS_FILE, JSON.stringify(Object.keys(servers)), { mode: 0o600 })
+  pluginServerNames = names
 }
 
 function writeSettings(settings: Json): void {
@@ -237,6 +263,8 @@ class QwenProvider implements AgentProvider {
     const args = [
       qwenRuntime.bin,
       ...(req.resume && req.providerSessionId ? ['--resume', req.providerSessionId] : ['--session-id', req.sessionId]),
+      // The cockpit's servers and the plugin servers of the session's space; the other spaces' stay off.
+      ...qwenServerArgs(pluginServerNames[req.space.id] ?? [], req.toolProfile?.mcpServers),
       ...permissions,
       ...(!req.resume && req.initialPrompt ? ['--prompt-interactive', req.initialPrompt] : []),
     ]

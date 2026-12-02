@@ -3142,3 +3142,41 @@ describe('every 5 minutes', () => {
     expect(new JobRunner(w.deps()).continues('five')).toBeNull()
   })
 })
+
+describe('the sign-in check before a run', () => {
+  it('a run whose server has no working sign-in waits and asks the owner; once the sign-in is back it starts and the ask comes off', async () => {
+    const gap = { server: 'mixpanel', plugin: 'Mixpanel', why: 'refused' as const, label: 'Mixpanel' }
+    let gaps = [gap]
+    const asked: Array<{ task: string; servers: string[] }> = []
+    const cleared: string[] = []
+    runner = new JobRunner(world.deps({
+      signIn: {
+        gaps: async (record) => (record.id === 'daily' ? gaps : []),
+        ask: async (_space, task, found) => { asked.push({ task: task.id, servers: found.map((g) => g.server) }) },
+        clear: async (_space, task) => { cleared.push(task.id) },
+      },
+    }))
+    world.task('daily', WEEKDAYS_8)
+    await firstSeenThen('2026-11-10T00:00:30Z')
+    expect(world.started).toEqual([])
+    expect(runs('daily')).toEqual([expect.objectContaining({ status: 'waiting', note: 'no working sign-in for mixpanel' })])
+    expect(asked).toEqual([{ task: 'daily', servers: ['mixpanel'] }])
+    gaps = []
+    world.now = Date.parse('2026-11-10T00:20:00Z')
+    await runner.tick()
+    expect(world.started).toHaveLength(1)
+    expect(statuses('daily')).toEqual(['started'])
+    // the task carried no ask (the fake brain keeps none): nothing to take off
+    expect(cleared).toEqual([])
+  })
+
+  it('a check that fails is no start: the run waits', async () => {
+    runner = new JobRunner(world.deps({
+      signIn: { gaps: async () => { throw new Error('plugins unreadable') }, ask: async () => {}, clear: async () => {} },
+    }))
+    world.task('daily', WEEKDAYS_8)
+    await firstSeenThen('2026-11-10T00:00:30Z')
+    expect(world.started).toEqual([])
+    expect(runs('daily')).toEqual([expect.objectContaining({ status: 'waiting', note: 'its sign-ins could not be checked: plugins unreadable' })])
+  })
+})

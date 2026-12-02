@@ -2,6 +2,9 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { readManifest } from '../src/domain/plugin-manifest.js'
+import { emptySpacePlugins, setPlugin } from '../src/domain/space-plugins.js'
+import { createSignInGate } from '../src/application/sign-in-gate.js'
 
 // paths.ts reads the home at import time — set it before loading the host modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-task-runner-'))
@@ -9,7 +12,7 @@ process.env.EML_COCKPIT_HOME = home
 
 type Mod = typeof import('../src/application/task-runner.js')
 
-type T = { id: string; status: string; goal?: string; author?: string; title?: string; scope?: string; checkpoint?: string; depends_on?: string[]; assignee_ids?: string[]; delegate?: string; delegation?: Record<string, unknown>; schedule?: Record<string, unknown>; waiting_on?: Record<string, string>; parent?: string }
+type T = { id: string; status: string; goal?: string; author?: string; title?: string; scope?: string; checkpoint?: string; depends_on?: string[]; assignee_ids?: string[]; delegate?: string; delegation?: Record<string, unknown>; schedule?: Record<string, unknown>; waiting_on?: Record<string, string>; waits?: unknown[]; parent?: string }
 const DAILY = { crons: ['0 9 * * *'], time_zone: 'UTC' }
 /** The task's delegation: as given, else requested when planned with a delegate and a checkpoint; its schedule is a field of its own beside it. */
 const delegationOf = (t: T): { delegation?: Record<string, unknown>; schedule?: Record<string, unknown> } => {
@@ -22,7 +25,7 @@ function brainOf(list: T[], runs: Array<Record<string, unknown>> = []) {
   const byId = new Map(list.map((t) => [t.id, t]))
   const view = (t: T) => ({
     id: t.id, title: t.title ?? t.id, content: `do ${t.id}`, status: t.status, scope: t.scope ?? 'project.eml', parent_id: t.parent ?? null, ingested_by: t.author ?? null,
-    properties: { ...(t.goal ? { goal: t.goal } : {}), ...(t.checkpoint ? { checkpoint: t.checkpoint } : {}), ...(t.depends_on ? { depends_on: t.depends_on } : {}), ...(t.assignee_ids ? { assignee_ids: t.assignee_ids } : {}), ...(t.delegate ? { delegate: t.delegate } : {}), ...delegationOf(t), ...(t.waiting_on ? { waiting_on: t.waiting_on } : {}) },
+    properties: { ...(t.goal ? { goal: t.goal } : {}), ...(t.checkpoint ? { checkpoint: t.checkpoint } : {}), ...(t.depends_on ? { depends_on: t.depends_on } : {}), ...(t.assignee_ids ? { assignee_ids: t.assignee_ids } : {}), ...(t.delegate ? { delegate: t.delegate } : {}), ...delegationOf(t), ...(t.waiting_on ? { waiting_on: t.waiting_on } : {}), ...(t.waits ? { waits: t.waits } : {}) },
     relations: list.filter((o) => o.parent === t.id || t.parent === o.id).map((o) => (o.parent === t.id
       ? { source_id: o.id, target_id: t.id, relation: 'part_of' }
       : { source_id: t.id, target_id: o.id, relation: 'part_of' })),
@@ -41,6 +44,7 @@ function brainOf(list: T[], runs: Array<Record<string, unknown>> = []) {
       posts.push({ path, body })
       const t = byId.get(/^\/task\/([^/]+)\/track$/.exec(path)![1])!
       if (typeof body.status === 'string') t.status = body.status
+      if ('waits' in body) t.waits = (body.waits as unknown[] | null) ?? undefined
       return view(t)
     },
   }
@@ -513,5 +517,58 @@ describe('the owner\'s own session and Delegate now (B3)', () => {
     })
     await runner.tick()
     expect(started).toEqual(['own-task'])
+  })
+})
+
+describe('the sign-in check before a start', () => {
+  let mod: Mod
+  beforeAll(async () => { mod = await import('../src/application/task-runner.js') })
+  const run = async (list: T[], signIn: unknown) => {
+    const brain = brainOf(list)
+    const started: Array<{ id: string }> = []
+    const logs: string[] = []
+    const runner = mod.createTaskRunner({ stepQuestions: { check: async () => {} },
+      spaces: { list: () => [{ shared: false, name: 'A', id: 'space-a' } as never] }, brain: () => brain, me: 'lasse', log: (l) => logs.push(l),
+      signIn: signIn as never,
+      start: (_space, step) => { started.push(step); return null },
+    })
+    await runner.tick()
+    return { started, brain, logs, runner }
+  }
+  const mixpanel = readManifest({ id: 'mixpanel', name: 'Mixpanel', tier: 'custom', auth: { kind: 'mcp-oauth' }, parts: { mcp: { transport: 'http', serverName: 'mixpanel', url: 'https://mcp.example.com/mcp', headers: {} } } }, 'custom')
+  if (!mixpanel.ok) throw new Error(mixpanel.reason)
+  const state = setPlugin(emptySpacePlugins(), 'space-a', 'mixpanel', { connections: ['mp'] })
+  const signIn = (refused: { now: boolean }, needs: string[] = ['mixpanel']) => {
+    const gate = createSignInGate({
+      snapshot: async () => ({ manifests: [mixpanel.manifest], state }),
+      connections: async () => [{ id: 'mp', plugin: 'mixpanel', label: 'Mixpanel', values: { relayKey: 'k' }, signInNeeded: refused.now }],
+    })
+    return { gaps: (space: { id: string }, _taskId: string) => gate.gaps(space.id, needs), ask: gate.ask, clear: gate.clear }
+  }
+  const solo = (): T => ({ id: 'solo', status: 'active', checkpoint: 'after', delegate: 'atlas', assignee_ids: ['member'], delegation: { agent: 'atlas', checkpoint: 'after', requested_at: '2026-11-25T10:00:00.000Z' } })
+
+  it('does not start a task whose server lost its sign-in: its owner gets a do ask, and it starts once the sign-in is back', async () => {
+    const refused = { now: true }
+    const list = [solo()]
+    const { started, brain, runner, logs } = await run(list, signIn(refused))
+    expect(started).toEqual([])
+    expect(list[0].waits).toEqual([expect.objectContaining({ id: 'sign-in', who: 'member', kind: 'do', why: expect.stringContaining('sign in to Mixpanel again') })])
+    expect(logs.join('\n')).toContain('no working sign-in for mixpanel')
+    // asked once: the next tick finds the ask and starts nothing
+    await runner.tick()
+    expect(brain.posts.filter((p) => 'waits' in p.body)).toHaveLength(1)
+    expect(started).toEqual([])
+    // signed in again (without marking the ask done): the ask comes off and the task starts
+    refused.now = false
+    await runner.tick()
+    expect(list[0].waits).toBeUndefined()
+    expect(started.map((s) => s.id)).toEqual(['solo'])
+  })
+
+  it('starts a task that names no servers, or whose servers are signed in', async () => {
+    const { started } = await run([solo()], signIn({ now: false }))
+    expect(started.map((s) => s.id)).toEqual(['solo'])
+    const none = await run([solo()], signIn({ now: true }, []))
+    expect(none.started.map((s) => s.id)).toEqual(['solo'])
   })
 })

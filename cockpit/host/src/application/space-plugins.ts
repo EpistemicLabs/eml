@@ -5,6 +5,7 @@ import {
   deniedFor,
   isOn,
   mcpServersFor,
+  needsCockpitSignIn,
   setOutsideServer,
   setPlugin,
   type Connection,
@@ -33,6 +34,8 @@ export interface PluginSnapshot {
 }
 
 const CARRY_STEP = 'carry:switches'
+/** The step that moved the remote servers imported before onto the cockpit's sign-in (requireCockpitSignIn). */
+const SIGN_IN_STEP = 'require:cockpit-sign-in'
 
 /**
  * The plugins per space: the switches, the user's connections, and the session files
@@ -73,7 +76,26 @@ export class SpacePluginService {
         return { ...next, done: [...next.done, CARRY_STEP] }
       })
     }
-    return importMcpServers(source, spaces, { registry: this.registry, store: this.store, backupsDir })
+    const imported = await importMcpServers(source, spaces, { registry: this.registry, store: this.store, backupsDir })
+    await this.requireCockpitSignIn()
+    return imported
+  }
+
+  /**
+   * Once per home: the remote servers imported before the cockpit required its own sign-in for them
+   * (domain/space-plugins.ts needsCockpitSignIn) sign in through it from now on. Each stays out of the spaces
+   * until the user signs in to it once in Settings › Plugins; the spaces it is on in keep it switched on.
+   * Returns the plugins it moved.
+   */
+  async requireCockpitSignIn(): Promise<string[]> {
+    if ((await this.store.spaces()).done.includes(SIGN_IN_STEP)) return []
+    const moved: string[] = []
+    for (const manifest of await this.registry.custom()) {
+      if (!needsCockpitSignIn(manifest)) continue
+      if (await this.registry.setCustomAuth(manifest.id, { kind: 'mcp-oauth', scopes: [] })) moved.push(manifest.id)
+    }
+    await this.store.updateSpaces((state) => (state.done.includes(SIGN_IN_STEP) ? state : { ...state, done: [...state.done, SIGN_IN_STEP] }))
+    return moved
   }
 
   async snapshot(): Promise<PluginSnapshot> {

@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs'
 import * as path from 'node:path'
 import type { ConfigValue } from '../../domain/plugin-manifest.js'
-import { setPlugin, type Connection, type SpacePlugins } from '../../domain/space-plugins.js'
+import { needsCockpitSignIn, setPlugin, type Connection, type SpacePlugins } from '../../domain/space-plugins.js'
 import { writeOwnerOnly } from './owner-only-file.js'
 import { redactSecrets } from '../../diagnostics/redact.js'
 import type { PluginRegistry } from './plugin-registry.js'
@@ -16,7 +16,9 @@ import type { PluginStore } from './plugin-store.js'
  *   - each agent runtime's agents/<id>/mcp-servers.json, filtered by its agent.json list.
  *
  * Each server becomes a custom MCP plugin under its own server name (its tools keep their names),
- * switched on in exactly the spaces that load it today. Its values (env, headers, a URL with a key,
+ * switched on in exactly the spaces that load it today. A remote server without a key of its own signs
+ * in through the cockpit (domain/space-plugins.ts needsCockpitSignIn): it reaches sessions once the
+ * user signed in to it in Settings › Plugins. Its values (env, headers, a URL with a key,
  * an argument after --token …) go into a connection, owner-only, never into the plugin's manifest.
  * The Claude config is copied to <home>/plugins/backups/ before the servers leave it; an agent's own
  * files stay as they are. Each step is recorded in spaces.json `done`, so a second run changes
@@ -112,6 +114,9 @@ async function importOne(
   if (!earlier) {
     const added = await deps.registry.addCustom({ id, name: serverName, description, parts: { mcp: { ...split.part, serverName } } })
     if (!added.ok) return { ok: false, reason: added.reason }
+    // A remote server without a key of its own is reached through the cockpit's sign-in only: it stays out of the
+    // spaces until the user signs in to it once in Settings › Plugins, for every model and space.
+    if (needsCockpitSignIn(added.manifest)) await deps.registry.setCustomAuth(id, { kind: 'mcp-oauth', scopes: [] })
   }
   const hasSecrets = Object.keys(split.values).length > 0
   const connection: Connection | null = hasSecrets ? { id: `${id}-imported`, plugin: id, label: 'Imported settings', values: split.values } : null

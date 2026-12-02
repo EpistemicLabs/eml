@@ -13,7 +13,7 @@ import { McpRelay, RELAY_PATH, stringValues } from './infrastructure/plugins/mcp
 import { SharedMcpHost } from './infrastructure/plugins/shared-mcp.js'
 import type { OutsideServer, OutsideSignIn } from './infrastructure/plugins/outside-servers.js'
 import { SpacePluginService } from './application/space-plugins.js'
-import { connectionHealth, connectionSchema, PART_KINDS, spacesOf, stdioLaunch, type Connection, type SpacePlugins } from './domain/space-plugins.js'
+import { connectionHealth, connectionSchema, needsCockpitSignIn, PART_KINDS, spacesOf, stdioLaunch, type Connection, type SpacePlugins } from './domain/space-plugins.js'
 import { CUSTOM_PLUGINS_FILE, HOST_ROOT, OFFICIAL_PLUGINS_DIR, PLUGINS_HOME } from './paths.js'
 import { redactSecrets } from './diagnostics/redact.js'
 import type { ListeningPort } from './domain/platform.js'
@@ -610,7 +610,11 @@ export async function handlePluginsApi(
       if (parts.some((part) => part !== 'mcp')) return badRequest('A custom MCP plugin has an mcp part only')
       const result = await registry.addCustom(body)
       if (!result.ok) return badRequest(result.reason)
-      json(res, 201, { plugin: pluginView(result.manifest, await ctx.store.spaces(), null) })
+      // A remote server without a key of its own signs in through the cockpit, once for every model and space.
+      const manifest = needsCockpitSignIn(result.manifest) && await registry.setCustomAuth(result.manifest.id, { kind: 'mcp-oauth', scopes: [] })
+        ? { ...result.manifest, auth: { kind: 'mcp-oauth' as const, scopes: [] } }
+        : result.manifest
+      json(res, 201, { plugin: pluginView(manifest, await ctx.store.spaces(), null) })
       return true
     }
     const customId = /^\/api\/plugins\/custom\/([a-z][a-z0-9-]{0,39})$/.exec(pathname)?.[1]

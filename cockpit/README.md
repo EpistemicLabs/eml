@@ -544,6 +544,24 @@ would drop every connector, so a space without an agent runtime stays non-strict
 runtime of its own keeps `--strict-mcp-config` and gets its space's plugin servers in place of its
 `agent.json` list. Codex reads one `config.toml` for every space: each space's plugin servers are
 written there switched off, and a session switches on its own with `--config mcp_servers.<name>.enabled=true`.
+Qwen Code reads one `settings.json` for every space the same way: each space's plugin servers are written
+there (`host/src/infrastructure/providers/qwen/plugin-servers.ts`), and a session starts only the cockpit's
+own and its space's with `--allowed-mcp-server-names`.
+
+**One sign-in for every model.** A remote Streamable HTTP server without a key of its own (no header,
+no secret in its address, not on this machine) is reached only through the cockpit's own sign-in
+(Settings › Plugins, OAuth, served through the relay): one sign-in serves Claude, Codex and Qwen in every
+space that picks it. The import and Add plugin mark such a server for it (`needsCockpitSignIn` in
+`host/src/domain/space-plugins.ts`); one imported before is moved over once (`spaces.json` → `done`
+`require:cockpit-sign-in`). Until the user signs in, it stays out of the spaces' session files.
+
+**The sign-in check before a run** (`host/src/domain/sign-in-gate.ts`, `application/sign-in-gate.ts`): a
+task's record names the MCP servers its runs need (`needs`, set with the schedule tool). Before the task
+runner starts the task and before a run of its schedule, the cockpit checks them against its own sign-in
+records: a sign-in the server refused to renew (`signInNeeded`), none picked in the space, or the plugin
+off there. Then the run does not start, and the task's owner gets a do ask in the Inbox (wait `sign-in`);
+it comes off by itself once the sign-ins are back, and the run goes ahead (a run of the schedule waits up to
+an hour, then fails and is told).
 
 On a home's first boot with plugins the cockpit-wide switches of before carry over to every space,
 and the MCP servers configured outside the plugins are imported once

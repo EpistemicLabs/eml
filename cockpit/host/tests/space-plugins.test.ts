@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readManifest, type PluginManifest } from '../src/domain/plugin-manifest.js'
-import { connectionHealth, deniedFor, dueForRenewal, emptySpacePlugins, mcpServersFor, setOutsideServer, setPlugin, SECRET_MAX_AGE_MS, type Connection } from '../src/domain/space-plugins.js'
+import { connectionHealth, deniedFor, dueForRenewal, emptySpacePlugins, mcpServersFor, needsCockpitSignIn, setOutsideServer, setPlugin, SECRET_MAX_AGE_MS, type Connection } from '../src/domain/space-plugins.js'
 import { PluginRegistry } from '../src/infrastructure/plugins/plugin-registry.js'
 import { PluginStore } from '../src/infrastructure/plugins/plugin-store.js'
 import { importMcpServers, splitDefinition } from '../src/infrastructure/plugins/mcp-import.js'
@@ -150,6 +150,59 @@ describe('importMcpServers', () => {
     expect(again).toEqual({ imported: [], skipped: [], backup: null })
     expect(['custom.json', 'connections.json', 'spaces.json'].map((f) => readFileSync(join(dir, 'plugins', f), 'utf8'))).toEqual(before)
     expect(readdirSync(join(dir, 'plugins', 'backups'))).toHaveLength(1)
+  })
+})
+
+describe('the cockpit\'s own sign-in for remote servers', () => {
+  let dir: string
+  let registry: PluginRegistry
+  let store: PluginStore
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'cockpit-require-sign-in-'))
+    mkdirSync(join(dir, 'official'), { recursive: true })
+    registry = new PluginRegistry({ officialDir: join(dir, 'official'), customFile: join(dir, 'plugins', 'custom.json') })
+    store = new PluginStore(join(dir, 'plugins'))
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  it('needsCockpitSignIn: a remote Streamable HTTP server without a key of its own, nothing else', () => {
+    const http = (url: string, headers: Record<string, unknown> = {}) => manifest({ id: 'x', name: 'X', tier: 'custom', parts: { mcp: { transport: 'http', url, headers } } })
+    expect(needsCockpitSignIn(http('https://mcp.example.com/mcp'))).toBe(true)
+    expect(needsCockpitSignIn(http('https://mcp.example.com/mcp', { Authorization: { secret: 'header:Authorization' } }))).toBe(false)
+    expect(needsCockpitSignIn(http('http://127.0.0.1:3101/mcp'))).toBe(false)
+    expect(needsCockpitSignIn(http('http://localhost:3101/mcp'))).toBe(false)
+    expect(needsCockpitSignIn(manifest({ id: 'x', name: 'X', tier: 'custom', parts: { mcp: { transport: 'http', url: { secret: 'url' }, headers: {} } } }))).toBe(false)
+    expect(needsCockpitSignIn(manifest({ id: 'x', name: 'X', tier: 'custom', parts: { mcp: { transport: 'sse', url: 'https://mcp.example.com/sse', headers: {} } } }))).toBe(false)
+    expect(needsCockpitSignIn(manifest({ id: 'x', name: 'X', tier: 'custom', auth: { kind: 'mcp-oauth' }, parts: { mcp: { transport: 'http', url: 'https://mcp.example.com/mcp', headers: {} } } }))).toBe(false)
+    expect(needsCockpitSignIn(lookup)).toBe(false)
+  })
+
+  it('the import signs a remote server without a key in through the cockpit: it stays out of the space until signed in', async () => {
+    writeFileSync(join(dir, '.claude.json'), JSON.stringify({ mcpServers: {
+      voice: { type: 'http', url: 'https://mcp.example.com/mcp' },
+      keyed: { type: 'http', url: 'https://keyed.example.com/mcp', headers: { Authorization: 'Bearer placeholder' } },
+    } }))
+    await importMcpServers({ claudeJson: join(dir, '.claude.json'), agents: [] }, [{ id: 'main', agent: null, ownRuntime: false }], { registry, store, backupsDir: join(dir, 'plugins', 'backups') })
+    expect((await registry.get('voice'))?.auth).toEqual({ kind: 'mcp-oauth', scopes: [] })
+    expect((await registry.get('keyed'))?.auth).toBeUndefined()
+    const files = (await new SpacePluginService(registry, store, { RELAY: 'http://127.0.0.1:4317/mcp-relay' }).snapshot()).filesFor('main')
+    expect(Object.keys(files.mcpServers)).toEqual(['keyed'])
+    expect(files.problems).toContain('voice: no sign-in picked for this space')
+  })
+
+  it('moves the remote servers imported before onto the cockpit\'s sign-in, once, and keeps them on in their spaces', async () => {
+    await registry.addCustom({ id: 'voice', name: 'voice', parts: { mcp: { transport: 'http', serverName: 'voice', url: 'https://mcp.example.com/mcp', headers: {} } } })
+    await registry.addCustom({ id: 'local', name: 'local', parts: { mcp: { transport: 'http', url: 'http://127.0.0.1:3101/mcp', headers: {} } } })
+    await store.updateSpaces((state) => setPlugin(state, 'main', 'voice', { connections: [] }))
+    const service = new SpacePluginService(registry, store)
+    expect(await service.requireCockpitSignIn()).toEqual(['voice'])
+    expect((await registry.get('voice'))?.auth?.kind).toBe('mcp-oauth')
+    expect((await registry.get('local'))?.auth).toBeUndefined()
+    expect((await store.spaces()).spaces.main.plugins.voice).toEqual({ connections: [] })
+    // a second run changes nothing, also for a server added since by hand
+    await registry.addCustom({ id: 'later', name: 'later', parts: { mcp: { transport: 'http', url: 'https://later.example.com/mcp', headers: {} } } })
+    expect(await service.requireCockpitSignIn()).toEqual([])
+    expect((await registry.get('later'))?.auth).toBeUndefined()
   })
 })
 

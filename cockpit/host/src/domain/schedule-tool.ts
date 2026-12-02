@@ -220,6 +220,7 @@ export function describeTask(task: ToolTask, record: Job | undefined, runs: read
   if (schedule?.at && schedule.by_session) lines.push('  the wake-up continues the session that set it')
   if (schedule?.ends_at) lines.push(`  ends: at ${formatInZone(Date.parse(schedule.ends_at), tz)}`)
   if (schedule?.crons?.length && record?.sameSession) lines.push('  its runs continue the same session')
+  if (record?.needs?.length) lines.push(`  needs: ${record.needs.join(', ')} (a run starts only with their sign-ins working)`)
   if (project) lines.push(`  new sessions start in: ${project}`)
   const last = [...runs].reverse().find((run) => run.number > 0 || !isOpenRun(run))
   if (last) lines.push(`  last run: ${describeRun(last, tz)}`)

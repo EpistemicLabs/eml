@@ -111,6 +111,25 @@ export function dueForRenewal(connections: Connection[], now: number): Connectio
     && Number(c.values.expiresAt) - RENEW_AHEAD_MS < now)
 }
 
+/**
+ * Whether a remote MCP server is reached only through the cockpit's own sign-in (Settings › Plugins, the relay): a
+ * Streamable HTTP server on another machine that brings no key of its own (no header, no secret in its address). Such
+ * a server signs in with OAuth; reached directly, each model would sign in to it on its own (Claude Code in its
+ * shared .credentials.json, a claude.ai connector), and each of those sign-ins runs out on its own. A server on this
+ * machine and one that carries a key stay as they are; an SSE server can't pass the relay.
+ */
+export function needsCockpitSignIn(manifest: Pick<PluginManifest, 'auth' | 'parts'>): boolean {
+  const part = manifest.parts.mcp
+  if (manifest.auth || !part || part.transport !== 'http' || typeof part.url !== 'string') return false
+  if (Object.keys(part.headers).length > 0) return false
+  try {
+    const host = new URL(part.url).hostname.replace(/^\[|\]$/g, '')
+    return !['localhost', '127.0.0.1', '::1'].includes(host) && !host.endsWith('.localhost')
+  } catch {
+    return false
+  }
+}
+
 export function isOn(state: SpacePlugins, spaceId: string, pluginId: string): boolean {
   return state.spaces[spaceId]?.plugins[pluginId] !== undefined
 }

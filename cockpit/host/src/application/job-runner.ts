@@ -26,6 +26,11 @@ import { projectIdForBrain } from '../project-registry.js'
 import { endRunCount, endTaskRecord } from './end-task-record.js'
 import type { ScheduleEdit, ScheduleWriteOptions } from './task-schedule-write.js'
 import { stepPrompt } from './task-runner.js'
+import { asksSignIn } from './sign-in-gate.js'
+import type { SignInGap } from '../domain/sign-in-gate.js'
+
+/** The note of a run that waits because a server it needs has no working sign-in. */
+export const SIGN_IN_MISSING = 'no working sign-in for'
 
 /**
  * Fires the tasks' schedules (decision task-schedules-live-in-the-brain). A task holds its schedule in the brain
@@ -169,6 +174,16 @@ export interface JobRunnerDeps {
    * fires as an agent's does.
    */
   remind?(space: RunnerSpace, taskId: string, reminder: { at: string; who: string; why: string | null }): Promise<void>
+  /**
+   * The sign-in check before a run (application/sign-in-gate.ts): the gaps for the servers the record names; the do
+   * wait that asks the task's owner to sign in; taking it off once they are back. A run with a gap waits (and fails
+   * after the retry window), it never starts without them.
+   */
+  signIn?: {
+    gaps(record: Job): Promise<SignInGap[]>
+    ask(space: RunnerSpace, task: RunnerTask, gaps: readonly SignInGap[]): Promise<void>
+    clear(space: RunnerSpace, task: RunnerTask): Promise<void>
+  }
   /** A place for the run to start or resume a session, or null: it waits, for its turn or for room (application/start-line.ts). */
   place(run: InLine): Place | null
   /** queued: not started yet (no ledger entry); working: mid-turn; idle: runs, waiting for input; stopped. */
@@ -1067,6 +1082,22 @@ export class JobRunner {
       const left = this.takeTimesOff(run, late, 'missed', `${why} within ${within}`)
       if (!left) return 'skipped'
       run = left
+    }
+    // The servers the record names need a working sign-in: without one the run waits, and the task's owner is asked.
+    if (this.deps.signIn) {
+      const current = this.deps.store.get(record.id) ?? record
+      let gaps: SignInGap[]
+      try {
+        gaps = await this.deps.signIn.gaps(current)
+      } catch (err) {
+        return wait(`its sign-ins could not be checked: ${(err as Error).message}`)
+      }
+      if (!this.isWaiting(run)) return 'gone'
+      if (gaps.length > 0) {
+        await this.deps.signIn.ask(space, task, gaps).catch((err: Error) => this.deps.log(`[jobs] ${tagOf(record.id)}: the sign-in ask was not written: ${err.message}`))
+        return wait(`${SIGN_IN_MISSING} ${[...new Set(gaps.map((g) => g.server))].join(', ')}`)
+      }
+      if (asksSignIn(task.properties)) await this.deps.signIn.clear(space, task).catch((err: Error) => this.deps.log(`[jobs] ${tagOf(record.id)}: the sign-in ask was not taken off: ${err.message}`))
     }
     const name = nameOfTask(task)
     const fired: Fired = {

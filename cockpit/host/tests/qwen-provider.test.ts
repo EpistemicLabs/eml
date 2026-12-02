@@ -170,7 +170,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
   it('launches the cockpit\'s own Qwen Code with the host\'s node, under the cockpit\'s session id, in the sandbox on macOS', () => {
     const spec = launch(false, 'hello')
     expect(spec.bin).toBe(process.execPath)
-    expect(spec.args).toEqual([join(home, 'qwen', 'bin', 'qwen'), '--session-id', 'c-1', '--approval-mode', 'auto', ...sandbox, '--prompt-interactive', 'hello'])
+    expect(spec.args).toEqual([join(home, 'qwen', 'bin', 'qwen'), '--session-id', 'c-1', '--allowed-mcp-server-names', 'eml_brain', 'cockpit', '--approval-mode', 'auto', ...sandbox, '--prompt-interactive', 'hello'])
     expect(spec.args.join(' ')).not.toContain(MCP_TOKEN)
     expect(spec.args.join(' ')).not.toContain(API_KEY)
   })
@@ -188,13 +188,13 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
   })
 
   it('follows the user\'s permission settings — except where nobody is watching', () => {
-    const modes = () => launch(false).args.slice(3)
+    const modes = () => launch(false).args.slice(6)
     expect(provider.settings?.write({ permissionMode: 'ask' })).toBeNull()
     expect(modes()).toEqual(['--approval-mode', 'default', ...sandbox])
     expect(provider.settings?.write({ permissionMode: 'off' })).toBeNull()
     expect(modes()).toEqual(['--approval-mode', 'yolo'])
     // A worker keeps the classifier (and on macOS the sandbox) whatever the user chose for their own sessions.
-    expect(launch(true).args.slice(3)).toEqual(['--approval-mode', 'auto', ...sandbox])
+    expect(launch(true).args.slice(6)).toEqual(['--approval-mode', 'auto', ...sandbox])
     expect(provider.settings?.write({ permissionMode: 'auto' })).toBeNull()
   })
 
