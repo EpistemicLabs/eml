@@ -412,27 +412,27 @@ describe('task.waits and waiting_on', () => {
   it('waiting_on is the most urgent wait: a question above a review, then the oldest, without its id', () => {
     const t = task()
     writes(eml).trackTask(t.id, { waits: [
-      { id: 'a', who: 'lasse', kind: 'review', why: 'look', since: '2026-11-23T08:00:00.000Z', session_id: 'a' },
-      { id: 'b', who: 'lasse', kind: 'question', why: 'which?', since: '2026-11-23T10:00:00.000Z', session_id: 'b' },
+      { id: 'a', who: 'lara', kind: 'review', why: 'look', since: '2026-11-23T08:00:00.000Z', session_id: 'a' },
+      { id: 'b', who: 'lara', kind: 'question', why: 'which?', since: '2026-11-23T10:00:00.000Z', session_id: 'b' },
       { id: 'c', who: 'dominik', kind: 'question', why: 'which too?', since: '2026-11-23T09:00:00Z', session_id: 'c' },
     ] })
     expect(props(t.id).waiting_on).toEqual({ who: 'dominik', kind: 'question', why: 'which too?', since: '2026-11-23T09:00:00.000Z', session_id: 'c' })
     expect(props(t.id).waits).toHaveLength(3)
-    expect(changes(t.id)).toEqual(expect.arrayContaining(['waits → lasse · review, lasse · question, dominik · question', 'waiting on nobody → dominik · which too?']))
+    expect(changes(t.id)).toEqual(expect.arrayContaining(['waits → lara · review, lara · question, dominik · question', 'waiting on nobody → dominik · which too?']))
   })
 
   it('a parked wait ranks after every wait that is not, and waiting_on leaves its snooze out', () => {
     const t = task()
     writes(eml).trackTask(t.id, { waits: [
-      { id: 'a', who: 'lasse', kind: 'question', snoozed_until: '2026-11-30' },
-      { id: 'b', who: 'lasse', kind: 'outside', why: 'vendor' },
+      { id: 'a', who: 'lara', kind: 'question', snoozed_until: '2026-11-30' },
+      { id: 'b', who: 'lara', kind: 'outside', why: 'vendor' },
     ] })
-    expect(props(t.id).waiting_on).toEqual({ who: 'lasse', kind: 'outside', why: 'vendor' })
+    expect(props(t.id).waiting_on).toEqual({ who: 'lara', kind: 'outside', why: 'vendor' })
     expect(props(t.id).waits[0].snoozed_until).toBe('2026-11-30T00:00:00.000Z')
-    writes(eml).trackTask(t.id, { waits: [{ id: 'a', who: 'lasse', kind: 'question', snoozed_until: 'open' }] })
-    expect(props(t.id).waiting_on).toEqual({ who: 'lasse', kind: 'question' })
+    writes(eml).trackTask(t.id, { waits: [{ id: 'a', who: 'lara', kind: 'question', snoozed_until: 'open' }] })
+    expect(props(t.id).waiting_on).toEqual({ who: 'lara', kind: 'question' })
     expect(props(t.id).waits[0].snoozed_until).toBe('open')
-    expect(() => writes(eml).trackTask(t.id, { waits: [{ id: 'a', who: 'lasse', snoozed_until: 'someday' }] })).toThrow('snoozed_until is an ISO date or "open"')
+    expect(() => writes(eml).trackTask(t.id, { waits: [{ id: 'a', who: 'lara', snoozed_until: 'someday' }] })).toThrow('snoozed_until is an ISO date or "open"')
   })
 
   it('a wait without a kind ranks after every kind; equal ones keep list order', () => {
@@ -443,23 +443,23 @@ describe('task.waits and waiting_on', () => {
 
   it('an empty list or null clears both', () => {
     const t = task()
-    writes(eml).trackTask(t.id, { waits: [{ id: 'a', who: 'lasse', kind: 'question' }] })
+    writes(eml).trackTask(t.id, { waits: [{ id: 'a', who: 'lara', kind: 'question' }] })
     writes(eml).trackTask(t.id, { waits: [] })
     expect([props(t.id).waits, props(t.id).waiting_on]).toEqual([undefined, undefined])
-    writes(eml).trackTask(t.id, { waits: [{ id: 'a', who: 'lasse', kind: 'question' }] })
+    writes(eml).trackTask(t.id, { waits: [{ id: 'a', who: 'lara', kind: 'question' }] })
     writes(eml).trackTask(t.id, { waits: null })
     expect([props(t.id).waits, props(t.id).waiting_on]).toEqual([undefined, undefined])
   })
 
   it('a flat waiting_on write (a cockpit that knows one wait) replaces waits with that wait', () => {
     const t = task()
-    writes(eml).trackTask(t.id, { waits: [{ id: 'a', who: 'lasse', kind: 'question' }, { id: 'b', who: 'dominik', kind: 'go' }] })
-    writes(eml).trackTask(t.id, { waiting_on: { who: 'lasse', kind: 'review', why: 'done', since: '2026-11-23T10:00:00.000Z', session_id: 's1' } })
-    expect(props(t.id).waits).toEqual([{ id: 's1', who: 'lasse', kind: 'review', why: 'done', since: '2026-11-23T10:00:00.000Z', session_id: 's1' }])
+    writes(eml).trackTask(t.id, { waits: [{ id: 'a', who: 'lara', kind: 'question' }, { id: 'b', who: 'dominik', kind: 'go' }] })
+    writes(eml).trackTask(t.id, { waiting_on: { who: 'lara', kind: 'review', why: 'done', since: '2026-11-23T10:00:00.000Z', session_id: 's1' } })
+    expect(props(t.id).waits).toEqual([{ id: 's1', who: 'lara', kind: 'review', why: 'done', since: '2026-11-23T10:00:00.000Z', session_id: 's1' }])
     // values that do not fit a wait are left out of it; waiting_on keeps them as written
-    writes(eml).trackTask(t.id, { waiting_on: { who: 'lasse', kind: 'someday', since: 'yesterday', note: 'x' } })
-    expect(props(t.id).waits).toEqual([{ id: 'waiting_on', who: 'lasse' }])
-    expect(props(t.id).waiting_on).toEqual({ who: 'lasse', kind: 'someday', since: 'yesterday', note: 'x' })
+    writes(eml).trackTask(t.id, { waiting_on: { who: 'lara', kind: 'someday', since: 'yesterday', note: 'x' } })
+    expect(props(t.id).waits).toEqual([{ id: 'waiting_on', who: 'lara' }])
+    expect(props(t.id).waiting_on).toEqual({ who: 'lara', kind: 'someday', since: 'yesterday', note: 'x' })
     // no who, no wait
     writes(eml).trackTask(t.id, { waiting_on: { why: 'nobody' } })
     expect(props(t.id).waits).toBeUndefined()
@@ -468,8 +468,8 @@ describe('task.waits and waiting_on', () => {
   })
 
   it('a task created with waiting_on gets its waits', () => {
-    const t = writes(eml).store(validTask({ scope: 'project.eml', properties: { waiting_on: { who: 'lasse', kind: 'go', session_id: 's1' } } }))
-    expect(props(t.id).waits).toEqual([{ id: 's1', who: 'lasse', kind: 'go', session_id: 's1' }])
+    const t = writes(eml).store(validTask({ scope: 'project.eml', properties: { waiting_on: { who: 'lara', kind: 'go', session_id: 's1' } } }))
+    expect(props(t.id).waits).toEqual([{ id: 's1', who: 'lara', kind: 'go', session_id: 's1' }])
   })
 
   it('refuses both shapes in one call, a repeated id, an unknown key and an entry without who', () => {
@@ -591,17 +591,17 @@ describe('the run member rule in a shared brain', () => {
   it('every replica refuses one member\'s op on another member\'s run and keeps it as rejected', () => {
     const eml = EML.fromConnection(initDatabase(':memory:', undefined, BRAIN, { log: false }), 'test')
     expect(take(eml, 1, op(1, 'brain.genesis', { state_hash: eml.stateHash() }, NONE))).toBeNull()
-    expect(take(eml, 2, op(2, 'object.create', { object: 'project', fields: { id: 'eml', name: 'EML' } }, as('lasse')))).toBeNull()
-    expect(take(eml, 3, op(3, 'engram.create', validTask({ scope: 'project.eml', title: 'shared-task' }), as('lasse')))).toBeNull()
+    expect(take(eml, 2, op(2, 'object.create', { object: 'project', fields: { id: 'eml', name: 'EML' } }, as('lara')))).toBeNull()
+    expect(take(eml, 3, op(3, 'engram.create', validTask({ scope: 'project.eml', title: 'shared-task' }), as('lara')))).toBeNull()
     const taskId = (eml as any).db.prepare(`SELECT id FROM engrams WHERE title = 'shared-task'`).get().id as string
-    expect(take(eml, 4, op(4, 'object.create', { object: 'run', fields: { id: 'sess-l', task_id: taskId, member: 'lasse', origin: 'user', driver: 'human' } }, as('lasse')))).toBeNull()
+    expect(take(eml, 4, op(4, 'object.create', { object: 'run', fields: { id: 'sess-l', task_id: taskId, member: 'lara', origin: 'user', driver: 'human' } }, as('lara')))).toBeNull()
     expect(take(eml, 5, op(5, 'object.update', { object: 'run', id: 'sess-l', patch: { state: 'ended' } }, as('dominik'))))
-      .toBe('INVALID: Invalid object: only its member lasse changes run sess-l.')
-    expect(take(eml, 6, op(6, 'object.create', { object: 'run', fields: { id: 'sess-d', task_id: taskId, member: 'lasse', origin: 'user', driver: 'human' } }, as('dominik'))))
-      .toBe('INVALID: Invalid object: a run\'s member is the member who writes it (dominik), not lasse.')
+      .toBe('INVALID: Invalid object: only its member lara changes run sess-l.')
+    expect(take(eml, 6, op(6, 'object.create', { object: 'run', fields: { id: 'sess-d', task_id: taskId, member: 'lara', origin: 'user', driver: 'human' } }, as('dominik'))))
+      .toBe('INVALID: Invalid object: a run\'s member is the member who writes it (dominik), not lara.')
     expect(eml.runs.get('sess-l')!.state).toBe('running')
     expect(eml.runs.get('sess-d')).toBeNull()
-    expect(take(eml, 7, op(7, 'object.update', { object: 'run', id: 'sess-l', patch: { state: 'ended' } }, as('lasse')))).toBeNull()
+    expect(take(eml, 7, op(7, 'object.update', { object: 'run', id: 'sess-l', patch: { state: 'ended' } }, as('lara')))).toBeNull()
     expect(eml.runs.get('sess-l')!.state).toBe('ended')
     eml.close()
   })

@@ -58,7 +58,7 @@ describe('the tool definitions', () => {
 })
 
 describe('end_turn', () => {
-  const ctx = { owner: 'lasse', agent: 'atlas', members: ['lasse', 'atlas'] }
+  const ctx = { owner: 'lara', agent: 'atlas', members: ['lara', 'atlas'] }
   const ports = () => {
     const calls: EndTurn[] = []
     return { calls, endTurn: async (call: EndTurn) => { calls.push(call); return { derived: deriveTurn(call, ctx), missing: ['next' as const] } } }

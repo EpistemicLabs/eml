@@ -19,7 +19,7 @@ function world(opts: { delegate?: string | null; session?: boolean; owner?: stri
   const run = (name: string, input: unknown) => eml.apply({ name, input })
   run('object.create', { object: 'project', fields: { id: 'eml', name: 'EML' } })
   let n = 0
-  const task = (over: Record<string, unknown> = {}) => run('engram.create', { type: 'task', title: `task-${++n}`, content: 'a task', scope: 'project.eml', status: 'active', properties: { assignee_ids: [opts.owner ?? 'lasse'], ...(opts.delegate ? { delegate: opts.delegate } : {}) }, ...over }).id as string
+  const task = (over: Record<string, unknown> = {}) => run('engram.create', { type: 'task', title: `task-${++n}`, content: 'a task', scope: 'project.eml', status: 'active', properties: { assignee_ids: [opts.owner ?? 'lara'], ...(opts.delegate ? { delegate: opts.delegate } : {}) }, ...over }).id as string
   const step = (parent: string) => task({ parent_id: parent })
   const state = { now: Date.now() + 1000, running: new Set<string>(), starting: false, reachable: true, outcome: 'delivered' as string, down: false, failPost: false, clients: 1, pending: new Set<string>(), runComing: false, cancelled: [] as string[], known: new Set<string>(['main', 'next']), onRead: null as null | (() => void), problem: null as string | null, lost: false, gate: null as null | Promise<void>, reads: 0 }
   const read = (id: string) => {
@@ -57,7 +57,7 @@ function world(opts: { delegate?: string | null; session?: boolean; owner?: stri
   const started: string[] = []
   const logs: string[] = []
   const make = () => createHandBacks({
-    store: new HandBackStore(file, 0), me: 'lasse', space: () => space, brain: () => brain as never, log: (l) => logs.push(l), now: () => state.now,
+    store: new HandBackStore(file, 0), me: 'lara', space: () => space, brain: () => brain as never, log: (l) => logs.push(l), now: () => state.now,
     sessionOn: (taskId) => [...sessions].reverse().find(([, t]) => t === taskId)?.[0] ?? null,
     sessionState: (id) => (state.pending.has(id) ? 'pending' : sessions.has(id) ? 'open' : 'gone'),
     existed: (id) => sessions.has(id) || state.known.has(id),
@@ -228,7 +228,7 @@ describe('a step that closes', () => {
     expect(w.notes(w.parent)).toHaveLength(1)
   })
 
-  const done = (w: ReturnType<typeof world>) => createStepsDone({ me: 'lasse', working: () => false, scheduleFacts: () => ({}), now: () => w.state.now, log: () => {}, takesOver: (s, p, at, d) => w.hb.takesOver(s, p, at, d) })
+  const done = (w: ReturnType<typeof world>) => createStepsDone({ me: 'lara', working: () => false, scheduleFacts: () => ({}), now: () => w.state.now, log: () => {}, takesOver: (s, p, at, d) => w.hb.takesOver(s, p, at, d) })
   const waits = (w: ReturnType<typeof world>) => (w.read(w.parent).properties.waits ?? []).map((x: { id: string }) => x.id)
 
   it('the owner is not asked All steps done while the agent gets it, and is when it never arrives', async () => {
@@ -277,7 +277,7 @@ describe('a step that closes', () => {
       await steps.check(w.space, w.brain as never)
       expect(waits(w)).toEqual([])
       w.state.running.clear()
-      w.run('task.track', { id: w.parent, waits: [{ id, who: 'lasse', kind: 'question', why: 'Which one?', since: new Date(w.state.now).toISOString() }] })
+      w.run('task.track', { id: w.parent, waits: [{ id, who: 'lara', kind: 'question', why: 'Which one?', since: new Date(w.state.now).toISOString() }] })
       await steps.check(w.space, w.brain as never)
       expect(waits(w)).toEqual([id])
       // Seen with Got it: they were asked.
@@ -356,7 +356,7 @@ describe('a step that closes', () => {
     it('a stopped session that asked after all is not asked over; one put away starts no other', async () => {
       const { w, steps, id } = await closed()
       w.hb.sessionTurnEnded(id, 'interrupted')
-      w.run('task.track', { id: w.parent, waits: [{ id, who: 'lasse', kind: 'question', why: 'Which one?' }] })
+      w.run('task.track', { id: w.parent, waits: [{ id, who: 'lara', kind: 'question', why: 'Which one?' }] })
       await steps.check(w.space, w.brain as never)
       expect(waits(w)).toEqual([id])
       const away = await closed()
@@ -412,7 +412,7 @@ describe('a step that closes', () => {
     })
     it('an old or parked ask of someone else is not its asking', async () => {
       const { w, steps, id } = await closed()
-      w.run('task.track', { id: w.parent, waits: [{ id: 'old', who: 'lasse', kind: 'question', why: 'Older?', since: '2020-01-01T00:00:00.000Z', snoozed_until: 'open' }] })
+      w.run('task.track', { id: w.parent, waits: [{ id: 'old', who: 'lara', kind: 'question', why: 'Older?', since: '2020-01-01T00:00:00.000Z', snoozed_until: 'open' }] })
       w.hb.sessionTurnEnded(id, 'success')
       // The wait above was written after the close; as it was before it, the journal says nothing new.
       const before = { ...w.brain, get: async (path: string, q?: Record<string, unknown>) => { const t = await w.brain.get(path, q) as any; return t?.id === w.parent ? { ...t, entries: t.entries.filter((e: any) => !e.text.startsWith('waits')) } : t } }
@@ -429,7 +429,7 @@ describe('a step that closes', () => {
     it('its open question counts also while its row lies under a draft; a start that never came about leaves no mark', async () => {
       const { w, steps, id } = await closed()
       w.hb.presence(id, w, { draft: true, input: true })
-      w.run('task.track', { id: w.parent, waits: [{ id, who: 'lasse', kind: 'question', why: 'Which one?' }] })
+      w.run('task.track', { id: w.parent, waits: [{ id, who: 'lara', kind: 'question', why: 'Which one?' }] })
       w.hb.sessionTurnEnded(id, 'error')
       await w.later(31 * 60)
       await w.later(31 * 60)
@@ -454,7 +454,7 @@ describe('a step that closes', () => {
     it('an asked owner settles it: the steps are not read on every look', async () => {
       const { w, steps, id } = await closed()
       w.hb.sessionTurnEnded(id, 'success')
-      w.run('task.track', { id: w.parent, waits: [{ id, who: 'lasse', kind: 'question', why: 'Which one?' }] })
+      w.run('task.track', { id: w.parent, waits: [{ id, who: 'lara', kind: 'question', why: 'Which one?' }] })
       await steps.check(w.space, w.brain as never)
       w.state.reads = 0
       await steps.check(w.space, w.brain as never)
@@ -590,7 +590,7 @@ describe('what must not start a turn', () => {
     const w = world()
     w.close(w.a)
     await new Promise((r) => setTimeout(r, 5))
-    w.run('task.track', { id: w.parent, waits: [{ id: 'main', who: 'lasse', kind: 'review', why: 'Review: all of it' }] })
+    w.run('task.track', { id: w.parent, waits: [{ id: 'main', who: 'lara', kind: 'review', why: 'Review: all of it' }] })
     await w.check()
     await w.later(600)
     expect([w.sent, w.notes(w.parent).length, w.rows()[0].state]).toEqual([[], 1, 'acked'])
@@ -618,7 +618,7 @@ it('reads the brain once a minute, not on every tick, for what cannot go out', a
 
 it('the message quotes the open question of the session it goes to', async () => {
   const w = world()
-  w.run('task.track', { id: w.parent, waits: [{ id: 'main', who: 'lasse', kind: 'question', why: 'Send it today?' }] })
+  w.run('task.track', { id: w.parent, waits: [{ id: 'main', who: 'lara', kind: 'question', why: 'Send it today?' }] })
   await w.last()
   await w.later(6)
   expect(w.sent[0].text).toContain('"Send it today?"')
@@ -714,14 +714,14 @@ describe('a question left waiting on the main task', () => {
     const w = world()
     const other = { id: 'x', who: 'Kim', kind: 'outside', why: 'A quote' }
     w.run('task.track', { id: w.a, waits: [{ id: 'step-a', who: MAIN_TASK, kind: 'outside', why: 'Rewrite?', session_id: 'step-a' }, other] })
-    const questions = createStepQuestions({ me: 'lasse', log: () => {} })
+    const questions = createStepQuestions({ me: 'lara', log: () => {} })
     for (let i = 0; i < 2; i++) await questions.check({ shared: false, main: false }, w.brain as never)
-    expect(w.read(w.a).properties.waits).toEqual([expect.objectContaining({ who: 'lasse', kind: 'question', why: 'Rewrite?' }), expect.objectContaining(other)])
+    expect(w.read(w.a).properties.waits).toEqual([expect.objectContaining({ who: 'lara', kind: 'question', why: 'Rewrite?' }), expect.objectContaining(other)])
   })
   it('in a shared space only by its owner\'s cockpit', async () => {
     const w = world({ shared: true, owner: 'dominik' })
     w.run('task.track', { id: w.a, waits: [{ id: 'step-a', who: MAIN_TASK, kind: 'outside', why: 'Rewrite?' }] })
-    await createStepQuestions({ me: 'lasse', log: () => {} }).check({ shared: true, main: false }, w.brain as never)
+    await createStepQuestions({ me: 'lara', log: () => {} }).check({ shared: true, main: false }, w.brain as never)
     expect(w.read(w.a).properties.waits[0].who).toBe(MAIN_TASK)
   })
   const ask = (w: ReturnType<typeof world>, id: string) => w.run('task.track', { id, waits: [{ id: 'old', who: MAIN_TASK, kind: 'outside', why: 'Rewrite?' }] })
@@ -735,9 +735,9 @@ describe('a question left waiting on the main task', () => {
     const questions = createStepQuestions({ me: 'kim', log: (l) => logs.push(l) })
     const broken = { ...w.brain, post: async (path: string, body: Record<string, unknown>) => { if (path.includes(b)) throw new Error('down'); return w.brain.post(path, body) } }
     for (let i = 0; i < 2; i++) await questions.check({ shared: false, main: true }, broken as never)
-    expect([who(w, w.a), who(w, b), logs.filter((l) => l.includes('could not go')).length]).toEqual(['lasse', MAIN_TASK, 1])
+    expect([who(w, w.a), who(w, b), logs.filter((l) => l.includes('could not go')).length]).toEqual(['lara', MAIN_TASK, 1])
     await questions.check({ shared: false, main: true }, w.brain as never)
-    expect(who(w, b)).toBe('lasse')
+    expect(who(w, b)).toBe('lara')
     ask(w, b)
     await questions.check({ shared: false, main: true }, broken as never)
     expect(logs.filter((l) => l.includes('could not go'))).toHaveLength(2)
@@ -748,12 +748,12 @@ describe('a question left waiting on the main task', () => {
     const check = async (space: { shared: boolean | null; main: boolean }, listed: object, now: object = listed) => {
       posts.length = 0
       const brain = { get: async (path: string, q?: { status?: string }) => (path === '/list' ? { engrams: q?.status === 'active' ? [{ id: 's', properties: listed }] : [] } : { id: 's', status: 'active', properties: now }), post: async (_p: string, body: Record<string, unknown>) => { posts.push(body) } }
-      await createStepQuestions({ me: 'lasse', log: () => {} }).check(space, brain as never)
+      await createStepQuestions({ me: 'lara', log: () => {} }).check(space, brain as never)
       return posts.flatMap((p) => (p.waits as Array<{ who: string }>).map((x) => x.who))
     }
-    expect(await check({ shared: false, main: true }, { waits })).toEqual(['lasse'])
-    expect(await check({ shared: null, main: true }, { waits })).toEqual(['lasse'])
-    expect(await check({ shared: true, main: false }, { waits, assignee_ids: ['lasse'] })).toEqual(['lasse'])
+    expect(await check({ shared: false, main: true }, { waits })).toEqual(['lara'])
+    expect(await check({ shared: null, main: true }, { waits })).toEqual(['lara'])
+    expect(await check({ shared: true, main: false }, { waits, assignee_ids: ['lara'] })).toEqual(['lara'])
     expect(await check({ shared: true, main: false }, { waits })).toEqual([])
     expect(await check({ shared: false, main: true }, { waits }, { waits: [{ id: 'x', who: 'Kim' }] })).toEqual([])
   })
@@ -761,7 +761,7 @@ describe('a question left waiting on the main task', () => {
     const w = world()
     w.run('task.track', { id: w.a, waits: [{ id: 'step-a', who: MAIN_TASK, kind: 'outside', why: 'Rewrite?' }], assignee_ids: ['kim'] })
     const logs: string[] = []
-    const questions = createStepQuestions({ me: 'lasse', log: (l) => logs.push(l) })
+    const questions = createStepQuestions({ me: 'lara', log: (l) => logs.push(l) })
     await questions.check({ shared: null, main: false }, w.brain as never)
     expect(w.read(w.a).properties.waits[0].who).toBe(MAIN_TASK)
     w.state.down = true

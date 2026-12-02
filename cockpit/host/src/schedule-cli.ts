@@ -1,6 +1,6 @@
 /**
- * cockpit-schedule — the schedule tool for sessions that do not have it (a
- * terminal session, Codex): the same actions and fields (application/jobs.ts),
+ * cockpit-schedule — the schedule tool as a command line, for a session or a
+ * script without the cockpit MCP server: the same actions and fields (application/jobs.ts),
  * on the schedule of a task.
  *
  *   node "$COCKPIT_SCHEDULE_JS" list

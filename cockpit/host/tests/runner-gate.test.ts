@@ -6,10 +6,10 @@ const t = (id: string, status: string, props: GateTask['properties'] = {}, extra
 const REQUESTED = '2026-11-24T10:00:00.000Z'
 /** A planned step handed over: its delegation follows delegate and checkpoint (as core mirrors them), with a request. */
 const ready = (props: GateTask['properties'] = {}) => {
-  const p = { delegate: 'atlas', checkpoint: 'after', assignee_ids: ['lasse'], ...props }
+  const p = { delegate: 'atlas', checkpoint: 'after', assignee_ids: ['lara'], ...props }
   return t('step', 'planned', { ...p, ...(p.delegate ? { delegation: { agent: p.delegate, ...(p.checkpoint ? { checkpoint: p.checkpoint } : {}), requested_at: REQUESTED } } : {}) })
 }
-const gate = (patch: Partial<GateInput> = {}) => runnerBlock({ task: ready(), deps: [], running: 0, shared: false, me: 'lasse', ...patch })
+const gate = (patch: Partial<GateInput> = {}) => runnerBlock({ task: ready(), deps: [], running: 0, shared: false, me: 'lara', ...patch })
 
 describe('the runner gate', () => {
   it('lets a ready step start', () => {
@@ -83,8 +83,8 @@ describe('the runner gate', () => {
 
 describe('holdsSlot', () => {
   const now = Date.parse('2026-11-24T12:00:00.000Z')
-  const here = { shared: true, me: 'lasse', now }
-  const own = { status: 'active', properties: { assignee_ids: ['lasse'] } }
+  const here = { shared: true, me: 'lara', now }
+  const own = { status: 'active', properties: { assignee_ids: ['lara'] } }
   const idle = { working: false, startedAt: null }
 
   it('is held by an own active task with a working session', () => {

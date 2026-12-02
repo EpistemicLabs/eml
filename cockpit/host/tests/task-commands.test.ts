@@ -45,7 +45,7 @@ function world(tasks: Task[], opts: { bound?: string[]; candidates?: Array<{ id:
   const store = new TaskCommandStore(join(dir, `${Math.random()}.json`))
   const deps: TaskCommandsDeps = {
     store,
-    viewer: 'lasse',
+    viewer: 'lara',
     space: (id) => (id === 'main' ? (space as never) : undefined),
     brain: () => brain,
     agentsOf: async () => ['atlas', 'motti'],
@@ -59,7 +59,7 @@ function world(tasks: Task[], opts: { bound?: string[]; candidates?: Array<{ id:
 }
 
 // A task ready to hand over has a name and a goal.
-const owned = (id: string, props: Record<string, unknown> = {}, status = 'planned'): Task => ({ id, status, properties: { assignee_ids: ['lasse'], goal: 'Done', ...props } })
+const owned = (id: string, props: Record<string, unknown> = {}, status = 'planned'): Task => ({ id, status, properties: { assignee_ids: ['lara'], goal: 'Done', ...props } })
 
 describe('hand over', () => {
   it('waits out the undo window, then writes the delegation with its request and the journal once', async () => {
@@ -118,7 +118,7 @@ describe('hand over', () => {
   })
 
   it('carries an open question into the journal and the brief, then clears the wait', async () => {
-    const w = world([owned('t1', { delegate: 'atlas', waiting_on: { who: 'lasse', kind: 'question', why: 'Count it?' } }, 'active')])
+    const w = world([owned('t1', { delegate: 'atlas', waiting_on: { who: 'lara', kind: 'question', why: 'Count it?' } }, 'active')])
     const r = await w.commands.submit({ opId: 'op-q', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } })
     expect(r).toMatchObject({ ok: true, command: { carriedQuestion: 'Count it?' } })
     w.later(UNDO_WINDOW_MS + 1)
@@ -197,14 +197,14 @@ describe('hand over', () => {
   })
 
   it('work on it now happens at once, writes no delegation, with the brief for the session the page opens; undo puts the task back', async () => {
-    const w = world([owned('t1', { waiting_on: { who: 'lasse', kind: 'question', why: 'Which list?' } })])
+    const w = world([owned('t1', { waiting_on: { who: 'lara', kind: 'question', why: 'Which list?' } })])
     const r = await w.commands.submit({ opId: 'op-t', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: { mode: 'together', delegate: 'atlas', checkpoint: 'after', desk: 'Customers' } })
     expect(r).toMatchObject({ ok: true, command: { state: 'applied', brief: expect.stringContaining('Which list?') } })
     expect(w.posts[0].body).toMatchObject({ status: 'active', waits: null })
     expect(w.posts[0].body).not.toHaveProperty('delegation')
     expect(w.posts[0].body.text).toMatch(/^Working on it with atlas in desk Customers; the owner stays\./)
     expect(await w.commands.undo('op-t')).toEqual({ ok: true })
-    expect(w.posts[1].body).toEqual({ delegation: null, schedule: null, waits: [{ id: 'waiting_on', who: 'lasse', kind: 'question', why: 'Which list?' }], status: 'planned', text: 'Hand-over undone; the task is back as it was.' })
+    expect(w.posts[1].body).toEqual({ delegation: null, schedule: null, waits: [{ id: 'waiting_on', who: 'lara', kind: 'question', why: 'Which list?' }], status: 'planned', text: 'Hand-over undone; the task is back as it was.' })
   })
 
   it('refuses what cannot be handed over, with a reason', async () => {
@@ -229,7 +229,7 @@ describe('hand over', () => {
 
 describe('looks good, snooze, close', () => {
   it('looks good closes the task after the window; a task with bound decisions or notes is closed in chat', async () => {
-    const w = world([owned('t1', { delegate: 'atlas', waiting_on: { who: 'lasse', kind: 'review' } }, 'active')])
+    const w = world([owned('t1', { delegate: 'atlas', waiting_on: { who: 'lara', kind: 'review' } }, 'active')])
     await w.commands.submit({ opId: 'op-ok', kind: 'review', spaceId: 'main', taskId: 't1' })
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
@@ -241,7 +241,7 @@ describe('looks good, snooze, close', () => {
 
   it('parking puts snoozed_until on the task\'s wait in the brain at once, and undo takes it off (v0.23)', async () => {
     const waits = [
-      { id: 's1', who: 'lasse', kind: 'question', why: 'Which list?', since: '2026-11-19T09:00:00.000Z', session_id: 's1' },
+      { id: 's1', who: 'lara', kind: 'question', why: 'Which list?', since: '2026-11-19T09:00:00.000Z', session_id: 's1' },
       { id: 'kim', who: 'kim', kind: 'outside', why: 'reply', since: '2026-11-19T09:00:00.000Z' },
     ]
     const w = world([owned('t1', { waits }, 'active')])
@@ -268,7 +268,7 @@ describe('looks good, snooze, close', () => {
   })
 
   describe('parking names one wait by its id', () => {
-    const asked = (id: string, patch: Record<string, unknown> = {}) => ({ id, who: 'lasse', kind: 'question', why: `${id}?`, session_id: id, ...patch })
+    const asked = (id: string, patch: Record<string, unknown> = {}) => ({ id, who: 'lara', kind: 'question', why: `${id}?`, session_id: id, ...patch })
     const DATED = '2026-11-19T09:00:00.000Z'
     const parking = (waits: unknown[]) => {
       const w = world([owned('t1', { waits }, 'active')])
@@ -436,7 +436,7 @@ describe('looks good, snooze, close', () => {
 describe('Looks good on a task with open steps', () => {
   it('is refused at the click, not after the undo window, as Close is', async () => {
     const steps = { relations: [{ source_id: 's1', target_id: 'p1', relation: 'part_of' }] }
-    const review = { id: 'r1', who: 'lasse', kind: 'review', why: 'Review: done', since: '2026-11-19T08:00:00.000Z' }
+    const review = { id: 'r1', who: 'lara', kind: 'review', why: 'Review: done', since: '2026-11-19T08:00:00.000Z' }
     const w = world([{ ...owned('p1', { delegate: 'atlas', waits: [review] }, 'active'), ...steps }, owned('s1', {}, 'active')])
     expect(await w.commands.submit({ opId: 'op-r', kind: 'review', spaceId: 'main', taskId: 'p1' })).toMatchObject({ ok: false, refusal: 'open_steps' })
     expect(w.store.get('op-r')).toBeUndefined()
@@ -446,8 +446,8 @@ describe('Looks good on a task with open steps', () => {
 })
 
 describe('Got it', () => {
-  const review = { id: 's1', who: 'lasse', kind: 'review', why: 'Review: brief written.', since: '2026-11-19T08:00:00.000Z', session_id: 's1' }
-  const question = { id: 's2', who: 'lasse', kind: 'question', why: 'Which list?', since: '2026-11-19T08:30:00.000Z', session_id: 's2' }
+  const review = { id: 's1', who: 'lara', kind: 'review', why: 'Review: brief written.', since: '2026-11-19T08:00:00.000Z', session_id: 's1' }
+  const question = { id: 's2', who: 'lara', kind: 'question', why: 'Which list?', since: '2026-11-19T08:30:00.000Z', session_id: 's2' }
   const outside = { id: 'kim', who: 'kim', kind: 'outside', why: 'reply', since: '2026-11-19T07:00:00.000Z' }
 
   it('takes off the review at once, without closing the task or waking anyone, and says so in the journal', async () => {
@@ -456,14 +456,14 @@ describe('Got it', () => {
     expect(r).toMatchObject({ ok: true, command: { kind: 'got_it', state: 'applied' } })
     expect(w.byId.get('t1')!.status).toBe('active')
     expect(w.byId.get('t1')!.properties.waits).toEqual([question, outside])
-    expect(w.posts.at(-1)!.body.text).toBe('lasse got it: Review: brief written.')
+    expect(w.posts.at(-1)!.body.text).toBe('lara got it: Review: brief written.')
     // The same opId again does nothing more.
     await w.commands.submit({ opId: 'op-g', kind: 'got_it', spaceId: 'main', taskId: 't1', waitId: 's1' })
     expect(w.posts.filter((p) => p.path === '/task/t1/track')).toHaveLength(1)
   })
 
   it('takes off a question and a do too; refuses an outside wait, an unknown one and a closed task', async () => {
-    const w = world([owned('t1', { waits: [question, outside, { id: 'd', who: 'lasse', kind: 'do', why: 'Sign' }] }, 'active'), owned('done', { waits: [review] }, 'resolved')])
+    const w = world([owned('t1', { waits: [question, outside, { id: 'd', who: 'lara', kind: 'do', why: 'Sign' }] }, 'active'), owned('done', { waits: [review] }, 'resolved')])
     expect(await w.commands.submit({ opId: 'op-q', kind: 'got_it', spaceId: 'main', taskId: 't1', waitId: 's2' })).toMatchObject({ ok: true })
     expect(await w.commands.submit({ opId: 'op-d', kind: 'got_it', spaceId: 'main', taskId: 't1', waitId: 'd' })).toMatchObject({ ok: true })
     expect(w.byId.get('t1')!.properties.waits).toEqual([outside])
@@ -484,14 +484,14 @@ describe('reopen', () => {
   })
 
   it('reopens a closed task as active after the window: wait cleared, delegate and checkpoint kept, nothing started', async () => {
-    const w = world([owned('t1', { delegate: 'atlas', checkpoint: 'after', waiting_on: { who: 'lasse', kind: 'review' } }, 'resolved')])
-    const r = await w.commands.submit({ opId: 'op-r', kind: 'reopen', spaceId: 'main', taskId: 't1', reason: 'Lasse found a bug' })
+    const w = world([owned('t1', { delegate: 'atlas', checkpoint: 'after', waiting_on: { who: 'lara', kind: 'review' } }, 'resolved')])
+    const r = await w.commands.submit({ opId: 'op-r', kind: 'reopen', spaceId: 'main', taskId: 't1', reason: 'Lara found a bug' })
     expect(r).toMatchObject({ ok: true, command: { state: 'pending', kind: 'reopen' } })
     await w.commands.tick()
     expect(w.posts).toEqual([])
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
-    expect(w.posts).toEqual([{ path: '/task/t1/track', body: { status: 'active', waits: null, text: 'Reopened on the task board by the owner. Why: Lasse found a bug' } }])
+    expect(w.posts).toEqual([{ path: '/task/t1/track', body: { status: 'active', waits: null, text: 'Reopened on the task board by the owner. Why: Lara found a bug' } }])
     expect(w.byId.get('t1')).toMatchObject({ status: 'active', properties: { delegate: 'atlas', checkpoint: 'after' } })
     // waits: null clears the wait; core clears waiting_on with it (packages/core task-state.ts)
   })
@@ -787,7 +787,7 @@ describe('as follow-up', () => {
     const created = w.posts.find((p) => p.path === '/engram/task')!.body
     expect(created).toEqual({
       title: 'follow-up-build-fold', display_title: 'Follow-up: Build the fold', content: 'Now the phone layout', scope: 'project.ui', status: 'planned',
-      assignee_ids: ['lasse'], delegate: 'atlas', checkpoint: 'before',
+      assignee_ids: ['lara'], delegate: 'atlas', checkpoint: 'before',
     })
     const id = w.store.get('op-f')!.followUp!.taskId
     expect(w.posts.find((p) => p.path === '/relate')!.body).toMatchObject({ source_id: id, target_id: 't1', relation: 'derived_from' })
@@ -847,8 +847,8 @@ describe('a task whose schedule is still on', () => {
     return { ...w, ended, schedule: (taskId: string) => set(taskId, true), unschedule: (taskId: string) => set(taskId, false) }
   }
   const job = (id = 'j1', name = 'Daily brief'): TestJob[] => [{ id, name }]
-  const review = { id: 's1', who: 'lasse', kind: 'review', why: 'Review: brief written', since: '2026-11-19T08:00:00.000Z', session_id: 's1' }
-  const question = { id: 's2', who: 'lasse', kind: 'question', why: 'Which list?', since: '2026-11-19T08:30:00.000Z', session_id: 's2' }
+  const review = { id: 's1', who: 'lara', kind: 'review', why: 'Review: brief written', since: '2026-11-19T08:00:00.000Z', session_id: 's1' }
+  const question = { id: 's2', who: 'lara', kind: 'question', why: 'Which list?', since: '2026-11-19T08:30:00.000Z', session_id: 's2' }
   const outside = { id: 'kim', who: 'kim', kind: 'review', why: 'Kim reads the draft', since: '2026-11-19T07:00:00.000Z' }
   const mirrored = { crons: ['0 8 * * *'], time_zone: 'UTC' }
 
@@ -905,7 +905,7 @@ describe('a task whose schedule is still on', () => {
   })
 
   it('looks good answers what the Inbox shows as a review: a wait from before kinds existed whose why says so', async () => {
-    const w = scheduledWorld([owned('daily', { waiting_on: { who: 'lasse', why: 'Review: brief written' } }, 'active')], { daily: job() })
+    const w = scheduledWorld([owned('daily', { waiting_on: { who: 'lara', why: 'Review: brief written' } }, 'active')], { daily: job() })
     await w.commands.submit({ opId: 'op-r', kind: 'review', spaceId: 'main', taskId: 'daily' })
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
@@ -1597,9 +1597,9 @@ describe('the wake-up\'s controls on the task: remove and move it', () => {
 })
 
 describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
-  const REVIEW = { id: 's1', who: 'lasse', kind: 'review', why: 'Four pages are live', since: '2026-11-18T08:00:00.000Z', session_id: 's1' }
-  const QUESTION = { id: 's2', who: 'lasse', kind: 'question', why: 'Old links or dashboard?', since: '2026-11-18T09:00:00.000Z', session_id: 's2' }
-  const STOPPED = { id: 's3', who: 'lasse', kind: 'stopped', why: 'permission denied', since: '2026-11-18T10:00:00.000Z', session_id: 's3' }
+  const REVIEW = { id: 's1', who: 'lara', kind: 'review', why: 'Four pages are live', since: '2026-11-18T08:00:00.000Z', session_id: 's1' }
+  const QUESTION = { id: 's2', who: 'lara', kind: 'question', why: 'Old links or dashboard?', since: '2026-11-18T09:00:00.000Z', session_id: 's2' }
+  const STOPPED = { id: 's3', who: 'lara', kind: 'stopped', why: 'permission denied', since: '2026-11-18T10:00:00.000Z', session_id: 's3' }
   const CHECK = { at: '2026-12-01T10:00:00.000Z', by: 'atlas', by_session: 's1' }
   const review = (w: ReturnType<typeof world>, taskId: string, more: Record<string, unknown> = {}) =>
     w.commands.submit({ opId: `r-${taskId}`, kind: 'review', spaceId: 'main', taskId, ...more })
@@ -1682,7 +1682,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     expect(await w.tell('decide', { waitId: 's2' })).toMatchObject({ ok: true, command: { state: 'applied', continued: { sessionId: 's2', how: 'delivered' } } })
     expect(w.told).toEqual([['s2', expect.stringContaining('Old links or dashboard?')]])
     expect(w.byId.get('t')!.properties.waits).toEqual([REVIEW])
-    expect(w.posts.at(-1)!.body.text).toBe('lasse left the decision to the agent: Old links or dashboard?')
+    expect(w.posts.at(-1)!.body.text).toBe('lara left the decision to the agent: Old links or dashboard?')
   })
 
   it('You decide on a question whose session is gone starts one with it', async () => {
@@ -1704,8 +1704,8 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     const w = talking([owned('t', { waits: [REVIEW] }, 'active')], [])
     await w.tell('message', { message: 'Fewer columns' })
     expect(w.started[0].prompt).toMatch(/Fewer columns[\s\S]*review: Four pages are live[\s\S]*eml_get/)
-    expect(w.byId.get('t')!.properties).toEqual({ assignee_ids: ['lasse'], goal: 'Done' })
-    expect(w.posts.map((p) => p.body.text)).toEqual(['lasse wrote: Fewer columns'])
+    expect(w.byId.get('t')!.properties).toEqual({ assignee_ids: ['lara'], goal: 'Done' })
+    expect(w.posts.map((p) => p.body.text)).toEqual(['lara wrote: Fewer columns'])
   })
 
   it('a message nobody can be given changes nothing and says so; the same click tries again', async () => {
@@ -1804,7 +1804,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     const w = world([{ id: 'free', status: 'planned', properties: {} }, { id: 'theirs', status: 'planned', properties: { assignee_ids: ['dominik'] } }])
     const take = (taskId: string) => w.commands.submit({ opId: `t-${taskId}`, kind: 'take', spaceId: 'main', taskId })
     expect(await take('free')).toMatchObject({ ok: true })
-    expect(w.byId.get('free')!.properties.assignee_ids).toEqual(['lasse'])
+    expect(w.byId.get('free')!.properties.assignee_ids).toEqual(['lara'])
     expect(await take('theirs')).toMatchObject({ ok: false, refusal: 'not_owner' })
   })
 
@@ -1814,7 +1814,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     await add()
     await add()
     expect(w.posts.filter((p) => p.path === '/engram/task').map((p) => p.body)).toEqual([
-      { title: 'get-the-signature', display_title: 'Get the signature', content: 'Get the signature', scope: 'project.eml', status: 'planned', parent_id: 't', assignee_ids: ['lasse'] },
+      { title: 'get-the-signature', display_title: 'Get the signature', content: 'Get the signature', scope: 'project.eml', status: 'planned', parent_id: 't', assignee_ids: ['lara'] },
     ])
     expect(await w.commands.submit({ opId: 'op-e', kind: 'add_step', spaceId: 'main', taskId: 't', title: '  ' })).toMatchObject({ ok: false, refusal: 'invalid' })
   })
@@ -1898,7 +1898,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
   })
 
   it('Start on a task without a goal sets it with the hand-over, and never rewrites one it has', async () => {
-    const w = world([{ id: 'n', status: 'planned', title: 'List on OMR', properties: { assignee_ids: ['lasse'] } }, owned('has')])
+    const w = world([{ id: 'n', status: 'planned', title: 'List on OMR', properties: { assignee_ids: ['lara'] } }, owned('has')])
     const go = (taskId: string, goal?: string) => w.commands.submit({ opId: `h-${taskId}-${goal}`, kind: 'hand_over', spaceId: 'main', taskId, handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after', ...(goal ? { goal } : {}) } })
     expect(await go('n')).toMatchObject({ ok: false, refusal: 'not_ready' })
     expect(await go('n', 'It is listed.')).toMatchObject({ ok: true })

@@ -1,5 +1,5 @@
 // A session without a task, opened from the Inbox's Unread fold: it opens where Inbox items open
-// (beside the list, full screen on a phone), never on its desk (Lasse 2026-11-23). There is no task
+// (beside the list, full screen on a phone), never on its desk (2026-11-23). There is no task
 // to show, so it is the session's name, where it sits and its chat.
 import MainContentTabSwitcher from '@/components/main-content/view/subcomponents/MainContentTabSwitcher';
 import type { AllSession } from '@/components/sidebar/allSessions';

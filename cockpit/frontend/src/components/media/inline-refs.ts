@@ -1,4 +1,4 @@
-// File paths in a reply's text, clickable (Lasse 2026-11-25): each path that names a file the viewer
+// File paths in a reply's text, clickable (2026-11-25): each path that names a file the viewer
 // shows becomes a span the chat opens in the slide-over, in prose and in inline code alike. The
 // chips under the reply stay, and they are the files' controls: the span is a mouse shortcut only,
 // no role and no tab stop, so a keyboard or screen reader meets each file once (at its chip).

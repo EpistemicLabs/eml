@@ -51,7 +51,7 @@ describe('turns left over by a host going down', () => {
     const brain = fakeBrain({ id: 't1', status: 'active', properties: {} })
     const logs: string[] = []
     const r = router.createTaskRouter({
-      ledger, spaces: { resolve: () => SPACE as never }, brain: () => brain, owner: 'lasse', handles: async () => ['lasse', 'atlas'],
+      ledger, spaces: { resolve: () => SPACE as never }, brain: () => brain, owner: 'lara', handles: async () => ['lara', 'atlas'],
       routed: (sessionId, at) => ledger.clearUnrouted(sessionId, at),
       log: (l) => logs.push(l), now: () => new Date(NOW),
     })
@@ -71,7 +71,7 @@ describe('turns left over by a host going down', () => {
     const after = world(new SessionLedger())
     expect(after.ledger.get('s1')!.unrouted).toBeTruthy()
     expect(await after.leftovers()).toBe(1)
-    expect(after.brain.task.properties).toMatchObject({ waits: [{ who: 'lasse', kind: 'question', why: 'Please install alpha.15', session_id: 's1' }] })
+    expect(after.brain.task.properties).toMatchObject({ waits: [{ who: 'lara', kind: 'question', why: 'Please install alpha.15', session_id: 's1' }] })
     expect(after.ledger.get('s1')!.unrouted).toBeUndefined()
     // Routed once: the next tick finds nothing left.
     expect(await after.leftovers()).toBe(0)
@@ -81,12 +81,12 @@ describe('turns left over by a host going down', () => {
   it('routes a left-over end_turn call as the call, read against the context it was answered with', async () => {
     const w = world()
     w.ledger.recordSpawn('s2', null, 'bp-eml', 'claude', true, 't1')
-    const ctx = { owner: 'lasse', agent: 'atlas', members: ['lasse', 'atlas'] }
+    const ctx = { owner: 'lara', agent: 'atlas', members: ['lara', 'atlas'] }
     w.ledger.setAttention('s2', { kind: 'question', reason: 'Merge PR #300?' })
     w.ledger.setUnrouted('s2', { call: { result: 'PR #300 is open.', questions: ['Merge PR #300?'] }, ctx })
     await w.leftovers()
     expect(w.brain.posts[0].text).toContain('PR #300 is open.')
-    expect(w.brain.task.properties).toMatchObject({ waits: [{ who: 'lasse', kind: 'question', why: 'Merge PR #300?' }] })
+    expect(w.brain.task.properties).toMatchObject({ waits: [{ who: 'lara', kind: 'question', why: 'Merge PR #300?' }] })
   })
 
   it('keeps what a session said while its route fails, and tries again on the next tick', async () => {
@@ -106,7 +106,7 @@ describe('turns left over by a host going down', () => {
   it('writes the block once when a route is tried again after its write landed but its answer was lost', async () => {
     const w = world()
     w.ledger.recordSpawn('s7', null, 'bp-eml', 'claude', true, 't1')
-    const ctx = { owner: 'lasse', agent: 'atlas', members: ['lasse', 'atlas'] }
+    const ctx = { owner: 'lara', agent: 'atlas', members: ['lara', 'atlas'] }
     w.ledger.setAttention('s7', { kind: 'question', reason: 'Merge?' })
     w.ledger.setUnrouted('s7', { call: { result: 'PR open.', questions: ['Merge?'] }, ctx })
     w.brain.lostAnswer = true

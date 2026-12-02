@@ -45,16 +45,16 @@ describe('a task the cockpit creates for a spawned worker', () => {
   it('is handed to the space\'s agent with checkpoint none and a request; without an agent it gets no delegation', async () => {
     const holds = createWorkerTaskHolds()
     const brain = brainOf()
-    const made = await createWorkerTask({ brain, owner: 'lasse', agent: 'atlas', holds, now: () => Date.parse('2026-11-25T10:00:00.000Z') }, { title: 'Check the Acme feed', content: 'Check it.', scope: 'project.acme' })
+    const made = await createWorkerTask({ brain, owner: 'lara', agent: 'atlas', holds, now: () => Date.parse('2026-11-25T10:00:00.000Z') }, { title: 'Check the Acme feed', content: 'Check it.', scope: 'project.acme' })
     expect(made).toEqual(expect.objectContaining({ id: 'task-1' }))
     expect(brain.tasks[0].properties).toEqual({
-      display_title: 'Check the Acme feed', assignee_ids: ['lasse'],
+      display_title: 'Check the Acme feed', assignee_ids: ['lara'],
       delegation: { agent: 'atlas', checkpoint: 'none', requested_at: '2026-11-25T10:00:00.000Z' },
     })
     expect(holds.holds('task-1')).toBe(true)
 
     const bare = brainOf()
-    await createWorkerTask({ brain: bare, owner: 'lasse', agent: null, holds }, { title: 'x', content: 'x', scope: 'project.acme' })
+    await createWorkerTask({ brain: bare, owner: 'lara', agent: null, holds }, { title: 'x', content: 'x', scope: 'project.acme' })
     expect(bare.tasks[0].properties).not.toHaveProperty('delegation')
   })
 
@@ -64,12 +64,12 @@ describe('a task the cockpit creates for a spawned worker', () => {
     const started: string[] = []
     const ticks: Array<Promise<void>> = []
     const runner = () => createTaskRunner({ stepQuestions: { check: async () => {} },
-      spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brain, me: 'lasse', log: () => {},
+      spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brain, me: 'lara', log: () => {},
       held: (id, requestedAt) => holds.holds(id, requestedAt),
       start: (_space, step) => { started.push(step.id); return null },
     })
     const brain = brainOf(async () => { ticks.push(runner().tick()); await ticks.at(-1) })
-    await createWorkerTask({ brain, owner: 'lasse', agent: 'atlas', holds, now: () => clock }, { title: 'Check the feed', content: 'Check it.', scope: 'project.acme' })
+    await createWorkerTask({ brain, owner: 'lara', agent: 'atlas', holds, now: () => clock }, { title: 'Check the feed', content: 'Check it.', scope: 'project.acme' })
     await Promise.all(ticks)
     expect(started).toEqual([])
     // after the write, while the worker has not reached the ledger yet

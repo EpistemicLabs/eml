@@ -16,7 +16,7 @@ const core = require('@engramprotocol/core')
 type Router = typeof import('../src/application/task-router.js')
 type Ledger = typeof import('../src/session-ledger.js')['SessionLedger']
 
-const ask = (q: string) => `### Handoff\nResult: built it\nQuestions:\n- [lasse] ${q}`
+const ask = (q: string) => `### Handoff\nResult: built it\nQuestions:\n- [lara] ${q}`
 
 describe('the router on a real brain', () => {
   let router: Router
@@ -48,7 +48,7 @@ describe('the router on a real brain', () => {
     const ledger = new SessionLedger()
     for (const s of ['s1', 's2']) ledger.recordSpawn(s, null, 'bp-eml', 'claude', false, task.id)
     const logs: string[] = []
-    const r = router.createTaskRouter({ ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, owner: 'lasse', bringsBack, log: (l) => logs.push(l) })
+    const r = router.createTaskRouter({ ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, owner: 'lara', bringsBack, log: (l) => logs.push(l) })
     const props = () => eml.engrams.getRaw(task.id).properties as Record<string, any>
     return { eml, run, task, r, props, logs, ledger, brain, interleave: (fn: () => void) => { before = fn } }
   }
@@ -91,7 +91,7 @@ describe('the router on a real brain', () => {
         steps: opts.steps ?? null,
       }))
       if (opts.schedule) w.run('task.track', { id: w.task.id, schedule: opts.schedule })
-      const contexts = createTurnContexts({ ledger: w.ledger, spaces: { resolve: () => ({ id: 'x', shared: false, agent: 'atlas' }) as never }, brain: () => w.brain, owner: 'lasse', stepsOf: () => opts.steps ?? null })
+      const contexts = createTurnContexts({ ledger: w.ledger, spaces: { resolve: () => ({ id: 'x', shared: false, agent: 'atlas' }) as never }, brain: () => w.brain, owner: 'lara', stepsOf: () => opts.steps ?? null })
       const wake = createTurnWake({ where: () => ({ taskId: w.task.id, brain: w.brain, agent: 'atlas', spaceId: null }), zone: () => 'UTC', log: () => {} } as never)
       let ctx: never
       const recorded = await recordEndTurn({
@@ -141,7 +141,7 @@ describe('the router on a real brain', () => {
 
   it('a write that came in between is not lost: the stale rev is refused and the router redoes its change', async () => {
     const w = world()
-    w.interleave(() => w.run('task.track', { id: w.task.id, waits: [{ id: 'other', who: 'lasse', kind: 'review', why: 'Review: x', session_id: 'other' }] }))
+    w.interleave(() => w.run('task.track', { id: w.task.id, waits: [{ id: 'other', who: 'lara', kind: 'review', why: 'Review: x', session_id: 'other' }] }))
     await w.r.turnEnded('s1', ask('First?'))
     expect(w.props().waits.map((x: any) => x.id)).toEqual(['other', 's1'])
     // v0.23: the question ranks above the review written in between

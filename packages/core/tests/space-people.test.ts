@@ -56,12 +56,12 @@ describe('boot — the shared-space block', () => {
 
   it('lists each member with its agents, the session\'s own agent marked (you) — also before it wrote — and a handle not readable yet', () => {
     eml.apply({ name: 'engram.create', input: validNote({ title: 'by-juno' }) }, eml.env({ handle: 'tester', agent: 'juno' }))
-    const members = [{ handle: 'dominik', self: true }, { handle: 'tester', self: false }, { handle: 'lasse', self: false }, { handle: null, self: false }]
+    const members = [{ handle: 'dominik', self: true }, { handle: 'tester', self: false }, { handle: 'lara', self: false }, { handle: null, self: false }]
     const { markdown } = boot(eml, 'motti', { part: 'system', members, systemRules: [{ category: 'security', text: 'one' }] as never })
     expect(markdown).toBe(block([
       '- dominik · agents: motti (you)',
       '- tester · agents: juno',
-      '- lasse',
+      '- lara',
       '- (handle not readable yet)',
     ]) + '\n\n## EML System Rules (managed by engramprotocol)\n- [security] one')
   })

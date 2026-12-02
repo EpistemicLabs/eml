@@ -50,7 +50,7 @@ function world(tasks: Task[], opts: { snoozes?: Array<{ key: string; until: stri
   const deps: TaskStateMigrationDeps = {
     space: (id) => (id === 'main' ? ({ id: 'main', name: 'Main', main: true } as never) : undefined),
     brain: () => brain,
-    viewer: 'lasse',
+    viewer: 'lara',
     snoozes: () => snoozes,
     setSnoozes: (next) => { snoozes = next },
     heldWaitsFile,
@@ -61,13 +61,13 @@ function world(tasks: Task[], opts: { snoozes?: Array<{ key: string; until: stri
   return { migration: createTaskStateMigration(deps), brain, posts, notes, byId, snoozes: () => snoozes, heldWaitsFile }
 }
 
-const waits = [{ id: 's1', who: 'lasse', kind: 'question', why: 'Which?', since: '2026-11-23T09:00:00.000Z' }]
+const waits = [{ id: 's1', who: 'lara', kind: 'question', why: 'Which?', since: '2026-11-23T09:00:00.000Z' }]
 
 describe('the task state migration run', () => {
   it('leaves its marker before it writes a task; a second run gives no start request, so a task it gave a checkpoint never starts', async () => {
     const w = world([
-      { id: 'legacy', status: 'planned', title: 'legacy', properties: { assignee_ids: ['lasse'], delegate: 'atlas', checkpoint: 'after' } },
-      { id: 'unasked', status: 'planned', title: 'unasked', properties: { assignee_ids: ['lasse'], delegate: 'motti' } },
+      { id: 'legacy', status: 'planned', title: 'legacy', properties: { assignee_ids: ['lara'], delegate: 'atlas', checkpoint: 'after' } },
+      { id: 'unasked', status: 'planned', title: 'unasked', properties: { assignee_ids: ['lara'], delegate: 'motti' } },
     ])
     const first = await w.migration.run('main')
     expect(first).toMatchObject({ ok: true, written: 2 })
@@ -85,8 +85,8 @@ describe('the task state migration run', () => {
 
   it('the dry run writes nothing; the run writes one track call per change with its journal line', async () => {
     const w = world([
-      { id: 'd', status: 'planned', title: 'd', properties: { assignee_ids: ['lasse'], delegate: 'atlas' } },
-      { id: 'b', status: 'active', title: 'b', properties: { assignee_ids: ['lasse'], blockers: ['vendor'] } },
+      { id: 'd', status: 'planned', title: 'd', properties: { assignee_ids: ['lara'], delegate: 'atlas' } },
+      { id: 'b', status: 'active', title: 'b', properties: { assignee_ids: ['lara'], blockers: ['vendor'] } },
       { id: 'plain', status: 'active', title: 'plain', properties: {} },
     ])
     const dry = await w.migration.dryRun('main')
@@ -147,7 +147,7 @@ describe('the task state migration run', () => {
 
   it('lists the tasks of held-waits.json in the dry run', async () => {
     const w = world([])
-    writeFileSync(w.heldWaitsFile, JSON.stringify({ t1: [{ who: 'lasse' }], t2: [] }))
+    writeFileSync(w.heldWaitsFile, JSON.stringify({ t1: [{ who: 'lara' }], t2: [] }))
     const dry = await w.migration.dryRun('main')
     expect(dry.ok && dry.plan.elsewhere.heldWaits).toEqual([{ taskId: 't1', count: 1 }])
   })

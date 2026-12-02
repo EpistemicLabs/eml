@@ -3,25 +3,25 @@ import { firesHere, firingOf, ownerOf, ownersFor, projectScope, runsHere } from 
 
 describe('who owns a task', () => {
   it('is the first assignee, else the author', () => {
-    expect(ownerOf({ properties: { assignee_ids: ['dominik', 'lasse'] }, ingested_by: 'lasse' })).toBe('dominik')
-    expect(ownerOf({ properties: { assignee_ids: [] }, ingested_by: 'lasse' })).toBe('lasse')
-    expect(ownerOf({ properties: null, ingested_by: 'lasse' })).toBe('lasse')
+    expect(ownerOf({ properties: { assignee_ids: ['dominik', 'lara'] }, ingested_by: 'lara' })).toBe('dominik')
+    expect(ownerOf({ properties: { assignee_ids: [] }, ingested_by: 'lara' })).toBe('lara')
+    expect(ownerOf({ properties: null, ingested_by: 'lara' })).toBe('lara')
     expect(ownerOf({})).toBeNull()
   })
 
   it('runs every task here in a local space, only the member\'s own in a shared or unconfirmed one', () => {
-    const theirs = { properties: { assignee_ids: ['dominik'] }, ingested_by: 'lasse' }
-    const mine = { ingested_by: 'lasse' }
+    const theirs = { properties: { assignee_ids: ['dominik'] }, ingested_by: 'lara' }
+    const mine = { ingested_by: 'lara' }
     const nobodys = {}
-    expect([theirs, mine, nobodys].map((t) => runsHere(false, t, 'lasse'))).toEqual([true, true, true])
-    expect([theirs, mine, nobodys].map((t) => runsHere(true, t, 'lasse'))).toEqual([false, true, false])
-    expect([theirs, mine, nobodys].map((t) => runsHere(null, t, 'lasse'))).toEqual([false, true, false])
+    expect([theirs, mine, nobodys].map((t) => runsHere(false, t, 'lara'))).toEqual([true, true, true])
+    expect([theirs, mine, nobodys].map((t) => runsHere(true, t, 'lara'))).toEqual([false, true, false])
+    expect([theirs, mine, nobodys].map((t) => runsHere(null, t, 'lara'))).toEqual([false, true, false])
   })
 
   it('a task the cockpit makes takes the owners of the task it comes from, else the member', () => {
-    expect(ownersFor({ properties: { assignee_ids: ['dominik', 'lasse'] } }, 'lasse')).toEqual(['dominik', 'lasse'])
-    expect(ownersFor({ properties: { assignee_ids: [] }, ingested_by: 'dominik' }, 'lasse')).toEqual(['lasse'])
-    expect(ownersFor(null, 'lasse')).toEqual(['lasse'])
+    expect(ownersFor({ properties: { assignee_ids: ['dominik', 'lara'] } }, 'lara')).toEqual(['dominik', 'lara'])
+    expect(ownersFor({ properties: { assignee_ids: [] }, ingested_by: 'dominik' }, 'lara')).toEqual(['lara'])
+    expect(ownersFor(null, 'lara')).toEqual(['lara'])
   })
 
   it('goes into a project scope only', () => {

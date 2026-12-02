@@ -7,6 +7,8 @@ updates:
   # pnpm-workspace.yaml and updates pnpm-lock.yaml.
   - package-ecosystem: npm
     directory: /
+    # Development happens on alpha; main only takes stable releases.
+    target-branch: alpha
     schedule:
       interval: weekly
     groups:
@@ -21,6 +23,7 @@ updates:
   # The workflows pin actions to commit SHAs; this keeps the pins current.
   - package-ecosystem: github-actions
     directory: /
+    target-branch: alpha
     schedule:
       interval: weekly
     groups:

@@ -60,7 +60,7 @@ describe('task runner', () => {
     const started: Array<{ id: string; projectId: string; checkpoint: string }> = []
     const logs: string[] = []
     const runner = mod.createTaskRunner({ stepQuestions: { check: async () => {} },
-      spaces: { list: () => [space as never] }, brain: () => brain, me: 'lasse', log: (l) => logs.push(l), busy, ...more,
+      spaces: { list: () => [space as never] }, brain: () => brain, me: 'lara', log: (l) => logs.push(l), busy, ...more,
       start: (_space, step) => { const problem = start(step); if (!problem) started.push(step); return problem },
     })
     await runner.tick()
@@ -71,7 +71,7 @@ describe('task runner', () => {
     const order: string[] = []
     let fails = false
     const runner = mod.createTaskRunner({ stepQuestions: { check: async () => { order.push('questions') } },
-      spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brainOf([]), me: 'lasse', log: () => {}, start: () => null,
+      spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brainOf([]), me: 'lara', log: () => {}, start: () => null,
       handBacks: { check: async () => { order.push('closes'); if (fails) throw new Error('down') }, tick: async () => { order.push('deliver') } },
       stepsDone: { check: async () => { order.push('asked') } },
     })
@@ -86,7 +86,7 @@ describe('task runner', () => {
     const checked: string[] = []
     const brain = brainOf([])
     const runner = mod.createTaskRunner({ stepQuestions: { check: async () => {} },
-      spaces: { list: () => [{ id: 'a', shared: false, name: 'A' }, { id: 'b', shared: true, name: 'B' }] as never }, brain: () => brain, me: 'lasse', log: () => {},
+      spaces: { list: () => [{ id: 'a', shared: false, name: 'A' }, { id: 'b', shared: true, name: 'B' }] as never }, brain: () => brain, me: 'lara', log: () => {},
       start: () => null, stepsDone: { check: async (space) => { checked.push(space.id) } },
     })
     await runner.tick()
@@ -198,7 +198,7 @@ describe('task runner', () => {
       { id: 'parked', status: 'planned' },
       { id: 'a', status: 'active', parent: 'plan', checkpoint: 'none', delegate: 'atlas' },
       { id: 'waits', status: 'planned', parent: 'plan', checkpoint: 'none', depends_on: ['a'], delegate: 'atlas' },
-      { id: 'mine', status: 'planned', parent: 'plan', checkpoint: 'none', assignee_ids: ['lasse'] },
+      { id: 'mine', status: 'planned', parent: 'plan', checkpoint: 'none', assignee_ids: ['lara'] },
       { id: 'plain', status: 'planned', parent: 'plan', delegate: 'atlas' },
       { id: 'idle', status: 'planned', parent: 'parked', checkpoint: 'none', delegate: 'atlas' },
     ])
@@ -207,8 +207,8 @@ describe('task runner', () => {
 
   it('starts a delegated task whose owner is a person, but not while someone is waited on, its hand-over can be undone, or its schedule will start it', async () => {
     const { started } = await run([
-      { id: 'owned', status: 'planned', checkpoint: 'after', assignee_ids: ['lasse'], delegate: 'atlas' },
-      { id: 'asked', status: 'planned', checkpoint: 'after', delegate: 'atlas', waiting_on: { who: 'lasse', kind: 'question' } },
+      { id: 'owned', status: 'planned', checkpoint: 'after', assignee_ids: ['lara'], delegate: 'atlas' },
+      { id: 'asked', status: 'planned', checkpoint: 'after', delegate: 'atlas', waiting_on: { who: 'lara', kind: 'question' } },
       { id: 'held', status: 'planned', checkpoint: 'after', delegate: 'atlas' },
       { id: 'at-nine', status: 'planned', checkpoint: 'after', delegate: 'atlas', schedule: DAILY },
       { id: 'paused', status: 'planned', checkpoint: 'after', delegate: 'atlas', schedule: { ...DAILY, paused: true } },
@@ -254,7 +254,7 @@ describe('task runner', () => {
       { id: 'running-2', status: 'active', checkpoint: 'after', delegate: 'atlas' },
       { id: 'running-3', status: 'active', checkpoint: 'after', delegate: 'atlas' },
       { id: 'running-4', status: 'active', checkpoint: 'after', delegate: 'atlas' },
-      { id: 'mine', status: 'planned', checkpoint: 'after', assignee_ids: ['lasse'] },
+      { id: 'mine', status: 'planned', checkpoint: 'after', assignee_ids: ['lara'] },
       { id: 'plain', status: 'planned', delegate: 'atlas' },
       { id: 'taken', status: 'planned', checkpoint: 'after', delegate: 'atlas' },
       { id: 'free-1', status: 'planned', checkpoint: 'after', delegate: 'atlas' },
@@ -296,14 +296,14 @@ describe('task runner', () => {
   })
 
   describe('slots: only a task this cockpit runs with a session working on it holds one', () => {
-    const active = (id: string, extra: Partial<T> = {}): T => ({ id, status: 'active', checkpoint: 'after', delegate: 'atlas', assignee_ids: ['lasse'], ...extra })
+    const active = (id: string, extra: Partial<T> = {}): T => ({ id, status: 'active', checkpoint: 'after', delegate: 'atlas', assignee_ids: ['lara'], ...extra })
 
     it('frees the slot of an own task that waits on its owner\'s answer or review', async () => {
       const { started } = await run([
-        active('asked', { waiting_on: { who: 'lasse', kind: 'question' } }),
-        active('review', { waiting_on: { who: 'lasse', kind: 'review' } }),
+        active('asked', { waiting_on: { who: 'lara', kind: 'question' } }),
+        active('review', { waiting_on: { who: 'lara', kind: 'review' } }),
         active('w-1'), active('w-2'), active('w-3'),
-        { id: 'free', status: 'planned', checkpoint: 'after', delegate: 'atlas', assignee_ids: ['lasse'] },
+        { id: 'free', status: 'planned', checkpoint: 'after', delegate: 'atlas', assignee_ids: ['lara'] },
       ], undefined, () => null, () => false, { working: (id) => id.startsWith('w-') })
       expect(started.map((s) => s.id)).toEqual(['free'])
     })
@@ -312,9 +312,9 @@ describe('task runner', () => {
       const theirs = (id: string): T => ({ id, status: 'active', checkpoint: 'after', delegate: 'motti', assignee_ids: ['dominik'] })
       const now = new Date().toISOString()
       const { started } = await run([
-        active('now-plan', { waiting_on: { who: 'lasse', kind: 'question' } }),
+        active('now-plan', { waiting_on: { who: 'lara', kind: 'question' } }),
         theirs('grok'), theirs('audit'), theirs('t1'), theirs('dupes'),
-        { id: 'follow-up', status: 'planned', checkpoint: 'after', delegate: 'atlas', assignee_ids: ['lasse'] },
+        { id: 'follow-up', status: 'planned', checkpoint: 'after', delegate: 'atlas', assignee_ids: ['lara'] },
       ], { shared: true, name: 'EML' }, () => null, () => false, { working: (id) => id === 'grok' },
       [{ id: 'run-grok', task_id: 'grok', member: 'dominik', state: 'running', started_at: '2026-01-01T00:00:00.000Z', last_activity_at: now }])
       expect(started.map((s) => s.id)).toEqual(['follow-up'])
@@ -322,7 +322,7 @@ describe('task runner', () => {
 
     it('counts own tasks with a working session, and lets "Run now" on an active task start below the cap', async () => {
       const working = ['w-1', 'w-2', 'w-3', 'w-4', 'w-5'].map((id) => active(id))
-      const queued: T = { id: 'queued', status: 'planned', checkpoint: 'after', delegate: 'atlas', assignee_ids: ['lasse'] }
+      const queued: T = { id: 'queued', status: 'planned', checkpoint: 'after', delegate: 'atlas', assignee_ids: ['lara'] }
       expect((await run([...working, queued], undefined, () => null, () => false, { working: (id) => id.startsWith('w-') })).started).toEqual([])
       // Run Atlas now on an active task: a new request; four working tasks leave a slot.
       const rerun = active('rerun', { delegation: { agent: 'atlas', checkpoint: 'after', requested_at: '2026-06-01T00:00:00.000Z' } })
@@ -335,13 +335,13 @@ describe('task runner', () => {
       try {
         const list: T[] = [
           active('w-1'), active('w-2'), active('w-3'), active('w-4'),
-          { id: 'first', status: 'planned', checkpoint: 'after', delegate: 'atlas', assignee_ids: ['lasse'] },
-          { id: 'second', status: 'planned', checkpoint: 'after', delegate: 'atlas', assignee_ids: ['lasse'] },
+          { id: 'first', status: 'planned', checkpoint: 'after', delegate: 'atlas', assignee_ids: ['lara'] },
+          { id: 'second', status: 'planned', checkpoint: 'after', delegate: 'atlas', assignee_ids: ['lara'] },
         ]
         const brain = brainOf(list)
         const started: string[] = []
         const runner = mod.createTaskRunner({ stepQuestions: { check: async () => {} },
-          spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brain, me: 'lasse', log: () => {},
+          spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brain, me: 'lara', log: () => {},
           working: (id) => id.startsWith('w-'),
           start: (_space, step) => { started.push(step.id); return null },
         })
@@ -362,9 +362,9 @@ describe('task runner', () => {
   it('in a shared or unconfirmed space starts only the steps this member owns: first assignee, else author', async () => {
     const list = (): T[] => [
       { id: 'plan', status: 'active', author: 'dominik' },
-      { id: 'assigned', status: 'planned', parent: 'plan', checkpoint: 'none', delegate: 'atlas', assignee_ids: ['lasse'], author: 'dominik' },
-      { id: 'authored', status: 'planned', checkpoint: 'after', delegate: 'atlas', author: 'lasse' },
-      { id: 'theirs', status: 'planned', parent: 'plan', checkpoint: 'none', delegate: 'atlas', assignee_ids: ['dominik'], author: 'lasse' },
+      { id: 'assigned', status: 'planned', parent: 'plan', checkpoint: 'none', delegate: 'atlas', assignee_ids: ['lara'], author: 'dominik' },
+      { id: 'authored', status: 'planned', checkpoint: 'after', delegate: 'atlas', author: 'lara' },
+      { id: 'theirs', status: 'planned', parent: 'plan', checkpoint: 'none', delegate: 'atlas', assignee_ids: ['dominik'], author: 'lara' },
       { id: 'their-own', status: 'planned', checkpoint: 'after', delegate: 'atlas', author: 'dominik' },
     ]
     for (const shared of [true, null]) {
@@ -396,7 +396,7 @@ describe('task runner', () => {
     // How a turn ends is in the session's start context: the prompt names no tool and no block.
     expect(mod.stepPrompt(step, 'before')).toContain('Ask the user for the go and stop.')
     expect(mod.stepPrompt(step, 'after')).toContain('Checkpoint after: do the step, then hand the result over for review (an ask for the owner, kind review).')
-    for (const c of ['before', 'after', 'none']) expect(mod.stepPrompt(step, c)).not.toMatch(/handoff|session_status|\[lasse\]|schedule tool/i)
+    for (const c of ['before', 'after', 'none']) expect(mod.stepPrompt(step, c)).not.toMatch(/handoff|session_status|\[lara\]|schedule tool/i)
     // A job's run never closes its task: the job's prompt does not ask for it.
     expect(mod.stepPrompt({ ...step, ofJob: true }, 'none')).toContain('to the end on your own')
     expect(mod.stepPrompt({ ...step, ofJob: true }, 'none')).not.toMatch(/close it|Closing means/)
@@ -419,7 +419,7 @@ describe('the delegation request (v0.23)', () => {
   beforeAll(async () => { mod = await import('../src/application/task-runner.js') })
   const REQUESTED = '2026-11-24T10:00:00.000Z'
   const runnerOf = (brain: ReturnType<typeof brainOf>, started: string[]) => mod.createTaskRunner({ stepQuestions: { check: async () => {} },
-    spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brain, me: 'lasse', log: () => {},
+    spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brain, me: 'lara', log: () => {},
     start: (_space, step) => { started.push(step.id); return null },
   })
 
@@ -437,8 +437,8 @@ describe('the delegation request (v0.23)', () => {
   it('a run that started after the request has handled it; one from before has not', async () => {
     const task = (id: string): T => ({ id, status: 'active', delegate: 'atlas', checkpoint: 'after', delegation: { agent: 'atlas', checkpoint: 'after', requested_at: REQUESTED } })
     const brain = brainOf([task('handled'), task('open')], [
-      { id: 'r1', task_id: 'handled', member: 'lasse', state: 'ended', started_at: '2026-11-24T10:00:05.000Z' },
-      { id: 'r2', task_id: 'open', member: 'lasse', state: 'ended', started_at: '2026-11-24T09:59:00.000Z' },
+      { id: 'r1', task_id: 'handled', member: 'lara', state: 'ended', started_at: '2026-11-24T10:00:05.000Z' },
+      { id: 'r2', task_id: 'open', member: 'lara', state: 'ended', started_at: '2026-11-24T09:59:00.000Z' },
     ])
     const started: string[] = []
     await runnerOf(brain, started).tick()
@@ -484,7 +484,7 @@ describe('the owner\'s own session and Delegate now (B3)', () => {
   it('reproduced: Delegate now on an active task while the owner\'s idle session on it is open starts the delegate', async () => {
     const { createTaskCommands, TaskCommandStore, UNDO_WINDOW_MS } = await import('../src/application/task-commands.js')
     const { SessionLedger } = await import('../src/session-ledger.js')
-    const list: T[] = [{ id: 'own-task', status: 'active', assignee_ids: ['lasse'], goal: 'Done' }]
+    const list: T[] = [{ id: 'own-task', status: 'active', assignee_ids: ['lara'], goal: 'Done' }]
     const brain = brainOf(list)
     // The owner's own session on the task, open and idle, from before the hand-over.
     const ledger = new SessionLedger()
@@ -509,7 +509,7 @@ describe('the owner\'s own session and Delegate now (B3)', () => {
     const started: string[] = []
     const { createTaskRunner } = await import('../src/application/task-runner.js')
     const runner = createTaskRunner({ stepQuestions: { check: async () => {} },
-      spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brain, me: 'lasse', log: () => {},
+      spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brain, me: 'lara', log: () => {},
       // As index.ts wires it.
       busy: (id) => busy.sessionsBlockRunner(ledger.list().filter((e) => e.taskId === id).map((e) => ({ createdAt: e.createdAt, archived: Boolean(e.archivedAt), working: false })), commands.delegatedAt(id), false),
       held: (id) => commands.held(id) || commands.together(id),
@@ -528,7 +528,7 @@ describe('the sign-in check before a start', () => {
     const started: Array<{ id: string }> = []
     const logs: string[] = []
     const runner = mod.createTaskRunner({ stepQuestions: { check: async () => {} },
-      spaces: { list: () => [{ shared: false, name: 'A', id: 'space-a' } as never] }, brain: () => brain, me: 'lasse', log: (l) => logs.push(l),
+      spaces: { list: () => [{ shared: false, name: 'A', id: 'space-a' } as never] }, brain: () => brain, me: 'lara', log: (l) => logs.push(l),
       signIn: signIn as never,
       start: (_space, step) => { started.push(step); return null },
     })

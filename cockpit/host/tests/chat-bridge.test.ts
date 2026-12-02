@@ -994,7 +994,7 @@ describe('ChatBridge', () => {
   })
 
   describe('end_turn', () => {
-    const ctx = { owner: 'lasse', agent: 'atlas', members: ['lasse', 'dominik', 'atlas', 'motti'] }
+    const ctx = { owner: 'lara', agent: 'atlas', members: ['lara', 'dominik', 'atlas', 'motti'] }
     const started = (opts: Parameters<typeof setup>[0] = {}) => {
       const made = setup({ turnContext: async () => ({ ctx, task: { id: 't1', name: 'Refund', open: true } }), ...opts })
       made.bridge.startWorker({ id: 's1', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })
@@ -1146,7 +1146,7 @@ describe('ChatBridge', () => {
       const { worker, runtime } = started()
       runtime.emit({ kind: 'text', blockId: 'b1', text: 'The files are fine.' })
       runtime.emit({ kind: 'tool_call', toolId: 'c2', name: 'mcp__cockpit__end_turn', toolKind: 'other', title: 'end_turn', input: {} })
-      await worker.endTurn({ result: 'Read them', next: { who: 'lasse', what: 'read it' } })
+      await worker.endTurn({ result: 'Read them', next: { who: 'lara', what: 'read it' } })
       expect(await worker.onTurnEnding()).toBe(reminder(['reply']))
       expect(await worker.onTurnEnding()).toBeNull()
     })
@@ -1154,7 +1154,7 @@ describe('ChatBridge', () => {
     it('takes the reply written after the call', async () => {
       const { worker, runtime } = started()
       runtime.emit({ kind: 'tool_call', toolId: 'c2', name: 'mcp__cockpit__end_turn', toolKind: 'other', title: 'end_turn', input: {} })
-      await worker.endTurn({ result: 'Checked the files', next: { who: 'lasse', what: 'read it' } })
+      await worker.endTurn({ result: 'Checked the files', next: { who: 'lara', what: 'read it' } })
       runtime.emit({ kind: 'text', blockId: 'b1', text: 'The files are fine.' })
       // Work after the reply (a note to the brain) does not take it back.
       runtime.emit({ kind: 'tool_call', toolId: 'c3', name: 'mcp__eml_brain__eml_log', toolKind: 'other', title: 'eml_log', input: {} })
@@ -1166,7 +1166,7 @@ describe('ChatBridge', () => {
       await worker.endTurn({ result: 'Half way' })
       runtime.emit({ kind: 'text', blockId: 'b1', text: 'One more call.' })
       runtime.emit({ kind: 'tool_call', toolId: 'c2', name: 'mcp__cockpit__end_turn', toolKind: 'other', title: 'end_turn', input: {} })
-      await worker.endTurn({ result: 'Half way', next: { who: 'lasse', what: 'read it' } })
+      await worker.endTurn({ result: 'Half way', next: { who: 'lara', what: 'read it' } })
       expect(await worker.onTurnEnding()).toBe(reminder(['reply']))
     })
 
@@ -1212,7 +1212,7 @@ describe('ChatBridge', () => {
     it('passes the call and the reminder on with the turn\'s end, and starts the next turn clean', async () => {
       const ends: Array<[string, unknown]> = []
       const { worker, runtime, bridge } = started({ turnDone: (_id, text, turn) => ends.push([text, turn]) })
-      const call = { result: 'Draft ready', next: { who: 'lasse', what: 'read it' } }
+      const call = { result: 'Draft ready', next: { who: 'lara', what: 'read it' } }
       expect(await worker.onTurnEnding()).toBe(reminder(['call']))
       await worker.endTurn(call)
       runtime.emit({ kind: 'text', blockId: 'b1', text: 'The draft is ready.' })
@@ -2484,7 +2484,7 @@ describe('ChatBridge with a Codex session in the chat', () => {
     await settle()
     expect(server.turnTexts()[1].join('\n')).toContain(reminder(['call'], { tool: { mcpServer: 'cockpit' } }))
     // The call arrives over the endpoint while the turn runs: the bridge keeps it on the worker's entry.
-    const ctx = { owner: 'lasse', agent: 'atlas', members: [] }
+    const ctx = { owner: 'lara', agent: 'atlas', members: [] }
     const call: EndTurn = { result: 'Done, the notes are in the brain.' }
     expect(bridge.said('s1', { call, ctx, derived: deriveTurn(call, ctx) })).toBe(true)
     expect(ledgerEntries.get('s1')).toMatchObject({ attention: { kind: 'done' } })

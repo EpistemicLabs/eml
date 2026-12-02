@@ -39,9 +39,9 @@ describe('hygieneCheck()', () => {
 
   it('task-without-owner-or-project: finds open tasks without a person as owner or outside a project, not closed or complete ones', () => {
     const none = writes(eml).store({ type: 'task', scope: 'project.demo', title: 'no-owner', content: 'Nobody owns it.' })
-    const global = writes(eml).store({ type: 'task', scope: 'global', title: 'no-project', content: 'Lost.', properties: { assignee_ids: ['lasse'] } })
+    const global = writes(eml).store({ type: 'task', scope: 'global', title: 'no-project', content: 'Lost.', properties: { assignee_ids: ['lara'] } })
     const agentOwned = writes(eml).store({ type: 'task', scope: 'project.demo', title: 'agent-owned', content: 'Mine.', properties: { assignee_ids: ['assistant'] } })
-    writes(eml).store({ type: 'task', scope: 'project.demo', title: 'complete', content: 'All set.', properties: { assignee_ids: ['lasse', 'assistant'] } })
+    writes(eml).store({ type: 'task', scope: 'project.demo', title: 'complete', content: 'All set.', properties: { assignee_ids: ['lara', 'assistant'] } })
     const closed = writes(eml).store({ type: 'task', scope: 'global', title: 'old-lost', content: 'Old.' })
     writes(eml).trackTask(closed.id, { status: 'resolved', outcome: 'done', text: 'closed' })
     const c = check('task-without-owner-or-project')

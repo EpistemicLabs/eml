@@ -2,19 +2,19 @@ import { describe, it, expect } from 'vitest'
 import { coverageOf, isHeldReview, isImportant, placeOf, turnOf, urgencyOf, waitKind, type LiveFacts, type TaskFacts } from '../src/domain/task-turn.js'
 
 const NOW = Date.parse('2026-11-19T10:00:00Z')
-const task = (patch: Partial<TaskFacts> = {}): TaskFacts => ({ status: 'active', owner: 'lasse', parentActive: null, ...patch })
+const task = (patch: Partial<TaskFacts> = {}): TaskFacts => ({ status: 'active', owner: 'lara', parentActive: null, ...patch })
 const live = (patch: Partial<LiveFacts> = {}): LiveFacts => ({ working: false, sessions: 0, nextRunAt: null, ...patch })
-const turn = (t: Partial<TaskFacts> = {}, l: Partial<LiveFacts> = {}) => turnOf(task(t), live(l), 'lasse', NOW)
+const turn = (t: Partial<TaskFacts> = {}, l: Partial<LiveFacts> = {}) => turnOf(task(t), live(l), 'lara', NOW)
 
 describe('whose turn a task is', () => {
   it.each([
-    ['an agent asked the owner', { waitingOn: { who: 'lasse', kind: 'question', why: 'Count the 07.11. booking?' } }, {}, { turn: 'needs_you', group: 'asked' }],
-    ['a step waits for the owner\'s go', { delegate: 'atlas', checkpoint: 'before', waitingOn: { who: 'lasse', kind: 'go' } }, {}, { turn: 'needs_you', group: 'asked' }],
-    ['a run failed', { delegate: 'atlas', waitingOn: { who: 'lasse', kind: 'stopped' } }, {}, { turn: 'needs_you', group: 'failed', reason: 'stopped' }],
+    ['an agent asked the owner', { waitingOn: { who: 'lara', kind: 'question', why: 'Count the 07.11. booking?' } }, {}, { turn: 'needs_you', group: 'asked' }],
+    ['a step waits for the owner\'s go', { delegate: 'atlas', checkpoint: 'before', waitingOn: { who: 'lara', kind: 'go' } }, {}, { turn: 'needs_you', group: 'asked' }],
+    ['a run failed', { delegate: 'atlas', waitingOn: { who: 'lara', kind: 'stopped' } }, {}, { turn: 'needs_you', group: 'failed', reason: 'stopped' }],
     ['a routine repeats', { delegate: 'atlas', checkpoint: 'after' }, { nextRunAt: '2026-11-20T09:00:00Z', schedule: { crons: ['0 9 * * 1'] } }, { turn: 'agent_scheduled', group: 'routine' }],
     ['a mission checks back until its goal', { delegate: 'atlas', checkpoint: 'after' }, { nextRunAt: '2026-11-20T09:00:00Z', schedule: { at: '2026-11-20T09:00:00Z', by_session: 's1' } }, { turn: 'agent_scheduled', group: 'mission' }],
     ['it starts later', { delegate: 'atlas', checkpoint: 'after' }, { nextRunAt: '2026-11-20T09:00:00Z', schedule: { at: '2026-11-20T09:00:00Z' } }, { turn: 'agent_scheduled', group: 'at_time' }],
-    ['an agent finished with checkpoint after', { delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'lasse', kind: 'review' } }, {}, { turn: 'review' }],
+    ['an agent finished with checkpoint after', { delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'lara', kind: 'review' } }, {}, { turn: 'review' }],
     ['a session works on it', { delegate: 'atlas', checkpoint: 'after' }, { working: true, sessions: 1 }, { turn: 'agent_working' }],
     ['a delegated task in progress with its session open but idle: the owner\'s move', { delegate: 'atlas', checkpoint: 'after' }, { sessions: 1 }, { turn: 'needs_you', group: 'nobody', reason: 'idle' }],
     ['someone else\'s delegated task in progress with an idle session here', { delegate: 'atlas', checkpoint: 'after', owner: 'dominik' }, { sessions: 1 }, { turn: 'waiting_on_others' }],
@@ -23,10 +23,10 @@ describe('whose turn a task is', () => {
     ['someone else\'s delegated task in progress with no session here (B1)', { delegate: 'atlas', checkpoint: 'after', owner: 'dominik' }, {}, { turn: 'waiting_on_others' }],
     ['an unowned delegated task in progress that nothing runs', { delegate: 'atlas', checkpoint: 'after', owner: undefined }, {}, { turn: 'needs_you', group: 'nobody', reason: 'stopped' }],
     ['a customer has to answer', { delegate: 'atlas', waitingOn: { who: 'kim@acme', kind: 'outside' } }, {}, { turn: 'waiting_on_others' }],
-    ['someone outside has to answer, the owner keeps an eye on it', { waitingOn: { who: 'lasse', kind: 'outside', why: 'Waiting for the supplier' } }, {}, { turn: 'waiting_on_others' }],
-    ['someone outside has to answer and a job checks back', { delegate: 'atlas', checkpoint: 'before', waitingOn: { who: 'lasse', kind: 'outside', why: 'Waiting for the supplier' } }, { nextRunAt: '2026-11-26T02:00:00Z', schedule: { crons: ['0 2 * * *'] } }, { turn: 'agent_scheduled', group: 'routine' }],
+    ['someone outside has to answer, the owner keeps an eye on it', { waitingOn: { who: 'lara', kind: 'outside', why: 'Waiting for the supplier' } }, {}, { turn: 'waiting_on_others' }],
+    ['someone outside has to answer and a job checks back', { delegate: 'atlas', checkpoint: 'before', waitingOn: { who: 'lara', kind: 'outside', why: 'Waiting for the supplier' } }, { nextRunAt: '2026-11-26T02:00:00Z', schedule: { crons: ['0 2 * * *'] } }, { turn: 'agent_scheduled', group: 'routine' }],
     ['a customer has to answer and a mission checks back', { delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'kim@acme', kind: 'outside' } }, { nextRunAt: '2026-11-26T02:00:00Z', schedule: { at: '2026-11-26T02:00:00Z', by_session: 's1' } }, { turn: 'agent_scheduled', group: 'mission' }],
-    ['someone outside has to answer, delegated, nothing checks back', { delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'lasse', kind: 'outside' } }, {}, { turn: 'waiting_on_others' }],
+    ['someone outside has to answer, delegated, nothing checks back', { delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'lara', kind: 'outside' } }, {}, { turn: 'waiting_on_others' }],
     ['a member has to answer and a job checks back', { delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'dominik', kind: 'question' } }, { nextRunAt: '2026-11-26T02:00:00Z' }, { turn: 'waiting_on_others' }],
     ['a job starts the delegate at a time', { delegate: 'atlas', checkpoint: 'after' }, { nextRunAt: '2026-11-20T09:00:00Z' }, { turn: 'agent_scheduled', group: 'at_time' }],
     ['the runner will start it', { delegate: 'atlas', checkpoint: 'after', status: 'planned', requested: true }, {}, { turn: 'agent_scheduled', group: 'runner' }],
@@ -56,23 +56,23 @@ describe('whose turn a task is', () => {
     it('waits on its steps when every open step is covered and nothing waits on the owner', () => {
       expect(turn({ delegate: 'atlas', checkpoint: 'after', steps: covered })).toEqual({ turn: 'agent_scheduled', group: 'steps' })
       expect(turn({ steps: covered })).toEqual({ turn: 'agent_scheduled', group: 'steps' })
-      expect(coverageOf(task({ steps: covered }), live(), 'lasse', NOW)).toEqual({ ok: true, how: 'steps' })
+      expect(coverageOf(task({ steps: covered }), live(), 'lara', NOW)).toEqual({ ok: true, how: 'steps' })
     })
     it('holds back a review asked while steps are open, covered or not', () => {
-      const review = { who: 'lasse', kind: 'review', why: 'Review: done' }
+      const review = { who: 'lara', kind: 'review', why: 'Review: done' }
       expect(turn({ delegate: 'atlas', checkpoint: 'after', waitingOn: review, steps: covered })).toEqual({ turn: 'agent_scheduled', group: 'steps' })
       expect(turn({ delegate: 'atlas', checkpoint: 'after', waitingOn: review, steps: { open: 1, covered: false } })).toEqual({ turn: 'needs_you', group: 'nobody', reason: 'stopped' })
       expect(turn({ waitingOn: review, steps: { open: 0, covered: true } })).toEqual({ turn: 'review' })
     })
     it('holds back only a review on the viewer, also one from before kinds existed', () => {
       const steps = { open: 1, covered: false }
-      expect(isHeldReview({ waitingOn: { who: 'lasse', why: 'Review: done' }, steps }, 'lasse')).toBe(true)
-      expect(isHeldReview({ waitingOn: { who: 'sam', kind: 'review' }, steps }, 'lasse')).toBe(false)
-      expect(isHeldReview({ waitingOn: { who: 'lasse', kind: 'question' }, steps }, 'lasse')).toBe(false)
-      expect(isHeldReview({ waitingOn: { who: 'lasse', kind: 'review' } }, 'lasse')).toBe(false)
+      expect(isHeldReview({ waitingOn: { who: 'lara', why: 'Review: done' }, steps }, 'lara')).toBe(true)
+      expect(isHeldReview({ waitingOn: { who: 'sam', kind: 'review' }, steps }, 'lara')).toBe(false)
+      expect(isHeldReview({ waitingOn: { who: 'lara', kind: 'question' }, steps }, 'lara')).toBe(false)
+      expect(isHeldReview({ waitingOn: { who: 'lara', kind: 'review' } }, 'lara')).toBe(false)
     })
     it('a question on the owner still comes first, and a working session still shows', () => {
-      expect(turn({ waitingOn: { who: 'lasse', kind: 'question' }, steps: covered })).toEqual({ turn: 'needs_you', group: 'asked' })
+      expect(turn({ waitingOn: { who: 'lara', kind: 'question' }, steps: covered })).toEqual({ turn: 'needs_you', group: 'asked' })
       expect(turn({ steps: covered }, { working: true })).toEqual({ turn: 'agent_working' })
     })
     it('stays as it is when one open step is not covered', () => {
@@ -81,7 +81,7 @@ describe('whose turn a task is', () => {
   })
 
   it('a review stays a review while a session is open on it', () => {
-    expect(turn({ waitingOn: { who: 'lasse', kind: 'review' } }, { working: true })).toEqual({ turn: 'review' })
+    expect(turn({ waitingOn: { who: 'lara', kind: 'review' } }, { working: true })).toEqual({ turn: 'review' })
   })
 
   it('done for a day after it was resolved, then off the board; a dropped task is never on it', () => {
@@ -92,27 +92,27 @@ describe('whose turn a task is', () => {
   })
 
   it('a parked wait parks the task for every viewer until its date; past it, the wait counts again (v0.23)', () => {
-    const asked = { who: 'lasse', kind: 'question', why: 'Which list?' }
+    const asked = { who: 'lara', kind: 'question', why: 'Which list?' }
     expect(turn({ waitingOn: { ...asked, snoozed_until: '2026-11-20T00:00:00.000Z' } })).toEqual({ turn: 'parked' })
     expect(turnOf(task({ waitingOn: { ...asked, snoozed_until: 'open' } }), live(), 'dominik', NOW)).toEqual({ turn: 'parked' })
     expect(turn({ waitingOn: { ...asked, snoozed_until: '2026-11-19T09:00:00.000Z' } })).toEqual({ turn: 'needs_you', group: 'asked' })
-    expect(coverageOf(task({ waitingOn: { ...asked, snoozed_until: '2026-11-20T00:00:00.000Z' } }), live(), 'lasse', NOW)).toEqual({ ok: true, how: 'parked', at: '2026-11-20T00:00:00.000Z' })
+    expect(coverageOf(task({ waitingOn: { ...asked, snoozed_until: '2026-11-20T00:00:00.000Z' } }), live(), 'lara', NOW)).toEqual({ ok: true, how: 'parked', at: '2026-11-20T00:00:00.000Z' })
   })
 
   it('a run gone silent shows as stale while only someone outside has the next move', () => {
-    expect(turn({ delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'lasse', kind: 'outside' } }, { sessions: 1, stale: true })).toEqual({ turn: 'agent_working', group: 'stale' })
+    expect(turn({ delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'lara', kind: 'outside' } }, { sessions: 1, stale: true })).toEqual({ turn: 'agent_working', group: 'stale' })
   })
 
   it('reads a waiting_on written before kinds existed', () => {
-    expect(waitKind({ who: 'lasse', why: 'review: result ready' })).toBe('review')
-    expect(waitKind({ who: 'lasse', why: 'Which price list?' })).toBe('question')
-    expect(waitKind({ who: 'lasse', kind: 'nonsense', why: 'x' })).toBe('question')
-    expect(turn({ waitingOn: { who: 'lasse', why: 'review' } })).toEqual({ turn: 'review' })
+    expect(waitKind({ who: 'lara', why: 'review: result ready' })).toBe('review')
+    expect(waitKind({ who: 'lara', why: 'Which price list?' })).toBe('question')
+    expect(waitKind({ who: 'lara', kind: 'nonsense', why: 'x' })).toBe('question')
+    expect(turn({ waitingOn: { who: 'lara', why: 'review' } })).toEqual({ turn: 'review' })
   })
 })
 
 describe('coverage: does anything move an important task without the owner', () => {
-  const cover = (t: Partial<TaskFacts> = {}, l: Partial<LiveFacts> = {}, steps = 0) => coverageOf(task(t), live(l), 'lasse', NOW, steps)
+  const cover = (t: Partial<TaskFacts> = {}, l: Partial<LiveFacts> = {}, steps = 0) => coverageOf(task(t), live(l), 'lara', NOW, steps)
 
   it('is covered by a working session, a job\'s next run or the runner', () => {
     expect(cover({ delegate: 'atlas' }, { working: true })).toEqual({ ok: true, how: 'working' })
@@ -120,19 +120,19 @@ describe('coverage: does anything move an important task without the owner', () 
     expect(cover({ delegate: 'atlas', waitingOn: { who: 'kim', kind: 'outside' } }, { nextRunAt: '2026-11-26T10:00:00Z' }))
       .toEqual({ ok: true, how: 'checks_back', at: '2026-11-26T10:00:00Z' })
     expect(cover({ delegate: 'atlas', checkpoint: 'after', status: 'planned', requested: true })).toEqual({ ok: true, how: 'runner' })
-    expect(cover({ delegate: 'atlas', waitingOn: { who: 'lasse', kind: 'outside' } }, { nextRunAt: '2026-11-26T10:00:00Z' }))
+    expect(cover({ delegate: 'atlas', waitingOn: { who: 'lara', kind: 'outside' } }, { nextRunAt: '2026-11-26T10:00:00Z' }))
       .toEqual({ ok: true, how: 'checks_back', at: '2026-11-26T10:00:00Z' })
   })
 
   it('never asks the owner to answer when someone outside has the next move', () => {
-    expect(cover({ waitingOn: { who: 'lasse', kind: 'outside' } })).toEqual({ ok: false, group: 'nofollow' })
-    expect(cover({ delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'lasse', kind: 'outside' } })).toEqual({ ok: false, group: 'nofollow' })
+    expect(cover({ waitingOn: { who: 'lara', kind: 'outside' } })).toEqual({ ok: false, group: 'nofollow' })
+    expect(cover({ delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'lara', kind: 'outside' } })).toEqual({ ok: false, group: 'nofollow' })
   })
 
   it('names what has to happen when nothing will', () => {
-    expect(cover({ waitingOn: { who: 'lasse', kind: 'question' } })).toEqual({ ok: false, group: 'ask' })
-    expect(cover({ delegate: 'atlas', waitingOn: { who: 'lasse', kind: 'review' } })).toEqual({ ok: false, group: 'review' })
-    expect(cover({ waitingOn: { who: 'lasse', kind: 'stopped' } })).toEqual({ ok: false, group: 'stopped', reason: 'stopped' })
+    expect(cover({ waitingOn: { who: 'lara', kind: 'question' } })).toEqual({ ok: false, group: 'ask' })
+    expect(cover({ delegate: 'atlas', waitingOn: { who: 'lara', kind: 'review' } })).toEqual({ ok: false, group: 'review' })
+    expect(cover({ waitingOn: { who: 'lara', kind: 'stopped' } })).toEqual({ ok: false, group: 'stopped', reason: 'stopped' })
     expect(cover({ parentActive: false })).toEqual({ ok: false, group: 'blocked', reason: 'parent' })
     expect(cover({ status: 'planned' }, {}, 3)).toEqual({ ok: false, group: 'blocked', reason: 'steps_wait', steps: 3 })
     expect(cover({ waitingOn: { who: 'kim', kind: 'outside' } })).toEqual({ ok: false, group: 'nofollow' })
@@ -147,21 +147,21 @@ describe('coverage: does anything move an important task without the owner', () 
 })
 
 describe('Plan: importance and urgency', () => {
-  const important = (t: Partial<TaskFacts>, l: Partial<LiveFacts> = {}) => isImportant(task(t), live(l), 'lasse', NOW)
-  const urgency = (t: Partial<TaskFacts>, l: Partial<LiveFacts> = {}) => urgencyOf(task(t), live(l), 'lasse', NOW)
+  const important = (t: Partial<TaskFacts>, l: Partial<LiveFacts> = {}) => isImportant(task(t), live(l), 'lara', NOW)
+  const urgency = (t: Partial<TaskFacts>, l: Partial<LiveFacts> = {}) => urgencyOf(task(t), live(l), 'lara', NOW)
 
   it('counts a question, a stop, own work, a near due date or high priority as important', () => {
-    expect(important({ waitingOn: { who: 'lasse', kind: 'question' } })).toBe(true)
+    expect(important({ waitingOn: { who: 'lara', kind: 'question' } })).toBe(true)
     expect(important({ delegate: 'atlas', checkpoint: 'after', status: 'planned', due: '2026-11-25' })).toBe(true)
     expect(important({ delegate: 'atlas', checkpoint: 'after', status: 'planned', priority: 'high' })).toBe(true)
     expect(important({ delegate: 'atlas', checkpoint: 'after', status: 'planned', due: '2027-02-15' })).toBe(false)
     expect(important({ delegate: 'atlas', checkpoint: 'after' }, { sessions: 1 })).toBe(true)
     expect(important({ owner: 'dominik' })).toBe(false)
-    expect(important({ waitingOn: { who: 'lasse', kind: 'outside' } })).toBe(false)
+    expect(important({ waitingOn: { who: 'lara', kind: 'outside' } })).toBe(false)
   })
 
   it('puts a question above a due date above priority', () => {
-    const asked = urgency({ waitingOn: { who: 'lasse', kind: 'question' } })
+    const asked = urgency({ waitingOn: { who: 'lara', kind: 'question' } })
     const dueSoon = urgency({ delegate: 'atlas', checkpoint: 'after', status: 'planned', due: '2026-11-20' })
     const high = urgency({ delegate: 'atlas', checkpoint: 'after', status: 'planned', priority: 'high' })
     const plain = urgency({ delegate: 'atlas', checkpoint: 'after', status: 'planned' })
@@ -173,10 +173,10 @@ describe('Plan: importance and urgency', () => {
 
 describe('a shared space (B1)', () => {
   it('a delegated task in progress on the owner\'s machine is the owner\'s for everyone else, and stopped only for the owner', () => {
-    const t = task({ delegate: 'atlas', checkpoint: 'after', owner: 'lasse' })
+    const t = task({ delegate: 'atlas', checkpoint: 'after', owner: 'lara' })
     expect(turnOf(t, live(), 'dominik', NOW)).toEqual({ turn: 'waiting_on_others' })
     expect(isImportant(t, live(), 'dominik', NOW)).toBe(false)
-    expect(turnOf(t, live(), 'lasse', NOW)).toEqual({ turn: 'needs_you', group: 'nobody', reason: 'stopped' })
+    expect(turnOf(t, live(), 'lara', NOW)).toEqual({ turn: 'needs_you', group: 'nobody', reason: 'stopped' })
   })
 })
 

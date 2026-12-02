@@ -20,7 +20,7 @@ const board = (): Board => ({
     task({ id: 'ask', title: 'torn-tent', displayTitle: 'Torn tent: answer the review', turn: 'needs_you', group: 'asked', delegate: 'kit', waitingOn: { who: 'dominik', kind: 'question', since: ago(2) }, statusLine: { now: 'Refund or a new tent?', next: null, at: ago(2) } }),
     task({ id: 'nobody', title: 'hire-help', displayTitle: 'Hire seasonal support help', turn: 'needs_you', place: 'nobody', group: 'nobody', owner: undefined, delegate: undefined, working: false }),
     task({ id: 'own', title: 'loyalty', displayTitle: 'Loyalty points concept', turn: 'needs_you', place: 'not_started', group: 'own', delegate: undefined, working: false, coverage: { ok: false, group: 'mine' } }),
-    task({ id: 'lasse', title: 'lasse-task', displayTitle: 'Release notes', owner: 'lasse', delegate: 'atlas', spaceId: 'team', spaceName: 'Team', project: null }),
+    task({ id: 'lara', title: 'lara-task', displayTitle: 'Release notes', owner: 'lara', delegate: 'atlas', spaceId: 'team', spaceName: 'Team', project: null }),
     task({ id: 'routine', title: 'reply-reviews', displayTitle: 'Reply to new reviews', turn: 'agent_scheduled', group: 'routine', hasSchedule: true, schedule: { crons: ['0 17 * * *'] }, nextRunAt: ago(-5), delegate: 'kit' }),
   ],
   closed: [{ id: 'old', spaceId: 'main', spaceName: 'Main', project: 'cart', title: 'old-done', displayTitle: 'Shipped the cart mails', status: 'resolved', closedAt: ago(30), parentId: null, originId: null, sessionIds: [], owner: 'dominik' }],
@@ -116,7 +116,7 @@ describe('Team', () => {
     render(<V2TasksPage />);
     fireEvent.click(screen.getByRole('tab', { name: 'Team' }));
     expect(within(column('Running')).getByText('Release notes')).toBeTruthy();
-    expect(within(column('Running')).getByTitle('Person: Lasse')).toBeTruthy();
+    expect(within(column('Running')).getByTitle('Person: Lara')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'People: Everyone' }));
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Atlas' }));
     expect(screen.getByRole('button', { name: 'People: Atlas' })).toBeTruthy();
