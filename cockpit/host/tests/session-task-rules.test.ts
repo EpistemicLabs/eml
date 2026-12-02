@@ -97,7 +97,7 @@ describe('what a session reads about its task', () => {
 
   it('tells every session, workers included, when to split work and what a sub-task holds', async () => {
     const { taskContext } = await import('../src/application/session-task.js')
-    const { MAX_RUNNING } = await import('../src/domain/runner-gate.js')
+    const { MAX_RUNNING, MAX_STANDALONE } = await import('../src/domain/runner-gate.js')
     const task = { id: 't1', title: 'acme-rescue', content: 'Keep Acme.', status: 'active', properties: {} } as never
     for (const worker of [false, true]) {
       const text = taskContext(task, false, WHO, worker)
@@ -105,7 +105,7 @@ describe('what a session reads about its task', () => {
       expect(text).toContain('One session does this task from start to end.')
       expect(text).toContain('only for truly separate work')
       expect(text).toContain('do not run in parallel: chain them (depends_on) or make them one step')
-      expect(text).toContain(`At most ${MAX_RUNNING} steps of one task run at the same time, and ${MAX_RUNNING} tasks without a parent per space`)
+      expect(text).toContain(`At most ${MAX_RUNNING} steps of one task run at the same time, and ${MAX_STANDALONE} tasks without a parent per space`)
     }
   })
 

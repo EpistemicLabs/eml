@@ -221,12 +221,27 @@ export function writeEmlHookConfig(file: string, hooksUrl: string, mcpToken: str
 const SKILL_MARKER = 'managed-by: engramprotocol-setup'
 
 /**
+ * Skills the cockpit shipped once and no longer does. Their installed copy goes on boot, but only while it still
+ * carries the managed marker: one the user took over is theirs. spawn-session: sessions do not start sessions any
+ * more, an agent hands work out as a task the runner starts (decision agents-start-tasks-not-sessions).
+ */
+export const RETIRED_SKILLS = ['spawn-session'] as const
+
+/**
  * Copy the skills of `sourceDirs` (<dir>/<name>/SKILL.md) into a provider's
  * config dir (<configDir>/skills/<name>/SKILL.md — the layout Claude Code and
  * Codex share), refreshed on every boot. A skill of the same name without the
- * managed marker is the user's own and is left alone.
+ * managed marker is the user's own and is left alone. Retired skills
+ * (RETIRED_SKILLS) with the marker are removed.
  */
 export function installManagedSkills(sourceDirs: string[], configDir: string): void {
+  for (const name of RETIRED_SKILLS) {
+    const targetDir = path.join(configDir, 'skills', name)
+    const target = path.join(targetDir, 'SKILL.md')
+    try {
+      if (fs.lstatSync(targetDir).isDirectory() && fs.readFileSync(target, 'utf8').includes(SKILL_MARKER)) fs.rmSync(targetDir, { recursive: true, force: true })
+    } catch { /* not installed */ }
+  }
   for (const dir of sourceDirs) {
     let names: string[] = []
     try { names = fs.readdirSync(dir) } catch { continue }

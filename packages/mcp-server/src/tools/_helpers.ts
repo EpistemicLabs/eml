@@ -252,3 +252,21 @@ export function handOver(before: TaskLike | null, args: { delegate?: unknown; ch
   if (old.delegate === agent && old.delegation?.requested_at !== undefined) return null
   return { agent, checkpoint, requested_at: now.toISOString() }
 }
+
+/**
+ * eml_track_task start=true: a new request on an open task, so the runner starts its agent again — for a task an agent
+ * already ran on, whose earlier request a run closed (an agent hands out work as a task, never as a session; decision
+ * agents-start-tasks-not-sessions). It needs a delegate and a checkpoint (given or on the task) and no schedule: a
+ * task with a schedule runs at its times. Returns the delegation to write, or the reason it cannot start.
+ */
+export function startRequest(before: TaskLike | null, args: { delegate?: unknown; checkpoint?: unknown }, now = new Date()): Record<string, unknown> | { error: string } {
+  if (!before) return { error: 'start: the task was not found' }
+  if (before.status !== 'planned' && before.status !== 'active') return { error: 'start: the task is closed; reopen it first (status active, with text)' }
+  const old = before.properties ?? {}
+  const agent = args.delegate !== undefined ? args.delegate : old.delegate
+  const checkpoint = args.checkpoint !== undefined ? args.checkpoint : old.checkpoint
+  if (typeof agent !== 'string' || agent === '') return { error: 'start: the task has no delegate; give one (delegate, an agent handle)' }
+  if (typeof checkpoint !== 'string') return { error: 'start: the task has no checkpoint; give one (before · after · none)' }
+  if ((old.schedule ?? old.delegation?.schedule) !== undefined) return { error: 'start: the task has a schedule and runs at its times' }
+  return { agent, checkpoint, requested_at: now.toISOString() }
+}

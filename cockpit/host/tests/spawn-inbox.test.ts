@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import type { AgentProvider } from '../src/domain/agent-provider.js'
 import type { BrainSpace } from '../src/brain-space.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
@@ -19,7 +18,6 @@ describe('spawn inbox', () => {
   beforeAll(async () => {
     const { SpawnQueue } = await import('../src/spawn-queue.js')
     const { ProjectRegistry } = await import('../src/project-registry.js')
-    const { ProviderRegistry } = await import('../src/infrastructure/providers/registry.js')
     const { BrainSpaces } = await import('../src/brain-space.js')
     const { SessionLedger } = await import('../src/session-ledger.js')
     const { watchSpawnInbox } = await import('../src/spawn-inbox.js')
@@ -36,10 +34,6 @@ describe('spawn inbox', () => {
       spawns, spawnToken: TOKEN,
       spaces: new BrainSpaces(main),
       ledger: new SessionLedger(),
-      providers: new ProviderRegistry({ providers: [
-        { id: 'claude', capabilities: { messaging: { supported: true } } } as unknown as AgentProvider,
-        { id: 'codex', capabilities: { messaging: { supported: false, reason: 'no address' } } } as unknown as AgentProvider,
-      ] }),
     })
   })
   afterAll(() => {
@@ -61,28 +55,17 @@ describe('spawn inbox', () => {
     expect(spawns.list()).toEqual([])
   })
 
-  it('queues a request that carries the spawn token, removes the file and answers', async () => {
-    const { id, outcome } = await request({ project: folder, prompt: 'Do the thing', title: 'Worker', provider: 'codex', fromSession: 's-1', token: TOKEN })
-    expect(outcome.status).toBe(202)
+  it('starts no session: a spawn request is refused with how to hand the work out, and nothing is queued', async () => {
+    const { id, outcome } = await request({ project: folder, prompt: 'Do the thing', title: 'Worker', fromSession: 's-1', token: TOKEN })
+    expect(outcome.status).toBe(400)
+    expect(outcome.payload.error.code).toBe('UNKNOWN_KIND')
+    expect(outcome.payload.error.message).toContain('eml_create_task')
     expect(existsSync(join(inbox, `${id}.json`))).toBe(false)
-    expect(spawns.list()).toMatchObject([{ prompt: 'Do the thing', title: 'Worker', provider: 'codex', fromSessionId: 's-1', projectId: outcome.payload.projectId }])
-    // A worker of a provider without messaging (here: Codex with its chat view off) has no address.
-    expect(outcome.payload).not.toHaveProperty('address')
+    expect(spawns.list()).toEqual([])
   })
 
-  it('answers with the address of a worker that can be messaged, derived from the request id', async () => {
-    const { outcome } = await request({ project: folder, prompt: 'Ask me back', provider: 'claude', token: TOKEN })
-    expect(outcome.status).toBe(202)
-    expect(outcome.payload.address).toBe(`session-${outcome.payload.id.replace(/-/g, '').slice(0, 8)}`)
-  })
-
-  it('refuses a request without the token, and says why a request is wrong', async () => {
-    const before = spawns.list().length
-    expect((await request({ project: folder, prompt: 'x', token: 'guess' })).outcome.status).toBe(403)
-    const unknown = (await request({ project: '/nowhere', prompt: 'x', token: TOKEN })).outcome
-    expect(unknown.status).toBe(404)
-    expect(unknown.payload.error.message).toContain(folder)
-    expect((await request({ project: folder, prompt: 'x', provider: 'nope', token: TOKEN })).outcome.payload.error.code).toBe('UNKNOWN_PROVIDER')
-    expect(spawns.list().length).toBe(before)
+  it('refuses a request without the token', async () => {
+    expect((await request({ kind: 'session-title', session: randomUUID(), title: 'x', token: 'guess' })).outcome.status).toBe(403)
+    expect(spawns.list()).toEqual([])
   })
 })

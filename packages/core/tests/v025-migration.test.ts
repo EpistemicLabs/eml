@@ -150,7 +150,9 @@ describe('v0.25 migration — the schedule is the task\'s own field', () => {
   it('the checkpoint of schema 25 names the migrated state; the log verifies and goes on', () => {
     const log = db.prepare('SELECT seq, payload FROM op_log ORDER BY seq').all() as Array<{ seq: number, payload: string }>
     const payloads = log.map(e => JSON.parse(e.payload))
-    expect(payloads[payloads.length - 1]).toMatchObject({ schema: 25, call: 'brain.checkpoint', args: { state_hash: stateHash(stateDump(db)) } })
+    expect(payloads.find(p => p.schema === 25 && p.call === 'brain.checkpoint')).toMatchObject({ args: { state_hash: stateHash(stateDump(db)) } })
+    // (schema 26 changes no row: its checkpoint, the last one, names the same state)
+    expect(payloads[payloads.length - 1]).toMatchObject({ schema: 26, call: 'brain.checkpoint', args: { state_hash: stateHash(stateDump(db)) } })
     writes(eml).store(validNote({ scope: 'global', title: 'after-25' }), eml.env({ handle: 'juno' }))
     expect(verify(db)).toMatchObject({ ok: true, entries: log.length + 1 })
   })

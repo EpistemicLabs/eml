@@ -162,9 +162,14 @@ then belongs to the new session, even if the user's answer also named the
 next task ("ok, do B and save the state" still means: save here, B in the new
 session).
 
-- **In the EML cockpit** (`COCKPIT_SPAWN_JS` is set): open the new session with
-  the `spawn-session` skill. Its prompt names the next task and the session log
-  you just wrote, so the worker starts with `eml_show` on it.
+- **In the EML cockpit** (`COCKPIT_SESSION_ID` is set): the next session is a
+  task, never a session you start. When the next work is an open task, hand it
+  over (`eml_track_task` with `delegate` your agent handle, a `checkpoint`, and
+  `start: true`); otherwise create it (`eml_create_task` in the project, a step
+  with `parent_id` when it belongs to this session's task, with `delegate` and
+  `checkpoint`). Name the session log you just wrote in its text (track) or
+  content (create), so the new session starts with `eml_get` on it. The cockpit
+  starts the session.
 - **Elsewhere:** give the user a first prompt for the new session to paste,
   naming the next task and the log.
 

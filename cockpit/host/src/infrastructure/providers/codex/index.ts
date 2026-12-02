@@ -65,8 +65,8 @@ import type { McpServerConfig } from '../../../domain/space-plugins.js'
  *
  *   - skills/<name>/SKILL.md: the EML skills (consolidate, checkpoint,
  *     getting-started) from the bundled mcp-server and the cockpit's own
- *     (spawn-session, task-run), refreshed each boot. The folders those two
- *     write to — the spawn inbox, the tasks folder — are extra writable roots
+ *     (schedule, task-run), refreshed each boot. The folders those two
+ *     write to — the spawn inbox (session requests), the tasks folder — are extra writable roots
  *     of the sandbox (config.toml, sandbox_workspace_write).
  *
  * A session runs in the chat through `codex app-server`

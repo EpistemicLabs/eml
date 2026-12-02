@@ -1,6 +1,3 @@
-import type { EmlApi } from '@engramprotocol/mcp-server'
-import { ownersFor, type OwnedTask } from '../domain/task-owner.js'
-import { displayTitleOf, kebabTitle } from '../domain/task-title.js'
 
 /**
  * A task the cockpit creates for a spawned worker is handed to the agent with a request
@@ -56,33 +53,4 @@ export function workerDelegation(holds: Pick<WorkerTaskHolds, 'start'> | undefin
 } {
   const hold = holds?.start(requestedAt)
   return { delegation: { agent, checkpoint: 'none', requested_at: requestedAt }, bind: (taskId) => hold?.bind(taskId) }
-}
-
-export interface WorkerTaskInput { title: string; content: string; scope: string; fromTaskId?: string }
-
-/**
- * The spawn API's newTask (spawn --new-task), written into the brain at once (decision no-task-triage). Its owners are
- * those of the requester's task, else this cockpit's member (domain/task-owner.ts ownersFor). Its worker works on it
- * alone: the space's agent is its delegate with checkpoint none (the worker closes the task itself and reports to the
- * session that started it), with a request the runner is held off until the worker is on it.
- */
-export async function createWorkerTask(
-  deps: { brain: Pick<EmlApi, 'get' | 'post'>; owner: string; agent: string | null; holds: Pick<WorkerTaskHolds, 'start'>; now?: () => number },
-  input: WorkerTaskInput,
-): Promise<{ id: string } | { error: string }> {
-  try {
-    const origin = input.fromTaskId ? await deps.brain.get(`/engram/${input.fromTaskId}`).catch(() => null) as OwnedTask | null : null
-    const display = displayTitleOf(input.title)
-    // Its worker is not queued yet: the request is now, before its session exists.
-    const handed = deps.agent ? workerDelegation(deps.holds, deps.agent, new Date(deps.now?.() ?? Date.now()).toISOString()) : null
-    const created = await deps.brain.post('/engram/task', {
-      title: kebabTitle(input.title) ?? input.title, ...(display ? { display_title: display } : {}), content: input.content,
-      scope: input.scope, status: 'active', assignee_ids: ownersFor(origin, deps.owner),
-      ...(handed ? { delegation: handed.delegation } : {}),
-    }) as { id: string }
-    handed?.bind(created.id)
-    return created
-  } catch (err) {
-    return { error: (err as Error).message }
-  }
 }

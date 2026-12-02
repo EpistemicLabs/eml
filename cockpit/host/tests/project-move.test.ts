@@ -163,7 +163,7 @@ describe('who can call the move routes', () => {
     const { isTokenEndpoint } = await import('../src/http.js')
     expect(isTokenEndpoint('/api/projects/bp-top/move')).toBe(false)
     expect(isTokenEndpoint('/api/projects/bp-top/move-plan?target=x')).toBe(false)
-    expect(isTokenEndpoint('/api/spawn')).toBe(true)
+    expect(isTokenEndpoint('/api/spawn')).toBe(false)
     expect(isTokenEndpoint('/api/hook')).toBe(true)
     expect(isTokenEndpoint('/api/sessions/eml-abc1/message')).toBe(true)
     expect(isTokenEndpoint('/api/sessions/eml-abc1/archive')).toBe(false)

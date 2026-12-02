@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { MAX_RUNNING, START_GRACE_MS, holdsSlot, isStandaloneRunnerTask, newestStart, runnerBlock, type GateInput, type GateTask } from '../src/domain/runner-gate.js'
+import { MAX_RUNNING, MAX_STANDALONE, START_GRACE_MS, holdsSlot, isStandaloneRunnerTask, newestStart, runnerBlock, type GateInput, type GateTask } from '../src/domain/runner-gate.js'
 
 const t = (id: string, status: string, props: GateTask['properties'] = {}, extra: Partial<GateTask> = {}): GateTask =>
   ({ id, status, scope: 'project.eml', title: id, properties: props, ...extra })
@@ -50,9 +50,11 @@ describe('the runner gate', () => {
   })
 
   it('names the cap, per parent or for standalone tasks', () => {
-    expect(gate({ running: MAX_RUNNING })).toEqual({ kind: 'cap', running: MAX_RUNNING, max: MAX_RUNNING, standalone: true })
+    expect(gate({ running: MAX_STANDALONE })).toEqual({ kind: 'cap', running: MAX_STANDALONE, max: MAX_STANDALONE, standalone: true })
+    expect(gate({ running: MAX_RUNNING })).toBeNull()
     expect(gate({ running: MAX_RUNNING, parent: { id: 'plan', task: t('plan', 'active') } })).toEqual({ kind: 'cap', running: MAX_RUNNING, max: MAX_RUNNING, standalone: false })
-    expect(gate({ running: MAX_RUNNING - 1 })).toBeNull()
+    expect(gate({ running: MAX_STANDALONE - 1 })).toBeNull()
+    expect(gate({ running: MAX_RUNNING - 1, parent: { id: 'plan', task: t('plan', 'active') } })).toBeNull()
   })
 
   it('names a task outside a project', () => {

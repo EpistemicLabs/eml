@@ -32,7 +32,7 @@ import { platform } from '../../platform/index.js'
  *     it by its path, whichever folder the session runs in.
  * In each login's folder (writeLoginFiles):
  *   - skills/<name>/SKILL.md: the EML skills (consolidate, checkpoint, getting-started) from the
- *     bundled mcp-server plus the cockpit's own (spawn-session), refreshed each
+ *     bundled mcp-server plus the cockpit's own (schedule, task-run), refreshed each
  *     boot; a skill of the same name without the managed marker is left alone.
  *   - .claude.json: first-run state pre-seeded (onboarding done, theme) so an
  *     INTERACTIVE spawn opens the session instead of the "Choose the text

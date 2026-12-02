@@ -1,13 +1,13 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { SPAWN_INBOX_DIR } from './paths.js'
-import { requestMessage, requestSessionTitle, requestSpawn, type SpawnDeps } from './spawn-api.js'
+import { requestMessage, requestSessionTitle, type SpawnDeps } from './spawn-api.js'
 import { requestJobs } from './jobs-api.js'
 
 /**
- * Worker requests as files. A session whose sandbox has no network (Codex)
- * cannot reach POST /api/spawn; its sandbox may write to this folder instead.
- * `cockpit-spawn` drops <id>.json here, the host reads and deletes it, handles
+ * Session requests as files. A session whose sandbox has no network (Codex)
+ * cannot reach the host over HTTP; its sandbox may write to this folder instead.
+ * A session CLI drops <id>.json here, the host reads and deletes it, handles
  * it exactly like the HTTP request, and answers in <id>.result.json for the
  * CLI to pick up.
  *
@@ -48,7 +48,7 @@ async function handle(deps: InboxDeps, id: string): Promise<void> {
         ? await requestMessage(deps, 'session', body.target, body)
         : body.kind === 'schedule' && deps.jobs
           ? await requestJobs(deps.jobs, body)
-          : await requestSpawn(deps, body)
+          : { status: 400, payload: { error: { code: 'UNKNOWN_KIND', message: 'Sessions do not start sessions: hand the work out as a task (eml_create_task with delegate and checkpoint)' } } }
   const result = path.join(SPAWN_INBOX_DIR, `${id}.result.json`)
   fs.writeFileSync(`${result}.tmp`, JSON.stringify(outcome), { mode: 0o600 })
   fs.renameSync(`${result}.tmp`, result)

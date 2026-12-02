@@ -50,6 +50,8 @@ export const TASK_PRIORITIES = ['urgent', 'high', 'normal', 'low'] as const
 export const STAGES = TASK_STAGES
 /** v0.22 task system: where a step stops for its person (before it acts, after it acted, not at all). */
 export const CHECKPOINTS = ['before', 'after', 'none'] as const
+/** v0.26: the agent CLI a task's runs use (claude · codex · qwen); absent: the cockpit's default. */
+export const TASK_PROVIDERS = ['claude', 'codex', 'qwen'] as const
 /**
  * v0.23: what a wait is for, most urgent first — the order core picks waiting_on
  * from a task's waits by (task-state.ts). A question, a go or a failed run block
@@ -134,6 +136,10 @@ export const TYPE_FIELDS: Record<EngramType, Record<string, FieldSpec>> = {
     // v0.22: the task's name as a person reads it in a list (verb + object + scope,
     // about 60 characters). The kebab title stays the recall anchor and is not shown.
     display_title: text({ max: 80, notBlank: true }),
+    // v0.26: the agent CLI the runner starts the task's sessions with (claude ·
+    // codex · qwen); absent, the cockpit's default. Its own field: taking the
+    // task back from its agent leaves it.
+    provider: oneOf(TASK_PROVIDERS),
     // v0.23: the hand-over to one agent as one value — the agent works on its
     // own. requested_at is the runner's trigger (a request is open while no run
     // started after it). delegate and checkpoint stay, and core keeps the three

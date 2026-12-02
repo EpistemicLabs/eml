@@ -8,8 +8,8 @@ import { decideAdd, pendingHolder } from './domain/task-lease.js'
 export type { SpawnRequest }
 
 /**
- * Worker-session requests from running sessions (`cockpit-spawn`, skill
- * spawn-session). A request waits here and goes to every open tab over
+ * What the cockpit starts on its own: a task run, a split, a scheduled run, its
+ * own sessions (sessions do not start sessions). A request waits here and goes to every open tab over
  * /api/events; the first tab that claims it opens the pane next to the
  * requesting session with the prompt as the session's first message. A
  * request from a session that no tab claims in time is started by the host

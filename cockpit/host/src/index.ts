@@ -5,7 +5,7 @@ import { timeLogLines } from './log-times.js'
 import { randomBytes, randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { CLAUDE_TURN_HOOK_CONFIG, COCKPIT_HOME, DIAGNOSE_CLI_JS, SCHEDULE_CLI_JS, SESSION_DIRECTORY_CLI_JS, SESSION_MESSAGE_CLI_JS, MESSAGE_TOKEN_FILE, SESSION_TITLE_CLI_JS, SPAWN_CLI_JS, SPAWN_INBOX_DIR, TASKS_DIR } from './paths.js'
+import { CLAUDE_TURN_HOOK_CONFIG, COCKPIT_HOME, DIAGNOSE_CLI_JS, SCHEDULE_CLI_JS, SESSION_DIRECTORY_CLI_JS, SESSION_MESSAGE_CLI_JS, MESSAGE_TOKEN_FILE, SESSION_TITLE_CLI_JS, SPAWN_INBOX_DIR, TASKS_DIR } from './paths.js'
 import { watchSpawnInbox } from './spawn-inbox.js'
 import { fillHumanName, loadBrain } from './provision.js'
 import { readCockpitConfig, writeCockpitConfig } from './config.js'
@@ -76,7 +76,7 @@ import { createTurnWake } from './application/turn-wake.js'
 import { resultOfTurn } from './domain/turn-end.js'
 import { createTaskRunner, stepPrompt } from './application/task-runner.js'
 import { createContinueSession } from './application/continue-session.js'
-import { createWorkerTask, createWorkerTaskHolds, type WorkerTaskInput } from './application/worker-task.js'
+import { createWorkerTaskHolds } from './application/worker-task.js'
 import { createNextStepCheck } from './application/next-step.js'
 import { createSessionKind } from './application/session-kind.js'
 import { createCycles } from './application/cycles.js'
@@ -109,7 +109,7 @@ import { createTaskRecords } from './application/task-record.js'
 import { editTaskSchedule } from './application/task-schedule-write.js'
 import { fireReminder } from './application/reminder.js'
 import { Jobs, type JobAnswer, type JobCaller } from './application/jobs.js'
-import { resolveProject, type SpawnOutcome } from './spawn-api.js'
+import { resolveProject } from './spawn-api.js'
 import { ensureJobTokens, jobSpaceIdsOf } from './job-contract-api.js'
 import { channelJobFacts, isChannelJob, withChannelTools } from './application/channel-job-launch.js'
 import { lendJobTool, type JobSessions } from './application/lend-job-tool.js'
@@ -421,14 +421,13 @@ async function main() {
     log,
   }).catch((err: Error) => log(`sweep: ${err.message}`))
 
-  // Sessions can open worker sessions (skill spawn-session → cockpit-spawn →
-  // POST /api/spawn); the per-boot token keeps other local processes out.
+  // What the cockpit starts on its own waits here (spawn-queue.ts). The per-boot token is what a session's CLIs send
+  // the host (session title, messages, schedules); it keeps other local processes out.
   const spawns = new SpawnQueue(WAITING_STARTS_FILE, log)
   const spawnToken = randomBytes(24).toString('hex')
   const sessionEnv = {
     COCKPIT_URL: `http://127.0.0.1:${hostPort}`,
     COCKPIT_SPAWN_TOKEN: spawnToken,
-    COCKPIT_SPAWN_JS: SPAWN_CLI_JS,
     // A greeted session names itself once it knows what it is about (session-greeting.ts).
     COCKPIT_TITLE_JS: SESSION_TITLE_CLI_JS,
     // A message that also reaches a stopped session (session-message-cli.ts).
@@ -654,9 +653,13 @@ async function main() {
     start: (space, step) => {
       const problem = ensureTaskProject(space, step.projectId)
       if (problem) return problem
+      // The agent CLI the task names (brain schema 26); one this cockpit cannot run is said, not swapped for the default.
+      const named = step.provider ? providers.get(step.provider) : undefined
+      if (step.provider && !named) return `the task names the agent CLI "${step.provider}", which this cockpit does not know`
+      if (named && named.runtime.problem()) return `the task runs on ${named.label}, which is not set up in this cockpit`
       spawns.add({
         projectId: step.projectId, prompt: stepPrompt(step, step.checkpoint), title: step.title, fromSessionId: null,
-        origin: 'runner', taskId: step.id, ...(space.main ? {} : { spaceId: space.id }),
+        origin: 'runner', taskId: step.id, ...(named ? { provider: named.id } : {}), ...(space.main ? {} : { spaceId: space.id }),
       })
       return null
     },
@@ -734,17 +737,9 @@ async function main() {
       if (entry.taskAuto && name) sessionNamed(entry.sessionId, name)
     }
   }, 15_000).unref?.()
-  // The spawn API's newTask: the agent's alone, held off the runner until its worker is on it (application/worker-task.ts).
-  const createTask = async (space: BrainSpace, input: WorkerTaskInput) => {
-    const brain = taskBrain(space)
-    if (!brain) return { error: `space ${space.name} has no agent` }
-    return createWorkerTask({ brain, owner, agent: space.agent ?? null, holds: workerHolds }, input)
-  }
-  // A spawn or a task run the client sends again under its opId is done once (application/recent-operations.ts);
-  // POST /api/spawn and the inbox share theirs, as cockpit-spawn falls back from one to the other.
-  const spawnOperations = createRecentOperations<SpawnOutcome>({ ...RECENT_OPERATIONS, now: () => Date.now() })
+  // A task run the client sends again under its opId is done once (application/recent-operations.ts).
   const runOperations = createRecentOperations<{ status: number; payload: unknown }>({ ...RECENT_OPERATIONS, now: () => Date.now() })
-  watchSpawnInbox({ spawns, spawnToken, spaces, ledger, providers, deliver, sessionNamed, createTask, ...taskLease.spawn, operations: spawnOperations, jobs: { jobs: { handle: (caller, input) => scheduleTool.handle(caller, input) }, callerOf: (id) => jobCaller(id) } })
+  watchSpawnInbox({ spawns, spawnToken, spaces, ledger, deliver, sessionNamed, ...taskLease.spawn, jobs: { jobs: { handle: (caller, input) => scheduleTool.handle(caller, input) }, callerOf: (id) => jobCaller(id) } })
   // A conversation runs in one process, in the terminal or the chat view (session-handoff.ts).
   const handoff = (): SessionHandoff => sessionHandoff
   const bridge = new PtyBridge({
@@ -1542,8 +1537,8 @@ async function main() {
   })
 
   const hostDeps: HostDeps =
-    { spaces, bridge, chat, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) }, createTask,
-      taskLease: taskLease.spawn, spawnOperations, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask },
+    { spaces, bridge, chat, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
+      taskLease: taskLease.spawn, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),
       replyTexts: async (sessionId) => {

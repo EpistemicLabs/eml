@@ -187,7 +187,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
   })
 
   it('delivers the EML skills and the cockpit\'s own', () => {
-    expect(readdirSync(join(qwenHome, 'skills')).sort()).toEqual(['brain-hygiene', 'checkpoint', 'consolidate', 'getting-started', 'report-issue', 'schedule', 'spawn-session', 'task-run'])
+    expect(readdirSync(join(qwenHome, 'skills')).sort()).toEqual(['brain-hygiene', 'checkpoint', 'consolidate', 'getting-started', 'report-issue', 'schedule', 'task-run'])
   })
 
   const launch = (unattended: boolean, initialPrompt: string | null = null) =>

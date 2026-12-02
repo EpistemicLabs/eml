@@ -24,7 +24,7 @@ otherwise, switch and note it in their profile. Keep the product's terms as
 they are — brain, engram, scope, desk, task run — the app shows them in
 English.
 
-**In the EML cockpit?** If the `/spawn-session` skill is available to you, you
+**In the EML cockpit?** If the `/task-run` skill is available to you, you
 are running in the EML cockpit (a web app with a sidebar, desks and panes);
 the parts marked *Cockpit* apply. Otherwise skip them — everything else works
 with any MCP client.
@@ -146,9 +146,11 @@ with any MCP client.
      - `/consolidate` — at the end of a session, stores what's worth keeping;
      - `/getting-started` — this tour, any time again.
 
-     *Cockpit:* also `/spawn-session` — it opens a parallel worker session
-     next to this one; and `/report-issue` — sends a bug or a wish for EML
-     to its makers as a GitHub issue.
+     *Cockpit:* also `/schedule` — work at a time or on a rhythm; and
+     `/report-issue` — sends a bug or a wish for EML to its makers as a
+     GitHub issue. Work you hand to an agent becomes a task, which the
+     cockpit starts in a session of its own.
+
    - **Asking** works in plain language: "where do we stand on X?" or "what did
      we decide about Y?" — you look it up in the brain instead of guessing.
 
@@ -166,13 +168,14 @@ with any MCP client.
       words what you stored and what it is for, e.g. "a log: a short summary of
       this session, which the next session reads to pick up where we left off".
       If consolidate left a question, ask it in plain words.
-   3. **Hand over.** With the `spawn-session` skill, open a session in the
-      project (`--project <id>`, the project's name as title) with this
-      prompt: "Load the brain for project <id> (eml_show project.<id>). Say in
-      a few lines where we stand and which tasks are open, then ask which one
-      to start with."
-   4. Tell them the new session opens next to this one and the work goes on
-      there; this one can be closed.
+   3. **Hand over.** Create a task in the project (`eml_create_task`,
+      scope `project.<id>`, the user as owner, your agent handle as
+      `delegate`, `checkpoint: "before"`) with this content: "Load the brain
+      for project <id> (eml_show project.<id>). Say in a few lines where we
+      stand and which tasks are open, then ask which one to start with."
+      The cockpit starts it in a session of its own.
+   4. Tell them the new session shows in the sidebar under that task and the
+      work goes on there; this one can be closed.
 
 ## Guardrails
 - Keep it moving. If the user gives one-word answers, don't press for more.

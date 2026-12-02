@@ -35,8 +35,6 @@ const REPO_ROOT = path.resolve(HOST_ROOT, '..', '..')
 export const OFFICIAL_PLUGINS_DIR = fs.existsSync(path.join(REPO_ROOT, 'pnpm-workspace.yaml')) && fs.existsSync(path.join(REPO_ROOT, 'plugins'))
   ? path.join(REPO_ROOT, 'plugins')
   : path.join(HOST_ROOT, 'plugins')
-// CLI a session runs to open a worker session (spawn-cli.ts, skill spawn-session).
-export const SPAWN_CLI_JS = path.join(HOST_ROOT, 'dist', 'spawn-cli.js')
 // CLI a greeted session runs to name itself (session-title-cli.ts, session-greeting.ts).
 export const SESSION_TITLE_CLI_JS = path.join(HOST_ROOT, 'dist', 'session-title-cli.js')
 // CLI a session runs to message another one (session-message-cli.ts).
@@ -47,7 +45,7 @@ export const SESSION_DIRECTORY_CLI_JS = path.join(HOST_ROOT, 'dist', 'session-di
 export const SCHEDULE_CLI_JS = path.join(HOST_ROOT, 'dist', 'schedule-cli.js')
 // CLI a session runs for the cockpit's redacted diagnostics (diagnose-cli.ts, skill report-issue).
 export const DIAGNOSE_CLI_JS = path.join(HOST_ROOT, 'dist', 'diagnose-cli.js')
-// Skills that only make sense inside the cockpit (spawn-session).
+// Skills that only make sense inside the cockpit (schedule, task-run, brain-hygiene, report-issue).
 export const COCKPIT_SKILLS_DIR = path.join(HOST_ROOT, 'skills')
 const MCP_ROOT = path.dirname(require.resolve('@engramprotocol/mcp-server/package.json'))
 export const MCP_CLI_JS = path.join(MCP_ROOT, 'dist', 'cli.js')

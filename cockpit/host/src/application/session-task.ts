@@ -3,7 +3,7 @@ import type { BrainSpace, BrainSpaces } from '../brain-space.js'
 import { brainIdFromProjectId } from '../project-registry.js'
 import type { SessionLedger } from '../session-ledger.js'
 import { LEAD_HANDOFF } from '../domain/project-lead.js'
-import { MAX_RUNNING } from '../domain/runner-gate.js'
+import { MAX_RUNNING, MAX_STANDALONE } from '../domain/runner-gate.js'
 import { childrenOf, parentOf } from '../domain/task-relations.js'
 import { workerDelegation, type WorkerTaskHolds } from './worker-task.js'
 import { ownersFor, projectScope, type OwnedTask } from '../domain/task-owner.js'
@@ -71,10 +71,16 @@ export const SPLIT_RULES = [
   '- Make a sub-task (eml_create_task with parent_id) only for truly separate work: it has its own goal, its own result that can be checked without the rest, and ideally files that no other open step touches. If that does not hold, keep the work here.',
   '- Two steps that would change the same files do not run in parallel: chain them (depends_on) or make them one step.',
   '- A sub-task stands on its own, because a fresh session reads only the sub-task: a goal (one checkable sentence), and content in the brief shape (Came up in · Decided so far · Open questions · Files, links, ids · Not to redo), plus depends_on, checkpoint and delegate.',
-  `- At most ${MAX_RUNNING} steps of one task run at the same time, and ${MAX_RUNNING} tasks without a parent per space; further ones wait. Plan a few steps that are each worth a session, not many small ones.`,
+  `- At most ${MAX_RUNNING} steps of one task run at the same time, and ${MAX_STANDALONE} tasks without a parent per space; further ones wait. Plan a few steps that are each worth a session, not many small ones.`,
 ]
 
 /** A worker has nobody to offer a split to: it names new work when its turn ends. */
+/**
+ * How an agent hands out work (decision agents-start-tasks-not-sessions): never as a session of its own, always as a
+ * task the runner starts. A session that already works on the task gets a message instead.
+ */
+export const HAND_OUT_WORK_RULE = 'Handing out work: you never start a session; work for an agent is a task the runner starts. Part of this task\'s own work: a step (eml_create_task with parent_id). Otherwise find the open task it belongs to (eml_list, eml_recall) and start its agent on it (eml_track_task with start=true, delegate and checkpoint when it has none yet, and in text what is new and what needs doing: the agent starts from the task and its journal); when there is none, create it in the customer\'s or topic\'s project (eml_create_task with delegate and checkpoint and a content that stands on its own). A session already works on that task: send it a message (SendMessage) instead.'
+
 export const WORKER_NEW_WORK_RULE = `- New work that is not part of this task: do not start it and do not create a task for it. ${NEW_WORK_AT_STOP}`
 
 type Parent = Pick<Task, 'id' | 'title' | 'properties'>
@@ -154,8 +160,7 @@ export function taskContext(task: Task, placeholder: boolean, turn: TurnParty, u
     '',
     '## Rules',
     '- Progress, plans and decisions of this session go to this task: eml_track_task, eml_note / eml_decide with task_id.',
-    '- A worker you start gets a task of its own by default. Name its task when it has one: spawn with --task <id> (an existing task, e.g. the customer\'s open task) or --step (a new step of this task, only when it is part of this task\'s own work).',
-    '- Handing out work (an inbox): find the open task it belongs to (eml_list, eml_recall) and start the worker with --task on it; when there is none, start it with --new-task "<title>" --in <the customer\'s or topic\'s project> --task-text "<what needs doing>".',
+    `- ${HAND_OUT_WORK_RULE}`,
     '- A task has an owner and may have a delegate: assignee_ids names the person who owns it, delegate the one agent that works on it. Handing work to an agent sets delegate; the owner stays. Never put an agent into assignee_ids.',
     '- Planned steps of this task: eml_create_task with parent_id, depends_on, checkpoint (before · after · none) and delegate (your agent handle); the runner starts them.',
     '- A task you create that an agent can do gets a checkpoint (default after; before when it needs the user\'s OK first) and a delegate: the runner starts it, also as a standalone task. Leave both out only when the person does it themselves or the user says so. Name the checkpoint and delegate you set in your reply.',

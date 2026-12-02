@@ -12,7 +12,7 @@ process.env.EML_COCKPIT_HOME = home
 
 type Mod = typeof import('../src/application/task-runner.js')
 
-type T = { id: string; status: string; goal?: string; author?: string; title?: string; scope?: string; checkpoint?: string; depends_on?: string[]; assignee_ids?: string[]; delegate?: string; delegation?: Record<string, unknown>; schedule?: Record<string, unknown>; waiting_on?: Record<string, string>; waits?: unknown[]; parent?: string }
+type T = { id: string; status: string; goal?: string; author?: string; title?: string; scope?: string; checkpoint?: string; depends_on?: string[]; assignee_ids?: string[]; delegate?: string; delegation?: Record<string, unknown>; schedule?: Record<string, unknown>; waiting_on?: Record<string, string>; waits?: unknown[]; parent?: string; provider?: string }
 const DAILY = { crons: ['0 9 * * *'], time_zone: 'UTC' }
 /** The task's delegation: as given, else requested when planned with a delegate and a checkpoint; its schedule is a field of its own beside it. */
 const delegationOf = (t: T): { delegation?: Record<string, unknown>; schedule?: Record<string, unknown> } => {
@@ -25,7 +25,7 @@ function brainOf(list: T[], runs: Array<Record<string, unknown>> = []) {
   const byId = new Map(list.map((t) => [t.id, t]))
   const view = (t: T) => ({
     id: t.id, title: t.title ?? t.id, content: `do ${t.id}`, status: t.status, scope: t.scope ?? 'project.eml', parent_id: t.parent ?? null, ingested_by: t.author ?? null,
-    properties: { ...(t.goal ? { goal: t.goal } : {}), ...(t.checkpoint ? { checkpoint: t.checkpoint } : {}), ...(t.depends_on ? { depends_on: t.depends_on } : {}), ...(t.assignee_ids ? { assignee_ids: t.assignee_ids } : {}), ...(t.delegate ? { delegate: t.delegate } : {}), ...delegationOf(t), ...(t.waiting_on ? { waiting_on: t.waiting_on } : {}), ...(t.waits ? { waits: t.waits } : {}) },
+    properties: { ...(t.goal ? { goal: t.goal } : {}), ...(t.checkpoint ? { checkpoint: t.checkpoint } : {}), ...(t.depends_on ? { depends_on: t.depends_on } : {}), ...(t.assignee_ids ? { assignee_ids: t.assignee_ids } : {}), ...(t.delegate ? { delegate: t.delegate } : {}), ...delegationOf(t), ...(t.waiting_on ? { waiting_on: t.waiting_on } : {}), ...(t.waits ? { waits: t.waits } : {}), ...(t.provider ? { provider: t.provider } : {}) },
     relations: list.filter((o) => o.parent === t.id || t.parent === o.id).map((o) => (o.parent === t.id
       ? { source_id: o.id, target_id: t.id, relation: 'part_of' }
       : { source_id: t.id, target_id: o.id, relation: 'part_of' })),
@@ -248,12 +248,9 @@ describe('task runner', () => {
     expect(started.map((s) => s.id)).toEqual(['held'])
   })
 
-  it('starts a standalone task with a checkpoint, at most five at a time, and none a session already works on', async () => {
+  it('starts a standalone task with a checkpoint, at most eight at a time, and none a session already works on', async () => {
     const { started } = await run([
-      { id: 'running-1', status: 'active', checkpoint: 'after', delegate: 'atlas' },
-      { id: 'running-2', status: 'active', checkpoint: 'after', delegate: 'atlas' },
-      { id: 'running-3', status: 'active', checkpoint: 'after', delegate: 'atlas' },
-      { id: 'running-4', status: 'active', checkpoint: 'after', delegate: 'atlas' },
+      ...Array.from({ length: 7 }, (_, i) => ({ id: `running-${i + 1}`, status: 'active', checkpoint: 'after', delegate: 'atlas' })),
       { id: 'mine', status: 'planned', checkpoint: 'after', assignee_ids: ['lara'] },
       { id: 'plain', status: 'planned', delegate: 'atlas' },
       { id: 'taken', status: 'planned', checkpoint: 'after', delegate: 'atlas' },
@@ -261,6 +258,15 @@ describe('task runner', () => {
       { id: 'free-2', status: 'planned', checkpoint: 'none', delegate: 'atlas' },
     ], undefined, () => null, (id) => id === 'taken', { working: (id) => id.startsWith('running-') })
     expect(started.map((s) => s.id)).toEqual(['free-1'])
+  })
+
+  it('hands the start the agent CLI a task names, and none for a task that names none', async () => {
+    const { started } = await run([
+      { id: 'on-codex', status: 'planned', checkpoint: 'after', delegate: 'atlas', provider: 'codex' },
+      { id: 'default', status: 'planned', checkpoint: 'after', delegate: 'atlas' },
+    ])
+    expect(started.find((s) => s.id === 'on-codex')).toMatchObject({ provider: 'codex' })
+    expect(started.find((s) => s.id === 'default')).not.toHaveProperty('provider')
   })
 
   it('does not count an active task that only waits on its scheduled job towards the cap', async () => {
@@ -321,12 +327,12 @@ describe('task runner', () => {
     })
 
     it('counts own tasks with a working session, and lets "Run now" on an active task start below the cap', async () => {
-      const working = ['w-1', 'w-2', 'w-3', 'w-4', 'w-5'].map((id) => active(id))
+      const working = ['w-1', 'w-2', 'w-3', 'w-4', 'w-5', 'w-6', 'w-7', 'w-8'].map((id) => active(id))
       const queued: T = { id: 'queued', status: 'planned', checkpoint: 'after', delegate: 'atlas', assignee_ids: ['lara'] }
       expect((await run([...working, queued], undefined, () => null, () => false, { working: (id) => id.startsWith('w-') })).started).toEqual([])
-      // Run Atlas now on an active task: a new request; four working tasks leave a slot.
+      // Run Atlas now on an active task: a new request; seven working tasks leave a slot.
       const rerun = active('rerun', { delegation: { agent: 'atlas', checkpoint: 'after', requested_at: '2026-06-01T00:00:00.000Z' } })
-      const { started } = await run([...working.slice(0, 4), active('idle-1'), rerun], undefined, () => null, () => false, { working: (id) => id.startsWith('w-') })
+      const { started } = await run([...working.slice(0, 7), active('idle-1'), rerun], undefined, () => null, () => false, { working: (id) => id.startsWith('w-') })
       expect(started.map((s) => s.id)).toEqual(['rerun'])
     })
 
@@ -334,7 +340,7 @@ describe('task runner', () => {
       vi.useFakeTimers({ now: Date.parse('2026-11-24T12:00:00.000Z') })
       try {
         const list: T[] = [
-          active('w-1'), active('w-2'), active('w-3'), active('w-4'),
+          active('w-1'), active('w-2'), active('w-3'), active('w-4'), active('w-5'), active('w-6'), active('w-7'),
           { id: 'first', status: 'planned', checkpoint: 'after', delegate: 'atlas', assignee_ids: ['lara'] },
           { id: 'second', status: 'planned', checkpoint: 'after', delegate: 'atlas', assignee_ids: ['lara'] },
         ]
