@@ -160,6 +160,14 @@ describe('the new sidebar', () => {
     expect(fx.created).toEqual([{ name: 'Desk 2', spaceId: 'eml' }]);
   });
 
+  it('collapsed, shows a count as a dot and keeps the number in the tooltip', () => {
+    localStorage.setItem('cockpit-sidebar-pinned', '0');
+    mount();
+    const brain = screen.getByRole('button', { name: 'Brain · 3 to review' });
+    expect(brain.textContent).toBe('');
+    expect(screen.getByRole('button', { name: 'Inbox · 4 waiting for you' }).textContent).toBe('');
+  });
+
   it('opens New task in its own window with today\'s New session form', () => {
     mount();
     fireEvent.click(within(panel()).getByRole('button', { name: /^New task/ }));

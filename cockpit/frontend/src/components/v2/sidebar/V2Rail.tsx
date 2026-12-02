@@ -1,7 +1,7 @@
 // The collapsed sidebar (mockup SidebarV2Collapsed): the open sidebar's rows at the same heights —
 // EML box, New task, search, the four pages, a divider where "Desks" stands, each desk as its
-// shortcut (an open desk's sessions as rows of their markers), the gear at the foot. A desk shows
-// an orange dot where the open sidebar would count (the count is in its tooltip).
+// shortcut (an open desk's sessions as rows of their markers, a ring for one with nothing to show),
+// the gear at the foot. Counts show as an orange dot (the number is in the tooltip).
 import { Search, Settings } from 'lucide-react';
 
 import { openTaskSearch } from '@/components/command-palette/openTask';
@@ -41,7 +41,8 @@ export function V2Rail({ desks, onOpen, onNewTask, onShowSettings }: {
           <button key={item.key} type="button" onClick={item.onSelect} aria-current={item.current ? 'page' : undefined} aria-label={label} title={label} className={CELL}>
             <span className="relative">
               <item.icon aria-hidden className="size-4" />
-              <BadgeMarker marker={item.marker} label={null} showCount />
+              {/* Collapsed, a count is a dot; the number is in the tooltip. */}
+              <BadgeMarker marker={item.marker} label={null} />
             </span>
           </button>
         );
@@ -68,7 +69,7 @@ export function V2Rail({ desks, onOpen, onNewTask, onShowSettings }: {
                 return (
                   <button key={s.pane.id} type="button" onClick={() => desks.openSession(desk, s.pane)} aria-label={sLabel} title={sLabel} className={CELL}>
                     {s.marker.kind === 'none'
-                      ? <span aria-hidden className="h-px w-2 bg-border" />
+                      ? <span aria-hidden className="block size-(--size-v2-dot) rounded-full border border-(--color-v2-faint)" />
                       : <RowMarker marker={s.marker} label={null} />}
                   </button>
                 );
