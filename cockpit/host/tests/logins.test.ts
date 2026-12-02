@@ -66,7 +66,7 @@ describe('the logins of a home', () => {
     const { logins: list, defaultId } = await logins.list()
     expect(defaultId).toBe(HOME_LOGIN_ID)
     expect(list).toEqual([{
-      id: HOME_LOGIN_ID, label: 'My login', home: true, default: true, spaces: ['main', 'shop'],
+      id: HOME_LOGIN_ID, label: 'My login', home: true, default: true, spaces: ['main', 'shop'], removalProblem: "The home login can't be removed.",
       providers: { claude: { signedIn: false, account: null }, codex: { signedIn: false, account: null } },
     }])
   })
