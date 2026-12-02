@@ -41,7 +41,8 @@ function accountLabel(status: LoginStatus | null): string {
   return [account.email, plan, via ? `via ${via}` : null].filter(Boolean).join(' · ') || 'Signed in.';
 }
 
-export default function ClaudeSettings({ claude }: { claude: AgentProviderInfo }) {
+/** `login`: the login these settings act on; without it the open space's. */
+export default function ClaudeSettings({ claude, login }: { claude: AgentProviderInfo; login?: string }) {
   const [status, setStatus] = useState<LoginStatus | null>(null);
   const [token, setToken] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -51,12 +52,12 @@ export default function ClaudeSettings({ claude }: { claude: AgentProviderInfo }
 
   const load = useCallback(async (refresh = false) => {
     try {
-      const response = await api.claudeLogin(refresh);
+      const response = await api.claudeLogin(refresh, login);
       if (response.ok) setStatus((await response.json()) as LoginStatus);
     } catch {
       setStatus(null);
     }
-  }, []);
+  }, [login]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -79,11 +80,11 @@ export default function ClaudeSettings({ claude }: { claude: AgentProviderInfo }
     }
   };
 
-  const saveToken = () => run(() => api.setClaudeLogin(token), () => { setToken(''); setEditing(false); });
-  const removeToken = () => run(() => api.clearClaudeLogin());
-  const setMode = (mode: LoginMode) => run(() => api.setLoginMode(mode));
-  const setPermissionMode = (mode: PermissionMode) => run(() => api.setPermissionMode(mode));
-  const setChrome = (on: boolean) => run(() => api.setClaudeChrome(on));
+  const saveToken = () => run(() => api.setClaudeLogin(token, login), () => { setToken(''); setEditing(false); });
+  const removeToken = () => run(() => api.clearClaudeLogin(login));
+  const setMode = (mode: LoginMode) => run(() => api.setLoginMode(mode, login));
+  const setPermissionMode = (mode: PermissionMode) => run(() => api.setPermissionMode(mode, login));
+  const setChrome = (on: boolean) => run(() => api.setClaudeChrome(on, login));
   const bypass = status?.permissionMode === 'bypassPermissions';
 
   // The setup-token signs in the shared config's sessions only, never a space's own agent.
@@ -118,7 +119,7 @@ export default function ClaudeSettings({ claude }: { claude: AgentProviderInfo }
                     : 'Sign in to Claude with your subscription.'
                   : 'Claude Code is not set up yet — see Version below.'}
               </p>
-              <AgentSignIn provider="claude" label="Sign in to Claude" disabled={busy || !claude.version} onDone={() => void load(true)} />
+              <AgentSignIn provider="claude" label="Sign in to Claude" login={login} disabled={busy || !claude.version} onDone={() => void load(true)} />
             </div>
           )}
           {error && !showAdvanced && <p className="px-4 pb-4 text-body text-stopped-ink">{error}</p>}

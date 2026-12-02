@@ -50,8 +50,9 @@ const EFFORTS: ReadonlyArray<{ value: string; label: string; description: string
   { value: 'xhigh', label: 'Extra high', description: 'Extra high — the most depth most models offer; slowest, and uses the most of your limits.' },
 ];
 
-export default function CodexSettings({ codex }: { codex: AgentProviderInfo }) {
-  const setSettings = useSetProviderSettings('codex');
+/** `login`: the login these settings act on; without it the open space's. */
+export default function CodexSettings({ codex, login }: { codex: AgentProviderInfo; login?: string }) {
+  const setSettings = useSetProviderSettings('codex', login);
   const mode: CodexPermissionMode =
     PERMISSION_MODES.find((option) => option.value === codex.settings?.permissionMode)?.value ?? 'auto';
   const sandboxed = mode !== 'off';
@@ -80,7 +81,7 @@ export default function CodexSettings({ codex }: { codex: AgentProviderInfo }) {
           </SettingsRow>
           {!codex.signedIn && (
             <div className="px-4 py-4">
-              <AgentSignIn provider="codex" label="Sign in with ChatGPT" onDone={() => {}} />
+              <AgentSignIn provider="codex" label="Sign in with ChatGPT" login={login} onDone={() => {}} />
             </div>
           )}
           <div className="px-4 py-3 text-body text-muted-foreground">

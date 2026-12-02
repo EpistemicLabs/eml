@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type { ModelOption } from '@/components/chat/chat-state';
 import type { LLMProvider } from '@/types/app';
+import { withLogin } from '@/utils/api';
 
 export interface RuntimeResult {
   at: string;
@@ -55,6 +56,8 @@ export interface AgentProviderInfo {
 }
 
 const providersKey = ['agent-providers'] as const;
+/** One login's view of the providers (Settings › Models with several logins); under providersKey, so it refreshes with it. */
+const loginProvidersKey = (login?: string) => (login ? [...providersKey, 'login', login] : providersKey);
 
 async function request(path = '', init?: RequestInit): Promise<AgentProviderInfo[]> {
   const res = await fetch(`/api/providers${path}`, init);
@@ -72,10 +75,15 @@ const send = (method: 'PATCH' | 'POST', body?: unknown): RequestInit => ({
 /**
  * The providers. `refresh` (Settings › Models) makes the host look at the
  * sign-ins afresh; the menus take the host's cached answer — a sign-in check
- * is a process per provider.
+ * is a process per provider. `login` asks about that login instead of the
+ * open space's.
  */
-export function useProviders(options: { refresh?: boolean } = {}) {
-  return useQuery({ queryKey: providersKey, queryFn: () => request(options.refresh ? '?refresh=1' : ''), staleTime: 15_000 });
+export function useProviders(options: { refresh?: boolean; login?: string } = {}) {
+  return useQuery({
+    queryKey: loginProvidersKey(options.login),
+    queryFn: () => request(withLogin(options.refresh ? '?refresh=1' : '', options.login)),
+    staleTime: 15_000,
+  });
 }
 
 /** The models one agent offers a new chat (host: application/chat-models.ts). */
@@ -144,9 +152,9 @@ export function newSessionEntries(
 }
 
 /** Every change answers with the fresh provider list. */
-function useProviderMutation<V>(run: (vars: V) => Promise<AgentProviderInfo[]>) {
+function useProviderMutation<V>(run: (vars: V) => Promise<AgentProviderInfo[]>, login?: string) {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: run, onSuccess: (providers) => qc.setQueryData(providersKey, providers) });
+  return useMutation({ mutationFn: run, onSuccess: (providers) => qc.setQueryData(loginProvidersKey(login), providers) });
 }
 
 export const useSetDefaultProvider = () =>
@@ -163,5 +171,5 @@ export const useRuntimeAction = (id: LLMProvider) =>
         ? request(`/${id}/runtime/rollback`, send('POST'))
         : request(`/${id}/runtime`, send('PATCH', { autoUpdate: action.autoUpdate })));
 
-export const useSetProviderSettings = (id: LLMProvider) =>
-  useProviderMutation((patch: Record<string, boolean | string>) => request(`/${id}/settings`, send('PATCH', patch)));
+export const useSetProviderSettings = (id: LLMProvider, login?: string) =>
+  useProviderMutation((patch: Record<string, boolean | string>) => request(withLogin(`/${id}/settings`, login), send('PATCH', patch)), login);
