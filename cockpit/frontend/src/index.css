@@ -536,6 +536,25 @@ html.ui-v2 {
   --animate-v2-pulse: v2-pulse 2s ease-in-out infinite;
   /* The New task window. */
   --size-v2-new-task: 26rem;
+  /* area: v2 Tasks page (mockups TasksBoardV2, TasksListV2, TasksRoutinesV2) */
+  /* A board column's ground, a step off the white cards; a picked filter or view a light grey fill. */
+  --color-v2-column: #fafafb;
+  --color-v2-picked: #ececf0;
+  /* A card or row that waits on the viewer: an orange stripe on its left edge. */
+  --shadow-v2-you: inset 3px 0 0 var(--color-status-you);
+  /* List and Routines are only as wide as they need (decisions tasks-list-one-line-rows, routines-tab-flat-by-next-run). */
+  --size-v2-list: 1200px;
+  --size-v2-routines: 1000px;
+  /* An open task's window: the tab's list on the left (mockup TasksOpenModern), then the task and its chat. */
+  --size-v2-side: 300px;
+  --size-v2-task: 380px;
+  /* The task column, a breath off white so the chat beside it stands apart. */
+  --color-v2-task: #fcfcfd;
+  /* A list row: title · status · mission · who · time. A routine row: next run · routine · repeats · last run · mission · who. */
+  --grid-v2-list-row: minmax(0, 2fr) minmax(0, 2.6fr) 140px 120px 110px;
+  --grid-v2-routine-row: 100px minmax(0, 1.6fr) 140px minmax(0, 1.4fr) 120px 100px;
+  /* The working agent's bar on a card, without numbers. */
+  --size-v2-bar: 3px;
 }
 
 @keyframes v2-pulse { 50% { opacity: .35; } }

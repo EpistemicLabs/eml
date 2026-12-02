@@ -1,7 +1,7 @@
 // The Tasks screen on tokens v2 (mockup v4): three views (Inbox · Now · Plan), picked in the top bar.
 // A task opens over the view it was clicked in (Inbox: split next to the list). Glass only on the
 // control layer; content on solid surfaces; colour only for Needs you and stopped.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ProjectActions } from '@/components/projects/useProjectActions';
 import type { AllSession } from '@/components/sidebar/allSessions';
@@ -54,8 +54,28 @@ const REPLY_FOCUS_MS = 100;
 /** A row read here is hidden by its answer: a newer answer of the same session shows again. */
 const readKey = (session: AllSession) => `${session.id}@${answerTime(session)}`;
 
-/** `projects` and `projectActions`: Plan's project list and its actions (both live in AppContent, so the launcher's add-project works anywhere). */
-export function TaskBoard({ projects, projectActions }: { projects?: ProjectsBySpace; projectActions?: ProjectActions } = {}) {
+/** What a view drawn in place of Now and Plan gets from the board (the new interface's Tasks page). */
+export interface TaskBoardViewApi {
+  board: Board;
+  now: number;
+  /** Opens the task's panel over the view, as a card on Now does. */
+  openTask: (task: BoardTask) => void;
+  /** The task that moved last: its card arrives with a short animation. */
+  movedId: string | null;
+  /** The open task's id, if one is open. */
+  openId: string | null;
+  /** The open task's panel (task and chat): the view lays it out; no sheet opens over it. Null while none is open. */
+  panel: ReactNode | null;
+  /** Closes the open task. */
+  closeTask: () => void;
+}
+
+/**
+ * `projects` and `projectActions`: Plan's project list and its actions (both live in AppContent, so the launcher's add-project works anywhere).
+ * `renderView`: drawn instead of Now and Plan, edge to edge, and it lays out an open task's panel itself (no sheet, the panel in the new
+ * look); the Inbox, the panel's content and the dialogs stay the board's. Without it nothing changes.
+ */
+export function TaskBoard({ projects, projectActions, renderView }: { projects?: ProjectsBySpace; projectActions?: ProjectActions; renderView?: (api: TaskBoardViewApi) => ReactNode } = {}) {
   const { data: board, error, refetch } = useTaskBoard();
   const { sessions } = useAllSessions(true);
   const spaces = useSpaces();
@@ -339,6 +359,8 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
     await oneAtATime(keeping.task.id, async () => answered(await keeping.close(kept), keeping.done));
   };
   const split = view === 'inbox' && Boolean(task || sessionOnly);
+  // A view drawn in place of Now and Plan lays out the open task itself.
+  const ownView = Boolean(renderView) && view !== 'inbox';
   const unread: UnreadProps = {
     sessions: unreadSessions,
     spaces,
@@ -355,6 +377,7 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
     <TaskPanel
       key={task.id}
       task={task}
+      frame={ownView ? 'v2' : undefined}
       board={board}
       now={now}
       sessions={sessions ?? []}
@@ -398,6 +421,7 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-background">
+      {ownView && renderView ? renderView({ board, now, openTask: (t) => openTask(t), movedId: board.events[0]?.taskId ?? null, openId: task?.id ?? null, panel, closeTask: closePanel }) : (<>
       {/* An open task in the Inbox fills the height, with the same gap below as above; the list beside it scrolls on its own.
           Wide: the shell's gap on every side and between the columns, as around the sidebar and between desk panes. */}
       <div className={cn('flex w-full flex-col gap-4', compact ? 'px-4 pt-3' : 'px-(--gap-shell) pt-(--gap-shell)', split ? (compact ? 'min-h-0 flex-1 pb-3' : 'min-h-0 flex-1 pb-(--gap-shell)') : 'pb-10')}>
@@ -423,8 +447,9 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
           <PlanView board={board} now={now} onOpen={(t) => openTask(t)} onCloseTask={(t) => void drop(t)} onEndSchedule={(t) => void endTaskSchedule(t)} projects={projects} projectActions={projectActions} />
         )}
       </div>
+      </>)}
 
-      <Sheet open={Boolean(panel && !split)} onClose={closePanel} labelledBy={TASK_TITLE_ID}>{!split && panel}</Sheet>
+      <Sheet open={Boolean(panel && !split && !ownView)} onClose={closePanel} labelledBy={TASK_TITLE_ID}>{!split && !ownView && panel}</Sheet>
 
       {dialog && dialogTask && (
         <HandOverDialog
