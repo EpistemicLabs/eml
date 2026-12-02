@@ -17,6 +17,8 @@ const RANK: Record<Marker['kind'], number> = { stopped: 4, asks: 3, working: 2, 
 export interface SessionSignal {
   /** The host marks it failed (attention 'failed': a stopped run, a worker's failure report, a restart that gave up). */
   failed: boolean;
+  /** Its turn ended with a question to you (attention 'question'), as today's sidebar marks it. */
+  question: boolean;
   /** Its turn state from the live stream. */
   turn: 'idle' | 'working' | 'done' | 'waiting' | undefined;
   /** Finished and not looked at yet, in this browser. */
@@ -25,12 +27,14 @@ export interface SessionSignal {
 
 /**
  * A session's marker. "!" as in today's sidebar: a failed session while it is still to look at
- * (asking or finished unseen); once looked at it reads by its turn like any other.
+ * (asking or finished unseen); once looked at it reads by its turn like any other. Orange while it
+ * waits for you: its turn is waiting, or it ended with a question (decision
+ * sidebar-one-marker-per-row), until it works again.
  */
 export function sessionMarker(s: SessionSignal): Marker {
   const toLookAt = s.turn === 'waiting' || s.unseenDone;
   if (s.failed && toLookAt) return { kind: 'stopped' };
-  if (s.turn === 'waiting') return { kind: 'asks', count: 1 };
+  if (s.turn === 'waiting' || (s.question && s.turn !== 'working')) return { kind: 'asks', count: 1 };
   if (s.turn === 'working') return { kind: 'working' };
   if (s.unseenDone) return { kind: 'new' };
   return { kind: 'none' };

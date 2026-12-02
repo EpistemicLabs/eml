@@ -6,21 +6,33 @@ import { markerLabel, navMarker, sessionMarker, strongest } from './markers';
 
 describe('a session\'s marker', () => {
   it('is "!" for a failed session still to look at', () => {
-    expect(sessionMarker({ failed: true, turn: 'done', unseenDone: true })).toEqual({ kind: 'stopped' });
-    expect(sessionMarker({ failed: true, turn: 'waiting', unseenDone: false })).toEqual({ kind: 'stopped' });
+    expect(sessionMarker({ failed: true, question: false, turn: 'done', unseenDone: true })).toEqual({ kind: 'stopped' });
+    expect(sessionMarker({ failed: true, question: false, turn: 'waiting', unseenDone: false })).toEqual({ kind: 'stopped' });
   });
 
   it('reads a failed session that was looked at by its turn, as today', () => {
-    expect(sessionMarker({ failed: true, turn: 'done', unseenDone: false })).toEqual({ kind: 'none' });
-    expect(sessionMarker({ failed: true, turn: 'working', unseenDone: false })).toEqual({ kind: 'working' });
+    expect(sessionMarker({ failed: true, question: false, turn: 'done', unseenDone: false })).toEqual({ kind: 'none' });
+    expect(sessionMarker({ failed: true, question: false, turn: 'working', unseenDone: false })).toEqual({ kind: 'working' });
   });
 
   it('asks you while it waits, works while it works, is new while finished unseen', () => {
-    expect(sessionMarker({ failed: false, turn: 'waiting', unseenDone: false })).toEqual({ kind: 'asks', count: 1 });
-    expect(sessionMarker({ failed: false, turn: 'working', unseenDone: false })).toEqual({ kind: 'working' });
-    expect(sessionMarker({ failed: false, turn: 'done', unseenDone: true })).toEqual({ kind: 'new' });
-    expect(sessionMarker({ failed: false, turn: 'idle', unseenDone: false })).toEqual({ kind: 'none' });
-    expect(sessionMarker({ failed: false, turn: undefined, unseenDone: false })).toEqual({ kind: 'none' });
+    expect(sessionMarker({ failed: false, question: false, turn: 'waiting', unseenDone: false })).toEqual({ kind: 'asks', count: 1 });
+    expect(sessionMarker({ failed: false, question: false, turn: 'working', unseenDone: false })).toEqual({ kind: 'working' });
+    expect(sessionMarker({ failed: false, question: false, turn: 'done', unseenDone: true })).toEqual({ kind: 'new' });
+    expect(sessionMarker({ failed: false, question: false, turn: 'idle', unseenDone: false })).toEqual({ kind: 'none' });
+    expect(sessionMarker({ failed: false, question: false, turn: undefined, unseenDone: false })).toEqual({ kind: 'none' });
+  });
+});
+
+describe('a session that ended its turn with a question', () => {
+  it('asks you, like one that waits, until it works again', () => {
+    expect(sessionMarker({ failed: false, question: true, turn: 'done', unseenDone: false })).toEqual({ kind: 'asks', count: 1 });
+    expect(sessionMarker({ failed: false, question: true, turn: 'done', unseenDone: true })).toEqual({ kind: 'asks', count: 1 });
+    expect(sessionMarker({ failed: false, question: true, turn: 'working', unseenDone: false })).toEqual({ kind: 'working' });
+  });
+
+  it('still gives way to "!"', () => {
+    expect(sessionMarker({ failed: true, question: true, turn: 'done', unseenDone: true })).toEqual({ kind: 'stopped' });
   });
 });
 

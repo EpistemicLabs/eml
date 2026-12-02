@@ -24,6 +24,7 @@ vi.mock('@/stores/usePaneStore', async (importOriginal) => ({
     ] },
     { id: 'd2', name: 'Support', spaceId: 'eml', activePaneId: 'p4', panes: [{ id: 'p4', paneView: 'chat', sessionId: 's-failed' }] },
     { id: 'd3', name: 'Ideas', spaceId: null, activePaneId: 'p5', panes: [{ id: 'p5', paneView: 'chat', sessionId: 's-new' }] },
+    { id: 'd4', name: 'Pricing', spaceId: null, activePaneId: 'p6', panes: [{ id: 'p6', paneView: 'chat', sessionId: 's-question' }] },
   ],
   useActiveDeskId: () => 'd1',
   useActiveSpaceId: () => null,
@@ -73,12 +74,14 @@ beforeEach(() => {
     { id: 's-asks', summary: 'Abandoned-cart emails' },
     { id: 's-failed', summary: 'Nightly report', attention: { kind: 'failed' } },
     { id: 's-new', summary: 'Idea list' },
+    { id: 's-question', summary: 'Pricing question', attention: { kind: 'question' } },
   ];
   fx.turns = {
     's-work': { state: 'working', since: 'a' },
     's-asks': { state: 'waiting', since: 'b' },
     's-failed': { state: 'done', since: 'c' },
     's-new': { state: 'done', since: 'd' },
+    's-question': { state: 'done', since: 'e' },
   };
   vi.stubGlobal('fetch', vi.fn(async () => new Response('[]', { status: 200 })));
   try { localStorage.clear(); } catch { /* no storage */ }
@@ -113,7 +116,7 @@ describe('the new sidebar', () => {
     mount();
     const desks = within(panel()).getByRole('group', { name: 'Desks' });
     const names = within(desks).getAllByTitle(/double-click to rename/).map((b) => b.textContent);
-    expect(names).toEqual(['GrowthMain', 'SupportEML', 'IdeasMain']);
+    expect(names).toEqual(['GrowthMain', 'SupportEML', 'IdeasMain', 'PricingMain']);
     expect(within(desks).getByText(`${MOD}1`)).toBeTruthy();
     expect(within(desks).getByText(`${MOD}3`)).toBeTruthy();
     expect(within(panel()).getByText('DEV')).toBeTruthy();
@@ -122,7 +125,7 @@ describe('the new sidebar', () => {
   it('shows one marker per closed desk, the strongest of its sessions', () => {
     mount();
     const desks = within(panel()).getByRole('group', { name: 'Desks' });
-    expect(within(desks).getByLabelText('1 session asks you')).toBeTruthy(); // Growth: asks beats working
+    expect(within(desks).getAllByLabelText('1 session asks you')).toHaveLength(2); // Growth: asks beats working; Pricing: ended with a question
     expect(within(desks).getByLabelText('A session stopped with an error')).toBeTruthy(); // Support
     expect(within(desks).getByLabelText('Finished, not looked at yet')).toBeTruthy(); // Ideas
   });
@@ -133,7 +136,7 @@ describe('the new sidebar', () => {
     fireEvent.click(within(desks).getByRole('button', { name: 'Show the sessions of Growth' }));
     expect(within(panel()).getByRole('button', { name: /Guest checkout test/ })).toBeTruthy();
     expect(within(panel()).getByRole('button', { name: /Abandoned-cart emails/ })).toBeTruthy();
-    expect(within(desks).queryByLabelText('1 session asks you')).toBeNull();
+    expect(within(desks).getAllByLabelText('1 session asks you')).toHaveLength(1); // only Pricing, folded
     expect(within(panel()).getByLabelText('An agent is working')).toBeTruthy();
     expect(within(panel()).getByLabelText('Asks you')).toBeTruthy();
     fireEvent.click(within(panel()).getByRole('button', { name: /Abandoned-cart emails/ }));

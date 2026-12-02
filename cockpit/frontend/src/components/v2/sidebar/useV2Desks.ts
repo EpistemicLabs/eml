@@ -65,6 +65,7 @@ export function useV2Desks({ shortcuts = false }: { shortcuts?: boolean } = {}) 
         name: session?.summary || pane.title || pane.label || 'New session',
         marker: sessionMarker({
           failed: session?.attention?.kind === 'failed',
+          question: session?.attention?.kind === 'question',
           turn: turns.turns[pane.sessionId]?.state,
           unseenDone: isUnseenDone(turns, pane.sessionId),
         }),
