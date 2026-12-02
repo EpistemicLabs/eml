@@ -3,7 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { EmlApi } from '../http-client'
 import { callTool, goalBanner, handOverBanner, writeBanner } from './_helpers'
 import {
-  BINDINGS, CHANGE_TYPES, CHECKPOINTS, PRIORITIES, RULE_TYPES, STAGES, SCOPE_ANY,
+  BINDINGS, CHANGE_TYPES, CHECKPOINTS, PRIORITIES, PROVIDERS, RULE_TYPES, STAGES, SCOPE_ANY,
   content, detail, isoDate, optIsoDate, scope, subjects, supersedes, tags, taskId, title,
 } from './_shared'
 
@@ -104,6 +104,7 @@ export function registerCreateTaskTool(server: McpServer, http: EmlApi): void {
         checkpoint: z.enum(CHECKPOINTS).optional().describe('Task system: where this step stops for its person — before (prepares, then asks before acting) · after (acts, then waits for review) · none (runs alone). Set it, together with delegate, whenever an agent can do the task: default after; before when the plan needs the user\'s OK first. The runner starts a task only when it has both. Leave both out when the person does it themselves or the user says so. Say in your reply which checkpoint and delegate you set.'),
         depends_on: z.array(z.string()).optional().describe('Task system: ids of the steps that must be done before this one starts. Steps without dependencies on each other can run at the same time.'),
         delegate: z.string().optional().describe('Task system: the one agent that works on the task on its own (an agent handle, e.g. atlas). The person who owns it stays in assignee_ids. Set it with a checkpoint when an agent should do the work; the cockpit\'s runner then starts it.'),
+        provider: z.enum(PROVIDERS).optional().describe('Task system: the agent CLI the runner starts this task\'s sessions with (claude · codex · qwen). Leave it out for the cockpit\'s default; set it only when the user asks for one.'),
         goal: z.string().optional().describe('Task system: what has to be true for the task to be done, one checkable sentence (e.g. "the customer confirmed the cancellation is withdrawn"). Propose it for any task an agent works on; its sessions check it at every wake-up.'),
       supersedes: supersedes('Ids of tasks this one replaces. An open one is closed as superseded, and the decisions and notes bound to it (binding task) move to this task. A closed one keeps its status and is only linked.'),
       tags: tags(),
