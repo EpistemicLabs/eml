@@ -153,7 +153,7 @@ describe('v0.20 migration — schema 20 on a seeded v0.19 brain', () => {
       expect(report.outcomes[0]).toMatchObject({ status: 'migrated', kind: 'migrated', appliedVersions: [20, 21, 22, 23, 24, 25, 26] })
     } finally { control.close() }
     expectMigrated(file, before)
-  })
+  }, process.platform === 'win32' ? 15_000 : 5_000)
 
   it('the migration and its ledger row commit together: a failure after the SQL leaves the brain at 19, untouched', () => {
     const file = join(dir, 'v19.db')
