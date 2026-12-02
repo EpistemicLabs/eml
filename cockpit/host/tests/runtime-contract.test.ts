@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import './setup-home.js'
 import type { SessionRef } from '../src/domain/agent-provider.js'
+import { loginById } from '../src/paths.js'
 import type { ModeOption, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart } from '../src/domain/session-runtime.js'
 
 /**
@@ -275,7 +276,7 @@ function sessionRuntimeContract({ create }: Subject): void {
 
   it('the history of a conversation it never stored is the end of history, and nothing before it', async () => {
     const { factory } = await create()
-    const unknown: SessionRef = { sessionId: randomUUID(), providerSessionId: null, projectPath: '/work', greeted: null }
+    const unknown: SessionRef = { sessionId: randomUUID(), providerSessionId: null, projectPath: '/work', greeted: null, login: loginById('home') }
     expect(await factory.history(unknown)).toEqual([{ kind: 'history_end' }])
     expect(await factory.history({ ...unknown, providerSessionId: randomUUID() })).toEqual([{ kind: 'history_end' }])
   })

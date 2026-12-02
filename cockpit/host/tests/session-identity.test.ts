@@ -54,7 +54,8 @@ describe('session identity', () => {
     const ledger = new SessionLedger()
     expect(ledger.get('legacy')).toMatchObject({ provider: 'claude', providerSessionId: null, projectId: 'p1' })
     expect(ledger.get('odd')?.provider).toBe('claude')
-    expect(ledger.ref('legacy', '/some/path')).toEqual({ sessionId: 'legacy', providerSessionId: null, projectPath: '/some/path', greeted: null })
+    // From before logins: on the home login.
+    expect(ledger.ref('legacy', '/some/path')).toEqual({ sessionId: 'legacy', providerSessionId: null, projectPath: '/some/path', greeted: null, login: expect.objectContaining({ id: 'home' }) })
   })
 
   it('records the greeting on the first spawn only, and keeps the agent\'s title apart from the user\'s', () => {

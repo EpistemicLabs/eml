@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process'
 import * as path from 'node:path'
-import { CODEX_CONFIG_DIR } from '../../../paths.js'
 import type {
   ImageInput, ModelOption, ModeOption, PermissionAnswer, RuntimeEvent, RuntimeFeature, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, ToolServer,
   ToolServerSignIn,
@@ -8,7 +7,7 @@ import type {
 import type { SessionRef } from '../../../domain/agent-provider.js'
 import { AppServerClient, AppServerError, type AppServerProcess } from './app-server-client.js'
 import { hooksSourcePath } from './hook-trust.js'
-import { sessionFolder } from '../shared.js'
+import { folderFor } from '../../../domain/login.js'
 import { CodexEventMapper, HIDDEN_INPUT_CLOSE, HIDDEN_INPUT_OPEN, historyEvents } from './event-mapper.js'
 import {
   METHOD_NOT_FOUND, type ApprovalsReviewer, type AskForApproval, type InitializeParams, type McpServerStatus, type Model, type SandboxMode, type SandboxPolicy,
@@ -659,7 +658,7 @@ export function createCodexChatRuntimes(spawnProcess: SpawnAppServer = spawnAppS
     start: (request) => new CodexChatRuntime(request, spawnProcess, host),
     // A session keeps its conversation in the Codex home of the login it started on (index.ts launch).
     async history(session: SessionRef) {
-      const codexHome = sessionFolder(session, 'codex', CODEX_CONFIG_DIR)
+      const codexHome = folderFor(session, 'codex')
       if (!session.providerSessionId || !codexHome) return [{ kind: 'history_end' }]
       return historyEvents(await readTurns(spawnProcess, codexHome, session.providerSessionId) ?? [])
     },

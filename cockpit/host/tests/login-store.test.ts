@@ -18,13 +18,13 @@ const fakeSpace = (id: string, opts: { main?: boolean; runtime?: unknown; login?
 
 describe('logins in the cockpit config', () => {
   let config: typeof import('../src/config.js')
-  let store: typeof import('../src/infrastructure/login-store.js')
+  let store: typeof import('../src/login-book.js') & typeof import('../src/infrastructure/login-folders.js') & Pick<typeof import('../src/brain-space.js'), 'brainSpaceLogins'>
   let brainSpace: typeof import('../src/brain-space.js')
   let paths: typeof import('../src/paths.js')
 
   beforeAll(async () => {
     config = await import('../src/config.js')
-    store = await import('../src/infrastructure/login-store.js')
+    store = { ...(await import('../src/login-book.js')), ...(await import('../src/infrastructure/login-folders.js')), brainSpaceLogins: (await import('../src/brain-space.js')).brainSpaceLogins }
     brainSpace = await import('../src/brain-space.js')
     paths = await import('../src/paths.js')
   })
@@ -156,7 +156,8 @@ describe('the session ledger and logins', () => {
     expect(ledger.ref('s1', null).login).toEqual({ id: 'work', label: 'work', configDirs: paths.loginConfigDirs('work') })
     ledger.recordSpawn('s2', null, 'p', 'claude', false, null, 'agent')
     expect(ledger.get('s2')?.loginId).toBeUndefined()
-    expect(ledger.ref('s2', null).login).toBeUndefined()
+    // No login recorded (an agent's own runtime, or an entry from before logins): the home login; a runtime wins over it.
+    expect(ledger.ref('s2', null).login).toEqual({ id: 'home', label: 'home', configDirs: paths.loginConfigDirs('home') })
     const stored = JSON.parse(readFileSync(join(home, 'sessions.json'), 'utf8')) as { sessions: Record<string, { loginId?: string }> }
     expect(stored.sessions.s1.loginId).toBe('work')
     expect(new SessionLedger().get('s1')?.loginId).toBe('work')

@@ -5,7 +5,7 @@ import { CONFIG_DIR } from '../../../paths.js'
 import type {
   ImageInput, CommandInfo, ModeOption, PermissionAnswer, Question, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, RuntimeFeature, ToolKind, ToolServer, ToolServerSignIn,
 } from '../../../domain/session-runtime.js'
-import { sessionFolder } from './folders.js'
+import { folderFor } from '../../../domain/login.js'
 import { readPermissionMode } from './login.js'
 import { CLAUDE_BIN } from './runtime.js'
 import { SESSION_TOOLS } from '../../../domain/session-tools.js'
@@ -985,7 +985,7 @@ export function createClaudeSdkRuntimes(watchJournal: JournalWatcher = watchWork
     // The conversation is in the runtime's folder, else in the folder of the login it started on.
     history(session) {
       const { sessionId, providerSessionId, projectPath, runtime } = session
-      const configDir = sessionFolder(session)
+      const configDir = folderFor(session, 'claude')
       if (!configDir) return Promise.reject(new Error(`Agent "${runtime?.id}" has no config folder for Claude Code.`))
       const read = reads.then(async () => {
         const before = process.env.CLAUDE_CONFIG_DIR

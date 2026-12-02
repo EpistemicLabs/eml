@@ -3,11 +3,11 @@ import * as path from 'node:path'
 import type {
   AgentProvider, IsolationContext, LaunchRequest, LaunchSpec, SessionRef, SessionSpace, SessionSummary, TurnSignal,
 } from '../../../domain/agent-provider.js'
-import { folderFor, type LoginAccount, type SessionLogin } from '../../../domain/login.js'
-import { COCKPIT_SKILLS_DIR, CODEX_CONFIG_DIR, MCP_SKILLS_DIR } from '../../../paths.js'
+import { HOME_LOGIN_ID, folderFor, type LoginAccount, type SessionLogin } from '../../../domain/login.js'
+import { COCKPIT_SKILLS_DIR, CODEX_CONFIG_DIR, MCP_SKILLS_DIR, loginById } from '../../../paths.js'
 import {
   COCKPIT_MCP_SERVER, EML_HOOK_CONFIG_ENV, EML_HOOK_OPTIONS, LEGACY_CURL_CONFIG, MCP_ENV_HEADERS, MCP_TOKEN_ENV, TASK_HOOK_OPTIONS, TURN_HOOK_OPTIONS, codexHook,
-  emlHookCommand, ensureHookNode, chatCapabilities, installManagedSkills, noMessageInTerminal, sessionFolder, taskHookCommand, turnHookCommand, writeTurnHookConfig,
+  emlHookCommand, ensureHookNode, chatCapabilities, installManagedSkills, noMessageInTerminal, taskHookCommand, turnHookCommand, writeTurnHookConfig,
   type HookCommand,
 } from '../shared.js'
 import type { Capability, ProviderCapabilities } from '../../../domain/agent-provider.js'
@@ -144,7 +144,7 @@ function writePluginTables(codexHome: string, tables: TomlTable[]): void {
 
 /** Codex files a conversation as sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl, in the Codex home of the session's login. */
 function findRollout(session: SessionRef): string | null {
-  const codexHome = sessionFolder(session, 'codex', CODEX_CONFIG_DIR)
+  const codexHome = folderFor(session, 'codex')
   const providerSessionId = session.providerSessionId
   if (!codexHome || !providerSessionId) return null
   const walk = (dir: string, depth: number): string | null => {
@@ -236,9 +236,9 @@ class CodexProvider implements AgentProvider {
   readonly signIn = new CodexSignIn({ signedIn: (codexHome) => this.forget(codexHome) })
 
   /** The account a login's Codex home holds (absent: the home login's); null when Codex is not set up or could not say. */
-  private account(login?: SessionLogin): Promise<CodexAccount | null> {
+  private account(login: SessionLogin = loginById(HOME_LOGIN_ID)): Promise<CodexAccount | null> {
     if (!codexRuntime.currentVersion()) return Promise.resolve(null)
-    const codexHome = login?.configDirs.codex ?? CODEX_CONFIG_DIR
+    const codexHome = login.configDirs.codex
     let cached = this.accountCache.get(codexHome)
     if (!cached) {
       cached = readCodexAccount(() => spawnAccountServer(codexHome)).catch(() => null)

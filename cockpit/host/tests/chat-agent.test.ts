@@ -326,7 +326,7 @@ describe('the chat view in a space with its own agent', () => {
   it('reads history from each session\'s own folder, one read at a time', async () => {
     const factory = createClaudeSdkRuntimes()
     const runtime = spaces.get(SPACE)?.runtime
-    const stored = (sessionId: string, of?: SessionRef['runtime']): SessionRef => ({ sessionId, providerSessionId: null, projectPath: '/work', greeted: null, ...(of ? { runtime: of } : {}) })
+    const stored = (sessionId: string, of?: SessionRef['runtime']): SessionRef => ({ sessionId, providerSessionId: null, projectPath: '/work', greeted: null, login: { id: 'home', label: 'Home', configDirs: { claude: join(home, 'claude-config'), codex: join(home, 'codex-config'), qwen: join(home, 'qwen-config') } }, ...(of ? { runtime: of } : {}) })
     await Promise.all([
       factory.history(stored('a', runtime)),
       factory.history(stored('b')),

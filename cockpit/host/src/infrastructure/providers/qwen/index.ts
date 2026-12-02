@@ -8,7 +8,7 @@ import type { ModelOption, SessionRuntimeFactory, SessionRuntimeKind } from '../
 import { COCKPIT_SKILLS_DIR, MCP_SKILLS_DIR, QWEN_CONFIG_DIR } from '../../../paths.js'
 import {
   COCKPIT_MCP_SERVER, EML_HOOK_CONFIG_ENV, EML_HOOK_OPTIONS, MCP_ENV_HEADERS, MCP_TOKEN_ENV, TASK_HOOK_OPTIONS, TURN_HOOK_OPTIONS,
-  emlHookCommand, ensureHookNode, chatCapabilities, installManagedSkills, noMessageInTerminal, sessionFolder, shellLine, taskHookCommand, turnHookCommand, writeTurnHookConfig,
+  emlHookCommand, ensureHookNode, chatCapabilities, installManagedSkills, noMessageInTerminal, shellLine, taskHookCommand, turnHookCommand, writeTurnHookConfig,
   type HookCommand,
 } from '../shared.js'
 import { asAgentRuntime } from '../managed-runtime.js'
@@ -147,7 +147,7 @@ function qwenHomeOf(space: Pick<SessionSpace, 'login' | 'runtime'>): string {
 
 /** Where a session's chat is filed: in the Qwen home of the login it started on. */
 function chatOf(session: SessionRef): string | null {
-  const qwenHome = sessionFolder(session, 'qwen', QWEN_CONFIG_DIR)
+  const qwenHome = folderFor(session, 'qwen')
   return session.providerSessionId && qwenHome ? findChat(session.providerSessionId, qwenHome) : null
 }
 

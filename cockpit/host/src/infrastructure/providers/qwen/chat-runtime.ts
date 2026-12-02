@@ -10,8 +10,7 @@ import type {
 } from '../../../domain/session-runtime.js'
 import type { SessionRef } from '../../../domain/agent-provider.js'
 import { findChat, readChatRecords } from './chats.js'
-import { sessionFolder } from '../shared.js'
-import { QWEN_CONFIG_DIR } from '../../../paths.js'
+import { folderFor } from '../../../domain/login.js'
 import { qwenRuntime } from './runtime.js'
 import { readQwenSettings, type QwenPermissionMode } from './settings.js'
 import { serverArgsOf } from './plugin-servers.js'
@@ -865,8 +864,7 @@ export function toolServersOf(status: unknown, tools?: unknown): ToolServer[] {
   })
 }
 
-/** `qwenHome`: the home login's Qwen home, where a session from before logins keeps its chat; QWEN_CONFIG_DIR unless given. */
-export function createQwenChatRuntimes(spawnProcess: SpawnQwen = spawnQwen, host: QwenChatHost = {}, qwenHome?: string): SessionRuntimeFactory {
+export function createQwenChatRuntimes(spawnProcess: SpawnQwen = spawnQwen, host: QwenChatHost = {}): SessionRuntimeFactory {
   return {
     workerMode: WORKER_MODE,
     // The runtime knows when a turn starts and ends; the hooks' turn signals are left out for it.
@@ -875,7 +873,7 @@ export function createQwenChatRuntimes(spawnProcess: SpawnQwen = spawnQwen, host
     start: (request) => new QwenChatRuntime(request, spawnProcess, host),
     // A session keeps its conversation in the Qwen home of the login it started on (index.ts launch).
     async history(session: SessionRef) {
-      const home = sessionFolder(session, 'qwen', qwenHome ?? QWEN_CONFIG_DIR)
+      const home = folderFor(session, 'qwen')
       const file = home ? findChat(session.providerSessionId ?? session.sessionId, home) : null
       if (!file || !fs.existsSync(file)) return [{ kind: 'history_end' }]
       return historyEvents(readChatRecords(file))

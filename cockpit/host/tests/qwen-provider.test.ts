@@ -258,7 +258,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
   })
 
   it('resumes under the cockpit\'s id once its chat exists', () => {
-    const session = { sessionId: 'c-3', providerSessionId: 'c-3', projectPath: null, greeted: null }
+    const session = { sessionId: 'c-3', providerSessionId: 'c-3', projectPath: null, greeted: null, login: HOME }
     expect(provider.canResume(session)).toBe(false)
     const chats = join(qwenHome, 'projects', '-work-project', 'chats')
     mkdirSync(chats, { recursive: true })
@@ -319,7 +319,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
       const chats = join(WORK.configDirs.qwen, 'projects', '-work-project', 'chats')
       mkdirSync(chats, { recursive: true })
       writeFileSync(join(chats, 'c-6.jsonl'), JSON.stringify({ timestamp: '2026-12-02T09:00:00.000Z', type: 'user', message: { role: 'user', parts: [{ text: 'On the work login' }] } }) + '\n')
-      const session = { sessionId: 'c-6', providerSessionId: 'c-6', projectPath: null, greeted: false }
+      const session = { sessionId: 'c-6', providerSessionId: 'c-6', projectPath: null, greeted: false, login: HOME }
       expect(provider.canResume({ ...session, login: WORK })).toBe(true)
       expect(provider.canResume(session)).toBe(false)
       expect(provider.summary({ ...session, login: WORK }).summary).toBe('On the work login')

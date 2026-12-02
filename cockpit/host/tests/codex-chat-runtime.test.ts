@@ -7,7 +7,7 @@ import { historyEvents } from '../src/infrastructure/providers/codex/event-mappe
 import type { Turn } from '../src/infrastructure/providers/codex/protocol.js'
 import { codexRuntime } from '../src/infrastructure/providers/codex/runtime.js'
 import { codexSettings } from '../src/infrastructure/providers/codex/settings.js'
-import { CODEX_CONFIG_DIR } from '../src/paths.js'
+import { CODEX_CONFIG_DIR, loginById } from '../src/paths.js'
 import type { SessionLogin } from '../src/domain/login.js'
 import { FakeAppServer, RefusedRequest, fakeSpawn, recorded } from './helpers/fake-app-server.js'
 
@@ -888,7 +888,7 @@ describe('the Codex chat runtime, tool servers', () => {
 describe('the Codex chat runtime, a stored conversation', () => {
   // Recorded newest first; the runtime asks for the oldest first.
   const turns = [...(recorded('history.jsonl').find((line) => line.dir === 'in')?.msg.result as { data: Turn[] }).data].reverse()
-  const ref = { sessionId: 's1', providerSessionId: 'thread-9', projectPath: '/work', greeted: null }
+  const ref = { sessionId: 's1', providerSessionId: 'thread-9', projectPath: '/work', greeted: null, login: loginById('home') }
 
   it('reads every page with a process of its own, oldest turn first, and ends that process', async () => {
     const { spawn, servers } = fakeSpawn((server) => {
@@ -911,13 +911,13 @@ describe('the Codex chat runtime, a stored conversation', () => {
     expect(server.exited).toBe(true)
   })
 
-  it('reads a session\'s conversation in the Codex home of the login it started on; one from before logins in the home login\'s', async () => {
+  it('reads a session\'s conversation in the Codex home of the login it started on', async () => {
     const { spawn, servers } = fakeSpawn((server) => {
       server.answer('thread/turns/list', () => ({ data: turns, nextCursor: null, backwardsCursor: null }))
     })
     const runtimes = createCodexChatRuntimes(spawn)
     await runtimes.history({ ...ref, login: WORK })
-    await runtimes.history({ ...ref, login: null })
+    await runtimes.history(ref)
     expect(servers.map((server) => server.spawned?.env.CODEX_HOME)).toEqual([WORK.configDirs.codex, CODEX_CONFIG_DIR])
     expect(servers.map((server) => server.spawned?.cwd)).toEqual([WORK.configDirs.codex, CODEX_CONFIG_DIR])
   })

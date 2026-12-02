@@ -10,8 +10,9 @@ import type { SpacePluginFiles } from './application/space-plugins.js'
 import type { ProviderId, SessionSpace } from './domain/agent-provider.js'
 import { HOME_LOGIN_ID, resolveSpaceLogin, resumeProblem, type SessionLogin } from './domain/login.js'
 import { DEFAULT_SPACE_COLOR, type SpaceColor } from './domain/space-color.js'
-import { COCKPIT_FOLDERS_DIR, COCKPIT_HOME, loginConfigDirs, spaceConfigDir, spaceEmlDir } from './paths.js'
-import { updateCockpitConfig } from './config.js'
+import { COCKPIT_FOLDERS_DIR, COCKPIT_HOME, loginById, spaceConfigDir, spaceEmlDir } from './paths.js'
+import { readCockpitConfig, updateCockpitConfig, type CockpitConfig } from './config.js'
+import type { LoginSpaces } from './application/logins.js'
 
 /**
  * A brain space is one brain the cockpit works with (decision
@@ -96,8 +97,7 @@ export function sessionSpaceOf(space: BrainSpace): SessionSpace {
 export function spaceLoginOf(named: string | undefined, logins: SessionLogin[], defaultId: string): Pick<BrainSpace, 'login' | 'loginProblem'> {
   const resolved = resolveSpaceLogin(named, logins, defaultId)
   if ('login' in resolved) return { login: resolved.login, loginProblem: null }
-  const id = named ?? defaultId
-  return { login: { id, label: id, configDirs: loginConfigDirs(id) }, loginProblem: resolved.problem }
+  return { login: loginById(named ?? defaultId), loginProblem: resolved.problem }
 }
 
 /** Why a session of this provider can't start in the space now: its own runtime's problem, else its login's; null when it can. */
@@ -203,7 +203,7 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
     shared: opts.shared ?? null,
     color: opts.color ?? DEFAULT_SPACE_COLOR,
     runtime,
-    login: opts.login?.login ?? { id: HOME_LOGIN_ID, label: HOME_LOGIN_ID, configDirs: loginConfigDirs(HOME_LOGIN_ID) },
+    login: opts.login?.login ?? loginById(HOME_LOGIN_ID),
     loginProblem: opts.login?.loginProblem ?? null,
     ledgerKey: opts.main ? null : opts.id,
     url: opts.url,
@@ -370,5 +370,30 @@ export class BrainSpaces {
     const id = Array.isArray(header) ? header[0] : header
     if (!id) return this.main
     return this.byId.get(id) ?? null
+  }
+}
+
+/** The login each space names, as the cockpit config keeps it (`mainLogin`, `spaces[].login`). */
+export function namedLogin(config: CockpitConfig | null, space: { main: boolean; token: string }): string | null {
+  if (space.main) return config?.mainLogin ?? null
+  return config?.spaces?.find((s) => s.token === space.token)?.login ?? null
+}
+
+/** The brain spaces as the logins see them; `spaces` is asked on each call, so the logins can exist before the spaces open. */
+export function brainSpaceLogins(spacesNow: () => BrainSpaces): LoginSpaces {
+  return {
+    async list() {
+      const spaces = spacesNow()
+      const config = await readCockpitConfig()
+      return spaces.list().map((space) => ({ id: space.id, name: space.name, named: namedLogin(config, space), ownRuntime: space.runtime !== null }))
+    },
+    async assign(spaceId, login) {
+      const space = spacesNow().get(spaceId)
+      if (!space) throw new Error('no such space')
+      await spacesNow().assignLogin(space, login)
+    },
+    relabel(login) {
+      for (const space of spacesNow().list()) if (space.login.id === login.id) space.login = login
+    },
   }
 }

@@ -141,8 +141,8 @@ export interface SessionRef {
   greeted: boolean | null
   /** The runtime of the session's space; absent = the folders of its login. */
   runtime?: SessionAgentRuntime | null
-  /** The login the session started on, whose folders keep its conversation; absent = the home login (an entry from before logins). */
-  login?: SessionLogin | null
+  /** The login the session started on, whose folders keep its conversation (the home login for an entry from before logins). */
+  login: SessionLogin
 }
 
 /** Best-effort display data for the sidebar, read from the provider's transcript. */

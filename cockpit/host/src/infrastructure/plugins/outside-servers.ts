@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import * as path from 'node:path'
+import type { SessionSpace } from '../../domain/agent-provider.js'
+import { folderFor } from '../../domain/login.js'
 
 /** A server that loads in the cockpit's Claude config without being a cockpit plugin. */
 export interface OutsideServer {
@@ -93,5 +95,24 @@ export class OutsideServers {
       return servers
     })
     return this.pending
+  }
+}
+
+/**
+ * The outside servers of a space: one reader per Claude config folder, so a space reads those of the folder its
+ * sessions run in (domain/login.ts folderFor: its agent's own runtime, else its login). An agent's own runtime
+ * without a Claude Code folder runs no Claude session; it keeps reading `withoutClaudeFolder`, as it did before
+ * logins (the home login's folder).
+ */
+export function outsideServersPerSpace(
+  withoutClaudeFolder: string,
+  open: (configDir: string) => OutsideServers,
+): (space: Pick<SessionSpace, 'login' | 'runtime'>) => OutsideServers {
+  const readers = new Map<string, OutsideServers>()
+  return (space) => {
+    const configDir = folderFor(space, 'claude') ?? withoutClaudeFolder
+    let servers = readers.get(configDir)
+    if (!servers) readers.set(configDir, servers = open(configDir))
+    return servers
   }
 }

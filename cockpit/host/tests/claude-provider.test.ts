@@ -168,7 +168,7 @@ describe('Claude Code provider', () => {
   })
 
   it('can resume only once Claude Code wrote a transcript', () => {
-    const session = { sessionId: 'abc-4', providerSessionId: null, projectPath: null, greeted: null }
+    const session = { sessionId: 'abc-4', providerSessionId: null, projectPath: null, greeted: null, login: homeLogin }
     expect(provider.canResume(session)).toBe(false)
     mkdirSync(join(configDir, 'projects', '-some-project'), { recursive: true })
     writeFileSync(join(configDir, 'projects', '-some-project', 'abc-4.jsonl'), '')
@@ -311,8 +311,7 @@ describe('Claude Code provider', () => {
       writeFileSync(join(project, 'on-work.jsonl'), '')
       const session = { sessionId: 'on-work', providerSessionId: null, projectPath: null, greeted: null }
       expect(provider.canResume({ ...session, login: workLogin })).toBe(true)
-      expect(provider.canResume(session)).toBe(false)
-      expect(provider.canResume({ ...session, login: null })).toBe(false)
+      expect(provider.canResume({ ...session, login: homeLogin })).toBe(false)
       expect(provider.canResume({ ...session, login: workLogin, runtime })).toBe(false)
     })
 
@@ -328,7 +327,7 @@ describe('Claude Code provider', () => {
       const ref = { sessionId, providerSessionId: null, projectPath: '/work/history', greeted: null }
       const onWork = await runtimes.history({ ...ref, login: workLogin })
       expect(onWork.some((e) => e.kind === 'user_message')).toBe(true)
-      const atHome = await runtimes.history(ref)
+      const atHome = await runtimes.history({ ...ref, login: homeLogin })
       expect(atHome.some((e) => e.kind === 'user_message')).toBe(false)
       expect(process.env.CLAUDE_CONFIG_DIR).toBe(before)
     })

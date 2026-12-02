@@ -1,10 +1,9 @@
 import * as fs from 'node:fs'
 import { execFile } from 'node:child_process'
 import type { LoginTarget } from '../../../domain/agent-provider.js'
-import { folderFor, type LoginAccount, type SessionLogin } from '../../../domain/login.js'
-import { AGENTS_FILE, CLAUDE_LOGIN_FILE, COCKPIT_HOME, CONFIG_DIR } from '../../../paths.js'
+import { HOME_LOGIN_ID, folderFor, type LoginAccount, type SessionLogin } from '../../../domain/login.js'
+import { AGENTS_FILE, CLAUDE_LOGIN_FILE, COCKPIT_HOME, CONFIG_DIR, loginById } from '../../../paths.js'
 import { chromeByDefault, writeChromeByDefault } from './chrome-default.js'
-import { loginFolder } from './folders.js'
 import { CLAUDE_BIN } from './runtime.js'
 
 /**
@@ -150,9 +149,9 @@ export interface AgentPatch { mode?: unknown; permissionMode?: unknown; chrome?:
  * PATCH body of /api/agents/login: { mode?, permissionMode?, chrome? }, for a login (absent: the home login).
  * Stored keys of settings that are gone (chatView, renderer, remoteControl) are ignored.
  */
-export function writeAgentPatch(body: AgentPatch | null, login?: SessionLogin): string | null {
+export function writeAgentPatch(body: AgentPatch | null, login: SessionLogin = loginById(HOME_LOGIN_ID)): string | null {
   if (body?.mode === undefined && body?.permissionMode === undefined && body?.chrome === undefined) return 'Nothing to change.'
-  const configDir = loginFolder(login)
+  const configDir = login.configDirs.claude
   if (body.mode !== undefined && configDir !== CONFIG_DIR) return 'The sign-in mode belongs to the home login; this login always uses its own sign-in.'
   if (body.mode !== undefined) {
     const error = writeLoginMode(body.mode)
@@ -223,14 +222,14 @@ export function invalidateAccountCache(configDir?: string): void {
  * own agent's when it has one (null for an agent without a Claude Code folder);
  * Claude in Chrome is the login's.
  */
-export async function claudeLoginStatus(target?: LoginTarget): Promise<ClaudeLoginStatus> {
-  const configDir = target ? folderFor(target, 'claude') : CONFIG_DIR
+export async function claudeLoginStatus(target: LoginTarget = { login: loginById(HOME_LOGIN_ID) }): Promise<ClaudeLoginStatus> {
+  const configDir = folderFor(target, 'claude')
   const token = readClaudeLogin()
   return {
     mode: readLoginMode(),
     ownLogin: configDir !== CONFIG_DIR,
     permissionMode: readPermissionMode(),
-    chrome: chromeByDefault(loginFolder(target?.login)),
+    chrome: chromeByDefault(target.login.configDirs.claude),
     token: { set: token !== null, prefix: token ? `${token.slice(0, 16)}…` : null },
     account: configDir ? await readClaudeAccount(configDir) : null,
   }

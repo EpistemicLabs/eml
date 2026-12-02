@@ -44,7 +44,7 @@ import {
 import { brainProjectOf, moveProject, planProjectMove } from './project-move.js'
 import { BrainRenameError, type BrainProject } from './brain-projects.js'
 import { HOOK_SESSION_HEADER, HOOK_TOKEN_HEADER, sessionMessaging, type AgentProvider, type LoginTarget } from './domain/agent-provider.js'
-import { HOME_LOGIN_ID, folderFor, type SessionLogin } from './domain/login.js'
+import { HOME_LOGIN_ID, type SessionLogin } from './domain/login.js'
 import { LoginError, type Logins } from './application/logins.js'
 import type { ProviderRegistry } from './infrastructure/providers/registry.js'
 import type { ReportedModels } from './reported-models.js'
@@ -70,7 +70,7 @@ import { handleAccountApi } from './account.js'
 import { handleNotesApi, type NotesChange } from './notes-api.js'
 import { projectKey, type TimeTracker } from './time-tracking.js'
 import { handlePluginsApi, mcpRelay, spacePlugins, type PluginsApiDeps, type TimeNames, type PortSession } from './plugins-api.js'
-import { OutsideServers } from './infrastructure/plugins/outside-servers.js'
+import { OutsideServers, outsideServersPerSpace } from './infrastructure/plugins/outside-servers.js'
 import { CLAUDE_BIN } from './infrastructure/providers/claude/runtime.js'
 import { readCockpitConfig } from './config.js'
 import type { BrainHygiene } from './brain-hygiene.js'
@@ -535,17 +535,8 @@ function directoryAnswer(deps: HostDeps, callerId: string, url: URL): string {
 }
 
 /** What the cockpit's own plugins read from the host (plugins-api.ts). */
-/**
- * The claude.ai connectors and Claude Code plugin servers of a Claude config (names only): one reader per folder,
- * so a space reads those of the login (or the runtime) its sessions run on.
- */
-const outsideServers = new Map<string, OutsideServers>()
-function outsideServersOf(space: BrainSpace): OutsideServers {
-  const configDir = folderFor(space, 'claude') ?? CONFIG_DIR
-  let servers = outsideServers.get(configDir)
-  if (!servers) outsideServers.set(configDir, servers = new OutsideServers({ bin: CLAUDE_BIN, configDir }))
-  return servers
-}
+/** The claude.ai connectors and Claude Code plugin servers (names only) of the Claude config each space's sessions run in. */
+const outsideServersOf = outsideServersPerSpace(CONFIG_DIR, (configDir) => new OutsideServers({ bin: CLAUDE_BIN, configDir }))
 
 function pluginsDeps(deps: HostDeps, space: BrainSpace): PluginsApiDeps {
   return {

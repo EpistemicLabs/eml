@@ -1,8 +1,9 @@
 import type { ProjectLead } from './domain/project-lead.js'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { COCKPIT_HOME, loginConfigDirs } from './paths.js'
+import { COCKPIT_HOME, loginById } from './paths.js'
 import { PROVIDER_IDS, type ProviderId, type SessionAgentRuntime, type SessionRef } from './domain/agent-provider.js'
+import { startedOn } from './domain/login.js'
 import type { SessionRuntimeKind } from './domain/session-runtime.js'
 import type { WorkerStatus } from './domain/session-attention.js'
 import type { ToolProfile } from './domain/tool-profile.js'
@@ -215,7 +216,7 @@ export class SessionLedger {
       sessionId, providerSessionId: entry?.providerSessionId ?? null, projectPath, greeted: entry?.greeted ?? null,
       ...(runtime ? { runtime } : {}),
       // Its folders are all a provider needs to find the conversation; the name is the id, so one that is gone reads too.
-      ...(entry?.loginId ? { login: { id: entry.loginId, label: entry.loginId, configDirs: loginConfigDirs(entry.loginId) } } : {}),
+      login: loginById(startedOn(entry?.loginId)),
     }
   }
 

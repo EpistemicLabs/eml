@@ -151,7 +151,7 @@ describe('a space with its own agent', () => {
   it('resume, trust, summary and transcripts use the agent\'s folder', () => {
     writeAgent()
     const space = open(AGENT)
-    const ref = { sessionId: 'sess-a', providerSessionId: null, projectPath: '/work/p', greeted: null, runtime: space.runtime }
+    const ref = { sessionId: 'sess-a', providerSessionId: null, projectPath: '/work/p', greeted: null, login: mods.homeLogin, runtime: space.runtime }
     expect(provider.canResume(ref)).toBe(false)
     const transcript = mods.readSummary('/work/p', 'sess-a', configDir)
     mkdirSync(join(transcript, '..'), { recursive: true })

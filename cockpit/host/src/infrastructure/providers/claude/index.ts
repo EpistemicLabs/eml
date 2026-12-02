@@ -3,9 +3,10 @@ import * as path from 'node:path'
 import type {
   AgentProvider, IsolationContext, LaunchRequest, LaunchSpec, ProviderCapabilities, SessionAgentRuntime, SessionRef, SessionSpace, SessionSummary, TurnSignal,
 } from '../../../domain/agent-provider.js'
-import { folderFor, type SessionLogin } from '../../../domain/login.js'
+import { HOME_LOGIN_ID, folderFor, type SessionLogin } from '../../../domain/login.js'
+import { loginById } from '../../../paths.js'
 import { chromeByDefault } from './chrome-default.js'
-import { loginFolder, sessionFolder, targetFolder } from './folders.js'
+import { targetFolder } from './folders.js'
 import { invalidateAccountCache, loginAccountOf, readClaudeAccount, readPermissionMode, sessionToken } from './login.js'
 import { ensureProjectTrusted, writeIsolationFiles, writeLimitedMcpConfig, writeLoginFiles } from './isolation.js'
 import { CLAUDE_BIN, CLAUDE_BIN_DIR, claudeRuntime } from './runtime.js'
@@ -72,9 +73,9 @@ class ClaudeProvider implements AgentProvider {
 
   /** What `claude auth status` reports in the login's folder (absent: the home login). */
   readonly auth = {
-    signedIn: async (login?: SessionLogin) => (await readClaudeAccount(loginFolder(login)))?.loggedIn === true,
-    account: async (login: SessionLogin) => loginAccountOf(await readClaudeAccount(loginFolder(login))),
-    invalidate: (login?: SessionLogin) => invalidateAccountCache(login ? loginFolder(login) : undefined),
+    signedIn: async (login: SessionLogin = loginById(HOME_LOGIN_ID)) => (await readClaudeAccount(login.configDirs.claude))?.loggedIn === true,
+    account: async (login: SessionLogin) => loginAccountOf(await readClaudeAccount(login.configDirs.claude)),
+    invalidate: (login?: SessionLogin) => invalidateAccountCache(login?.configDirs.claude),
   }
 
   /** `claude auth login` driven from the page (sign-in.ts), into the folder the target's sessions use. */
@@ -85,17 +86,17 @@ class ClaudeProvider implements AgentProvider {
 
   /** The files of every login's folder; a space's mcp.json and settings.json are written by brain-space.ts (writeSpaceFiles). */
   prepare(ctx: IsolationContext, logins: SessionLogin[]): void {
-    writeIsolationFiles(ctx.hookUrl, ctx.hookToken, logins.map((login) => loginFolder(login)))
+    writeIsolationFiles(ctx.hookUrl, ctx.hookToken, logins.map((login) => login.configDirs.claude))
   }
 
   prepareLogin(login: SessionLogin): void {
-    writeLoginFiles(loginFolder(login))
+    writeLoginFiles(login.configDirs.claude)
   }
 
   trustProject(projectPath: string, space?: SessionSpace): void {
     // A missing folder is reported at launch and must not be created here.
     if (space?.runtime?.problem('claude')) return
-    const configDir = space ? folderFor(space, 'claude') : loginFolder()
+    const configDir = folderFor(space ?? { login: loginById(HOME_LOGIN_ID) }, 'claude')
     // The project's trust flag lives in the APP's .claude.json — never the user's.
     if (configDir) ensureProjectTrusted(projectPath, configDir)
   }
@@ -169,7 +170,7 @@ class ClaudeProvider implements AgentProvider {
    * and the slug rule (truncation + hash for long paths) is Claude Code's.
    */
   canResume(session: SessionRef): boolean {
-    const configDir = sessionFolder(session)
+    const configDir = folderFor(session, 'claude')
     if (!configDir) return false
     const projectsDir = path.join(configDir, 'projects')
     try {
@@ -208,12 +209,12 @@ class ClaudeProvider implements AgentProvider {
   }
 
   summary(session: SessionRef): SessionSummary {
-    const configDir = sessionFolder(session)
+    const configDir = folderFor(session, 'claude')
     return readSessionSummary(configDir ? session.projectPath : null, transcriptId(session), session.greeted, configDir ?? undefined)
   }
 
   deleteTranscript(session: SessionRef): void {
-    const configDir = sessionFolder(session)
+    const configDir = folderFor(session, 'claude')
     if (configDir) deleteTranscript(session.projectPath, transcriptId(session), configDir)
   }
 }

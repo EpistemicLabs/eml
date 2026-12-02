@@ -267,7 +267,7 @@ describe('Codex provider', () => {
   })
 
   it('resumes by the id Codex assigned, once its rollout exists', () => {
-    const session = { sessionId: 'c-3', providerSessionId: '01a1-codex-id', projectPath: null, greeted: null }
+    const session = { sessionId: 'c-3', providerSessionId: '01a1-codex-id', projectPath: null, greeted: null, login: HOME }
     expect(provider.canResume({ ...session, providerSessionId: null })).toBe(false)
     expect(provider.canResume(session)).toBe(false)
     mkdirSync(join(codexHome, 'sessions', '2026', '10', '12'), { recursive: true })
@@ -385,11 +385,10 @@ describe('Codex provider', () => {
       mkdirSync(day, { recursive: true })
       const file = join(day, 'rollout-2026-12-02T09-00-00-work-thread.jsonl')
       writeFileSync(file, JSON.stringify({ timestamp: '2026-12-02T09:00:01.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'On the work login' }] } }) + '\n')
-      const session = { sessionId: 'c-5', providerSessionId: 'work-thread', projectPath: null, greeted: false }
+      const session = { sessionId: 'c-5', providerSessionId: 'work-thread', projectPath: null, greeted: false, login: HOME }
       expect(provider.canResume({ ...session, login: WORK })).toBe(true)
-      // From before logins (no login): the home login's home, where it is not.
+      // The home login's home, where it is not.
       expect(provider.canResume(session)).toBe(false)
-      expect(provider.canResume({ ...session, login: null })).toBe(false)
       expect(provider.summary({ ...session, login: WORK }).summary).toBe('On the work login')
       provider.deleteTranscript(session)
       expect(existsSync(file)).toBe(true)

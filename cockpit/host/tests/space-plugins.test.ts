@@ -7,7 +7,7 @@ import { connectionHealth, deniedFor, dueForRenewal, emptySpacePlugins, mcpServe
 import { PluginRegistry } from '../src/infrastructure/plugins/plugin-registry.js'
 import { PluginStore } from '../src/infrastructure/plugins/plugin-store.js'
 import { importMcpServers, splitDefinition } from '../src/infrastructure/plugins/mcp-import.js'
-import { parseMcpList, readOutsideSignIns } from '../src/infrastructure/plugins/outside-servers.js'
+import { OutsideServers, outsideServersPerSpace, parseMcpList, readOutsideSignIns } from '../src/infrastructure/plugins/outside-servers.js'
 import { codexPluginArgs, codexPluginTables } from '../src/infrastructure/providers/codex/plugin-servers.js'
 import { SpacePluginService } from '../src/application/space-plugins.js'
 
@@ -235,6 +235,20 @@ describe('outside servers and Codex', () => {
   it('reads the connector and Claude Code plugin names from claude mcp list', () => {
     const out = 'Checking MCP server health…\n\nclaude.ai Slack: https://mcp.slack.example/mcp - ✔ Connected\nplugin:stripe:stripe: https://mcp.stripe.example (HTTP) - ! Needs authentication\nlocal: npx x - ✔ Connected\n'
     expect(parseMcpList(out)).toEqual([{ name: 'claude.ai Slack', kind: 'connector' }, { name: 'plugin:stripe:stripe', kind: 'claude-plugin' }])
+  })
+
+  it('reads them per space from the Claude folder its sessions run in: its login\'s, else its own runtime\'s', () => {
+    const login = (id: string) => ({ id, label: id, configDirs: { claude: `/logins/${id}/claude`, codex: `/logins/${id}/codex`, qwen: `/logins/${id}/qwen` } })
+    const opened: string[] = []
+    const of = outsideServersPerSpace('/home-claude', (configDir) => { opened.push(configDir); return new OutsideServers({ bin: 'claude', configDir }) })
+    const home = of({ login: login('home') })
+    const work = of({ login: login('work') })
+    expect(work).not.toBe(home)
+    expect(of({ login: login('work') })).toBe(work)
+    of({ login: login('work'), runtime: { configDirs: { claude: '/agent/claude' } } as never })
+    // A runtime without a Claude Code folder keeps reading the home login's, as before logins.
+    of({ login: login('work'), runtime: { configDirs: {} } as never })
+    expect(opened).toEqual(['/logins/home/claude', '/logins/work/claude', '/agent/claude', '/home-claude'])
   })
 
   it('writes each server once, off, a second entry for another fill, and switches a space on by name', () => {

@@ -91,13 +91,17 @@ export function removalProblem(id: string, defaultId: string, usedBySpaces: stri
   return null
 }
 
+/** The login a session started on: the one its record names, else the home login (a record from before logins, or of an agent's own runtime). */
+export function startedOn(loginId: string | null | undefined): string {
+  return loginId ?? HOME_LOGIN_ID
+}
+
 /**
  * Whether a session that started on one login may resume in its space now:
  * only on the same login, so a space never runs on an account it no longer
  * names. Its earlier conversation stays readable in the old login's folder.
  */
-export function resumeProblem(startedOn: string | null, spaceLogin: string): string | null {
-  const started = startedOn ?? HOME_LOGIN_ID
-  if (started === spaceLogin) return null
+export function resumeProblem(loginId: string | null, spaceLogin: string): string | null {
+  if (startedOn(loginId) === spaceLogin) return null
   return 'This chat ran on another login than the one its space uses now; start a new chat to continue on this one.'
 }

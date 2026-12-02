@@ -50,19 +50,18 @@ describe('the logins API', () => {
 
   beforeAll(async () => {
     const config = await import('../src/config.js')
-    const { BrainSpaces } = await import('../src/brain-space.js')
+    const { BrainSpaces, brainSpaceLogins } = await import('../src/brain-space.js')
     const { createHostServer } = await import('../src/http.js')
     const { SessionLedger } = await import('../src/session-ledger.js')
     const { TurnTracker } = await import('../src/turn-state.js')
     const { createLogins } = await import('../src/application/logins.js')
-    const store = await import('../src/infrastructure/login-store.js')
     await config.writeCockpitConfig({ token: 'token-main', spaces: [{ token: 'token-shop' }, { token: 'token-agent' }] })
     const spaces = new BrainSpaces(fakeSpace('main', { main: true }) as never)
     spaces.add(fakeSpace('shop') as never)
     spaces.add(fakeSpace('agent', { runtime: { configDirs: { claude: '/agent' }, problem: () => null } }) as never)
     const providers = [provider('claude'), provider('codex')]
     const registry = { all: () => providers, get: (id: string) => providers.find((p) => p.id === id), default: () => providers[0], forSession: () => providers[0] }
-    const logins = createLogins({ repository: store.configLoginRepository, folders: store.diskLoginFolders, spaces: store.brainSpaceLogins(() => spaces), providers: () => providers as never })
+    const logins = createLogins({ repository: (await import('../src/login-book.js')).configLoginRepository, folders: (await import('../src/infrastructure/login-folders.js')).diskLoginFolders, spaces: brainSpaceLogins(() => spaces), providers: () => providers as never })
     const deps = {
       spaces,
       logins,
