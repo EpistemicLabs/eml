@@ -10,8 +10,8 @@ import type { TreeStep } from './step-tree.js'
  * ended without a next step). A wait of kind outside is someone else's move and never an item.
  * Items are derived, never stored; an item clears itself when its wait clears. A parked wait
  * (snoozed_until on the wait, brain schema 23) is listed as snoozed until its date, on every device.
- * A snooze from before parking lived in this cockpit's store, keyed by the task and the moment its
- * wait began; it is still read until the migration has moved it onto the wait.
+ * A snooze from before parking lives in this cockpit's store, keyed by the task and the moment its
+ * wait began, and is still read; stalled steps are snoozed there too.
  *
  * Every wait of a task on the viewer is an item of its own (brain schema 23): two sessions that
  * asked on one task are two items, each opening its session.

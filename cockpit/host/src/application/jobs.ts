@@ -18,7 +18,7 @@ import { endTaskRecord } from './end-task-record.js'
 import { limitedJobRefusal, sessionScope } from './limited-job-scope.js'
 import { openTasks, taskById } from './task-read.js'
 import { editTaskSchedule, ScheduleWriteError, writeTaskSchedule } from './task-schedule-write.js'
-import { makeRoutineTask, routineTask } from './task-state-migration.js'
+import { makeRoutineTask, routineTask } from './routine-task.js'
 
 /**
  * The schedule tool: what a session does with the schedules of its space's tasks (the chat's tool, its CLI, the

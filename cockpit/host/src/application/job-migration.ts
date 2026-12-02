@@ -6,7 +6,7 @@ import { changedMeanwhile, jobFates, jobMigrationReport, leftoverNote, planJobMi
 import type { NotificationInput } from '../notifications.js'
 import type { JobStore } from '../job-store.js'
 import { openTasks, taskById } from './task-read.js'
-import { makeRoutineTask, routineTask } from './task-state-migration.js'
+import { makeRoutineTask, routineTask } from './routine-task.js'
 import { sameSchedule } from '../domain/task-schedule.js'
 import { editTaskSchedule, ScheduleChangedError } from './task-schedule-write.js'
 

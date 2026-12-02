@@ -12,7 +12,6 @@ import { isParked } from './task-waits.js'
  */
 
 export type Turn = 'needs_you' | 'review' | 'agent_working' | 'agent_scheduled' | 'waiting_on_others' | 'parked' | 'done'
-export const TURNS: readonly Turn[] = ['needs_you', 'review', 'agent_working', 'agent_scheduled', 'waiting_on_others', 'parked', 'done']
 
 /** v0.25: do is a step the person takes themselves (an agent asked for it, "Your move"): it is Needs you, asked. */
 export type WaitKind = 'question' | 'go' | 'review' | 'stopped' | 'do' | 'outside'
@@ -201,8 +200,6 @@ function runnerTurn(block: RunnerBlock | null): TurnResult {
 // ---- Plan: coverage and urgency ----
 
 export type CoverageGroup = 'ask' | 'review' | 'due' | 'high' | 'blocked' | 'idle' | 'nofollow' | 'stopped' | 'owner' | 'mine'
-/** The order Plan's "Stuck until you act" box shows its groups in. */
-export const COVERAGE_GROUPS: readonly CoverageGroup[] = ['ask', 'review', 'due', 'high', 'blocked', 'idle', 'nofollow', 'stopped', 'owner', 'mine']
 
 export type Coverage =
   | { ok: true; how: 'working' | 'at_time' | 'checks_back' | 'runner' | 'parked' | 'steps'; at?: string }
