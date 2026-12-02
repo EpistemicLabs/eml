@@ -24,7 +24,7 @@ describe('ClaudeEventMapper', () => {
 
   it('keeps a text written before a tool call when the turn goes on with more text', () => {
     const mapper = new ClaudeEventMapper()
-    const call = { type: 'tool_use', id: 's1', name: 'mcp__cockpit__session_status', input: { status: 'question', reason: 'Go?' } }
+    const call = { type: 'tool_use', id: 's1', name: 'mcp__cockpit__end_turn', input: { result: 'Asked', questions: ['Go?'] } }
     mapper.map(stream({ type: 'message_start', message: { id: 'm1' } }))
     mapper.map(stream({ type: 'content_block_start', index: 0, content_block: { type: 'text' } }))
     mapper.map(stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Long' } }))
@@ -241,7 +241,7 @@ describe('historyEvents', () => {
   it('keeps every text of a turn around a tool call, each under its own id', () => {
     const events = historyEvents([
       { type: 'assistant', uuid: 'a1', parent_tool_use_id: null, message: { content: [{ type: 'text', text: 'Long answer' }] } },
-      { type: 'assistant', uuid: 'a2', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 's1', name: 'mcp__cockpit__session_status', input: { status: 'question' } }] } },
+      { type: 'assistant', uuid: 'a2', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 's1', name: 'mcp__cockpit__end_turn', input: { result: 'Asked' } }] } },
       { type: 'user', uuid: 'u1', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 's1', content: 'ok' }] } },
       { type: 'assistant', uuid: 'a3', parent_tool_use_id: null, message: { content: [{ type: 'text', text: 'Go?' }] } },
     ])
@@ -295,9 +295,9 @@ describe('the end_turn tool\'s answer', () => {
   it('refuses a call it cannot read without handing it on', async () => {
     const w = worker()
     // Refused: the tool answers as an error, so the chat does not show the call as the turn's end.
-    const answer = await endTurnReply(w, { result: 'x', next: { who: 'me', what: 'look', when: 'tomorrow' } })
+    const answer = await endTurnReply(w, { result: 'x', check: { when: 'tomorrow', why: 'look' } })
     expect(answer.refused).toBe(true)
-    expect(answer.text).toMatch(/^Not recorded: next\.when "tomorrow" is not a time\./)
+    expect(answer.text).toMatch(/^Not recorded: check\.when "tomorrow" is not a time\./)
     expect(w.calls).toEqual([])
   })
 
@@ -311,16 +311,16 @@ describe('the end_turn tool\'s answer', () => {
     expect(answer.text.endsWith('Now write your reply as visible text.')).toBe(true)
   })
 
-  it('names the zone next.when was read in and the instant the check was saved for', async () => {
-    const timed = { result: 'Sent', next: { who: 'me', what: 'look', when: '2026-11-26T20:15' } }
+  it('names the zone check.when was read in and the instant the check was saved for', async () => {
+    const timed = { result: 'Sent', check: { when: '2026-11-26T20:15', why: 'look' } }
     const saved = { endTurn: async (call: EndTurn) => ({ derived: deriveTurn(call, ctx), missing: [], checkTime: { at: Date.parse('2026-11-26T13:15:00Z'), zone: 'Asia/Bangkok' } }) }
     expect((await endTurnReply(saved, timed)).text).toBe('Recorded: you look again at 2026-11-26T20:15 (Asia/Bangkok, 2026-11-26T13:15Z). Now write your reply as visible text.')
   })
 
   it('refuses a call the host does not record, as one whose time has passed', async () => {
-    const passed = { endTurn: async () => { throw new Error('next.when "2020-01-01T10:00" has passed (read in UTC); name a time that is still to come') } }
-    expect(await endTurnReply(passed, { result: 'x', next: { who: 'me', what: 'look', when: '2020-01-01T10:00' } }))
-      .toEqual({ text: 'Not recorded: next.when "2020-01-01T10:00" has passed (read in UTC); name a time that is still to come. Call end_turn again.', refused: true })
+    const passed = { endTurn: async () => { throw new Error('check.when "2020-01-01T10:00" has passed (read in UTC); name a time that is still to come') } }
+    expect(await endTurnReply(passed, { result: 'x', check: { when: '2020-01-01T10:00', why: 'look' } }))
+      .toEqual({ text: 'Not recorded: check.when "2020-01-01T10:00" has passed (read in UTC); name a time that is still to come. Call end_turn again.', refused: true })
   })
 
   it('says so when the call could not be recorded', async () => {

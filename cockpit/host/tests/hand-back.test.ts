@@ -20,31 +20,27 @@ const plan = (rows: HandBack[], facts: ParentFacts) => planOf(rows, facts, DEFAU
 const ctx: TurnContext = { owner: 'lara', agent: 'atlas', members: [] }
 const step: TurnContext = { ...ctx, step: true }
 const read = (for_parent: unknown) => readEndTurn({ result: 'Half done.', for_parent })
-const question = { result: 'Half done.', for_parent: [{ kind: 'question' as const, text: 'Rewrite the mail?', blocks_me: true }] }
+const pointed = { result: 'Half done.', for_parent: [{ kind: 'open_point' as const, text: 'Rewrite the mail?' }] }
 
 describe('for_parent', () => {
-  it('keeps the typed items, and blocks_me on questions only', () => {
-    expect(read([{ kind: 'FACT', text: ' a\n b ', ref: 'x', blocks_me: true }, { kind: 'question', text: 'q?', blocks_me: true }, {}])).toEqual({ ok: true, call: { result: 'Half done.', for_parent: [{ kind: 'fact', text: 'a b', ref: 'x' }, { kind: 'question', text: 'q?', blocks_me: true }] } })
+  it('keeps the typed items', () => {
+    expect(read([{ kind: 'FACT', text: ' a\n b ', ref: 'x' }, { kind: 'open_point', text: 'q?' }, {}])).toEqual({ ok: true, call: { result: 'Half done.', for_parent: [{ kind: 'fact', text: 'a b', ref: 'x' }, { kind: 'open_point', text: 'q?' }] } })
   })
   it('refuses an unknown kind, no text, a long text and too many items', () => {
     const item = { kind: 'fact', text: 'x' }
-    for (const bad of [[{ kind: 'idea', text: 'x' }], [{ kind: 'fact' }], [{ kind: 'fact', text: 'x'.repeat(201) }], Array(6).fill(item)]) expect(read(bad).ok).toBe(false)
+    for (const bad of [[{ kind: 'idea', text: 'x' }], [{ kind: 'question', text: 'q?' }], [{ kind: 'fact' }], [{ kind: 'fact', text: 'x'.repeat(201) }], Array(6).fill(item)]) expect(read(bad).ok).toBe(false)
   })
-  it('a question that blocks the step is its owner\'s, also beside another ask, and is a next trigger', () => {
-    for (const asked of [question, { ...question, for_parent: [{ kind: 'question' as const, text: 'Rewrite the mail?' }] }]) {
-      expect(deriveTurn(asked, step)).toMatchObject({ status: 'question', wait: { who: 'lara', kind: 'question', why: 'Rewrite the mail?' } })
-      expect(missingOf(asked, { taskOpen: true, ctx: step })).toEqual([])
-    }
-    expect(deriveTurn({ ...question, ask: { who: 'lara', what: 'Sign', kind: 'do', due: '2026-12-03' } }, step).wait).toEqual({ who: 'lara', kind: 'question', why: 'Rewrite the mail? · lara: Sign', due: '2026-12-03' })
-    expect(missingOf(question, { taskOpen: true, ctx: step })).toEqual([])
-    expect(deriveTurn({ ...question, questions: ['Mine?'] }, step).wait).toMatchObject({ who: 'lara', kind: 'question', why: 'Mine?' })
+  it('a point for the main task asks nobody; a question of the step goes in questions and is its owner\'s', () => {
+    expect(deriveTurn(pointed, step)).toMatchObject({ status: 'done', wait: null })
+    expect(deriveTurn({ ...pointed, questions: ['Mine?'] }, step).wait).toMatchObject({ who: 'lara', kind: 'question', why: 'Mine?' })
+    expect(missingOf({ ...pointed, questions: ['Mine?'] }, { taskOpen: true, ctx: step })).toEqual([])
   })
   it('a step that failed is its owner\'s, whatever else it says', () => {
-    expect(deriveTurn({ ...question, failed: 'The host is down' }, step)).toMatchObject({ status: 'failed', wait: { who: 'lara', kind: 'stopped', why: 'The host is down' } })
+    expect(deriveTurn({ ...pointed, failed: 'The host is down' }, step)).toMatchObject({ status: 'failed', wait: { who: 'lara', kind: 'stopped', why: 'The host is down' } })
   })
   it('is in the step\'s own journal block, which still reads as it did', () => {
-    const block = handoffBlock(question, ctx)
-    expect(block).toContain('For the main task: question (blocks the step): Rewrite the mail?')
+    const block = handoffBlock(pointed, ctx)
+    expect(block).toContain('For the main task: open_point: Rewrite the mail?')
     expect(parseHandoff(block)).toMatchObject({ result: 'Half done.', forUser: [] })
   })
 })

@@ -166,7 +166,7 @@ describe('task router', () => {
     expect(brain.posts.map((p) => p.body.text)).toEqual([expect.stringContaining('open_point: Two links are left.')])
     expect(finished).toEqual(['s1'])
     // What it asks there is still open.
-    await r.turnEnded('s1', '', { result: 'x', for_parent: [{ kind: 'question', text: 'Which one?' }] })
+    await r.turnEnded('s1', '', { result: 'x', questions: ['Which one?'] })
     expect(finished).toEqual(['s1'])
   })
 
@@ -217,15 +217,15 @@ describe('task router', () => {
     it.each<[string, Record<string, unknown>, Props, Props | null]>([
       ['a question waits on the owner', { result: 'Draft ready', questions: ['Send it today? It is long.', 'To whom?'] }, {}, { who: 'lara', kind: 'question', why: 'Send it today? · To whom?' }],
       ['a question of a step with checkpoint before is a go', { result: 'Plan ready', questions: ['Start?'] }, { checkpoint: 'before' }, { who: 'lara', kind: 'go', why: 'Start?' }],
-      ['the owner next is a review', { result: 'Draft ready', next: { who: 'lara', what: 'read the draft' } }, {}, { who: 'lara', kind: 'review', why: 'read the draft' }],
-      ['another member next is waited on like someone outside: no review of theirs', { result: 'Draft ready', next: { who: '@Dominik', what: 'sign it', when: '2026-11-27T10:00' } }, {}, { who: 'dominik', kind: 'outside', why: 'sign it' }],
-      ['another agent next is waited on like someone outside', { result: 'Draft ready', next: { who: 'motti', what: 'translate it', when: '2026-11-27T10:00' } }, {}, { who: 'motti', kind: 'outside', why: 'translate it' }],
-      ['someone outside next is an outside wait', { result: 'Mail sent', next: { who: 'outside:Acme support', what: 'answer the mail', when: '2026-11-27T10:00' } }, {}, { who: 'Acme support', kind: 'outside', why: 'answer the mail' }],
-      ['an unknown handle is someone outside', { result: 'Mail sent', next: { who: 'kim', what: 'answer', when: '2026-11-27T10:00' } }, {}, { who: 'kim', kind: 'outside', why: 'answer' }],
-      ['a step for someone else without a time is no next step: nobody waits', { result: 'Draft ready', next: { who: 'dominik', what: 'sign it' } }, {}, null],
-      ['a step for someone outside without a time is none either', { result: 'Mail sent', next: { who: 'outside:Acme', what: 'answer' } }, {}, null],
-      ['a failure stops on the owner', { result: 'Stuck', failed: 'No access to the shop', next: { who: 'dominik', what: 'x' } }, {}, { who: 'lara', kind: 'stopped', why: 'No access to the shop' }],
-      ['its own next step at a time waits on nobody', { result: 'Mail sent', next: { who: 'atlas', what: 'look again', when: '2026-11-27T10:00' } }, {}, null],
+      ['the owner asked is a review', { result: 'Draft ready', ask: { who: 'lara', what: 'read the draft' } }, {}, { who: 'lara', kind: 'review', why: 'read the draft' }],
+      ['another member asked is waited on like someone outside: no review of theirs', { result: 'Draft ready', ask: { who: '@Dominik', what: 'sign it' }, check: { when: '2026-11-27T10:00', why: '' } }, {}, { who: 'dominik', kind: 'outside', why: 'sign it' }],
+      ['another agent asked is waited on like someone outside', { result: 'Draft ready', ask: { who: 'motti', what: 'translate it' }, check: { when: '2026-11-27T10:00', why: '' } }, {}, { who: 'motti', kind: 'outside', why: 'translate it' }],
+      ['someone outside asked is an outside wait', { result: 'Mail sent', ask: { who: 'outside:Acme support', what: 'answer the mail' }, check: { when: '2026-11-27T10:00', why: '' } }, {}, { who: 'Acme support', kind: 'outside', why: 'answer the mail' }],
+      ['an unknown handle is someone outside', { result: 'Mail sent', ask: { who: 'kim', what: 'answer' }, check: { when: '2026-11-27T10:00', why: '' } }, {}, { who: 'kim', kind: 'outside', why: 'answer' }],
+      ['a step for someone else without a time is no next step: nobody waits', { result: 'Draft ready', ask: { who: 'dominik', what: 'sign it' } }, {}, null],
+      ['a step for someone outside without a time is none either', { result: 'Mail sent', ask: { who: 'outside:Acme', what: 'answer' } }, {}, null],
+      ['a failure stops on the owner', { result: 'Stuck', failed: 'No access to the shop', ask: { who: 'dominik', what: 'x' } }, {}, { who: 'lara', kind: 'stopped', why: 'No access to the shop' }],
+      ['its own check at a time waits on nobody', { result: 'Mail sent', check: { when: '2026-11-27T10:00', why: '' } }, {}, null],
       ['nothing next waits on nobody', { result: 'All done' }, { checkpoint: 'after' }, null],
       ['an ask for the owner is a review', { result: 'Draft ready', ask: { who: 'user', what: 'read the draft' } }, {}, { who: OWNER, kind: 'review', why: 'read the draft' }],
       ['a do ask for the owner is their move, with its due', { result: 'Form ready', ask: { who: 'user', what: 'sign the form', kind: 'do', due: '2026-11-28' } }, {}, { who: OWNER, kind: 'do', why: 'sign the form', due: '2026-11-28' }],
@@ -251,15 +251,15 @@ describe('task router', () => {
 
     it('writes an older call\'s next into the journal as the check it stands for', async () => {
       const { brain, r } = called()
-      await r.turnEnded('s-c', '', { result: 'Mail sent to Acme', next: { who: 'me', what: 'look for the answer', when: '2026-11-27T10:00' } })
+      await r.turnEnded('s-c', '', { result: 'Mail sent to Acme', check: { when: '2026-11-27T10:00', why: '' } })
       expect(brain.posts).toEqual([{ path: '/task/t-c/track', body: { text: '### Handoff\nResult: Mail sent to Acme\nCheck: 2026-11-27T10:00' } }])
     })
 
     it('a call replaces the wait of the session\'s last call and keeps another session\'s', async () => {
       const { ledger, brain, r } = called({ waits: [{ id: 's-o', who: 'lara', kind: 'review', why: 'Review: x', since: '2026-11-17T08:00:00.000Z', session_id: 's-o' }] })
       ledger.recordSpawn('s-o', null, 'bp-eml', 'claude', false, 't-c')
-      await r.turnEnded('s-c', '', { result: 'Draft ready', next: { who: 'dominik', what: 'sign it', when: '2026-11-27T10:00' } })
-      await r.turnEnded('s-c', '', { result: 'Signed', next: { who: 'outside:Acme', what: 'countersign', when: '2026-11-27T10:00' } })
+      await r.turnEnded('s-c', '', { result: 'Draft ready', ask: { who: 'dominik', what: 'sign it' }, check: { when: '2026-11-27T10:00', why: '' } })
+      await r.turnEnded('s-c', '', { result: 'Signed', ask: { who: 'outside:Acme', what: 'countersign' }, check: { when: '2026-11-27T10:00', why: '' } })
       expect(waitsOfTask(brain).map((w) => [w.id, w.who, w.kind])).toEqual([['s-o', 'lara', 'review'], ['s-c', 'Acme', 'outside']])
       // A wait on another member is nothing the Inbox of anyone lists (domain/inbox.ts skips outside waits).
       await r.turnEnded('s-c', '', { result: 'Countersigned, nothing left' })
@@ -270,13 +270,13 @@ describe('task router', () => {
       const { ledger, brain, r } = called()
       // What the chat does with a call: the session's attention is the call's status.
       ledger.setAttention('s-c', { kind: 'done', reason: 'Draft ready' })
-      await r.turnEnded('s-c', '', { result: 'Draft ready', next: { who: 'dominik', what: 'sign it', when: '2026-11-27T10:00' } })
+      await r.turnEnded('s-c', '', { result: 'Draft ready', ask: { who: 'dominik', what: 'sign it' }, check: { when: '2026-11-27T10:00', why: '' } })
       await r.turnEnded('s-c', 'Still waiting.')
       expect(brain.posts).toHaveLength(1)
       expect(waitsOfTask(brain)).toEqual([wait({ who: 'dominik', kind: 'outside', why: 'sign it' })])
       // An answer ends it, and the same call again is routed anew.
       await r.answered('s-c')
-      await r.turnEnded('s-c', '', { result: 'Draft ready', next: { who: 'dominik', what: 'sign it', when: '2026-11-27T10:00' } })
+      await r.turnEnded('s-c', '', { result: 'Draft ready', ask: { who: 'dominik', what: 'sign it' }, check: { when: '2026-11-27T10:00', why: '' } })
       expect(waitsOfTask(brain)).toHaveLength(1)
     })
 
@@ -399,12 +399,12 @@ describe('task router', () => {
     const block = (text: string) => parseHandoff(`### Handoff\n${text}`)
 
     it('reads a call against the context it is given, and an unknown handle as outside', () => {
-      const call = { result: 'x', next: { who: 'dominik', what: 'sign', when: '2026-11-27T10:00' } }
+      const call = { result: 'x', ask: { who: 'dominik', what: 'sign' }, check: { when: '2026-11-27T10:00', why: '' } }
       expect(router.decideWaiting({ ...base, call })).toMatchObject({ who: 'dominik', kind: 'outside' })
-      expect(router.decideWaiting({ ...base, call: { result: 'x', next: { who: 'robin', what: 'sign', when: '2026-11-27T10:00' } } })).toMatchObject({ who: 'robin', kind: 'outside' })
+      expect(router.decideWaiting({ ...base, call: { result: 'x', ask: { who: 'robin', what: 'sign' }, check: { when: '2026-11-27T10:00', why: '' } } })).toMatchObject({ who: 'robin', kind: 'outside' })
       expect(router.decideWaiting({ ...base, call: { result: 'x', questions: ['Go?'] }, ctx: { ...ctx, checkpoint: 'before' } })).toMatchObject({ who: 'lara', kind: 'go' })
       // Without the time the agent looks again, a step for someone else is none.
-      expect(router.decideWaiting({ ...base, call: { result: 'x', next: { who: 'dominik', what: 'sign' } } })).toBeNull()
+      expect(router.decideWaiting({ ...base, call: { result: 'x', ask: { who: 'dominik', what: 'sign' } } })).toBeNull()
     })
 
     it('a call without a wait wins over the status and the checkpoint', () => {

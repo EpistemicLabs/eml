@@ -316,8 +316,6 @@ export interface SessionRuntimeStart {
     onDropped?: (text: string) => void
     /** An end_turn call (domain/turn-end.ts): recorded, and what its answer has to say. Rejects with the reason when nothing was recorded. */
     endTurn(call: EndTurn): Promise<EndTurnRecorded>
-    /** The older session_status call: the status as given, its reason as the result. */
-    report(status: WorkerStatus, reason: string | null): void
     /** Its turn is about to end: what to tell it instead of letting it stop; null lets it stop. */
     onTurnEnding(): string | null | Promise<string | null>
   }

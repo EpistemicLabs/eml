@@ -4,7 +4,7 @@ import type { SearchWording } from './session-directory.js'
 import { WORKER_STATUSES } from './session-attention.js'
 import { SORT_PICKS } from './sort.js'
 import { BRIEF_TEMPLATE, SPLIT_RELATIONS } from './split.js'
-import { endTurnDescription, END_TURN_INPUT, END_TURN_TOOL, LEGACY_STATUS_DESCRIPTION, LEGACY_STATUS_TOOL, statusAnswer } from './turn-end.js'
+import { endTurnDescription, END_TURN_INPUT, END_TURN_TOOL } from './turn-end.js'
 
 /**
  * The cockpit's own tools for a session, one definition each: the name, the
@@ -200,7 +200,6 @@ export const wasDelivered = (outcome: DeliveryOutcome): boolean => outcome === '
 export const SESSION_TOOLS = {
   endTurn: { name: END_TURN_TOOL, description: endTurnDescription, input: END_TURN_INPUT },
   // A session started before the tool above still calls this one.
-  legacyStatus: { name: LEGACY_STATUS_TOOL, description: () => LEGACY_STATUS_DESCRIPTION, input: { status: z.enum(WORKER_STATUSES), reason: z.string().optional() }, answer: statusAnswer },
   schedule: { name: SCHEDULE_TOOL, description: scheduleToolDescription, input: SCHEDULE_TOOL_INPUT },
   offerSplit: { name: OFFER_SPLIT_TOOL, description: () => OFFER_SPLIT_TOOL_DESCRIPTION, input: OFFER_SPLIT_TOOL_INPUT, answer: OFFER_SPLIT_ANSWER },
   proposeSort: { name: PROPOSE_SORT_TOOL, description: () => PROPOSE_SORT_TOOL_DESCRIPTION, input: PROPOSE_SORT_TOOL_INPUT, answer: PROPOSE_SORT_ANSWER },

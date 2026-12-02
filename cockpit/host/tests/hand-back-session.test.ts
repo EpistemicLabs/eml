@@ -51,7 +51,7 @@ describe('an end_turn call with for_parent', () => {
 describe('a step that is closed', () => {
   const closed = (step?: true) => ({ turnOf: async () => ({ ctx: { ...ctx, ...(step ? { step } : {}) }, task: { id: 't', name: 't', open: false } }), keep: () => {} })
   it('cannot ask there, where nobody would see it, and is told what to do; a result alone is taken', async () => {
-    for (const asks of [{ questions: ['q?'] }, { failed: 'No access' }, { for_parent: [{ kind: 'question' as const, text: 'q?' }] }]) {
+    for (const asks of [{ questions: ['q?'] }, { failed: 'No access' }]) {
       await expect(recordEndTurn(closed(true), 's1', { result: 'x', ...asks })).rejects.toThrow('reopen it')
     }
     await recordEndTurn(closed(true), 's1', call)

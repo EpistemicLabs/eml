@@ -323,8 +323,8 @@ describe('groupItems', () => {
     expect(groupItems(state.items).map((g) => g.kind)).toEqual(['tools', 'item', 'tools', 'item', 'tools']);
   });
 
-  it('a text before a status call stays open next to the text after it, the call\'s line under both', () => {
-    const status: ChatEvent = { kind: 'tool_call', toolId: 's', name: 'mcp__cockpit__session_status', toolKind: 'other', title: 'session_status', input: { status: 'question', reason: 'Go?' } };
+  it('a text before an end_turn call stays open next to the text after it, the call\'s line under both', () => {
+    const status: ChatEvent = { kind: 'tool_call', toolId: 's', name: 'mcp__cockpit__end_turn', toolKind: 'other', title: 'end_turn', input: { result: 'Asked', questions: ['Go?'] } };
     const state = fold([{ kind: 'text', blockId: 'm1:0', text: 'Long answer' }, status, { kind: 'tool_result', toolId: 's', status: 'completed', output: 'ok' }, { kind: 'text', blockId: 'm2:0', text: 'Go?' }]);
     const groups = groupItems(state.items);
     expect(groups.map((g) => g.kind)).toEqual(['item', 'item', 'status']);
@@ -394,16 +394,16 @@ describe('the call that ends a turn', () => {
   it('shows as a line of its own, not folded with the tools', () => {
     const groups = groupItems([
       tool('t1', 'Read', { path: 'a' }),
-      tool('t2', 'mcp__cockpit__session_status', { status: 'question', reason: 'confirm start date' }),
+      tool('t2', 'mcp__cockpit__end_turn', { result: 'Asked', questions: ['confirm start date'] }),
     ] as never);
     expect(groups.map((group) => group.kind)).toEqual(['tools', 'status']);
-    expect(groups[1]).toMatchObject({ kind: 'status', id: 't2', call: { kind: 'session_status', status: 'question', reason: 'confirm start date' } });
+    expect(groups[1]).toMatchObject({ kind: 'status', id: 't2', call: { kind: 'end_turn', questions: ['confirm start date'] } });
   });
 
   it('an end_turn call sits under the reply written after it, at the end of its turn', () => {
-    const end = tool('e', 'mcp__cockpit__end_turn', { result: 'Draft is ready', next: { who: 'lara', what: 'Read it' } });
+    const end = tool('e', 'mcp__cockpit__end_turn', { result: 'Draft is ready', ask: { who: 'lara', what: 'Read it' } });
     expect(kinds([user('u1'), tool('t1', 'Read', {}), end, reply('a1'), user('u2'), reply('a2')])).toEqual(['u1', 'tools', 'a1', 'status', 'u2', 'a2']);
-    expect(groupItems([end, reply('a1')] as never)[1]).toMatchObject({ kind: 'status', call: { kind: 'end_turn', result: 'Draft is ready', next: { who: 'lara' } } });
+    expect(groupItems([end, reply('a1')] as never)[1]).toMatchObject({ kind: 'status', call: { kind: 'end_turn', result: 'Draft is ready', ask: { who: 'lara' } } });
   });
 
   it('a second call in the same turn replaces the first; each turn keeps its own', () => {
@@ -413,7 +413,7 @@ describe('the call that ends a turn', () => {
   });
 
   it('a call the host refused stays a failed tool row', () => {
-    expect(kinds([tool('e', 'mcp__cockpit__end_turn', { result: 'x', next: { who: 'me', what: 'check', when: 'soon' } }, 'failed'), reply('a1')])).toEqual(['tools', 'a1']);
+    expect(kinds([tool('e', 'mcp__cockpit__end_turn', { result: 'x', check: { when: 'soon', why: 'check' } }, 'failed'), reply('a1')])).toEqual(['tools', 'a1']);
   });
 });
 

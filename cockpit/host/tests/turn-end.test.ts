@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parseHandoff } from '../src/domain/handoff.js'
 import {
   BEFORE_IDLE_STOP, END_SCHEDULE_FIRST, END_TURN_DESCRIPTION, END_TURN_TOOL, FOR_REVIEW, endTurnDescription, JOB_HEADER_STATUS, askAndCheckOf, checkPrompt, deriveTurn, endTurnAnswer,
-  fromHandoff, handoffBlock, missingOf, passedWhen, readAskLine, readCheckLine, readEndTurn, reminder, resultOfTurn, shortQuestion, storedDue, turnEndRules, untilDoneRules, wakeEditOf, whoOf, withoutOutside, statusAnswer, LEGACY_STATUS_DESCRIPTION, type EndTurn, type Missing, userZoneLine,
+  fromHandoff, handoffBlock, missingOf, passedWhen, readAskLine, readCheckLine, readEndTurn, reminder, resultOfTurn, shortQuestion, storedDue, turnEndRules, untilDoneRules, wakeEditOf, whoOf, withoutOutside, type EndTurn, type Missing, userZoneLine,
 } from '../src/domain/turn-end.js'
 import { zoneLabel } from '../src/domain/schedule.js'
 
@@ -56,18 +56,6 @@ describe('reading an end_turn call', () => {
     expect(error({ result: 'x', check: { when: 'tomorrow', why: 'look' } })).toBe('Not recorded: check.when "tomorrow" is not a time. Write it as YYYY-MM-DDTHH:MM. Call end_turn again.')
   })
 
-  it('keeps the older next of a session started before 0.25 when the call has neither ask nor check', () => {
-    expect(readEndTurn({ result: 'x', next: { who: ' @Sam ', what: ' merges it ', when: '' } })).toEqual({ ok: true, call: { result: 'x', next: { who: 'Sam', what: 'merges it' } } })
-    expect(readEndTurn({ result: 'x', next: { who: 'me', what: 'look', when: WHEN } })).toEqual({ ok: true, call: { result: 'x', next: { who: 'me', what: 'look', when: WHEN } } })
-    expect(error({ result: 'x', next: { who: 'me', what: 'check', when: 'tomorrow' } })).toBe('Not recorded: next.when "tomorrow" is not a time. Write it as YYYY-MM-DDTHH:MM. Call end_turn again.')
-    expect(error({ result: 'x', next: { who: 'outside: ', what: 'answers' } })).toContain('next.who is outside: without a name')
-    // A next that names nobody is dropped.
-    expect(readEndTurn({ result: 'Done.', next: { who: ' ', what: '' } })).toEqual({ ok: true, call: { result: 'Done.' } })
-    // Next next to an ask or a check is not read: the new fields say it.
-    expect(readEndTurn({ result: 'x', ask: { who: 'kim', what: 'Read it.' }, next: { who: 'sam', what: 'y', when: WHEN } })).toEqual({ ok: true, call: { result: 'x', ask: { who: 'kim', what: 'Read it.' } } })
-    expect(readEndTurn({ result: 'x', check: 'none', next: { who: 'sam', what: 'y', when: 'bad' } })).toEqual({ ok: true, call: { result: 'x', check: 'none' } })
-  })
-
   it('refuses a check that has passed, read in the user\'s zone', () => {
     const at = { now: Date.parse('2026-11-27T09:00:00Z'), zone: 'Europe/Berlin' }
     const check = (when: string) => ({ check: { when, why: 'look' } })
@@ -81,10 +69,6 @@ describe('reading an end_turn call', () => {
     expect(passedWhen({}, at, ctx)).toBeNull()
     // An ask has no time to pass: its due may lie in the past.
     expect(passedWhen({ ask: { who: 'kim', what: 'sign', kind: 'do', due: '2020-01-01' } }, at, ctx)).toBeNull()
-    // The older next: a passed time of its own, and one for the owner, which stands for a check too.
-    expect(passedWhen({ next: { who: 'me', what: 'check', when: '2026-11-27T09:30' } }, at, ctx)).toBe('next.when "2026-11-27T09:30" has passed (read in Europe/Berlin); name a time that is still to come')
-    expect(passedWhen({ next: { who: 'kim', what: 'sign', when: '2026-11-27T09:30' } }, at, ctx)).not.toBeNull()
-    expect(passedWhen({ next: { who: 'kim', what: 'read it' } }, at, ctx)).toBeNull()
   })
 
   it('names the user\'s time zone where a session reads how to write a time', () => {
@@ -136,28 +120,6 @@ describe('the ask and the check a call stands for', () => {
     expect(askAndCheckOf({ ask, check: { when: WHEN, why: '' } }, ctx)).toEqual({ ask, check: { when: WHEN, why: prompt('You asked kim to: Sign it.') } })
     expect(askAndCheckOf({ check: 'none' }, ctx)).toEqual({ check: 'none' })
     expect(askAndCheckOf({}, ctx)).toEqual({})
-  })
-
-  it('the older next for yourself with a time is a check, and without one nothing', () => {
-    expect(askAndCheckOf({ next: { who: 'me', what: 'Look at the deploy.', when: WHEN } }, ctx)).toEqual({ check: { when: WHEN, why: prompt('You planned: Look at the deploy.') } })
-    expect(askAndCheckOf({ next: { who: 'nova', what: 'Look at the deploy.', when: WHEN } }, ctx)).toEqual({ check: { when: WHEN, why: prompt('You planned: Look at the deploy.') } })
-    expect(askAndCheckOf({ next: { who: 'me', what: 'Look at the deploy.' } }, ctx)).toEqual({})
-  })
-
-  it('the older next for the owner with a time is a do ask and a check: their step, and the agent looks again', () => {
-    expect(askAndCheckOf({ next: { who: 'kim', what: 'Sign it.', when: WHEN } }, ctx))
-      .toEqual({ ask: { who: 'kim', what: 'Sign it.', kind: 'do' }, check: { when: WHEN, why: prompt('You asked kim to: Sign it.') } })
-    expect(askAndCheckOf({ next: { who: 'user', what: 'Sign it.', when: WHEN } }, ctx).ask).toEqual({ who: 'kim', what: 'Sign it.', kind: 'do' })
-  })
-
-  it('the older next for the owner without a time is a review ask', () => {
-    expect(askAndCheckOf({ next: { who: 'kim', what: 'Read the draft.' } }, ctx)).toEqual({ ask: { who: 'kim', what: 'Read the draft.', kind: 'review' } })
-  })
-
-  it('the older next for anyone else is an ask on them as written, and a check when it has a time', () => {
-    expect(askAndCheckOf({ next: { who: 'sam', what: 'Merges the PR.', when: WHEN } }, ctx))
-      .toEqual({ ask: { who: 'sam', what: 'Merges the PR.' }, check: { when: WHEN, why: prompt('You waited on sam: Merges the PR.') } })
-    expect(askAndCheckOf({ next: { who: 'outside:Acme', what: 'Answers.' } }, ctx)).toEqual({ ask: { who: 'outside:Acme', what: 'Answers.' } })
   })
 })
 
@@ -223,15 +185,6 @@ describe('what a call means (the first match wins)', () => {
     expect(deriveTurn({ ...base, questions: [] }, ctx)).toEqual({ status: 'done', wait: null, wake: keep })
   })
 
-  it('reads the older next as the ask and the check it stands for', () => {
-    expect(deriveTurn({ ...base, next: { who: 'kim', what: 'Sign it.', when: WHEN } }, ctx))
-      .toEqual({ status: 'review', wait: { who: 'kim', kind: 'do', why: 'Sign it.' }, wake: setAt(prompt('You asked kim to: Sign it.')) })
-    expect(deriveTurn({ ...base, next: { who: 'kim', what: 'Read it.' } }, ctx)).toEqual({ status: 'review', wait: { who: 'kim', kind: 'review', why: 'Read it.' }, wake: keep })
-    expect(deriveTurn({ ...base, next: { who: 'me', what: 'Look.', when: WHEN } }, ctx)).toEqual({ status: 'done', wait: null, wake: setAt(prompt('You planned: Look.')) })
-    expect(deriveTurn({ ...base, next: { who: 'outside:Acme', what: 'Answers.', when: WHEN } }, ctx).wait).toEqual({ who: 'Acme', kind: 'outside', why: 'Answers.' })
-    for (const who of ['self', 'nova', 'sam', 'outside:Acme']) expect(deriveTurn({ ...base, next: { who, what: 'Look again.' } }, ctx), who).toEqual({ status: 'done', wait: null, wake: keep })
-  })
-
   it('the wake-up edit follows the check alone', () => {
     expect(wakeEditOf(undefined)).toEqual({ kind: 'keep' })
     expect(wakeEditOf('none')).toEqual({ kind: 'remove' })
@@ -277,14 +230,6 @@ describe('what a stop still lacks', () => {
     expect(missingOf({ result: 'x' }, run)).toEqual([])
     // A stop without a call still lacks its call.
     expect(missingOf(null, run)).toEqual(['call'])
-  })
-
-  it('reads the older next as the ask and the check it stands for', () => {
-    expect(missingOf({ result: 'x', next: { who: 'me', what: 'look' } }, open)).toEqual(['next'])
-    expect(missingOf({ result: 'x', next: { who: 'me', what: 'look', when: WHEN } }, open)).toEqual([])
-    expect(missingOf({ result: 'x', next: { who: 'sam', what: 'does it' } }, open)).toEqual(['when'])
-    expect(missingOf({ result: 'x', next: { who: 'sam', what: 'does it', when: WHEN } }, open)).toEqual([])
-    expect(missingOf({ result: 'x', next: { who: 'kim', what: 'review' } }, open)).toEqual([])
   })
 
   it('keeps the call\'s result for the run, else the block\'s', () => {
@@ -342,12 +287,6 @@ describe('the handoff block', () => {
     expect(handoffBlock({ result: 'Deploy runs.', check: { when: WHEN, why: '' } }, ctx)).toBe('### Handoff\nResult: Deploy runs.\nCheck: 2026-11-27T10:00')
   })
 
-  it('writes an older call\'s next as the ask and the check it stands for, never as a Next line', () => {
-    expect(handoffBlock({ result: 'Deploy runs.', next: { who: 'me', what: 'Look at it.', when: WHEN } }, ctx)).toBe('### Handoff\nResult: Deploy runs.\nCheck: 2026-11-27T10:00')
-    expect(handoffBlock({ result: 'Form ready.', next: { who: 'kim', what: 'Sign it.', when: WHEN } }, ctx)).toBe('### Handoff\nResult: Form ready.\nAsk: [kim] Sign it. · do\nCheck: 2026-11-27T10:00')
-    expect(handoffBlock({ result: 'Draft ready.', next: { who: 'kim', what: 'Read it.' } }, ctx)).toBe('### Handoff\nResult: Draft ready.\nAsk: [kim] Read it. · review')
-  })
-
   it('reads the Ask and Check lines on their own', () => {
     expect(readAskLine('[kim] Sign it · DO · due 2026-11-28T17:00')).toEqual({ who: 'kim', what: 'Sign it', kind: 'do', due: '2026-11-28T17:00' })
     // A due that is no date stays part of what.
@@ -383,10 +322,14 @@ describe('the handoff block', () => {
   it('reads a tagged Next a session started before 0.25 wrote', () => {
     const handoff = parseHandoff('## Handoff\n- **Result:** Draft is ready.\n- **Next:** [Kim] reads the draft @ 2026-11-27 10:00\nQuestions:\n- [task] Which channel?')!
     const read = fromHandoff(handoff, ctx)!
-    expect(read).toEqual({ result: 'Draft is ready.', next: { who: 'kim', what: 'reads the draft', when: '2026-11-27 10:00' } })
-    // It stands for a do ask and a check, as a call's next does.
+    expect(read).toEqual({ result: 'Draft is ready.', ask: { who: 'kim', what: 'reads the draft', kind: 'do' }, check: { when: '2026-11-27 10:00', why: prompt('You asked kim to: reads the draft.') } })
+    // It stands for a do ask and a check.
     expect(deriveTurn(read, ctx)).toMatchObject({ status: 'review', wait: { who: 'kim', kind: 'do' }, wake: { kind: 'set', when: '2026-11-27 10:00' } })
-    expect(fromHandoff(parseHandoff('### Handoff\nNext: [me] mail info @ acme.example')!, ctx)).toEqual({ result: 'mail info @ acme.example', next: { who: 'nova', what: 'mail info @ acme.example' } })
+    // The agent itself without a time: nothing to wait on.
+    expect(fromHandoff(parseHandoff('### Handoff\nNext: [me] mail info @ acme.example')!, ctx)).toEqual({ result: 'mail info @ acme.example' })
+    // Anyone else: an ask on them as written, and a check when it has a time.
+    expect(fromHandoff(parseHandoff('### Handoff\nResult: Sent.\nNext: [sam] merges it @ 2026-11-27T10:00')!, ctx)).toEqual({ result: 'Sent.', ask: { who: 'sam', what: 'merges it' }, check: { when: WHEN, why: prompt('You waited on sam: merges it.') } })
+    expect(fromHandoff(parseHandoff('### Handoff\nResult: Draft ready.\nNext: [kim] reads it')!, ctx)).toEqual({ result: 'Draft ready.', ask: { who: 'kim', what: 'reads it', kind: 'review' } })
   })
 
   it('reads a markdown link at the start of a question or a Next as text, not as a tag', () => {
@@ -401,7 +344,7 @@ describe('the handoff block', () => {
     expect(handoff.nextStep).toEqual({ who: null, what: '[the PR](https://example.com/pr/12) needs a review', when: null })
     expect(handoff.forUser).toEqual(['[the draft](https://example.com/draft) reads well, send it?', '[the offer](https://example.com/offer) too?'])
     // A Next that names nobody is no next step.
-    expect(fromHandoff(handoff, ctx)?.next).toBeUndefined()
+    expect(fromHandoff(handoff, ctx)?.ask).toBeUndefined()
     // A tag before the link is one.
     expect(parseHandoff('### Handoff\nNext: [sam] [the PR](https://example.com/pr/12) needs a review')!.nextStep).toEqual({ who: 'sam', what: '[the PR](https://example.com/pr/12) needs a review', when: null })
   })
@@ -607,10 +550,5 @@ describe('the texts', () => {
 
   it('a question is kept up to its first question mark', () => {
     expect(shortQuestion('Close the task despite the open mails?You wanted it done. The brightline task was')).toBe('Close the task despite the open mails?')
-  })
-
-  it('the older status tool only points to end_turn and asks for the reply', () => {
-    expect(LEGACY_STATUS_DESCRIPTION).toBe('The older form of end_turn, kept for sessions started before it. Use end_turn instead.')
-    expect(statusAnswer('review')).toBe('Recorded: review. Now write your reply as visible text.')
   })
 })

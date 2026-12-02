@@ -21,7 +21,7 @@ import type { DeliveryOutcome } from './domain/session-delivery.js'
 import type { StepsRead } from './application/step-reads.js'
 import type { StepsReadStore } from './steps-read-store.js'
 import { attentionAfterTurn, missingReply, shouldAskForStatus, stillRunning, type WorkerStatus } from './domain/session-attention.js'
-import { END_TURN_TOOL, LEGACY_STATUS_TOOL, reminder, type EndTurn, type EndTurnAccess, type Missing, type TurnContext, type WakeEdit } from './domain/turn-end.js'
+import { END_TURN_TOOL, reminder, type EndTurn, type EndTurnAccess, type Missing, type TurnContext, type WakeEdit } from './domain/turn-end.js'
 import type { WakeSettled } from './application/turn-wake.js'
 import { zoneLabel } from './domain/schedule.js'
 import { turnContextOf, type SessionTurn } from './application/turn-context.js'
@@ -100,7 +100,7 @@ export const SAFE_MODEL = /^[a-zA-Z0-9_.\-:[\]]+$/
 // The provider a new chat runs with when its view names none.
 const DEFAULT_CHAT_PROVIDER: ProviderId = 'claude'
 // The calls that say how a turn ends: the reply is what is written after them.
-const END_OF_TURN_TOOLS = [END_TURN_TOOL, LEGACY_STATUS_TOOL]
+const END_OF_TURN_TOOLS = [END_TURN_TOOL]
 
 // A session started by hand without the greeting (it is off, or the session predates it) names itself this way.
 const NAME_YOURSELF = 'Once this exchange shows what the session is about, name it in a few words, in the background of your work and without mentioning it: node "$COCKPIT_TITLE_JS" \'<title>\'. The title goes in single quotes.'
@@ -115,7 +115,7 @@ export interface TurnEndFacts {
   reminded: boolean
   /** The turn was the cockpit's own message, which answers nothing: without a call or a handoff the task's wait stays. */
   keepAsk?: boolean
-  /** The session said how it stands in this turn (end_turn, or the older session_status); false: a flag on it is the cockpit's own (attentionAfterTurn). */
+  /** The session said how it stands in this turn (end_turn); false: a flag on it is the cockpit's own (attentionAfterTurn). */
   said: boolean
 }
 
@@ -171,9 +171,9 @@ interface ChatEntry {
   closing: boolean
   /** Resolves once a closing entry is gone. */
   closed: Promise<void> | null
-  /** This turn the session said how it stands (end_turn, or the older session_status). */
+  /** This turn the session said how it stands (end_turn). */
   declared: boolean
-  /** How it stands as said this turn, and the end_turn call that said it (null for session_status). */
+  /** How it stands as said this turn, and the end_turn call that said it. */
   status: WorkerStatus | null
   call: EndTurn | null
   callCtx: TurnContext | null
@@ -1170,16 +1170,6 @@ export class ChatBridge {
         keep: (sessionId, said) => { this.said(sessionId, said) },
         ...(this.ctx.turnWake ? { turnWake: this.ctx.turnWake } : {}),
       }, entry.sessionId, call),
-      report: (status, reason) => {
-        entry.declared = true
-        entry.replyText = ''
-        entry.status = status
-        entry.call = null
-        entry.callCtx = null
-        entry.asks = status === 'question'
-        this.ctx.ledger.setAttention(entry.sessionId, { kind: status, reason })
-        this.ctx.ledger.setUnrouted(entry.sessionId, { call: null, ctx: null })
-      },
       onTurnEnding: async () => {
         // Read now: its task may have been handed over or taken back during the turn. The turn's end reads it from here.
         entry.alone = await this.worksAlone(entry.sessionId)

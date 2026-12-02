@@ -43,7 +43,6 @@ describe('recording an end_turn call', () => {
     expect((await recordEndTurn(setup({}, null).deps, 's1', { result: 'Half way' })).missing).toEqual([])
     expect((await recordEndTurn(setup().deps, 's1', { result: 'Sent', ask: { who: 'outside:acme', what: 'answer' } })).missing).toEqual(['when'])
     expect((await recordEndTurn(setup().deps, 's1', { result: 'Sent', ask: { who: 'outside:acme', what: 'answer' }, check: { when: '2026-11-27T10:00', why: 'answered?' } })).missing).toEqual([])
-    expect((await recordEndTurn(setup().deps, 's1', { result: 'Sent', next: { who: 'outside:acme', what: 'answer' } })).missing).toEqual(['when'])
   })
 
   it('a task waiting on covered open steps needs no check, and the answer gets its steps', async () => {
@@ -55,7 +54,6 @@ describe('recording an end_turn call', () => {
   it('refuses a call whose check time has passed, and keeps nothing', async () => {
     const { deps, kept, checks } = setup()
     await expect(recordEndTurn(deps, 's1', { result: 'Sent', check: { when: '2020-01-01T10:00', why: 'look' } })).rejects.toThrow('check.when "2020-01-01T10:00" has passed (read in UTC); name a time that is still to come')
-    await expect(recordEndTurn(deps, 's1', { result: 'Sent', next: { who: 'me', what: 'look', when: '2020-01-01T10:00' } })).rejects.toThrow('next.when "2020-01-01T10:00" has passed (read in UTC); name a time that is still to come')
     // An ask for the owner with a passed check is refused too: the check is the agent's, whatever the ask.
     await expect(recordEndTurn(deps, 's1', { result: 'Sent', ask: { who: 'user', what: 'sign', kind: 'do' }, check: { when: '2020-01-01T10:00', why: 'look' } })).rejects.toThrow('has passed')
     expect(kept).toEqual([])
