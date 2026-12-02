@@ -4,9 +4,8 @@ import type { ProviderId } from './agent-provider.js'
  * A login: one subscription per agent CLI, kept once in the cockpit and picked
  * by any number of spaces (decision cockpit-login-profiles). It is a set of
  * config folders, one per agent CLI, each holding that CLI's own sign-in.
- * The home login keeps the folders a home had before logins existed, so
- * nothing moves; it is the default until the user makes another one the
- * default, and it can't be removed.
+ * The home login uses the home's own config folders; it is the default until
+ * the user makes another one the default, and it can't be removed.
  *
  * A space never falls back to another login: a CLI not signed in on the
  * space's login is not offered there, and a login that is gone stops the
@@ -32,7 +31,7 @@ export function isLoginId(value: unknown): value is string {
 /** A login as sessions and providers see it. */
 export interface SessionLogin {
   id: string
-  /** What the user recognises it by ("Qualimero", "Private"); never a secret. */
+  /** What the user recognises it by ("Work", "Private"); never a secret. */
   label: string
   /** The config folder per agent CLI; every login has one for each. */
   configDirs: Record<ProviderId, string>

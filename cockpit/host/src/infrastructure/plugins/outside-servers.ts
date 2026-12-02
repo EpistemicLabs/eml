@@ -101,8 +101,7 @@ export class OutsideServers {
 /**
  * The outside servers of a space: one reader per Claude config folder, so a space reads those of the folder its
  * sessions run in (domain/login.ts folderFor: its agent's own runtime, else its login). An agent's own runtime
- * without a Claude Code folder runs no Claude session; it keeps reading `withoutClaudeFolder`, as it did before
- * logins (the home login's folder).
+ * without a Claude Code folder runs no Claude session; it reads `withoutClaudeFolder` (the home login's folder).
  */
 export function outsideServersPerSpace(
   withoutClaudeFolder: string,

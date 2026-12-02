@@ -726,7 +726,7 @@ export class ChatBridge {
     if (!chat.supported) return refuse(chat.reason)
     const problem = provider.runtime.problem()
     if (problem) return refuse(`${problem} ${provider.runtime.problemHint}`)
-    // A space with its own agent never falls back to the shared config, nor one whose login is gone to another.
+    // A space with its own agent never falls back to its login's folders, nor one whose login is gone to another login.
     const agentProblem = launchProblem(space, provider.id)
     if (agentProblem) return refuse(agentProblem)
 

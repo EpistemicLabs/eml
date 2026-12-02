@@ -419,6 +419,30 @@ eml-cockpit agent sync-skills <id>     # copy the listed skills in again
 agent's folder and login, every brain file and token, and can reach the cockpit's local API. Use it to keep context,
 tools and provenance apart, not to contain an agent you do not trust; that takes separate OS users.
 
+## Logins
+
+A login is one config folder per agent CLI, each holding that CLI's own sign-in: one Claude Code
+subscription, one ChatGPT account for Codex, one Qwen Code endpoint (`domain/login.ts`).
+
+- **The home login** runs on the home's existing folders (`claude-config/`, `codex-config/`, `qwen-config/`,
+  `qwen-api-key`). It is the default until another login is made the default, and it can't be removed.
+- **Added logins** live under `<home>/logins/<id>/`, owner-only: one folder per CLI (`claude-config/`,
+  `codex-config/`, `qwen-config/`) plus the Qwen key (`qwen-api-key`). Removing one deletes its folders with
+  every sign-in and conversation in them; the home login, the default and a login a space uses stay (the login
+  view says why in `removalProblem`).
+- **One login per space**, chosen in Settings › Spaces (or with the new space); the logins themselves are
+  managed in Settings › Models › Logins. A space never falls back to another login: an agent not signed in on
+  the space's login is not offered or started there, and a space whose login is gone starts nothing until the
+  user picks one.
+- **A session resumes only on the login it started on** (the ledger keeps its `loginId`); after the space
+  switches logins its conversation stays readable, and a new chat continues on the new login.
+- **The setup-token** (Settings › Models › Advanced) is kept with the home login only.
+- **An agent's own runtime** keeps its own folders and sign-ins, whatever login its space names.
+- **Routes:** `GET`/`POST /api/logins`, `PATCH`/`DELETE /api/logins/:id` (label, `default: true`; an unknown id
+  is 404), a space's login with `PATCH /api/spaces/:id {login}` or `POST /api/spaces {login}`, and `?login=<id>`
+  on the Settings › Models routes (`/api/providers…`, `/api/agents/login`) to read, sign in to or set up a login
+  other than the request's space's.
+
 ## Projects and sessions
 
 The sidebar's project list is the brain's project list: every brain project appears
@@ -429,7 +453,7 @@ creates a brain project (`POST /project`) or registers a folder-only project tha
 cockpit alone; nothing is synced back into the brain. `GET /api/projects` serves the merged list
 (host `brain-projects.ts` + `project-registry.ts`), with `kind`, `brainProjectId`, `brainStatus`.
 
-Isolation means the app's *global* Claude environment (its own `CLAUDE_CONFIG_DIR`: settings,
+Isolation means the app's *global* Claude environment (its own `CLAUDE_CONFIG_DIR`, one per login: settings,
 `.claude.json`, sessions, MCP registration, auth) stays separate from your `~/.claude`. Sessions
 themselves run in your real projects: every session starts with cwd = the project's folder, so
 the project's `CLAUDE.md`, `.claude/settings.json` and `.claude/settings.local.json` apply (folders are stored resolved, so the
@@ -659,13 +683,14 @@ the launchers starts a chat with either). The cockpit owns its copy the same way
   matches the one the registry lists, on macOS the binary's code signature is OpenAI's, and it answers
   `--version`. On Linux the checksum comes from the same registry as the package — there is no second
   check.
-- **Own home:** `~/.eml-cockpit/codex-config` (`CODEX_HOME`): sign-in, `config.toml`, hooks, sessions,
-  skills — separate from your `~/.codex`. Codex's own update check is off there.
+- **Own home, one per login:** `~/.eml-cockpit/codex-config` for the home login and
+  `~/.eml-cockpit/logins/<id>/codex-config` for another (`CODEX_HOME`, see Logins): sign-in, `config.toml`, hooks,
+  sessions, skills — separate from your `~/.codex`. Codex's own update check is off there.
 - **Sign-in:** Settings › Models › Codex › *Sign in with ChatGPT* runs ChatGPT's device-code sign-in through a
-  `codex app-server` of its own in that home (`account/login/start`): the page shows OpenAI's verification link and a
+  `codex app-server` of its own in the home of the login it signs in to (`account/login/start`): the page shows OpenAI's verification link and a
   one-time code to enter there, and the sign-in finishes by itself. Whether Codex is signed in comes from
   `account/read`, cached until a sign-in or a Codex session ends (`providers/codex/account.ts`).
-- **One home, every brain space:** nothing in that home names a brain. A session gets its space
+- **One home per login, every brain space on it:** nothing in a home names a brain. A session gets its space
   through its environment — `COCKPIT_MCP_TOKEN` and `COCKPIT_SESSION_ID`, which `config.toml` tells
   Codex to send as headers to the host's brain MCP endpoint (`env_http_headers`), and
   `EML_HOOK_CONFIG`, the path of the space's EML hook config, which the hook commands read through
@@ -730,6 +755,7 @@ State is persistent under the app home `~/.eml-cockpit/` (`EML_COCKPIT_HOME`; ch
 the cockpit's own Claude Code; `claude-config/` =
 the app's `CLAUDE_CONFIG_DIR`, pre-seeded with onboarding/theme and per-project trust;
 `codex/` and `codex-config/` = the cockpit's own Codex CLI and its `CODEX_HOME`, once Codex is set up;
+`logins/<id>/` = the config folders and Qwen key of each login added besides the home login (owner-only);
 `spawn-inbox/` = worker requests from sandboxed sessions, read and removed at once; `tasks/` = task-run files;
 `channel-bridge/` = the channel bridge's database, tokens, address and accounts file;
 `bin/node` = a link to the host's node for the session hooks (their text names it and `app/current/…`, so it survives updates);

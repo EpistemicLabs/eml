@@ -1191,7 +1191,7 @@ export class PtyBridge {
       this.log(`not starting session ${sessionId}: ${problem}`)
       return null
     }
-    // A space with its own agent never falls back to the shared config, nor one whose login is gone to another;
+    // A space with its own agent never falls back to its login's folders, nor one whose login is gone to another login;
     // a session resumes on the login it started on only.
     const agentProblem = launchProblem(space, provider.id) ?? resumeRefusal(space, this.ledger.get(sessionId))
     if (agentProblem) {

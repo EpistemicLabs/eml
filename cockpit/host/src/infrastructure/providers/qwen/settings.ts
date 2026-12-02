@@ -10,7 +10,7 @@ import { platform } from '../../platform/index.js'
  * Qwen Code's settings (Settings › Models › Qwen Code): the model endpoint and
  * how much a session may do without asking. The endpoint is a login's
  * (domain/login.ts), its sign-in in effect: the home login keeps base URL and
- * model in agents.json, where they were before logins, and its key in
+ * model in agents.json and its key in
  * QWEN_API_KEY_FILE; another login keeps them in its own folder
  * (<logins>/<id>/qwen-endpoint.json, qwen-api-key). The permission mode is the
  * whole cockpit's, in agents.json. A key is in its own owner-only file, never
