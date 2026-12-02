@@ -16,11 +16,12 @@ const claude = {
 };
 
 const home = {
-  id: 'home', label: 'Home', home: true, default: true, spaces: ['main-id'],
+  id: 'home', label: 'Home', home: true, default: true, spaces: ['main-id'], removalProblem: "The home login can't be removed.",
   providers: { claude: { signedIn: true, account: { email: 'name@example.com', plan: 'max' } } },
 };
-const work = { id: 'work', label: 'Work', home: false, default: false, spaces: [], providers: { claude: { signedIn: false, account: null } } };
-const side = { id: 'side', label: 'Side', home: false, default: false, spaces: ['other-id'], providers: { claude: { signedIn: false, account: null } } };
+const work = { id: 'work', label: 'Work', home: false, default: false, spaces: [], providers: { claude: { signedIn: false, account: null } }, removalProblem: null };
+const side = { id: 'side', label: 'Side', home: false, default: false, spaces: ['other-id'], providers: { claude: { signedIn: false, account: null } },
+  removalProblem: 'Used by Other; give those spaces another login first.' };
 
 let logins: unknown[] = [home];
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -100,8 +101,38 @@ describe('Settings › Models › Logins', () => {
     expect(screen.getAllByRole('button', { name: 'Make default' })).toHaveLength(2);
   });
 
+  it('renames a login', async () => {
+    logins = [home, work];
+    await show();
+    await screen.findByRole('combobox', { name: 'Login' });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Rename' })[1]);
+    fireEvent.change(screen.getByLabelText('Login name'), { target: { value: 'Office' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+    expect(fetchMock).toHaveBeenCalledWith('/api/logins/work', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ label: 'Office' }) }));
+  });
+
+  it('leaves a login unchanged when the rename is cancelled', async () => {
+    logins = [home, work];
+    await show();
+    await screen.findByRole('combobox', { name: 'Login' });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Rename' })[1]);
+    fireEvent.change(screen.getByLabelText('Login name'), { target: { value: 'Office' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByLabelText('Login name')).toBeNull();
+    expect(screen.getAllByText('Work').length).toBeGreaterThan(0);
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/logins/work', expect.objectContaining({ method: 'PATCH' }));
+  });
+
+  it('makes a login the default', async () => {
+    logins = [home, work];
+    await show();
+    await screen.findByRole('combobox', { name: 'Login' });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Make default' })); });
+    expect(fetchMock).toHaveBeenCalledWith('/api/logins/work', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ default: true }) }));
+  });
+
   it('shows the host message when it refuses a removal', async () => {
-    logins = [home, work, { ...side, spaces: [] }];
+    logins = [home, work, { ...side, spaces: [], removalProblem: null }];
     await show();
     await screen.findByRole('combobox', { name: 'Login' });
     await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[2]); });

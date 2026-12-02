@@ -17,7 +17,7 @@ const SPACES = [
   { id: 'nova-id', name: 'Nova home', main: false, shared: false, agent: 'nova', agentName: 'Nova', color: 'slate', login: { id: 'work', label: 'Work' } },
 ];
 
-const LOGIN = (id: string, label: string, spaces: string[] = []) => ({ id, label, home: id === 'home', default: id === 'home', spaces, providers: {} });
+const LOGIN = (id: string, label: string, spaces: string[] = []) => ({ id, label, home: id === 'home', default: id === 'home', spaces, providers: {}, removalProblem: null });
 let logins = [LOGIN('home', 'Home')];
 
 const brainInfo = (id: string) => ({ source: 'local', home: '/home', brainId: `brain-of-${id}`, brainFile: `/${id}.db`, agents: [], users: [] });

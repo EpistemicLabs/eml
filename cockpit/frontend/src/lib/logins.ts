@@ -1,6 +1,6 @@
 // The logins this cockpit keeps (host: /api/logins): one subscription per agent
-// CLI, kept once and picked by any number of spaces. The home login is the
-// sign-in the cockpit had before logins existed. Settings › Models lists and
+// CLI, kept once and picked by any number of spaces. The home login uses the
+// home's own config folders and can't be removed. Settings › Models lists and
 // manages them; Settings › Spaces picks one per space.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -28,6 +28,8 @@ export interface LoginInfo {
   /** Ids of the spaces that use it. */
   spaces: string[];
   providers: Partial<Record<LLMProvider, LoginProviderState>>;
+  /** Why the host would refuse to remove it, or null when it can be removed. */
+  removalProblem: string | null;
 }
 
 export interface LoginsList {
@@ -98,10 +100,3 @@ export function accountLine(state: LoginProviderState | undefined): string {
   return [state.account?.email, plan].filter(Boolean).join(' · ') || 'Signed in';
 }
 
-/** Why a login can't be removed, or null when it can (the host says the same on a refusal). */
-export function removalReason(login: LoginInfo, spaceName: (id: string) => string): string | null {
-  if (login.home) return "The home login can't be removed.";
-  if (login.default) return "The default login can't be removed; make another login the default first.";
-  if (login.spaces.length > 0) return `Used by ${login.spaces.map(spaceName).join(', ')}; give those spaces another login first.`;
-  return null;
-}

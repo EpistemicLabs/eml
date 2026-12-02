@@ -6,10 +6,9 @@ import { useState } from 'react';
 import { Plus } from 'lucide-react';
 
 import type { AgentProviderInfo } from '@/lib/providers';
-import { accountLine, removalReason, useCreateLogin, useLogins, useRemoveLogin, useRenameLogin, useSetDefaultLogin, type LoginInfo } from '@/lib/logins';
+import { accountLine, useCreateLogin, useLogins, useRemoveLogin, useRenameLogin, useSetDefaultLogin, type LoginInfo } from '@/lib/logins';
 import { cn } from '@/lib/utils';
 import { Button, Chip } from '@/shared/view/ui';
-import { useSpaces } from '@/stores/useSpaceStore';
 import { SETTINGS_INPUT_CLASS } from '../../constants/constants';
 import SettingsCard from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
@@ -26,7 +25,6 @@ function AccountLines({ login, providers }: { login: LoginInfo; providers: Agent
 
 export default function LoginsCard({ providers }: { providers: AgentProviderInfo[] }) {
   const { data } = useLogins();
-  const spaces = useSpaces();
   const create = useCreateLogin();
   const rename = useRenameLogin();
   const setDefault = useSetDefaultLogin();
@@ -40,7 +38,6 @@ export default function LoginsCard({ providers }: { providers: AgentProviderInfo
   const several = data.logins.length > 1;
   const busy = create.isPending || rename.isPending || setDefault.isPending || remove.isPending;
   const failed = [create, rename, setDefault, remove].find((mutation) => mutation.isError)?.error?.message;
-  const spaceName = (id: string) => spaces.find((space) => space.id === id)?.name ?? id;
 
   const add = () => {
     const label = newLabel.trim();
@@ -67,10 +64,11 @@ export default function LoginsCard({ providers }: { providers: AgentProviderInfo
             className={cn(SETTINGS_INPUT_CLASS, 'w-40')}
           />
           <Button size="sm" type="submit" disabled={busy}>Save</Button>
+          <Button size="sm" type="button" variant="ghost" onClick={() => setRenaming(null)}>Cancel</Button>
         </form>
       );
     }
-    const reason = removalReason(login, spaceName);
+    const reason = login.removalProblem;
     const reasonId = `login-remove-reason-${login.id}`;
     return (
       <div className="flex flex-wrap items-center gap-2">
