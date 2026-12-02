@@ -166,7 +166,7 @@ function AppContentInner() {
   });
 
   useEffect(() => {
-    // Worker sessions requested by a session (skill spawn-session) or by the
+    // Sessions the cockpit starts for a session (a split, a scheduled run, a task run) or by the
     // host (first run: sign-in, getting started): claim each one — only one tab
     // gets it — and open its pane on the requester's desk. A project the page
     // doesn't know yet (just made by the host) is loaded first: a pane with an

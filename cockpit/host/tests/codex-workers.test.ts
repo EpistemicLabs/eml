@@ -24,7 +24,6 @@ describe('Codex workers', () => {
     workerInChat: typeof import('../src/application/start-worker.js')['workerInChat']
     StartWorker: typeof import('../src/application/start-worker.js')['StartWorker']
     MIN_FREE_MEMORY: number
-    requestSpawn: typeof import('../src/spawn-api.js')['requestSpawn']
     SessionLedger: typeof import('../src/session-ledger.js')['SessionLedger']
     SpawnQueue: typeof import('../src/spawn-queue.js')['SpawnQueue']
     sessionAddress: typeof import('../src/session-address.js')['sessionAddress']
@@ -36,7 +35,6 @@ describe('Codex workers', () => {
       workerInChat: startWorker.workerInChat,
       StartWorker: startWorker.StartWorker,
       MIN_FREE_MEMORY: startWorker.MIN_FREE_MEMORY,
-      requestSpawn: (await import('../src/spawn-api.js')).requestSpawn,
       SessionLedger: (await import('../src/session-ledger.js')).SessionLedger,
       SpawnQueue: (await import('../src/spawn-queue.js')).SpawnQueue,
       sessionAddress: (await import('../src/session-address.js')).sessionAddress,
@@ -72,37 +70,5 @@ describe('Codex workers', () => {
     const { worker, started } = starter()
     expect(worker.start(limited)).toBe('a tool profile needs the chat runtime')
     expect(started).toEqual([])
-  })
-
-  describe('requested by a session', () => {
-    const setup = () => {
-      const ledger = new mods.SessionLedger()
-      const spawns = new mods.SpawnQueue()
-      const space = { main: true, id: 'main', registry: { get: (id: string) => (id.startsWith('bp-') ? { projectId: id } : undefined), list: () => [] }, projects: { list: async () => [] } }
-      const deps = {
-        ledger, spawns, spawnToken: 't', deliver: async () => 'delivered' as const,
-        spaces: { resolve: () => space }, providers: { get: (id: string) => (id === 'codex' ? codex : undefined), default: () => codex, all: () => [codex] },
-      } as unknown as Parameters<typeof mods.requestSpawn>[0]
-      ledger.recordSpawn('requester', null, 'bp-eml', 'claude', false, null)
-      return { deps, spawns }
-    }
-
-    it('get an address: they run in the chat', async () => {
-      const { deps } = setup()
-      const chat = await mods.requestSpawn(deps, { project: 'bp-eml', prompt: 'do it', provider: 'codex', fromSession: 'requester' })
-      expect(chat.status).toBe(202)
-      const { id, address } = chat.payload as { id: string; address?: string }
-      expect(address).toBe(mods.sessionAddress(id, 'bp-eml'))
-      // The host's own start runs in the chat too.
-      const own = await mods.requestSpawn(deps, { project: 'bp-eml', prompt: 'do it', provider: 'codex' })
-      expect(own.payload).toHaveProperty('address')
-    })
-
-    it('with tool limits are refused with the reason', async () => {
-      const { deps, spawns } = setup()
-      const out = await mods.requestSpawn(deps, { project: 'bp-eml', prompt: 'do it', provider: 'codex', fromSession: 'requester', deniedTools: ['Bash'] })
-      expect(out).toEqual({ status: 400, payload: { error: { code: 'TOOLS_NEED_CHAT', message: 'Codex sessions cannot be limited to some tools: a worker with tool limits needs Claude Code.' } } })
-      expect(spawns.list()).toEqual([])
-    })
   })
 })

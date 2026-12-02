@@ -1062,8 +1062,8 @@ export class ChatBridge {
       ...merged,
       ...(this.ctx.limits && this.ctx.memory?.unavailable === null ? heapCapEnv(this.ctx.limits().session, merged.NODE_OPTIONS) : {}),
       COCKPIT_SESSION_ID: sessionId,
-      // A session another one can message knows its own address: a worker it spawns is told where to answer (skill
-      // spawn-session). Claude Code's launch sets it too; a Codex session has it only here, in the chat.
+      // A session another one can message knows its own address, to name it when it messages a session.
+      // Claude Code's launch sets it too; a Codex session has it only here, in the chat.
       ...(sessionMessaging(provider, { runtime: 'sdk' }).supported ? { COCKPIT_SESSION_ADDRESS: address } : {}),
       ...(brainId ? { EML_PROJECT_SCOPE: `project.${brainId}` } : {}),
     }

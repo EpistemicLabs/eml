@@ -284,7 +284,12 @@ eml-cockpit agent sync-skills <id>     # copy the listed skills in again
   an agent session's `init` with `TERMINAL_FALLBACK_OFF`; the Shell plugin's terminal is not affected. While it is on, a
   session moves between terminal and chat as before (`application/session-handoff.ts`); a session in the terminal has
   no turn routing. A session that last ran in a terminal resumes in the chat.
-- **Workers** a session asks for start in chat on the host, with the prompt as the first message, and a pane only
+- **Sessions do not start sessions.** An agent hands work out as a task the runner starts: a step (`parent_id`) or a
+  standalone task with a delegate and a checkpoint, or an existing task handed over again (`eml_track_task` with
+  `start: true`). At most 5 steps of one parent and 8 standalone tasks per space hold a slot at a time
+  (`domain/runner-gate.ts`). The `spawn-session` skill and `cockpit-spawn` are gone; boot removes the installed skill
+  where it still carries the managed marker.
+- **Workers** (task runs, splits, scheduled runs) start in chat on the host, with the prompt as the first message, and a pane only
   joins (`application/start-worker.ts`); so do the host's own sessions (getting started, brain hygiene), a project
   lead and the cycle planner. A chat start that fails is refused with its reason (the claim's or the route's
   `NOT_STARTED`), never moved to a terminal. A worker with tool limits starts only where its chat holds them
@@ -295,12 +300,12 @@ eml-cockpit agent sync-skills <id>     # copy the listed skills in again
   the spawn queue, else by its newest session that is not put away (helpers count, scheduled runs never do). The runner
   never queues a second request for a task; the user's own start (Work on it now, Take over, Advance task, a split)
   revokes a waiting runner request (`revoked` on `/api/events`); a runner request is checked once more right before it
-  starts and dropped when the task was taken over meanwhile. `cockpit-spawn --task` on a task that has its session
-  starts no worker: the prompt goes to that session as a message (`routed: true`), and a holder that cannot take it
-  refuses the spawn, naming it; one with a very long context is put away and the worker starts in its place. A task run
-  without a desk (`POST /api/tasks/run`) follows the same rule. Each refusal says whether a retry can help (`retry`). A
-  split onto such a task sends that session the brief and opens it. A spawn and a task run name their operation
-  (`opId`): sent again within 10 minutes (Start clicked again, `cockpit-spawn` falling back to the inbox), the host
+  starts and dropped when the task was taken over meanwhile. A task run without a desk (`POST /api/tasks/run`) on a
+  task that has its session starts none: the prompt goes to that session as a message (`routed: true`), and a holder
+  that cannot take it refuses the run, naming it; one with a very long context is put away and the run starts in its
+  place. Each refusal says whether a retry can help (`retry`). A
+  split onto such a task sends that session the brief and opens it. A task run names its operation
+  (`opId`): sent again within 10 minutes (Start clicked again), the host
   answers what the first did and delivers nothing twice (`application/recent-operations.ts`).
 - **Messages:** `POST /api/sessions/<id or address>/message` delivers to a session and resumes it if stopped
   (`application/deliver-message.ts`); a session in a terminal answers busy. Whether a session can be sent a message
@@ -723,8 +728,8 @@ the launchers starts a chat with either). The cockpit owns its copy the same way
   runs the cockpit's hooks only once they are trusted and never asks. Should they not be (a Codex that hashes
   hooks differently than the cockpit trusted them), the chat says so in the conversation; it then runs without
   the brain boot, project and task context.
-- **Workers and task runs:** a Codex session can request a worker and run a task like a Claude Code
-  session. Its sandbox has no network, so `cockpit-spawn` hands the request over as a file in
+- **Session requests and task runs:** a Codex session names itself, messages sessions, schedules and runs a task
+  like a Claude Code session. Its sandbox has no network, so its CLIs hand a request over as a file in
   `~/.eml-cockpit/spawn-inbox` (owner-only; the request carries the same per-boot token as the HTTP
   way); that folder and `~/.eml-cockpit/tasks` are the only places outside the project a sandboxed
   session may write to.

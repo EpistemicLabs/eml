@@ -133,14 +133,14 @@ export interface HostDeps {
   hookToken: string
   /** The turn-state hook's config of this boot — a new space's session files name it. */
   turnHookConfig: string
-  /** Worker-session requests from sessions (spawn-api.ts). */
+  /** What the cockpit starts on its own: runner, split, its own sessions (spawn-queue.ts). */
   spawns: SpawnQueue
   workers: StartWorker
   /** A place in the waiting line for a queued start (application/start-line.ts). */
   place(request: SpawnRequest): Place | null
   /** The waiting line as Settings shows it. */
   waitingLine(): LineRoom & { waiting: LineRow[] }
-  /** Per-boot secret sessions send with POST /api/spawn. */
+  /** Per-boot secret a session's CLIs send the host (session title, messages, schedules). */
   spawnToken: string
   /** What an outside service sends with a message for a session (message-token.ts). */
   outsideToken: string
@@ -162,11 +162,8 @@ export interface HostDeps {
   /** Task system: a session's task at start, and its name (application/session-task.ts). */
   sessionTask?: SessionTask
   sessionNamed?: SpawnDeps['sessionNamed']
-  createTask?: SpawnDeps['createTask']
   /** One live session per task (domain/task-lease.ts): what a spawn on a held task and the claim's fencing read. */
   taskLease?: Pick<SpawnDeps, 'contextTokensOf' | 'putAway' | 'stale'>
-  /** The outcomes of recent spawns by their opId (spawn-api.ts requestSpawn), shared with the spawn inbox. */
-  spawnOperations?: SpawnDeps['operations']
   /** The outcomes of recent task runs from the page by their opId (POST /api/tasks/run); without it each one runs. */
   runOperations?: RecentOperations<{ status: number; payload: unknown }>
   /** The user's time zone (jobs): a project lead's day. */
@@ -866,7 +863,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
   const parts = url.pathname.split('/').filter(Boolean) // ['api', ...]
   if (parts[0] !== 'api') return false
   const [, resource, id] = parts
-  if (await handleSpawnApi(req, res, { workers: deps.workers, place: deps.place, outsideToken: deps.outsideToken, deliver: deps.deliver, spawns: deps.spawns, spawnToken: deps.spawnToken, spaces: deps.spaces, ledger: deps.bridge.ledger, providers: deps.providers, sessionNamed: deps.sessionNamed, createTask: deps.createTask, operations: deps.spawnOperations, ...deps.taskLease }, url.pathname, method, json, readJson)) return true
+  if (await handleSpawnApi(req, res, { workers: deps.workers, place: deps.place, outsideToken: deps.outsideToken, deliver: deps.deliver, spawns: deps.spawns, spawnToken: deps.spawnToken, spaces: deps.spaces, ledger: deps.bridge.ledger, sessionNamed: deps.sessionNamed, ...deps.taskLease }, url.pathname, method, json, readJson)) return true
   // The home's agents and the agent upgrade's leftovers (agents-api.ts).
   if (await handleAgentsApi(req, res, { agents: deps.agents, spaces: deps.spaces }, url.pathname, method, json, readJson)) return true
   if (deps.jobs && await handleJobsApi(req, res, deps.jobs, url.pathname, method, json, readJson)) return true
@@ -1753,13 +1750,13 @@ export function serveStatic(req: http.IncomingMessage, res: http.ServerResponse)
 
 /**
  * The write routes a session reaches with its own per-boot token instead of
- * the page's Origin: /api/hook, /api/spawn, /api/jobs (a session scheduling),
+ * the page's Origin: /api/hook, /api/jobs (a session scheduling),
  * /api/session-task, /api/session-title/<id>, /api/sessions/<target>/message. Every
  * other write — a project's move into a shared space among them — needs the
  * cockpit page's Origin.
  */
 export function isTokenEndpoint(url: string): boolean {
-  return /^\/api\/(hook|spawn|jobs|session-task|session-title\/[0-9a-f-]{36}|sessions\/[a-zA-Z0-9_.:-]+\/message)(\?|$)/.test(url)
+  return /^\/api\/(hook|jobs|session-task|session-title\/[0-9a-f-]{36}|sessions\/[a-zA-Z0-9_.:-]+\/message)(\?|$)/.test(url)
 }
 
 export function createHostServer(deps: HostDeps, allowedOrigins: string[]): http.Server {
@@ -1791,8 +1788,7 @@ export function createHostServer(deps: HostDeps, allowedOrigins: string[]): http
     // real brain): every state-changing /api/* call must carry an allowlisted
     // Origin — the cockpit's own page. The token-authenticated machine endpoints
     // carry no Origin and are exempt: /api/hook (session hooks, per-boot token in
-    // the x-cockpit-hook header), /api/spawn (worker spawn),
-    // /api/session-title/<id> (a session naming itself) and
+    // the x-cockpit-hook header), /api/session-title/<id> (a session naming itself) and
     // /api/sessions/<target>/message and /api/jobs (a session scheduling), all X-Cockpit-Token. Reads
     // (GET/HEAD) are open; a cross-origin page still can't read the response.
     if (url.startsWith('/api/')) {

@@ -155,7 +155,7 @@ class ClaudeProvider implements AgentProvider {
         // `claude` typed inside a session is the cockpit's as well.
         PATH: [CLAUDE_BIN_DIR, process.env.PATH].filter(Boolean).join(path.delimiter),
         ...(oauthToken ? { CLAUDE_CODE_OAUTH_TOKEN: oauthToken } : {}),
-        // The session knows its own address — a worker it spawns is told where to answer (skill spawn-session).
+        // The session knows its own address, to name it when it messages a session.
         COCKPIT_SESSION_ADDRESS: req.address,
         ...(runtime ? runtimeEnv(runtime) : {}),
         ...(limitedMcp ? { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } : {}),

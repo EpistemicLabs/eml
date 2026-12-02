@@ -89,8 +89,7 @@ export interface TaskLeaseHookupDeps extends TaskLeaseDeps {
 
 /**
  * The lease as each entry point of the host takes it (index.ts wires them):
- *   spawn            POST /api/spawn, POST /api/tasks/run and the claim (spawn-api.ts, http.ts), the spawn inbox
- *                    (spawn-inbox.ts) and the worker starter (worker-start.ts, stale only);
+ *   spawn            POST /api/tasks/run and the claim (spawn-api.ts, http.ts) and the worker starter (worker-start.ts, stale only);
  *   split            a split onto an existing task (application/split-session.ts holderOf, deliver);
  *   supersedeRunner  the owner works on a task now: its queued runner requests go (application/task-commands.ts).
  */
@@ -171,7 +170,7 @@ export async function routeToTaskHolder(deps: RouteDeps, input: { taskId: string
   if (!holder) return { kind: 'free', replaced: null }
   const name = holderName(holder)
   if (holder.sessionId === input.fromSessionId) {
-    return { kind: 'refused', refusal: { code: 'TASK_HELD_BY_YOU', retry: false, message: `This session already works on task ${input.taskId}, and a task has one session at a time. Give the worker a step of your task (--step) or a task of its own (--new-task) instead.` } }
+    return { kind: 'refused', refusal: { code: 'TASK_HELD_BY_YOU', retry: false, message: `This session already works on task ${input.taskId}, and a task has one session at a time. Make the work a step of your task, or a task of its own (eml_create_task with delegate and checkpoint), instead.` } }
   }
   if (routeToHolder(deps.contextTokensOf?.(holder.sessionId) ?? null) === 'replace' && deps.putAway) {
     const problem = await deps.putAway(holder.sessionId)

@@ -51,7 +51,7 @@ export interface LedgerEntry {
    */
   greeted: boolean | null
   pinned: boolean
-  /** Opened by another session (spawn-session) — always runs in auto mode. */
+  /** Started for another session (a split, a scheduled run) — always runs in auto mode. */
   worker: boolean
   /** v0.17: a task run — the brain task this session advances (skill task-run). */
   taskId: string | null

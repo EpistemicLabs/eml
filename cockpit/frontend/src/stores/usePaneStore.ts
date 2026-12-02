@@ -1260,7 +1260,7 @@ export function findEmptyDeskPane(): string | null {
 }
 
 /**
- * A worker session another session asked for (skill spawn-session): a chat
+ * A session the cockpit started for another one (a split, a scheduled run): a chat
  * pane on the requester's desk, right of the requester's pane. The host has
  * started the worker in the chat with its first message already; the pane only
  * joins. A session the host has not started (a task's "Work on it now") names
