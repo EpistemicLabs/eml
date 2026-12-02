@@ -353,3 +353,37 @@ describe('a task without a schedule', () => {
     expect(screen.queryByRole('region', { name: 'Schedule' })).toBeNull();
   });
 });
+
+describe('the task panel in the new look (frame v2)', () => {
+  const show = (t: BoardTask, frame?: 'v2', onClose = vi.fn(), onHandOver = vi.fn()) => {
+    render(
+      <MemoryRouter><QueryClientProvider client={client}>
+        <TaskPanel {...acts} frame={frame} task={t} board={{ ...board(parent), tasks: [parent, t] }} now={NOW} sessions={[]} spaces={[]} onClose={onClose} onOpenTask={() => {}} onHandOver={onHandOver} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
+      </QueryClientProvider></MemoryRouter>,
+    );
+    return { onClose, onHandOver };
+  };
+
+  it('gives the task and the chat a header each: the mission and parent, then who the chat is with, Hand over… and ×', () => {
+    const { onClose, onHandOver } = show(task({ id: 'child', title: 'claude-channel-demand-check', parentId: 'parent', delegate: 'atlas' }), 'v2');
+    const crumb = screen.getByRole('navigation', { name: 'Where it belongs' });
+    expect(crumb.textContent).toContain('Acme');
+    expect(crumb.textContent).toContain('Claude mcp plugin marketing channel research');
+    expect(screen.getByText('works alone')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Hand over…' }));
+    expect(onHandOver).toHaveBeenCalledWith(expect.objectContaining({ id: 'child' }), 'now');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalled();
+    // Hand over… and Open on desk sit in the chat's header, not twice in the menu.
+    fireEvent.click(screen.getByRole('button', { name: 'More task actions' }));
+    expect(screen.queryByRole('menuitem', { name: 'Hand over…' })).toBeNull();
+    expect(screen.getByRole('menuitem', { name: 'Close as done' })).toBeTruthy();
+  });
+
+  it('stays as it is without the frame', () => {
+    show(task({ id: 'child', title: 'claude-channel-demand-check', parentId: 'parent' }));
+    expect(screen.queryByRole('navigation', { name: 'Where it belongs' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'More task actions' }));
+    expect(screen.getByRole('menuitem', { name: 'Hand over…' })).toBeTruthy();
+  });
+});

@@ -38,7 +38,7 @@ export function useV2Nav(): V2NavItem[] {
   const brainMarker = navMarker(reviews);
   return [
     { key: 'missions', label: 'Missions', icon: Flag, current: topView === 'missions', marker: { kind: 'none' }, markerLabel: null, onSelect: () => setTopView('missions') },
-    { key: 'tasks', label: 'Tasks', icon: SquareCheck, current: topView === 'tasks' && view !== 'inbox', marker: { kind: 'none' }, markerLabel: null, hint: 'G then N or P', onSelect: () => openTasks() },
+    { key: 'tasks', label: 'Tasks', icon: SquareCheck, current: topView === 'tasks' && view !== 'inbox', marker: { kind: 'none' }, markerLabel: null, onSelect: () => openTasks() },
     {
       key: 'brain', label: 'Brain', icon: Brain, current: topView === 'brain', marker: brainMarker,
       markerLabel: reviews > 0 ? `${reviews} to review` : null,
