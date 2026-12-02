@@ -138,19 +138,6 @@ export function newSessionLabel(provider?: Pick<AgentProviderInfo, 'label'> | nu
   return provider ? `New ${provider.label} session` : 'New session';
 }
 
-/**
- * The menu entries for new agent sessions: one per ready provider when there
- * are several, otherwise one entry (provider undefined → the cockpit's
- * default) named after that default, the provider it will start.
- */
-export function newSessionEntries(
-  providers: AgentProviderInfo[],
-): Array<{ label: string; provider?: LLMProvider }> {
-  const ready = providers.filter((provider) => provider.version !== null);
-  if (ready.length > 1) return ready.map((provider) => ({ label: newSessionLabel(provider), provider: provider.id }));
-  return [{ label: newSessionLabel(providers.find((provider) => provider.isDefault) ?? ready[0]) }];
-}
-
 /** Every change answers with the fresh provider list. */
 function useProviderMutation<V>(run: (vars: V) => Promise<AgentProviderInfo[]>, login?: string) {
   const qc = useQueryClient();

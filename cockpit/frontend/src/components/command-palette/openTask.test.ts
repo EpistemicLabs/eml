@@ -132,10 +132,4 @@ describe('opening a task from the desk', () => {
     await openTask(task, { kind: 'none', otherSpace: { name: 'Atlas', key: null } }, { newDesk: false });
     expect(calls.log[0]).toEqual(['activateSpace', null]);
   });
-
-  it('falls back to a terminal pane on the task when the host cannot start it', async () => {
-    calls.outcome = { kind: 'no_route' };
-    await openTask(task, { kind: 'none' }, { newDesk: false });
-    expect(calls.log).toContainEqual(['addWorkerPane', expect.objectContaining({ taskId: 't1', projectId: 'bp-ui', deskId: 'd1' })]);
-  });
 });

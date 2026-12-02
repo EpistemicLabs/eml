@@ -5,9 +5,8 @@
 // All / None — over the project's engrams (limit 500, profiles excluded).
 // Rendered with the cockpit's chip and segmented-control idiom (./ui.tsx)
 // instead of web's buttons.
-// v0.14 (spec §B.4): Subjects is the second lens; the relations lens is off the
-// toggle until the relations graph is dense enough to be useful — the data and
-// components/graph/relations-graph.tsx stay.
+// v0.14 (spec §B.4): Subjects is the second lens. A relations lens was never
+// switched on; its component is gone (git history has it).
 import { useMemo, useState } from "react";
 
 import { useProjectEngrams } from "@/lib/queries";

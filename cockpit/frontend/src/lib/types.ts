@@ -207,11 +207,6 @@ export interface ListResponse {
   engrams: Engram[];
 }
 
-export interface RelationsResponse {
-  count: number;
-  relations: Relation[];
-}
-
 export interface ProjectsResponse {
   count: number;
   projects: Project[];

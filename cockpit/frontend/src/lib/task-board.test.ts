@@ -253,9 +253,9 @@ describe('starting a session on a task', () => {
     expect(await startTaskSession({ id: 't', spaceId: 'main' })).toEqual({ kind: 'refused', message: 'The task is closed.' });
   });
 
-  it('says the route is missing only when an older host has none', async () => {
+  it('does not know when the host answers without a reason', async () => {
     answer(404, 'Not found');
-    expect(await startTaskSession({ id: 't', spaceId: 'main' })).toEqual({ kind: 'no_route' });
+    expect(await startTaskSession({ id: 't', spaceId: 'main' })).toEqual({ kind: 'unknown' });
   });
 
   it('does not know when the host did not answer, since it may have started the session already', async () => {

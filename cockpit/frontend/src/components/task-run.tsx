@@ -144,7 +144,7 @@ export function TaskRunCard({ engram, projects, onStarted, background = false }:
       const desk = getDesks().find((s) => s.id === target);
       if (desk && desk.panes.length === 1 && isEmptyPane(desk.panes[0])) emptyPaneId = desk.panes[0].id;
     }
-    // The host starts it with the task bound, in the chat; an older host can't, so then the pane starts the chat
+    // The host starts it with the task bound, in the chat; without a space to start it in, the pane starts the chat
     // with the prompt.
     const prompt = runPrompt(engram, extra);
     // In a new desk the starter pane makes way only for a pane opened here; the host's pane arrives a moment later
@@ -154,8 +154,7 @@ export function TaskRunCard({ engram, projects, onStarted, background = false }:
       if (emptyPaneId) removePane(emptyPaneId);
     };
     if (activeSpace) void startTaskSession({ id: engram.id, spaceId: activeSpace.id }, { projectId, prompt, promptByUser, title, deskId: target }).then((outcome) => {
-      if (outcome.kind === 'no_route') fallback();
-      else tellStartProblem(outcome, title);
+      tellStartProblem(outcome, title);
     });
     else fallback();
     setOpen(false);
@@ -232,7 +231,7 @@ export function TaskRunCard({ engram, projects, onStarted, background = false }:
           </label>
           {deskId === NO_DESK && (
             <p className="text-caption text-muted-foreground">
-              It runs without a pane and stops at each checkpoint with a question in Your turn. Its chat shows next to the task in the Tasks view.
+              It runs without a pane and stops at each checkpoint with a question in your Inbox. Its chat shows next to the task in the Tasks view.
             </p>
           )}
           {error && <p role="alert" className="text-caption text-stopped-ink">{error}</p>}

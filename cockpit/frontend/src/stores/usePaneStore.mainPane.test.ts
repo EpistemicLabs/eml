@@ -163,13 +163,6 @@ describe('a desk\'s main pane', () => {
       expect(desk().mainWidth).toBeUndefined();
     });
 
-    it('loads the layout of the old keys', async () => {
-      storage.set(KEY, JSON.stringify({ spaces: [{ id: 'd', slug: 'd', name: 'D', panes: [{ id: 'a' }], activePaneId: 'a' }], activeSpaceId: 'd' }));
-      await load();
-      expect(ids()).toEqual(['a']);
-      expect(desk().mainPaneId).toBeUndefined();
-    });
-
     it('drops a main pane that is gone and a width that makes no sense', async () => {
       saved({ mainPaneId: 'gone', mainWidth: 7 });
       await load();

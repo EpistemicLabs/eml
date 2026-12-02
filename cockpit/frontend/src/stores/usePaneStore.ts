@@ -345,7 +345,6 @@ export const parsePane = (entry: unknown): PaneState | null => {
   };
 };
 
-
 const resolveActivePaneId = (panes: PaneState[], wanted: unknown): string => {
   const w = typeof wanted === 'string' ? wanted : '';
   return panes.some(p => p.id === w) ? w : panes[0].id;
@@ -392,13 +391,11 @@ const loadPersisted = (): PaneStoreSnapshot | null => {
     if (!parsed || typeof parsed !== 'object') return null;
     const obj = parsed as Record<string, unknown>;
 
-    // Layouts persisted before 0.17.4 call desks `spaces` / `activeSpaceId`;
-    // they load as they are and are written back under the new keys. A layout
-    // from before chat was the only view is written back too, without its
+    // A layout from before chat was the only view is written back without its
     // session view memory.
-    loadedLegacyKeys = (obj.desks === undefined && obj.spaces !== undefined) || obj.sessionViews !== undefined;
-    const rawDesks = obj.desks ?? obj.spaces;
-    const rawActive = obj.activeDeskId ?? obj.activeSpaceId;
+    loadedLegacyKeys = obj.sessionViews !== undefined;
+    const rawDesks = obj.desks;
+    const rawActive = obj.activeDeskId;
     if (!Array.isArray(rawDesks)) return null;
     const desks = rawDesks
       .map(s => parseDesk(s))
@@ -431,7 +428,7 @@ let snapshot: PaneStoreSnapshot = loadPersisted() ?? createDefaultState();
 // pre-minted session id must survive a reload even before the user touches
 // anything, otherwise the first reload would spawn a second session instead
 // of reattaching to the running one.
-// Also rewrite a layout loaded from the pre-0.17.4 keys under the new ones.
+// Also rewrite a layout loaded with the old session view memory.
 if (!localStorage.getItem(STORAGE_KEY) || loadedLegacyKeys) persist(snapshot);
 // The first-message queue of terminal worker panes is gone: workers start in
 // the chat on the host. What an older version left there is dropped.
@@ -564,10 +561,6 @@ export function getActiveDeskId(): string {
   return getActiveDesk().id;
 }
 
-export function getDeskBySlug(slug: string): DeskState | undefined {
-  return snapshot.desks.find(s => s.slug === slug);
-}
-
 export function createDesk(opts: {
   name: string;
   slug?: string;
@@ -690,11 +683,6 @@ export function getPane(id: string): PaneState | undefined {
 /** All panes across every desk (flattened) — for global dedupe/cleanup. */
 export function getPanes(): PaneState[] {
   return snapshot.desks.flatMap(s => s.panes);
-}
-
-/** Panes of the currently active desk only — what the grid renders. */
-export function getActiveDeskPanes(): PaneState[] {
-  return getActiveDesk().panes;
 }
 
 export function getActivePaneId(): string {
@@ -1053,7 +1041,6 @@ export function chatProviderOfPane(paneId: string): string | null {
   return chatProvider(providers, getPane(paneId)?.provider, defaultProvider);
 }
 
-
 /**
  * The pane that already holds the target's item, on a desk of the active
  * space. Not on another space's desk: a pane there starts its session with
@@ -1152,11 +1139,6 @@ export function openSessionInSpace(spaceId: string | null, target: OpenTarget): 
   return openInPane(target);
 }
 
-/** Show a note (openInPane). */
-export function openNote(noteId: string, projectId: string | null): string {
-  return openInPane({ surface: 'note', noteId, projectId });
-}
-
 /**
  * A note was archived: every pane that showed it drops the note and falls back
  * to the note list (what NotePane does for its own pane). Panes stay open — one
@@ -1212,23 +1194,6 @@ export function useActiveDeskId(): string {
 /** Subscribe to the active space (null = main). */
 export function useActiveSpaceId(): string | null {
   return useSyncExternalStore(subscribe, getActiveSpaceId);
-}
-
-const getActiveSpaceDesks = (): DeskState[] => getSpaceDesks(snapshot.activeSpaceId);
-let spaceDesksCache: { desks: DeskState[]; spaceId: string | null; result: DeskState[] } | null = null;
-// useSyncExternalStore needs a stable result for an unchanged input.
-const getActiveSpaceDesksStable = (): DeskState[] => {
-  if (spaceDesksCache && spaceDesksCache.desks === snapshot.desks && spaceDesksCache.spaceId === snapshot.activeSpaceId) {
-    return spaceDesksCache.result;
-  }
-  const result = getActiveSpaceDesks();
-  spaceDesksCache = { desks: snapshot.desks, spaceId: snapshot.activeSpaceId, result };
-  return result;
-};
-
-/** Subscribe to the desks of the active space (the desk tab bar). */
-export function useSpaceDesks(): DeskState[] {
-  return useSyncExternalStore(subscribe, getActiveSpaceDesksStable);
 }
 
 /** Subscribe to a single pane's state only. */

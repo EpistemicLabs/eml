@@ -11,7 +11,6 @@ import type {
   ListResponse,
   ProjectBrainState,
   ProjectsResponse,
-  RelationsResponse,
   StatsResponse,
   TaskStage,
   SubjectsResponse,
@@ -100,14 +99,6 @@ export function useProjectEngrams(id: string, filters: ProjectEngramFilters = {}
   });
 }
 
-export function useProjectRelations(id: string, enabled = true) {
-  return useQuery({
-    queryKey: [...keys.project(id), "relations"] as const,
-    queryFn: () => brainGet<RelationsResponse>(`/project/${id}/relations`),
-    enabled: enabled && !!id,
-  });
-}
-
 /** The single-engram query (shared by useEngram and batch loads via useQueries). */
 export function engramQuery(id: string) {
   return {
@@ -191,14 +182,6 @@ export interface RecallResult {
   query: string;
   engrams: number;
   markdown: string;
-}
-
-export function useRecall(query: string, enabled = true) {
-  return useQuery({
-    queryKey: keys.recall(query),
-    queryFn: () => brainPost<RecallResult>("/recall", { query, limit: 20 }),
-    enabled: enabled && query.trim().length > 0,
-  });
 }
 
 // --- Review triage (v0.13 write path). ---

@@ -9,7 +9,7 @@ import type { Engram } from "@/lib/types";
 
 // Ported from packages/web/components/graph/tag-graph.tsx (+ xyflow dark colour
 // mode). The "tags" lens: engrams cluster around tag-hub backbone nodes. Same
-// render discipline as RelationsGraph — the force layout is memoized on data,
+// render discipline as the other graphs — the force layout is memoized on data,
 // hover dimming is applied cheaply via HoverContext (node array stays
 // identity-stable, so ReactFlow never re-measures → no flicker).
 export function TagGraph({ engrams, showUntagged }: { engrams: Engram[]; showUntagged: boolean }) {
