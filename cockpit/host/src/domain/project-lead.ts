@@ -38,7 +38,7 @@ export function leadPrompt(project: { name: string; brainId: string | null }, da
     'Ask the user to decide. Do not start anything before he does.',
     '',
     'When he has decided, hand out the work:',
-    '- work on an existing task: hand it over to the agent (eml_track_task with delegate and checkpoint, start=true when an agent ran on it before); new work: eml_create_task in the project with delegate and checkpoint. The runner starts it; you start no sessions yourself.',
+    '- work on an existing task: start its agent on it (eml_track_task with start=true, and in text what needs doing now); new work: eml_create_task in the project with delegate and checkpoint. The runner starts it; you start no sessions yourself.',
     '- planned steps of a task: eml_create_task with parent_id, depends_on and checkpoint (before · after · none); the runner starts them.',
     'You work on no task of your own. Keep track of the day here and in the tasks\' journals.',
     '',

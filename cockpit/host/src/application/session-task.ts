@@ -79,7 +79,7 @@ export const SPLIT_RULES = [
  * How an agent hands out work (decision agents-start-tasks-not-sessions): never as a session of its own, always as a
  * task the runner starts. A session that already works on the task gets a message instead.
  */
-export const HAND_OUT_WORK_RULE = 'Handing out work: you never start a session; work for an agent is a task the runner starts. Part of this task\'s own work: a step (eml_create_task with parent_id). Otherwise find the open task it belongs to (eml_list, eml_recall) and hand it over (eml_track_task with delegate and checkpoint, and start=true when an agent ran on it before); when there is none, create it in the customer\'s or topic\'s project (eml_create_task with delegate and checkpoint and a content that stands on its own). A session already works on that task: send it a message (SendMessage) instead.'
+export const HAND_OUT_WORK_RULE = 'Handing out work: you never start a session; work for an agent is a task the runner starts. Part of this task\'s own work: a step (eml_create_task with parent_id). Otherwise find the open task it belongs to (eml_list, eml_recall) and start its agent on it (eml_track_task with start=true, delegate and checkpoint when it has none yet, and in text what is new and what needs doing: the agent starts from the task and its journal); when there is none, create it in the customer\'s or topic\'s project (eml_create_task with delegate and checkpoint and a content that stands on its own). A session already works on that task: send it a message (SendMessage) instead.'
 
 export const WORKER_NEW_WORK_RULE = `- New work that is not part of this task: do not start it and do not create a task for it. ${NEW_WORK_AT_STOP}`
 
