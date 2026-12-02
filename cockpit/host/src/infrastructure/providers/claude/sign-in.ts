@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import type { AgentSignIn, SessionSpace, SignInAttempt } from '../../../domain/agent-provider.js'
+import type { AgentSignIn, LoginTarget, SignInAttempt } from '../../../domain/agent-provider.js'
 import { platform } from '../../platform/index.js'
 import { CLAUDE_BIN } from './runtime.js'
 
@@ -15,8 +15,8 @@ import { CLAUDE_BIN } from './runtime.js'
  * the browser it tried to open: a sign-in finished that way ends the process
  * with 0 on its own, and the attempt is done without a code.
  *
- * The login lands in the config folder the space's sessions use (the shared
- * one, or the folder of the space's own agent), where Claude Code keeps it as
+ * The login lands in the config folder the target's sessions use (its
+ * login's, or the folder of the space's own agent), where Claude Code keeps it as
  * after /login. The code goes to the CLI's stdin and nowhere else: not into a
  * log, a file or an error message.
  */
@@ -34,8 +34,8 @@ export interface LoginProcess {
 export type SpawnLogin = (bin: string, args: string[], env: Record<string, string>) => LoginProcess
 
 export interface ClaudeSignInDeps {
-  /** The config folder of the space's sessions; throws with a message for the UI when it has none. */
-  configDirFor(space: SessionSpace): string
+  /** The config folder of the target's sessions; throws with a message for the UI when it has none. */
+  configDirFor(target: LoginTarget): string
   /** A login was stored in this folder: cached answers about it are stale. */
   signedIn(configDir: string): void
   spawn?: SpawnLogin
@@ -105,8 +105,8 @@ export class ClaudeSignIn implements AgentSignIn {
     this.spawnLogin = deps.spawn ?? defaultSpawn
   }
 
-  async start(space: SessionSpace): Promise<SignInAttempt> {
-    const configDir = this.deps.configDirFor(space)
+  async start(target: LoginTarget): Promise<SignInAttempt> {
+    const configDir = this.deps.configDirFor(target)
     await this.cancel(this.current?.attempt.id ?? '')
     this.finished = null
     const child = this.spawnLogin(CLAUDE_BIN, ['auth', 'login', '--claudeai'], loginEnv(configDir))

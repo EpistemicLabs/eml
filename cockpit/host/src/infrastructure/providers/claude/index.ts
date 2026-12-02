@@ -3,9 +3,11 @@ import * as path from 'node:path'
 import type {
   AgentProvider, IsolationContext, LaunchRequest, LaunchSpec, ProviderCapabilities, SessionAgentRuntime, SessionRef, SessionSpace, SessionSummary, TurnSignal,
 } from '../../../domain/agent-provider.js'
+import { folderFor, type SessionLogin } from '../../../domain/login.js'
 import { chromeByDefault } from './chrome-default.js'
-import { claudeLoginStatus, invalidateAccountCache, readPermissionMode, sessionToken } from './login.js'
-import { ensureProjectTrusted, writeIsolationFiles, writeLimitedMcpConfig, type IsolationFiles } from './isolation.js'
+import { loginFolder, sessionFolder, targetFolder } from './folders.js'
+import { invalidateAccountCache, loginAccountOf, readClaudeAccount, readPermissionMode, sessionToken } from './login.js'
+import { ensureProjectTrusted, writeIsolationFiles, writeLimitedMcpConfig, writeLoginFiles } from './isolation.js'
 import { CLAUDE_BIN, CLAUDE_BIN_DIR, claudeRuntime } from './runtime.js'
 import { asAgentRuntime } from '../managed-runtime.js'
 import { deleteTranscript, readSessionSummary } from './session-summary.js'
@@ -14,8 +16,10 @@ import { ClaudeSignIn } from './sign-in.js'
 
 /**
  * Claude Code as an agent provider: the cockpit's own `claude` (runtime.ts,
- * never the user's install) in the app's CLAUDE_CONFIG_DIR (isolation.ts),
- * signed in there (sign-in.ts, or /login in a session) or through a setup-token (login.ts).
+ * never the user's install) in a CLAUDE_CONFIG_DIR of the app's (isolation.ts):
+ * the folder of the space's login, or of its agent's own runtime (folders.ts),
+ * signed in there (sign-in.ts, or /login in a session) or, for the home login,
+ * through a setup-token (login.ts).
  */
 
 // Notification types that mean "Claude stopped and needs the human".
@@ -61,60 +65,44 @@ class ClaudeProvider implements AgentProvider {
     // Its launch writes the profile's denied tools and MCP servers, which the Agent SDK takes as they are.
     toolLimits: { supported: true },
   }
-  private isolation: IsolationFiles | null = null
-
   /** Claude Code through the Agent SDK (sdk-runtime.ts). */
   readonly chatRuntime = createClaudeSdkRuntimes()
 
   readonly runtime = asAgentRuntime(claudeRuntime, 'Settings › Models › Claude Code › "Check now" sets it up; then reopen this pane.')
 
+  /** What `claude auth status` reports in the login's folder (absent: the home login). */
   readonly auth = {
-    signedIn: async () => (await claudeLoginStatus()).account?.loggedIn === true,
-    invalidate: () => invalidateAccountCache(),
+    signedIn: async (login?: SessionLogin) => (await readClaudeAccount(loginFolder(login)))?.loggedIn === true,
+    account: async (login: SessionLogin) => loginAccountOf(await readClaudeAccount(loginFolder(login))),
+    invalidate: (login?: SessionLogin) => invalidateAccountCache(login ? loginFolder(login) : undefined),
   }
 
-  /** `claude auth login` driven from the page (sign-in.ts), into the folder the space's sessions use. */
+  /** `claude auth login` driven from the page (sign-in.ts), into the folder the target's sessions use. */
   readonly signIn = new ClaudeSignIn({
-    configDirFor: (space) => {
-      const problem = space.runtime?.problem('claude')
-      if (problem) throw new Error(problem)
-      const configDir = this.configDirFor(space.runtime)
-      if (!configDir) throw new Error(`Agent "${space.runtime?.id}" has no config folder for Claude Code.`)
-      return configDir
-    },
-    signedIn: () => invalidateAccountCache(),
+    configDirFor: targetFolder,
+    signedIn: (configDir) => invalidateAccountCache(configDir),
   })
 
-  /** The shared files; a space's mcp.json and settings.json are written by brain-space.ts (writeSpaceFiles). */
-  prepare(ctx: IsolationContext): void {
-    this.isolation = writeIsolationFiles(ctx.hookUrl, ctx.hookToken)
+  /** The files of every login's folder; a space's mcp.json and settings.json are written by brain-space.ts (writeSpaceFiles). */
+  prepare(ctx: IsolationContext, logins: SessionLogin[]): void {
+    writeIsolationFiles(ctx.hookUrl, ctx.hookToken, logins.map((login) => loginFolder(login)))
   }
 
-  private files(): IsolationFiles {
-    if (!this.isolation) throw new Error('claude provider used before prepare()')
-    return this.isolation
-  }
-
-  /** The config folder of a session: its runtime's, never the shared one for a session that has a runtime. */
-  private configDirFor(runtime: SessionAgentRuntime | null | undefined): string | null {
-    return runtime ? runtime.configDirs.claude ?? null : this.files().configDir
+  prepareLogin(login: SessionLogin): void {
+    writeLoginFiles(loginFolder(login))
   }
 
   trustProject(projectPath: string, space?: SessionSpace): void {
-    const runtime = space?.runtime
     // A missing folder is reported at launch and must not be created here.
-    if (runtime?.problem('claude')) return
-    const configDir = this.configDirFor(runtime)
+    if (space?.runtime?.problem('claude')) return
+    const configDir = space ? folderFor(space, 'claude') : loginFolder()
     // The project's trust flag lives in the APP's .claude.json — never the user's.
     if (configDir) ensureProjectTrusted(projectPath, configDir)
   }
 
   launch(req: LaunchRequest): LaunchSpec {
     const runtime = req.space.runtime ?? null
-    const problem = runtime?.problem('claude')
-    if (problem) throw new Error(problem)
-    const configDir = this.configDirFor(runtime)
-    if (!configDir) throw new Error(`Agent "${runtime?.id}" has no config folder for Claude Code.`)
+    const configDir = targetFolder(req.space)
     const profile = req.toolProfile ?? null
     // A session's own mcp.json: when its profile limits the servers, or it is given extra ones.
     const extra = req.extraMcpServers && Object.keys(req.extraMcpServers).length > 0 ? req.extraMcpServers : null
@@ -122,7 +110,7 @@ class ClaudeProvider implements AgentProvider {
       ? writeLimitedMcpConfig(req.space.files.mcpConfig, req.sessionId, profile?.mcpServers ?? null, extra ?? {})
       : null
     const strict = !!runtime || !!limitedMcp
-    // A strict session: a runtime given browser control, or a lent one. Every other follows the shared config's default.
+    // A strict session: a runtime given browser control, or a lent one. Every other follows its login's default.
     const chrome = strict ? (!!runtime?.chrome && !limitedMcp) || req.chrome === true : chromeByDefault(configDir) || req.chrome === true
     const args = [
       // No --strict-mcp-config: the brain MCP is always injected, and MCPs the
@@ -146,10 +134,10 @@ class ClaudeProvider implements AgentProvider {
     ]
     if (req.initialPrompt) args.push(req.initialPrompt)
     // Login mode (default): no token — Claude Code uses the sign-in stored in
-    // the app's config dir, or asks for one on first start. Token mode: the
-    // setup-token from Settings › Models.
+    // the session's config dir, or asks for one on first start. Token mode: the
+    // setup-token from Settings › Models, for the home login's folder only.
     // A space with a runtime of its own always uses the login in its folder.
-    const oauthToken = runtime ? null : sessionToken()
+    const oauthToken = runtime ? null : sessionToken(configDir)
     return {
       bin: CLAUDE_BIN,
       args,
@@ -181,7 +169,7 @@ class ClaudeProvider implements AgentProvider {
    * and the slug rule (truncation + hash for long paths) is Claude Code's.
    */
   canResume(session: SessionRef): boolean {
-    const configDir = this.configDirFor(session.runtime)
+    const configDir = sessionFolder(session)
     if (!configDir) return false
     const projectsDir = path.join(configDir, 'projects')
     try {
@@ -220,12 +208,12 @@ class ClaudeProvider implements AgentProvider {
   }
 
   summary(session: SessionRef): SessionSummary {
-    const configDir = this.configDirFor(session.runtime)
+    const configDir = sessionFolder(session)
     return readSessionSummary(configDir ? session.projectPath : null, transcriptId(session), session.greeted, configDir ?? undefined)
   }
 
   deleteTranscript(session: SessionRef): void {
-    const configDir = this.configDirFor(session.runtime)
+    const configDir = sessionFolder(session)
     if (configDir) deleteTranscript(session.projectPath, transcriptId(session), configDir)
   }
 }
