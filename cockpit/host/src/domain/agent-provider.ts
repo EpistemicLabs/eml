@@ -1,5 +1,6 @@
 import type { ModelOption, SessionRuntimeFactory, SessionRuntimeKind } from './session-runtime.js'
 import type { ToolProfile, McpServerSpec } from './tool-profile.js'
+import type { LoginAccount, SessionLogin } from './login.js'
 
 /**
  * The agent CLI a cockpit session runs, as the host sees it (ARCHITECTURE.md,
@@ -56,7 +57,9 @@ export interface IsolationContext {
 export interface SessionSpace {
   id: string
   mcpToken: string
-  /** The bound agent's runtime (agent-runtime.ts); absent = the provider's shared config. */
+  /** The login its sessions run on (domain/login.ts); a runtime of its own (below) wins over it. */
+  login: SessionLogin
+  /** The bound agent's runtime (agent-runtime.ts); absent = the folders of its login. */
   runtime?: SessionAgentRuntime | null
   files: {
     /** The brain MCP server for this space, as Claude Code's --mcp-config takes it. */
@@ -136,8 +139,10 @@ export interface SessionRef {
    * null when the ledger does not know (an entry from before it recorded this).
    */
   greeted: boolean | null
-  /** The runtime of the session's space; absent = the provider's shared config. */
+  /** The runtime of the session's space; absent = the folders of its login. */
   runtime?: SessionAgentRuntime | null
+  /** The login the session started on, whose folders keep its conversation; absent = the home login (an entry from before logins). */
+  login?: SessionLogin | null
 }
 
 /** Best-effort display data for the sidebar, read from the provider's transcript. */
@@ -216,21 +221,28 @@ export interface AgentRuntime {
 
 /** A provider's own user settings (Settings › Models), as a flat record. */
 export interface AgentSettings {
-  read(): Record<string, boolean | string>
+  /** The settings as they stand for this login (absent: the default login); a setting kept for the whole cockpit reads the same in every login. */
+  read(login?: SessionLogin): Record<string, boolean | string>
   /** Returns an error message for the UI, or null on success. */
-  write(patch: Record<string, unknown>): string | null
+  write(patch: Record<string, unknown>, login?: SessionLogin): string | null
 }
 
 export interface AgentAuth {
   /**
-   * Whether sessions of this provider can talk to their model right now. May
-   * answer from a cache: the UI asks often, the answer changes when a sign-in
-   * ends (signIn below, or one inside a session) — see invalidate.
+   * Whether sessions of this provider can talk to their model right now in this
+   * login (absent: the default login). May answer from a cache: the UI asks
+   * often, the answer changes when a sign-in ends (signIn below, or one inside
+   * a session) — see invalidate.
    */
-  signedIn(): Promise<boolean>
-  /** Forget the cached answer: a sign-in ended, a session of this provider ended, or the user asked for a fresh look. */
-  invalidate(): void
+  signedIn(login?: SessionLogin): Promise<boolean>
+  /** Who this login's sign-in belongs to, for the account line; null when not signed in or the CLI can't say. Never rejects. */
+  account(login: SessionLogin): Promise<LoginAccount | null>
+  /** Forget the cached answers (absent: of every login): a sign-in ended, a session ended, or the user asked for a fresh look. */
+  invalidate(login?: SessionLogin): void
 }
+
+/** What a sign-in or a login-wide setting is for: a login, or a space (its agent's own runtime wins over its login). */
+export type LoginTarget = Pick<SessionSpace, 'login' | 'runtime'>
 
 /**
  * A sign-in the host runs with the provider's CLI on the user's behalf, so the
@@ -257,10 +269,11 @@ export interface SignInAttempt {
 
 export interface AgentSignIn {
   /**
-   * Starts a sign-in into the config the space's sessions use, and ends one
-   * still open. Rejects with a message for the UI when the CLI cannot start it.
+   * Starts a sign-in into the folder the target's sessions use (domain/login.ts
+   * folderFor), and ends one still open. Rejects with a message for the UI when
+   * the CLI cannot start it.
    */
-  start(space: SessionSpace): Promise<SignInAttempt>
+  start(target: LoginTarget): Promise<SignInAttempt>
   /** The attempt as it stands; null when the host does not know the id (any more). */
   read(id: string): SignInAttempt | null
   /** Hands the code the user pasted to the CLI and resolves once the CLI has taken or refused it. */
@@ -312,8 +325,13 @@ export interface AgentProvider {
   readonly signIn?: AgentSignIn
   /** Settings of this provider the generic settings UI can show; absent when it has none there. */
   readonly settings?: AgentSettings
-  /** Write the isolated config: brain MCP, session hooks, EML hooks, skills. Once per boot, before any launch. */
-  prepare(ctx: IsolationContext): void
+  /**
+   * Write the isolated config into each login's folder: brain MCP, session hooks, EML hooks, skills. Once per boot,
+   * before any launch, with every login of the home.
+   */
+  prepare(ctx: IsolationContext, logins: SessionLogin[]): void
+  /** The same for a login added after the boot, into its folder; after prepare. */
+  prepareLogin(login: SessionLogin): void
   /** Let sessions open this folder without the provider's trust prompt. Idempotent. */
   trustProject(projectPath: string, space?: SessionSpace): void
   /**
