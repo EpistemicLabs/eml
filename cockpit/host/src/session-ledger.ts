@@ -85,8 +85,6 @@ export interface LedgerEntry {
   parentSessionId: string | null
   /** When someone last saw it, on any device. */
   readAt: string | null
-  /** Inbox: snoozed until then (the Tasks view's Inbox hides it); null when not snoozed. */
-  snoozedUntil?: string
   /** A turn ended and nobody has seen the result; null once someone has. */
   resultAt: string | null
   /** Out of the lists since then; the conversation stays and a new message brings it back. */
@@ -169,7 +167,6 @@ function load(): LedgerFile {
           deskMain: entry.deskMain === true,
           parentSessionId: typeof entry.parentSessionId === 'string' && entry.parentSessionId ? entry.parentSessionId : null,
           readAt: typeof entry.readAt === 'string' ? entry.readAt : null,
-          ...(typeof entry.snoozedUntil === 'string' ? { snoozedUntil: entry.snoozedUntil } : {}),
           resultAt: typeof entry.resultAt === 'string' ? entry.resultAt : null,
           archivedAt: typeof entry.archivedAt === 'string' ? entry.archivedAt : null,
           toolProfile: entry.toolProfile && Array.isArray(entry.toolProfile.deniedTools) ? entry.toolProfile : null,
@@ -196,7 +193,6 @@ export class SessionLedger {
   /** Who asked for a worker that has no entry yet: its first spawn takes it. */
   private expectedParents = new Map<string, string>()
   private expectedTaskParents = new Map<string, string>()
-  private expectedLeads = new Map<string, ProjectLead>()
   /** Sessions split off another one (expectOwn): recorded as the user's own even though they start with a prompt. */
   private expectedOwn = new Set<string>()
   /** The login a new session of this space (its ledger key) starts on; null for one whose agent has its own runtime. */
@@ -254,7 +250,6 @@ export class SessionLedger {
       taskId: taskId ?? prev?.taskId ?? null,
       ...(prev?.taskAuto && (taskId === null || taskId === prev.taskId) ? { taskAuto: true as const } : {}),
       ...(prev?.leadOf ? { leadOf: prev.leadOf } : {}),
-      ...(prev?.snoozedUntil ? { snoozedUntil: prev.snoozedUntil } : {}),
       spaceId: spaceId ?? prev?.spaceId ?? null,
       ...loginIdOf(prev ? prev.loginId : this.loginAt(spaceId)),
       // A new session runs in the chat; the terminal fallback records 'terminal' itself (pty-bridge.ts).
@@ -324,44 +319,9 @@ export class SessionLedger {
     return this.expectedTaskParents.get(sessionId) ?? null
   }
 
-  /** A project lead the page is about to open (POST /api/projects/lead); recorded on the session at its first hook. */
-  expectLead(sessionId: string, lead: ProjectLead): void {
-    this.expectedLeads.set(sessionId, lead)
-  }
-
-  /** A lead that did not start: it is no longer about to. */
-  dropExpectedLead(sessionId: string): void {
-    this.expectedLeads.delete(sessionId)
-  }
-
-  /** The lead of a project for a day: a session that is one, or one about to start; null when there is none. */
-  leadFor(projectId: string, day: string, spaceId: string | null): string | null {
-    for (const [sessionId, lead] of this.expectedLeads) if (lead.projectId === projectId && lead.day === day && !this.data.sessions[sessionId]?.leadOf) return sessionId
-    const found = Object.entries(this.data.sessions)
-      .find(([, e]) => e.leadOf?.projectId === projectId && e.leadOf.day === day && !e.archivedAt && (e.spaceId ?? null) === spaceId)
-    return found?.[0] ?? null
-  }
-
-  /** The session's lead record, persisting an expected one on first use. */
+  /** The session's lead record, from before leads stopped being started (domain/project-lead.ts). */
   claimLead(sessionId: string): ProjectLead | null {
-    const entry = this.data.sessions[sessionId]
-    if (!entry) return null
-    if (entry.leadOf) return entry.leadOf
-    const expected = this.expectedLeads.get(sessionId)
-    if (!expected) return null
-    entry.leadOf = expected
-    this.expectedLeads.delete(sessionId)
-    this.persist()
-    return expected
-  }
-
-  /** Inbox snooze: hidden until then; null wakes it. */
-  setSnooze(sessionId: string, until: string | null): void {
-    const entry = this.data.sessions[sessionId]
-    if (!entry) return
-    if (until) entry.snoozedUntil = until
-    else delete entry.snoozedUntil
-    this.persist()
+    return this.data.sessions[sessionId]?.leadOf ?? null
   }
 
   markRead(sessionId: string): void {

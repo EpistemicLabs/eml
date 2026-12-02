@@ -1,4 +1,3 @@
-import { COCKPIT_HOME } from './paths.js'
 import * as http from 'node:http'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -14,8 +13,6 @@ import { handleBridgeApi, type BridgeApiDeps } from './channel-bridge-api.js'
 import { handleJobContract, type JobContractDeps } from './job-contract-api.js'
 import type { StartWorker } from './application/start-worker.js'
 import { renameRefusal, type SessionTask } from './application/session-task.js'
-import { cycleOf, plannerPrompt, type Cycles } from './application/cycles.js'
-import { leadDay, leadPrompt } from './domain/project-lead.js'
 import { planArchive } from './application/archive-session.js'
 import { attentionShown, needsAnswer, wasSpawned, worksAlone } from './domain/session-attention.js'
 import { listAgentsContext, searchResult, searchSessions, type DirectoryEntry } from './domain/session-directory.js'
@@ -169,10 +166,6 @@ export interface HostDeps {
   spawnOperations?: SpawnDeps['operations']
   /** The outcomes of recent task runs from the page by their opId (POST /api/tasks/run); without it each one runs. */
   runOperations?: RecentOperations<{ status: number; payload: unknown }>
-  /** The user's time zone (jobs): a project lead's day. */
-  timeZone?: () => string
-  /** Weekly cycles (application/cycles.ts). */
-  cycles?: Cycles
   /** Task system: the user answered a session, or it was archived — its wait on the task is over. */
   answered?: (sessionId: string) => void
   /** Jobs and their runs (jobs-api.ts); absent: no scheduler. */
@@ -427,23 +420,6 @@ async function handleSessionActions(req: http.IncomingMessage, res: http.ServerR
   return true
 }
 
-/**
- * A new lead or planner: started here in the chat runtime, the pane then only joins. There is no terminal fallback:
- * a start that fails answers 409 with why, and the lead is no longer expected (the next ask starts a new one).
- */
-function startLead(deps: HostDeps, space: BrainSpace, lead: { sessionId: string; projectId: string; title: string; prompt: string }): { status: number; payload: unknown } {
-  const problem = deps.chat.startWorker({
-    id: lead.sessionId, projectId: lead.projectId, prompt: lead.prompt, title: lead.title, fromSessionId: null,
-    createdAt: new Date().toISOString(), ...(space.main ? {} : { spaceId: space.id }),
-  })
-  if (problem) {
-    deps.bridge.ledger.dropExpectedLead(lead.sessionId)
-    return { status: 409, payload: { error: { code: 'NOT_STARTED', message: `${lead.title} could not start: ${problem}` } } }
-  }
-  deps.bridge.ledger.claimLead(lead.sessionId)
-  return { status: 200, payload: { sessionId: lead.sessionId, existing: false, title: lead.title, projectId: lead.projectId, runtime: 'sdk' } }
-}
-
 type LedgerEntry = ReturnType<PtyBridge['ledger']['list']>[number]
 
 /** Why the session waits, as every list shows it: its task decides once the board read it (domain/session-attention.ts attentionShown). */
@@ -484,7 +460,6 @@ function sessionView(deps: HostDeps, project: ProjectEntry | undefined, entry: R
     deskMain: entry.deskMain,
     parentSessionId: entry.parentSessionId,
     readAt: entry.readAt,
-    snoozedUntil: entry.snoozedUntil ?? null,
     resultAt: entry.resultAt,
     archivedAt: entry.archivedAt,
     workdir: entry.workdir,
@@ -1065,64 +1040,6 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       return true
     }
     json(res, 200, { text: directoryAnswer(deps, caller, url) })
-    return true
-  }
-
-  // Inbox snooze: the session leaves the Inbox until then ({ until: ISO } or null). Page Origin only.
-  if (resource === 'sessions' && id && parts[3] === 'snooze' && method === 'POST') {
-    const body = await readJson(req)
-    const until = typeof body.until === 'string' && !Number.isNaN(Date.parse(body.until)) ? body.until : null
-    if (!deps.bridge.ledger.get(id)) { json(res, 404, { error: { code: 'NOT_FOUND', message: 'No such session' } }); return true }
-    deps.bridge.ledger.setSnooze(id, until)
-    json(res, 200, { snoozedUntil: until })
-    return true
-  }
-
-  // Cycles (application/cycles.ts): this week's and next week's cycle; the planner session for them.
-  if (resource === 'cycles' && deps.cycles) {
-    if (!id && method === 'GET') {
-      json(res, 200, { current: deps.cycles.current(), next: deps.cycles.next() })
-      return true
-    }
-    if (id === 'planner' && method === 'POST') {
-      // The planner works across projects, in the main space, from a folder of its own (made once, hidden).
-      const space = deps.spaces.resolve(null)
-      const dir = path.join(COCKPIT_HOME, 'planning')
-      fs.mkdirSync(dir, { recursive: true })
-      const made = space.registry.create(dir, 'Cycle planning')
-      if (made.created) space.registry.update(made.project.projectId, { hidden: true })
-      const projectId = made.project.projectId
-      const ledger = deps.bridge.ledger
-      const current = deps.cycles.current()
-      const key = `cycle:${current.id}`
-      const existing = ledger.leadFor(key, current.id, space.ledgerKey)
-      if (existing) { json(res, 200, { sessionId: existing, existing: true, title: `Planner · ${current.id}`, projectId, runtime: ledger.get(existing)?.runtime ?? 'sdk' }); return true }
-      const sessionId = randomUUID()
-      ledger.expectLead(sessionId, { projectId: key, day: current.id })
-      const prompt = plannerPrompt(current, deps.cycles.next(), cycleOf(new Date(), deps.timeZone?.() ?? 'UTC', -1))
-      const started = startLead(deps, space, { sessionId, projectId, title: `Planner · ${current.id}`, prompt })
-      json(res, started.status, started.payload)
-      return true
-    }
-  }
-
-  // The project lead of today (domain/project-lead.ts): the one of today if there is one, else the id and
-  // first message of a new one, which the page opens on the project's desk. Page Origin only.
-  if (resource === 'projects' && id === 'lead' && method === 'POST') {
-    const space = deps.spaces.fromHeader(req.headers['x-cockpit-space'])
-    const body = await readJson(req)
-    const projectId = typeof body.projectId === 'string' ? body.projectId : ''
-    const project = space?.registry.get(projectId)
-    if (!space || !project) { json(res, 404, { error: { code: 'NO_SUCH_PROJECT', message: 'This project has no folder in the cockpit, so a lead cannot run in it' } }); return true }
-    const ledger = deps.bridge.ledger
-    const day = leadDay(new Date(), deps.timeZone?.() ?? Intl.DateTimeFormat().resolvedOptions().timeZone)
-    const name = project.customName ?? project.displayName
-    const existing = ledger.leadFor(projectId, day, space.ledgerKey)
-    if (existing) { json(res, 200, { sessionId: existing, existing: true, title: `Lead · ${name}`, day, runtime: ledger.get(existing)?.runtime ?? 'sdk' }); return true }
-    const sessionId = randomUUID()
-    ledger.expectLead(sessionId, { projectId, day })
-    const started = startLead(deps, space, { sessionId, projectId, title: `Lead · ${name}`, prompt: leadPrompt({ name, brainId: brainIdFromProjectId(projectId) }, day) })
-    json(res, started.status, started.payload)
     return true
   }
 

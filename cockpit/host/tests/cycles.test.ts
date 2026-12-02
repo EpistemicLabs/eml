@@ -130,13 +130,4 @@ describe('cycles', () => {
     ])
     expect(logs.join('\n')).not.toContain('already exists')
   })
-
-  it('briefs the planner to read, propose and ask, and to keep a task\'s other subjects', () => {
-    const now = new Date('2026-11-18T10:00:00Z')
-    const text = mod.plannerPrompt(mod.cycleOf(now, 'UTC'), mod.cycleOf(now, 'UTC', 1), mod.cycleOf(now, 'UTC', -1))
-    expect(text).toContain('This week is cycle-2026-w47')
-    expect(text).toContain('subject=cycle-2026-w46')
-    expect(text).toContain('Ask before you change anything')
-    expect(text).toContain('its current subjects plus the cycle id')
-  })
 })

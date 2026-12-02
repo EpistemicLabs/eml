@@ -63,7 +63,7 @@ import { addCron, cronZoneRefusal, sameSchedule, scheduleOf, scheduleText, SCHED
  *   - a job of a space whose kind is not known yet (the brain server has not said whether it is shared), or on a task
  *     whose owner cannot be told yet: left where it is, for a later pass;
  *   - a job in another space: left for that space's pass;
- *   - a job without a task: a task is made for it first (application/task-state-migration.ts routineTask); without
+ *   - a job without a task: a task is made for it first (application/routine-task.ts routineTask); without
  *     a project of the brain it stays as it is, to be looked at.
  *
  * A schedule the mirror left on a task that has no job at all (not even an ended one) was run by nothing before, and
@@ -113,7 +113,7 @@ export interface JobMigrationTask {
   properties?: { delegation?: DelegationFields | null; schedule?: ScheduleFields | null; assignee_ids?: string[]; display_title?: string; goal?: string } | null
 }
 
-/** A task to make for a job without one (application/task-state-migration.ts routineTask). */
+/** A task to make for a job without one (application/routine-task.ts routineTask). */
 export interface NewRoutineTask { title: string; display_title: string; content: string; scope: string; status: 'active'; assignee_ids: string[] }
 
 export interface JobMigrationInput {

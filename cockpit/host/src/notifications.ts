@@ -26,6 +26,3 @@ export interface NotificationInput {
 export interface Notifier {
   notify(input: NotificationInput): void
 }
-
-/** Until a push channel exists: nothing leaves the host. */
-export const noNotifier: Notifier = { notify: () => {} }
