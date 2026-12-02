@@ -1,0 +1,12 @@
+{
+  "client_id": "https://epistemiclabs.github.io/eml/oauth/client.json",
+  "client_name": "EML Cockpit",
+  "client_uri": "https://github.com/EpistemicLabs/eml",
+  "redirect_uris": [
+    "http://127.0.0.1:4317/api/plugins/oauth/callback",
+    "http://127.0.0.1:4318/api/plugins/oauth/callback"
+  ],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none"
+}
