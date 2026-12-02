@@ -520,6 +520,10 @@ html.ui-v2 {
   --font-ui: "Geist Variable", "Geist", system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   /* area: v2 sidebar */
+  /* The sidebar's own ground, a step greyer than the page so it stands apart; the open row is white,
+     a hovered row a step darker. */
+  --color-v2-sidebar: #efeff1;
+  --color-v2-sidebar-hover: #e6e6ea;
   /* Open and collapsed widths (mockup SidebarV2, SidebarV2Collapsed). */
   --size-v2-sidebar: 236px;
   --size-v2-rail: 56px;

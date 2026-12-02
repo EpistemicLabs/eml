@@ -154,8 +154,13 @@ describe('new interface tokens (html.ui-v2)', () => {
       check(`muted-foreground on ${s}`, c('--color-muted-foreground'), c(s));
       check(`border-strong on ${s}`, c('--color-border-strong'), c(s), 3);
     }
-    // The faint grey (section labels, space tags, shortcuts) sits on the sidebar and on white only.
-    for (const s of ['--color-background', '--color-card']) check(`v2-faint on ${s}`, c('--color-v2-faint'), c(s));
+    // The faint grey (section labels, space tags, search) sits on the sidebar, the page and white.
+    for (const s of ['--color-background', '--color-card', '--color-v2-sidebar']) check(`v2-faint on ${s}`, c('--color-v2-faint'), c(s));
+    // The sidebar's rows: text and muted text on its ground and on a hovered row.
+    for (const s of ['--color-v2-sidebar', '--color-v2-sidebar-hover']) {
+      check(`foreground on ${s}`, c('--color-foreground'), c(s));
+      check(`muted-foreground on ${s}`, c('--color-muted-foreground'), c(s));
+    }
     check('background on foreground (primary)', c('--color-background'), c('--color-foreground'));
     for (const h of [...HUES.map((n) => `--color-status-${n}`), '--color-mark']) {
       const ink = mix(c(h), c('--color-foreground'), inkMix);

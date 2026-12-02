@@ -31,12 +31,12 @@ export function BadgeMarker({ marker, label, showCount = false }: { marker: Mark
   }
   if (marker.kind === 'asks' && showCount) {
     return (
-      <span {...a11y} className="absolute -top-1 -right-1.5 inline-grid h-3.5 min-w-3.5 place-items-center rounded-full bg-(--color-v2-you-tint) px-0.5 font-code text-caption leading-none font-semibold text-you-ink tabular-nums ring-2 ring-background">
+      <span {...a11y} className="absolute -top-1 -right-1.5 inline-grid h-3.5 min-w-3.5 place-items-center rounded-full bg-(--color-v2-you-tint) px-0.5 font-code text-caption leading-none font-semibold text-you-ink tabular-nums ring-2 ring-(--color-v2-sidebar)">
         {marker.count}
       </span>
     );
   }
-  return <span {...a11y} className={cn(DOT, 'absolute -top-1 -right-1 ring-2 ring-background', dotTone(marker))} />;
+  return <span {...a11y} className={cn(DOT, 'absolute -top-1 -right-1 ring-2 ring-(--color-v2-sidebar)', dotTone(marker))} />;
 }
 
 function dotTone(marker: Marker): string {

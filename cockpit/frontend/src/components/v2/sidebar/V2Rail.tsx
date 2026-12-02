@@ -15,7 +15,7 @@ import { deskKey, type useV2Desks } from './useV2Desks';
 import { useV2Nav } from './useV2Nav';
 import { V2_KBD } from './styles';
 
-const CELL = cn('relative grid h-(--size-v2-row) w-full flex-shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground aria-[current=page]:bg-muted aria-[current=page]:text-foreground', FOCUS);
+const CELL = cn('relative grid h-(--size-v2-row) w-full flex-shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-(--color-v2-sidebar-hover) hover:text-foreground aria-[current=page]:bg-card aria-[current=page]:text-foreground aria-[current=page]:shadow-card', FOCUS);
 
 export function V2Rail({ desks, onOpen, onNewTask, onShowSettings }: {
   desks: ReturnType<typeof useV2Desks>;
@@ -79,7 +79,7 @@ export function V2Rail({ desks, onOpen, onNewTask, onShowSettings }: {
         })}
       </div>
       <div className="mt-auto flex h-12 flex-shrink-0 items-center justify-center border-t border-border pt-2.5">
-        <button type="button" onClick={() => onShowSettings()} aria-label="Settings" title="Settings" className={cn('grid h-(--size-v2-row) w-9 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS)}>
+        <button type="button" onClick={() => onShowSettings()} aria-label="Settings" title="Settings" className={cn('grid h-(--size-v2-row) w-9 place-items-center rounded-md text-muted-foreground hover:bg-(--color-v2-sidebar-hover) hover:text-foreground', FOCUS)}>
           <Settings aria-hidden className="size-4" />
         </button>
       </div>

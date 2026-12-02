@@ -57,7 +57,7 @@ export function V2Sidebar({ onShowSettings }: { onShowSettings: (tab?: string) =
           onMouseEnter={openPanel}
           onMouseLeave={scheduleClose}
           className={cn(
-            'absolute top-0 left-0 z-(--z-modal) h-full overflow-hidden border-r border-border bg-background transition-[width] duration-(--duration-fast)',
+            'absolute top-0 left-0 z-(--z-modal) h-full overflow-hidden border-r border-border bg-(--color-v2-sidebar) transition-[width] duration-(--duration-fast)',
             isOpen ? 'w-(--size-v2-sidebar)' : 'w-(--size-v2-rail)',
             isOpen && !pinned && 'shadow-overlay',
           )}
