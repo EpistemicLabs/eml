@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { createHash } from 'node:crypto'
-import { McpOAuth, oauthValuesOf } from '../src/infrastructure/plugins/mcp-oauth.js'
+import { CLIENT_METADATA, CLIENT_METADATA_URL, McpOAuth, oauthValuesOf } from '../src/infrastructure/plugins/mcp-oauth.js'
 import { McpRelay, stringValues } from '../src/infrastructure/plugins/mcp-relay.js'
 import { emptySpacePlugins, mcpServersFor, setPlugin, type Connection } from '../src/domain/space-plugins.js'
 import { readManifest } from '../src/domain/plugin-manifest.js'
@@ -21,6 +21,8 @@ const revoked: URLSearchParams[] = []
 let validToken = 'access-1'
 let refreshAnswer: 'ok' | 'refused' = 'ok'
 let verifierChallenge = ''
+/** The sign-in service takes no dynamic registration: 'cimd' reads client metadata documents, 'none' does not either. */
+let noRegistration: 'cimd' | 'none' | null = null
 
 const read = (req: IncomingMessage) => new Promise<string>((resolve) => { let b = ''; req.on('data', (c) => { b += c }); req.on('end', () => resolve(b)) })
 
@@ -40,7 +42,11 @@ beforeAll(async () => {
     }
     if (url.pathname === '/auth/revoke') { revoked.push(new URLSearchParams(body)); return json(200, {}) }
     if (url.pathname === '/.well-known/oauth-protected-resource/mcp') return json(200, { resource: `${base}/mcp`, authorization_servers: [`${base}/auth`], scopes_supported: ['offline_access', 'read'] })
-    if (url.pathname === '/.well-known/oauth-authorization-server/auth') return json(200, { authorization_endpoint: `${base}/auth/authorize`, token_endpoint: `${base}/auth/token`, registration_endpoint: `${base}/auth/register`, revocation_endpoint: `${base}/auth/revoke` })
+    if (url.pathname === '/.well-known/oauth-authorization-server/auth') {
+      return json(200, noRegistration
+        ? { authorization_endpoint: `${base}/auth/authorize`, token_endpoint: `${base}/auth/token`, ...(noRegistration === 'cimd' ? { client_id_metadata_document_supported: true } : {}) }
+        : { authorization_endpoint: `${base}/auth/authorize`, token_endpoint: `${base}/auth/token`, registration_endpoint: `${base}/auth/register`, revocation_endpoint: `${base}/auth/revoke` })
+    }
     if (url.pathname === '/auth/register') { registered.push(JSON.parse(body)); return json(201, { client_id: 'client-1' }) }
     if (url.pathname === '/auth/token') {
       const form = new URLSearchParams(body)
@@ -58,7 +64,7 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 })
 afterAll(() => { server.close() })
-beforeEach(() => { registered.length = 0; tokenForms.length = 0; seen.length = 0; keyed.length = 0; revoked.length = 0; validToken = 'access-1'; refreshAnswer = 'ok' })
+beforeEach(() => { registered.length = 0; tokenForms.length = 0; seen.length = 0; keyed.length = 0; revoked.length = 0; validToken = 'access-1'; refreshAnswer = 'ok'; noRegistration = null })
 
 describe('McpOAuth', () => {
   it('finds the sign-in service from the 401, registers the cockpit for its callback and trades the code with PKCE', async () => {
@@ -83,6 +89,35 @@ describe('McpOAuth', () => {
     expect(await oauth.revoke(values)).toBe(false)
     expect(await oauth.revoke({ ...values, revocationEndpoint: `${base}/auth/revoke` })).toBe(true)
     expect(Object.fromEntries(revoked[0])).toEqual({ token: 'refresh-1', token_type_hint: 'refresh_token', client_id: 'client-1' })
+  })
+
+  it('names itself by its public client metadata document where the service takes no registration but reads one', async () => {
+    noRegistration = 'cimd'
+    const oauth = new McpOAuth()
+    const started = await oauth.start(`${base}/mcp`, 'http://127.0.0.1:4317/api/plugins/oauth/callback')
+    if (!started.ok) throw new Error(started.reason)
+    expect(registered).toEqual([])
+    const consent = new URL(started.url)
+    expect(consent.searchParams.get('client_id')).toBe(CLIENT_METADATA_URL)
+    verifierChallenge = consent.searchParams.get('code_challenge') ?? ''
+    const finished = await oauth.finish(started.state, 'code-1')
+    if (!finished.ok) throw new Error(finished.reason)
+    expect(finished.values).toMatchObject({ clientId: CLIENT_METADATA_URL, accessToken: 'access-1' })
+    expect(tokenForms[0].get('client_id')).toBe(CLIENT_METADATA_URL)
+    // the document names only the production and dev callbacks: another port is refused before the consent page
+    expect(await oauth.start(`${base}/mcp`, 'http://127.0.0.1:5000/api/plugins/oauth/callback')).toMatchObject({ ok: false, retryable: false })
+  })
+
+  it('the published client document names itself and the cockpit\'s callbacks', () => {
+    expect(CLIENT_METADATA.client_id).toBe(CLIENT_METADATA_URL)
+    expect(CLIENT_METADATA.redirect_uris).toEqual(['http://127.0.0.1:4317/api/plugins/oauth/callback', 'http://127.0.0.1:4318/api/plugins/oauth/callback'])
+    expect(CLIENT_METADATA.token_endpoint_auth_method).toBe('none')
+  })
+
+  it('refuses a service that takes neither registration nor a client document, and says so', async () => {
+    noRegistration = 'none'
+    const refused = await new McpOAuth().start(`${base}/mcp`, 'http://127.0.0.1:4317/api/plugins/oauth/callback')
+    expect(refused).toMatchObject({ ok: false, retryable: false, reason: expect.stringContaining('reads no client metadata document') })
   })
 
   it('says why a server without OAuth metadata or registration cannot be signed in to', async () => {
