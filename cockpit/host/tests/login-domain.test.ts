@@ -20,7 +20,7 @@ describe('logins', () => {
     expect(validLoginLabel(42, [])).toHaveProperty('error')
     expect(validLoginLabel('x'.repeat(LOGIN_LABEL_MAX + 1), [])).toHaveProperty('error')
     expect(validLoginLabel('x'.repeat(LOGIN_LABEL_MAX), [])).toEqual({ label: 'x'.repeat(LOGIN_LABEL_MAX) })
-    expect(validLoginLabel('work', ['Work'])).toEqual({ error: 'There is already a login named "work".' })
+    expect(validLoginLabel('work', ['Work'])).toEqual({ error: 'There is already a login named "Work".' })
   })
 
   it('makes an id from the label that fits the id rule, is unique and is never the home login', () => {

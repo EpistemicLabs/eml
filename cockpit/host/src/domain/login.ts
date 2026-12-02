@@ -54,7 +54,8 @@ export function validLoginLabel(raw: unknown, taken: string[]): { label: string 
   const label = typeof raw === 'string' ? raw.trim() : ''
   if (!label) return { error: 'A login needs a name.' }
   if (label.length > LOGIN_LABEL_MAX) return { error: `A login's name has at most ${LOGIN_LABEL_MAX} characters.` }
-  if (taken.some((t) => t.toLowerCase() === label.toLowerCase())) return { error: `There is already a login named "${label}".` }
+  const same = taken.find((t) => t.toLowerCase() === label.toLowerCase())
+  if (same !== undefined) return { error: `There is already a login named "${same}".` }
   return { label }
 }
 
