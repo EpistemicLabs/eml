@@ -3,7 +3,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { COCKPIT_HOME, loginById } from './paths.js'
 import { PROVIDER_IDS, type ProviderId, type SessionAgentRuntime, type SessionRef } from './domain/agent-provider.js'
-import { startedOn } from './domain/login.js'
+import { isLoginId, startedOn } from './domain/login.js'
 import type { SessionRuntimeKind } from './domain/session-runtime.js'
 import type { WorkerStatus } from './domain/session-attention.js'
 import type { ToolProfile } from './domain/tool-profile.js'
@@ -152,7 +152,8 @@ function load(): LedgerFile {
           ...(entry.taskAuto === true ? { taskAuto: true as const } : {}),
           ...(entry.leadOf && typeof entry.leadOf.projectId === 'string' && typeof entry.leadOf.day === 'string' ? { leadOf: { projectId: entry.leadOf.projectId, day: entry.leadOf.day } } : {}),
           spaceId: typeof entry.spaceId === 'string' && entry.spaceId ? entry.spaceId : null,
-          ...(typeof entry.loginId === 'string' && entry.loginId ? { loginId: entry.loginId } : {}),
+          // Only a login's id: the ledger's loginId becomes a folder path (paths.ts loginConfigDirs).
+          ...(isLoginId(entry.loginId) ? { loginId: entry.loginId } : {}),
           // keepRunning (Remote Control, gone) is dropped from older entries.
           runtime: entry.runtime === 'sdk' ? 'sdk' : 'terminal',
           chatMode: typeof entry.chatMode === 'string' && entry.chatMode ? entry.chatMode : null,

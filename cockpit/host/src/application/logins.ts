@@ -4,7 +4,7 @@ import { HOME_LOGIN_ID, loginIdFor, removalProblem, spacesOn, spacesToPin, valid
 export type { LoginSpace } from '../domain/login.js'
 
 /**
- * Settings › Logins (domain/login.ts): the logins of the home, which space
+ * Settings › Models › Logins (domain/login.ts): the logins of the home, which space
  * runs on which, and each login's sign-ins. The rules are the domain's; this
  * keeps the book, the folders and the spaces in step with them.
  */
@@ -59,6 +59,8 @@ export interface LoginView {
   default: boolean
   /** Ids of the spaces that run on it. */
   spaces: string[]
+  /** Why it can't be removed now (domain/login.ts removalProblem), for the UI to show; null when it can. */
+  removalProblem: string | null
   providers: Partial<Record<ProviderId, { signedIn: boolean; account: LoginAccount | null }>>
 }
 
@@ -99,6 +101,7 @@ export function createLogins(deps: LoginsDeps): Logins {
 
   const view = async (record: LoginRecord, book: LoginBook, spaces: LoginSpace[]): Promise<LoginView> => {
     const login = sessionLogin(record)
+    const on = spacesOn(record.id, book.defaultId, spaces)
     const providers = await Promise.all(deps.providers().map(async (provider) => {
       const [signedIn, account] = await Promise.all([
         provider.auth.signedIn(login).catch(() => false),
@@ -111,7 +114,8 @@ export function createLogins(deps: LoginsDeps): Logins {
       label: record.label,
       home: record.id === HOME_LOGIN_ID,
       default: record.id === book.defaultId,
-      spaces: spacesOn(record.id, book.defaultId, spaces).map((s) => s.id),
+      spaces: on.map((s) => s.id),
+      removalProblem: removalProblem(record.id, book.defaultId, on.map((s) => s.name))?.message ?? null,
       providers: Object.fromEntries(providers),
     }
   }

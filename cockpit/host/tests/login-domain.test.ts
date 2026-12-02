@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { HOME_LOGIN_ID, LOGIN_ID, LOGIN_LABEL_MAX, folderFor, loginIdFor, offeredOn, removalProblem, resolveSpaceLogin, resumeProblem, spacesOn, spacesToPin, startedOn, validLoginLabel, type SessionLogin } from '../src/domain/login.js'
+import { HOME_LOGIN_ID, LOGIN_ID, LOGIN_LABEL_MAX, folderFor, isLoginId, loginIdFor, offeredOn, removalProblem, resolveSpaceLogin, resumeProblem, spacesOn, spacesToPin, startedOn, validLoginLabel, type SessionLogin } from '../src/domain/login.js'
 
 const login = (id: string): SessionLogin => ({ id, label: id, configDirs: { claude: `/${id}/claude`, codex: `/${id}/codex`, qwen: `/${id}/qwen` } })
 const home = login(HOME_LOGIN_ID)
@@ -66,6 +66,11 @@ describe('logins', () => {
     expect(offeredOn({ runtime: null }, false)).toBe(false)
     expect(offeredOn({}, false)).toBe(false)
     expect(offeredOn({ runtime: { configDirs: {} } }, false)).toBe(true)
+  })
+
+  it('knows a login id from a path or another value', () => {
+    for (const id of [HOME_LOGIN_ID, 'work', 'work-2']) expect(isLoginId(id)).toBe(true)
+    for (const value of ['', '../x', 'Work', 'a/b', 7, null, undefined]) expect(isLoginId(value)).toBe(false)
   })
 
   it('takes a session without a recorded login as started on the home login', () => {

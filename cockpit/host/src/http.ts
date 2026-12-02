@@ -242,7 +242,7 @@ async function providerViews(deps: HostDeps, login: SessionLogin) {
 
 /**
  * What a sign-in or a login-wide setting is for: the login `?login=<id>` names
- * (Settings › Logins), else the request's space. Null when no login has that id.
+ * (Settings › Models › Logins), else the request's space. Null when no login has that id.
  */
 async function loginTarget(deps: HostDeps, url: URL, space: BrainSpace): Promise<LoginTarget | null> {
   const id = url.searchParams.get('login')
@@ -260,10 +260,14 @@ const NO_SUCH_LOGIN = { error: { code: 'NO_SUCH_LOGIN', message: 'There is no su
 // Claude Code's setup-token is kept with the home login only (providers/claude/login.ts).
 const HOME_TOKEN_ONLY = { error: { code: 'HOME_LOGIN_ONLY', message: 'A setup token is kept with the home login only; sign in to this login instead.' } }
 
-/** A refusal of the logins as HTTP: what the request named is not there (400), or what it asked can't be done now (409). */
-function loginFailure(res: http.ServerResponse, err: unknown): void {
+/**
+ * A refusal of the logins as HTTP: a login the route's path names is not there (404), what the body or query named
+ * is not there or can't be taken (400), or what it asked can't be done now (409).
+ */
+function loginFailure(res: http.ServerResponse, err: unknown, loginInPath = false): void {
   if (!(err instanceof LoginError)) { fail(res, err); return }
-  const status = err.code === 'INVALID_LABEL' || err.code === 'NO_SUCH_LOGIN' ? 400 : err.code === 'NO_SUCH_SPACE' ? 404 : 409
+  const status = err.code === 'NO_SUCH_SPACE' || (err.code === 'NO_SUCH_LOGIN' && loginInPath) ? 404
+    : err.code === 'INVALID_LABEL' || err.code === 'NO_SUCH_LOGIN' ? 400 : 409
   json(res, status, { error: { code: err.code, message: err.message } })
 }
 
@@ -332,11 +336,16 @@ async function handleSessionActions(req: http.IncomingMessage, res: http.ServerR
     const provider = body.provider === undefined || body.provider === null ? null : deps.providers.get(typeof body.provider === 'string' ? body.provider : '')
     if (provider === undefined) { json(res, 400, { error: { code: 'INVALID', message: 'This cockpit has no such agent' } }); return true }
     if (provider && !provider.capabilities.chat.supported) { json(res, 409, { error: { code: 'NOT_STARTED', message: provider.capabilities.chat.reason } }); return true }
-    // Never on another login's sign-in (domain/login.ts offeredOn).
     const space = deps.spaces.resolve(typeof body.spaceId === 'string' ? body.spaceId : null)
     const agent = provider ?? deps.providers.default()
+    // A space whose login is gone starts nothing until the user picks one; an agent's own runtime keeps its folders.
+    if (!space.runtime && space.loginProblem) {
+      json(res, 409, { error: { code: 'LOGIN_GONE', message: space.loginProblem } })
+      return true
+    }
+    // Never on another login's sign-in (domain/login.ts offeredOn).
     if (!(await offeredIn(space, agent))) {
-      json(res, 409, { error: { code: 'NOT_SIGNED_IN', message: `${agent.label} is not signed in on ${space.login.label}. Sign in under Settings › Logins.` } })
+      json(res, 409, { error: { code: 'NOT_SIGNED_IN', message: `${agent.label} is not signed in on ${space.login.label}. Sign in under Settings › Models › Logins.` } })
       return true
     }
     const model = typeof body.model === 'string' && SAFE_MODEL.test(body.model) ? body.model : null
@@ -887,7 +896,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
   // and its team brains, sign-out. The session stays in the host (account.ts).
   if (resource === 'account' && await handleAccountApi(req, res, url, method, json, readJson)) return true
 
-  // Settings › Logins (application/logins.ts): the logins with their sign-ins per agent CLI and the spaces on
+  // Settings › Models › Logins (application/logins.ts): the logins with their sign-ins per agent CLI and the spaces on
   // each, a new one, its name, the default, and its removal.
   if (resource === 'logins' && parts.length <= 3) {
     try {
@@ -911,7 +920,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
         return true
       }
     } catch (err) {
-      loginFailure(res, err)
+      loginFailure(res, err, Boolean(id))
       return true
     }
   }

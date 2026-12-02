@@ -24,6 +24,11 @@ export const LOGIN_ID = /^[a-z0-9][a-z0-9-]{0,62}$/
 
 export const LOGIN_LABEL_MAX = 60
 
+/** Whether a stored value can be a login's id; one that can't (a path, say) is never made into folders. */
+export function isLoginId(value: unknown): value is string {
+  return typeof value === 'string' && (value === HOME_LOGIN_ID || LOGIN_ID.test(value))
+}
+
 /** A login as sessions and providers see it. */
 export interface SessionLogin {
   id: string

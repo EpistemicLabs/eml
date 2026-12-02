@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SessionLogin } from '../src/domain/login.js'
@@ -143,6 +143,19 @@ describe('logins in the cockpit config', () => {
 })
 
 describe('the session ledger and logins', () => {
+  it('takes from a stored ledger only a login id, never a path or another shape', async () => {
+    const { SessionLedger } = await import('../src/session-ledger.js')
+    const entry = (loginId: unknown) => ({ createdAt: '2026-12-01T00:00:00Z', lastAttached: '2026-12-01T00:00:00Z', projectId: 'p', loginId })
+    mkdirSync(home, { recursive: true })
+    writeFileSync(join(home, 'sessions.json'), JSON.stringify({ version: 1, sessions: {
+      home: entry('home'), work: entry('work'), up: entry('../../outside'), upper: entry('Work'), number: entry(7), empty: entry(''),
+    } }))
+    const ledger = new SessionLedger()
+    expect(['home', 'work', 'up', 'upper', 'number', 'empty'].map((id) => ledger.get(id)?.loginId ?? null)).toEqual(['home', 'work', null, null, null, null])
+    // One that was refused reads as the home login's, whose folders are the home's own.
+    expect(ledger.ref('up', null).login.id).toBe('home')
+  })
+
   it('records the login of the space at the first spawn only, and finds the conversation in its folders', async () => {
     const { SessionLedger } = await import('../src/session-ledger.js')
     const paths = await import('../src/paths.js')
