@@ -10,6 +10,8 @@ import type {
 } from '../../../domain/session-runtime.js'
 import type { SessionRef } from '../../../domain/agent-provider.js'
 import { findChat, readChatRecords } from './chats.js'
+import { sessionFolder } from '../shared.js'
+import { QWEN_CONFIG_DIR } from '../../../paths.js'
 import { qwenRuntime } from './runtime.js'
 import { readQwenSettings, type QwenPermissionMode } from './settings.js'
 import { serverArgsOf } from './plugin-servers.js'
@@ -457,8 +459,8 @@ export function startingMode(chosen: string | null, setting: QwenPermissionMode)
 export interface QwenChatHost {
   /** Arguments that put the CLI in a sandbox for `mode`; empty where the cockpit runs it without one (Linux). */
   sandboxArgs?: (mode: PermissionMode, space: SessionRuntimeStart['space']) => string[]
-  /** The model the user set for Qwen Code (Settings › Models), listed when the endpoint lists none. */
-  configuredModel?: () => string
+  /** The model set for the space's login (Settings › Models), listed when the endpoint lists none. */
+  configuredModel?: (space: SessionRuntimeStart['space']) => string
 }
 
 /** The CLI's arguments for a session in the chat. */
@@ -561,7 +563,7 @@ class QwenChatRuntime implements SessionRuntime {
     }
     if (this.closing || this.exitReported) return
     const listed = await query.getAvailableModels().catch(() => null)
-    this.models = modelsOf(listed, this.host.configuredModel?.() ?? '')
+    this.models = modelsOf(listed, this.host.configuredModel?.(this.request.space) ?? '')
     this.emit({ kind: 'capabilities', modes: MODES, models: this.models, features: FEATURES })
     this.emit({ kind: 'settings', mode: this.mode, ...(this.request.model ? { model: this.request.model } : {}) })
     await this.refreshContext()
@@ -863,6 +865,7 @@ export function toolServersOf(status: unknown, tools?: unknown): ToolServer[] {
   })
 }
 
+/** `qwenHome`: the home login's Qwen home, where a session from before logins keeps its chat; QWEN_CONFIG_DIR unless given. */
 export function createQwenChatRuntimes(spawnProcess: SpawnQwen = spawnQwen, host: QwenChatHost = {}, qwenHome?: string): SessionRuntimeFactory {
   return {
     workerMode: WORKER_MODE,
@@ -870,9 +873,10 @@ export function createQwenChatRuntimes(spawnProcess: SpawnQwen = spawnQwen, host
     reportsTurns: true,
     forgetsUnseen: true,
     start: (request) => new QwenChatRuntime(request, spawnProcess, host),
-    // Every Qwen Code session keeps its conversation in the one Qwen home (index.ts launch).
-    async history({ providerSessionId, sessionId }: SessionRef) {
-      const file = findChat(providerSessionId ?? sessionId, qwenHome)
+    // A session keeps its conversation in the Qwen home of the login it started on (index.ts launch).
+    async history(session: SessionRef) {
+      const home = sessionFolder(session, 'qwen', qwenHome ?? QWEN_CONFIG_DIR)
+      const file = home ? findChat(session.providerSessionId ?? session.sessionId, home) : null
       if (!file || !fs.existsSync(file)) return [{ kind: 'history_end' }]
       return historyEvents(readChatRecords(file))
     },
