@@ -47,7 +47,7 @@ export function V2Rail({ desks, onOpen, onNewTask, onShowSettings }: {
           </button>
         );
       })}
-      <div aria-hidden className="mt-3.5 grid h-(--size-v2-row) flex-shrink-0 place-items-center"><span className="h-px w-6 bg-border" /></div>
+      <div aria-hidden className="mt-3.5 grid h-(--size-v2-row) flex-shrink-0 place-items-center"><span className="h-px w-6 bg-border-strong/60" /></div>
       <div className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto">
         {desks.desks.map((desk, index) => {
           const key = deskKey(index, MOD);
