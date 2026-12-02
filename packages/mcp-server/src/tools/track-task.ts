@@ -28,8 +28,8 @@ export function registerTrackTaskTool(server: McpServer, http: EmlApi): void {
       'not closed again — to change how it ended, reopen it and close it again.\n\n' +
       'Replaced by a new task? Create the new one with eml_create_task(supersedes=[id]); an existing open task ' +
       'takes over with supersedes here (task → task; bound decisions and notes move along).\n\n' +
-      'Waiting on someone (a question, a review, someone outside) is not a field you set: say it in your handoff, ' +
-      'and the cockpit records the wait.',
+      'Waiting on someone (a question, a review, someone outside) is not a field you set: say it when you end the ' +
+      'turn (end_turn ask), and the cockpit records the wait.',
     inputSchema: z.object({
       task_id: z.string().describe('Full id of the task.'),
       text: z.string().optional().describe('Journal note, 1-3 sentences: what happened and what\'s next; required for progress, stage change, closing, reopening, content rewrite.'),
@@ -45,7 +45,7 @@ export function registerTrackTaskTool(server: McpServer, http: EmlApi): void {
       assignee_ids: z.array(z.string()).nullable().optional().describe('Replaces the owners: at least one person. An agent cannot clear them or name only agents.'),
       due_date: z.string().nullable().optional().describe('ISO date; null clears.'),
       parent_id: z.string().nullable().optional().describe('Move under another parent task; null makes it top-level.'),
-      checkpoint: z.enum(CHECKPOINTS).nullable().optional().describe('Task system: before · after · none; null clears. Loosening (after → none, before → after/none) is Lasse\'s call: only on his explicit word.'),
+      checkpoint: z.enum(CHECKPOINTS).nullable().optional().describe('Task system: before · after · none; null clears. Loosening (after → none, before → after/none) is the task owner\'s call: only on their explicit word.'),
       depends_on: z.array(z.string()).nullable().optional().describe('Task system: replaces the ids of the steps that must be done first; [] or null clears.'),
       delegate: z.string().nullable().optional().describe('Task system: hand the task to one agent that works on it on its own (agent handle); the owner in assignee_ids stays. Once it has a delegate and a checkpoint, the task is handed over and the runner starts it. null takes it back.'),
       provider: z.enum(PROVIDERS).nullable().optional().describe('Task system: the agent CLI the runner starts this task\'s sessions with (claude · codex · qwen). null clears it to the cockpit\'s default; set it only when the user asks for one.'),

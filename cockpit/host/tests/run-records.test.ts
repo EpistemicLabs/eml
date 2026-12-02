@@ -26,7 +26,7 @@ describe('runs as the board and the runner read them', () => {
   })
 
   it('joins this host\'s sessions with the open runs of sessions it does not have; a stale run counts, but does not work', () => {
-    const runs = [run('mine', 'idle', T0, 'lasse'), run('theirs', 'running', T0 - 1000)]
+    const runs = [run('mine', 'idle', T0, 'lara'), run('theirs', 'running', T0 - 1000)]
     expect(liveFactsOf([{ sessionId: 'mine', working: false }], runs, null, T0)).toEqual({ working: true, sessions: 2, nextRunAt: null })
     expect(liveFactsOf([], [run('old', 'running', T0 - STALE_MS - 1)], 'x', T0)).toEqual({ working: false, sessions: 1, nextRunAt: 'x', stale: true })
     expect(liveFactsOf([], [run('gone', 'ended', T0)], null, T0)).toEqual({ working: false, sessions: 0, nextRunAt: null })
@@ -105,7 +105,7 @@ function setup(brain: ReturnType<typeof brainOf>, sessions: RunSession[]) {
   const records = createRunRecords({
     spaces: () => [{ id: 'main', name: 'Main' } as never],
     brain: () => brain,
-    me: 'lasse',
+    me: 'lara',
     sessions: () => sessions,
     turnOf: (id) => turns.get(id),
     processRuns: (id) => processes.has(id),
@@ -133,7 +133,7 @@ describe('run records', () => {
     turns.set('s1', 'working')
     await records.sync()
     expect(brain.writes).toEqual([{ method: 'POST', path: '/object/run', body: {
-      id: 's1', task_id: 't1', member: 'lasse', agent: 'atlas', origin: 'runner', driver: 'agent', state: 'running', started_at: '2026-11-24T09:00:00.000Z',
+      id: 's1', task_id: 't1', member: 'lara', agent: 'atlas', origin: 'runner', driver: 'agent', state: 'running', started_at: '2026-11-24T09:00:00.000Z',
     } }])
 
     // nothing changed: no write — there is no heartbeat
@@ -196,7 +196,7 @@ describe('run records', () => {
     expect(brain.writes.slice(-2)).toEqual([
       { method: 'PUT', path: '/object/run/s1', body: { state: 'ended', end_reason: 'finished' } },
       { method: 'POST', path: '/object/run', body: {
-        id: runId, task_id: 't1', member: 'lasse', agent: 'atlas', origin: 'runner', driver: 'agent', state: 'running', started_at: '2026-11-24T11:00:05.000Z',
+        id: runId, task_id: 't1', member: 'lara', agent: 'atlas', origin: 'runner', driver: 'agent', state: 'running', started_at: '2026-11-24T11:00:05.000Z',
       } },
     ])
     expect(requestOpen(task, latest().get('t1') ?? null)).toBe(false)
@@ -210,8 +210,8 @@ describe('run records', () => {
   it('after a restart, carries on with the later run of a continued session instead of crashing or recreating it', async () => {
     const runId = `s1_${Date.parse('2026-11-24T11:00:05.000Z')}`
     const brain = brainOf(['t1'], [
-      { id: 's1', task_id: 't1', member: 'lasse', state: 'ended' },
-      { id: runId, task_id: 't1', member: 'lasse', state: 'idle' },
+      { id: 's1', task_id: 't1', member: 'lara', state: 'ended' },
+      { id: runId, task_id: 't1', member: 'lara', state: 'idle' },
     ])
     const { records, processes, turns } = setup(brain, [session('s1', 't1', { runStartedAt: '2026-11-24T11:00:05.000Z' })])
     processes.add('s1')
@@ -254,8 +254,8 @@ describe('run records', () => {
 
   it('at the first sync after a start, ends this member\'s open runs without a live session as crashed; another member\'s it leaves alone', async () => {
     const brain = brainOf(['t1'], [
-      { id: 'gone', task_id: 't1', member: 'lasse', state: 'running' },
-      { id: 'back', task_id: 't1', member: 'lasse', state: 'idle' },
+      { id: 'gone', task_id: 't1', member: 'lara', state: 'running' },
+      { id: 'back', task_id: 't1', member: 'lara', state: 'idle' },
       { id: 'theirs', task_id: 't1', member: 'dominik', state: 'running' },
     ])
     const { records, processes } = setup(brain, [session('back', 't1')])
@@ -266,7 +266,7 @@ describe('run records', () => {
   })
 
   it('carries on with a run that ended before the host started; a refused or moved session stays with the ledger', async () => {
-    const brain = brainOf(['t1', 't2'], [{ id: 's1', task_id: 't1', member: 'lasse', state: 'ended' }])
+    const brain = brainOf(['t1', 't2'], [{ id: 's1', task_id: 't1', member: 'lara', state: 'ended' }])
     const sessions = [session('s1', 't1'), session('s9', 'elsewhere')]
     const { records, processes, turns, logs } = setup(brain, sessions)
     processes.add('s1')

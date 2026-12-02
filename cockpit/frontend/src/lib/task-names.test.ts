@@ -32,7 +32,7 @@ describe('the line under a task\'s name on a card', () => {
     expect(statusOrTurn(task({ statusLine: line }), NOW)).toBe(line.now);
   });
   it('stays the question when the task asked the viewer something', () => {
-    expect(statusOrTurn(task({ statusLine: line, turn: 'needs_you', group: 'asked', waitingOn: { who: 'lasse', why: 'Add stock to the sync?' } as BoardTask['waitingOn'] }), NOW)).toBe('Add stock to the sync?');
+    expect(statusOrTurn(task({ statusLine: line, turn: 'needs_you', group: 'asked', waitingOn: { who: 'lara', why: 'Add stock to the sync?' } as BoardTask['waitingOn'] }), NOW)).toBe('Add stock to the sync?');
   });
   it('falls back to whose turn it is without a status line', () => {
     expect(statusOrTurn(task(), NOW)).toBe('Atlas is working on it.');

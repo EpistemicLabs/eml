@@ -15,10 +15,10 @@ import { ModeChip, modeAction } from './ModeChip';
 
 const task = (patch: Partial<BoardTask> = {}): BoardTask => ({
   id: 't', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'fix-sync', status: 'active', parentId: null, updatedAt: null,
-  turn: 'needs_you', group: 'own', coverage: { ok: false, group: 'mine' }, urgency: 0, important: false, sessionIds: ['s1'], working: false, nextRunAt: null, hasSchedule: false, owner: 'lasse', ...patch,
+  turn: 'needs_you', group: 'own', coverage: { ok: false, group: 'mine' }, urgency: 0, important: false, sessionIds: ['s1'], working: false, nextRunAt: null, hasSchedule: false, owner: 'lara', ...patch,
 });
 const boardOf = (t: BoardTask): Board => ({
-  at: new Date().toISOString(), viewer: 'lasse', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }], projects: [],
+  at: new Date().toISOString(), viewer: 'lara', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }], projects: [],
   tasks: [t], inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 },
 });
 const own = { sessionId: 's1', continues: true };

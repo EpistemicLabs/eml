@@ -1,7 +1,7 @@
 {
   "id": "gmail",
   "name": "Gmail",
-  "description": "A Gmail mailbox: incoming mail reaches the job it belongs to and replies wait as drafts until approved (channel), and your own sessions get mail and calendar tools on the same sign-in (mcp). Several Google accounts can be on in one space.",
+  "description": "A Gmail mailbox: incoming mail reaches the task it belongs to and replies wait as drafts until approved (channel), and your own sessions get mail and calendar tools on the same sign-in (mcp). Several Google accounts can be on in one space.",
   "tier": "official",
   "defaultEnabled": false,
   "parts": {

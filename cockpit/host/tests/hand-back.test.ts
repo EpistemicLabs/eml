@@ -17,7 +17,7 @@ const row = (over: Partial<HandBack> = {}): HandBack => ({
 })
 const session = (over: Partial<NonNullable<ParentFacts['session']>> = {}): ParentFacts => ({ session: { running: false, draft: false, inputAt: null, messageAt: null, ...over } })
 const plan = (rows: HandBack[], facts: ParentFacts) => planOf(rows, facts, DEFAULT_SETTINGS, NOW)
-const ctx: TurnContext = { owner: 'lasse', agent: 'atlas', members: [] }
+const ctx: TurnContext = { owner: 'lara', agent: 'atlas', members: [] }
 const step: TurnContext = { ...ctx, step: true }
 const read = (for_parent: unknown) => readEndTurn({ result: 'Half done.', for_parent })
 const question = { result: 'Half done.', for_parent: [{ kind: 'question' as const, text: 'Rewrite the mail?', blocks_me: true }] }
@@ -32,15 +32,15 @@ describe('for_parent', () => {
   })
   it('a question that blocks the step is its owner\'s, also beside another ask, and is a next trigger', () => {
     for (const asked of [question, { ...question, for_parent: [{ kind: 'question' as const, text: 'Rewrite the mail?' }] }]) {
-      expect(deriveTurn(asked, step)).toMatchObject({ status: 'question', wait: { who: 'lasse', kind: 'question', why: 'Rewrite the mail?' } })
+      expect(deriveTurn(asked, step)).toMatchObject({ status: 'question', wait: { who: 'lara', kind: 'question', why: 'Rewrite the mail?' } })
       expect(missingOf(asked, { taskOpen: true, ctx: step })).toEqual([])
     }
-    expect(deriveTurn({ ...question, ask: { who: 'lasse', what: 'Sign', kind: 'do', due: '2026-12-03' } }, step).wait).toEqual({ who: 'lasse', kind: 'question', why: 'Rewrite the mail? · lasse: Sign', due: '2026-12-03' })
+    expect(deriveTurn({ ...question, ask: { who: 'lara', what: 'Sign', kind: 'do', due: '2026-12-03' } }, step).wait).toEqual({ who: 'lara', kind: 'question', why: 'Rewrite the mail? · lara: Sign', due: '2026-12-03' })
     expect(missingOf(question, { taskOpen: true, ctx: step })).toEqual([])
-    expect(deriveTurn({ ...question, questions: ['Mine?'] }, step).wait).toMatchObject({ who: 'lasse', kind: 'question', why: 'Mine?' })
+    expect(deriveTurn({ ...question, questions: ['Mine?'] }, step).wait).toMatchObject({ who: 'lara', kind: 'question', why: 'Mine?' })
   })
   it('a step that failed is its owner\'s, whatever else it says', () => {
-    expect(deriveTurn({ ...question, failed: 'The host is down' }, step)).toMatchObject({ status: 'failed', wait: { who: 'lasse', kind: 'stopped', why: 'The host is down' } })
+    expect(deriveTurn({ ...question, failed: 'The host is down' }, step)).toMatchObject({ status: 'failed', wait: { who: 'lara', kind: 'stopped', why: 'The host is down' } })
   })
   it('is in the step\'s own journal block, which still reads as it did', () => {
     const block = handoffBlock(question, ctx)

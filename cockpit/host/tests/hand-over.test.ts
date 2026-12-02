@@ -5,7 +5,7 @@ import { continuedBrief, planHandOver, planUndo, readScheduleSpec, type HandOver
 const NOW = '2026-11-24T10:00:00.000Z'
 const ctx = { agents: ['atlas', 'motti'], now: NOW }
 // A task ready to hand over has a name and a goal.
-const task = (patch: Partial<HandOverTask> = {}): HandOverTask => ({ id: 't1', status: 'active', owner: 'lasse', title: 'fix-sync', goal: 'Orders sync', ...patch })
+const task = (patch: Partial<HandOverTask> = {}): HandOverTask => ({ id: 't1', status: 'active', owner: 'lara', title: 'fix-sync', goal: 'Orders sync', ...patch })
 
 describe('planning a hand-over', () => {
   it('delegate now: writes the delegation with its request, keeps the owner, journals it', () => {
@@ -50,7 +50,7 @@ describe('planning a hand-over', () => {
   })
 
   it('an open question is never dropped: it goes into the journal and the brief before its wait leaves the task', () => {
-    const asked = task({ delegate: 'atlas', waitingOn: { who: 'lasse', kind: 'question', why: 'Count the 07.11. booking as organic?' } })
+    const asked = task({ delegate: 'atlas', waitingOn: { who: 'lara', kind: 'question', why: 'Count the 07.11. booking as organic?' } })
     const r = planHandOver(asked, { mode: 'now', delegate: 'atlas', checkpoint: 'after' }, ctx)
     if (!r.ok) throw new Error(r.refusal)
     expect(r.plan.patch.waits).toBeNull()
@@ -60,7 +60,7 @@ describe('planning a hand-over', () => {
   })
 
   it('every plan that clears an open question carries it (the invariant, over all modes)', () => {
-    const asked = task({ waitingOn: { who: 'lasse', kind: 'question', why: 'Which list?' } })
+    const asked = task({ waitingOn: { who: 'lara', kind: 'question', why: 'Which list?' } })
     const requests = [
       { mode: 'now', delegate: 'atlas', checkpoint: 'before' },
       { mode: 'schedule', delegate: 'atlas', checkpoint: 'after', schedule: { at: '2026-11-20T09:00', timeZone: 'Asia/Singapore' } },
@@ -84,12 +84,12 @@ describe('planning a hand-over', () => {
   })
 
   it('carries every open question of the owner and leaves the other waits on the task', () => {
-    const review = { id: 's2', who: 'lasse', kind: 'review', why: 'Review: draft', since: '2026-11-19T09:00:00.000Z', session_id: 's2' }
+    const review = { id: 's2', who: 'lara', kind: 'review', why: 'Review: draft', since: '2026-11-19T09:00:00.000Z', session_id: 's2' }
     const outside = { id: 'kim', who: 'kim', kind: 'outside', why: 'reply' }
     const asked = task({ waits: [
-      { id: 's1', who: 'lasse', kind: 'question', why: 'Which list?', since: '2026-11-19T08:00:00.000Z', session_id: 's1' },
+      { id: 's1', who: 'lara', kind: 'question', why: 'Which list?', since: '2026-11-19T08:00:00.000Z', session_id: 's1' },
       review,
-      { id: 's3', who: 'lasse', kind: 'question', why: 'Which day?', since: '2026-11-19T08:30:00.000Z', session_id: 's3' },
+      { id: 's3', who: 'lara', kind: 'question', why: 'Which day?', since: '2026-11-19T08:30:00.000Z', session_id: 's3' },
       outside,
     ] })
     const r = planHandOver(asked, { mode: 'now', delegate: 'atlas', checkpoint: 'after' }, ctx)
@@ -214,9 +214,9 @@ describe('planning a hand-over', () => {
 
 describe('planning the undo', () => {
   it('puts the delegation, the schedule, the open question and the status back and journals it', () => {
-    const before = task({ checkpoint: 'before', waitingOn: { who: 'lasse', kind: 'question', why: 'Which list?' } })
+    const before = task({ checkpoint: 'before', waitingOn: { who: 'lara', kind: 'question', why: 'Which list?' } })
     expect(planUndo(before)).toEqual({
-      patch: { delegation: null, schedule: null, waits: [{ id: 'waiting_on', who: 'lasse', kind: 'question', why: 'Which list?' }], status: 'active' },
+      patch: { delegation: null, schedule: null, waits: [{ id: 'waiting_on', who: 'lara', kind: 'question', why: 'Which list?' }], status: 'active' },
       journal: 'Hand-over undone; the task is back as it was.',
     })
     expect(planUndo(task({ delegate: 'motti', status: 'planned' })).patch).toEqual({ delegation: { agent: 'motti' }, schedule: null, waits: null, status: 'planned' })

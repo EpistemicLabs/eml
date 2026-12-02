@@ -46,7 +46,7 @@ function setup(opts: { session?: SessionFacts | null; failOnce?: string; holder?
     changed: () => {},
     now: () => clock.now,
     log: () => {},
-    me: 'lasse',
+    me: 'lara',
   })
   return { split, posts, spawned, ended, delivered, clock }
 }
@@ -61,7 +61,7 @@ describe('splitting off from a session', () => {
     const answer = await split.submit(input())
     expect(answer.ok && answer.command).toMatchObject({ kind: 'split', state: 'applied', split: { createdTaskId: 't-new', spawnedSessionId: 's-new', sourceTaskId: 't-root' } })
     expect(posts).toEqual([
-      ['/engram/task', { title: 'media-viewer', display_title: 'Media viewer', content: 'Media viewer\n\nGoal: open files in the cockpit.', scope: 'project.ui', assignee_ids: ['lasse'], status: 'active' }],
+      ['/engram/task', { title: 'media-viewer', display_title: 'Media viewer', content: 'Media viewer\n\nGoal: open files in the cockpit.', scope: 'project.ui', assignee_ids: ['lara'], status: 'active' }],
       ['/relate', { source_id: 't-new', target_id: 't-root', relation: 'derived_from', detection_method: 'manual', explanation: 'spun off from' }],
       ['/task/t-new/track', { text: 'Spun off from session-review-ui (session Session review).' }],
       ['/task/t-root/track', { text: 'Media viewer was spun off here as its own task.' }],

@@ -49,8 +49,9 @@ needs a Slack app of its own: of several connections of one app, Slack sends eac
 
 ## Running
 
-The cockpit does not start the bridge yet: for now `node dist/entrypoints/main.js` runs it and
-`node dist/entrypoints/mcp-server.js` serves one job's tools. Both refuse to start without their
+The cockpit host starts and supervises the bridge (the bundled `dist/channel-bridge.cjs`) and sets the variables
+below; `node dist/entrypoints/main.js` runs it by hand and `node dist/entrypoints/mcp-server.js` serves one task's
+tools. Both refuse to start without their
 settings; the bridge also needs a non-empty token for at least one space.
 
 | Variable | Used by | Meaning |

@@ -24,7 +24,7 @@ const TOKEN_A = 'a'.repeat(64)
 const TOKEN_B = 'b'.repeat(64)
 const ZONE = 'Asia/Bangkok (UTC+7)'
 const NOW = Date.parse('2026-11-25T08:00:00Z')
-const CTX: TurnContext = { owner: 'lasse', agent: 'atlas', members: ['lasse', 'atlas'] }
+const CTX: TurnContext = { owner: 'lara', agent: 'atlas', members: ['lara', 'atlas'] }
 
 const space = (id: string, agent: string | null, ledgerKey: string | null, mcpToken: string) => ({ id, name: id, agent, ledgerKey, mcpToken }) as unknown as BrainSpace
 // The other space binds no agent: the cockpit's tools need no brain.

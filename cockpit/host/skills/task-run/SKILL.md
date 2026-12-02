@@ -19,7 +19,7 @@ this one session.
 3. `eml_track_task` with text "Task run started." — and status `active` if it
    is `planned`.
 4. Say in two or three lines what the task is, which stage it is in and what
-   this stage will produce — then do that stage. If the task has no intent yet,
+   this stage will produce — then do that stage. If the task has no goal yet,
    the stage begins with it.
 
 ## One stage at a time
@@ -29,12 +29,12 @@ to the next checkpoint:
 
 | Stage now | What you do | Result in the brain |
 |---|---|---|
-| (none) / ideation | First the intent: draft what will be different, for whom, once the task is done, and how we'll notice; ask the user to confirm or correct it. Then sharpen the problem, collect options and judge them against the intent, name the open questions. Read code and context; change nothing. | The confirmed intent via `eml_track_task` (`intent`, with text); a note on the task (`eml_note` with `task_id`, `binding: task`, a title): problem, options, open questions. |
-| planning | Settle the open questions with the user, one at a time. Write the plan: steps, files, how it is verified. Each plan step names the part of the intent it serves; question a step that serves none. Change nothing. | Each choice via `eml_decide` (`task_id` and `binding`: standing if it still holds after the task, task if it only governs this task); the plan via `eml_note` (`task_id`, `binding: task`). |
+| (none) / ideation | First the goal: draft one checkable sentence that says what is true once the task is done; ask the user to confirm or correct it. Then sharpen the problem, collect options and judge them against the goal, name the open questions. Read code and context; change nothing. | The confirmed goal via `eml_track_task` (`goal`, with text); a note on the task (`eml_note` with `task_id`, `binding: task`, a title): problem, options, open questions. |
+| planning | Settle the open questions with the user, one at a time. Write the plan: steps, files, how it is verified. Each plan step names the part of the goal it serves; question a step that serves none. Change nothing. | Each choice via `eml_decide` (`task_id` and `binding`: standing if it still holds after the task, task if it only governs this task); the plan via `eml_note` (`task_id`, `binding: task`). |
 | ready / implementation | Do the work in the place given under *Where to work* (below), step by step as planned. Verify it (tests, a real run). | Progress via `eml_track_task` with text; the result where it belongs (commits, files, drafts). Work that splits off → a sub-task (`eml_create_task` with `parent_id`), only when it is truly separate (its own goal and result, ideally its own files; see *Splitting work* in your start context). Everything else you do here. |
-| done | Check the result against the intent's "how we'll notice" before proposing to close. Summarise what was delivered and what is left. Look at the bound decisions and notes: which still hold once the task is done? | On the user's go: `eml_track_task` status `resolved` with `outcome` (one line), `text` (the story) and `keep` (the bound items that stay, or `[]`). |
+| done | Check the result against the goal before proposing to close. Summarise what was delivered and what is left. Look at the bound decisions and notes: which still hold once the task is done? | On the user's go: `eml_track_task` status `resolved` with `outcome` (one line), `text` (the story) and `keep` (the bound items that stay, or `[]`). |
 
-A task past ideation without an intent: ask for it before doing the stage.
+A task past ideation without a goal: ask for it before doing the stage.
 
 A stage that turns out to need a question only the user can answer is a
 checkpoint too — ask instead of guessing.

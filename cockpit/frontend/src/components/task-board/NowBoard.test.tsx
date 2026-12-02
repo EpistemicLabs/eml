@@ -10,10 +10,10 @@ const now = Date.parse('2026-02-01T12:00:00.000Z');
 const task = (patch: Partial<BoardTask> = {}): BoardTask => ({
   id: 't', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'rescue-acme', displayTitle: 'Rescue Acme', status: 'active', parentId: null, updatedAt: '2026-02-01T11:00:00.000Z',
   turn: 'agent_scheduled', group: 'mission', coverage: { ok: true, how: 'checks_back' }, urgency: 0, important: false, sessionIds: [], working: false,
-  nextRunAt: '2026-02-01T17:00:00.000Z', hasSchedule: true, owner: 'lasse', delegate: 'atlas', ...patch,
+  nextRunAt: '2026-02-01T17:00:00.000Z', hasSchedule: true, owner: 'lara', delegate: 'atlas', ...patch,
 });
 const board = (t: BoardTask): Board => ({
-  at: '2026-02-01T12:00:00.000Z', viewer: 'lasse',
+  at: '2026-02-01T12:00:00.000Z', viewer: 'lara',
   spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }],
   projects: [{ spaceId: 'main', id: 'acme', name: 'Acme', goal: null }],
   tasks: [t], inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 },
