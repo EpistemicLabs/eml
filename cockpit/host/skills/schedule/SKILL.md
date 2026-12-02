@@ -54,7 +54,7 @@ node "$COCKPIT_SCHEDULE_JS" create --at '2026-11-13T10:00' --target self \
   that need them).
 
 To look at your own task again later you need no schedule call: end the turn
-with a time (`end_turn`, `next.when`), and the cockpit sets the wake-up.
+with a time (`end_turn`, `check.when`), and the cockpit sets the wake-up.
 
 ### Tasks that answer mail
 

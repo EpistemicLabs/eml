@@ -89,10 +89,12 @@ Three layers, one local process:
 
 - **`frontend/`** — Vite + React SPA: desks (top tabs) with pane grids — sessions (terminal, chat) and plugins (brain, notes, worktrees, repository, shell) —
   the sidebar with projects and sessions, the brain views. Talks only HTTP + WebSocket to the host.
-- **`host/`** — owns the node-pty session spawns (isolated `claude`) in a persistent PTY registry,
-  bundles and launches the brain server (`packages/server`) on loopback, and proxies `/api/brain/*`
-  with the token injected host-side.
-- The real `claude` CLI processes, reaching the local brain via injected MCP (`--mcp-config`).
+- **`host/`** — runs each agent CLI in a chat on its native runtime (Claude Code on the Claude Agent SDK,
+  Codex on `codex app-server`, Qwen Code on its SDK), starts the sessions that work on brain tasks (the runner,
+  a task's schedule), bundles and launches the brain server (`packages/server`) on loopback, and proxies
+  `/api/brain/*` with the token injected host-side. A terminal (node-pty) stays as a hidden fallback behind
+  Settings › Advanced.
+- The agent processes reach the local brain through the MCP servers the host injects per space.
 
 ## Develop
 
@@ -311,11 +313,11 @@ eml-cockpit agent sync-skills <id>     # copy the listed skills in again
   last status reason and project (`domain/session-directory.ts`); a `PostToolUse` hook (`list-agents-hook.ts`) adds
   pinned and desk main sessions, then the most recent, to `ListAgents`, as many as fit under Claude Code's 10,000-character cap. An outside
   service on this machine reads `<home>/message-token` and only reaches workers started with `--wakeable`.
-- **Schedules:** a schedule belongs to a task and lives in the brain (`delegation.schedule`, brain schema 24): repeating
+- **Schedules:** a schedule belongs to a task and lives in the brain (`properties.schedule` on the task, brain schema 25): repeating
   times (crons, read in one time zone) and at most one wake-up (a time, its reason, the session that set it); one pause
   and one end for the whole schedule (`domain/task-schedule.ts`, written only through
   `application/task-schedule-write.ts`). An agent sets it in two ways. Ending a turn with a time (`end_turn`,
-  `next.when`) sets the wake-up of the session's task and replaces the one it had; a turn without a time clears the
+  `check.when`) sets the wake-up of the session's task and replaces the one it had; a turn without a time clears the
   wake-up only when that session set it, a hand-over to the owner clears it whoever did, and a task that has a next run
   needs no time; while its record waits for the user's OK only the wake-up is one (`application/turn-wake.ts`,
   `domain/turn-end.ts`). The `schedule` tool (in the chat view's `cockpit`

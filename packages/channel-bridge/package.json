@@ -2,7 +2,7 @@
   "name": "@engramprotocol/channel-bridge",
   "version": "0.0.0",
   "private": true,
-  "description": "EML channel bridge — watches mail and chat channels, routes each message to its job and holds outgoing messages for review",
+  "description": "EML channel bridge — watches mail and chat channels, routes each message to its task and holds outgoing messages for review",
   "license": "AGPL-3.0-only",
   "main": "dist/entrypoints/main.js",
   "scripts": {

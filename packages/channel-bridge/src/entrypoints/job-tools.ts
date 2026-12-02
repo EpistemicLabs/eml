@@ -20,7 +20,7 @@ export function jobTools(options: JobToolsOptions) {
       if (answer.kind === 'unreachable') return UNREACHABLE
       if (answer.kind !== 'messages') return refusal(answer)
       shown = answer.messages.map((message) => message.id)
-      if (answer.messages.length === 0) return 'No new messages for this job.'
+      if (answer.messages.length === 0) return 'No new messages for this task.'
       return [UNTRUSTED_NOTE, ...answer.messages.map(wrap)].join('\n\n')
     },
 
