@@ -135,7 +135,7 @@ export function TreeItem({
         data-tree-row
         onClick={onSelect}
         className={cn(
-          // The picked row has a fill and a heavier title (Lasse: no bar). The transparent edge keeps the rows aligned.
+          // The picked row has a fill and a heavier title (no bar). The transparent edge keeps the rows aligned.
           'group/row relative flex min-h-(--target-min) min-w-0 cursor-pointer items-center gap-1 rounded-md border-l-2 border-transparent pr-1 pl-1 text-ui text-foreground hover:bg-muted',
           selected && 'bg-muted font-semibold',
         )}

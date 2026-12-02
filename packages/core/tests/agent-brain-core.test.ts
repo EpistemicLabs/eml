@@ -159,7 +159,7 @@ describe('provenance.restamp', () => {
     const { shared, op, take } = sharedBrain()
     expect(take(2, op(2, 'object.create', { object: 'project', fields: { id: 'p', name: 'P' } }))).toBeNull()
     expect(take(3, op(3, 'engram.create', validNote({ scope: 'project.p', title: 'by-juno' })))).toBeNull()
-    expect(take(4, op(4, 'provenance.restamp', { from_handle: 'juno', to_handle: 'lasse', agent: 'x' })))
+    expect(take(4, op(4, 'provenance.restamp', { from_handle: 'juno', to_handle: 'lara', agent: 'x' })))
       .toBe('INVALID: Invalid command: a shared brain takes no provenance.restamp — authorship in a team brain is never rewritten.')
     expect(raw(shared).prepare('SELECT ingested_by, agent FROM engrams WHERE title = ?').get('by-juno')).toEqual({ ingested_by: 'juno', agent: null })
     expect(raw(shared).prepare('SELECT seq, rejected FROM op_log WHERE seq = 4').get()).toMatchObject({ seq: 4, rejected: expect.stringMatching(/^INVALID: /) })

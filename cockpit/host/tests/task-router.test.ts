@@ -18,9 +18,9 @@ const HANDOFF = `Done, the page is built.
 Result: Homepage v4b hero built on the canvas.
 Checked: copy rules R1–R10 · Claimed: the prices from the brief
 Decided: kept the old CTA
-Next: review by Lasse
+Next: review by Lara
 Questions:
-- [lasse] Ship the shorter headline?
+- [lara] Ship the shorter headline?
 - [task] Do we need a German variant?`
 
 const require = createRequire(import.meta.url)
@@ -78,7 +78,7 @@ describe('handoff', () => {
   it('reads the last handoff block of a message', () => {
     const h = mod.parseHandoff(`### Handoff\nResult: old\n\n${HANDOFF}`)!
     expect(h.result).toBe('Homepage v4b hero built on the canvas.')
-    expect(h.next).toBe('review by Lasse')
+    expect(h.next).toBe('review by Lara')
     expect(h.forUser).toEqual(['Ship the shorter headline?'])
     expect(h.forTask).toEqual(['Do we need a German variant?'])
     expect(h.text.startsWith('### Handoff\nResult: Homepage')).toBe(true)
@@ -109,7 +109,7 @@ describe('task router', () => {
   afterAll(() => rmSync(home, { recursive: true, force: true }))
 
   /** The task's owner in these tests: the one an ask for the user names. */
-  const OWNER = 'lasse'
+  const OWNER = 'lara'
   const setup = (task: Record<string, unknown>, space: { shared: boolean; agent?: string } = { shared: false }, handles: string[] = []) => {
     const ledger = new SessionLedger()
     const brain = fakeBrain(task)
@@ -135,7 +135,7 @@ describe('task router', () => {
     brain.post = post
     await left()
     await left()
-    expect(waitsOfTask(brain)).toMatchObject([{ id: 's1', who: 'lasse', kind: 'stopped', why }])
+    expect(waitsOfTask(brain)).toMatchObject([{ id: 's1', who: 'lara', kind: 'stopped', why }])
     expect(brain.posts).toHaveLength(1)
   })
 
@@ -148,7 +148,7 @@ describe('task router', () => {
 
   it.each([
     ['a step that failed as it closed', { result: 'Tried.', failed: 'No access.' }, null],
-    ['one that says both with the same words', { result: 'No access.', failed: 'No access.' }, { owner: 'lasse', agent: 'atlas', members: [] }],
+    ['one that says both with the same words', { result: 'No access.', failed: 'No access.' }, { owner: 'lara', agent: 'atlas', members: [] }],
   ])('%s is no cut: it is written', async (_what, call, ctx) => {
     const { ledger, brain, r } = setup({ id: 't1', status: 'resolved', properties: {} })
     ledger.recordSpawn('s1', null, 'bp-eml', 'claude', false, 't1')
@@ -170,7 +170,7 @@ describe('task router', () => {
     expect(finished).toEqual(['s1'])
   })
 
-  it('puts the task on the user for a [lasse] question and writes the handoff once; the session itself is not marked as waiting', async () => {
+  it('puts the task on the user for a [lara] question and writes the handoff once; the session itself is not marked as waiting', async () => {
     const { ledger, brain, r } = setup({ id: 't1', status: 'active', properties: {} })
     ledger.recordSpawn('s1', null, 'bp-eml', 'claude', false, 't1')
     await r.turnEnded('s1', HANDOFF)
@@ -178,8 +178,8 @@ describe('task router', () => {
     expect(brain.posts).toHaveLength(1)
     expect(brain.posts[0].path).toBe('/task/t1/track')
     expect(brain.posts[0].body.text).toContain('Result: Homepage v4b hero')
-    expect(brain.posts[0].body.waits).toEqual([{ id: 's1', who: 'lasse', kind: 'question', why: 'Ship the shorter headline?', since: '2026-11-17T09:00:00.000Z', session_id: 's1' }])
-    expect(brain.task.properties).toMatchObject({ waiting_on: { who: 'lasse', kind: 'question', session_id: 's1' } })
+    expect(brain.posts[0].body.waits).toEqual([{ id: 's1', who: 'lara', kind: 'question', why: 'Ship the shorter headline?', since: '2026-11-17T09:00:00.000Z', session_id: 's1' }])
+    expect(brain.task.properties).toMatchObject({ waiting_on: { who: 'lara', kind: 'question', session_id: 's1' } })
     expect(ledger.get('s1')!.attention).toBeFalsy()
   })
 
@@ -195,18 +195,18 @@ describe('task router', () => {
     failed.ledger.recordSpawn('s1', null, 'bp-eml', 'claude', true, 't1')
     failed.ledger.setAttention('s1', { kind: 'failed', reason: null })
     await failed.r.turnEnded('s1', '', null, { unsaid: true })
-    expect(waitsOfTask(failed.brain)).toMatchObject([{ who: 'lasse', kind: 'stopped' }])
+    expect(waitsOfTask(failed.brain)).toMatchObject([{ who: 'lara', kind: 'stopped' }])
 
     const told = setup({ id: 't1', status: 'active', properties: {} })
     told.ledger.recordSpawn('s1', null, 'bp-eml', 'claude', true, 't1')
     told.ledger.setAttention('s1', { kind: 'review', reason: 'Report' })
     await told.r.turnEnded('s1', 'Done.', null, { unsaid: false })
-    expect(waitsOfTask(told.brain)).toMatchObject([{ who: 'lasse', kind: 'review', why: 'Review: Report' }])
+    expect(waitsOfTask(told.brain)).toMatchObject([{ who: 'lara', kind: 'review', why: 'Review: Report' }])
   })
 
   describe('from an end_turn call', () => {
     const SPACE = { shared: true, agent: 'atlas' }
-    const HANDLES = ['lasse', 'dominik', 'atlas', 'motti']
+    const HANDLES = ['lara', 'dominik', 'atlas', 'motti']
     const called = (properties: Props = {}) => {
       const made = setup({ id: 't-c', status: 'active', properties }, SPACE, HANDLES)
       made.ledger.recordSpawn('s-c', null, 'bp-eml', 'claude', true, 't-c')
@@ -215,16 +215,16 @@ describe('task router', () => {
     const wait = (w: Props) => ({ id: 's-c', since: '2026-11-17T09:00:00.000Z', session_id: 's-c', ...w })
 
     it.each<[string, Record<string, unknown>, Props, Props | null]>([
-      ['a question waits on the owner', { result: 'Draft ready', questions: ['Send it today? It is long.', 'To whom?'] }, {}, { who: 'lasse', kind: 'question', why: 'Send it today? · To whom?' }],
-      ['a question of a step with checkpoint before is a go', { result: 'Plan ready', questions: ['Start?'] }, { checkpoint: 'before' }, { who: 'lasse', kind: 'go', why: 'Start?' }],
-      ['the owner next is a review', { result: 'Draft ready', next: { who: 'lasse', what: 'read the draft' } }, {}, { who: 'lasse', kind: 'review', why: 'read the draft' }],
+      ['a question waits on the owner', { result: 'Draft ready', questions: ['Send it today? It is long.', 'To whom?'] }, {}, { who: 'lara', kind: 'question', why: 'Send it today? · To whom?' }],
+      ['a question of a step with checkpoint before is a go', { result: 'Plan ready', questions: ['Start?'] }, { checkpoint: 'before' }, { who: 'lara', kind: 'go', why: 'Start?' }],
+      ['the owner next is a review', { result: 'Draft ready', next: { who: 'lara', what: 'read the draft' } }, {}, { who: 'lara', kind: 'review', why: 'read the draft' }],
       ['another member next is waited on like someone outside: no review of theirs', { result: 'Draft ready', next: { who: '@Dominik', what: 'sign it', when: '2026-11-27T10:00' } }, {}, { who: 'dominik', kind: 'outside', why: 'sign it' }],
       ['another agent next is waited on like someone outside', { result: 'Draft ready', next: { who: 'motti', what: 'translate it', when: '2026-11-27T10:00' } }, {}, { who: 'motti', kind: 'outside', why: 'translate it' }],
       ['someone outside next is an outside wait', { result: 'Mail sent', next: { who: 'outside:Acme support', what: 'answer the mail', when: '2026-11-27T10:00' } }, {}, { who: 'Acme support', kind: 'outside', why: 'answer the mail' }],
       ['an unknown handle is someone outside', { result: 'Mail sent', next: { who: 'kim', what: 'answer', when: '2026-11-27T10:00' } }, {}, { who: 'kim', kind: 'outside', why: 'answer' }],
       ['a step for someone else without a time is no next step: nobody waits', { result: 'Draft ready', next: { who: 'dominik', what: 'sign it' } }, {}, null],
       ['a step for someone outside without a time is none either', { result: 'Mail sent', next: { who: 'outside:Acme', what: 'answer' } }, {}, null],
-      ['a failure stops on the owner', { result: 'Stuck', failed: 'No access to the shop', next: { who: 'dominik', what: 'x' } }, {}, { who: 'lasse', kind: 'stopped', why: 'No access to the shop' }],
+      ['a failure stops on the owner', { result: 'Stuck', failed: 'No access to the shop', next: { who: 'dominik', what: 'x' } }, {}, { who: 'lara', kind: 'stopped', why: 'No access to the shop' }],
       ['its own next step at a time waits on nobody', { result: 'Mail sent', next: { who: 'atlas', what: 'look again', when: '2026-11-27T10:00' } }, {}, null],
       ['nothing next waits on nobody', { result: 'All done' }, { checkpoint: 'after' }, null],
       ['an ask for the owner is a review', { result: 'Draft ready', ask: { who: 'user', what: 'read the draft' } }, {}, { who: OWNER, kind: 'review', why: 'read the draft' }],
@@ -256,11 +256,11 @@ describe('task router', () => {
     })
 
     it('a call replaces the wait of the session\'s last call and keeps another session\'s', async () => {
-      const { ledger, brain, r } = called({ waits: [{ id: 's-o', who: 'lasse', kind: 'review', why: 'Review: x', since: '2026-11-17T08:00:00.000Z', session_id: 's-o' }] })
+      const { ledger, brain, r } = called({ waits: [{ id: 's-o', who: 'lara', kind: 'review', why: 'Review: x', since: '2026-11-17T08:00:00.000Z', session_id: 's-o' }] })
       ledger.recordSpawn('s-o', null, 'bp-eml', 'claude', false, 't-c')
       await r.turnEnded('s-c', '', { result: 'Draft ready', next: { who: 'dominik', what: 'sign it', when: '2026-11-27T10:00' } })
       await r.turnEnded('s-c', '', { result: 'Signed', next: { who: 'outside:Acme', what: 'countersign', when: '2026-11-27T10:00' } })
-      expect(waitsOfTask(brain).map((w) => [w.id, w.who, w.kind])).toEqual([['s-o', 'lasse', 'review'], ['s-c', 'Acme', 'outside']])
+      expect(waitsOfTask(brain).map((w) => [w.id, w.who, w.kind])).toEqual([['s-o', 'lara', 'review'], ['s-c', 'Acme', 'outside']])
       // A wait on another member is nothing the Inbox of anyone lists (domain/inbox.ts skips outside waits).
       await r.turnEnded('s-c', '', { result: 'Countersigned, nothing left' })
       expect(waitsOfTask(brain).map((w) => w.id)).toEqual(['s-o'])
@@ -285,7 +285,7 @@ describe('task router', () => {
       const finished = (call: Record<string, unknown>) => {
         const ledger = new SessionLedger()
         ledger.recordSpawn('s-f', null, 'bp-eml', 'claude', true, 't-f')
-        const r = router.createTaskRouter({ ledger, spaces: { resolve: () => SPACE as never }, brain: () => fakeBrain({ id: 't-f', status: 'resolved', properties: {} }), owner: 'lasse', finished: (id) => done.push(id), log: () => {} })
+        const r = router.createTaskRouter({ ledger, spaces: { resolve: () => SPACE as never }, brain: () => fakeBrain({ id: 't-f', status: 'resolved', properties: {} }), owner: 'lara', finished: (id) => done.push(id), log: () => {} })
         return r.turnEnded('s-f', '', call as never)
       }
       await finished({ result: 'Closed it', questions: ['Also the other one?'] })
@@ -369,14 +369,14 @@ describe('task router', () => {
       ['a member without a time: no next step, as from a call', 'Next: [dominik] sign it', null],
       ['someone outside without a time', 'Next: [outside:Acme] countersign', null],
       ['someone outside', 'Next: [outside:Acme] countersign @ 2026-11-27T10:00', { who: 'Acme', kind: 'outside', why: 'countersign' }],
-      ['the owner', 'Next: [lasse] read it', { who: 'lasse', kind: 'review', why: 'read it' }],
+      ['the owner', 'Next: [lara] read it', { who: 'lara', kind: 'review', why: 'read it' }],
       ['the agent itself', 'Next: [atlas] look again @ 2026-11-27T10:00', null],
-      ['nobody', 'Next: review by Lasse', null],
+      ['nobody', 'Next: review by Lara', null],
       ['an Ask for the owner, kind do', 'Ask: [user] sign it · do · due 2026-11-28', { who: OWNER, kind: 'do', why: 'sign it', due: '2026-11-28' }],
       ['an Ask for a member with a Check', 'Ask: [dominik] sign it\nCheck: 2026-11-27T10:00 · signed?', { who: 'dominik', kind: 'outside', why: 'sign it' }],
       ['an Ask for a member without a Check', 'Ask: [dominik] sign it', null],
     ])('%s', async (_who, next, expected) => {
-      const { ledger, brain, r } = setup({ id: 't-b', status: 'active', properties: {} }, { shared: true, agent: 'atlas' }, ['lasse', 'dominik', 'atlas'])
+      const { ledger, brain, r } = setup({ id: 't-b', status: 'active', properties: {} }, { shared: true, agent: 'atlas' }, ['lara', 'dominik', 'atlas'])
       ledger.recordSpawn('s-b', null, 'bp-eml', 'claude', false, 't-b')
       const block = `### Handoff\nResult: Draft ready\n${next}`
       await r.turnEnded('s-b', `Done.\n\n${block}`)
@@ -389,12 +389,12 @@ describe('task router', () => {
       const { ledger, brain, r } = setup({ id: 't-b', status: 'active', properties: {} })
       ledger.recordSpawn('s-b', null, 'bp-eml', 'claude', false, 't-b')
       await r.turnEnded('s-b', '### Handoff\nResult: Stuck\nFailed: No access to the shop')
-      expect(waitsOfTask(brain)).toEqual([expect.objectContaining({ who: 'lasse', kind: 'stopped', why: 'No access to the shop' })])
+      expect(waitsOfTask(brain)).toEqual([expect.objectContaining({ who: 'lara', kind: 'stopped', why: 'No access to the shop' })])
     })
   })
 
   describe('decideWaiting', () => {
-    const ctx: { owner: string; agent: string; members: string[]; checkpoint?: string } = { owner: 'lasse', agent: 'atlas', members: ['lasse', 'dominik', 'atlas'] }
+    const ctx: { owner: string; agent: string; members: string[]; checkpoint?: string } = { owner: 'lara', agent: 'atlas', members: ['lara', 'dominik', 'atlas'] }
     const base = { handoff: null, attention: null, ctx, sessionId: 's1', now: new Date('2026-11-17T09:00:00Z') }
     const block = (text: string) => parseHandoff(`### Handoff\n${text}`)
 
@@ -402,7 +402,7 @@ describe('task router', () => {
       const call = { result: 'x', next: { who: 'dominik', what: 'sign', when: '2026-11-27T10:00' } }
       expect(router.decideWaiting({ ...base, call })).toMatchObject({ who: 'dominik', kind: 'outside' })
       expect(router.decideWaiting({ ...base, call: { result: 'x', next: { who: 'robin', what: 'sign', when: '2026-11-27T10:00' } } })).toMatchObject({ who: 'robin', kind: 'outside' })
-      expect(router.decideWaiting({ ...base, call: { result: 'x', questions: ['Go?'] }, ctx: { ...ctx, checkpoint: 'before' } })).toMatchObject({ who: 'lasse', kind: 'go' })
+      expect(router.decideWaiting({ ...base, call: { result: 'x', questions: ['Go?'] }, ctx: { ...ctx, checkpoint: 'before' } })).toMatchObject({ who: 'lara', kind: 'go' })
       // Without the time the agent looks again, a step for someone else is none.
       expect(router.decideWaiting({ ...base, call: { result: 'x', next: { who: 'dominik', what: 'sign' } } })).toBeNull()
     })
@@ -412,7 +412,7 @@ describe('task router', () => {
     })
 
     it('without a call or a block, the status decides', () => {
-      expect(router.decideWaiting({ ...base, attention: { kind: 'question', reason: 'A or B?' } })).toMatchObject({ who: 'lasse', kind: 'question', why: 'A or B?' })
+      expect(router.decideWaiting({ ...base, attention: { kind: 'question', reason: 'A or B?' } })).toMatchObject({ who: 'lara', kind: 'question', why: 'A or B?' })
       expect(router.decideWaiting({ ...base, attention: { kind: 'failed', reason: null } })).toMatchObject({ kind: 'stopped', why: 'The session failed' })
       expect(router.decideWaiting({ ...base, attention: { kind: 'review', reason: 'Report' } })).toMatchObject({ kind: 'review', why: 'Review: Report' })
       expect(router.decideWaiting({ ...base, attention: { kind: 'done', reason: 'ok' } })).toBeNull()
@@ -422,21 +422,21 @@ describe('task router', () => {
       const tagged = () => block('Result: Draft ready\nNext: [dominik] sign it @ 2026-11-27T10:00')
 
       it('a question status waits on the owner, not on whom Next names', () => {
-        expect(router.decideWaiting({ ...base, handoff: tagged(), attention: { kind: 'question', reason: 'Send it today?' } })).toMatchObject({ who: 'lasse', kind: 'question', why: 'Send it today?' })
+        expect(router.decideWaiting({ ...base, handoff: tagged(), attention: { kind: 'question', reason: 'Send it today?' } })).toMatchObject({ who: 'lara', kind: 'question', why: 'Send it today?' })
       })
 
       it('a failed status stops on the owner, not on whom Next names', () => {
-        expect(router.decideWaiting({ ...base, handoff: tagged(), attention: { kind: 'failed', reason: 'No access' } })).toMatchObject({ who: 'lasse', kind: 'stopped', why: 'No access' })
+        expect(router.decideWaiting({ ...base, handoff: tagged(), attention: { kind: 'failed', reason: 'No access' } })).toMatchObject({ who: 'lara', kind: 'stopped', why: 'No access' })
       })
 
       it('a done status leaves the tagged Next to decide', () => {
         expect(router.decideWaiting({ ...base, handoff: tagged(), attention: { kind: 'done', reason: 'ok' } })).toMatchObject({ who: 'dominik', kind: 'outside', why: 'sign it' })
-        expect(router.decideWaiting({ ...base, handoff: block('Result: Draft ready\nNext: [lasse] read it'), attention: { kind: 'done', reason: 'ok' } })).toMatchObject({ who: 'lasse', kind: 'review', why: 'read it' })
+        expect(router.decideWaiting({ ...base, handoff: block('Result: Draft ready\nNext: [lara] read it'), attention: { kind: 'done', reason: 'ok' } })).toMatchObject({ who: 'lara', kind: 'review', why: 'read it' })
       })
 
       it('the block\'s own questions come before the status and the Next', () => {
-        const asks = block('Result: Draft ready\nNext: [dominik] sign it\nQuestions:\n- [lasse] Which price?')
-        expect(router.decideWaiting({ ...base, handoff: asks, attention: { kind: 'failed', reason: 'No access' } })).toMatchObject({ who: 'lasse', kind: 'question', why: 'Which price?' })
+        const asks = block('Result: Draft ready\nNext: [dominik] sign it\nQuestions:\n- [lara] Which price?')
+        expect(router.decideWaiting({ ...base, handoff: asks, attention: { kind: 'failed', reason: 'No access' } })).toMatchObject({ who: 'lara', kind: 'question', why: 'Which price?' })
       })
 
       it('a review status after a tagged Next for someone else leaves the Next', () => {
@@ -448,13 +448,13 @@ describe('task router', () => {
   it('writes with the rev it read, and redoes the change once when another write came in between', async () => {
     const { ledger, brain, r } = setup({ id: 't-rev', status: 'active', properties: {} })
     ledger.recordSpawn('s-a', null, 'bp-eml', 'claude', false, 't-rev')
-    brain.before = () => brain.write({ waits: [{ id: 's-other', who: 'lasse', kind: 'review', why: 'Review: x', since: '2026-11-17T08:00:00.000Z', session_id: 's-other' }] })
+    brain.before = () => brain.write({ waits: [{ id: 's-other', who: 'lara', kind: 'review', why: 'Review: x', since: '2026-11-17T08:00:00.000Z', session_id: 's-other' }] })
     await r.turnEnded('s-a', HANDOFF)
     expect(waitsOfTask(brain).map((w) => w.id)).toEqual(['s-other', 's-a'])
   })
 
   it('removes its own wait when the next handoff has no question, and leaves another session\'s', async () => {
-    const { ledger, brain, r } = setup({ id: 't2', status: 'active', properties: { waiting_on: { who: 'lasse', why: 'old', since: 'x', session_id: 's2' } } })
+    const { ledger, brain, r } = setup({ id: 't2', status: 'active', properties: { waiting_on: { who: 'lara', why: 'old', since: 'x', session_id: 's2' } } })
     ledger.recordSpawn('s2', null, 'bp-eml', 'claude', false, 't2')
     ledger.recordSpawn('s3', null, 'bp-eml', 'claude', false, 't2')
     await r.turnEnded('s3', '### Handoff\nResult: side work done')
@@ -489,7 +489,7 @@ describe('task router', () => {
     ledger.recordSpawn('s-rv', null, 'bp-eml', 'claude', true, 't-rv')
     ledger.setAttention('s-rv', { kind: 'review', reason: 'Kim withdrew the cancellation' })
     await r.turnEnded('s-rv', '### Handoff\nResult: Kim withdrew the cancellation')
-    expect(waitsOfTask(brain)).toEqual([expect.objectContaining({ who: 'lasse', kind: 'review', why: 'Review: Kim withdrew the cancellation' })])
+    expect(waitsOfTask(brain)).toEqual([expect.objectContaining({ who: 'lara', kind: 'review', why: 'Review: Kim withdrew the cancellation' })])
   })
 
   it('replaces its own wait by session id: a new question takes the old one\'s place, the same one again changes nothing', async () => {
@@ -538,7 +538,7 @@ describe('task router', () => {
     const ledger = new SessionLedger()
     const brain = fakeBrain({ id: 't9', status: 'resolved', properties: {} })
     const r = router.createTaskRouter({
-      ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, owner: 'lasse',
+      ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, owner: 'lara',
       finished: (id) => finished.push(id), log: () => {},
     })
     ledger.recordSpawn('s10', null, 'bp-eml', 'claude', true, 't9')
@@ -633,7 +633,7 @@ describe('task router', () => {
     const { ledger, brain, r } = setup({ id: 't-mm', status: 'active', properties: {} }, { shared: true })
     ledger.recordSpawn('s-here', null, 'bp-eml', 'claude', false, 't-mm')
     // Dominik's session (not in this ledger) asked first.
-    brain.write({ waits: [{ id: 's-there', who: 'lasse', kind: 'question', why: 'Theirs?', since: '2026-11-17T08:00:00.000Z', session_id: 's-there' }] })
+    brain.write({ waits: [{ id: 's-there', who: 'lara', kind: 'question', why: 'Theirs?', since: '2026-11-17T08:00:00.000Z', session_id: 's-there' }] })
     await r.turnEnded('s-here', HANDOFF)
     expect(brain.task.properties).toMatchObject({ waiting_on: { session_id: 's-there' } })
     // Answered over there: their host removes their wait, as a replicated write.
@@ -643,15 +643,15 @@ describe('task router', () => {
 
   it('moves the waits held back in held-waits.json into the tasks\' waits, then removes the file', async () => {
     const file = join(home, 'held-waits.json')
-    const { ledger, brain, r } = setup({ id: 't33', status: 'active', properties: { waiting_on: { who: 'lasse', kind: 'question', why: 'First?', since: '2026-11-17T08:00:00.000Z', session_id: 's37' } } })
+    const { ledger, brain, r } = setup({ id: 't33', status: 'active', properties: { waiting_on: { who: 'lara', kind: 'question', why: 'First?', since: '2026-11-17T08:00:00.000Z', session_id: 's37' } } })
     ledger.recordSpawn('s37', null, 'bp-eml', 'claude', false, 't33')
     ledger.recordSpawn('s38', null, 'bp-eml', 'claude', false, 't33')
     ledger.recordSpawn('s39', null, 'bp-eml', 'claude', false, 't33')
     ledger.archive('s39')
     writeFileSync(file, JSON.stringify({ t33: [
-      { who: 'lasse', kind: 'question', why: 'Use the blue variant?', since: '2026-11-17T08:30:00.000Z', session_id: 's38' },
-      { who: 'lasse', kind: 'question', why: 'Gone?', since: '2026-11-17T08:40:00.000Z', session_id: 's39' },
-    ], unknown: [{ who: 'lasse', session_id: 'nobody-here' }] }))
+      { who: 'lara', kind: 'question', why: 'Use the blue variant?', since: '2026-11-17T08:30:00.000Z', session_id: 's38' },
+      { who: 'lara', kind: 'question', why: 'Gone?', since: '2026-11-17T08:40:00.000Z', session_id: 's39' },
+    ], unknown: [{ who: 'lara', session_id: 'nobody-here' }] }))
     await r.adoptHeldWaits(file)
     expect(waitsOfTask(brain).map((w) => [w.id, w.why])).toEqual([['s37', 'First?'], ['s38', 'Use the blue variant?']])
     expect(existsSync(file)).toBe(false)
@@ -670,7 +670,7 @@ describe('task router', () => {
   })
 
   it('takes over the wait of a session that was put away (B4)', async () => {
-    const { ledger, brain, r } = setup({ id: 't32', status: 'active', properties: { waiting_on: { who: 'lasse', kind: 'question', why: 'old', since: 'x', session_id: 's35' } } })
+    const { ledger, brain, r } = setup({ id: 't32', status: 'active', properties: { waiting_on: { who: 'lara', kind: 'question', why: 'old', since: 'x', session_id: 's35' } } })
     ledger.recordSpawn('s35', null, 'bp-eml', 'claude', false, 't32')
     ledger.recordSpawn('s36', null, 'bp-eml', 'claude', false, 't32')
     ledger.archive('s35')
@@ -687,7 +687,7 @@ describe('task router', () => {
   })
 
   it('clears the waits of a task that was closed', async () => {
-    const { ledger, brain, r } = setup({ id: 't21', status: 'resolved', properties: { waiting_on: { who: 'lasse', why: 'x', since: 's', session_id: 'other' } } })
+    const { ledger, brain, r } = setup({ id: 't21', status: 'resolved', properties: { waiting_on: { who: 'lara', why: 'x', since: 's', session_id: 'other' } } })
     ledger.recordSpawn('s22', null, 'bp-eml', 'claude', false, 't21')
     await r.turnEnded('s22', '### Handoff\nResult: done')
     expect(brain.posts).toEqual([{ path: '/task/t21/track', body: { waits: null } }])
@@ -696,7 +696,7 @@ describe('task router', () => {
   it('writing in the chat of a closed task reopens it first, so the session\'s question reaches the owner instead of being dropped', async () => {
     const { createTaskCommands, TaskCommandStore } = await import('../src/application/task-commands.js')
     const world = (status: string) => {
-      const s = setup({ id: 't-run', status, properties: { assignee_ids: ['lasse'] } })
+      const s = setup({ id: 't-run', status, properties: { assignee_ids: ['lara'] } })
       // The reopen's write, as the brain does it: the status changes with the waits.
       const post = s.brain.post
       s.brain.post = async (path, body) => {
@@ -704,7 +704,7 @@ describe('task router', () => {
         return post(path, body)
       }
       const commands = createTaskCommands({
-        store: new TaskCommandStore(join(home, `commands-${status}-${Math.random()}.json`)), viewer: 'lasse',
+        store: new TaskCommandStore(join(home, `commands-${status}-${Math.random()}.json`)), viewer: 'lara',
         space: () => ({ id: 'main' }) as never, brain: () => s.brain, agentsOf: async () => [],
         createJob: async () => ({ error: 'none' }), changed: () => {}, now: () => Date.now(), log: () => {},
       })
@@ -721,7 +721,7 @@ describe('task router', () => {
     expect(closed.brain.posts[0].body).toEqual({ status: 'active', waits: null, text: 'Reopened by writing in its chat.' })
     await closed.r.turnEnded('s-run', HANDOFF)
     expect(closed.brain.task.status).toBe('active')
-    expect(waitsOfTask(closed.brain)).toEqual([expect.objectContaining({ id: 's-run', who: 'lasse', kind: 'question', why: 'Ship the shorter headline?' })])
+    expect(waitsOfTask(closed.brain)).toEqual([expect.objectContaining({ id: 's-run', who: 'lara', kind: 'question', why: 'Ship the shorter headline?' })])
 
     // A task another one replaced stays closed: its journal says why, and the router still drops the question.
     const replaced = world('superseded')

@@ -22,7 +22,7 @@ function world() {
   const run = (name: string, input: unknown) => eml.apply({ name, input })
   run('object.create', { object: 'project', fields: { id: 'eml', name: 'EML' } })
   const task = (title: string, parent?: string): string =>
-    run('engram.create', { type: 'task', title, content: 'a task', scope: 'project.eml', status: 'active', properties: { assignee_ids: ['lasse'] }, ...(parent ? { parent_id: parent } : {}) }).id
+    run('engram.create', { type: 'task', title, content: 'a task', scope: 'project.eml', status: 'active', properties: { assignee_ids: ['lara'] }, ...(parent ? { parent_id: parent } : {}) }).id
   const track = (id: string, patch: Record<string, unknown>) => run('task.track', { id, ...patch })
   const close = (id: string, status = 'resolved') => track(id, { status, outcome: 'done', text: 'done' })
   const read = (id: string): Read => eml.engrams.get(id)
@@ -51,7 +51,7 @@ function world() {
       }
     },
   }
-  const fresh = () => createStepsDone({ me: 'lasse', working: () => state.workingWhen?.() ?? state.working, scheduleFacts: () => state.facts ?? {}, now: () => clock.now, log: (l) => logs.push(l) })
+  const fresh = () => createStepsDone({ me: 'lara', working: () => state.workingWhen?.() ?? state.working, scheduleFacts: () => state.facts ?? {}, now: () => clock.now, log: (l) => logs.push(l) })
   let steps = fresh()
   const p = task('main-task')
   const waits = () => (read(p).properties.waits ?? []) as Array<Record<string, string>>
@@ -68,14 +68,14 @@ function closedStep(status = 'resolved') {
   w.close(a, status)
   return { ...w, a }
 }
-const review = { id: 's1', who: 'lasse', kind: 'review', why: 'Review: it runs' }
+const review = { id: 's1', who: 'lara', kind: 'review', why: 'Review: it runs' }
 
 describe('all steps done on a real brain', () => {
   it('comes back once: not again when the closed step is edited after the owner answered, also after a restart', async () => {
     const w = world(); const a = w.task('step-a', w.p)
     w.close(a); await w.check()
     expect(w.waits().map((x) => x.id)).toEqual(['steps-done'])
-    w.track(w.p, { waits: null, text: 'lasse got it.' })
+    w.track(w.p, { waits: null, text: 'lara got it.' })
     w.track(a, { text: 'a late note' })
     await w.check(); w.restart(); await w.check()
     expect(w.came()).toBe(1)
@@ -136,7 +136,7 @@ describe('all steps done on a real brain', () => {
   })
 
   it('a question asked in between stays; a step added with it stops the write', async () => {
-    const question = { id: 's2', who: 'lasse', kind: 'question', why: 'Which list?' }
+    const question = { id: 's2', who: 'lara', kind: 'question', why: 'Which list?' }
     const w = world(); const a = w.task('step-a', w.p); w.close(a)
     w.hooks.beforePost = () => { w.track(w.p, { waits: [question], text: 'asked' }) }
     await w.check()
@@ -150,9 +150,9 @@ describe('all steps done on a real brain', () => {
   })
 
   it.each([
-    ['a review asked and answered, then a restart', async (w: ReturnType<typeof closedStep>) => { w.track(w.p, { waits: [review], text: 'asked' }); await w.check(); w.track(w.p, { waits: null, text: 'lasse got it.' }); w.restart() }],
-    ['a review asked and answered, then a note on the closed step', async (w: ReturnType<typeof closedStep>) => { w.track(w.p, { waits: [review], text: 'asked' }); await w.check(); w.track(w.p, { waits: null, text: 'lasse got it.' }); w.track(w.a, { text: 'a late note' }) }],
-    ['a review asked and answered between two ticks', async (w: ReturnType<typeof closedStep>) => { w.track(w.p, { waits: [review], text: 'asked' }); w.track(w.p, { waits: null, text: 'lasse got it.' }) }],
+    ['a review asked and answered, then a restart', async (w: ReturnType<typeof closedStep>) => { w.track(w.p, { waits: [review], text: 'asked' }); await w.check(); w.track(w.p, { waits: null, text: 'lara got it.' }); w.restart() }],
+    ['a review asked and answered, then a note on the closed step', async (w: ReturnType<typeof closedStep>) => { w.track(w.p, { waits: [review], text: 'asked' }); await w.check(); w.track(w.p, { waits: null, text: 'lara got it.' }); w.track(w.a, { text: 'a late note' }) }],
+    ['a review asked and answered between two ticks', async (w: ReturnType<typeof closedStep>) => { w.track(w.p, { waits: [review], text: 'asked' }); w.track(w.p, { waits: null, text: 'lara got it.' }) }],
     ['the main task closed and reopened by its owner', async (w: ReturnType<typeof closedStep>) => { w.close(w.p); w.track(w.p, { status: 'active', text: 'more to do' }) }],
   ])('is answered already: %s', async (_name, act) => {
     const w = closedStep()
@@ -172,7 +172,7 @@ describe('all steps done on a real brain', () => {
   it('a review held since before the close is no answer, also when another wait is set beside it', async () => {
     const w = world(); const a = w.task('step-a', w.p)
     w.track(w.p, { waits: [review], text: 'asked' }); w.close(a)
-    w.track(w.p, { waits: [review, { id: 's2', who: 'lasse', kind: 'question', why: 'Which list?' }], text: 'asked more' })
+    w.track(w.p, { waits: [review, { id: 's2', who: 'lara', kind: 'question', why: 'Which list?' }], text: 'asked more' })
     await w.check()
     expect(w.waits().map((x) => [x.id, x.why])).toEqual([['s2', 'Which list?'], ['steps-done', 'All steps done: it runs. Looks good?']])
   })
@@ -180,7 +180,7 @@ describe('all steps done on a real brain', () => {
   it('leaves a review on another person as it is', async () => {
     const w = closedStep(); const kims = { id: 'k', who: 'kim', kind: 'review', why: 'Review: for Kim' }
     w.track(w.p, { waits: [kims], text: 'asked' }); await w.check()
-    expect(w.waits().map((x) => [x.id, x.who, x.why])).toEqual([['k', 'kim', 'Review: for Kim'], ['steps-done', 'lasse', 'All steps done: looks good?']])
+    expect(w.waits().map((x) => [x.id, x.who, x.why])).toEqual([['k', 'kim', 'Review: for Kim'], ['steps-done', 'lara', 'All steps done: looks good?']])
   })
 
   it.each(['resolved', 'invalidated'])('a %s step edited late brings nothing back, and an old close stays old', async (status) => {
@@ -235,7 +235,7 @@ describe('all steps done on a real brain', () => {
 
   it('is not fooled by notes that read like the lines core writes', async () => {
     const w = closedStep()
-    w.track(w.p, { text: 'waits → lasse · review' }); w.track(w.p, { text: 'resolved: nothing' }); await w.check()
+    w.track(w.p, { text: 'waits → lara · review' }); w.track(w.p, { text: 'resolved: nothing' }); await w.check()
     expect(w.came()).toBe(1)
     const step = world(); const a = step.task('step-a', step.p); const b = step.task('b')
     step.track(a, { text: 'resolved: half of it' }); step.clock.now += 8 * DAY; step.track(b, { text: 'x' }); step.close(a); await step.check()

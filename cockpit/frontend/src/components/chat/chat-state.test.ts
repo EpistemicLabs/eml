@@ -401,9 +401,9 @@ describe('the call that ends a turn', () => {
   });
 
   it('an end_turn call sits under the reply written after it, at the end of its turn', () => {
-    const end = tool('e', 'mcp__cockpit__end_turn', { result: 'Draft is ready', next: { who: 'lasse', what: 'Read it' } });
+    const end = tool('e', 'mcp__cockpit__end_turn', { result: 'Draft is ready', next: { who: 'lara', what: 'Read it' } });
     expect(kinds([user('u1'), tool('t1', 'Read', {}), end, reply('a1'), user('u2'), reply('a2')])).toEqual(['u1', 'tools', 'a1', 'status', 'u2', 'a2']);
-    expect(groupItems([end, reply('a1')] as never)[1]).toMatchObject({ kind: 'status', call: { kind: 'end_turn', result: 'Draft is ready', next: { who: 'lasse' } } });
+    expect(groupItems([end, reply('a1')] as never)[1]).toMatchObject({ kind: 'status', call: { kind: 'end_turn', result: 'Draft is ready', next: { who: 'lara' } } });
   });
 
   it('a second call in the same turn replaces the first; each turn keeps its own', () => {

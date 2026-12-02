@@ -71,7 +71,7 @@ function setup(opts: { viewer?: string; main: Row[]; other?: Row[]; unlisted?: R
   const deps: TaskBoardDeps = {
     spaces: () => [main as never, ebisu as never],
     brain: (space) => brains.get(space.id) ?? null,
-    viewer: opts.viewer ?? 'lasse',
+    viewer: opts.viewer ?? 'lara',
     sessionsOn: (taskId) => sessions.filter((s) => s.taskId === taskId),
     snoozes: () => [],
     pendingCommands: opts.pending ?? (() => []),
@@ -92,7 +92,7 @@ function setup(opts: { viewer?: string; main: Row[]; other?: Row[]; unlisted?: R
   return { board, brains, clock }
 }
 
-const mine = (id: string, props: Record<string, unknown> = {}, status = 'active'): Row => ({ id, status, properties: { assignee_ids: ['lasse'], ...props } })
+const mine = (id: string, props: Record<string, unknown> = {}, status = 'active'): Row => ({ id, status, properties: { assignee_ids: ['lara'], ...props } })
 
 describe('the task board', () => {
   it('gives a task the commands its sessions still run, oldest first, and none to a closed task', async () => {
@@ -130,19 +130,19 @@ describe('the task board', () => {
 
   it('sends a task\'s ended sessions, newest first, at most ten, without the one still running', async () => {
     const ended = (id: string, member: string, started: string, reason: string, result: string | null) =>
-      ({ id, task_id: 'r', member, agent: member === 'lasse' ? 'atlas' : 'motti', state: 'ended', started_at: started, ended_at: started, end_reason: reason, result })
+      ({ id, task_id: 'r', member, agent: member === 'lara' ? 'atlas' : 'motti', state: 'ended', started_at: started, ended_at: started, end_reason: reason, result })
     const day = (d: number) => `2026-11-${String(d).padStart(2, '0')}T08:00:00.000Z`
-    const older = Array.from({ length: 10 }, (_, i) => ended(`old-${i + 1}`, 'lasse', day(i + 1), 'finished', null))
+    const older = Array.from({ length: 10 }, (_, i) => ended(`old-${i + 1}`, 'lara', day(i + 1), 'finished', null))
     const { board } = setup({
       main: [mine('r', { delegate: 'atlas' })],
-      runs: [...older, ended('mon', 'lasse', day(16), 'finished', '4 mails need you'), ended('tue', 'dominik', day(17), 'crashed', null),
-        { id: 'now', task_id: 'r', member: 'lasse', agent: 'atlas', state: 'running', started_at: day(18), last_activity_at: day(18) }],
+      runs: [...older, ended('mon', 'lara', day(16), 'finished', '4 mails need you'), ended('tue', 'dominik', day(17), 'crashed', null),
+        { id: 'now', task_id: 'r', member: 'lara', agent: 'atlas', state: 'running', started_at: day(18), last_activity_at: day(18) }],
     })
     const t = (await board.refresh()).tasks.find((x) => x.id === 'r')!
     expect(t.earlierRuns).toHaveLength(10)
     expect(t.earlierRuns!.slice(0, 2)).toEqual([
       { id: 'tue', member: 'dominik', agent: 'motti', startedAt: day(17), endedAt: day(17), endReason: 'crashed', result: null, here: false },
-      { id: 'mon', member: 'lasse', agent: 'atlas', startedAt: day(16), endedAt: day(16), endReason: 'finished', result: '4 mails need you', here: true },
+      { id: 'mon', member: 'lara', agent: 'atlas', startedAt: day(16), endedAt: day(16), endReason: 'finished', result: '4 mails need you', here: true },
     ])
     expect(t.earlierRuns!.map((r) => r.id)).not.toContain('now')
   })
@@ -153,8 +153,8 @@ describe('the task board', () => {
       main: [mine('o', { delegate: 'atlas' }), mine('n')],
       own: { o: { sessionId: 'desk-1', continues: true } },
       runs: [
-        { id: `desk-1_${Date.parse(at(9))}`, task_id: 'o', member: 'lasse', agent: 'atlas', state: 'running', started_at: at(9), last_activity_at: at(9) },
-        { id: 'desk-1', task_id: 'o', member: 'lasse', agent: 'atlas', state: 'ended', started_at: at(8), ended_at: at(9), end_reason: 'finished' },
+        { id: `desk-1_${Date.parse(at(9))}`, task_id: 'o', member: 'lara', agent: 'atlas', state: 'running', started_at: at(9), last_activity_at: at(9) },
+        { id: 'desk-1', task_id: 'o', member: 'lara', agent: 'atlas', state: 'ended', started_at: at(8), ended_at: at(9), end_reason: 'finished' },
       ],
     })
     const tasks = (await board.refresh()).tasks
@@ -307,7 +307,7 @@ describe('the task board', () => {
   })
 
   it('says per task it read whether it is open and which sessions its waits came from, for the session lists', async () => {
-    const wait = (session: string) => ({ id: session, who: 'lasse', kind: 'question', why: 'Which one?', since: '2026-11-19T08:00:00.000Z', session_id: session })
+    const wait = (session: string) => ({ id: session, who: 'lara', kind: 'question', why: 'Which one?', since: '2026-11-19T08:00:00.000Z', session_id: session })
     const { board } = setup({
       main: [
         mine('asks', { waits: [wait('s1')], waiting_on: wait('s1') }),
@@ -338,7 +338,7 @@ describe('the task board', () => {
         run('r3', 'stale', 'running', '2026-11-19T08:30:00.000Z'),
         run('r4', 'ended', 'ended', '2026-11-19T09:59:00.000Z'),
         // this host's own session on it: counted once, from the ledger
-        { ...run('s0', 'local', 'idle', '2026-11-19T09:59:00.000Z'), member: 'lasse' },
+        { ...run('s0', 'local', 'idle', '2026-11-19T09:59:00.000Z'), member: 'lara' },
         run('r5', 'queued', 'running', '2026-11-19T09:59:00.000Z'),
       ],
     })
@@ -410,8 +410,8 @@ describe('the task board', () => {
   it('puts every open task in its turn and counts Needs you once', async () => {
     const { board } = setup({
       main: [
-        mine('asked', { delegate: 'atlas', waiting_on: { who: 'lasse', kind: 'question', why: 'Count it?', since: '2026-11-19T09:30:00Z' } }),
-        mine('review', { delegate: 'atlas', checkpoint: 'after', waiting_on: { who: 'lasse', kind: 'review', why: 'Review: done' } }),
+        mine('asked', { delegate: 'atlas', waiting_on: { who: 'lara', kind: 'question', why: 'Count it?', since: '2026-11-19T09:30:00Z' } }),
+        mine('review', { delegate: 'atlas', checkpoint: 'after', waiting_on: { who: 'lara', kind: 'review', why: 'Review: done' } }),
         mine('working', { delegate: 'atlas', checkpoint: 'after' }),
         mine('at-nine', { delegate: 'atlas', checkpoint: 'after' }, 'planned'),
         mine('own'),
@@ -438,7 +438,7 @@ describe('the task board', () => {
     const step = (id: string, props: Record<string, unknown> = {}, extra: Partial<Row> = {}): Row => ({ ...mine(id, { delegate: 'atlas', checkpoint: 'after', ...props }, 'planned'), ...extra })
     const { board } = setup({
       main: [
-        mine('pr', { delegate: 'atlas', checkpoint: 'after', display_title: 'Open PR #252', waiting_on: { who: 'lasse', kind: 'review', why: 'Review: PR #252 is open against alpha' } }),
+        mine('pr', { delegate: 'atlas', checkpoint: 'after', display_title: 'Open PR #252', waiting_on: { who: 'lara', kind: 'review', why: 'Review: PR #252 is open against alpha' } }),
         step('after-review', { depends_on: ['pr'] }),
         step('after-dropped', { depends_on: ['dropped'] }),
         mine('dropped', {}, 'invalidated'),
@@ -459,7 +459,7 @@ describe('the task board', () => {
     const of = (id: string) => model.tasks.find((t) => t.id === id)!
     expect(of('after-review')).toMatchObject({
       turn: 'agent_scheduled', group: 'blocked',
-      runner: { kind: 'depends', stepId: 'pr', title: 'Open PR #252', status: 'active', step: { turn: 'review', waitingOn: { who: 'lasse', kind: 'review' } } },
+      runner: { kind: 'depends', stepId: 'pr', title: 'Open PR #252', status: 'active', step: { turn: 'review', waitingOn: { who: 'lara', kind: 'review' } } },
     })
     expect(of('after-dropped')).toMatchObject({ turn: 'needs_you', group: 'nobody', reason: 'step_dropped', runner: { kind: 'depends', status: 'invalidated' } })
     // A step resolved long ago (beyond the resolved list) is fetched by id and counts as resolved, as for the runner.
@@ -507,7 +507,7 @@ describe('the task board', () => {
     const { board } = setup({
       main: [],
       other: [
-        own('now-plan', { waiting_on: { who: 'lasse', kind: 'question', why: 'Which view?' } }),
+        own('now-plan', { waiting_on: { who: 'lara', kind: 'question', why: 'Which view?' } }),
         theirs('grok'), theirs('audit'), theirs('t1'), theirs('dupes'),
         mine('follow-up', { delegate: 'atlas', checkpoint: 'after' }, 'planned'),
       ],
@@ -532,13 +532,13 @@ describe('the task board', () => {
 
   it('reads the turn from the most urgent of a task\'s waits, and lists each wait on the viewer in the Inbox', async () => {
     const waits = [
-      { id: 's1', who: 'lasse', kind: 'question', why: 'Which list?', since: '2026-11-19T08:00:00.000Z', session_id: 's1' },
-      { id: 's2', who: 'lasse', kind: 'review', why: 'Review: draft', since: '2026-11-19T09:00:00.000Z', session_id: 's2' },
+      { id: 's1', who: 'lara', kind: 'question', why: 'Which list?', since: '2026-11-19T08:00:00.000Z', session_id: 's1' },
+      { id: 's2', who: 'lara', kind: 'review', why: 'Review: draft', since: '2026-11-19T09:00:00.000Z', session_id: 's2' },
     ]
     const { board } = setup({
       main: [
         // waiting_on as an older core left it: the list wins.
-        mine('two', { delegate: 'atlas', waits, waiting_on: { who: 'lasse', kind: 'question', why: 'stale' } }),
+        mine('two', { delegate: 'atlas', waits, waiting_on: { who: 'lara', kind: 'question', why: 'stale' } }),
         mine('asked-and-handed', { goal: 'Done', waits: [waits[0], { id: 'kim', who: 'kim', kind: 'outside', why: 'reply' }] }),
       ],
       pending: () => [
@@ -554,7 +554,7 @@ describe('the task board', () => {
   })
 
   it('keeps a main task whose open steps are all covered out of Needs you and the Inbox, with its review held back', async () => {
-    const review = { id: 'p1', who: 'lasse', kind: 'review', why: 'Review: goal reached', since: '2026-11-19T08:00:00.000Z', session_id: 'p1' }
+    const review = { id: 'p1', who: 'lara', kind: 'review', why: 'Review: goal reached', since: '2026-11-19T08:00:00.000Z', session_id: 'p1' }
     const { board } = setup({
       main: [
         mine('parent', { delegate: 'atlas', checkpoint: 'after', display_title: 'Move Acme to the new service', waits: [review] }),
@@ -585,7 +585,7 @@ describe('the task board', () => {
 
   it('shows the wait beside a review held back, not the review', async () => {
     const { board } = setup({ main: [
-      mine('parent', { waits: [{ id: 's', who: 'lasse', kind: 'review', why: 'Review: x' }, { id: 'k', who: 'Kim', kind: 'outside', why: 'reply' }] }),
+      mine('parent', { waits: [{ id: 's', who: 'lara', kind: 'review', why: 'Review: x' }, { id: 'k', who: 'Kim', kind: 'outside', why: 'reply' }] }),
       { ...mine('step', { delegate: 'atlas', checkpoint: 'after' }), parent_id: 'parent' },
     ], working: ['step'] })
     const parent = (await board.refresh()).tasks.find((t) => t.id === 'parent')!
@@ -625,16 +625,16 @@ describe('the task board', () => {
   it('reads the viewer\'s own ask first, whoever else is asked something more urgent', async () => {
     const { board } = setup({ main: [mine('t', { waits: [
       { id: 'a', who: 'dominik', kind: 'question', why: 'Calm enough?', since: '2026-11-10T08:00:00.000Z' },
-      { id: 'b', who: 'lasse', kind: 'review', why: 'Filter or open?', since: '2026-11-11T08:00:00.000Z' },
+      { id: 'b', who: 'lara', kind: 'review', why: 'Filter or open?', since: '2026-11-11T08:00:00.000Z' },
     ] })] })
     const model = await board.refresh()
-    expect(model.tasks[0]).toMatchObject({ turn: 'review', waitingOn: { who: 'lasse', why: 'Filter or open?' } })
+    expect(model.tasks[0]).toMatchObject({ turn: 'review', waitingOn: { who: 'lara', why: 'Filter or open?' } })
     expect(model.inbox).toMatchObject([{ waitId: 'b', kind: 'review' }])
   })
 
   it('shows what Approve and a tell will do while they are pending', async () => {
     const at = { opId: 'o', spaceId: 'main', undoUntil: '2026-11-19T10:00:08Z', state: 'pending' as const, createdAt: '' }
-    const review = { id: 'r', who: 'lasse', kind: 'review', why: 'Done' }, question = { id: 'q', who: 'lasse', kind: 'question', why: 'Which?' }
+    const review = { id: 'r', who: 'lara', kind: 'review', why: 'Done' }, question = { id: 'q', who: 'lara', kind: 'question', why: 'Which?' }
     const { board } = setup({ main: [mine('kept', { delegate: 'atlas', checkpoint: 'after', waits: [review] }), mine('told', { waits: [question] })], jobs: { kept: '2026-12-01T10:00:00.000Z' }, pending: () => [
       { ...at, kind: 'review', taskId: 'kept', keepCheck: true },
       { ...at, opId: 'o2', kind: 'tell', taskId: 'told', telling: { waits: [{ id: 'q' }], text: 'x', said: 'x' } },
@@ -645,7 +645,7 @@ describe('the task board', () => {
   })
 
   it('names where Now shows what asks nobody: never started, or nobody on it', async () => {
-    const { board } = setup({ main: [mine('plan', {}, 'planned'), mine('seen', { delegate: 'atlas', checkpoint: 'after' }), mine('own'), mine('ask', { waits: [{ id: 'q', who: 'lasse', kind: 'question', why: 'x' }] })] })
+    const { board } = setup({ main: [mine('plan', {}, 'planned'), mine('seen', { delegate: 'atlas', checkpoint: 'after' }), mine('own'), mine('ask', { waits: [{ id: 'q', who: 'lara', kind: 'question', why: 'x' }] })] })
     const model = await board.refresh()
     expect(Object.fromEntries(model.tasks.map((t) => [t.id, t.place]))).toEqual({ plan: 'not_started', seen: 'nobody', own: 'nobody', ask: undefined })
     expect(model.counts.needsYou).toBe(1)
@@ -666,7 +666,7 @@ describe('the task board', () => {
     board.onChange((events) => seen.push(...events))
     await board.refresh()
     expect(seen).toEqual([])
-    brains.get('main')!.rows[0].properties!.waiting_on = { who: 'lasse', kind: 'question', why: 'Which list?' }
+    brains.get('main')!.rows[0].properties!.waiting_on = { who: 'lara', kind: 'question', why: 'Which list?' }
     clock.now += 60_000
     const model = await board.refresh()
     expect(seen).toEqual([{ at: '2026-11-19T10:01:00.000Z', taskId: 't1', spaceId: 'main', from: 'agent_scheduled', to: 'needs_you' }])
@@ -675,7 +675,7 @@ describe('the task board', () => {
 
   it('shows a pending hand-over or review at once, with its undo deadline', async () => {
     const { board } = setup({
-      main: [mine('asked', { goal: 'Done', waiting_on: { who: 'lasse', kind: 'question', why: 'Which list?' } }), mine('done-soon', { waiting_on: { who: 'lasse', kind: 'review' } })],
+      main: [mine('asked', { goal: 'Done', waiting_on: { who: 'lara', kind: 'question', why: 'Which list?' } }), mine('done-soon', { waiting_on: { who: 'lara', kind: 'review' } })],
       pending: () => [
         { opId: 'op-1', kind: 'hand_over', spaceId: 'main', taskId: 'asked', undoUntil: '2026-11-19T10:00:08Z', state: 'pending', createdAt: '', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } },
         { opId: 'op-2', kind: 'review', spaceId: 'main', taskId: 'done-soon', undoUntil: '2026-11-19T10:00:08Z', state: 'pending', createdAt: '' },
@@ -716,7 +716,7 @@ describe('the task board', () => {
   })
 
   it('shows a pending Looks good on a routine as still open, without the reviews it answers; on a lone wake-up and End schedule as closed', async () => {
-    const review = { id: 's1', who: 'lasse', kind: 'review', why: 'Review: brief written', since: '2026-11-19T08:00:00.000Z', session_id: 's1' }
+    const review = { id: 's1', who: 'lara', kind: 'review', why: 'Review: brief written', since: '2026-11-19T08:00:00.000Z', session_id: 's1' }
     const later = { ...review, why: 'Review: next brief written', since: '2026-11-19T09:59:00.000Z' }
     const kim = { id: 'kim', who: 'kim', kind: 'outside', why: 'Kim answers', since: '2026-11-19T07:00:00.000Z' }
     const pending = (opId: string, kind: string, taskId: string, extra: Record<string, unknown> = {}) => ({ opId, kind, spaceId: 'main', taskId, undoUntil: '2026-11-19T10:00:08Z', state: 'pending', createdAt: '', ...extra })
@@ -732,7 +732,7 @@ describe('the task board', () => {
         // The next run asked for its review after the owner approved the one before: that one stays.
         mine('next-run', { waits: [later], waiting_on: later }),
         // A wait from before kinds existed, a review by its why.
-        mine('old-wait', { waiting_on: { who: 'lasse', why: 'Review: brief written' } }),
+        mine('old-wait', { waiting_on: { who: 'lara', why: 'Review: brief written' } }),
         mine('once', { waits: [review], waiting_on: review }),
         // A wake-up alone (the agent's check-back) is no routine: Looks good closes the task and ends it.
         mine('checked-back', { delegate: 'atlas', waits: [review], waiting_on: review }),
@@ -797,13 +797,13 @@ describe('the task board', () => {
         mine('replaced', {}, 'superseded'),
         { ...mine('orphan', {}, 'invalidated'), parent_id: 'closed-parent' },
         { ...mine('kept', {}, 'invalidated'), parent_id: 'open-parent' },
-        mine('coming-back', { waiting_on: { who: 'lasse', kind: 'review' } }, 'invalidated'),
+        mine('coming-back', { waiting_on: { who: 'lara', kind: 'review' } }, 'invalidated'),
       ],
       pending: () => [{ opId: 'op-r', kind: 'reopen', spaceId: 'main', taskId: 'coming-back', undoUntil: '2026-11-19T10:00:08Z', state: 'pending', createdAt: '' }],
     })
     const model = await board.refresh()
     const closed = new Map(model.closed.map((t) => [t.id, t]))
-    expect(closed.get('done')).toMatchObject({ status: 'resolved', outcome: 'Shipped', owner: 'lasse', delegate: 'atlas', checkpoint: 'after', closedAt: '2026-11-19T09:00:00Z' })
+    expect(closed.get('done')).toMatchObject({ status: 'resolved', outcome: 'Shipped', owner: 'lara', delegate: 'atlas', checkpoint: 'after', closedAt: '2026-11-19T09:00:00Z' })
     expect(closed.get('done')!.blocked).toBeUndefined()
     expect(closed.get('dropped')).toMatchObject({ status: 'invalidated' })
     expect(closed.get('replaced')).toMatchObject({ blocked: 'superseded' })
@@ -883,7 +883,7 @@ describe('the task board', () => {
     const at = '2026-11-19T09:30:00Z'
     const { board, brains } = setup({
       main: [
-        { ...mine('named', { display_title: 'Ship the Acme widget release', waiting_on: { who: 'lasse', kind: 'review', why: 'Review: done', since: at } }), latest_note: { text: '### Handoff\nResult: Release published. Deploy runs.\nNext: check the live file.', at } },
+        { ...mine('named', { display_title: 'Ship the Acme widget release', waiting_on: { who: 'lara', kind: 'review', why: 'Review: done', since: at } }), latest_note: { text: '### Handoff\nResult: Release published. Deploy runs.\nNext: check the live file.', at } },
         { ...mine('plain'), latest_note: null },
       ],
     })
@@ -898,7 +898,7 @@ describe('the task board', () => {
 
   describe('the steps of a task', () => {
     const said = (text: string, min: number) => ({ text: `### Handoff\nResult: ${text}`, at: `2026-11-19T09:${min}:00Z` })
-    const asks = { waiting_on: { who: 'lasse', kind: 'question', why: 'Send it?', since: '2026-11-19T09:20:00Z', session_id: 'sess' } }
+    const asks = { waiting_on: { who: 'lara', kind: 'question', why: 'Send it?', since: '2026-11-19T09:20:00Z', session_id: 'sess' } }
     const rows = () => [
       { ...mine('p', asks), latest_result: said('Drafted.', 10) }, { ...mine('s'), parent_id: 'p', latest_result: said('The links work.', 30) },
       { ...mine('d'), parent_id: 's' }, { ...mine('x', {}, 'resolved'), parent_id: 's', latest_result: said('Closed.', 15) }, { ...mine('sub'), parent_id: 'x' },
@@ -1307,7 +1307,7 @@ describe('live updates', () => {
 
   it('lists a project\'s closed tasks, done, dropped and replaced, newest first, shaped for the panel', async () => {
     const { board, brains } = setup({ main: [
-      { id: 'done-new', status: 'resolved', updated_at: '2026-11-19T09:00:00Z', parent_id: 'root', properties: { display_title: 'Done new', assignee_ids: ['lasse'], outcome: 'Shipped' } },
+      { id: 'done-new', status: 'resolved', updated_at: '2026-11-19T09:00:00Z', parent_id: 'root', properties: { display_title: 'Done new', assignee_ids: ['lara'], outcome: 'Shipped' } },
       { id: 'dropped', status: 'invalidated', updated_at: '2026-11-18T09:00:00Z', origin_task_id: 'root' },
       { id: 'replaced', status: 'superseded', updated_at: '2026-11-17T09:00:00Z' },
       { id: 'done-old', status: 'resolved', updated_at: '2026-11-01T09:00:00Z' },
@@ -1316,7 +1316,7 @@ describe('live updates', () => {
     const answer = await board.closed('main', 'acme', 3)
     expect(answer).toEqual({ ok: true, page: {
       tasks: [
-        { id: 'done-new', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'done-new', displayTitle: 'Done new', status: 'resolved', closedAt: '2026-11-19T09:00:00Z', outcome: 'Shipped', owner: 'lasse', parentId: 'root', originId: null, sessionIds: [], blocked: 'parent_closed' },
+        { id: 'done-new', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'done-new', displayTitle: 'Done new', status: 'resolved', closedAt: '2026-11-19T09:00:00Z', outcome: 'Shipped', owner: 'lara', parentId: 'root', originId: null, sessionIds: [], blocked: 'parent_closed' },
         { id: 'dropped', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'dropped', status: 'invalidated', closedAt: '2026-11-18T09:00:00Z', parentId: null, originId: 'root', sessionIds: [] },
         { id: 'replaced', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'replaced', status: 'superseded', closedAt: '2026-11-17T09:00:00Z', parentId: null, originId: null, sessionIds: [], blocked: 'superseded' },
       ],

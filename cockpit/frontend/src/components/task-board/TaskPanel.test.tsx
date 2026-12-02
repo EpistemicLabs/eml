@@ -18,11 +18,11 @@ import { TaskPanel } from './TaskPanel';
 const NOW = Date.now();
 const task = (patch: Partial<BoardTask>): BoardTask => ({
   id: 't', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'task', status: 'active', parentId: null, updatedAt: new Date(NOW).toISOString(),
-  turn: 'needs_you', group: 'own', coverage: { ok: false, group: 'mine' }, urgency: 0, important: false, sessionIds: [], working: false, nextRunAt: null, hasSchedule: false, owner: 'lasse', ...patch,
+  turn: 'needs_you', group: 'own', coverage: { ok: false, group: 'mine' }, urgency: 0, important: false, sessionIds: [], working: false, nextRunAt: null, hasSchedule: false, owner: 'lara', ...patch,
 });
 const parent = task({ id: 'parent', title: 'claude-mcp-plugin-marketing-channel-research' });
 const board = (p: BoardTask): Board => ({
-  at: new Date(NOW).toISOString(), viewer: 'lasse',
+  at: new Date(NOW).toISOString(), viewer: 'lara',
   spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }],
   projects: [{ spaceId: 'main', id: 'acme', name: 'Acme', goal: null }],
   tasks: [p, task({ id: 'child', title: 'claude-channel-demand-check', parentId: 'parent' })],
@@ -44,7 +44,7 @@ describe('the task panel', () => {
     const { rerender } = render(panel(parent));
     for (let i = 0; i < 8; i++) {
       live.engram = i % 2 === 0 ? { id: 'parent' } : undefined;
-      const t = i % 3 === 0 ? { ...parent, group: 'asked' as const, waitingOn: { who: 'lasse', kind: 'question' as const, why: 'Go?' } } : { ...parent };
+      const t = i % 3 === 0 ? { ...parent, group: 'asked' as const, waitingOn: { who: 'lara', kind: 'question' as const, why: 'Go?' } } : { ...parent };
       rerender(panel(t));
       expect(screen.getAllByRole('heading', { name: 'Related' })).toHaveLength(1);
       expect(screen.getAllByRole('tree', { name: 'Related tasks' })).toHaveLength(1);
@@ -53,7 +53,7 @@ describe('the task panel', () => {
 
   describe('a closed task', () => {
     const closed = (patch: Partial<BoardTask>) => task({ id: 'c', status: 'invalidated', turn: null, group: undefined, closedAt: new Date(NOW).toISOString(), outcome: 'Not needed', delegate: 'atlas', checkpoint: 'after', ...patch });
-    const show = (t: BoardTask, onReopen = vi.fn(), viewer = 'lasse', onContinue = vi.fn(async () => true)) => {
+    const show = (t: BoardTask, onReopen = vi.fn(), viewer = 'lara', onContinue = vi.fn(async () => true)) => {
       render(
         <MemoryRouter><QueryClientProvider client={client}>
           <TaskPanel {...acts} task={t} board={{ ...board(parent), viewer, closed: [] }} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={onReopen} onContinue={onContinue} />
@@ -65,7 +65,7 @@ describe('the task panel', () => {
 
     it('keeps an input under its chat: Enter reopens with the message, ⌥Enter starts a follow-up', async () => {
       const onContinue = vi.fn(async () => true);
-      show(closed({ status: 'resolved' }), vi.fn(), 'lasse', onContinue);
+      show(closed({ status: 'resolved' }), vi.fn(), 'lara', onContinue);
       expect(input().getAttribute('placeholder')).toBe('Write to reopen it…');
       fireEvent.change(input(), { target: { value: 'one more fix' } });
       fireEvent.keyDown(input(), { key: 'Enter' });
@@ -79,7 +79,7 @@ describe('the task panel', () => {
 
     it('keeps the text when the cockpit refuses, and Shift+Enter is a new line', async () => {
       const onContinue = vi.fn(async () => false);
-      show(closed({ status: 'resolved' }), vi.fn(), 'lasse', onContinue);
+      show(closed({ status: 'resolved' }), vi.fn(), 'lara', onContinue);
       fireEvent.change(input(), { target: { value: 'keep me' } });
       fireEvent.keyDown(input(), { key: 'Enter', shiftKey: true });
       expect(onContinue).not.toHaveBeenCalled();
@@ -130,7 +130,7 @@ describe('the task panel', () => {
       const onOpenTask = vi.fn();
       render(
         <MemoryRouter><QueryClientProvider client={client}>
-          <TaskPanel {...acts} task={closed({ blocked: 'superseded', status: 'superseded', replacedBy: 'parent' })} board={{ ...board(parent), viewer: 'lasse', closed: [] }} now={NOW} sessions={[]} spaces={[]}
+          <TaskPanel {...acts} task={closed({ blocked: 'superseded', status: 'superseded', replacedBy: 'parent' })} board={{ ...board(parent), viewer: 'lara', closed: [] }} now={NOW} sessions={[]} spaces={[]}
             onClose={() => {}} onOpenTask={onOpenTask} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
         </QueryClientProvider></MemoryRouter>,
       );
@@ -147,7 +147,7 @@ describe('the task panel', () => {
       const showWith = (t: BoardTask, closedList: unknown[], onOpenTask = vi.fn()) => {
         render(
           <MemoryRouter><QueryClientProvider client={client}>
-            <TaskPanel {...acts} task={t} board={{ ...board(parent), viewer: 'lasse', closed: closedList as never }} now={NOW} sessions={[]} spaces={[]}
+            <TaskPanel {...acts} task={t} board={{ ...board(parent), viewer: 'lara', closed: closedList as never }} now={NOW} sessions={[]} spaces={[]}
               onClose={() => {}} onOpenTask={onOpenTask} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
           </QueryClientProvider></MemoryRouter>,
         );
@@ -175,7 +175,7 @@ describe('the task panel', () => {
     });
 
     it('under its session\'s chat: the input for the owner; for someone else\'s task or one being reopened, a note', () => {
-      const withSession = (patch: Partial<BoardTask>, viewer = 'lasse') => render(
+      const withSession = (patch: Partial<BoardTask>, viewer = 'lara') => render(
         <MemoryRouter><QueryClientProvider client={client}>
           <TaskPanel {...acts} task={closed({ status: 'resolved', sessionIds: ['s1'], ...patch })} board={{ ...board(parent), viewer, closed: [] }} now={NOW} spaces={[]}
             sessions={[{ id: 's1', spaceId: 'main', __projectId: 'acme', lastActivity: new Date(NOW).toISOString() } as never]}
@@ -238,7 +238,7 @@ describe('the task panel', () => {
 
     it('does not say a review held back is waiting on you', () => {
       const steps = { covered: true, open: [{ id: 'a', name: 'A', how: 'working' as const, who: 'atlas' }] };
-      const waitingOn = { who: 'lasse', kind: 'review', why: 'Review: done' };
+      const waitingOn = { who: 'lara', kind: 'review', why: 'Review: done' };
       show(task({ id: 'h', delegate: 'atlas', turn: 'agent_scheduled', group: 'steps', steps, waitingOn, heldReview: true }));
       expect(screen.queryByText(/a result to review/)).toBeNull();
       cleanup();
@@ -258,7 +258,7 @@ describe('the task panel on the task state model (v0.23)', () => {
   );
 
   it('shows another member\'s session as a tab named by its state and cockpit; the question is one short Waiting on line', () => {
-    show(task({ group: 'asked', delegate: 'atlas', waitingOn: { who: 'lasse', kind: 'question', why: 'Which address? · Which tone? · One job or several?' }, runs: [
+    show(task({ group: 'asked', delegate: 'atlas', waitingOn: { who: 'lara', kind: 'question', why: 'Which address? · Which tone? · One job or several?' }, runs: [
       { id: 'b', member: 'dominik', agent: 'motti', state: 'stale', lastActivityAt: new Date(NOW - 2 * 3_600_000).toISOString(), here: false },
     ] }));
     expect(screen.getByLabelText('Sessions on it').textContent).toBe("Motti · silent · Dominik's cockpit");
@@ -271,7 +271,7 @@ describe('the task panel on the task state model (v0.23)', () => {
     const session = (id: string, minutesAgo: number) => ({ id, spaceId: 'main', __projectId: 'bp-acme', state: 'ended', summary: id, createdAt: new Date(NOW - 3_600_000).toISOString(), lastActivity: new Date(NOW - minutesAgo * 60_000).toISOString(), readAt: null, resultAt: null, attention: null }) as never;
     render(
       <MemoryRouter><QueryClientProvider client={client}>
-        <TaskPanel {...acts} task={task({ group: 'asked', delegate: 'atlas', sessionIds: ['newer', 'asking'], waitingOn: { who: 'lasse', kind: 'question', why: 'Go?', session_id: 'asking' } })}
+        <TaskPanel {...acts} task={task({ group: 'asked', delegate: 'atlas', sessionIds: ['newer', 'asking'], waitingOn: { who: 'lara', kind: 'question', why: 'Go?', session_id: 'asking' } })}
           board={board(parent)} now={NOW} sessions={[session('newer', 1), session('asking', 30)]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
       </QueryClientProvider></MemoryRouter>,
     );
@@ -284,7 +284,7 @@ describe('the task panel on the task state model (v0.23)', () => {
     render(
       <MemoryRouter><QueryClientProvider client={client}>
         <TaskPanel {...acts} task={task({ turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', earlierRuns: [
-          { id: 'old', member: 'lasse', agent: 'atlas', startedAt: at, endedAt: at, endReason: 'finished', result: '4 mails need you', here: true },
+          { id: 'old', member: 'lara', agent: 'atlas', startedAt: at, endedAt: at, endReason: 'finished', result: '4 mails need you', here: true },
           { id: 'theirs', member: 'dominik', agent: 'motti', startedAt: at, endedAt: at, endReason: 'finished', result: null, here: false },
         ] })} board={board(parent)} now={NOW} sessions={[put]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
       </QueryClientProvider></MemoryRouter>,
@@ -310,7 +310,7 @@ describe('the task panel on the task state model (v0.23)', () => {
   it('shows that line on its own when the task has no state box, and not on a closed task', () => {
     const commands = [{ description: 'Run the tests', since: new Date(NOW - 12 * 60_000).toISOString() }];
     const line = 'A command is still running (Run the tests, 12 min); the session continues when it finishes.';
-    show(task({ turn: 'review', group: undefined, delegate: 'atlas', waitingOn: { who: 'lasse', kind: 'review', why: 'Review: done' }, commands }));
+    show(task({ turn: 'review', group: undefined, delegate: 'atlas', waitingOn: { who: 'lara', kind: 'review', why: 'Review: done' }, commands }));
     expect(screen.getByText(line)).toBeTruthy();
     cleanup();
     show(task({ group: 'own', commands }));
@@ -324,7 +324,7 @@ describe('the task panel on the task state model (v0.23)', () => {
     const onHandOver = vi.fn();
     const at = new Date(NOW + DAY_MS).toISOString();
     show(task({ turn: 'agent_scheduled', group: 'mission', delegate: 'atlas', goal: 'Orders sync both ways', nextRunAt: at, hasSchedule: true, schedule: { at, why: 'Check whether the supplier answered.', by_session: 's1' },
-      waitingOn: { who: 'lasse', kind: 'question', why: 'Which warehouse?', since: new Date(NOW - 60_000).toISOString() } }), { onHandOver });
+      waitingOn: { who: 'lara', kind: 'question', why: 'Which warehouse?', since: new Date(NOW - 60_000).toISOString() } }), { onHandOver });
     expect(screen.getByText('until the goal is reached')).toBeTruthy();
     const section = within(screen.getByRole('region', { name: 'Schedule' }));
     expect(screen.getByText(/^Wake-up tomorrow \d\d:\d\d$/)).toBeTruthy();

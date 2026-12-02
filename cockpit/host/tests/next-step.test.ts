@@ -38,7 +38,7 @@ describe('next triggers', () => {
   beforeAll(async () => { mod = await import('../src/application/next-step.js') })
 
   const facts = (patch: Partial<Parameters<NextStep['nextTriggers']>[0]> = {}) => ({
-    task: { status: 'active', properties: {} }, owner: 'lasse', sessionId: 'me', runStartedAt: RUN, jobs: [], nextRunAt: null, otherSession: false, steps: [], ...patch,
+    task: { status: 'active', properties: {} }, owner: 'lara', sessionId: 'me', runStartedAt: RUN, jobs: [], nextRunAt: null, otherSession: false, steps: [], ...patch,
   })
 
   it('finds none for an open task with nothing ahead', () => {
@@ -46,7 +46,7 @@ describe('next triggers', () => {
   })
 
   it('counts a wait on the user only from this run or a newer one', () => {
-    const wait = (since: string) => facts({ task: { status: 'active', properties: { waiting_on: { who: 'lasse', why: 'go?', since, session_id: 's' } } } })
+    const wait = (since: string) => facts({ task: { status: 'active', properties: { waiting_on: { who: 'lara', why: 'go?', since, session_id: 's' } } } })
     expect(mod.nextTriggers(wait('2026-11-19T09:00:00.000Z'))).toEqual(['wait'])
     expect(mod.nextTriggers(wait('2026-11-18T09:00:00.000Z'))).toEqual([])
   })
@@ -107,7 +107,7 @@ describe('next-step check', () => {
     const state = { watched: opts.watched ?? false, seenAt: '', working: false, now: new Date('2026-11-19T10:00:00Z') }
     const check = mod.createNextStepCheck({
       ledger, spaces: { resolve: () => (opts.space ?? { shared: false }) as never }, brain: () => brain,
-      owner: 'lasse', log: () => {},
+      owner: 'lara', log: () => {},
       endTurnTool: (id) => ledger.get(id)?.runtime === 'sdk' && (opts.tool ?? true),
       jobsOf: () => opts.jobs ?? [],
       ...(opts.scheduleFacts ? { scheduleFacts: () => opts.scheduleFacts! } : {}),
@@ -131,7 +131,7 @@ describe('next-step check', () => {
     expect(brain.posts).toEqual([])
     await check.turnEnded('w1-1')
     expect(delivered).toHaveLength(1)
-    expect(brain.posts[0]).toEqual({ path: '/task/t1/track', body: { waits: [{ id: 'w1-1', who: 'lasse', kind: 'stopped', why: mod.NO_NEXT_STEP, since: '2026-11-19T10:00:00.000Z', session_id: 'w1-1' }] } })
+    expect(brain.posts[0]).toEqual({ path: '/task/t1/track', body: { waits: [{ id: 'w1-1', who: 'lara', kind: 'stopped', why: mod.NO_NEXT_STEP, since: '2026-11-19T10:00:00.000Z', session_id: 'w1-1' }] } })
     expect(ledger.get('w1-1')!.attention).toMatchObject({ kind: 'question', reason: mod.NO_NEXT_STEP })
     expect(waited).toEqual(['w1-1'])
   })
@@ -186,7 +186,7 @@ describe('next-step check', () => {
     const { ledger, brain, check, delivered } = setup(tasks)
     ledger.recordSpawn('w1-3', null, 'bp-eml', 'claude', true, 't1')
     await check.turnEnded('w1-3')
-    tasks.t1.properties.waiting_on = { who: 'lasse', why: 'Send the follow-up?', since: '2026-11-19T09:30:00.000Z', session_id: 'w1-3' }
+    tasks.t1.properties.waiting_on = { who: 'lara', why: 'Send the follow-up?', since: '2026-11-19T09:30:00.000Z', session_id: 'w1-3' }
     await check.turnEnded('w1-3')
     expect(delivered).toHaveLength(1)
     expect(brain.posts).toEqual([])
@@ -198,7 +198,7 @@ describe('next-step check', () => {
     await check.turnEnded('w1-4')
     expect(delivered).toEqual([`w1-4: ${NEXT}`])
     await check.turnEnded('w1-4')
-    expect(brain.posts[0].body.waits).toEqual([expect.objectContaining({ who: 'lasse', why: mod.NO_NEXT_STEP })])
+    expect(brain.posts[0].body.waits).toEqual([expect.objectContaining({ who: 'lara', why: mod.NO_NEXT_STEP })])
   })
 
   it('never prompts a worker on a closed task', async () => {
@@ -240,7 +240,7 @@ describe('next-step check', () => {
     ledger.recordSpawn('j2-8', null, 'bp-eml', 'claude', true, 't1')
     ledger.setJobId('j2-8', 'job-1')
     ledger.setAttention('j2-8', { kind: 'question', reason: 'Send the follow-up?' })
-    tasks.t1.properties.waiting_on = { who: 'lasse', why: 'Send the follow-up?', since: '2026-11-19T09:30:00.000Z', session_id: 'j2-8' }
+    tasks.t1.properties.waiting_on = { who: 'lara', why: 'Send the follow-up?', since: '2026-11-19T09:30:00.000Z', session_id: 'j2-8' }
     await check.turnEnded('j2-8')
     expect(quiet).toEqual(['j1-8'])
   })
@@ -269,16 +269,16 @@ describe('next-step check', () => {
     // It comes back in this session: its own wake-up, a question to its main task, an ask for the owner, no repeating time.
     expect(await quietOf((id) => ({ schedule: { ...CRONS, at: AT, by_session: id }, waits: [own(id)] }))).toBe(false)
     expect(await quietOf((id) => ({ schedule: CRONS, waits: [own(id, { who: 'main task' })] }))).toBe(false)
-    expect(await quietOf((id) => ({ schedule: CRONS, waits: [own(id, { who: 'lasse', kind: 'review' })] }))).toBe(false)
+    expect(await quietOf((id) => ({ schedule: CRONS, waits: [own(id, { who: 'lara', kind: 'review' })] }))).toBe(false)
     expect(await quietOf((id) => ({ schedule: CRONS, waits: [own(id, { kind: 'review' })] }))).toBe(false)
     expect(await quietOf((id) => ({ schedule: { at: AT }, waits: [own(id)] }))).toBe(false)
     // Repeating times past their end bring no run; only a reminder is ahead.
-    expect(await quietOf((id) => ({ schedule: { ...CRONS, ends_at: '2026-11-18T00:00:00.000Z', at: AT, by: 'lasse' }, waits: [own(id)] }))).toBe(false)
+    expect(await quietOf((id) => ({ schedule: { ...CRONS, ends_at: '2026-11-18T00:00:00.000Z', at: AT, by: 'lara' }, waits: [own(id)] }))).toBe(false)
     // Nor do repeating times that wait for the user's OK, or a run that waits to start when nothing repeats.
     expect(await quietOf((id) => ({ schedule: { ...CRONS, at: AT, by_session: 'other' }, waits: [own(id)] }), { needsOk: true })).toBe(false)
     expect(await quietOf((id) => ({ schedule: { at: AT, by_session: 'other' }, waits: [own(id)] }), { waitingRunDueAt: '2026-11-19T09:45:00.000Z' })).toBe(false)
     // A wait on the owner that another session set keeps it, whatever its kind.
-    expect(await quietOf((id) => ({ schedule: CRONS, waits: [own(id), own('other', { who: 'lasse' })] }))).toBe(false)
+    expect(await quietOf((id) => ({ schedule: CRONS, waits: [own(id), own('other', { who: 'lara' })] }))).toBe(false)
   })
 
   it('counts a runnable step and not one whose dependency was dropped', async () => {

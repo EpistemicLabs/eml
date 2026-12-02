@@ -61,7 +61,7 @@ describe('workingNow', () => {
     const t = task({ runs: [
       { id: 'r1', member: 'dominik', agent: 'motti', state: 'running', lastActivityAt: null, here: false },
       { id: 'r2', member: 'dominik', agent: 'motti', state: 'idle', lastActivityAt: null, here: false },
-      { id: 'mine', member: 'lasse', agent: 'atlas', state: 'running', lastActivityAt: null, here: true },
+      { id: 'mine', member: 'lara', agent: 'atlas', state: 'running', lastActivityAt: null, here: true },
     ] });
     const rows = workingNow([], {}, board([t]), [space]);
     expect(rows).toHaveLength(1);

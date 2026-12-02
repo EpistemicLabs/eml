@@ -11,7 +11,7 @@ import { StepsReadStore } from '../src/steps-read-store.js'
 const NOW = Date.parse('2026-12-01T12:00:00Z')
 const at = (min: number) => new Date(NOW + min * 60_000).toISOString()
 const zoned = (t: string) => t.slice(11, 16)
-const handoff = (call: Partial<EndTurn>, min = -10) => ({ text: handoffBlock({ result: 'Half done.', ...call }, { owner: 'lasse', agent: 'atlas', members: [] }), at: at(min) })
+const handoff = (call: Partial<EndTurn>, min = -10) => ({ text: handoffBlock({ result: 'Half done.', ...call }, { owner: 'lara', agent: 'atlas', members: [] }), at: at(min) })
 const row = (id: string, parent: string | null, over: Partial<TreeRow> = {}): TreeRow => ({ id, title: id, status: 'active', parent_id: parent, updated_at: at(-10), latest_result: null, ...over })
 const below = (rows: TreeRow[], unrouted: UnroutedTurn[] = []) => stepTree(rows, unrouted, NOW)('main')
 
@@ -362,8 +362,8 @@ describe('the whole tree for a step', () => {
 describe('the hint on an ask', () => {
   const steps = below([row('s', 'main', { latest_result: handoff({ result: 'The links work.' }, -5) })])
   const items = (kind: string, since: string, askedAt: string | null = null) => inboxItems([{
-    id: 'main', space: 'x', title: 'Shop', waits: [{ id: 'm', who: 'lasse', kind: kind as never, why: 'Send it?', since }], newsSince: (t) => newsSince(steps, t), askedAt: () => askedAt,
-  }], 'lasse', [], NOW).live[0].news
+    id: 'main', space: 'x', title: 'Shop', waits: [{ id: 'm', who: 'lara', kind: kind as never, why: 'Send it?', since }], newsSince: (t) => newsSince(steps, t), askedAt: () => askedAt,
+  }], 'lara', [], NOW).live[0].news
   it('names the newest result since it was asked, for a question, a go and a step of theirs', () => {
     for (const kind of ['question', 'go', 'do']) expect(items(kind, at(-6))).toEqual({ taskId: 's', name: 's', text: 'The links work.', at: at(-5) })
     for (const kind of ['review', 'stopped']) expect(items(kind, at(-6))).toBeUndefined()
@@ -383,8 +383,8 @@ describe('the news of the steps', () => {
   it('counts from when the session that asked asked, not from the wait\'s id; a wait without a time has none', () => {
     const asked: string[] = []
     const of = (wait: object) => inboxItems([{
-      id: 'main', space: 'x', title: 'Shop', waits: [{ id: 'm', who: 'lasse', kind: 'question', why: '?', ...wait }], newsSince: (since) => { asked.push(since); return null }, askedAt: (id) => (id === 'sess' ? at(-1) : null),
-    }], 'lasse', [], NOW)
+      id: 'main', space: 'x', title: 'Shop', waits: [{ id: 'm', who: 'lara', kind: 'question', why: '?', ...wait }], newsSince: (since) => { asked.push(since); return null }, askedAt: (id) => (id === 'sess' ? at(-1) : null),
+    }], 'lara', [], NOW)
     of({ since: at(-6), session_id: 'sess' })
     of({})
     expect(asked).toEqual([at(-1)])

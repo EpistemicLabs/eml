@@ -1,6 +1,6 @@
 // What the task board shows besides its view: the folds on the Inbox and the task or session that
 // is open. The board unmounts when a desk is shown, so this lives outside it: coming back finds it
-// as it was left (Lasse 2026-11-23). Memory only; a reload starts fresh. Same module-store pattern
+// as it was left (2026-11-23). Memory only; a reload starts fresh. Same module-store pattern
 // as useTaskViewStore.
 import { useSyncExternalStore } from 'react';
 

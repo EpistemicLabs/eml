@@ -41,7 +41,7 @@ describe('cycles', () => {
       async put(path: string, body: Record<string, unknown>) { calls.push(`PUT ${path} ${JSON.stringify(body)}`); return {} },
     }
     const cycles = mod.createCycles({
-      spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brain, me: 'lasse',
+      spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brain, me: 'lara',
       timeZone: () => 'UTC', log: () => {}, now: () => new Date('2026-11-18T10:00:00Z'),
     })
     await cycles.ensure()
@@ -88,17 +88,17 @@ describe('cycles', () => {
   }
 
   const sharedCycles = (brain: ReturnType<typeof sharedBrain>, logs: string[] = [], shared: boolean | null = true) => mod.createCycles({
-    spaces: { list: () => [{ shared, name: 'Team' } as never] }, brain: () => brain, me: 'lasse',
+    spaces: { list: () => [{ shared, name: 'Team' } as never] }, brain: () => brain, me: 'lara',
     timeZone: () => 'UTC', log: (l) => logs.push(l), now: () => new Date('2026-11-18T10:00:00Z'),
   })
 
   it('in a shared space carries only the member\'s own open tasks, also when the other cockpit made the week, and closes the last once', async () => {
     const brain = sharedBrain({ 'cycle-2026-w46': 'active', 'cycle-2026-w47': 'active' }, [
-      { id: 'authored', status: 'active', subjects: ['cycle-2026-w46'], ingested_by: 'lasse' },
-      { id: 'assigned', status: 'planned', subjects: ['cycle-2026-w46', 'website'], ingested_by: 'dominik', properties: { assignee_ids: ['lasse'] } },
-      { id: 'theirs', status: 'active', subjects: ['cycle-2026-w46'], ingested_by: 'lasse', properties: { assignee_ids: ['dominik'] } },
+      { id: 'authored', status: 'active', subjects: ['cycle-2026-w46'], ingested_by: 'lara' },
+      { id: 'assigned', status: 'planned', subjects: ['cycle-2026-w46', 'website'], ingested_by: 'dominik', properties: { assignee_ids: ['lara'] } },
+      { id: 'theirs', status: 'active', subjects: ['cycle-2026-w46'], ingested_by: 'lara', properties: { assignee_ids: ['dominik'] } },
       { id: 'their-own', status: 'planned', subjects: ['cycle-2026-w46'], ingested_by: 'dominik' },
-      { id: 'carried', status: 'active', subjects: ['cycle-2026-w46', 'cycle-2026-w47'], ingested_by: 'lasse' },
+      { id: 'carried', status: 'active', subjects: ['cycle-2026-w46', 'cycle-2026-w47'], ingested_by: 'lara' },
     ])
     const cycles = sharedCycles(brain)
     await cycles.ensure()
@@ -120,7 +120,7 @@ describe('cycles', () => {
 
   it('in a shared space takes a week the other cockpit made at the same moment, without an error', async () => {
     const brain = sharedBrain({ 'cycle-2026-w46': 'active' }, [
-      { id: 'authored', status: 'active', subjects: ['cycle-2026-w46'], ingested_by: 'lasse' },
+      { id: 'authored', status: 'active', subjects: ['cycle-2026-w46'], ingested_by: 'lara' },
     ], { createFails: true })
     const logs: string[] = []
     await sharedCycles(brain, logs).ensure()
