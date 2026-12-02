@@ -657,6 +657,8 @@ async function main() {
     quiet: (sessionId) => {
       const entry = ledger.get(sessionId)
       if (!entry?.worker || entry.pinned || entry.deskMain) return
+      // The session its task's next run continues stays: put away, no run could reach it.
+      if (entry.jobId && jobRunner.continues(entry.jobId) === sessionId) return
       ledger.archive(sessionId)
     },
   })
