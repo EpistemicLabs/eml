@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 
 import { Button, Input, LINK } from '@/shared/view/ui';
+import { withLogin } from '@/utils/api';
 
 export type SignInAttempt = {
   id: string;
@@ -41,6 +42,7 @@ export default function AgentSignIn({
   disabled = false,
   onDone,
   wide = false,
+  login,
 }: {
   provider: 'claude' | 'codex';
   label?: string;
@@ -49,6 +51,8 @@ export default function AgentSignIn({
   onDone: () => void;
   /** The start button takes the full width (the first-run card). */
   wide?: boolean;
+  /** The login to sign in; without it the open space's. */
+  login?: string;
 }) {
   const base = `/api/providers/${provider}/sign-in`;
   const [attempt, setAttempt] = useState<SignInAttempt | null>(null);
@@ -65,17 +69,18 @@ export default function AgentSignIn({
   useEffect(() => {
     if (!attempt || attempt.state !== 'waiting') return;
     const timer = window.setInterval(() => {
-      call(`${base}/${attempt.id}`)
+      call(withLogin(`${base}/${attempt.id}`, login))
         .then((next) => { if (next.state !== 'waiting') setAttempt((now) => (now?.id === next.id && now.state === 'waiting' ? next : now)); })
         .catch(() => { /* the host is away for a moment; the next read tells */ });
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [attempt, base]);
+  }, [attempt, base, login]);
 
   useEffect(() => {
     if (attempt?.state !== 'done') return;
     // Every place that shows whether a provider is signed in (the host forgot its cached answer).
     void qc.invalidateQueries({ queryKey: ['agent-providers'] });
+    void qc.invalidateQueries({ queryKey: ['logins'] });
     doneRef.current();
   }, [attempt?.state, qc]);
 
@@ -91,11 +96,11 @@ export default function AgentSignIn({
     }
   };
 
-  const start = () => { setCode(''); setCopied(false); void run(() => call(base, post())); };
-  const submit = () => { if (attempt) void run(() => call(`${base}/${attempt.id}/code`, post({ code }))).then(() => setCode('')); };
+  const start = () => { setCode(''); setCopied(false); void run(() => call(withLogin(base, login), post())); };
+  const submit = () => { if (attempt) void run(() => call(withLogin(`${base}/${attempt.id}/code`, login), post({ code }))).then(() => setCode('')); };
   const cancel = () => {
     if (!attempt) return;
-    void fetch(`${base}/${attempt.id}`, { method: 'DELETE' }).catch(() => {});
+    void fetch(withLogin(`${base}/${attempt.id}`, login), { method: 'DELETE' }).catch(() => {});
     setAttempt(null);
     setCode('');
     setError(null);

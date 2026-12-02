@@ -48,8 +48,8 @@ function permissionModes(sandboxed: boolean): ReadonlyArray<{ value: QwenPermiss
 
 const text = (value: boolean | string | undefined) => (typeof value === 'string' ? value : '');
 
-function EndpointRows({ qwen }: { qwen: AgentProviderInfo }) {
-  const setSettings = useSetProviderSettings('qwen');
+function EndpointRows({ qwen, login }: { qwen: AgentProviderInfo; login?: string }) {
+  const setSettings = useSetProviderSettings('qwen', login);
   const savedBaseUrl = text(qwen.settings?.baseUrl);
   const savedModel = text(qwen.settings?.model);
   const keySet = qwen.settings?.apiKeySet === true;
@@ -135,8 +135,9 @@ function EndpointRows({ qwen }: { qwen: AgentProviderInfo }) {
   );
 }
 
-export default function QwenSettings({ qwen }: { qwen: AgentProviderInfo }) {
-  const setSettings = useSetProviderSettings('qwen');
+/** `login`: the login these settings act on; without it the open space's. */
+export default function QwenSettings({ qwen, login }: { qwen: AgentProviderInfo; login?: string }) {
+  const setSettings = useSetProviderSettings('qwen', login);
   const modes = permissionModes(qwen.settings?.sandboxed === true);
   const mode: QwenPermissionMode =
     modes.find((option) => option.value === qwen.settings?.permissionMode)?.value ?? 'auto';
@@ -158,7 +159,7 @@ export default function QwenSettings({ qwen }: { qwen: AgentProviderInfo }) {
         description={qwen.signedIn ? 'Sessions talk to this endpoint. Changes apply to sessions started from now on.' : 'Set the endpoint and model before the first session.'}
       >
         <SettingsCard divided>
-          <EndpointRows qwen={qwen} />
+          <EndpointRows qwen={qwen} login={login} />
         </SettingsCard>
       </SettingsSection>
 
