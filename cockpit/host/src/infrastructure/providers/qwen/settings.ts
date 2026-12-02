@@ -1,16 +1,21 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { AgentSettings } from '../../../domain/agent-provider.js'
-import { QWEN_API_KEY_FILE } from '../../../paths.js'
+import { HOME_LOGIN_ID, type SessionLogin } from '../../../domain/login.js'
+import { LOGINS_DIR, loginQwenApiKeyFile } from '../../../paths.js'
 import { readAgentSettings, writeAgentSettings } from '../../../provider-settings.js'
 import { platform } from '../../platform/index.js'
 
 /**
  * Qwen Code's settings (Settings › Models › Qwen Code): the model endpoint and
- * how much a session may do without asking. Base URL, model and permission
- * mode live in agents.json; the API key in its own owner-only file
- * (QWEN_API_KEY_FILE), never in agents.json, never back to the UI — `read`
- * only says whether one is set. Apply to sessions started from now on.
+ * how much a session may do without asking. The endpoint is a login's
+ * (domain/login.ts), its sign-in in effect: the home login keeps base URL and
+ * model in agents.json, where they were before logins, and its key in
+ * QWEN_API_KEY_FILE; another login keeps them in its own folder
+ * (<logins>/<id>/qwen-endpoint.json, qwen-api-key). The permission mode is the
+ * whole cockpit's, in agents.json. A key is in its own owner-only file, never
+ * in agents.json, never back to the UI — `read` only says whether one is set.
+ * Apply to sessions started from now on.
  *
  *   baseUrl, model   the OpenAI-compatible endpoint the sessions talk to:
  *                    OpenRouter, a vendor's API or a self-hosted server.
@@ -37,10 +42,13 @@ import { platform } from '../../platform/index.js'
 export const QWEN_PERMISSION_MODES = ['auto', 'ask', 'off'] as const
 export type QwenPermissionMode = (typeof QWEN_PERMISSION_MODES)[number]
 
-export interface QwenSettings {
-  permissionMode: QwenPermissionMode
+export interface QwenEndpoint {
   baseUrl: string
   model: string
+}
+
+export interface QwenSettings extends QwenEndpoint {
+  permissionMode: QwenPermissionMode
 }
 
 const MODE_KEY = 'qwenPermissionMode'
@@ -53,38 +61,73 @@ export const qwenSandboxed = (os: string = platform.os): boolean => os === 'darw
 const isMode = (value: unknown): value is QwenPermissionMode =>
   (QWEN_PERMISSION_MODES as readonly unknown[]).includes(value)
 
-export function readQwenSettings(): QwenSettings {
-  const stored = readAgentSettings()
+const loginId = (login?: SessionLogin) => login?.id ?? HOME_LOGIN_ID
+const endpointFile = (id: string) => path.join(LOGINS_DIR, id, 'qwen-endpoint.json')
+
+function readEndpoint(id: string, stored: Record<string, unknown>): QwenEndpoint {
+  let endpoint: Record<string, unknown> = { baseUrl: stored[BASE_URL_KEY], model: stored[MODEL_KEY] }
+  if (id !== HOME_LOGIN_ID) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(endpointFile(id), 'utf8')) as unknown
+      endpoint = parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : {}
+    } catch {
+      endpoint = {}
+    }
+  }
   return {
-    permissionMode: isMode(stored[MODE_KEY]) ? stored[MODE_KEY] : 'auto',
-    baseUrl: typeof stored[BASE_URL_KEY] === 'string' ? stored[BASE_URL_KEY] : '',
-    model: typeof stored[MODEL_KEY] === 'string' ? stored[MODEL_KEY] : '',
+    baseUrl: typeof endpoint.baseUrl === 'string' ? endpoint.baseUrl : '',
+    model: typeof endpoint.model === 'string' ? endpoint.model : '',
   }
 }
 
-/** The endpoint's API key, or null when none is set. */
-export function readQwenApiKey(): string | null {
+/** The settings as they stand for a login (absent: the home login). */
+export function readQwenSettings(login?: SessionLogin): QwenSettings {
+  const stored = readAgentSettings()
+  return {
+    permissionMode: isMode(stored[MODE_KEY]) ? stored[MODE_KEY] : 'auto',
+    ...readEndpoint(loginId(login), stored),
+  }
+}
+
+function writeEndpoint(patch: Partial<QwenEndpoint>, id: string): void {
+  if (id === HOME_LOGIN_ID) {
+    writeAgentSettings({
+      ...(patch.baseUrl !== undefined ? { [BASE_URL_KEY]: patch.baseUrl } : {}),
+      ...(patch.model !== undefined ? { [MODEL_KEY]: patch.model } : {}),
+    })
+    return
+  }
+  writeOwnerOnly(endpointFile(id), JSON.stringify({ ...readEndpoint(id, {}), ...patch }, null, 2) + '\n')
+}
+
+/** A login's endpoint key (absent: the home login's), or null when none is set. */
+export function readQwenApiKey(login?: SessionLogin): string | null {
   try {
-    return fs.readFileSync(QWEN_API_KEY_FILE, 'utf8').trim() || null
+    return fs.readFileSync(loginQwenApiKeyFile(loginId(login)), 'utf8').trim() || null
   } catch {
     return null
   }
 }
 
-function writeQwenApiKey(key: string): void {
+function writeQwenApiKey(key: string, id: string): void {
+  const file = loginQwenApiKeyFile(id)
   if (!key) {
-    fs.rmSync(QWEN_API_KEY_FILE, { force: true })
+    fs.rmSync(file, { force: true })
     return
   }
-  fs.mkdirSync(path.dirname(QWEN_API_KEY_FILE), { recursive: true, mode: 0o700 })
-  const tmp = `${QWEN_API_KEY_FILE}.tmp`
-  fs.writeFileSync(tmp, key + '\n', { mode: 0o600 })
-  fs.renameSync(tmp, QWEN_API_KEY_FILE)
-  fs.chmodSync(QWEN_API_KEY_FILE, 0o600)
+  writeOwnerOnly(file, key + '\n')
+}
+
+function writeOwnerOnly(file: string, text: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+  const tmp = `${file}.tmp`
+  fs.writeFileSync(tmp, text, { mode: 0o600 })
+  fs.renameSync(tmp, file)
+  fs.chmodSync(file, 0o600)
 }
 
 /** Whether sessions have an endpoint to talk to. */
-export function qwenEndpointSet(settings: QwenSettings = readQwenSettings()): boolean {
+export function qwenEndpointSet(settings: QwenEndpoint): boolean {
   return settings.baseUrl !== '' && settings.model !== ''
 }
 
@@ -98,9 +141,10 @@ function urlProblem(value: string): string | null {
 }
 
 export const qwenSettings: AgentSettings = {
-  read: () => ({ ...readQwenSettings(), apiKeySet: readQwenApiKey() !== null, sandboxed: qwenSandboxed() }),
-  write(patch) {
+  read: (login) => ({ ...readQwenSettings(login), apiKeySet: readQwenApiKey(login) !== null, sandboxed: qwenSandboxed() }),
+  write(patch, login) {
     const next: Record<string, unknown> = {}
+    const endpoint: Partial<QwenEndpoint> = {}
     let apiKey: string | undefined
     for (const [key, value] of Object.entries(patch)) {
       if (key === 'permissionMode') {
@@ -111,10 +155,10 @@ export const qwenSettings: AgentSettings = {
         const trimmed = value.trim()
         const problem = trimmed ? urlProblem(trimmed) : null
         if (problem) return problem
-        next[BASE_URL_KEY] = trimmed
+        endpoint.baseUrl = trimmed
       } else if (key === 'model') {
         if (typeof value !== 'string') return 'model must be a string'
-        next[MODEL_KEY] = value.trim()
+        endpoint.model = value.trim()
       } else if (key === 'apiKey') {
         // An empty string removes the key.
         if (typeof value !== 'string' || /\s/.test(value.trim())) return 'apiKey must be a string without spaces'
@@ -124,7 +168,8 @@ export const qwenSettings: AgentSettings = {
       }
     }
     if (Object.keys(next).length) writeAgentSettings(next)
-    if (apiKey !== undefined) writeQwenApiKey(apiKey)
+    if (Object.keys(endpoint).length) writeEndpoint(endpoint, loginId(login))
+    if (apiKey !== undefined) writeQwenApiKey(apiKey, loginId(login))
     return null
   },
 }

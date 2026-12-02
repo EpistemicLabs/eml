@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
-import type { AgentSignIn, SignInAttempt } from '../../../domain/agent-provider.js'
-import { CODEX_CONFIG_DIR } from '../../../paths.js'
+import type { AgentSignIn, LoginTarget, SignInAttempt } from '../../../domain/agent-provider.js'
+import { folderFor } from '../../../domain/login.js'
 import { AppServerClient, type AppServerProcess } from './app-server-client.js'
 import { codexRuntime } from './runtime.js'
 
@@ -13,9 +13,10 @@ import { codexRuntime } from './runtime.js'
  * verification URL and a one-time code the user enters on that page; it signs
  * in by itself once the user has, and says so with `account/login/completed`.
  *
- * Each runs its own app-server process in the Codex home every session uses
- * (CODEX_CONFIG_DIR), with an environment of its own: no session, so none of a
- * session's variables. As in codex-cli 0.172.0 (the stable protocol surface).
+ * Each runs its own app-server process in the Codex home of one login (its
+ * codex folder, domain/login.ts), with an environment of its own: no session,
+ * so none of a session's variables. As in codex-cli 0.172.0 (the stable
+ * protocol surface).
  */
 
 // The messages used here, in the shape the CLI generates them (`codex app-server generate-ts`).
@@ -36,16 +37,18 @@ export interface CodexAccount {
 }
 
 export type SpawnAccountServer = () => AppServerProcess
+/** An account server in the given Codex home. */
+export type SpawnAccountServerIn = (codexHome: string) => AppServerProcess
 
 const CLIENT = { name: 'eml_cockpit', title: 'EML Cockpit', version: '1' }
 // About as long as OpenAI keeps a device code good.
 const ATTEMPT_TTL_MS = 15 * 60_000
 const READ_TIMEOUT_MS = 15_000
 
-export const spawnAccountServer: SpawnAccountServer = () => spawn(codexRuntime.bin, ['app-server'], {
-  cwd: CODEX_CONFIG_DIR,
+export const spawnAccountServer: SpawnAccountServerIn = (codexHome) => spawn(codexRuntime.bin, ['app-server'], {
+  cwd: codexHome,
   env: {
-    CODEX_HOME: CODEX_CONFIG_DIR,
+    CODEX_HOME: codexHome,
     PATH: [codexRuntime.binDir, process.env.PATH].filter(Boolean).join(path.delimiter),
     ...(process.env.HOME ? { HOME: process.env.HOME } : {}),
     // Reaching OpenAI from behind a proxy.
@@ -69,7 +72,7 @@ export async function openAccountServer(spawnServer: SpawnAccountServer): Promis
 }
 
 /** What Codex says of its sign-in, from a process of its own. */
-export async function readCodexAccount(spawnServer: SpawnAccountServer = spawnAccountServer, timeoutMs = READ_TIMEOUT_MS): Promise<CodexAccount> {
+export async function readCodexAccount(spawnServer: SpawnAccountServer, timeoutMs = READ_TIMEOUT_MS): Promise<CodexAccount> {
   const client = await openAccountServer(spawnServer)
   let timer: NodeJS.Timeout | undefined
   try {
@@ -98,9 +101,9 @@ interface Running {
 }
 
 export interface CodexSignInDeps {
-  /** A login was stored: cached answers about it are stale. */
-  signedIn(): void
-  spawn?: SpawnAccountServer
+  /** A sign-in was stored in this Codex home: cached answers about it are stale. */
+  signedIn(codexHome: string): void
+  spawn?: SpawnAccountServerIn
   attemptTtlMs?: number
 }
 
@@ -110,11 +113,14 @@ export class CodexSignIn implements AgentSignIn {
 
   constructor(private deps: CodexSignInDeps) {}
 
-  /** One Codex home serves every space: the space does not matter here. */
-  async start(): Promise<SignInAttempt> {
+  /** Into the Codex home the target's sessions use; one sign-in at a time, whichever login it is for. */
+  async start(target: LoginTarget): Promise<SignInAttempt> {
+    const codexHome = folderFor(target, 'codex')
+    if (!codexHome) throw new Error('This agent has no Codex folder of its own, so Codex cannot sign in for it.')
     if (this.current) await this.cancel(this.current.attempt.id)
     this.finished = null
-    const client = await openAccountServer(this.deps.spawn ?? spawnAccountServer)
+    const spawnIn = this.deps.spawn ?? spawnAccountServer
+    const client = await openAccountServer(() => spawnIn(codexHome))
     let started: LoginAccountResponse
     try {
       started = await client.request('account/login/start', { type: 'chatgptDeviceCode' }) as LoginAccountResponse
@@ -140,7 +146,7 @@ export class CodexSignIn implements AgentSignIn {
       if (done?.loginId !== null && done?.loginId !== running.loginId) return
       if (done.success) {
         attempt.state = 'done'
-        this.deps.signedIn()
+        this.deps.signedIn(codexHome)
       } else {
         attempt.state = 'failed'
         attempt.error = done.error || 'Codex did not finish the sign-in.'

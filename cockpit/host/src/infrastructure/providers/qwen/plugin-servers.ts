@@ -11,7 +11,7 @@ export type QwenServerEntry =
 export const QWEN_OWN_SERVERS = ['eml_brain', COCKPIT_MCP_SERVER] as const
 
 /**
- * The spaces' plugin servers (application/space-plugins.ts) for Qwen Code. One Qwen home serves every space, so each
+ * The spaces' plugin servers (application/space-plugins.ts) for Qwen Code. A Qwen home (one per login) serves every space, so each
  * server is written once into settings.json, and a session names the ones it may start with
  * `--allowed-mcp-server-names`: no value ever goes on a command line. A server name that two spaces fill differently
  * (another sign-in) gets a second entry, `<name>_2`, and so does one named like a server of the cockpit's own.

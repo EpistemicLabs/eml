@@ -3,7 +3,7 @@ import { COCKPIT_MCP_SERVER } from '../shared.js'
 import { tomlString, type TomlTable } from './toml.js'
 
 /**
- * The spaces' plugin servers (application/space-plugins.ts) for Codex. One Codex home serves every
+ * The spaces' plugin servers (application/space-plugins.ts) for Codex. A Codex home (one per login) serves every
  * space, so each server is written once into config.toml, switched off (`enabled = false`), and a
  * session switches on its own space's with `--config mcp_servers.<name>.enabled=true`: no value
  * ever goes on a command line. A server name that two spaces fill differently (another connection)
