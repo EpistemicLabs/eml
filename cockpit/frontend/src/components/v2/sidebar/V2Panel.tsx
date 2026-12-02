@@ -132,7 +132,7 @@ function DeskRow({ desk, index, desks }: { desk: DeskState; index: number; desks
             </button>
             <button type="button" onClick={() => desks.openDesk(desk)} onDoubleClick={() => desks.startEditing(desk.id, desk.name)}
               title={`${desk.name}${space ? ` · ${space.name}` : ''}${key ? ` (${key})` : ''}${label ? ` · ${label}` : ''} · double-click to rename, drag to reorder, drop a pane title here to move the pane`}
-              className={cn('flex h-full min-w-0 flex-1 items-center gap-2 rounded-md', FOCUS)}>
+              className={cn('flex h-full min-w-0 flex-1 items-center gap-2 rounded-md text-left', FOCUS)}>
               <span className={V2_LABEL}>{desk.name}</span>
               {space && <span className={cn(V2_TAG, 'group-hover:hidden group-focus-within:hidden')}>{space.name}</span>}
             </button>

@@ -39,7 +39,7 @@ export default function PreferencesTab({
             label="Theme"
             description={lightOnly ? 'The new interface is light only for now' : 'Match your system, or pick light or dark'}
           >
-            <fieldset disabled={lightOnly} className="contents">
+            <fieldset disabled={lightOnly} className={lightOnly ? 'opacity-60' : 'contents'}>
               <ThemeModeSelector ariaLabel="Theme" />
             </fieldset>
           </SettingsRow>

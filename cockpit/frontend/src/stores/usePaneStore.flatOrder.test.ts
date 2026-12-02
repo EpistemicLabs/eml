@@ -40,6 +40,12 @@ describe('the flat desk order', () => {
     expect(ordered()).toEqual([first.name, 'B1', 'A2']);
   });
 
+  it('leaves out desks of a space the cockpit no longer knows, as the old sidebar does', async () => {
+    const { store, ordered } = await setup(true);
+    store.createDesk({ name: 'Gone', spaceId: 'deleted-space' });
+    expect(ordered()).not.toContain('Gone');
+  });
+
   it('keeps today\'s order, grouped by space, while it is off', async () => {
     const { store, first, b1, ordered } = await setup(false);
     store.moveDeskFlat(b1, first.id, 'after');

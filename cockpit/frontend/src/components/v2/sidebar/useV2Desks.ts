@@ -9,7 +9,8 @@ import { useDeskNav } from '@/components/sidebar/nav/useDeskNav';
 import { useAllSessions } from '@/components/sidebar/useAllSessions';
 import * as paneStore from '@/stores/usePaneStore';
 import type { DeskState, PaneState } from '@/stores/usePaneStore';
-import { paneSpaceKey, type SpaceInfo } from '@/stores/useSpaceStore';
+import { flatDesks } from '@/components/top-bar/shortcuts';
+import { paneSpaceKey, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
 import { setTopView } from '@/stores/useTopViewStore';
 import { isUnseenDone, useTurnStore } from '@/stores/useTurnStateStore';
 
@@ -40,7 +41,10 @@ export function deskKey(index: number, mod: string): string | null {
 
 export function useV2Desks({ shortcuts = false }: { shortcuts?: boolean } = {}) {
   const nav = useDeskNav();
-  const desks = paneStore.useDesks();
+  const allDesks = paneStore.useDesks();
+  const spaceList = useSpaces();
+  // As in the old sidebar and ⌘K, only desks of a space the cockpit knows (flatDesks).
+  const desks = useMemo(() => flatDesks(allDesks, spaceList), [allDesks, spaceList]);
   const turns = useTurnStore();
   const { sessions } = useAllSessions(true);
   const byId = useMemo(() => new Map((sessions ?? []).map((s) => [s.id, s])), [sessions]);
@@ -48,7 +52,7 @@ export function useV2Desks({ shortcuts = false }: { shortcuts?: boolean } = {}) 
   // Spaces by their pane key, for a desk's space tag and for new desks.
   const spaces: SpaceInfo[] = nav.sections.flatMap((s) => (s.space ? [s.space] : []));
   const spaceOf = (desk: DeskState): SpaceInfo | undefined => spaces.find((space) => paneSpaceKey(space) === desk.spaceId);
-  const siblingsOf = (desk: DeskState): number => desks.filter((d) => d.spaceId === desk.spaceId).length;
+  const siblingsOf = (desk: DeskState): number => allDesks.filter((d) => d.spaceId === desk.spaceId).length;
 
   // Only chat sessions sit under a desk (decision slice-1-build-choices).
   const sessionsOf = (desk: DeskState): DeskSession[] => desk.panes
@@ -99,7 +103,7 @@ export function useV2Desks({ shortcuts = false }: { shortcuts?: boolean } = {}) 
   /** A new desk in this space, named and then renamed in place (as the old sidebar). */
   const createDesk = (space: SpaceInfo | null) => {
     const key = space ? paneSpaceKey(space) : null;
-    const section = nav.sections.find((s) => s.key === key) ?? { space, key, desks: desks.filter((d) => d.spaceId === key) };
+    const section = nav.sections.find((s) => s.key === key) ?? { space, key, desks: allDesks.filter((d) => d.spaceId === key) };
     nav.createDesk(section);
   };
 

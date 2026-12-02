@@ -39,8 +39,10 @@ export function V2Rail({ desks, onOpen, onNewTask, onShowSettings }: {
         const label = item.markerLabel ? `${item.label} · ${item.markerLabel}` : item.label;
         return (
           <button key={item.key} type="button" onClick={item.onSelect} aria-current={item.current ? 'page' : undefined} aria-label={label} title={label} className={CELL}>
-            <item.icon aria-hidden className="size-4" />
-            <BadgeMarker marker={item.marker} label={null} showCount />
+            <span className="relative">
+              <item.icon aria-hidden className="size-4" />
+              <BadgeMarker marker={item.marker} label={null} showCount />
+            </span>
           </button>
         );
       })}
