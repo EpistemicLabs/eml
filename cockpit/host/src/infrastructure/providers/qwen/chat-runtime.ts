@@ -12,6 +12,7 @@ import type { SessionRef } from '../../../domain/agent-provider.js'
 import { findChat, readChatRecords } from './chats.js'
 import { qwenRuntime } from './runtime.js'
 import { readQwenSettings, type QwenPermissionMode } from './settings.js'
+import { serverArgsOf } from './plugin-servers.js'
 
 /**
  * Qwen Code through its TypeScript SDK (@qwen-code/sdk) as a SessionRuntime: the SDK's
@@ -461,11 +462,13 @@ export interface QwenChatHost {
 }
 
 /** The CLI's arguments for a session in the chat. */
-export function cliArgs(request: Pick<SessionRuntimeStart, 'sessionId' | 'resume' | 'conversationId' | 'model'>, mode: PermissionMode, sandbox: string[]): string[] {
+export function cliArgs(request: Pick<SessionRuntimeStart, 'sessionId' | 'resume' | 'conversationId' | 'model'> & { launch?: Pick<SessionRuntimeStart['launch'], 'args'> }, mode: PermissionMode, sandbox: string[]): string[] {
   return [
     qwenRuntime.bin,
     '--input-format', 'stream-json', '--output-format', 'stream-json', '--channel=SDK',
     '--include-partial-messages',
+    // The servers launch() allowed the session: its space's, never another's.
+    ...serverArgsOf(request.launch?.args ?? []),
     '--approval-mode', mode,
     ...sandbox,
     ...(request.model ? ['--model', request.model] : []),
