@@ -1,0 +1,55 @@
+import { describe, it, expect } from 'vitest'
+import { HOME_LOGIN_ID, LOGIN_ID, LOGIN_LABEL_MAX, folderFor, loginIdFor, removalProblem, resolveSpaceLogin, resumeProblem, validLoginLabel, type SessionLogin } from '../src/domain/login.js'
+
+const login = (id: string): SessionLogin => ({ id, label: id, configDirs: { claude: `/${id}/claude`, codex: `/${id}/codex`, qwen: `/${id}/qwen` } })
+const home = login(HOME_LOGIN_ID)
+const work = login('work')
+
+describe('logins', () => {
+  it('a runtime of its own wins over the login, and names no folder for a CLI it does not run with', () => {
+    expect(folderFor({ login: work }, 'codex')).toBe('/work/codex')
+    expect(folderFor({ login: work, runtime: null }, 'claude')).toBe('/work/claude')
+    expect(folderFor({ login: work, runtime: { configDirs: { claude: '/agent/claude' } } }, 'claude')).toBe('/agent/claude')
+    expect(folderFor({ login: work, runtime: { configDirs: { claude: '/agent/claude' } } }, 'qwen')).toBeNull()
+  })
+
+  it('takes a trimmed label that is there, short enough and not taken in any case', () => {
+    expect(validLoginLabel('  Work ', [])).toEqual({ label: 'Work' })
+    expect(validLoginLabel('', [])).toHaveProperty('error')
+    expect(validLoginLabel('   ', [])).toHaveProperty('error')
+    expect(validLoginLabel(42, [])).toHaveProperty('error')
+    expect(validLoginLabel('x'.repeat(LOGIN_LABEL_MAX + 1), [])).toHaveProperty('error')
+    expect(validLoginLabel('x'.repeat(LOGIN_LABEL_MAX), [])).toEqual({ label: 'x'.repeat(LOGIN_LABEL_MAX) })
+    expect(validLoginLabel('work', ['Work'])).toEqual({ error: 'There is already a login named "work".' })
+  })
+
+  it('makes an id from the label that fits the id rule, is unique and is never the home login', () => {
+    expect(loginIdFor('Private Mail', [])).toBe('private-mail')
+    expect(loginIdFor('Café Ünïcode', [])).toBe('cafe-unicode')
+    expect(loginIdFor('Work', ['work', 'work-2'])).toBe('work-3')
+    expect(loginIdFor('Home', [HOME_LOGIN_ID])).toBe('home-2')
+    expect(loginIdFor('!!!', [])).toBe('login')
+    for (const id of [loginIdFor('x'.repeat(60), []), loginIdFor('—', [])]) expect(id).toMatch(LOGIN_ID)
+  })
+
+  it("resolves a space's login: the one it names, else the default, and never another when it is gone", () => {
+    expect(resolveSpaceLogin('work', [home, work], HOME_LOGIN_ID)).toEqual({ login: work })
+    expect(resolveSpaceLogin(undefined, [home, work], 'work')).toEqual({ login: work })
+    expect(resolveSpaceLogin('gone', [home, work], HOME_LOGIN_ID)).toEqual({ problem: expect.stringContaining('"gone" is gone') })
+    expect(resolveSpaceLogin(undefined, [home], 'gone')).toHaveProperty('problem')
+  })
+
+  it("refuses to remove the home login, the default and a login spaces use", () => {
+    expect(removalProblem(HOME_LOGIN_ID, 'work', [])).toMatch(/home login/)
+    expect(removalProblem('work', 'work', [])).toMatch(/default/)
+    expect(removalProblem('work', HOME_LOGIN_ID, ['Shop', 'Team'])).toMatch(/Shop, Team/)
+    expect(removalProblem('work', HOME_LOGIN_ID, [])).toBeNull()
+  })
+
+  it('resumes a session on the login it started on only; one from before logins started on the home login', () => {
+    expect(resumeProblem('work', 'work')).toBeNull()
+    expect(resumeProblem(null, HOME_LOGIN_ID)).toBeNull()
+    expect(resumeProblem(null, 'work')).toMatch(/another login/)
+    expect(resumeProblem('work', HOME_LOGIN_ID)).toMatch(/another login/)
+  })
+})

@@ -48,7 +48,10 @@ import { getFreePort } from './ports.js'
 import { TurnTracker, type TurnEvent } from './turn-state.js'
 import { TimeTracker } from './time-tracking.js'
 import { brainForLocalToken } from './brain-info.js'
-import { BrainSpaces, openBrainSpace, sessionSpaceOf, type BrainSpace } from './brain-space.js'
+import { BrainSpaces, openBrainSpace, sessionSpaceOf, spaceLoginOf, type BrainSpace } from './brain-space.js'
+import { createLogins } from './application/logins.js'
+import { brainSpaceLogins, configLoginRepository, diskLoginFolders } from './infrastructure/login-store.js'
+import { folderFor } from './domain/login.js'
 import { HOOKS_PATH, MCP_PATH, boundAgent, createBrainMcpHandler, sessionClient } from './brain-mcp.js'
 import { COCKPIT_MCP_PATH, COCKPIT_MCP_SERVER, createCockpitMcpHandler, notServed } from './cockpit-mcp.js'
 import type { RecordEndTurnDeps } from './application/record-end-turn.js'
@@ -265,11 +268,26 @@ async function main() {
   const cockpitMcpUrl = `http://127.0.0.1:${hostPort}${COCKPIT_MCP_PATH}`
   const hooksUrl = `http://127.0.0.1:${hostPort}${HOOKS_PATH}`
 
-  // Each agent CLI writes the files its sessions share across spaces (for
-  // Claude Code: the turn-hook config, the skills, .claude.json; for Codex:
-  // config.toml and hooks.json). A space's own files follow below.
+  // The home's logins (application/logins.ts): the home login on the home's own folders and the ones the user
+  // added. The spaces they are picked by open below.
+  let openSpaces: BrainSpaces | null = null
+  const logins = createLogins({
+    repository: configLoginRepository,
+    folders: diskLoginFolders,
+    spaces: brainSpaceLogins(() => {
+      if (!openSpaces) throw new Error('the spaces are not open yet')
+      return openSpaces
+    }),
+    providers: () => providers.all(),
+  })
+  const loginCatalog = await logins.catalog()
+
+  // Each agent CLI writes the files its sessions share across spaces into
+  // every login's folder (for Claude Code: the turn-hook config, the skills,
+  // .claude.json; for Codex: config.toml and hooks.json). A space's own files
+  // follow below.
   for (const provider of providers.all()) {
-    provider.prepare({ hookUrl, hookToken, mcpUrl, cockpitMcpUrl, writableDirs: [SPAWN_INBOX_DIR, TASKS_DIR] })
+    provider.prepare({ hookUrl, hookToken, mcpUrl, cockpitMcpUrl, writableDirs: [SPAWN_INBOX_DIR, TASKS_DIR] }, loginCatalog.logins)
   }
   log('isolation files written (CLAUDE_CONFIG_DIR, CODEX_HOME, QWEN_HOME)')
 
@@ -328,6 +346,7 @@ async function main() {
     return files
   }
   const main = openBrainSpace({
+    login: spaceLoginOf(config?.mainLogin, loginCatalog.logins, loginCatalog.defaultId),
     id: row?.id ?? 'main',
     name: config?.mainName ?? 'Main',
     agent: config?.agent ?? null,
@@ -343,10 +362,12 @@ async function main() {
     plugins: pluginFiles(row?.id ?? 'main'),
   })
   const spaces = new BrainSpaces(main, config?.spaceOrder)
+  openSpaces = spaces
   for (const extra of config?.spaces ?? []) {
     const extraRow = brainForLocalToken(extra.token)
     if (!extraRow) { log('space: a configured token matches no brain — skipped'); continue }
     spaces.add(openBrainSpace({
+      login: spaceLoginOf(extra.login, loginCatalog.logins, loginCatalog.defaultId),
       id: extraRow.id, name: extra.name ?? extraRow.name, agent: extra.agent ?? null, upgrade: upgradeStateOf(extraRow.id, extra.agent), main: false, color: extra.color,
       url: server.baseUrl, token: extra.token, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, mcpUrl, hooksUrl, ownRuntime: agents.expectsRuntime(extra.agent),
       plugins: pluginFiles(extraRow.id),
@@ -354,6 +375,12 @@ async function main() {
     const runtime = spaces.get(extraRow.id)?.runtime
     const problem = runtime?.problem('claude')
     if (runtime) log(`space ${extra.name ?? extraRow.name}: runtime of ${runtime.id}${problem ? ` — ${problem}` : ''}`)
+  }
+  for (const space of spaces.list()) if (space.loginProblem && !space.runtime) log(`space ${space.name}: ${space.loginProblem}`)
+  // A new session records the login its space runs on: it resumes on that one only (domain/login.ts resumeProblem).
+  ledger.loginAt = (spaceId) => {
+    const space = spaces.resolve(spaceId)
+    return space.runtime ? null : space.login.id
   }
   // Codex reads one config for every space: each space's plugin servers are written there, off,
   // and its sessions switch on their own (codex/plugin-servers.ts).
@@ -1187,7 +1214,7 @@ async function main() {
   turns.on('turn', (event: TurnEvent) => { void time.turn(event) })
 
   // Brain hygiene: the open space's banner offers a session (brain-hygiene.ts).
-  const hygiene = new BrainHygiene({ spawns, log, isReady: () => providers.default().auth.signedIn() })
+  const hygiene = new BrainHygiene({ spawns, log, isReady: () => providers.default().auth.signedIn(main.login) })
 
   // Synced run records: one per session on a task, written when something happens in it (application/run-records.ts).
   runRecords = createRunRecords({
@@ -1387,10 +1414,6 @@ async function main() {
     scheduled: hasSchedule,
   })
   // The brief of a split the user starts: one short model call under the session's space (application/split-brief.ts).
-  const claudeConfigOf = (spaceId: string | null) => {
-    const space = spaces.resolve(spaceId)
-    return space.runtime ? space.runtime.configDirs.claude ?? null : CONFIG_DIR
-  }
   // The space's open tasks, for splitting onto one instead of making another.
   const openTasksOf = async (space: BrainSpace) => {
     const brain = taskBrain(space)
@@ -1428,7 +1451,7 @@ async function main() {
       }
     },
     complete: async (sessionId, prompt) => {
-      const configDir = claudeConfigOf(ledger.get(sessionId)?.spaceId ?? null)
+      const configDir = folderFor(spaces.resolve(ledger.get(sessionId)?.spaceId ?? null), 'claude')
       if (!configDir) throw new Error('this space has no Claude Code sign-in')
       return claudeOneShot(configDir, prompt)
     },
@@ -1532,7 +1555,7 @@ async function main() {
   })
 
   const hostDeps: HostDeps =
-    { spaces, bridge, chat, turns, time, providers, reportedModels, memoryUnavailable: memory.unavailable, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) }, createTask, timeZone: () => userTimeZone(), cycles,
+    { spaces, bridge, chat, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) }, createTask, timeZone: () => userTimeZone(), cycles,
       taskLease: taskLease.spawn, spawnOperations, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask, migration: taskStateMigration },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),
@@ -1618,7 +1641,7 @@ async function main() {
   log(`host: v${ABOUT.version}`)
 
   if (brain.onboarding === 'pending') {
-    startOnboarding({ projects: main.registry, spawns, isClaudeReady: () => providers.get('claude')?.auth.signedIn() ?? Promise.resolve(false) })
+    startOnboarding({ projects: main.registry, spawns, isClaudeReady: () => providers.get('claude')?.auth.signedIn(main.login) ?? Promise.resolve(false) })
     log('first run: getting-started session opens once Claude Code is signed in')
   }
 
