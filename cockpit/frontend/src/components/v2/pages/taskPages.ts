@@ -1,6 +1,6 @@
-// Tasks and Inbox in the new interface: both are today's task board (useTaskViewStore). Tasks shows
-// Now or Plan and takes over the former Agents page (decision navigation-with-missions); Inbox is
-// its own page. Tasks returns to whichever of Now and Plan was shown last.
+// Tasks and Inbox in the new interface: both live on today's task board (useTaskViewStore). Tasks is
+// the new Tasks page, drawn in place of Now and Plan (either view shows it), and takes over the former
+// Agents page (decision navigation-with-missions); Inbox is its own page.
 import { openTaskView } from '@/components/top-bar/useCockpitShortcuts';
 import { getTaskView, type TaskView } from '@/stores/useTaskViewStore';
 
