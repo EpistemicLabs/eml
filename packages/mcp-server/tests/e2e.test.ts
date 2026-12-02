@@ -482,9 +482,9 @@ describe('eml-mcp-server E2E (built server + MCP client via stdio)', () => {
       expect(textOf(r)).toContain('EML API error')
     })
 
-    it('a removed REST route answers 410 with the upgrade hint (old clients)', async () => {
+    it('a removed REST route is gone (404)', async () => {
       await expect(httpPost(port, '/context', { type: 'note', content: 'x', scope: 'global' }, prov.tokenPlaintext))
-        .rejects.toThrow(/410.*upgrade @engramprotocol\/mcp-server/)
+        .rejects.toThrow(/404/)
     })
   })
 

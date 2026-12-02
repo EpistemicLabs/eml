@@ -91,7 +91,6 @@ import {
   BOOT_PARTS,
   type BootPart,
   ENGRAM_TYPES,
-  UPGRADE_HINT,
   splitFields,
   unknownFieldsError,
   readObject,
@@ -356,22 +355,6 @@ function parseQuery(url: string | undefined): Query {
 // Routing is a control-row lookup → ConnectionPool (see middleware/routing.ts).
 // The whole authenticated request flow runs through handleAuthenticated().
 
-// v0.7: response helper that supports custom headers (for deprecation headers).
-function respond(
-  res: ServerResponse,
-  status: number,
-  data: unknown,
-  extraHeaders: Record<string, string> = {},
-): void {
-  const body = JSON.stringify(data)
-  res.writeHead(status, {
-    'Content-Type': 'application/json',
-    'Content-Length': Buffer.byteLength(body),
-    ...extraHeaders,
-  })
-  res.end(body)
-}
-
 // v0.7: strict query-param whitelists. Unknown keys → 400 (fail loud).
 // Separate constants because the endpoints allow different param sets.
 // v0.8 C7: domain, source_id, source_type removed from the whitelist — the columns
@@ -384,7 +367,7 @@ const BINDINGS = ['task', 'standing']
 
 const ALLOWED_LIST_PARAMS = new Set([
   'type', 'scope', 'title',
-  'status', 'significance',
+  'status',
   'search', 'order_by', 'limit', 'offset', 'has_relations',
   'assignee', // v0.11 team-brains: filter tasks by assignee handle (agent or user)
   'tag',      // v0.12: filter engrams by registered tag id
@@ -402,7 +385,7 @@ const ALLOWED_LIST_PARAMS = new Set([
 ])
 
 const ALLOWED_PROJECT_ENGRAMS_PARAMS = new Set([
-  'type', 'status', 'significance',
+  'type', 'status',
   'title', 'order_by', 'limit', 'offset', 'has_relations',
   'assignee', // v0.11 team-brains
   'tag',      // v0.12: filter engrams by registered tag id
@@ -439,25 +422,9 @@ function rejectUnknownParams(
   return false
 }
 
-/** v0.19: routes an older client still calls — answered with the upgrade hint. */
-function removedRoute(url: string, method: string | undefined): boolean {
-  if (method === 'POST' && (url === '/store' || url === '/context' || /^\/task\/[^/]+\/entry$/.test(url))) return true
-  if (method === 'POST' && (url === '/project' || url === '/tag' || url === '/subject' || url === '/entity')) return true
-  if (method === 'PUT' && /^\/(project|subject|entity)\/[^/]+$/.test(url)) return true
-  return false
-}
-
-/** v0.20: users and agents are objects — their own write routes are gone (decision write-command-set). */
-function removedInV020(url: string, method: string | undefined): 'user' | 'agent' | null {
-  const m = /^\/(user|agent)(?:\/[^/]+)?$/.exec(url)
-  if (!m) return null
-  const own = method === 'POST' ? url === `/${m[1]}` : method === 'PUT' ? url !== `/${m[1]}` : false
-  return own ? m[1] as 'user' | 'agent' : null
-}
-
 /**
- * v0.19: the body is flat — a nested `properties` object comes from an older
- * client and would otherwise be dropped (create) or passed through (update).
+ * The body is flat: a nested `properties` object would otherwise be dropped
+ * (create) or passed through (update).
  */
 function rejectNestedProperties(type: EngramType, body: RequestBody): void {
   if (body && typeof body === 'object' && 'properties' in body) {
@@ -580,7 +547,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     if (url === '/recall' && method === 'POST') {
       const body = await readBody(req)
       if (!body.query) return json(res, 400, { error: 'query required' })
-      return await read('recall', { query: body.query, min_significance: body.min_significance, limit: body.limit })
+      return await read('recall', { query: body.query, limit: body.limit })
     }
 
     // v0.19: who writes. The token gives the handle; the MCP server adds the
@@ -609,15 +576,6 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       const statuses = eml.subjects.statusByIds(engram.subjects)
       const closed = engram.subjects.filter(t => statuses.get(t) === 'closed')
       return closed.length > 0 ? { ...engram, closed_subjects: closed } : engram
-    }
-
-    // v0.19: removed write routes — an older client gets the upgrade hint, not a half-state.
-    if (removedRoute(url, method)) {
-      return json(res, 410, { error: `${method} ${url} was removed in EML v0.19. ${UPGRADE_HINT}` })
-    }
-    const removedKind = removedInV020(url, method)
-    if (removedKind) {
-      return json(res, 410, { error: `${method} ${url} was removed in EML v0.20 — a ${removedKind} is an object: POST /object/${removedKind} to create, PUT /object/${removedKind}/<id> to update.` })
     }
 
     // POST /team/create {relay, grant, handle} — founds a team brain in this

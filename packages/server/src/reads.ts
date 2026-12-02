@@ -8,7 +8,6 @@ import {
   type EngramStatus,
   type EngramType,
   type HygieneReport,
-  type Significance,
 } from '@engramprotocol/core'
 import { logHead } from './head'
 
@@ -27,7 +26,7 @@ import { logHead } from './head'
 // serializes, the request thread only passes the text on.
 
 export type Query = Record<string, string | undefined>
-type OrderBy = 'created_at' | 'updated_at' | 'significance' | 'score'
+type OrderBy = 'created_at' | 'updated_at' | 'score'
 
 /** What a read answers: the HTTP status and the JSON body, as text. */
 export interface ReadAnswer {
@@ -64,7 +63,6 @@ function list(eml: EML, { q, reviewDue }: { q: Query, reviewDue: boolean | undef
     tag: q.tag,
     search: q.search,
     title: q.title,
-    significance: q.significance as Significance | undefined,
     has_relations: flag(q.has_relations),
     limit: q.limit ? parseInt(q.limit) : 50,
     offset: q.offset ? parseInt(q.offset) : 0,
@@ -110,11 +108,10 @@ function list(eml: EML, { q, reviewDue }: { q: Query, reviewDue: boolean | undef
 }
 
 /** POST /recall: the whole brain, without a namespace filter. */
-function recall(eml: EML, { query, min_significance, limit }: { query: string, min_significance?: Significance, limit?: number }): ReadAnswer {
+function recall(eml: EML, { query, limit }: { query: string, limit?: number }): ReadAnswer {
   const results = eml.engrams.query({
     search: query,
     search_mode: 'or',
-    significance: min_significance || undefined,
     limit: limit || 10,
     order_by: 'score',
     statuses: ['active', 'planned'], // live knowledge and open work
@@ -161,7 +158,6 @@ function projectEngrams(eml: EML, { id, q, reviewDue }: { id: string, q: Query, 
     scope: `project.${id}`,
     type: q.type as EngramType | undefined,
     status: q.status as EngramStatus | undefined,
-    significance: q.significance as Significance | undefined,
     title: q.title,
     tag: q.tag,
     has_relations: flag(q.has_relations),

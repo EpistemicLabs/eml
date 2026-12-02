@@ -159,8 +159,6 @@ export function termCoverage(salient: string[], candidateText: string): number {
 
 // --- v0.19 write inputs -------------------------------------------------------------
 
-/** What store() takes besides the type's fields (EngramInput). */
-export const STORE_INPUT_KEYS: ReadonlySet<string> = new Set(Object.keys(CALL_KEYS['engram.create']))
 
 /** eml_update's patch: the universal fields; the type's fields go in properties. */
 export interface EngramPatch {
@@ -486,10 +484,6 @@ export class EngramStore {
       conditions.push('c.status = ?')
       params.push(q.status)
     }
-    if (q.significance) {
-      conditions.push('c.significance = ?')
-      params.push(q.significance)
-    }
     if (q.before) {
       conditions.push('c.created_at < ?')
       params.push(q.before)
@@ -609,7 +603,6 @@ export class EngramStore {
     } else {
       switch (q.order_by) {
         case 'updated_at':     orderClause = 'c.updated_at DESC'; break
-        case 'significance':   orderClause = "CASE c.significance WHEN 'critical' THEN 5 WHEN 'high' THEN 4 WHEN 'normal' THEN 3 WHEN 'low' THEN 2 WHEN 'trivial' THEN 1 END DESC"; break
         case 'score':          orderClause = 'c.created_at DESC'; break // score computed post-query
         case 'created_at':
         default:               orderClause = 'c.created_at DESC'; break

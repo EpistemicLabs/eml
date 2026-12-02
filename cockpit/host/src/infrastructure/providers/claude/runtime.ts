@@ -88,10 +88,5 @@ export const CLAUDE_BIN = claudeRuntime.bin
 /** Prepended to every session's PATH, so `claude` inside a session is the cockpit's too. */
 export const CLAUDE_BIN_DIR = claudeRuntime.binDir
 
-export const readRuntimeState = () => claudeRuntime.readState()
 export const currentVersion = () => claudeRuntime.currentVersion()
-export const runtimeProblem = () => claudeRuntime.problem()
-export const syncRuntime = (mode: 'install' | 'update') => claudeRuntime.sync(mode)
-export const rollbackRuntime = () => claudeRuntime.rollback()
 export const setAutoUpdate = (autoUpdate: boolean) => claudeRuntime.setAutoUpdate(autoUpdate)
-export const scheduleRuntimeUpdates = () => claudeRuntime.scheduleUpdates()

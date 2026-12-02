@@ -83,7 +83,6 @@ import { createCycles } from './application/cycles.js'
 import { loadAgentBrains } from './agents.js'
 import { upgradeAtStart } from './agent-upgrade.js'
 import { runUpgradeAgentsCommand } from './agent-upgrade-cli.js'
-import { runMigrateJobsCommand } from './job-migration-cli.js'
 import { WAITING_STARTS_FILE, BACKUPS_DIR, CHANNEL_BRIDGE_ACCOUNTS_FILE, CHAT_MODELS_FILE, CONFIG_DIR, DATA_DIR, JOBS_MIGRATION_REPORT_FILE, PLUGINS_HOME } from './paths.js'
 import type { UpgradeState } from './brain-space.js'
 import { loadSharedFlags, sweepOrphanBrains } from './team-space.js'
@@ -155,7 +154,6 @@ import { HttpClient } from '@engramprotocol/mcp-server'
 import { createTaskBoard } from './application/task-board.js'
 import { createRunRecords, type RunRecords } from './application/run-records.js'
 import { formatInZone, zoneLabel } from './domain/schedule.js'
-import { createTaskStateMigration } from './application/task-state-migration.js'
 import { liveFactsOf, runsBlockRunner, runsOf, type RunFacts } from './domain/runs.js'
 import { parseHandoff } from './domain/handoff.js'
 import { projectIdForBrain } from './project-registry.js'
@@ -1270,18 +1268,6 @@ async function main() {
   const sessionName = (sessionId: string): string | null => { const entry = ledger.get(sessionId); return entry?.title ?? entry?.agentTitle ?? null }
   setInterval(() => void lineView.check(), LINE_SHOWN_MS).unref()
   const taskCommandStore = new TaskCommandStore()
-  // The task state migration of a space: a dry run its owner sees first, then the run (application/task-state-migration.ts).
-  const taskStateMigration = createTaskStateMigration({
-    space: (spaceId) => spaces.get(spaceId), brain: taskBrain, viewer: owner,
-    snoozes: () => taskCommandStore.snoozes(Date.now()),
-    setSnoozes: (snoozes) => taskCommandStore.setSnoozes(snoozes),
-    heldWaitsFile: path.join(COCKPIT_HOME, 'held-waits.json'),
-    liveSessions: (spaceId) => ledger.list()
-      .filter((e) => e.taskId && !e.archivedAt && spaces.resolve(e.spaceId ?? null).id === spaceId && (chat.isRunning(e.sessionId) || bridge.isRunning(e.sessionId)))
-      .map((e) => ({ sessionId: e.sessionId, taskId: e.taskId! })),
-    now: () => Date.now(),
-    log,
-  })
   taskCommands = createTaskCommands({
     store: taskCommandStore,
     viewer: owner,
@@ -1551,8 +1537,8 @@ async function main() {
   })
 
   const hostDeps: HostDeps =
-    { spaces, bridge, chat, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) }, timeZone: () => userTimeZone(), cycles,
-      taskLease: taskLease.spawn, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask, migration: taskStateMigration },
+    { spaces, bridge, chat, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
+      taskLease: taskLease.spawn, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),
       replyTexts: async (sessionId) => {
@@ -1713,7 +1699,6 @@ runServiceCommand(process.argv.slice(2))
   .then(async (handled) => handled || runRemoteCommand(process.argv.slice(2)))
   .then(async (handled) => handled || runDiagnoseCommand(process.argv.slice(2)))
   .then(async (handled) => handled || runUpgradeAgentsCommand(process.argv.slice(2)))
-  .then(async (handled) => handled || runMigrateJobsCommand(process.argv.slice(2)))
   .then(async (handled) => handled || runAgentCommand(process.argv.slice(2)))
   .then((handled) => { if (!handled) return main() })
   .catch((e) => { log(`cockpit host error: ${e.message}`); process.exit(1) })

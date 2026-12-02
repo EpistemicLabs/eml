@@ -443,7 +443,7 @@ describe('Cluster-A E2E — Token-Bound Routing + Cross-Brain-Isolation', () => 
       expect(withRel.body.entries).toHaveLength(3)
     })
 
-    it('POST /task/:id/track: unknown id → 404, not a task → 400, nothing → 400; /task/:id/entry is gone (410)', async () => {
+    it('POST /task/:id/track: unknown id → 404, not a task → 400, nothing → 400; /task/:id/entry is gone (404)', async () => {
       expect((await post('/task/no-such-id/track', { text: 'x' })).status).toBe(404)
       const note = await create(tok(), validNote({ content: 'a note' }))
       const notTask = await post(`/task/${note.body.id}/track`, { text: 'x' })
@@ -454,8 +454,7 @@ describe('Cluster-A E2E — Token-Bound Routing + Cross-Brain-Isolation', () => 
       expect(nothing.status).toBe(400)
       expect(nothing.body.error).toMatch(/nothing to track/)
       const gone = await post(`/task/${t.id}/entry`, { text: 'x' })
-      expect(gone.status).toBe(410)
-      expect(gone.body.error).toMatch(/upgrade @engramprotocol\/mcp-server/)
+      expect(gone.status).toBe(404)
     })
 
     it('?stage= filters /list and /project/:id/engrams', async () => {
@@ -610,12 +609,11 @@ describe('Cluster-A E2E — Token-Bound Routing + Cross-Brain-Isolation', () => 
       expect(r.body.error).toBe('Invalid engram: a decision needs alternatives.')
     })
 
-    it('POST /store and /context answer 410 with the upgrade hint', async () => {
+    it('POST /store and /context are gone (404)', async () => {
       for (const path of ['/store', '/context']) {
         const r = await request('POST', `${baseUrl}${path}`, auth(),
           JSON.stringify({ type: 'decision', scope: 'global', content: 'old client' }))
-        expect(r.status, path).toBe(410)
-        expect(r.body.error).toMatch(/removed in EML v0\.19.*upgrade @engramprotocol\/mcp-server to ≥ 0\.19/)
+        expect(r.status, path).toBe(404)
       }
     })
   })

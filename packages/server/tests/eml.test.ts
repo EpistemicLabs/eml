@@ -375,21 +375,10 @@ describe('EML v0.2', () => {
       expect(results).toHaveLength(1)
     })
 
-    it('filters by significance', () => {
-      const results = eml.engrams.query({ significance: 'high' })
-      expect(results).toHaveLength(1)
-    })
-
     it('fulltext search', () => {
       const results = eml.engrams.query({ search: 'workflow' })
       expect(results).toHaveLength(1)
       expect(results[0].type).toBe('rule')
-    })
-
-    it('orders by significance', () => {
-      const results = eml.engrams.query({ order_by: 'significance' })
-      expect(results[0].significance).toBe('high')
-      expect(results[results.length - 1].significance).toBe('low')
     })
 
     it('respects limit and offset', () => {
@@ -1336,11 +1325,11 @@ describe('EML v0.2', () => {
   // v0.19: source_id / source_type are gone for good — the author is the token's
   // handle (ingested_by), software writes carry an origin.
   describe('v0.8 C7: source_* in properties (v0.19: removed)', () => {
-    it('store with source_* in properties is rejected with the upgrade hint', () => {
+    it('store with source_* in properties is rejected', () => {
       expect(() => writes(eml).store(validNote({
         content: 'BTC note',
         properties: { source_id: 'scout-btc', source_type: 'agent' },
-      }))).toThrow(/unknown fields source_id, source_type for a note.*upgrade/)
+      }))).toThrow(/unknown fields source_id, source_type for a note/)
     })
 
     it('authorship comes from the caller, software from origin', () => {

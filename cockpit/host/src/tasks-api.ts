@@ -13,7 +13,6 @@ import { CHANNELS } from './domain/job-contract.js'
 import { SCHEDULE_LIMITS } from './domain/task-schedule.js'
 import { GRANT_MINUTES, type RecordAnswer, type RecordRefusal, type TaskRecords } from './application/task-record.js'
 import { SPLIT_RELATIONS, SPLIT_WHENS, type SplitRelation, type SplitWhen } from './domain/split.js'
-import type { TaskStateMigration } from './application/task-state-migration.js'
 
 /**
  * The task board over HTTP, versioned (decision cockpit-host-routes-versioned-from-now). Page only:
@@ -95,8 +94,6 @@ export interface TasksApiDeps {
   sort: SortSession
   /** The user's per-machine settings of a scheduled task (application/task-record.ts). Without it the record routes answer 404. */
   records?: TaskRecords
-  /** The task state migration (application/task-state-migration.ts): a dry run, then the run. */
-  migration?: TaskStateMigration
   /** Start a session of the user's own on a task: the host binds the task, the page opens the pane (in chat when that is the user's view). */
   startOnTask(input: { spaceId: string; taskId: string; projectId?: string; prompt?: string; promptBy?: MessageOrigin; title?: string; deskId?: string }): Promise<
     { ok: true; sessionId: string } | { ok: false; refusal: 'unknown_space' | 'unknown_task' | 'task_closed' | 'no_project'; message?: string }
@@ -217,24 +214,6 @@ function answer(json: Json, res: http.ServerResponse, result: Submitted): void {
 export async function handleTasksApi(
   req: http.IncomingMessage, res: http.ServerResponse, deps: TasksApiDeps, pathname: string, method: string, json: Json, readJson: ReadJson,
 ): Promise<boolean> {
-  // The task state migration of a space: GET is the dry run (nothing written), POST the run.
-  if (pathname === '/api/v1/tasks/migration' && deps.migration && (method === 'GET' || method === 'POST')) {
-    const spaceId = method === 'GET' ? str(new URL(req.url ?? '', 'http://host').searchParams.get('spaceId')) : str((await readJson(req)).spaceId)
-    if (!spaceId) {
-      json(res, 400, { error: { code: 'invalid', message: 'Name the spaceId.', retry: false } })
-      return true
-    }
-    const answer = method === 'GET' ? await deps.migration.dryRun(spaceId) : await deps.migration.run(spaceId)
-    if (!answer.ok) {
-      if (answer.refusal === 'in_flight') json(res, 409, { error: { code: 'in_flight', message: answer.message, retry: true } })
-      else refuse(json, res, answer.refusal)
-    } else if ('failed' in answer && answer.failed.length > 0) {
-      // Part of it failed: a retry plans again and writes what is left.
-      json(res, 502, { error: { code: 'migration_failed', message: `${answer.failed.length} change(s) failed; run it again to write the rest.`, retry: true }, ...answer })
-    } else json(res, 200, answer)
-    return true
-  }
-
   if (pathname === '/api/v1/tasks/board' && method === 'GET') {
     json(res, 200, await deps.board.get(BOARD_MAX_AGE_MS))
     return true

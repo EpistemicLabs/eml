@@ -10,7 +10,7 @@ import {
 import { request, waitForReady, flat } from './http-helpers'
 
 // v0.19 REST surface: typed create routes, task tracking, learnings, the flat
-// /update, confirm-review with text, objects, removed routes (410), provenance
+// /update, confirm-review with text, objects, removed routes, provenance
 // headers and the new list filters. Spawns the built server, one provisioned user.
 
 describe('v0.19 REST', () => {
@@ -102,12 +102,11 @@ describe('v0.19 REST', () => {
       expect(learning.body.error).toMatch(/eml_learning/)
     })
 
-    it('an unknown field is a 400 naming the allowed ones; a removed one adds the upgrade hint', async () => {
+    it('an unknown field is a 400 naming the allowed ones', async () => {
       const { body } = flat(validDecision())
       const r = await post('/engram/decision', { ...body, significance: 'high' })
       expect(r.status).toBe(400)
       expect(r.body.error).toMatch(/unknown field significance for a decision\. Allowed: content, scope, title/)
-      expect(r.body.error).toMatch(/upgrade @engramprotocol\/mcp-server to ≥ 0\.19/)
       const plain = await post('/engram/decision', { ...body, flavour: 'x' })
       expect(plain.status).toBe(400)
       expect(plain.body.error).not.toMatch(/upgrade/)
@@ -273,10 +272,10 @@ describe('v0.19 REST', () => {
       // an older client's nested properties object is rejected, on update and on create
       const legacy = await post('/update', { id: ref.body.id, patch: { properties: { source: 'x' } } })
       expect(legacy.status).toBe(400)
-      expect(legacy.body.error).toMatch(/unknown field properties for a reference.*upgrade/)
+      expect(legacy.body.error).toMatch(/unknown field properties for a reference/)
       const legacyCreate = await post('/engram/reference', { ...flat(validReference()).body, properties: { source: 'x' } })
       expect(legacyCreate.status).toBe(400)
-      expect(legacyCreate.body.error).toMatch(/upgrade/)
+      expect(legacyCreate.body.error).toMatch(/unknown field properties/)
     })
 
     it('supersedes after the fact, across types; a type change and superseded status are 400s', async () => {
@@ -429,8 +428,8 @@ describe('v0.19 REST', () => {
     })
   })
 
-  describe('removed routes (410)', () => {
-    it('every old write route answers 410 with the upgrade hint', async () => {
+  describe('removed routes', () => {
+    it('every old write route is gone', async () => {
       const routes: Array<[string, string]> = [
         ['POST', '/store'], ['POST', '/context'], ['POST', '/task/x/entry'],
         ['POST', '/project'], ['PUT', '/project/x'], ['POST', '/tag'], ['POST', '/subject'], ['PUT', '/subject/x'],
@@ -438,16 +437,14 @@ describe('v0.19 REST', () => {
       ]
       for (const [method, path] of routes) {
         const r = await request(method, `${baseUrl}${path}`, auth(), JSON.stringify({}))
-        expect(r.status, `${method} ${path}`).toBe(410)
-        expect(r.body.error, `${method} ${path}`).toMatch(/removed in EML v0\.19.*upgrade/)
+        expect(r.status, `${method} ${path}`).toBe(404)
       }
     })
 
-    it('v0.20: the user and agent writes answer 410, pointing at /object; their reads stay', async () => {
-      for (const [method, path, kind] of [['POST', '/user', 'user'], ['PUT', '/user/default', 'user'], ['POST', '/agent', 'agent'], ['PUT', '/agent/default', 'agent']]) {
+    it('v0.20: the user and agent writes are gone; objects are written at /object, their reads stay', async () => {
+      for (const [method, path] of [['POST', '/user'], ['PUT', '/user/default'], ['POST', '/agent'], ['PUT', '/agent/default']]) {
         const r = await request(method, `${baseUrl}${path}`, auth(), JSON.stringify({ id: 'x', name: 'X' }))
-        expect(r.status, `${method} ${path}`).toBe(410)
-        expect(r.body.error).toContain(`removed in EML v0.20 — a ${kind} is an object: POST /object/${kind}`)
+        expect(r.status, `${method} ${path}`).toBe(404)
       }
       const created = await post('/object/agent', { id: 'scout', name: 'Scout', domains: ['btc'] })
       expect(created.status).toBe(201)
@@ -471,7 +468,7 @@ describe('v0.19 REST', () => {
       expect(await ids(`task_id=${task.body.id}`)).toEqual([bound.body.id, standing.body.id].sort())
       expect(await ids(`task_id=${task.body.id}&binding=task`)).toEqual([bound.body.id])
       expect(await ids(`task_id=${task.body.id}&binding=standing`)).toEqual([standing.body.id])
-      expect((await get('/list?significance=high')).status).toBe(200)
+      expect((await get('/list?significance=high')).status).toBe(400)
       expect((await get('/list?flavour=x')).status).toBe(400)
     })
 

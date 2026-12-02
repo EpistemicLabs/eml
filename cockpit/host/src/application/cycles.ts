@@ -124,23 +124,3 @@ export function createCycles(deps: CyclesDeps) {
 }
 
 export type Cycles = ReturnType<typeof createCycles>
-
-/** The planner's first message (a session like the project lead, for the cycle). */
-export function plannerPrompt(current: Cycle, next: Cycle, last: Cycle): string {
-  return [
-    `You are the cycle planner. This week is ${current.id} (${current.from} to ${current.to}); next week is ${next.id}.`,
-    '',
-    'A cycle is the user\'s commitment for one week across all projects: a task is in it when it carries the cycle\'s subject. Nothing outside it is promised.',
-    '',
-    'First read, without changing anything:',
-    `- what ${last.id} left: eml_list type=task subject=${last.id} (resolved and still open).`,
-    `- what is in ${current.id} already: eml_list type=task subject=${current.id}, status planned and active.`,
-    '- what is due or urgent: eml_list type=task with status active and planned; look at priority and due_date.',
-    '- project status of the busiest projects (eml_show project.<id>).',
-    '',
-    'Then propose the cycle: about as many tasks as the user finished last cycle, the carried ones first, then due and urgent, then what moves a project at risk. Name tasks carried twice or more and ask whether they stay. Ask before you change anything.',
-    '',
-    'When the user agrees, put each task in the cycle with eml_track_task: subjects = its current subjects plus the cycle id (eml_get shows them; the list replaces them). To take one out, pass its subjects without the cycle id.',
-    'You work on no task of your own. When the plan is set, say so in one line.',
-  ].join('\n')
-}
