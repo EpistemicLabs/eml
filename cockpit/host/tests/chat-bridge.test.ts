@@ -115,6 +115,7 @@ function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRunti
   }
   const space = {
     id: 'main', url: 'u', token: 't', ledgerKey: null, agent: opts.agent ?? null,
+    login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } }, loginProblem: null,
     files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' },
     registry: { get: () => ({ projectId: 'p1', path: '/work' }) },
     projects: { cached: () => [] },
@@ -2578,3 +2579,18 @@ describe('ChatBridge with a runtime that reports its turns', () => {
   })
 })
 
+
+describe('a session that started on another login than its space runs on now', () => {
+  it('shows its conversation, starts no process, and refuses a message with the reason', async () => {
+    const stored = (id: string): RuntimeEvent => ({ kind: 'user_message', id, text: id, queued: false })
+    const { bridge, runtimes, ledgerEntries } = setup({ runtimeOf: 'sdk', transcript: true, history: [stored('u1'), { kind: 'history_end' }] })
+    ;(ledgerEntries.get('s1') as { loginId?: string }).loginId = 'work'
+    const ws = connect(bridge)
+    await flush()
+    expect(ws.events().filter((e) => e.kind === 'user_message')).toEqual([stored('u1')])
+    expect(ws.events()).toContainEqual({ kind: 'error', message: expect.stringContaining('another login') })
+    expect(runtimes).toHaveLength(0)
+    expect(await bridge.deliver('s1', 'go on', { origin: 'session' })).toBe('refused')
+    expect(runtimes).toHaveLength(0)
+  })
+})

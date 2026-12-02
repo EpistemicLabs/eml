@@ -16,7 +16,7 @@ import type { AgentProvider, SessionRef, TurnState } from './domain/agent-provid
 import type { SessionLedger } from './session-ledger.js'
 import { brainIdFromProjectId } from './project-registry.js'
 import { sessionAddress } from './session-address.js'
-import { sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
+import { launchProblem, resumeRefusal, sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
 import { greetingFor } from './session-greeting.js'
 import type { ProjectEntry } from './project-registry.js'
 import type { SpawnRequest } from './spawn-queue.js'
@@ -487,7 +487,7 @@ export class PtyBridge {
     const entry = this.ledger.get(sessionId)
     if (!entry || entry.title || entry.pinned) return false
     // A folder that is away says nothing about the transcript in it.
-    if (this.ctx.spaces.resolve(entry.spaceId).runtime?.problem(entry.provider)) return false
+    if (launchProblem(this.ctx.spaces.resolve(entry.spaceId), entry.provider)) return false
     if (this.sessionState(sessionId) !== 'ended' || this.hasTranscript(sessionId)) return false
     this.ledger.remove(sessionId)
     this.log(`session ${sessionId} ended without a turn → forgotten`)
@@ -1191,8 +1191,9 @@ export class PtyBridge {
       this.log(`not starting session ${sessionId}: ${problem}`)
       return null
     }
-    // A space with its own agent never falls back to the shared config.
-    const agentProblem = space.runtime?.problem(provider.id)
+    // A space with its own agent never falls back to the shared config, nor one whose login is gone to another;
+    // a session resumes on the login it started on only.
+    const agentProblem = launchProblem(space, provider.id) ?? resumeRefusal(space, this.ledger.get(sessionId))
     if (agentProblem) {
       sendJson(ws, { type: 'output', data: `\r\n\x1b[31m${agentProblem}\x1b[0m\r\n` })
       this.log(`not starting session ${sessionId}: ${agentProblem}`)
