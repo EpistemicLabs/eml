@@ -11,7 +11,9 @@
  *      continues and gets the firing as a message.
  *   c. Nothing is open and the wake-up is due → the session that set it continues; when it is gone or cannot be
  *      woken, a new session starts.
- *   d. Nothing is open and a repeating time or a message is due → a new session starts.
+ *   d. Nothing is open and a repeating time is due on a task that continues one session (the record's sameSession) →
+ *      the session its last run started continues, unless it waits with a review or its context is very long.
+ *   e. Nothing is open and a repeating time or a message is due → a new session starts.
  *
  * A firing that names the wake-up and repeating times is one run, and goes where the wake-up goes: the session that
  * set it knows what it wanted to check, and the firing's text names the repeating times too.
@@ -81,6 +83,8 @@ export interface Fired {
   wake: { bySession: string | null } | null
   /** A channel message from the bridge is among what fired. */
   message: boolean
+  /** A repeating time or Run now is among what fired: only these continue one session. */
+  repeats?: boolean
 }
 
 export interface FiringFacts {
@@ -89,6 +93,8 @@ export interface FiringFacts {
   sessions: readonly FiringSession[]
   /** A session this cockpit does not have works on the task right now (another member's run, domain/runs.ts). */
   workingElsewhere: boolean
+  /** The session a repeating time continues (the record's sameSession, its context not very long); absent: a new one starts. */
+  continues?: string | null
 }
 
 export type FiringDecision =
@@ -97,7 +103,7 @@ export type FiringDecision =
   /** Line a, a message: the working session gets it with its next turn. */
   | { kind: 'deliver'; sessionId: string }
   /** Lines b and c: this session continues with the firing as a message. `line` says which line decided. */
-  | { kind: 'resume'; sessionId: string; line: 'waiting' | 'wake' }
+  | { kind: 'resume'; sessionId: string; line: 'waiting' | 'wake' | 'same' }
   /** Lines c and d: a new session of the task starts. */
   | { kind: 'start' }
   /** Line a, a message: a linked session works and cannot take it now, so the bridge tries again. Never for a time, and never because of a session that is not linked. */
@@ -122,5 +128,7 @@ export function decideFiring(facts: FiringFacts): FiringDecision {
   }
   const setter = fired.wake?.bySession ? sessions.find((s) => s.sessionId === fired.wake!.bySession && takes(s)) : undefined
   if (setter) return { kind: 'resume', sessionId: setter.sessionId, line: 'wake' }
+  const same = fired.repeats && !fired.message && facts.continues ? sessions.find((s) => s.sessionId === facts.continues && takes(s) && s.wait !== 'review') : undefined
+  if (same) return { kind: 'resume', sessionId: same.sessionId, line: 'same' }
   return { kind: 'start' }
 }

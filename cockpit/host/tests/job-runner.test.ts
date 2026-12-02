@@ -3045,3 +3045,93 @@ describe('firing a wake-up by who it is for', () => {
     expect(statuses('plain')).toEqual(['started'])
   })
 })
+
+describe('every 5 minutes', () => {
+  const FIVE: ScheduleFields = { crons: ['*/5 * * * *'], time_zone: 'UTC' }
+  const at = async (w: World, r: JobRunner, time: string) => { w.now = Date.parse(`2026-11-09T${time}Z`); await r.tick() }
+  const setup = async (sameSession: boolean, tokens: () => number | null = () => null) => {
+    const w = new World()
+    w.task('five', FIVE)
+    w.store.put({ ...newRecord({ id: 'five', spaceId: null }, '2026-11-08T00:00:00.000Z'), sameSession })
+    const r = new JobRunner(w.deps({ contextTokensOf: tokens, deriveEveryMs: 0 }))
+    await at(w, r, '01:00:30')
+    await at(w, r, '01:05:05')
+    expect(w.started).toHaveLength(1)
+    return { w, r, first: w.started[0].sessionId }
+  }
+  // The run's session as the ledger has it, and its end.
+  const idle = (w: World, id: string) => {
+    w.sessions = [...w.sessions.filter((s) => s.sessionId !== id), { taskId: 'five', sessionId: id, working: false, linked: true }]
+    w.states.set(id, 'idle')
+    w.statuses.set(id, 'done')
+  }
+
+  it('starts a new session each time by default', async () => {
+    const { w, r, first } = await setup(false)
+    idle(w, first)
+    await at(w, r, '01:07:00')
+    await at(w, r, '01:10:05')
+    expect(w.started).toHaveLength(2)
+    expect(w.delivered).toEqual([])
+  })
+
+  it('continues the session of the last run when the task is set to', async () => {
+    const { w, r, first } = await setup(true)
+    expect(w.store.get('five')?.runSession).toBe(first)
+    idle(w, first)
+    await at(w, r, '01:07:00')
+    await at(w, r, '01:10:05')
+    expect(w.started).toHaveLength(1)
+    expect(w.delivered.map((d) => d.sessionId)).toEqual([first])
+  })
+
+  it.each([[199_999, 1], [200_000, 2]])('its context at %i tokens: %i sessions', async (tokens, sessions) => {
+    const { w, r, first } = await setup(true, () => tokens)
+    idle(w, first)
+    await at(w, r, '01:07:00')
+    await at(w, r, '01:10:05')
+    expect(w.started).toHaveLength(sessions)
+  })
+
+  it('a run that goes over 5 minutes is never doubled: the time due waits, then is left out before the next', async () => {
+    const { w, r, first } = await setup(false)
+    w.sessions = [...w.sessions.filter((s) => s.sessionId !== first), { taskId: 'five', sessionId: first, working: true, linked: true }]
+    w.states.set(first, 'working')
+    await at(w, r, '01:10:05')
+    expect(w.started).toHaveLength(1)
+    idle(w, first)
+    await at(w, r, '01:12:40')
+    expect(w.started).toHaveLength(1)
+    await at(w, r, '01:15:05')
+    expect(w.started).toHaveLength(2)
+  })
+
+  it('limits that differ from the record\'s: a new session starts', async () => {
+    const { w, r, first } = await setup(true)
+    idle(w, first)
+    w.store.put({ ...w.store.get('five')!, toolProfile: { deniedTools: ['Bash'] } as never })
+    await at(w, r, '01:07:00')
+    await at(w, r, '01:10:05')
+    expect(w.started).toHaveLength(2)
+  })
+
+  it('the session is open in a terminal: a new one starts at once, nothing fails', async () => {
+    const { w, r, first } = await setup(true)
+    idle(w, first)
+    w.outcomes.set(first, 'busy')
+    await at(w, r, '01:07:00')
+    await at(w, r, '01:10:05')
+    expect(w.started).toHaveLength(2)
+    expect(w.store.get('five')).toMatchObject({ failures: 0, runSession: w.started[1].sessionId })
+  })
+
+  it('a wake-up alone leaves the continued session as it is', async () => {
+    const { w, r, first } = await setup(true)
+    idle(w, first)
+    await at(w, r, '01:07:00')
+    w.setSchedule('five', { ...FIVE, at: '2026-11-09T01:08:00.000Z', why: 'look' })
+    await at(w, r, '01:08:05')
+    expect(w.started).toHaveLength(2)
+    expect(w.store.get('five')?.runSession).toBe(first)
+  })
+})

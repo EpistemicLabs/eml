@@ -625,6 +625,8 @@ export interface TaskRecord {
   reply: Partial<Record<ReplyChannel, 'send' | 'draft'>>;
   /** Its sessions get no shell, no messages to other sessions and only the brain's tools, unless a tool is lent. */
   limited?: boolean;
+  /** Its repeating times continue the session of the last run; absent: each starts a new one. */
+  sameSession?: boolean;
   grants?: Array<{ tool: GrantTool; until: string; reason: string | null }>;
   /** Why the cockpit paused the schedule (failures in a row); the pause itself is the schedule's. */
   pausedReason: string | null;
@@ -676,6 +678,7 @@ export type RecordChange =
   | { kind: 'approve' }
   | { kind: 'reply'; channel: ReplyChannel; mode: 'send' | 'draft' }
   | { kind: 'limited'; limited: boolean }
+  | { kind: 'same-session'; same: boolean }
   | { kind: 'grant'; tool: GrantTool }
   | { kind: 'revoke'; tool: GrantTool };
 
@@ -718,6 +721,7 @@ export function scheduleDone(task: Pick<BoardTask, 'schedule'>, action: Schedule
   if (c.kind === 'approve') return 'Approved: its messages wake the task from now.';
   if (c.kind === 'reply') return c.mode === 'send' ? `Its ${c.channel} replies are sent without asking.` : `Its ${c.channel} replies are drafts you approve.`;
   if (c.kind === 'limited') return c.limited ? 'Its sessions are limited.' : 'Its sessions are no longer limited.';
+  if (c.kind === 'same-session') return c.same ? 'Its runs continue the same session.' : 'Each run starts a new session.';
   const tool = c.tool === 'chrome' ? 'Chrome' : 'Messages';
   return c.kind === 'grant' ? `${tool} lent for 1 h.` : `${tool} taken back.`;
 }
@@ -1091,6 +1095,12 @@ function cronField(field: string, min: number, max: number, names: string[] | nu
   return [...values].sort((a, b) => a - b);
 }
 
+/** The step of minutes that go evenly through the whole hour from :00 (0, 5, 10 …); null for any others. */
+function minuteStep(minutes: number[]): number | null {
+  const step = 60 / minutes.length;
+  return minutes.length > 1 && step > 1 && minutes.every((m, i) => m === i * step) ? step : null;
+}
+
 /**
  * A repeating time in words, as the host says it to a session (host domain/run-text.ts cronInWords): "on weekdays at
  * 08:00", "every day at 18:00 and 22:00", "every Monday and Thursday at 09:30", "on day 1 of every month at 07:00",
@@ -1103,10 +1113,15 @@ export function cronWords(cron: string): string | null {
   const minutes = cronField(minute, 0, 59), hours = cronField(hour, 0, 23), days = cronField(day, 1, 31);
   // Sunday is 0 or 7.
   const weekdays = cronField(weekday, 0, 7, CRON_DAYS)?.map((d) => d % 7);
-  if (!minutes || !hours || !days || !weekdays || month !== '*' || minutes.length !== 1) return null;
-  const everyHour = hour === '*';
+  if (!minutes || !hours || !days || !weekdays || month !== '*') return null;
+  const step = minuteStep(minutes);
+  if (step === null && minutes.length !== 1) return null;
+  if (step !== null && hours.length < 24 && hours[hours.length - 1] - hours[0] !== hours.length - 1) return null;
+  const everyHour = step !== null || hour === '*';
   if (!everyHour && hours.length > 6) return null;
-  const at = everyHour ? `every hour at :${two(minutes[0])}` : `at ${listed(hours.map((h) => `${two(h)}:${two(minutes[0])}`))}`;
+  const at = step !== null
+    ? `every ${step} minutes${hours.length < 24 ? ` between ${two(hours[0])}:00 and ${two(hours[hours.length - 1])}:${two(minutes[minutes.length - 1])}` : ''}`
+    : everyHour ? `every hour at :${two(minutes[0])}` : `at ${listed(hours.map((h) => `${two(h)}:${two(minutes[0])}`))}`;
   let on: string;
   if (day === '*' && weekday === '*') on = everyHour ? '' : 'every day';
   else if (day === '*') {

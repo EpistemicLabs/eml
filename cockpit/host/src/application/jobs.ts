@@ -325,7 +325,7 @@ export class Jobs {
     if ((cron || at) && planned && !planned.paused && nextRunOfSchedule(planned, this.now()) === null) return bad('that schedule has no run before its end')
     const changesTask = cron !== null || at !== null || endsAt !== undefined || goal !== null
     const changesRecord = mail !== undefined || Object.values(settings.given).some(Boolean)
-    if (!changesTask && !changesRecord) return bad('nothing to update: give cron, at, ends_at, goal, notify, mail, deny_tools, project or provider')
+    if (!changesTask && !changesRecord) return bad('nothing to update: give cron, at, ends_at, goal, notify, runs_in, mail, deny_tools, project or provider')
 
     const paragraph = cron && prompt ? everyParagraph(cron, prompt) : null
     const content = paragraph ? withParagraph(task.content, paragraph, prompt) : null
@@ -435,7 +435,7 @@ export class Jobs {
     const cron = str(input.cron) ?? refuse('cron: five fields (minute hour day-of-month month day-of-week)')
     const joined = cronZoneRefusal(current, zone)
     if (joined) refuse(`the task's repeating times are read in ${joined}, and this cron was written in ${zone}: write it in ${joined} and pass timezone "${joined}"`)
-    const refusal = cronRefusal(cron, zone, this.now(), JOB_LIMITS.minGapMs)
+    const refusal = cronRefusal(cron, zone, this.now(), JOB_LIMITS.minGapMs, current?.crons)
     return refusal ? refuse(refusal) : cron
   }
 
@@ -463,14 +463,16 @@ export class Jobs {
   private async settings(caller: JobCaller, input: Record<string, unknown>) {
     const notify = input.notify === undefined || input.notify === null ? undefined : input.notify
     if (notify !== undefined && notify !== 'needs-me' && notify !== 'always' && notify !== 'never') refuse('notify must be needs-me, always or never')
+    const runsIn = input.runs_in === undefined || input.runs_in === null ? undefined : input.runs_in
+    if (runsIn !== undefined && runsIn !== 'new' && runsIn !== 'same') refuse('runs_in must be new or same')
     if (narrowedProfile(null, null, input.deny_tools) === 'invalid') refuse('deny_tools is a list of tool names')
     const projectInput = str(input.project)
     const projectId = projectInput ? await this.deps.resolveProject(caller.spaceId, projectInput) ?? refuse(`unknown project "${projectInput}"`) : null
     const named = str(input.provider)
     const provider = named === undefined ? undefined : this.deps.providerKnown(named) ? named : refuse(`unknown provider "${named}"`)
     return {
-      notify: notify as JobNotify | undefined, deny: input.deny_tools, projectId, provider,
-      given: { notify: notify !== undefined, deny: input.deny_tools !== undefined && input.deny_tools !== null, project: projectId !== null, provider: provider !== undefined },
+      notify: notify as JobNotify | undefined, sameSession: runsIn === undefined ? undefined : runsIn === 'same', deny: input.deny_tools, projectId, provider,
+      given: { notify: notify !== undefined, runsIn: runsIn !== undefined, deny: input.deny_tools !== undefined && input.deny_tools !== null, project: projectId !== null, provider: provider !== undefined },
     }
   }
 
@@ -494,8 +496,11 @@ export class Jobs {
       projectId: settings.projectId ?? base.projectId ?? (ownProject ? null : caller.projectId),
       ...(settings.provider ? { provider: settings.provider } : {}),
       ...(settings.notify ? { notify: settings.notify } : {}),
+      ...(settings.sameSession !== undefined ? { sameSession: settings.sameSession } : {}),
       ...(cronsReplaced && base.end ? { end: null } : {}),
     }
+    // A session keeps what it was started with: after a change of its tools, agent or project the next run starts a new one.
+    if (before && (JSON.stringify(before.toolProfile) !== JSON.stringify(next.toolProfile) || before.provider !== next.provider || before.projectId !== next.projectId)) delete next.runSession
     let waits = false
     if (mail !== undefined) {
       next = { ...next, triggers: [...next.triggers.filter((t) => t.type !== 'mail'), ...(mail ? [mail] : [])] }

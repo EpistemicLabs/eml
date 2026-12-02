@@ -1,6 +1,7 @@
 import { waitKind, type WaitingOn } from './task-turn.js'
 import type { DelegationFields, ScheduleFields } from './delegation.js'
 import { cronInWords } from './run-text.js'
+import { JOB_LIMITS } from './job.js'
 import { isTimeZone, formatInZone, unknownTimeZone } from './schedule.js'
 import { readAt } from './schedule-tool.js'
 import { addCron, cronRefusal, cronZoneRefusal, ScheduleError, setWake } from './task-schedule.js'
@@ -153,6 +154,8 @@ export function planHandOver(task: HandOverTask, req: HandOverRequest, ctx: Hand
     // The same rule as the schedule tool's: a repeating time joins the task's others only in their zone.
     const theirs = spec.cron !== undefined ? cronZoneRefusal(schedule, spec.timeZone) : null
     if (theirs) return { ok: false, refusal: 'schedule_zone', message: `Times of this task are in ${theirs}, and this one was given in ${spec.timeZone}: give it in ${theirs}.` }
+    const close = spec.cron !== undefined ? cronRefusal(spec.cron, spec.timeZone, Date.parse(ctx.now), JOB_LIMITS.minGapMs, schedule?.crons) : null
+    if (close) return { ok: false, refusal: 'schedule_invalid', message: `schedule: ${close}` }
     try {
       patch.schedule = spec.at !== undefined ? setWake(schedule, { at: spec.at, by: req.delegate, timeZone: spec.timeZone }) : addCron(schedule, spec.cron, spec.timeZone)
       patch.delegation = { agent: req.delegate, ...(req.checkpoint ? { checkpoint: req.checkpoint } : {}) }

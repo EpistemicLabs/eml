@@ -328,7 +328,8 @@ describe('create: what it refuses', () => {
     const make = (input: Record<string, unknown>) => create({ name: 'x', ...input })
     expect((await make({})).text).toMatch(/exactly one of cron/)
     expect((await make({ cron: '0 8 * * *', at: '2026-11-10T08:00' })).text).toMatch(/exactly one of cron/)
-    expect((await make({ cron: '*/5 * * * *' })).text).toMatch(/at most every 15 min/)
+    expect((await make({ cron: '*/4 * * * *' })).text).toMatch(/at most every 5 min/)
+    expect((await make({ cron: '0 8 * * *', runs_in: 'other' })).text).toMatch(/runs_in must be new or same/)
     expect((await make({ cron: 'daily' })).text).toMatch(/^cron: /)
     expect((await make({ at: '2026-11-08T08:00' })).text).toMatch(/has passed/)
     expect((await make({ at: '2028-01-01T08:00' })).text).toMatch(/a year ahead/)
@@ -534,7 +535,21 @@ describe('update', () => {
     expect(world.main.schedule(task.id)).toEqual({ crons: ['30 8 * * 1-5'], at: '2026-11-13T02:00:00.000Z', why: 'Look again', time_zone: ZONE })
     expect(world.main.tasks.get(task.id)!.content).toBe('Text of the task.\n\nEvery 30 8 * * 1-5: Write the brief half an hour later.')
     expect(answer.text).toMatch(/^Updated the schedule of "Daily brief"\.\n"Daily brief" \(a0000001\): cron "30 8 \* \* 1-5" \+ once, Fri 13 Nov 10:00 \(Asia\/Makassar\)\n {2}next: Mon 9 Nov 08:30, Tue 10 Nov 08:30, Wed 11 Nov 08:30$/)
-    expect((await act({ action: 'update', job: task.id, cron: '*/5 * * * *' })).text).toMatch(/at most every 15 min/)
+    expect((await act({ action: 'update', job: task.id, cron: '*/4 * * * *' })).text).toMatch(/at most every 5 min/)
+  })
+
+  it('takes a time every 5 minutes, and refuses one that comes too close to another of the task', async () => {
+    const task = world.main.add('List check', { crons: ['*/5 * * * *'], time_zone: ZONE })
+    expect((await act({ action: 'create', task_id: task.id, cron: '2-59/5 * * * *', prompt: 'Look.' })).text).toMatch(/less than 5 min from the task's repeating time/)
+    expect((await act({ action: 'update', job: task.id, cron: '*/5 8-18 * * *' })).status).toBe(200)
+  })
+
+  it('runs_in: the same session, and back', async () => {
+    const task = world.main.add('List check', { crons: ['*/5 * * * *'], time_zone: ZONE })
+    expect((await act({ action: 'update', job: task.id, runs_in: 'same' })).text).toMatch(/its runs continue the same session/)
+    expect(world.store.get(task.id)?.sameSession).toBe(true)
+    expect((await act({ action: 'update', job: task.id, runs_in: 'new' })).text).not.toMatch(/same session/)
+    expect(world.store.get(task.id)?.sameSession).toBe(false)
   })
 
   it('replaces the wake-up; its reason stays unless a prompt gives a new one', async () => {

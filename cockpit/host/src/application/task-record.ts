@@ -125,9 +125,16 @@ export function createTaskRecords(deps: TaskRecordsDeps) {
       }
       // Free again: what was lent for the limit goes back with it.
       const lent = limited ? [] : activeGrants(record, deps.now()).map((g) => g.tool)
-      const answer = put({ ...record, limited, ...(limited ? {} : { grants: [] }) }, `Its sessions are ${limited ? 'limited' : 'no longer limited'}.`)
+      const answer = put({ ...record, limited, runSession: undefined, ...(limited ? {} : { grants: [] }) }, `Its sessions are ${limited ? 'limited' : 'no longer limited'}.`)
       if (lent.length > 0 && answer.ok && answer.record) deps.onGrantEnd?.(answer.record, lent)
       return answer
+    },
+
+    /** Whether a repeating time continues the session of the last run or starts a new one (the default). */
+    setSameSession(spaceId: string, taskId: string, same: boolean): RecordAnswer {
+      const record = find(spaceId, taskId)
+      if ('ok' in record) return record
+      return put({ ...record, sameSession: same }, same ? 'Its runs continue the same session.' : 'Each run starts a new session.')
     },
 
     /** Lend a tool for `minutes`. */

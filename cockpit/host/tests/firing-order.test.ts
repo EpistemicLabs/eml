@@ -139,6 +139,27 @@ describe('line d: nothing is open and a repeating time or a message is due', () 
   })
 })
 
+describe('line d: the task continues one session', () => {
+  const same = (fired: Fired, sessions: FiringSession[]) => decideFiring({ fired: { ...fired, repeats: !fired.wake && !fired.message }, sessions, workingElsewhere: false, continues: 's-run' })
+  it('a repeating time and Run now go to the session of the last run, not to another one', () => {
+    for (const fired of [cron, manual]) expect(same(fired, [session('s2'), session('s-run')])).toEqual({ kind: 'resume', sessionId: 's-run', line: 'same' })
+  })
+  it('a new one starts when it is gone, takes no message or waits with a review; a message never goes there for it', () => {
+    expect(same(cron, [session('s2')])).toEqual({ kind: 'start' })
+    expect(same(cron, [session('s-run', { wakeable: false })])).toEqual({ kind: 'start' })
+    expect(same(cron, [session('s-run', { wait: 'review' })])).toEqual({ kind: 'start' })
+    expect(same(message, [session('s-run')])).toEqual({ kind: 'start' })
+  })
+  it('a wake-up alone never goes there', () => {
+    expect(same(wake(null), [session('s-run')])).toEqual({ kind: 'start' })
+  })
+  it('the lines before it come first', () => {
+    expect(same(cron, [session('s-run', { working: true })])).toEqual({ kind: 'skip' })
+    expect(same(cron, [session('s-run'), session('s1', { wait: 'question' })])).toEqual({ kind: 'resume', sessionId: 's1', line: 'waiting' })
+    expect(same(wake('s-set'), [session('s-run'), session('s-set')])).toEqual({ kind: 'resume', sessionId: 's-set', line: 'wake' })
+  })
+})
+
 describe('a channel message only goes to a session linked to the task\'s record: only that one has the bridge\'s tools', () => {
   it('a: a working session that is not linked does not get it, and does not hold it up: a new linked session starts for the message', () => {
     expect(decide(message, [own('s-own', { working: true })])).toEqual({ kind: 'start' })

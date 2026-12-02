@@ -116,8 +116,8 @@ describe('planning a hand-over', () => {
     expect(weekly.plan.patch.schedule).toEqual({ crons: ['0 9 * * 1'], time_zone: 'Asia/Singapore' })
     expect(weekly.plan.journal).toBe('Scheduled atlas every Monday at 09:00 (Asia/Singapore) with checkpoint after; the owner stays.')
     // a rule the words do not fit is named as it is
-    const odd = planHandOver(task(), { mode: 'schedule', delegate: 'atlas', checkpoint: 'after', schedule: { cron: '*/20 * * * *', timeZone: 'UTC' } }, ctx)
-    expect(odd.ok && odd.plan.journal).toBe('Scheduled atlas for "*/20 * * * *" (UTC) with checkpoint after; the owner stays.')
+    const odd = planHandOver(task(), { mode: 'schedule', delegate: 'atlas', checkpoint: 'after', schedule: { cron: '*/20 8,18 * * *', timeZone: 'UTC' } }, ctx)
+    expect(odd.ok && odd.plan.journal).toBe('Scheduled atlas for "*/20 8,18 * * *" (UTC) with checkpoint after; the owner stays.')
   })
 
   it('schedule on a task that has a schedule: a wake-up replaces its wake-up (now the delegate\'s) and keeps the repeating times; a repeat rule joins them once', () => {
@@ -236,9 +236,17 @@ describe('planning the undo', () => {
   })
 })
 
+describe('a repeating time too close to another of the task', () => {
+  it('is refused, naming the other', () => {
+    const t = task({ schedule: { crons: ['*/5 * * * *'], time_zone: 'UTC' } })
+    const r = planHandOver(t, { mode: 'schedule', delegate: 'atlas', checkpoint: 'after', schedule: { cron: '2-59/5 * * * *', timeZone: 'UTC' } }, ctx)
+    expect(r).toMatchObject({ ok: false, refusal: 'schedule_invalid', message: expect.stringContaining('"*/5 * * * *"') })
+  })
+})
+
 describe('a hand-over\'s schedule as the page sends it', () => {
   const now = Date.parse(NOW)
-  const limits = { minGapMs: 15 * 60_000, maxAheadMs: 366 * 24 * 60 * 60_000 }
+  const limits = { minGapMs: 5 * 60_000, maxAheadMs: 366 * 24 * 60 * 60_000 }
   it('reads one time in its zone as an instant, and a repeat rule as it is; what the page sent before (until the goal, the session choice) is left out', () => {
     expect(readScheduleSpec({ at: '2026-11-25T09:00', timeZone: 'Asia/Singapore' }, now, limits)).toEqual({ at: '2026-11-25T01:00:00.000Z', timeZone: 'Asia/Singapore' })
     expect(readScheduleSpec({ at: '2026-11-25T09:00:00Z', timeZone: 'Asia/Singapore' }, now, limits)).toEqual({ at: '2026-11-25T09:00:00.000Z', timeZone: 'Asia/Singapore' })
@@ -255,7 +263,8 @@ describe('a hand-over\'s schedule as the page sends it', () => {
     expect(readScheduleSpec({ at: '2026-11-24T09:00', timeZone: 'UTC' }, now, limits)).toMatchObject({ error: expect.stringContaining('has passed') })
     expect(readScheduleSpec({ at: '2028-11-24T09:00', timeZone: 'UTC' }, now, limits)).toEqual({ error: 'at: at most a year ahead' })
     expect(readScheduleSpec({ cron: '0 9 * *', timeZone: 'UTC' }, now, limits)).toEqual({ error: 'cron: cron needs five fields: minute hour day-of-month month day-of-week' })
-    expect(readScheduleSpec({ cron: '*/5 * * * *', timeZone: 'UTC' }, now, limits)).toEqual({ error: 'that cron fires every 5 min; at most every 15 min' })
+    expect(readScheduleSpec({ cron: '*/4 * * * *', timeZone: 'UTC' }, now, limits)).toEqual({ error: 'that cron fires every 4 min; at most every 5 min' })
+    expect(readScheduleSpec({ cron: '*/5 * * * *', timeZone: 'UTC' }, now, limits)).toEqual({ cron: '*/5 * * * *', timeZone: 'UTC' })
     expect(readScheduleSpec({ cron: '0 9 * * 1', timeZone: 'Mars/Olympus' }, now, limits)).toMatchObject({ error: expect.stringContaining('unknown time zone') })
   })
 })

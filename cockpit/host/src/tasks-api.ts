@@ -379,7 +379,7 @@ export async function handleTasksApi(
   }
 
   // What this cockpit keeps for a scheduled task, and the user's own decisions on it: never reachable from a session's tool.
-  const record = /^\/api\/v1\/tasks\/([^/]+)\/record(?:\/(approve|reply|limited|grant|revoke))?$/.exec(pathname)
+  const record = /^\/api\/v1\/tasks\/([^/]+)\/record(?:\/(approve|reply|limited|same-session|grant|revoke))?$/.exec(pathname)
   if (record && deps.records && ((method === 'GET' && !record[2]) || (method === 'POST' && record[2]))) {
     const taskId = decodeURIComponent(record[1])
     if (method === 'GET') {
@@ -399,6 +399,9 @@ export async function handleTasksApi(
     else if (action === 'limited') {
       if (typeof body.limited !== 'boolean') return invalid('limited is true or false')
       answerRecord(json, res, await deps.records.setLimited(spaceId, taskId, body.limited))
+    } else if (action === 'same-session') {
+      if (typeof body.same !== 'boolean') return invalid('same is true or false')
+      answerRecord(json, res, deps.records.setSameSession(spaceId, taskId, body.same))
     } else if (action === 'grant' || action === 'revoke') {
       const tool = body.tool
       if (!(GRANT_TOOLS as readonly unknown[]).includes(tool)) return invalid(`tool is one of ${GRANT_TOOLS.join(', ')}`)

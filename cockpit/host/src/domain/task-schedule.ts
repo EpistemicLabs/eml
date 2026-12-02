@@ -1,4 +1,4 @@
-import { nextCronTime, parseCron, shortestGap } from './schedule.js'
+import { nextCronTime, parseCron, shortestGap, type CronSpec } from './schedule.js'
 import type { ScheduleFields } from './delegation.js'
 
 /**
@@ -226,16 +226,42 @@ export function runComingAt(schedule: ScheduleFields | null | undefined, facts: 
   return dueOf(firing, facts, now, lateLimitMs).firing?.dueAt ?? nextRunOfSchedule(firing, now)
 }
 
+const DAY_MIN = 24 * 60
+
 /**
- * Why a repeating time cannot be taken, or null: not a cron, one that never fires, or one that fires more often than
+ * Two crons can fire closer to each other than `minGapMs`, judged by their minutes of the day whatever the date.
+ * Both at the same minute are one firing. Crons that never share a day only meet over midnight.
+ */
+function tooClose(a: string, b: string, minGapMs: number): boolean {
+  let x: CronSpec, y: CronSpec
+  // A stored rule that is no cron fires never.
+  try { [x, y] = [parseCron(a), parseCron(b)] } catch { return false }
+  const min = minGapMs / 60_000
+  const minutes = (s: CronSpec) => s.hours.flatMap((h) => s.minutes.map((m) => h * 60 + m))
+  const meet = (p: Iterable<number>, q: Set<number>) => [...p].some((v) => q.has(v))
+  const shareDay = meet(x.months, y.months) && (x.dayOr || y.dayOr || (meet(x.days, y.days) && meet(x.weekdays, y.weekdays)))
+  const others = minutes(y)
+  return minutes(x).some((m) => others.some((n) => {
+    const gap = Math.abs(m - n)
+    return (gap > 0 && gap < min && shareDay) || DAY_MIN - gap < min
+  }))
+}
+
+/**
+ * Why a repeating time cannot be taken, or null: not a cron, one that never fires, or one that fires, alone or together
+ * with the task's `others`, more often than
  * `minGapMs` (domain/job.ts JOB_LIMITS.minGapMs).
  */
-export function cronRefusal(cron: string, zone: string, now: number, minGapMs: number): string | null {
+export function cronRefusal(cron: string, zone: string, now: number, minGapMs: number, others: readonly string[] = []): string | null {
   let spec
   try { spec = parseCron(cron) } catch (err) { return `cron: ${(err as Error).message}` }
   if (nextCronTime(spec, zone, now) === null) return 'that cron never fires'
   const gap = shortestGap(spec, zone, now)
   if (gap !== null && gap < minGapMs) return `that cron fires every ${Math.round(gap / 60_000)} min; at most every ${minGapMs / 60_000} min`
+  for (const other of others) {
+    if (other.trim() === cron.trim()) continue
+    if (tooClose(cron, other, minGapMs)) return `that cron fires less than ${minGapMs / 60_000} min from the task's repeating time "${other}"; all of a task's times together fire at most every ${minGapMs / 60_000} min`
+  }
   return null
 }
 

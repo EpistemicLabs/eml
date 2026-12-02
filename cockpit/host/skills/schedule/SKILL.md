@@ -25,7 +25,8 @@ node "$COCKPIT_SCHEDULE_JS" create --at '2026-11-13T10:00' --target self \
 ```
 
 - **When:** `--cron` adds a repeating time (five fields: minute hour
-  day-of-month month day-of-week; at most every 15 minutes); `--at` sets the
+  day-of-month month day-of-week; at most every 5 minutes, all of a task's times
+  together; more often than every 15 only when the user asked for it); `--at` sets the
   task's one wake-up (a date and time) and replaces the one it had. Both read
   in `--timezone` (an IANA name), by default the user's own. Pass it only
   when the user names another zone.
@@ -36,7 +37,11 @@ node "$COCKPIT_SCHEDULE_JS" create --at '2026-11-13T10:00' --target self \
   prompt becomes its own paragraph of the task's text (`Every <cron>: …`), a
   wake-up's prompt is its reason, a new task has the prompt as its text.
   Write it so it stands alone: what to do, where, and what to report.
-- **Who runs:** a repeating time starts a new session per run. A wake-up
+- **Who runs:** a repeating time starts a new session per run. With
+  `--runs-in same` (only when the user asked for it) each run continues the
+  session of the run before it; a new one starts when that is gone, very
+  long or waits with a review. What runs must remember goes into a file or
+  the task. `--runs-in new` goes back. A wake-up
   continues the session that set it if that session works on the task.
 - **Goal (`--goal`):** for work toward an outcome ("refund received"), say
   what has to be true for the task to be done. It is set when the task has
