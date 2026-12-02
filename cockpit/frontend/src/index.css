@@ -548,6 +548,8 @@ html.ui-v2 {
   /* An open task's window: the tab's list on the left (mockup TasksOpenModern), then the task and its chat. */
   --size-v2-side: 300px;
   --size-v2-task: 380px;
+  /* area: v2 Inbox (mockup InboxV2): Running, pinned under the list, takes at most this much of the column and scrolls inside. */
+  --size-v2-running-max: 40%;
   /* The task column, a breath off white so the chat beside it stands apart. */
   --color-v2-task: #fcfcfd;
   /* A list row: title · status · mission · who · time. A routine row: next run · routine · repeats · last run · mission · who. */

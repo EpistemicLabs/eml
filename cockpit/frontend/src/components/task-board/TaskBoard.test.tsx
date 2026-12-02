@@ -22,7 +22,7 @@ import { DEFAULT_TASK_FILTER, setTaskFilter } from '@/stores/useTaskFilterStore'
 import { TaskNav } from '@/components/sidebar/nav/SidebarNav';
 import { useCockpitShortcuts } from '@/components/top-bar/useCockpitShortcuts';
 
-import { TaskBoard } from './TaskBoard';
+import { TaskBoard, type TaskBoardInboxApi } from './TaskBoard';
 
 const NOW = new Date();
 const DAY = 24 * 60 * 60_000;
@@ -758,5 +758,53 @@ describe('a view drawn in place of Now and Plan (the new interface)', () => {
     act(() => setTaskView('inbox'));
     expect(await screen.findByText(/One last check on Thursday\?/)).toBeTruthy();
     expect(screen.queryByTestId('v2-view')).toBeNull();
+  });
+});
+
+describe('the Inbox drawn by the new interface (renderInbox)', () => {
+  const answer = (id: string) => ({
+    id, spaceId: 'main', __projectId: 'bp-acme', state: 'ended', summary: `Session ${id}`, createdAt: iso(90), lastActivity: iso(3),
+    attention: { kind: 'done', reason: `Answer of ${id}`, at: iso(3) }, readAt: null, resultAt: null,
+  });
+  const Inbox = ({ api }: { api: TaskBoardInboxApi }) => (
+    <div data-testid="v2-inbox">
+      {api.board.inbox.map((i) => <button key={i.key} type="button" onClick={() => api.openItem(i)}>{`item ${i.title}`}</button>)}
+      {api.unread.sessions.map((s) => <button key={s.id} type="button" onClick={() => api.unread.onOpen(s)}>{`unread ${s.id}`}</button>)}
+      <button type="button" aria-pressed={api.runningOpen} onClick={api.onToggleRunning}>running</button>
+      <span data-testid="ask">{api.openAsk ?? ''}</span>
+      {api.panel && <div data-testid="v2-panel">{api.panel}</div>}
+    </div>
+  );
+  const mountWith = () => render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TaskBoard renderInbox={(api) => <Inbox api={api} />} /></QueryClientProvider></MemoryRouter>);
+
+  it('replaces the Inbox only, and opens an item in the panel\'s new look with its ask, no sheet', async () => {
+    setTaskView('inbox');
+    mountWith();
+    expect(await screen.findByTestId('v2-inbox')).toBeTruthy();
+    expect(screen.queryByText(/^FYI ·/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'item acme-cancellation-rescue' }));
+    const panel = await screen.findByTestId('v2-panel');
+    expect(within(panel).getByRole('navigation', { name: 'Where it belongs' })).toBeTruthy();
+    expect(screen.getByTestId('ask').textContent).toBe('task:asked@x');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => setTaskView('now'));
+    expect(await screen.findByRole('region', { name: 'Needs you' })).toBeTruthy();
+    expect(screen.queryByTestId('v2-inbox')).toBeNull();
+  });
+
+  it('opens an unread answer without a task as a session in the new look, and shows or hides Running', async () => {
+    live.sessions = [answer('s2')];
+    setTaskView('inbox');
+    mountWith();
+    fireEvent.click(await screen.findByRole('button', { name: 'unread s2' }));
+    const panel = await screen.findByTestId('v2-panel');
+    expect(within(panel).getByRole('region', { name: 'Session' })).toBeTruthy();
+    expect(within(panel).getByTestId('session-chat').textContent).toBe('s2');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByTestId('v2-panel')).toBeNull();
+    const running = screen.getByRole('button', { name: 'running' });
+    expect(running.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(running);
+    expect(screen.getByRole('button', { name: 'running' }).getAttribute('aria-pressed')).toBe('false');
   });
 });

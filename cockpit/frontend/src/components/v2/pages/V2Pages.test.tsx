@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
-// Brain picks its space with tabs carrying each space's review count; Tasks is the new Tasks page, the Inbox today's.
+// Brain picks its space with tabs carrying each space's review count; Tasks is the new Tasks page, the Inbox the new Inbox.
 
 const fx = vi.hoisted(() => ({ activated: [] as Array<string | null>, resets: 0 }));
 
@@ -25,6 +25,7 @@ vi.mock('@/components/v2/useReviewCounts', () => ({
 vi.mock('@/components/brain/BrainDashboard', () => ({ default: () => <div>dashboard</div> }));
 vi.mock('@/components/task-board/TaskBoard', () => ({ TaskBoard: () => <div>board</div> }));
 vi.mock('./tasks/V2TasksPage', () => ({ V2TasksPage: () => <h1>Tasks</h1> }));
+vi.mock('./inbox/V2InboxPage', () => ({ V2InboxPage: () => <h1>Inbox</h1> }));
 
 import { getTaskView, setTaskView } from '@/stores/useTaskViewStore';
 
@@ -63,10 +64,11 @@ describe('the Tasks page', () => {
     expect(getTaskView()).toBe('plan');
   });
 
-  it('is the Inbox page while the board shows the Inbox', () => {
+  it('is the new Inbox page while the board shows the Inbox', () => {
     setTaskView('inbox');
     render(<V2TasksPage projects={{}} projectActions={{} as never} />);
     expect(screen.getByRole('heading', { name: 'Inbox' })).toBeTruthy();
+    expect(screen.queryByText('board')).toBeNull();
     expect(screen.queryByRole('tablist')).toBeNull();
   });
 });

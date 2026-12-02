@@ -1,13 +1,12 @@
 // The pages of the new sidebar's four rows. Each reuses today's screen under a page header:
 // Brain picks its space with tabs that carry each space's review count (decision
 // space-choice-where-needed, mockup SpaceBBrain); Tasks is the new Tasks page (Mine · Team · Routines);
-// Inbox is the board's Inbox; Missions stays empty until it has content (decision
+// Inbox is the new Inbox (list · task · chat); Missions stays empty until it has content (decision
 // slice-1-sidebar-details).
 import type { ReactNode } from 'react';
 
 import BrainDashboard from '@/components/brain/BrainDashboard';
 import type { ProjectActions } from '@/components/projects/useProjectActions';
-import { TaskBoard } from '@/components/task-board/TaskBoard';
 import type { ProjectsBySpace } from '@/hooks/useProjectsState';
 import { reset as resetBrainSurface } from '@/lib/brain-nav';
 import { cn } from '@/lib/utils';
@@ -17,6 +16,7 @@ import { paneSpaceKey } from '@/stores/useSpaceStore';
 import { useTaskView } from '@/stores/useTaskViewStore';
 
 import { useReviewCounts } from '../useReviewCounts';
+import { V2InboxPage } from './inbox/V2InboxPage';
 import { V2TasksPage as TasksPage } from './tasks/V2TasksPage';
 
 function PageHeader({ title, children }: { title: string; children?: ReactNode }) {
@@ -62,18 +62,11 @@ export function V2BrainPage() {
   );
 }
 
-/** Tasks is the new Tasks page (slice 2); the Inbox stays today's, under its own header. */
+/** Tasks is the new Tasks page (slice 2); the Inbox the new Inbox (slice 3), with no page header. */
 export function V2TasksPage({ projects, projectActions }: { projects: ProjectsBySpace; projectActions: ProjectActions }) {
   const { view } = useTaskView();
   if (view !== 'inbox') return <TasksPage projects={projects} projectActions={projectActions} />;
-  return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
-      <PageHeader title="Inbox" />
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        <TaskBoard projects={projects} projectActions={projectActions} />
-      </div>
-    </div>
-  );
+  return <V2InboxPage projects={projects} projectActions={projectActions} />;
 }
 
 export function V2MissionsPage() {

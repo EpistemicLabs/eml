@@ -70,12 +70,32 @@ export interface TaskBoardViewApi {
   closeTask: () => void;
 }
 
+/** What the new interface's Inbox gets from the board: the view's api, the Inbox's items, Unread and Running, with today's handlers. */
+export interface TaskBoardInboxApi extends TaskBoardViewApi {
+  /** Opens an Inbox item as a click on a row does: its task, the session that asks, the cursor in a question's chat. */
+  openItem: (item: InboxItem) => void;
+  /** The ask the open task was opened from (its ask key), if any. */
+  openAsk: string | null;
+  /** The session the open task or a session on its own was opened on, if any. */
+  openSessionId: string | null;
+  unread: UnreadProps;
+  /** Working now: this cockpit's working sessions and other members' runs. */
+  working: WorkingRow[];
+  openWorking: (row: WorkingRow) => void;
+  /** The working row that is open, if any. */
+  currentWorking: string | null;
+  /** Running shown or hidden (the Inbox's Working now fold, kept across reloads). */
+  runningOpen: boolean;
+  onToggleRunning: () => void;
+}
+
 /**
  * `projects` and `projectActions`: Plan's project list and its actions (both live in AppContent, so the launcher's add-project works anywhere).
  * `renderView`: drawn instead of Now and Plan, edge to edge, and it lays out an open task's panel itself (no sheet, the panel in the new
  * look); the Inbox, the panel's content and the dialogs stay the board's. Without it nothing changes.
+ * `renderInbox`: drawn instead of the Inbox, likewise edge to edge with the open panel in the new look. Without it nothing changes.
  */
-export function TaskBoard({ projects, projectActions, renderView }: { projects?: ProjectsBySpace; projectActions?: ProjectActions; renderView?: (api: TaskBoardViewApi) => ReactNode } = {}) {
+export function TaskBoard({ projects, projectActions, renderView, renderInbox }: { projects?: ProjectsBySpace; projectActions?: ProjectActions; renderView?: (api: TaskBoardViewApi) => ReactNode; renderInbox?: (api: TaskBoardInboxApi) => ReactNode } = {}) {
   const { data: board, error, refetch } = useTaskBoard();
   const { sessions } = useAllSessions(true);
   const spaces = useSpaces();
@@ -358,9 +378,11 @@ export function TaskBoard({ projects, projectActions, renderView }: { projects?:
     setKeepQueue((q) => q.slice(1));
     await oneAtATime(keeping.task.id, async () => answered(await keeping.close(kept), keeping.done));
   };
-  const split = view === 'inbox' && Boolean(task || sessionOnly);
-  // A view drawn in place of Now and Plan lays out the open task itself.
+  // A view drawn in place of Now and Plan, or of the Inbox, lays out the open task itself.
   const ownView = Boolean(renderView) && view !== 'inbox';
+  const ownInbox = Boolean(renderInbox) && view === 'inbox';
+  const v2 = ownView || ownInbox;
+  const split = view === 'inbox' && !ownInbox && Boolean(task || sessionOnly);
   const unread: UnreadProps = {
     sessions: unreadSessions,
     spaces,
@@ -377,7 +399,7 @@ export function TaskBoard({ projects, projectActions, renderView }: { projects?:
     <TaskPanel
       key={task.id}
       task={task}
-      frame={ownView ? 'v2' : undefined}
+      frame={v2 ? 'v2' : undefined}
       board={board}
       now={now}
       sessions={sessions ?? []}
@@ -411,7 +433,7 @@ export function TaskBoard({ projects, projectActions, renderView }: { projects?:
       onClose={closePanel}
     />
   ) : sessionOnly ? (
-    <SessionPanel key={sessionOnly} session={sessions?.find((s) => s.id === sessionOnly)} board={board} spaces={spaces} onClose={closePanel} />
+    <SessionPanel key={sessionOnly} session={sessions?.find((s) => s.id === sessionOnly)} board={board} spaces={spaces} onClose={closePanel} {...(v2 ? { frame: 'v2' as const } : {})} />
   ) : null;
   const dialogTask = dialog ? byId.get(dialog.taskId) : undefined;
   const spaceAgents = (t: BoardTask) => {
@@ -421,7 +443,11 @@ export function TaskBoard({ projects, projectActions, renderView }: { projects?:
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-background">
-      {ownView && renderView ? renderView({ board, now, openTask: (t) => openTask(t), movedId: board.events[0]?.taskId ?? null, openId: task?.id ?? null, panel, closeTask: closePanel }) : (<>
+      {ownInbox && renderInbox ? renderInbox({
+        board, now, openTask: (t) => openTask(t), movedId: board.events[0]?.taskId ?? null, openId: task?.id ?? null, panel, closeTask: closePanel,
+        openItem, openAsk: open?.ask ?? null, openSessionId: open?.sessionId ?? null, unread, working, openWorking, currentWorking,
+        runningOpen: page.folds.working, onToggleRunning: () => setFold('working', !page.folds.working),
+      }) : ownView && renderView ? renderView({ board, now, openTask: (t) => openTask(t), movedId: board.events[0]?.taskId ?? null, openId: task?.id ?? null, panel, closeTask: closePanel }) : (<>
       {/* An open task in the Inbox fills the height, with the same gap below as above; the list beside it scrolls on its own.
           Wide: the shell's gap on every side and between the columns, as around the sidebar and between desk panes. */}
       <div className={cn('flex w-full flex-col gap-4', compact ? 'px-4 pt-3' : 'px-(--gap-shell) pt-(--gap-shell)', split ? (compact ? 'min-h-0 flex-1 pb-3' : 'min-h-0 flex-1 pb-(--gap-shell)') : 'pb-10')}>
@@ -449,7 +475,7 @@ export function TaskBoard({ projects, projectActions, renderView }: { projects?:
       </div>
       </>)}
 
-      <Sheet open={Boolean(panel && !split && !ownView)} onClose={closePanel} labelledBy={TASK_TITLE_ID}>{!split && !ownView && panel}</Sheet>
+      <Sheet open={Boolean(panel && !split && !v2)} onClose={closePanel} labelledBy={TASK_TITLE_ID}>{!split && !v2 && panel}</Sheet>
 
       {dialog && dialogTask && (
         <HandOverDialog
