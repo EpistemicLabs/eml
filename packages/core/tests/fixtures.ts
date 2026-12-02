@@ -230,6 +230,10 @@ export function writeEverything(eml: EML): void {
   writes(eml).trackTask(successor.id, { waits: [] }, juno)
   writes(eml).trackTask(successor.id, { delegate: 'assistant' }, ada)
   writes(eml).trackTask(successor.id, { delegation: null, text: 'taken back; the schedule stays' }, ada)
+  // v0.26: the agent CLI the task's runs use; a hand-over leaves it, null clears it
+  writes(eml).trackTask(successor.id, { provider: 'codex', text: 'runs on Codex' }, ada)
+  writes(eml).trackTask(child.id, { provider: 'qwen' }, juno)
+  writes(eml).trackTask(child.id, { provider: null }, juno)
   writes(eml).trackTask(child.id, { delegation: null, text: 'taken back' }, ada)
   createObject(eml, 'run', { id: 'session-1', task_id: successor.id, member: 'juno', agent: 'juno', origin: 'runner', driver: 'agent' }, juno)
   updateObject(eml, 'run', 'session-1', { state: 'idle', result: 'Draft ready for review.' }, juno)

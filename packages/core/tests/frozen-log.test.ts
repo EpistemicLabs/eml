@@ -92,6 +92,10 @@ function write(): Frozen {
     ['object.update', { object: 'project', id: 'q', patch: { goal: 'none' }, note: 'x' }],
     ['engram.import', { source: { brain: 'b', head_seq: 1, note: 'x' }, set_hash: '', rows: {} }],
     ['engram.move_out', { ids: [decision.id], set_hash: '0'.repeat(64), drop_relations: [], target: { brain: 'b', op_id: 'o', note: 'x' } }],
+    // schema 26: provider is one of the agent CLIs
+    ['task.track', { id: task.id, provider: 'gpt' }],
+    ['task.track', { id: task.id, provider: '' }],
+    ['task.track', { id: task.id, provider: 7 }],
     // schema 23: the shapes of delegation and waits, one shape per call, and who writes a run
     ['task.track', { id: task.id, delegation: { agent: 'juno' }, delegate: 'juno' }],
     ['task.track', { id: task.id, waits: [], waiting_on: { who: 'ada' } }],

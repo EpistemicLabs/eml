@@ -214,6 +214,8 @@ export interface TrackTaskInput {
   delegation?: Record<string, unknown> | null
   /** v0.25: the task's schedule ({ crons?, at?, why?, by?, by_session?, time_zone?, paused?, ends_at? }, see task-state.ts); null ends it. */
   schedule?: Record<string, unknown> | null
+  /** v0.26: the agent CLI the task's runs use (claude · codex · qwen); null clears (the cockpit's default). */
+  provider?: string | null
   /** v0.23: everyone the task waits on ({ id, who, kind?, why?, since?, session_id?, snoozed_until?, due? }); waiting_on follows the most urgent; null or [] clears both. */
   waits?: Array<Record<string, string>> | null
 }

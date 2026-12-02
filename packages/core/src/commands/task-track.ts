@@ -85,7 +85,7 @@ function trackTask(ctx: CommandContext, id: string, input: TrackTaskInput): Stor
 
   // the typed fields this call sets (null clears an optional one)
   const fieldPatch: Record<string, unknown> = {}
-  for (const k of ['intent', 'context', 'priority', 'assignee_ids', 'due_date', 'blockers', 'stage', 'depends_on', 'checkpoint', 'waiting_on', 'goal', 'delegate', 'display_title', 'delegation', 'schedule', 'waits'] as const) {
+  for (const k of ['intent', 'context', 'priority', 'assignee_ids', 'due_date', 'blockers', 'stage', 'depends_on', 'checkpoint', 'waiting_on', 'goal', 'delegate', 'display_title', 'delegation', 'schedule', 'waits', 'provider'] as const) {
     if (input[k] !== undefined) fieldPatch[k] = input[k]
   }
   if (input.outcome !== undefined) fieldPatch.outcome = input.outcome
@@ -191,10 +191,12 @@ function trackTask(ctx: CommandContext, id: string, input: TrackTaskInput): Stor
     else change(`status ${existing.status} → ${newStatus}`)
   }
   if (stageChanged) change(`stage ${show(old.stage)} → ${show(input.stage)}`)
-  const scalarChange = (k: 'priority' | 'due_date') => {
+  const scalarChange = (k: 'priority' | 'due_date' | 'provider') => {
     if (input[k] !== undefined && (input[k] ?? undefined) !== old[k]) change(`${k} ${show(old[k])} → ${show(input[k])}`)
   }
   scalarChange('priority')
+  // v0.26: the agent CLI the task's runs use
+  scalarChange('provider')
   if (input.assignee_ids !== undefined && JSON.stringify(props.assignee_ids ?? []) !== JSON.stringify(old.assignee_ids ?? [])) {
     change(`assignee_ids ${show(old.assignee_ids)} → ${show(props.assignee_ids)}`)
   }
