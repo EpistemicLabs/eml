@@ -92,6 +92,8 @@ export interface BoardTask {
   owner?: string;
   delegate?: string;
   checkpoint?: string;
+  /** The agent CLI the task's runs use (claude · codex · qwen); missing: the cockpit's default. */
+  provider?: string;
   priority?: string;
   due?: string;
   parentId: string | null;
@@ -478,7 +480,12 @@ export interface HandOverInput {
   /** Set with the hand-over on a task that has none: an agent alone needs to know what done means. */
   goal?: string;
   name?: string;
+  /** The agent CLI the task's runs use; null: the cockpit's default. Sent only when it changes. */
+  provider?: string | null;
 }
+
+/** The agent CLIs a task can name for its runs (brain schema 26), as the hand-over offers them. */
+export const TASK_PROVIDERS: ReadonlyArray<[string, string]> = [['claude', 'Claude Code'], ['codex', 'Codex'], ['qwen', 'Qwen Code']];
 
 export const handOver = (task: Pick<BoardTask, 'id' | 'spaceId'>, input: HandOverInput, opId = newOpId()) =>
   post(`/api/v1/tasks/${encodeURIComponent(task.id)}/hand-over`, { opId, spaceId: task.spaceId, ...input });

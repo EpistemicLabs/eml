@@ -329,6 +329,7 @@ interface Row {
     waiting_on?: WaitingOn
     outcome?: string
     stage?: string
+    provider?: string
   }
 }
 
@@ -781,6 +782,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
           ...(() => { const latest = OPEN_STATUSES.has(row.status) ? latestResultOf(row) : null; return latest ? { latest } : {} })(),
           ...(() => { const n = OPEN_STATUSES.has(row.status) ? below(row.id).length : 0; return n ? { reads: n } : {} })(),
           status: row.status,
+          ...(props.provider ? { provider: props.provider } : {}),
           parentId,
           originId,
           rel: parentId ? 'sub' : originId ? 'spun' : null,

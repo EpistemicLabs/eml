@@ -105,7 +105,8 @@ export interface TaskRunnerDeps {
 }
 
 /** `question`: an open question the hand-over carried; a continued session reads its own brief about it (application/continue-session.ts). */
-export interface RunnerStep { id: string; title: string; content: string; projectId: string; checkpoint: string; brief?: string; question?: string }
+/** provider: the agent CLI the task names for its runs (brain schema 26), absent for the cockpit's default. */
+export interface RunnerStep { id: string; title: string; content: string; projectId: string; checkpoint: string; brief?: string; question?: string; provider?: string }
 
 interface Task {
   id: string
@@ -114,7 +115,7 @@ interface Task {
   status: string
   scope: string
   ingested_by?: string | null
-  properties?: { checkpoint?: string; depends_on?: string[]; assignee_ids?: string[]; delegate?: string; delegation?: DelegationFields; schedule?: ScheduleFields | null; waiting_on?: Record<string, string> }
+  properties?: { checkpoint?: string; depends_on?: string[]; assignee_ids?: string[]; delegate?: string; delegation?: DelegationFields; schedule?: ScheduleFields | null; waiting_on?: Record<string, string>; provider?: string }
   relations?: Array<{ source_id: string; target_id: string; relation: string }>
 }
 
@@ -252,7 +253,7 @@ export function createTaskRunner(deps: TaskRunnerDeps): TaskRunner {
       const title = step.title ?? step.id
       const brief = deps.brief?.(step.id)
       const question = deps.question?.(step.id)
-      const runnerStep: RunnerStep = { id: step.id, title, content: step.content, projectId: projectIdForBrain(brainProject), checkpoint: step.properties!.checkpoint!, ...(brief ? { brief } : {}), ...(question ? { question } : {}) }
+      const runnerStep: RunnerStep = { id: step.id, title, content: step.content, projectId: projectIdForBrain(brainProject), checkpoint: step.properties!.checkpoint!, ...(brief ? { brief } : {}), ...(question ? { question } : {}), ...(step.properties?.provider ? { provider: step.properties.provider } : {}) }
       // The task's own session carries on with the start prompt; one that does not take it falls back to a new session.
       const own = deps.resume ? deps.ownSession?.(step.id) ?? null : null
       let resumed: ResumeOutcome | null = null

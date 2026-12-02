@@ -8,7 +8,7 @@
 import { useState } from 'react';
 
 import { BUTTON, Dialog, DialogContent, DialogTitle, FOCUS, LABEL, LINK, PRIMARY, RadioCard, FIELD } from '@/shared/view/ui';
-import { agentName, hasName, type BoardTask, type HandOverInput, type HandOverMode, snoozeTimes, taskName, when as whenText, TASK_GOAL_MAX, TASK_NAME_MAX } from '@/lib/task-board';
+import { agentName, hasName, type BoardTask, type HandOverInput, type HandOverMode, snoozeTimes, taskName, when as whenText, TASK_GOAL_MAX, TASK_NAME_MAX, TASK_PROVIDERS } from '@/lib/task-board';
 import { inputStamp, useTimeZone } from '@/lib/time-zone';
 import { cn } from '@/lib/utils';
 
@@ -61,6 +61,8 @@ export function HandOverDialog({ task, mode: initialMode, agents, desks, now, on
   // The task's own session goes on unless the owner starts fresh (only when there is one the agent can carry on in).
   const continuable = task.ownSession?.continues === true;
   const [fresh, setFresh] = useState(false);
+  // The agent CLI its runs use: '' is the cockpit's default.
+  const [provider, setProvider] = useState(task.provider ?? '');
   const [goal, setGoal] = useState('');
   const [name, setName] = useState('');
   // The host takes over the task's own session whenever it has one (host domain/hand-over.ts), delegated or not.
@@ -85,7 +87,7 @@ export function HandOverDialog({ task, mode: initialMode, agents, desks, now, on
 
   const submit = () => {
     if (!agent || lacks) return;
-    const input: HandOverInput = { mode, delegate: agent, checkpoint, ...(mode === 'schedule' ? { schedule: schedule() } : {}), ...(mode === 'now' && continuable && fresh ? { fresh: true } : {}), ...(mode !== 'together' && needsGoal ? { goal: goal.trim() } : {}), ...(mode !== 'together' && needsName ? { name: name.trim() } : {}) };
+    const input: HandOverInput = { mode, delegate: agent, checkpoint, ...(mode === 'schedule' ? { schedule: schedule() } : {}), ...(mode === 'now' && continuable && fresh ? { fresh: true } : {}), ...(mode !== 'together' && needsGoal ? { goal: goal.trim() } : {}), ...(mode !== 'together' && needsName ? { name: name.trim() } : {}), ...(mode !== 'together' && provider !== (task.provider ?? '') ? { provider: provider || null } : {}) };
     const chosen = mode !== 'together' ? null : desk === NEW_DESK ? { name: deskName.trim() || taskName(task) } : { id: desk };
     if (mode === 'together') input.desk = chosen && 'name' in chosen ? chosen.name : desks.find((d) => d.id === desk)?.name ?? 'Main';
     onSubmit(input, chosen);
@@ -186,6 +188,15 @@ export function HandOverDialog({ task, mode: initialMode, agents, desks, now, on
                     <button type="button" onClick={() => setChoosing(true)} className={LINK}>change</button>
                   </div>
                 )}
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <span className={LABEL}>Runs on</span>
+                <div className="flex flex-wrap gap-1.5">
+                  <button type="button" aria-pressed={provider === ''} onClick={() => setProvider('')} className={PILL}>Default</button>
+                  {TASK_PROVIDERS.map(([id, label]) => (
+                    <button key={id} type="button" aria-pressed={provider === id} onClick={() => setProvider(id)} className={PILL}>{label}</button>
+                  ))}
+                </div>
               </div>
               {mode === 'now' && continuable && (
                 <div className="flex flex-col gap-1.5">

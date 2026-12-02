@@ -236,6 +236,30 @@ describe('planning the undo', () => {
   })
 })
 
+describe('the agent CLI a hand-over names', () => {
+  const ok = (t: HandOverTask, req: Parameters<typeof planHandOver>[1]) => {
+    const planned = planHandOver(t, req, ctx)
+    if (!planned.ok) throw new Error(planned.refusal)
+    return planned.plan
+  }
+  it('writes the provider when the hand-over changes it, and says so in the journal', () => {
+    const plan = ok(task(), { mode: 'now', delegate: 'atlas', checkpoint: 'after', provider: 'codex' })
+    expect(plan.patch.provider).toBe('codex')
+    expect(plan.journal).toContain('Its runs use codex.')
+  })
+  it('clears it with null, and leaves one that does not change or that it does not know', () => {
+    expect(ok(task({ provider: 'qwen' }), { mode: 'now', delegate: 'atlas', checkpoint: 'after', provider: null }).patch.provider).toBeNull()
+    expect(ok(task({ provider: 'codex' }), { mode: 'now', delegate: 'atlas', checkpoint: 'after', provider: 'codex' }).patch).not.toHaveProperty('provider')
+    expect(ok(task(), { mode: 'now', delegate: 'atlas', checkpoint: 'after', provider: 'gpt' }).patch).not.toHaveProperty('provider')
+    expect(ok(task(), { mode: 'now', delegate: 'atlas', checkpoint: 'after' }).patch).not.toHaveProperty('provider')
+  })
+  it('the undo puts the provider back; a command stored before schema 26 leaves it', () => {
+    expect(planUndo(task({ provider: null })).patch.provider).toBeNull()
+    expect(planUndo(task({ provider: 'codex' })).patch.provider).toBe('codex')
+    expect(planUndo(task()).patch).not.toHaveProperty('provider')
+  })
+})
+
 describe('a repeating time too close to another of the task', () => {
   it('is refused, naming the other', () => {
     const t = task({ schedule: { crons: ['*/5 * * * *'], time_zone: 'UTC' } })

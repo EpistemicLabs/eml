@@ -67,6 +67,8 @@ export interface HandOverRequest {
   desk?: string
   /** Delegate now: start a new session even when the task has its own open session to continue (domain/own-session.ts). */
   fresh?: boolean
+  /** The agent CLI the task's runs use (brain schema 26): one of TASK_PROVIDERS, null for the cockpit's default; absent leaves it. */
+  provider?: string | null
   /** The task's goal and name, set with the hand-over on a task that has none (Start on a task nobody started). */
   goal?: string
   name?: string
@@ -86,6 +88,8 @@ export interface HandOverTask {
   waitingOn?: WaitingOn
   delegation?: DelegationFields; schedule?: ScheduleFields | null
   goal?: string
+  /** The agent CLI the task names (brain schema 26), null for none; absent on a command stored before 26. */
+  provider?: string | null
 }
 
 export type HandOverRefusal =
@@ -108,7 +112,11 @@ export interface TaskPatch {
   waits?: Wait[] | null
   goal?: string
   display_title?: string
+  provider?: string | null
 }
+
+/** The agent CLIs a task can name (brain schema 26, core TASK_PROVIDERS). */
+export const TASK_PROVIDERS: readonly string[] = ['claude', 'codex', 'qwen']
 
 export interface HandOverPlan {
   patch: TaskPatch
@@ -147,6 +155,9 @@ export function planHandOver(task: HandOverTask, req: HandOverRequest, ctx: Hand
   const patch: TaskPatch = { ...(given.goal ? { goal: given.goal } : {}), ...(given.displayTitle ? { display_title: given.displayTitle } : {}) }
   const lines: string[] = []
   const schedule = task.schedule ?? null
+  // The agent CLI its runs use: written only when the hand-over changes it.
+  const provider = req.mode !== 'together' && req.provider !== undefined && (req.provider === null || TASK_PROVIDERS.includes(req.provider)) && (req.provider ?? null) !== (task.provider ?? null) ? req.provider : undefined
+  if (provider !== undefined) patch.provider = provider
   if (req.mode === 'now') patch.delegation = { agent: req.delegate, checkpoint: req.checkpoint, requested_at: ctx.now }
   // Its schedule starts it at its time; no request for the runner.
   if (req.mode === 'schedule') {
@@ -171,6 +182,7 @@ export function planHandOver(task: HandOverTask, req: HandOverRequest, ctx: Hand
     if (task.status === 'planned') patch.status = 'active'
   }
   if (req.mode === 'now') lines.push(`Handed to ${req.delegate} with checkpoint ${req.checkpoint}; the owner stays.${req.fresh ? ' It starts in a new session (Start fresh).' : ''}`)
+  if (provider !== undefined) lines.push(provider === null ? 'Its runs use the cockpit\'s default agent CLI.' : `Its runs use ${provider}.`)
   if (req.mode === 'schedule') {
     // The line is read as the task's status on the board: a time as people read it, never the stored instant.
     const { at, cron, timeZone } = req.schedule!
@@ -222,10 +234,10 @@ export const continuedBrief = (question: string): string =>
 const waitsOfTask = (task: HandOverTask): Wait[] => task.waits ?? waitsOf({ waiting_on: task.waitingOn })
 
 /** The change that puts a task back as it was before a hand-over, its delegation and its schedule. */
-export function planUndo(before: HandOverTask): { patch: Required<Omit<TaskPatch, 'goal' | 'display_title'>>; journal: string } {
+export function planUndo(before: HandOverTask): { patch: Required<Omit<TaskPatch, 'goal' | 'display_title' | 'provider'>> & Pick<TaskPatch, 'provider'>; journal: string } {
   const delegation = before.delegation ?? (before.delegate ? { agent: before.delegate, ...(before.checkpoint ? { checkpoint: before.checkpoint } : {}) } : null)
   return {
-    patch: { delegation, schedule: before.schedule ?? null, waits: waitsBody(waitsOfTask(before)).waits, status: before.status },
+    patch: { delegation, schedule: before.schedule ?? null, waits: waitsBody(waitsOfTask(before)).waits, status: before.status, ...(before.provider !== undefined ? { provider: before.provider } : {}) },
     journal: 'Hand-over undone; the task is back as it was.',
   }
 }
