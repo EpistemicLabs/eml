@@ -27,7 +27,7 @@ import type { LineRoom, LineRow } from './domain/waiting-line.js'
 import { CONFIG_DIR, FRONTEND_DIST, HOST_ROOT, COCKPIT_FOLDERS_DIR } from './paths.js'
 import type { PtyBridge } from './pty-bridge.js'
 import { SAFE_MODEL, type ChatBridge } from './chat-bridge.js'
-import { spaceView, openBrainSpace, type BrainSpace, type BrainSpaces, sessionSpaceOf } from './brain-space.js'
+import { spaceView, openBrainSpace, spaceLoginOf, type BrainSpace, type BrainSpaces, sessionSpaceOf } from './brain-space.js'
 import { isSpaceColor } from './domain/space-color.js'
 import { homeHuman, provisionSpace, type AgentNames, type Human } from './provision.js'
 import { cancelInvite, confirmInvite, createInvite, createTeamSpace, joinTeamSpace, brainOfInviteLink, nameOfInviteLink, removeLocalSpace, removeTeamSpace, spacesBehindRelay, teamSnapshot } from './team-space.js'
@@ -43,7 +43,9 @@ import {
 } from './project-registry.js'
 import { brainProjectOf, moveProject, planProjectMove } from './project-move.js'
 import { BrainRenameError, type BrainProject } from './brain-projects.js'
-import { HOOK_SESSION_HEADER, HOOK_TOKEN_HEADER, sessionMessaging, type AgentProvider, type SessionSpace } from './domain/agent-provider.js'
+import { HOOK_SESSION_HEADER, HOOK_TOKEN_HEADER, sessionMessaging, type AgentProvider, type LoginTarget } from './domain/agent-provider.js'
+import { HOME_LOGIN_ID, folderFor, type SessionLogin } from './domain/login.js'
+import { LoginError, type Logins } from './application/logins.js'
 import type { ProviderRegistry } from './infrastructure/providers/registry.js'
 import type { ReportedModels } from './reported-models.js'
 import { chatModels } from './application/chat-models.js'
@@ -123,6 +125,8 @@ export interface HostDeps {
   memoryUnavailable?: string | null
   /** The agent CLIs sessions run with. */
   providers: ProviderRegistry
+  /** The home's logins and which space runs on which (application/logins.ts). */
+  logins: Logins
   /** The models each agent's last chat offered (reported-models.ts); absent: none known. */
   reportedModels?: Pick<ReportedModels, 'read'>
   /** Per-boot secret the session hooks send (HOOK_TOKEN_HEADER) — POST /api/hook requires it. */
@@ -219,8 +223,8 @@ function fail(res: http.ServerResponse, err: unknown): void {
   json(res, 500, { error: { code: 'INTERNAL', message: (err as Error).message } })
 }
 
-/** Settings › Models: every provider with its runtime, sign-in and settings. */
-async function providerViews(deps: HostDeps) {
+/** Settings › Models: every provider with its runtime, and its sign-in and settings in one login. */
+async function providerViews(deps: HostDeps, login: SessionLogin) {
   const preferred = deps.providers.default().id
   return Promise.all(deps.providers.all().map(async (provider) => ({
     id: provider.id,
@@ -229,31 +233,48 @@ async function providerViews(deps: HostDeps) {
     problem: provider.runtime.problem(),
     problemHint: provider.runtime.problemHint,
     runtime: provider.runtime.state(),
-    signedIn: await provider.auth.signedIn().catch(() => false),
+    signedIn: await provider.auth.signedIn(login).catch(() => false),
     isDefault: provider.id === preferred,
-    settings: provider.settings?.read() ?? null,
+    settings: provider.settings?.read(login) ?? null,
     capabilities: provider.capabilities,
   })))
 }
 
-/** The Claude Code folder a space's sessions keep their login in; null for an agent without one. */
-function claudeConfigDirOf(space: BrainSpace): string | null {
-  return space.runtime ? space.runtime.configDirs.claude ?? null : CONFIG_DIR
+/**
+ * What a sign-in or a login-wide setting is for: the login `?login=<id>` names
+ * (Settings › Logins), else the request's space. Null when no login has that id.
+ */
+async function loginTarget(deps: HostDeps, url: URL, space: BrainSpace): Promise<LoginTarget | null> {
+  const id = url.searchParams.get('login')
+  if (!id) return sessionSpaceOf(space)
+  const login = (await deps.logins.catalog()).logins.find((l) => l.id === id)
+  return login ? { login } : null
+}
+
+const NO_SUCH_LOGIN = { error: { code: 'NO_SUCH_LOGIN', message: 'There is no such login.' } }
+// Claude Code's setup-token is kept with the home login only (providers/claude/login.ts).
+const HOME_TOKEN_ONLY = { error: { code: 'HOME_LOGIN_ONLY', message: 'A setup token is kept with the home login only; sign in to this login instead.' } }
+
+/** A refusal of the logins as HTTP: what the request named is not there (400), or what it asked can't be done now (409). */
+function loginFailure(res: http.ServerResponse, err: unknown): void {
+  if (!(err instanceof LoginError)) { fail(res, err); return }
+  const status = err.code === 'INVALID_LABEL' || err.code === 'NO_SUCH_LOGIN' ? 400 : err.code === 'NO_SUCH_SPACE' ? 404 : 409
+  json(res, status, { error: { code: err.code, message: err.message } })
 }
 
 /**
  * Settings › Models › Sign in, without a terminal (AgentSignIn): POST starts an
- * attempt into the space's config, GET <attempt> reads it, POST <attempt>/code
+ * attempt into the target's folder (loginTarget), GET <attempt> reads it, POST <attempt>/code
  * hands the pasted code to the CLI, DELETE <attempt> ends it. The code only
  * passes through; no answer carries it back.
  */
-async function handleSignIn(req: http.IncomingMessage, res: http.ServerResponse, provider: AgentProvider, space: SessionSpace, attemptId: string | null, step: string | null, method: string): Promise<void> {
+async function handleSignIn(req: http.IncomingMessage, res: http.ServerResponse, provider: AgentProvider, target: LoginTarget, attemptId: string | null, step: string | null, method: string): Promise<void> {
   const signIn = provider.signIn
   if (!signIn) { json(res, 404, { error: { code: 'NO_SIGN_IN', message: `${provider.label} does not sign in here` } }); return }
   const refuse = (err: unknown) => json(res, 400, { error: { code: 'SIGN_IN_FAILED', message: (err as Error).message } })
   if (!attemptId && method === 'POST') {
     if (provider.runtime.problem()) { json(res, 409, { error: { code: 'NOT_SET_UP', message: `${provider.label} is not set up yet.` } }); return }
-    try { json(res, 200, await signIn.start(space)) } catch (err) { refuse(err) }
+    try { json(res, 200, await signIn.start(target)) } catch (err) { refuse(err) }
     return
   }
   if (attemptId && step === 'code' && method === 'POST') {
@@ -306,6 +327,13 @@ async function handleSessionActions(req: http.IncomingMessage, res: http.ServerR
     const provider = body.provider === undefined || body.provider === null ? null : deps.providers.get(typeof body.provider === 'string' ? body.provider : '')
     if (provider === undefined) { json(res, 400, { error: { code: 'INVALID', message: 'This cockpit has no such agent' } }); return true }
     if (provider && !provider.capabilities.chat.supported) { json(res, 409, { error: { code: 'NOT_STARTED', message: provider.capabilities.chat.reason } }); return true }
+    // Never on another login's sign-in: an agent not signed in on the space's login does not start there.
+    const space = deps.spaces.resolve(typeof body.spaceId === 'string' ? body.spaceId : null)
+    const agent = provider ?? deps.providers.default()
+    if (!space.runtime && !(await agent.auth.signedIn(space.login).catch(() => false))) {
+      json(res, 409, { error: { code: 'NOT_SIGNED_IN', message: `${agent.label} is not signed in on ${space.login.label}. Sign in under Settings › Logins.` } })
+      return true
+    }
     const model = typeof body.model === 'string' && SAFE_MODEL.test(body.model) ? body.model : null
     const sessionId = randomUUID()
     const problem = deps.chat.startWorker({
@@ -507,8 +535,17 @@ function directoryAnswer(deps: HostDeps, callerId: string, url: URL): string {
 }
 
 /** What the cockpit's own plugins read from the host (plugins-api.ts). */
-/** The claude.ai connectors and Claude Code plugin servers of the cockpit's Claude config (names only). */
-const outsideServers = new OutsideServers({ bin: CLAUDE_BIN, configDir: CONFIG_DIR })
+/**
+ * The claude.ai connectors and Claude Code plugin servers of a Claude config (names only): one reader per folder,
+ * so a space reads those of the login (or the runtime) its sessions run on.
+ */
+const outsideServers = new Map<string, OutsideServers>()
+function outsideServersOf(space: BrainSpace): OutsideServers {
+  const configDir = folderFor(space, 'claude') ?? CONFIG_DIR
+  let servers = outsideServers.get(configDir)
+  if (!servers) outsideServers.set(configDir, servers = new OutsideServers({ bin: CLAUDE_BIN, configDir }))
+  return servers
+}
 
 function pluginsDeps(deps: HostDeps, space: BrainSpace): PluginsApiDeps {
   return {
@@ -531,7 +568,7 @@ function pluginsDeps(deps: HostDeps, space: BrainSpace): PluginsApiDeps {
     endShell: (id) => deps.bridge.endShell(id),
     endShells: () => deps.bridge.endShells(),
     spaceIds: () => deps.spaces.list().map((s) => s.id),
-    outside: outsideServers,
+    get outside() { return outsideServersOf(space) },
     time: deps.time,
     sessionName: (sessionId) => {
       const entry = deps.bridge.ledger.get(sessionId)
@@ -709,9 +746,11 @@ async function newSpaceBinding(deps: HostDeps): Promise<{ agent: AgentNames; hum
   }
 }
 
-/** A space made just now joins the registry with its session files. */
-function openNewSpace(deps: HostDeps, opts: { id: string; name: string; agent: string; token: string; shared: boolean }): BrainSpace {
+/** A space made just now joins the registry with its session files, on the default login until it is given one. */
+async function openNewSpace(deps: HostDeps, opts: { id: string; name: string; agent: string; token: string; shared: boolean }): Promise<BrainSpace> {
+  const { logins, defaultId } = await deps.logins.catalog()
   const space = openBrainSpace({
+    login: spaceLoginOf(undefined, logins, defaultId),
     id: opts.id, name: opts.name, agent: opts.agent, main: false, shared: opts.shared, url: deps.spaces.main.url, token: opts.token, ownRuntime: deps.agents.expectsRuntime(opts.agent),
     turnHookConfig: deps.turnHookConfig, mcpUrl: deps.mcpUrl, hooksUrl: deps.hooksUrl,
   })
@@ -733,7 +772,7 @@ async function createSpace(deps: HostDeps, name: string): Promise<{ space: Brain
   const binding = await newSpaceBinding(deps)
   if ('error' in binding) return binding
   const { brainId, token } = await provisionSpace(valid.name, binding.agent, binding.human)
-  return { space: openNewSpace(deps, { id: brainId, name: valid.name, agent: binding.agent.id, token, shared: false }) }
+  return { space: await openNewSpace(deps, { id: brainId, name: valid.name, agent: binding.agent.id, token, shared: false }) }
 }
 
 /** What POST /api/spaces answers for a shared space: the space it made (201), the space it re-joined (200), or what refused it, passed through. */
@@ -763,7 +802,7 @@ async function createSharedSpace(deps: HostDeps, body: Record<string, unknown>):
   const ctx = { url: deps.spaces.main.url, agent: binding.agent, handle }
   const result = body.join ? await joinTeamSpace(ctx, valid.name, link, existing) : await createTeamSpace(ctx, valid.name)
   if ('refused' in result) return result.refused
-  const space = existing ?? openNewSpace(deps, { id: result.brainId, name: valid.name, agent: binding.agent.id, token: result.token, shared: true })
+  const space = existing ?? await openNewSpace(deps, { id: result.brainId, name: valid.name, agent: binding.agent.id, token: result.token, shared: true })
   return { status: existing ? 200 : 201, body: { space: spaceView(space), team: result.answer.body } }
 }
 
@@ -852,6 +891,35 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
   // and its team brains, sign-out. The session stays in the host (account.ts).
   if (resource === 'account' && await handleAccountApi(req, res, url, method, json, readJson)) return true
 
+  // Settings › Logins (application/logins.ts): the logins with their sign-ins per agent CLI and the spaces on
+  // each, a new one, its name, the default, and its removal.
+  if (resource === 'logins' && parts.length <= 3) {
+    try {
+      if (!id && method === 'GET') { json(res, 200, await deps.logins.list()); return true }
+      if (!id && method === 'POST') { json(res, 201, { login: await deps.logins.create((await readJson(req)).label) }); return true }
+      if (id && method === 'PATCH') {
+        const body = await readJson(req)
+        if (body.label === undefined && body.default !== true) {
+          json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Give a label, or default: true.' } })
+          return true
+        }
+        let login = body.label !== undefined ? await deps.logins.rename(id, body.label) : null
+        if (body.default === true) login = await deps.logins.setDefault(id)
+        json(res, 200, { login })
+        return true
+      }
+      if (id && method === 'DELETE') {
+        await deps.logins.remove(id)
+        res.writeHead(204)
+        res.end()
+        return true
+      }
+    } catch (err) {
+      loginFailure(res, err)
+      return true
+    }
+  }
+
   // Spaces: the list in the user's order, the order itself (dragged in the
   // header), and a new local one (Settings › Spaces).
   if (resource === 'spaces' && !id && method === 'GET') {
@@ -880,9 +948,14 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
         json(res, answer.status, answer.body)
         return true
       }
+      // The login it runs on, picked with it (absent: the default); checked before the brain is made.
+      const login = body.login === undefined ? null : (await deps.logins.catalog()).logins.find((l) => l.id === body.login)
+      if (login === undefined) { json(res, 400, NO_SUCH_LOGIN); return true }
       const result = await createSpace(deps, typeof body.name === 'string' ? body.name : '')
-      if ('error' in result) json(res, 400, { error: result.error })
-      else json(res, 201, { space: spaceView(result.space) })
+      if ('error' in result) { json(res, 400, { error: result.error }); return true }
+      // A space whose agent has a runtime of its own keeps that runtime's sign-ins and takes no login.
+      if (login && !result.space.runtime) await deps.logins.assignSpace(result.space.id, login.id)
+      json(res, 201, { space: spaceView(result.space) })
     } catch (err) {
       json(res, 500, { error: { code: 'SPACE_CREATE_FAILED', message: (err as Error).message } })
     }
@@ -935,6 +1008,15 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     const target = deps.spaces.get(id)
     if (!target) { json(res, 404, { error: { code: 'NO_SUCH_SPACE', message: 'No such brain space' } }); return true }
     const body = await readJson(req)
+    if (body.login !== undefined) {
+      try {
+        await deps.logins.assignSpace(target.id, typeof body.login === 'string' ? body.login : '')
+        json(res, 200, { space: spaceView(target) })
+      } catch (err) {
+        loginFailure(res, err)
+      }
+      return true
+    }
     if (body.color !== undefined) {
       if (!isSpaceColor(body.color)) { json(res, 400, { error: { code: 'NO_SUCH_COLOR', message: 'No such space colour' } }); return true }
       try {
@@ -1083,7 +1165,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     // then shows its sign-in card (onboarding.ts).
     if (resource === 'setup' && !id && method === 'GET') {
       const pending = (await readCockpitConfig())?.onboarding === 'pending'
-      json(res, 200, { needed: false, signIn: pending && !(await deps.providers.get('claude')?.auth.signedIn().catch(() => false)) })
+      json(res, 200, { needed: false, signIn: pending && !(await deps.providers.get('claude')?.auth.signedIn(space.login).catch(() => false)) })
       return true
     }
 
@@ -1245,8 +1327,12 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     // sessions start with, each one's cockpit-owned runtime (version, background
     // updates, check now, roll back) and its own settings.
     // The launchers' agent picker: the models each chat-capable agent offers a new chat (application/chat-models.ts).
+    // An agent not signed in on the space's login is not offered there: it never falls back to another login's
+    // sign-in. A runtime of its own keeps its sign-ins apart from the logins.
     if (resource === 'providers' && id === 'models' && !parts[3] && method === 'GET') {
-      json(res, 200, { providers: await chatModels({ providers: deps.providers.all(), reported: (provider) => deps.reportedModels?.read(provider) ?? [] }) })
+      const signedIn = await Promise.all(deps.providers.all().map((p) => (space.runtime ? true : p.auth.signedIn(space.login).catch(() => false))))
+      const offered = deps.providers.all().filter((_, i) => signedIn[i])
+      json(res, 200, { providers: await chatModels({ providers: offered, reported: (provider) => deps.reportedModels?.read(provider) ?? [] }) })
       return true
     }
 
@@ -1254,8 +1340,13 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       const provider = id ? deps.providers.get(id) : undefined
       if (id && !provider) { json(res, 404, { error: { code: 'NOT_FOUND', message: 'Unknown provider' } }); return true }
       const [, , , section, action] = parts
+      // `?login=` names the login the sign-in, the settings and the views are for; absent: the request's space.
+      // Steps of a sign-in already started go by its attempt id, whatever login they name.
+      const attempt = provider && section === 'sign-in' && action
+      const target = attempt ? sessionSpaceOf(space) : await loginTarget(deps, url, space)
+      if (!target) { json(res, 400, NO_SUCH_LOGIN); return true }
       if (provider && section === 'sign-in') {
-        await handleSignIn(req, res, provider, sessionSpaceOf(space), action ?? null, parts[5] ?? null, method)
+        await handleSignIn(req, res, provider, target, action ?? null, parts[5] ?? null, method)
         return true
       }
       let handled = false
@@ -1297,13 +1388,13 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       }
       if (provider && section === 'settings' && !action && method === 'PATCH') {
         const error = provider.settings
-          ? provider.settings.write(await readJson(req))
+          ? provider.settings.write(await readJson(req), target.login)
           : `${provider.label} has no settings here`
         if (error) { json(res, 400, { error: { code: 'INVALID_INPUT', message: error } }); return true }
         handled = true
       }
       if (handled) {
-        json(res, 200, { providers: await providerViews(deps) })
+        json(res, 200, { providers: await providerViews(deps, target.login) })
         return true
       }
     }
@@ -1312,23 +1403,27 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     // the account Claude Code reports, the optional token. The token is
     // write-only from the browser: GET returns set/prefix, never the value.
     if (resource === 'agents' && id === 'login' && !parts[3]) {
+      const target = await loginTarget(deps, url, space)
+      if (!target) { json(res, 400, NO_SUCH_LOGIN); return true }
       if (method === 'GET') {
         if (url.searchParams.has('refresh')) invalidateAccountCache()
-        json(res, 200, await claudeLoginStatus(claudeConfigDirOf(space)))
+        json(res, 200, await claudeLoginStatus(target))
         return true
       }
       if (method === 'PUT' || method === 'PATCH') {
         const body = (await readJson(req)) as { token?: unknown; mode?: unknown; permissionMode?: unknown; chrome?: unknown }
-        const error = method === 'PUT' ? writeClaudeLogin(body?.token) : writeAgentPatch(body)
+        if (method === 'PUT' && target.login.id !== HOME_LOGIN_ID) { json(res, 409, HOME_TOKEN_ONLY); return true }
+        const error = method === 'PUT' ? writeClaudeLogin(body?.token) : writeAgentPatch(body, target.login)
         if (error) { json(res, 400, { error: { code: 'INVALID_INPUT', message: error } }); return true }
         invalidateAccountCache()
-        json(res, 200, await claudeLoginStatus(claudeConfigDirOf(space)))
+        json(res, 200, await claudeLoginStatus(target))
         return true
       }
       if (method === 'DELETE') {
+        if (target.login.id !== HOME_LOGIN_ID) { json(res, 409, HOME_TOKEN_ONLY); return true }
         clearClaudeLogin()
         invalidateAccountCache()
-        json(res, 200, await claudeLoginStatus(claudeConfigDirOf(space)))
+        json(res, 200, await claudeLoginStatus(target))
         return true
       }
     }
