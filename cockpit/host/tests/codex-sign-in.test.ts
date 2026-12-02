@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
 import type { AppServerProcess } from '../src/infrastructure/providers/codex/app-server-client.js'
 import { CodexSignIn, readCodexAccount } from '../src/infrastructure/providers/codex/account.js'
+import type { SessionLogin } from '../src/domain/login.js'
 
 /**
  * Codex's account and device-code sign-in over `codex app-server`, against a
@@ -48,19 +49,35 @@ class FakeServer extends EventEmitter {
 const INIT = { result: { userAgent: 'x', codexHome: '/codex', platformFamily: 'unix', platformOs: 'linux' } }
 const DEVICE = { result: { type: 'chatgptDeviceCode', loginId: 'login-1', verificationUrl: 'https://auth.example/codex/device', userCode: 'FAKE-0000' } }
 
-function server(answers: Record<string, Answer>): { spawn: () => AppServerProcess; servers: FakeServer[] } {
+function server(answers: Record<string, Answer>): { spawn: (codexHome?: string) => AppServerProcess; servers: FakeServer[]; homes: Array<string | undefined> } {
   const servers: FakeServer[] = []
+  const homes: Array<string | undefined> = []
   return {
     servers,
-    spawn: () => {
+    homes,
+    spawn: (codexHome?: string) => {
       const fake = new FakeServer({ initialize: INIT, ...answers })
       servers.push(fake)
+      homes.push(codexHome)
       return fake as unknown as AppServerProcess
     },
   }
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+// The provider's own account servers (spawnAccountServer) start a process: here one that is none, answering as `answer` says.
+const spawned = vi.hoisted(() => ({ calls: [] as Array<{ cwd: string; env: Record<string, string> }>, answer: null as null | ((codexHome: string) => unknown) }))
+vi.mock('node:child_process', async (original) => ({
+  ...await original<typeof import('node:child_process')>(),
+  spawn: (_bin: string, _args: string[], options: { cwd: string; env: Record<string, string> }) => {
+    spawned.calls.push({ cwd: options.cwd, env: options.env })
+    return new FakeServer({ initialize: INIT, 'account/read': { result: spawned.answer?.(options.env.CODEX_HOME) } })
+  },
+}))
+
+const login = (id: string): SessionLogin => ({ id, label: id, configDirs: { claude: `/logins/${id}/claude`, codex: `/logins/${id}/codex`, qwen: `/logins/${id}/qwen` } })
+const home = { login: login('home') }
 
 describe('readCodexAccount', () => {
   it('reads the ChatGPT account and closes its process', async () => {
@@ -82,7 +99,7 @@ describe('CodexSignIn', () => {
   it('starts the device-code sign-in and hands back the page and the code', async () => {
     const { spawn, servers } = server({ 'account/login/start': DEVICE })
     const signIn = new CodexSignIn({ signedIn: () => {}, spawn })
-    const attempt = await signIn.start()
+    const attempt = await signIn.start(home)
     expect(attempt).toMatchObject({ state: 'waiting', url: 'https://auth.example/codex/device', userCode: 'FAKE-0000', takesCode: false })
     expect(servers[0].written.find((m) => m.method === 'account/login/start')?.params).toEqual({ type: 'chatgptDeviceCode' })
     expect(servers[0].closed).toBe(false)
@@ -92,18 +109,19 @@ describe('CodexSignIn', () => {
     const { spawn, servers } = server({ 'account/login/start': DEVICE })
     const signedIn = vi.fn()
     const signIn = new CodexSignIn({ signedIn, spawn })
-    const { id } = await signIn.start()
+    const { id } = await signIn.start(home)
     servers[0].say({ method: 'account/login/completed', params: { loginId: 'login-1', success: true, error: null } })
     await tick()
     expect(signIn.read(id)?.state).toBe('done')
     expect(signedIn).toHaveBeenCalledTimes(1)
+    expect(signedIn).toHaveBeenCalledWith('/logins/home/codex')
     expect(servers[0].closed).toBe(true)
   })
 
   it('reports a failed login in the server\'s words, and ignores another login\'s completion', async () => {
     const { spawn, servers } = server({ 'account/login/start': DEVICE })
     const signIn = new CodexSignIn({ signedIn: () => {}, spawn })
-    const { id } = await signIn.start()
+    const { id } = await signIn.start(home)
     servers[0].say({ method: 'account/login/completed', params: { loginId: 'other', success: true, error: null } })
     await tick()
     expect(signIn.read(id)?.state).toBe('waiting')
@@ -115,7 +133,7 @@ describe('CodexSignIn', () => {
   it('cancel asks the server to cancel and stays cancelled', async () => {
     const { spawn, servers } = server({ 'account/login/start': DEVICE, 'account/login/cancel': { result: { status: 'canceled' } } })
     const signIn = new CodexSignIn({ signedIn: () => {}, spawn })
-    const { id } = await signIn.start()
+    const { id } = await signIn.start(home)
     const cancelled = signIn.cancel(id)
     servers[0].say({ method: 'account/login/completed', params: { loginId: 'login-1', success: false, error: 'Login was not completed' } })
     expect((await cancelled)?.state).toBe('cancelled')
@@ -126,7 +144,7 @@ describe('CodexSignIn', () => {
   it('fails when the process ends while waiting', async () => {
     const { spawn, servers } = server({ 'account/login/start': DEVICE })
     const signIn = new CodexSignIn({ signedIn: () => {}, spawn })
-    const { id } = await signIn.start()
+    const { id } = await signIn.start(home)
     servers[0].emit('exit', 1, null)
     await tick()
     expect(signIn.read(id)?.state).toBe('failed')
@@ -134,11 +152,56 @@ describe('CodexSignIn', () => {
 
   it('rejects a refused start and takes no code', async () => {
     const refused = server({ 'account/login/start': { error: { code: -32600, message: 'device code login is disabled' } } })
-    await expect(new CodexSignIn({ signedIn: () => {}, spawn: refused.spawn }).start()).rejects.toThrow(/device code login is disabled/)
+    await expect(new CodexSignIn({ signedIn: () => {}, spawn: refused.spawn }).start(home)).rejects.toThrow(/device code login is disabled/)
     expect(refused.servers[0].closed).toBe(true)
     const { spawn } = server({ 'account/login/start': DEVICE })
     const signIn = new CodexSignIn({ signedIn: () => {}, spawn })
-    const { id } = await signIn.start()
+    const { id } = await signIn.start(home)
     await expect(signIn.submitCode(id)).rejects.toThrow(/sign-in page/)
+  })
+
+  it('signs in where the target\'s sessions run: its login\'s Codex home, or none for an agent without a Codex folder', async () => {
+    const { spawn, homes } = server({ 'account/login/start': DEVICE })
+    const signedIn = vi.fn()
+    const signIn = new CodexSignIn({ signedIn, spawn })
+    await signIn.start({ login: login('work') })
+    expect(homes).toEqual(['/logins/work/codex'])
+    await expect(signIn.start({ login: login('work'), runtime: { id: 'nova', configDirs: { claude: '/agents/nova' }, tempDir: '/tmp/nova', chrome: false, problem: () => null, setProblem: () => {} } }))
+      .rejects.toThrow(/no Codex folder/)
+    expect(homes).toHaveLength(1)
+  })
+})
+
+describe('the Codex provider\'s account, per login', () => {
+  it('reads each login\'s account in its own Codex home, keeps it per home, and forgets one login without the others', async () => {
+    const { createCodexProvider } = await import('../src/infrastructure/providers/codex/index.js')
+    const { codexRuntime } = await import('../src/infrastructure/providers/codex/runtime.js')
+    const runtime = codexRuntime as unknown as { currentVersion: () => string | null }
+    const installed = runtime.currentVersion
+    runtime.currentVersion = () => '0.172.0'
+    spawned.calls.length = 0
+    spawned.answer = (codexHome) => codexHome === '/logins/work/codex'
+      ? { account: { type: 'chatgpt', email: 'work@example.com', planType: 'team' }, requiresOpenaiAuth: true }
+      : { account: null, requiresOpenaiAuth: true }
+    try {
+      const provider = createCodexProvider()
+      expect(await provider.auth.account(login('work'))).toEqual({ email: 'work@example.com', plan: 'team' })
+      expect(await provider.auth.signedIn(login('work'))).toBe(true)
+      expect(await provider.auth.account(login('private'))).toBeNull()
+      expect(await provider.auth.signedIn(login('private'))).toBe(false)
+      expect(spawned.calls.map((call) => [call.cwd, call.env.CODEX_HOME])).toEqual([['/logins/work/codex', '/logins/work/codex'], ['/logins/private/codex', '/logins/private/codex']])
+      // A process of its own: none of the host's variables but what it needs.
+      expect(Object.keys(spawned.calls[0].env).filter((key) => /^(COCKPIT_|CLAUDE|EML_)/.test(key))).toEqual([])
+      provider.auth.invalidate(login('private'))
+      await provider.auth.signedIn(login('work'))
+      await provider.auth.signedIn(login('private'))
+      expect(spawned.calls.map((call) => call.cwd)).toEqual(['/logins/work/codex', '/logins/private/codex', '/logins/private/codex'])
+      provider.auth.invalidate()
+      await provider.auth.signedIn(login('work'))
+      expect(spawned.calls).toHaveLength(4)
+    } finally {
+      runtime.currentVersion = installed
+      spawned.answer = null
+    }
   })
 })

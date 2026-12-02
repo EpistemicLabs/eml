@@ -2,7 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { HOOK_LIST_AGENTS_JS, HOOK_MCP_CLI_JS, HOOK_NODE, HOOK_SEND_MESSAGE_JS, HOOK_TASK_JS, HOOK_TURN_JS } from '../../paths.js'
 import type { PlatformOs } from '../../domain/platform.js'
-import type { ProviderCapabilities } from '../../domain/agent-provider.js'
+import type { ProviderCapabilities, ProviderId, SessionRef } from '../../domain/agent-provider.js'
 import { platform } from '../platform/index.js'
 
 /**
@@ -260,4 +260,13 @@ export function chatCapabilities(label: string): ProviderCapabilities {
     terminalTools: { supported: true },
     toolLimits: { supported: false, reason: `${label} sessions cannot be limited to some tools: a worker with tool limits needs Claude Code.` },
   }
+}
+
+/**
+ * The folder of one CLI that keeps a session's conversation: its space's runtime folder when it has one, else the
+ * folder of the login it started on; a session from before logins ran on the home login, whose folder is `homeDir`.
+ */
+export function sessionFolder(session: Pick<SessionRef, 'login' | 'runtime'>, provider: ProviderId, homeDir: string): string | null {
+  if (session.runtime) return session.runtime.configDirs[provider] ?? null
+  return session.login ? session.login.configDirs[provider] : homeDir
 }
