@@ -3134,4 +3134,11 @@ describe('every 5 minutes', () => {
     expect(w.started).toHaveLength(2)
     expect(w.store.get('five')?.runSession).toBe(first)
   })
+
+  it('names the session it continues, so the run session is not put away', async () => {
+    const { w, first } = await setup(true)
+    expect(new JobRunner(w.deps()).continues('five')).toBe(first)
+    w.store.put({ ...w.store.get('five')!, sameSession: false })
+    expect(new JobRunner(w.deps()).continues('five')).toBeNull()
+  })
 })

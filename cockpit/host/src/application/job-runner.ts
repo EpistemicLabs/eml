@@ -824,6 +824,12 @@ export class JobRunner {
     return { fired, sessions, workingElsewhere, continues: fired.repeats ? this.continuedSession(task.id) : null }
   }
 
+  /** The session the task's next repeating time would continue, as far as the record says; null: a new one starts. */
+  continues(taskId: string): string | null {
+    const record = this.deps.store.get(taskId)
+    return record?.sameSession && record.runSession ? record.runSession : null
+  }
+
   /** The session a repeating time of the task continues; null: it starts a new one (the default, or that one's context is very long). */
   private continuedSession(taskId: string): string | null {
     const record = this.deps.store.get(taskId)
