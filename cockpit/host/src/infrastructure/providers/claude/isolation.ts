@@ -22,9 +22,15 @@ import { platform } from '../../platform/index.js'
  * --mcp-config; MCPs the user adds inside the cockpit (user scope in this dir's
  * .claude.json, claude.ai connectors, plugins, project .mcp.json) load alongside.
  *
+ * Every login (domain/login.ts) has a folder of its own like this one; the
+ * home login's is CONFIG_DIR.
+ *
  * Files written here, shared by every brain space (writeIsolationFiles):
  *   - turn-hook.json (chmod 600): URL and per-boot token for the turn-state
  *     hook (turn-hook.ts), so the token stays out of the hook command line.
+ *     One copy in CONFIG_DIR for every login: a space's settings.json names
+ *     it by its path, whichever folder the session runs in.
+ * In each login's folder (writeLoginFiles):
  *   - skills/<name>/SKILL.md: the EML skills (consolidate, checkpoint, getting-started) from the
  *     bundled mcp-server plus the cockpit's own (spawn-session), refreshed each
  *     boot; a skill of the same name without the managed marker is left alone.
@@ -52,7 +58,6 @@ import { platform } from '../../platform/index.js'
 
 /** The shared isolation files of this boot; a space's own files are SpaceFiles. */
 export interface IsolationFiles {
-  configDir: string
   /** The turn-state hook's config (URL + per-boot token, shared.ts writeTurnHookConfig). */
   turnHookConfig: string
 }
@@ -89,11 +94,11 @@ export function seededClaudeTheme(existing: unknown, migrated: boolean): string 
   return existing
 }
 
-function seedClaudeJson(configDir: string): void {
+function seedClaudeJson(configDir: string, themeMigrated: boolean = claudeThemeMigrated()): void {
   const existing = readClaudeJson(configDir)
   // A file that cannot be read stays as it is: writing over it would lose the user's choices.
   if (existing === null) return
-  const theme = seededClaudeTheme(existing.theme, claudeThemeMigrated())
+  const theme = seededClaudeTheme(existing.theme, themeMigrated)
   markClaudeThemeMigrated()
   writeClaudeJson(configDir, {
     ...existing,
@@ -318,27 +323,33 @@ export function agentLoginStatus(configDir: string): { state: string; expiresAt:
 }
 
 /**
- * Write the files every space shares: the turn-hook config with the token,
- * the skills, the seeded .claude.json. The per-space files (mcp.json,
- * settings.json, EML hook config) follow in writeSpaceFiles.
+ * Write the files every space shares: the turn-hook config with the token, and
+ * the files of each login's folder (writeLoginFiles). The per-space files
+ * (mcp.json, settings.json, EML hook config) follow in writeSpaceFiles.
  */
-export function writeIsolationFiles(hookUrl: string, hookToken: string): IsolationFiles {
-  fs.mkdirSync(CONFIG_DIR, { recursive: true })
+export function writeIsolationFiles(hookUrl: string, hookToken: string, configDirs: string[] = [CONFIG_DIR]): IsolationFiles {
+  fs.mkdirSync(path.dirname(CLAUDE_TURN_HOOK_CONFIG), { recursive: true, mode: 0o700 })
   ensureHookNode()
-  installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], CONFIG_DIR)
-
   writeTurnHookConfig(CLAUDE_TURN_HOOK_CONFIG, hookUrl, hookToken)
-  seedClaudeJson(CONFIG_DIR)
+  // Read once: the first folder seeded marks the theme switch as done for the others.
+  const themeMigrated = claudeThemeMigrated()
+  for (const configDir of configDirs) writeLoginFiles(configDir, themeMigrated)
+  return { turnHookConfig: CLAUDE_TURN_HOOK_CONFIG }
+}
+
+/** A login's folder, created owner-only when it is new: the skills, the seeded .claude.json, no stale host files. */
+export function writeLoginFiles(configDir: string, themeMigrated: boolean = claudeThemeMigrated()): void {
+  fs.mkdirSync(configDir, { recursive: true, mode: 0o700 })
+  installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], configDir)
+  seedClaudeJson(configDir, themeMigrated)
 
   // Before spaces, mcp.json and eml/config sat here carrying the brain token
   // — stale copies of a secret, so they go.
   // So did the curl config of the turn-state hooks up to 0.17.19.
-  for (const legacy of [path.join(CONFIG_DIR, 'mcp.json'), LEGACY_EML_HOOK_CONFIG, path.join(CONFIG_DIR, LEGACY_CURL_CONFIG)]) {
+  for (const legacy of [path.join(configDir, 'mcp.json'), LEGACY_EML_HOOK_CONFIG, path.join(configDir, LEGACY_CURL_CONFIG)]) {
     fs.rmSync(legacy, { force: true })
   }
-  removeLegacyHostHooks(path.join(CONFIG_DIR, 'settings.json'))
-
-  return { configDir: CONFIG_DIR, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG }
+  removeLegacyHostHooks(path.join(configDir, 'settings.json'))
 }
 
 /**

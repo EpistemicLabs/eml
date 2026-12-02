@@ -114,7 +114,8 @@ describe('the chat view in a space with its own agent', () => {
     ;({ createClaudeSdkRuntimes, claudeStartOptions } = await import('../src/infrastructure/providers/claude/sdk-runtime.js'))
 
     const provider = createClaudeProvider()
-    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', writableDirs: [] })
+    const { loginConfigDirs } = await import('../src/paths.js')
+    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', writableDirs: [] }, [{ id: 'home', label: 'Home', configDirs: loginConfigDirs('home') }])
     Object.defineProperty(provider.runtime, 'problem', { value: () => null })
     const open = (id: string, main: boolean, agentId?: string) => openBrainSpace({
       id, name: id, agent: agentId ?? null, upgrade: null, main, url: 'http://127.0.0.1:60000', token: 'eml_testprefix_testsecret',

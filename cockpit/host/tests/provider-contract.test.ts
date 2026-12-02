@@ -37,6 +37,7 @@ const NEXT_BOOT: Boot = {
 // The space a session runs in. Claude Code reads its files (written by brain-space.ts); Codex and Qwen Code get the token through the session env.
 const space: SessionSpace = {
   id: SPACE_ID, mcpToken: MCP_TOKEN,
+  login: { id: 'home', label: 'Home', configDirs: { claude: join(home, 'claude-config'), codex: join(home, 'codex-config'), qwen: join(home, 'qwen-config') } },
   files: {
     mcpConfig: join(home, 'claude-config', 'spaces', SPACE_ID, 'mcp.json'),
     settings: join(home, 'claude-config', 'spaces', SPACE_ID, 'settings.json'),
@@ -96,7 +97,7 @@ const ADAPTERS: Adapter[] = [
     id: 'claude',
     create: async () => (await import('../src/infrastructure/providers/claude/index.js')).createClaudeProvider(),
     boot: async (provider, boot) => {
-      provider.prepare({ ...boot, writableDirs: [] })
+      provider.prepare({ ...boot, writableDirs: [] }, [space.login])
       const { writeSpaceFiles } = await import('../src/infrastructure/providers/claude/isolation.js')
       writeSpaceFiles(SPACE_ID, join(claudeDir, 'turn-hook.json'), { mcpUrl: boot.mcpUrl, hooksUrl: boot.hooksUrl, mcpToken: MCP_TOKEN })
     },

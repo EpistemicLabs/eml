@@ -1,6 +1,8 @@
 import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
-import type { SessionSpace } from '../src/domain/agent-provider.js'
+import type { LoginTarget, SessionAgentRuntime, SessionSpace } from '../src/domain/agent-provider.js'
+import type { SessionLogin } from '../src/domain/login.js'
+import { targetFolder } from '../src/infrastructure/providers/claude/folders.js'
 import { ClaudeSignIn, loginEnv, type LoginProcess } from '../src/infrastructure/providers/claude/sign-in.js'
 
 /**
@@ -38,14 +40,15 @@ class FakeLogin extends EventEmitter {
   }
 }
 
-const SPACE = { id: 'main', mcpToken: 't', files: { mcpConfig: 'm', settings: 's', emlConfig: 'e' } } as SessionSpace
+const loginOf = (id: string): SessionLogin => ({ id, label: id, configDirs: { claude: `/logins/${id}/claude-config`, codex: `/logins/${id}/codex-config`, qwen: `/logins/${id}/qwen-config` } })
+const SPACE = { id: 'main', mcpToken: 't', login: loginOf('home'), files: { mcpConfig: 'm', settings: 's', emlConfig: 'e' } } as SessionSpace
 
-function setup(opts: { configDir?: string; urlTimeoutMs?: number } = {}) {
+function setup(opts: { configDir?: string; configDirFor?: (target: LoginTarget) => string; urlTimeoutMs?: number } = {}) {
   const processes: FakeLogin[] = []
   const spawned: Array<{ args: string[]; env: Record<string, string> }> = []
   const signedIn = vi.fn()
   const signIn = new ClaudeSignIn({
-    configDirFor: () => opts.configDir ?? '/config/shared',
+    configDirFor: opts.configDirFor ?? (() => opts.configDir ?? '/config/shared'),
     signedIn,
     urlTimeoutMs: opts.urlTimeoutMs,
     spawn: (_bin, args, env) => {
@@ -140,6 +143,18 @@ describe('ClaudeSignIn', () => {
     const signIn = new ClaudeSignIn({ configDirFor: () => { throw new Error('no folder') }, signedIn: () => {}, spawn })
     await expect(signIn.start(SPACE)).rejects.toThrow('no folder')
     expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it('signs into the target\'s login folder, or its agent\'s own folder whatever the login', async () => {
+    const { signIn, spawned } = setup({ configDirFor: targetFolder })
+    const runtime = { id: 'motti', configDirs: { claude: '/agents/motti/claude' }, tempDir: '/tmp/m', chrome: false, problem: () => null, setProblem: () => {} } satisfies SessionAgentRuntime
+    await signIn.start({ login: loginOf('work') })
+    await signIn.start({ login: loginOf('work'), runtime })
+    await signIn.start({ login: loginOf('home'), runtime: null })
+    expect(spawned.map((s) => s.env.CLAUDE_CONFIG_DIR)).toEqual(['/logins/work/claude-config', '/agents/motti/claude', '/logins/home/claude-config'])
+    await expect(signIn.start({ login: loginOf('work'), runtime: { ...runtime, configDirs: {} } })).rejects.toThrow(/no config folder/)
+    await expect(signIn.start({ login: loginOf('work'), runtime: { ...runtime, problem: () => 'its folder is missing' } })).rejects.toThrow('its folder is missing')
+    expect(spawned).toHaveLength(3)
   })
 
   it('runs the CLI with an allowlisted environment, never the host\'s Claude variables', () => {

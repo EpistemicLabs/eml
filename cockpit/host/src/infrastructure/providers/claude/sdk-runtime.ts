@@ -5,6 +5,7 @@ import { CONFIG_DIR } from '../../../paths.js'
 import type {
   ImageInput, CommandInfo, ModeOption, PermissionAnswer, Question, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, RuntimeFeature, ToolKind, ToolServer, ToolServerSignIn,
 } from '../../../domain/session-runtime.js'
+import { sessionFolder } from './folders.js'
 import { readPermissionMode } from './login.js'
 import { CLAUDE_BIN } from './runtime.js'
 import { SESSION_TOOLS } from '../../../domain/session-tools.js'
@@ -975,19 +976,26 @@ class ClaudeSdkRuntime implements SessionRuntime {
 
 export function createClaudeSdkRuntimes(watchJournal: JournalWatcher = watchWorkflowJournal): SessionRuntimeFactory {
   // getSessionMessages takes the config dir only from this process's environment,
-  // and agents have folders of their own: one read at a time, each under its own
-  // folder. No session inherits the variable (baseAgentEnv).
+  // and logins and agents have folders of their own: one read at a time, each
+  // under its own folder, set for the read only. No session inherits the variable (baseAgentEnv).
   let reads: Promise<unknown> = Promise.resolve()
   return {
     workerMode: WORKER_MODE,
     start: (request) => new ClaudeSdkRuntime(request, watchJournal),
-    // `runtime`: the conversation is in that runtime's folder.
-    history({ sessionId, providerSessionId, projectPath, runtime }) {
-      const configDir = runtime ? runtime.configDirs.claude : CONFIG_DIR
+    // The conversation is in the runtime's folder, else in the folder of the login it started on.
+    history(session) {
+      const { sessionId, providerSessionId, projectPath, runtime } = session
+      const configDir = sessionFolder(session)
       if (!configDir) return Promise.reject(new Error(`Agent "${runtime?.id}" has no config folder for Claude Code.`))
       const read = reads.then(async () => {
+        const before = process.env.CLAUDE_CONFIG_DIR
         process.env.CLAUDE_CONFIG_DIR = configDir
-        return historyEvents(await getSessionMessages(providerSessionId ?? sessionId, projectPath ? { dir: projectPath } : {}))
+        try {
+          return historyEvents(await getSessionMessages(providerSessionId ?? sessionId, projectPath ? { dir: projectPath } : {}))
+        } finally {
+          if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR
+          else process.env.CLAUDE_CONFIG_DIR = before
+        }
       })
       reads = read.catch(() => { /* the caller gets it */ })
       return read

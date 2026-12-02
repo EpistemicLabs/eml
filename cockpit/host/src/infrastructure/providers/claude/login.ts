@@ -1,7 +1,10 @@
 import * as fs from 'node:fs'
 import { execFile } from 'node:child_process'
+import type { LoginTarget } from '../../../domain/agent-provider.js'
+import { folderFor, type LoginAccount, type SessionLogin } from '../../../domain/login.js'
 import { AGENTS_FILE, CLAUDE_LOGIN_FILE, COCKPIT_HOME, CONFIG_DIR } from '../../../paths.js'
 import { chromeByDefault, writeChromeByDefault } from './chrome-default.js'
+import { loginFolder } from './folders.js'
 import { CLAUDE_BIN } from './runtime.js'
 
 /**
@@ -17,7 +20,13 @@ import { CLAUDE_BIN } from './runtime.js'
  *     "Claude API" and falls back to its default model.
  *
  * The token lives only in the app home (chmod 600); the browser can write or
- * remove it but never reads it back — status shows a short prefix.
+ * remove it but never reads it back — status shows a short prefix. It signs in
+ * the home login's sessions only: an added login and an agent's own runtime
+ * always use the sign-in in their folder.
+ *
+ * Of the settings, the sign-in mode and the token belong to the home login,
+ * the permission mode to the whole cockpit, and Claude in Chrome's default to
+ * each login: Claude Code keeps it in the folder's .claude.json.
  */
 
 export type LoginMode = 'login' | 'token'
@@ -44,10 +53,10 @@ export interface ClaudeAccount {
 
 export interface ClaudeLoginStatus {
   mode: LoginMode
-  /** The space's own agent keeps its own login: the setup-token mode does not reach its sessions. */
+  /** The setup-token mode does not reach these sessions: they run on an added login or the space's own agent. */
   ownLogin: boolean
   permissionMode: PermissionMode
-  /** Sessions on the shared config get Claude in Chrome. */
+  /** Sessions of this login get Claude in Chrome. */
   chrome: boolean
   token: { set: boolean; prefix: string | null }
   account: ClaudeAccount | null
@@ -137,9 +146,14 @@ export function writePermissionMode(raw: unknown): string | null {
 
 export interface AgentPatch { mode?: unknown; permissionMode?: unknown; chrome?: unknown }
 
-/** PATCH body of /api/agents/login: { mode?, permissionMode?, chrome? }. Stored keys of settings that are gone (chatView, renderer, remoteControl) are ignored. */
-export function writeAgentPatch(body: AgentPatch | null): string | null {
+/**
+ * PATCH body of /api/agents/login: { mode?, permissionMode?, chrome? }, for a login (absent: the home login).
+ * Stored keys of settings that are gone (chatView, renderer, remoteControl) are ignored.
+ */
+export function writeAgentPatch(body: AgentPatch | null, login?: SessionLogin): string | null {
   if (body?.mode === undefined && body?.permissionMode === undefined && body?.chrome === undefined) return 'Nothing to change.'
+  const configDir = loginFolder(login)
+  if (body.mode !== undefined && configDir !== CONFIG_DIR) return 'The sign-in mode belongs to the home login; this login always uses its own sign-in.'
   if (body.mode !== undefined) {
     const error = writeLoginMode(body.mode)
     if (error) return error
@@ -148,21 +162,22 @@ export function writeAgentPatch(body: AgentPatch | null): string | null {
     const error = writePermissionMode(body.permissionMode)
     if (error) return error
   }
-  return body.chrome !== undefined ? writeChromeByDefault(body.chrome) : null
+  return body.chrome !== undefined ? writeChromeByDefault(body.chrome, configDir) : null
 }
 
-/** The token a session gets injected — only in token mode. */
-export function sessionToken(): string | null {
-  return readLoginMode() === 'token' ? readClaudeLogin() : null
+/** The token a session in this folder gets injected: only in token mode, only in the home login's folder. */
+export function sessionToken(configDir: string): string | null {
+  return configDir === CONFIG_DIR && readLoginMode() === 'token' ? readClaudeLogin() : null
 }
 
 // --- account (what Claude Code itself reports for a config dir) ---------------
 
-// Per config dir: the shared one, or the folder of a space's own agent.
+// Per config dir: a login's, or the folder of a space's own agent.
 const accountCache = new Map<string, { at: number; value: ClaudeAccount | null }>()
 const ACCOUNT_TTL_MS = 5000
 
-function readAccount(mode: LoginMode, configDir: string): Promise<ClaudeAccount | null> {
+/** What `claude auth status` reports for a folder; null when Claude Code is missing or says something else. Never rejects. */
+export function readClaudeAccount(configDir: string): Promise<ClaudeAccount | null> {
   const cached = accountCache.get(configDir)
   if (cached && Date.now() - cached.at < ACCOUNT_TTL_MS) return Promise.resolve(cached.value)
   const env: Record<string, string> = { CLAUDE_CONFIG_DIR: configDir, DISABLE_AUTOUPDATER: '1' }
@@ -170,8 +185,7 @@ function readAccount(mode: LoginMode, configDir: string): Promise<ClaudeAccount 
     const value = process.env[key]
     if (value !== undefined) env[key] = value
   }
-  // The setup-token is the shared folder's alternative; a space's own agent always uses its login.
-  const token = mode === 'token' && configDir === CONFIG_DIR ? readClaudeLogin() : null
+  const token = sessionToken(configDir)
   if (token) env.CLAUDE_CODE_OAUTH_TOKEN = token
   return new Promise((resolve) => {
     execFile(CLAUDE_BIN, ['auth', 'status'], { env, timeout: 10_000 }, (_err, stdout) => {
@@ -192,25 +206,32 @@ function readAccount(mode: LoginMode, configDir: string): Promise<ClaudeAccount 
   })
 }
 
-export function invalidateAccountCache(): void {
-  accountCache.clear()
+/** Who a login's sign-in belongs to, as Claude Code reports it (the plan is its subscription type); null when it is not signed in. */
+export function loginAccountOf(account: ClaudeAccount | null): LoginAccount | null {
+  return account?.loggedIn ? { email: account.email, plan: account.subscriptionType } : null
+}
+
+/** Forget what `claude auth status` said for a folder; absent: for every folder. */
+export function invalidateAccountCache(configDir?: string): void {
+  if (configDir) accountCache.delete(configDir)
+  else accountCache.clear()
 }
 
 /**
- * Settings › Models' Claude sign-in. `configDir`: the folder whose login is
- * reported — the shared one by default, a space's own agent's folder for that
- * space (`ownLogin`; the setup-token does not apply there); null for an agent
- * without a Claude Code folder.
+ * Settings › Models' Claude sign-in for a login or a space (absent: the home
+ * login). The account is the one in the folder its sessions use, the space's
+ * own agent's when it has one (null for an agent without a Claude Code folder);
+ * Claude in Chrome is the login's.
  */
-export async function claudeLoginStatus(configDir: string | null = CONFIG_DIR): Promise<ClaudeLoginStatus> {
+export async function claudeLoginStatus(target?: LoginTarget): Promise<ClaudeLoginStatus> {
+  const configDir = target ? folderFor(target, 'claude') : CONFIG_DIR
   const token = readClaudeLogin()
-  const mode = readLoginMode()
   return {
-    mode,
+    mode: readLoginMode(),
     ownLogin: configDir !== CONFIG_DIR,
     permissionMode: readPermissionMode(),
-    chrome: chromeByDefault(),
+    chrome: chromeByDefault(loginFolder(target?.login)),
     token: { set: token !== null, prefix: token ? `${token.slice(0, 16)}…` : null },
-    account: configDir ? await readAccount(mode, configDir) : null,
+    account: configDir ? await readClaudeAccount(configDir) : null,
   }
 }

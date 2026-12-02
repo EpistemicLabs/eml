@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentProvider, SessionSpace } from '../src/domain/agent-provider.js'
+import type { SessionLogin } from '../src/domain/login.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-agent-test-'))
@@ -33,12 +34,13 @@ describe('a space with its own agent', () => {
     readSummary: typeof import('../src/infrastructure/providers/claude/session-summary.js')['transcriptPathFor']
     readCockpitConfig: typeof import('../src/config.js')['readCockpitConfig']
     sharedConfigDir: string
+    homeLogin: SessionLogin
   }
   const open = (agent?: string, opts: { id?: string; ownRuntime?: boolean } = {}) => mods.openBrainSpace({
     id: opts.id ?? SPACE, name: 'Test', agent: agent ?? null, upgrade: null, main: false, url: 'http://127.0.0.1:60000', token: TOKEN, turnHookConfig: mods.turnHookConfig,
     mcpUrl: 'http://127.0.0.1:60001/mcp', hooksUrl: 'http://127.0.0.1:60001/hooks', ownRuntime: opts.ownRuntime ?? !!agent,
   })
-  const sessionSpace = (space: ReturnType<typeof open>): SessionSpace => ({ id: space.id, mcpToken: space.mcpToken, files: space.files, runtime: space.runtime })
+  const sessionSpace = (space: ReturnType<typeof open>): SessionSpace => ({ id: space.id, mcpToken: space.mcpToken, login: mods.homeLogin, files: space.files, runtime: space.runtime })
   const launchReq = (space: SessionSpace) => ({ sessionId: 'abc-1', address: 'eml-abc1', space, providerSessionId: null, resume: false, initialPrompt: null, unattended: false })
 
   beforeAll(async () => {
@@ -48,9 +50,10 @@ describe('a space with its own agent', () => {
     const paths = await import('../src/paths.js')
     const summary = await import('../src/infrastructure/providers/claude/session-summary.js')
     const config = await import('../src/config.js')
+    const homeLogin: SessionLogin = { id: 'home', label: 'Home', configDirs: paths.loginConfigDirs('home') }
     provider = createClaudeProvider()
-    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', writableDirs: [] })
-    mods = { openBrainSpace, isolation, turnHookConfig: paths.CLAUDE_TURN_HOOK_CONFIG, readSummary: summary.transcriptPathFor, readCockpitConfig: config.readCockpitConfig, sharedConfigDir: paths.CONFIG_DIR }
+    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', writableDirs: [] }, [homeLogin])
+    mods = { openBrainSpace, isolation, turnHookConfig: paths.CLAUDE_TURN_HOOK_CONFIG, readSummary: summary.transcriptPathFor, readCockpitConfig: config.readCockpitConfig, sharedConfigDir: paths.CONFIG_DIR, homeLogin }
   })
   afterAll(() => rmSync(home, { recursive: true, force: true }))
 
