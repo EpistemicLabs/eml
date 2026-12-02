@@ -170,5 +170,5 @@ describe('v0.18 migration — unchanged default-brain seed rules become the shor
     createV17Brain(brainFile)
     new EML({ namespace: 'test', dbPath: brainFile }).close()
     expectMigrated(brainFile, dir)
-  })
+  }, process.platform === 'win32' ? 15_000 : 5_000)
 })

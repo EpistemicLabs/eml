@@ -128,7 +128,7 @@ describe('v0.17 migration — subject → title, themes → subjects on a seeded
 
     expectMigrated(brainFile)
     expectChecks(brainFile)
-  })
+  }, process.platform === 'win32' ? 15_000 : 5_000)
 
   it('through initDatabase (in-process path): same result', () => {
     const brainFile = join(dir, 'v16.db')

@@ -146,7 +146,7 @@ describe('v0.21 migration — the op log starts with a genesis', () => {
     } finally { control.close() }
     expectGenesis(file, ID)
     read(file, db => { expect(withoutNew(stateDump(db))).toEqual(before); expectOrdInRowidOrder(db) })
-  })
+  }, process.platform === 'win32' ? 15_000 : 5_000)
 
   // Three disk-backed fixtures can exceed Vitest's default on the Windows runner.
   it('the genesis is a function of the brain\'s id, the time and the state: the preflight and the live run write the same entry', () => {

@@ -117,7 +117,7 @@ describe('v0.15 migration — relations rebuild + task_entries on a seeded v0.14
     expect(facts).toMatchObject(EXPECTED)
     expect(facts.leftover).toBeUndefined()
     expectRelationCheck(brainFile)
-  })
+  }, process.platform === 'win32' ? 15_000 : 5_000)
 
   it('through initDatabase (CLI / provisioning path): same result, task entries work', () => {
     const brainFile = join(dir, 'v14.db')

@@ -176,7 +176,7 @@ describe('v0.16 migration — epistemic mode removed on a seeded v0.15 brain', (
     expectMigratedData(before, read(brainFile))
     expect(schemaFacts(brainFile)).toMatchObject({ ...EXPECTED, leftover: undefined })
     expectChecks(brainFile)
-  })
+  }, process.platform === 'win32' ? 15_000 : 5_000)
 
   it('through initDatabase (in-process path): same result', () => {
     const brainFile = join(dir, 'v15.db')

@@ -320,7 +320,7 @@ describe('v0.19 migration — free properties into typed fields', () => {
     } finally { control.close() }
 
     expectMigrated(brainFile)
-  })
+  }, process.platform === 'win32' ? 15_000 : 5_000)
 
   it('through initDatabase (in-process path): same result', () => {
     const brainFile = join(dir, 'v18.db')
