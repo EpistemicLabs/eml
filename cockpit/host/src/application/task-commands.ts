@@ -288,7 +288,7 @@ interface BrainTask {
   content?: string
   status: string
   scope: string
-  properties?: { assignee_ids?: string[]; delegate?: string; checkpoint?: string; delegation?: DelegationFields; schedule?: ScheduleFields | null; waits?: unknown; waiting_on?: WaitingOn; display_title?: string; goal?: string }
+  properties?: { assignee_ids?: string[]; delegate?: string; checkpoint?: string; delegation?: DelegationFields; schedule?: ScheduleFields | null; waits?: unknown; waiting_on?: WaitingOn; display_title?: string; goal?: string; provider?: string }
 }
 
 /**
@@ -399,6 +399,7 @@ const asHandOverTask = (t: BrainTask): HandOverTask => ({
   ...(t.properties?.delegation ? { delegation: t.properties.delegation } : {}),
   ...(t.properties?.schedule ? { schedule: t.properties.schedule } : {}),
   ...(t.properties?.goal ? { goal: t.properties.goal } : {}),
+  ...(t.properties?.provider ? { provider: t.properties.provider } : {}),
 })
 
 /** The longest name a person gives a task here (its display_title). */
@@ -695,7 +696,8 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       if (!input.taskId || !input.handOver) return { ok: false, refusal: 'invalid' }
       const planned = await plan(space, brain, input.taskId, input.handOver)
       if (!planned.ok) return planned
-      const command: TaskCommand = { ...base, before: asHandOverTask(planned.task), ...(planned.plan.carriedQuestion ? { carriedQuestion: planned.plan.carriedQuestion, brief: planned.plan.brief } : {}) }
+      // The provider goes into what the undo restores only when this hand-over changes it.
+      const command: TaskCommand = { ...base, before: { ...asHandOverTask(planned.task), ...('provider' in planned.plan.patch ? { provider: planned.task.properties?.provider ?? null } : {}) }, ...(planned.plan.carriedQuestion ? { carriedQuestion: planned.plan.carriedQuestion, brief: planned.plan.brief } : {}) }
       if (input.handOver.mode !== 'together') return { ok: true, command: save(command) }
       // Work on it now and Take over: the owner is there, so it happens at once; the page opens the session (Take over:
       // the task's own one, which goes on from its current turn's end).

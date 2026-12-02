@@ -446,7 +446,7 @@ export async function handleTasksApi(
         if (spec && 'error' in spec) { refuse(json, res, 'invalid', `schedule: ${spec.error}`); return true }
         if ((str(body.goal)?.length ?? 0) > TASK_GOAL_MAX) { refuse(json, res, 'invalid', `goal has at most ${TASK_GOAL_MAX} characters`); return true }
         if ((str(body.name)?.length ?? 0) > TASK_NAME_MAX) { refuse(json, res, 'invalid', `name has at most ${TASK_NAME_MAX} characters`); return true }
-        input = { ...base, kind: 'hand_over', taskId, handOver: { mode, delegate, checkpoint: str(body.checkpoint), schedule: spec, desk: str(body.desk), ...(body.fresh === true ? { fresh: true } : {}), ...(str(body.goal) ? { goal: str(body.goal) } : {}), ...(str(body.name) ? { name: str(body.name) } : {}) } }
+        input = { ...base, kind: 'hand_over', taskId, handOver: { mode, delegate, checkpoint: str(body.checkpoint), schedule: spec, desk: str(body.desk), ...(body.fresh === true ? { fresh: true } : {}), ...(body.provider === null || typeof body.provider === 'string' ? { provider: body.provider === '' ? null : body.provider as string | null } : {}), ...(str(body.goal) ? { goal: str(body.goal) } : {}), ...(str(body.name) ? { name: str(body.name) } : {}) } }
       } else if (verb === 'review' || verb === 'approve' || verb === 'close' || verb === 'end-schedule') {
         // keep: the bound decisions and notes that stay valid, a list of ids. Anything else is not a choice the owner made.
         // asked: everything they were shown, so one bound meanwhile is told apart.

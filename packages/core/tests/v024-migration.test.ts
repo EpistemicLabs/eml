@@ -194,7 +194,8 @@ describe('v0.24 migration — the stored schedules in the shape of schema 24', (
     const before = payloads.find(p => p.schema === 23 && p.call === 'brain.checkpoint')
     expect(before.args.state_hash).not.toBe(checkpoint.args.state_hash)
     // (schema 25 moves the schedules again: the last checkpoint names the state now)
-    expect(payloads[payloads.length - 1]).toMatchObject({ schema: 25, call: 'brain.checkpoint', args: { state_hash: stateHash(stateDump(db)) } })
+    // (schema 26 changes no row: its checkpoint, the last one, names the same state)
+    expect(payloads[payloads.length - 1]).toMatchObject({ schema: 26, call: 'brain.checkpoint', args: { state_hash: stateHash(stateDump(db)) } })
 
     writes(eml).store(validNote({ scope: 'project.p', title: 'after-24' }), eml.env({ handle: 'juno' }))
     expect(verify(db)).toMatchObject({ ok: true, entries: log.length + 1 })

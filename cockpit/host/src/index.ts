@@ -655,9 +655,13 @@ async function main() {
     start: (space, step) => {
       const problem = ensureTaskProject(space, step.projectId)
       if (problem) return problem
+      // The agent CLI the task names (brain schema 26); one this cockpit cannot run is said, not swapped for the default.
+      const named = step.provider ? providers.get(step.provider) : undefined
+      if (step.provider && !named) return `the task names the agent CLI "${step.provider}", which this cockpit does not know`
+      if (named && named.runtime.problem()) return `the task runs on ${named.label}, which is not set up in this cockpit`
       spawns.add({
         projectId: step.projectId, prompt: stepPrompt(step, step.checkpoint), title: step.title, fromSessionId: null,
-        origin: 'runner', taskId: step.id, ...(space.main ? {} : { spaceId: space.id }),
+        origin: 'runner', taskId: step.id, ...(named ? { provider: named.id } : {}), ...(space.main ? {} : { spaceId: space.id }),
       })
       return null
     },

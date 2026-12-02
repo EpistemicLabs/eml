@@ -57,9 +57,12 @@ export const CURRENT_CONTROL_SCHEMA_VERSION = 1
  *   for (by); a hand-over no longer touches it. A wait can be a do (the person's
  *   own step) and carry a due date. The migration moves the stored schedules.
  *   No state table changes.
+ * v0.26: a task can name the agent CLI its runs use — the task field provider
+ *   (claude · codex · qwen); absent, the cockpit's default. No state table
+ *   changes and no stored row changes.
  * The brain migration runner (Phase A.5) brings brain files up to it.
  */
-export const CURRENT_BRAIN_SCHEMA_VERSION = 25
+export const CURRENT_BRAIN_SCHEMA_VERSION = 26
 
 /**
  * The oldest brain schema this release can migrate forward: brains at 12 or

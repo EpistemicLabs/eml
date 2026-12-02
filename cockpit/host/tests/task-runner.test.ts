@@ -12,7 +12,7 @@ process.env.EML_COCKPIT_HOME = home
 
 type Mod = typeof import('../src/application/task-runner.js')
 
-type T = { id: string; status: string; goal?: string; author?: string; title?: string; scope?: string; checkpoint?: string; depends_on?: string[]; assignee_ids?: string[]; delegate?: string; delegation?: Record<string, unknown>; schedule?: Record<string, unknown>; waiting_on?: Record<string, string>; waits?: unknown[]; parent?: string }
+type T = { id: string; status: string; goal?: string; author?: string; title?: string; scope?: string; checkpoint?: string; depends_on?: string[]; assignee_ids?: string[]; delegate?: string; delegation?: Record<string, unknown>; schedule?: Record<string, unknown>; waiting_on?: Record<string, string>; waits?: unknown[]; parent?: string; provider?: string }
 const DAILY = { crons: ['0 9 * * *'], time_zone: 'UTC' }
 /** The task's delegation: as given, else requested when planned with a delegate and a checkpoint; its schedule is a field of its own beside it. */
 const delegationOf = (t: T): { delegation?: Record<string, unknown>; schedule?: Record<string, unknown> } => {
@@ -25,7 +25,7 @@ function brainOf(list: T[], runs: Array<Record<string, unknown>> = []) {
   const byId = new Map(list.map((t) => [t.id, t]))
   const view = (t: T) => ({
     id: t.id, title: t.title ?? t.id, content: `do ${t.id}`, status: t.status, scope: t.scope ?? 'project.eml', parent_id: t.parent ?? null, ingested_by: t.author ?? null,
-    properties: { ...(t.goal ? { goal: t.goal } : {}), ...(t.checkpoint ? { checkpoint: t.checkpoint } : {}), ...(t.depends_on ? { depends_on: t.depends_on } : {}), ...(t.assignee_ids ? { assignee_ids: t.assignee_ids } : {}), ...(t.delegate ? { delegate: t.delegate } : {}), ...delegationOf(t), ...(t.waiting_on ? { waiting_on: t.waiting_on } : {}), ...(t.waits ? { waits: t.waits } : {}) },
+    properties: { ...(t.goal ? { goal: t.goal } : {}), ...(t.checkpoint ? { checkpoint: t.checkpoint } : {}), ...(t.depends_on ? { depends_on: t.depends_on } : {}), ...(t.assignee_ids ? { assignee_ids: t.assignee_ids } : {}), ...(t.delegate ? { delegate: t.delegate } : {}), ...delegationOf(t), ...(t.waiting_on ? { waiting_on: t.waiting_on } : {}), ...(t.waits ? { waits: t.waits } : {}), ...(t.provider ? { provider: t.provider } : {}) },
     relations: list.filter((o) => o.parent === t.id || t.parent === o.id).map((o) => (o.parent === t.id
       ? { source_id: o.id, target_id: t.id, relation: 'part_of' }
       : { source_id: t.id, target_id: o.id, relation: 'part_of' })),
@@ -258,6 +258,15 @@ describe('task runner', () => {
       { id: 'free-2', status: 'planned', checkpoint: 'none', delegate: 'atlas' },
     ], undefined, () => null, (id) => id === 'taken', { working: (id) => id.startsWith('running-') })
     expect(started.map((s) => s.id)).toEqual(['free-1'])
+  })
+
+  it('hands the start the agent CLI a task names, and none for a task that names none', async () => {
+    const { started } = await run([
+      { id: 'on-codex', status: 'planned', checkpoint: 'after', delegate: 'atlas', provider: 'codex' },
+      { id: 'default', status: 'planned', checkpoint: 'after', delegate: 'atlas' },
+    ])
+    expect(started.find((s) => s.id === 'on-codex')).toMatchObject({ provider: 'codex' })
+    expect(started.find((s) => s.id === 'default')).not.toHaveProperty('provider')
   })
 
   it('does not count an active task that only waits on its scheduled job towards the cap', async () => {
