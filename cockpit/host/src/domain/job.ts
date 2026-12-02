@@ -65,6 +65,12 @@ export interface Job {
   provider?: ProviderId
   /** What its sessions may use: copied from its maker when it was made, never wider. */
   toolProfile: ToolProfile | null
+  /**
+   * The MCP servers its runs need, by name (e.g. mixpanel). Before a run starts the cockpit checks their sign-ins
+   * (domain/sign-in-gate.ts): with one missing the run does not start and the task's owner is asked to sign in.
+   * Absent or empty: nothing is checked.
+   */
+  needs?: string[]
   /** Per channel: send freely or draft for review (the bridge enforces it). */
   reply: Partial<Record<ReplyChannel, ReplyMode>>
   /**
@@ -324,14 +330,15 @@ export type TaskStanding = 'open' | 'closed'
  * The pass asks this only of a record that is not new (isNewRecord), when its task is open.
  */
 export function recordKeeping(
-  record: Pick<Job, 'triggers' | 'grants' | 'pendingApproval' | 'limited' | 'toolProfile'>, standing: TaskStanding, runs: readonly JobRun[],
+  record: Pick<Job, 'triggers' | 'grants' | 'pendingApproval' | 'limited' | 'toolProfile' | 'needs'>, standing: TaskStanding, runs: readonly JobRun[],
 ): { stopListening: boolean; remove: boolean } {
   if (standing === 'closed') {
     const listens = record.triggers.length > 0 || (record.grants?.length ?? 0) > 0 || record.pendingApproval === true
     // A waiting run is skipped with the listening; one a session has goes on and keeps the record until it ends.
     return { stopListening: listens || runs.some((run) => run.status === 'waiting'), remove: !runs.some((run) => run.status === 'starting' || run.status === 'started') }
   }
-  const limits = record.limited === true || record.toolProfile !== null
+  // What the task's runs need is kept like a limit: a delegated task without a schedule names it here too.
+  const limits = record.limited === true || record.toolProfile !== null || (record.needs?.length ?? 0) > 0
   return { stopListening: false, remove: record.triggers.length === 0 && !limits && !runs.some(isOpenRun) }
 }
 

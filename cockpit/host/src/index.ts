@@ -24,6 +24,7 @@ import { importBridgeAccounts, ownsBridgeAccounts, writeBridgeAccounts } from '.
 import { bridgeAccountsFor } from './domain/space-plugins.js'
 import { readAgentMcpDefinitions, readAgentRuntime } from './agent-runtime.js'
 import { writeCodexPluginServers } from './infrastructure/providers/codex/index.js'
+import { writeQwenPluginServers } from './infrastructure/providers/qwen/index.js'
 import { readRemoteAccess } from './remote-access.js'
 import { ChatBridge, IDLE_STOP, type TurnEndFacts } from './chat-bridge.js'
 import { terminalBusyState } from './domain/session-lifecycle.js'
@@ -66,6 +67,7 @@ import { createTaskRouter } from './application/task-router.js'
 import { createFollowReplacement } from './application/follow-replacement.js'
 import { createTurnContexts, endTurnAccess } from './application/turn-context.js'
 import { createStepsDone } from './application/steps-done.js'
+import { createSignInGate } from './application/sign-in-gate.js'
 import { createTurnWake } from './application/turn-wake.js'
 import { resultOfTurn } from './domain/turn-end.js'
 import { createTaskRunner, stepPrompt } from './application/task-runner.js'
@@ -355,11 +357,14 @@ async function main() {
   }
   // Codex reads one config for every space: each space's plugin servers are written there, off,
   // and its sessions switch on their own (codex/plugin-servers.ts).
+  // Qwen Code likewise, in its settings.json (qwen/plugin-servers.ts).
   const writeCodexServers = async () => {
     const snapshot = await spacePlugins.snapshot()
-    writeCodexPluginServers(Object.fromEntries(spaces.list().map((space) => [space.id, snapshot.filesFor(space.id).mcpServers])))
+    const bySpace = Object.fromEntries(spaces.list().map((space) => [space.id, snapshot.filesFor(space.id).mcpServers]))
+    writeCodexPluginServers(bySpace)
+    writeQwenPluginServers(bySpace)
   }
-  await writeCodexServers().catch((err: Error) => log(`plugins: Codex config — ${err.message}`))
+  await writeCodexServers().catch((err: Error) => log(`plugins: Codex and Qwen config — ${err.message}`))
   // Set once the channel bridge runs: a switch may change its accounts.
   let channelsChanged: () => void = () => {}
   // A switch changed later rewrites that space's session files (its next session starts with it).
@@ -368,7 +373,7 @@ async function main() {
     if (!space?.rewriteFiles) return false
     space.rewriteFiles(files)
     for (const problem of files.problems) log(`plugins: space ${space.name} — ${problem}`)
-    void writeCodexServers().catch((err: Error) => log(`plugins: Codex config — ${err.message}`))
+    void writeCodexServers().catch((err: Error) => log(`plugins: Codex and Qwen config — ${err.message}`))
     channelsChanged()
     return true
   })
@@ -603,8 +608,17 @@ async function main() {
     sessionGone(sessionId)
     ledger.archive(sessionId)
   }
+  // The sign-in check before a run (application/sign-in-gate.ts), on the cockpit's own sign-in records: the servers
+  // a task's record names (needs) must have a working sign-in in its space, else the run waits and the owner is asked.
+  const signInGate = createSignInGate({ snapshot: () => spacePlugins.snapshot(), connections: () => spacePlugins.connections() })
+  const needsOf = (taskId: string) => jobStore.get(taskId)?.needs
   const taskRunner = createTaskRunner({
     spaces, brain: taskBrain, me: owner, log,
+    signIn: {
+      gaps: (space, taskId) => signInGate.gaps(space.id, needsOf(taskId)),
+      ask: (brain, taskId, gaps, fallback) => signInGate.ask(brain, taskId, gaps, fallback),
+      clear: (brain, taskId) => signInGate.clear(brain, taskId),
+    },
     busy: runnerBusy,
     working: (taskId, runs) => liveFactsOf(taskSessions(taskId), runs, null, Date.now()).working,
     held: runnerHeld,
@@ -949,6 +963,18 @@ async function main() {
   const inTurn = (sessionId: string) => isInTurn({ turn: turns.get(sessionId), chatInTurn: chat.inTurn(sessionId), cutOff: Boolean(ledger.get(sessionId)?.turnInFlight), runs: sessionRuns(sessionId) })
   const jobRunner: JobRunner = new JobRunner({
     store: jobStore, log, timeZone: userTimeZone, me: owner,
+    signIn: {
+      gaps: (record) => signInGate.gaps(spaces.resolve(record.spaceId).id, record.needs),
+      ask: async (space, task, gaps) => {
+        const brain = brainOfRunnerSpace(space)
+        if (!brain) throw new Error('its space has no agent')
+        if (await signInGate.ask(brain, task.id, gaps, owner)) void taskBoard.refresh().catch(() => {})
+      },
+      clear: async (space, task) => {
+        const brain = brainOfRunnerSpace(space)
+        if (brain && await signInGate.clear(brain, task.id)) void taskBoard.refresh().catch(() => {})
+      },
+    },
     spaces: () => spaces.list().map(runnerSpaceOf),
     // A space the brain server said nothing of at boot is asked about again; until it answers nothing fires there.
     spaceKind: (space) => spaceKindOf(spaces.resolve(space.key)),

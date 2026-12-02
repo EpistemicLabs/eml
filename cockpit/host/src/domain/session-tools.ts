@@ -78,6 +78,7 @@ export const scheduleToolDescription = (zone?: string) => 'Schedule work for lat
   + 'It reacts only after the user\'s OK on the task in the cockpit, and its replies are drafts the user approves; you cannot change either. '
   + 'goal: what has to be true for the task to be done (e.g. "refund received"); it is set when the task has none. '
   + 'Optional: ends_at, deny_tools (tools the task\'s sessions may not use), '
+  + 'needs (the MCP servers its runs need, e.g. ["mixpanel"]: before a run the cockpit checks their sign-ins, and with one run out the run does not start and the user is asked to sign in first; works for a task without times too), '
   + 'notify (needs-me: the user hears of runs that need them, the default; always; never). '
   + 'There is no end after a number of runs: for "at most 3 reminders" write the number into the prompt, count in the task, and finish once it is reached, or set ends_at. '
   + 'You reach the tasks of this space, and a task\'s sessions get at most this session\'s tools; a limited task\'s session reaches only its own task (update with at or goal, finish). The answer shows the next run times in words: check them against what the user asked.'
@@ -100,6 +101,7 @@ const SCHEDULE_TOOL_INPUT = {
   by: z.string().optional().describe('Who the wake-up (at) is for: yourself (default) or the user\'s handle for a reminder in their Inbox.'),
   goal: z.string().optional().describe('What has to be true for the task to be done; set when the task has none.'),
   deny_tools: z.array(z.string()).optional(),
+  needs: z.array(z.string()).optional().describe('MCP servers the task\'s runs need, by name (e.g. ["mixpanel"]); [] clears.'),
   notify: z.enum(['needs-me', 'always', 'never']).optional(),
   runs_in: z.enum(['new', 'same']).optional().describe('Repeating times: new (default, a new session per run) or same (continue the session of the last run).'),
   mail: z.object({ domains: z.array(z.string()).optional(), addresses: z.array(z.string()).optional() }).optional()

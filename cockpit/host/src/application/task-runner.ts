@@ -10,6 +10,8 @@ import { projectIdForBrain } from '../project-registry.js'
 import { CHECKPOINT_STOP } from '../domain/turn-end.js'
 import type { ResumeOutcome } from './continue-session.js'
 import type { StepsDone } from './steps-done.js'
+import { asksSignIn } from './sign-in-gate.js'
+import type { SignInGap } from '../domain/sign-in-gate.js'
 
 /**
  * The runner (note task-system-phase-1-build-plan, M3): in every space it
@@ -90,6 +92,15 @@ export interface TaskRunnerDeps {
    * busy: nothing starts beside it), or fall back to a new session (it cannot be reached).
    */
   resume?(sessionId: string, step: RunnerStep): Promise<ResumeOutcome>
+  /**
+   * The sign-in check before a start (application/sign-in-gate.ts): a task whose record names servers without a
+   * working sign-in does not start; its owner gets a do wait to sign in, and it starts once they are back.
+   */
+  signIn?: {
+    gaps(space: BrainSpace, taskId: string): Promise<SignInGap[]>
+    ask(brain: Pick<EmlApi, 'get' | 'post'>, taskId: string, gaps: readonly SignInGap[], fallback: string): Promise<boolean>
+    clear(brain: Pick<EmlApi, 'get' | 'post'>, taskId: string): Promise<boolean>
+  }
   log(line: string): void
 }
 
@@ -183,8 +194,21 @@ export function createTaskRunner(deps: TaskRunnerDeps): TaskRunner {
       startedAt: newestStart(startedAt.get(t.id), lastStarts.get(t.id)),
     }, { shared: space.shared, me: deps.me, now })
     for (const candidate of candidates) {
-      const step = await get(candidate.id)
+      let step = await get(candidate.id)
       if (!step || !requestOpen(step, lastStarts.get(step.id) ?? null)) continue
+      // It waits for a sign-in the check asked for: once the sign-ins are back the wait comes off and it starts, also
+      // when its owner signed in without marking the ask done.
+      if (deps.signIn && asksSignIn(step.properties)) {
+        try {
+          if ((await deps.signIn.gaps(space, step.id)).length > 0) continue
+          await deps.signIn.clear(brain, step.id)
+          step = await brain.get(`/engram/${step.id}`, { with_relations: 'true' }) as Task
+          tasks.set(step.id, Promise.resolve(step))
+        } catch (err) {
+          deps.log(`[runner] step ${step.id.slice(0, 8)}: its sign-ins could not be checked: ${(err as Error).message}`)
+          continue
+        }
+      }
       const parentId = parentOf(step)
       // A standalone task with a checkpoint runs on its own; its cap is per space.
       const group = parentId ?? STANDALONE
@@ -212,6 +236,18 @@ export function createTaskRunner(deps: TaskRunnerDeps): TaskRunner {
       })
       if (block?.kind === 'no_project') deps.log(`[runner] step ${step.id.slice(0, 8)} has no project to run in (scope ${step.scope})`)
       if (block) continue
+      // The servers its record names need a working sign-in: without one it does not start, and its owner is asked.
+      try {
+        const gaps = await deps.signIn?.gaps(space, step.id) ?? []
+        if (gaps.length > 0) {
+          await deps.signIn!.ask(brain, step.id, gaps, deps.me)
+          deps.log(`[runner] step ${step.id.slice(0, 8)} not started: no working sign-in for ${gaps.map((g) => g.server).join(', ')}; its owner is asked`)
+          continue
+        }
+      } catch (err) {
+        deps.log(`[runner] step ${step.id.slice(0, 8)} not started: its sign-ins could not be checked: ${(err as Error).message}`)
+        continue
+      }
       const brainProject = step.scope.slice('project.'.length)
       const title = step.title ?? step.id
       const brief = deps.brief?.(step.id)
