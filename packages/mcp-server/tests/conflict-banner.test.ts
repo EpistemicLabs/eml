@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { conflictBanner, closedSubjectBanner, unresolvedLinksBanner, openSubtasksBanner, statusTracksBanner, boundItemsBanner, writeBanner, handOverBanner, handOver, goalBanner, CONFLICT_ESCALATION_COVERAGE } from '../src/tools/_helpers'
+import { conflictBanner, closedSubjectBanner, unresolvedLinksBanner, openSubtasksBanner, statusTracksBanner, boundItemsBanner, writeBanner, handOverBanner, handOver, startRequest, goalBanner, CONFLICT_ESCALATION_COVERAGE } from '../src/tools/_helpers'
 
 // v0.10.9 write-time conflict guardrail — rendering layer. conflictBanner turns the
 // store response's advisory `potential_conflicts` into the banner prepended to the
@@ -276,5 +276,25 @@ describe('goalBanner', () => {
     expect(goalBanner({ goal: 'PR open against alpha', checkpoint: 'none' })).toBeNull()
     expect(goalBanner({ goal: 'PR open against alpha' })).toBeNull()
     expect(goalBanner({ checkpoint: 'after' })).toBeNull()
+  })
+})
+
+describe('startRequest — eml_track_task start=true opens a new request so the runner starts the agent again', () => {
+  const NOW = new Date('2026-12-02T08:00:00.000Z')
+  const request = { requested_at: '2026-12-02T08:00:00.000Z' }
+
+  it('opens a new request on a task an agent already ran on, keeping its delegate and checkpoint', () => {
+    const before = { status: 'active', properties: { delegate: 'atlas', checkpoint: 'after', delegation: { requested_at: '2026-11-20T08:00:00.000Z' } } }
+    expect(startRequest(before, {}, NOW)).toEqual({ agent: 'atlas', checkpoint: 'after', ...request })
+  })
+  it('takes a delegate and checkpoint given in the same call', () => {
+    expect(startRequest({ status: 'planned', properties: {} }, { delegate: 'atlas', checkpoint: 'before' }, NOW)).toEqual({ agent: 'atlas', checkpoint: 'before', ...request })
+  })
+  it('refuses a closed or unknown task, one without delegate or checkpoint, and one with a schedule', () => {
+    expect(startRequest(null, {}, NOW)).toHaveProperty('error')
+    expect(startRequest({ status: 'resolved', properties: { delegate: 'atlas', checkpoint: 'after' } }, {}, NOW)).toHaveProperty('error')
+    expect(startRequest({ status: 'active', properties: { checkpoint: 'after' } }, {}, NOW)).toHaveProperty('error')
+    expect(startRequest({ status: 'active', properties: { delegate: 'atlas' } }, {}, NOW)).toHaveProperty('error')
+    expect(startRequest({ status: 'active', properties: { delegate: 'atlas', checkpoint: 'after', schedule: { crons: ['0 8 * * 1-5'] } } }, {}, NOW)).toHaveProperty('error')
   })
 })

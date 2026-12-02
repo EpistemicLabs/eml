@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { EmlApi } from '../http-client'
-import { callTool, goalBanner, handOver, writeBanner, type TaskLike } from './_helpers'
+import { callTool, goalBanner, handOver, startRequest, writeBanner, type TaskLike } from './_helpers'
 import { CHECKPOINTS, PRIORITIES, STAGES, subjects, tags } from './_shared'
 
 /**
@@ -48,6 +48,7 @@ export function registerTrackTaskTool(server: McpServer, http: EmlApi): void {
       checkpoint: z.enum(CHECKPOINTS).nullable().optional().describe('Task system: before · after · none; null clears. Loosening (after → none, before → after/none) is Lasse\'s call: only on his explicit word.'),
       depends_on: z.array(z.string()).nullable().optional().describe('Task system: replaces the ids of the steps that must be done first; [] or null clears.'),
       delegate: z.string().nullable().optional().describe('Task system: hand the task to one agent that works on it on its own (agent handle); the owner in assignee_ids stays. Once it has a delegate and a checkpoint, the task is handed over and the runner starts it. null takes it back.'),
+      start: z.boolean().optional().describe('Task system: true = the runner starts the task\'s agent (again) now, also when an agent ran on it before. Needs a delegate and a checkpoint (given here or on the task) and no schedule. This is how you hand out work on an existing task; you never start a session yourself.'),
       goal: z.string().nullable().optional().describe('Task system: what has to be true for the task to be done, one checkable sentence; set it when you first work on a task that has none. null clears.'),
       scope: z.string().optional().describe('Move the task to another project (project.<id>); sub-tasks and bound items keep theirs.'),
       supersedes: z.array(z.string()).optional().describe('Ids of tasks this one replaces. An open one is closed as superseded, and the decisions and notes bound to it (binding task) move to this task. A closed one keeps its status and is only linked.'),
@@ -57,7 +58,16 @@ export function registerTrackTaskTool(server: McpServer, http: EmlApi): void {
   }, async ({ task_id, ...rest }) => callTool(
     async () => {
       const args: Record<string, unknown> = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined))
-      if (args.delegate !== undefined || args.checkpoint !== undefined) {
+      const start = args.start === true
+      delete args.start
+      if (start) {
+        const before = await http.get(`/engram/${encodeURIComponent(task_id)}`) as TaskLike | null
+        const delegation = startRequest(before, args)
+        if ('error' in delegation) throw new Error(delegation.error as string)
+        delete args.delegate
+        delete args.checkpoint
+        args.delegation = delegation
+      } else if (args.delegate !== undefined || args.checkpoint !== undefined) {
         const before = await http.get(`/engram/${encodeURIComponent(task_id)}`) as TaskLike | null
         const delegation = handOver(before, args)
         if (delegation) {
