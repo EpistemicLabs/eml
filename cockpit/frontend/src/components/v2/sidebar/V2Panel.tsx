@@ -151,9 +151,10 @@ function DeskRow({ desk, index, desks }: { desk: DeskState; index: number; desks
         <button key={s.pane.id} type="button" onClick={() => desks.openSession(desk, s.pane)}
           aria-current={current && s.pane.id === desk.activePaneId ? 'page' : undefined}
           title={markerLabel(s.marker, 'session') ? `${s.name} · ${markerLabel(s.marker, 'session')}` : s.name}
-          className={cn(V2_ROW, 'pl-9')}>
+          className={cn(V2_ROW, 'pl-7')}>
+          {/* A session's marker stands before its name, under the desk name's start. */}
+          <span className={V2_LEAD}><RowMarker marker={s.marker} label={markerLabel(s.marker, 'session')} /></span>
           <span className={V2_LABEL}>{s.name}</span>
-          <span className={V2_KEYCOL}><RowMarker marker={s.marker} label={markerLabel(s.marker, 'session')} /></span>
         </button>
       ))}
     </>

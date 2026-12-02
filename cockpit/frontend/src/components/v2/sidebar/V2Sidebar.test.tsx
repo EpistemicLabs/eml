@@ -139,6 +139,9 @@ describe('the new sidebar', () => {
     expect(within(desks).getAllByLabelText('1 session asks you')).toHaveLength(1); // only Pricing, folded
     expect(within(panel()).getByLabelText('An agent is working')).toBeTruthy();
     expect(within(panel()).getByLabelText('Asks you')).toBeTruthy();
+    // The marker stands before the session's name.
+    const row = within(panel()).getByRole('button', { name: /Abandoned-cart emails/ });
+    expect(row.firstElementChild?.querySelector('[aria-label="Asks you"]')).toBeTruthy();
     fireEvent.click(within(panel()).getByRole('button', { name: /Abandoned-cart emails/ }));
     expect(fx.activated).toEqual(['d1']);
     expect(fx.panes).toEqual(['p2']);
