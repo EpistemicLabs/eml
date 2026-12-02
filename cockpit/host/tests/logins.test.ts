@@ -1,0 +1,156 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import { createLogins, LoginError, type LoginBook, type LoginSpace, type Logins } from '../src/application/logins.js'
+import { HOME_LOGIN_ID, type SessionLogin } from '../src/domain/login.js'
+import type { AgentProvider } from '../src/domain/agent-provider.js'
+
+function fakes() {
+  let book: LoginBook = { homeLabel: 'My login', added: [], defaultId: HOME_LOGIN_ID }
+  const folders = new Set<string>()
+  const spaces: LoginSpace[] = [
+    { id: 'main', name: 'Main', named: null, ownRuntime: false },
+    { id: 'shop', name: 'Shop', named: null, ownRuntime: false },
+    { id: 'agent', name: 'Agent', named: null, ownRuntime: true },
+  ]
+  const assigned: Array<[string, string]> = []
+  const relabelled: string[] = []
+  const prepared: string[] = []
+  const invalidated: string[] = []
+  const signedIn = new Set<string>()
+  const provider = (id: 'claude' | 'codex') => ({
+    id,
+    prepareLogin: (login: SessionLogin) => { prepared.push(`${id}:${login.id}`) },
+    auth: {
+      signedIn: async (login?: SessionLogin) => signedIn.has(`${id}:${login?.id}`),
+      account: async (login: SessionLogin) => ({ email: `${login.id}@example.test`, plan: 'max' }),
+      invalidate: (login?: SessionLogin) => { invalidated.push(`${id}:${login?.id}`) },
+    },
+  }) as unknown as AgentProvider
+  const logins = createLogins({
+    repository: {
+      read: async () => book,
+      update: async (change) => (book = change(book)),
+    },
+    folders: {
+      configDirs: (id) => ({ claude: `/logins/${id}/claude`, codex: `/logins/${id}/codex`, qwen: `/logins/${id}/qwen` }),
+      create: (id) => { folders.add(id) },
+      remove: (id) => { folders.delete(id) },
+    },
+    spaces: {
+      list: async () => spaces.map((s) => ({ ...s })),
+      assign: async (spaceId, login) => {
+        assigned.push([spaceId, login.id])
+        const space = spaces.find((s) => s.id === spaceId)
+        if (space) space.named = login.id
+      },
+      relabel: (login) => { relabelled.push(`${login.id}:${login.label}`) },
+    },
+    providers: () => [provider('claude'), provider('codex')],
+  })
+  return { logins, book: () => book, folders, spaces, assigned, relabelled, prepared, invalidated, signedIn }
+}
+
+const code = async (run: Promise<unknown>) => {
+  try { await run } catch (err) { return err instanceof LoginError ? err.code : String(err) }
+  return null
+}
+
+describe('the logins of a home', () => {
+  let f: ReturnType<typeof fakes>
+  let logins: Logins
+  beforeEach(() => {
+    f = fakes()
+    logins = f.logins
+  })
+
+  it('has the home login alone at first, the default, on every space without a runtime of its own', async () => {
+    const { logins: list, defaultId } = await logins.list()
+    expect(defaultId).toBe(HOME_LOGIN_ID)
+    expect(list).toEqual([{
+      id: HOME_LOGIN_ID, label: 'My login', home: true, default: true, spaces: ['main', 'shop'],
+      providers: { claude: { signedIn: false, account: null }, codex: { signedIn: false, account: null } },
+    }])
+  })
+
+  it('says per provider whether the login is signed in, and whose account it is only when it is', async () => {
+    f.signedIn.add('codex:home')
+    const [home] = (await logins.list()).logins
+    expect(home.providers).toEqual({ claude: { signedIn: false, account: null }, codex: { signedIn: true, account: { email: 'home@example.test', plan: 'max' } } })
+  })
+
+  it('creates a login: an id from its name, its folders, the isolated config of every provider, then the book', async () => {
+    const made = await logins.create('  Work ')
+    expect(made).toMatchObject({ id: 'work', label: 'Work', home: false, default: false, spaces: [] })
+    expect(f.folders.has('work')).toBe(true)
+    expect(f.prepared).toEqual(['claude:work', 'codex:work'])
+    expect(f.book().added).toEqual([{ id: 'work', label: 'Work' }])
+    expect((await logins.catalog()).logins.map((l) => [l.id, l.configDirs.claude])).toEqual([['home', '/logins/home/claude'], ['work', '/logins/work/claude']])
+  })
+
+  it('refuses a name that is empty or taken, and leaves nothing behind', async () => {
+    await logins.create('Work')
+    expect(await code(logins.create(''))).toBe('INVALID_LABEL')
+    expect(await code(logins.create('work'))).toBe('INVALID_LABEL')
+    expect(await code(logins.create('my login'))).toBe('INVALID_LABEL')
+    expect([...f.folders]).toEqual(['work'])
+  })
+
+  it('takes the folders away again when the isolated config cannot be written', async () => {
+    const broken = createLogins({
+      repository: { read: async () => f.book(), update: async () => { throw new Error('unreachable') } },
+      folders: { configDirs: () => ({ claude: '', codex: '', qwen: '' }), create: (id) => { f.folders.add(id) }, remove: (id) => { f.folders.delete(id) } },
+      spaces: { list: async () => [], assign: async () => {}, relabel: () => {} },
+      providers: () => [{ id: 'claude', prepareLogin: () => { throw new Error('disk full') } } as unknown as AgentProvider],
+    })
+    await expect(broken.create('Work')).rejects.toThrow('disk full')
+    expect(f.folders.size).toBe(0)
+    expect(f.book().added).toEqual([])
+  })
+
+  it('renames a login, the home login too, and the spaces on it show the new name', async () => {
+    await logins.create('Work')
+    expect((await logins.rename('work', 'Office')).label).toBe('Office')
+    expect((await logins.rename(HOME_LOGIN_ID, 'Private')).label).toBe('Private')
+    expect(f.book().homeLabel).toBe('Private')
+    expect(f.relabelled).toEqual(['work:Office', 'home:Private'])
+    expect(await code(logins.rename('work', 'private'))).toBe('INVALID_LABEL')
+    expect(await code(logins.rename('gone', 'X'))).toBe('NO_SUCH_LOGIN')
+  })
+
+  it('a new default is for new spaces: the spaces that named none keep the login they ran on', async () => {
+    await logins.create('Work')
+    const made = await logins.setDefault('work')
+    expect(made.default).toBe(true)
+    expect(f.book().defaultId).toBe('work')
+    // The agent's own runtime keeps its folders and gets no login.
+    expect(f.assigned).toEqual([['main', 'home'], ['shop', 'home']])
+    expect(await code(logins.setDefault('gone'))).toBe('NO_SUCH_LOGIN')
+  })
+
+  it('removes a login no space uses, with its folders; never the home login, the default or one in use', async () => {
+    await logins.create('Work')
+    await logins.create('Private')
+    expect(await code(logins.remove(HOME_LOGIN_ID))).toBe('HOME_LOGIN')
+    await logins.assignSpace('shop', 'work')
+    expect(await code(logins.remove('work'))).toBe('LOGIN_IN_USE')
+    await logins.setDefault('private')
+    expect(await code(logins.remove('private'))).toBe('LOGIN_IS_DEFAULT')
+    await logins.setDefault(HOME_LOGIN_ID)
+    await logins.assignSpace('shop', HOME_LOGIN_ID)
+    await logins.assignSpace('main', HOME_LOGIN_ID)
+    await logins.remove('private')
+    expect(f.book().added.map((r) => r.id)).toEqual(['work'])
+    expect(f.folders.has('private')).toBe(false)
+    expect(f.invalidated).toEqual(['claude:private', 'codex:private'])
+    expect(await code(logins.remove('gone'))).toBe('NO_SUCH_LOGIN')
+  })
+
+  it("gives a space a login, but not one whose agent keeps its own sign-ins, and not one that isn't there", async () => {
+    await logins.create('Work')
+    expect((await logins.assignSpace('shop', 'work')).id).toBe('work')
+    expect(f.assigned).toEqual([['shop', 'work']])
+    expect((await logins.list()).logins.find((l) => l.id === 'work')?.spaces).toEqual(['shop'])
+    expect(await code(logins.assignSpace('agent', 'work'))).toBe('OWN_RUNTIME')
+    expect(await code(logins.assignSpace('shop', 'gone'))).toBe('NO_SUCH_LOGIN')
+    expect(await code(logins.assignSpace('gone', 'work'))).toBe('NO_SUCH_SPACE')
+  })
+})
