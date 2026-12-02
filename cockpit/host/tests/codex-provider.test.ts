@@ -338,7 +338,7 @@ describe('Codex provider', () => {
       expect(workConfig()).toContain(`[hooks.state.${tomlString(`${hooksSourcePath(workHome)}:stop:0:0`)}]`)
       expect(workConfig()).not.toContain(hooksSourcePath(codexHome))
       // The turn hook of each home reads that home's config file.
-      expect(readFileSync(join(workHome, 'hooks.json'), 'utf8')).toContain(join(workHome, 'turn-hook.json'))
+      expect(readFileSync(join(workHome, 'hooks.json'), 'utf8')).toContain(JSON.stringify(join(workHome, 'turn-hook.json')).slice(1, -1))
     })
 
     it('puts every space\'s plugin servers into every login\'s home, and into a login added later', async () => {
