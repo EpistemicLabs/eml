@@ -22,10 +22,10 @@ type PermissionMode = 'auto' | 'bypassPermissions';
 type Account = { loggedIn: boolean; authMethod: string | null; subscriptionType: string | null; email: string | null };
 type LoginStatus = {
   mode: LoginMode;
-  /** The active space's own agent keeps its own login; the setup-token does not apply to it. Missing from an older host. */
+  /** The sessions sign in through their own folder (an added login or the space's own agent); the setup-token does not apply. Missing from an older host. */
   ownLogin?: boolean;
   permissionMode: PermissionMode;
-  /** Sessions on the shared config get Claude in Chrome. Missing from an older host. */
+  /** Sessions of this login get Claude in Chrome. Missing from an older host. */
   chrome?: boolean;
   token: { set: boolean; prefix: string | null };
   account: Account | null;
@@ -87,7 +87,7 @@ export default function ClaudeSettings({ claude, login }: { claude: AgentProvide
   const setChrome = (on: boolean) => run(() => api.setClaudeChrome(on, login));
   const bypass = status?.permissionMode === 'bypassPermissions';
 
-  // The setup-token signs in the shared config's sessions only, never a space's own agent.
+  // The setup-token signs in the home login's sessions only, never an added login or a space's own agent.
   const tokenMode = status?.mode === 'token' && status.ownLogin !== true;
   // The switch itself is the cockpit's, whichever space is active.
   const tokenModeOn = status?.mode === 'token';
