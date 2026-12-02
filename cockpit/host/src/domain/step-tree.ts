@@ -76,7 +76,8 @@ export function latestResultOf(row: Pick<TreeRow, 'latest_result' | 'latest_note
   return text ? { text: flat(text, RESULT_MAX), at: note!.at } : null
 }
 
-const POINT = new RegExp(`^${HANDOFF_LABELS.forParent}: ((?:${FOR_PARENT_KINDS.join('|')}).*)$`)
+// A journal of an older version may still hold a question there.
+const POINT = new RegExp(`^${HANDOFF_LABELS.forParent}: ((?:${[...FOR_PARENT_KINDS, 'question'].join('|')}).*)$`)
 const pointsOf = (row: TreeRow): string[] =>
   (resultNoteOf(row)?.text ?? '').split('\n').flatMap((line) => { const m = POINT.exec(line.trim()); return m ? [m[1]] : [] })
 

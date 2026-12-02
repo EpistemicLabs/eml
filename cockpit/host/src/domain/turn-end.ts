@@ -13,9 +13,9 @@ import type { WaitKind } from './task-turn.js'
  * check is the task's wake-up, and neither changes the other. A call that leaves check out keeps the wake-up the task
  * has; only check "none" removes it.
  *
- * A session without the tool (a terminal, an older session) writes the same fields as a "### Handoff" block;
- * handoffBlock and fromHandoff are the two directions between the call and that block. A session started on an
- * older version sends next ({ who, what, when }) instead: it is read as the ask and the check it stands for (askAndCheckOf).
+ * The task's journal keeps each call as a "### Handoff" block; handoffBlock and fromHandoff are the two directions
+ * between the call and that block. A block written before asks and checks were separate has a Next line instead:
+ * fromHandoff reads it as the ask and the check it stands for.
  */
 
 /** What an ask for the owner is: a step they do themselves (do), or a result to look at (review). */
@@ -38,8 +38,8 @@ export interface Check {
 }
 
 /** What a step has for its main task, one line each: saved with its result, and read with it (domain/step-tree.ts). */
-export type ForParentKind = 'fact' | 'proposal' | 'open_point' | 'question'
-export const FOR_PARENT_KINDS: readonly ForParentKind[] = ['fact', 'proposal', 'open_point', 'question']
+export type ForParentKind = 'fact' | 'proposal' | 'open_point'
+export const FOR_PARENT_KINDS: readonly ForParentKind[] = ['fact', 'proposal', 'open_point']
 export const FOR_PARENT_MAX = 5
 export const FOR_PARENT_TEXT_MAX = 200
 
@@ -48,8 +48,6 @@ export interface ForParent {
   text: string
   /** Where it is: an id, a link, a path. */
   ref?: string
-  /** A question the step cannot go on without (sessions started on an older version): its owner's. */
-  blocks_me?: boolean
 }
 
 export interface EndTurn {
@@ -69,8 +67,6 @@ export interface EndTurn {
   checked?: string
   claimed?: string
   decided?: string
-  /** The older form (sessions started on an older version): whose move, and the time to look again. Read by askAndCheckOf. */
-  next?: { who: string; what: string; when?: string }
 }
 
 /** Who a call is read against: the task's owner, the session's agent, the handles of the space. */
@@ -95,8 +91,6 @@ export interface TurnContext {
 /** Whom a wait names that an older cockpit or session wrote on a step: application/step-questions.ts makes it its owner's. */
 export const MAIN_TASK = 'main task'
 
-/** The questions a session of an older version puts there: they are its owner's, whether the step waits on them or not. */
-export const forParentQuestions = (call: Pick<EndTurn, 'for_parent'>): ForParent[] => (call.for_parent ?? []).filter((i) => i.kind === 'question')
 
 /** Every open step of the task is covered: it waits on them, and that brings it back up as a check would. */
 export const waitsOnSteps = (ctx: Pick<TurnContext, 'steps'>): boolean => (ctx.steps?.open ?? 0) > 0 && ctx.steps!.covered === true
@@ -132,8 +126,6 @@ export function wakeEditOf(check: EndTurn['check'] | undefined): WakeEdit {
 export type Missing = 'call' | 'reply' | 'questions' | 'next' | 'when'
 
 export const END_TURN_TOOL = 'end_turn'
-/** The tool end_turn replaced. A session from before still finds it. */
-export const LEGACY_STATUS_TOOL = 'session_status'
 
 /** The labels of the "### Handoff" block, for writing it (handoffBlock) and reading it (domain/handoff.ts). */
 export const HANDOFF_LABELS = {
@@ -197,15 +189,13 @@ export const END_TURN_INPUT = {
   result: z.string(),
   ask: z.object({ who: z.string().optional(), what: z.string().optional(), kind: z.string().optional(), due: z.string().optional() }).optional(),
   check: z.union([z.literal('none'), z.object({ when: z.string().optional(), why: z.string().optional() })]).optional(),
-  // The older form, still sent by sessions started on an older version (askAndCheckOf reads it); not in the description.
-  next: z.object({ who: z.string().optional(), what: z.string().optional(), when: z.string().optional() }).optional(),
   questions: z.array(z.string()).optional(),
   failed: z.string().optional(),
   checked: z.string().optional(),
   claimed: z.string().optional(),
   decided: z.string().optional(),
   // Only for a step; its start context says how (FOR_PARENT_RULES).
-  for_parent: z.array(z.object({ kind: z.string().optional(), text: z.string().optional(), ref: z.string().optional(), blocks_me: z.boolean().optional() })).optional(),
+  for_parent: z.array(z.object({ kind: z.string().optional(), text: z.string().optional(), ref: z.string().optional() })).optional(),
 }
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
@@ -221,8 +211,7 @@ const isDue = (due: string) => (DATE_ONLY.test(due) && !Number.isNaN(Date.parse(
 /**
  * A call as the cockpit keeps it: trimmed, empty fields dropped. Refused with the reason when it cannot be recorded:
  * no result, an ask without a who or for yourself, a kind that is neither do nor review, a due or a check.when that
- * is no time, a check without a when. Whether the time is still to come is passedWhen's. A session started on an
- * older version sends next instead: it is kept as written, and read as an ask and a check (askAndCheckOf).
+ * is no time, a check without a when. Whether the time is still to come is passedWhen's.
  */
 export function readEndTurn(raw: unknown): { ok: true; call: EndTurn } | { ok: false; error: string } {
   const input = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
@@ -253,15 +242,6 @@ export function readEndTurn(raw: unknown): { ok: true; call: EndTurn } | { ok: f
     call.check = { when, why }
   }
 
-  // The older form, from a session started on an older version: kept as written when the call has neither ask nor check.
-  const next = (input.next && typeof input.next === 'object' ? input.next : {}) as Record<string, unknown>
-  const [nextWho, nextWhat, nextWhen] = [text(next.who), text(next.what), text(next.when)]
-  if (!call.ask && !call.check && nextWho) {
-    if (nextWho.toLowerCase().startsWith(OUTSIDE) && !nextWho.slice(OUTSIDE.length).trim()) return refused(`next.who is ${OUTSIDE} without a name.`)
-    if (nextWhen && parseAt(nextWhen, 'UTC') === null) return refused(`next.when "${nextWhen}" is not a time. Write it as ${WHEN_FORMAT}.`)
-    call.next = { who: nextWho.replace(/^@/, ''), what: nextWhat, ...(nextWhen ? { when: nextWhen } : {}) }
-  }
-
   const questions = (Array.isArray(input.questions) ? input.questions : [input.questions]).map(text).filter(Boolean)
   if (questions.length > 0) call.questions = questions
   for (const key of ['failed', 'checked', 'claimed', 'decided'] as const) {
@@ -276,48 +256,46 @@ export function readEndTurn(raw: unknown): { ok: true; call: EndTurn } | { ok: f
     if (!(FOR_PARENT_KINDS as readonly string[]).includes(itemKind)) return refused(`for_parent kind "${itemKind}" is none of fact, proposal, open_point; a question goes in questions.`)
     if (!line) return refused('a for_parent item has no text.')
     if (line.length > FOR_PARENT_TEXT_MAX) return refused(`a for_parent text has ${line.length} characters; keep it to one line of at most ${FOR_PARENT_TEXT_MAX} and put the rest in the step's task.`)
-    items.push({ kind: itemKind as ForParentKind, text: line, ...(ref ? { ref: oneLine(ref) } : {}), ...(itemKind === 'question' && item.blocks_me === true ? { blocks_me: true } : {}) })
+    items.push({ kind: itemKind as ForParentKind, text: line, ...(ref ? { ref: oneLine(ref) } : {}) })
   }
   if (items.length > FOR_PARENT_MAX) return refused(`for_parent has ${items.length} items; pass at most ${FOR_PARENT_MAX}.`)
   if (items.length > 0) call.for_parent = items
   return { ok: true, call }
 }
 
+/** The ask and the check a call stands for: as it says them, a check without a why getting the one checkPrompt writes. */
+export function askAndCheckOf(call: Pick<EndTurn, 'ask' | 'check' | 'questions'>, ctx: Pick<TurnContext, 'owner' | 'agent' | 'members'>): { ask?: Ask; check?: Check | 'none' } {
+  const out: { ask?: Ask; check?: Check | 'none' } = {}
+  if (call.ask) out.ask = call.ask
+  const check = call.check && call.check !== 'none' && !call.check.why ? { ...call.check, why: checkPrompt({ ask: call.ask, questions: call.questions }, ctx) } : call.check
+  if (check) out.check = check
+  return out
+}
+
 /**
- * The ask and the check a call stands for. A call says them itself; the older next is read as:
+ * The ask and the check a Next line of an older journal block stands for:
  *   - yourself with a when → a check;
  *   - the owner with a when → a do ask and a check (the owner's step, and the agent looks again);
  *   - the owner without one → a review ask;
  *   - anyone else → an outside ask, and a check when it has a when.
- * A check without a why gets the one checkPrompt writes.
  */
-export function askAndCheckOf(call: Pick<EndTurn, 'ask' | 'check' | 'next' | 'questions'>, ctx: Pick<TurnContext, 'owner' | 'agent' | 'members'>): { ask?: Ask; check?: Check | 'none' } {
-  const withWhy = (check: Check | 'none' | undefined, ask?: Ask): Check | 'none' | undefined =>
-    check && check !== 'none' && !check.why ? { ...check, why: checkPrompt({ ask, questions: call.questions }, ctx) } : check
-  if (call.ask || call.check || !call.next) {
-    const out: { ask?: Ask; check?: Check | 'none' } = {}
-    if (call.ask) out.ask = call.ask
-    const check = withWhy(call.check, call.ask)
-    if (check) out.check = check
-    return out
-  }
-  const { who: written, what, when } = call.next
+function nextLineAsAskAndCheck(step: { who: string; what: string; when?: string | null }, questions: string[] | undefined, ctx: Pick<TurnContext, 'owner' | 'agent' | 'members'>): { ask?: Ask; check?: Check } {
+  const { who: written, what, when } = step
   const who = whoOf(written, ctx)
-  if (who.kind === 'self') return when ? { check: { when, why: checkPrompt({ questions: call.questions, planned: what }, ctx) } } : {}
+  if (who.kind === 'self') return when ? { check: { when, why: checkPrompt({ questions, planned: what }, ctx) } } : {}
   const ask: Ask = who.kind === 'owner' ? { who: ctx.owner, what, kind: when ? 'do' : 'review' } : { who: written, what }
-  return when ? { ask, check: withWhy({ when, why: '' }, ask) as Check } : { ask }
+  return when ? { ask, check: { when, why: checkPrompt({ ask, questions }, ctx) } } : { ask }
 }
 
 /**
  * Why a call whose check has passed is not recorded, or null: a check at that time would never wake anyone.
  * `at`: the moment the call is read and the zone its when is read in.
  */
-export function passedWhen(call: Pick<EndTurn, 'ask' | 'check' | 'next' | 'questions'>, at: { now: number; zone: string }, ctx: Pick<TurnContext, 'owner' | 'agent' | 'members'>): string | null {
+export function passedWhen(call: Pick<EndTurn, 'ask' | 'check' | 'questions'>, at: { now: number; zone: string }, ctx: Pick<TurnContext, 'owner' | 'agent' | 'members'>): string | null {
   const { check } = askAndCheckOf(call, ctx)
   if (!check || check === 'none') return null
   const time = parseAt(check.when, at.zone)
-  const field = call.check ? 'check.when' : 'next.when'
-  return time !== null && time <= at.now ? `${field} "${check.when}" has passed (read in ${at.zone}); name a time that is still to come` : null
+  return time !== null && time <= at.now ? `check.when "${check.when}" has passed (read in ${at.zone}); name a time that is still to come` : null
 }
 
 /** A due as the task keeps it: a date as written, a date and time read in `zone` as an instant. */
@@ -355,9 +333,6 @@ export function deriveTurn(call: EndTurn, ctx: TurnContext): DerivedTurn {
     const kind = ctx.checkpoint === 'before' ? 'go' : 'question'
     return { status: 'question', wait: wait(ctx.owner, kind, call.questions.map(shortQuestion).join(' · ')), wake }
   }
-  // A question of an older session's for_parent is its owner's, from any level; an ask beside it goes with it.
-  const asked = forParentQuestions(call)
-  if (asked.length > 0) return { status: 'question', wait: wait(ctx.owner, 'question', [...asked.map((q) => shortQuestion(q.text)), ...(ask ? [`${withoutOutside(ask.who)}: ${ask.what || call.result}`] : [])].join(' · '), ask?.due), wake }
   if (ask) {
     const who = whoOf(ask.who, ctx)
     if (who.kind === 'owner') {
@@ -382,7 +357,7 @@ export function deriveTurn(call: EndTurn, ctx: TurnContext): DerivedTurn {
  */
 export function missingOf(call: EndTurn | null, facts: { taskOpen: boolean; ctx: Pick<TurnContext, 'owner' | 'agent' | 'members' | 'steps'>; nextRun?: boolean }): Array<'call' | 'next' | 'when'> {
   if (!call) return ['call']
-  if (call.failed || call.questions?.length || forParentQuestions(call).length > 0) return []
+  if (call.failed || call.questions?.length) return []
   const { ask, check } = askAndCheckOf(call, facts.ctx)
   // Covered open steps bring the task back when the last one closes (application/steps-done.ts), as a check would.
   const checks = (check !== undefined && check !== 'none') || facts.nextRun === true || waitsOnSteps(facts.ctx)
@@ -432,7 +407,6 @@ const OPEN_NEEDS = `While the task is open, a call needs an ask, questions, fail
 /** Said once, with the next step: an agent that waits for nothing has no reason to stop. */
 const KEEP_WORKING = 'If the next step is yours and you wait for nothing, do not end the turn: keep working.'
 const VISIBLE = 'as visible text'
-const NO_TOOL = `Without the ${END_TURN_TOOL} tool, end your reply with the ${HANDOFF_LABELS.heading} block instead.`
 
 /**
  * How a session has end_turn: built in (true, a chat session), not at all (false), or from an MCP server of this
@@ -465,9 +439,6 @@ export function endTurnDescription(zone?: string | null): string {
 }
 
 export const END_TURN_DESCRIPTION = endTurnDescription()
-
-/** The older tool's description: it only points to end_turn. */
-export const LEGACY_STATUS_DESCRIPTION = `The older form of ${END_TURN_TOOL}, kept for sessions started before it. Use ${END_TURN_TOOL} instead.`
 
 const CALL_WITH_NEXT = `Call ${END_TURN_TOOL} with an ask, a check, questions or failed.`
 
@@ -569,9 +540,6 @@ function stepsLine(derived: DerivedTurn, steps: { open: number; covered: boolean
   return ''
 }
 
-/** The older tool's answer: what was recorded, then the reply that is still to come. */
-export const statusAnswer = (status: WorkerStatus) => `Recorded: ${status}. ${NOW_REPLY}`
-
 /** The line of a start context that names the user's time zone (domain/schedule.ts zoneLabel). */
 export const userZoneLine = (zone: string) => `Times: the user's time zone is ${zone}. Read every time the user names, and write every time you give them or the cockpit, in it, unless the time names another zone.`
 
@@ -645,7 +613,7 @@ export const CHECKPOINT_STOP = {
 } as const
 
 /** Sent before the cockpit stops a session nobody has used for a while. */
-export const BEFORE_IDLE_STOP = `The cockpit is about to stop this session because nobody has used it for a while. Call ${END_TURN_TOOL} now, so the task shows where it stands, and reply in one line. ${NO_TOOL} The session stops after this reply.`
+export const BEFORE_IDLE_STOP = `The cockpit is about to stop this session because nobody has used it for a while. Call ${END_TURN_TOOL} now, so the task shows where it stands, and reply in one line. The session stops after this reply.`
 
 /** The half sentence the line of a run for a task's schedule ends "Nobody may be watching: …" with (domain/run-text.ts firedText). */
 export const JOB_HEADER_STATUS = `end your turn with ${END_TURN_TOOL} if you have it`
@@ -709,7 +677,7 @@ export function readCheckLine(value: string): Check | 'none' | null {
   return timed ? { when: timed[1], why: timed[2].trim() } : null
 }
 
-/** A call as the "### Handoff" block: what goes into the task's journal. An older call's next is written as the ask and the check it stands for. */
+/** A call as the "### Handoff" block: what goes into the task's journal. */
 export function handoffBlock(call: EndTurn, ctx: Pick<TurnContext, 'owner' | 'agent' | 'members'>): string {
   const L = HANDOFF_LABELS
   const verified = [call.checked && `${L.checked}: ${oneLine(call.checked)}`, call.claimed && `${L.claimed}: ${oneLine(call.claimed)}`].filter(Boolean).join(' · ')
@@ -724,7 +692,7 @@ export function handoffBlock(call: EndTurn, ctx: Pick<TurnContext, 'owner' | 'ag
     call.failed && `${L.failed}: ${oneLine(call.failed)}`,
     verified,
     call.decided && `${L.decided}: ${oneLine(call.decided)}`,
-    ...(call.for_parent ?? []).map((i) => `${L.forParent}: ${i.kind}${i.blocks_me ? ' (blocks the step)' : ''}: ${i.text}${i.ref ? ` (${i.ref})` : ''}`),
+    ...(call.for_parent ?? []).map((i) => `${L.forParent}: ${i.kind}: ${i.text}${i.ref ? ` (${i.ref})` : ''}`),
     askLine && `${L.ask}: ${askLine}`,
     checkLine && `${L.check}: ${checkLine}`,
     ...(call.questions?.length ? [`${L.questions}:`, ...call.questions.map((q) => `- [${ctx.owner}] ${oneLine(q)}`)] : []),
@@ -733,8 +701,8 @@ export function handoffBlock(call: EndTurn, ctx: Pick<TurnContext, 'owner' | 'ag
 
 /**
  * A block a session wrote, as the call it stands for; null when it says nothing a call could hold. An Ask without a
- * [who] names nobody: no ask. A block of a session started on an older version has a Next line: it is kept as the call's
- * next, and read as the ask and the check it stands for (askAndCheckOf).
+ * [who] names nobody: no ask. A block written before asks and checks were separate has a Next line: it is read as the
+ * ask and the check it stands for (nextLineAsAskAndCheck).
  */
 export function fromHandoff(handoff: Handoff, ctx: Pick<TurnContext, 'owner' | 'agent' | 'members'>): EndTurn | null {
   const ask = handoff.ask?.who ? handoff.ask : null
@@ -744,8 +712,8 @@ export function fromHandoff(handoff: Handoff, ctx: Pick<TurnContext, 'owner' | '
   const call: EndTurn = { result }
   if (ask) call.ask = { ...ask, who: writtenWho(ask.who, ctx) }
   if (handoff.check) call.check = handoff.check
-  if (step?.who) call.next = { who: writtenWho(step.who, ctx), what: step.what, ...(step.when ? { when: step.when } : {}) }
   if (handoff.forUser.length > 0) call.questions = [...handoff.forUser]
+  if (step?.who) Object.assign(call, nextLineAsAskAndCheck({ who: writtenWho(step.who, ctx), what: step.what, when: step.when }, call.questions, ctx))
   for (const key of ['failed', 'checked', 'claimed', 'decided'] as const) {
     const value = handoff[key]
     if (value) call[key] = value

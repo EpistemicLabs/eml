@@ -558,18 +558,13 @@ function workerOptions(worker: NonNullable<SessionRuntimeStart['worker']>, jobs:
   const T = SESSION_TOOLS
   // In the tool list from the start: a worker that has to search for it only finds it once it is sent back.
   const endTurnTool = tool(T.endTurn.name, T.endTurn.description(zone), T.endTurn.input, async (input) => answered(await endTurn(worker, input)), { alwaysLoad: true })
-  // A session started before end_turn still calls this one.
-  const status = tool(T.legacyStatus.name, T.legacyStatus.description(), T.legacyStatus.input, async ({ status, reason }) => {
-    worker.report(status, reason ?? null)
-    return said(T.legacyStatus.answer(status))
-  })
   const scheduleTool = jobs && tool(T.schedule.name, T.schedule.description(zone), T.schedule.input, async (input) => answered(await schedule({ jobs }, input)))
   // Changes nothing: the chat renders the call as a card, and the user's choice comes back as a message.
   const offerSplit = tool(T.offerSplit.name, T.offerSplit.description(), T.offerSplit.input, async () => said(T.offerSplit.answer))
   const proposeSort = tool(T.proposeSort.name, T.proposeSort.description(), T.proposeSort.input, async () => said(T.proposeSort.answer))
   const threadRead = readThread && tool(T.threadRead.name, T.threadRead.description(), T.threadRead.input, async () => answered(await readThread()))
   const treeRead = readTree && tool(T.readTree.name, T.readTree.description(), T.readTree.input, async () => answered(await readTree()))
-  const tools = [endTurnTool, status, offerSplit, proposeSort, ...(scheduleTool ? [scheduleTool] : []), ...(threadRead ? [threadRead] : []), ...(treeRead ? [treeRead] : [])]
+  const tools = [endTurnTool, offerSplit, proposeSort, ...(scheduleTool ? [scheduleTool] : []), ...(threadRead ? [threadRead] : []), ...(treeRead ? [treeRead] : [])]
   const server = createSdkMcpServer({ name: 'cockpit', tools })
   return {
     mcpServers: { cockpit: server },

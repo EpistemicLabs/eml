@@ -970,7 +970,7 @@ describe('ChatBridge', () => {
     const { bridge, runtimes, ledgerEntries } = setup()
     bridge.startWorker({ id: 's1', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })
     const attention = () => (ledgerEntries.get('s1') as unknown as { attention: unknown }).attention
-    runtimes[0].start.worker?.report('question', 'A or B?')
+    await runtimes[0].start.worker?.endTurn({ result: 'A or B?', questions: ['A or B?'] })
     runtimes[0].emit({ kind: 'text', blockId: 'b1', text: 'Which one: A or B?' })
     expect(await runtimes[0].start.worker?.onTurnEnding()).toBeNull()
     runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
@@ -983,13 +983,13 @@ describe('ChatBridge', () => {
     const { bridge, runtimes } = setup()
     bridge.startWorker({ id: 's1', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })
     const worker = runtimes[0].start.worker!
-    worker.report('question', 'confirm start date, terms, usage')
+    await worker.endTurn({ result: 'confirm start date, terms, usage', questions: ['confirm start date, terms, usage'] })
     runtimes[0].emit({ kind: 'thinking', blockId: 't1', text: 'Which start date? Which terms?' })
     runtimes[0].emit({ kind: 'text', blockId: 'b1', text: 'I need those three answers before I change anything.' })
     expect(await worker.onTurnEnding()).toBe(reminder(['questions']))
     expect(await worker.onTurnEnding()).toBeNull()
     void bridge.deliver('s1', 'next', { origin: 'session' })
-    worker.report('done', 'finished')
+    await worker.endTurn({ result: 'finished' })
     expect(await worker.onTurnEnding()).toBe(reminder(['reply']))
   })
 
@@ -1010,7 +1010,7 @@ describe('ChatBridge', () => {
       ['an ask for another member', { result: 'Draft ready', ask: { who: 'dominik', what: 'sign it' } }, { kind: 'done', reason: 'Draft ready' }],
       ['an ask for someone outside', { result: 'Mail sent', ask: { who: 'outside:Acme', what: 'answer the mail' } }, { kind: 'done', reason: 'Mail sent' }],
       ['a check alone', { result: 'Mail sent', check: { when: '2026-11-27T10:00', why: 'look for the answer' } }, { kind: 'done', reason: 'Mail sent' }],
-      ['the older next, itself at a time', { result: 'Mail sent', next: { who: 'atlas', what: 'look for the answer', when: '2026-11-27T10:00' } }, { kind: 'done', reason: 'Mail sent' }],
+      ['the older next, itself at a time', { result: 'Mail sent', check: { when: '2026-11-27T10:00', why: '' } }, { kind: 'done', reason: 'Mail sent' }],
       ['nothing next', { result: 'All done' }, { kind: 'done', reason: 'All done' }],
     ])('a call with %s sets the session\'s attention', async (_row, call, expected) => {
       const { worker, attention } = started()
@@ -1035,8 +1035,7 @@ describe('ChatBridge', () => {
       expect(await worker.endTurn({ result: 'Half way', ask: { who: 'user', what: 'decide' } })).toMatchObject({ missing: [] })
       expect(await worker.endTurn({ result: 'Half way', check: { when: '2026-11-27T10:00', why: 'see' } })).toMatchObject({ missing: [] })
       // The older next for itself without a time names nothing: the open task lacks who moves next.
-      expect(await worker.endTurn({ result: 'Half way', next: { who: 'me', what: 'go on' } })).toMatchObject({ missing: ['next'] })
-      expect(await worker.endTurn({ result: 'Half way', next: { who: 'dominik', what: 'go on' } })).toMatchObject({ missing: ['when'] })
+      expect(await worker.endTurn({ result: 'Half way', ask: { who: 'dominik', what: 'go on' } })).toMatchObject({ missing: ['when'] })
     })
 
     it('refuses a call whose time has passed: nothing is recorded, no wake-up is asked for', async () => {
@@ -1044,10 +1043,10 @@ describe('ChatBridge', () => {
       const { worker, attention } = started({ turnWake: async (_id, wake) => { checks.push(wake.edit); return { problem: null, saved: null, nextRun: false } } })
       await expect(worker.endTurn({ result: 'Sent', check: { when: '2026-11-25T07:59', why: 'look again' } }))
         .rejects.toThrow('check.when "2026-11-25T07:59" has passed (read in UTC); name a time that is still to come')
-      await expect(worker.endTurn({ result: 'Sent', next: { who: 'atlas', what: 'look again', when: '2026-11-25T07:59' } }))
-        .rejects.toThrow('next.when "2026-11-25T07:59" has passed (read in UTC); name a time that is still to come')
+      await expect(worker.endTurn({ result: 'Sent', check: { when: '2026-11-25T07:59', why: '' } }))
+        .rejects.toThrow('check.when "2026-11-25T07:59" has passed (read in UTC); name a time that is still to come')
       // The older next for the owner with a time stands for an ask and a check: a passed time refuses it too.
-      await expect(worker.endTurn({ result: 'Sent', next: { who: 'user', what: 'sign it', when: '2026-11-25T07:59' } })).rejects.toThrow('has passed')
+      await expect(worker.endTurn({ result: 'Sent', ask: { who: 'user', what: 'sign it' }, check: { when: '2026-11-25T07:59', why: '' } })).rejects.toThrow('has passed')
       expect(attention() ?? null).toBeNull()
       expect(checks).toEqual([])
       // The turn then counts as one without a call.
@@ -1067,7 +1066,7 @@ describe('ChatBridge', () => {
         // Its own handle is known; no task is: an open one cannot be missing a next step.
         expect(await worker.endTurn(call)).toMatchObject({ derived: { status: 'done', wait: null, wake: { kind: 'set', when: '2026-11-27T10:00', why: 'look again' } }, missing: [] })
         // The older next for its own handle is read as a check.
-        expect((await worker.endTurn({ result: 'Draft ready', next: { who: 'nova', what: 'look again', when: '2026-11-27T10:00' } })).derived.wake).toMatchObject({ kind: 'set', when: '2026-11-27T10:00' })
+        expect((await worker.endTurn({ result: 'Draft ready', check: { when: '2026-11-27T10:00', why: '' } })).derived.wake).toMatchObject({ kind: 'set', when: '2026-11-27T10:00' })
         expect((await worker.endTurn({ result: 'Draft ready' })).missing).toEqual([])
         // "user" names the owner whatever their handle; any other handle is someone outside.
         expect((await worker.endTurn({ result: 'Draft ready', ask: { who: 'user', what: 'read it' } })).derived).toMatchObject({ status: 'review', wait: { who: 'user', kind: 'review' } })
@@ -1079,7 +1078,7 @@ describe('ChatBridge', () => {
       // No agent bound: the session goes by a word that names itself.
       const bare = setup()
       bare.bridge.startWorker({ id: 's1', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })
-      expect((await bare.runtimes[0].start.worker!.endTurn({ result: 'x', next: { who: 'agent', what: 'look', when: '2026-11-27T10:00' } })).derived.wait).toBeNull()
+      expect((await bare.runtimes[0].start.worker!.endTurn({ result: 'x', check: { when: '2026-11-27T10:00', why: '' } })).derived.wait).toBeNull()
     })
 
     it('a closed task asks for no next step', async () => {
@@ -1116,23 +1115,23 @@ describe('ChatBridge', () => {
       expect((await bare.worker.endTurn({ result: 'Sent', ask: { who: 'outside:Acme', what: 'answers' } })).missing).toEqual(['when'])
     })
 
-    it('reads next.when in the user\'s time zone, names the instant the schedule saved, and tells the session the zone (the process runs in UTC)', async () => {
+    it('reads check.when in the user\'s time zone, names the instant the schedule saved, and tells the session the zone (the process runs in UTC)', async () => {
       const made = setup({ zone: 'Asia/Bangkok', turnWake: async () => ({ problem: null, saved: { at: Date.parse('2026-11-25T13:15:00Z'), zone: 'Asia/Bangkok' }, nextRun: true }) })
       made.bridge.startWorker({ id: 's1', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })
       expect(made.runtimes[0].start.timeZone).toBe('Asia/Bangkok (UTC+7)')
       const worker = made.runtimes[0].start.worker!
       // 20:15 in Bangkok is 13:15 UTC, not 20:15 UTC.
-      expect((await worker.endTurn({ result: 'Sent', next: { who: 'atlas', what: 'look again', when: '2026-11-25T20:15' } })).checkTime)
+      expect((await worker.endTurn({ result: 'Sent', check: { when: '2026-11-25T20:15', why: '' } })).checkTime)
         .toEqual({ at: Date.parse('2026-11-25T13:15:00Z'), zone: 'Asia/Bangkok' })
       // 14:59 in Bangkok was 07:59 UTC: passed, although 14:59 UTC is still to come.
-      await expect(worker.endTurn({ result: 'Sent', next: { who: 'atlas', what: 'look again', when: '2026-11-25T14:59' } }))
-        .rejects.toThrow('next.when "2026-11-25T14:59" has passed (read in Asia/Bangkok)')
+      await expect(worker.endTurn({ result: 'Sent', check: { when: '2026-11-25T14:59', why: '' } }))
+        .rejects.toThrow('check.when "2026-11-25T14:59" has passed (read in Asia/Bangkok)')
     })
 
     it('names no saved instant for a check that could not be set', async () => {
       const made = setup({ zone: 'Asia/Bangkok', turnWake: async () => ({ problem: 'the task\'s schedule could not be written (the brain does not answer)', fix: 'again', saved: null, nextRun: false }) })
       made.bridge.startWorker({ id: 's1', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })
-      expect((await made.runtimes[0].start.worker!.endTurn({ result: 'Sent', next: { who: 'atlas', what: 'look again', when: '2026-11-25T20:15' } })).checkTime).toBeUndefined()
+      expect((await made.runtimes[0].start.worker!.endTurn({ result: 'Sent', check: { when: '2026-11-25T20:15', why: '' } })).checkTime).toBeUndefined()
     })
 
     it('reminds a worker that stops without a call, once', async () => {
@@ -1146,7 +1145,7 @@ describe('ChatBridge', () => {
       const { worker, runtime } = started()
       runtime.emit({ kind: 'text', blockId: 'b1', text: 'The files are fine.' })
       runtime.emit({ kind: 'tool_call', toolId: 'c2', name: 'mcp__cockpit__end_turn', toolKind: 'other', title: 'end_turn', input: {} })
-      await worker.endTurn({ result: 'Read them', next: { who: 'lara', what: 'read it' } })
+      await worker.endTurn({ result: 'Read them', ask: { who: 'lara', what: 'read it' } })
       expect(await worker.onTurnEnding()).toBe(reminder(['reply']))
       expect(await worker.onTurnEnding()).toBeNull()
     })
@@ -1154,7 +1153,7 @@ describe('ChatBridge', () => {
     it('takes the reply written after the call', async () => {
       const { worker, runtime } = started()
       runtime.emit({ kind: 'tool_call', toolId: 'c2', name: 'mcp__cockpit__end_turn', toolKind: 'other', title: 'end_turn', input: {} })
-      await worker.endTurn({ result: 'Checked the files', next: { who: 'lara', what: 'read it' } })
+      await worker.endTurn({ result: 'Checked the files', ask: { who: 'lara', what: 'read it' } })
       runtime.emit({ kind: 'text', blockId: 'b1', text: 'The files are fine.' })
       // Work after the reply (a note to the brain) does not take it back.
       runtime.emit({ kind: 'tool_call', toolId: 'c3', name: 'mcp__eml_brain__eml_log', toolKind: 'other', title: 'eml_log', input: {} })
@@ -1166,7 +1165,7 @@ describe('ChatBridge', () => {
       await worker.endTurn({ result: 'Half way' })
       runtime.emit({ kind: 'text', blockId: 'b1', text: 'One more call.' })
       runtime.emit({ kind: 'tool_call', toolId: 'c2', name: 'mcp__cockpit__end_turn', toolKind: 'other', title: 'end_turn', input: {} })
-      await worker.endTurn({ result: 'Half way', next: { who: 'lara', what: 'read it' } })
+      await worker.endTurn({ result: 'Half way', ask: { who: 'lara', what: 'read it' } })
       expect(await worker.onTurnEnding()).toBe(reminder(['reply']))
     })
 
@@ -1212,7 +1211,7 @@ describe('ChatBridge', () => {
     it('passes the call and the reminder on with the turn\'s end, and starts the next turn clean', async () => {
       const ends: Array<[string, unknown]> = []
       const { worker, runtime, bridge } = started({ turnDone: (_id, text, turn) => ends.push([text, turn]) })
-      const call = { result: 'Draft ready', next: { who: 'lara', what: 'read it' } }
+      const call = { result: 'Draft ready', ask: { who: 'lara', what: 'read it' } }
       expect(await worker.onTurnEnding()).toBe(reminder(['call']))
       await worker.endTurn(call)
       runtime.emit({ kind: 'text', blockId: 'b1', text: 'The draft is ready.' })
@@ -1288,7 +1287,7 @@ describe('ChatBridge', () => {
     // The subagent wakes it: that turn is judged on its own and handed off.
     runtime.emit({ kind: 'agent_task', taskId: 'a2', status: 'completed' })
     expect(await worker.onTurnEnding()).toBe(reminder(['call']))
-    worker.report('review', 'Report ready')
+    await worker.endTurn({ result: 'Report ready', ask: { who: 'user', what: 'Report ready' } })
     runtime.emit({ kind: 'text', blockId: 'b2', text: 'Report is ready to check.' })
     expect(await worker.onTurnEnding()).toBeNull()
     runtime.emit({ kind: 'turn_end', reason: 'success' })
@@ -1316,7 +1315,7 @@ describe('ChatBridge', () => {
       expect(commands[1].map((c) => c.description)).toEqual(['Run the tests', 'Build the app'])
 
       // The turn ends while both run: done as usual, handed off, nothing held.
-      runtime.start.worker!.report('done', null)
+      await runtime.start.worker!.endTurn({ result: 'Done' })
       expect(bridge.holdTurnOpen('s1')).toBe(false)
       runtime.emit({ kind: 'text', blockId: 'b1', text: 'Tests are running.' })
       runtime.emit({ kind: 'turn_end', reason: 'success' })
@@ -1353,20 +1352,20 @@ describe('ChatBridge', () => {
     })
   })
 
-  it('keeps a status unrouted, and a turn that ends while the session closes leaves it for after the restart', async () => {
+  it('keeps a call unrouted, and a turn that ends while the session closes leaves it for after the restart', async () => {
     const done: string[] = []
     const { bridge, runtimes, ledgerEntries } = setup({ turnDone: (_id, text) => done.push(text) })
     bridge.startWorker({ id: 's1', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })
     const runtime = runtimes[0]
-    runtime.start.worker!.report('question', 'Install alpha.15?')
-    expect((ledgerEntries.get('s1') as unknown as { unrouted?: unknown }).unrouted).toEqual({ call: null, ctx: null })
+    await runtime.start.worker!.endTurn({ result: 'Install alpha.15?', questions: ['Install alpha.15?'] })
+    expect((ledgerEntries.get('s1') as unknown as { unrouted?: unknown }).unrouted).toMatchObject({ call: { result: 'Install alpha.15?', questions: ['Install alpha.15?'] } })
     runtime.emit({ kind: 'text', blockId: 'b1', text: 'Please install alpha.15.' })
     // The host goes down: the session closes, and its turn ends meanwhile.
     const closing = bridge.end('s1', 'host shutdown')
     runtime.emit({ kind: 'turn_end', reason: 'success' })
     await closing
     expect(done).toEqual([])
-    expect((ledgerEntries.get('s1') as unknown as { unrouted?: unknown }).unrouted).toEqual({ call: null, ctx: null })
+    expect((ledgerEntries.get('s1') as unknown as { unrouted?: unknown }).unrouted).toMatchObject({ call: { result: 'Install alpha.15?', questions: ['Install alpha.15?'] } })
   })
 
   it('a worker that asks the user while its subagents run stops as usual', async () => {
@@ -1375,7 +1374,7 @@ describe('ChatBridge', () => {
     bridge.startWorker({ id: 's1', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })
     const runtime = runtimes[0]
     runtime.emit({ kind: 'agent_task', taskId: 'a1', toolId: null, description: 'research', agentType: null, status: 'running', background: true })
-    runtime.start.worker!.report('question', 'A or B?')
+    await runtime.start.worker!.endTurn({ result: 'A or B?', questions: ['A or B?'] })
     runtime.emit({ kind: 'text', blockId: 'b1', text: 'Which one: A or B?' })
     runtime.emit({ kind: 'turn_end', reason: 'success' })
     expect((ledgerEntries.get('s1') as unknown as { attention?: unknown }).attention).toEqual({ kind: 'question', reason: 'A or B?' })
@@ -1411,9 +1410,9 @@ describe('ChatBridge', () => {
       expect(bridge.waitsOnHelpers('s1')).toBe(false)
       runtime.emit(agent('a1'))
       expect(bridge.waitsOnHelpers('s1')).toBe(true)
-      runtime.start.worker!.report('done', null)
+      await runtime.start.worker!.endTurn({ result: 'Done' })
       expect(bridge.waitsOnHelpers('s1')).toBe(true)
-      runtime.start.worker!.report('question', 'A or B?')
+      await runtime.start.worker!.endTurn({ result: 'A or B?', questions: ['A or B?'] })
       expect(bridge.waitsOnHelpers('s1')).toBe(false)
       expect(bridge.holdTurnOpen('s1')).toBe(false)
     })
@@ -1530,7 +1529,7 @@ describe('ChatBridge', () => {
       bridge.startWorker({ id: 's1', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })
       const runtime = runtimes[0]
       runtime.emit(agent('a1'))
-      runtime.start.worker!.report('question', 'A or B?')
+      await runtime.start.worker!.endTurn({ result: 'A or B?', questions: ['A or B?'] })
       expect(bridge.holdTurnOpen('s1')).toBe(false)
       turns.length = 0
       runtime.emit({ kind: 'turn_end', reason: 'success' })
@@ -1633,11 +1632,11 @@ describe('ChatBridge', () => {
       expect(helpers).toEqual([])
     })
 
-    it('a turn that asks the user while the run goes on is a stop', () => {
+    it('a turn that asks the user while the run goes on is a stop', async () => {
       const done: string[] = []
       const { runtime, bridge, ledgerEntries } = start({ turnDone: (_id, text) => done.push(text) })
       runtime.emit(workflow('w1', 'running'))
-      runtime.start.worker!.report('question', 'A or B?')
+      await runtime.start.worker!.endTurn({ result: 'A or B?', questions: ['A or B?'] })
       expect(bridge.holdTurnOpen('s1')).toBe(false)
       runtime.emit({ kind: 'text', blockId: 'b1', text: 'Which one: A or B?' })
       runtime.emit({ kind: 'turn_end', reason: 'success' })
@@ -1661,9 +1660,9 @@ describe('ChatBridge', () => {
   it('a worker that says done stays listed without a turn held open', async () => {
     const worker = setup()
     worker.bridge.startWorker({ id: 's1', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })
-    worker.runtimes[0].start.worker?.report('done', null)
+    await worker.runtimes[0].start.worker?.endTurn({ result: 'Done' })
     worker.runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
-    expect((worker.ledgerEntries.get('s1') as unknown as { attention?: unknown }).attention).toEqual({ kind: 'done', reason: null })
+    expect((worker.ledgerEntries.get('s1') as unknown as { attention?: unknown }).attention).toEqual({ kind: 'done', reason: 'Done' })
     expect(worker.turns).not.toContainEqual(['s1', 'waiting'])
   })
 
@@ -1680,7 +1679,7 @@ describe('ChatBridge', () => {
     own.runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
     expect(entry.attention ?? null).toBeNull()
     expect(entry.result).toBe(true)
-    reporting?.report('question', 'A or B?')
+    await reporting?.endTurn({ result: 'A or B?', questions: ['A or B?'] })
     // The flag holds the question; the session is not set to waiting (only a live prompt is).
     expect(entry.attention).toMatchObject({ kind: 'question', reason: 'A or B?' })
     expect(own.turns).not.toContainEqual(['s1', 'waiting'])

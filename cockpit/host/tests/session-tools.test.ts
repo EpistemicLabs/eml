@@ -19,7 +19,7 @@ const DIRECTORY = [
 describe('the tool definitions', () => {
   it('have one name each, as the agent calls them', () => {
     expect(Object.values(SESSION_TOOLS).map((tool) => tool.name))
-      .toEqual(['end_turn', 'session_status', 'schedule', 'offer_split', 'propose_sort', 'send_message', 'thread_read', 'read_tree', 'list_sessions'])
+      .toEqual(['end_turn', 'schedule', 'offer_split', 'propose_sort', 'send_message', 'thread_read', 'read_tree', 'list_sessions'])
   })
 
   it('name the user\'s time zone where a tool reads times', () => {
@@ -76,8 +76,6 @@ describe('end_turn', () => {
     expect(await endTurn(p, {})).toMatchObject({ isError: true, text: expect.stringMatching(/^Not recorded: result is missing/) })
     expect(await endTurn(p, { result: 'x', ask: { what: 'look' } })).toMatchObject({ isError: true, text: expect.stringMatching(/^Not recorded: ask\.who is missing/) })
     expect(await endTurn(p, { result: 'x', check: { when: 'tomorrow', why: 'look' } })).toMatchObject({ isError: true, text: expect.stringMatching(/^Not recorded: check\.when "tomorrow" is not a time\./) })
-    // The older form is read the same way.
-    expect(await endTurn(p, { result: 'x', next: { who: 'me', what: 'look', when: 'tomorrow' } })).toMatchObject({ isError: true, text: expect.stringMatching(/^Not recorded: next\.when "tomorrow" is not a time\./) })
     expect(await endTurn(p, null)).toMatchObject({ isError: true })
     expect(p.calls).toEqual([])
   })

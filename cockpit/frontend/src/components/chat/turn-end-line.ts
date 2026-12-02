@@ -1,5 +1,4 @@
-// The line the chat shows where an agent ended its turn: the cockpit's end_turn call (or the older
-// session_status) as one sentence, by the same first-match order the host derives the task's state from
+// The line the chat shows where an agent ended its turn: the cockpit's end_turn call as one sentence, by the same first-match order the host derives the task's state from
 // (host domain/turn-end.ts). No DOM in this module, so it is unit-tested as it is.
 import { agentName, when } from '@/lib/task-board';
 import { parseInZone, userTimeZone } from '@/lib/time-zone';
@@ -15,24 +14,13 @@ export interface EndTurnCall {
   ask: TurnAsk | null;
   /** When the agent looks again (check): a time, "none" (the wake-up removed), or null when the call leaves it as it is. */
   check: { when: string; why: string } | 'none' | null;
-  /** The older form, from a session started before 0.25: whose move and when to look again, in one. */
-  next: { who: string; what: string; when: string | null } | null;
   questions: string[];
   failed: string | null;
-  /** The step's question its main task's agent has to answer, as the host recorded it; `owner`: nobody there could, so it is the owner's. */
-  onMainTask: { text: string; owner: boolean } | null;
   /** The instant the host saved the check for, from the tool's answer (host domain/turn-end.ts savedAs); null when it names none. */
   savedAt: string | null;
 }
 
-/** A session_status call: what sessions started before end_turn still send. */
-export interface LegacyStatusCall {
-  kind: 'session_status';
-  status: string;
-  reason: string | null;
-}
-
-export type TurnEndCall = EndTurnCall | LegacyStatusCall;
+export type TurnEndCall = EndTurnCall;
 
 /** Who the line is read by and written about. A handle the page does not know yet is left out. */
 export interface TurnEndContext {
@@ -60,30 +48,20 @@ const SAVED_AT = /look again at \S+ \([^,()]+, (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)\
 export function turnEndOfTool(tool: { name: string; input: Record<string, unknown>; status?: string; output?: string }): TurnEndCall | null {
   // A refused call recorded nothing: it stays an ordinary failed tool row.
   if (tool.status === 'failed') return null;
-  if (/(^|__)session_status$/.test(tool.name)) {
-    return typeof tool.input.status === 'string' ? { kind: 'session_status', status: tool.input.status, reason: said(tool.input.reason) || null } : null;
-  }
   if (!/(^|__)end_turn$/.test(tool.name)) return null;
-  const { next, questions } = tool.input;
-  const step = next && typeof next === 'object' ? (next as Record<string, unknown>) : null;
-  const who = said(step?.who);
+  const { questions } = tool.input;
   const asked = tool.input.ask && typeof tool.input.ask === 'object' ? (tool.input.ask as Record<string, unknown>) : null;
   const askWho = said(asked?.who);
   const kind = said(asked?.kind).toLowerCase();
   const check = tool.input.check;
   const checkFields = check && typeof check === 'object' ? (check as Record<string, unknown>) : null;
-  const items = Array.isArray(tool.input.for_parent) ? (tool.input.for_parent as Array<Record<string, unknown> | null>) : [];
-  const blocking = items.find((item) => item?.kind === 'question' && item.blocks_me === true);
-  const recorded = tool.output ?? '';
   return {
     kind: 'end_turn',
     result: said(tool.input.result),
     ask: asked && askWho ? { who: askWho, what: said(asked.what), kind: kind === 'do' || kind === 'review' ? kind : null, due: said(asked.due) || null } : null,
     check: said(check).toLowerCase() === 'none' ? 'none' : checkFields && said(checkFields.when) ? { when: said(checkFields.when), why: said(checkFields.why) } : null,
-    next: step && who ? { who, what: said(step.what), when: said(step.when) || null } : null,
     questions: Array.isArray(questions) ? questions.map(said).filter(Boolean) : [],
     failed: said(tool.input.failed) || null,
-    onMainTask: blocking && (recorded.includes('waiting on main task') || recorded.includes('question for')) ? { text: said(blocking.text), owner: !recorded.includes('waiting on main task') } : null,
     savedAt: SAVED_AT.exec(tool.output ?? '')?.[1] ?? null,
   };
 }
@@ -104,8 +82,6 @@ const SELF = new Set(['me', 'self', 'agent', 'myself']);
 const OWNER = new Set(['user', 'owner']);
 const OUTSIDE = /^outside:\s*/i;
 
-const LEGACY_LABEL: Record<string, string> = { done: 'Done', question: 'Inbox', review: 'Review', failed: 'Failed' };
-
 /** Whom a who names, read as the host reads it (domain/turn-end.ts whoOf); unknown when the page lacks the handle. */
 function whoKind(written: string, ctx: TurnEndContext): 'outside' | 'owner' | 'self' | 'other' {
   if (OUTSIDE.test(written)) return 'outside';
@@ -115,17 +91,9 @@ function whoKind(written: string, ctx: TurnEndContext): 'outside' | 'owner' | 's
   return 'other';
 }
 
-/**
- * The ask and the check a call stands for (host askAndCheckOf). A call of 0.25 says them itself; the older next is
- * read as: the agent itself with a when → a check; the owner with a when → their own step (do) and a check; the owner
- * without one → a review; anyone else → a wait on them, and a check when it has a when.
- */
-function askAndCheck(call: EndTurnCall, ctx: TurnEndContext): { ask: TurnAsk | null; when: string | null } {
-  if (call.ask || call.check || !call.next) return { ask: call.ask, when: call.check && call.check !== 'none' ? call.check.when : null };
-  const { who, what, when } = call.next;
-  const kind = whoKind(who, ctx);
-  if (kind === 'self') return { ask: null, when };
-  return { ask: { who, what, kind: kind === 'owner' ? (when ? 'do' : 'review') : null, due: null }, when };
+/** The ask and the check a call stands for (host askAndCheckOf). */
+function askAndCheck(call: EndTurnCall): { ask: TurnAsk | null; when: string | null } {
+  return { ask: call.ask, when: call.check && call.check !== 'none' ? call.check.when : null };
 }
 
 /**
@@ -138,12 +106,10 @@ function askAndCheck(call: EndTurnCall, ctx: TurnEndContext): { ask: TurnAsk | n
  * words for itself count as the agent.
  */
 export function turnEndLine(call: TurnEndCall, ctx: TurnEndContext): TurnEndLine {
-  if (call.kind === 'session_status') return { label: LEGACY_LABEL[call.status] ?? call.status, detail: call.reason };
   if (call.failed) return { label: 'Failed', detail: call.failed };
   if (call.questions.length > 0) return { label: 'Inbox', detail: `${call.questions.length} question${call.questions.length === 1 ? '' : 's'}` };
-  if (call.onMainTask) return call.onMainTask.owner ? { label: 'Inbox', detail: '1 question' } : { label: 'Waiting on main task', detail: call.onMainTask.text };
   const result = call.result || null;
-  const { ask, when } = askAndCheck(call, ctx);
+  const { ask, when } = askAndCheck(call);
   const at = checkTime(when, call, ctx.now, ctx.zone ?? userTimeZone());
   const checks = at ? `checks ${at}` : '';
   const joined = (...parts: Array<string | null>) => parts.filter(Boolean).join(' · ') || null;
