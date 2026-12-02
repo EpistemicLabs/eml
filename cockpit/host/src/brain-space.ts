@@ -7,10 +7,12 @@ import { ProjectRegistry, MAIN_REGISTRY_FILE } from './project-registry.js'
 import { removeSpaceFiles, runtimeMcpConfigPath, writeRuntimeFiles, writeSpaceFiles, type SpaceFiles } from './infrastructure/providers/claude/isolation.js'
 import { openSpaceRuntime, type SpaceRuntime } from './agent-runtime.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
-import type { SessionSpace } from './domain/agent-provider.js'
+import type { ProviderId, SessionSpace } from './domain/agent-provider.js'
+import { HOME_LOGIN_ID, resolveSpaceLogin, resumeProblem, type SessionLogin } from './domain/login.js'
 import { DEFAULT_SPACE_COLOR, type SpaceColor } from './domain/space-color.js'
-import { COCKPIT_FOLDERS_DIR, COCKPIT_HOME, spaceConfigDir, spaceEmlDir } from './paths.js'
-import { updateCockpitConfig } from './config.js'
+import { COCKPIT_FOLDERS_DIR, COCKPIT_HOME, loginById, spaceConfigDir, spaceEmlDir } from './paths.js'
+import { readCockpitConfig, updateCockpitConfig, type CockpitConfig } from './config.js'
+import type { LoginSpaces } from './application/logins.js'
 
 /**
  * A brain space is one brain the cockpit works with (decision
@@ -47,6 +49,10 @@ export interface BrainSpace {
   color: SpaceColor
   /** The runtime of the bound agent (agent-runtime.ts); null = the home's. */
   runtime: SpaceRuntime | null
+  /** The login its sessions run on (domain/login.ts); a runtime of its own wins over it. */
+  login: SessionLogin
+  /** Why its sessions can't start on its login (the one it names is gone); null when they can. */
+  loginProblem: string | null
   /** How the session ledger keys this space: null for main (its pre-spaces entries carry no space), else the id. */
   ledgerKey: string | null
   /** Base URL of the brain server this space's brain lives on. */
@@ -80,7 +86,30 @@ export interface UpgradeState {
 
 /** The space as a session gets it. Both ways of running a session start from this, so a runtime cannot be left behind on one. */
 export function sessionSpaceOf(space: BrainSpace): SessionSpace {
-  return { id: space.id, mcpToken: space.mcpToken, files: space.files, ...(space.runtime ? { runtime: space.runtime } : {}) }
+  return { id: space.id, mcpToken: space.mcpToken, login: space.login, files: space.files, ...(space.runtime ? { runtime: space.runtime } : {}) }
+}
+
+/**
+ * The login of a space that names `named` (undefined: the default). A login
+ * that is gone leaves the space on its name with the reason, so its sessions
+ * stop instead of running on another account.
+ */
+export function spaceLoginOf(named: string | undefined, logins: SessionLogin[], defaultId: string): Pick<BrainSpace, 'login' | 'loginProblem'> {
+  const resolved = resolveSpaceLogin(named, logins, defaultId)
+  if ('login' in resolved) return { login: resolved.login, loginProblem: null }
+  return { login: loginById(named ?? defaultId), loginProblem: resolved.problem }
+}
+
+/** Why a session of this provider can't start in the space now: its own runtime's problem, else its login's; null when it can. */
+export function launchProblem(space: BrainSpace, provider: ProviderId): string | null {
+  return space.runtime ? space.runtime.problem(provider) : space.loginProblem ?? null
+}
+
+/** Why a session the ledger knows may not resume in the space now (it started on another login); null when it may. */
+export function resumeRefusal(space: BrainSpace, entry: { loginId?: string } | undefined): string | null {
+  // A runtime of its own keeps its folders whatever login the space names.
+  if (!entry || space.runtime) return null
+  return resumeProblem(entry.loginId ?? null, space.login.id)
 }
 
 /** What the UI gets to see of a space (GET /api/spaces). */
@@ -98,6 +127,8 @@ export interface SpaceView {
   agentName: string | null
   /** Its sessions use the bound agent's own runtime, not the cockpit's. */
   ownRuntime: boolean
+  /** The login its sessions run on; null when its agent's own runtime keeps its sign-ins. */
+  login: { id: string; label: string } | null
   color: SpaceColor
 }
 
@@ -109,7 +140,7 @@ export function sessionAgentName(space: BrainSpace): string | null {
   return space.agent ? space.agent.charAt(0).toUpperCase() + space.agent.slice(1) : null
 }
 
-export const spaceView = (space: BrainSpace): SpaceView => ({ id: space.id, name: space.name, main: space.main, agent: space.agent, agentName: sessionAgentName(space), ownRuntime: space.runtime !== null, upgrade: space.upgrade, shared: space.shared, color: space.color })
+export const spaceView = (space: BrainSpace): SpaceView => ({ id: space.id, name: space.name, main: space.main, agent: space.agent, agentName: sessionAgentName(space), ownRuntime: space.runtime !== null, login: space.runtime ? null : { id: space.login.id, label: space.login.label }, upgrade: space.upgrade, shared: space.shared, color: space.color })
 
 export interface OpenSpaceOptions {
   id: string
@@ -133,6 +164,8 @@ export interface OpenSpaceOptions {
   ownRuntime?: boolean
   /** What its session files get from the plugins on in it (application/space-plugins.ts); absent = none of them. */
   plugins?: SpacePluginFiles
+  /** The login it runs on (spaceLoginOf); absent: the home login. */
+  login?: Pick<BrainSpace, 'login' | 'loginProblem'>
 }
 
 /** Where a non-main space keeps its local state. */
@@ -170,6 +203,8 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
     shared: opts.shared ?? null,
     color: opts.color ?? DEFAULT_SPACE_COLOR,
     runtime,
+    login: opts.login?.login ?? loginById(HOME_LOGIN_ID),
+    loginProblem: opts.login?.loginProblem ?? null,
     ledgerKey: opts.main ? null : opts.id,
     url: opts.url,
     token: opts.token,
@@ -301,6 +336,21 @@ export class BrainSpaces {
     space.color = color
   }
 
+  /**
+   * Give a space the login it names and persist it in the cockpit config. Its
+   * next sessions start on it; running ones keep the login they started on.
+   */
+  async assignLogin(space: BrainSpace, login: SessionLogin): Promise<void> {
+    await updateCockpitConfig((config) => {
+      if (!config) throw new Error('no cockpit config')
+      return space.main
+        ? { ...config, mainLogin: login.id }
+        : { ...config, spaces: (config.spaces ?? []).map((s) => (s.token === space.token ? { ...s, login: login.id } : s)) }
+    })
+    space.login = login
+    space.loginProblem = null
+  }
+
   /** Rename a space (display name only; the brain keeps its name) and persist it in the cockpit config. */
   async rename(space: BrainSpace, name: string): Promise<void> {
     await updateCockpitConfig((config) => {
@@ -320,5 +370,30 @@ export class BrainSpaces {
     const id = Array.isArray(header) ? header[0] : header
     if (!id) return this.main
     return this.byId.get(id) ?? null
+  }
+}
+
+/** The login each space names, as the cockpit config keeps it (`mainLogin`, `spaces[].login`). */
+export function namedLogin(config: CockpitConfig | null, space: { main: boolean; token: string }): string | null {
+  if (space.main) return config?.mainLogin ?? null
+  return config?.spaces?.find((s) => s.token === space.token)?.login ?? null
+}
+
+/** The brain spaces as the logins see them; `spaces` is asked on each call, so the logins can exist before the spaces open. */
+export function brainSpaceLogins(spacesNow: () => BrainSpaces): LoginSpaces {
+  return {
+    async list() {
+      const spaces = spacesNow()
+      const config = await readCockpitConfig()
+      return spaces.list().map((space) => ({ id: space.id, name: space.name, named: namedLogin(config, space), ownRuntime: space.runtime !== null }))
+    },
+    async assign(spaceId, login) {
+      const space = spacesNow().get(spaceId)
+      if (!space) throw new Error('no such space')
+      await spacesNow().assignLogin(space, login)
+    },
+    relabel(login) {
+      for (const space of spacesNow().list()) if (space.login.id === login.id) space.login = login
+    },
   }
 }

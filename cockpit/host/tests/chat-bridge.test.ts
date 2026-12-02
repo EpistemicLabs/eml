@@ -115,6 +115,7 @@ function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRunti
   }
   const space = {
     id: 'main', url: 'u', token: 't', ledgerKey: null, agent: opts.agent ?? null,
+    login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } }, loginProblem: null,
     files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' },
     registry: { get: () => ({ projectId: 'p1', path: '/work' }) },
     projects: { cached: () => [] },
@@ -129,7 +130,7 @@ function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRunti
     ledger: {
       has: (id: string) => ledgerEntries.has(id),
       get: (id: string) => ledgerEntries.get(id),
-      ref: (id: string) => ({ sessionId: 's1', providerSessionId: ledgerEntries.get(id)?.conversation ?? null, projectPath: null, greeted: null }),
+      ref: (id: string) => ({ sessionId: 's1', providerSessionId: ledgerEntries.get(id)?.conversation ?? null, projectPath: null, greeted: null, login: space.login }),
       setChatSettings: (id: string, patch: { mode?: string; model?: string; effort?: string }) => {
         const entry = ledgerEntries.get(id)
         if (!entry) return
@@ -185,7 +186,7 @@ function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRunti
   let handoff: SessionHandoff
   const bridge = new ChatBridge(ctx, () => handoff)
   handoff = new SessionHandoff({ terminal, sdk: bridge })
-  return { bridge, runtimes, ledgerEntries, turns, helpers, workflows, commands, terminal, handoff, cockpitMessages }
+  return { bridge, runtimes, ledgerEntries, turns, helpers, workflows, commands, terminal, handoff, cockpitMessages, space }
 }
 
 function connect(bridge: ChatBridge, init: object = {}): FakeSocket {
@@ -2578,3 +2579,43 @@ describe('ChatBridge with a runtime that reports its turns', () => {
   })
 })
 
+
+describe('a space whose login is gone', () => {
+  it('starts no process for a pane, says why, and refuses a worker with the same reason', async () => {
+    const { bridge, runtimes, space } = setup()
+    ;(space as { loginProblem: string | null }).loginProblem = 'This space\'s login "gone" is gone; pick one in Settings › Spaces.'
+    const ws = connect(bridge)
+    await flush()
+    expect(ws.frames).toContainEqual({ type: 'error', message: 'This space\'s login "gone" is gone; pick one in Settings › Spaces.' })
+    expect(runtimes).toHaveLength(0)
+    expect(bridge.startWorker({ id: 's2', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })).toBe('This space\'s login "gone" is gone; pick one in Settings › Spaces.')
+    expect(runtimes).toHaveLength(0)
+  })
+})
+
+describe('a session that started on another login than its space runs on now', () => {
+  it('shows its conversation, starts no process, and refuses a message with the reason', async () => {
+    const stored = (id: string): RuntimeEvent => ({ kind: 'user_message', id, text: id, queued: false })
+    const { bridge, runtimes, ledgerEntries } = setup({ runtimeOf: 'sdk', transcript: true, history: [stored('u1'), { kind: 'history_end' }] })
+    ;(ledgerEntries.get('s1') as { loginId?: string }).loginId = 'work'
+    const ws = connect(bridge)
+    await flush()
+    expect(ws.events().filter((e) => e.kind === 'user_message')).toEqual([stored('u1')])
+    expect(ws.events()).toContainEqual({ kind: 'error', message: expect.stringContaining('another login') })
+    expect(runtimes).toHaveLength(0)
+    expect(await bridge.deliver('s1', 'go on', { origin: 'session' })).toBe('refused')
+    expect(runtimes).toHaveLength(0)
+  })
+  it('is not started again by a restart once its space runs on another login', async () => {
+    const { bridge, runtimes, ledgerEntries } = setup({ runtimeOf: 'sdk', transcript: true })
+    const ws = connect(bridge)
+    await flush()
+    expect(runtimes).toHaveLength(1)
+    ;(ledgerEntries.get('s1') as { loginId?: string }).loginId = 'work'
+    ws.client({ type: 'restart' })
+    for (let i = 0; i < 5; i += 1) await flush()
+    expect(runtimes[0].closed).toBe(true)
+    expect(runtimes).toHaveLength(1)
+    expect(ws.events().at(-1)).toEqual({ kind: 'error', message: expect.stringContaining('another login') })
+  })
+})

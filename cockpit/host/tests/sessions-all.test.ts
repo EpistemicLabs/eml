@@ -20,6 +20,8 @@ const fakeSpace = (id: string, name: string, fields: { main?: boolean; agentId?:
   main: fields.main ?? false,
   agent: fields.agentId ?? null,
   runtime: null,
+  login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } },
+  loginProblem: null,
   ledgerKey: fields.main ? null : id,
   url: 'http://127.0.0.1:1',
   token: SECRET,

@@ -102,8 +102,9 @@ describe('a stored Qwen Code conversation', () => {
       const chats = join(home, 'projects', '-work-project', 'chats')
       mkdirSync(chats, { recursive: true })
       writeFileSync(join(chats, 'conv-1.jsonl'), readFileSync(join(import.meta.dirname, 'fixtures', 'qwen-sdk', 'chat.jsonl')))
-      const factory = createQwenChatRuntimes(undefined, {}, home)
-      const events = await factory.history({ sessionId: 'conv-1', providerSessionId: 'conv-1', projectPath: '/work/project', greeted: null })
+      const factory = createQwenChatRuntimes()
+      const login = { id: 'work', label: 'Work', configDirs: { claude: join(home, 'claude'), codex: join(home, 'codex'), qwen: home } }
+      const events = await factory.history({ sessionId: 'conv-1', providerSessionId: 'conv-1', projectPath: '/work/project', greeted: null, login })
       expect(events.filter((event) => event.kind === 'user_message')).toHaveLength(3)
       expect(events.at(-1)).toEqual({ kind: 'history_end' })
     } finally {

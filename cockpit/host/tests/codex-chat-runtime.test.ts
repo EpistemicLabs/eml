@@ -7,7 +7,8 @@ import { historyEvents } from '../src/infrastructure/providers/codex/event-mappe
 import type { Turn } from '../src/infrastructure/providers/codex/protocol.js'
 import { codexRuntime } from '../src/infrastructure/providers/codex/runtime.js'
 import { codexSettings } from '../src/infrastructure/providers/codex/settings.js'
-import { CODEX_CONFIG_DIR } from '../src/paths.js'
+import { CODEX_CONFIG_DIR, loginById } from '../src/paths.js'
+import type { SessionLogin } from '../src/domain/login.js'
 import { FakeAppServer, RefusedRequest, fakeSpawn, recorded } from './helpers/fake-app-server.js'
 
 /**
@@ -19,6 +20,7 @@ import { FakeAppServer, RefusedRequest, fakeSpawn, recorded } from './helpers/fa
 const flush = async () => { for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve)) }
 
 const ENV = { CODEX_HOME: '/codex-home', COCKPIT_SESSION_ID: 's1', PATH: '/bin' }
+const WORK: SessionLogin = { id: 'work', label: 'Work', configDirs: { claude: '/logins/work/claude-config', codex: '/logins/work/codex-config', qwen: '/logins/work/qwen-config' } }
 
 interface Started {
   runtime: SessionRuntime
@@ -34,7 +36,7 @@ function start(over: Partial<SessionRuntimeStart> = {}, configure: (server: Fake
   const runtime = createCodexChatRuntimes(spawn, host).start({
     sessionId: 's1', resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: ENV, address: 'session-address',
     launch: { bin: 'codex', args: [], env: {} },
-    space: { id: 'space', mcpToken: 't', files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' } },
+    space: { id: 'space', mcpToken: 't', login: WORK, files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' } },
     onEvent: (event) => events.push(event),
     onSpawn: (pid) => spawned.push(pid),
     ...over,
@@ -147,7 +149,8 @@ describe('the Codex chat runtime, a start', () => {
   })
 
   it('says once when Codex skips the cockpit\'s hooks because the user has not trusted them, and nothing when they are trusted', async () => {
-    const own = join(CODEX_CONFIG_DIR, 'hooks.json')
+    // The hooks.json of the Codex home the session runs in (its login's, launch).
+    const own = join(ENV.CODEX_HOME, 'hooks.json')
     const hook = (trustStatus: string, sourcePath = own) => ({ key: `${sourcePath}:stop:0:0`, eventName: 'stop', sourcePath, enabled: true, trustStatus })
     const untrusted = start({}, (server) => { server.answer('hooks/list', () => ({ data: [{ cwd: '/work', hooks: [hook('trusted'), hook('untrusted'), hook('modified')] }] })) })
     await flush()
@@ -155,7 +158,11 @@ describe('the Codex chat runtime, a start', () => {
     expect(untrusted.events.filter((event) => event.kind === 'notice')).toEqual([{ kind: 'notice', text: HOOKS_UNTRUSTED }])
     await untrusted.runtime.close()
     // Trusted, or someone else's hooks (a project's own): nothing to say. Nor when the server cannot tell.
-    for (const answer of [() => ({ data: [{ cwd: '/work', hooks: [hook('trusted'), hook('untrusted', '/work/.codex/hooks.json')] }] }), () => { throw new RefusedRequest(-32601, 'unknown method hooks/list') }]) {
+    // Another login's hooks are not this session's.
+    for (const answer of [
+      () => ({ data: [{ cwd: '/work', hooks: [hook('trusted'), hook('untrusted', '/work/.codex/hooks.json'), hook('untrusted', join(CODEX_CONFIG_DIR, 'hooks.json'))] }] }),
+      () => { throw new RefusedRequest(-32601, 'unknown method hooks/list') },
+    ]) {
       const quiet = start({}, (server) => { server.answer('hooks/list', answer) })
       await flush()
       expect(quiet.events.filter((event) => event.kind === 'notice')).toEqual([])
@@ -881,7 +888,7 @@ describe('the Codex chat runtime, tool servers', () => {
 describe('the Codex chat runtime, a stored conversation', () => {
   // Recorded newest first; the runtime asks for the oldest first.
   const turns = [...(recorded('history.jsonl').find((line) => line.dir === 'in')?.msg.result as { data: Turn[] }).data].reverse()
-  const ref = { sessionId: 's1', providerSessionId: 'thread-9', projectPath: '/work', greeted: null }
+  const ref = { sessionId: 's1', providerSessionId: 'thread-9', projectPath: '/work', greeted: null, login: loginById('home') }
 
   it('reads every page with a process of its own, oldest turn first, and ends that process', async () => {
     const { spawn, servers } = fakeSpawn((server) => {
@@ -902,6 +909,17 @@ describe('the Codex chat runtime, a stored conversation', () => {
     // No session's environment: it only reads files.
     expect(Object.keys(server.spawned?.env ?? {}).sort()).toEqual(['CODEX_HOME', 'HOME', 'PATH'].filter((key) => key !== 'HOME' || process.env.HOME).sort())
     expect(server.exited).toBe(true)
+  })
+
+  it('reads a session\'s conversation in the Codex home of the login it started on', async () => {
+    const { spawn, servers } = fakeSpawn((server) => {
+      server.answer('thread/turns/list', () => ({ data: turns, nextCursor: null, backwardsCursor: null }))
+    })
+    const runtimes = createCodexChatRuntimes(spawn)
+    await runtimes.history({ ...ref, login: WORK })
+    await runtimes.history(ref)
+    expect(servers.map((server) => server.spawned?.env.CODEX_HOME)).toEqual([WORK.configDirs.codex, CODEX_CONFIG_DIR])
+    expect(servers.map((server) => server.spawned?.cwd)).toEqual([WORK.configDirs.codex, CODEX_CONFIG_DIR])
   })
 
   it('is empty for a thread the server does not know, and starts no process for a session without one', async () => {

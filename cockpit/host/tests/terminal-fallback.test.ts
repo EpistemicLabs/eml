@@ -86,3 +86,54 @@ describe('the PTY bridge with the fallback off', () => {
     expect(ws.text()).not.toContain(TERMINAL_FALLBACK_OFF)
   })
 })
+
+describe('the PTY bridge and logins', () => {
+  const homeLogin = { id: 'home', label: 'My login', configDirs: { claude: '/h/claude', codex: '/h/codex', qwen: '/h/qwen' } }
+  const harness = (opts: { loginId?: string; loginProblem?: string | null }) => {
+    const launches: string[] = []
+    const provider = {
+      id: 'claude', label: 'Claude Code',
+      runtime: { problem: () => null, problemHint: '' },
+      canResume: () => false,
+      trustProject: () => {},
+      launch: (req: { sessionId: string }) => { launches.push(req.sessionId); throw new Error('no spawn in this test') },
+      auth: { invalidate: () => {} },
+    }
+    const space = {
+      id: 'main', ledgerKey: null, runtime: null, login: homeLogin, loginProblem: opts.loginProblem ?? null,
+      files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' },
+      registry: { get: () => ({ projectId: 'p1', path: home }) },
+      projects: { cached: () => [] },
+    }
+    const entry = opts.loginId === undefined ? undefined : { provider: 'claude', spaceId: null, loginId: opts.loginId, runtime: 'terminal' }
+    const ledger = {
+      has: (id: string) => id === 'session-1' && entry !== undefined,
+      get: (id: string) => (id === 'session-1' ? entry : undefined),
+      ref: (sessionId: string) => ({ sessionId, providerSessionId: null, projectPath: null, greeted: null, login: homeLogin }),
+      touch: () => {},
+      recordSpawn: () => {},
+    }
+    const ctx = {
+      terminalFallback: () => true,
+      ledger,
+      providers: { get: () => provider, forSession: () => provider, default: () => provider },
+      spaces: { get: () => space, main: space, resolve: () => space, movedAway: () => null },
+    }
+    const ws = new FakeSocket()
+    bridge(ctx as never).attach(ws as unknown as WebSocket, true)
+    ws.frame({ type: 'init', sessionId: 'session-1', paneId: 'pane-1', projectId: 'p1', cols: 80, rows: 24 })
+    return { ws, launches }
+  }
+
+  it('does not resume a session that started on another login than its space runs on', () => {
+    const { ws, launches } = harness({ loginId: 'work' })
+    expect(ws.json().map((frame) => frame.data).join('')).toContain('This chat ran on another login than the one its space uses now')
+    expect(launches).toEqual([])
+  })
+
+  it('starts nothing in a space whose login is gone, and says why', () => {
+    const { ws, launches } = harness({ loginProblem: 'This space\'s login "gone" is gone; pick one in Settings › Spaces.' })
+    expect(ws.json().map((frame) => frame.data).join('')).toContain('This space\'s login "gone" is gone')
+    expect(launches).toEqual([])
+  })
+})

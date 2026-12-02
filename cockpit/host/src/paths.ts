@@ -4,6 +4,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { isAppVersion } from './domain/app-version.js'
+import { HOME_LOGIN_ID, type SessionLogin } from './domain/login.js'
 
 /**
  * Central path resolution. The host runs from its own package directory: the
@@ -85,6 +86,17 @@ export const QWEN_CONFIG_DIR = path.join(COCKPIT_HOME, 'qwen-config') // isolate
 export const QWEN_RUNTIME_DIR = path.join(COCKPIT_HOME, 'qwen')
 // The API key of the Qwen Code endpoint (providers/qwen/settings.ts): owner-only, outside QWEN_HOME.
 export const QWEN_API_KEY_FILE = path.join(COCKPIT_HOME, 'qwen-api-key')
+// Logins the user adds (domain/login.ts): <LOGINS_DIR>/<login id>/ with one config folder per agent CLI and
+// its Qwen key. The home login keeps the folders above.
+export const LOGINS_DIR = path.join(COCKPIT_HOME, 'logins')
+export const loginConfigDirs = (loginId: string): Record<'claude' | 'codex' | 'qwen', string> =>
+  loginId === HOME_LOGIN_ID
+    ? { claude: CONFIG_DIR, codex: CODEX_CONFIG_DIR, qwen: QWEN_CONFIG_DIR }
+    : { claude: path.join(LOGINS_DIR, loginId, 'claude-config'), codex: path.join(LOGINS_DIR, loginId, 'codex-config'), qwen: path.join(LOGINS_DIR, loginId, 'qwen-config') }
+/** A login by its id as sessions and providers see it: its folders, and its label when known (else the id). */
+export const loginById = (id: string, label: string = id): SessionLogin => ({ id, label, configDirs: loginConfigDirs(id) })
+export const loginQwenApiKeyFile = (loginId: string) =>
+  loginId === HOME_LOGIN_ID ? QWEN_API_KEY_FILE : path.join(LOGINS_DIR, loginId, 'qwen-api-key')
 // The cockpit's own Claude Code binary + its versions (providers/claude/runtime.ts).
 export const CLAUDE_RUNTIME_DIR = path.join(COCKPIT_HOME, 'claude')
 // The installed app (app-update.ts): app/versions/<v>/node_modules/eml-cockpit

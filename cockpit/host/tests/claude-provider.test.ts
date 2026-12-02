@@ -1,18 +1,23 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
-import type { AgentProvider, SessionSpace } from '../src/domain/agent-provider.js'
+import { delimiter, dirname, join } from 'node:path'
+import type { AgentProvider, SessionAgentRuntime, SessionSpace } from '../src/domain/agent-provider.js'
+import type { SessionLogin } from '../src/domain/login.js'
 import { platform } from '../src/infrastructure/platform/index.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-claude-provider-test-'))
 process.env.EML_COCKPIT_HOME = home
 const configDir = join(home, 'claude-config')
+const loginOf = (id: string, claude: string): SessionLogin => ({ id, label: id, configDirs: { claude, codex: join(home, id, 'codex'), qwen: join(home, id, 'qwen') } })
+const homeLogin = loginOf('home', configDir)
+const workDir = join(home, 'logins', 'work', 'claude-config')
+const workLogin = loginOf('work', workDir)
 
 // The space a session runs in; its files are written by brain-space.ts, not the provider.
 const space: SessionSpace = {
-  id: 'space-1', mcpToken: 'f'.repeat(64),
+  id: 'space-1', mcpToken: 'f'.repeat(64), login: homeLogin,
   files: {
     mcpConfig: join(configDir, 'spaces', 'space-1', 'mcp.json'),
     settings: join(configDir, 'spaces', 'space-1', 'settings.json'),
@@ -26,7 +31,7 @@ describe('Claude Code provider', () => {
   beforeAll(async () => {
     const { createClaudeProvider } = await import('../src/infrastructure/providers/claude/index.js')
     provider = createClaudeProvider()
-    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', mcpUrl: 'http://127.0.0.1:60001/mcp', cockpitMcpUrl: 'http://127.0.0.1:60001/mcp/cockpit', writableDirs: [] })
+    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', mcpUrl: 'http://127.0.0.1:60001/mcp', cockpitMcpUrl: 'http://127.0.0.1:60001/mcp/cockpit', writableDirs: [] }, [homeLogin, workLogin])
   })
   afterAll(() => rmSync(home, { recursive: true, force: true }))
 
@@ -163,7 +168,7 @@ describe('Claude Code provider', () => {
   })
 
   it('can resume only once Claude Code wrote a transcript', () => {
-    const session = { sessionId: 'abc-4', providerSessionId: null, projectPath: null, greeted: null }
+    const session = { sessionId: 'abc-4', providerSessionId: null, projectPath: null, greeted: null, login: homeLogin }
     expect(provider.canResume(session)).toBe(false)
     mkdirSync(join(configDir, 'projects', '-some-project'), { recursive: true })
     writeFileSync(join(configDir, 'projects', '-some-project', 'abc-4.jsonl'), '')
@@ -185,6 +190,147 @@ describe('Claude Code provider', () => {
       .toEqual({ kind: 'unclassified', label: 'idle_prompt' })
     expect(hook({ hook_event_name: 'SessionStart' })).toBeNull()
     expect(provider.turnSignal({ hook_event_name: 'Stop' })).toBeNull()
+  })
+
+  describe('logins', () => {
+    const rtDir = join(home, 'agents', 'motti', 'claude')
+    const runtime: SessionAgentRuntime = { id: 'motti', configDirs: { claude: rtDir }, tempDir: join(home, 'agents', 'motti', 'tmp'), chrome: false, problem: () => null, setProblem: () => {} }
+    const spaceOn = (login: SessionLogin, own?: SessionAgentRuntime): SessionSpace => ({ ...space, login, runtime: own ?? null })
+    const start = (s: SessionSpace) => provider.launch({ sessionId: 'login-1', address: 'eml-login1', space: s, providerSessionId: null, resume: false, initialPrompt: null, unattended: false })
+    // The Chrome tests above take the home folder's .claude.json away after each.
+    const claudeJson = (dir: string) => existsSync(join(dir, '.claude.json')) ? JSON.parse(readFileSync(join(dir, '.claude.json'), 'utf8')) as Record<string, unknown> : {}
+
+    it('prepare seeds every login\'s folder, owner-only, and keeps one turn-hook config in the home folder', () => {
+      expect(claudeJson(workDir).hasCompletedOnboarding).toBe(true)
+      for (const dir of [configDir, workDir]) expect(existsSync(join(dir, 'skills'))).toBe(true)
+      if (process.platform !== 'win32') expect(statSync(workDir).mode & 0o777).toBe(0o700)
+      expect(existsSync(join(configDir, 'turn-hook.json'))).toBe(true)
+      expect(existsSync(join(workDir, 'turn-hook.json'))).toBe(false)
+    })
+
+    it('prepareLogin seeds a login added later', () => {
+      const lateDir = join(home, 'logins', 'late', 'claude-config')
+      provider.prepareLogin(loginOf('late', lateDir))
+      expect(claudeJson(lateDir).hasCompletedOnboarding).toBe(true)
+      if (process.platform !== 'win32') expect(statSync(lateDir).mode & 0o777).toBe(0o700)
+    })
+
+    it('runs a session in its login\'s folder, and in its agent\'s own folder whatever the login', () => {
+      mkdirSync(rtDir, { recursive: true })
+      expect(start(spaceOn(homeLogin)).env.CLAUDE_CONFIG_DIR).toBe(configDir)
+      expect(start(spaceOn(workLogin)).env.CLAUDE_CONFIG_DIR).toBe(workDir)
+      expect(start(spaceOn(workLogin, runtime)).env.CLAUDE_CONFIG_DIR).toBe(rtDir)
+    })
+
+    it('refuses a session whose agent has no Claude Code folder', () => {
+      expect(() => start(spaceOn(workLogin, { ...runtime, configDirs: {} }))).toThrow(/no config folder/)
+      expect(() => start(spaceOn(workLogin, { ...runtime, problem: () => 'its folder is missing' }))).toThrow('its folder is missing')
+    })
+
+    it('gives the setup-token to the home login\'s sessions only', () => {
+      const fakeToken = `sk-ant-oat01-${'y'.repeat(40)}`
+      writeFileSync(join(home, 'claude-login'), `${fakeToken}\n`, { mode: 0o600 })
+      writeFileSync(join(home, 'agents.json'), JSON.stringify({ loginMode: 'token' }))
+      try {
+        mkdirSync(rtDir, { recursive: true })
+        expect(start(spaceOn(homeLogin)).env.CLAUDE_CODE_OAUTH_TOKEN).toBe(fakeToken)
+        expect(start(spaceOn(workLogin)).env).not.toHaveProperty('CLAUDE_CODE_OAUTH_TOKEN')
+        expect(start(spaceOn(homeLogin, runtime)).env).not.toHaveProperty('CLAUDE_CODE_OAUTH_TOKEN')
+      } finally {
+        rmSync(join(home, 'claude-login'), { force: true })
+        writeFileSync(join(home, 'agents.json'), JSON.stringify({}))
+      }
+    })
+
+    it('trusts a project in the folder the space\'s sessions use', () => {
+      provider.trustProject('/work/login-project', spaceOn(workLogin))
+      expect((claudeJson(workDir).projects as Record<string, { hasTrustDialogAccepted?: boolean }>)['/work/login-project']?.hasTrustDialogAccepted).toBe(true)
+      expect((claudeJson(configDir).projects as Record<string, unknown> | undefined)?.['/work/login-project']).toBeUndefined()
+    })
+
+    it('keeps Claude in Chrome\'s default per login, the sign-in mode with the home login', async () => {
+      const { claudeLoginStatus, writeAgentPatch } = await import('../src/infrastructure/providers/claude/login.js')
+      expect(writeAgentPatch({ chrome: false }, workLogin)).toBeNull()
+      try {
+        expect(claudeJson(workDir).claudeInChromeDefaultEnabled).toBe(false)
+        expect(start(spaceOn(workLogin)).args).not.toContain('--chrome')
+        expect(start(spaceOn(homeLogin)).args).toContain('--chrome')
+        expect((await claudeLoginStatus({ login: workLogin })).chrome).toBe(false)
+        expect((await claudeLoginStatus({ login: homeLogin })).chrome).toBe(true)
+        expect(writeAgentPatch({ mode: 'login', chrome: true }, workLogin)).toContain('home login')
+        expect(claudeJson(workDir).claudeInChromeDefaultEnabled).toBe(false)
+      } finally {
+        writeAgentPatch({ chrome: true }, workLogin)
+      }
+    })
+
+    it('reads what Claude Code reports per login folder: signed in, the account, the setup-token only at home', async () => {
+      if (process.platform === 'win32') return
+      const { CLAUDE_BIN } = await import('../src/infrastructure/providers/claude/runtime.js')
+      const { claudeLoginStatus } = await import('../src/infrastructure/providers/claude/login.js')
+      mkdirSync(dirname(CLAUDE_BIN), { recursive: true })
+      // A stand-in for `claude auth status`: signed in only in the work login, and it tells whether it got a token.
+      writeFileSync(CLAUDE_BIN, [
+        '#!/bin/sh',
+        `if [ "$CLAUDE_CONFIG_DIR" = "${workDir}" ]; then echo '{"loggedIn":true,"authMethod":"claude.ai","email":"someone@example.com","subscriptionType":"max"}'; exit 0; fi`,
+        'if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then echo \'{"loggedIn":true,"authMethod":"oauth_token"}\'; exit 0; fi',
+        'echo \'{"loggedIn":false}\'',
+      ].join('\n'), { mode: 0o755 })
+      const fakeToken = `sk-ant-oat01-${'z'.repeat(40)}`
+      try {
+        provider.auth.invalidate()
+        expect(await provider.auth.signedIn(workLogin)).toBe(true)
+        expect(await provider.auth.account(workLogin)).toEqual({ email: 'someone@example.com', plan: 'max' })
+        expect(await provider.auth.signedIn()).toBe(false)
+        expect(await provider.auth.account(homeLogin)).toBeNull()
+        expect((await claudeLoginStatus({ login: workLogin })).ownLogin).toBe(true)
+        expect((await claudeLoginStatus({ login: homeLogin })).ownLogin).toBe(false)
+
+        writeFileSync(join(home, 'claude-login'), `${fakeToken}\n`, { mode: 0o600 })
+        writeFileSync(join(home, 'agents.json'), JSON.stringify({ loginMode: 'token' }))
+        // Cached until invalidated, per login.
+        provider.auth.invalidate(workLogin)
+        expect(await provider.auth.signedIn(homeLogin)).toBe(false)
+        provider.auth.invalidate(homeLogin)
+        expect(await provider.auth.signedIn(homeLogin)).toBe(true)
+        expect(await provider.auth.account(homeLogin)).toEqual({ email: null, plan: null })
+      } finally {
+        rmSync(CLAUDE_BIN, { force: true })
+        rmSync(join(home, 'claude-login'), { force: true })
+        writeFileSync(join(home, 'agents.json'), JSON.stringify({}))
+        provider.auth.invalidate()
+      }
+      // No Claude Code to ask: not signed in, no account, no rejection.
+      expect(await provider.auth.signedIn(workLogin)).toBe(false)
+      expect(await provider.auth.account(workLogin)).toBeNull()
+    })
+
+    it('finds, summarises and deletes a conversation in the folder of the login it started on', () => {
+      const project = join(workDir, 'projects', '-elsewhere')
+      mkdirSync(project, { recursive: true })
+      writeFileSync(join(project, 'on-work.jsonl'), '')
+      const session = { sessionId: 'on-work', providerSessionId: null, projectPath: null, greeted: null }
+      expect(provider.canResume({ ...session, login: workLogin })).toBe(true)
+      expect(provider.canResume({ ...session, login: homeLogin })).toBe(false)
+      expect(provider.canResume({ ...session, login: workLogin, runtime })).toBe(false)
+    })
+
+    it('reads a stored conversation from the folder of the login it started on, and leaves the host\'s environment as it was', async () => {
+      const { createClaudeSdkRuntimes } = await import('../src/infrastructure/providers/claude/sdk-runtime.js')
+      const { transcriptPathFor } = await import('../src/infrastructure/providers/claude/session-summary.js')
+      const sessionId = '0b5e2f6a-1c3d-4e5f-8a9b-0c1d2e3f4a5b'
+      const file = transcriptPathFor('/work/history', sessionId, workDir)
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, JSON.stringify({ type: 'user', uuid: 'u-1', parentUuid: null, sessionId, cwd: '/work/history', timestamp: new Date().toISOString(), message: { role: 'user', content: 'hello from work' } }) + '\n')
+      const before = process.env.CLAUDE_CONFIG_DIR
+      const runtimes = createClaudeSdkRuntimes()
+      const ref = { sessionId, providerSessionId: null, projectPath: '/work/history', greeted: null }
+      const onWork = await runtimes.history({ ...ref, login: workLogin })
+      expect(onWork.some((e) => e.kind === 'user_message')).toBe(true)
+      const atHome = await runtimes.history({ ...ref, login: homeLogin })
+      expect(atHome.some((e) => e.kind === 'user_message')).toBe(false)
+      expect(process.env.CLAUDE_CONFIG_DIR).toBe(before)
+    })
   })
 
   it('has the chat, the end_turn tool and messaging; its terminal sessions get no tools from the host', () => {

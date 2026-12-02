@@ -12,6 +12,10 @@ const jsonInit = (method: string, body?: unknown, space?: string): RequestInit =
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 
+/** A host path for one login (`?login=`); without one it stays as it is: the open space's login. */
+export const withLogin = (path: string, login?: string): string =>
+  login ? `${path}${path.includes('?') ? '&' : '?'}login=${encodeURIComponent(login)}` : path;
+
 export const api = {
   projects: () => fetch('/api/projects'),
   // A project id says nothing about its space: one folder has the same id in two.
@@ -49,13 +53,14 @@ export const api = {
   pushTest: (endpoint: string) => fetch('/api/push/test', jsonInit('POST', { endpoint })),
   pushWatching: (sessionIds: string[], endpoint: string | null) =>
     fetch('/api/push/watching', jsonInit('POST', { sessionIds, ...(endpoint ? { endpoint } : {}) })),
-  claudeLogin: (refresh = false) => fetch(`/api/agents/login${refresh ? '?refresh=1' : ''}`),
-  setLoginMode: (mode: 'login' | 'token') => fetch('/api/agents/login', jsonInit('PATCH', { mode })),
-  setPermissionMode: (permissionMode: 'auto' | 'bypassPermissions') =>
-    fetch('/api/agents/login', jsonInit('PATCH', { permissionMode })),
-  setClaudeChrome: (chrome: boolean) => fetch('/api/agents/login', jsonInit('PATCH', { chrome })),
-  setClaudeLogin: (token: string) => fetch('/api/agents/login', jsonInit('PUT', { token })),
-  clearClaudeLogin: () => fetch('/api/agents/login', jsonInit('DELETE')),
+  // `login` names the login meant (Settings › Models with several); without it the open space's.
+  claudeLogin: (refresh = false, login?: string) => fetch(withLogin(`/api/agents/login${refresh ? '?refresh=1' : ''}`, login)),
+  setLoginMode: (mode: 'login' | 'token', login?: string) => fetch(withLogin('/api/agents/login', login), jsonInit('PATCH', { mode })),
+  setPermissionMode: (permissionMode: 'auto' | 'bypassPermissions', login?: string) =>
+    fetch(withLogin('/api/agents/login', login), jsonInit('PATCH', { permissionMode })),
+  setClaudeChrome: (chrome: boolean, login?: string) => fetch(withLogin('/api/agents/login', login), jsonInit('PATCH', { chrome })),
+  setClaudeLogin: (token: string, login?: string) => fetch(withLogin('/api/agents/login', login), jsonInit('PUT', { token })),
+  clearClaudeLogin: (login?: string) => fetch(withLogin('/api/agents/login', login), jsonInit('DELETE')),
 
   listFolders: (path: string) => fetch(`/api/folders?path=${encodeURIComponent(path)}`),
   makeFolder: (path: string) => fetch('/api/folders', jsonInit('POST', { path })),

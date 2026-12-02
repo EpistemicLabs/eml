@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SPACE_HEADER } from '@/lib/space-header';
@@ -11,10 +12,13 @@ import SpacesTab from './SpacesTab';
 // The list picks whose details show; the cockpit stays in the space it is in.
 
 const SPACES = [
-  { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', agentName: 'Juno', color: 'coral' },
-  { id: 'other-id', name: 'Other', main: false, shared: false, agent: 'juno', agentName: 'Juno', color: 'violet' },
-  { id: 'nova-id', name: 'Nova home', main: false, shared: false, agent: 'nova', agentName: 'Nova', color: 'slate' },
+  { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', agentName: 'Juno', color: 'coral', login: { id: 'home', label: 'Home' } },
+  { id: 'other-id', name: 'Other', main: false, shared: false, agent: 'juno', agentName: 'Juno', color: 'violet', login: { id: 'home', label: 'Home' } },
+  { id: 'nova-id', name: 'Nova home', main: false, shared: false, agent: 'nova', agentName: 'Nova', color: 'slate', login: { id: 'work', label: 'Work' } },
 ];
+
+const LOGIN = (id: string, label: string, spaces: string[] = []) => ({ id, label, home: id === 'home', default: id === 'home', spaces, providers: {}, removalProblem: null });
+let logins = [LOGIN('home', 'Home')];
 
 const brainInfo = (id: string) => ({ source: 'local', home: '/home', brainId: `brain-of-${id}`, brainFile: `/${id}.db`, agents: [], users: [] });
 
@@ -22,7 +26,8 @@ function hostAnswers() {
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const space = new Headers(init?.headers).get(SPACE_HEADER) ?? 'none';
-    const body = url.startsWith('/api/spaces') ? { spaces: SPACES }
+    const body = url.startsWith('/api/spaces') ? (init?.method === 'PATCH' || init?.method === 'POST' ? { space: SPACES[0] } : { spaces: SPACES })
+      : url.startsWith('/api/logins') ? { logins, defaultId: 'home' }
       : url.startsWith('/api/brain-info') ? brainInfo(space)
       : url.startsWith('/api/brain-backups') ? { backups: [], backup: {} }
       : {};
@@ -32,7 +37,11 @@ function hostAnswers() {
 
 let fetchMock: ReturnType<typeof hostAnswers>;
 
+const renderTab = () =>
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SpacesTab tab={SETTINGS_MAIN_TABS[0]} /></QueryClientProvider>);
+
 beforeEach(async () => {
+  logins = [LOGIN('home', 'Home')];
   fetchMock = hostAnswers();
   vi.stubGlobal('fetch', fetchMock);
   await loadSpaces();
@@ -45,7 +54,7 @@ afterEach(() => {
 
 describe('Settings › Spaces', () => {
   it('has no way to switch the space from the list', async () => {
-    render(<SpacesTab tab={SETTINGS_MAIN_TABS[0]} />);
+    renderTab();
     await screen.findByText('/main-id.db');
     expect(screen.queryByRole('button', { name: 'Switch' })).toBeNull();
     expect(screen.queryByText('active')).toBeNull();
@@ -53,7 +62,7 @@ describe('Settings › Spaces', () => {
 
   it('shows the details of a picked space and leaves the open one alone', async () => {
     const open = getActiveSpaceId();
-    render(<SpacesTab tab={SETTINGS_MAIN_TABS[0]} />);
+    renderTab();
     await screen.findByText('/main-id.db');
     fireEvent.click(screen.getAllByRole('button', { name: 'Other' })[0]);
     await screen.findByText('/other-id.db');
@@ -62,7 +71,7 @@ describe('Settings › Spaces', () => {
   });
 
   it('picks a space from the list and from the tabs alike', async () => {
-    render(<SpacesTab tab={SETTINGS_MAIN_TABS[0]} />);
+    renderTab();
     await screen.findByText('/main-id.db');
     const [row, tab] = screen.getAllByRole('button', { name: 'Other' });
     fireEvent.click(tab);
@@ -72,7 +81,7 @@ describe('Settings › Spaces', () => {
   });
 
   it('deletes a further local space only with its name typed, and an agent\'s main space never', async () => {
-    render(<SpacesTab tab={SETTINGS_MAIN_TABS[0]} />);
+    renderTab();
     await screen.findByText('/main-id.db');
     expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
     await screen.findByText("This is Juno's main space. It cannot be deleted.");
@@ -87,11 +96,11 @@ describe('Settings › Spaces', () => {
   });
 
   it('keeps what the host says about a space: its colour, its agent\'s name, its own runtime', async () => {
-    expect(getSpaces()[0]).toMatchObject({ color: 'coral', agentName: 'Juno', ownRuntime: false });
+    expect(getSpaces()[0]).toMatchObject({ color: 'coral', agentName: 'Juno', ownRuntime: false, login: { id: 'home', label: 'Home' } });
   });
 
   it('backs up the picked space', async () => {
-    render(<SpacesTab tab={SETTINGS_MAIN_TABS[0]} />);
+    renderTab();
     await screen.findByText('/main-id.db');
     fireEvent.click(screen.getAllByRole('button', { name: 'Other' })[0]);
     await screen.findByText('/other-id.db');
@@ -100,5 +109,53 @@ describe('Settings › Spaces', () => {
       const post = fetchMock.mock.calls.find(([url, init]) => String(url) === '/api/brain-backups' && init?.method === 'POST');
       expect(new Headers(post?.[1]?.headers).get(SPACE_HEADER)).toBe('other-id');
     });
+  });
+});
+
+describe('Settings › Spaces › Login', () => {
+  const twoLogins = () => { logins = [LOGIN('home', 'Home', ['main-id', 'other-id']), LOGIN('work', 'Work', ['nova-id'])]; };
+
+  it('with one login offers no login to pick', async () => {
+    renderTab();
+    await screen.findByText('/main-id.db');
+    expect(screen.queryByRole('combobox', { name: 'Login' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Login for the new space' })).toBeNull();
+  });
+
+  it('switches a space\'s login only after saying what happens to its chats', async () => {
+    twoLogins();
+    renderTab();
+    const picker = await screen.findByRole('combobox', { name: 'Login' }) as HTMLSelectElement;
+    expect(picker.value).toBe('home');
+    fireEvent.change(picker, { target: { value: 'work' } });
+    screen.getByText(/Running chats keep the old login until they restart\. Chats from the old login stay readable but can't be continued\./);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Switch' })); });
+    expect(fetchMock).toHaveBeenCalledWith('/api/spaces/main-id', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ login: 'work' }) }));
+  });
+
+  it('shows a space on its agent\'s own runtime read-only', async () => {
+    twoLogins();
+    const main = SPACES[0];
+    SPACES[0] = { ...main, ownRuntime: true, login: null } as unknown as (typeof SPACES)[number];
+    try {
+      await loadSpaces();
+      renderTab();
+      await screen.findByText('Own (agent runtime)');
+      expect(screen.queryByRole('combobox', { name: 'Login' })).toBeNull();
+    } finally {
+      SPACES[0] = main;
+    }
+  });
+
+  it('creates a new space on the login picked, the default first', async () => {
+    twoLogins();
+    renderTab();
+    const picker = await screen.findByRole('combobox', { name: 'Login for the new space' }) as HTMLSelectElement;
+    expect(picker.value).toBe('home');
+    fireEvent.change(picker, { target: { value: 'work' } });
+    fireEvent.change(screen.getByPlaceholderText('Name'), { target: { value: 'Client' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Create' })); });
+    expect(fetchMock).toHaveBeenCalledWith('/api/spaces', expect.objectContaining({ method: 'POST', body: JSON.stringify({ name: 'Client', login: 'work' }) }));
   });
 });

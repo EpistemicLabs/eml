@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process'
 import * as path from 'node:path'
-import { CODEX_CONFIG_DIR } from '../../../paths.js'
 import type {
   ImageInput, ModelOption, ModeOption, PermissionAnswer, RuntimeEvent, RuntimeFeature, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, ToolServer,
   ToolServerSignIn,
@@ -8,6 +7,7 @@ import type {
 import type { SessionRef } from '../../../domain/agent-provider.js'
 import { AppServerClient, AppServerError, type AppServerProcess } from './app-server-client.js'
 import { hooksSourcePath } from './hook-trust.js'
+import { folderFor } from '../../../domain/login.js'
 import { CodexEventMapper, HIDDEN_INPUT_CLOSE, HIDDEN_INPUT_OPEN, historyEvents } from './event-mapper.js'
 import {
   METHOD_NOT_FOUND, type ApprovalsReviewer, type AskForApproval, type InitializeParams, type McpServerStatus, type Model, type SandboxMode, type SandboxPolicy,
@@ -303,7 +303,10 @@ class CodexChatRuntime implements SessionRuntime {
   private async checkHookTrust(client: AppServerClient, threadId: string): Promise<void> {
     const listed = await client.request('hooks/list', { threadId }).catch(() => null)
     if (!listed || this.closing || this.exitReported) return
-    const own = hooksSourcePath(CODEX_CONFIG_DIR)
+    // The Codex home this session's process runs in: its login's (index.ts launch).
+    const codexHome = this.request.env.CODEX_HOME
+    if (!codexHome) return
+    const own = hooksSourcePath(codexHome)
     const hooks = (Array.isArray(listed.data) ? listed.data : []).flatMap((entry) => (Array.isArray(entry?.hooks) ? entry.hooks : []))
     const untrusted = hooks.filter((hook) => hook?.sourcePath === own && hook.trustStatus !== 'trusted' && hook.trustStatus !== 'managed')
     if (untrusted.length > 0) this.emit({ kind: 'notice', text: HOOKS_UNTRUSTED })
@@ -653,10 +656,11 @@ export function createCodexChatRuntimes(spawnProcess: SpawnAppServer = spawnAppS
     // they may not be: its own turns say when the session works.
     reportsTurns: true,
     start: (request) => new CodexChatRuntime(request, spawnProcess, host),
-    // Every Codex session keeps its conversation in the one Codex home (index.ts launch).
-    async history({ providerSessionId }: SessionRef) {
-      if (!providerSessionId) return [{ kind: 'history_end' }]
-      return historyEvents(await readTurns(spawnProcess, CODEX_CONFIG_DIR, providerSessionId) ?? [])
+    // A session keeps its conversation in the Codex home of the login it started on (index.ts launch).
+    async history(session: SessionRef) {
+      const codexHome = folderFor(session, 'codex')
+      if (!session.providerSessionId || !codexHome) return [{ kind: 'history_end' }]
+      return historyEvents(await readTurns(spawnProcess, codexHome, session.providerSessionId) ?? [])
     },
   }
 }

@@ -24,7 +24,15 @@ export interface SpaceInfo {
   ownRuntime?: boolean;
   /** What tells it apart: a name from the palette (lib/space-color.ts). */
   color?: string;
+  /** The login its sessions run on; null when its agent has a runtime of its own. Missing from an older host. */
+  login?: { id: string; label: string } | null;
 }
+
+const spaceLogin = (value: unknown): SpaceInfo['login'] => {
+  if (value === null) return null;
+  const login = value as { id?: unknown; label?: unknown } | undefined;
+  return typeof login?.id === 'string' && typeof login.label === 'string' ? { id: login.id, label: login.label } : undefined;
+};
 
 let spaces: SpaceInfo[] = [];
 const listeners = new Set<() => void>();
@@ -58,6 +66,7 @@ export async function loadSpaces(): Promise<SpaceInfo[]> {
         agentName: typeof s.agentName === 'string' ? s.agentName : null,
         ownRuntime: s.ownRuntime === true,
         ...(typeof s.color === 'string' ? { color: s.color } : {}),
+        ...(spaceLogin(s.login) !== undefined ? { login: spaceLogin(s.login) } : {}),
       }));
     // A persisted active space the host no longer knows → back to main.
     const active = paneStore.getActiveSpaceId();
@@ -87,13 +96,16 @@ async function postSpace(payload: Record<string, unknown>, fallback: (status: nu
   return { space: body.space };
 }
 
-export function createSpace(name: string): Promise<{ space: SpaceInfo } | { error: string }> {
-  return postSpace({ name }, (status) => `Could not create the space (${status}).`);
+/** `login` is the login the space runs on; without it the host gives it the default login. */
+const withLogin = (login?: string) => (login ? { login } : {});
+
+export function createSpace(name: string, login?: string): Promise<{ space: SpaceInfo } | { error: string }> {
+  return postSpace({ name, ...withLogin(login) }, (status) => `Could not create the space (${status}).`);
 }
 
 /** v0.21: a new shared brain on the relay, through the EML account's grant (host team-space.ts). */
-export function createSharedSpace(name: string): Promise<{ space: SpaceInfo } | { error: string }> {
-  return postSpace({ name, shared: {} }, (status) => `Could not create the shared space (${status}).`);
+export function createSharedSpace(name: string, login?: string): Promise<{ space: SpaceInfo } | { error: string }> {
+  return postSpace({ name, shared: {}, ...withLogin(login) }, (status) => `Could not create the shared space (${status}).`);
 }
 
 /**
@@ -101,8 +113,8 @@ export function createSharedSpace(name: string): Promise<{ space: SpaceInfo } | 
  * cockpit has already (a new link after a join that stopped) goes to that
  * space; the name is then the space's own.
  */
-export function joinSharedSpace(name: string, link: string): Promise<{ space: SpaceInfo } | { error: string }> {
-  return postSpace({ name, join: { link } }, (status) => `Could not join the shared space (${status}).`);
+export function joinSharedSpace(name: string, link: string, login?: string): Promise<{ space: SpaceInfo } | { error: string }> {
+  return postSpace({ name, join: { link }, ...withLogin(login) }, (status) => `Could not join the shared space (${status}).`);
 }
 
 /** Remove a shared space that never came to life, or a local one with its name typed (host DELETE /api/spaces/:id). */

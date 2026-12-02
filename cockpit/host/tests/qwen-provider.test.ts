@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentProvider, SessionSpace } from '../src/domain/agent-provider.js'
+import type { SessionLogin } from '../src/domain/login.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-qwen-provider-test-'))
@@ -14,12 +15,17 @@ const MCP_URL = 'http://127.0.0.1:60001/mcp'
 const COCKPIT_MCP_URL = 'http://127.0.0.1:60001/mcp/cockpit'
 const API_KEY = 'sk-test-0000'
 const darwin = process.platform === 'darwin'
+// The home login keeps today's folders; another login has its own under logins/ (paths.ts loginConfigDirs).
+const HOME: SessionLogin = { id: 'home', label: 'Home', configDirs: { claude: join(home, 'claude-config'), codex: join(home, 'codex-config'), qwen: qwenHome } }
+const workDir = (cli: string) => join(home, 'logins', 'work', `${cli}-config`)
+const WORK: SessionLogin = { id: 'work', label: 'Work', configDirs: { claude: workDir('claude'), codex: workDir('codex'), qwen: workDir('qwen') } }
+const WORK_KEY = 'sk-work-0000'
 
 afterAll(() => rmSync(home, { recursive: true, force: true }))
 
 // The space a session runs in; Qwen Code gets its MCP token through the session env, not a file of its own.
 const space: SessionSpace = {
-  id: 'space-1', mcpToken: MCP_TOKEN,
+  id: 'space-1', mcpToken: MCP_TOKEN, login: HOME,
   files: {
     mcpConfig: join(home, 'claude-config', 'spaces', 'space-1', 'mcp.json'),
     settings: join(home, 'claude-config', 'spaces', 'space-1', 'settings.json'),
@@ -30,7 +36,7 @@ const space: SessionSpace = {
 const prepare = (provider: AgentProvider, hookToken = HOOK_TOKEN) => provider.prepare({
   hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken, mcpUrl: MCP_URL, cockpitMcpUrl: COCKPIT_MCP_URL,
   writableDirs: [join(home, 'spawn-inbox'), join(home, 'tasks')],
-})
+}, [HOME, WORK])
 
 describe('Qwen Code settings', () => {
   let provider: AgentProvider
@@ -63,6 +69,29 @@ describe('Qwen Code settings', () => {
     // The chat view switch is gone: every session runs in the chat.
     expect(provider.settings?.write({ chatView: true })).toMatch(/unknown setting/)
     expect(provider.settings?.write({ somethingElse: true })).toMatch(/unknown setting/)
+  })
+
+  it('keeps another login\'s endpoint and key in that login\'s folder, owner-only; the permission mode is the whole cockpit\'s', () => {
+    expect(provider.settings?.read(WORK)).toEqual({ permissionMode: 'auto', baseUrl: '', model: '', apiKeySet: false, sandboxed: darwin })
+    expect(provider.settings?.write({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3.8:9b', apiKey: WORK_KEY }, WORK)).toBeNull()
+    expect(provider.settings?.read(WORK)).toEqual({ permissionMode: 'auto', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3.8:9b', apiKeySet: true, sandboxed: darwin })
+    expect(JSON.stringify(provider.settings?.read(WORK))).not.toContain(WORK_KEY)
+    const keyFile = join(home, 'logins', 'work', 'qwen-api-key')
+    const endpointFile = join(home, 'logins', 'work', 'qwen-endpoint.json')
+    expect(readFileSync(keyFile, 'utf8').trim()).toBe(WORK_KEY)
+    expect(JSON.parse(readFileSync(endpointFile, 'utf8'))).toEqual({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3.8:9b' })
+    if (process.platform !== 'win32') for (const file of [keyFile, endpointFile]) expect(statSync(file).mode & 0o777).toBe(0o600)
+    // The home login keeps agents.json and QWEN_API_KEY_FILE, untouched by another login's.
+    expect(provider.settings?.read()).toMatchObject({ baseUrl: 'https://openrouter.ai/api/v1', model: 'qwen/qwen3.8-27b', apiKeySet: true })
+    expect(provider.settings?.read(HOME)).toEqual(provider.settings?.read())
+    expect(readFileSync(join(home, 'qwen-api-key'), 'utf8').trim()).toBe(API_KEY)
+    expect(readFileSync(join(home, 'agents.json'), 'utf8')).not.toContain('11434')
+    // One field at a time keeps the other.
+    expect(provider.settings?.write({ model: 'qwen3.8:14b' }, WORK)).toBeNull()
+    expect(provider.settings?.read(WORK)).toMatchObject({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3.8:14b' })
+    expect(provider.settings?.write({ permissionMode: 'ask' }, WORK)).toBeNull()
+    expect(provider.settings?.read()).toMatchObject({ permissionMode: 'ask' })
+    expect(provider.settings?.write({ permissionMode: 'auto', model: 'qwen3.8:9b' }, WORK)).toBeNull()
   })
 })
 
@@ -203,27 +232,33 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
     expect(provider.runtime.problem()).toBe('Qwen Code for the cockpit is not set up yet.')
     expect(provider.runtime.problemHint).toContain('Set up now')
     expect(await provider.auth.signedIn()).toBe(false)
+    expect(await provider.auth.account(HOME)).toBeNull()
   })
 
-  it('does not start a session without a model endpoint', async () => {
+  it('is signed in on a login once that login has a model endpoint; the account line names the endpoint\'s host', async () => {
     const { qwenRuntime } = await import('../src/infrastructure/providers/qwen/runtime.js')
     const runtime = qwenRuntime as unknown as { currentVersion: () => string | null }
     const installed = runtime.currentVersion
     runtime.currentVersion = () => '0.27.4'
     try {
+      // The endpoint is the login's: the CLI itself is ready either way.
       expect(provider.runtime.problem()).toBeNull()
       expect(provider.settings?.write({ model: '' })).toBeNull()
-      expect(provider.runtime.problem()).toBe('Qwen Code for the cockpit has no model endpoint yet.')
       expect(await provider.auth.signedIn()).toBe(false)
+      expect(await provider.auth.signedIn(HOME)).toBe(false)
+      expect(await provider.auth.account(HOME)).toBeNull()
+      expect(await provider.auth.signedIn(WORK)).toBe(true)
+      expect(await provider.auth.account(WORK)).toEqual({ email: null, plan: '127.0.0.1:11434' })
       expect(provider.settings?.write({ model: 'qwen/qwen3.8-27b' })).toBeNull()
       expect(await provider.auth.signedIn()).toBe(true)
+      expect(await provider.auth.account(HOME)).toEqual({ email: null, plan: 'openrouter.ai' })
     } finally {
       runtime.currentVersion = installed
     }
   })
 
   it('resumes under the cockpit\'s id once its chat exists', () => {
-    const session = { sessionId: 'c-3', providerSessionId: 'c-3', projectPath: null, greeted: null }
+    const session = { sessionId: 'c-3', providerSessionId: 'c-3', projectPath: null, greeted: null, login: HOME }
     expect(provider.canResume(session)).toBe(false)
     const chats = join(qwenHome, 'projects', '-work-project', 'chats')
     mkdirSync(chats, { recursive: true })
@@ -235,6 +270,64 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
     expect(provider.resumeNotFound('No saved session found with ID c-3')).toBe(true)
     provider.deleteTranscript(session)
     expect(provider.canResume(session)).toBe(false)
+  })
+
+  describe('per login', () => {
+    const workSpace: SessionSpace = { ...space, id: 'space-2', login: WORK }
+    const workSettings = () => JSON.parse(readFileSync(join(WORK.configDirs.qwen, 'settings.json'), 'utf8'))
+
+    it('writes the same settings into every login\'s Qwen home, owner-only, each turn hook reading its own config', () => {
+      if (process.platform !== 'win32') expect(statSync(WORK.configDirs.qwen).mode & 0o777).toBe(0o700)
+      expect(workSettings().mcpServers.eml_brain).toEqual(settings().mcpServers.eml_brain)
+      expect(Object.keys(workSettings().hooks)).toEqual(Object.keys(settings().hooks))
+      expect(workSettings().hooks.Stop[0].hooks[0].command).toContain(join(WORK.configDirs.qwen, 'turn-hook.json'))
+      expect(readFileSync(join(WORK.configDirs.qwen, 'turn-hook.json'), 'utf8')).toContain('fedcba9876543210')
+      expect(readdirSync(join(WORK.configDirs.qwen, 'skills'))).toContain('consolidate')
+    })
+
+    it('puts every space\'s plugin servers into every login\'s home, and into a login added later', async () => {
+      const { writeQwenPluginServers } = await import('../src/infrastructure/providers/qwen/index.js')
+      const lookup = { type: 'stdio' as const, command: 'lookup-mcp', args: [], env: {} }
+      writeQwenPluginServers({ 'space-1': { lookup } })
+      expect(settings().mcpServers.lookup).toMatchObject({ command: 'lookup-mcp' })
+      expect(workSettings().mcpServers.lookup).toMatchObject({ command: 'lookup-mcp' })
+      const later: SessionLogin = { id: 'later', label: 'Later', configDirs: { claude: join(home, 'logins', 'later', 'claude-config'), codex: join(home, 'logins', 'later', 'codex-config'), qwen: join(home, 'logins', 'later', 'qwen-config') } }
+      provider.prepareLogin(later)
+      const laterSettings = JSON.parse(readFileSync(join(later.configDirs.qwen, 'settings.json'), 'utf8'))
+      expect(laterSettings.mcpServers.eml_brain.httpUrl).toBe(MCP_URL)
+      expect(laterSettings.mcpServers.lookup).toMatchObject({ command: 'lookup-mcp' })
+      writeQwenPluginServers({})
+      expect(workSettings().mcpServers.lookup).toBeUndefined()
+    })
+
+    it('launches a space\'s session in its login\'s Qwen home with that login\'s endpoint, the key in the environment only', () => {
+      const spec = provider.launch({ sessionId: 'c-2', address: 'x-c2', space: workSpace, providerSessionId: null, resume: false, initialPrompt: 'hello', unattended: false })
+      expect(spec.env).toMatchObject({
+        QWEN_HOME: WORK.configDirs.qwen,
+        OPENAI_BASE_URL: 'http://127.0.0.1:11434/v1',
+        OPENAI_MODEL: 'qwen3.8:9b',
+        OPENAI_API_KEY: WORK_KEY,
+      })
+      expect(spec.args.join(' ')).not.toContain(WORK_KEY)
+      expect(spec.args.join(' ')).not.toContain(API_KEY)
+      const runtime = { id: 'nova', configDirs: { claude: join(home, 'agents', 'nova') }, tempDir: join(home, 'agents', 'nova', 'tmp'), chrome: false, problem: () => null, setProblem: () => {} }
+      expect(() => provider.launch({ sessionId: 'c-4', address: 'x-c4', space: { ...workSpace, runtime }, providerSessionId: null, resume: false, initialPrompt: null, unattended: false }))
+        .toThrow(/no Qwen Code folder/)
+    })
+
+    it('finds and deletes a chat in the home of the login the session started on', async () => {
+      const chats = join(WORK.configDirs.qwen, 'projects', '-work-project', 'chats')
+      mkdirSync(chats, { recursive: true })
+      writeFileSync(join(chats, 'c-6.jsonl'), JSON.stringify({ timestamp: '2026-12-02T09:00:00.000Z', type: 'user', message: { role: 'user', parts: [{ text: 'On the work login' }] } }) + '\n')
+      const session = { sessionId: 'c-6', providerSessionId: 'c-6', projectPath: null, greeted: false, login: HOME }
+      expect(provider.canResume({ ...session, login: WORK })).toBe(true)
+      expect(provider.canResume(session)).toBe(false)
+      expect(provider.summary({ ...session, login: WORK }).summary).toBe('On the work login')
+      expect((await provider.chatRuntime.history({ ...session, login: WORK })).find((event) => event.kind === 'user_message')).toMatchObject({ text: 'On the work login' })
+      expect(await provider.chatRuntime.history(session)).toEqual([{ kind: 'history_end' }])
+      provider.deleteTranscript({ ...session, login: WORK })
+      expect(existsSync(join(chats, 'c-6.jsonl'))).toBe(false)
+    })
   })
 
   it('maps hooks to turn signals', () => {

@@ -114,7 +114,8 @@ describe('the chat view in a space with its own agent', () => {
     ;({ createClaudeSdkRuntimes, claudeStartOptions } = await import('../src/infrastructure/providers/claude/sdk-runtime.js'))
 
     const provider = createClaudeProvider()
-    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', writableDirs: [] })
+    const { loginConfigDirs } = await import('../src/paths.js')
+    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', writableDirs: [] }, [{ id: 'home', label: 'Home', configDirs: loginConfigDirs('home') }])
     Object.defineProperty(provider.runtime, 'problem', { value: () => null })
     const open = (id: string, main: boolean, agentId?: string) => openBrainSpace({
       id, name: id, agent: agentId ?? null, upgrade: null, main, url: 'http://127.0.0.1:60000', token: 'eml_testprefix_testsecret',
@@ -325,7 +326,7 @@ describe('the chat view in a space with its own agent', () => {
   it('reads history from each session\'s own folder, one read at a time', async () => {
     const factory = createClaudeSdkRuntimes()
     const runtime = spaces.get(SPACE)?.runtime
-    const stored = (sessionId: string, of?: SessionRef['runtime']): SessionRef => ({ sessionId, providerSessionId: null, projectPath: '/work', greeted: null, ...(of ? { runtime: of } : {}) })
+    const stored = (sessionId: string, of?: SessionRef['runtime']): SessionRef => ({ sessionId, providerSessionId: null, projectPath: '/work', greeted: null, login: { id: 'home', label: 'Home', configDirs: { claude: join(home, 'claude-config'), codex: join(home, 'codex-config'), qwen: join(home, 'qwen-config') } }, ...(of ? { runtime: of } : {}) })
     await Promise.all([
       factory.history(stored('a', runtime)),
       factory.history(stored('b')),

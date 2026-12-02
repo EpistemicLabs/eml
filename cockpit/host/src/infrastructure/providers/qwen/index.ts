@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import type {
   AgentProvider, AgentRuntime, Capability, IsolationContext, LaunchRequest, LaunchSpec, ProviderCapabilities, SessionRef, SessionSpace, SessionSummary, TurnSignal,
 } from '../../../domain/agent-provider.js'
+import { folderFor, type LoginAccount, type SessionLogin } from '../../../domain/login.js'
 import type { ModelOption, SessionRuntimeFactory, SessionRuntimeKind } from '../../../domain/session-runtime.js'
 import { COCKPIT_SKILLS_DIR, MCP_SKILLS_DIR, QWEN_CONFIG_DIR } from '../../../paths.js'
 import {
@@ -24,18 +25,21 @@ import type { McpServerConfig } from '../../../domain/space-plugins.js'
  * OpenAI-compatible endpoint (decision open-models-via-qwen-code-provider).
  *
  * Shaped like the Codex adapter: the app's own Qwen environment is one
- * directory, QWEN_HOME = <home>/qwen-config — settings.json, the chats and
- * Qwen Code's own state live there, fully separate from the user's ~/.qwen.
- * Sessions run in the user's real projects (cwd = project path).
+ * directory per login (domain/login.ts), QWEN_HOME = the login's qwen folder
+ * (the home login's: <home>/qwen-config) — settings.json, the chats and Qwen
+ * Code's own state live there, fully separate from the user's ~/.qwen.
+ * Sessions run in the user's real projects (cwd = project path), with the Qwen
+ * home and endpoint of their space's login; a session's conversation stays in
+ * the home of the login it started on.
  *
- * One Qwen home serves every brain space, so nothing written here names a
- * brain. A session gets its space through its environment: the space's
+ * Every Qwen home gets the same files below, and one Qwen home serves every
+ * brain space on its login, so nothing written here names a brain. A session gets its space through its environment: the space's
  * per-boot MCP token (COCKPIT_MCP_TOKEN) and its session id, which Qwen Code
  * puts into the headers to the host's MCP endpoints (settings.json
  * expands ${VAR} from the session's env), and EML_HOOK_CONFIG, the path of the
  * space's EML hook config. No brain token reaches a session.
  *
- * Files written here:
+ * Files written here, into each login's Qwen home:
  *   - settings.json: telemetry, Qwen Code's own update check, prompt
  *     suggestions and its own auto-memory off (the brain is the memory);
  *     Qwen Code's own scrolling viewport, which survives a pane resize; the
@@ -46,7 +50,7 @@ import type { McpServerConfig } from '../../../domain/space-plugins.js'
  *   - turn-hook.json (chmod 600): URL and per-boot token for the turn-state hook.
  *   - skills/<name>/SKILL.md: the EML skills and the cockpit's own.
  *
- * The model endpoint (base URL, model, optional key) is the user's setting
+ * The model endpoint (base URL, model, optional key) is the login's setting
  * (settings.ts) and reaches the session as OPENAI_* in its environment. The
  * key is then readable by the model's shell commands; a keyless local
  * endpoint has no such exposure.
@@ -63,17 +67,19 @@ import type { McpServerConfig } from '../../../domain/space-plugins.js'
  * qwen-linux-unattended-classifier-only).
  */
 
-const SETTINGS_JSON = path.join(QWEN_CONFIG_DIR, 'settings.json')
-const TURN_HOOK_CONFIG = path.join(QWEN_CONFIG_DIR, 'turn-hook.json')
+const settingsJson = (qwenHome: string) => path.join(qwenHome, 'settings.json')
+const turnHookConfig = (qwenHome: string) => path.join(qwenHome, 'turn-hook.json')
+/** Which entries of settings.json are plugin servers, so the next write replaces exactly those. */
+const pluginServersFile = (qwenHome: string) => path.join(qwenHome, 'plugin-servers.json')
 
 /** Qwen Code's sandbox-exec profile has five slots for extra writable folders (INCLUDE_DIR_0..4). */
 const MAX_INCLUDE_DIRS = 5
 
 type Json = Record<string, unknown>
 
-function readSettings(): Json {
+function readSettings(qwenHome: string): Json {
   try {
-    const parsed = JSON.parse(fs.readFileSync(SETTINGS_JSON, 'utf8')) as unknown
+    const parsed = JSON.parse(fs.readFileSync(settingsJson(qwenHome), 'utf8')) as unknown
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Json : {}
   } catch {
     return {}
@@ -92,35 +98,57 @@ function merge(base: Json, patch: Json): Json {
   return out
 }
 
-/** The plugin servers settings.json holds now, by space (writeQwenPluginServers). */
+/** The Qwen homes of every login known this boot (prepare, prepareLogin); the home login's always. */
+const qwenHomes = new Set<string>([QWEN_CONFIG_DIR])
+/** The spaces' plugin servers as last written, for a login added after that. */
+let pluginServers: Record<string, Record<string, McpServerConfig>> = {}
+/** The plugin servers each settings.json holds now, by space (writeQwenPluginServers). */
 let pluginServerNames: Record<string, string[]> = {}
-/** Which entries of settings.json are plugin servers, so the next write replaces exactly those. */
-const PLUGIN_SERVERS_FILE = path.join(QWEN_CONFIG_DIR, 'plugin-servers.json')
 
 /**
- * Writes the spaces' plugin servers into the shared settings.json; a session starts only its own space's
- * (plugin-servers.ts, --allowed-mcp-server-names). Called at boot once the spaces are open and after every change
- * of a space's plugins.
+ * Writes the spaces' plugin servers into the settings.json of every login's Qwen home; a session starts only its
+ * own space's (plugin-servers.ts, --allowed-mcp-server-names). Every home gets every space's servers: a space may
+ * move to another login at any time. Called at boot once the spaces are open and after every change of a space's
+ * plugins.
  */
 export function writeQwenPluginServers(bySpace: Record<string, Record<string, McpServerConfig>>): void {
-  // Without Qwen Code set up (prepare writes settings.json) there is nothing to start.
-  if (!fs.existsSync(SETTINGS_JSON)) return
+  pluginServers = bySpace
   const { servers, names } = qwenPluginEntries(bySpace)
-  let previous: string[] = []
-  try { previous = JSON.parse(fs.readFileSync(PLUGIN_SERVERS_FILE, 'utf8')) as string[] } catch { /* none yet */ }
-  const settings = readSettings()
-  const current = settings.mcpServers && typeof settings.mcpServers === 'object' ? { ...settings.mcpServers as Json } : {}
-  for (const name of previous) delete current[name]
-  writeSettings({ ...settings, mcpServers: { ...current, ...servers } })
-  fs.writeFileSync(PLUGIN_SERVERS_FILE, JSON.stringify(Object.keys(servers)), { mode: 0o600 })
+  for (const qwenHome of qwenHomes) writePluginEntries(qwenHome, servers)
   pluginServerNames = names
 }
 
-function writeSettings(settings: Json): void {
-  const tmp = `${SETTINGS_JSON}.tmp`
+function writePluginEntries(qwenHome: string, servers: Json): void {
+  // Without Qwen Code set up there (prepare writes settings.json) there is nothing to start.
+  if (!fs.existsSync(settingsJson(qwenHome))) return
+  let previous: string[] = []
+  try { previous = JSON.parse(fs.readFileSync(pluginServersFile(qwenHome), 'utf8')) as string[] } catch { /* none yet */ }
+  const settings = readSettings(qwenHome)
+  const current = settings.mcpServers && typeof settings.mcpServers === 'object' ? { ...settings.mcpServers as Json } : {}
+  for (const name of previous) delete current[name]
+  writeSettings(qwenHome, { ...settings, mcpServers: { ...current, ...servers } })
+  fs.writeFileSync(pluginServersFile(qwenHome), JSON.stringify(Object.keys(servers)), { mode: 0o600 })
+}
+
+function writeSettings(qwenHome: string, settings: Json): void {
+  const file = settingsJson(qwenHome)
+  const tmp = `${file}.tmp`
   fs.writeFileSync(tmp, JSON.stringify(settings, null, 2) + '\n', { mode: 0o600 })
-  fs.renameSync(tmp, SETTINGS_JSON)
-  fs.chmodSync(SETTINGS_JSON, 0o600)
+  fs.renameSync(tmp, file)
+  fs.chmodSync(file, 0o600)
+}
+
+/** The Qwen home a space's sessions run in; refused for an agent with folders of its own but none for Qwen Code. */
+function qwenHomeOf(space: Pick<SessionSpace, 'login' | 'runtime'>): string {
+  const qwenHome = folderFor(space, 'qwen')
+  if (!qwenHome) throw new Error('This agent has no Qwen Code folder of its own, so it cannot run Qwen Code.')
+  return qwenHome
+}
+
+/** Where a session's chat is filed: in the Qwen home of the login it started on. */
+function chatOf(session: SessionRef): string | null {
+  const qwenHome = folderFor(session, 'qwen')
+  return session.providerSessionId && qwenHome ? findChat(session.providerSessionId, qwenHome) : null
 }
 
 // --- provider -----------------------------------------------------------------
@@ -135,11 +163,13 @@ class QwenProvider implements AgentProvider {
 
   /** The cockpit's own folders a session writes to (IsolationContext), as of the last prepare. */
   private writableDirs: string[] = []
+  /** What the last prepare wrote with, for a login added after it. */
+  private context: IsolationContext | null = null
 
   /** Qwen Code through its SDK (chat-runtime.ts), in the same sandbox a terminal session gets. */
   private runtimes = createQwenChatRuntimes(undefined, {
     sandboxArgs: (mode, space) => this.sandboxArgs(mode === 'yolo', space),
-    configuredModel: () => readQwenSettings().model,
+    configuredModel: (space) => readQwenSettings(space.login).model,
   })
 
   /** Every session runs in the chat; the terminal is only the hidden fallback (terminal-fallback.ts). */
@@ -147,7 +177,10 @@ class QwenProvider implements AgentProvider {
     return this.runtimes
   }
 
-  /** An OpenAI-compatible endpoint lists no models to Qwen Code: the one set in the settings. */
+  /**
+   * An OpenAI-compatible endpoint lists no models to Qwen Code: the one set in the settings. The picker asks without
+   * a space, so it names the home login's; a chat on another login lists its own (chat-runtime.ts configuredModel).
+   */
   chatModels(): Promise<ModelOption[]> {
     const { model } = readQwenSettings()
     return Promise.resolve(model ? [{ id: model, label: model, description: 'Set in Settings › Models › Qwen Code', resolved: model }] : [])
@@ -165,34 +198,56 @@ class QwenProvider implements AgentProvider {
     return ['--sandbox', 'sandbox-exec', ...(writable.length ? ['--include-directories', writable.join(',')] : [])]
   }
 
-  /** Sessions need the CLI and a model endpoint to talk to. */
-  readonly runtime: AgentRuntime = (() => {
-    const runtime = asAgentRuntime(qwenRuntime, 'Settings › Models › Qwen Code: "Set up now" installs it, then set the model endpoint; then reopen this pane.')
-    return { ...runtime, problem: () => runtime.problem() ?? (qwenEndpointSet() ? null : 'Qwen Code for the cockpit has no model endpoint yet.') }
-  })()
+  /**
+   * Sessions need the CLI. The model endpoint is a login's (settings.ts): a login without one is not signed in
+   * (auth below), so its spaces do not offer Qwen Code.
+   */
+  readonly runtime: AgentRuntime = asAgentRuntime(qwenRuntime, 'Settings › Models › Qwen Code: "Set up now" installs it, then set the model endpoint; then reopen this pane.')
 
-  /** "Signed in" here: an endpoint is set. Read from the settings on every call, so nothing to cache. */
+  /** "Signed in" here: the login has an endpoint. Read from the settings on every call, so nothing to cache. */
   readonly auth = {
-    signedIn: () => Promise.resolve(qwenRuntime.currentVersion() !== null && qwenEndpointSet()),
+    signedIn: (login?: SessionLogin) => Promise.resolve(qwenRuntime.currentVersion() !== null && qwenEndpointSet(readQwenSettings(login))),
+    /** No account behind an endpoint: the account line names its host. */
+    account: async (login: SessionLogin): Promise<LoginAccount | null> => {
+      if (!await this.auth.signedIn(login)) return null
+      const { baseUrl } = readQwenSettings(login)
+      let host: string | null = null
+      try { host = new URL(baseUrl).host || null } catch { /* stored before the check: no host to name */ }
+      return { email: null, plan: host }
+    },
     invalidate: () => {},
   }
 
-  prepare(ctx: IsolationContext): void {
-    fs.mkdirSync(QWEN_CONFIG_DIR, { recursive: true, mode: 0o700 })
-    fs.chmodSync(QWEN_CONFIG_DIR, 0o700)
+  prepare(ctx: IsolationContext, logins: SessionLogin[]): void {
+    this.context = ctx
     ensureHookNode()
-    installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], QWEN_CONFIG_DIR)
+    for (const login of logins) this.prepareHome(login.configDirs.qwen, ctx)
+    this.writableDirs = ctx.writableDirs
+  }
 
-    writeTurnHookConfig(TURN_HOOK_CONFIG, ctx.hookUrl, ctx.hookToken)
+  prepareLogin(login: SessionLogin): void {
+    if (!this.context) throw new Error('Qwen Code is not prepared yet.')
+    this.prepareHome(login.configDirs.qwen, this.context)
+    // The spaces' plugin servers, as every other home has them.
+    writePluginEntries(login.configDirs.qwen, qwenPluginEntries(pluginServers).servers)
+  }
+
+  private prepareHome(qwenHome: string, ctx: IsolationContext): void {
+    qwenHomes.add(qwenHome)
+    fs.mkdirSync(qwenHome, { recursive: true, mode: 0o700 })
+    fs.chmodSync(qwenHome, 0o700)
+    installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], qwenHome)
+
+    writeTurnHookConfig(turnHookConfig(qwenHome), ctx.hookUrl, ctx.hookToken)
     const entry = (cmd: HookCommand, options: Record<string, unknown>) => ({ hooks: [{ type: 'command', command: shellLine(cmd), ...options }] })
-    const turn = entry(turnHookCommand(TURN_HOOK_CONFIG), TURN_HOOK_OPTIONS)
+    const turn = entry(turnHookCommand(turnHookConfig(qwenHome)), TURN_HOOK_OPTIONS)
     // The EML hooks name no config: they read the space's from the session's
     // env (EML_HOOK_CONFIG_ENV, one settings file for every space). Qwen Code
     // takes plain stdout as context for SessionStart and UserPromptSubmit.
     const eml = (hook: Parameters<typeof emlHookCommand>[0], flags: string[] = []) =>
       entry(emlHookCommand(hook, undefined, false, flags), EML_HOOK_OPTIONS)
 
-    const settings = merge(readSettings(), {
+    const settings = merge(readSettings(qwenHome), {
       privacy: { usageStatisticsEnabled: false },
       telemetry: { enabled: false },
       // The cockpit updates its own Qwen Code (runtime.ts).
@@ -216,7 +271,7 @@ class QwenProvider implements AgentProvider {
       headers: Object.fromEntries(Object.entries(MCP_ENV_HEADERS).map(([header, env]) => [header, `\${${env}}`])),
       trust: true,
     })
-    writeSettings({
+    writeSettings(qwenHome, {
       ...settings,
       // eml_brain, cockpit and the hooks are the cockpit's: replaced whole, so nothing an older cockpit wrote lingers.
       mcpServers: {
@@ -239,15 +294,15 @@ class QwenProvider implements AgentProvider {
         Stop: [turn, eml('stop')],
       },
     })
-    this.writableDirs = ctx.writableDirs
   }
 
   /** Qwen Code's folder trust is off by default (security.folderTrust): no prompt to answer. */
   trustProject(): void {}
 
   launch(req: LaunchRequest): LaunchSpec {
-    const settings = readQwenSettings()
-    const apiKey = readQwenApiKey()
+    const qwenHome = qwenHomeOf(req.space)
+    const settings = readQwenSettings(req.space.login)
+    const apiKey = readQwenApiKey(req.space.login)
     // Unattended sessions (workers, task runs) always run in auto mode, whatever
     // the user chose for their own sessions: nobody is watching them. An
     // attended one follows the user's setting.
@@ -273,7 +328,7 @@ class QwenProvider implements AgentProvider {
       bin: process.execPath,
       args,
       env: {
-        QWEN_HOME: QWEN_CONFIG_DIR,
+        QWEN_HOME: qwenHome,
         // The session's space: Qwen Code sends its MCP token as a header to the
         // host's MCP endpoints (settings.json); the hooks read the space's config.
         [MCP_TOKEN_ENV]: req.space.mcpToken,
@@ -294,7 +349,7 @@ class QwenProvider implements AgentProvider {
   }
 
   canResume(session: SessionRef): boolean {
-    return session.providerSessionId !== null && findChat(session.providerSessionId) !== null
+    return chatOf(session) !== null
   }
 
   resumeNotFound(earlyOutput: string): boolean {
@@ -326,11 +381,11 @@ class QwenProvider implements AgentProvider {
   }
 
   summary(session: SessionRef): SessionSummary {
-    return readChatSummary(session.providerSessionId ? findChat(session.providerSessionId) : null, session.greeted)
+    return readChatSummary(chatOf(session), session.greeted)
   }
 
   deleteTranscript(session: SessionRef): void {
-    const chat = session.providerSessionId ? findChat(session.providerSessionId) : null
+    const chat = chatOf(session)
     if (chat) try { fs.unlinkSync(chat) } catch { /* absent */ }
   }
 }

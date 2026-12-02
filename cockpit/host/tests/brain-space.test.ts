@@ -71,7 +71,7 @@ describe('brain spaces', () => {
 
     const isolation = mods.writeIsolationFiles(HOOK_URL, HOOK_TOKEN)
 
-    expect(isolation.configDir).toBe(mods.CONFIG_DIR)
+    expect(isolation.turnHookConfig).toBe(join(mods.CONFIG_DIR, 'turn-hook.json'))
     expect(readFileSync(isolation.turnHookConfig, 'utf8')).toContain(HOOK_TOKEN)
     for (const file of legacy) expect(existsSync(file)).toBe(false)
     // The host's commands are gone, Claude Code's own settings and hooks stay, the mode is kept.
