@@ -43,10 +43,16 @@ function writeLastProject(spaceId: string, projectId: string): void {
  * last, the agent and model in the picker (components/agent-picker). Without a prompt it
  * opens a new chat in a pane; with one it runs on the host, in a pane or in the background.
  */
-export function SidebarNewSession({ onError }: { onError: (message: string) => void }) {
+export function SidebarNewSession({ onError, defaultOpen = false, onClose }: {
+  onError: (message: string) => void;
+  /** Start with the form open (the new interface's New task window holds it). */
+  defaultOpen?: boolean;
+  /** Called when the form closes: cancelled, Escape, or the session started. */
+  onClose?: () => void;
+}) {
   const spaces = useSpaces();
   const openKey = useActiveSpaceId();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   // ⌘/Ctrl N opens it where the cockpit runs as an installed app; a browser tab keeps the key for
   // a new window and never hands it to the page, so there the hint stays away.
   const newSessionKey = installedApp() ? `${MOD}N` : null;
@@ -88,7 +94,7 @@ export function SidebarNewSession({ onError }: { onError: (message: string) => v
     return () => { current = false; };
   }, [open, space]);
 
-  const close = () => { setOpen(false); setPrompt(''); setSpaceId(null); };
+  const close = () => { setOpen(false); setPrompt(''); setSpaceId(null); onClose?.(); };
 
   const run = async (background: boolean) => {
     if (!space || !projectId) return;

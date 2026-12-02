@@ -652,6 +652,23 @@ export function moveDesk(id: string, targetId: string, place: 'before' | 'after'
   setSnapshot({ ...snapshot, desks });
 }
 
+/**
+ * The new interface's free desk order (decision desks-flat-order-geist-fonts): move desk `id` next
+ * to desk `targetId` across spaces. A desk keeps its space; the old sidebar still groups desks by
+ * space and keeps their relative order, so both views stay consistent.
+ */
+export function moveDeskFlat(id: string, targetId: string, place: 'before' | 'after'): void {
+  if (id === targetId) return;
+  const desk = snapshot.desks.find(s => s.id === id);
+  const target = snapshot.desks.find(s => s.id === targetId);
+  if (!desk || !target) return;
+  const desks = snapshot.desks.filter(s => s.id !== id);
+  const at = desks.indexOf(target) + (place === 'after' ? 1 : 0);
+  desks.splice(at, 0, desk);
+  if (desks.every((s, i) => s === snapshot.desks[i])) return;
+  setSnapshot({ ...snapshot, desks });
+}
+
 export function activateDesk(id: string): void {
   if (snapshot.activeDeskId === id) return;
   const desk = snapshot.desks.find(s => s.id === id);

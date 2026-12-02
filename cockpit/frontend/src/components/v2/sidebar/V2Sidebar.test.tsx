@@ -1,0 +1,165 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+// The new sidebar: Missions · Tasks · Brain · Inbox, then every desk in one list with its space tag
+// and ⌘ number, one marker per row, desks folding open to their chat sessions.
+
+const fx = vi.hoisted(() => ({
+  activated: [] as string[],
+  panes: [] as string[],
+  created: [] as Array<{ name: string; spaceId: string | null | undefined }>,
+  sessions: [] as Array<{ id: string; summary?: string; attention?: { kind: string } }>,
+  turns: {} as Record<string, { state: string; since: string }>,
+}));
+
+vi.mock('@/stores/usePaneStore', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useDesks: () => [
+    { id: 'd1', name: 'Growth', spaceId: null, activePaneId: 'p1', panes: [
+      { id: 'p1', paneView: 'chat', sessionId: 's-work' },
+      { id: 'p2', paneView: 'chat', sessionId: 's-asks' },
+      { id: 'p3', paneView: 'shell', sessionId: null },
+    ] },
+    { id: 'd2', name: 'Support', spaceId: 'eml', activePaneId: 'p4', panes: [{ id: 'p4', paneView: 'chat', sessionId: 's-failed' }] },
+    { id: 'd3', name: 'Ideas', spaceId: null, activePaneId: 'p5', panes: [{ id: 'p5', paneView: 'chat', sessionId: 's-new' }] },
+  ],
+  useActiveDeskId: () => 'd1',
+  useActiveSpaceId: () => null,
+  activateDesk: (id: string) => { fx.activated.push(id); },
+  activatePane: (id: string) => { fx.panes.push(id); },
+  activateSpace: () => {},
+  createDesk: (opts: { name: string; spaceId?: string | null }) => { fx.created.push({ name: opts.name, spaceId: opts.spaceId }); return 'new-desk'; },
+}));
+vi.mock('@/stores/useSpaceStore', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useSpaces: () => [{ id: 'main', name: 'Main', main: true }, { id: 'eml', name: 'EML', main: false }],
+  loadSpaces: async () => [],
+}));
+vi.mock('@/components/sidebar/useAllSessions', () => ({ useAllSessions: () => ({ sessions: fx.sessions, queued: [], refresh: () => {} }) }));
+vi.mock('@/stores/useTurnStateStore', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useTurnStore: () => ({ turns: fx.turns, seen: {} }),
+}));
+vi.mock('@/lib/task-board', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useTaskBoard: () => ({ data: { counts: { inbox: 4 } } }),
+}));
+vi.mock('@/hooks/useUnreadAnswers', () => ({ useUnreadAnswers: () => [] }));
+vi.mock('@/hooks/useAboutInfo', () => ({ useAboutInfo: () => ({ info: { version: '0.25.1', runMode: 'dev' }, failed: false }) }));
+vi.mock('@/components/v2/useReviewCounts', () => ({
+  useReviewCounts: () => ({ bySpace: new Map([['main', 2], ['eml', 1]]), total: 3, spaces: [] }),
+}));
+
+import { MOD } from '@/components/top-bar/shortcuts';
+import { getTaskView } from '@/stores/useTaskViewStore';
+import { getTopView, setTopView } from '@/stores/useTopViewStore';
+
+import { V2Sidebar } from './V2Sidebar';
+
+const mod = MOD === '⌘' ? { metaKey: true } : { ctrlKey: true };
+const mount = () => render(
+  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <V2Sidebar onShowSettings={() => {}} />
+  </QueryClientProvider>,
+);
+const panel = () => screen.getByRole('navigation', { name: 'Cockpit' });
+
+beforeEach(() => {
+  fx.activated = []; fx.panes = []; fx.created = [];
+  fx.sessions = [
+    { id: 's-work', summary: 'Guest checkout test' },
+    { id: 's-asks', summary: 'Abandoned-cart emails' },
+    { id: 's-failed', summary: 'Nightly report', attention: { kind: 'failed' } },
+    { id: 's-new', summary: 'Idea list' },
+  ];
+  fx.turns = {
+    's-work': { state: 'working', since: 'a' },
+    's-asks': { state: 'waiting', since: 'b' },
+    's-failed': { state: 'done', since: 'c' },
+    's-new': { state: 'done', since: 'd' },
+  };
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('[]', { status: 200 })));
+  try { localStorage.clear(); } catch { /* no storage */ }
+  localStorage.setItem('cockpit-sidebar-pinned', '1');
+  setTopView('desks');
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe('the new sidebar', () => {
+  it('lists Missions · Tasks · Brain · Inbox in that order, Brain and Inbox with their orange counts', () => {
+    mount();
+    const rows = within(panel()).getAllByRole('button').map((b) => b.textContent ?? '');
+    const nav = rows.filter((t) => /^(Missions|Tasks|Brain|Inbox)/.test(t));
+    expect(nav).toEqual(['Missions', 'Tasks', 'Brain3', 'Inbox4']);
+    expect(within(panel()).getByLabelText('3 to review')).toBeTruthy();
+    expect(within(panel()).getByLabelText('4 waiting for you')).toBeTruthy();
+  });
+
+  it('opens the pages: Inbox and Tasks are the task board, Missions its own view', () => {
+    mount();
+    fireEvent.click(within(panel()).getByRole('button', { name: /^Inbox/ }));
+    expect([getTopView(), getTaskView()]).toEqual(['tasks', 'inbox']);
+    fireEvent.click(within(panel()).getByRole('button', { name: /^Tasks/ }));
+    expect(getTopView()).toBe('tasks');
+    expect(getTaskView()).not.toBe('inbox');
+    fireEvent.click(within(panel()).getByRole('button', { name: /^Missions/ }));
+    expect(getTopView()).toBe('missions');
+  });
+
+  it('lists every desk in one list with its space tag and ⌘ number, and a grey DEV label', () => {
+    mount();
+    const desks = within(panel()).getByRole('group', { name: 'Desks' });
+    const names = within(desks).getAllByTitle(/double-click to rename/).map((b) => b.textContent);
+    expect(names).toEqual(['GrowthMain', 'SupportEML', 'IdeasMain']);
+    expect(within(desks).getByText(`${MOD}1`)).toBeTruthy();
+    expect(within(desks).getByText(`${MOD}3`)).toBeTruthy();
+    expect(within(panel()).getByText('DEV')).toBeTruthy();
+  });
+
+  it('shows one marker per closed desk, the strongest of its sessions', () => {
+    mount();
+    const desks = within(panel()).getByRole('group', { name: 'Desks' });
+    expect(within(desks).getByLabelText('1 session asks you')).toBeTruthy(); // Growth: asks beats working
+    expect(within(desks).getByLabelText('A session stopped with an error')).toBeTruthy(); // Support
+    expect(within(desks).getByLabelText('Finished, not looked at yet')).toBeTruthy(); // Ideas
+  });
+
+  it('folds a desk open to its chat sessions, each with its own marker, and hides the desk\'s', () => {
+    mount();
+    const desks = within(panel()).getByRole('group', { name: 'Desks' });
+    fireEvent.click(within(desks).getByRole('button', { name: 'Show the sessions of Growth' }));
+    expect(within(panel()).getByRole('button', { name: /Guest checkout test/ })).toBeTruthy();
+    expect(within(panel()).getByRole('button', { name: /Abandoned-cart emails/ })).toBeTruthy();
+    expect(within(desks).queryByLabelText('1 session asks you')).toBeNull();
+    expect(within(panel()).getByLabelText('An agent is working')).toBeTruthy();
+    expect(within(panel()).getByLabelText('Asks you')).toBeTruthy();
+    fireEvent.click(within(panel()).getByRole('button', { name: /Abandoned-cart emails/ }));
+    expect(fx.activated).toEqual(['d1']);
+    expect(fx.panes).toEqual(['p2']);
+  });
+
+  it('opens the Nth desk of the list with ⌘N, across spaces', () => {
+    mount();
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit2', key: '2', bubbles: true, ...mod })); });
+    expect(fx.activated).toEqual(['d2']);
+  });
+
+  it('asks which space a new desk goes in', () => {
+    mount();
+    fireEvent.click(within(panel()).getByRole('button', { name: 'New desk' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'EML' }));
+    expect(fx.created).toEqual([{ name: 'Desk 2', spaceId: 'eml' }]);
+  });
+
+  it('opens New task in its own window with today\'s New session form', () => {
+    mount();
+    fireEvent.click(within(panel()).getByRole('button', { name: /^New task/ }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('New session')).toBeTruthy();
+    expect(within(dialog).getByRole('textbox', { name: 'What should it do?' })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('textbox', { name: 'What should it do?' })).toBeNull();
+  });
+});

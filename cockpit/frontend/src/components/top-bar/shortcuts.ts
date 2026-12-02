@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react';
 
 import { detectMac } from '@/components/command-palette/paletteSearch';
 import type { DeskState } from '@/stores/usePaneStore';
+import { isNewInterfaceActive } from '@/stores/useNewInterfaceStore';
 import { paneSpaceKey, type SpaceInfo } from '@/stores/useSpaceStore';
 
 export const IS_MAC = detectMac();
@@ -41,7 +42,8 @@ export const keysHint = (keys: string[]) => keys.filter((k) => k !== 'then').joi
 
 /** Every desk of every space, left to right as the bar shows them: ⌘1–9 counts this order. */
 export function orderedDesks(desks: DeskState[], spaces: SpaceInfo[]): DeskState[] {
-  if (spaces.length === 0) return desks;
+  // The new interface lists desks in one free order across spaces (decision slice-1-build-choices).
+  if (spaces.length === 0 || isNewInterfaceActive()) return desks;
   return spaces.flatMap((space) => desks.filter((desk) => desk.spaceId === paneSpaceKey(space)));
 }
 

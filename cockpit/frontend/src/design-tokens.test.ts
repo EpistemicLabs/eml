@@ -54,6 +54,8 @@ function tokens(selector: RegExp): Map<string, string> {
 const THEME = tokens(/^@theme \{/);
 const LIGHT = new Map([...THEME, ...tokens(/^:root \{/)]);
 const DARK = tokens(/^html\.dark \{/);
+/** The new interface (components/v2): light only, its tokens over the light palette. */
+const UI_V2 = new Map([...LIGHT, ...tokens(/^html\.ui-v2 \{/)]);
 
 // ---- WCAG contrast, the same formula as review-ui-ux/scripts/contrast.py ----
 type Rgb = [number, number, number];
@@ -127,6 +129,50 @@ describe('tokens v2 contrast', () => {
   });
 });
 
+describe('new interface tokens (html.ui-v2)', () => {
+  const c = (name: string): Rgb => {
+    const v = UI_V2.get(name);
+    if (!v || !v.startsWith('#')) throw new Error(`${name} has no hex value (${v})`);
+    return hex(v);
+  };
+  const inkMix = Number.parseFloat(UI_V2.get('--mix-ink') ?? 'NaN') / 100;
+
+  it('keeps the agreed accents: orange #e8590c and red #d92d20', () => {
+    expect(UI_V2.get('--color-status-you')).toBe('#e8590c');
+    expect(UI_V2.get('--color-status-stopped')).toBe('#d92d20');
+  });
+
+  it('keeps text at 4.5:1 on every surface, and the inks on their tints', () => {
+    const failures: string[] = [];
+    const check = (label: string, fg: Rgb, bg: Rgb, min = 4.5) => {
+      const r = ratio(fg, bg);
+      if (r < min) failures.push(`${label} ${r.toFixed(2)}:1`);
+    };
+    const surfaces = ['--color-background', '--color-card', '--color-muted'];
+    for (const s of surfaces) {
+      check(`foreground on ${s}`, c('--color-foreground'), c(s));
+      check(`muted-foreground on ${s}`, c('--color-muted-foreground'), c(s));
+      check(`border-strong on ${s}`, c('--color-border-strong'), c(s), 3);
+    }
+    // The faint grey (section labels, space tags, shortcuts) sits on the sidebar and on white only.
+    for (const s of ['--color-background', '--color-card']) check(`v2-faint on ${s}`, c('--color-v2-faint'), c(s));
+    check('background on foreground (primary)', c('--color-background'), c('--color-foreground'));
+    for (const h of [...HUES.map((n) => `--color-status-${n}`), '--color-mark']) {
+      const ink = mix(c(h), c('--color-foreground'), inkMix);
+      for (const step of MIX_STEPS) {
+        if (Number(step) > 20) continue;
+        check(`${h} ink on ${step}% tint`, ink, mix(c(h), c('--color-card'), Number(step) / 100));
+      }
+      for (const s of surfaces) check(`${h} ink on ${s}`, ink, c(s));
+    }
+    expect(failures).toEqual([]);
+  });
+
+  it('declares no dark values: the new interface is light only', () => {
+    expect(CSS).not.toMatch(/html\.dark\.ui-v2|html\.ui-v2\.dark/);
+  });
+});
+
 describe('tokens v2 dark mode', () => {
   it('gives every hue and neutral a dark value', () => {
     const needDark = [...LIGHT.keys()].filter(
@@ -150,7 +196,7 @@ function count(re: RegExp, text: string) {
 
 /** Lines of index.css outside the token blocks and the two glass utilities that hold a literal. */
 function cssLiterals(): number {
-  const allowed = [/^@theme \{/m, /^:root \{/gm, /^html\.dark \{/gm, /^@utility glass \{/m, /^@utility glass-thick \{/m];
+  const allowed = [/^@theme \{/m, /^:root \{/gm, /^html\.dark \{/gm, /^html\.ui-v2 \{/gm, /^@utility glass \{/m, /^@utility glass-thick \{/m];
   let rest = CSS.replace(/\/\*[\s\S]*?\*\//g, '');
   for (const re of allowed) {
     for (const m of [...rest.matchAll(new RegExp(re.source, 'gm'))].reverse()) {
