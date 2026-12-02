@@ -212,26 +212,13 @@ export const TYPE_FIELDS: Record<EngramType, Record<string, FieldSpec>> = {
   learning: {},
 }
 
-/**
- * Keys an older client still sends (removed in v0.19). An unknown key from this
- * list means the client predates the tool surface: the error says to upgrade.
- */
-export const REMOVED_KEYS: ReadonlySet<string> = new Set([
-  'significance', 'properties', 'kind', 'source_id', 'source_type', 'boot', 'applies_to',
-  'decision_type', 'profile_type', 'reference_type', 'researched_at', 'accessed_at', 'url',
-  'ingestion_method', 'session_id', 'type',
-])
-
-export const UPGRADE_HINT = 'This client predates EML v0.19 — upgrade @engramprotocol/mcp-server to ≥ 0.19.'
-
 const article = (type: string) => (/^[aeio]/.test(type) ? 'an' : 'a')
 
-/** "Invalid engram: unknown field(s) … for a <type>. Allowed: …" (+ the upgrade hint for removed keys). */
+/** "Invalid engram: unknown field(s) … for a <type>. Allowed: …". */
 export function unknownFieldsError(type: string, unknown: string[], allowed: readonly string[]): Error {
-  const removed = unknown.some(k => REMOVED_KEYS.has(k))
   return new Error(
     `Invalid engram: unknown field${unknown.length > 1 ? 's' : ''} ${unknown.join(', ')} for ${article(type)} ${type}. ` +
-    `Allowed: ${allowed.join(', ')}.${removed ? ` ${UPGRADE_HINT}` : ''}`,
+    `Allowed: ${allowed.join(', ')}.`,
   )
 }
 

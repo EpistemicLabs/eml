@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { EML, UPGRADE_HINT, readObject, type Env } from '../src'
+import { EML, readObject, type Env } from '../src'
 import { seedDefaultBrain } from '../src/default-brain'
 import {
   validDecision, validTask, validNote, validEvent, validLog, validReference, validRule, validProfile, validStatus, writes, createObject, updateObject,
@@ -36,16 +36,15 @@ describe('v0.19 write model', () => {
     rawDb().prepare('SELECT 1 FROM relations WHERE source_id = ? AND target_id = ? AND relation = ?').get(from, to, rel)
 
   describe('strict fields', () => {
-    it('rejects unknown fields, naming the allowed ones; removed keys get the upgrade hint', () => {
+    it('rejects unknown fields, naming the allowed ones', () => {
       let msg = ''
       try { writes(eml).store({ ...validDecision(), significance: 'high' } as any) } catch (e) { msg = (e as Error).message }
       expect(msg).toMatch(/^Invalid engram: unknown field significance for a decision\. Allowed: content, scope, title, /)
       expect(msg).toContain('rationale, alternatives, binding, review_due_at, detail.')
-      expect(msg).toContain(UPGRADE_HINT)
       expect(msg).not.toMatch(/Allowed:.*\bstatus\b/)
 
       expect(() => writes(eml).store(validNote({ properties: { source_id: 'x' } })))
-        .toThrow(/unknown field source_id for a note\. Allowed: binding, detail\. This client predates/)
+        .toThrow(/unknown field source_id for a note\. Allowed: binding, detail\.$/)
       let plain = ''
       try { writes(eml).store(validNote({ properties: { colour: 'red' } })) } catch (e) { plain = (e as Error).message }
       expect(plain).toBe('Invalid engram: unknown field colour for a note. Allowed: binding, detail.')

@@ -82,7 +82,6 @@ export interface EngramFilters {
 }
 
 export interface ProjectEngramFilters extends EngramFilters {
-  significance?: string;
   title?: string;
   has_relations?: "true" | "false";
   assignee?: string;
@@ -124,7 +123,6 @@ export function useEngram(id: string, enabled = true) {
 export interface ListFilters extends EngramFilters {
   scope?: string;
   search?: string;
-  significance?: string;
   /** v0.20: the brain's review_due filter. */
   review_due?: "true" | "false";
   /** v0.14 server-side subject filter (membership, cross-scope). */

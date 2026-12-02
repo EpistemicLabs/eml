@@ -102,14 +102,6 @@ export interface RuleProperties {
 // Profile (v0.5)
 // Note: ProfileType removed entirely in v0.5 — core identity data now lives
 // in the users/agents tables (first-class entities). profile engrams remain for
-// facets about users/agents (workstyle, travel, family etc.) — scope=user.<id>
-// or scope=agent.<id>, title carries the facet info.
-// v0.8 C7: + review_due_at (default 180d). Remaining fields ad hoc/free text —
-// a structured schema pass comes before v1.0.
-export interface ProfileProperties {
-  review_due_at?: string          // C9 (default 180d)
-}
-
 // Status (v0.8 C7: status_type/subject_state/phase gone; state required, blockers new)
 export interface StatusProperties {
   state: string                   // required — short snapshot ("v0.7 deployed")
@@ -131,8 +123,6 @@ export type TaskStage = typeof TASK_STAGES[number]
 
 /** v0.15: task statuses that are open (boot's open_tasks, the inactivity review). */
 export const TASK_OPEN_STATUSES: readonly EngramStatus[] = ['planned', 'active']
-/** v0.15: task statuses that close a task with a result — the transition needs an outcome. */
-export const TASK_OUTCOME_STATUSES: readonly EngramStatus[] = ['resolved', 'invalidated']
 /** v0.15: an active task without movement (patch or entry) for this long is review due; v0.19.1: a planned one is backlog. */
 export const TASK_INACTIVITY_DAYS = 30
 
@@ -208,16 +198,6 @@ export interface ReferenceProperties {
   checked_at?: string
   detail?: string
 }
-
-// Union type for all properties
-export type EngramProperties =
-  | DecisionProperties
-  | RuleProperties
-  | StatusProperties
-  | TaskProperties
-  | EventProperties
-  | LogProperties
-  | ReferenceProperties           // v0.7
 
 // === Input types ===
 
@@ -561,7 +541,6 @@ export interface EngramQuery {
   title?: string
   status?: EngramStatus
   statuses?: EngramStatus[]       // v0.10.5: status-set (recall uses {active, planned}); takes precedence over `status`
-  significance?: Significance
   search?: string                 // FTS5 fulltext
   search_mode?: 'and' | 'or'      // v0.10.5: 'or' = fuzzy (recall), 'and' = precise filter (list, default)
   before?: string                 // created_at < before
@@ -598,7 +577,7 @@ export interface EngramQuery {
   learning_state?: 'collecting' | 'ripe' | 'unclear' | 'paused' // v0.19: learnings by ripeness (computed from their evidence)
   limit?: number
   offset?: number
-  order_by?: 'created_at' | 'updated_at' | 'significance' | 'score'
+  order_by?: 'created_at' | 'updated_at' | 'score'
   // v0.9.1 Cluster 1: `namespaces` filter removed — 1 user = 1 brain, no more multi-tenancy.
 }
 
