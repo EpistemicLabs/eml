@@ -474,8 +474,8 @@ describe('the task board', () => {
     expect(of('in-closed')).toMatchObject({ turn: 'needs_you', group: 'parent', runner: { kind: 'parent', status: 'resolved' } })
   })
 
-  it('names the cap when five delegated tasks run, and another member\'s task in a shared space', async () => {
-    const running = Array.from({ length: 5 }, (_, i) => mine(`run-${i}`, { delegate: 'atlas', checkpoint: 'after' }))
+  it('names the cap when eight delegated tasks run, and another member\'s task in a shared space', async () => {
+    const running = Array.from({ length: 8 }, (_, i) => mine(`run-${i}`, { delegate: 'atlas', checkpoint: 'after' }))
     const { board } = setup({
       main: [...running, mine('queued', { delegate: 'atlas', checkpoint: 'after' }, 'planned')],
       working: running.map((r) => r.id),
@@ -483,13 +483,13 @@ describe('the task board', () => {
     })
     const model = await board.refresh()
     const of = (id: string) => model.tasks.find((t) => t.id === id)!
-    expect(of('queued')).toMatchObject({ turn: 'agent_scheduled', group: 'blocked', runner: { kind: 'cap', running: 5, max: 5, standalone: true } })
+    expect(of('queued')).toMatchObject({ turn: 'agent_scheduled', group: 'blocked', runner: { kind: 'cap', running: 8, max: 8, standalone: true } })
     expect(of('theirs')).toMatchObject({ turn: 'agent_scheduled', group: 'runner', runner: { kind: 'other_member', owner: 'dominik' } })
   })
 
-  it('names the cap when the tasks of five spawned workers fill it: they count like any delegated task', async () => {
-    // A task the cockpit made for a spawned worker: the agent's with checkpoint none and a request (application/worker-task.ts).
-    const workers = Array.from({ length: 5 }, (_, i) => mine(`worker-${i}`, {
+  it('names the cap when eight tasks an agent works on alone fill it: they count like any delegated task', async () => {
+    // A task the agent works on alone: checkpoint none and a request.
+    const workers = Array.from({ length: 8 }, (_, i) => mine(`worker-${i}`, {
       delegate: 'atlas', checkpoint: 'none', delegation: { agent: 'atlas', checkpoint: 'none', requested_at: '2026-11-19T09:30:00.000Z' },
     }))
     const { board } = setup({
@@ -497,7 +497,7 @@ describe('the task board', () => {
       working: workers.map((w) => w.id),
     })
     const model = await board.refresh()
-    expect(model.tasks.find((t) => t.id === 'lasses')).toMatchObject({ turn: 'agent_scheduled', group: 'blocked', runner: { kind: 'cap', running: 5, max: 5, standalone: true } })
+    expect(model.tasks.find((t) => t.id === 'lasses')).toMatchObject({ turn: 'agent_scheduled', group: 'blocked', runner: { kind: 'cap', running: 8, max: 8, standalone: true } })
     expect(model.tasks.find((t) => t.id === 'worker-0')).toMatchObject({ turn: 'agent_working' })
   })
 
@@ -518,14 +518,14 @@ describe('the task board', () => {
     expect(of(model, 'follow-up')).toMatchObject({ turn: 'agent_scheduled', group: 'runner' })
     expect(of(model, 'follow-up').runner).toBeUndefined()
 
-    // Four working own tasks and one the runner started a moment ago fill the cap; past the grace its slot frees.
-    const working = ['w-1', 'w-2', 'w-3', 'w-4'].map((id) => own(id))
+    // Seven working own tasks and one the runner started a moment ago fill the cap; past the grace its slot frees.
+    const working = ['w-1', 'w-2', 'w-3', 'w-4', 'w-5', 'w-6', 'w-7'].map((id) => own(id))
     const filled = setup({
       main: [...working, own('fresh'), mine('queued', { delegate: 'atlas', checkpoint: 'after' }, 'planned')],
       working: working.map((w) => w.id),
       started: { fresh: Date.parse('2026-11-19T09:59:50Z') },
     })
-    expect(of(await filled.board.refresh(), 'queued')).toMatchObject({ group: 'blocked', runner: { kind: 'cap', running: 5, max: 5 } })
+    expect(of(await filled.board.refresh(), 'queued')).toMatchObject({ group: 'blocked', runner: { kind: 'cap', running: 8, max: 8 } })
     filled.clock.now += 60_000
     expect(of(await filled.board.refresh(), 'queued').runner).toBeUndefined()
   })

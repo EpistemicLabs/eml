@@ -248,12 +248,9 @@ describe('task runner', () => {
     expect(started.map((s) => s.id)).toEqual(['held'])
   })
 
-  it('starts a standalone task with a checkpoint, at most five at a time, and none a session already works on', async () => {
+  it('starts a standalone task with a checkpoint, at most eight at a time, and none a session already works on', async () => {
     const { started } = await run([
-      { id: 'running-1', status: 'active', checkpoint: 'after', delegate: 'atlas' },
-      { id: 'running-2', status: 'active', checkpoint: 'after', delegate: 'atlas' },
-      { id: 'running-3', status: 'active', checkpoint: 'after', delegate: 'atlas' },
-      { id: 'running-4', status: 'active', checkpoint: 'after', delegate: 'atlas' },
+      ...Array.from({ length: 7 }, (_, i) => ({ id: `running-${i + 1}`, status: 'active', checkpoint: 'after', delegate: 'atlas' })),
       { id: 'mine', status: 'planned', checkpoint: 'after', assignee_ids: ['lasse'] },
       { id: 'plain', status: 'planned', delegate: 'atlas' },
       { id: 'taken', status: 'planned', checkpoint: 'after', delegate: 'atlas' },
@@ -321,12 +318,12 @@ describe('task runner', () => {
     })
 
     it('counts own tasks with a working session, and lets "Run now" on an active task start below the cap', async () => {
-      const working = ['w-1', 'w-2', 'w-3', 'w-4', 'w-5'].map((id) => active(id))
+      const working = ['w-1', 'w-2', 'w-3', 'w-4', 'w-5', 'w-6', 'w-7', 'w-8'].map((id) => active(id))
       const queued: T = { id: 'queued', status: 'planned', checkpoint: 'after', delegate: 'atlas', assignee_ids: ['lasse'] }
       expect((await run([...working, queued], undefined, () => null, () => false, { working: (id) => id.startsWith('w-') })).started).toEqual([])
-      // Run Atlas now on an active task: a new request; four working tasks leave a slot.
+      // Run Atlas now on an active task: a new request; seven working tasks leave a slot.
       const rerun = active('rerun', { delegation: { agent: 'atlas', checkpoint: 'after', requested_at: '2026-06-01T00:00:00.000Z' } })
-      const { started } = await run([...working.slice(0, 4), active('idle-1'), rerun], undefined, () => null, () => false, { working: (id) => id.startsWith('w-') })
+      const { started } = await run([...working.slice(0, 7), active('idle-1'), rerun], undefined, () => null, () => false, { working: (id) => id.startsWith('w-') })
       expect(started.map((s) => s.id)).toEqual(['rerun'])
     })
 
@@ -334,7 +331,7 @@ describe('task runner', () => {
       vi.useFakeTimers({ now: Date.parse('2026-11-24T12:00:00.000Z') })
       try {
         const list: T[] = [
-          active('w-1'), active('w-2'), active('w-3'), active('w-4'),
+          active('w-1'), active('w-2'), active('w-3'), active('w-4'), active('w-5'), active('w-6'), active('w-7'),
           { id: 'first', status: 'planned', checkpoint: 'after', delegate: 'atlas', assignee_ids: ['lasse'] },
           { id: 'second', status: 'planned', checkpoint: 'after', delegate: 'atlas', assignee_ids: ['lasse'] },
         ]

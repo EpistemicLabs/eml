@@ -1,6 +1,6 @@
 import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { BrainSpace } from '../brain-space.js'
-import { MAX_RUNNING, holdsSlot, isStandaloneRunnerTask, newestStart, runnerBlock } from '../domain/runner-gate.js'
+import { MAX_RUNNING, MAX_STANDALONE, holdsSlot, isStandaloneRunnerTask, newestStart, runnerBlock } from '../domain/runner-gate.js'
 import { openRunsByTask, runsOf, type RunFacts } from '../domain/runs.js'
 import { lastStartsOf, requestOpen, type DelegationFields, type ScheduleFields } from '../domain/delegation.js'
 import { runComingAt, type ScheduleFacts } from '../domain/task-schedule.js'
@@ -31,7 +31,7 @@ import type { SignInGap } from '../domain/sign-in-gate.js'
  *   - in a shared space, this cockpit's member owns it (domain/task-owner.ts):
  *     each member's cockpit starts its own member's steps;
  *   - its parent has fewer than MAX_RUNNING steps that hold a slot; standalone
- *     tasks hold at most MAX_RUNNING per space. A slot is held by a task this
+ *     tasks hold at most MAX_STANDALONE per space. A slot is held by a task this
  *     cockpit runs with a session working on it, or one it just started
  *     (domain/runner-gate.ts holdsSlot).
  * The checks live in domain/runner-gate.ts, which the task board asks too, so the board names the same reason.
@@ -45,7 +45,7 @@ import type { SignInGap } from '../domain/sign-in-gate.js'
  * Ticks every interval and when a turn ended.
  */
 
-export { MAX_RUNNING }
+export { MAX_RUNNING, MAX_STANDALONE }
 /** The cap group of the standalone tasks with a checkpoint (steps count per parent). */
 const STANDALONE = '(standalone)'
 

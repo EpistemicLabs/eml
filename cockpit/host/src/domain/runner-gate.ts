@@ -11,7 +11,10 @@ import { requestOpen, type DelegationFields, type ScheduleFields } from './deleg
  * start, so the order only picks which reason is named.
  */
 
+/** At most this many steps of one parent hold a slot at the same time. */
 export const MAX_RUNNING = 5
+/** At most this many standalone tasks (no parent, a delegate with a checkpoint) hold a slot per space at the same time. */
+export const MAX_STANDALONE = 8
 
 /**
  * How long a task the runner just started holds its slot without a working session: its session may not be in its
@@ -123,7 +126,8 @@ export function runnerBlock(input: GateInput): RunnerBlock | null {
     return { kind: 'depends', stepId: first.id, title: first.task ? nameOf(first.task) : null, status: first.task?.status ?? null, more: open.length - 1 }
   }
   if (!runsHere(input.shared, task, input.me)) return { kind: 'other_member', owner: ownerOf(task) }
-  if (input.running >= MAX_RUNNING) return { kind: 'cap', running: input.running, max: MAX_RUNNING, standalone: input.parent === undefined }
+  const max = input.parent === undefined ? MAX_STANDALONE : MAX_RUNNING
+  if (input.running >= max) return { kind: 'cap', running: input.running, max, standalone: input.parent === undefined }
   if (!task.scope.startsWith('project.')) return { kind: 'no_project', scope: task.scope }
   return null
 }
