@@ -1,6 +1,8 @@
 // Settings › Preferences: the user's personal setup, one section per area
 // (Appearance, Time, Sidebar, Sessions, Notifications).
 import { Select, Switch, ThemeModeSelector } from '@/shared/view/ui';
+import { NewInterfaceRow } from '@/components/v2/NewInterfaceRow';
+import { useNewInterfaceActive } from '@/stores/useNewInterfaceStore';
 import { setTasksCardPlace, setTasksCardShown, useTasksCard } from '@/stores/useTasksCardStore';
 import type { ProjectSortOrder } from '../../types/types';
 import SettingsCard from '../SettingsCard';
@@ -26,15 +28,20 @@ export default function PreferencesTab({
   onGreetOnStartChange,
 }: PreferencesTabProps) {
   const tasksCard = useTasksCard();
+  // The new interface is light only for now: the Theme choice waits until it is off again.
+  const lightOnly = useNewInterfaceActive();
   return (
     <div className="space-y-8">
       <SettingsSection title="Appearance">
         <SettingsCard divided>
+          <NewInterfaceRow />
           <SettingsRow
             label="Theme"
-            description="Match your system, or pick light or dark"
+            description={lightOnly ? 'The new interface is light only for now' : 'Match your system, or pick light or dark'}
           >
-            <ThemeModeSelector ariaLabel="Theme" />
+            <fieldset disabled={lightOnly} className={lightOnly ? 'opacity-60' : 'contents'}>
+              <ThemeModeSelector ariaLabel="Theme" />
+            </fieldset>
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>

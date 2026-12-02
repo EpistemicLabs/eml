@@ -497,6 +497,49 @@ html.dark {
   --syntax-property: #a8b8e8;
 }
 
+/* The new interface (components/v2, decision cockpit-theme-v1): light only, black/grey/white with
+   EML orange ("asks you") and red ("stopped"), Geist and Geist Mono. On <html> (class ui-v2, set by
+   index.html before first paint and by V2Shell), so portals and the tokens derived in @theme follow.
+   Text keeps WCAG AA: the mockup's faint grey (#8b8b94) is darkened to --color-v2-faint, and the
+   inks mix a little more of the text colour (--mix-ink) so orange text holds 4.5:1 on its tints. */
+html.ui-v2 {
+  --color-background: #f7f7f8;
+  --color-card: #ffffff;
+  --color-muted: #e9e9ee;
+  --color-foreground: #1c1c1f;
+  --color-muted-foreground: #55555e;
+  --color-border: #ebebef;
+  --color-border-strong: #808089;
+  --color-ring: #1c1c1f;
+  --color-status-you: #e8590c;
+  --color-status-stopped: #d92d20;
+  --color-v2-faint: #6b6b74;
+  /* An orange count's ground: the orange at the tint step over white, solid so it can sit on an icon. */
+  --color-v2-you-tint: color-mix(in srgb, var(--color-status-you) var(--mix-tint), var(--color-card));
+  --mix-ink: 70%;
+  --font-ui: "Geist Variable", "Geist", system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* area: v2 sidebar */
+  /* The sidebar's own ground, a step greyer than the page so it stands apart; the open row is white,
+     a hovered row a step darker. */
+  --color-v2-sidebar: #efeff1;
+  --color-v2-sidebar-hover: #e6e6ea;
+  /* Open and collapsed widths (mockup SidebarV2, SidebarV2Collapsed). */
+  --size-v2-sidebar: 236px;
+  --size-v2-rail: 56px;
+  /* A row: lead icon, label, marker and shortcut columns line up in every row. */
+  --size-v2-row: 28px;
+  --size-v2-lead: 16px;
+  --size-v2-key: 30px;
+  --size-v2-dot: 6px;
+  /* The pulsing dot of a working agent: on and off, for as long as it works. */
+  --animate-v2-pulse: v2-pulse 2s ease-in-out infinite;
+  /* The New task window. */
+  --size-v2-new-task: 26rem;
+}
+
+@keyframes v2-pulse { 50% { opacity: .35; } }
+
 /* Glass only on the control layer: header, slide-over, dialog, toast, composer. The blur is
    written out because Safari is reported not to resolve var() in -webkit-backdrop-filter;
    these two utilities are the only place it appears (--glass-blur, --glass-blur-thick). */

@@ -1,9 +1,10 @@
-// What the main area shows: the desk/pane grid, a space's brain dashboard, the task views. Same module-
+// What the main area shows: the desk/pane grid, a space's brain dashboard, the task views, and in the
+// new interface the Missions page (not restored on reload: it is empty for now). Same module-
 // store + useSyncExternalStore pattern as usePaneStore; persisted so a
 // reload lands where you were.
 import { useSyncExternalStore } from 'react';
 
-export type TopView = 'desks' | 'brain' | 'tasks';
+export type TopView = 'desks' | 'brain' | 'tasks' | 'missions';
 
 const STORAGE_KEY = 'cockpit-top-view';
 
@@ -43,7 +44,10 @@ export function getTopView(): TopView {
 export function setTopView(next: TopView): void {
   if (view === next) return;
   view = next;
-  try { localStorage.setItem(STORAGE_KEY, next); } catch { /* non-fatal */ }
+  // Missions is not stored: a reload lands on the view before it.
+  if (next !== 'missions') {
+    try { localStorage.setItem(STORAGE_KEY, next); } catch { /* non-fatal */ }
+  }
   for (const listener of listeners) listener();
 }
 

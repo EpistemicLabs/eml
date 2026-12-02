@@ -1,7 +1,8 @@
 // Appearance preference (System / Light / Dark): stored under `themeMode`,
 // resolved against the OS colour scheme, and applied as the `dark` class on
 // <html>. index.html's pre-paint script resolves the same way, so the first
-// render matches what is already on screen.
+// render matches what is already on screen. While the new interface is on screen
+// (useNewInterfaceStore) it is light only: the stored choice stays, but dark is not applied.
 import {
   createContext,
   useCallback,
@@ -12,6 +13,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+
+import { useNewInterfaceActive } from '@/stores/useNewInterfaceStore';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
@@ -49,7 +52,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [themeMode, setThemeModeState] = useState<ThemeMode>(readStoredMode);
   const [systemDark, setSystemDark] = useState<boolean>(readSystemDark);
 
-  const isDarkMode = resolveDark(themeMode, systemDark);
+  // The new interface starts light only (decision cockpit-theme-v1).
+  const forcedLight = useNewInterfaceActive();
+  const isDarkMode = !forcedLight && resolveDark(themeMode, systemDark);
 
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return;
