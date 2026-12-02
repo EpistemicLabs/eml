@@ -134,12 +134,12 @@ describe('a session following its replaced task (host)', () => {
       log: (l) => logs.push(l),
     })
     const r = router.createTaskRouter({
-      ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, owner: 'lasse', follow, bringsBack: opts.bringsBack,
+      ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, owner: 'lara', follow, bringsBack: opts.bringsBack,
       finished: (id) => finished.push(id), log: (l) => logs.push(l), now: () => new Date('2026-11-27T15:10:00Z'),
     })
     /** A router as after a host restart: it remembers nothing it routed before. */
     const restarted = () => router.createTaskRouter({
-      ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, owner: 'lasse', follow,
+      ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, owner: 'lara', follow,
       finished: (id) => finished.push(id), log: (l) => logs.push(l), now: () => new Date('2026-11-27T15:10:00Z'),
     })
     return { ledger, brain, follow, r, restarted, delivered, putAway, finished, logs }
@@ -181,7 +181,7 @@ describe('a session following its replaced task (host)', () => {
 
   it('derives a moved turn\'s wait from what brings the replacing task back, not from what its call was answered with', async () => {
     const call = { result: 'Mail sent', ask: { who: 'outside:Kim', what: 'answer' } }
-    const ctx = { owner: 'lasse', agent: 'atlas', members: ['lasse', 'atlas'], taskId: 'old' }
+    const ctx = { owner: 'lara', agent: 'atlas', members: ['lara', 'atlas'], taskId: 'old' }
     const covered = { open: 1, covered: true }
     const waitsAfter = async (answered: object, replacing: object) => {
       const { ledger, brain, r } = setup({ bringsBack: (task) => (task.id === 'new' ? replacing : {}) })

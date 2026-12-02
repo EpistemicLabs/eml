@@ -33,23 +33,23 @@ describe('task system fields', () => {
 
   it('waiting_on is a flat map of text', () => {
     const t = writes(eml).store(validTask({ scope: 'project.eml' }))
-    expect(() => writes(eml).trackTask(t.id, { waiting_on: { who: 'lasse', since: 3 } as unknown as Record<string, string> }))
+    expect(() => writes(eml).trackTask(t.id, { waiting_on: { who: 'lara', since: 3 } as unknown as Record<string, string> }))
       .toThrow('waiting_on must be a flat map of text values.')
   })
 
   it('track sets, journals and clears the fields, and keeps the ones it does not name', () => {
     const t = writes(eml).store(validTask({ scope: 'project.eml', properties: { priority: 'high', checkpoint: 'after' } }))
-    writes(eml).trackTask(t.id, { waiting_on: { who: 'lasse', why: 'review', since: '2026-11-17T09:02:00Z', session_id: 's-1' } })
-    expect(props(t.id).waiting_on).toEqual({ who: 'lasse', why: 'review', since: '2026-11-17T09:02:00Z', session_id: 's-1' })
+    writes(eml).trackTask(t.id, { waiting_on: { who: 'lara', why: 'review', since: '2026-11-17T09:02:00Z', session_id: 's-1' } })
+    expect(props(t.id).waiting_on).toEqual({ who: 'lara', why: 'review', since: '2026-11-17T09:02:00Z', session_id: 's-1' })
     expect(props(t.id).priority).toBe('high')
     expect(props(t.id).checkpoint).toBe('after')
-    expect(changes(t.id).at(-1)).toBe('waiting on nobody → lasse · review')
+    expect(changes(t.id).at(-1)).toBe('waiting on nobody → lara · review')
 
     writes(eml).trackTask(t.id, { waiting_on: null, checkpoint: 'none' })
     expect(props(t.id).waiting_on).toBeUndefined()
     expect(props(t.id).checkpoint).toBe('none')
     expect(changes(t.id)).toContain('checkpoint after → none')
-    expect(changes(t.id)).toContain('waiting on lasse · review → nobody')
+    expect(changes(t.id)).toContain('waiting on lara · review → nobody')
   })
 
   it('goal is set, journalled and cleared like the other fields', () => {
@@ -64,10 +64,10 @@ describe('task system fields', () => {
   })
 
   it('delegate names the one agent that works on the task, journalled, and the owner stays', () => {
-    const t = writes(eml).store(validTask({ scope: 'project.eml', properties: { assignee_ids: ['lasse'] } }))
+    const t = writes(eml).store(validTask({ scope: 'project.eml', properties: { assignee_ids: ['lara'] } }))
     writes(eml).trackTask(t.id, { delegate: 'atlas', checkpoint: 'after' })
     expect(props(t.id).delegate).toBe('atlas')
-    expect(props(t.id).assignee_ids).toEqual(['lasse'])
+    expect(props(t.id).assignee_ids).toEqual(['lara'])
     expect(changes(t.id)).toContain('delegate none → atlas')
     writes(eml).trackTask(t.id, { delegate: 'motti' })
     expect(changes(t.id).at(-1)).toBe('delegate atlas → motti')
@@ -90,8 +90,8 @@ describe('task system fields', () => {
   it('lists the tasks whose turn it is for one handle', () => {
     const waiting = writes(eml).store(validTask({ scope: 'project.eml', title: 'waits' }))
     writes(eml).store(validTask({ scope: 'project.eml', title: 'runs' }))
-    writes(eml).trackTask(waiting.id, { waiting_on: { who: 'lasse', why: 'go', since: '2026-11-17T09:00:00Z' } })
-    const listed = eml.engrams.query({ type: 'task', waiting_on: 'lasse' })
+    writes(eml).trackTask(waiting.id, { waiting_on: { who: 'lara', why: 'go', since: '2026-11-17T09:00:00Z' } })
+    const listed = eml.engrams.query({ type: 'task', waiting_on: 'lara' })
     expect(listed.map(e => e.title)).toEqual(['waits'])
   })
 })

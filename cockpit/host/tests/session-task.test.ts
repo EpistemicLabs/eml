@@ -58,7 +58,7 @@ describe('session task', () => {
   const setup = (space: { shared: boolean | null }, brain = fakeBrain()) => {
     const ledger = new mods.SessionLedger()
     const spaces = { resolve: () => space as never }
-    const tasks = mods.createSessionTask({ ledger, spaces, brain: () => brain, me: 'lasse', endTurnTool: (id) => ledger.get(id)?.runtime === 'sdk' && tool.chat, now: () => new Date('2026-11-17T10:00:00Z') })
+    const tasks = mods.createSessionTask({ ledger, spaces, brain: () => brain, me: 'lara', endTurnTool: (id) => ledger.get(id)?.runtime === 'sdk' && tool.chat, now: () => new Date('2026-11-17T10:00:00Z') })
     return { ledger, brain, tasks }
   }
   const id = (n: number) => `0000000${n}-aaaa-bbbb-cccc-dddddddddddd`
@@ -70,7 +70,7 @@ describe('session task', () => {
     const brain = fakeBrain()
     const holds = createWorkerTaskHolds()
     const tasks = mods.createSessionTask({
-      ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, me: 'lasse', endTurnTool: () => false,
+      ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, me: 'lara', endTurnTool: () => false,
       now: () => new Date('2026-11-17T10:00:00Z'), workerDelegate: () => 'atlas', workerHolds: holds,
     })
     ledger.expectParent(worker, starter)
@@ -105,7 +105,7 @@ describe('session task', () => {
     ledger.recordSpawn(id(1), null, 'bp-eml', 'claude')
     const [first, second] = await Promise.all([tasks.context(id(1)), tasks.context(id(1))])
     expect(brain.posts.filter((p) => p.path === '/engram/task')).toHaveLength(1)
-    expect(brain.posts[0].body).toMatchObject({ scope: 'project.eml', status: 'active', title: 'session-2026-11-17-00000001', assignee_ids: ['lasse'] })
+    expect(brain.posts[0].body).toMatchObject({ scope: 'project.eml', status: 'active', title: 'session-2026-11-17-00000001', assignee_ids: ['lara'] })
     expect(ledger.get(id(1))).toMatchObject({ taskId: 't1', taskAuto: true })
     expect(first).toBe(second)
     expect(first).toContain('**session-2026-11-17-00000001** · t1 [active]')
@@ -187,7 +187,7 @@ describe('session task', () => {
     const brain = fakeBrain()
     brain.tasks.set('weekly', { id: 'weekly', title: 'weekly-report', content: 'Write it.', status: 'active', properties: {} })
     const ledger = new mods.SessionLedger()
-    const tasks = mods.createSessionTask({ ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, me: 'lasse', endTurnTool: () => false, jobTask: (jobId) => (jobId === 'job-1' ? 'weekly' : null) })
+    const tasks = mods.createSessionTask({ ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, me: 'lara', endTurnTool: () => false, jobTask: (jobId) => (jobId === 'job-1' ? 'weekly' : null) })
     ledger.recordSpawn(id(7), null, 'bp-eml', 'claude', true)
     ledger.setJobId(id(7), 'job-1')
     expect(await tasks.context(id(7))).toContain('**weekly-report** · weekly')

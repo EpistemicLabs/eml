@@ -5,7 +5,7 @@ import { formatInZone } from '../src/domain/schedule.js'
 import { checkPrompt, deriveTurn, type EndTurn, type WakeEdit } from '../src/domain/turn-end.js'
 
 const NOW = Date.parse('2026-11-25T08:00:00Z')
-const ctx = { owner: 'lasse', agent: 'atlas', members: ['lasse', 'atlas'] }
+const ctx = { owner: 'lara', agent: 'atlas', members: ['lara', 'atlas'] }
 
 function setup(patch: Partial<RecordEndTurnDeps> = {}, task: { open: boolean } | null = { open: true }) {
   const steps: string[] = []

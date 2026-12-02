@@ -12,19 +12,19 @@ import { journalGist, TaskJournal } from './task-sections';
 
 afterEach(cleanup);
 
-const entry = (id: string, kind: 'note' | 'change', text: string, at: string) => ({ id, kind, text, at, author: 'lasse', stage: null });
+const entry = (id: string, kind: 'note' | 'change', text: string, at: string) => ({ id, kind, text, at, author: 'lara', stage: null });
 const engram = {
   id: 'task-1', type: 'task', status: 'active', title: 'x', content: '', updated_at: '2026-11-23T10:48:00Z',
   entries: [
     entry('e1', 'note', '### Handoff\nResult: Fix PRs are open.\nNext: merge', '2026-11-23T10:42:00Z'),
     entry('e2', 'note', '### Handoff\nResult: #171 and #298 are merged.\nNext: confirm the deploys', '2026-11-23T10:48:00Z'),
-    entry('e3', 'change', 'waiting on lasse', '2026-11-23T10:48:30Z'),
+    entry('e3', 'change', 'waiting on lara', '2026-11-23T10:48:30Z'),
   ],
 } as unknown as Engram;
 
 describe('journalGist', () => {
   it('takes the newest note, skips change entries, and uses a heading as its label', () => {
-    expect(journalGist([{ kind: 'change', text: 'waiting on lasse' }, { kind: 'note', text: '### Handoff\nResult: merged.\nNext: deploy' }]))
+    expect(journalGist([{ kind: 'change', text: 'waiting on lara' }, { kind: 'note', text: '### Handoff\nResult: merged.\nNext: deploy' }]))
       .toEqual({ head: 'Handoff', text: 'merged. · Next: deploy' });
     expect(journalGist([{ kind: 'note', text: 'Plain note' }])).toEqual({ head: null, text: 'Plain note' });
     expect(journalGist([{ kind: 'change', text: 'x' }])).toBeNull();

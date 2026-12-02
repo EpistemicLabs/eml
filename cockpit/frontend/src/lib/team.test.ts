@@ -97,7 +97,7 @@ describe('the calls to the host', () => {
     expect(await fetchTeam(space)).toEqual({ status: 200, body: { shared: false } });
     answer(201, { invite_id: 'inv', link: 'https://relay.example.com/i/1/x/inv#secret', expires_at: 'later' });
     expect((await createInvite(space, 'owner')).body.link).toBe('https://relay.example.com/i/1/x/inv#secret');
-    answer(200, { member: { handle: 'lasse' } });
+    answer(200, { member: { handle: 'lara' } });
     expect((await confirmJoin(space, 'inv')).status).toBe(200);
     answer(404, { error: 'No such invite.', code: 'NO_SUCH_INVITE' });
     expect(await cancelInvite(space, 'inv')).toEqual({ status: 404, body: { error: 'No such invite.', code: 'NO_SUCH_INVITE' } });

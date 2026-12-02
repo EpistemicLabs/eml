@@ -34,11 +34,11 @@ function world(tasks: T[], opts: { working?: string[]; me?: string; unreadable?:
       return t
     },
   }
-  const done = createStepsDone({ me: opts.me ?? 'lasse', working: (id) => (opts.working ?? []).includes(id), scheduleFacts: () => ({}), now: () => NOW, log: () => {} })
+  const done = createStepsDone({ me: opts.me ?? 'lara', working: (id) => (opts.working ?? []).includes(id), scheduleFacts: () => ({}), now: () => NOW, log: () => {} })
   return { brain, posts, fetched, check: (shared = false) => done.check({ id: 'main', shared }, brain) }
 }
 
-const parent = (props: Record<string, unknown> = {}, entries: T['entries'] = []): T => ({ id: 'p', status: 'active', properties: { assignee_ids: ['lasse'], ...props }, entries })
+const parent = (props: Record<string, unknown> = {}, entries: T['entries'] = []): T => ({ id: 'p', status: 'active', properties: { assignee_ids: ['lara'], ...props }, entries })
 const step = (id: string, status: string, updated_at = '2026-11-28T09:00:00.000Z'): T => ({ id, status, parent_id: 'p', updated_at })
 
 describe('all steps done', () => {
@@ -46,23 +46,23 @@ describe('all steps done', () => {
     const w = world([parent(), step('a', 'resolved', '2026-11-27T09:00:00.000Z'), step('b', 'invalidated')])
     await w.check()
     expect(w.posts).toEqual([{ path: '/task/p/track', body: {
-      waits: [{ id: 'steps-done', who: 'lasse', kind: 'review', why: 'All steps done: looks good?', since: '2026-11-28T10:00:00.000Z' }],
-      text: 'All steps done: its last step closed, so the task comes back to lasse for review.',
+      waits: [{ id: 'steps-done', who: 'lara', kind: 'review', why: 'All steps done: looks good?', since: '2026-11-28T10:00:00.000Z' }],
+      text: 'All steps done: its last step closed, so the task comes back to lara for review.',
     } }])
     await w.check()
     expect(w.posts).toHaveLength(1)
     // A restart forgets what it settled; the journal says it was done.
-    const again = world([parent({}, [{ kind: 'note', at: '2026-11-28T09:30:00.000Z', text: 'All steps done: its last step closed, so the task comes back to lasse for review.' }]), step('b', 'resolved')])
+    const again = world([parent({}, [{ kind: 'note', at: '2026-11-28T09:30:00.000Z', text: 'All steps done: its last step closed, so the task comes back to lara for review.' }]), step('b', 'resolved')])
     await again.check()
     expect(again.posts).toEqual([])
   })
 
   it('folds a review held back during the steps into its one ask, and keeps the other waits', async () => {
-    const held = { id: 's1', who: 'lasse', kind: 'review', why: 'Review: the new service runs.', since: '2026-11-27T08:00:00.000Z', session_id: 's1' }
+    const held = { id: 's1', who: 'lara', kind: 'review', why: 'Review: the new service runs.', since: '2026-11-27T08:00:00.000Z', session_id: 's1' }
     const kim = { id: 'kim', who: 'outside:Kim', kind: 'outside', why: 'invoice', since: '2026-11-27T08:00:00.000Z' }
     const w = world([parent({ waits: [held, kim] }), step('a', 'resolved')])
     await w.check()
-    expect(w.posts[0].body.waits).toEqual([kim, { id: 'steps-done', who: 'lasse', kind: 'review', why: 'All steps done: the new service runs. Looks good?', since: '2026-11-28T10:00:00.000Z' }])
+    expect(w.posts[0].body.waits).toEqual([kim, { id: 'steps-done', who: 'lara', kind: 'review', why: 'All steps done: the new service runs. Looks good?', since: '2026-11-28T10:00:00.000Z' }])
   })
 
   it('leaves a main task with an open step, a session working on it, a review asked since the close, another member\'s in a shared space, or an old close', async () => {
@@ -70,7 +70,7 @@ describe('all steps done', () => {
     await open.check()
     const working = world([parent(), step('a', 'resolved')], { working: ['p'] })
     await working.check()
-    const asked = world([parent({ waits: [{ id: 's1', who: 'lasse', kind: 'review', why: 'Review: x', since: '2026-11-28T09:30:00.000Z' }] }, [{ kind: 'change', at: '2026-11-28T09:30:00.000Z', text: 'waits → lasse · review' }]), step('a', 'resolved')])
+    const asked = world([parent({ waits: [{ id: 's1', who: 'lara', kind: 'review', why: 'Review: x', since: '2026-11-28T09:30:00.000Z' }] }, [{ kind: 'change', at: '2026-11-28T09:30:00.000Z', text: 'waits → lara · review' }]), step('a', 'resolved')])
     await asked.check()
     const theirs = world([parent({ assignee_ids: ['dominik'] }), step('a', 'resolved')])
     await theirs.check(true)
@@ -104,7 +104,7 @@ describe('all steps done', () => {
 
   it('keeps a question asked between its read and its write', async () => {
     const p = parent()
-    const question = { id: 's2', who: 'lasse', kind: 'question', why: 'Which list?', since: '2026-11-28T09:59:00.000Z' }
+    const question = { id: 's2', who: 'lara', kind: 'question', why: 'Which list?', since: '2026-11-28T09:59:00.000Z' }
     const w = world([p, step('a', 'resolved')], { onWrite: () => { p.properties = { ...p.properties, waits: [question] } } })
     await w.check()
     expect((w.posts[0].body.waits as Array<{ id: string }>).map((x) => x.id)).toEqual(['s2', 'steps-done'])
@@ -112,7 +112,7 @@ describe('all steps done', () => {
 
   it('does not come back when a closed step is only edited later', async () => {
     const edited: T = { ...step('a', 'resolved', '2026-11-28T09:45:00.000Z'), entries: [{ kind: 'change', at: '2026-11-28T09:00:00.000Z', text: 'resolved: done' }] }
-    const w = world([parent({}, [{ kind: 'note', at: '2026-11-28T09:30:00.000Z', text: 'All steps done: its last step closed, so the task comes back to lasse for review.' }]), edited])
+    const w = world([parent({}, [{ kind: 'note', at: '2026-11-28T09:30:00.000Z', text: 'All steps done: its last step closed, so the task comes back to lara for review.' }]), edited])
     await w.check()
     expect(w.posts).toEqual([])
   })
@@ -138,15 +138,15 @@ describe('all steps done', () => {
   })
 
   it('folds what an earlier ask of its own carried, once, and keeps the earliest due date', () => {
-    const review = (why: string, due?: string) => ({ id: 's1', who: 'lasse', kind: 'review', why, ...(due ? { due } : {}) })
-    const first = stepsDoneWait('lasse', [review('Review: it runs.', '2026-12-05'), review('Second', '2026-12-01')], 'T1')
-    expect(first).toEqual({ id: 'steps-done', who: 'lasse', kind: 'review', why: 'All steps done: it runs. · Second. Looks good?', since: 'T1', due: '2026-12-01' })
-    expect(stepsDoneWait('lasse', [first], 'T2')).toEqual({ ...first, since: 'T2' })
-    expect(stepsDoneWait('lasse', [stepsDoneWait('lasse', [], 'T1')], 'T2').why).toBe('All steps done: looks good?')
+    const review = (why: string, due?: string) => ({ id: 's1', who: 'lara', kind: 'review', why, ...(due ? { due } : {}) })
+    const first = stepsDoneWait('lara', [review('Review: it runs.', '2026-12-05'), review('Second', '2026-12-01')], 'T1')
+    expect(first).toEqual({ id: 'steps-done', who: 'lara', kind: 'review', why: 'All steps done: it runs. · Second. Looks good?', since: 'T1', due: '2026-12-01' })
+    expect(stepsDoneWait('lara', [first], 'T2')).toEqual({ ...first, since: 'T2' })
+    expect(stepsDoneWait('lara', [stepsDoneWait('lara', [], 'T1')], 'T2').why).toBe('All steps done: looks good?')
   })
 
   it('leaves an agent\'s own words as they are', () => {
-    const why = (w: string) => stepsDoneWait('lasse', [{ id: 's1', who: 'lasse', kind: 'review', why: w }], 'T').why
+    const why = (w: string) => stepsDoneWait('lara', [{ id: 's1', who: 'lara', kind: 'review', why: w }], 'T').why
     expect(why('Review: Can you confirm the header looks good?')).toBe('All steps done: Can you confirm the header looks good? Looks good?')
     expect(why('Is the copy right?')).toBe('All steps done: Is the copy right? Looks good?')
   })
@@ -154,6 +154,6 @@ describe('all steps done', () => {
 
 it('a result approved with its check kept answers the close, as an approved run does', () => {
   const entries = [{ kind: 'note', at: '2026-11-19T10:00:00Z', text: APPROVED_CHECK_STAYS }]
-  expect(answeredSince({ entries }, 'lasse', '2026-11-19T09:00:00Z')).toBe(true)
-  expect(answeredSince({ entries }, 'lasse', '2026-11-19T11:00:00Z')).toBe(false)
+  expect(answeredSince({ entries }, 'lara', '2026-11-19T09:00:00Z')).toBe(true)
+  expect(answeredSince({ entries }, 'lara', '2026-11-19T11:00:00Z')).toBe(false)
 })

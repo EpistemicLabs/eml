@@ -1,7 +1,7 @@
 # gmail plugin — MCP part
 
 Mail and calendar tools for a person's own sessions, on the user's Google sign-in (the same
-connection as the gmail plugin's channel part). A job's session never gets them: jobs send through
+connection as the gmail plugin's channel part). A session that answers a task's mail never gets them: it sends through
 the channel bridge's outbox.
 
 | Tool | What it does |

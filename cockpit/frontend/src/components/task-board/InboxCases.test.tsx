@@ -23,7 +23,7 @@ const DAY = 24 * 3600_000;
 const CHECK = new Date(NOW + 2 * DAY).toISOString();
 const task = (patch: Partial<BoardTask> = {}): BoardTask => ({
   id: 't', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'the-task', status: 'active', parentId: null, updatedAt: new Date(NOW).toISOString(),
-  turn: 'needs_you', group: 'asked', coverage: { ok: false, group: 'ask' }, urgency: 0, important: false, sessionIds: [], working: false, nextRunAt: null, hasSchedule: false, owner: 'lasse', delegate: 'atlas', goal: 'Done', ...patch,
+  turn: 'needs_you', group: 'asked', coverage: { ok: false, group: 'ask' }, urgency: 0, important: false, sessionIds: [], working: false, nextRunAt: null, hasSchedule: false, owner: 'lara', delegate: 'atlas', goal: 'Done', ...patch,
 });
 const item = (kind: InboxItem['kind'], patch: Partial<InboxItem> = {}): InboxItem => ({ key: 'task:t@x', kind, space: 'main', title: 'the-task', text: 'What it asks', since: new Date(NOW - 60_000).toISOString(), taskId: 't', waitId: 'w1', ...patch });
 
@@ -34,7 +34,7 @@ let where = '';
 const Where = () => { const at = useLocation(); where = `${at.pathname}${at.search}`; return null; };
 let update: (patch: Partial<BoardTask>) => void;
 const serve = (t: BoardTask, inbox: InboxItem[], snoozed: InboxItem[] = [], more: BoardTask[] = [], closed: Board['closed'] = []) => {
-  const b: Board = { at: new Date(NOW).toISOString(), viewer: 'lasse', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }], projects: [], tasks: [t, ...more], closed, inbox, snoozed, events: [], counts: { needsYou: 0, inbox: inbox.length } };
+  const b: Board = { at: new Date(NOW).toISOString(), viewer: 'lara', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }], projects: [], tasks: [t, ...more], closed, inbox, snoozed, events: [], counts: { needsYou: 0, inbox: inbox.length } };
   gone = () => { b.tasks = more; b.inbox = []; window.dispatchEvent(new Event('cockpit:tasks')); };
   update = (patch) => { b.tasks = [{ ...t, ...patch }, ...more]; window.dispatchEvent(new Event('cockpit:tasks')); };
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -324,7 +324,7 @@ describe('each main button, by what it sends', () => {
   it('a text stays with the task when an earlier session looked at comes back, and the row leads back to it', async () => {
     const at = new Date(NOW - DAY).toISOString();
     live.sessions = [{ id: 'old', spaceId: 'main', __projectId: 'bp-acme', lastActivity: at, archivedAt: at }];
-    serve(task({ id: 't', earlierRuns: [{ id: 'old', member: 'lasse', agent: 'atlas', startedAt: at, endedAt: at, endReason: 'finished', result: null, here: true }] }), [item('review')]);
+    serve(task({ id: 't', earlierRuns: [{ id: 'old', member: 'lara', agent: 'atlas', startedAt: at, endedAt: at, endReason: 'finished', result: null, here: true }] }), [item('review')]);
     await open();
     fireEvent.change(screen.getByRole('textbox', { name: 'Ask for changes…' }), { target: { value: 'Kept' } });
     click(/1 earlier session/);

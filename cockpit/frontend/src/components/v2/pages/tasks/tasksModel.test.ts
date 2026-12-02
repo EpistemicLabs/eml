@@ -82,22 +82,22 @@ describe('Mine, Team and the people filter', () => {
   it('keeps the viewer\'s tasks and those nobody owns in Mine', () => {
     expect(isMine(task({ owner: 'dominik' }), 'dominik')).toBe(true);
     expect(isMine(task({ owner: undefined }), 'dominik')).toBe(true);
-    expect(isMine(task({ owner: 'lasse' }), 'dominik')).toBe(false);
+    expect(isMine(task({ owner: 'lara' }), 'dominik')).toBe(false);
   });
 
   it('keeps a task whose owner, delegate or session is picked', () => {
-    expect(inPeople(task({ owner: 'lasse', delegate: 'atlas' }), null)).toBe(true);
-    expect(inPeople(task({ owner: 'lasse', delegate: 'atlas' }), new Set(['atlas']))).toBe(true);
-    expect(inPeople(task({ owner: 'lasse', delegate: 'atlas' }), new Set(['nova']))).toBe(false);
+    expect(inPeople(task({ owner: 'lara', delegate: 'atlas' }), null)).toBe(true);
+    expect(inPeople(task({ owner: 'lara', delegate: 'atlas' }), new Set(['atlas']))).toBe(true);
+    expect(inPeople(task({ owner: 'lara', delegate: 'atlas' }), new Set(['nova']))).toBe(false);
   });
 
   it('offers the people first, then the agents', () => {
-    const people = peopleOf(board([task({ owner: 'lasse', delegate: 'atlas' }), task({ owner: undefined, delegate: 'otto' })]));
-    expect(people.map((p) => `${p.kind}:${p.name}`)).toEqual(['person:Lasse', 'person:You', 'agent:Atlas', 'agent:Kit', 'agent:Nova', 'agent:Otto']);
+    const people = peopleOf(board([task({ owner: 'lara', delegate: 'atlas' }), task({ owner: undefined, delegate: 'otto' })]));
+    expect(people.map((p) => `${p.kind}:${p.name}`)).toEqual(['person:Lara', 'person:You', 'agent:Atlas', 'agent:Kit', 'agent:Nova', 'agent:Otto']);
   });
 
   it('builds the columns for Mine or Team, one space or all, with Done only when shown', () => {
-    const b = board([task({ id: 'a' }), task({ id: 'b', owner: 'lasse', delegate: 'atlas', spaceId: 'team' })], { closed: [closed({ id: 'old', closedAt: ago(30) })] });
+    const b = board([task({ id: 'a' }), task({ id: 'b', owner: 'lara', delegate: 'atlas', spaceId: 'team' })], { closed: [closed({ id: 'old', closedAt: ago(30) })] });
     const mine = boardColumns(b, NOW, { tab: 'mine', spaceId: null, people: null, showDone: false });
     expect(mine.map((c) => c.key)).toEqual(['waiting', 'running', 'scheduled', 'open', 'parked']);
     expect(mine[1].tasks.map((t) => t.id)).toEqual(['a']);

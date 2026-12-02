@@ -74,12 +74,12 @@ describe('the split brief', () => {
 
 describe('an open task the topic already has', () => {
   const open = [
-    { id: 't-fix', title: 'fix-ended-mail-test-lasse-job', project: 'mail-jobs' },
+    { id: 't-fix', title: 'fix-ended-mail-test-lara-job', project: 'mail-jobs' },
     { id: 't-new', title: 'new-mail-jobs', project: 'mail-jobs' },
     { id: 't-ui', title: 'media-viewer-mockup', project: 'ui' },
   ]
   it('is the one whose title shares most words with the topic', () => {
-    expect(matchTask('Fix ended Mail test Lasse job', open)).toBe('t-fix')
+    expect(matchTask('Fix ended Mail test Lara job', open)).toBe('t-fix')
     expect(matchTask('Media viewer', open)).toBe('t-ui')
   })
   it('is none when too little is shared', () => {

@@ -16,7 +16,7 @@ describe('the new Tasks page picks', () => {
     const { result } = renderHook(() => useV2Tasks('dominik'));
     act(() => setV2Tasks('dominik', { tab: 'team', layout: 'list', showDone: true, people: ['atlas'] }));
     expect(result.current).toEqual({ tab: 'team', layout: 'list', showDone: true, people: ['atlas'] });
-    expect(renderHook(() => useV2Tasks('lasse')).result.current).toEqual(DEFAULT_V2_TASKS);
+    expect(renderHook(() => useV2Tasks('lara')).result.current).toEqual(DEFAULT_V2_TASKS);
     resetV2TasksForTests();
     expect(renderHook(() => useV2Tasks('dominik')).result.current).toEqual({ tab: 'team', layout: 'list', showDone: true, people: ['atlas'] });
   });

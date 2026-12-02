@@ -6,9 +6,9 @@ import { urgentWaitOf } from '../src/domain/task-waits.js'
 
 const NOW = '2026-11-24T12:00:00.000Z'
 const input = (tasks: MigrationTask[], patch: Partial<MigrationInput> = {}): MigrationInput => ({
-  tasks, snoozes: [], heldWaitTasks: [], liveSessions: [], viewer: 'lasse', now: NOW, ...patch,
+  tasks, snoozes: [], heldWaitTasks: [], liveSessions: [], viewer: 'lara', now: NOW, ...patch,
 })
-const task = (id: string, properties: MigrationTask['properties'], status = 'planned'): MigrationTask => ({ id, status, title: id, properties: { assignee_ids: ['lasse'], ...properties } })
+const task = (id: string, properties: MigrationTask['properties'], status = 'planned'): MigrationTask => ({ id, status, title: id, properties: { assignee_ids: ['lara'], ...properties } })
 
 describe('the task state migration', () => {
   it('a planned task with a delegate but no checkpoint gets checkpoint after and no request: it never starts', () => {
@@ -43,25 +43,25 @@ describe('the task state migration', () => {
   })
 
   it('turns blockers into outside waits on the owner next to the waits there are, and clears them', () => {
-    const wait = { id: 's1', who: 'lasse', kind: 'question', why: 'Which?' }
+    const wait = { id: 's1', who: 'lara', kind: 'question', why: 'Which?' }
     const plan = planTaskStateMigration(input([task('b', { blockers: ['TLS cert', 'vendor reply'], waits: [wait] }, 'active')]))
     expect(plan.changes[0].patch).toEqual({
       blockers: null,
-      waits: [wait, { id: 'blocker-1', who: 'lasse', kind: 'outside', why: 'TLS cert', since: NOW }, { id: 'blocker-2', who: 'lasse', kind: 'outside', why: 'vendor reply', since: NOW }],
+      waits: [wait, { id: 'blocker-1', who: 'lara', kind: 'outside', why: 'TLS cert', since: NOW }, { id: 'blocker-2', who: 'lara', kind: 'outside', why: 'vendor reply', since: NOW }],
     })
   })
 
   it('a blocker turned into a wait on the owner never puts the task in the owner\'s Needs you', () => {
     const plan = planTaskStateMigration(input([task('b', { delegate: 'atlas', checkpoint: 'before', blockers: ['Waiting for the supplier'] }, 'active')]))
     const waitingOn = urgentWaitOf(plan.changes[0].patch as { waits: unknown })
-    const facts = { status: 'active', owner: 'lasse', delegate: 'atlas', checkpoint: 'before', waitingOn, parentActive: null }
+    const facts = { status: 'active', owner: 'lara', delegate: 'atlas', checkpoint: 'before', waitingOn, parentActive: null }
     const at = Date.parse(NOW)
-    expect(turnOf(facts, { working: false, sessions: 0, nextRunAt: null }, 'lasse', at)).toEqual({ turn: 'waiting_on_others' })
-    expect(turnOf(facts, { working: false, sessions: 0, nextRunAt: '2026-11-26T02:00:00.000Z' }, 'lasse', at)).toEqual({ turn: 'agent_scheduled', group: 'at_time' })
+    expect(turnOf(facts, { working: false, sessions: 0, nextRunAt: null }, 'lara', at)).toEqual({ turn: 'waiting_on_others' })
+    expect(turnOf(facts, { working: false, sessions: 0, nextRunAt: '2026-11-26T02:00:00.000Z' }, 'lara', at)).toEqual({ turn: 'agent_scheduled', group: 'at_time' })
   })
 
   it('folds an intent into the goal where it says something the goal does not', () => {
-    expect(goalWithIntent(undefined, 'Lasse sees runs')).toBe('Lasse sees runs')
+    expect(goalWithIntent(undefined, 'Lara sees runs')).toBe('Lara sees runs')
     expect(goalWithIntent('The boards read runs', 'Dominik sees who works')).toBe('The boards read runs. Why: Dominik sees who works.')
     expect(goalWithIntent('The boards read runs from the brain.', 'read runs from the brain')).toBeNull()
     const plan = planTaskStateMigration(input([task('i', { goal: 'Ships', intent: 'customers stop asking' }, 'active'), task('same', { goal: 'Ships it', intent: 'ships it' }, 'active')]))
@@ -69,7 +69,7 @@ describe('the task state migration', () => {
   })
 
   it('moves a snooze of this cockpit onto the viewer\'s wait it was made for; a snooze that ran out is dropped', () => {
-    const waits = [{ id: 's1', who: 'lasse', kind: 'question', why: 'Which?', since: '2026-11-23T09:00:00.000Z' }, { id: 'k', who: 'kim', kind: 'outside' }]
+    const waits = [{ id: 's1', who: 'lara', kind: 'question', why: 'Which?', since: '2026-11-23T09:00:00.000Z' }, { id: 'k', who: 'kim', kind: 'outside' }]
     const plan = planTaskStateMigration(input([task('z', { waits }, 'active'), task('old', { waits: [waits[0]] }, 'active')], {
       snoozes: [{ key: 'task:z@2026-11-23T09:00:00.000Z', until: '2026-11-30T00:00:00.000Z' }, { key: 'task:old@2026-11-23T09:00:00.000Z', until: '2026-11-20T00:00:00.000Z' }],
     }))

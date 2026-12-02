@@ -28,8 +28,8 @@ function brainWithTasks(file: string): Record<string, Record<string, unknown>> {
     'checkpoint-only': { checkpoint: 'before' },
     'bad-checkpoint': { delegate: 'atlas', checkpoint: 'later' },
     'blank-delegate': { delegate: '' },
-    waiting: { waiting_on: { who: 'lasse', kind: 'review', why: 'look at it', since: '2026-11-22T10:00:00.000Z', session_id: 'sess-1' } },
-    'waiting-loose': { waiting_on: { who: 'lasse', kind: 'someday', since: '2026-11-22', extra: 'x' } },
+    waiting: { waiting_on: { who: 'lara', kind: 'review', why: 'look at it', since: '2026-11-22T10:00:00.000Z', session_id: 'sess-1' } },
+    'waiting-loose': { waiting_on: { who: 'lara', kind: 'someday', since: '2026-11-22', extra: 'x' } },
     'waiting-nobody': { waiting_on: { why: 'no who' } },
     both: { delegate: 'motti', checkpoint: 'none', waiting_on: { who: 'dominik', kind: 'question', why: 'which?', session_id: '' } },
     plain: { priority: 'high' },
@@ -71,8 +71,8 @@ describe('v0.23 migration — runs, and the mirrored task state for existing tas
     expect(props('checkpoint-only')).toEqual(tasks['checkpoint-only'])
     expect(props('bad-checkpoint').delegation).toEqual({ agent: 'atlas' })
     expect(props('blank-delegate')).toEqual(tasks['blank-delegate'])
-    expect(props('waiting').waits).toEqual([{ id: 'sess-1', who: 'lasse', kind: 'review', why: 'look at it', since: '2026-11-22T10:00:00.000Z', session_id: 'sess-1' }])
-    expect(props('waiting-loose').waits).toEqual([{ id: 'waiting_on', who: 'lasse' }])
+    expect(props('waiting').waits).toEqual([{ id: 'sess-1', who: 'lara', kind: 'review', why: 'look at it', since: '2026-11-22T10:00:00.000Z', session_id: 'sess-1' }])
+    expect(props('waiting-loose').waits).toEqual([{ id: 'waiting_on', who: 'lara' }])
     expect(props('waiting-nobody')).toEqual(tasks['waiting-nobody'])
     expect(props('both')).toMatchObject({
       delegation: { agent: 'motti', checkpoint: 'none' },

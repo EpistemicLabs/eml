@@ -4,7 +4,7 @@ import { stepsContext, taskContext } from '../src/application/session-task.js'
 import { createTurnContexts } from '../src/application/turn-context.js'
 import { deriveTurn } from '../src/domain/turn-end.js'
 
-const ctx = { owner: 'lasse', agent: 'atlas', members: [] }
+const ctx = { owner: 'lara', agent: 'atlas', members: [] }
 const step = (id: string, status: string, properties = {}) => ({ id, title: id, content: '', status, properties })
 const call = { result: 'x', for_parent: [{ kind: 'fact' as const, text: 'y' }] }
 
@@ -24,7 +24,7 @@ describe('the start context', () => {
     expect(text).not.toContain('with each message you get')
   })
   it('explains for_parent to a step only', () => {
-    const of = (parent: ReturnType<typeof step> | null) => taskContext(step('t', 'active') as never, false, { owner: 'lasse', tool: true }, false, parent)
+    const of = (parent: ReturnType<typeof step> | null) => taskContext(step('t', 'active') as never, false, { owner: 'lara', tool: true }, false, parent)
     const text = of(step('p', 'active'))
     expect(text).toContain('## For the main task')
     for (const part of ['read_tree', 'A question is always your user\'s']) expect(text).toContain(part)
@@ -64,7 +64,7 @@ describe('whom a step\'s call is read against', () => {
   const of = async (relation: string) => (await createTurnContexts({
     ledger: { get: () => ({ spaceId: null, taskId: 't' }) as never }, spaces: { resolve: () => ({ id: 'main', agent: 'atlas' }) as never },
     brain: () => ({ get: async (path: string) => (path.startsWith('/object') ? { objects: [] } : { id: 't', status: 'active', relations: [{ relation, source_id: 't', target_id: 'p' }] }) }) as never,
-    owner: 'lasse',
+    owner: 'lara',
   }).of('s')).ctx.step
   it('knows a part_of step alone', async () => {
     expect([await of('part_of'), await of('derived_from')]).toEqual([true, undefined])
@@ -73,7 +73,7 @@ describe('whom a step\'s call is read against', () => {
 
 it('a task that is gone is not read as one that could not be read', async () => {
   const of = (status: number) => createTurnContexts({
-    ledger: { get: () => ({ spaceId: null, taskId: 't' }) as never }, spaces: { resolve: () => ({ id: 'main', agent: 'atlas' }) as never }, owner: 'lasse',
+    ledger: { get: () => ({ spaceId: null, taskId: 't' }) as never }, spaces: { resolve: () => ({ id: 'main', agent: 'atlas' }) as never }, owner: 'lara',
     brain: () => ({ get: async (path: string) => { if (path.startsWith('/object')) return { objects: [] }; throw Object.assign(new Error('x'), { status }) } }) as never,
   }).of('s')
   expect([(await of(404)).unread, (await of(502)).unread]).toEqual([undefined, true])
