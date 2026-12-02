@@ -51,7 +51,14 @@ const send = (method: 'PATCH' | 'POST' | 'DELETE', body?: unknown): RequestInit 
 });
 
 export function useLogins() {
-  return useQuery({ queryKey: loginsKey, queryFn: () => request<LoginsList>('/api/logins'), staleTime: 15_000 });
+  return useQuery({
+    queryKey: loginsKey,
+    queryFn: async (): Promise<LoginsList> => {
+      const body = await request<Partial<LoginsList> | null>('/api/logins');
+      return { logins: Array.isArray(body?.logins) ? body.logins : [], defaultId: body?.defaultId ?? '' };
+    },
+    staleTime: 15_000,
+  });
 }
 
 /** A change to the logins also changes what spaces and providers say. */

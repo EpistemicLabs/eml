@@ -23,6 +23,7 @@ import { useBrainInfo } from '../../hooks/useBrainInfo';
 import { agentName, useAgents } from '../../hooks/useAgents';
 import { refreshTeams, useTeams } from '@/stores/useTeamStore';
 import TeamSections, { TeamDetailRows, teamStatus } from './TeamSections';
+import { SpaceLoginRow, useNewSpaceLogin } from './SpaceLogin';
 
 type BrainBackup = { name: string; kind: 'manual' | 'pre-migration'; sizeBytes: number; createdAt: string };
 
@@ -81,6 +82,7 @@ export default function SpacesTab({ tab: meta }: { tab: SettingsMainTabMeta }) {
   const [renaming, setRenaming] = useState<SpaceInfo | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [renameError, setRenameError] = useState<string | null>(null);
+  const newSpaceLogin = useNewSpaceLogin('Login for the new space');
   useEffect(() => { void loadSpaces(); }, []);
   const commitRename = async () => {
     if (!renaming) return;
@@ -96,7 +98,7 @@ export default function SpacesTab({ tab: meta }: { tab: SettingsMainTabMeta }) {
     if (!name) return;
     setSpaceBusy(true);
     setSpaceError(null);
-    const result = await createSpace(name);
+    const result = await createSpace(name, newSpaceLogin.login);
     setSpaceBusy(false);
     if ('error' in result) { setSpaceError(result.error); return; }
     setSpaceName('');
@@ -226,7 +228,8 @@ export default function SpacesTab({ tab: meta }: { tab: SettingsMainTabMeta }) {
           {listed.map(spaceRow)}
           {tab === 'local' ? (
             <SettingsRow label="New space" description={spaceError ?? (mainAgentName ? `A new local brain for your work; ${mainAgentName} works in it from the start.` : 'A new local brain for your work.')}>
-              <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void addSpace(); }}>
+              <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void addSpace(); }}>
+                {newSpaceLogin.picker}
                 <input
                   value={spaceName}
                   onChange={(e) => setSpaceName(e.target.value)}
@@ -263,14 +266,7 @@ export default function SpacesTab({ tab: meta }: { tab: SettingsMainTabMeta }) {
             <SettingsSection title="Details">
               <SettingsCard divided>
                 <SettingsRow label={shown.name} description={renameError ?? (shownTeam?.shared ? teamStatus(shownTeam) : shown.agent ? undefined : 'No agent bound — see the banner above')}>{renameControl(shown)}</SettingsRow>
-                {shown.ownRuntime && (
-                  <SettingsRow
-                    label="Login and tools"
-                    description={`Sessions here use ${shown.agentName}'s own Claude login and tools, not the ones in Settings › Models.`}
-                  >
-                    <span className="text-body text-foreground">Own</span>
-                  </SettingsRow>
-                )}
+                <SpaceLoginRow key={shown.id} space={shown} />
                 {!shown.shared && brainRows}
               </SettingsCard>
             </SettingsSection>
@@ -339,6 +335,7 @@ const spaceInput = SETTINGS_INPUT_CLASS;
 /** A new shared brain on the relay; it needs the EML account in the team-brain beta. */
 function NewSharedSpace() {
   const account = useAccount();
+  const newSpaceLogin = useNewSpaceLogin('Login for the new shared space');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -350,7 +347,7 @@ function NewSharedSpace() {
   const create = async () => {
     setBusy(true);
     setError(null);
-    const result = await createSharedSpace(name.trim());
+    const result = await createSharedSpace(name.trim(), newSpaceLogin.login);
     setBusy(false);
     if ('error' in result) { setError(result.error); return; }
     setName('');
@@ -360,7 +357,8 @@ function NewSharedSpace() {
 
   return (
     <SettingsRow label="New shared space" description={error ?? (busy ? 'Talking to the relay…' : 'A brain you share with others.')}>
-      <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void create(); }}>
+      <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void create(); }}>
+        {newSpaceLogin.picker}
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label="Shared space name" maxLength={40} disabled={busy} className={`w-40 ${spaceInput}`} />
         <Button size="sm" type="submit" disabled={busy || !name.trim()}>
           {busy ? <Loader2 aria-hidden className="animate-spin" /> : <Plus aria-hidden />}
@@ -373,6 +371,7 @@ function NewSharedSpace() {
 
 /** Joining a shared space by the invite link its owner sent. */
 function JoinSharedSpace() {
+  const newSpaceLogin = useNewSpaceLogin('Login for the joined space');
   const [link, setLink] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -380,7 +379,7 @@ function JoinSharedSpace() {
   const join = async () => {
     setBusy(true);
     setError(null);
-    const result = await joinSharedSpace('', link.trim());
+    const result = await joinSharedSpace('', link.trim(), newSpaceLogin.login);
     setBusy(false);
     if ('error' in result) { setError(result.error); return; }
     setLink('');
@@ -390,7 +389,8 @@ function JoinSharedSpace() {
 
   return (
     <SettingsRow label="Join a shared space" description={error ?? (busy ? 'Talking to the relay…' : 'With the invite link you were sent.')}>
-      <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void join(); }}>
+      <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void join(); }}>
+        {newSpaceLogin.picker}
         <input value={link} onChange={(e) => setLink(e.target.value)} placeholder="Invite link" aria-label="Invite link" spellCheck={false} disabled={busy} className={`w-56 font-code ${spaceInput}`} />
         <Button size="sm" type="submit" disabled={busy || !link.trim()}>Join</Button>
       </form>
