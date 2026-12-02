@@ -5,8 +5,9 @@ import { z } from 'zod'
  * Signing in to a remote MCP server with OAuth, as the MCP authorization spec describes it, so the
  * cockpit holds the tokens instead of each Claude config: the server's protected-resource metadata
  * names its authorization server, the cockpit registers itself there as a client (dynamic
- * registration), sends the user to the consent page with PKCE, and takes the code at its own
- * callback. The tokens it gets are renewed with the refresh token; a refused renewal means the user
+ * registration) or, where the server takes none, names itself by the address of its public client
+ * metadata document (CLIENT_METADATA_URL), sends the user to the consent page with PKCE, and takes
+ * the code at its own callback. The tokens it gets are renewed with the refresh token; a refused renewal means the user
  * signs in again.
  */
 
@@ -21,9 +22,28 @@ const serverMetadataSchema = z.object({
   registration_endpoint: z.string().url().optional(),
   revocation_endpoint: z.string().url().optional(),
   scopes_supported: z.array(z.string()).optional(),
+  client_id_metadata_document_supported: z.boolean().optional(),
 })
 const registrationSchema = z.object({ client_id: z.string().min(1), client_secret: z.string().optional() })
 const tokenSchema = z.object({ access_token: z.string().min(1), refresh_token: z.string().optional(), expires_in: z.number().optional() })
+
+/**
+ * The cockpit's OAuth Client ID Metadata Document (MCP authorization; draft-ietf-oauth-client-id-metadata-document),
+ * published at CLIENT_METADATA_URL (the repository's GitHub Pages, branch gh-pages, oauth/client.json). A sign-in
+ * service without dynamic registration fetches it by its address, which is then the cockpit's client_id. It names
+ * no secret: the app and the loopback callbacks of the production (4317) and the dev (4318) cockpit. A change here
+ * is published there too, or sign-ins through it fail.
+ */
+export const CLIENT_METADATA_URL = 'https://epistemiclabs.github.io/eml/oauth/client.json'
+export const CLIENT_METADATA = {
+  client_id: CLIENT_METADATA_URL,
+  client_name: 'EML Cockpit',
+  client_uri: 'https://github.com/EpistemicLabs/eml',
+  redirect_uris: [4317, 4318].map((port) => `http://127.0.0.1:${port}/api/plugins/oauth/callback`),
+  grant_types: ['authorization_code', 'refresh_token'],
+  response_types: ['code'],
+  token_endpoint_auth_method: 'none',
+} as const
 
 /** What a sign-in keeps in its connection, all as strings (connections.json is owner-only). */
 export interface OAuthValues {
@@ -103,9 +123,13 @@ export class McpOAuth {
     const issuer = resource.authorization_servers[0]
     const server = await getJson([...wellKnown(issuer, 'oauth-authorization-server'), ...wellKnown(issuer, 'openid-configuration')], serverMetadataSchema)
     if (!server) return refuse('The server\'s sign-in service describes itself in no form the cockpit knows')
-    if (!server.registration_endpoint) return refuse('The server\'s sign-in service lets no client register itself, so the cockpit cannot sign in there')
     let client: z.infer<typeof registrationSchema>
-    try {
+    if (!server.registration_endpoint) {
+      // No dynamic registration: the cockpit names itself by its public metadata document, where the service reads one.
+      if (!server.client_id_metadata_document_supported) return refuse('The server\'s sign-in service lets no client register itself and reads no client metadata document, so the cockpit cannot sign in there')
+      if (!(CLIENT_METADATA.redirect_uris as readonly string[]).includes(redirectUri)) return refuse(`This sign-in service knows the cockpit by its public client document, which allows only the ports 4317 and 4318; this cockpit runs on another port`)
+      client = { client_id: CLIENT_METADATA_URL }
+    } else try {
       const response = await fetch(server.registration_endpoint, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
