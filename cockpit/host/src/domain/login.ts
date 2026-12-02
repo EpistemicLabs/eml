@@ -49,6 +49,15 @@ export function folderFor(
   return owner.login.configDirs[provider]
 }
 
+/**
+ * Whether an agent CLI is offered, and may start, in a space: only when it is signed in on the space's login, so
+ * a space never falls back to another login's sign-in. An agent's own runtime keeps its sign-ins apart from the
+ * logins, so it is always offered there.
+ */
+export function offeredOn(space: { runtime?: unknown }, signedInOnLogin: boolean): boolean {
+  return Boolean(space.runtime) || signedInOnLogin
+}
+
 /** A label the user typed, trimmed; an error message when it can't be one. */
 export function validLoginLabel(raw: unknown, taken: string[]): { label: string } | { error: string } {
   const label = typeof raw === 'string' ? raw.trim() : ''
@@ -83,11 +92,38 @@ export function resolveSpaceLogin(
   return { problem: `This space's login "${id}" is gone; pick one in Settings › Spaces.` }
 }
 
-/** Why a login can't be removed, or null when it can. */
-export function removalProblem(id: string, defaultId: string, usedBySpaces: string[]): string | null {
-  if (id === HOME_LOGIN_ID) return "The home login can't be removed."
-  if (id === defaultId) return "The default login can't be removed; make another login the default first."
-  if (usedBySpaces.length > 0) return `The login is used by ${usedBySpaces.join(', ')}; give those spaces another login first.`
+/** A space as the logins see it. */
+export interface LoginSpace {
+  id: string
+  name: string
+  /** The login it names; null = the default. */
+  named: string | null
+  /** Its agent runs in a runtime of its own, which keeps its own folders. */
+  ownRuntime: boolean
+}
+
+/** The spaces that run on a login: those naming it, and those naming none while it is the default. */
+export function spacesOn<S extends Pick<LoginSpace, 'named' | 'ownRuntime'>>(id: string, defaultId: string, spaces: S[]): S[] {
+  return spaces.filter((s) => s.named === id || (s.named === null && !s.ownRuntime && defaultId === id))
+}
+
+/**
+ * The spaces to pin on the current default before another login becomes the default: those that name no login
+ * and run on one. They keep the login they run on; a new default is for new spaces, never a switch of account
+ * under a space's running work and its resumable chats.
+ */
+export function spacesToPin<S extends Pick<LoginSpace, 'named' | 'ownRuntime'>>(currentDefault: string, newDefault: string, spaces: S[]): S[] {
+  if (currentDefault === newDefault) return []
+  return spaces.filter((s) => s.named === null && !s.ownRuntime)
+}
+
+export type RemovalProblemCode = 'HOME_LOGIN' | 'LOGIN_IS_DEFAULT' | 'LOGIN_IN_USE'
+
+/** Why a login can't be removed, or null when it can; `usedBySpaces` are the names of the spaces on it. */
+export function removalProblem(id: string, defaultId: string, usedBySpaces: string[]): { code: RemovalProblemCode; message: string } | null {
+  if (id === HOME_LOGIN_ID) return { code: 'HOME_LOGIN', message: "The home login can't be removed." }
+  if (id === defaultId) return { code: 'LOGIN_IS_DEFAULT', message: "The default login can't be removed; make another login the default first." }
+  if (usedBySpaces.length > 0) return { code: 'LOGIN_IN_USE', message: `The login is used by ${usedBySpaces.join(', ')}; give those spaces another login first.` }
   return null
 }
 

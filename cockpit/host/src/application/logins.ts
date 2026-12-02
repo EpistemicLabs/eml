@@ -1,5 +1,7 @@
 import type { AgentProvider, ProviderId } from '../domain/agent-provider.js'
-import { HOME_LOGIN_ID, loginIdFor, removalProblem, validLoginLabel, type LoginAccount, type SessionLogin } from '../domain/login.js'
+import { HOME_LOGIN_ID, loginIdFor, removalProblem, spacesOn, spacesToPin, validLoginLabel, type LoginAccount, type LoginSpace, type RemovalProblemCode, type SessionLogin } from '../domain/login.js'
+
+export type { LoginSpace } from '../domain/login.js'
 
 /**
  * Settings › Logins (domain/login.ts): the logins of the home, which space
@@ -34,16 +36,6 @@ export interface LoginFolders {
   remove(id: string): void
 }
 
-/** A space as the logins see it. */
-export interface LoginSpace {
-  id: string
-  name: string
-  /** The login it names; null = the default. */
-  named: string | null
-  /** Its agent runs in a runtime of its own (agent-runtime.ts), which keeps its own folders. */
-  ownRuntime: boolean
-}
-
 export interface LoginSpaces {
   list(): Promise<LoginSpace[]>
   /** Stores the login a space names and gives it to the space: its next sessions run on it, running ones keep theirs. */
@@ -52,7 +44,7 @@ export interface LoginSpaces {
   relabel(login: SessionLogin): void
 }
 
-export type LoginErrorCode = 'INVALID_LABEL' | 'NO_SUCH_LOGIN' | 'NO_SUCH_SPACE' | 'OWN_RUNTIME' | 'HOME_LOGIN' | 'LOGIN_IS_DEFAULT' | 'LOGIN_IN_USE'
+export type LoginErrorCode = 'INVALID_LABEL' | 'NO_SUCH_LOGIN' | 'NO_SUCH_SPACE' | 'OWN_RUNTIME' | RemovalProblemCode
 
 export class LoginError extends Error {
   constructor(readonly code: LoginErrorCode, message: string) {
@@ -89,11 +81,6 @@ export interface LoginsDeps {
 }
 
 const recordsOf = (book: LoginBook): LoginRecord[] => [{ id: HOME_LOGIN_ID, label: book.homeLabel }, ...book.added]
-
-/** The spaces that run on a login: those naming it, and those naming none while it is the default. */
-function spacesOn(id: string, defaultId: string, spaces: LoginSpace[]): LoginSpace[] {
-  return spaces.filter((s) => s.named === id || (s.named === null && !s.ownRuntime && defaultId === id))
-}
 
 export function createLogins(deps: LoginsDeps): Logins {
   const sessionLogin = (record: LoginRecord): SessionLogin => ({ id: record.id, label: record.label, configDirs: deps.folders.configDirs(record.id) })
@@ -185,12 +172,8 @@ export function createLogins(deps: LoginsDeps): Logins {
       const book = await deps.repository.read()
       find(book, id)
       if (book.defaultId !== id) {
-        // A space that named no login keeps the one it runs on: a new default is for new spaces, never a
-        // switch of account under a space's running work and its resumable chats.
         const before = sessionLogin(find(book, book.defaultId))
-        for (const space of await deps.spaces.list()) {
-          if (space.named === null && !space.ownRuntime) await deps.spaces.assign(space.id, before)
-        }
+        for (const space of spacesToPin(book.defaultId, id, await deps.spaces.list())) await deps.spaces.assign(space.id, before)
         await deps.repository.update((current) => ({ ...current, defaultId: id }))
       }
       return viewOf(id)
@@ -201,7 +184,7 @@ export function createLogins(deps: LoginsDeps): Logins {
       const record = find(book, id)
       const using = spacesOn(id, book.defaultId, await deps.spaces.list())
       const problem = removalProblem(id, book.defaultId, using.map((s) => s.name))
-      if (problem) throw new LoginError(id === HOME_LOGIN_ID ? 'HOME_LOGIN' : id === book.defaultId ? 'LOGIN_IS_DEFAULT' : 'LOGIN_IN_USE', problem)
+      if (problem) throw new LoginError(problem.code, problem.message)
       await deps.repository.update((current) => ({ ...current, added: current.added.filter((r) => r.id !== id) }))
       deps.folders.remove(id)
       for (const provider of deps.providers()) provider.auth.invalidate(sessionLogin(record))

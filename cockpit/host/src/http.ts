@@ -44,7 +44,7 @@ import {
 import { brainProjectOf, moveProject, planProjectMove } from './project-move.js'
 import { BrainRenameError, type BrainProject } from './brain-projects.js'
 import { HOOK_SESSION_HEADER, HOOK_TOKEN_HEADER, sessionMessaging, type AgentProvider, type LoginTarget } from './domain/agent-provider.js'
-import { HOME_LOGIN_ID, type SessionLogin } from './domain/login.js'
+import { HOME_LOGIN_ID, offeredOn, type SessionLogin } from './domain/login.js'
 import { LoginError, type Logins } from './application/logins.js'
 import type { ProviderRegistry } from './infrastructure/providers/registry.js'
 import type { ReportedModels } from './reported-models.js'
@@ -251,6 +251,11 @@ async function loginTarget(deps: HostDeps, url: URL, space: BrainSpace): Promise
   return login ? { login } : null
 }
 
+/** Whether an agent is offered, and may start, in a space (domain/login.ts offeredOn): signed in on its login, or its own runtime. */
+async function offeredIn(space: BrainSpace, provider: AgentProvider): Promise<boolean> {
+  return offeredOn(space, await provider.auth.signedIn(space.login).catch(() => false))
+}
+
 const NO_SUCH_LOGIN = { error: { code: 'NO_SUCH_LOGIN', message: 'There is no such login.' } }
 // Claude Code's setup-token is kept with the home login only (providers/claude/login.ts).
 const HOME_TOKEN_ONLY = { error: { code: 'HOME_LOGIN_ONLY', message: 'A setup token is kept with the home login only; sign in to this login instead.' } }
@@ -327,10 +332,10 @@ async function handleSessionActions(req: http.IncomingMessage, res: http.ServerR
     const provider = body.provider === undefined || body.provider === null ? null : deps.providers.get(typeof body.provider === 'string' ? body.provider : '')
     if (provider === undefined) { json(res, 400, { error: { code: 'INVALID', message: 'This cockpit has no such agent' } }); return true }
     if (provider && !provider.capabilities.chat.supported) { json(res, 409, { error: { code: 'NOT_STARTED', message: provider.capabilities.chat.reason } }); return true }
-    // Never on another login's sign-in: an agent not signed in on the space's login does not start there.
+    // Never on another login's sign-in (domain/login.ts offeredOn).
     const space = deps.spaces.resolve(typeof body.spaceId === 'string' ? body.spaceId : null)
     const agent = provider ?? deps.providers.default()
-    if (!space.runtime && !(await agent.auth.signedIn(space.login).catch(() => false))) {
+    if (!(await offeredIn(space, agent))) {
       json(res, 409, { error: { code: 'NOT_SIGNED_IN', message: `${agent.label} is not signed in on ${space.login.label}. Sign in under Settings › Logins.` } })
       return true
     }
@@ -1318,11 +1323,10 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     // sessions start with, each one's cockpit-owned runtime (version, background
     // updates, check now, roll back) and its own settings.
     // The launchers' agent picker: the models each chat-capable agent offers a new chat (application/chat-models.ts).
-    // An agent not signed in on the space's login is not offered there: it never falls back to another login's
-    // sign-in. A runtime of its own keeps its sign-ins apart from the logins.
+    // Only the agents offered in the space (domain/login.ts offeredOn).
     if (resource === 'providers' && id === 'models' && !parts[3] && method === 'GET') {
-      const signedIn = await Promise.all(deps.providers.all().map((p) => (space.runtime ? true : p.auth.signedIn(space.login).catch(() => false))))
-      const offered = deps.providers.all().filter((_, i) => signedIn[i])
+      const isOffered = await Promise.all(deps.providers.all().map((p) => offeredIn(space, p)))
+      const offered = deps.providers.all().filter((_, i) => isOffered[i])
       json(res, 200, { providers: await chatModels({ providers: offered, reported: (provider) => deps.reportedModels?.read(provider) ?? [] }) })
       return true
     }

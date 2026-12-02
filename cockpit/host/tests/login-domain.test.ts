@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { HOME_LOGIN_ID, LOGIN_ID, LOGIN_LABEL_MAX, folderFor, loginIdFor, removalProblem, resolveSpaceLogin, resumeProblem, validLoginLabel, type SessionLogin } from '../src/domain/login.js'
+import { HOME_LOGIN_ID, LOGIN_ID, LOGIN_LABEL_MAX, folderFor, loginIdFor, offeredOn, removalProblem, resolveSpaceLogin, resumeProblem, spacesOn, spacesToPin, startedOn, validLoginLabel, type SessionLogin } from '../src/domain/login.js'
 
 const login = (id: string): SessionLogin => ({ id, label: id, configDirs: { claude: `/${id}/claude`, codex: `/${id}/codex`, qwen: `/${id}/qwen` } })
 const home = login(HOME_LOGIN_ID)
@@ -39,11 +39,39 @@ describe('logins', () => {
     expect(resolveSpaceLogin(undefined, [home], 'gone')).toHaveProperty('problem')
   })
 
-  it("refuses to remove the home login, the default and a login spaces use", () => {
-    expect(removalProblem(HOME_LOGIN_ID, 'work', [])).toMatch(/home login/)
-    expect(removalProblem('work', 'work', [])).toMatch(/default/)
-    expect(removalProblem('work', HOME_LOGIN_ID, ['Shop', 'Team'])).toMatch(/Shop, Team/)
+  it("refuses to remove the home login, the default and a login spaces use, each with its code", () => {
+    expect(removalProblem(HOME_LOGIN_ID, 'work', [])).toEqual({ code: 'HOME_LOGIN', message: "The home login can't be removed." })
+    expect(removalProblem('work', 'work', [])).toEqual({ code: 'LOGIN_IS_DEFAULT', message: expect.stringMatching(/default/) })
+    expect(removalProblem('work', HOME_LOGIN_ID, ['Shop', 'Team'])).toEqual({ code: 'LOGIN_IN_USE', message: expect.stringMatching(/Shop, Team/) })
     expect(removalProblem('work', HOME_LOGIN_ID, [])).toBeNull()
+  })
+
+  const space = (id: string, named: string | null, ownRuntime = false) => ({ id, name: id, named, ownRuntime })
+  const spaces = [space('a', 'work'), space('b', null), space('c', null, true), space('d', HOME_LOGIN_ID)]
+
+  it('counts on a login the spaces naming it, and those naming none while it is the default, never an own runtime', () => {
+    expect(spacesOn('work', HOME_LOGIN_ID, spaces).map((s) => s.id)).toEqual(['a'])
+    expect(spacesOn(HOME_LOGIN_ID, HOME_LOGIN_ID, spaces).map((s) => s.id)).toEqual(['b', 'd'])
+    expect(spacesOn('work', 'work', spaces).map((s) => s.id)).toEqual(['a', 'b'])
+    expect(spacesOn('spare', HOME_LOGIN_ID, spaces)).toEqual([])
+  })
+
+  it('pins the spaces that name no login on the current default before the default changes, and none when it stays', () => {
+    expect(spacesToPin(HOME_LOGIN_ID, 'work', spaces).map((s) => s.id)).toEqual(['b'])
+    expect(spacesToPin('work', 'work', spaces)).toEqual([])
+  })
+
+  it('offers an agent in a space only when it is signed in on its login, or the space has its own runtime', () => {
+    expect(offeredOn({ runtime: null }, true)).toBe(true)
+    expect(offeredOn({ runtime: null }, false)).toBe(false)
+    expect(offeredOn({}, false)).toBe(false)
+    expect(offeredOn({ runtime: { configDirs: {} } }, false)).toBe(true)
+  })
+
+  it('takes a session without a recorded login as started on the home login', () => {
+    expect(startedOn(undefined)).toBe(HOME_LOGIN_ID)
+    expect(startedOn(null)).toBe(HOME_LOGIN_ID)
+    expect(startedOn('work')).toBe('work')
   })
 
   it('resumes a session on the login it started on only; one from before logins started on the home login', () => {
