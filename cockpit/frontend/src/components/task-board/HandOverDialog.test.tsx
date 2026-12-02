@@ -10,7 +10,7 @@ import { HandOverDialog } from './HandOverDialog';
 const NOW = Date.parse('2026-11-25T10:00:00Z');
 const task = (patch: Partial<BoardTask> = {}): BoardTask => ({
   id: 't', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'fix-sync', status: 'active', parentId: null, updatedAt: null,
-  turn: 'needs_you', group: 'own', coverage: { ok: false, group: 'mine' }, urgency: 0, important: false, sessionIds: [], working: false, nextRunAt: null, hasSchedule: false, owner: 'lasse', goal: 'Orders sync', ...patch,
+  turn: 'needs_you', group: 'own', coverage: { ok: false, group: 'mine' }, urgency: 0, important: false, sessionIds: [], working: false, nextRunAt: null, hasSchedule: false, owner: 'lara', goal: 'Orders sync', ...patch,
 });
 const open = (t: BoardTask, mode: 'now' | 'together' = 'now') => {
   const onSubmit = vi.fn();

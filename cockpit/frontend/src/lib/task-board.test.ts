@@ -8,7 +8,7 @@ const NOW = new Date(2026, 10, 19, 10, 35).getTime(); // Thu 19 Nov 2026, 10:35 
 const local = (d: number, h: number, m = 0) => new Date(2026, 10, d, h, m).toISOString();
 const task = (patch: Partial<BoardTask> = {}): BoardTask => ({
   id: 't', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'acme-cancellation-rescue', status: 'active', parentId: null, updatedAt: local(19, 9),
-  turn: 'needs_you', group: 'own', coverage: { ok: false, group: 'mine' }, urgency: 0, important: false, sessionIds: [], working: false, nextRunAt: null, hasSchedule: false, owner: 'lasse', ...patch,
+  turn: 'needs_you', group: 'own', coverage: { ok: false, group: 'mine' }, urgency: 0, important: false, sessionIds: [], working: false, nextRunAt: null, hasSchedule: false, owner: 'lara', ...patch,
 });
 
 describe('times', () => {
@@ -65,11 +65,11 @@ describe('times', () => {
 
 describe('what a card says', () => {
   it('says what someone outside has to do instead of naming the owner who keeps an eye on it', () => {
-    const outside = { who: 'lasse', kind: 'outside', why: 'Waiting for the supplier: API access, key, filters' };
+    const outside = { who: 'lara', kind: 'outside', why: 'Waiting for the supplier: API access, key, filters' };
     const scheduled = task({ turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', nextRunAt: local(23, 9), waitingOn: outside, coverage: { ok: true, how: 'checks_back', at: local(23, 9) } });
     expect(cardLine(scheduled, NOW)).toBe('Waiting for the supplier: API access, key, filters; Atlas checks again Mon 09:00.');
     expect(coverageText(scheduled, NOW)).toBe('Waiting for the supplier: API access, key, filters · Atlas checks Mon 09:00');
-    const waiting = task({ turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'lasse', kind: 'outside', why: 'The accountant has not filed the VAT return yet.' }, coverage: { ok: false, group: 'nofollow' } });
+    const waiting = task({ turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'lara', kind: 'outside', why: 'The accountant has not filed the VAT return yet.' }, coverage: { ok: false, group: 'nofollow' } });
     expect(cardLine(waiting, NOW)).toBe('The accountant has not filed the VAT return yet.');
     expect(coverageText(waiting, NOW)).toBe('The accountant has not filed the VAT return yet · nobody checks back');
     const customer = task({ turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'kim', kind: 'outside', why: 'reply to the offer' }, coverage: { ok: false, group: 'nofollow' } });
@@ -77,14 +77,14 @@ describe('what a card says', () => {
   });
 
   it('names the event that put it in its column', () => {
-    const asked = task({ group: 'asked', waitingOn: { who: 'lasse', kind: 'question', why: 'Count the 07.11. booking?', since: local(19, 10, 27) }, delegate: 'atlas' });
+    const asked = task({ group: 'asked', waitingOn: { who: 'lara', kind: 'question', why: 'Count the 07.11. booking?', since: local(19, 10, 27) }, delegate: 'atlas' });
     expect(cardLine(asked, NOW)).toBe('Count the 07.11. booking?');
     expect(cardTime(asked, NOW)).toEqual({ label: 'asked 10:27', future: false });
     const scheduled = task({ turn: 'agent_scheduled', group: 'at_time', delegate: 'atlas', nextRunAt: local(23, 9) });
     expect(cardLine(scheduled, NOW)).toBe('Atlas starts Mon 09:00.');
     expect(cardTime(scheduled, NOW)).toEqual({ label: 'next Mon 09:00', future: true });
     expect(cardLine(task({ turn: 'needs_you', group: 'nobody', reason: 'no_checkpoint', delegate: 'atlas' }), NOW)).toBe('Delegated without a checkpoint, so nothing will start it.');
-    expect(cardLine(task({ turn: 'review', group: undefined, waitingOn: { who: 'lasse', why: 'Review: draft written' } }), NOW)).toBe('draft written');
+    expect(cardLine(task({ turn: 'review', group: undefined, waitingOn: { who: 'lara', why: 'Review: draft written' } }), NOW)).toBe('draft written');
     expect(cardLine(task({ pending: { opId: 'o', kind: 'hand_over', undoUntil: '' }, delegate: 'atlas' }), NOW)).toMatch(/^Handed to Atlas/);
     expect(cardLine(task({ turn: 'needs_you', group: 'own', handTo: 'atlas' }), NOW)).toBe('You worked on it with Atlas. Hand it to Atlas to let it go on alone.');
   });
@@ -93,9 +93,9 @@ describe('what a card says', () => {
     const blocked = (runner: BoardTask['runner'], patch: Partial<BoardTask> = {}) => task({ turn: 'agent_scheduled', group: 'blocked', delegate: 'atlas', runner, ...patch });
     const dep = (step: NonNullable<Extract<NonNullable<BoardTask['runner']>, { kind: 'depends' }>['step']>, more = 0) =>
       ({ kind: 'depends' as const, stepId: 'pr', title: 'open-the-pr', status: 'active', more, step });
-    expect(cardLine(blocked(dep({ turn: 'review', waitingOn: { who: 'lasse', kind: 'review', why: 'Review: PR #252 is open against alpha' } })), NOW)).toBe('Waits for your review of PR #252.');
-    expect(cardLine(blocked(dep({ turn: 'review', waitingOn: { who: 'lasse', kind: 'review', why: 'Review: copy done' } })), NOW)).toBe('Waits for your review of “Open the pr”.');
-    expect(cardLine(blocked(dep({ turn: 'needs_you', group: 'asked', waitingOn: { who: 'lasse', kind: 'go' } })), NOW)).toBe('Waits for your go on “Open the pr”.');
+    expect(cardLine(blocked(dep({ turn: 'review', waitingOn: { who: 'lara', kind: 'review', why: 'Review: PR #252 is open against alpha' } })), NOW)).toBe('Waits for your review of PR #252.');
+    expect(cardLine(blocked(dep({ turn: 'review', waitingOn: { who: 'lara', kind: 'review', why: 'Review: copy done' } })), NOW)).toBe('Waits for your review of “Open the pr”.');
+    expect(cardLine(blocked(dep({ turn: 'needs_you', group: 'asked', waitingOn: { who: 'lara', kind: 'go' } })), NOW)).toBe('Waits for your go on “Open the pr”.');
     expect(cardLine(blocked(dep({ turn: 'agent_working', delegate: 'motti' }, 2)), NOW)).toBe('Waits for “Open the pr”, which Motti is working on (and 2 more steps).');
     expect(cardLine(blocked(dep({ turn: 'waiting_on_others', waitingOn: { who: 'kim@acme' } })), NOW)).toBe('Waits for “Open the pr”, which waits on kim@acme.');
     expect(cardLine(blocked({ kind: 'cap', running: 5, max: 5, standalone: true }), NOW)).toBe('Waits for a free slot: 5 of 5 delegated tasks run.');
@@ -138,7 +138,7 @@ describe('what a card says', () => {
     // What needs the person, is in review, worked on, parked or closed says only that.
     for (const over of [
       { turn: 'agent_working' }, { turn: 'review' }, { turn: 'done', status: 'resolved' }, { turn: 'parked', coverage: { ok: true, how: 'parked' } },
-      { turn: 'needs_you', group: 'asked', waitingOn: { who: 'lasse', kind: 'question', why: 'Which one?' } }, { turn: 'needs_you', group: 'nobody', reason: 'no_owner' },
+      { turn: 'needs_you', group: 'asked', waitingOn: { who: 'lara', kind: 'question', why: 'Which one?' } }, { turn: 'needs_you', group: 'nobody', reason: 'no_owner' },
     ]) for (const text of says(over)) expect(text).not.toContain('free place');
     // The reason wins over a status line, as a question or a stop does.
     expect(statusOrTurn(blocked({ kind: 'busy' }, { statusLine: { now: 'Planned.' } as BoardTask['statusLine'] }), NOW)).toBe('A session is open on it, so the runner leaves it to that session.');
@@ -169,7 +169,7 @@ describe('what a card says', () => {
 describe('Now', () => {
   it('sorts the board by turn, with groups inside Needs you and Agent scheduled', () => {
     const cols = columns([
-      task({ id: 'a', group: 'asked', waitingOn: { who: 'lasse', since: local(19, 10) } }),
+      task({ id: 'a', group: 'asked', waitingOn: { who: 'lara', since: local(19, 10) } }),
       task({ id: 'b', group: 'own' }),
       task({ id: 'c', turn: 'agent_scheduled', group: 'runner' }),
     ]);
@@ -195,7 +195,7 @@ describe('Plan', () => {
 
   it('shows the viewer\'s and unowned tasks unless Everyone, and groups by project with steps under their parent', () => {
     const tasks = [task({ id: 'p', urgency: 10 }), task({ id: 's', parentId: 'p', urgency: 99 }), task({ id: 'x', owner: 'dominik', project: 'eml-code' })];
-    expect(tasks.filter((t) => visibleInPlan(t, 'lasse', { everyone: false, spaceId: null })).map((t) => t.id)).toEqual(['p', 's']);
+    expect(tasks.filter((t) => visibleInPlan(t, 'lara', { everyone: false, spaceId: null })).map((t) => t.id)).toEqual(['p', 's']);
     const rows = projectRows(tasks, [{ spaceId: 'main', id: 'acme', name: 'Acme', goal: null }]);
     expect(rows[0]).toMatchObject({ name: 'Acme', open: 2 });
     expect(rows[0].tasks.map((r) => [r.task.id, r.step])).toEqual([['p', false], ['s', true]]);
@@ -204,7 +204,7 @@ describe('Plan', () => {
 
   it('filters by owner and space for Now too, closed tasks included, and drops a space that is gone', () => {
     const tasks = [task({ id: 'mine' }), task({ id: 'free', owner: undefined }), task({ id: 'other', owner: 'dominik' }), task({ id: 'ebisu', spaceId: 'ebisu' }), task({ id: 'done', status: 'resolved', turn: 'done' })];
-    const ids = (f: { everyone: boolean; spaceId: string | null }) => tasks.filter((t) => inFilter(t, 'lasse', f)).map((t) => t.id);
+    const ids = (f: { everyone: boolean; spaceId: string | null }) => tasks.filter((t) => inFilter(t, 'lara', f)).map((t) => t.id);
     expect(ids({ everyone: false, spaceId: null })).toEqual(['mine', 'free', 'ebisu', 'done']);
     expect(ids({ everyone: true, spaceId: 'ebisu' })).toEqual(['ebisu']);
     const spaces = [{ id: 'main', name: 'Main', agents: [] }];
@@ -271,16 +271,16 @@ describe('continueMode', () => {
   const at = (ms: number) => new Date(ms).toISOString();
 
   it('reopens within 7 days, makes a follow-up the main way after, and only a follow-up for a blocked task', () => {
-    expect(continueMode({ owner: 'lasse', closedAt: at(NOW - DAY_MS) }, 'lasse', NOW)).toEqual({ primary: 'reopen', reopen: true });
-    expect(continueMode({ owner: 'lasse', closedAt: null }, 'lasse', NOW)).toEqual({ primary: 'reopen', reopen: true });
-    expect(continueMode({ owner: 'lasse', closedAt: at(NOW - (REOPEN_DAYS * DAY_MS + 1)) }, 'lasse', NOW)).toMatchObject({ primary: 'follow_up', reopen: true });
-    expect(continueMode({ owner: 'lasse', closedAt: at(NOW - DAY_MS), blocked: 'superseded' }, 'lasse', NOW)).toMatchObject({ primary: 'follow_up', reopen: false });
-    expect(continueMode({ owner: 'lasse', closedAt: at(NOW - DAY_MS), blocked: 'parent_closed' }, 'lasse', NOW)).toMatchObject({ primary: 'follow_up', reopen: false });
+    expect(continueMode({ owner: 'lara', closedAt: at(NOW - DAY_MS) }, 'lara', NOW)).toEqual({ primary: 'reopen', reopen: true });
+    expect(continueMode({ owner: 'lara', closedAt: null }, 'lara', NOW)).toEqual({ primary: 'reopen', reopen: true });
+    expect(continueMode({ owner: 'lara', closedAt: at(NOW - (REOPEN_DAYS * DAY_MS + 1)) }, 'lara', NOW)).toMatchObject({ primary: 'follow_up', reopen: true });
+    expect(continueMode({ owner: 'lara', closedAt: at(NOW - DAY_MS), blocked: 'superseded' }, 'lara', NOW)).toMatchObject({ primary: 'follow_up', reopen: false });
+    expect(continueMode({ owner: 'lara', closedAt: at(NOW - DAY_MS), blocked: 'parent_closed' }, 'lara', NOW)).toMatchObject({ primary: 'follow_up', reopen: false });
   });
 
   it('offers neither on someone else\'s task', () => {
-    expect(continueMode({ owner: 'dominik', closedAt: at(NOW) }, 'lasse', NOW)).toBeNull();
-    expect(continueMode({ closedAt: at(NOW) }, 'lasse', NOW)).toEqual({ primary: 'reopen', reopen: true });
+    expect(continueMode({ owner: 'dominik', closedAt: at(NOW) }, 'lara', NOW)).toBeNull();
+    expect(continueMode({ closedAt: at(NOW) }, 'lara', NOW)).toEqual({ primary: 'reopen', reopen: true });
   });
 });
 
@@ -368,12 +368,12 @@ describe('a task whose schedule is still on', () => {
 });
 
 describe('the task panel logic (v0.23)', () => {
-  const run = (state: 'running' | 'idle' | 'stale') => ({ id: 's1', member: 'lasse', agent: 'atlas', state, lastActivityAt: new Date(NOW - 60_000).toISOString(), here: true });
+  const run = (state: 'running' | 'idle' | 'stale') => ({ id: 's1', member: 'lara', agent: 'atlas', state, lastActivityAt: new Date(NOW - 60_000).toISOString(), here: true });
 
   it('names a session by what it needs: the task waits on it, put away, silent, working, idle', () => {
-    const asked = task({ waitingOn: { who: 'lasse', kind: 'question', session_id: 's1' } });
+    const asked = task({ waitingOn: { who: 'lara', kind: 'question', session_id: 's1' } });
     expect(sessionState(asked, 's1', false, run('running'))).toBe('needs input');
-    expect(sessionState(task({ waitingOn: { who: 'lasse', kind: 'review', session_id: 's1' } }), 's1', false, undefined)).toBe('review');
+    expect(sessionState(task({ waitingOn: { who: 'lara', kind: 'review', session_id: 's1' } }), 's1', false, undefined)).toBe('review');
     expect(sessionState(task(), 's1', true, run('running'))).toBe('done');
     expect(sessionState(task(), 's1', false, run('stale'))).toBe('silent');
     expect(sessionState(task(), 's1', false, run('running'))).toBe('working');
@@ -381,9 +381,9 @@ describe('the task panel logic (v0.23)', () => {
   });
 
   it('says whose move it is in one line', () => {
-    expect(waitingLine(task({ delegate: 'atlas', waitingOn: { who: 'lasse', kind: 'question', why: 'A? · B?' } }), 'lasse')).toBe('You · 2 questions from Atlas');
-    expect(waitingLine(task({ waitingOn: { who: 'kim', kind: 'outside', why: 'reply to the offer' } }), 'lasse')).toBe('kim · reply to the offer');
-    expect(waitingLine(task({ waitingOn: { who: 'lasse', kind: 'outside', why: 'Waiting for the supplier' } }), 'lasse')).toBe('Outside · Waiting for the supplier');
+    expect(waitingLine(task({ delegate: 'atlas', waitingOn: { who: 'lara', kind: 'question', why: 'A? · B?' } }), 'lara')).toBe('You · 2 questions from Atlas');
+    expect(waitingLine(task({ waitingOn: { who: 'kim', kind: 'outside', why: 'reply to the offer' } }), 'lara')).toBe('kim · reply to the offer');
+    expect(waitingLine(task({ waitingOn: { who: 'lara', kind: 'outside', why: 'Waiting for the supplier' } }), 'lara')).toBe('Outside · Waiting for the supplier');
   });
 
   it('names the mode: with you, or the agent works alone', () => {
@@ -405,7 +405,7 @@ describe('the task panel logic (v0.23)', () => {
 describe('a delegated task whose session is open but idle', () => {
   it('says the session waits and times the card by its last activity', () => {
     const at = new Date(NOW - 45 * 60_000).toISOString();
-    const idle = task({ turn: 'needs_you', group: 'nobody', reason: 'idle', delegate: 'atlas', runs: [{ id: 's1', member: 'lasse', agent: 'atlas', state: 'idle' as const, lastActivityAt: at, here: true }] });
+    const idle = task({ turn: 'needs_you', group: 'nobody', reason: 'idle', delegate: 'atlas', runs: [{ id: 's1', member: 'lara', agent: 'atlas', state: 'idle' as const, lastActivityAt: at, here: true }] });
     expect(cardLine(idle, NOW)).toBe('Its session is open but idle: nothing asked, nothing scheduled. Write to it or close the task.');
     expect(cardTime(idle, NOW)?.label).toBe(`idle since ${when(at, NOW)}`);
     expect(hueOf(idle)).toBe('stopped');
@@ -414,7 +414,7 @@ describe('a delegated task whose session is open but idle', () => {
 
 describe('an earlier session in one line', () => {
   it('says the agent, when, how it ended and its result line', () => {
-    const run = { id: 'r', member: 'lasse', agent: 'atlas', startedAt: new Date(NOW - DAY_MS).toISOString(), endedAt: null, endReason: 'finished', result: '4 mails need you', here: true };
+    const run = { id: 'r', member: 'lara', agent: 'atlas', startedAt: new Date(NOW - DAY_MS).toISOString(), endedAt: null, endReason: 'finished', result: '4 mails need you', here: true };
     expect(earlierRunLine(run, NOW)).toBe(`Atlas · ${when(run.startedAt, NOW)} · finished · 4 mails need you`);
     expect(earlierRunLine({ ...run, endReason: 'crashed', result: null }, NOW)).toBe(`Atlas · ${when(run.startedAt, NOW)} · stopped with the cockpit`);
   });
@@ -439,7 +439,7 @@ describe('taskSessionsKey', () => {
     const a = task({ id: 'a', title: 'fix-stock', status: 'active' });
     const key = taskSessionsKey({ tasks: [a] });
     expect(taskSessionsKey({ tasks: [{ ...a, status: 'resolved' }] })).not.toBe(key);
-    const waiting = { ...a, waitingOn: { who: 'lasse', kind: 'question' as const, why: 'Which one?', since: '2026-11-25T10:00:00Z', session_id: 's1' } };
+    const waiting = { ...a, waitingOn: { who: 'lara', kind: 'question' as const, why: 'Which one?', since: '2026-11-25T10:00:00Z', session_id: 's1' } };
     expect(taskSessionsKey({ tasks: [waiting] })).not.toBe(key);
     expect(taskSessionsKey({ tasks: [{ ...waiting, waitingOn: { ...waiting.waitingOn, why: 'Reworded' } }] })).toBe(taskSessionsKey({ tasks: [waiting] }));
   });
@@ -696,14 +696,14 @@ describe('waiting on its steps', () => {
 });
 
 it('a session whose review is held back is not a review on its tab', () => {
-  const waitingOn = { who: 'lasse', kind: 'review', session_id: 's1' };
+  const waitingOn = { who: 'lara', kind: 'review', session_id: 's1' };
   expect(sessionState(task({ waitingOn, heldReview: true }), 's1', false, undefined)).toBe('idle');
   expect(sessionState(task({ waitingOn }), 's1', false, undefined)).toBe('review');
 });
 
 describe('the panel\'s bar (panelBar)', () => {
   const item = (patch: object) => ({ item: { key: 'task:t@x', kind: 'question' as const, space: 'main', title: 't', text: '', since: '', taskId: 't', waitId: 'w', ...patch }, parked: false });
-  const bar = (patch: Partial<BoardTask>, own: ReturnType<typeof item> | null, facts: Parameters<typeof panelBar>[4] = {}) => panelBar(task(patch), own, 'lasse', NOW, facts);
+  const bar = (patch: Partial<BoardTask>, own: ReturnType<typeof item> | null, facts: Parameters<typeof panelBar>[4] = {}) => panelBar(task(patch), own, 'lara', NOW, facts);
   const offers = (b: ReturnType<typeof bar>) => [b.label || null, b.decide, b.gotIt, b.later, b.noDate];
   it('has at most one main button by kind, Got it and Later where they mean something', () => {
     expect(offers(bar({}, item({ kind: 'question' })))).toEqual([null, true, true, true, true]);

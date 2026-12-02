@@ -280,7 +280,7 @@ describe('toolTitle', () => {
 })
 
 describe('the end_turn tool\'s answer', () => {
-  const ctx = { owner: 'lasse', agent: 'atlas', members: ['lasse', 'atlas'] }
+  const ctx = { owner: 'lara', agent: 'atlas', members: ['lara', 'atlas'] }
   const worker = (extra: { missing?: Array<'next' | 'when'>; checkProblem?: string } = {}) => {
     const calls: EndTurn[] = []
     return { calls, endTurn: async (call: EndTurn) => { calls.push(call); return { derived: deriveTurn(call, ctx), missing: extra.missing ?? [], ...(extra.checkProblem ? { checkProblem: extra.checkProblem } : {}) } } }
@@ -288,7 +288,7 @@ describe('the end_turn tool\'s answer', () => {
 
   it('hands a readable call on, trimmed, and says what was recorded', async () => {
     const w = worker()
-    expect(await endTurnReply(w, { result: ' Draft ready ', questions: ['Send it today?'] })).toEqual({ text: 'Recorded: question for lasse. Now write your reply as visible text.', refused: false })
+    expect(await endTurnReply(w, { result: ' Draft ready ', questions: ['Send it today?'] })).toEqual({ text: 'Recorded: question for lara. Now write your reply as visible text.', refused: false })
     expect(w.calls).toEqual([{ result: 'Draft ready', questions: ['Send it today?'] }])
   })
 

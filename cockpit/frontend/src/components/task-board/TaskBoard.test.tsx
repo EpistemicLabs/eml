@@ -29,14 +29,14 @@ const DAY = 24 * 60 * 60_000;
 const iso = (minutesAgo: number) => new Date(NOW.getTime() - minutesAgo * 60_000).toISOString();
 const task = (patch: Partial<BoardTask>): BoardTask => ({
   id: 't', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'task', status: 'active', parentId: null, updatedAt: iso(30),
-  turn: 'needs_you', group: 'own', coverage: { ok: false, group: 'mine' }, urgency: 0, important: false, sessionIds: [], working: false, nextRunAt: null, hasSchedule: false, owner: 'lasse', ...patch,
+  turn: 'needs_you', group: 'own', coverage: { ok: false, group: 'mine' }, urgency: 0, important: false, sessionIds: [], working: false, nextRunAt: null, hasSchedule: false, owner: 'lara', ...patch,
 });
 const board = (): Board => ({
-  at: NOW.toISOString(), viewer: 'lasse',
+  at: NOW.toISOString(), viewer: 'lara',
   spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }, { id: 'ebisu', name: 'Ebisu', agents: [] }],
   projects: [{ spaceId: 'main', id: 'acme', name: 'Acme', goal: null }],
   tasks: [
-    task({ id: 'asked', title: 'acme-cancellation-rescue', group: 'asked', delegate: 'atlas', goal: 'Acme stays', waitingOn: { who: 'lasse', kind: 'question', why: 'One last check on Thursday?', since: iso(5) } }),
+    task({ id: 'asked', title: 'acme-cancellation-rescue', group: 'asked', delegate: 'atlas', goal: 'Acme stays', waitingOn: { who: 'lara', kind: 'question', why: 'One last check on Thursday?', since: iso(5) } }),
     task({ id: 'mine', title: 'demo-meeting-prep' }),
     task({ id: 'running', title: 'kit-v4-rollout', turn: 'agent_working', group: undefined, delegate: 'atlas', working: true }),
     task({ id: 'theirs', title: 'dominik-release-notes', owner: 'dominik' }),
