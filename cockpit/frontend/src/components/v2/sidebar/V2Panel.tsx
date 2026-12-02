@@ -70,7 +70,7 @@ function Header({ pinned, onTogglePinned, onOpenAbout }: { pinned: boolean; onTo
         <span className="text-(--color-v2-faint)">Cockpit</span>
       </button>
       {about?.runMode === 'dev' && (
-        <span className="rounded border border-border px-1 font-code text-caption leading-4 text-(--color-v2-faint)" title={`Development cockpit (${about.version}), not your production cockpit`}>DEV</span>
+        <span className="rounded border border-status-you/40 bg-(--color-v2-you-tint) px-1 font-code text-caption leading-4 font-semibold text-you-ink" title={`Development cockpit (${about.version}), not your production cockpit`}>DEV</span>
       )}
       <span className="flex-1" />
       <button type="button" onClick={onTogglePinned} aria-pressed={pinned}
