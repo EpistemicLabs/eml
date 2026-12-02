@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { CLAUDE_TURN_HOOK_CONFIG, COCKPIT_SKILLS_DIR, CONFIG_DIR, LEGACY_EML_HOOK_CONFIG, MCP_SKILLS_DIR, spaceConfigDir, spaceEmlDir } from '../../../paths.js'
 import { currentVersion } from './runtime.js'
+import { readClaudeJson, writeClaudeJson } from './chrome-default.js'
 import { claudeThemeMigrated, markClaudeThemeMigrated } from './login.js'
 import { HOOK_TOKEN_HEADER } from '../../../domain/agent-provider.js'
 import { readAgentMcpDefinitions, allowedMcpServers, type SpaceRuntime } from '../../../agent-runtime.js'
@@ -56,7 +57,6 @@ export interface IsolationFiles {
   turnHookConfig: string
 }
 
-const claudeJson = (configDir: string) => path.join(configDir, '.claude.json')
 
 /** The cockpit's own Claude Code version (runtime.ts) — never the user's install. */
 export function claudeVersion(): string {
@@ -71,15 +71,6 @@ function readJsonObject(file: string): Record<string, unknown> | null {
   } catch {
     return null
   }
-}
-
-function readClaudeJson(configDir: string): Record<string, unknown> {
-  return readJsonObject(claudeJson(configDir)) ?? {}
-}
-
-function writeClaudeJson(configDir: string, data: Record<string, unknown>): void {
-  fs.writeFileSync(claudeJson(configDir), JSON.stringify(data, null, 2), { mode: 0o600 })
-  fs.chmodSync(claudeJson(configDir), 0o600)
 }
 
 /**
@@ -100,6 +91,8 @@ export function seededClaudeTheme(existing: unknown, migrated: boolean): string 
 
 function seedClaudeJson(configDir: string): void {
   const existing = readClaudeJson(configDir)
+  // A file that cannot be read stays as it is: writing over it would lose the user's choices.
+  if (existing === null) return
   const theme = seededClaudeTheme(existing.theme, claudeThemeMigrated())
   markClaudeThemeMigrated()
   writeClaudeJson(configDir, {
@@ -123,6 +116,7 @@ function seedClaudeJson(configDir: string): void {
  */
 export function ensureProjectTrusted(projectPath: string, configDir: string = CONFIG_DIR): void {
   const existing = readClaudeJson(configDir)
+  if (existing === null) return
   const projects = { ...((existing.projects as Record<string, unknown>) ?? {}) }
   const current = (projects[projectPath] as Record<string, unknown>) ?? {}
   if (current.hasTrustDialogAccepted === true) return

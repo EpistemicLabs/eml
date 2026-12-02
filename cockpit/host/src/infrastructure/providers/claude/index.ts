@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import type {
   AgentProvider, IsolationContext, LaunchRequest, LaunchSpec, ProviderCapabilities, SessionAgentRuntime, SessionRef, SessionSpace, SessionSummary, TurnSignal,
 } from '../../../domain/agent-provider.js'
+import { chromeByDefault } from './chrome-default.js'
 import { claudeLoginStatus, invalidateAccountCache, readPermissionMode, sessionToken } from './login.js'
 import { ensureProjectTrusted, writeIsolationFiles, writeLimitedMcpConfig, type IsolationFiles } from './isolation.js'
 import { CLAUDE_BIN, CLAUDE_BIN_DIR, claudeRuntime } from './runtime.js'
@@ -120,8 +121,9 @@ class ClaudeProvider implements AgentProvider {
     const limitedMcp = profile?.mcpServers || extra
       ? writeLimitedMcpConfig(req.space.files.mcpConfig, req.sessionId, profile?.mcpServers ?? null, extra ?? {})
       : null
-    // A runtime given browser control (the Chrome setting lives in the shared config, not the runtime's), or a lent one.
-    const chrome = (!!runtime?.chrome && !limitedMcp) || req.chrome === true
+    const strict = !!runtime || !!limitedMcp
+    // A strict session: a runtime given browser control, or a lent one. Every other follows the shared config's default.
+    const chrome = strict ? (!!runtime?.chrome && !limitedMcp) || req.chrome === true : chromeByDefault(configDir) || req.chrome === true
     const args = [
       // No --strict-mcp-config: the brain MCP is always injected, and MCPs the
       // user sets up inside the cockpit (claude mcp add -s user, claude.ai
@@ -130,7 +132,7 @@ class ClaudeProvider implements AgentProvider {
       // Both files are the session's space's: its brain, its hooks.
       '--mcp-config', limitedMcp ?? req.space.files.mcpConfig,
       // A space with a runtime of its own, or a tool profile: exactly its mcp.json, whatever else is configured anywhere.
-      ...(runtime || limitedMcp ? ['--strict-mcp-config'] : []),
+      ...(strict ? ['--strict-mcp-config'] : []),
       ...(chrome ? ['--chrome'] : []),
       ...(profile?.deniedTools.length ? ['--disallowedTools', profile.deniedTools.join(',')] : []),
       '--settings', req.space.files.settings, '--setting-sources', 'user,project,local',

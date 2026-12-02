@@ -1,5 +1,4 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createSdkMcpServer, query, getSessionMessages, tool, type CanUseTool, type HookInput, type PermissionMode, type PermissionResult, type Query, type SDKMessage, type SDKUserMessage, type SessionMessage, type SlashCommand } from '@anthropic-ai/claude-agent-sdk'
 import { CONFIG_DIR } from '../../../paths.js'
@@ -118,7 +117,7 @@ export interface ClaudeStartOptions {
   files: { mcpConfig: string; settings: string }
   /** Exactly the servers of `files.mcpConfig`, nothing else the CLI knows of: a space with a runtime of its own, or a limited session. */
   strictMcp: boolean
-  /** Browser control for a strict session: a runtime's own, or Chrome lent to a limited job (index.ts launch decides). */
+  /** Browser control (Claude in Chrome): index.ts launch decides, for a chat as for a terminal. */
   chrome: boolean
   /** Built-in tools this session may not use (its tool profile). */
   deniedTools: string[]
@@ -134,22 +133,6 @@ export function claudeStartOptions({ env, launch, space }: Pick<SessionRuntimeSt
     strictMcp: !!space.runtime || !!launch.limits?.mcpConfig,
     chrome: launch.chrome === true,
     deniedTools: launch.limits?.deniedTools ?? [],
-  }
-}
-
-/**
- * The terminal follows Chrome's "Enabled by default" setting; an SDK session ignores
- * it and needs the flag. An agent keeps to its MCP allowlist, so it gets no browser
- * unless its record gives it one.
- */
-function chromeForChat(start: ClaudeStartOptions): boolean {
-  if (start.strictMcp) return start.chrome
-  try {
-    const configDir = start.env.CLAUDE_CONFIG_DIR ?? CONFIG_DIR
-    const config = JSON.parse(readFileSync(join(configDir, '.claude.json'), 'utf8')) as { claudeInChromeDefaultEnabled?: unknown }
-    return config.claudeInChromeDefaultEnabled === true
-  } catch {
-    return false
   }
 }
 
@@ -651,7 +634,7 @@ class ClaudeSdkRuntime implements SessionRuntime {
           'mcp-config': start.files.mcpConfig,
           // A flag without a value.
           ...(start.strictMcp ? { 'strict-mcp-config': null } : {}),
-          ...(chromeForChat(start) ? { chrome: null } : {}),
+          ...(start.chrome ? { chrome: null } : {}),
           name: request.address,
         },
         ...(request.resume ? { resume: request.conversationId ?? request.sessionId } : { sessionId: request.sessionId }),

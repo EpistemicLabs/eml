@@ -53,6 +53,7 @@ export const api = {
   setLoginMode: (mode: 'login' | 'token') => fetch('/api/agents/login', jsonInit('PATCH', { mode })),
   setPermissionMode: (permissionMode: 'auto' | 'bypassPermissions') =>
     fetch('/api/agents/login', jsonInit('PATCH', { permissionMode })),
+  setClaudeChrome: (chrome: boolean) => fetch('/api/agents/login', jsonInit('PATCH', { chrome })),
   setClaudeLogin: (token: string) => fetch('/api/agents/login', jsonInit('PUT', { token })),
   clearClaudeLogin: () => fetch('/api/agents/login', jsonInit('DELETE')),
 
