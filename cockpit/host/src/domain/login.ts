@@ -60,7 +60,7 @@ export function validLoginLabel(raw: unknown, taken: string[]): { label: string 
 
 /** An id for a new login from its label: lower-case words, unique among the ids given. */
 export function loginIdFor(label: string, taken: string[]): string {
-  const base = label.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'login'
+  const base = label.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'login'
   const stem = base === HOME_LOGIN_ID ? `${base}-2` : base
   if (!taken.includes(stem)) return stem
   for (let n = 2; ; n++) if (!taken.includes(`${stem}-${n}`)) return `${stem}-${n}`
