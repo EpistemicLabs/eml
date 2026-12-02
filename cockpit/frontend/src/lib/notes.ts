@@ -1,7 +1,7 @@
 // Notes (decision cockpit-notes-pane): client for the host's /api/notes routes
 // plus the live sync from the `notes` event. The pane never talks to the brain
 // directly — these routes are the capabilities a notes plugin would declare.
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getActiveSpaceId } from '@/stores/usePaneStore';
 import { ApiError } from './api';
@@ -134,13 +134,6 @@ export function markNoteSeen(id: string): void {
   unseen = new Set(unseen);
   unseen.delete(id);
   emitUnseen();
-}
-
-export function useUnseenNotes(): Set<string> {
-  return useSyncExternalStore(
-    (l) => { unseenListeners.add(l); return () => { unseenListeners.delete(l); }; },
-    () => unseen,
-  );
 }
 
 /** Ids of notes a note pane currently shows — an agent edit there is seen at once. */

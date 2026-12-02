@@ -59,15 +59,3 @@ export function writeSettings(patch: Partial<CockpitSettings>): CockpitSettings 
   return readSettings();
 }
 
-/** Subscribe to settings changes from this tab (custom event) or others (storage). */
-export function subscribeSettings(listener: () => void): () => void {
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === SETTINGS_STORAGE_KEY) listener();
-  };
-  window.addEventListener(SETTINGS_CHANGED_EVENT, listener);
-  window.addEventListener('storage', onStorage);
-  return () => {
-    window.removeEventListener(SETTINGS_CHANGED_EVENT, listener);
-    window.removeEventListener('storage', onStorage);
-  };
-}

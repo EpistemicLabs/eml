@@ -18,10 +18,6 @@ export function extensionOf(file: string): string {
   return dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
 }
 
-export function fileKind(file: string): FileKind | null {
-  return KIND_BY_EXT[extensionOf(file)] ?? null;
-}
-
 const EXT = Object.keys(KIND_BY_EXT).join('|');
 // A path without spaces: absolute, from home (~/), or relative (dir/file.ext, ./file.ext, file.ext).
 // It starts after the text's start, a space or an opening mark, so a URL's path (https://x/a.png)

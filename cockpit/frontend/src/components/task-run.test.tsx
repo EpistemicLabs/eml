@@ -80,11 +80,4 @@ describe('the task run card', () => {
     expect(panes.addWorkerPane).not.toHaveBeenCalled();
   });
 
-  it('falls back to a terminal pane on the desk when the host cannot start it', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })));
-    render(<TaskRunCard engram={engram} projects={projects} />);
-    fireEvent.click(screen.getByText('Advance task'));
-    fireEvent.click(screen.getByText('Start run'));
-    await waitFor(() => expect(panes.addWorkerPane).toHaveBeenCalledWith(expect.objectContaining({ deskId: 'd1', taskId: 't1' })));
-  });
 });

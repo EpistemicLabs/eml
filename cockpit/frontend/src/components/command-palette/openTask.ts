@@ -11,7 +11,7 @@ import { durationMs } from '@/lib/time';
 import type { TaskLocation } from '@/lib/open-task';
 import type { ToastMessage } from '@/shared/view/ui/Toast';
 import {
-  activateDesk, activatePane, activateSpace, addWorkerPane, ensureDeskBySlug, getActiveDeskId, getActivePaneId,
+  activateDesk, activatePane, activateSpace, ensureDeskBySlug, getActiveDeskId, getActivePaneId,
   getActiveSpaceId, openInPane, removeDesk, removePane, getDesks,
 } from '@/stores/usePaneStore';
 
@@ -81,8 +81,8 @@ export async function openTask(task: BoardTask, where: TaskLocation, opts: { new
     return;
   }
 
-  // No session yet: the host starts one with the task bound, in the chat; an older host can't, so then a chat
-  // pane starts it with the prompt. Any other failure starts nothing and puts the desk back.
+  // No session yet: the host starts one with the task bound, in the chat. A failure starts nothing and puts the
+  // desk back.
   const key = `${task.spaceId}:${task.id}`;
   if (starting.has(key)) return;
   const prompt = `Work on task ${task.id} ("${title}") together with the user. Start by saying where it stands and what you would do next.`;
@@ -90,11 +90,6 @@ export async function openTask(task: BoardTask, where: TaskLocation, opts: { new
   starting.add(key);
   try {
     const outcome = await startTaskSession(task, { ...(projectId ? { projectId } : {}), prompt, title, deskId });
-    if (outcome.kind === 'no_route' && projectId) {
-      const paneId = addWorkerPane({ fromSessionId: null, projectId, prompt, title, deskId, taskId: task.id });
-      offer(`Started a session on ${title}.`, () => { removePane(paneId); dropDesk(); back(); });
-      return;
-    }
     // The host may have queued the session: the desk stays for it, and nothing invites a second start.
     if (outcome.kind === 'unknown') { tellStartProblem(outcome, title); return; }
     if (outcome.kind !== 'started') {

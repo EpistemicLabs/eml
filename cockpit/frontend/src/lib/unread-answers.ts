@@ -31,7 +31,6 @@ export function unreadAnswers(
     .filter((session) =>
       !session.archivedAt
       && !(session.worker && session.alone !== false)
-      && !(session.snoozedUntil && Date.parse(session.snoozedUntil) > now)
       && !inboxSessions.has(session.id)
       && !(session.taskId && inboxTasks.has(session.taskId))
       && sessionMark(session, turns[session.id]) === 'result')

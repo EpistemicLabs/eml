@@ -13,10 +13,6 @@ export class ApiError extends Error {
   }
 }
 
-export function isNotConnected(err: unknown): boolean {
-  return err instanceof ApiError && err.status === 428;
-}
-
 async function parse<T>(res: Response): Promise<T> {
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;

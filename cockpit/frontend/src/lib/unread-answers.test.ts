@@ -45,16 +45,11 @@ describe('unreadAnswers', () => {
     ], empty, { w: { state: 'working', since: LATE } })).toEqual([]);
   });
 
-  it('leaves out archived, snoozed and worker sessions', () => {
+  it('leaves out archived and worker sessions', () => {
     expect(pick([
       session('archived', { archivedAt: LATE }),
-      session('snoozed', { snoozedUntil: '2026-02-02T09:00:00.000Z' }),
       session('worker', { worker: true, parentSessionId: 'p' }),
     ])).toEqual([]);
-  });
-
-  it('a snooze that has run out no longer hides it', () => {
-    expect(pick([session('a', { snoozedUntil: EARLY })])).toEqual(['a']);
   });
 
   it('keeps a worker whose task the owner took back, and leaves out one that still works on its own', () => {
