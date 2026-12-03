@@ -100,7 +100,7 @@ export function WorkerChip({ worker, className }: { worker: { id: string; kind: 
   const Icon = worker.kind === 'agent' ? Sparkle : User;
   return (
     <span title={`${worker.kind === 'agent' ? 'Agent' : 'Works on it'}: ${agentName(worker.id)}`}
-      className={cn('inline-flex h-5 min-w-0 shrink items-center gap-1 rounded-full bg-muted pl-1.5 pr-2 text-caption font-medium text-foreground', className)}>
+      className={cn('inline-flex h-5 min-w-0 shrink items-center gap-1 rounded-full bg-muted/60 pl-1.5 pr-2 text-caption font-medium text-foreground', className)}>
       <Icon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
       <span className="min-w-0 truncate">{agentName(worker.id)}</span>
     </span>
