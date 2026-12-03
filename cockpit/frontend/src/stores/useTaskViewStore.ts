@@ -8,6 +8,9 @@ import type { BoardTask, TasksTab } from '@/lib/task-board';
 export type TaskView = 'inbox' | TasksTab;
 
 const STORAGE_KEY = 'cockpit-task-board-view';
+/** The Tasks tab shown last, whichever way it was opened (sidebar, page header, ⌘., the G-chords, ⌘K). */
+const LAST_TAB_KEY = 'cockpit-v2-tasks-view';
+const TABS: readonly TasksTab[] = ['mine', 'team', 'routines'];
 const isTaskView = (value: unknown): value is TaskView => value === 'inbox' || value === 'mine' || value === 'team' || value === 'routines';
 
 /** A view saved before the Tasks page had tabs (Now, Plan) opens Mine. */
@@ -33,10 +36,26 @@ export function getTaskView(): TaskView {
   return state.view;
 }
 
-export function setTaskView(view: TaskView): void {
-  state = { view, picks: state.picks + 1 };
-  try { localStorage.setItem(STORAGE_KEY, view); } catch { /* per-viewer only */ }
+function show(view: TaskView, picks: number): void {
+  state = { view, picks };
+  try {
+    localStorage.setItem(STORAGE_KEY, view);
+    if (view !== 'inbox') localStorage.setItem(LAST_TAB_KEY, view);
+  } catch { /* per-viewer only */ }
   for (const listener of listeners) listener();
+}
+
+export function setTaskView(view: TaskView): void {
+  show(view, state.picks + 1);
+}
+
+/** The Tasks tab to return to: the one shown, else the one shown last, else Mine. */
+export function lastTasksTab(): TasksTab {
+  if (state.view !== 'inbox') return state.view;
+  try {
+    const saved = localStorage.getItem(LAST_TAB_KEY);
+    return TABS.find((t) => t === saved) ?? 'mine';
+  } catch { return 'mine'; }
 }
 
 /**
@@ -45,9 +64,7 @@ export function setTaskView(view: TaskView): void {
  */
 export function switchTaskView(view: TaskView): void {
   if (state.view === view) return;
-  state = { view, picks: state.picks };
-  try { localStorage.setItem(STORAGE_KEY, view); } catch { /* per-viewer only */ }
-  for (const listener of listeners) listener();
+  show(view, state.picks);
 }
 
 export function useTaskView(): { view: TaskView; picks: number } {
