@@ -52,6 +52,14 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
 
   const pinned = controller.isPinnedOpen;
   const isOpen = pinned || hovered;
+  // Kept open or a rail, for the page to read (data-sidebar on <html>): a list · task · chat window's list column is
+  // wider beside the rail (--container-window-list). Opening the rail on hover is no change; a phone's drawer sets none.
+  useEffect(() => {
+    if (drawer) return;
+    const root = document.documentElement;
+    root.dataset.sidebar = pinned ? 'pinned' : 'rail';
+    return () => { delete root.dataset.sidebar; };
+  }, [drawer, pinned]);
   const onNavigate = drawer?.onClose;
 
   const panel = (

@@ -171,6 +171,20 @@ describe('the sidebar', () => {
     expect(screen.getByRole('button', { name: 'Inbox · 4 waiting for you' }).textContent).toBe('');
   });
 
+  it('tells the page whether it is kept open or a rail, so a window\'s list column can widen; hover is no change', () => {
+    localStorage.setItem('cockpit-sidebar-pinned', '0');
+    const { unmount } = mount();
+    expect(document.documentElement.dataset.sidebar).toBe('rail');
+    fireEvent.mouseEnter(document.querySelector('[data-sidebar]')!);
+    expect(document.documentElement.dataset.sidebar).toBe('rail');
+    fireEvent.click(screen.getByRole('button', { name: 'Pin the sidebar open', hidden: true }));
+    expect(document.documentElement.dataset.sidebar).toBe('pinned');
+    unmount();
+    expect(document.documentElement.dataset.sidebar).toBeUndefined();
+    mount({ open: true, onClose: () => {} });
+    expect(document.documentElement.dataset.sidebar).toBeUndefined();
+  });
+
   it('opens New task in its own window with today\'s New session form', () => {
     mount();
     fireEvent.click(within(panel()).getByRole('button', { name: /^New task/ }));

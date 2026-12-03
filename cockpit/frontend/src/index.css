@@ -119,7 +119,8 @@
   /* The Tasks list and the Routines table: no wider than their content needs (decisions 48f64fbb, e02ee820). */
   --container-tasks-list: 75rem;
   --container-routines: 62.5rem;
-  /* The open-task window's left column: the tab's list. */
+  /* The left column of a list · task · chat window (Inbox, Tasks, later Missions): the list. Wider beside the
+     sidebar's rail, which frees about 164px (html[data-sidebar="rail"], set by the Sidebar; Dominik 2026-12-03). */
   --container-window-list: 18.75rem;
   /* The Done panel that slides in over Mine or Team (decision 7a67113b): about one board column and a half. */
   --container-done-panel: 26rem;
@@ -696,4 +697,9 @@ body {
 @utility scrollbar-hide {
   scrollbar-width: none;
   &::-webkit-scrollbar { display: none; }
+}
+
+/* The sidebar is a rail (not kept open): a list · task · chat window's list column takes 360px instead of 300px. */
+html[data-sidebar="rail"] {
+  --container-window-list: 22.5rem;
 }
