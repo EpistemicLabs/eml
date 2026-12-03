@@ -141,7 +141,7 @@ function DeskRow({ desk, index, desks, onNavigate }: { desk: DeskState; index: n
         {desks.editingId === desk.id ? (
           <input {...desks.renameInputProps(desk.id)} aria-label="Desk name" placeholder="Desk name" maxLength={40} className={V2_RENAME} />
         ) : (
-          <div aria-current={current ? 'page' : undefined} className={cn(V2_ROW, 'gap-0 p-0 pr-1.5 text-foreground hover:text-foreground')}>
+          <div aria-current={current ? 'page' : undefined} className={cn(V2_ROW, 'gap-0 p-0 pr-1.5')}>
             <button type="button" aria-expanded={open} onClick={() => desks.toggleOpen(desk)}
               aria-label={open ? `Fold ${desk.name}` : `Show the sessions of ${desk.name}`}
               className={cn('grid h-full w-7 flex-shrink-0 place-items-center rounded-md text-(--color-v2-faint) hover:text-foreground', FOCUS)}>
