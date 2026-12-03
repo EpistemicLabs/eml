@@ -525,7 +525,7 @@ html.ui-v2 {
   --color-v2-sidebar: #efeff1;
   --color-v2-sidebar-hover: #e6e6ea;
   /* Open and collapsed widths (mockup SidebarV2, SidebarV2Collapsed). */
-  --size-v2-sidebar: 236px;
+  --size-v2-sidebar: 220px;
   --size-v2-rail: 56px;
   /* A row: lead icon, label, marker and shortcut columns line up in every row. */
   --size-v2-row: 28px;

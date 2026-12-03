@@ -28,10 +28,12 @@ export function NavHeader({ pinned, onTogglePinned, onClose, onOpenAbout }: {
 }) {
   const { info: about } = useAboutInfo();
   return (
-    <div className="mb-1.5 flex h-8 flex-shrink-0 items-center gap-2 pr-1 pl-2">
+    <div className="mb-1.5 flex h-8 flex-shrink-0 items-center gap-2 pr-1">
       <button type="button" onClick={onOpenAbout} aria-label={about ? `EML Cockpit ${about.version}: about` : 'EML Cockpit: about'}
         className={cn('flex items-center gap-1.5 rounded-md', FOCUS)}>
-        <span className="text-heading font-bold tracking-label">EML</span>
+        {/* EML is centred in a box as wide as the rail's content (panel p-2.5 + w-9 = rail px-2 + its
+            centre), so it stands where the collapsed rail shows it and does not move when the sidebar opens. */}
+        <span className="grid w-9 place-items-center text-heading font-bold tracking-label">EML</span>
         <span className="text-(--color-v2-faint)">Cockpit</span>
       </button>
       {about?.runMode === 'dev' && (
@@ -42,7 +44,7 @@ export function NavHeader({ pinned, onTogglePinned, onClose, onOpenAbout }: {
         <button type="button" onClick={onTogglePinned} aria-pressed={pinned}
           aria-label={pinned ? 'Sidebar pinned: unpin to let it fold away' : 'Pin the sidebar open'}
           title={pinned ? 'Unpin sidebar' : 'Pin sidebar'} className={cn(V2_ICON_BUTTON, pinned && 'text-foreground')}>
-          {pinned ? <Pin aria-hidden className="size-4" /> : <PinOff aria-hidden className="size-4" />}
+          {pinned ? <Pin aria-hidden className="size-3.5" /> : <PinOff aria-hidden className="size-3.5" />}
         </button>
       )}
       {onClose && (
@@ -213,8 +215,8 @@ export function NavRail({ desks, onOpen, onNewTask, onShowSettings }: {
   const rows = useNavRows();
   return (
     <div className="flex h-full w-(--size-v2-rail) flex-col gap-px px-2 py-2.5">
-      {/* EML stands where the open sidebar's logo stands (rail px-2 + pl-2.5 = panel p-2.5 + header pl-2), so it doesn't move when the sidebar opens. */}
-      <button type="button" onClick={onOpen} aria-label="EML Cockpit: show sidebar" title="Show sidebar" className={cn('mb-1.5 flex h-8 flex-shrink-0 items-center rounded-md pl-2.5 text-heading font-bold tracking-label text-foreground', FOCUS)}>
+      {/* EML centred in the rail; the open sidebar's logo stands at the same place. */}
+      <button type="button" onClick={onOpen} aria-label="EML Cockpit: show sidebar" title="Show sidebar" className={cn('mb-1.5 grid h-8 flex-shrink-0 place-items-center rounded-md text-heading font-bold tracking-label text-foreground', FOCUS)}>
         EML
       </button>
       <button type="button" onClick={onNewTask} aria-label="New task" title="New task" className={cn('mb-1 grid h-8 flex-shrink-0 place-items-center rounded-lg border border-border bg-card text-heading font-semibold text-foreground', FOCUS)}>
