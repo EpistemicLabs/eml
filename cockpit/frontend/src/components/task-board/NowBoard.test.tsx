@@ -41,15 +41,18 @@ describe('a task card', () => {
     expect(c.queryByText(/starts/)).toBeNull();
   });
 
-  it('says "Command still running" while a command of its session runs after the turn ended', () => {
+  it('puts a card under Running while a command of its session runs after the turn ended, without a status line', () => {
     show(board(task({ turn: 'needs_you', group: 'own', place: 'nobody', commands: [{ description: 'Run the tests', since: '2026-02-01T11:48:00.000Z' }] as never })));
-    expect(within(screen.getByRole('region', { name: 'Running' })).getByText('Command still running')).toBeTruthy();
+    const running = within(screen.getByRole('region', { name: 'Running' }));
+    expect(running.getByText('Rescue Acme')).toBeTruthy();
+    expect(running.queryByText('Command still running')).toBeNull();
   });
 
-  it('shows its own status line, last activity in one word, and the red ! when nobody owns it', () => {
+  it('shows no status line, the name on up to two lines, last activity, and the red ! when nobody owns it', () => {
     show(board(task({ owner: undefined, delegate: undefined, turn: 'needs_you', group: 'nobody', reason: 'no_owner', place: 'nobody', nextRunAt: null, coverage: { ok: false, group: 'idle' }, statusLine: { now: 'Draft is half done.', next: null, at: '' } })));
     const c = within(card('Rescue Acme'));
-    expect(c.getByText('Draft is half done.')).toBeTruthy();
+    expect(c.queryByText('Draft is half done.')).toBeNull();
+    expect(c.getByText('Rescue Acme').className).toContain('line-clamp-2');
     expect(c.getByText('Nobody on it')).toBeTruthy();
     expect(c.getByTitle('Last activity').textContent).toBe('1h ago');
   });
