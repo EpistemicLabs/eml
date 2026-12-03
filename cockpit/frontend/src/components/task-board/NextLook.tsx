@@ -43,8 +43,8 @@ export function NextLook({ task, viewer, now, onAct, onEndSchedule, canSet, mine
   const items: MenuItem[] = !mine ? [] : [
     ...(task.hasSchedule && !paused ? [{ label: 'Look now', disabled: task.working || task.needsOk, onSelect: () => void act({ kind: 'run_now' }) }] : []),
     ...(settable ? [
-      { label: `Tomorrow: ${dayTime(times.tomorrow)}`, onSelect: () => to(times.tomorrow) },
-      { label: `Next Monday: ${dayTime(times.monday)}`, onSelect: () => to(times.monday) },
+      { label: dayTime(times.tomorrow), onSelect: () => to(times.tomorrow) },
+      { label: dayTime(times.monday), onSelect: () => to(times.monday) },
       { label: 'Pick a date…', onSelect: () => setPicking(true) },
     ] : []),
     ...(wake ? [{ label: 'No more looks', onSelect: () => void act({ kind: 'remove_wake' }) }] : []),

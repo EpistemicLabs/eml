@@ -51,7 +51,7 @@ describe('a task card', () => {
     const c = within(card('Rescue Acme'));
     expect(c.getByText('Draft is half done.')).toBeTruthy();
     expect(c.getByText('Nobody on it')).toBeTruthy();
-    expect(c.getByTitle('Last activity').textContent).toBe('1h');
+    expect(c.getByTitle('Last activity').textContent).toBe('1h ago');
   });
 
   it('never names the viewer as who works on it, and leaves their own unstarted task without a red !', () => {

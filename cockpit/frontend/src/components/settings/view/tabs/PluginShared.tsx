@@ -3,7 +3,7 @@ import { Mail, Plug, Puzzle, type LucideIcon } from 'lucide-react';
 
 import { PANE_VIEW_DEFS } from '@/lib/pane-views';
 import type { ConnectionView, PluginPart, PluginTier, PluginView } from '@/lib/plugins-admin';
-import { formatAgo } from '@/lib/time';
+import { ageOf } from '@/lib/time';
 import { formatWhen } from '@/lib/time-zone';
 import { cn } from '@/lib/utils';
 import { Chip, Input } from '@/shared/view/ui';
@@ -86,7 +86,7 @@ export interface SignInNote {
  */
 export function signInNote(plugin: PluginView, connection: ConnectionView, spaceNames: (id: string) => string): SignInNote {
   const tools = plugin.mcp ? ` · its tools: ${plugin.id}${connection.slug ? `-${connection.slug}` : ''}` : '';
-  const used = connection.usedAt ? ` · last used ${formatAgo(connection.usedAt)}` : '';
+  const used = connection.usedAt ? ` · last used ${ageOf(connection.usedAt)}` : '';
   const spaces = connection.spaces ?? null;
   const inSpaces = spaces === null ? '' : spaces.length > 0 ? ` · in ${spaces.map(spaceNames).join(', ')}` : '';
   if (connection.health === 'refused' || connection.signInNeeded) {
@@ -96,7 +96,7 @@ export function signInNote(plugin: PluginView, connection: ConnectionView, space
     return { text: 'Signed in, but no space uses it: pick it for a space below, else sessions don\'t get these tools.', tone: 'act' };
   }
   if (connection.health === 'old') {
-    const age = connection.savedAt ? `saved ${formatAgo(connection.savedAt)}` : 'of unknown age';
+    const age = connection.savedAt ? `saved ${ageOf(connection.savedAt)}` : 'of unknown age';
     return { text: `Key ${age}: replace it with a new one from the service, then remove this one${inSpaces}`, tone: 'act' };
   }
   if (connection.oauth) {
@@ -105,6 +105,6 @@ export function signInNote(plugin: PluginView, connection: ConnectionView, space
       : connection.expiresAt ? `Valid until ${formatWhen(connection.expiresAt)}` : 'Signed in';
     return { text: `${until}${tools} · renewed by the cockpit${inSpaces}${used}`, tone: 'quiet' };
   }
-  const saved = connection.savedAt ? ` · saved ${formatAgo(connection.savedAt)}` : '';
+  const saved = connection.savedAt ? ` · saved ${ageOf(connection.savedAt)}` : '';
   return { text: `Key stored${saved}${tools}${connection.relayed ? ' · sessions reach it through the cockpit' : ''}${inSpaces}${used}, owner only, never shown`, tone: 'quiet' };
 }

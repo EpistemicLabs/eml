@@ -4,7 +4,7 @@
 import { useEffect } from 'react';
 import { keepPreviousData, type QueryClient, type QueryKey, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { runLabel, type RunOutcome, type RunTone } from '@/lib/job-run-label';
-import { DAY_MS } from '@/lib/time';
+import { age, DAY_MS } from '@/lib/time';
 import { clock, dayNumber, formatInZone, userTimeZone, wallClock, zonedTime } from '@/lib/time-zone';
 import { LEFT_OUT_NOTE, NO_ROOM_NOTE, WAITS_FOR_SESSION_NOTE, placeShort, placeText, type LinePlace } from '@/lib/waiting-line';
 import type { Hue } from '@/shared/view/ui/hue';
@@ -834,8 +834,9 @@ export function readable(title: string): string {
 // ---- times ----
 
 /**
- * A moment as a person says it: "10:27" today, "yesterday 22:09" or "tomorrow 09:00", the weekday within a week,
- * else day and month. In the user's time zone (lib/time-zone.ts), whatever zone the browser runs in.
+ * A point in time (decision ui-time-formats): "10:27" today, any other day its date and time, "4 Dec 09:00", with
+ * the year only when it is not this one ("4 Jan 2027 09:00"). Never "tomorrow", "yesterday" or a weekday. In the
+ * user's time zone (lib/time-zone.ts), whatever zone the browser runs in.
  */
 export function when(iso: string | null | undefined, now: number, zone: string = userTimeZone()): string {
   if (!iso) return '';
@@ -849,39 +850,33 @@ export function when(iso: string | null | undefined, now: number, zone: string =
   return `${formatInZone(at, { day: 'numeric', month: 'short', ...(year(at) === year(now) ? {} : { year: 'numeric' }) }, zone)} ${hhmm}`;
 }
 
-/** A moment with its day, for a menu whose entries name the day themselves: "Tue 1 Dec, 09:00". */
-export const dayTime = (iso: string, zone: string = userTimeZone()): string =>
-  `${formatInZone(Date.parse(iso), { weekday: 'short', day: 'numeric', month: 'short' }, zone).replace(',', '')}, ${clock(Date.parse(iso), zone)}`;
-
-/** A due date (a calendar day, no zone of its own): "today", "tomorrow", "in 3 days", "3 days late", or the date. Today is the user's. */
-export function dueLabel(due: string, now: number, zone: string = userTimeZone()): string {
-  const date = Date.parse(`${due.slice(0, 10)}T00:00:00Z`);
-  const days = Math.round(date / DAY_MS) - dayNumber(now, zone);
-  if (days === 0) return 'today';
-  if (days === 1) return 'tomorrow';
-  if (days > 1 && days <= 6) return `in ${days} days`;
-  if (days < 0) return `${-days} day${days === -1 ? '' : 's'} late`;
-  return formatInZone(date, { day: 'numeric', month: 'short' }, 'UTC');
-}
+/** A choice in a menu (decision ui-time-formats): the date and time, "4 Dec 09:00", never "Tomorrow" or a weekday. */
+export const dayTime = (iso: string, zone: string = userTimeZone(), now: number = Date.now()): string => {
+  const at = Date.parse(iso);
+  const year = (t: number) => formatInZone(t, { year: 'numeric' }, zone);
+  return `${formatInZone(at, { day: 'numeric', month: 'short', ...(year(at) === year(now) ? {} : { year: 'numeric' }) }, zone)} ${clock(at, zone)}`;
+};
 
 /**
- * When a step the owner takes is due, for its Inbox item: "due today", "overdue", "due tomorrow", else "due" and the
- * date (a date has no zone of its own; today is the user's). An instant says its time too: "due today 17:00".
+ * A due date (decision ui-time-formats): always with the word, "due 4 Dec" ("due 4 Jan 2027" in another year), never
+ * "today", "tomorrow" or "in 3 days"; `overdue` (shown red) once its day is over. A calendar day has no zone of its
+ * own; today is the user's. A due instant reads as a point in time: "due 17:00" today, "due 23 Nov 09:00".
  */
-export function askDueLabel(due: string, now: number, zone: string = userTimeZone()): { text: string; overdue: boolean } {
+export function dueLabel(due: string, now: number, zone: string = userTimeZone()): { text: string; overdue: boolean } {
   if (/^\d{4}-\d{2}-\d{2}$/.test(due)) {
-    const days = Math.round(Date.parse(`${due}T00:00:00Z`) / DAY_MS) - dayNumber(now, zone);
-    if (days < 0) return { text: 'overdue', overdue: true };
-    if (days === 0) return { text: 'due today', overdue: false };
-    if (days === 1) return { text: 'due tomorrow', overdue: false };
-    return { text: `due ${formatInZone(Date.parse(`${due}T00:00:00Z`), { day: 'numeric', month: 'short' }, 'UTC')}`, overdue: false };
+    const day = Date.parse(`${due}T00:00:00Z`);
+    const days = Math.round(day / DAY_MS) - dayNumber(now, zone);
+    const year = (t: number, z: string) => formatInZone(t, { year: 'numeric' }, z);
+    const date = formatInZone(day, { day: 'numeric', month: 'short', ...(year(day, 'UTC') === year(now, zone) ? {} : { year: 'numeric' }) }, 'UTC');
+    return { text: `due ${date}`, overdue: days < 0 };
   }
   const at = Date.parse(due);
   if (!Number.isFinite(at)) return { text: `due ${due}`, overdue: false };
-  if (at <= now) return { text: 'overdue', overdue: true };
-  const days = dayNumber(at, zone) - dayNumber(now, zone);
-  return { text: days === 0 ? `due today ${clock(at, zone)}` : `due ${when(due, now, zone)}`, overdue: false };
+  return { text: `due ${when(due, now, zone)}`, overdue: at <= now };
 }
+
+/** When a step the owner takes is due, for its Inbox item: the same as any due date (dueLabel). */
+export const askDueLabel = dueLabel;
 
 /**
  * Who a wake-up is for, in words: "Nova checks back", or `own` when it is the viewer's (a reminder: "Reminder", "Reminder
@@ -1234,19 +1229,8 @@ export function lastActive(task: Pick<BoardTask, 'updatedAt' | 'runs' | 'closedA
   return times.length ? Math.max(...times) : null;
 }
 
-/** How long ago, as one short word: now, 5m, 3h, 2d, 3w, 4mo. */
-export function agoShort(at: number | null, now: number): string {
-  if (at === null) return '';
-  const minutes = Math.max(0, Math.floor((now - at) / 60_000));
-  if (minutes < 1) return 'now';
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d`;
-  if (days < 60) return `${Math.floor(days / 7)}w`;
-  return `${Math.floor(days / 30)}mo`;
-}
+/** How long ago, in the UI's one form (lib/time age): "now", "5m ago", "3h ago" … */
+export const agoShort = (at: number | null, now: number): string => age(at, now);
 
 /**
  * A start time still to come: its next run or wake-up lies ahead, or what covers it is a time (a wake-up the agent

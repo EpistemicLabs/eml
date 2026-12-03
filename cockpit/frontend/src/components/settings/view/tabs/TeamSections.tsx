@@ -16,13 +16,14 @@ import SettingsCard from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
 import { SETTINGS_INPUT_CLASS } from '../../constants/constants';
+import { when } from '@/lib/task-board';
 
 const INVITE_NOTE = 'Send this link over a channel you trust. It works once and expires in 7 days; it is not shown again.';
 const COMPARE_NOTE = 'Compare the fingerprint with them over another channel before you confirm.';
 
 const formatDate = (iso: string): string => {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+  return Number.isNaN(d.getTime()) ? iso : when(iso, Date.now());
 };
 
 /** The state in one line: Live, or what the space is waiting for. */

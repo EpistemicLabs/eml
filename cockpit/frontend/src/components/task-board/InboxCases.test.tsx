@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useLocation } from 'react-router';
 
-import type { Board, BoardTask, InboxItem } from '@/lib/task-board';
+import { type Board, type BoardTask, dayTime, type InboxItem, snoozeTimes } from '@/lib/task-board';
 
 const live = vi.hoisted(() => ({ sessions: [] as unknown[], shown: [] as string[] }));
 vi.mock('@/components/sidebar/useAllSessions', () => ({ useAllSessions: () => ({ sessions: live.sessions, queued: [], refresh: () => {} }) }));
@@ -52,6 +52,9 @@ const serve = (t: BoardTask, inbox: InboxItem[], snoozed: InboxItem[] = [], more
 const session = (name: RegExp, nth = 0) => { fireEvent.click(screen.getByRole('button', { name: 'Sessions on it' })); fireEvent.click(screen.getAllByRole('menuitem', { name })[nth]); };
 const open = async () => { fireEvent.click((await screen.findAllByText('What it asks'))[0]); return within(await screen.findByRole('region', { name: 'Task' })); };
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+// The menus offer the date, not a word (decision ui-time-formats): tomorrow and next Monday at 09:00.
+const TOMORROW = () => dayTime(snoozeTimes(Date.now()).tomorrow);
+const MONDAY = () => dayTime(snoozeTimes(Date.now()).monday);
 const pick = (menu: string, entry: string | RegExp) => { click(menu); fireEvent.click(screen.getByRole('menuitem', { name: entry })); };
 const sent = async (url: string, body: object = {}) => { await waitFor(() => expect(posts.length).toBeGreaterThan(0)); expect(posts[0]).toMatchObject({ url, body: { spaceId: 'main', ...body } }); };
 const boundRefusal = (_url: string, body: Record<string, unknown>) => (body.keep ? null : new Response(JSON.stringify({ error: { code: 'bound_items', message: 'x', retry: false } }), { status: 409 }));
@@ -186,7 +189,7 @@ describe('each main button, by what it sends', () => {
   it('a stalled step: Start asks for the goal and hands it over; Later puts it off', async () => {
     serve(task({ group: 'nobody', delegate: undefined, goal: undefined }), [item('stalled', { key: 'stall:t@x', waitId: undefined })]);
     await open();
-    pick('Later', /^Next Monday/);
+    pick('Later', MONDAY());
     await sent('snooze', { key: 'stall:t@x' });
     posts = [];
     await waitFor(() => expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(false));
@@ -398,7 +401,7 @@ describe('the quiet buttons', () => {
     await open();
     expect(screen.queryByRole('button', { name: 'Got it' })).toBeNull();
     click('Later');
-    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual([expect.stringMatching(/^Tomorrow: /), expect.stringMatching(/^Next Monday: /), 'Pick a date…']);
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual([TOMORROW(), MONDAY(), 'Pick a date…']);
   });
 
   it('the buttons wait until the board shows the effect, and a date picker never carries over to another ask', async () => {
@@ -471,7 +474,7 @@ describe('the quiet buttons', () => {
   it('Later: tomorrow, no date, or a date picked', async () => {
     serve(task(), [item('review')]);
     await open();
-    pick('Later', /^Tomorrow/);
+    pick('Later', TOMORROW());
     await sent('snooze', { key: 'task:t@x', waitId: 'w1' });
     posts = [];
     await waitFor(() => expect((screen.getByRole('button', { name: 'Got it' }) as HTMLButtonElement).disabled).toBe(false));
@@ -503,7 +506,7 @@ describe('the quiet buttons', () => {
   it('a next look is looked at now, moved, removed, or set where there is none', async () => {
     serve(task({ hasSchedule: true, nextRunAt: CHECK, schedule: { at: CHECK, by: 'atlas' } }), [item('question')]);
     await open();
-    for (const [entry, url] of [['Look now', 'run-now'], [/^Tomorrow/, 'reschedule-wake'], ['No more looks', 'remove-wake']] as const) {
+    for (const [entry, url] of [['Look now', 'run-now'], [TOMORROW(), 'reschedule-wake'], ['No more looks', 'remove-wake']] as const) {
       posts = [];
       await waitFor(() => { if (!screen.queryByRole('menu')) click('Change next look'); expect((screen.getByRole('menuitem', { name: entry }) as HTMLButtonElement).disabled).toBe(false); });
       fireEvent.click(screen.getByRole('menuitem', { name: entry }));
@@ -514,7 +517,7 @@ describe('the quiet buttons', () => {
     posts = [];
     serve(task(), [item('question')]);
     await open();
-    pick('Set next look', /^Next Monday/);
+    pick('Set next look', MONDAY());
     await sent('set-wake');
   });
 

@@ -9,6 +9,8 @@ import { Clock, Cpu, Gauge } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { ProjectSession } from '@/types/app';
 import { clock, formatInZone } from '@/lib/time-zone';
+import { age } from '@/lib/time';
+import { when } from '@/lib/task-board';
 
 type SessionStatusBarProps = {
   session: ProjectSession | null;
@@ -61,23 +63,14 @@ export function formatTokens(n: number): string {
   return String(n);
 }
 
-// Date + time of the last message: "21 Sep 01:54 PM" (today keeps the date
-// too — it should always be visible).
+// The last message as a point in time (decision ui-time-formats): "09:00" today, else "4 Dec 09:00".
 export function formatClock(iso: string): string {
-  const at = Date.parse(iso);
-  if (Number.isNaN(at)) return '';
-  return `${formatInZone(at, { day: '2-digit', month: 'short' })} ${clock(at)}`;
+  return Number.isNaN(Date.parse(iso)) ? '' : when(iso, Date.now());
 }
 
+/** The age of the last message, in the UI's one form (lib/time age). */
 export function formatAge(iso: string, now: Date): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const minutes = Math.floor(Math.max(0, now.getTime() - d.getTime()) / 60_000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
+  return age(new Date(iso).getTime(), now.getTime());
 }
 
 export default function SessionStatusBar({ session, live, modelSlot, endSlot, className }: SessionStatusBarProps) {

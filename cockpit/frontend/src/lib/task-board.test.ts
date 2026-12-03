@@ -22,11 +22,11 @@ describe('times', () => {
   });
 
   it('says a due date', () => {
-    expect(dueLabel('2026-11-19', NOW)).toBe('today');
-    expect(dueLabel('2026-11-20', NOW)).toBe('tomorrow');
-    expect(dueLabel('2026-11-23', NOW)).toBe('in 4 days');
-    expect(dueLabel('2026-11-18', NOW)).toBe('1 day late');
-    expect(dueLabel('2027-02-15', NOW)).toBe('15 Feb');
+    // Always "due" and the date, never today / tomorrow / in N days; red (overdue) once the day is over.
+    expect(dueLabel('2026-11-19', NOW)).toEqual({ text: 'due 19 Nov', overdue: false });
+    expect(dueLabel('2026-11-20', NOW)).toEqual({ text: 'due 20 Nov', overdue: false });
+    expect(dueLabel('2026-11-18', NOW)).toEqual({ text: 'due 18 Nov', overdue: true });
+    expect(dueLabel('2027-02-15', NOW)).toEqual({ text: 'due 15 Feb 2027', overdue: false });
   });
 
   it('snoozes to tomorrow 09:00 and next Monday 09:00', () => {
@@ -50,9 +50,9 @@ describe('times', () => {
 
     it('counts a due date from the user\'s today', () => {
       setTimeZoneForTest('Asia/Bangkok');
-      expect(dueLabel('2026-11-20', LATE)).toBe('today');
-      expect(dueLabel('2026-11-19', LATE)).toBe('1 day late');
-      expect(dueLabel('2026-11-20', LATE, 'UTC')).toBe('tomorrow');
+      expect(dueLabel('2026-11-20', LATE).overdue).toBe(false);
+      expect(dueLabel('2026-11-19', LATE).overdue).toBe(true);
+      expect(dueLabel('2026-11-19', LATE, 'UTC').overdue).toBe(false);
     });
 
     it('parks until 09:00 on the user\'s clock: tomorrow and next Monday there', () => {
@@ -304,8 +304,8 @@ describe('the Tasks page', () => {
     const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
     expect(lastActive(task({ updatedAt: at(90), runs: [{ id: 'r', member: 'lara', agent: 'atlas', state: 'running', lastActivityAt: at(2), here: true }] }))).toBe(Date.parse(at(2)));
     expect([agoShort(NOW - 20_000, NOW), agoShort(NOW - 5 * 60_000, NOW), agoShort(NOW - 3 * 3600_000, NOW), agoShort(NOW - 2 * DAY_MS, NOW), agoShort(NOW - 21 * DAY_MS, NOW), agoShort(NOW - 120 * DAY_MS, NOW)])
-      .toEqual(['now', '5m', '3h', '2d', '3w', '4mo']);
-    expect(boardTime(task({ updatedAt: at(5) }), 'open', NOW)).toEqual({ label: '5m', future: false, title: 'Last activity' });
+      .toEqual(['now', '5m ago', '3h ago', '2d ago', '3w ago', '4mo ago']);
+    expect(boardTime(task({ updatedAt: at(5) }), 'open', NOW)).toEqual({ label: '5m ago', future: false, title: 'Last activity' });
     expect(boardTime(task({ turn: 'agent_scheduled', nextRunAt: local(23, 9) }), 'scheduled', NOW)).toEqual({ label: '23 Nov 09:00', future: true, title: 'When the agent starts' });
     // Ahead on the board is always the date and the time, never "tomorrow" or a weekday; the year only outside this one.
     expect(when(local(19, 17), NOW)).toBe('17:00');
@@ -722,14 +722,13 @@ describe('asks and check-backs', () => {
     expect(repeats(task({ status: 'resolved', hasSchedule: true, schedule: { crons: ['0 8 * * 1-5'] } }))).toBe(false);
   });
 
-  it('says when a step is due: today, overdue, tomorrow, or the date; an instant with its time', () => {
-    expect(askDueLabel('2026-11-19', NOW)).toEqual({ text: 'due today', overdue: false });
-    expect(askDueLabel('2026-11-18', NOW)).toEqual({ text: 'overdue', overdue: true });
-    expect(askDueLabel('2026-11-20', NOW)).toEqual({ text: 'due tomorrow', overdue: false });
+  it('says when a step is due: "due" and the date, red once over; an instant with its time', () => {
+    expect(askDueLabel('2026-11-19', NOW)).toEqual({ text: 'due 19 Nov', overdue: false });
+    expect(askDueLabel('2026-11-18', NOW)).toEqual({ text: 'due 18 Nov', overdue: true });
     expect(askDueLabel('2026-12-02', NOW)).toEqual({ text: 'due 2 Dec', overdue: false });
-    expect(askDueLabel(local(19, 17), NOW)).toEqual({ text: 'due today 17:00', overdue: false });
+    expect(askDueLabel(local(19, 17), NOW)).toEqual({ text: 'due 17:00', overdue: false });
     expect(askDueLabel(local(23, 9), NOW)).toEqual({ text: 'due 23 Nov 09:00', overdue: false });
-    expect(askDueLabel(local(19, 9), NOW)).toEqual({ text: 'overdue', overdue: true });
+    expect(askDueLabel(local(19, 9), NOW)).toEqual({ text: 'due 09:00', overdue: true });
   });
 
   it('says who checks back and when: an agent, a reminder for the viewer, or a wake-up that names nobody', () => {

@@ -290,7 +290,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
             <div className="flex flex-wrap items-center gap-2">
               <Chip hue={hue}>{ask?.parked ? 'Parked' : task.group === 'nobody' && !task.place ? 'nobody on it' : stateName(task)}</Chip>
               {task.priority === 'high' && <Chip hue="stopped">high</Chip>}
-              {task.due && <Chip hue="mark">due {dueLabel(task.due, now)}</Chip>}
+              {task.due && (() => { const d = dueLabel(task.due, now); return <Chip hue={d.overdue ? 'stopped' : 'mark'}>{d.text}</Chip>; })()}
               {task.checkpoint && <Chip>checkpoint {task.checkpoint}</Chip>}
             </div>
             <h2 id={TASK_TITLE_ID} tabIndex={-1} data-autofocus className={cn('m-0 text-display font-semibold tracking-title text-balance', FOCUS)}>{taskName(task)}</h2>

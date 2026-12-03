@@ -5,9 +5,10 @@
 import { useRuntimeAction, type AgentProviderInfo, type RuntimeResult } from '@/lib/providers';
 import { Button, Switch } from '@/shared/view/ui';
 import SettingsRow from '../SettingsRow';
+import { when as pointInTime } from '@/lib/task-board';
 
 function when(iso: string | null): string {
-  return iso ? new Date(iso).toLocaleString() : 'never';
+  return iso ? pointInTime(iso, Date.now()) : 'never';
 }
 
 function resultLabel(result: RuntimeResult | null): string | null {

@@ -24,6 +24,7 @@ import { agentName, useAgents } from '../../hooks/useAgents';
 import { refreshTeams, useTeams } from '@/stores/useTeamStore';
 import TeamSections, { TeamDetailRows, teamStatus } from './TeamSections';
 import { SpaceLoginRow, useNewSpaceLogin } from './SpaceLogin';
+import { when } from '@/lib/task-board';
 
 type BrainBackup = { name: string; kind: 'manual' | 'pre-migration'; sizeBytes: number; createdAt: string };
 
@@ -38,7 +39,7 @@ const formatBytes = (bytes: number | null): string => {
 const formatDate = (value: string | null): string => {
   if (!value) return '—';
   const date = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value.replace(' ', 'T')}Z`);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? value : when(date.toISOString(), Date.now());
 };
 
 async function getJson<T>(url: string, init?: RequestInit): Promise<T> {

@@ -2,6 +2,7 @@
 // thread is unlinked or the task closes. Nothing is drawn for a task without one.
 import { useEffect, useState } from 'react';
 
+import { when } from '@/lib/task-board';
 import { readTaskThreads, unlinkTaskThread, type TaskThread } from '@/lib/task-threads';
 import { LABEL, LINK, MINI } from '@/shared/view/ui';
 
@@ -29,7 +30,7 @@ export function TaskThreads({ taskId }: { taskId: string }) {
       <h3 id="task-threads-label" className={LABEL}>Slack threads</h3>
       <ul className="flex flex-col gap-1">
         {threads.map((thread, i) => {
-          const name = `Thread ${i + 1}, since ${new Date(thread.linkedAt).toLocaleString()}`;
+          const name = `Thread ${i + 1}, since ${when(thread.linkedAt, Date.now())}`;
           return (
             <li key={key(thread)} className="flex flex-wrap items-center justify-between gap-2 text-body">
               <span className="min-w-0">

@@ -18,7 +18,7 @@ describe('times in the user\'s time zone', () => {
   it('a journal\'s newest time counts today on the user\'s calendar', () => {
     setTimeZoneForTest('Asia/Bangkok');
     expect(shortAt('2026-11-19T22:30:00Z', NOW)).toBe('05:30');
-    expect(shortAt('2026-11-19T16:00:00Z', NOW)).toBe('19 Nov');
+    expect(shortAt('2026-11-19T16:00:00Z', NOW)).toBe('19 Nov 23:00');
     expect(formatAt('2026-11-19T22:30:00Z')).toBe('20 Nov 05:30');
     setTimeZoneForTest('UTC');
     expect(shortAt('2026-11-19T16:00:00Z', NOW)).toBe('16:00');
@@ -26,8 +26,8 @@ describe('times in the user\'s time zone', () => {
 
   it('the Jobs view, the evidence date and the status bar', () => {
     setTimeZoneForTest('Asia/Bangkok');
-    expect(formatWhen('2026-11-19T22:00:00Z')).toBe('Fri 20 Nov 05:00');
-    expect(formatWhen('2030-01-01T01:00:00Z')).toBe('Tue 1 Jan 2030 08:00');
+    expect(formatWhen('2026-11-19T22:00:00Z')).toBe('20 Nov 05:00');
+    expect(formatWhen('2030-01-01T01:00:00Z')).toBe('1 Jan 2030 08:00');
     expect(entryDate('2026-11-19T22:00:00Z')).toBe('2026-11-20');
     expect(formatClock('2026-11-19T22:00:00Z')).toBe('20 Nov 05:00');
   });
