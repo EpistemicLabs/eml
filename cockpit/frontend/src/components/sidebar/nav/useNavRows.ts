@@ -1,13 +1,11 @@
 // The four pages in the sidebar, in the agreed order Missions · Tasks · Brain · Inbox (decision
 // navigation-with-missions), with their markers: Brain counts what is due for review in all spaces,
-// Inbox what waits for you (a grey dot for unread answers when nothing waits). Missions and Tasks
+// Inbox what waits for you (unread answers get no marker, Dominik 2026-12-03). Missions and Tasks
 // carry none (decision sidebar-one-marker-per-row).
 import { Brain, Flag, Inbox, SquareCheck } from 'lucide-react';
 
-import { useUnreadAnswers } from '@/hooks/useUnreadAnswers';
 import { reset as resetBrainSurface } from '@/lib/brain-nav';
 import { useTaskBoard } from '@/lib/task-board';
-import { unreadLabel } from '@/components/task-board/parts';
 import { useTaskView } from '@/stores/useTaskViewStore';
 import { setTopView, useTopView } from '@/stores/useTopViewStore';
 
@@ -32,10 +30,9 @@ export function useNavRows(): NavRow[] {
   const topView = useTopView();
   const { view } = useTaskView();
   const inbox = useTaskBoard().data?.counts?.inbox ?? 0;
-  const unread = useUnreadAnswers().length;
   const reviews = useReviewCounts().total;
 
-  const inboxMarker = navMarker(inbox, unread > 0);
+  const inboxMarker = navMarker(inbox);
   const brainMarker = navMarker(reviews);
   return [
     { key: 'missions', label: 'Missions', icon: Flag, current: topView === 'missions', marker: { kind: 'none' }, markerLabel: null, onSelect: () => setTopView('missions') },
@@ -47,7 +44,7 @@ export function useNavRows(): NavRow[] {
     },
     {
       key: 'inbox', label: 'Inbox', icon: Inbox, current: topView === 'tasks' && view === 'inbox', marker: inboxMarker,
-      markerLabel: inbox > 0 ? `${inbox} waiting for you` : unread > 0 ? unreadLabel(unread) : null,
+      markerLabel: inbox > 0 ? `${inbox} waiting for you` : null,
       hint: 'G then I', onSelect: () => openInbox(),
     },
   ];

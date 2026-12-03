@@ -207,7 +207,8 @@ export function NavRail({ desks, onOpen, onNewTask, onShowSettings }: {
   const rows = useNavRows();
   return (
     <div className="flex h-full w-(--size-v2-rail) flex-col gap-px px-2 py-2.5">
-      <button type="button" onClick={onOpen} aria-label="EML Cockpit: show sidebar" title="Show sidebar" className={cn('mb-1.5 grid h-8 flex-shrink-0 place-items-center rounded-md text-heading font-bold tracking-label text-foreground', FOCUS)}>
+      {/* EML stands where the open sidebar's logo stands (rail px-2 + pl-2.5 = panel p-2.5 + header pl-2), so it doesn't move when the sidebar opens. */}
+      <button type="button" onClick={onOpen} aria-label="EML Cockpit: show sidebar" title="Show sidebar" className={cn('mb-1.5 flex h-8 flex-shrink-0 items-center rounded-md pl-2.5 text-heading font-bold tracking-label text-foreground', FOCUS)}>
         EML
       </button>
       <button type="button" onClick={onNewTask} aria-label="New task" title="New task" className={cn('mb-1 grid h-8 flex-shrink-0 place-items-center rounded-lg border border-border bg-card text-heading font-semibold text-foreground', FOCUS)}>
