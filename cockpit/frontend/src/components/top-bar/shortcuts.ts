@@ -9,6 +9,11 @@ import { paneSpaceKey, type SpaceInfo } from '@/stores/useSpaceStore';
 export const IS_MAC = detectMac();
 /** The modifier as the user's keyboard names it. */
 export const MOD = IS_MAC ? '⌘' : 'Ctrl';
+/**
+ * The cockpit's modifier is held: ⌘ on a Mac, Ctrl elsewhere. On a Mac, Ctrl stays the terminal's (Ctrl+N is
+ * readline's next line), so ⌘N and ⌘1–9 never take it.
+ */
+export const modHeld = (e: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey'>, mac = IS_MAC): boolean => (mac ? e.metaKey : e.ctrlKey);
 
 /** Running as an installed app (standalone window), where the page gets keys a browser tab keeps (⌘/Ctrl N, T). */
 export function installedApp(): boolean {

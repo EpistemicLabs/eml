@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { installedApp, MOD } from '@/components/top-bar/shortcuts';
+import { installedApp, MOD, modHeld } from '@/components/top-bar/shortcuts';
 import { useSoftKeyboardOpen } from '@/hooks/useSoftKeyboardOpen';
 import { APP_HEIGHT_VAR } from '@/hooks/useVisibleViewportHeight';
 import { cn } from '@/lib/utils';
@@ -30,7 +30,7 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
   useEffect(() => {
     if (!newTaskKey) return;
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'n') return;
+      if (!modHeld(e) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'n') return;
       e.preventDefault();
       setNewTask(true);
     };

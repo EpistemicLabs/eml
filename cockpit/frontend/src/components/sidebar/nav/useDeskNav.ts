@@ -8,7 +8,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 
 import { endPaneDrag, getDraggedPane } from '@/components/app/paneDrag';
 import { useAllSessions } from '@/components/sidebar/useAllSessions';
-import { flatDesks } from '@/components/top-bar/shortcuts';
+import { flatDesks, modHeld } from '@/components/top-bar/shortcuts';
 import * as paneStore from '@/stores/usePaneStore';
 import type { DeskState, PaneState } from '@/stores/usePaneStore';
 import { loadSpaces, paneSpaceKey, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
@@ -113,12 +113,12 @@ export function useDeskNav({ shortcuts = false }: { shortcuts?: boolean } = {}) 
     },
   });
 
-  // ⌘/Ctrl + 1–9: the Nth desk of the list. Capture phase, so a focused terminal can't swallow it;
+  // ⌘ + 1–9 (Ctrl elsewhere; never Ctrl on a Mac): the Nth desk of the list. Capture phase, so a focused terminal can't swallow it;
   // keyed off e.code so it doesn't depend on the keyboard layout; not while renaming.
   useEffect(() => {
     if (!shortcuts) return;
     const handler = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || editingId) return;
+      if (!modHeld(e) || e.shiftKey || e.altKey || editingId) return;
       const match = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
       const target = match ? desks[Number(match[1]) - 1] : undefined;
       if (!target) return;
