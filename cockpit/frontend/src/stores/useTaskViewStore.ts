@@ -39,6 +39,17 @@ export function setTaskView(view: TaskView): void {
   for (const listener of listeners) listener();
 }
 
+/**
+ * Switch the view without a pick: the open-task window's tabs show another tab's list and keep the task open
+ * (Dominik 2026-12-03). Every other switch is a pick (setTaskView).
+ */
+export function switchTaskView(view: TaskView): void {
+  if (state.view === view) return;
+  state = { view, picks: state.picks };
+  try { localStorage.setItem(STORAGE_KEY, view); } catch { /* per-viewer only */ }
+  for (const listener of listeners) listener();
+}
+
 export function useTaskView(): { view: TaskView; picks: number } {
   return useSyncExternalStore(subscribe, () => state);
 }

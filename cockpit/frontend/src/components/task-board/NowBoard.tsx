@@ -4,6 +4,7 @@
 import { Repeat } from 'lucide-react';
 import { type ReactNode, useMemo } from 'react';
 
+import { switchTasksKeepingOpen } from '@/components/top-bar/taskPages';
 import { projectNameOf } from '@/lib/open-task';
 import { agentsOf, type Board, type BoardCol, type BoardColumn, BOARD_COLUMNS, boardColumns, boardTime, type BoardTask, cardStatus, doneOf, parkedUntil, cardWaiting, readableTimes, resolveFilter, routineRows, stuckNote, type TasksTab, taskName, workerOf } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
@@ -134,8 +135,8 @@ function Row({ task, column, shared }: { task: BoardTask; column: BoardColumn; s
 
 /**
  * The window's left column (decision bc4bd937, mockup TasksOpenModern): the tab's list in compact rows under the grey
- * state bands, the open task picked. Its head: "‹" back to the tab, "Tasks", and the small tabs Mine · Team ·
- * Routines on the right (decision ui-time-formats).
+ * state bands, the open task picked. Its head is the page header's: "‹" back to the tab, "Tasks" and the tabs
+ * Mine · Team · Routines, which switch the list and keep the task open.
  */
 export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { board: Board; now: number; tab: TasksTab; current: BoardTask | undefined; onOpen: (task: BoardTask) => void; onBack: () => void }) {
   const filter = resolveFilter(useTaskFilter(), board.spaces);
@@ -163,13 +164,15 @@ export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { b
   };
   return (
     <section aria-label={name} className="flex min-h-0 w-(--container-window-list) shrink-0 flex-col border-r border-border bg-card">
-      {/* The head (mockup TasksOpenModern): "‹" back, "Tasks", and the small tabs on the right at full height. */}
-      <div className="flex h-11 shrink-0 items-center gap-2.5 border-b border-border px-3">
-        <button type="button" aria-label={`Back to ${name}`} title={`Back to ${name}`} onClick={onBack}
-          className={cn('grid h-5.5 w-4.5 place-items-center rounded-md text-heading text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS)}>‹</button>
-        <span className="text-heading font-semibold">Tasks</span>
-        <span className="flex-1" />
-        <TasksTabs view={tab} small className="h-full gap-3.5" />
+      {/* The head is the Tasks page header's, with "‹" before "Tasks" back to the overview. Its tabs switch the
+          list and keep the task open; only "‹" goes back (Dominik 2026-12-03). */}
+      <div className="flex h-11 shrink-0 items-center gap-4 border-b border-border px-5">
+        <span className="flex items-center gap-1.5">
+          <button type="button" aria-label={`Back to ${name}`} title={`Back to ${name}`} onClick={onBack}
+            className={cn('-ml-1.5 grid h-5.5 w-4.5 place-items-center rounded-md text-heading text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS)}>‹</button>
+          <h1 className="m-0 text-heading font-semibold text-foreground">Tasks</h1>
+        </span>
+        <TasksTabs view={tab} onPick={switchTasksKeepingOpen} />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto pb-2">
         {tab === 'routines'

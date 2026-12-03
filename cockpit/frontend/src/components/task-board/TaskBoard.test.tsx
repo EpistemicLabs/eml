@@ -207,6 +207,27 @@ describe('the task board', () => {
     expect(screen.getByRole('tablist', { name: 'Tasks view' })).toBeTruthy();
   });
 
+  it('switches the window\'s list with its tabs and keeps the task open; a tab in the page header closes it', async () => {
+    mount();
+    fireEvent.click(await screen.findByText('Acme cancellation rescue'));
+    await opened();
+    fireEvent.click(within(screen.getByRole('region', { name: 'Mine' })).getByRole('tab', { name: 'Team' }));
+    const team = await screen.findByRole('region', { name: 'Team' });
+    expect(within(team).getByRole('tab', { name: 'Team' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('heading', { name: 'Acme cancellation rescue' })).toBeTruthy();
+    fireEvent.click(within(team).getByRole('tab', { name: 'Routines' }));
+    await screen.findByRole('region', { name: 'Routines' });
+    expect(screen.getByRole('heading', { name: 'Acme cancellation rescue' })).toBeTruthy();
+    // Only ‹ goes back; then the page header's tabs are picks again and close what is open.
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Routines' }));
+    await waitFor(isClosed);
+    fireEvent.click(screen.getByRole('tab', { name: 'Mine' }));
+    fireEvent.click(await screen.findByText('Acme cancellation rescue'));
+    await opened();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(isClosed);
+  });
+
   it('closes with the chat header\'s × and with ‹ back to the tab', async () => {
     mount();
     fireEvent.click(await screen.findByText('Acme cancellation rescue'));

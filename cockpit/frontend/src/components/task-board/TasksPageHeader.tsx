@@ -15,17 +15,16 @@ import { LayoutSwitch, PeopleFilter, SpaceFilter, ToggleFilter } from './FilterB
 export const TASKS_TABS: ReadonlyArray<[TasksTab, string]> = [['mine', 'Mine'], ['team', 'Team'], ['routines', 'Routines']];
 
 /**
- * Mine · Team · Routines, underlined when picked. In the page header and, small, in the open-task window's left
- * column (decision ui-time-formats, carried over from 7a67113b); a pick shows that tab and closes an open task, as every pick of a tab does.
+ * Mine · Team · Routines, underlined when picked, the same in the page header and in the open-task window's left
+ * column (decision ui-time-formats). In the page header a pick shows that tab and closes an open task; the window
+ * passes its own onPick, which switches the list and keeps the task open.
  */
-export function TasksTabs({ view, small = false, className }: { view: string; small?: boolean; className?: string }) {
+export function TasksTabs({ view, onPick = openTasks }: { view: string; onPick?: (tab: TasksTab) => void }) {
   return (
-    <div role="tablist" aria-label="Tasks view" className={cn('flex', className)}>
+    <div role="tablist" aria-label="Tasks view" className="flex h-full gap-4.5">
       {TASKS_TABS.map(([tab, label]) => (
-        <button key={tab} type="button" role="tab" aria-selected={view === tab} onClick={() => openTasks(tab)}
-          className={cn('flex h-full items-center text-muted-foreground hover:text-foreground aria-selected:font-medium aria-selected:text-foreground', FOCUS,
-            // The window's head (mockup TasksOpenModern): small tabs, a 2px line drawn inside under the picked one.
-            small ? 'text-compact aria-selected:shadow-tab-picked' : 'border-b-2 border-transparent text-body aria-selected:border-foreground')}>
+        <button key={tab} type="button" role="tab" aria-selected={view === tab} onClick={() => onPick(tab)}
+          className={cn('flex h-full items-center border-b-2 border-transparent text-body text-muted-foreground hover:text-foreground aria-selected:border-foreground aria-selected:font-medium aria-selected:text-foreground', FOCUS)}>
           {label}
         </button>
       ))}
@@ -40,7 +39,7 @@ export function TasksPageHeader() {
   if (view === 'inbox' || openItemIn(page, view)) return null;
   return (
     <PageHeader title="Tasks">
-      <TasksTabs view={view} className="h-full gap-4.5" />
+      <TasksTabs view={view} />
       <span className="flex-1" />
       <TasksFilters tab={view} />
     </PageHeader>

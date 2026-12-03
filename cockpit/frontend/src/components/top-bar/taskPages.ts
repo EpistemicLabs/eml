@@ -2,7 +2,8 @@
 // Inbox is its own page. Tasks returns to whichever tab was shown last.
 import { openTaskView } from '@/components/top-bar/useCockpitShortcuts';
 import type { TasksTab } from '@/lib/task-board';
-import { getTaskView } from '@/stores/useTaskViewStore';
+import { getTaskBoardPage, setOpenItem } from '@/stores/useTaskBoardPageStore';
+import { getTaskView, switchTaskView } from '@/stores/useTaskViewStore';
 
 const LAST_KEY = 'cockpit-v2-tasks-view';
 const TABS: readonly TasksTab[] = ['mine', 'team', 'routines'];
@@ -19,6 +20,14 @@ function lastTasksView(): TasksTab {
 export function openTasks(view: TasksTab = lastTasksView()): void {
   try { localStorage.setItem(LAST_KEY, view); } catch { /* a convenience */ }
   openTaskView(view);
+}
+
+/** The open-task window's tabs: that tab's list, the open task moves along and stays open. */
+export function switchTasksKeepingOpen(view: TasksTab): void {
+  try { localStorage.setItem(LAST_KEY, view); } catch { /* a convenience */ }
+  const page = getTaskBoardPage();
+  if (page.open) setOpenItem(page.open.item, view);
+  switchTaskView(view);
 }
 
 export function openInbox(): void {
