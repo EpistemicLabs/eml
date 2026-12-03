@@ -48,6 +48,8 @@ const serve = (t: BoardTask, inbox: InboxItem[], snoozed: InboxItem[] = [], more
   setTaskView('inbox');
   render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TaskBoard /><Where /></QueryClientProvider></MemoryRouter>);
 };
+/** Pick a session in the chat header's switcher. */
+const session = (name: RegExp, nth = 0) => { fireEvent.click(screen.getByRole('button', { name: 'Sessions on it' })); fireEvent.click(screen.getAllByRole('menuitem', { name })[nth]); };
 const open = async () => { fireEvent.click((await screen.findAllByText('What it asks'))[0]); return within(await screen.findByRole('region', { name: 'Task' })); };
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 const pick = (menu: string, entry: string | RegExp) => { click(menu); fireEvent.click(screen.getByRole('menuitem', { name: entry })); };
@@ -208,7 +210,7 @@ describe('each main button, by what it sends', () => {
     expect(screen.getByTestId('session-chat').textContent).toBe('s1 Answer Atlas…');
     fireEvent.click(screen.getAllByText('Another ask')[0]);
     await waitFor(() => expect(screen.getByTestId('session-chat').textContent).toBe('s2 Ask for changes…'));
-    fireEvent.click(screen.getAllByRole('button', { name: /Atlas · / })[0]);
+    session(/Atlas · /);
     await waitFor(() => expect(screen.getByTestId('session-chat').textContent).toMatch(/^s1 Message Atlas…$/));
   });
 
@@ -216,7 +218,7 @@ describe('each main button, by what it sends', () => {
     live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }, { id: 's2', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }];
     serve(task({ sessionIds: ['s1', 's2'] }), [item('review', { sessionId: 's1' })]);
     await open();
-    fireEvent.click(screen.getAllByRole('button', { name: /Atlas · /, pressed: false })[0]);
+    session(/Atlas · /, 1);
     await waitFor(() => expect(screen.getByTestId('session-chat').textContent).toMatch(/^s2/));
     expect(screen.getByText(/Another session asks this/)).toBeTruthy();
     await open();
@@ -327,14 +329,13 @@ describe('each main button, by what it sends', () => {
     serve(task({ id: 't', earlierRuns: [{ id: 'old', member: 'lara', agent: 'atlas', startedAt: at, endedAt: at, endReason: 'finished', result: null, here: true }] }), [item('review')]);
     await open();
     fireEvent.change(screen.getByRole('textbox', { name: 'Ask for changes…' }), { target: { value: 'Kept' } });
-    click(/1 earlier session/);
-    click(/Atlas · .* finished/);
+    session(/Atlas · .* finished/);
     expect(screen.getByTestId('session-chat').textContent).toMatch(/^old/);
     expect(localStorage.getItem('cockpit-chat-draft:old')).toBeNull();
-    click(/Atlas · .* finished/);
+    session(/Atlas · .* finished/);
     expect((screen.getByRole('textbox', { name: 'Ask for changes…' }) as HTMLTextAreaElement).value).toBe('Kept');
     // Written to, it is open again while its chat is on screen: that chat would not read the text.
-    click(/Atlas · .* finished/);
+    session(/Atlas · .* finished/);
     update({ sessionIds: ['old'], displayTitle: 'The board moved' });
     await screen.findByRole('heading', { name: 'The board moved' });
     expect(localStorage.getItem('cockpit-chat-draft:old')).toBeNull();
@@ -353,8 +354,8 @@ describe('each main button, by what it sends', () => {
 
   it('a task nobody started: Start, and Take it makes it yours', async () => {
     serve(task({ status: 'planned', place: 'not_started', group: 'nobody', owner: undefined, delegate: undefined, goal: undefined }), []);
-    setTaskView('now');
-    const column = await screen.findByRole('region', { name: 'Not started' });
+    setTaskView('mine');
+    const column = await screen.findByRole('region', { name: 'Open' });
     fireEvent.click(within(column).getByText('The task'));
     const panel = within(await screen.findByRole('region', { name: 'Task' }));
     expect(panel.getByRole('button', { name: 'Start' })).toBeTruthy();
@@ -376,7 +377,7 @@ describe('each main button, by what it sends', () => {
     ['someone outside', { turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'outside:Kevin', kind: 'outside' } }],
   ])('what waits on %s has no row and no button', async (_, patch) => {
     serve(task(patch), []);
-    setTaskView('now');
+    setTaskView('mine');
     fireEvent.click(await screen.findByText('The task'));
     const bar = within(await screen.findByRole('group', { name: 'What to do' }));
     expect(bar.queryAllByRole('button')).toEqual([]);
@@ -443,7 +444,7 @@ describe('the quiet buttons', () => {
     click('Send');
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[0].body.opId).toBe(posts[1].body.opId);
-    click('Close this pane');
+    click('Close');
     await open();
     expect((screen.getByRole('textbox', { name: 'Ask for changes…' }) as HTMLTextAreaElement).value).toBe('Fewer columns');
     refuse = null;

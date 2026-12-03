@@ -473,8 +473,9 @@ export default function CommandPalette({
     actions.push(
       { label: 'Open the Inbox', icon: Inbox, hint: hint('Open the Inbox from anywhere'), onSelect: () => run(() => openTaskView('inbox')) },
       { label: 'Tasks: Inbox', icon: ListChecks, hint: hint('Inbox'), onSelect: () => run(() => openTaskView('inbox')) },
-      { label: 'Tasks: Now', icon: ListChecks, hint: hint('Now'), onSelect: () => run(() => openTaskView('now')) },
-      { label: 'Tasks: Plan', icon: ListChecks, hint: hint('Plan'), onSelect: () => run(() => openTaskView('plan')) },
+      { label: 'Tasks: Mine', icon: ListChecks, hint: hint('Mine'), onSelect: () => run(() => openTaskView('mine')) },
+      { label: 'Tasks: Team', icon: ListChecks, hint: hint('Team'), onSelect: () => run(() => openTaskView('team')) },
+      { label: 'Tasks: Routines', icon: ListChecks, hint: hint('Routines'), onSelect: () => run(() => openTaskView('routines')) },
       { label: 'Open settings', icon: SettingsIcon, hint: hint('Settings'), onSelect: () => run(() => onOpenSettings()) },
       { label: 'Keyboard shortcuts', icon: Keyboard, hint: hint('This list of shortcuts'), onSelect: () => run(() => setShortcutSheet(true)) },
       { label: 'Toggle theme', icon: SunMoon, onSelect: () => run(toggleDarkMode) },

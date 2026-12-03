@@ -1,21 +1,22 @@
-// Which task view is shown: Inbox, Now or Plan. The top bar switches it and the task board
-// reads it, so both live outside the board. Same module-store pattern as useTopViewStore;
-// remembered per viewer.
+// Which task view is shown: the Inbox, or the Tasks page's Mine, Team or Routines tab. The sidebar
+// and the page header switch it and the task board reads it, so both live outside the board. Same
+// module-store pattern as useTopViewStore; remembered per viewer.
 import { useSyncExternalStore } from 'react';
 
-import type { BoardTask } from '@/lib/task-board';
+import type { BoardTask, TasksTab } from '@/lib/task-board';
 
-export type TaskView = 'inbox' | 'now' | 'plan';
+export type TaskView = 'inbox' | TasksTab;
 
 const STORAGE_KEY = 'cockpit-task-board-view';
-const isTaskView = (value: unknown): value is TaskView => value === 'inbox' || value === 'now' || value === 'plan';
+const isTaskView = (value: unknown): value is TaskView => value === 'inbox' || value === 'mine' || value === 'team' || value === 'routines';
 
+/** A view saved before the Tasks page had tabs (Now, Plan) opens Mine. */
 function load(): TaskView {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return isTaskView(raw) ? raw : 'now';
+    return isTaskView(raw) ? raw : 'mine';
   } catch {
-    return 'now';
+    return 'mine';
   }
 }
 

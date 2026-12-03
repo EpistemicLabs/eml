@@ -54,7 +54,7 @@ beforeEach(() => {
   posts = [];
   live.sessions = [];
   live.seen = [];
-  setTaskView('now');
+  setTaskView('mine');
   resetTaskBoardPage();
   setTaskFilter(DEFAULT_TASK_FILTER);
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -74,92 +74,132 @@ function WithBar() {
   useCockpitShortcuts(() => {});
   return <><PageNav /><TasksPageHeader /><TaskBoard /></>;
 }
+/** The open task: on a wide screen the window's task and chat, beside the tab's list. */
+const opened = () => waitFor(() => {
+  const el = document.querySelector<HTMLElement>('section[aria-labelledby="task-board-title"]');
+  if (!el) throw new Error('no task open');
+  return el;
+});
+const isClosed = () => expect(document.querySelector('section[aria-labelledby="task-board-title"]')).toBeNull();
 const mount = () => render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><WithBar /></QueryClientProvider></MemoryRouter>);
 
 describe('the task board', () => {
-  it('sorts cards by whose turn it is', async () => {
+  it('sorts the cards into Waiting · Running · Scheduled · Open · Parked; Done only with Show done', async () => {
     mount();
-    const needsYou = await screen.findByRole('region', { name: 'Needs you' });
-    expect(within(needsYou).getByText('Acme cancellation rescue')).toBeTruthy();
-    expect(within(needsYou).getByText('Asked you · 1')).toBeTruthy();
-    expect(within(screen.getByRole('region', { name: 'Agent working' })).getByText('Kit v4 rollout')).toBeTruthy();
+    const waiting = await screen.findByRole('region', { name: 'Waiting' });
+    expect(within(waiting).getByText('Acme cancellation rescue')).toBeTruthy();
+    // The question is the viewer's: the Waiting line says so, in orange.
+    expect(within(waiting).getByText('Waiting · question').className).toContain('text-you-ink');
+    expect(within(screen.getByRole('region', { name: 'Running' })).getByText('Kit v4 rollout')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Open' })).getByText('Demo meeting prep')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Scheduled' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Parked' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Done' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Backlog' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show done' }));
+    expect(await screen.findByRole('region', { name: 'Done' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Show done' }).getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('follows the view picked in the sidebar or with G then I / N / P; the Inbox row shows its count; bare digits do nothing', async () => {
+  it('follows the tab picked in the header or with G then I / N / P; the Inbox row shows its count; bare digits do nothing', async () => {
     mount();
-    await screen.findByRole('region', { name: 'Needs you' });
+    await screen.findByRole('region', { name: 'Waiting' });
     expect((await screen.findByRole('button', { name: /^Inbox/ })).textContent).toContain('1');
-    fireEvent.click(screen.getByRole('tab', { name: /^Plan/ }));
-    expect(await screen.findByText(/Stuck until you act/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Routines' }));
+    expect(await screen.findByText('No routines.')).toBeTruthy();
     fireEvent.keyDown(document, { key: '2' });
-    expect(screen.getByText(/Stuck until you act/)).toBeTruthy();
+    expect(screen.getByText('No routines.')).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'g' });
+    fireEvent.keyDown(document, { key: 'n' });
+    expect(await screen.findByRole('region', { name: 'Waiting' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Mine' }).getAttribute('aria-selected')).toBe('true');
     fireEvent.keyDown(document, { key: 'g' });
     fireEvent.keyDown(document, { key: 'i' });
     expect(await screen.findByText(/One last check on Thursday\?/)).toBeTruthy();
   });
 
-  it('narrows every Now column and its count by Owner and Space, and keeps the pick across views', async () => {
+  it('Mine holds the viewer\'s tasks, Team everyone\'s; Space and people narrow every column, and the picks stay', async () => {
     mount();
-    const needsYou = () => screen.getByRole('region', { name: 'Needs you' });
-    await screen.findByRole('region', { name: 'Needs you' });
-    expect(within(needsYou()).queryByText('Dominik release notes')).toBeNull();
-    expect(within(needsYou()).getByText('3')).toBeTruthy();
-    fireEvent.click(within(screen.getByRole('group', { name: 'Owner' })).getByRole('button', { name: 'Everyone' }));
-    expect(within(needsYou()).getByText('Dominik release notes')).toBeTruthy();
-    expect(within(needsYou()).getByText('4')).toBeTruthy();
-    fireEvent.click(within(screen.getByRole('group', { name: 'Space' })).getByRole('button', { name: 'Ebisu' }));
-    expect(within(needsYou()).getByText('1')).toBeTruthy();
-    expect(within(screen.getByRole('region', { name: 'Agent working' })).queryByText('Kit v4 rollout')).toBeNull();
-    // Away to the Inbox and Plan and back: the picks are still set, on Plan too.
+    const open = () => screen.getByRole('region', { name: 'Open' });
+    await screen.findByRole('region', { name: 'Open' });
+    expect(within(open()).queryByText('Dominik release notes')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^People/ })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Team' }));
+    expect(within(open()).getByText('Dominik release notes')).toBeTruthy();
+    // People: only what involves Dominik.
+    fireEvent.click(screen.getByRole('button', { name: 'People: Everyone' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Dominik' }));
+    expect(within(open()).getByText('Dominik release notes')).toBeTruthy();
+    expect(within(open()).queryByText('Demo meeting prep')).toBeNull();
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Everyone' }));
+    // Space: only Ebisu.
+    fireEvent.click(screen.getByRole('button', { name: 'Space: All spaces' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Ebisu' }));
+    expect(within(open()).getByText('Ebisu onboarding')).toBeTruthy();
+    expect(within(open()).queryByText('Demo meeting prep')).toBeNull();
+    expect(within(screen.getByRole('region', { name: 'Running' })).queryByText('Kit v4 rollout')).toBeNull();
+    // Away to the Inbox and back: the space is still picked, on Mine too.
     fireEvent.click(screen.getByRole('button', { name: /^Inbox/ }));
     await screen.findByText(/One last check on Thursday\?/);
     fireEvent.click(screen.getByRole('button', { name: /^Tasks/ }));
-    fireEvent.click(screen.getByRole('tab', { name: /^Plan/ }));
-    await screen.findByText(/Stuck until you act/);
-    expect(within(screen.getByRole('group', { name: 'Space' })).getByRole('button', { name: 'Ebisu' }).getAttribute('aria-pressed')).toBe('true');
-    expect(within(screen.getByRole('group', { name: 'Owner' })).getByRole('button', { name: 'Everyone' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByRole('tab', { name: /^Now/ }));
-    expect(within(await screen.findByRole('region', { name: 'Needs you' })).getByText('Ebisu onboarding')).toBeTruthy();
-    expect(within(screen.getByRole('group', { name: 'Space' })).getByRole('button', { name: 'Ebisu' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Mine' }));
+    expect(within(await screen.findByRole('region', { name: 'Open' })).getByText('Ebisu onboarding')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Space: Ebisu' })).toBeTruthy();
   });
 
-  it('shows All when the remembered space is gone, on Now and Plan', async () => {
+  it('shows All spaces when the remembered space is gone', async () => {
     setTaskFilter({ spaceId: 'gone' });
     mount();
-    const space = () => within(screen.getByRole('group', { name: 'Space' }));
-    expect(within(await screen.findByRole('region', { name: 'Needs you' })).getByText('Acme cancellation rescue')).toBeTruthy();
-    expect(space().getByRole('button', { name: 'All' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByRole('tab', { name: /^Plan/ }));
-    await screen.findByText(/Stuck until you act/);
-    expect(screen.getAllByText('Acme').length).toBeGreaterThan(0);
-    expect(space().getByRole('button', { name: 'All' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(await screen.findByRole('region', { name: 'Waiting' })).getByText('Acme cancellation rescue')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Space: All spaces' })).toBeTruthy();
   });
 
-  it('opens a card as a slide-over with focus on its title, answering first; Escape closes it', async () => {
+  it('shows the board as a list, one line per task, grouped by state', async () => {
+    mount();
+    await screen.findByRole('region', { name: 'Waiting' });
+    fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    const waiting = await screen.findByRole('region', { name: 'Waiting' });
+    const row = within(waiting).getByText('Acme cancellation rescue').closest('button')!;
+    expect(row.textContent).toContain('Waiting · question');
+    expect(screen.getByRole('button', { name: 'List' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('opens a card as a window: the tab\'s list, the task and its chat, no page header; Escape closes it', async () => {
     mount();
     fireEvent.click(await screen.findByText('Acme cancellation rescue'));
-    const sheet = await screen.findByRole('dialog');
+    const panel = await opened();
     await waitFor(() => expect(document.activeElement?.id).toBe('task-board-title'));
+    expect(screen.queryByRole('tablist', { name: 'Tasks view' })).toBeNull();
+    const list = screen.getByRole('region', { name: 'Mine' });
+    expect(within(list).getByText('Acme cancellation rescue').closest('button')?.getAttribute('aria-current')).toBe('true');
     // The question is the Waiting on line; with no session on it in this fixture, the panel says how to answer.
-    expect(within(sheet).getByText('Waiting on')).toBeTruthy();
-    expect(within(sheet).getByRole('textbox', { name: 'Answer Atlas…' })).toBeTruthy();
+    expect(within(panel).getByText('Waiting on')).toBeTruthy();
+    expect(within(panel).getByRole('textbox', { name: 'Answer Atlas…' })).toBeTruthy();
+    // The task's header: its mission; the chat's: who it is with.
+    expect(within(panel).getByRole('navigation', { name: 'Mission' }).textContent).toContain('Acme');
+    fireEvent.click(within(list).getByText('Demo meeting prep'));
+    expect(await screen.findByRole('heading', { name: 'Demo meeting prep' })).toBeTruthy();
     fireEvent.keyDown(document, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(isClosed);
+    expect(screen.getByRole('tablist', { name: 'Tasks view' })).toBeTruthy();
   });
 
-  it('closes with the pane toolbar\'s ×, like a desk pane', async () => {
+  it('closes with the chat header\'s × and with ‹ back to the tab', async () => {
     mount();
     fireEvent.click(await screen.findByText('Acme cancellation rescue'));
-    const sheet = await screen.findByRole('dialog');
-    expect(within(sheet).queryByText(/Esc closes/)).toBeNull();
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Close this pane' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const panel = await opened();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
+    await waitFor(isClosed);
+    fireEvent.click(await screen.findByText('Acme cancellation rescue'));
+    await opened();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Mine' }));
+    await waitFor(isClosed);
   });
 
   it('hands over with the open question carried, and offers Undo', async () => {
     mount();
     fireEvent.click(await screen.findByText('Acme cancellation rescue'));
-    const sheet = await screen.findByRole('dialog');
+    const sheet = await opened();
     fireEvent.click(within(sheet).getByRole('button', { name: 'More task actions' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
     const dialog = await screen.findByText(/asked you something that is still open/);
@@ -176,7 +216,7 @@ describe('the task board', () => {
   it('handing over a task without a goal asks for it first and sends it along', async () => {
     mount();
     fireEvent.click(await screen.findByText('Demo meeting prep'));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'More task actions' }));
+    fireEvent.click(within(await opened()).getByRole('button', { name: 'More task actions' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
     const go = await screen.findByRole('button', { name: 'Delegate to Atlas' });
     expect((go as HTMLButtonElement).disabled).toBe(true);
@@ -194,8 +234,8 @@ describe('the task board', () => {
     }));
     mount();
     fireEvent.click(await screen.findByText('Demo meeting prep'));
-    const sheet = await screen.findByRole('dialog');
-    const schedule = async () => { fireEvent.click(within((await screen.findAllByRole('dialog'))[0]).getByRole('button', { name: 'More task actions' })); fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' })); fireEvent.click(await screen.findByRole('button', { name: /^Schedule/ })); };
+    const sheet = await opened();
+    const schedule = async () => { fireEvent.click(within((await opened())).getByRole('button', { name: 'More task actions' })); fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' })); fireEvent.click(await screen.findByRole('button', { name: /^Schedule/ })); };
     expect(sheet).toBeTruthy();
     await schedule();
     // The host takes a time and its zone, nothing else: no "until the goal is reached", no session choice.
@@ -215,15 +255,14 @@ describe('the task board', () => {
     await waitFor(() => expect((posts[1]?.body as { schedule?: unknown } | undefined)?.schedule).toEqual({ cron: '0 9 * * 1-5', timeZone: expect.any(String) }));
   });
 
-  it('keeps a working card in Agent working next to the Stale group, before it', async () => {
+  it('keeps a stale working card in Running, with no group headings', async () => {
     const withStale = (): Board => ({ ...board(), tasks: [...board().tasks, task({ id: 'quiet', title: 'help-center-migration', turn: 'agent_working', group: 'stale', delegate: 'atlas' })] });
     vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/api/v1/tasks/board' ? new Response(JSON.stringify(withStale()), { status: 200 }) : new Response('{}', { status: 404 }))));
     mount();
-    const column = await screen.findByRole('region', { name: 'Agent working' });
-    const text = column.textContent ?? '';
-    expect(text).toContain('Kit v4 rollout');
-    expect(text).toContain('Stale: no activity for over an hour · 1');
-    expect(text.indexOf('Kit v4 rollout')).toBeLessThan(text.indexOf('Stale: no activity'));
+    const column = await screen.findByRole('region', { name: 'Running' });
+    expect(within(column).getByText('Kit v4 rollout')).toBeTruthy();
+    expect(within(column).getByText('Help center migration')).toBeTruthy();
+    expect(column.textContent).not.toContain('Stale: no activity');
   });
 
   describe('take over', () => {
@@ -248,7 +287,7 @@ describe('the task board', () => {
       serve((url) => (url.includes('/undo') ? new Response(JSON.stringify({ state: 'undone' }), { status: 200 }) : pending({ sessionId: 's1' })), { turn: 'needs_you', group: 'own', working: false })
       mount();
       fireEvent.click(await screen.findByText('Kit v4 rollout'));
-      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'More task actions' }));
+      fireEvent.click(within(await opened()).getByRole('button', { name: 'More task actions' }));
       fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
       fireEvent.click(await screen.findByRole('button', { name: /^Take overits session opens/ }));
       fireEvent.click(screen.getAllByRole('button', { name: 'Take over' }).at(-1)!);
@@ -274,7 +313,7 @@ describe('the task board', () => {
     }));
     mount();
     fireEvent.click(await screen.findByText('Demo meeting prep'));
-    const sheet = await screen.findByRole('dialog');
+    const sheet = await opened();
     fireEvent.click(within(sheet).getByRole('button', { name: 'More task actions' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Delegate to Atlas' }));
@@ -347,20 +386,6 @@ describe('the task board', () => {
     expect(live.seen).toContainEqual(['s1']);
   });
 
-  it('closes a task that is not needed from its project in Plan, with Undo', async () => {
-    setTaskView('plan');
-    mount();
-    fireEvent.click(await screen.findByRole('button', { name: /Acme/, expanded: false }));
-    const closers = screen.getAllByTitle('Close: the task is not needed');
-    expect(closers).toHaveLength(3);
-    fireEvent.click(closers[0]);
-    await waitFor(() => expect(posts[0]?.url).toMatch(/^\/api\/v1\/tasks\/(asked|mine|running)\/close$/));
-    expect(posts[0].body).toMatchObject({ spaceId: 'main' });
-    const status = await screen.findByRole('status');
-    await waitFor(() => expect(status.textContent).toContain('Closed: not needed.'));
-    await act(async () => { fireEvent.click(within(status).getByRole('button', { name: 'Undo' })); });
-    await waitFor(() => expect(posts.at(-1)?.url).toBe('/api/v1/commands/op-1/undo'));
-  });
 });
 
 describe('Working now', () => {
@@ -543,7 +568,8 @@ describe('the Unread fold', () => {
       }
       return new Response('{}', { status: 404 });
     }));
-    beforeEach(() => { live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'acme', lastActivity: iso(1) }]; });
+    // A done task shows in Done, which Show done brings back.
+    beforeEach(() => { live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'acme', lastActivity: iso(1) }]; setTaskFilter({ showDone: true }); });
 
     it('Send reopens it with the message and offers Undo, which puts the text back', async () => {
       serve(() => doneBoard(), () => new Date(Date.now() + 8000).toISOString());
@@ -601,6 +627,20 @@ describe('the Unread fold', () => {
     }));
     const look = async (entry: string) => { fireEvent.click(await screen.findByRole('button', { name: 'Change next look' })); fireEvent.click(screen.getByRole('menuitem', { name: entry })); };
     const withRoutine = (patch: Partial<BoardTask> = {}): Board => ({ ...board(), tasks: [...board().tasks, routine(patch)] });
+    // A routine is on no board: it opens from the Routines tab.
+    beforeEach(() => setTaskView('routines'));
+
+    it('shows in Routines by its next run, and on no board', async () => {
+      serve(withRoutine());
+      mount();
+      const row = (await screen.findByText('Daily brief')).closest('button')!;
+      expect(row.textContent).toMatch(/weekday/i);
+      expect(row.textContent).toContain('Acme');
+      expect(row.textContent).toContain('Atlas');
+      fireEvent.click(screen.getByRole('tab', { name: 'Mine' }));
+      await screen.findByRole('region', { name: 'Scheduled' });
+      expect(screen.queryByText('Daily brief')).toBeNull();
+    });
 
     it('the ⋯ menu ends its schedule and closes it, with Undo', async () => {
       serve(withRoutine());
@@ -704,33 +744,13 @@ describe('the Unread fold', () => {
       expect(await within(status).findByRole('button', { name: 'Undo' })).toBeTruthy();
     });
 
-    it('Plan offers End schedule and close on its row, and Close on the others', async () => {
-      serve(withRoutine());
-      setTaskView('plan');
-      mount();
-      fireEvent.click(await screen.findByRole('button', { name: /Acme/, expanded: false }));
-      expect(screen.getAllByTitle('Close: the task is not needed')).toHaveLength(3);
-      fireEvent.click(screen.getByRole('button', { name: 'End schedule and close' }));
-      await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/daily/end-schedule'));
-      const status = await screen.findByRole('status');
-      await waitFor(() => expect(status.textContent).toContain('Schedule ended, task closed.'));
-    });
-
-    it('Plan says on its row that a channel of the task waits for the user\'s OK', async () => {
-      const waits = withRoutine();
-      serve({ ...waits, tasks: waits.tasks.map((t) => (t.id === 'daily' ? { ...t, needsOk: true } : t)) });
-      setTaskView('plan');
-      mount();
-      fireEvent.click(await screen.findByRole('button', { name: /Acme/, expanded: false }));
-      expect(screen.getAllByText('waiting for your OK')).toHaveLength(1);
-    });
-
-    it('shows the host\'s refusal when Close reaches a scheduled task after all', async () => {
+    it('shows the host\'s refusal when Not needed reaches a scheduled task after all', async () => {
       serve(board(), { code: 'scheduled', message: 'Its schedule is still on: use End schedule and close.' });
-      setTaskView('plan');
+      setTaskView('mine');
       mount();
-      fireEvent.click(await screen.findByRole('button', { name: /Acme/, expanded: false }));
-      fireEvent.click(screen.getAllByTitle('Close: the task is not needed')[0]);
+      fireEvent.click(await screen.findByText('Demo meeting prep'));
+      fireEvent.click(await screen.findByRole('button', { name: 'More task actions' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Not needed' }));
       const status = await screen.findByRole('status');
       await waitFor(() => expect(status.textContent).toContain('Its schedule is still on: use End schedule and close.'));
     });

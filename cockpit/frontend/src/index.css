@@ -114,7 +114,11 @@
   --container-task-pane: 27rem;
   --container-board-col: 14rem;
   --container-board-col-slim: 8rem;
-  --container-plan-table: 52rem;
+  /* The Tasks list and the Routines table: no wider than their content needs (decisions 48f64fbb, e02ee820). */
+  --container-tasks-list: 75rem;
+  --container-routines: 62.5rem;
+  /* The open-task window's left column: the tab's list. */
+  --container-window-list: 18.75rem;
   --container-measure: 45rem;
 
   /* Dialog animations used by the ported Dialog primitive. */
@@ -233,10 +237,10 @@ html.dark {
   --size-split-panel-min: 35rem;
   /* The opened task: the task on the left, its session's chat on the right. */
   --grid-task: minmax(0, var(--container-task-pane)) minmax(0, 1fr);
-  /* Plan's project table: caret, project, space, five counts, next due. */
-  --grid-plan-row: calc(var(--spacing) * 6) minmax(0, 2.2fr) calc(var(--spacing) * 20) repeat(5, calc(var(--spacing) * 18)) calc(var(--spacing) * 24);
-  /* On a phone: caret and project; the space and the counts wrap under the name, each with its label. */
-  --grid-plan-row-phone: calc(var(--spacing) * 6) minmax(0, 1fr);
+  /* A Tasks list row: title, status, mission, who, time. */
+  --grid-tasks-row: minmax(0, 2fr) minmax(0, 2.6fr) 7.5rem 7rem 5rem;
+  /* A Routines row: next run, routine, repeats, last run, mission, who. */
+  --grid-routines-row: 6rem minmax(0, 1.6fr) 8rem minmax(0, 1.4fr) 7rem 6rem;
   --glass-blur: 24px;
   --glass-blur-thick: 32px;
   --glass-saturate: 180%;

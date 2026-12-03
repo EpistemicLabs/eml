@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 // Brain picks its space with tabs carrying each space's review count; Tasks switches Now and Plan.
 
@@ -51,18 +52,20 @@ describe('the Brain page', () => {
 });
 
 describe('the Tasks page', () => {
-  it('switches between Now and Plan', () => {
-    setTaskView('now');
-    render(<TasksPageHeader />);
+  it('switches between Mine, Team and Routines; the filters follow the tab', () => {
+    setTaskView('mine');
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } })}><TasksPageHeader /></QueryClientProvider>);
     expect(screen.getByRole('heading', { name: 'Tasks' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('tab', { name: 'Plan' }));
-    expect(getTaskView()).toBe('plan');
-    expect(screen.getByRole('tab', { name: 'Plan' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('tab', { name: 'Routines' }));
+    expect(getTaskView()).toBe('routines');
+    expect(screen.getByRole('tab', { name: 'Routines' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('tab', { name: 'Team' }));
+    expect(getTaskView()).toBe('team');
   });
 
   it('is the Inbox page while the board shows the Inbox', () => {
     setTaskView('inbox');
-    render(<TasksPageHeader />);
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } })}><TasksPageHeader /></QueryClientProvider>);
     expect(screen.getByRole('heading', { name: 'Inbox' })).toBeTruthy();
     expect(screen.queryByRole('tablist')).toBeNull();
   });

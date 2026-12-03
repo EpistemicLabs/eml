@@ -1,21 +1,23 @@
-// A task opened from the board: the task on the left, its session's chat on the right. Right under Now sit the few
-// buttons the task calls for (ActionBar; panelBar decides), and one fixed menu has the rest: Hand over…, Open on desk,
-// Close as done, Not needed. Answering, asking for changes and going on are writing in the chat; without a session the
+// A task opened from the board: the task on the left, its session's chat on the right, two flat columns with a
+// one-row header each (decision 5b787b23): the task's mission breadcrumb and its ⋯ menu; the chat's partner, mode,
+// session switcher, Open on desk and ×. Right under Now sit the few buttons the task calls for (ActionBar; panelBar
+// decides), and the ⋯ menu has the rest: Hand over…, Open on desk, Close as done, Not needed. Answering, asking for changes and going on are writing in the chat; without a session the
 // message box starts one. When someone looks again is edited at its line (NextLook), the owner by Take it, steps by
 // Add step. A closed task keeps its chat: writing there reopens it or starts a follow-up, and Reopen still reopens without a message.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ChevronDown, Flag, Sparkle, X } from 'lucide-react';
 
-import MainContentTabSwitcher from '@/components/main-content/view/subcomponents/MainContentTabSwitcher';
 import { SessionChat } from '@/components/ui/session-chat';
 import { TaskJournal } from '@/components/task-sections';
 import type { AllSession } from '@/components/sidebar/allSessions';
 import { sessionDisplayName } from '@/components/sidebar/utils';
 import { useEngramPanel } from '@/lib/engram-panel';
+import { projectNameOf } from '@/lib/open-task';
 import { useEngram } from '@/lib/queries';
-import { agentName, askKey, type Board, type BoardTask, cardLine, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, waitingLine, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, dueLabel, type HandOverMode, hasOpenSteps, type InboxItem, type Telling, hueOf, repeats, type ScheduleAction, originName, readable, stateName, taskName, useBound, when } from '@/lib/task-board';
+import { agentName, askKey, type Board, type BoardTask, cardLine, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, waitingLine, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, dueLabel, type HandOverMode, hasOpenSteps, type InboxItem, type Telling, hueOf, repeats, type ScheduleAction, originName, readable, stateName, taskMode, taskName, useBound, when } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { commandsNote } from '@/lib/working-now';
-import { Chip, FIELD, FOCUS, HUE, LABEL, LINK, Menu, type MenuItem, PRIMARY } from '@/shared/view/ui';
+import { Chip, FIELD, FOCUS, HUE, LABEL, LINK, Menu, type MenuItem, MINI, PRIMARY } from '@/shared/view/ui';
 import { paneSpaceKey, type SpaceInfo } from '@/stores/useSpaceStore';
 import { markSeen, useTurnStore } from '@/stores/useTurnStateStore';
 
@@ -114,7 +116,6 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   const ask = ownItem(task, board, { ask: openedAsk, sessionId });
   // From the first render on: what a first render shows counts as seen, and gets the text written before.
   const [pick, setPick] = useState<string | null>(sessionId ?? ask?.item.sessionId ?? null);
-  const [showEarlier, setShowEarlier] = useState(false);
   const earlier = task.earlierRuns ?? [];
   // An earlier session of this cockpit opens its chat again; it is put away, so it is not among the open ones.
   const current = own.find((s) => s.id === pick) ?? sessions.find((s) => s.id === pick && earlier.some((r) => r.id === s.id)) ?? own[0];
@@ -242,20 +243,55 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
     </div>
   );
 
+  // The chat's header: who the viewer talks to, how the task runs, which session is shown.
+  const partner = (current ? runOf(current.id)?.agent : null) ?? task.delegate ?? spaceAgents[0];
+  const sessionLabel = (id: string) => `${agentName(task.runs?.find((r) => r.id === id)?.agent ?? task.delegate)} · ${stateOf(id)}`;
+  const earlierShown = current && !own.some((s) => s.id === current.id) ? earlier.find((r) => r.id === current.id) : undefined;
+  const sessionItems: MenuItem[] = [
+    ...own.map((s) => ({ label: sessionLabel(s.id), icon: s.id === current?.id ? Check : undefined, onSelect: () => setPick(s.id) })),
+    // Another member's session: seen here, opened only on that member's cockpit.
+    ...remote.map((r) => ({ label: `${agentName(r.agent ?? task.delegate)} · ${sessionState(task, r.id, false, r)} · ${agentName(r.member)}'s cockpit`, disabled: true, onSelect: () => {} })),
+    ...earlier.map((r) => {
+      const opens = r.here && sessions.some((s) => s.id === r.id);
+      return { label: `${earlierRunLine(r, now)}${r.here ? '' : ` · on ${agentName(r.member)}'s cockpit`}`, icon: current?.id === r.id ? Check : undefined, disabled: !opens,
+        onSelect: () => setPick(current?.id === r.id ? null : r.id) };
+    }),
+  ];
+  const switcher = own.length > 1 || remote.length > 0 || earlier.length > 0;
+  const shownSession = current ? (earlierShown ? `earlier · ${when(earlierShown.startedAt, now)}` : sessionLabel(current.id)) : remote.length > 0 ? 'on another cockpit' : 'no session';
+  // The task's header: its mission, and its parent when it is a step.
+  const mission = projectNameOf(board, task) || task.spaceName;
+  const parentTask = task.parentId ? board.tasks.find((t) => t.id === task.parentId && t.spaceId === task.spaceId) : undefined;
+  const parentName = task.parentId ? (parentTask ? taskName(parentTask) : (() => { const c = board.closed?.find((x) => x.id === task.parentId); return c ? taskName(c) : null; })()) : null;
+
   return (
     <>
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto rounded-xl border border-border bg-card lg:grid-cols-(--grid-task) lg:overflow-hidden">
+      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto bg-card lg:grid-cols-(--grid-task) lg:overflow-hidden">
         <section aria-label="Task" className="flex min-w-0 flex-col border-b border-border lg:min-h-0 lg:border-b-0 lg:border-r">
+          <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pl-4 pr-2">
+            <nav aria-label="Mission" className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden whitespace-nowrap text-ui text-muted-foreground">
+              <Flag aria-hidden className="size-3 shrink-0" />
+              <span className="min-w-0 truncate">{mission}</span>
+              {parentName && (
+                <>
+                  <span aria-hidden>›</span>
+                  {parentTask
+                    ? <button type="button" onClick={() => onOpenTask(parentTask)} className={cn('min-w-0 truncate hover:text-foreground', FOCUS)}>{parentName}</button>
+                    : <span className="min-w-0 truncate">{parentName}</span>}
+                </>
+              )}
+            </nav>
+            {menu.length > 0 && (
+              <Menu label="More task actions" items={menu}
+                footer={menuNote ? <p className="px-2 pt-1 pb-1.5 text-caption text-muted-foreground">{menuNote}</p> : undefined} />
+            )}
+          </div>
           <div className="flex flex-col gap-3 p-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
             <div className="flex flex-wrap items-center gap-2">
               <Chip hue={hue}>{ask?.parked ? 'Parked' : task.group === 'nobody' && !task.place ? 'nobody on it' : stateName(task)}</Chip>
               {task.priority === 'high' && <Chip hue="stopped">high</Chip>}
               {task.due && <Chip hue="mark">due {dueLabel(task.due, now)}</Chip>}
               {task.checkpoint && <Chip>checkpoint {task.checkpoint}</Chip>}
-              {menu.length > 0 && (
-                <Menu label="More task actions" items={menu} className="ml-auto"
-                  footer={menuNote ? <p className="px-2 pt-1 pb-1.5 text-caption text-muted-foreground">{menuNote}</p> : undefined} />
-              )}
             </div>
             <h2 id={TASK_TITLE_ID} tabIndex={-1} data-autofocus className={cn('m-0 text-display font-semibold tracking-title text-balance', FOCUS)}>{taskName(task)}</h2>
             {task.goal && (
@@ -344,59 +380,30 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
         </section>
 
         <section aria-label="Session" id={CHAT_ID} className="flex min-h-0 min-w-0 flex-col">
-          {(own.length > 1 || remote.length > 0 || earlier.length > 0) && (
-            <div aria-label="Sessions on it" className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border px-2 py-1.5">
-              {own.map((s) => (
-                <button key={s.id} type="button" onClick={() => setPick(s.id)} aria-pressed={s.id === current?.id} title={sessionDisplayName(s)}
-                  className={cn('max-w-56 shrink-0 truncate rounded-md px-2 py-1 tabular-nums text-ui text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground', FOCUS)}>
-                  {agentName(task.runs?.find((r) => r.id === s.id)?.agent ?? task.delegate)} · {stateOf(s.id)}
-                </button>
-              ))}
-              {/* Another member's session: seen here, opened only on that member's cockpit. */}
-              {remote.map((r) => (
-                <span key={r.id} title={`On ${agentName(r.member)}'s cockpit`} className={cn('shrink-0 rounded-md px-2 py-1 text-ui text-muted-foreground', r.state === 'stale' && HUE.stopped.ink)}>
-                  {agentName(r.agent ?? task.delegate)} · {sessionState(task, r.id, false, r)} · {agentName(r.member)}'s cockpit
-                </span>
-              ))}
-              {earlier.length > 0 && (
-                <button type="button" aria-expanded={showEarlier} onClick={() => setShowEarlier((v) => !v)}
-                  className={cn('ml-auto shrink-0 rounded-md px-2 py-1 text-ui text-muted-foreground hover:text-foreground', FOCUS)}>
-                  {earlier.length} earlier session{earlier.length === 1 ? '' : 's'} {showEarlier ? '▾' : '▸'}
-                </button>
-              )}
-            </div>
-          )}
-          {showEarlier && earlier.length > 0 && (
-            <ul aria-label="Earlier sessions" className="m-0 flex max-h-48 shrink-0 list-none flex-col gap-0.5 overflow-y-auto border-b border-border px-2 py-1.5 text-ui">
-              {earlier.map((r) => {
-                const line = earlierRunLine(r, now);
-                const opens = r.here && sessions.some((s) => s.id === r.id);
-                return (
-                  <li key={r.id}>
-                    {opens ? (
-                      <button type="button" aria-pressed={current?.id === r.id} title={current?.id === r.id ? 'Back to the task' : undefined} onClick={() => setPick(current?.id === r.id ? null : r.id)}
-                        className={cn('w-full truncate rounded-md px-2 py-1 text-left text-muted-foreground hover:bg-muted aria-pressed:bg-muted aria-pressed:text-foreground', FOCUS)}>{line}</button>
-                    ) : (
-                      <span className="block truncate px-2 py-1 text-muted-foreground">{line}{r.here ? '' : ` · on ${agentName(r.member)}'s cockpit`}</span>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {current && onDesk !== null && (
-            <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-1.5 text-ui text-muted-foreground">
-              <span>Also on desk {onDesk}.</span>
-              <button type="button" className={LINK} onClick={() => desk.back(current.id)}>Bring back here</button>
-            </div>
-          )}
+          <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pl-4 pr-2">
+            <Sparkle aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="truncate text-body font-semibold">{agentName(partner)}</span>
+            <span className="shrink-0 text-ui text-muted-foreground">{taskMode(task) === 'alone' ? 'works alone' : 'with you'}</span>
+            {switcher && (
+              <Menu label="Sessions on it" items={sessionItems} align="start"
+                className="size-auto inline-flex h-7 w-auto min-w-0 max-w-56 gap-1 border border-border px-2 tabular-nums text-ui">
+                <span className="min-w-0 truncate">{shownSession}</span>
+                <ChevronDown aria-hidden className="size-3 shrink-0" />
+              </Menu>
+            )}
+            <span className="flex-1" />
+            {current && (onDesk !== null
+              ? <button type="button" title={`Also on desk ${onDesk}`} className={MINI} onClick={() => desk.back(current.id)}>Bring back here</button>
+              : <button type="button" className={MINI} onClick={() => desk.open(current)}>Open on desk</button>)}
+            <button type="button" aria-label="Close" title="Close" onClick={onClose}
+              className={cn('grid size-(--target-min) shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-foreground/8 hover:text-foreground', FOCUS)}>
+              <X aria-hidden className="size-4" />
+            </button>
+          </div>
           {current ? (
-            <SessionChat key={current.id} paneId={TASK_BOARD_PANE_ID} projectId={current.__projectId ?? null} sessionId={current.id} session={current} spaceId={spaceKey(current.spaceId)} toolbar={{ onClosePane: onClose }} placeholder={hint} {...(closed ? { composer: composer || <ClosedNote task={task} pending={Boolean(task.pending)} /> } : {})} />
+            <SessionChat key={current.id} paneId={TASK_BOARD_PANE_ID} projectId={current.__projectId ?? null} sessionId={current.id} session={current} spaceId={spaceKey(current.spaceId)} placeholder={hint} {...(closed ? { composer: composer || <ClosedNote task={task} pending={Boolean(task.pending)} /> } : {})} />
           ) : (
             <>
-            <div className="flex shrink-0 justify-end px-2 py-1.5">
-              <MainContentTabSwitcher groups={[]} paneView="chat" onSetPaneView={() => {}} onClosePane={onClose} />
-            </div>
             <div className="m-auto flex max-w-dialog flex-col items-center gap-3 px-5 py-10 text-center text-body text-muted-foreground">
               <b className="text-foreground">{closed ? 'No session on this task.' : remote.length > 0 ? 'Its session runs on another cockpit.' : 'No session on this task.'}</b>
               {closed ? (goOn?.primary === 'reopen' ? 'Write below to reopen it: a session starts with your message.' : null)

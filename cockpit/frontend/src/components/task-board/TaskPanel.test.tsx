@@ -257,17 +257,18 @@ describe('the task panel on the task state model (v0.23)', () => {
     </QueryClientProvider></MemoryRouter>,
   );
 
-  it('shows another member\'s session as a tab named by its state and cockpit; the question is one short Waiting on line', () => {
+  it('shows another member\'s session in the session switcher, named by its state and cockpit; the question is one short Waiting on line', () => {
     show(task({ group: 'asked', delegate: 'atlas', waitingOn: { who: 'lara', kind: 'question', why: 'Which address? · Which tone? · One job or several?' }, runs: [
       { id: 'b', member: 'dominik', agent: 'motti', state: 'stale', lastActivityAt: new Date(NOW - 2 * 3_600_000).toISOString(), here: false },
     ] }));
-    expect(screen.getByLabelText('Sessions on it').textContent).toBe("Motti · silent · Dominik's cockpit");
+    fireEvent.click(screen.getByRole('button', { name: 'Sessions on it' }));
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(["Motti · silent · Dominik's cockpit"]);
     expect(screen.getByText('You · 3 questions from Atlas')).toBeTruthy();
     // its session runs on another cockpit: nothing here starts a second one
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
-  it('orders its own session tabs by attention: the one the task waits on first, named needs input', () => {
+  it('orders its own sessions in the switcher by attention: the one the task waits on first, named needs input', () => {
     const session = (id: string, minutesAgo: number) => ({ id, spaceId: 'main', __projectId: 'bp-acme', state: 'ended', summary: id, createdAt: new Date(NOW - 3_600_000).toISOString(), lastActivity: new Date(NOW - minutesAgo * 60_000).toISOString(), readAt: null, resultAt: null, attention: null }) as never;
     render(
       <MemoryRouter><QueryClientProvider client={client}>
@@ -275,10 +276,11 @@ describe('the task panel on the task state model (v0.23)', () => {
           board={board(parent)} now={NOW} sessions={[session('newer', 1), session('asking', 30)]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
       </QueryClientProvider></MemoryRouter>,
     );
-    expect([...screen.getByLabelText('Sessions on it').querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Atlas · needs input', 'Atlas · idle']);
+    fireEvent.click(screen.getByRole('button', { name: 'Sessions on it' }));
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Atlas · needs input', 'Atlas · idle']);
   });
 
-  it('folds the earlier sessions: its own reopen their chat, another member\'s is a row', () => {
+  it('lists the earlier sessions in the switcher: its own reopen their chat, another member\'s is only shown', () => {
     const at = new Date(NOW - DAY_MS).toISOString();
     const put = { id: 'old', spaceId: 'main', __projectId: 'bp-acme', state: 'ended', summary: 'old', createdAt: at, lastActivity: at, readAt: null, resultAt: null, attention: null, archivedAt: at } as never;
     render(
@@ -289,11 +291,10 @@ describe('the task panel on the task state model (v0.23)', () => {
         ] })} board={board(parent)} now={NOW} sessions={[put]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
       </QueryClientProvider></MemoryRouter>,
     );
-    fireEvent.click(screen.getByRole('button', { name: /2 earlier sessions/ }));
-    const list = screen.getByLabelText('Earlier sessions');
-    expect(list.textContent).toContain("Motti · ");
-    expect(list.textContent).toContain("on Dominik's cockpit");
-    fireEvent.click(screen.getByRole('button', { name: /Atlas · .* · finished · 4 mails need you/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sessions on it' }));
+    const theirs = screen.getByRole('menuitem', { name: /Motti · .*on Dominik's cockpit/ });
+    expect((theirs as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('menuitem', { name: /Atlas · .* · finished · 4 mails need you/ }));
     expect(screen.getByTestId('session-chat')).toBeTruthy();
   });
 

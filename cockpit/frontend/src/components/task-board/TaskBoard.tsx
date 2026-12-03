@@ -1,12 +1,11 @@
-// The Tasks screen on tokens v2 (mockup v4): three views (Inbox · Now · Plan), picked in the top bar.
-// A task opens over the view it was clicked in (Inbox: split next to the list). Glass only on the
-// control layer; content on solid surfaces; colour only for Needs you and stopped.
+// The task board: the Inbox, and the Tasks page's tabs Mine · Team · Routines (decision bc4bd937), picked in the
+// sidebar and the page header. A task opened from a tab opens as a window on a wide screen: the tab's list, the
+// task and its chat side by side (decision 5b787b23); on a phone it slides in over the tab. The Inbox opens it
+// next to its list. Colour only for what waits on the viewer and what is stuck.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { ProjectActions } from '@/components/projects/useProjectActions';
 import type { AllSession } from '@/components/sidebar/allSessions';
 import { useAllSessions } from '@/components/sidebar/useAllSessions';
-import type { ProjectsBySpace } from '@/hooks/useProjectsState';
 import { projectIdOfBrain } from '@/lib/project-lead';
 import { markSessionRead, restoreSessionRead } from '@/lib/session-actions';
 import { addStep, agentName, approve, askKey, newOpId, type Board, type BoardTask, type InboxItem, type Keep, changeRecord, closeTask, closedAsTask, type ContinueHow, continueTask, endSchedule, followUpTask, gotIt, markDone, removeWake, repeats, rescheduleWake, setWake, reopenTask, type CommandAnswer, handOver, type HandOverInput, type HandOverMode, pauseSchedule, removeTime, resumeSchedule, reviewDone, runNow, type ScheduleAction, scheduleDone, snooze, takeTask, taskName, tell, type Telling, undo, useTaskBoard, when } from '@/lib/task-board';
@@ -29,15 +28,16 @@ import type { BarAction } from './ActionBar';
 import { InboxView, type UnreadProps } from './InboxView';
 import { HandOverDialog } from './HandOverDialog';
 import { KeepDialog } from './KeepDialog';
-import { NowBoard } from './NowBoard';
-import { PlanView } from './PlanView';
+import { NowBoard, TaskWindowList } from './NowBoard';
+import { RoutinesView } from './RoutinesView';
 import { SessionPanel } from './SessionPanel';
+import { TASKS_TABS, TasksFilters } from './TasksPageHeader';
 import { UnreadDot } from './parts';
 import { WorkingFold, WorkingStrip } from './WorkingNow';
 import { focusReply, TaskPanel, TASK_TITLE_ID } from './TaskPanel';
 
 type View = TaskView;
-const VIEWS: Array<[View, string]> = [['inbox', 'Inbox'], ['now', 'Now'], ['plan', 'Plan']];
+const VIEWS: Array<[View, string]> = [['inbox', 'Inbox'], ...TASKS_TABS];
 /** Relative times ("asked 10:27", "in 3 days") are worked out again this often. */
 const NOW_TICK_MS = 30_000;
 /** How long after its undo window a follow-up's panel still opens on its own once the board has it. */
@@ -54,13 +54,12 @@ const REPLY_FOCUS_MS = 100;
 /** A row read here is hidden by its answer: a newer answer of the same session shows again. */
 const readKey = (session: AllSession) => `${session.id}@${answerTime(session)}`;
 
-/** `projects` and `projectActions`: Plan's project list and its actions (both live in AppContent, so the launcher's add-project works anywhere). */
-export function TaskBoard({ projects, projectActions }: { projects?: ProjectsBySpace; projectActions?: ProjectActions } = {}) {
+export function TaskBoard() {
   const { data: board, error, refetch } = useTaskBoard();
   const { sessions } = useAllSessions(true);
   const spaces = useSpaces();
   const desks = useDesks();
-  // The view is picked in the top bar (TaskViewSwitch, G then I / N / P); on a phone in the board's own tabs.
+  // The view is picked in the sidebar and the page header (G then I / N / P); on a phone in the board's own tabs.
   const { view, picks } = useTaskView();
   const compact = useCompactLayout();
   const page = useTaskBoardPage();
@@ -95,6 +94,25 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
   const say = useCallback((text: string, action?: ToastMessage['action'], until?: string) => setToast({ id: crypto.randomUUID(), text, action, until, ms: durationMs('--duration-toast') }), []);
 
   const closePanel = useCallback(() => setOpen(null), []);
+  // An open task in a Tasks tab on a wide screen is a window with no page header; Escape closes it, as the slide-over did.
+  const windowOpen = view !== 'inbox' && !compact && Boolean(open);
+  useEffect(() => {
+    if (!windowOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if (e.key !== 'Escape' || e.defaultPrevented || target?.closest('input, textarea, select, [contenteditable="true"], .xterm, [role="dialog"], [role="menu"]')) return;
+      closePanel();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [windowOpen, closePanel]);
+  // A task opened in the window takes the focus on its title, as the slide-over did: the keyboard starts in it.
+  const openTaskId = open?.taskId;
+  useEffect(() => {
+    if (!windowOpen || !openTaskId) return;
+    const frame = window.requestAnimationFrame(() => document.getElementById(TASK_TITLE_ID)?.focus({ preventScroll: true }));
+    return () => window.cancelAnimationFrame(frame);
+  }, [windowOpen, openTaskId]);
   // The cursor goes into a question's chat a moment after it opens, unless something else was opened by then.
   const replyFocus = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(replyFocus.current), []);
@@ -349,7 +367,7 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
   };
   const currentWorking = working.find((r) => (r.sessionId ? r.sessionId === (open?.sessionId ?? sessionOnly) : r.task?.id === task?.id))?.key ?? null;
   const workingFold = (
-    <WorkingFold open={page.folds.working} onToggle={() => setFold('working', !page.folds.working)} rows={working} next={upcoming} now={now} current={split ? currentWorking : null} onOpen={openWorking} onOpenTask={(t) => openTask(t)} onShowNow={() => setTaskView('now')} />
+    <WorkingFold open={page.folds.working} onToggle={() => setFold('working', !page.folds.working)} rows={working} next={upcoming} now={now} current={split ? currentWorking : null} onOpen={openWorking} onOpenTask={(t) => openTask(t)} onShowNow={() => setTaskView('mine')} />
   );
   const panel = task ? (
     <TaskPanel
@@ -396,36 +414,8 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
     return t.delegate && agents.includes(t.delegate) ? [t.delegate, ...agents.filter((a) => a !== t.delegate)] : agents;
   };
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-background">
-      {/* An open task in the Inbox fills the height, with the same gap below as above; the list beside it scrolls on its own.
-          Wide: the shell's gap on every side and between the columns, as around the sidebar and between desk panes. */}
-      <div className={cn('flex w-full flex-col gap-4', compact ? 'px-4 pt-3' : 'px-(--gap-shell) pt-(--gap-shell)', split ? (compact ? 'min-h-0 flex-1 pb-3' : 'min-h-0 flex-1 pb-(--gap-shell)') : 'pb-10')}>
-        {compact && <ControlBar board={board} unread={unreadSessions.length} view={open && !split ? null : view} onView={setTaskView} />}
-        {split ? (
-          <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-1 gap-4 lg:grid-cols-(--grid-inbox-split) lg:gap-(--gap-shell)">
-            <div className="hidden min-h-0 min-w-0 overflow-y-auto lg:block">
-              <InboxView board={board} now={now} compact currentTaskId={task?.id ?? null} unread={unread} working={workingFold} onOpen={openItem} onOpenTask={(t) => openTask(t)} />
-            </div>
-            <section aria-labelledby={TASK_TITLE_ID} className="flex min-h-(--size-split-panel-min) min-w-0 flex-col gap-2.5">
-              {panel}
-            </section>
-          </div>
-        ) : view === 'inbox' ? (
-          <div className="flex min-w-0 flex-col gap-4">
-            {/* Wide: the list's last fold. Narrow: a strip of cards above it, gone while nothing works. */}
-            <div className="min-w-0 lg:hidden"><WorkingStrip rows={working} now={now} onOpen={openWorking} /></div>
-            <InboxView board={board} now={now} compact={false} currentTaskId={null} unread={unread} working={workingFold} onOpen={openItem} onOpenTask={(t) => openTask(t)} />
-          </div>
-        ) : view === 'now' ? (
-          <NowBoard board={board} now={now} onOpen={(t) => openTask(t)} movedId={board.events[0]?.taskId ?? null} />
-        ) : (
-          <PlanView board={board} now={now} onOpen={(t) => openTask(t)} onCloseTask={(t) => void drop(t)} onEndSchedule={(t) => void endTaskSchedule(t)} projects={projects} projectActions={projectActions} />
-        )}
-      </div>
-
-      <Sheet open={Boolean(panel && !split)} onClose={closePanel} labelledBy={TASK_TITLE_ID}>{!split && panel}</Sheet>
-
+  const dialogs = (
+    <>
       {dialog && dialogTask && (
         <HandOverDialog
           task={dialogTask}
@@ -440,6 +430,60 @@ export function TaskBoard({ projects, projectActions }: { projects?: ProjectsByS
       )}
       {keeping && <KeepDialog key={keeping.task.id} task={keeping.task} onClose={() => setKeepQueue((q) => q.slice(1))} onConfirm={(kept) => void confirmKeep(kept)} />}
       <Toast message={toast} onDone={(id) => setToast((t) => (t?.id === id ? null : t))} />
+    </>
+  );
+
+  if (view !== 'inbox') {
+    const tabView = view === 'routines'
+      ? <RoutinesView board={board} now={now} onOpen={(t) => openTask(t)} />
+      : <NowBoard board={board} now={now} tab={view} compact={compact} onOpen={(t) => openTask(t)} movedId={board.events[0]?.taskId ?? null} />;
+    return (
+      <div className="flex min-h-0 flex-1 flex-col bg-background">
+        {compact ? (
+          // A phone: the board's own tabs, the filters wrapping under them, board only; a task slides in over it.
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            <div className="flex flex-col gap-3 px-4 pt-3 pb-10">
+              <ControlBar board={board} unread={unreadSessions.length} view={open ? null : view} onView={setTaskView} />
+              <TasksFilters tab={view} compact />
+              {tabView}
+            </div>
+          </div>
+        ) : windowOpen ? (
+          <div className="flex min-h-0 flex-1">
+            <TaskWindowList board={board} now={now} tab={view} current={task} onOpen={(t) => openTask(t)} onBack={closePanel} />
+            <section aria-labelledby={TASK_TITLE_ID} className="flex min-h-0 min-w-0 flex-1 flex-col">{panel}</section>
+          </div>
+        ) : tabView}
+        <Sheet open={compact && Boolean(panel)} onClose={closePanel} labelledBy={TASK_TITLE_ID}>{compact && panel}</Sheet>
+        {dialogs}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-background">
+      {/* An open task in the Inbox fills the height, with the same gap below as above; the list beside it scrolls on its own.
+          Wide: the shell's gap on every side and between the columns, as around the sidebar and between desk panes. */}
+      <div className={cn('flex w-full flex-col gap-4', compact ? 'px-4 pt-3' : 'px-(--gap-shell) pt-(--gap-shell)', split ? (compact ? 'min-h-0 flex-1 pb-3' : 'min-h-0 flex-1 pb-(--gap-shell)') : 'pb-10')}>
+        {compact && <ControlBar board={board} unread={unreadSessions.length} view={view} onView={setTaskView} />}
+        {split ? (
+          <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-1 gap-4 lg:grid-cols-(--grid-inbox-split) lg:gap-(--gap-shell)">
+            <div className="hidden min-h-0 min-w-0 overflow-y-auto lg:block">
+              <InboxView board={board} now={now} compact currentTaskId={task?.id ?? null} unread={unread} working={workingFold} onOpen={openItem} onOpenTask={(t) => openTask(t)} />
+            </div>
+            <section aria-labelledby={TASK_TITLE_ID} className="flex min-h-(--size-split-panel-min) min-w-0 flex-col gap-2.5 overflow-hidden rounded-xl border border-border">
+              {panel}
+            </section>
+          </div>
+        ) : (
+          <div className="flex min-w-0 flex-col gap-4">
+            {/* Wide: the list's last fold. Narrow: a strip of cards above it, gone while nothing works. */}
+            <div className="min-w-0 lg:hidden"><WorkingStrip rows={working} now={now} onOpen={openWorking} /></div>
+            <InboxView board={board} now={now} compact={false} currentTaskId={null} unread={unread} working={workingFold} onOpen={openItem} onOpenTask={(t) => openTask(t)} />
+          </div>
+        )}
+      </div>
+      {dialogs}
     </div>
   );
 }

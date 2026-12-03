@@ -13,7 +13,8 @@ import { installedApp, IS_MAC, setShortcutSheet } from './shortcuts';
 
 /** How long G waits for its second key. */
 const SEQUENCE_MS = 1200;
-const VIEW_KEYS: Record<string, TaskView> = { i: 'inbox', n: 'now', p: 'plan' };
+// Until the new scheme (task fc4284f3): N opens Mine (Now's place), P opens Routines (Plan's place).
+const VIEW_KEYS: Record<string, TaskView> = { i: 'inbox', n: 'mine', p: 'routines' };
 
 export function openTaskView(view: TaskView): void {
   setTaskView(view);

@@ -1,18 +1,22 @@
-// Tasks and Inbox in the new interface: both are today's task board (useTaskViewStore). Tasks shows
-// Now or Plan and takes over the former Agents page (decision navigation-with-missions); Inbox is
-// its own page. Tasks returns to whichever of Now and Plan was shown last.
+// Tasks and Inbox: both are the task board (useTaskViewStore). Tasks shows its Mine, Team or Routines tab;
+// Inbox is its own page. Tasks returns to whichever tab was shown last.
 import { openTaskView } from '@/components/top-bar/useCockpitShortcuts';
-import { getTaskView, type TaskView } from '@/stores/useTaskViewStore';
+import type { TasksTab } from '@/lib/task-board';
+import { getTaskView } from '@/stores/useTaskViewStore';
 
 const LAST_KEY = 'cockpit-v2-tasks-view';
+const TABS: readonly TasksTab[] = ['mine', 'team', 'routines'];
 
-function lastTasksView(): Exclude<TaskView, 'inbox'> {
+function lastTasksView(): TasksTab {
   const current = getTaskView();
   if (current !== 'inbox') return current;
-  try { return localStorage.getItem(LAST_KEY) === 'plan' ? 'plan' : 'now'; } catch { return 'now'; }
+  try {
+    const saved = localStorage.getItem(LAST_KEY);
+    return TABS.find((t) => t === saved) ?? 'mine';
+  } catch { return 'mine'; }
 }
 
-export function openTasks(view: Exclude<TaskView, 'inbox'> = lastTasksView()): void {
+export function openTasks(view: TasksTab = lastTasksView()): void {
   try { localStorage.setItem(LAST_KEY, view); } catch { /* a convenience */ }
   openTaskView(view);
 }

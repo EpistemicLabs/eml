@@ -106,8 +106,8 @@ describe('the sidebar', () => {
     expect([getTopView(), getTaskView()]).toEqual(['tasks', 'inbox']);
     fireEvent.click(within(panel()).getByRole('button', { name: /^Tasks/ }));
     expect(getTopView()).toBe('tasks');
-    expect(['now', 'plan']).toContain(getTaskView());
-    expect(['now', 'plan']).toContain(localStorage.getItem('cockpit-task-board-view'));
+    expect(['mine', 'team', 'routines']).toContain(getTaskView());
+    expect(['mine', 'team', 'routines']).toContain(localStorage.getItem('cockpit-task-board-view'));
     fireEvent.click(within(panel()).getByRole('button', { name: /^Missions/ }));
     expect(getTopView()).toBe('missions');
   });

@@ -69,7 +69,7 @@ describe('the sidebar navigation', () => {
     expect(fx.activated).toEqual(['d3']);
   });
 
-  it('⌘. opens the Inbox, ⌘, Settings, ? the shortcut sheet; G then N picks Now; nothing fires while typing', async () => {
+  it('⌘. opens the Inbox, ⌘, Settings, ? the shortcut sheet; G then N picks Mine; nothing fires while typing', async () => {
     mount();
     fireEvent.keyDown(document, { key: '.', ...mod });
     expect([getTopView(), getTaskView()]).toEqual(['tasks', 'inbox']);
@@ -77,12 +77,12 @@ describe('the sidebar navigation', () => {
     expect(settingsOpened).toBe(1);
     fireEvent.keyDown(document, { key: 'g' });
     fireEvent.keyDown(document, { key: 'n' });
-    expect(getTaskView()).toBe('now');
+    expect(getTaskView()).toBe('mine');
     const composer = screen.getByRole('textbox', { name: 'Composer' });
     fireEvent.keyDown(composer, { key: 'g' });
     fireEvent.keyDown(composer, { key: 'p' });
     fireEvent.keyDown(composer, { key: '?' });
-    expect(getTaskView()).toBe('now');
+    expect(getTaskView()).toBe('mine');
     expect(screen.queryByText('Keyboard shortcuts')).toBeNull();
     await act(async () => { fireEvent.keyDown(document, { key: '?' }); });
     const sheet = await screen.findByText('Keyboard shortcuts');

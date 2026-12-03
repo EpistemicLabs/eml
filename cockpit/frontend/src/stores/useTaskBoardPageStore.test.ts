@@ -18,10 +18,10 @@ describe('the task board page store', () => {
   it('shows the open item only in the view it was opened in', () => {
     setOpenItem({ sessionId: 's1' }, 'inbox');
     expect(openItemIn(getTaskBoardPage(), 'inbox')).toEqual({ sessionId: 's1' });
-    expect(openItemIn(getTaskBoardPage(), 'now')).toBeNull();
-    setOpenItem({ taskId: 't1', sessionId: 's2' }, 'now');
+    expect(openItemIn(getTaskBoardPage(), 'mine')).toBeNull();
+    setOpenItem({ taskId: 't1', sessionId: 's2' }, 'mine');
     expect(openItemIn(getTaskBoardPage(), 'inbox')).toBeNull();
-    setOpenItem(null, 'now');
+    setOpenItem(null, 'mine');
     expect(getTaskBoardPage().open).toBeNull();
   });
 });

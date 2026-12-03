@@ -371,7 +371,7 @@ function AppContentInner() {
             <div className={cn('absolute inset-0 flex min-h-0 min-w-0 flex-col bg-background', compact && '[.peer:empty~*_&]:pt-[calc(env(safe-area-inset-top)+var(--pad-pane-compact-top))]')}>
               {!compact && <TasksPageHeader />}
               <div className="relative flex min-h-0 flex-1 flex-col">
-                <TaskBoard projects={projectsBySpace} projectActions={projectActions} />
+                <TaskBoard />
               </div>
             </div>
           )}
