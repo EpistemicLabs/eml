@@ -68,7 +68,6 @@ function Card({ task, column, shared }: { task: BoardTask; column: BoardColumn; 
   return (
     <button type="button" data-task={task.id} onClick={() => shared.onOpen(task)}
       className={cn('relative flex w-full shrink-0 flex-col gap-1.25 overflow-hidden rounded-lg border border-border bg-card px-2.5 py-2.25 text-left shadow-card hover:border-border-strong', FOCUS, shared.movedId === task.id && 'animate-arrive')}>
-      {wait?.you && <span aria-hidden className="absolute inset-y-0 left-0 w-0.75 bg-status-you" />}
       <span className={cn('truncate text-body font-medium', column === 'done' && 'text-muted-foreground')}>{taskName(task)}</span>
       {wait && <span className={cn('truncate text-ui font-medium', wait.you ? 'text-you-ink' : 'text-muted-foreground')}>{wait.text}</span>}
       {status && <span className="truncate text-ui text-muted-foreground">{status}</span>}
@@ -109,7 +108,6 @@ function Row({ task, column, shared }: { task: BoardTask; column: BoardColumn; s
   return (
     <button type="button" data-task={task.id} onClick={() => shared.onOpen(task)}
       className={cn('relative grid h-9 w-full grid-cols-(--grid-tasks-row) items-center gap-4 border-b border-border px-5 text-left hover:bg-muted/60', FOCUS)}>
-      {wait?.you && <span aria-hidden className="absolute inset-y-0 left-0 w-0.75 bg-status-you" />}
       <span className={cn('truncate text-body font-medium', column === 'done' && 'text-muted-foreground')}>{taskName(task)}</span>
       <span className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-ui text-muted-foreground">
         {wait && <><span className={cn('shrink-0 font-medium', wait.you ? 'text-you-ink' : 'text-muted-foreground')}>{wait.text}</span>{(note || status) && <span aria-hidden>·</span>}</>}
