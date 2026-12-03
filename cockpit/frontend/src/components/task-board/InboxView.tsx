@@ -3,7 +3,7 @@
 // questions, results to review, steps that are theirs to take ("Your move"), agents that stopped and stalled steps —
 // one row per item, newest first, no day headings. A row (decision inbox-row-layout): the kind word in its colour as a
 // column of its own, then the task's name, the ask on up to two lines, and its mission with the date and time. An
-// orange stripe on the left edge marks an item that was never open (useInboxSeenStore). Unread answers fold at the end of the list, Running is pinned
+// stripe in ink on the left edge marks an item that was never open (useInboxSeenStore). Unread answers fold at the end of the list, Running is pinned
 // under it. A row has no buttons: it opens its task next to the list, whose panel has them. An item clears itself
 // when its session is answered, the result reviewed, the step marked done or the task closed. On a phone the
 // column fills the width.
@@ -87,7 +87,7 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
   openAsk: string | null;
   /** The session open on its own (an unread answer without its task). */
   openSessionId: string | null;
-  /** The items that were open once (seenKey): the others carry the orange stripe. */
+  /** The items that were open once (seenKey): the others carry the stripe. */
   seen: ReadonlySet<string>;
   unread: UnreadProps;
   running: RunningProps;

@@ -1,4 +1,4 @@
-// Which Inbox items the viewer has had open (decision inbox-row-layout, Dominik 2026-12-03): a row keeps its orange
+// Which Inbox items the viewer has had open (decision inbox-row-layout, Dominik 2026-12-03): a row keeps its ink
 // stripe until it was open once, by a click or because the Inbox opened it by itself; an item only leaves the Inbox
 // once it is dealt with, so the stripe tells what is new. Remembered in this browser only (another device shows the
 // items as new); keys of items no longer in the Inbox are dropped. Same module-store pattern as useTaskFilterStore.
