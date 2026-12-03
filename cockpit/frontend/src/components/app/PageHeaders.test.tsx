@@ -71,8 +71,9 @@ describe('the Tasks page', () => {
 });
 
 describe('the Missions page', () => {
-  it('is empty until missions have content', () => {
+  it('keeps its header and says Coming soon until missions have content', () => {
     render(<MissionsPage />);
     expect(screen.getByRole('heading', { name: 'Missions' })).toBeTruthy();
+    expect(screen.getByText('Coming soon').className).toContain('text-muted-foreground');
   });
 });
