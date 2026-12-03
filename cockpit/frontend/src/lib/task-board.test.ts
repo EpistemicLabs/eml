@@ -179,6 +179,23 @@ describe('the Tasks page', () => {
     expect(col({ turn: 'agent_scheduled', group: 'routine', hasSchedule: true, schedule: { crons: ['0 8 * * *'] } })).toBeNull();
   });
 
+  it('puts a task with a start time still to come in Scheduled, with that time; Waiting still wins', () => {
+    const at = new Date(NOW + DAY_MS).toISOString();
+    // The shape of task 3a19cd3f on dev a: the viewer's own, nobody on it, a wake-up by its agent.
+    const woken = task({ turn: 'needs_you', place: 'nobody', group: 'own', delegate: undefined, coverage: { ok: true, how: 'at_time', at }, nextRunAt: at, schedule: { at, by: 'motti' } as never });
+    expect(boardColumnOf(woken, NOW)).toBe('scheduled');
+    expect(boardTime(woken, 'scheduled', NOW)).toMatchObject({ future: true, label: when(at, NOW) });
+    expect(boardColumnOf(task({ turn: 'needs_you', place: 'nobody', group: 'own', coverage: { ok: true, how: 'checks_back', at } }), NOW)).toBe('scheduled');
+    expect(boardColumnOf(task({ turn: 'needs_you', place: 'nobody', group: 'own', schedule: { at } as never }), NOW)).toBe('scheduled');
+    expect(boardColumnOf(task({ turn: 'needs_you', place: 'nobody', group: 'own', schedule: { at: new Date(NOW - DAY_MS).toISOString() } as never }), NOW)).toBe('open');
+    expect(boardColumnOf(task({ group: 'asked', waitingOn: { who: 'lara', kind: 'question' }, coverage: { ok: true, how: 'at_time', at }, nextRunAt: at }), NOW)).toBe('waiting');
+    expect(boardColumnOf(task({ turn: 'agent_scheduled', group: 'routine', hasSchedule: true, nextRunAt: at, schedule: { crons: ['0 8 * * *'] } }), NOW)).toBeNull();
+    // The runner's, covered by its steps: Scheduled with no time.
+    const steps = task({ turn: 'agent_scheduled', group: undefined, coverage: { ok: true, how: 'steps' } });
+    expect(boardColumnOf(steps, NOW)).toBe('scheduled');
+    expect(boardTime(steps, 'scheduled', NOW)).toBeNull();
+  });
+
   it('folds open tasks nobody touched for 4 weeks into the Backlog; parked ones stay in Parked, nothing that waits or runs', () => {
     const old = new Date(NOW - 29 * DAY_MS).toISOString();
     expect(isBacklog(task({ place: 'not_started', updatedAt: old }), NOW)).toBe(true);

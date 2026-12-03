@@ -47,7 +47,7 @@ describe('a task card', () => {
   });
 
   it('shows its own status line, last activity in one word, and the red ! when nobody owns it', () => {
-    show(board(task({ owner: undefined, delegate: undefined, turn: 'needs_you', group: 'nobody', reason: 'no_owner', place: 'nobody', nextRunAt: null, statusLine: { now: 'Draft is half done.', next: null, at: '' } })));
+    show(board(task({ owner: undefined, delegate: undefined, turn: 'needs_you', group: 'nobody', reason: 'no_owner', place: 'nobody', nextRunAt: null, coverage: { ok: false, group: 'idle' }, statusLine: { now: 'Draft is half done.', next: null, at: '' } })));
     const c = within(card('Rescue Acme'));
     expect(c.getByText('Draft is half done.')).toBeTruthy();
     expect(c.getByText('Nobody on it')).toBeTruthy();
@@ -80,8 +80,8 @@ describe('a task card', () => {
 
   it('folds open tasks nobody touched for 4 weeks at the end of Open, counted on their own, and opens them inline', () => {
     const old = new Date(now - 30 * 86_400_000).toISOString();
-    show(board(task({ id: 'fresh', displayTitle: 'Fresh', turn: 'needs_you', group: 'own', place: 'not_started', nextRunAt: null }),
-      task({ id: 'stale', displayTitle: 'Stale', turn: 'needs_you', group: 'own', place: 'not_started', nextRunAt: null, updatedAt: old })));
+    show(board(task({ id: 'fresh', displayTitle: 'Fresh', turn: 'needs_you', group: 'own', place: 'not_started', nextRunAt: null, coverage: { ok: false, group: 'idle' } }),
+      task({ id: 'stale', displayTitle: 'Stale', turn: 'needs_you', group: 'own', place: 'not_started', nextRunAt: null, coverage: { ok: false, group: 'idle' }, updatedAt: old })));
     const open = within(screen.getByRole('region', { name: 'Open' }));
     expect(open.getByText('1')).toBeTruthy();
     expect(open.queryByText('Stale')).toBeNull();

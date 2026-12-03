@@ -1248,9 +1248,19 @@ export function agoShort(at: number | null, now: number): string {
 }
 
 /**
+ * A start time still to come: its next run or wake-up lies ahead, or what covers it is a time (a wake-up the agent
+ * checks back at, or a set time). A task the viewer owns with a wake-up is Scheduled, not Open (Dominik's dev check
+ * 2026-12-03).
+ */
+function startsLater(task: BoardTask, now: number): boolean {
+  const ahead = (at: string | undefined | null) => Boolean(at) && Date.parse(at!) > now;
+  return ahead(task.nextRunAt) || ahead(task.schedule?.at) || (task.coverage.ok && (task.coverage.how === 'at_time' || task.coverage.how === 'checks_back'));
+}
+
+/**
  * The column a task sits in, checked in this order: Done; a routine is on no board (only in Routines); Waiting
- * (a question, a review, your OK, a stop, someone else's move: before a command that still runs); Running; Scheduled;
- * Parked; Open. Null: on no board.
+ * (a question, a review, your OK, a stop, someone else's move: before a command that still runs); Running; Scheduled
+ * (the runner's, or a start time still to come); Parked; Open. Null: on no board.
  */
 export function boardColumnOf(task: BoardTask, now: number): BoardColumn | null {
   if (task.status === 'invalidated' || task.status === 'superseded') return null;
@@ -1263,6 +1273,7 @@ export function boardColumnOf(task: BoardTask, now: number): BoardColumn | null 
   if (turn === 'agent_working' || (task.commands?.length ?? 0) > 0) return 'running';
   if (turn === 'agent_scheduled') return 'scheduled';
   if (turn === 'parked') return 'parked';
+  if (startsLater(task, now)) return 'scheduled';
   return 'open';
 }
 
