@@ -73,8 +73,10 @@ function Card({ task, column, shared }: { task: BoardTask; column: BoardColumn; 
       {wait && <span className={cn('truncate text-ui font-medium', wait.you ? 'text-you-ink' : 'text-muted-foreground')}>{wait.text}</span>}
       {status && <span className="truncate text-ui text-muted-foreground">{status}</span>}
       <span className="mt-0.5 flex min-w-0 items-center gap-1.5 border-t border-border pt-1.5">
-        <Mission name={mission} className="min-w-0 shrink" />
-        <span className="mx-auto flex min-w-0 shrink">{worker && <WorkerChip worker={worker} />}</span>
+        {/* Only the mission gives way: who works on it and the time always show in full, side by side at the end. */}
+        <Mission name={mission} className="min-w-0 flex-1" />
+        {!mission && <span className="flex-1" />}
+        {worker && <WorkerChip worker={worker} />}
         <BoardTimeLabel time={time} />
       </span>
       {note && <span className="flex items-center gap-1.5 border-t border-dashed border-border pt-1.25 text-caption text-muted-foreground"><Bang />{note}</span>}
@@ -115,7 +117,7 @@ function Row({ task, column, shared }: { task: BoardTask; column: BoardColumn; s
         {status && <span className="min-w-0 truncate">{status}</span>}
       </span>
       <Mission name={mission} />
-      <span className="flex min-w-0">{worker && <WorkerChip worker={worker} />}</span>
+      <span className="flex">{worker && <WorkerChip worker={worker} />}</span>
       <BoardTimeLabel time={time} className="justify-end" />
     </button>
   );
