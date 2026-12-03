@@ -1,12 +1,12 @@
-// The Tasks page's picks: the space (shared with the Inbox), the people Team and Routines show, Show done
-// and board or list. They stay when the viewer goes to the Inbox, a desk or reloads. Same
+// The Tasks page's picks: the space (shared with the Inbox), the people Team and Routines show, and board or
+// list. They stay when the viewer goes to the Inbox, a desk or reloads. Same
 // module-store pattern as useTaskViewStore; remembered per viewer (this browser).
 import { useSyncExternalStore } from 'react';
 
 import type { TaskFilter } from '@/lib/task-board';
 
 const STORAGE_KEY = 'cockpit-task-board-filter';
-export const DEFAULT_TASK_FILTER: TaskFilter = { spaceId: null, people: null, showDone: false, layout: 'board' };
+export const DEFAULT_TASK_FILTER: TaskFilter = { spaceId: null, people: null, layout: 'board' };
 
 /** A filter saved before the tabs (Owner Me or Everyone) keeps only its space. */
 function load(): TaskFilter {
@@ -15,7 +15,6 @@ function load(): TaskFilter {
     return {
       spaceId: typeof raw?.spaceId === 'string' && raw.spaceId ? raw.spaceId : null,
       people: Array.isArray(raw?.people) && raw.people.every((p) => typeof p === 'string') ? raw.people : null,
-      showDone: raw?.showDone === true,
       layout: raw?.layout === 'list' ? 'list' : 'board',
     };
   } catch {

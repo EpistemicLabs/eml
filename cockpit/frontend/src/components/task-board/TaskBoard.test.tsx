@@ -16,7 +16,7 @@ vi.mock('@/stores/useTurnStateStore', async (importOriginal) => ({
 }));
 vi.mock('@/lib/queries', () => ({ useEngram: () => ({ data: undefined }) }));
 
-import { resetTaskBoardPage } from '@/stores/useTaskBoardPageStore';
+import { resetTaskBoardPage, setDonePanel } from '@/stores/useTaskBoardPageStore';
 import { resetInboxSeen } from '@/stores/useInboxSeenStore';
 import { setTaskView } from '@/stores/useTaskViewStore';
 import { DEFAULT_TASK_FILTER, setTaskFilter } from '@/stores/useTaskFilterStore';
@@ -85,7 +85,7 @@ const isClosed = () => expect(document.querySelector('section[aria-labelledby="t
 const mount = () => render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><WithBar /></QueryClientProvider></MemoryRouter>);
 
 describe('the task board', () => {
-  it('sorts the cards into Waiting · Running · Scheduled · Open · Parked; Done only with Show done', async () => {
+  it('sorts the cards into Waiting · Running · Scheduled · Open · Parked; Show done slides Done in as a panel', async () => {
     mount();
     const waiting = await screen.findByRole('region', { name: 'Waiting' });
     expect(within(waiting).getByText('Acme cancellation rescue')).toBeTruthy();
@@ -97,8 +97,23 @@ describe('the task board', () => {
     expect(screen.getByRole('region', { name: 'Parked' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Done' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Show done' }));
-    expect(await screen.findByRole('region', { name: 'Done' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Show done' }).getAttribute('aria-pressed')).toBe('true');
+    // No sixth column: a panel from the right, Escape or × closes it.
+    const done = await screen.findByRole('dialog', { name: 'Done in the last 7 days' });
+    expect(screen.queryByRole('region', { name: 'Done' })).toBeNull();
+    expect(within(done).getByText('Nothing done in the last 7 days.')).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Done in the last 7 days' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Show done' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Done in the last 7 days' })).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Done in the last 7 days' })).toBeNull());
+  });
+
+  it('shows the orange edge of what waits on the viewer in Team only, not in Mine', async () => {
+    mount();
+    const edge = async () => within(await screen.findByRole('region', { name: 'Waiting' })).getByText('Acme cancellation rescue').closest('button')!.querySelector('[data-you-edge]');
+    expect(await edge()).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Team' }));
+    await waitFor(async () => expect(await edge()).not.toBeNull());
   });
 
   it('follows the tab picked in the header or with G then I / N / P; the Inbox row shows its count; bare digits do nothing', async () => {
@@ -160,11 +175,14 @@ describe('the task board', () => {
   it('shows the board as a list, one line per task, grouped by state', async () => {
     mount();
     await screen.findByRole('region', { name: 'Waiting' });
-    fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    // One button that shows only the other view.
+    expect(screen.queryByRole('button', { name: 'Show as board' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show as list' }));
     const waiting = await screen.findByRole('region', { name: 'Waiting' });
     const row = within(waiting).getByText('Acme cancellation rescue').closest('button')!;
     expect(row.textContent).toContain('Waiting · question');
-    expect(screen.getByRole('button', { name: 'List' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByRole('button', { name: 'Show as list' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Show as board' })).toBeTruthy();
   });
 
   it('opens a card as a window: the tab\'s list, the task and its chat, no page header; Escape closes it', async () => {
@@ -172,8 +190,10 @@ describe('the task board', () => {
     fireEvent.click(await screen.findByText('Acme cancellation rescue'));
     const panel = await opened();
     await waitFor(() => expect(document.activeElement?.id).toBe('task-board-title'));
-    expect(screen.queryByRole('tablist', { name: 'Tasks view' })).toBeNull();
+    // No page header: the tabs sit in the head of the window's list column.
     const list = screen.getByRole('region', { name: 'Mine' });
+    expect(within(list).getByRole('tab', { name: 'Mine' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getAllByRole('tablist', { name: 'Tasks view' })).toHaveLength(1);
     expect(within(list).getByText('Acme cancellation rescue').closest('button')?.getAttribute('aria-current')).toBe('true');
     // The question is the Waiting on line; with no session on it in this fixture, the panel says how to answer.
     expect(within(panel).getByText('Waiting on')).toBeTruthy();
@@ -698,7 +718,7 @@ describe('the Unread fold', () => {
       return new Response('{}', { status: 404 });
     }));
     // A done task shows in Done, which Show done brings back.
-    beforeEach(() => { live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'acme', lastActivity: iso(1) }]; setTaskFilter({ showDone: true }); });
+    beforeEach(() => { live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'acme', lastActivity: iso(1) }]; setDonePanel(true); });
 
     it('Send reopens it with the message and offers Undo, which puts the text back', async () => {
       serve(() => doneBoard(), () => new Date(Date.now() + 8000).toISOString());

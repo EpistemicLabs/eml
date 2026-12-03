@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeLabel, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, when, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, parkedUntil, putOffUntil, cardStatus, cardWaiting, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckNote, workerOf, type TaskFilter } from './task-board';
+import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeLabel, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, when, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, parkedUntil, putOffUntil, cardStatus, cardWaiting, doneOf, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckNote, workerOf, type TaskFilter } from './task-board';
 import { DAY_MS } from './time';
 import { setTimeZoneForTest } from './time-zone';
 
@@ -157,7 +157,7 @@ describe('what a card says', () => {
 });
 
 describe('the Tasks page', () => {
-  const filter = (patch: Partial<TaskFilter> = {}): TaskFilter => ({ spaceId: null, people: null, showDone: false, layout: 'board', ...patch });
+  const filter = (patch: Partial<TaskFilter> = {}): TaskFilter => ({ spaceId: null, people: null, layout: 'board', ...patch });
 
   it('puts each task in one column: Waiting before a command that runs, what asks nobody in Open, a routine on no board', () => {
     const col = (patch: Partial<BoardTask>) => boardColumnOf(task(patch), NOW);
@@ -251,7 +251,8 @@ describe('the Tasks page', () => {
     const ids = (f: TaskFilter, tab: 'mine' | 'team') => Object.fromEntries(boardColumns(b, f, tab, NOW).map((c) => [c.key, c.tasks.map((t) => t.id)]));
     expect(ids(filter(), 'mine')).toEqual({ waiting: [], running: [], scheduled: [], open: ['mine', 'free', 'ebisu'], parked: [] });
     expect(boardColumns(b, filter(), 'mine', NOW).find((c) => c.key === 'open')!.backlog.map((t) => t.id)).toEqual(['old']);
-    expect(ids(filter({ showDone: true }), 'mine')).toEqual({ waiting: [], running: [], scheduled: [], open: ['mine', 'free', 'ebisu'], parked: [], done: ['closed'] });
+    // Done is no column: the panel's doneOf has it, resolved in the last 7 days only.
+    expect(doneOf(b, filter(), 'mine', NOW).map((t) => t.id)).toEqual(['closed']);
     expect(ids(filter({ spaceId: 'ebisu' }), 'mine').open).toEqual(['ebisu']);
     expect(ids(filter(), 'team').open).toEqual(['mine', 'free', 'other', 'ebisu']);
     expect(ids(filter({ people: ['atlas'] }), 'team')).toMatchObject({ running: ['atlas'], open: [] });

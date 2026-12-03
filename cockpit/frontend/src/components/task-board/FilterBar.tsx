@@ -100,18 +100,13 @@ export function ToggleFilter({ label, title, on, onChange }: { label: string; ti
   );
 }
 
-/** Board or list, two small icons; the active one grey. */
+/** Board or list: one icon button that shows only the other view, the list icon on the board and the board icon in the list (decision 7a67113b). */
 export function LayoutSwitch({ layout, onChange }: { layout: TasksLayout; onChange: (layout: TasksLayout) => void }) {
-  const icon = (value: TasksLayout, label: string, Icon: typeof List) => (
-    <button type="button" aria-label={label} title={label} aria-pressed={layout === value} onClick={() => onChange(value)}
-      className={cn('grid size-7 place-items-center rounded-md text-muted-foreground hover:text-foreground aria-pressed:bg-muted aria-pressed:text-foreground', FOCUS)}>
+  const [other, label, Icon] = layout === 'board' ? ['list', 'Show as list', List] as const : ['board', 'Show as board', Columns3] as const;
+  return (
+    <button type="button" aria-label={label} title={label} onClick={() => onChange(other)}
+      className={cn('grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS)}>
       <Icon aria-hidden className="size-3.75" />
     </button>
-  );
-  return (
-    <div role="group" aria-label="View" className="inline-flex gap-0.5">
-      {icon('board', 'Board', Columns3)}
-      {icon('list', 'List', List)}
-    </div>
   );
 }

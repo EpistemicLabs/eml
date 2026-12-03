@@ -22,9 +22,11 @@ export interface TaskBoardPage {
    * that coming back from a desk is no pick and keeps what was open; a reload starts at null, so it opens again.
    */
   inboxPick: number | null;
+  /** The Done panel of Mine or Team is open (decision 7a67113b). */
+  done: boolean;
 }
 
-const INITIAL: TaskBoardPage = { open: null, folds: { unread: null, working: true, backlog: false }, inboxPick: null };
+const INITIAL: TaskBoardPage = { open: null, folds: { unread: null, working: true, backlog: false }, inboxPick: null, done: false };
 
 let state: TaskBoardPage = INITIAL;
 const listeners = new Set<() => void>();
@@ -45,6 +47,10 @@ export function setOpenItem(item: OpenItem | null, view: TaskView): void {
 
 export function setFold(name: FoldName, open: boolean): void {
   update({ ...state, folds: { ...state.folds, [name]: open } });
+}
+
+export function setDonePanel(open: boolean): void {
+  if (state.done !== open) update({ ...state, done: open });
 }
 
 export function setInboxPick(picks: number): void {

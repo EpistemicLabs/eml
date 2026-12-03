@@ -118,6 +118,8 @@
   --container-routines: 62.5rem;
   /* The open-task window's left column: the tab's list. */
   --container-window-list: 18.75rem;
+  /* The Done panel that slides in over Mine or Team (decision 7a67113b): about one board column and a half. */
+  --container-done-panel: 26rem;
   /* An Inbox row that was never open: a stripe in ink on its left edge. */
   --shadow-inbox-new: inset 2px 0 0 var(--color-foreground);
   /* An Inbox row (decision inbox-row-layout): the kind word in a narrow column, the rest beside it. */

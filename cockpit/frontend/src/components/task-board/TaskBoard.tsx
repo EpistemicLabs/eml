@@ -19,7 +19,7 @@ import { Sheet } from '@/shared/view/ui/Sheet';
 import { Toast, type ToastMessage } from '@/shared/view/ui/Toast';
 import { addPaneToDesk, addWorkerPane, ensureDeskBySlug, getActiveDesk, getActiveSpaceId, removePane, useDesks } from '@/stores/usePaneStore';
 import { paneSpaceKey, switchSpace, useSpaces } from '@/stores/useSpaceStore';
-import { getTaskBoardPage, openItemIn, type OpenItem, setFold, setInboxPick, setOpenItem, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
+import { getTaskBoardPage, openItemIn, type OpenItem, setDonePanel, setFold, setInboxPick, setOpenItem, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 import { setTaskFilter, useTaskFilter } from '@/stores/useTaskFilterStore';
 import { clearTaskPanelRequest, getTaskView, setTaskView, taskPanelRequestTask, useTaskPanelRequest, useTaskView, type TaskView } from '@/stores/useTaskViewStore';
 import { useTurnStore } from '@/stores/useTurnStateStore';
@@ -31,7 +31,7 @@ import { firstOpenable, InboxView, inboxRows, isCurrent, seenKey, type UnreadPro
 import { keepInboxSeen, markInboxSeen, useInboxSeen } from '@/stores/useInboxSeenStore';
 import { HandOverDialog } from './HandOverDialog';
 import { KeepDialog } from './KeepDialog';
-import { NowBoard, TaskWindowList } from './NowBoard';
+import { DonePanel, NowBoard, TaskWindowList } from './NowBoard';
 import { RoutinesView } from './RoutinesView';
 import { SessionPanel } from './SessionPanel';
 import { TASKS_TABS, TasksFilters } from './TasksPageHeader';
@@ -83,7 +83,8 @@ export function TaskBoard() {
 
   // Every pick of a Tasks tab, the same one again too, closes an open task. The Inbox answers its picks below.
   const seenPicks = useRef(picks);
-  useEffect(() => { if (picks !== seenPicks.current) { seenPicks.current = picks; if (getTaskView() !== 'inbox') setOpen(null); } }, [picks]);
+  // The Done panel closes on every pick too.
+  useEffect(() => { if (picks !== seenPicks.current) { seenPicks.current = picks; setDonePanel(false); if (getTaskView() !== 'inbox') setOpen(null); } }, [picks]);
 
   // A closed task older than the board's lists that someone asked for (the tasks card's Show done): the panel shows it.
   const [requested, setRequested] = useState<BoardTask | null>(null);
@@ -496,6 +497,7 @@ export function TaskBoard() {
           </div>
         ) : tabView}
         <Sheet open={compact && Boolean(panel)} onClose={closePanel} labelledBy={TASK_TITLE_ID}>{compact && panel}</Sheet>
+        <DonePanel board={board} now={now} tab={view} onOpen={(t) => openTask(t)} />
         {dialogs}
       </div>
     );

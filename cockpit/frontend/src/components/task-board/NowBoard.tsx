@@ -1,16 +1,18 @@
 // Mine and Team (decisions bc4bd937, 6430c890, 48f64fbb): the tab's tasks by state, as a board of columns
-// (Waiting · Running · Scheduled · Open · Parked, then Done when switched on; Open's Backlog folded at its end) or
-// as a list grouped the same way, one line per task. The window's left column, once a task is open, is the same list made compact.
+// (Waiting · Running · Scheduled · Open · Parked; Open's Backlog folded at its end) or as a list grouped the same
+// way, one line per task. Done slides in as a panel from the right (decision 7a67113b). The window's left column, once a task is open, is the same list made compact.
 import { type ReactNode, useMemo } from 'react';
 
 import { projectNameOf } from '@/lib/open-task';
-import { agentsOf, type Board, type BoardCol, type BoardColumn, BOARD_COLUMNS, boardColumns, boardTime, type BoardTask, cardStatus, parkedUntil, cardWaiting, readableTimes, resolveFilter, routineRows, stuckNote, type TasksTab, taskName, workerOf } from '@/lib/task-board';
+import { agentsOf, type Board, type BoardCol, type BoardColumn, BOARD_COLUMNS, boardColumns, boardTime, type BoardTask, cardStatus, doneOf, parkedUntil, cardWaiting, readableTimes, resolveFilter, routineRows, stuckNote, type TasksTab, taskName, workerOf } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { Empty, FOCUS } from '@/shared/view/ui';
-import { setFold, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
+import { Sheet } from '@/shared/view/ui/Sheet';
+import { setDonePanel, setFold, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 import { useTaskFilter } from '@/stores/useTaskFilterStore';
 
 import { BacklogFold, Bang, BoardTimeLabel, ColumnHead, Mission, SectionBand, WorkerChip } from './parts';
+import { TasksTabs } from './TasksPageHeader';
 
 /** Open's Backlog fold: folded at first, its state kept while the page lives (as the Inbox's folds). */
 function useBacklogFold(): [boolean, () => void] {
@@ -20,7 +22,7 @@ function useBacklogFold(): [boolean, () => void] {
 
 const tipOf = (key: BoardColumn) => BOARD_COLUMNS.find((c) => c.key === key)!.tip;
 
-interface Shared { board: Board; now: number; agents: ReadonlySet<string>; onOpen: (task: BoardTask) => void; movedId: string | null }
+interface Shared { board: Board; now: number; tab: Exclude<TasksTab, 'routines'>; agents: ReadonlySet<string>; onOpen: (task: BoardTask) => void; movedId: string | null }
 
 /** What one card or row shows, worked out once. */
 function cardFacts(task: BoardTask, column: BoardColumn, { board, now, agents }: Shared) {
@@ -38,7 +40,7 @@ export function NowBoard({ board, now, tab, onOpen, movedId, compact = false }: 
   const filter = resolveFilter(useTaskFilter(), board.spaces);
   const cols = useMemo(() => boardColumns(board, filter, tab, now), [board, filter, tab, now]);
   const agents = useMemo(() => agentsOf(board), [board]);
-  const shared: Shared = { board, now, agents, onOpen, movedId };
+  const shared: Shared = { board, now, tab, agents, onOpen, movedId };
   const [backlogOpen, toggleBacklog] = useBacklogFold();
   if (filter.layout === 'list' && !compact) return <TaskList cols={cols} shared={shared} backlogOpen={backlogOpen} onToggleBacklog={toggleBacklog} />;
   return (
@@ -62,12 +64,19 @@ export function NowBoard({ board, now, tab, onOpen, movedId, compact = false }: 
   );
 }
 
+/**
+ * The orange edge of a card or row that waits on the viewer: in Team only, where it picks the viewer's own out of
+ * everyone's; Mine is all the viewer's anyway (decision 7a67113b).
+ */
+const YouEdge = () => <span aria-hidden data-you-edge className="absolute inset-y-0 left-0 w-0.75 bg-status-you" />;
+
 /** A card (decisions ac617fee, 71f71ed6, 4da160c0): title, Waiting line, status line, mission · who · time, red "!". */
 function Card({ task, column, shared }: { task: BoardTask; column: BoardColumn; shared: Shared }) {
   const { wait, status, note, worker, mission, time } = cardFacts(task, column, shared);
   return (
     <button type="button" data-task={task.id} onClick={() => shared.onOpen(task)}
       className={cn('relative flex w-full shrink-0 flex-col gap-1.25 overflow-hidden rounded-lg border border-border bg-card px-2.5 py-2.25 text-left shadow-card hover:border-border-strong', FOCUS, shared.movedId === task.id && 'animate-arrive')}>
+      {wait?.you && shared.tab === 'team' && <YouEdge />}
       <span className={cn('truncate text-body font-medium', column === 'done' && 'text-muted-foreground')}>{taskName(task)}</span>
       {wait && <span className={cn('truncate text-ui font-medium', wait.you ? 'text-you-ink' : 'text-muted-foreground')}>{wait.text}</span>}
       {status && <span className="truncate text-ui text-muted-foreground">{status}</span>}
@@ -108,6 +117,7 @@ function Row({ task, column, shared }: { task: BoardTask; column: BoardColumn; s
   return (
     <button type="button" data-task={task.id} onClick={() => shared.onOpen(task)}
       className={cn('relative grid h-9 w-full grid-cols-(--grid-tasks-row) items-center gap-4 border-b border-border px-5 text-left hover:bg-muted/60', FOCUS)}>
+      {wait?.you && shared.tab === 'team' && <YouEdge />}
       <span className={cn('truncate text-body font-medium', column === 'done' && 'text-muted-foreground')}>{taskName(task)}</span>
       <span className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-ui text-muted-foreground">
         {wait && <><span className={cn('shrink-0 font-medium', wait.you ? 'text-you-ink' : 'text-muted-foreground')}>{wait.text}</span>{(note || status) && <span aria-hidden>·</span>}</>}
@@ -122,8 +132,8 @@ function Row({ task, column, shared }: { task: BoardTask; column: BoardColumn; s
 }
 
 /**
- * The window's left column (decision bc4bd937): the tab's list, compact, the open task picked. "‹" goes back to
- * the tab.
+ * The window's left column (decision bc4bd937): the tab's list, compact, the open task picked. Its header has "‹"
+ * back to the tab and the tabs Mine · Team · Routines (decision 7a67113b).
  */
 export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { board: Board; now: number; tab: TasksTab; current: BoardTask | undefined; onOpen: (task: BoardTask) => void; onBack: () => void }) {
   const filter = resolveFilter(useTaskFilter(), board.spaces);
@@ -149,10 +159,10 @@ export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { b
   };
   return (
     <section aria-label={name} className="flex min-h-0 w-(--container-window-list) shrink-0 flex-col border-r border-border bg-card">
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
+      <div className="flex h-11 shrink-0 items-center gap-2.5 border-b border-border px-3">
         <button type="button" aria-label={`Back to ${name}`} title={`Back to ${name}`} onClick={onBack}
           className={cn('grid size-5.5 place-items-center rounded-md text-body text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS)}>‹</button>
-        <span className="text-body font-semibold">{name}</span>
+        <TasksTabs view={tab} className="h-full gap-3.5" />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto pb-2">
         {tab === 'routines'
@@ -168,5 +178,35 @@ export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { b
           ))}
       </div>
     </section>
+  );
+}
+
+const DONE_TITLE_ID = 'done-panel-title';
+
+/**
+ * Done (decision 7a67113b): no column, a panel that slides in from the right over Mine or Team with the tab's tasks
+ * done in the last 7 days, as cards, newest first. Escape, × or a click beside it closes it; a card opens its task.
+ */
+export function DonePanel({ board, now, tab, onOpen }: { board: Board; now: number; tab: TasksTab; onOpen: (task: BoardTask) => void }) {
+  const { done: open } = useTaskBoardPage();
+  const filter = resolveFilter(useTaskFilter(), board.spaces);
+  const shown = open && tab !== 'routines';
+  const tasks = useMemo(() => (shown ? doneOf(board, filter, tab, now) : []), [shown, board, filter, tab, now]);
+  const agents = useMemo(() => agentsOf(board), [board]);
+  if (tab === 'routines') return null;
+  const shared: Shared = { board, now, tab, agents, movedId: null, onOpen: (t) => { setDonePanel(false); onOpen(t); } };
+  return (
+    <Sheet open={shown} onClose={() => setDonePanel(false)} labelledBy={DONE_TITLE_ID} className="max-w-(--container-done-panel) gap-0 p-0">
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-4">
+        <ColumnHead column="done" count={tasks.length} tip={tipOf('done')} className="flex-1" />
+        <span id={DONE_TITLE_ID} className="sr-only">Done in the last 7 days</span>
+        <button type="button" aria-label="Close" title="Close (Esc)" onClick={() => setDonePanel(false)}
+          className={cn('grid size-7 place-items-center rounded-md text-body text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS)}>×</button>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
+        {tasks.length === 0 && <Empty>Nothing done in the last 7 days.</Empty>}
+        {tasks.map((t) => <Card key={`${t.spaceId}/${t.id}`} task={t} column="done" shared={shared} />)}
+      </div>
+    </Sheet>
   );
 }

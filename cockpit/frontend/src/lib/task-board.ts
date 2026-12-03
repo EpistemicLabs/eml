@@ -1175,9 +1175,9 @@ export type TasksLayout = 'board' | 'list';
 
 /**
  * The Tasks page's picks (decisions 32f29f95, 3cf12fbc): the space (shared with the Inbox), the people Team and
- * Routines show (null: everyone), whether the Done column shows, and board or list.
+ * Routines show (null: everyone), and board or list. Done is no column: it is a panel (doneOf, decision 7a67113b).
  */
-export interface TaskFilter { spaceId: string | null; people: string[] | null; showDone: boolean; layout: TasksLayout }
+export interface TaskFilter { spaceId: string | null; people: string[] | null; layout: TasksLayout }
 
 /** The filter as the board can use it: a space the board no longer has falls back to All. */
 export const resolveFilter = (f: TaskFilter, spaces: Board['spaces']): TaskFilter =>
@@ -1218,11 +1218,13 @@ export const BOARD_COLUMNS: ReadonlyArray<{ key: BoardColumn; name: string; tip:
   { key: 'parked', name: 'Parked', tip: 'Its wait is snoozed: it comes back by itself at the date, on every device. Nothing runs meanwhile.' },
   { key: 'done', name: 'Done', tip: 'Closed as done in the last 7 days.' },
 ];
+/** The board's columns; Done is not one of them, it slides in as a panel (decision 7a67113b). */
+const BOARD_KEYS = BOARD_COLUMNS.map((c) => c.key).filter((k) => k !== 'done');
 export const boardColumnName = (key: BoardColumn): string => BOARD_COLUMNS.find((c) => c.key === key)!.name;
 
 /** An open task nobody touched for this long folds into Open's Backlog. */
 export const BACKLOG_DAYS = 28;
-/** The Done column reaches back this far. */
+/** Done reaches back this far. */
 export const DONE_DAYS = 7;
 
 /** When anything last happened on a task: its last change, a session's last activity, or its close. */
@@ -1323,12 +1325,12 @@ export function doneTasks(board: Pick<Board, 'tasks' | 'closed'>, now: number): 
 export interface BoardCol { key: BoardColumn; tasks: BoardTask[]; backlog: BoardTask[] }
 
 /**
- * A tab's columns, as the filter keeps them: Waiting · Running · Scheduled · Open · Parked, then Done when switched
- * on. Newest first; Scheduled by when it starts.
+ * A tab's columns, as the filter keeps them: Waiting · Running · Scheduled · Open · Parked. Newest first; Scheduled
+ * by when it starts. Done is the panel's (doneOf).
  */
 export function boardColumns(board: Pick<Board, 'tasks' | 'closed' | 'viewer' | 'spaces'> & Partial<Pick<Board, 'snoozed'>>, f: TaskFilter, tab: TasksTab, now: number): BoardCol[] {
   const keep = (t: BoardTask) => inFilter(t, board.viewer, f, tab);
-  const keys = BOARD_COLUMNS.map((c) => c.key).filter((k) => k !== 'done' || f.showDone);
+  const keys = BOARD_KEYS;
   const byColumn = new Map<BoardColumn, BoardTask[]>(keys.map((k) => [k, []]));
   for (const t of board.tasks) {
     const own = boardColumnOf(t, now);
@@ -1336,17 +1338,20 @@ export function boardColumns(board: Pick<Board, 'tasks' | 'closed' | 'viewer' | 
     const key = own && own !== 'done' && own !== 'running' && putOffUntil(t, board.snoozed) ? 'parked' : own;
     if (key && key !== 'done' && keep(t)) byColumn.get(key)?.push(t);
   }
-  if (f.showDone) byColumn.set('done', doneTasks(board, now).filter(keep));
   const newest = (a: BoardTask, b: BoardTask) => (lastActive(b) ?? 0) - (lastActive(a) ?? 0);
   const starts = (t: BoardTask) => (t.nextRunAt ? Date.parse(t.nextRunAt) : Infinity);
   return keys.map((key) => {
     const all = byColumn.get(key) ?? [];
     if (key === 'scheduled') all.sort((a, b) => starts(a) - starts(b) || newest(a, b));
-    else if (key !== 'done') all.sort(newest);
+    else all.sort(newest);
     if (key !== 'open') return { key, tasks: all, backlog: [] };
     return { key, tasks: all.filter((t) => !isBacklog(t, now)), backlog: all.filter((t) => isBacklog(t, now)) };
   });
 }
+
+/** The Done panel of a tab (decision 7a67113b): done in the last DONE_DAYS, as the tab and the filter keep them, newest first. */
+export const doneOf = (board: Pick<Board, 'tasks' | 'closed' | 'viewer'>, f: TaskFilter, tab: TasksTab, now: number): BoardTask[] =>
+  doneTasks(board, now).filter((t) => inFilter(t, board.viewer, f, tab));
 
 const WAIT_KIND: Record<string, string> = { question: 'question', review: 'review', do: 'your move', stopped: 'agent stopped' };
 
