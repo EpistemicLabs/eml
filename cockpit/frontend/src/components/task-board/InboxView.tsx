@@ -1,8 +1,8 @@
 // The Inbox's list column (decisions 5b787b23, 94981205, redesign-slice-3-inplace-build-choices): a one-row header
 // with "Inbox" and the space filter shared with Tasks (all spaces by default), then only what is the viewer's turn —
 // questions, results to review, steps that are theirs to take ("Your move"), agents that stopped and stalled steps —
-// one row per item, newest first, no day headings. A row (decision inbox-row-layout, option F): a small meta line with
-// the kind as a chip, the mission and the date, then the task's name and the ask, each on up to two lines. A stripe in
+// one row per item, newest first, no day headings. A row (decision inbox-row-layout): the task's name and the ask, each
+// on up to two lines, then a small line with the kind chip, the mission in the middle and the date. A stripe in
 // ink on the left edge marks an item that was never open (useInboxSeenStore). Unread answers fold at the end of the list, Running is pinned
 // under it. A row has no buttons: it opens its task next to the list, whose panel has them. An item clears itself
 // when its session is answered, the result reviewed, the step marked done or the task closed. On a phone the
@@ -125,9 +125,9 @@ const missionOf = (board: Board, item: InboxItem): string => {
 };
 
 /**
- * One waiting item (decision inbox-row-layout, option F): one small meta line with the kind as a chip in its colour, the
- * mission and the date and time on the right (never "yesterday" or a weekday); under it the task's name and the ask, each
- * on up to two lines over the row's full width. No agent.
+ * One waiting item (decision inbox-row-layout): the task's name on top, then the ask, each on up to two lines over the
+ * row's full width; at the bottom a small line with the kind as a chip on the left, the mission in the middle and the date
+ * and time on the right (never "yesterday" or a weekday). No agent.
  */
 function Row({ item, mission, now, current, fresh, onOpen }: { item: InboxItem; mission: string; now: number; current: boolean; fresh: boolean; onOpen: (item: InboxItem) => void }) {
   const kind = kindOf(item);
@@ -137,14 +137,13 @@ function Row({ item, mission, now, current, fresh, onOpen }: { item: InboxItem; 
     <button type="button" aria-current={current || undefined} data-new={fresh || undefined} onClick={() => onOpen(item)}
       className={cn('flex w-full flex-col gap-0.5 border-b border-border px-3 py-2 text-left hover:bg-muted/60 aria-[current=true]:bg-muted', fresh && 'shadow-inbox-new', FOCUS)}>
       {fresh && <span className="sr-only">New: </span>}
-      <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
-        <span className={cn('inline-flex h-4 shrink-0 items-center rounded-full px-1.5 font-semibold', CHIP[kind.tone])}>{kind.word}</span>
-        <Mission name={mission} className="min-w-0 flex-1" />
-        {!mission && <span className="flex-1" />}
-        {at && <time className="shrink-0 whitespace-nowrap tabular-nums">{at}</time>}
-      </span>
       <span className="line-clamp-2 text-body font-medium leading-5 break-words">{readable(item.title)}</span>
       {ask && <span className="line-clamp-2 text-ui text-muted-foreground">{ask}</span>}
+      <span className="mt-0.5 grid grid-cols-(--grid-inbox-meta) items-center gap-2 text-caption text-muted-foreground">
+        <span className={cn('inline-flex h-4 items-center justify-self-start rounded-full px-1.5 font-semibold', CHIP[kind.tone])}>{kind.word}</span>
+        {mission ? <Mission name={mission} className="min-w-0 justify-self-center" /> : <span />}
+        {at ? <time className="justify-self-end whitespace-nowrap tabular-nums">{at}</time> : <span />}
+      </span>
     </button>
   );
 }
