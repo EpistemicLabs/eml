@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
-// Brain picks its space with tabs carrying each space's review count; Tasks is the new Tasks page, the Inbox today's.
+// Brain picks its space with tabs carrying each space's review count; Tasks switches Now and Plan.
 
 const fx = vi.hoisted(() => ({ activated: [] as Array<string | null>, resets: 0 }));
 
@@ -24,7 +24,6 @@ vi.mock('@/components/v2/useReviewCounts', () => ({
 }));
 vi.mock('@/components/brain/BrainDashboard', () => ({ default: () => <div>dashboard</div> }));
 vi.mock('@/components/task-board/TaskBoard', () => ({ TaskBoard: () => <div>board</div> }));
-vi.mock('./tasks/V2TasksPage', () => ({ V2TasksPage: () => <h1>Tasks</h1> }));
 
 import { getTaskView, setTaskView } from '@/stores/useTaskViewStore';
 
@@ -52,15 +51,13 @@ describe('the Brain page', () => {
 });
 
 describe('the Tasks page', () => {
-  it('is the new Tasks page on Now and on Plan', () => {
-    for (const view of ['now', 'plan'] as const) {
-      setTaskView(view);
-      render(<V2TasksPage projects={{}} projectActions={{} as never} />);
-      expect(screen.getByRole('heading', { name: 'Tasks' })).toBeTruthy();
-      expect(screen.queryByText('board')).toBeNull();
-      cleanup();
-    }
+  it('switches between Now and Plan', () => {
+    setTaskView('now');
+    render(<V2TasksPage projects={{}} projectActions={{} as never} />);
+    expect(screen.getByRole('heading', { name: 'Tasks' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Plan' }));
     expect(getTaskView()).toBe('plan');
+    expect(screen.getByRole('tab', { name: 'Plan' }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('is the Inbox page while the board shows the Inbox', () => {

@@ -733,30 +733,3 @@ describe('the Unread fold', () => {
     });
   });
 });
-
-describe('a view drawn in place of Now and Plan (the new interface)', () => {
-  const View = ({ board: b, openTask, panel, closeTask }: { board: Board; openTask: (t: BoardTask) => void; panel: React.ReactNode; closeTask: () => void }) => (
-    <div data-testid="v2-view">
-      {b.tasks.map((t) => <button key={t.id} type="button" onClick={() => openTask(t)}>{`open ${t.title}`}</button>)}
-      {panel && <div data-testid="v2-panel">{panel}<button type="button" onClick={closeTask}>back</button></div>}
-    </div>
-  );
-  const mountWith = () => render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TaskBoard renderView={(api) => <View board={api.board} openTask={api.openTask} panel={api.panel} closeTask={api.closeTask} />} /></QueryClientProvider></MemoryRouter>);
-
-  it('replaces Now and Plan, hands it the open task\'s panel instead of a sheet, and leaves the Inbox as it is', async () => {
-    mountWith();
-    expect(await screen.findByTestId('v2-view')).toBeTruthy();
-    expect(screen.queryByRole('region', { name: 'Needs you' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'open kit-v4-rollout' }));
-    expect(within(await screen.findByTestId('v2-panel')).getAllByText('Kit v4 rollout').length).toBeGreaterThan(0);
-    expect(screen.queryByRole('dialog')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'back' }));
-    expect(screen.queryByTestId('v2-panel')).toBeNull();
-    act(() => setTaskView('plan'));
-    expect(await screen.findByTestId('v2-view')).toBeTruthy();
-    expect(screen.queryByText(/Stuck until you act/)).toBeNull();
-    act(() => setTaskView('inbox'));
-    expect(await screen.findByText(/One last check on Thursday\?/)).toBeTruthy();
-    expect(screen.queryByTestId('v2-view')).toBeNull();
-  });
-});
