@@ -15,15 +15,17 @@ import { LayoutSwitch, PeopleFilter, SpaceFilter, ToggleFilter } from './FilterB
 export const TASKS_TABS: ReadonlyArray<[TasksTab, string]> = [['mine', 'Mine'], ['team', 'Team'], ['routines', 'Routines']];
 
 /**
- * Mine · Team · Routines, underlined when picked. In the page header and in the open-task window's left column
- * (decision 7a67113b); a pick shows that tab and closes an open task, as every pick of a tab does.
+ * Mine · Team · Routines, underlined when picked. In the page header and, small, in the open-task window's left
+ * column (decision ui-time-formats, carried over from 7a67113b); a pick shows that tab and closes an open task, as every pick of a tab does.
  */
-export function TasksTabs({ view, className }: { view: string; className?: string }) {
+export function TasksTabs({ view, small = false, className }: { view: string; small?: boolean; className?: string }) {
   return (
     <div role="tablist" aria-label="Tasks view" className={cn('flex', className)}>
       {TASKS_TABS.map(([tab, label]) => (
         <button key={tab} type="button" role="tab" aria-selected={view === tab} onClick={() => openTasks(tab)}
-          className={cn('flex h-full items-center border-b-2 border-transparent text-body text-muted-foreground hover:text-foreground aria-selected:border-foreground aria-selected:font-medium aria-selected:text-foreground', FOCUS)}>
+          className={cn('flex h-full items-center text-muted-foreground hover:text-foreground aria-selected:font-medium aria-selected:text-foreground', FOCUS,
+            // The window's head (mockup TasksOpenModern): small tabs, a 2px line drawn inside under the picked one.
+            small ? 'text-compact aria-selected:shadow-tab-picked' : 'border-b-2 border-transparent text-body aria-selected:border-foreground')}>
           {label}
         </button>
       ))}
