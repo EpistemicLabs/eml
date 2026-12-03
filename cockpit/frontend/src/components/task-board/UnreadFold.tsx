@@ -1,59 +1,50 @@
-// The Inbox page's Unread fold: sessions that answered and that nobody has opened since.
-// Nothing to do, so it has no colour of its own and never counts in the badge; opening a row reads it.
-import { agentLetter, type AllSession } from '@/components/sidebar/allSessions';
+// Unread answers at the end of the Inbox list (decisions 94981205, redesign-slice-3-inplace-build-choices): sessions
+// that answered and that nobody has opened since, one line each (name, the answer cut off, time), on every space.
+// Folded unless the Inbox is empty (unreadFoldOpen); opening a row reads it; Mark all read can be undone.
+// Nothing to do, so it has no colour of its own and never counts in the badge.
+import { ChevronDown, ChevronRight } from 'lucide-react';
+
+import type { AllSession } from '@/components/sidebar/allSessions';
 import { sessionDisplayName } from '@/components/sidebar/utils';
-import { type Board, readable, taskName, when } from '@/lib/task-board';
-import { answerLine, answerTime, deskOf } from '@/lib/unread-answers';
+import { readable, when } from '@/lib/task-board';
+import { answerLine, answerTime } from '@/lib/unread-answers';
 import { cn } from '@/lib/utils';
-import { Chip, FOCUS } from '@/shared/view/ui';
-import type { SpaceInfo } from '@/stores/useSpaceStore';
+import { FOCUS } from '@/shared/view/ui';
 
-import { Fold } from './parts';
-
-export function UnreadFold({ sessions, board, spaces, now, open, compact, onToggle, onOpen, onMarkAllRead }: {
+export function UnreadFold({ sessions, now, open, openSessionId, onToggle, onOpen, onMarkAllRead }: {
   sessions: AllSession[];
-  board: Pick<Board, 'projects' | 'tasks'>;
-  spaces: SpaceInfo[];
   now: number;
   open: boolean;
-  compact: boolean;
+  /** The session open next to the list. */
+  openSessionId: string | null;
   onToggle: () => void;
   onOpen: (session: AllSession) => void;
   onMarkAllRead: () => void;
 }) {
   if (sessions.length === 0) return null;
-  const tasks = new Map(board.tasks.map((t) => [t.id, t]));
+  const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <>
-      <Fold label={`Unread · ${sessions.length}`} hint="answers you haven't opened, nothing to do" name="unread answers" open={open} onToggle={onToggle} />
-      {open && sessions.map((session) => {
-        const space = spaces.find((s) => s.id === session.spaceId);
-        const task = session.taskId ? tasks.get(session.taskId) : undefined;
-        const desk = deskOf(session, board, space);
-        return (
-          <div key={session.id} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 border-t border-border px-3 py-3 hover:bg-muted">
-            <span role="img" aria-label="Unread" className="mt-1.5 size-2 rounded-full bg-foreground" />
-            <button type="button" onClick={() => onOpen(session)} className={cn('flex min-w-0 flex-col gap-1 text-left', FOCUS)}>
-              <span className="flex items-baseline gap-2.5">
-                <span className="min-w-0 flex-1 text-heading font-semibold">{readable(sessionDisplayName(session))}</span>
-                <time className="shrink-0 tabular-nums text-caption text-muted-foreground">{when(answerTime(session), now)}</time>
-              </span>
-              <span className={cn('text-body text-muted-foreground', compact ? 'line-clamp-2' : 'line-clamp-3')}>{answerLine(session)}</span>
-              <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-ui text-muted-foreground">
-                {space && <span title={space.agentName ?? space.name} className="inline-grid size-5 place-items-center rounded-full bg-foreground text-caption font-bold text-background">{agentLetter(space)}</span>}
-                {desk && <Chip>{desk}</Chip>}
-                <span className="min-w-0 truncate">{task ? `task ${taskName(task)}` : 'no task'}</span>
-              </span>
-            </button>
-          </div>
-        );
-      })}
+    <section aria-label="Unread answers">
+      <button type="button" aria-expanded={open} onClick={onToggle} title="Answers you haven't opened, nothing to do"
+        className={cn('flex h-9 w-full items-center gap-2 border-b border-border px-3 text-left text-ui font-semibold text-muted-foreground hover:bg-muted/60', FOCUS)}>
+        <Chevron aria-hidden className="size-3.5 shrink-0" />
+        Unread answers
+        <span className="font-medium tabular-nums">{sessions.length}</span>
+      </button>
+      {open && sessions.map((session) => (
+        <button key={session.id} type="button" aria-current={session.id === openSessionId || undefined} onClick={() => onOpen(session)}
+          className={cn('flex h-8 w-full min-w-0 items-center gap-2 border-b border-border pr-3 pl-3 text-left text-ui hover:bg-muted/60 aria-[current=true]:bg-muted', FOCUS)}>
+          <span className="max-w-1/2 min-w-0 shrink-0 truncate font-medium">{readable(sessionDisplayName(session))}</span>
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">{answerLine(session)}</span>
+          <time className="shrink-0 text-caption tabular-nums text-muted-foreground">{when(answerTime(session), now)}</time>
+        </button>
+      ))}
       {open && (
-        <div className="flex flex-wrap items-center justify-between gap-x-3 border-t border-border px-3 py-2 text-ui text-muted-foreground">
+        <div className="flex items-center justify-between gap-3 border-b border-border px-3 py-1.5 text-caption text-muted-foreground">
           <span>Clears when you open a session.</span>
           <button type="button" onClick={onMarkAllRead} className={cn('min-h-(--target-min) text-foreground underline underline-offset-2', FOCUS)}>Mark all read</button>
         </div>
       )}
-    </>
+    </section>
   );
 }

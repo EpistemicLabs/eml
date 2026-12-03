@@ -81,6 +81,8 @@
   --shadow-overlay: 0 8px 24px rgb(0 0 0 / .20);
   --shadow-modal: 0 24px 60px rgb(0 0 0 / .25);
   --shadow-sheet: -20px 0 60px rgb(0 0 0 / .18);
+  /* An Inbox row's orange stripe on its left edge: it waits on the viewer (decision 5b787b23). */
+  --shadow-inbox-you: inset 2px 0 0 var(--color-status-you);
 
   --ease-emphasized: cubic-bezier(.2, .7, .2, 1);
   --animate-sheet-in: sheet-in var(--duration-base) var(--ease-emphasized);
@@ -118,6 +120,8 @@
   --container-routines: 62.5rem;
   /* The open-task window's left column: the tab's list. */
   --container-window-list: 18.75rem;
+  /* Running, pinned under the Inbox list: no taller than this, then it scrolls on its own. */
+  --size-inbox-running: 16rem;
   --container-measure: 45rem;
 
   /* Dialog animations used by the ported Dialog primitive. */
@@ -229,11 +233,6 @@ html.dark {
   --gap-tooltip: 6px;
   /* The shell's one gap: around the sidebar and the tasks card, and the task views' edges and columns. */
   --gap-shell: calc(var(--spacing) * 2);
-  /* The Inbox with a task open: the list is 20% narrower than when a 17rem column stood left of it and it
-     had 4 of 10 parts of the rest (.4 * .8 = .32); the task and its chat get everything else. */
-  --grid-inbox-split: minmax(0, calc((100% - 17rem - 2 * var(--gap-shell)) * .32)) minmax(0, 1fr);
-  /* The Inbox's task panel fills the board's height, never shorter than this. */
-  --size-split-panel-min: 35rem;
   /* The opened task: the task on the left, its session's chat on the right. */
   --grid-task: minmax(0, var(--container-task-pane)) minmax(0, 1fr);
   /* A Tasks list row: title, status, mission, who, time. */

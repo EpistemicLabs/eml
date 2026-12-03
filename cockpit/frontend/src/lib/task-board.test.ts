@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeLabel, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, when, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, cardStatus, cardWaiting, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckNote, workerOf, type TaskFilter } from './task-board';
+import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeLabel, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, when, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, putOffUntil, cardStatus, cardWaiting, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckNote, workerOf, type TaskFilter } from './task-board';
 import { DAY_MS } from './time';
 import { setTimeZoneForTest } from './time-zone';
 
@@ -177,6 +177,22 @@ describe('the Tasks page', () => {
     expect(col({ turn: 'done', status: 'resolved' })).toBe('done');
     expect(col({ turn: 'done', status: 'invalidated' })).toBeNull();
     expect(col({ turn: 'agent_scheduled', group: 'routine', hasSchedule: true, schedule: { crons: ['0 8 * * *'] } })).toBeNull();
+  });
+
+  it('puts a stalled step the viewer put off under Parked with when it comes back, unless an agent works on it', () => {
+    const at = new Date(NOW + DAY_MS).toISOString();
+    const stalled = (taskId: string, until: string) => ({ key: `stall:${taskId}@x`, kind: 'stalled' as const, space: 'main', title: taskId, text: '', since: '', taskId, until });
+    const snoozed = [stalled('a', 'open'), stalled('b', at), stalled('c', 'open')];
+    const tasks = [task({ id: 'a', place: 'not_started' }), task({ id: 'b', group: 'own' }), task({ id: 'c', turn: 'agent_working', group: undefined }), task({ id: 'd', place: 'not_started' })];
+    expect(putOffUntil(tasks[0], snoozed)).toBe('open');
+    expect(putOffUntil(tasks[3], snoozed)).toBeNull();
+    const cols = boardColumns({ viewer: 'lara', spaces: [{ id: 'main', name: 'Main', agents: [] }], tasks, closed: [], snoozed }, filter(), 'mine', NOW);
+    const ids = (key: string) => cols.find((c) => c.key === key)!.tasks.map((t) => t.id);
+    expect(ids('parked')).toEqual(expect.arrayContaining(['a', 'b']));
+    expect(ids('running')).toEqual(['c']);
+    expect(ids('open')).toEqual(['d']);
+    expect(boardTime(tasks[0], 'parked', NOW, 'open')).toMatchObject({ label: 'no date' });
+    expect(boardTime(tasks[1], 'parked', NOW, at)).toMatchObject({ label: `back ${when(at, NOW)}`, future: true });
   });
 
   it('puts a task with a start time still to come in Scheduled, with that time; Waiting still wins', () => {
@@ -788,6 +804,13 @@ describe('the panel\'s bar (panelBar)', () => {
     expect(ownItem(task({ id: 't', turn: 'agent_working' }), { inbox: [], snoozed })).toBeNull();
     expect(ownItem(task({ id: 't', turn: 'parked' }), { inbox: [], snoozed })?.parked).toBe(true);
     expect(bar({ turn: 'parked', group: undefined, waitingOn: { who: 'kim' } }, null).main).toBeNull();
+  });
+
+  it('a put-off stalled step stands for its step wherever it opens, so the panel offers Bring back', () => {
+    const stalled = { ...item({ kind: 'stalled' }).item, waitId: undefined, key: 'stall:t@x', until: 'open' };
+    const own = ownItem(task({ id: 't', turn: 'needs_you' }), { inbox: [], snoozed: [stalled] });
+    expect(own).toMatchObject({ parked: true, item: { key: 'stall:t@x' } });
+    expect(panelBar(task({ id: 't', turn: 'needs_you' }), own, 'lara', NOW).main).toBe('bring_back');
   });
 
   it('a session on another cockpit cannot be told anything from here; seeing it and putting it off stay', () => {

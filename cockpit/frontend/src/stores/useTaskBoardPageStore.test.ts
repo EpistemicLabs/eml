@@ -1,18 +1,25 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { getTaskBoardPage, openItemIn, resetTaskBoardPage, setFold, setOpenItem } from './useTaskBoardPageStore';
+import { getTaskBoardPage, openItemIn, resetTaskBoardPage, setFold, setInboxPick, setOpenItem } from './useTaskBoardPageStore';
 
 beforeEach(() => resetTaskBoardPage());
 
 describe('the task board page store', () => {
-  it('starts with nothing open, FYI and Snoozed folded, Unread left to the Inbox, Working now open and the Backlog folded', () => {
-    expect(getTaskBoardPage()).toEqual({ open: null, folds: { fyi: false, snoozed: false, unread: null, working: true, backlog: false } });
+  it('starts with nothing open, Unread left to the Inbox, Running shown, the Backlog folded and no Inbox pick answered', () => {
+    expect(getTaskBoardPage()).toEqual({ open: null, folds: { unread: null, working: true, backlog: false }, inboxPick: null });
   });
 
   it('keeps each fold as it was set', () => {
     setFold('unread', false);
-    setFold('snoozed', true);
-    expect(getTaskBoardPage().folds).toEqual({ fyi: false, snoozed: true, unread: false, working: true, backlog: false });
+    setFold('working', false);
+    expect(getTaskBoardPage().folds).toEqual({ unread: false, working: false, backlog: false });
+  });
+
+  it('remembers the Inbox pick it answered until a fresh visit', () => {
+    setInboxPick(3);
+    expect(getTaskBoardPage().inboxPick).toBe(3);
+    resetTaskBoardPage();
+    expect(getTaskBoardPage().inboxPick).toBeNull();
   });
 
   it('shows the open item only in the view it was opened in', () => {

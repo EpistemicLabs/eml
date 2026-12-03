@@ -5,7 +5,7 @@ import type { SpaceInfo } from '@/stores/useSpaceStore';
 import type { TurnInfo } from '@/stores/useTurnStateStore';
 
 import type { Board, BoardTask, ClosedTask } from './task-board';
-import { commandLine, commandsNote, nextRuns, workingCount, workingFor, workingNow } from './working-now';
+import { commandLine, commandsNote, workingCount, workingFor, workingNow } from './working-now';
 
 const NOW = Date.parse('2026-02-01T12:00:00.000Z');
 const space = { id: 'space', name: 'Main', main: true, agent: 'atlas', upgrade: null, shared: false, agentName: 'Atlas' } as SpaceInfo;
@@ -146,18 +146,6 @@ describe('commandsNote', () => {
     expect(commandsNote(task(), NOW)).toBeNull();
     expect(commandsNote(task({ commands: [tests] }), NOW)).toBe('A command is still running (Run the tests, 12 min); the session continues when it finishes.');
     expect(commandsNote(task({ commands: [build, tests] }), NOW)).toBe('2 commands are still running; the session continues when they finish.');
-  });
-});
-
-describe('nextRuns', () => {
-  it('lists scheduled tasks soonest first, without the ones working now', () => {
-    const list = nextRuns({ tasks: [
-      task({ id: 'b', working: false, nextRunAt: '2026-02-03T09:00:00.000Z' }),
-      task({ id: 'a', working: false, nextRunAt: '2026-02-02T09:00:00.000Z' }),
-      task({ id: 'busy', working: true, nextRunAt: '2026-02-01T13:00:00.000Z' }),
-      task({ id: 'none', working: false }),
-    ] });
-    expect(list.map((t) => t.id)).toEqual(['a', 'b']);
   });
 });
 

@@ -63,11 +63,10 @@ describe('the Tasks page', () => {
     expect(getTaskView()).toBe('team');
   });
 
-  it('is the Inbox page while the board shows the Inbox', () => {
+  it('shows no page header for the Inbox: its list column carries "Inbox"', () => {
     setTaskView('inbox');
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } })}><TasksPageHeader /></QueryClientProvider>);
-    expect(screen.getByRole('heading', { name: 'Inbox' })).toBeTruthy();
-    expect(screen.queryByRole('tablist')).toBeNull();
+    const { container } = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } })}><TasksPageHeader /></QueryClientProvider>);
+    expect(container.innerHTML).toBe('');
   });
 });
 

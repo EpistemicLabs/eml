@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import type { WorkingRow } from '@/lib/working-now';
 
-import { WorkingFold, WorkingStrip } from './WorkingNow';
+import { Running } from './WorkingNow';
 
 const row = (patch: Partial<WorkingRow> = {}): WorkingRow => ({
   key: 'w', sessionId: 'w', task: undefined, letter: 'A', agent: 'Atlas', name: 'Grade the batches', where: 'Main · UI',
@@ -12,43 +12,61 @@ const row = (patch: Partial<WorkingRow> = {}): WorkingRow => ({
 });
 const now = Date.parse('2026-02-01T11:05:00.000Z');
 const noop = () => {};
+const show = (rows: WorkingRow[], patch: Partial<Parameters<typeof Running>[0]> = {}) =>
+  render(<Running rows={rows} now={now} current={null} open onToggle={noop} onOpen={noop} {...patch} />);
 
 afterEach(cleanup);
 
-describe('Working now', () => {
-  it('shows what a row waits for in place of its status line, in the fold', () => {
-    render(<WorkingFold rows={[row({ waiting: 'Waiting for 2 subagents' })]} next={[]} now={now} current={null} onOpen={noop} onOpenTask={noop} onShowNow={noop} open onToggle={noop} />);
-    expect(screen.getByText('Waiting for 2 subagents')).toBeTruthy();
-    expect(screen.queryByText('Grading the batches')).toBeNull();
+describe('Running', () => {
+  it('is headed Running with its count, no dot, and can be hidden and shown', () => {
+    const onToggle = vi.fn();
+    show([row()], { onToggle });
+    expect(screen.getByRole('heading', { name: 'Running' })).toBeTruthy();
+    expect(screen.queryByText('Working now')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide running' }));
+    expect(onToggle).toHaveBeenCalled();
+    cleanup();
+    show([row()], { open: false });
+    expect(screen.getByRole('button', { name: 'Show running' })).toBeTruthy();
+    expect(screen.queryByText('Grade the batches')).toBeNull();
   });
 
-  it('shows the status line of a row whose own turn runs, in the fold', () => {
-    render(<WorkingFold rows={[row()]} next={[]} now={now} current={null} onOpen={noop} onOpenTask={noop} onShowNow={noop} open onToggle={noop} />);
+  it('keeps alpha\'s row: the letter, the task, where, what kind, how long and the status line', () => {
+    show([row()]);
+    expect(screen.getByTitle('Atlas').textContent).toContain('A');
+    expect(screen.getByText('Grade the batches')).toBeTruthy();
+    expect(screen.getByText('Main · UI')).toBeTruthy();
+    expect(screen.getByText('worker')).toBeTruthy();
+    expect(screen.getByText('5 min')).toBeTruthy();
     expect(screen.getByText('Grading the batches')).toBeTruthy();
   });
 
-  it('shows what a row waits for in place of its status line, in the strip', () => {
-    render(<WorkingStrip rows={[row({ waiting: 'Waiting for 1 subagent' })]} now={now} onOpen={noop} />);
-    expect(screen.getByText('Waiting for 1 subagent')).toBeTruthy();
+  it('shows what a row waits for in place of its status line', () => {
+    show([row({ waiting: 'Waiting for 2 subagents' })]);
+    expect(screen.getByText('Waiting for 2 subagents')).toBeTruthy();
     expect(screen.queryByText('Grading the batches')).toBeNull();
   });
 
   const command = { label: 'Waiting for a command', description: 'Run the tests', since: '2026-02-01T10:53:00.000Z' };
 
   it('shows a row waiting for a command with how long it runs, and counts it apart in the header', () => {
-    render(<WorkingFold rows={[row({ key: 'a' }), row({ key: 'b' }), row({ key: 'c', command })]} next={[]} now={now} current={null} onOpen={noop} onOpenTask={noop} onShowNow={noop} open onToggle={noop} />);
+    show([row({ key: 'a' }), row({ key: 'b' }), row({ key: 'c', command })]);
     expect(screen.getByText('Waiting for a command · Run the tests · 12 min')).toBeTruthy();
     expect(screen.getByText('2 working · 1 waiting for a command')).toBeTruthy();
   });
 
-  it('keeps the plain count while no row waits for a command', () => {
-    render(<WorkingFold rows={[row({ key: 'a' }), row({ key: 'b' })]} next={[]} now={now} current={null} onOpen={noop} onOpenTask={noop} onShowNow={noop} open onToggle={noop} />);
-    expect(screen.getByText('2')).toBeTruthy();
+  it('says that no agent works, without next runs', () => {
+    show([]);
+    expect(screen.getByText('No agent is working')).toBeTruthy();
+    expect(screen.queryByText(/Next run/)).toBeNull();
   });
 
-  it('shows a row waiting for a command and the split count, in the strip', () => {
-    render(<WorkingStrip rows={[row({ key: 'a' }), row({ key: 'c', command })]} now={now} onOpen={noop} />);
-    expect(screen.getByText('Waiting for a command · Run the tests · 12 min')).toBeTruthy();
-    expect(screen.getByText(/Working now · 1 working · 1 waiting for a command/)).toBeTruthy();
+  it('opens a row and marks the open one', () => {
+    const onOpen = vi.fn();
+    show([row({ key: 'a', name: 'First' }), row({ key: 'b', name: 'Second' })], { onOpen, current: 'b' });
+    expect(screen.getByText('Second').closest('button')!.getAttribute('aria-current')).toBe('true');
+    expect(screen.getByText('First').closest('button')!.getAttribute('aria-current')).toBeNull();
+    fireEvent.click(screen.getByText('First'));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ key: 'a' }));
   });
 });

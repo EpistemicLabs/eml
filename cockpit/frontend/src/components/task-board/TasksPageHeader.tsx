@@ -1,7 +1,7 @@
 // The header over the task board (decisions 32f29f95, bc4bd937): one quiet row with "Tasks", the tabs Mine · Team ·
 // Routines, then Space, people (Team and Routines), Show done (Mine and Team), a thin divider and
 // board or list (Mine and Team). No counts. While a task is open in a tab the window's columns carry their own
-// headers, so there is none (decision 5b787b23). The Inbox keeps its own title.
+// headers, so there is none (decision 5b787b23). Nor in the Inbox: its list column has the header.
 import { openTasks } from '@/components/top-bar/taskPages';
 import { peopleOf, resolveFilter, type TasksTab, useTaskBoard } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
@@ -17,8 +17,8 @@ export const TASKS_TABS: ReadonlyArray<[TasksTab, string]> = [['mine', 'Mine'], 
 export function TasksPageHeader() {
   const { view } = useTaskView();
   const page = useTaskBoardPage();
-  if (view === 'inbox') return <PageHeader title="Inbox" />;
-  if (openItemIn(page, view)) return null;
+  // The Inbox has no page header: "Inbox" and its space filter head its list column (decision 5b787b23).
+  if (view === 'inbox' || openItemIn(page, view)) return null;
   return (
     <PageHeader title="Tasks">
       <div role="tablist" aria-label="Tasks view" className="flex h-full gap-4.5">

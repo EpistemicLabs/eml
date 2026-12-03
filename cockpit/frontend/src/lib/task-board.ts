@@ -1277,6 +1277,16 @@ export function boardColumnOf(task: BoardTask, now: number): BoardColumn | null 
   return 'open';
 }
 
+/**
+ * A stalled step the viewer put off (Later on its Inbox item): when it comes back, 'open' for no date; null when it is
+ * not put off. The host keeps that snooze on this cockpit, not on a wait, so the task's turn never says parked
+ * (decision redesign-slice-3-inplace-build-choices): the Tasks page shows it under Parked all the same.
+ */
+export function putOffUntil(task: Pick<BoardTask, 'id' | 'spaceId'>, snoozed: readonly InboxItem[] | undefined): string | null {
+  const item = (snoozed ?? []).find((i) => i.kind === 'stalled' && i.taskId === task.id && i.space === task.spaceId);
+  return item?.until ?? null;
+}
+
 /** An open task nobody touched for BACKLOG_DAYS: folded at the end of Open, the Backlog (Dominik 2026-12-03). */
 export function isBacklog(task: BoardTask, now: number): boolean {
   const at = lastActive(task);
@@ -1304,12 +1314,14 @@ export interface BoardCol { key: BoardColumn; tasks: BoardTask[]; backlog: Board
  * A tab's columns, as the filter keeps them: Waiting · Running · Scheduled · Open · Parked, then Done when switched
  * on. Newest first; Scheduled by when it starts.
  */
-export function boardColumns(board: Pick<Board, 'tasks' | 'closed' | 'viewer' | 'spaces'>, f: TaskFilter, tab: TasksTab, now: number): BoardCol[] {
+export function boardColumns(board: Pick<Board, 'tasks' | 'closed' | 'viewer' | 'spaces'> & Partial<Pick<Board, 'snoozed'>>, f: TaskFilter, tab: TasksTab, now: number): BoardCol[] {
   const keep = (t: BoardTask) => inFilter(t, board.viewer, f, tab);
   const keys = BOARD_COLUMNS.map((c) => c.key).filter((k) => k !== 'done' || f.showDone);
   const byColumn = new Map<BoardColumn, BoardTask[]>(keys.map((k) => [k, []]));
   for (const t of board.tasks) {
-    const key = boardColumnOf(t, now);
+    const own = boardColumnOf(t, now);
+    // A put-off stalled step is Parked unless an agent works on it.
+    const key = own && own !== 'done' && own !== 'running' && putOffUntil(t, board.snoozed) ? 'parked' : own;
     if (key && key !== 'done' && keep(t)) byColumn.get(key)?.push(t);
   }
   if (f.showDone) byColumn.set('done', doneTasks(board, now).filter(keep));
@@ -1386,7 +1398,9 @@ export const agentsOf = (board: Pick<Board, 'spaces' | 'tasks'>): ReadonlySet<st
  * The time on a card (decision 4da160c0): when anything last happened, as one short word; on a Scheduled card when
  * it starts, marked as ahead, or nothing when no time is known.
  */
-export function boardTime(task: BoardTask, column: BoardColumn | null, now: number): { label: string; future: boolean; title: string } | null {
+export function boardTime(task: BoardTask, column: BoardColumn | null, now: number, putOff: string | null = null): { label: string; future: boolean; title: string } | null {
+  // A put-off stalled step: when it comes back (putOffUntil).
+  if (column === 'parked' && putOff) return putOff === 'open' ? { label: 'no date', future: false, title: 'Put off with no date' } : { label: `back ${when(putOff, now)}`, future: true, title: 'When it comes back to your Inbox' };
   if (column === 'scheduled') {
     // Never last activity here: when it starts (its next run, else its wake-up), or no time when the runner or its
     // steps start it.
@@ -1531,8 +1545,9 @@ export function ownItem(task: Pick<BoardTask, 'id' | 'spaceId' | 'turn'>, board:
   const all = [...of(board.inbox, false), ...of(board.snoozed, true)];
   return (opened.ask && all.find((o) => askKey(o.item) === opened.ask))
     || (opened.sessionId && all.find((o) => !o.parked && o.item.sessionId === opened.sessionId))
-    // A parked ask stands for the task only when the task is parked: else its live state is the one to act on.
-    || all.find((o) => !o.parked || task.turn === 'parked') || null;
+    // A parked ask stands for the task only when the task is parked: else its live state is the one to act on. A
+    // put-off stalled step has no wait to park, so its put-off item stands for it: opened anywhere, it offers Bring back.
+    || all.find((o) => !o.parked || task.turn === 'parked' || o.item.kind === 'stalled') || null;
 }
 
 /** Nobody started it: the panel offers Start. An older host does not say where Now shows it. */

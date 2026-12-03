@@ -114,7 +114,8 @@ describe('the task board', () => {
     expect(screen.getByRole('tab', { name: 'Mine' }).getAttribute('aria-selected')).toBe('true');
     fireEvent.keyDown(document, { key: 'g' });
     fireEvent.keyDown(document, { key: 'i' });
-    expect(await screen.findByText(/One last check on Thursday\?/)).toBeTruthy();
+    const list = await screen.findByRole('navigation', { name: 'Inbox list' });
+    expect(within(list).getByText('One last check on Thursday?')).toBeTruthy();
   });
 
   it('Mine holds the viewer\'s tasks, Team everyone\'s; Space and people narrow every column, and the picks stay', async () => {
@@ -137,9 +138,11 @@ describe('the task board', () => {
     expect(within(open()).getByText('Ebisu onboarding')).toBeTruthy();
     expect(within(open()).queryByText('Demo meeting prep')).toBeNull();
     expect(within(screen.getByRole('region', { name: 'Running' })).queryByText('Kit v4 rollout')).toBeNull();
-    // Away to the Inbox and back: the space is still picked, on Mine too.
+    // Away to the Inbox and back: the space is still picked, on Mine too. The Inbox shares it: Ebisu asks nothing.
     fireEvent.click(screen.getByRole('button', { name: /^Inbox/ }));
-    await screen.findByText(/One last check on Thursday\?/);
+    const list = await screen.findByRole('navigation', { name: 'Inbox list' });
+    expect(within(list).getByText('Nothing needs you')).toBeTruthy();
+    expect(within(list).getByRole('button', { name: 'Space: Ebisu' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /^Tasks/ }));
     fireEvent.click(await screen.findByRole('tab', { name: 'Mine' }));
     expect(within(await screen.findByRole('region', { name: 'Open' })).getByText('Ebisu onboarding')).toBeTruthy();
@@ -320,26 +323,26 @@ describe('the task board', () => {
     expect(posts[0].body).toMatchObject({ mode: 'now', delegate: 'atlas' });
   });
 
-  it('brings a parked item back from the Parked fold, and says when one with a date comes back', async () => {
+  it('shows a put-off stalled step under Tasks › Parked with when it comes back; opened there, it offers Bring back', async () => {
     const snoozed = [
-      { key: 'task:asked@x', kind: 'question', space: 'main', title: 'acme-cancellation-rescue', text: '', since: iso(5), taskId: 'asked', waitId: 's1', until: 'open' },
-      { key: 'task:other@y', kind: 'review', space: 'main', title: 'other-task', text: '', since: iso(5), taskId: 'other', until: iso(-600) },
+      { key: 'stall:mine@x', kind: 'stalled', space: 'main', title: 'demo-meeting-prep', text: 'Step demo-meeting-prep stalled', since: iso(5), taskId: 'mine', until: 'open' },
+      { key: 'stall:theirs@y', kind: 'stalled', space: 'main', title: 'dominik-release-notes', text: 'Step stalled', since: iso(5), taskId: 'theirs', until: iso(-600) },
     ];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       if (url === '/api/v1/tasks/board') return new Response(JSON.stringify({ ...board(), snoozed }), { status: 200 });
       if (init?.method === 'POST') { posts.push({ url, body: init.body ? JSON.parse(String(init.body)) : {} }); return new Response('{}', { status: 200 }); }
       return new Response('{}', { status: 404 });
     }));
-    setTaskView('inbox');
+    setTaskView('team');
     mount();
-    const fold = (await screen.findByText('Parked · 2')).closest('div')!
-    const toggle = fold.querySelector('button')!
-    if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle)
-    expect(screen.getByText('no date')).toBeTruthy();
-    expect(screen.getByText(/^back /)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /^no date/ }));
+    const parked = await screen.findByRole('region', { name: 'Parked' });
+    expect(within(parked).getByText('Demo meeting prep')).toBeTruthy();
+    expect(within(parked).getByText('no date')).toBeTruthy();
+    expect(within(parked).getByText(/^back /)).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Open' })).queryByText('Demo meeting prep')).toBeNull();
+    fireEvent.click(within(parked).getByText('Demo meeting prep'));
     fireEvent.click(await screen.findByRole('button', { name: 'Bring back' }));
-    await waitFor(() => expect(posts[0]?.body).toMatchObject({ key: 'task:asked@x', waitId: 's1', until: 'now' }));
+    await waitFor(() => expect(posts[0]?.body).toMatchObject({ key: 'stall:mine@x', until: 'now' }));
   });
 
   it('lists a stopped agent in the Inbox as a kind of its own, counted and opened like a question', async () => {
@@ -387,6 +390,110 @@ describe('the task board', () => {
 
 });
 
+describe('the Inbox window', () => {
+  const two = () => {
+    const b = board();
+    b.inbox = [
+      { key: 'task:ebisu@x', kind: 'question', space: 'ebisu', title: 'ebisu-onboarding', text: 'Which plan for Ebisu?', since: iso(2), taskId: 'ebisu' },
+      ...b.inbox,
+    ];
+    b.counts = { needsYou: 2, inbox: 2 };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/api/v1/tasks/board' ? new Response(JSON.stringify(b), { status: 200 }) : new Response('{}', { status: 404 }))));
+  };
+  const title = () => document.getElementById('task-board-title')?.textContent ?? '';
+
+  it('has no page header: "Inbox" and its space filter head the list column', async () => {
+    setTaskView('inbox');
+    mount();
+    const list = await screen.findByRole('navigation', { name: 'Inbox list' });
+    expect(within(list).getByRole('heading', { name: 'Inbox' })).toBeTruthy();
+    expect(within(list).getByRole('button', { name: 'Space: All spaces' })).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: 'Mine' })).toBeNull();
+  });
+
+  it('a pick opens the newest item, without the cursor in its reply box; × leaves the middle empty and Escape does nothing', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      two();
+      mount();
+      await screen.findByRole('region', { name: 'Waiting' });
+      act(() => setTaskView('inbox'));
+      await waitFor(() => expect(title()).toContain('Ebisu onboarding'));
+      const list = screen.getByRole('navigation', { name: 'Inbox list' });
+      expect(within(list).getByText('Which plan for Ebisu?').closest('button')!.getAttribute('aria-current')).toBe('true');
+      await act(async () => { vi.advanceTimersByTime(500); });
+      expect(document.activeElement?.tagName).not.toBe('TEXTAREA');
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(title()).toContain('Ebisu onboarding');
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      isClosed();
+      expect(screen.getByRole('region', { name: 'Nothing open' })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('coming back from a desk is no pick: what was open stays, and so does an empty middle', async () => {
+    two();
+    setTaskView('inbox');
+    const { unmount } = mount();
+    await waitFor(() => expect(title()).toContain('Ebisu onboarding'));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Inbox list' })).getByText('One last check on Thursday?'));
+    await waitFor(() => expect(title()).toContain('Acme cancellation rescue'));
+    unmount();
+    mount();
+    await waitFor(() => expect(title()).toContain('Acme cancellation rescue'));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    cleanup();
+    mount();
+    await screen.findByRole('navigation', { name: 'Inbox list' });
+    isClosed();
+    // A pick again, the same view too: the newest opens.
+    act(() => setTaskView('inbox'));
+    await waitFor(() => expect(title()).toContain('Ebisu onboarding'));
+  });
+
+  it('picking a space opens its newest item, unless the open one is in it', async () => {
+    two();
+    setTaskView('inbox');
+    mount();
+    await waitFor(() => expect(title()).toContain('Ebisu onboarding'));
+    fireEvent.click(screen.getByRole('button', { name: 'Space: All spaces' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Main' }));
+    await waitFor(() => expect(title()).toContain('Acme cancellation rescue'));
+    expect(within(screen.getByRole('navigation', { name: 'Inbox list' })).queryByText('Which plan for Ebisu?')).toBeNull();
+    // Back to All spaces: the open item is in it and stays.
+    fireEvent.click(screen.getByRole('button', { name: 'Space: Main' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'All spaces' }));
+    await screen.findByText('Which plan for Ebisu?');
+    expect(title()).toContain('Acme cancellation rescue');
+  });
+
+  it('an empty Inbox leaves the middle empty', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/api/v1/tasks/board' ? new Response(JSON.stringify({ ...board(), inbox: [], counts: { needsYou: 0, inbox: 0 } }), { status: 200 }) : new Response('{}', { status: 404 }))));
+    setTaskView('inbox');
+    mount();
+    expect(await screen.findByText('Nothing needs you')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Nothing open' })).toBeTruthy();
+    isClosed();
+  });
+
+  it('opens nothing by itself where the list and the task do not fit side by side', async () => {
+    const media = (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} });
+    window.matchMedia = media as never;
+    try {
+      setTaskView('inbox');
+      mount();
+      const list = await screen.findByRole('navigation', { name: 'Inbox list' });
+      isClosed();
+      fireEvent.click(within(list).getByText('One last check on Thursday?'));
+      await waitFor(() => expect(title()).toContain('Acme cancellation rescue'));
+    } finally {
+      delete (window as { matchMedia?: unknown }).matchMedia;
+    }
+  });
+});
+
 describe('Working now', () => {
   const withRunning = () => vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url === '/api/v1/tasks/board') {
@@ -398,23 +505,25 @@ describe('Working now', () => {
     return new Response('{}', { status: 404 });
   }));
 
-  it('lists the sessions working now as the last fold of the Inbox, with the next runs, and opens a row beside the list', async () => {
+  it('pins Running under the Inbox list on every space, without next runs, and opens a row beside the list', async () => {
     live.sessions = [{ id: 'w1', spaceId: 'main', summary: 'w1', state: 'running', turnState: 'working', turnSince: iso(4), worker: true, taskId: 'running' }];
     withRunning();
     setTaskView('inbox');
     mount();
-    const column = await screen.findByRole('complementary', { name: 'Working now' });
+    const list = await screen.findByRole('navigation', { name: 'Inbox list' });
+    const column = within(list).getByRole('complementary', { name: 'Running' });
     expect(within(column).getByText('Kit v4 rollout')).toBeTruthy();
     expect(within(column).getByText('Rolling out to the second shop')).toBeTruthy();
     expect(within(column).getByText('4 min')).toBeTruthy();
     expect(within(column).getByText('worker')).toBeTruthy();
-    expect(within(column).getByText('Weekly report')).toBeTruthy();
+    expect(within(column).queryByText('Weekly report')).toBeNull();
     fireEvent.click(within(column).getByText('Kit v4 rollout'));
-    expect((await screen.findByTestId('session-chat')).textContent).toContain('w1');
-    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Kit v4 rollout');
+    await waitFor(() => expect(screen.getByTestId('session-chat').textContent).toContain('w1'));
+    expect(document.getElementById('task-board-title')?.textContent).toContain('Kit v4 rollout');
+    expect(within(column).getByText('Kit v4 rollout').closest('button')!.getAttribute('aria-current')).toBe('true');
   });
 
-  it('comes last in the list, folds to its count, and stays folded after leaving the Inbox', async () => {
+  it('sits under the Unread answers, hides to its count, and stays hidden after leaving the Inbox', async () => {
     live.sessions = [
       { id: 'w1', spaceId: 'main', summary: 'w1', state: 'running', turnState: 'working', turnSince: iso(4), worker: true, taskId: 'running' },
       { id: 'u1', spaceId: 'main', __projectId: 'bp-acme', state: 'ended', summary: 'Session u1', createdAt: iso(90), lastActivity: iso(5), attention: { kind: 'done', reason: 'Answer of u1', at: iso(5) }, readAt: null, resultAt: null },
@@ -422,25 +531,24 @@ describe('Working now', () => {
     withRunning();
     setTaskView('inbox');
     const { unmount } = mount();
-    const fold = await screen.findByRole('complementary', { name: 'Working now' });
-    expect(screen.getByRole('button', { name: /unread answers/ }).compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    fireEvent.click(within(fold).getByRole('button', { name: 'Hide working now' }));
-    expect(within(fold).queryByText('Kit v4 rollout')).toBeNull();
-    expect(within(fold).queryByText('Weekly report')).toBeNull();
-    expect(within(fold).getByText('1')).toBeTruthy();
+    const box = await screen.findByRole('complementary', { name: 'Running' });
+    expect(screen.getByRole('button', { name: /Unread answers/ }).compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(within(box).getByRole('button', { name: 'Hide running' }));
+    expect(within(box).queryByText('Kit v4 rollout')).toBeNull();
+    expect(within(box).getByText('1')).toBeTruthy();
     unmount();
     mount();
-    const again = await screen.findByRole('complementary', { name: 'Working now' });
-    expect(within(again).getByRole('button', { name: 'Show working now' }).getAttribute('aria-expanded')).toBe('false');
+    const again = await screen.findByRole('complementary', { name: 'Running' });
+    expect(within(again).getByRole('button', { name: 'Show running' }).getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('says so when no agent is working, and names the next run', async () => {
+  it('says so when no agent is working, and names no next run', async () => {
     withRunning();
     setTaskView('inbox');
     mount();
-    const column = await screen.findByRole('complementary', { name: 'Working now' });
+    const column = await screen.findByRole('complementary', { name: 'Running' });
     expect(within(column).getByText('No agent is working')).toBeTruthy();
-    expect(within(column).getByText(/Next run .*: Weekly report/)).toBeTruthy();
+    expect(screen.queryByText(/Next run/)).toBeNull();
   });
 });
 
@@ -463,8 +571,8 @@ describe('the Unread fold', () => {
     withBoard({});
     setTaskView('inbox');
     mount();
-    const toggle = await screen.findByRole('button', { name: 'Show unread answers', expanded: false });
-    expect(screen.getByText(/Unread · 2/)).toBeTruthy();
+    const toggle = await screen.findByRole('button', { name: /^Unread answers/, expanded: false });
+    expect(screen.getByRole('button', { name: /^Unread answers/ }).textContent).toBe('Unread answers2');
     expect(screen.queryByText('Answer of s2')).toBeNull();
     expect(screen.getByLabelText('1 waiting for you').textContent).toBe('1');
     // One marker per row (decision sidebar-one-marker-per-row): the count wins over the unread dot.
@@ -482,7 +590,9 @@ describe('the Unread fold', () => {
     expect(screen.getByText(/1 session answered since you last looked\./)).toBeTruthy();
     expect(screen.getByText('Answer of s2')).toBeTruthy();
     expect(screen.queryByText('Answer of listed')).toBeNull();
-    expect(screen.getByText('no task')).toBeTruthy();
+    // One line: the name, the answer and the time; no letter, desk or task line.
+    expect(screen.getByText('Answer of s2').closest('button')!.textContent).toMatch(/^Session s2Answer of s2/);
+    expect(screen.queryByText('no task')).toBeNull();
   });
 
   it('opening a row reads it: the row leaves and the host is told', async () => {
@@ -493,7 +603,7 @@ describe('the Unread fold', () => {
     fireEvent.click(await screen.findByText('Answer of s2'));
     await waitFor(() => expect(posts.map((p) => p.url)).toContain('/api/sessions/s2/read'));
     expect(screen.queryByText('Answer of s2')).toBeNull();
-    expect(screen.getByText(/Unread · 1/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Unread answers/ }).textContent).toBe('Unread answers1');
   });
 
   it('a row without a task opens beside the list with its chat, not on its desk', async () => {
@@ -503,7 +613,13 @@ describe('the Unread fold', () => {
     mount();
     fireEvent.click(await screen.findByText('Answer of s2'));
     expect((await screen.findByTestId('session-chat')).textContent).toBe('s2');
-    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Session s2');
+    expect(document.getElementById('task-board-title')?.textContent).toBe('Session s2');
+    // The flat frame: one header row with where it sits, Open on desk and ×.
+    expect(screen.getByText('no task')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open on desk' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByTestId('session-chat')).toBeNull();
+    expect(screen.getByRole('region', { name: 'Nothing open' })).toBeTruthy();
     expect(screen.getByText('Answer of s3')).toBeTruthy();
     expect(live.seen).toContainEqual(['s2']);
   });
@@ -513,13 +629,13 @@ describe('the Unread fold', () => {
     withBoard({});
     setTaskView('inbox');
     mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Show unread answers', expanded: false }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Unread answers/, expanded: false }));
     fireEvent.click(screen.getByText('Answer of s2'));
     expect((await screen.findByTestId('session-chat')).textContent).toBe('s2');
     cleanup();
     mount();
     expect((await screen.findByTestId('session-chat')).textContent).toBe('s2');
-    expect(screen.getByRole('button', { name: 'Hide unread answers', expanded: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Unread answers/, expanded: true })).toBeTruthy();
   });
 
   it('Mark all read empties it, and Undo puts back what each session had', async () => {
@@ -530,13 +646,13 @@ describe('the Unread fold', () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Mark all read' }));
     await waitFor(() => expect(posts.map((p) => p.url).sort()).toEqual(['/api/sessions/s2/read', '/api/sessions/s3/read']));
-    expect(screen.queryByText(/Unread ·/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Unread answers/ })).toBeNull();
     const status = await screen.findByRole('status');
     await waitFor(() => expect(status.textContent).toContain('2 marked read.'));
     await act(async () => { fireEvent.click(within(status).getByRole('button', { name: 'Undo' })); });
     await waitFor(() => expect(posts.filter((p) => p.url.endsWith('/unread'))).toHaveLength(2));
     expect(posts.find((p) => p.url === '/api/sessions/s3/unread')?.body).toEqual({ id: 's3', readAt: null, resultAt: result });
-    expect(await screen.findByText(/Unread · 2/)).toBeTruthy();
+    expect((await screen.findByRole('button', { name: /^Unread answers/ })).textContent).toBe('Unread answers2');
   });
 
   it('on a phone the Inbox tab shows the grey dot, not a number, for unread answers', async () => {

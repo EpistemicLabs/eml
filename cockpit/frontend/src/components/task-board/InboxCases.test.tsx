@@ -363,10 +363,10 @@ describe('each main button, by what it sends', () => {
     await sent('take');
   });
 
-  it('a parked row opens its task: Bring back', async () => {
+  it('a parked task opens from Tasks › Parked: Bring back', async () => {
     serve(task({ turn: 'parked', group: undefined }), [], [item('question', { until: 'open' })]);
-    fireEvent.click(within((await screen.findByText('Parked · 1')).parentElement!).getByRole('button', { name: 'Show' }));
-    fireEvent.click(await screen.findByRole('button', { name: /no date/ }));
+    setTaskView('mine');
+    fireEvent.click(within(await screen.findByRole('region', { name: 'Parked' })).getByText('The task'));
     fireEvent.click(await screen.findByRole('button', { name: 'Bring back' }));
     await sent('snooze', { until: 'now', waitId: 'w1' });
   });
@@ -477,6 +477,7 @@ describe('the quiet buttons', () => {
     await waitFor(() => expect((screen.getByRole('button', { name: 'Got it' }) as HTMLButtonElement).disabled).toBe(false));
     pick('Later', 'No date');
     await sent('snooze', { until: 'open' });
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Parked with no date: find it under Tasks › Parked.'));
     posts = [];
     await waitFor(() => expect((screen.getByRole('button', { name: 'Got it' }) as HTMLButtonElement).disabled).toBe(false));
     pick('Later', 'Pick a date…');
