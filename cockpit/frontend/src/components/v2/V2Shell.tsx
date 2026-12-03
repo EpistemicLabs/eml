@@ -24,7 +24,6 @@ import { ShortcutSheet } from '@/components/top-bar/ShortcutSheet';
 import { projectsOfSpace, type ProjectsBySpace } from '@/hooks/useProjectsState';
 import { APP_HEIGHT_VAR } from '@/hooks/useVisibleViewportHeight';
 import { cn } from '@/lib/utils';
-import { NEW_INTERFACE_CLASS } from '@/stores/useNewInterfaceStore';
 import * as paneStore from '@/stores/usePaneStore';
 import type { DeskState } from '@/stores/usePaneStore';
 import { setTopView, type TopView } from '@/stores/useTopViewStore';
@@ -61,8 +60,8 @@ export function V2Shell(props: V2ShellProps) {
   // The tokens of the new interface (index.css html.ui-v2); index.html sets the class before first paint.
   useLayoutEffect(() => {
     const root = document.documentElement;
-    root.classList.add(NEW_INTERFACE_CLASS);
-    return () => root.classList.remove(NEW_INTERFACE_CLASS);
+    root.classList.add('ui-v2');
+    return () => root.classList.remove('ui-v2');
   }, []);
 
   return (

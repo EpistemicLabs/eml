@@ -62,7 +62,6 @@ import { TasksCard } from '@/components/tasks-card/TasksCard';
 import { useTasksCard } from '@/stores/useTasksCardStore';
 import { OpenTaskToast } from '@/components/command-palette/OpenTaskToast';
 import { FileSlideOver } from '@/components/media/FileSlideOver';
-import { useNewInterface } from '@/stores/useNewInterfaceStore';
 import { V2Shell } from '@/components/v2/V2Shell';
 
 export default function AppContent() {
@@ -75,8 +74,6 @@ export default function AppContent() {
 
 function AppContentInner() {
   const compact = useCompactLayout();
-  // The new interface (Settings › Preferences): its own shell below; a phone keeps this one.
-  const newInterface = useNewInterface();
   useVisibleViewportHeight();
   // The compact layout's sidebar drawer; closed again whenever the layout widens.
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -323,7 +320,8 @@ function AppContentInner() {
   const activePaneCtx = usePaneContext(activePaneId, projects);
   useDocumentTitle(activePaneCtx.project?.displayName, unseenTotal);
 
-  if (newInterface && !compact) {
+  // The redesigned shell on every window wider than a phone; a phone keeps the layout below.
+  if (!compact) {
     return (
       <V2Shell
         keyboardOpen={keyboardOpen}

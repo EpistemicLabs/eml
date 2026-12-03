@@ -15,9 +15,9 @@ function tags(code: string): Set<string> {
   return new Set([...code.matchAll(/<([A-Z]\w*)[\s/>]/g)].map((m) => m[1]));
 }
 
-describe('the switch\'s branch point in AppContent', () => {
-  it('shows V2Shell only with the switch on and never on a phone', () => {
-    const branches = [...APP.matchAll(/if \(newInterface && !compact\) \{/g)];
+describe('the branch point in AppContent', () => {
+  it('shows V2Shell outside the phone layout only', () => {
+    const branches = [...APP.matchAll(/if \(!compact\) \{/g)];
     expect(branches).toHaveLength(1);
     expect(APP.match(/<V2Shell\b/g)).toHaveLength(1);
   });

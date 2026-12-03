@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 
-// The new interface is light only: with it on screen, a stored dark choice is kept but not applied.
+// Outside the phone layout the cockpit is light only: a stored dark choice is kept but not applied.
 
 let compact = false;
 beforeEach(() => {
@@ -30,16 +30,9 @@ async function mount() {
   return screen.getByTestId('probe').textContent;
 }
 
-describe('the theme with the new interface', () => {
-  it('applies dark as chosen while the new interface is off', async () => {
+describe('the light-only theme', () => {
+  it('stays light outside the phone layout, and keeps the stored choice', async () => {
     localStorage.setItem('themeMode', 'dark');
-    expect(await mount()).toBe('dark:dark');
-    expect(document.documentElement.classList.contains('dark')).toBe(true);
-  });
-
-  it('stays light while the new interface is on, and keeps the stored choice', async () => {
-    localStorage.setItem('themeMode', 'dark');
-    localStorage.setItem('cockpit-new-interface', '1');
     expect(await mount()).toBe('dark:light');
     expect(document.documentElement.classList.contains('dark')).toBe(false);
     expect(localStorage.getItem('themeMode')).toBe('dark');
@@ -47,8 +40,8 @@ describe('the theme with the new interface', () => {
 
   it('applies dark on a phone-sized window, which keeps the old UI', async () => {
     localStorage.setItem('themeMode', 'dark');
-    localStorage.setItem('cockpit-new-interface', '1');
     compact = true;
     expect(await mount()).toBe('dark:dark');
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
   });
 });
