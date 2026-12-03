@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeLabel, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, when, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, putOffUntil, cardStatus, cardWaiting, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckNote, workerOf, type TaskFilter } from './task-board';
+import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeLabel, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, when, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, parkedUntil, putOffUntil, cardStatus, cardWaiting, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckNote, workerOf, type TaskFilter } from './task-board';
 import { DAY_MS } from './time';
 import { setTimeZoneForTest } from './time-zone';
 
@@ -193,6 +193,20 @@ describe('the Tasks page', () => {
     expect(ids('open')).toEqual(['d']);
     expect(boardTime(tasks[0], 'parked', NOW, 'open')).toMatchObject({ label: 'no date' });
     expect(boardTime(tasks[1], 'parked', NOW, at)).toMatchObject({ label: `back ${when(at, NOW)}`, future: true });
+  });
+
+  it('says when every Parked card comes back: the viewer\'s own put-off item first, else the host\'s parked coverage, else nothing', () => {
+    const at = new Date(NOW + 2 * DAY_MS).toISOString();
+    const parked = (patch: Partial<BoardTask>) => task({ id: 'p', turn: 'parked', group: undefined, ...patch });
+    expect(parkedUntil(parked({ coverage: { ok: true, how: 'parked', at } }), [])).toBe(at);
+    expect(parkedUntil(parked({ coverage: { ok: true, how: 'parked' } }), [])).toBe('open');
+    const own = { key: 'task:p@x', kind: 'question' as const, space: 'main', title: 'p', text: '', since: '', taskId: 'p', until: 'open' };
+    expect(parkedUntil(parked({ coverage: { ok: true, how: 'parked', at } }), [own])).toBe('open');
+    // An older host leaves out the parked coverage: the card keeps its last activity.
+    expect(parkedUntil(parked({ coverage: { ok: false, group: 'idle' } }), [])).toBeNull();
+    expect(parkedUntil(task({ id: 'p', coverage: { ok: true, how: 'at_time', at } }), [])).toBeNull();
+    expect(boardTime(parked({}), 'parked', NOW, at)).toMatchObject({ label: `back ${when(at, NOW)}`, future: true });
+    expect(boardTime(parked({}), 'parked', NOW, 'open')).toMatchObject({ label: 'no date' });
   });
 
   it('puts a task with a start time still to come in Scheduled, with that time; Waiting still wins', () => {

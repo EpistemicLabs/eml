@@ -1286,6 +1286,19 @@ export function putOffUntil(task: Pick<BoardTask, 'id' | 'spaceId'>, snoozed: re
   return item?.until ?? null;
 }
 
+/**
+ * When a card in Parked comes back (Dominik 2026-12-03: every Parked card says "back <date>" or "no date"): the
+ * viewer's own put-off item of the task first (its until: a parked wait, a put-off stalled step), else what the host
+ * says covers a parked task (coverage parked, at its snoozed_until; without a date it is parked with no date).
+ * 'open' for no date; null when the board does not say (an older host, a task that is not parked).
+ */
+export function parkedUntil(task: Pick<BoardTask, 'id' | 'spaceId' | 'turn' | 'coverage'>, snoozed: readonly InboxItem[] | undefined): string | null {
+  const own = (snoozed ?? []).find((i) => i.taskId === task.id && i.space === task.spaceId && i.until)?.until;
+  if (own) return own;
+  if (task.turn === 'parked' && task.coverage.ok && task.coverage.how === 'parked') return task.coverage.at ?? 'open';
+  return null;
+}
+
 /** An open task nobody touched for BACKLOG_DAYS: folded at the end of Open, the Backlog (Dominik 2026-12-03). */
 export function isBacklog(task: BoardTask, now: number): boolean {
   const at = lastActive(task);
@@ -1398,8 +1411,8 @@ export const agentsOf = (board: Pick<Board, 'spaces' | 'tasks'>): ReadonlySet<st
  * it starts, marked as ahead, or nothing when no time is known.
  */
 export function boardTime(task: BoardTask, column: BoardColumn | null, now: number, putOff: string | null = null): { label: string; future: boolean; title: string } | null {
-  // A put-off stalled step: when it comes back (putOffUntil).
-  if (column === 'parked' && putOff) return putOff === 'open' ? { label: 'no date', future: false, title: 'Put off with no date' } : { label: `back ${when(putOff, now)}`, future: true, title: 'When it comes back to your Inbox' };
+  // In Parked: when it comes back (parkedUntil), else its last activity when the board does not say.
+  if (column === 'parked' && putOff) return putOff === 'open' ? { label: 'no date', future: false, title: 'Parked with no date' } : { label: `back ${when(putOff, now)}`, future: true, title: 'When it comes back' };
   if (column === 'scheduled') {
     // Never last activity here: when it starts (its next run, else its wake-up), or no time when the runner or its
     // steps start it.

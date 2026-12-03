@@ -4,7 +4,7 @@
 import { type ReactNode, useMemo } from 'react';
 
 import { projectNameOf } from '@/lib/open-task';
-import { agentsOf, type Board, type BoardCol, type BoardColumn, BOARD_COLUMNS, boardColumns, boardTime, type BoardTask, cardStatus, putOffUntil, cardWaiting, readableTimes, resolveFilter, routineRows, stuckNote, type TasksTab, taskName, workerOf } from '@/lib/task-board';
+import { agentsOf, type Board, type BoardCol, type BoardColumn, BOARD_COLUMNS, boardColumns, boardTime, type BoardTask, cardStatus, parkedUntil, cardWaiting, readableTimes, resolveFilter, routineRows, stuckNote, type TasksTab, taskName, workerOf } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { Empty, FOCUS } from '@/shared/view/ui';
 import { setFold, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
@@ -30,7 +30,7 @@ function cardFacts(task: BoardTask, column: BoardColumn, { board, now, agents }:
     note: stuckNote(task),
     worker: workerOf(task, board.viewer, agents),
     mission: projectNameOf(board, task),
-    time: boardTime(task, column, now, putOffUntil(task, board.snoozed)),
+    time: boardTime(task, column, now, parkedUntil(task, board.snoozed)),
   };
 }
 
@@ -145,7 +145,7 @@ export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { b
     const note = stuckNote(t);
     return row(t, wait?.you ? <span className="shrink-0 text-caption font-medium text-you-ink">Waiting</span>
       : note ? <span title={note} className="shrink-0 text-caption"><Bang /></span>
-        : <BoardTimeLabel time={boardTime(t, column, now, putOffUntil(t, board.snoozed))} />);
+        : <BoardTimeLabel time={boardTime(t, column, now, parkedUntil(t, board.snoozed))} />);
   };
   return (
     <section aria-label={name} className="flex min-h-0 w-(--container-window-list) shrink-0 flex-col border-r border-border bg-card">
