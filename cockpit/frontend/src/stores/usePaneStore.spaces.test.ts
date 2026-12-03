@@ -76,6 +76,34 @@ describe('opening a session of another space', () => {
   });
 });
 
+describe('showing a space\'s data (a task of another space opens in the Inbox or Tasks)', () => {
+  let store: typeof import('./usePaneStore');
+
+  beforeEach(async () => {
+    vi.resetModules();
+    storage.clear();
+    store = await import('./usePaneStore');
+  });
+
+  it('makes no desk for a space that has none: only the active space changes', () => {
+    const desks = store.getDesks().length;
+    const desk = store.getActiveDeskId();
+    store.showSpace(OTHER);
+    expect(store.getActiveSpaceId()).toBe(OTHER);
+    expect(store.getDesks()).toHaveLength(desks);
+    expect(store.getActiveDeskId()).toBe(desk);
+  });
+
+  it('goes to the space\'s desk when it has one, as a switch does', () => {
+    store.openSessionInSpace(OTHER, { surface: 'session', projectId: 'p', sessionId: 's-1' });
+    const desk = store.getActiveDeskId();
+    store.activateSpace(null);
+    store.showSpace(OTHER);
+    expect(store.getActiveSpaceId()).toBe(OTHER);
+    expect(store.getActiveDeskId()).toBe(desk);
+  });
+});
+
 describe('the terminal fallback', () => {
   let store: typeof import('./usePaneStore');
 

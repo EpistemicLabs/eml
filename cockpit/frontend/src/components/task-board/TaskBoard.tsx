@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils';
 import { type WorkingRow, workingNow } from '@/lib/working-now';
 import { Sheet } from '@/shared/view/ui/Sheet';
 import { Toast, type ToastMessage } from '@/shared/view/ui/Toast';
-import { addPaneToDesk, addWorkerPane, ensureDeskBySlug, getActiveDesk, getActiveSpaceId, removePane, useDesks } from '@/stores/usePaneStore';
+import { addPaneToDesk, addWorkerPane, ensureDeskBySlug, getActiveDesk, getActiveSpaceId, removePane, showSpace, useDesks } from '@/stores/usePaneStore';
 import { paneSpaceKey, switchSpace, useSpaces } from '@/stores/useSpaceStore';
 import { getTaskBoardPage, openItemIn, type OpenItem, setDonePanel, setFold, setInboxPick, setOpenItem, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 import { setTaskFilter, useTaskFilter } from '@/stores/useTaskFilterStore';
@@ -124,9 +124,9 @@ export function TaskBoard() {
   useEffect(() => () => window.clearTimeout(replyFocus.current), []);
   const openTask = useCallback((t: BoardTask, sessionId?: string, ask?: string) => {
     window.clearTimeout(replyFocus.current);
-    // The task's journal and chat load from its own space.
+    // The task's journal and chat load from its own space. A space with no desk gets none from this: only its data shows.
     const space = spaces.find((s) => s.id === t.spaceId);
-    if (space && paneSpaceKey(space) !== getActiveSpaceId()) switchSpace(space);
+    if (space && paneSpaceKey(space) !== getActiveSpaceId()) showSpace(paneSpaceKey(space));
     setOpen({ taskId: t.id, ...(sessionId ? { sessionId } : {}), ...(ask ? { ask } : {}) });
   }, [spaces]);
 
