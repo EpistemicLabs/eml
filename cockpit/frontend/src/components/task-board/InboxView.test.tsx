@@ -85,15 +85,17 @@ describe('the list column', () => {
     expect(onSpace).toHaveBeenCalledWith('ebisu');
   });
 
-  it.each(['question', 'review', 'stopped', 'do', 'stalled'] as const)('a %s is one row: the kind as its own column, the name, the ask, the mission and the date; it opens on click', (kind) => {
+  it.each(['question', 'review', 'stopped', 'do', 'stalled'] as const)('a %s is one row: a meta line with the kind chip, the mission and the date, then the name and the ask; it opens on click', (kind) => {
     const one = item({ kind, text: 'The row' });
     const { onOpen } = show(board([one]), { seen: new Set([seenKey(one)]) });
     const r = row('The row');
-    const [word, rest] = Array.from(r.children);
-    expect(word.textContent).toBe(kindOf(item({ kind })).word);
-    expect(Array.from(rest.children).map((c) => c.textContent)).toEqual(['Acme offer', 'The row', 'Acme09:00']);
-    expect(within(r).getByText('The row').className).toContain('line-clamp-2');
-    expect(within(r).getByText('Acme offer').className).toContain('line-clamp-2');
+    const [meta, name, ask] = Array.from(r.children);
+    expect(Array.from(meta.children).map((c) => c.textContent)).toEqual([kindOf(item({ kind })).word, 'Acme', '09:00']);
+    expect(meta.children[0].className).toContain('rounded-full');
+    expect(name.textContent).toBe('Acme offer');
+    expect(ask.textContent).toBe('The row');
+    expect(name.className).toContain('line-clamp-2');
+    expect(ask.className).toContain('line-clamp-2');
     fireEvent.click(r);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ kind }));
   });

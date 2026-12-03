@@ -1,9 +1,9 @@
 // The Inbox's list column (decisions 5b787b23, 94981205, redesign-slice-3-inplace-build-choices): a one-row header
 // with "Inbox" and the space filter shared with Tasks (all spaces by default), then only what is the viewer's turn —
 // questions, results to review, steps that are theirs to take ("Your move"), agents that stopped and stalled steps —
-// one row per item, newest first, no day headings. A row (decision inbox-row-layout): the kind word in its colour as a
-// column of its own, then the task's name and the ask, each on up to two lines, and its mission with the date and time. An
-// stripe in ink on the left edge marks an item that was never open (useInboxSeenStore). Unread answers fold at the end of the list, Running is pinned
+// one row per item, newest first, no day headings. A row (decision inbox-row-layout, option F): a small meta line with
+// the kind as a chip, the mission and the date, then the task's name and the ask, each on up to two lines. A stripe in
+// ink on the left edge marks an item that was never open (useInboxSeenStore). Unread answers fold at the end of the list, Running is pinned
 // under it. A row has no buttons: it opens its task next to the list, whose panel has them. An item clears itself
 // when its session is answered, the result reviewed, the step marked done or the task closed. On a phone the
 // column fills the width.
@@ -38,7 +38,7 @@ export interface RunningProps {
   onOpen: (row: WorkingRow) => void;
 }
 
-/** The kind word's colour: orange for the viewer's move, plain for a review, red for an agent that stopped. */
+/** The kind chip's colour: orange for the viewer's move, plain for a review, red for an agent that stopped. */
 export type KindTone = 'you' | 'review' | 'stopped';
 
 const KIND: Record<InboxItem['kind'], { word: string; tone: KindTone }> = {
@@ -51,7 +51,8 @@ const KIND: Record<InboxItem['kind'], { word: string; tone: KindTone }> = {
 /** A kind this build does not know (a newer host) reads as a question: it is the viewer's turn either way. */
 export const kindOf = (item: InboxItem) => KIND[item.kind] ?? KIND.question;
 
-const TONE: Record<KindTone, string> = { you: 'text-you-ink', review: 'text-foreground', stopped: 'text-stopped-ink' };
+/** The kind chip: a light wash of the kind's colour behind its word. */
+const CHIP: Record<KindTone, string> = { you: 'bg-status-you/12 text-you-ink', review: 'bg-muted text-foreground', stopped: 'bg-status-stopped/12 text-stopped-ink' };
 
 /** The items of one space, or of all (null), in the host's order (newest first). */
 export const inboxRows = (inbox: InboxItem[], spaceId: string | null): InboxItem[] =>
@@ -124,8 +125,9 @@ const missionOf = (board: Board, item: InboxItem): string => {
 };
 
 /**
- * One waiting item: the kind word in its colour on the left; to its right the task's name and the ask, each on up to two lines,
- * and the mission with the date and time (never "yesterday" or a weekday). No agent.
+ * One waiting item (decision inbox-row-layout, option F): one small meta line with the kind as a chip in its colour, the
+ * mission and the date and time on the right (never "yesterday" or a weekday); under it the task's name and the ask, each
+ * on up to two lines over the row's full width. No agent.
  */
 function Row({ item, mission, now, current, fresh, onOpen }: { item: InboxItem; mission: string; now: number; current: boolean; fresh: boolean; onOpen: (item: InboxItem) => void }) {
   const kind = kindOf(item);
@@ -133,20 +135,16 @@ function Row({ item, mission, now, current, fresh, onOpen }: { item: InboxItem; 
   const at = when(item.since, now);
   return (
     <button type="button" aria-current={current || undefined} data-new={fresh || undefined} onClick={() => onOpen(item)}
-      className={cn('grid w-full grid-cols-(--grid-inbox-row) items-start gap-2.5 border-b border-border py-2 pr-3 pl-3 text-left hover:bg-muted/60 aria-[current=true]:bg-muted', fresh && 'shadow-inbox-new', FOCUS)}>
+      className={cn('flex w-full flex-col gap-0.5 border-b border-border px-3 py-2 text-left hover:bg-muted/60 aria-[current=true]:bg-muted', fresh && 'shadow-inbox-new', FOCUS)}>
       {fresh && <span className="sr-only">New: </span>}
-      <span className={cn('text-caption font-semibold leading-5', TONE[kind.tone])}>{kind.word}</span>
-      <span className="flex min-w-0 flex-col gap-px">
-        <span className="line-clamp-2 text-ui font-medium leading-5 break-words">{readable(item.title)}</span>
-        {ask && <span className="line-clamp-2 text-caption text-muted-foreground">{ask}</span>}
-        {(mission || at) && (
-          <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
-            <Mission name={mission} className="min-w-0 flex-1" />
-            {!mission && <span className="flex-1" />}
-            {at && <time className="shrink-0 whitespace-nowrap tabular-nums">{at}</time>}
-          </span>
-        )}
+      <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+        <span className={cn('inline-flex h-4 shrink-0 items-center rounded-full px-1.5 font-semibold', CHIP[kind.tone])}>{kind.word}</span>
+        <Mission name={mission} className="min-w-0 flex-1" />
+        {!mission && <span className="flex-1" />}
+        {at && <time className="shrink-0 whitespace-nowrap tabular-nums">{at}</time>}
       </span>
+      <span className="line-clamp-2 text-body font-medium leading-5 break-words">{readable(item.title)}</span>
+      {ask && <span className="line-clamp-2 text-ui text-muted-foreground">{ask}</span>}
     </button>
   );
 }
