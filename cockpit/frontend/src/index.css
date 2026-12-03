@@ -506,7 +506,7 @@ html.dark {
    Text keeps WCAG AA: the mockup's faint grey (#8b8b94) is darkened to --color-v2-faint, and the
    inks mix a little more of the text colour (--mix-ink) so orange text holds 4.5:1 on its tints. */
 html.ui-v2 {
-  --color-background: #f7f7f8;
+  --color-background: #f9f9fa;
   --color-card: #ffffff;
   --color-muted: #e9e9ee;
   --color-foreground: #1c1c1f;

@@ -259,6 +259,8 @@ describe('the Tasks page', () => {
       .toEqual(['now', '5m', '3h', '2d', '3w', '4mo']);
     expect(boardTime(task({ updatedAt: at(5) }), 'open', NOW)).toEqual({ label: '5m', future: false, title: 'Last activity' });
     expect(boardTime(task({ turn: 'agent_scheduled', nextRunAt: local(23, 9) }), 'scheduled', NOW)).toEqual({ label: 'Mon 09:00', future: true, title: 'When the agent starts' });
+    expect(boardTime(task({ turn: 'agent_scheduled', schedule: { at: local(20, 9) } }), 'scheduled', NOW)?.label).toBe('tomorrow 09:00');
+    expect(boardTime(task({ turn: 'agent_scheduled', group: 'runner', updatedAt: local(19, 9) }), 'scheduled', NOW)).toBeNull();
   });
 
   it('lists routines by their next run: running first, paused last, with the last run in short and a failed one marked', () => {

@@ -10,7 +10,7 @@ import { Empty, FOCUS } from '@/shared/view/ui';
 import { setFold, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 import { useTaskFilter } from '@/stores/useTaskFilterStore';
 
-import { BacklogFold, Bang, BoardTimeLabel, ColumnGlyph, ColumnHead, Mission, WorkerChip } from './parts';
+import { BacklogFold, Bang, BoardTimeLabel, ColumnHead, Mission, SectionBand, WorkerChip } from './parts';
 
 /** Open's Backlog fold: folded at first, its state kept while the page lives (as the Inbox's folds). */
 function useBacklogFold(): [boolean, () => void] {
@@ -91,7 +91,7 @@ function TaskList({ cols, shared, backlogOpen, onToggleBacklog }: { cols: BoardC
         {shown.length === 0 && <div className="px-5 py-4"><Empty>Nothing here.</Empty></div>}
         {shown.map((col) => (
           <section key={col.key} aria-label={BOARD_COLUMNS.find((c) => c.key === col.key)!.name}>
-            <ColumnHead column={col.key} count={col.tasks.length} tip={tipOf(col.key)} className="mt-2 h-8.5 border-b border-border px-5" />
+            <SectionBand column={col.key} count={col.tasks.length} tip={tipOf(col.key)} className="mt-3 h-8 px-5" />
             {col.tasks.map((t) => <Row key={`${t.spaceId}/${t.id}`} task={t} column={col.key} shared={shared} />)}
             {col.backlog.length > 0 && <BacklogFold count={col.backlog.length} open={backlogOpen} onToggle={onToggleBacklog} className="h-9 border-b border-border px-5" />}
             {backlogOpen && col.backlog.map((t) => <Row key={`${t.spaceId}/${t.id}`} task={t} column={col.key} shared={shared} />)}
@@ -159,11 +159,7 @@ export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { b
           ? routines.map((r) => row(r.task, <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{r.next}</span>))
           : cols.filter((c) => c.tasks.length > 0 || c.backlog.length > 0).map((col) => (
             <div key={col.key}>
-              <div className="mt-1.5 flex h-7.5 items-center gap-2 px-3 text-caption font-semibold">
-                <ColumnGlyph column={col.key} className="size-3.5" />
-                <span className="flex-1">{BOARD_COLUMNS.find((c) => c.key === col.key)!.name}</span>
-                <span className="font-medium tabular-nums text-muted-foreground">{col.tasks.length}</span>
-              </div>
+              <SectionBand column={col.key} count={col.tasks.length} tip={tipOf(col.key)} className="mt-3 h-7 px-3" />
               {col.tasks.map((t) => listRow(t, col.key))}
               {col.backlog.length > 0 && <BacklogFold count={col.backlog.length} open={backlogOpen} onToggle={toggleBacklog} className="h-7.5 px-3" />}
               {/* The open task shows even while its Backlog is folded. */}

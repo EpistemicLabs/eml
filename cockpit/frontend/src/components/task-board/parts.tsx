@@ -133,3 +133,17 @@ export function BacklogFold({ count, open, onToggle, className }: { count: numbe
     </button>
   );
 }
+
+/**
+ * A state section's heading in a list (the List view, the window's left list): a grey band across the full width
+ * with the glyph, the name as a label and the count on the right, set off from the rows (as the Inbox's Running, 5b787b23).
+ */
+export function SectionBand({ column, count, tip, className }: { column: BoardColumn; count: number; tip?: string; className?: string }) {
+  return (
+    <div title={tip} className={cn(LABEL, 'flex items-center gap-2 bg-muted text-foreground', className)}>
+      <ColumnGlyph column={column} className="size-3.5" />
+      <h2 className="m-0 min-w-0 flex-1 truncate text-caption font-semibold">{boardColumnName(column)}</h2>
+      <span className="font-medium tabular-nums text-muted-foreground">{count}</span>
+    </div>
+  );
+}

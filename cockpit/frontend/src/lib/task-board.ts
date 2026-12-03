@@ -1373,10 +1373,15 @@ export const agentsOf = (board: Pick<Board, 'spaces' | 'tasks'>): ReadonlySet<st
 
 /**
  * The time on a card (decision 4da160c0): when anything last happened, as one short word; on a Scheduled card when
- * it starts, marked as ahead.
+ * it starts, marked as ahead, or nothing when no time is known.
  */
 export function boardTime(task: BoardTask, column: BoardColumn | null, now: number): { label: string; future: boolean; title: string } | null {
-  if (column === 'scheduled' && task.nextRunAt) return { label: when(task.nextRunAt, now), future: true, title: 'When the agent starts' };
+  if (column === 'scheduled') {
+    // Never last activity here: when it starts (its next run, else its wake-up), or no time when the runner or its
+    // steps start it.
+    const at = task.nextRunAt ?? task.schedule?.at ?? (task.coverage.ok ? task.coverage.at : undefined);
+    return at ? { label: when(at, now), future: true, title: 'When the agent starts' } : null;
+  }
   const at = column === 'done' && task.closedAt ? Date.parse(task.closedAt) : lastActive(task);
   const label = agoShort(at, now);
   return label ? { label, future: false, title: column === 'done' ? 'When it closed' : 'Last activity' } : null;
