@@ -48,13 +48,14 @@ function readSystemDark(): boolean {
 const resolveDark = (mode: ThemeMode, systemDark: boolean): boolean =>
   mode === 'system' ? systemDark : mode === 'dark';
 
+/** Light only for now (decision cockpit-theme-v1): dark mode and its switches are off until it returns. */
+export const LIGHT_ONLY = true;
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [themeMode, setThemeModeState] = useState<ThemeMode>(readStoredMode);
   const [systemDark, setSystemDark] = useState<boolean>(readSystemDark);
 
-  // Light only for now (decision cockpit-theme-v1).
-  const forcedLight = true;
-  const isDarkMode = !forcedLight && resolveDark(themeMode, systemDark);
+  const isDarkMode = !LIGHT_ONLY && resolveDark(themeMode, systemDark);
 
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return;
