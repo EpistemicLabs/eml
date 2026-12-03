@@ -2,7 +2,7 @@
 // with "Inbox" and the space filter shared with Tasks (all spaces by default), then only what is the viewer's turn —
 // questions, results to review, steps that are theirs to take ("Your move"), agents that stopped and stalled steps —
 // one row per item, newest first, no day headings. A row (decision inbox-row-layout): the kind word in its colour as a
-// column of its own, then the task's name, the ask on up to two lines, and its mission with the date and time. An
+// column of its own, then the task's name and the ask, each on up to two lines, and its mission with the date and time. An
 // stripe in ink on the left edge marks an item that was never open (useInboxSeenStore). Unread answers fold at the end of the list, Running is pinned
 // under it. A row has no buttons: it opens its task next to the list, whose panel has them. An item clears itself
 // when its session is answered, the result reviewed, the step marked done or the task closed. On a phone the
@@ -124,7 +124,7 @@ const missionOf = (board: Board, item: InboxItem): string => {
 };
 
 /**
- * One waiting item: the kind word in its colour on the left; to its right the task's name, the ask on up to two lines,
+ * One waiting item: the kind word in its colour on the left; to its right the task's name and the ask, each on up to two lines,
  * and the mission with the date and time (never "yesterday" or a weekday). No agent.
  */
 function Row({ item, mission, now, current, fresh, onOpen }: { item: InboxItem; mission: string; now: number; current: boolean; fresh: boolean; onOpen: (item: InboxItem) => void }) {
@@ -137,7 +137,7 @@ function Row({ item, mission, now, current, fresh, onOpen }: { item: InboxItem; 
       {fresh && <span className="sr-only">New: </span>}
       <span className={cn('text-caption font-semibold leading-5', TONE[kind.tone])}>{kind.word}</span>
       <span className="flex min-w-0 flex-col gap-px">
-        <span className="truncate text-ui font-medium leading-5">{readable(item.title)}</span>
+        <span className="line-clamp-2 text-ui font-medium leading-5 break-words">{readable(item.title)}</span>
         {ask && <span className="line-clamp-2 text-caption text-muted-foreground">{ask}</span>}
         {(mission || at) && (
           <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
