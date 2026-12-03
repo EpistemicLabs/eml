@@ -95,7 +95,6 @@ describe('the task board', () => {
     expect(screen.getByRole('region', { name: 'Scheduled' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Parked' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Done' })).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Backlog' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Show done' }));
     expect(await screen.findByRole('region', { name: 'Done' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Show done' }).getAttribute('aria-pressed')).toBe('true');

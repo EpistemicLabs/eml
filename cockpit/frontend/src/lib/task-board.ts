@@ -1176,9 +1176,9 @@ export type TasksLayout = 'board' | 'list';
 
 /**
  * The Tasks page's picks (decisions 32f29f95, 3cf12fbc): the space (shared with the Inbox), the people Team and
- * Routines show (null: everyone), whether the Done and Backlog columns show, and board or list.
+ * Routines show (null: everyone), whether the Done column shows, and board or list.
  */
-export interface TaskFilter { spaceId: string | null; people: string[] | null; showDone: boolean; showBacklog: boolean; layout: TasksLayout }
+export interface TaskFilter { spaceId: string | null; people: string[] | null; showDone: boolean; layout: TasksLayout }
 
 /** The filter as the board can use it: a space the board no longer has falls back to All. */
 export const resolveFilter = (f: TaskFilter, spaces: Board['spaces']): TaskFilter =>
@@ -1209,20 +1209,19 @@ export function peopleOf(board: Pick<Board, 'tasks' | 'spaces' | 'viewer'>): Arr
   return [...[...people].sort(byName).map((id) => ({ id, kind: 'person' as const })), ...[...agents].sort(byName).map((id) => ({ id, kind: 'agent' as const }))];
 }
 
-/** The board's columns (decision 6430c890), plus the Backlog the viewer can switch on (decision 4da160c0). */
-export type BoardColumn = 'waiting' | 'running' | 'scheduled' | 'open' | 'parked' | 'backlog' | 'done';
+/** The board's columns (decision 6430c890). */
+export type BoardColumn = 'waiting' | 'running' | 'scheduled' | 'open' | 'parked' | 'done';
 export const BOARD_COLUMNS: ReadonlyArray<{ key: BoardColumn; name: string; tip: string }> = [
   { key: 'waiting', name: 'Waiting', tip: 'Someone has the next move: you (an answer, a review, your OK, your own step) or someone else. The card says who.' },
   { key: 'running', name: 'Running', tip: 'An agent session works on it right now, or a command it started still runs.' },
   { key: 'scheduled', name: 'Scheduled', tip: 'Delegated. An agent picks it up at a set time, when the runner has a free slot, or after the step it waits for.' },
   { key: 'open', name: 'Open', tip: 'Not started yet, or nobody is on it. A red ! says what is missing.' },
   { key: 'parked', name: 'Parked', tip: 'Its wait is snoozed: it comes back by itself at the date, on every device. Nothing runs meanwhile.' },
-  { key: 'backlog', name: 'Backlog', tip: 'Open or parked, and nobody touched it for 4 weeks.' },
   { key: 'done', name: 'Done', tip: 'Closed as done in the last 7 days.' },
 ];
 export const boardColumnName = (key: BoardColumn): string => BOARD_COLUMNS.find((c) => c.key === key)!.name;
 
-/** A task nobody touched for this long leaves Open and Parked for the Backlog. */
+/** An open task nobody touched for this long folds into Open's Backlog. */
 export const BACKLOG_DAYS = 28;
 /** The Done column reaches back this far. */
 export const DONE_DAYS = 7;
@@ -1251,7 +1250,7 @@ export function agoShort(at: number | null, now: number): string {
 /**
  * The column a task sits in, checked in this order: Done; a routine is on no board (only in Routines); Waiting
  * (a question, a review, your OK, a stop, someone else's move: before a command that still runs); Running; Scheduled;
- * Parked; Open. Open and Parked tasks nobody touched for BACKLOG_DAYS go to the Backlog. Null: on no board.
+ * Parked; Open. Null: on no board.
  */
 export function boardColumnOf(task: BoardTask, now: number): BoardColumn | null {
   if (task.status === 'invalidated' || task.status === 'superseded') return null;
@@ -1263,10 +1262,14 @@ export function boardColumnOf(task: BoardTask, now: number): BoardColumn | null 
   if (turn === 'review' || asks || (turn === 'waiting_on_others' && task.waitingOn)) return 'waiting';
   if (turn === 'agent_working' || (task.commands?.length ?? 0) > 0) return 'running';
   if (turn === 'agent_scheduled') return 'scheduled';
+  if (turn === 'parked') return 'parked';
+  return 'open';
+}
+
+/** An open task nobody touched for BACKLOG_DAYS: folded at the end of Open, the Backlog (Dominik 2026-12-03). */
+export function isBacklog(task: BoardTask, now: number): boolean {
   const at = lastActive(task);
-  const stale = at !== null && now - at > BACKLOG_DAYS * DAY_MS;
-  if (turn === 'parked') return stale ? 'backlog' : 'parked';
-  return stale ? 'backlog' : 'open';
+  return at !== null && now - at > BACKLOG_DAYS * DAY_MS && boardColumnOf(task, now) === 'open';
 }
 
 /** Done in the last DONE_DAYS: the board's done tasks and the closed ones it keeps (resolved only), newest first. */
@@ -1283,15 +1286,16 @@ export function doneTasks(board: Pick<Board, 'tasks' | 'closed'>, now: number): 
   return out.sort((a, b) => (lastActive(b) ?? 0) - (lastActive(a) ?? 0));
 }
 
-export interface BoardCol { key: BoardColumn; tasks: BoardTask[] }
+/** A column's tasks; Open also holds its Backlog, folded at its end and counted on its own. */
+export interface BoardCol { key: BoardColumn; tasks: BoardTask[]; backlog: BoardTask[] }
 
 /**
- * A tab's columns, as the filter keeps them: Waiting · Running · Scheduled · Open · Parked, then Backlog and Done
- * when switched on. Newest first; Scheduled by when it starts.
+ * A tab's columns, as the filter keeps them: Waiting · Running · Scheduled · Open · Parked, then Done when switched
+ * on. Newest first; Scheduled by when it starts.
  */
 export function boardColumns(board: Pick<Board, 'tasks' | 'closed' | 'viewer' | 'spaces'>, f: TaskFilter, tab: TasksTab, now: number): BoardCol[] {
   const keep = (t: BoardTask) => inFilter(t, board.viewer, f, tab);
-  const keys = BOARD_COLUMNS.map((c) => c.key).filter((k) => (k === 'backlog' ? f.showBacklog : k === 'done' ? f.showDone : true));
+  const keys = BOARD_COLUMNS.map((c) => c.key).filter((k) => k !== 'done' || f.showDone);
   const byColumn = new Map<BoardColumn, BoardTask[]>(keys.map((k) => [k, []]));
   for (const t of board.tasks) {
     const key = boardColumnOf(t, now);
@@ -1301,10 +1305,11 @@ export function boardColumns(board: Pick<Board, 'tasks' | 'closed' | 'viewer' | 
   const newest = (a: BoardTask, b: BoardTask) => (lastActive(b) ?? 0) - (lastActive(a) ?? 0);
   const starts = (t: BoardTask) => (t.nextRunAt ? Date.parse(t.nextRunAt) : Infinity);
   return keys.map((key) => {
-    const tasks = byColumn.get(key) ?? [];
-    if (key === 'scheduled') tasks.sort((a, b) => starts(a) - starts(b) || newest(a, b));
-    else if (key !== 'done') tasks.sort(newest);
-    return { key, tasks };
+    const all = byColumn.get(key) ?? [];
+    if (key === 'scheduled') all.sort((a, b) => starts(a) - starts(b) || newest(a, b));
+    else if (key !== 'done') all.sort(newest);
+    if (key !== 'open') return { key, tasks: all, backlog: [] };
+    return { key, tasks: all.filter((t) => !isBacklog(t, now)), backlog: all.filter((t) => isBacklog(t, now)) };
   });
 }
 
@@ -1342,10 +1347,14 @@ export function stuckNote(task: BoardTask): string | null {
 }
 
 /** The card's status line: the task's own (no sentence made up), or "Command still running" (decision ac617fee). */
-export function cardStatus(task: BoardTask, column: BoardColumn | null): string | null {
+export function cardStatus(task: BoardTask, column: BoardColumn | null, now: number): string | null {
   if (column === 'running' && task.turn !== 'agent_working' && (task.commands?.length ?? 0) > 0) return 'Command still running';
-  return task.statusLine?.now ?? null;
+  return task.statusLine ? readableTimes(task.statusLine.now, now) : null;
 }
+
+/** A text with the instants written into it (a journal note's "until 2026-12-07T02:00:00Z") said as a person does. */
+export const readableTimes = (text: string, now: number): string =>
+  text.replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g, (iso) => when(iso, now) || iso);
 
 /**
  * Who works on it, on a card (decisions ac617fee, 7e319142): another person first (its owner or whoever runs a
@@ -1384,7 +1393,7 @@ export function routineRows(board: Pick<Board, 'tasks' | 'viewer'>, f: TaskFilte
     const next = running ? 'Running' : paused ? 'Paused' : task.nextRunAt ? when(task.nextRunAt, now) : '–';
     const at = running ? -Infinity : !paused && task.nextRunAt ? Date.parse(task.nextRunAt) : Infinity;
     const run = task.earlierRuns?.[0];
-    const last = run ? (run.result?.trim() || `${ENDED_HOW[run.endReason ?? ''] ?? 'ended'} ${when(run.endedAt ?? run.startedAt, now)}`.trim()) : '';
+    const last = run ? (readableTimes(run.result?.trim() ?? '', now) || `${ENDED_HOW[run.endReason ?? ''] ?? 'ended'} ${when(run.endedAt ?? run.startedAt, now)}`.trim()) : '';
     const rhythm = repeatsText(task.schedule).replace(/^Repeats ?/, '');
     return { task, next, running, at, repeats: rhythm ? sentence(rhythm) : '', last, failed: task.group === 'failed' || run?.endReason === 'failed' || run?.endReason === 'crashed' };
   }).sort((a, b) => a.at - b.at || taskName(a.task).localeCompare(taskName(b.task)));

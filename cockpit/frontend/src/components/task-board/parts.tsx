@@ -1,5 +1,5 @@
 // Small pieces the task board's views share (tokens v2 only: components/task-board holds no literal values).
-import { Archive, CircleCheck, CircleDashed, CirclePause, CirclePlay, Clock, CornerUpLeft, Flag, Hourglass, Sparkle, User } from 'lucide-react';
+import { ChevronRight, CircleCheck, CircleDashed, CirclePause, CirclePlay, Clock, CornerUpLeft, Flag, Hourglass, Sparkle, User } from 'lucide-react';
 
 import { agentName, type BoardColumn, boardColumnName, type BoardTask } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
@@ -65,8 +65,8 @@ export function UnreadDot({ count }: { count: number }) {
   return <span role="img" aria-label={unreadLabel(count)} title={unreadLabel(count)} className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />;
 }
 
-/** A column's glyph (decision 6430c890): hourglass, play, clock, dashed ring, pause, archive (Backlog), check. */
-const GLYPH: Record<BoardColumn, typeof Hourglass> = { waiting: Hourglass, running: CirclePlay, scheduled: Clock, open: CircleDashed, parked: CirclePause, backlog: Archive, done: CircleCheck };
+/** A column's glyph (decision 6430c890): hourglass, play, clock, dashed ring, pause, check. */
+const GLYPH: Record<BoardColumn, typeof Hourglass> = { waiting: Hourglass, running: CirclePlay, scheduled: Clock, open: CircleDashed, parked: CirclePause, done: CircleCheck };
 export function ColumnGlyph({ column, className }: { column: BoardColumn; className?: string }) {
   const Icon = GLYPH[column];
   return <Icon aria-hidden className={cn('size-3.75 shrink-0 text-muted-foreground', className)} />;
@@ -120,5 +120,16 @@ export function BoardTimeLabel({ time, className }: { time: { label: string; fut
       {time.future && <Clock aria-hidden className="size-3" />}
       {time.label}
     </time>
+  );
+}
+
+/** Open's Backlog: the open tasks nobody touched for 4 weeks, folded at the column's end with their own count. */
+export function BacklogFold({ count, open, onToggle, className }: { count: number; open: boolean; onToggle: () => void; className?: string }) {
+  return (
+    <button type="button" aria-expanded={open} onClick={onToggle} title="Open tasks nobody touched for 4 weeks"
+      className={cn('flex w-full shrink-0 items-center gap-1.5 text-left text-caption font-medium text-muted-foreground hover:text-foreground', FOCUS, className)}>
+      <ChevronRight aria-hidden className={cn('size-3.5 shrink-0 transition-transform duration-(--duration-fast)', open && 'rotate-90')} />
+      Backlog <span className="tabular-nums">· {count}</span>
+    </button>
   );
 }

@@ -2,7 +2,7 @@
 // chevron, a light grey fill once a filter differs from its default; toggles in the same look; the view switch as
 // two small icons. Space is a single choice; people are checkboxes, so this file holds its own small popover.
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Archive, Check, ChevronDown, CircleCheck, Columns3, LayoutGrid, List, Users } from 'lucide-react';
+import { Check, ChevronDown, CircleCheck, Columns3, LayoutGrid, List, Users } from 'lucide-react';
 
 import { agentName, type Board, type TasksLayout } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
@@ -90,12 +90,11 @@ export function PeopleFilter({ people, options, viewer, onChange }: { people: st
   );
 }
 
-/** Show done and Show backlog: grey while on, remembered (decisions 3cf12fbc, 4da160c0). */
-export function ToggleFilter({ label, title, on, kind, onChange }: { label: string; title: string; on: boolean; kind: 'done' | 'backlog'; onChange: (on: boolean) => void }) {
-  const Icon = kind === 'done' ? CircleCheck : Archive;
+/** Show done: grey while on, remembered (decision 3cf12fbc). */
+export function ToggleFilter({ label, title, on, onChange }: { label: string; title: string; on: boolean; onChange: (on: boolean) => void }) {
   return (
     <button type="button" aria-pressed={on} title={title} onClick={() => onChange(!on)} className={cn(QUIET, on && QUIET_SET)}>
-      <Icon aria-hidden className="size-3.5" />
+      <CircleCheck aria-hidden className="size-3.5" />
       {label}
     </button>
   );

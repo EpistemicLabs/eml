@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeLabel, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, when, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, cardStatus, cardWaiting, doneTasks, inPeople, isMine, lastActive, peopleOf, routineRows, stuckNote, workerOf, type TaskFilter } from './task-board';
+import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeLabel, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, when, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, cardStatus, cardWaiting, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckNote, workerOf, type TaskFilter } from './task-board';
 import { DAY_MS } from './time';
 import { setTimeZoneForTest } from './time-zone';
 
@@ -157,7 +157,7 @@ describe('what a card says', () => {
 });
 
 describe('the Tasks page', () => {
-  const filter = (patch: Partial<TaskFilter> = {}): TaskFilter => ({ spaceId: null, people: null, showDone: false, showBacklog: false, layout: 'board', ...patch });
+  const filter = (patch: Partial<TaskFilter> = {}): TaskFilter => ({ spaceId: null, people: null, showDone: false, layout: 'board', ...patch });
 
   it('puts each task in one column: Waiting before a command that runs, what asks nobody in Open, a routine on no board', () => {
     const col = (patch: Partial<BoardTask>) => boardColumnOf(task(patch), NOW);
@@ -179,16 +179,17 @@ describe('the Tasks page', () => {
     expect(col({ turn: 'agent_scheduled', group: 'routine', hasSchedule: true, schedule: { crons: ['0 8 * * *'] } })).toBeNull();
   });
 
-  it('moves open and parked tasks nobody touched for 4 weeks to the Backlog, never what waits or runs', () => {
+  it('folds open tasks nobody touched for 4 weeks into the Backlog; parked ones stay in Parked, nothing that waits or runs', () => {
     const old = new Date(NOW - 29 * DAY_MS).toISOString();
-    expect(boardColumnOf(task({ place: 'not_started', updatedAt: old }), NOW)).toBe('backlog');
-    expect(boardColumnOf(task({ turn: 'parked', group: undefined, updatedAt: old }), NOW)).toBe('backlog');
-    expect(boardColumnOf(task({ place: 'not_started', updatedAt: old, runs: [{ id: 'r', member: 'lara', agent: null, state: 'idle', lastActivityAt: local(19, 9), here: true }] }), NOW)).toBe('open');
-    expect(boardColumnOf(task({ group: 'asked', waitingOn: { who: 'lara' }, updatedAt: old }), NOW)).toBe('waiting');
-    expect(boardColumnOf(task({ turn: 'agent_scheduled', group: 'runner', updatedAt: old }), NOW)).toBe('scheduled');
+    expect(isBacklog(task({ place: 'not_started', updatedAt: old }), NOW)).toBe(true);
+    expect(isBacklog(task({ turn: 'parked', group: undefined, updatedAt: old }), NOW)).toBe(false);
+    expect(boardColumnOf(task({ turn: 'parked', group: undefined, updatedAt: old }), NOW)).toBe('parked');
+    expect(isBacklog(task({ place: 'not_started', updatedAt: old, runs: [{ id: 'r', member: 'lara', agent: null, state: 'idle', lastActivityAt: local(19, 9), here: true }] }), NOW)).toBe(false);
+    expect(isBacklog(task({ group: 'asked', waitingOn: { who: 'lara' }, updatedAt: old }), NOW)).toBe(false);
+    expect(isBacklog(task({ turn: 'agent_scheduled', group: 'runner', updatedAt: old }), NOW)).toBe(false);
   });
 
-  it('Mine holds the viewer\'s and unowned tasks, Team narrows by people, both by space; Backlog and Done only when on', () => {
+  it('Mine holds the viewer\'s and unowned tasks, Team narrows by people, both by space; Open keeps its Backlog apart; Done only when on', () => {
     const old = new Date(NOW - 40 * DAY_MS).toISOString();
     const b = {
       viewer: 'lara', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }],
@@ -202,7 +203,8 @@ describe('the Tasks page', () => {
     };
     const ids = (f: TaskFilter, tab: 'mine' | 'team') => Object.fromEntries(boardColumns(b, f, tab, NOW).map((c) => [c.key, c.tasks.map((t) => t.id)]));
     expect(ids(filter(), 'mine')).toEqual({ waiting: [], running: [], scheduled: [], open: ['mine', 'free', 'ebisu'], parked: [] });
-    expect(ids(filter({ showBacklog: true, showDone: true }), 'mine')).toEqual({ waiting: [], running: [], scheduled: [], open: ['mine', 'free', 'ebisu'], parked: [], backlog: ['old'], done: ['closed'] });
+    expect(boardColumns(b, filter(), 'mine', NOW).find((c) => c.key === 'open')!.backlog.map((t) => t.id)).toEqual(['old']);
+    expect(ids(filter({ showDone: true }), 'mine')).toEqual({ waiting: [], running: [], scheduled: [], open: ['mine', 'free', 'ebisu'], parked: [], done: ['closed'] });
     expect(ids(filter({ spaceId: 'ebisu' }), 'mine').open).toEqual(['ebisu']);
     expect(ids(filter(), 'team').open).toEqual(['mine', 'free', 'other', 'ebisu']);
     expect(ids(filter({ people: ['atlas'] }), 'team')).toMatchObject({ running: ['atlas'], open: [] });
@@ -238,9 +240,11 @@ describe('the Tasks page', () => {
   });
 
   it('shows the task\'s own status line or "Command still running", and names who works on it, never the viewer', () => {
-    expect(cardStatus(task({ statusLine: { now: 'Moved the data.', next: null, at: local(19, 9) } }), 'open')).toBe('Moved the data.');
-    expect(cardStatus(task({}), 'open')).toBeNull();
-    expect(cardStatus(task({ commands: [{ id: 'c' }] as never, statusLine: { now: 'x', next: null, at: '' } }), 'running')).toBe('Command still running');
+    expect(cardStatus(task({ statusLine: { now: 'Moved the data.', next: null, at: local(19, 9) } }), 'open', NOW)).toBe('Moved the data.');
+    expect(cardStatus(task({}), 'open', NOW)).toBeNull();
+    expect(cardStatus(task({ commands: [{ id: 'c' }] as never, statusLine: { now: 'x', next: null, at: '' } }), 'running', NOW)).toBe('Command still running');
+    // An instant written into the line is said as a person does.
+    expect(cardStatus(task({ turn: 'parked', statusLine: { now: `Parked by the owner until ${local(23, 9)}.`, next: null, at: '' } }), 'parked', NOW)).toBe('Parked by the owner until Mon 09:00.');
     const agents = new Set(['atlas', 'nova']);
     expect(workerOf(task({ delegate: 'atlas' }), 'lara', agents)).toEqual({ id: 'atlas', kind: 'agent' });
     expect(workerOf(task({ owner: 'jonas', delegate: 'atlas' }), 'lara', agents)).toEqual({ id: 'jonas', kind: 'person' });

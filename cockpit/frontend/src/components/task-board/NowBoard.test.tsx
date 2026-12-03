@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
 import type { Board, BoardTask } from '@/lib/task-board';
+import { resetTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 import { DEFAULT_TASK_FILTER, setTaskFilter } from '@/stores/useTaskFilterStore';
 
 import { NowBoard } from './NowBoard';
@@ -23,7 +24,7 @@ const noop = () => {};
 const show = (b: Board) => render(<NowBoard board={b} now={now} tab="mine" onOpen={noop} movedId={null} />);
 const card = (name: string) => screen.getByText(name).closest('button')!;
 
-beforeEach(() => setTaskFilter(DEFAULT_TASK_FILTER));
+beforeEach(() => { setTaskFilter(DEFAULT_TASK_FILTER); resetTaskBoardPage(); });
 afterEach(cleanup);
 
 describe('a task card', () => {
@@ -70,5 +71,24 @@ describe('a task card', () => {
     const column = screen.getByRole('region', { name: 'Scheduled' });
     expect(within(column).getByText('1')).toBeTruthy();
     expect(within(column).getByTitle(/picks it up at a set time/)).toBeTruthy();
+  });
+
+  it('keeps every card its height in a long column: cards do not shrink', () => {
+    show(board(...Array.from({ length: 40 }, (_, i) => task({ id: `t${i}`, displayTitle: `Task ${i}`, turn: 'needs_you', group: 'own', place: 'not_started', nextRunAt: null }))));
+    expect(card('Task 39').className).toContain('shrink-0');
+  });
+
+  it('folds open tasks nobody touched for 4 weeks at the end of Open, counted on their own, and opens them inline', () => {
+    const old = new Date(now - 30 * 86_400_000).toISOString();
+    show(board(task({ id: 'fresh', displayTitle: 'Fresh', turn: 'needs_you', group: 'own', place: 'not_started', nextRunAt: null }),
+      task({ id: 'stale', displayTitle: 'Stale', turn: 'needs_you', group: 'own', place: 'not_started', nextRunAt: null, updatedAt: old })));
+    const open = within(screen.getByRole('region', { name: 'Open' }));
+    expect(open.getByText('1')).toBeTruthy();
+    expect(open.queryByText('Stale')).toBeNull();
+    const fold = open.getByRole('button', { name: /Backlog/ });
+    expect(fold.textContent).toContain('· 1');
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(fold);
+    expect(open.getByText('Stale')).toBeTruthy();
   });
 });

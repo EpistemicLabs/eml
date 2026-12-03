@@ -10,7 +10,7 @@ import { extendTailwindMerge } from 'tailwind-merge'
 const twMerge = extendTailwindMerge({
   extend: {
     theme: {
-      container: ['dialog', 'settings', 'sheet', 'task-pane', 'board-col', 'board-col-slim', 'plan-table', 'measure', 'content'],
+      container: ['dialog', 'settings', 'sheet', 'task-pane', 'board-col', 'tasks-list', 'routines', 'window-list', 'measure', 'content'],
       shadow: ['card', 'raised', 'glass', 'overlay', 'modal', 'sheet'],
     },
     classGroups: {

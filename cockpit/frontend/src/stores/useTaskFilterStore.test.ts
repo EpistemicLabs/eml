@@ -7,9 +7,9 @@ import { DEFAULT_TASK_FILTER, setTaskFilter, useTaskFilter } from './useTaskFilt
 afterEach(() => { cleanup(); act(() => setTaskFilter(DEFAULT_TASK_FILTER)); localStorage.clear(); });
 
 describe('the Tasks page filter', () => {
-  it('starts in all spaces, with everyone, the board, and Done and Backlog hidden', () => {
+  it('starts in all spaces, with everyone, the board, and Done hidden', () => {
     const { result } = renderHook(() => useTaskFilter());
-    expect(result.current).toEqual({ spaceId: null, people: null, showDone: false, showBacklog: false, layout: 'board' });
+    expect(result.current).toEqual({ spaceId: null, people: null, showDone: false, layout: 'board' });
   });
 
   it('keeps the other picks when one changes and remembers them all', () => {
@@ -17,7 +17,7 @@ describe('the Tasks page filter', () => {
     act(() => setTaskFilter({ spaceId: 'ebisu' }));
     act(() => setTaskFilter({ showDone: true, layout: 'list' }));
     act(() => setTaskFilter({ people: ['dominik'] }));
-    const picked = { spaceId: 'ebisu', people: ['dominik'], showDone: true, showBacklog: false, layout: 'list' };
+    const picked = { spaceId: 'ebisu', people: ['dominik'], showDone: true, layout: 'list' };
     expect(result.current).toEqual(picked);
     expect(JSON.parse(localStorage.getItem('cockpit-task-board-filter')!)).toEqual(picked);
   });

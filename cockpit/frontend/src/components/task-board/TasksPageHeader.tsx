@@ -1,5 +1,5 @@
 // The header over the task board (decisions 32f29f95, bc4bd937): one quiet row with "Tasks", the tabs Mine · Team ·
-// Routines, then Space, people (Team and Routines), Show done and Show backlog (Mine and Team), a thin divider and
+// Routines, then Space, people (Team and Routines), Show done (Mine and Team), a thin divider and
 // board or list (Mine and Team). No counts. While a task is open in a tab the window's columns carry their own
 // headers, so there is none (decision 5b787b23). The Inbox keeps its own title.
 import { openTasks } from '@/components/top-bar/taskPages';
@@ -47,8 +47,7 @@ export function TasksFilters({ tab, compact = false }: { tab: TasksTab; compact?
       {tab !== 'mine' && <PeopleFilter people={filter.people} options={peopleOf(board)} viewer={board.viewer} onChange={(people) => setTaskFilter({ people })} />}
       {tab !== 'routines' && (
         <>
-          <ToggleFilter kind="done" label="Show done" title="Show the Done column (last 7 days)" on={filter.showDone} onChange={(showDone) => setTaskFilter({ showDone })} />
-          <ToggleFilter kind="backlog" label="Show backlog" title="Show the Backlog: open and parked tasks nobody touched for 4 weeks" on={filter.showBacklog} onChange={(showBacklog) => setTaskFilter({ showBacklog })} />
+          <ToggleFilter label="Show done" title="Show the Done column (last 7 days)" on={filter.showDone} onChange={(showDone) => setTaskFilter({ showDone })} />
           {!compact && (
             <>
               <span aria-hidden className="mx-1.5 h-4.5 w-px bg-border" />

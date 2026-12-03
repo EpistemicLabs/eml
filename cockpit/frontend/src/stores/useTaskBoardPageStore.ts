@@ -10,16 +10,16 @@ import type { TaskView } from './useTaskViewStore';
 /** `ask`: the Inbox row it was opened from (its wait's id), so the panel reads that ask among several. */
 export type OpenItem = { taskId: string; sessionId?: string; ask?: string } | { taskId?: undefined; sessionId: string; ask?: undefined };
 
-export type FoldName = 'fyi' | 'snoozed' | 'unread' | 'working';
+export type FoldName = 'fyi' | 'snoozed' | 'unread' | 'working' | 'backlog';
 
 export interface TaskBoardPage {
   /** The open item and the view it was opened in: it shows again only there. */
   open: { item: OpenItem; view: TaskView } | null;
   /** null for Unread: nobody picked, so it follows the Inbox (open only when it is empty). */
-  folds: { fyi: boolean; snoozed: boolean; unread: boolean | null; working: boolean };
+  folds: { fyi: boolean; snoozed: boolean; unread: boolean | null; working: boolean; backlog: boolean };
 }
 
-const INITIAL: TaskBoardPage = { open: null, folds: { fyi: false, snoozed: false, unread: null, working: true } };
+const INITIAL: TaskBoardPage = { open: null, folds: { fyi: false, snoozed: false, unread: null, working: true, backlog: false } };
 
 let state: TaskBoardPage = INITIAL;
 const listeners = new Set<() => void>();
