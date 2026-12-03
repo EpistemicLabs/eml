@@ -73,11 +73,11 @@ function Card({ task, column, shared }: { task: BoardTask; column: BoardColumn; 
       {wait && <span className={cn('truncate text-ui font-medium', wait.you ? 'text-you-ink' : 'text-muted-foreground')}>{wait.text}</span>}
       {status && <span className="truncate text-ui text-muted-foreground">{status}</span>}
       <span className="mt-0.5 flex min-w-0 items-center gap-1.5 border-t border-border pt-1.5">
-        {/* Only the mission gives way: who works on it and the time always show in full, side by side at the end. */}
-        <Mission name={mission} className="min-w-0 flex-1" />
-        {!mission && <span className="flex-1" />}
+        {/* The mission left, who works on it in the middle, the time right. Only the mission gives way: the chip and
+            the time always show in full, and the chip stays centred while there is room. */}
+        <span className="flex min-w-0 flex-1 basis-0"><Mission name={mission} /></span>
         {worker && <WorkerChip worker={worker} />}
-        <BoardTimeLabel time={time} />
+        <span className="flex min-w-max flex-1 basis-0 justify-end"><BoardTimeLabel time={time} /></span>
       </span>
       {note && <span className="flex items-center gap-1.5 border-t border-dashed border-border pt-1.25 text-caption text-muted-foreground"><Bang />{note}</span>}
     </button>

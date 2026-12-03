@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeLabel, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, when, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, putOffUntil, cardStatus, cardWaiting, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckNote, workerOf, type TaskFilter } from './task-board';
+import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeLabel, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, when, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardDate, boardTime, putOffUntil, cardStatus, cardWaiting, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckNote, workerOf, type TaskFilter } from './task-board';
 import { DAY_MS } from './time';
 import { setTimeZoneForTest } from './time-zone';
 
@@ -192,7 +192,7 @@ describe('the Tasks page', () => {
     expect(ids('running')).toEqual(['c']);
     expect(ids('open')).toEqual(['d']);
     expect(boardTime(tasks[0], 'parked', NOW, 'open')).toMatchObject({ label: 'no date' });
-    expect(boardTime(tasks[1], 'parked', NOW, at)).toMatchObject({ label: `back ${when(at, NOW)}`, future: true });
+    expect(boardTime(tasks[1], 'parked', NOW, at)).toMatchObject({ label: `back ${boardDate(at, NOW)}`, future: true });
   });
 
   it('puts a task with a start time still to come in Scheduled, with that time; Waiting still wins', () => {
@@ -200,7 +200,7 @@ describe('the Tasks page', () => {
     // The shape of task 3a19cd3f on dev a: the viewer's own, nobody on it, a wake-up by its agent.
     const woken = task({ turn: 'needs_you', place: 'nobody', group: 'own', delegate: undefined, coverage: { ok: true, how: 'at_time', at }, nextRunAt: at, schedule: { at, by: 'motti' } as never });
     expect(boardColumnOf(woken, NOW)).toBe('scheduled');
-    expect(boardTime(woken, 'scheduled', NOW)).toMatchObject({ future: true, label: when(at, NOW) });
+    expect(boardTime(woken, 'scheduled', NOW)).toMatchObject({ future: true, label: boardDate(at, NOW) });
     expect(boardColumnOf(task({ turn: 'needs_you', place: 'nobody', group: 'own', coverage: { ok: true, how: 'checks_back', at } }), NOW)).toBe('scheduled');
     expect(boardColumnOf(task({ turn: 'needs_you', place: 'nobody', group: 'own', schedule: { at } as never }), NOW)).toBe('scheduled');
     expect(boardColumnOf(task({ turn: 'needs_you', place: 'nobody', group: 'own', schedule: { at: new Date(NOW - DAY_MS).toISOString() } as never }), NOW)).toBe('open');
@@ -291,8 +291,13 @@ describe('the Tasks page', () => {
     expect([agoShort(NOW - 20_000, NOW), agoShort(NOW - 5 * 60_000, NOW), agoShort(NOW - 3 * 3600_000, NOW), agoShort(NOW - 2 * DAY_MS, NOW), agoShort(NOW - 21 * DAY_MS, NOW), agoShort(NOW - 120 * DAY_MS, NOW)])
       .toEqual(['now', '5m', '3h', '2d', '3w', '4mo']);
     expect(boardTime(task({ updatedAt: at(5) }), 'open', NOW)).toEqual({ label: '5m', future: false, title: 'Last activity' });
-    expect(boardTime(task({ turn: 'agent_scheduled', nextRunAt: local(23, 9) }), 'scheduled', NOW)).toEqual({ label: 'Mon 09:00', future: true, title: 'When the agent starts' });
-    expect(boardTime(task({ turn: 'agent_scheduled', schedule: { at: local(20, 9) } }), 'scheduled', NOW)?.label).toBe('tomorrow 09:00');
+    expect(boardTime(task({ turn: 'agent_scheduled', nextRunAt: local(23, 9) }), 'scheduled', NOW)).toEqual({ label: '23 Nov 09:00', future: true, title: 'When the agent starts' });
+    // Ahead on the board is always the date and the time, never "tomorrow" or a weekday; the year only outside this one.
+    expect(boardDate(local(19, 17), NOW)).toBe('19 Nov 17:00');
+    expect(boardDate(local(20, 9), NOW)).toBe('20 Nov 09:00');
+    expect(boardDate(new Date(2027, 0, 4, 8, 0).toISOString(), NOW)).toBe('4 Jan 2027 08:00');
+    expect(boardDate('soon', NOW)).toBe('');
+    expect(boardTime(task({ turn: 'agent_scheduled', schedule: { at: local(20, 9) } }), 'scheduled', NOW)?.label).toBe('20 Nov 09:00');
     expect(boardTime(task({ turn: 'agent_scheduled', group: 'runner', updatedAt: local(19, 9) }), 'scheduled', NOW)).toBeNull();
   });
 
@@ -306,7 +311,7 @@ describe('the Tasks page', () => {
       task({ id: 'one-off', place: 'not_started' }),
     ] };
     const rows = routineRows(b, filter(), NOW);
-    expect(rows.map((r) => [r.task.id, r.next])).toEqual([['now', 'Running'], ['soon', '17:00'], ['later', 'Mon 09:00'], ['paused', 'Paused']]);
+    expect(rows.map((r) => [r.task.id, r.next])).toEqual([['now', 'Running'], ['soon', '19 Nov 17:00'], ['later', '23 Nov 09:00'], ['paused', 'Paused']]);
     expect(rows[1]).toMatchObject({ failed: true, last: 'failed yesterday 17:05', repeats: 'On weekdays at 08:00' });
     expect(routineRows(b, filter({ people: ['nova'] }), NOW)).toEqual([]);
   });
