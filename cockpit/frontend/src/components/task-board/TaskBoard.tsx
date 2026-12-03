@@ -27,7 +27,8 @@ import { useCompactLayout, useSideBySide } from '@/hooks/useCompactLayout';
 import { BUTTON, FOCUS } from '@/shared/view/ui';
 
 import type { BarAction } from './ActionBar';
-import { firstOpenable, InboxView, inboxRows, type UnreadProps } from './InboxView';
+import { firstOpenable, InboxView, inboxRows, isCurrent, seenKey, type UnreadProps } from './InboxView';
+import { keepInboxSeen, markInboxSeen, useInboxSeen } from '@/stores/useInboxSeenStore';
 import { HandOverDialog } from './HandOverDialog';
 import { KeepDialog } from './KeepDialog';
 import { NowBoard, TaskWindowList } from './NowBoard';
@@ -164,6 +165,18 @@ export function TaskBoard() {
     if (first) openItem(first, false);
     else setOpen(null);
   }, [view, board, picks, rawFilter.spaceId, rows, byId, openItem, compact, sideBySide, panelRequest]);
+
+  // What was open in the Inbox, by a click or by itself, is seen: its stripe goes. Items that left are forgotten.
+  const seen = useInboxSeen();
+  const openAsk = open?.ask ?? null;
+  useEffect(() => {
+    if (view !== 'inbox' || !openTaskId) return;
+    const shown = rows.filter((r) => isCurrent(r, openTaskId, openAsk));
+    if (shown.length) markInboxSeen(shown.map(seenKey));
+  }, [view, rows, openTaskId, openAsk]);
+  useEffect(() => {
+    if (board) keepInboxSeen(new Set([...board.inbox, ...board.snoozed].map(seenKey)));
+  }, [board]);
 
   // ⌘K or the tasks card asked for a task's panel: open it once the board has it.
   useEffect(() => {
@@ -499,6 +512,7 @@ export function TaskBoard() {
       openTaskId={task?.id ?? null}
       openAsk={open?.ask ?? null}
       openSessionId={panel ? (open?.sessionId ?? null) : null}
+      seen={seen}
       unread={unread}
       running={{ rows: working, open: page.folds.working, current: panel ? currentWorking : null, onToggle: () => setFold('working', !page.folds.working), onOpen: openWorking }}
       onOpen={(item) => openItem(item)}

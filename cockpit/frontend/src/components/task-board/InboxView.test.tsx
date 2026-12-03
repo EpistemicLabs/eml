@@ -7,7 +7,7 @@ import type { Board, BoardTask, InboxItem } from '@/lib/task-board';
 import { setTimeZoneForTest } from '@/lib/time-zone';
 import { resetTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 
-import { askLine, firstOpenable, InboxView, inboxRows, isCurrent, kindOf, type RunningProps, type UnreadProps } from './InboxView';
+import { askLine, firstOpenable, InboxView, inboxRows, isCurrent, kindOf, type RunningProps, seenKey, type UnreadProps } from './InboxView';
 
 const NOW = Date.parse('2026-11-19T10:35:00Z'); // Thu 19 Nov 2026, 10:35 UTC
 const at = (day: number, hour: number, minute = 0) => new Date(Date.UTC(2026, 10, day, hour, minute)).toISOString();
@@ -30,7 +30,7 @@ const noRunning: RunningProps = { rows: [], open: true, current: null, onToggle:
 function show(b: Board, patch: Partial<Parameters<typeof InboxView>[0]> = {}) {
   const onOpen = vi.fn<(i: InboxItem) => void>();
   const onSpace = vi.fn<(id: string | null) => void>();
-  render(<InboxView board={b} rows={b.inbox} spaceId={null} onSpace={onSpace} now={NOW} compact={false} openTaskId={null} openAsk={null} openSessionId={null}
+  render(<InboxView board={b} rows={b.inbox} spaceId={null} onSpace={onSpace} now={NOW} compact={false} openTaskId={null} openAsk={null} openSessionId={null} seen={new Set()}
     unread={noUnread} running={noRunning} onOpen={onOpen} {...patch} />);
   return { onOpen, onSpace };
 }
@@ -86,7 +86,8 @@ describe('the list column', () => {
   });
 
   it.each(['question', 'review', 'stopped', 'do', 'stalled'] as const)('a %s is one row: the kind as its own column, the name, the ask, the mission and the date; it opens on click', (kind) => {
-    const { onOpen } = show(board([item({ kind, text: 'The row' })]));
+    const one = item({ kind, text: 'The row' });
+    const { onOpen } = show(board([one]), { seen: new Set([seenKey(one)]) });
     const r = row('The row');
     const [word, rest] = Array.from(r.children);
     expect(word.textContent).toBe(kindOf(item({ kind })).word);
@@ -113,6 +114,17 @@ describe('the list column', () => {
     const done = task({ id: 'check', title: 'morning-check', status: 'resolved', turn: 'done', checkpoint: 'none' });
     show({ ...board([], [done]), snoozed: [item({ title: 'go-live', until: 'open' })] });
     expect(screen.queryByText(/FYI|Parked/)).toBeNull();
+  });
+
+  it('marks a row that was never open with the orange stripe, and a new ask on the same task as new again', () => {
+    const old = item({ text: 'Seen ask', waitId: 'w1' });
+    show(board([old, item({ key: 'b', text: 'Fresh ask', waitId: 'w2' })]), { seen: new Set([seenKey(old)]) });
+    expect(row('Fresh ask').getAttribute('data-new')).toBe('true');
+    expect(row('Fresh ask').className).toContain('shadow-inbox-new');
+    expect(within(row('Fresh ask')).getByText('New:')).toBeTruthy();
+    expect(row('Seen ask').getAttribute('data-new')).toBeNull();
+    expect(row('Seen ask').className).not.toContain('shadow-inbox-new');
+    expect(seenKey(old)).not.toBe(seenKey({ ...old, since: at(19, 10) }));
   });
 
   it('marks the open row', () => {

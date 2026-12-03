@@ -118,6 +118,8 @@
   --container-routines: 62.5rem;
   /* The open-task window's left column: the tab's list. */
   --container-window-list: 18.75rem;
+  /* An Inbox row that was never open: an orange stripe on its left edge (decision inbox-row-layout). */
+  --shadow-inbox-new: inset 2px 0 0 var(--color-status-you);
   /* An Inbox row (decision inbox-row-layout): the kind word in a narrow column, the rest beside it. */
   --grid-inbox-row: 3.875rem minmax(0, 1fr);
   /* Running, pinned under the Inbox list: no taller than this, then it scrolls on its own. */

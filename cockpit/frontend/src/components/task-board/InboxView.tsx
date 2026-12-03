@@ -2,7 +2,8 @@
 // with "Inbox" and the space filter shared with Tasks (all spaces by default), then only what is the viewer's turn —
 // questions, results to review, steps that are theirs to take ("Your move"), agents that stopped and stalled steps —
 // one row per item, newest first, no day headings. A row (decision inbox-row-layout): the kind word in its colour as a
-// column of its own, then the task's name, the ask on up to two lines, and its mission with the date and time. Unread answers fold at the end of the list, Running is pinned
+// column of its own, then the task's name, the ask on up to two lines, and its mission with the date and time. An
+// orange stripe on the left edge marks an item that was never open (useInboxSeenStore). Unread answers fold at the end of the list, Running is pinned
 // under it. A row has no buttons: it opens its task next to the list, whose panel has them. An item clears itself
 // when its session is answered, the result reviewed, the step marked done or the task closed. On a phone the
 // column fills the width.
@@ -64,13 +65,16 @@ export const firstOpenable = (rows: InboxItem[], hasTask: (taskId: string) => bo
 export const isCurrent = (item: InboxItem, openTaskId: string | null, openAsk: string | null) =>
   !!openTaskId && item.taskId === openTaskId && (openAsk ? askKey(item) === openAsk : true);
 
+/** What marks an item as seen: its ask in its space, at its time, so a new ask on the same task is new again. */
+export const seenKey = (item: InboxItem) => `${item.space}/${askKey(item)}@${item.since}`;
+
 /** A row's key: two waits of one task without a time share the item's key. */
 export const rowKey = (item: InboxItem) => `${item.key}:${item.waitId ?? ''}`;
 
 /** The ask on one line, without the "Review:" the host puts before a result to review. */
 export const askLine = (item: InboxItem) => item.text.replace(/^Review:\s*/, '');
 
-export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTaskId, openAsk, openSessionId, unread, running, onOpen }: {
+export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTaskId, openAsk, openSessionId, seen, unread, running, onOpen }: {
   board: Board;
   /** The items of the picked space, newest first (inboxRows). */
   rows: InboxItem[];
@@ -83,6 +87,8 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
   openAsk: string | null;
   /** The session open on its own (an unread answer without its task). */
   openSessionId: string | null;
+  /** The items that were open once (seenKey): the others carry the orange stripe. */
+  seen: ReadonlySet<string>;
   unread: UnreadProps;
   running: RunningProps;
   onOpen: (item: InboxItem) => void;
@@ -103,7 +109,7 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
               : 'New questions and results land here.'}
           </div>
         )}
-        {rows.map((item) => <Row key={rowKey(item)} item={item} mission={missionOf(board, item)} now={now} current={isCurrent(item, openTaskId, openAsk)} onOpen={onOpen} />)}
+        {rows.map((item) => <Row key={rowKey(item)} item={item} mission={missionOf(board, item)} now={now} current={isCurrent(item, openTaskId, openAsk)} fresh={!seen.has(seenKey(item))} onOpen={onOpen} />)}
         <UnreadFold {...unread} now={now} openSessionId={openSessionId} />
       </div>
       <Running {...running} now={now} />
@@ -121,13 +127,14 @@ const missionOf = (board: Board, item: InboxItem): string => {
  * One waiting item: the kind word in its colour on the left; to its right the task's name, the ask on up to two lines,
  * and the mission with the date and time (never "yesterday" or a weekday). No agent.
  */
-function Row({ item, mission, now, current, onOpen }: { item: InboxItem; mission: string; now: number; current: boolean; onOpen: (item: InboxItem) => void }) {
+function Row({ item, mission, now, current, fresh, onOpen }: { item: InboxItem; mission: string; now: number; current: boolean; fresh: boolean; onOpen: (item: InboxItem) => void }) {
   const kind = kindOf(item);
   const ask = askLine(item);
   const at = when(item.since, now);
   return (
-    <button type="button" aria-current={current || undefined} onClick={() => onOpen(item)}
-      className={cn('grid w-full grid-cols-(--grid-inbox-row) items-start gap-2.5 border-b border-border py-2 pr-3 pl-3 text-left hover:bg-muted/60 aria-[current=true]:bg-muted', FOCUS)}>
+    <button type="button" aria-current={current || undefined} data-new={fresh || undefined} onClick={() => onOpen(item)}
+      className={cn('grid w-full grid-cols-(--grid-inbox-row) items-start gap-2.5 border-b border-border py-2 pr-3 pl-3 text-left hover:bg-muted/60 aria-[current=true]:bg-muted', fresh && 'shadow-inbox-new', FOCUS)}>
+      {fresh && <span className="sr-only">New: </span>}
       <span className={cn('text-caption font-semibold leading-5', TONE[kind.tone])}>{kind.word}</span>
       <span className="flex min-w-0 flex-col gap-px">
         <span className="truncate text-ui font-medium leading-5">{readable(item.title)}</span>

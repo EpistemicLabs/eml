@@ -17,6 +17,7 @@ vi.mock('@/stores/useTurnStateStore', async (importOriginal) => ({
 vi.mock('@/lib/queries', () => ({ useEngram: () => ({ data: undefined }) }));
 
 import { resetTaskBoardPage } from '@/stores/useTaskBoardPageStore';
+import { resetInboxSeen } from '@/stores/useInboxSeenStore';
 import { setTaskView } from '@/stores/useTaskViewStore';
 import { DEFAULT_TASK_FILTER, setTaskFilter } from '@/stores/useTaskFilterStore';
 import { PageNav } from '@/components/sidebar/nav/SidebarNav';
@@ -467,6 +468,19 @@ describe('the Inbox window', () => {
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'All spaces' }));
     await screen.findByText('Which plan for Ebisu?');
     expect(title()).toContain('Acme cancellation rescue');
+  });
+
+  it('keeps the orange stripe on what was never open: opening, also by itself, takes it away', async () => {
+    resetInboxSeen();
+    two();
+    setTaskView('inbox');
+    mount();
+    await waitFor(() => expect(title()).toContain('Ebisu onboarding'));
+    const list = screen.getByRole('navigation', { name: 'Inbox list' });
+    await waitFor(() => expect(within(list).getByText('Which plan for Ebisu?').closest('button')!.getAttribute('data-new')).toBeNull());
+    expect(within(list).getByText('One last check on Thursday?').closest('button')!.getAttribute('data-new')).toBe('true');
+    fireEvent.click(within(list).getByText('One last check on Thursday?'));
+    await waitFor(() => expect(within(list).getByText('One last check on Thursday?').closest('button')!.getAttribute('data-new')).toBeNull());
   });
 
   it('an empty Inbox leaves the middle empty', async () => {
