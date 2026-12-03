@@ -1,7 +1,6 @@
 // Mine and Team (decisions bc4bd937, 6430c890, 48f64fbb): the tab's tasks by state, as a board of columns
 // (Waiting · Running · Scheduled · Open · Parked; Open's Backlog folded at its end) or as a list grouped the same
 // way, one line per task. Done slides in as a panel from the right (decision 7a67113b). The window's left column, once a task is open, is the same list made compact.
-import { Repeat } from 'lucide-react';
 import { type ReactNode, useMemo } from 'react';
 
 import { switchTasksKeepingOpen } from '@/components/top-bar/taskPages';
@@ -13,7 +12,7 @@ import { Sheet } from '@/shared/view/ui/Sheet';
 import { setDonePanel, setFold, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 import { useTaskFilter } from '@/stores/useTaskFilterStore';
 
-import { BacklogFold, Bang, BoardTimeLabel, ColumnGlyph, ColumnHead, Mission, SectionBand, WorkerChip } from './parts';
+import { BacklogFold, Bang, BoardTimeLabel, ColumnHead, Mission, SectionBand, WorkerChip } from './parts';
 import { TasksTabs } from './TasksPageHeader';
 
 /** Open's Backlog fold: folded at first, its state kept while the page lives (as the Inbox's folds). */
@@ -145,12 +144,12 @@ export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { b
   const name = tab === 'mine' ? 'Mine' : tab === 'team' ? 'Team' : 'Routines';
   const isCurrent = (t: BoardTask) => current?.id === t.id && current.spaceId === t.spaceId;
   const [backlogOpen, toggleBacklog] = useBacklogFold();
-  // A compact row (mockup TasksOpenModern): 28px, the state's glyph, the name cut off, a short label on the right.
-  const row = (t: BoardTask, glyph: ReactNode, meta: ReactNode) => (
+  // A compact row (mockup TasksOpenModern): 28px, the name cut off, a short label on the right. No glyph before the name:
+  // the state's glyph sits only on the grey section band (decision 53cf67c8, Dominik 2026-12-03).
+  const row = (t: BoardTask, meta: ReactNode) => (
     <button key={`${t.spaceId}/${t.id}`} type="button" data-task={t.id} aria-current={isCurrent(t) || undefined} onClick={() => onOpen(t)}
       className={cn('relative flex h-7 w-full items-center gap-2 px-3 text-left text-compact hover:bg-muted/60 aria-[current=true]:bg-muted aria-[current=true]:font-medium', FOCUS)}>
       {isCurrent(t) && <span aria-hidden className="absolute inset-y-0 left-0 w-0.5 bg-foreground" />}
-      {glyph}
       <span className="min-w-0 flex-1 truncate">{taskName(t)}</span>
       {meta}
     </button>
@@ -158,7 +157,7 @@ export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { b
   const listRow = (t: BoardTask, column: BoardColumn) => {
     const wait = column === 'waiting' ? cardWaiting(t, board.viewer) : null;
     const note = stuckNote(t);
-    return row(t, <ColumnGlyph column={column} className="size-3" />, wait?.you ? <span className="shrink-0 text-caption font-medium text-you-ink">Waiting</span>
+    return row(t, wait?.you ? <span className="shrink-0 text-caption font-medium text-you-ink">Waiting</span>
       : note ? <span title={note} className="shrink-0 text-caption"><Bang /></span>
         : <BoardTimeLabel time={boardTime(t, column, now, parkedUntil(t, board.snoozed))} />);
   };
@@ -176,7 +175,7 @@ export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { b
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto pb-2">
         {tab === 'routines'
-          ? routines.map((r) => row(r.task, <Repeat aria-hidden className="size-3 shrink-0 text-muted-foreground" />, <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{r.next}</span>))
+          ? routines.map((r) => row(r.task, <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{r.next}</span>))
           : cols.filter((c) => c.tasks.length > 0 || c.backlog.length > 0).map((col) => (
             <div key={col.key}>
               <SectionBand column={col.key} count={col.tasks.length} tip={tipOf(col.key)} className="mt-3 h-7 px-3" />

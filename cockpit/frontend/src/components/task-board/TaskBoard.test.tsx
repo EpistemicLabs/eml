@@ -195,6 +195,8 @@ describe('the task board', () => {
     expect(within(list).getByRole('tab', { name: 'Mine' }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getAllByRole('tablist', { name: 'Tasks view' })).toHaveLength(1);
     expect(within(list).getByText('Acme cancellation rescue').closest('button')?.getAttribute('aria-current')).toBe('true');
+    // No glyph before a row: the state's glyph sits only on the grey section band.
+    for (const r of list.querySelectorAll('button[data-task]')) expect(r.querySelector('svg')).toBeNull();
     // The question is the Waiting on line; with no session on it in this fixture, the panel says how to answer.
     expect(within(panel).getByText('Waiting on')).toBeTruthy();
     expect(within(panel).getByRole('textbox', { name: 'Answer Atlas…' })).toBeTruthy();
