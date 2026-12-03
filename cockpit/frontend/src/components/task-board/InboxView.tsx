@@ -127,7 +127,7 @@ function Row({ item, mission, now, current, onOpen }: { item: InboxItem; mission
   const at = boardDate(item.since, now);
   return (
     <button type="button" aria-current={current || undefined} onClick={() => onOpen(item)}
-      className={cn('grid w-full grid-cols-(--grid-inbox-row) items-start gap-2.5 border-b border-border py-2 pr-3 pl-3 text-left shadow-inbox-you hover:bg-muted/60 aria-[current=true]:bg-muted', FOCUS)}>
+      className={cn('grid w-full grid-cols-(--grid-inbox-row) items-start gap-2.5 border-b border-border py-2 pr-3 pl-3 text-left hover:bg-muted/60 aria-[current=true]:bg-muted', FOCUS)}>
       <span className={cn('text-caption font-semibold leading-5', TONE[kind.tone])}>{kind.word}</span>
       <span className="flex min-w-0 flex-col gap-px">
         <span className="truncate text-ui font-medium leading-5">{readable(item.title)}</span>
