@@ -120,6 +120,8 @@ export function DeskList({ desks, onNavigate }: { desks: DeskNav; onNavigate?: (
   );
 }
 
+const HOVER_HIDE = 'group-hover:hidden group-focus-within:hidden group-has-[[aria-haspopup=menu][aria-expanded=true]]:hidden';
+
 function DeskRow({ desk, index, desks, onNavigate }: { desk: DeskState; index: number; desks: DeskNav; onNavigate?: () => void }) {
   const key = deskKey(index, MOD);
   const open = desks.isOpen(desk);
@@ -147,16 +149,20 @@ function DeskRow({ desk, index, desks, onNavigate }: { desk: DeskState; index: n
               title={`${desk.name}${space ? ` · ${space.name}` : ''}${key ? ` (${key})` : ''}${label ? ` · ${label}` : ''} · double-click to rename, drag to reorder, drop a pane title here to move the pane`}
               className={cn('flex h-full min-w-0 flex-1 items-center gap-2 rounded-md text-left', FOCUS)}>
               <span className={V2_LABEL}>{desk.name}</span>
-              {space && <span className={cn(V2_TAG, 'group-hover:hidden group-focus-within:hidden')}>{space.name}</span>}
             </button>
-            <Menu label={`${desk.name} actions`} className="invisible group-focus-within:visible group-hover:visible aria-expanded:visible"
+            {/* At rest: the space tag right next to the shortcut. On hover (or focus, or while the menu
+                is open) both give way to the ⋯ menu. */}
+            <span className={cn('flex flex-shrink-0 items-center gap-1.5', HOVER_HIDE)}>
+              {space && <span className={V2_TAG}>{space.name}</span>}
+              <span className={V2_KEYCOL}>
+                {key ? <kbd className={V2_KBD}>{key}<BadgeMarker marker={marker} label={label} /></kbd> : <RowMarker marker={marker} label={label} />}
+              </span>
+            </span>
+            <Menu label={`${desk.name} actions`} className="hidden group-focus-within:grid group-hover:grid aria-expanded:grid"
               items={[
                 { label: 'Rename desk', icon: Pencil, onSelect: () => desks.startEditing(desk.id, desk.name) },
                 { label: 'Close desk', icon: X, destructive: true, disabled: siblings <= 1, onSelect: () => desks.closeDesk(desk, siblings) },
               ]} />
-            <span className={V2_KEYCOL}>
-              {key ? <kbd className={V2_KBD}>{key}<BadgeMarker marker={marker} label={label} /></kbd> : <RowMarker marker={marker} label={label} />}
-            </span>
           </div>
         )}
       </div>

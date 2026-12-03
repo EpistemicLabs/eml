@@ -116,7 +116,10 @@ describe('the sidebar', () => {
     mount();
     const desks = within(panel()).getByRole('group', { name: 'Desks' });
     const names = within(desks).getAllByTitle(/double-click to rename/).map((b) => b.textContent);
-    expect(names).toEqual(['GrowthMain', 'SupportEML', 'IdeasMain', 'PricingMain']);
+    expect(names).toEqual(['Growth', 'Support', 'Ideas', 'Pricing']);
+    // The space tag stands right, next to the shortcut.
+    expect(within(desks).getAllByText('Main')).toHaveLength(3);
+    expect(within(desks).getByText('EML')).toBeTruthy();
     expect(within(desks).getByText(`${MOD}1`)).toBeTruthy();
     expect(within(desks).getByText(`${MOD}3`)).toBeTruthy();
     expect(within(panel()).getByText('DEV')).toBeTruthy();
