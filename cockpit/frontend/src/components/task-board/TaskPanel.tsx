@@ -1,5 +1,5 @@
 // A task opened from the board: the task on the left, its session's chat on the right, two flat columns with a
-// one-row header each (decision 5b787b23): the task's mission breadcrumb and its ⋯ menu; the chat's partner, mode,
+// one-row header each (decision 5b787b23): the task's mission (no parent) and its ⋯ menu; the chat's partner, mode,
 // session switcher, Open on desk and ×. Right under Now sit the few buttons the task calls for (ActionBar; panelBar
 // decides), and the ⋯ menu has the rest: Hand over…, Open on desk, Close as done, Not needed. Answering, asking for changes and going on are writing in the chat; without a session the
 // message box starts one. When someone looks again is edited at its line (NextLook), the owner by Take it, steps by
@@ -259,11 +259,8 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   ];
   const switcher = own.length > 1 || remote.length > 0 || earlier.length > 0;
   const shownSession = current ? (earlierShown ? `earlier · ${when(earlierShown.startedAt, now)}` : sessionLabel(current.id)) : remote.length > 0 ? 'on another cockpit' : 'no session';
-  // The task's header: its mission, and its parent when it is a step.
+  // The task's header: its mission only, also for a step (Dominik 2026-12-03); the parent is in Related.
   const mission = projectNameOf(board, task) || task.spaceName;
-  const parentTask = task.parentId ? board.tasks.find((t) => t.id === task.parentId && t.spaceId === task.spaceId) : undefined;
-  const parentName = task.parentId ? (parentTask ? taskName(parentTask) : (() => { const c = board.closed?.find((x) => x.id === task.parentId); return c ? taskName(c) : null; })()) : null;
-
   return (
     <>
       <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto bg-card lg:grid-cols-(--grid-task) lg:overflow-hidden">
@@ -272,14 +269,6 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
             <nav aria-label="Mission" className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden whitespace-nowrap text-ui text-muted-foreground">
               <Flag aria-hidden className="size-3 shrink-0" />
               <span className="min-w-0 truncate">{mission}</span>
-              {parentName && (
-                <>
-                  <span aria-hidden>›</span>
-                  {parentTask
-                    ? <button type="button" onClick={() => onOpenTask(parentTask)} className={cn('min-w-0 truncate hover:text-foreground', FOCUS)}>{parentName}</button>
-                    : <span className="min-w-0 truncate">{parentName}</span>}
-                </>
-              )}
             </nav>
             {menu.length > 0 && (
               <Menu label="More task actions" items={menu}

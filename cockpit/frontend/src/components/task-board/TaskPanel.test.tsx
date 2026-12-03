@@ -51,6 +51,16 @@ describe('the task panel', () => {
     }
   });
 
+  it('names only the mission in its header, also for a step: no parent there', () => {
+    const child = task({ id: 'child', title: 'claude-channel-demand-check', parentId: 'parent' });
+    render(
+      <MemoryRouter><QueryClientProvider client={client}>
+        <TaskPanel {...acts} task={child} board={{ ...board(parent), tasks: [parent, child] }} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
+      </QueryClientProvider></MemoryRouter>,
+    );
+    expect(screen.getByRole('navigation', { name: 'Mission' }).textContent).toBe('Acme');
+  });
+
   describe('a closed task', () => {
     const closed = (patch: Partial<BoardTask>) => task({ id: 'c', status: 'invalidated', turn: null, group: undefined, closedAt: new Date(NOW).toISOString(), outcome: 'Not needed', delegate: 'atlas', checkpoint: 'after', ...patch });
     const show = (t: BoardTask, onReopen = vi.fn(), viewer = 'lara', onContinue = vi.fn(async () => true)) => {
