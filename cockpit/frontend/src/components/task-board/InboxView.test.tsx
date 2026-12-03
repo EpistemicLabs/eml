@@ -90,7 +90,7 @@ describe('the list column', () => {
     const r = row('The row');
     const [word, rest] = Array.from(r.children);
     expect(word.textContent).toBe(kindOf(item({ kind })).word);
-    expect(Array.from(rest.children).map((c) => c.textContent)).toEqual(['Acme offer', 'The row', 'Acme19 Nov 09:00']);
+    expect(Array.from(rest.children).map((c) => c.textContent)).toEqual(['Acme offer', 'The row', 'Acme09:00']);
     expect(within(r).getByText('The row').className).toContain('line-clamp-2');
     fireEvent.click(r);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ kind }));

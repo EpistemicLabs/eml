@@ -842,24 +842,11 @@ export function when(iso: string | null | undefined, now: number, zone: string =
   const at = Date.parse(iso);
   if (!Number.isFinite(at)) return '';
   const hhmm = clock(at, zone);
-  const days = dayNumber(at, zone) - dayNumber(now, zone);
-  if (days === 0) return hhmm;
-  if (days === 1) return `tomorrow ${hhmm}`;
-  if (days === -1) return `yesterday ${hhmm}`;
-  if (Math.abs(days) <= 6) return `${formatInZone(at, { weekday: 'short' }, zone)} ${hhmm}`;
-  return `${formatInZone(at, { day: 'numeric', month: 'short' }, zone)} ${hhmm}`;
-}
-
-/**
- * A time on the Tasks page that lies ahead (when a card starts, a routine's next run, when a parked card comes back):
- * always the date and the time, "4 Dec 10:00", never "tomorrow" or a weekday (Dominik 2026-12-03); the year only
- * when it is not this one. Last activity keeps its short age.
- */
-export function boardDate(iso: string, now: number, zone: string = userTimeZone()): string {
-  const at = Date.parse(iso);
-  if (!Number.isFinite(at)) return '';
+  // Today is its time; any other day, past or ahead, its date with the month cut short, never "tomorrow" or a
+  // weekday (Dominik 2026-12-03); the year only when it is not this one.
+  if (dayNumber(at, zone) === dayNumber(now, zone)) return hhmm;
   const year = (t: number) => formatInZone(t, { year: 'numeric' }, zone);
-  return `${formatInZone(at, { day: 'numeric', month: 'short', ...(year(at) === year(now) ? {} : { year: 'numeric' }) }, zone)} ${clock(at, zone)}`;
+  return `${formatInZone(at, { day: 'numeric', month: 'short', ...(year(at) === year(now) ? {} : { year: 'numeric' }) }, zone)} ${hhmm}`;
 }
 
 /** A moment with its day, for a menu whose entries name the day themselves: "Tue 1 Dec, 09:00". */
@@ -1412,12 +1399,12 @@ export const agentsOf = (board: Pick<Board, 'spaces' | 'tasks'>): ReadonlySet<st
  */
 export function boardTime(task: BoardTask, column: BoardColumn | null, now: number, putOff: string | null = null): { label: string; future: boolean; title: string } | null {
   // A put-off stalled step: when it comes back (putOffUntil).
-  if (column === 'parked' && putOff) return putOff === 'open' ? { label: 'no date', future: false, title: 'Put off with no date' } : { label: `back ${boardDate(putOff, now)}`, future: true, title: 'When it comes back to your Inbox' };
+  if (column === 'parked' && putOff) return putOff === 'open' ? { label: 'no date', future: false, title: 'Put off with no date' } : { label: `back ${when(putOff, now)}`, future: true, title: 'When it comes back to your Inbox' };
   if (column === 'scheduled') {
     // Never last activity here: when it starts (its next run, else its wake-up), or no time when the runner or its
     // steps start it.
     const at = task.nextRunAt ?? task.schedule?.at ?? (task.coverage.ok ? task.coverage.at : undefined);
-    return at ? { label: boardDate(at, now), future: true, title: 'When the agent starts' } : null;
+    return at ? { label: when(at, now), future: true, title: 'When the agent starts' } : null;
   }
   const at = column === 'done' && task.closedAt ? Date.parse(task.closedAt) : lastActive(task);
   const label = agoShort(at, now);
@@ -1432,7 +1419,7 @@ export function routineRows(board: Pick<Board, 'tasks' | 'viewer'>, f: TaskFilte
   return board.tasks.filter((t) => repeats(t) && t.turn !== 'done' && inFilter(t, board.viewer, f, 'routines')).map((task) => {
     const running = task.turn === 'agent_working';
     const paused = Boolean(task.schedule?.paused);
-    const next = running ? 'Running' : paused ? 'Paused' : task.nextRunAt ? boardDate(task.nextRunAt, now) : '–';
+    const next = running ? 'Running' : paused ? 'Paused' : task.nextRunAt ? when(task.nextRunAt, now) : '–';
     const at = running ? -Infinity : !paused && task.nextRunAt ? Date.parse(task.nextRunAt) : Infinity;
     const run = task.earlierRuns?.[0];
     const last = run ? (readableTimes(run.result?.trim() ?? '', now) || `${ENDED_HOW[run.endReason ?? ''] ?? 'ended'} ${when(run.endedAt ?? run.startedAt, now)}`.trim()) : '';

@@ -8,7 +8,7 @@
 // column fills the width.
 import type { AllSession } from '@/components/sidebar/allSessions';
 import { projectNameOf } from '@/lib/open-task';
-import { askKey, type Board, boardDate, type InboxItem, readable } from '@/lib/task-board';
+import { askKey, type Board, type InboxItem, readable, when } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import type { WorkingRow } from '@/lib/working-now';
 import { FOCUS } from '@/shared/view/ui';
@@ -124,7 +124,7 @@ const missionOf = (board: Board, item: InboxItem): string => {
 function Row({ item, mission, now, current, onOpen }: { item: InboxItem; mission: string; now: number; current: boolean; onOpen: (item: InboxItem) => void }) {
   const kind = kindOf(item);
   const ask = askLine(item);
-  const at = boardDate(item.since, now);
+  const at = when(item.since, now);
   return (
     <button type="button" aria-current={current || undefined} onClick={() => onOpen(item)}
       className={cn('grid w-full grid-cols-(--grid-inbox-row) items-start gap-2.5 border-b border-border py-2 pr-3 pl-3 text-left hover:bg-muted/60 aria-[current=true]:bg-muted', FOCUS)}>

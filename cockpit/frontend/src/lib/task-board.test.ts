@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeLabel, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, when, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardDate, boardTime, putOffUntil, cardStatus, cardWaiting, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckNote, workerOf, type TaskFilter } from './task-board';
+import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeLabel, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, when, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, putOffUntil, cardStatus, cardWaiting, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckNote, workerOf, type TaskFilter } from './task-board';
 import { DAY_MS } from './time';
 import { setTimeZoneForTest } from './time-zone';
 
@@ -14,9 +14,9 @@ const task = (patch: Partial<BoardTask> = {}): BoardTask => ({
 describe('times', () => {
   it('says a moment the way a person does', () => {
     expect(when(local(19, 10, 27), NOW)).toBe('10:27');
-    expect(when(local(20, 9), NOW)).toBe('tomorrow 09:00');
-    expect(when(local(18, 22, 9), NOW)).toBe('yesterday 22:09');
-    expect(when(local(23, 9), NOW)).toBe('Mon 09:00');
+    expect(when(local(20, 9), NOW)).toBe('20 Nov 09:00');
+    expect(when(local(18, 22, 9), NOW)).toBe('18 Nov 22:09');
+    expect(when(local(23, 9), NOW)).toBe('23 Nov 09:00');
     expect(when(local(30, 9), NOW)).toBe('30 Nov 09:00');
     expect(when(null, NOW)).toBe('');
   });
@@ -42,10 +42,10 @@ describe('times', () => {
       setTimeZoneForTest('Asia/Bangkok');
       expect(when('2026-11-19T22:30:00Z', LATE)).toBe('05:30');
       expect(when('2026-11-20T13:15:00Z', LATE)).toBe('20:15');
-      expect(when('2026-11-20T20:15:00Z', LATE)).toBe('tomorrow 03:15');
-      expect(when('2026-11-19T16:00:00Z', LATE)).toBe('yesterday 23:00');
+      expect(when('2026-11-20T20:15:00Z', LATE)).toBe('21 Nov 03:15');
+      expect(when('2026-11-19T16:00:00Z', LATE)).toBe('19 Nov 23:00');
       // An explicit zone wins over the setting.
-      expect(when('2026-11-20T13:15:00Z', LATE, 'UTC')).toBe('tomorrow 13:15');
+      expect(when('2026-11-20T13:15:00Z', LATE, 'UTC')).toBe('20 Nov 13:15');
     });
 
     it('counts a due date from the user\'s today', () => {
@@ -67,7 +67,7 @@ describe('what a card says', () => {
   it('says what someone outside has to do instead of naming the owner who keeps an eye on it', () => {
     const outside = { who: 'lara', kind: 'outside', why: 'Waiting for the supplier: API access, key, filters' };
     const scheduled = task({ turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', nextRunAt: local(23, 9), waitingOn: outside, coverage: { ok: true, how: 'checks_back', at: local(23, 9) } });
-    expect(cardLine(scheduled, NOW)).toBe('Waiting for the supplier: API access, key, filters; Atlas checks again Mon 09:00.');
+    expect(cardLine(scheduled, NOW)).toBe('Waiting for the supplier: API access, key, filters; Atlas checks again 23 Nov 09:00.');
     const waiting = task({ turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'lara', kind: 'outside', why: 'The accountant has not filed the VAT return yet.' }, coverage: { ok: false, group: 'nofollow' } });
     expect(cardLine(waiting, NOW)).toBe('The accountant has not filed the VAT return yet.');
     const customer = task({ turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'kim', kind: 'outside', why: 'reply to the offer' }, coverage: { ok: false, group: 'nofollow' } });
@@ -78,7 +78,7 @@ describe('what a card says', () => {
     const asked = task({ group: 'asked', waitingOn: { who: 'lara', kind: 'question', why: 'Count the 07.11. booking?', since: local(19, 10, 27) }, delegate: 'atlas' });
     expect(cardLine(asked, NOW)).toBe('Count the 07.11. booking?');
     const scheduled = task({ turn: 'agent_scheduled', group: 'at_time', delegate: 'atlas', nextRunAt: local(23, 9) });
-    expect(cardLine(scheduled, NOW)).toBe('Atlas starts Mon 09:00.');
+    expect(cardLine(scheduled, NOW)).toBe('Atlas starts 23 Nov 09:00.');
     expect(cardLine(task({ turn: 'needs_you', group: 'nobody', reason: 'no_checkpoint', delegate: 'atlas' }), NOW)).toBe('Delegated without a checkpoint, so nothing will start it.');
     expect(cardLine(task({ turn: 'review', group: undefined, waitingOn: { who: 'lara', why: 'Review: draft written' } }), NOW)).toBe('draft written');
     expect(cardLine(task({ pending: { opId: 'o', kind: 'hand_over', undoUntil: '' }, delegate: 'atlas' }), NOW)).toMatch(/^Handed to Atlas/);
@@ -192,7 +192,7 @@ describe('the Tasks page', () => {
     expect(ids('running')).toEqual(['c']);
     expect(ids('open')).toEqual(['d']);
     expect(boardTime(tasks[0], 'parked', NOW, 'open')).toMatchObject({ label: 'no date' });
-    expect(boardTime(tasks[1], 'parked', NOW, at)).toMatchObject({ label: `back ${boardDate(at, NOW)}`, future: true });
+    expect(boardTime(tasks[1], 'parked', NOW, at)).toMatchObject({ label: `back ${when(at, NOW)}`, future: true });
   });
 
   it('puts a task with a start time still to come in Scheduled, with that time; Waiting still wins', () => {
@@ -200,7 +200,7 @@ describe('the Tasks page', () => {
     // The shape of task 3a19cd3f on dev a: the viewer's own, nobody on it, a wake-up by its agent.
     const woken = task({ turn: 'needs_you', place: 'nobody', group: 'own', delegate: undefined, coverage: { ok: true, how: 'at_time', at }, nextRunAt: at, schedule: { at, by: 'motti' } as never });
     expect(boardColumnOf(woken, NOW)).toBe('scheduled');
-    expect(boardTime(woken, 'scheduled', NOW)).toMatchObject({ future: true, label: boardDate(at, NOW) });
+    expect(boardTime(woken, 'scheduled', NOW)).toMatchObject({ future: true, label: when(at, NOW) });
     expect(boardColumnOf(task({ turn: 'needs_you', place: 'nobody', group: 'own', coverage: { ok: true, how: 'checks_back', at } }), NOW)).toBe('scheduled');
     expect(boardColumnOf(task({ turn: 'needs_you', place: 'nobody', group: 'own', schedule: { at } as never }), NOW)).toBe('scheduled');
     expect(boardColumnOf(task({ turn: 'needs_you', place: 'nobody', group: 'own', schedule: { at: new Date(NOW - DAY_MS).toISOString() } as never }), NOW)).toBe('open');
@@ -277,7 +277,7 @@ describe('the Tasks page', () => {
     expect(cardStatus(task({}), 'open', NOW)).toBeNull();
     expect(cardStatus(task({ commands: [{ id: 'c' }] as never, statusLine: { now: 'x', next: null, at: '' } }), 'running', NOW)).toBe('Command still running');
     // An instant written into the line is said as a person does.
-    expect(cardStatus(task({ turn: 'parked', statusLine: { now: `Parked by the owner until ${local(23, 9)}.`, next: null, at: '' } }), 'parked', NOW)).toBe('Parked by the owner until Mon 09:00.');
+    expect(cardStatus(task({ turn: 'parked', statusLine: { now: `Parked by the owner until ${local(23, 9)}.`, next: null, at: '' } }), 'parked', NOW)).toBe('Parked by the owner until 23 Nov 09:00.');
     const agents = new Set(['atlas', 'nova']);
     expect(workerOf(task({ delegate: 'atlas' }), 'lara', agents)).toEqual({ id: 'atlas', kind: 'agent' });
     expect(workerOf(task({ owner: 'jonas', delegate: 'atlas' }), 'lara', agents)).toEqual({ id: 'jonas', kind: 'person' });
@@ -293,10 +293,10 @@ describe('the Tasks page', () => {
     expect(boardTime(task({ updatedAt: at(5) }), 'open', NOW)).toEqual({ label: '5m', future: false, title: 'Last activity' });
     expect(boardTime(task({ turn: 'agent_scheduled', nextRunAt: local(23, 9) }), 'scheduled', NOW)).toEqual({ label: '23 Nov 09:00', future: true, title: 'When the agent starts' });
     // Ahead on the board is always the date and the time, never "tomorrow" or a weekday; the year only outside this one.
-    expect(boardDate(local(19, 17), NOW)).toBe('19 Nov 17:00');
-    expect(boardDate(local(20, 9), NOW)).toBe('20 Nov 09:00');
-    expect(boardDate(new Date(2027, 0, 4, 8, 0).toISOString(), NOW)).toBe('4 Jan 2027 08:00');
-    expect(boardDate('soon', NOW)).toBe('');
+    expect(when(local(19, 17), NOW)).toBe('17:00');
+    expect(when(local(20, 9), NOW)).toBe('20 Nov 09:00');
+    expect(when(new Date(2027, 0, 4, 8, 0).toISOString(), NOW)).toBe('4 Jan 2027 08:00');
+    expect(when('soon', NOW)).toBe('');
     expect(boardTime(task({ turn: 'agent_scheduled', schedule: { at: local(20, 9) } }), 'scheduled', NOW)?.label).toBe('20 Nov 09:00');
     expect(boardTime(task({ turn: 'agent_scheduled', group: 'runner', updatedAt: local(19, 9) }), 'scheduled', NOW)).toBeNull();
   });
@@ -311,8 +311,8 @@ describe('the Tasks page', () => {
       task({ id: 'one-off', place: 'not_started' }),
     ] };
     const rows = routineRows(b, filter(), NOW);
-    expect(rows.map((r) => [r.task.id, r.next])).toEqual([['now', 'Running'], ['soon', '19 Nov 17:00'], ['later', '23 Nov 09:00'], ['paused', 'Paused']]);
-    expect(rows[1]).toMatchObject({ failed: true, last: 'failed yesterday 17:05', repeats: 'On weekdays at 08:00' });
+    expect(rows.map((r) => [r.task.id, r.next])).toEqual([['now', 'Running'], ['soon', '17:00'], ['later', '23 Nov 09:00'], ['paused', 'Paused']]);
+    expect(rows[1]).toMatchObject({ failed: true, last: 'failed 18 Nov 17:05', repeats: 'On weekdays at 08:00' });
     expect(routineRows(b, filter({ people: ['nova'] }), NOW)).toEqual([]);
   });
 });
@@ -389,7 +389,7 @@ describe('the task state screens (v0.23)', () => {
     expect(cardLine(task({ turn: 'agent_scheduled', group: 'mission', delegate: 'atlas', nextRunAt: at }), NOW)).toMatch(/^Until the goal is reached\. Atlas checks again /);
     expect(cardLine(task({ turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', nextRunAt: at, schedule: { crons: ['0 8 * * 1-5'] } }), NOW)).toMatch(/^Repeats on weekdays at 08:00\. Next /);
     // past its end the repeating times repeat no more; a wake-up ahead is still its next run
-    expect(cardLine(task({ turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', nextRunAt: local(23, 9), schedule: { crons: ['0 8 * * 1-5'], at: local(23, 9), ends_at: local(18, 9) } }), NOW)).toBe('Its repeating times have ended. Next Mon 09:00.');
+    expect(cardLine(task({ turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', nextRunAt: local(23, 9), schedule: { crons: ['0 8 * * 1-5'], at: local(23, 9), ends_at: local(18, 9) } }), NOW)).toBe('Its repeating times have ended. Next 23 Nov 09:00.');
     expect(repeatsText({ crons: ['30 9 * * 1'] })).toBe('Repeats every Monday at 09:30');
     expect(repeatsText({ crons: ['0 7 1 1 *'] })).toBe('Repeats (0 7 1 1 *)');
   });
@@ -556,14 +556,14 @@ describe('a task holds its schedule', () => {
     expect(isDue(past, NOW)).toBe(true);
     expect(isDue(ahead, NOW)).toBe(false);
     expect(isDue(null, NOW)).toBe(false);
-    expect(nextRunText(ahead, NOW)).toBe('next Mon 09:00');
+    expect(nextRunText(ahead, NOW)).toBe('next 23 Nov 09:00');
     expect(nextRunText(past, NOW)).toBe('due since 10:27');
     expect(nextRunText(null, NOW)).toBe('');
     const scheduled = (patch: Partial<BoardTask>) => task({ turn: 'agent_scheduled', delegate: 'atlas', nextRunAt: past, hasSchedule: true, ...patch });
     expect(cardLine(scheduled({ group: 'at_time' }), NOW)).toBe('Atlas\'s run is due since 10:27.');
     expect(cardLine(scheduled({ group: 'mission' }), NOW)).toBe('Until the goal is reached. Atlas\'s run is due since 10:27.');
     expect(cardLine(scheduled({ group: 'routine', schedule: { crons: ['0 8 * * 1-5'] } }), NOW)).toBe('Repeats on weekdays at 08:00. Due since 10:27.');
-    expect(cardLine(scheduled({ group: 'routine', nextRunAt: ahead, schedule: { crons: ['0 8 * * 1-5'] } }), NOW)).toBe('Repeats on weekdays at 08:00. Next Mon 09:00.');
+    expect(cardLine(scheduled({ group: 'routine', nextRunAt: ahead, schedule: { crons: ['0 8 * * 1-5'] } }), NOW)).toBe('Repeats on weekdays at 08:00. Next 23 Nov 09:00.');
     expect(cardLine(task({ turn: 'waiting_on_others', delegate: 'atlas', nextRunAt: past, waitingOn: { who: 'supplier', kind: 'outside' } }), NOW)).toBe('Waiting on supplier; Atlas\'s run is due since 10:27.');
   });
 
@@ -713,14 +713,14 @@ describe('asks and check-backs', () => {
     expect(askDueLabel('2026-11-20', NOW)).toEqual({ text: 'due tomorrow', overdue: false });
     expect(askDueLabel('2026-12-02', NOW)).toEqual({ text: 'due 2 Dec', overdue: false });
     expect(askDueLabel(local(19, 17), NOW)).toEqual({ text: 'due today 17:00', overdue: false });
-    expect(askDueLabel(local(23, 9), NOW)).toEqual({ text: 'due Mon 09:00', overdue: false });
+    expect(askDueLabel(local(23, 9), NOW)).toEqual({ text: 'due 23 Nov 09:00', overdue: false });
     expect(askDueLabel(local(19, 9), NOW)).toEqual({ text: 'overdue', overdue: true });
   });
 
   it('says who checks back and when: an agent, a reminder for the viewer, or a wake-up that names nobody', () => {
-    expect(checkBackText({ at: local(20, 9), by: 'nova' }, 'dev-user', NOW)).toBe('Nova checks back tomorrow 09:00');
-    expect(checkBackText({ at: local(20, 9), by: 'dev-user' }, 'dev-user', NOW)).toBe('Reminder tomorrow 09:00');
-    expect(checkBackText({ at: local(20, 9), by: 'dev-user' }, 'dev-user', NOW, 'Reminder for you')).toBe('Reminder for you tomorrow 09:00');
+    expect(checkBackText({ at: local(20, 9), by: 'nova' }, 'dev-user', NOW)).toBe('Nova checks back 20 Nov 09:00');
+    expect(checkBackText({ at: local(20, 9), by: 'dev-user' }, 'dev-user', NOW)).toBe('Reminder 20 Nov 09:00');
+    expect(checkBackText({ at: local(20, 9), by: 'dev-user' }, 'dev-user', NOW, 'Reminder for you')).toBe('Reminder for you 20 Nov 09:00');
     expect(checkBackText({ at: local(19, 15), by: null }, 'dev-user', NOW)).toBe('Wake-up 15:00');
     expect(checkBackWho('nova', 'dev-user')).toBe('Nova checks back');
     expect(checkBackWho('nova', 'dev-user', { short: true })).toBe('Nova');
@@ -746,12 +746,12 @@ describe('waiting on its steps', () => {
   it('says which step it waits on and what covers it', () => {
     const working = waiting([{ id: 'a', name: 'Delete the legacy service', how: 'working', who: 'atlas' }, { id: 'b', name: 'Tell Acme', how: 'waits', who: 'outside:Kim' }]);
     expect(cardLine(working, NOW)).toBe('Waiting on 2 steps · Atlas working on “Delete the legacy service”.');
-    expect(cardLine(waiting([{ id: 'a', name: 'Check the service', how: 'checks_back', at: local(20, 9), who: 'atlas' }]), NOW)).toBe('Waiting on step “Check the service” · checks back tomorrow 09:00.');
+    expect(cardLine(waiting([{ id: 'a', name: 'Check the service', how: 'checks_back', at: local(20, 9), who: 'atlas' }]), NOW)).toBe('Waiting on step “Check the service” · checks back 20 Nov 09:00.');
     expect(cardLine(waiting([{ id: 'b', name: 'Tell Acme', how: 'waits', who: 'outside:Kim' }]), NOW)).toBe('Waiting on step “Tell Acme” · waits on Kim.');
   });
 
   it('with several steps and none working, names the first and what covers it', () => {
-    expect(cardLine(waiting([{ id: 'a', name: 'Check', how: 'checks_back', at: local(20, 9) }, { id: 'b', name: 'B', how: 'parked' }]), NOW)).toBe('Waiting on 2 steps · checks back tomorrow 09:00: “Check”.');
+    expect(cardLine(waiting([{ id: 'a', name: 'Check', how: 'checks_back', at: local(20, 9) }, { id: 'b', name: 'B', how: 'parked' }]), NOW)).toBe('Waiting on 2 steps · checks back 20 Nov 09:00: “Check”.');
   });
 
 });
@@ -783,8 +783,8 @@ describe('the panel\'s bar (panelBar)', () => {
     const review = item({ kind: 'review' });
     expect(bar({}, review).effect).toBe('Closes the task as done. You can undo for a few seconds.');
     expect(bar({}, review, { others: 1 }).effect).toBe('Closes the task as done. You can undo for a few seconds. Its 1 other open ask to you ends with it.');
-    expect(bar({ hasSchedule: true, schedule: { at: local(20, 9), by: 'atlas' } }, review, { bound: 2 }).effect).toBe('Clears the review. Atlas still checks back tomorrow 09:00.');
-    expect(bar({ hasSchedule: true, schedule: { crons: ['0 8 * * *'] }, nextRunAt: local(20, 8) }, review).effect).toBe('Approves this run. The routine goes on: next run tomorrow 08:00.');
+    expect(bar({ hasSchedule: true, schedule: { at: local(20, 9), by: 'atlas' } }, review, { bound: 2 }).effect).toBe('Clears the review. Atlas still checks back 20 Nov 09:00.');
+    expect(bar({ hasSchedule: true, schedule: { crons: ['0 8 * * *'] }, nextRunAt: local(20, 8) }, review).effect).toBe('Approves this run. The routine goes on: next run 20 Nov 08:00.');
     expect(bar({}, review, { bound: 2 }).effect).toBe('Closes the task, and asks first which of the 2 decisions and notes tied to it stay valid.');
     expect(bar({ steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working' }] } }, review).main).toBeNull();
   });

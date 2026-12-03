@@ -328,9 +328,9 @@ describe('the task panel on the task state model (v0.23)', () => {
       waitingOn: { who: 'lara', kind: 'question', why: 'Which warehouse?', since: new Date(NOW - 60_000).toISOString() } }), { onHandOver });
     expect(screen.getByText('until the goal is reached')).toBeTruthy();
     const section = within(screen.getByRole('region', { name: 'Schedule' }));
-    expect(screen.getByText(/^Wake-up tomorrow \d\d:\d\d$/)).toBeTruthy();
+    expect(screen.getByText(/^Wake-up \d{1,2} \w{3}( \d{4})? \d\d:\d\d$/)).toBeTruthy();
     expect(screen.getByText('Check whether the supplier answered.')).toBeTruthy();
-    expect(section.getByText(/^Next run tomorrow /)).toBeTruthy();
+    expect(section.getByText(/^Next run \d{1,2} \w{3} /)).toBeTruthy();
     expect(section.queryByRole('list', { name: 'Repeating times' })).toBeNull();
     // the goal sits under the title
     expect(screen.getByLabelText('Goal').textContent).toBe('GoalOrders sync both ways');
