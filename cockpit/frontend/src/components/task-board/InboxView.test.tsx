@@ -85,12 +85,13 @@ describe('the list column', () => {
     expect(onSpace).toHaveBeenCalledWith('ebisu');
   });
 
-  it.each(['question', 'review', 'stopped', 'do', 'stalled'] as const)('a %s is one row: kind, title, time and the ask on one line; it opens on click', (kind) => {
+  it.each(['question', 'review', 'stopped', 'do', 'stalled'] as const)('a %s is one row: the kind as its own column, the name, the ask, the mission and the date; it opens on click', (kind) => {
     const { onOpen } = show(board([item({ kind, text: 'The row' })]));
     const r = row('The row');
-    expect(within(r).getByText(kindOf(item({ kind })).word)).toBeTruthy();
-    expect(within(r).getByText('Acme offer')).toBeTruthy();
-    expect(within(r).getByText('09:00')).toBeTruthy();
+    const [word, rest] = Array.from(r.children);
+    expect(word.textContent).toBe(kindOf(item({ kind })).word);
+    expect(Array.from(rest.children).map((c) => c.textContent)).toEqual(['Acme offer', 'The row', 'Acme19 Nov 09:00']);
+    expect(within(r).getByText('The row').className).toContain('line-clamp-2');
     fireEvent.click(r);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ kind }));
   });
@@ -98,7 +99,14 @@ describe('the list column', () => {
   it('shows no due date, check-back, news, project, who or day headings on a row', () => {
     const news = { taskId: 'links', name: 'repair-the-links', text: 'The links work again', at: at(19, 9, 53) };
     show(board([item({ due: '2026-11-19', checkBack: { at: at(20, 9), by: 'nova' }, news }), item({ key: 'y', text: 'Yesterday step', since: at(18, 9) })]));
-    expect(screen.queryByText(/due today|checks back|has news|^Acme$|Nova|^Today$|^Yesterday$/)).toBeNull();
+    expect(screen.queryByText(/due today|checks back|has news|Nova|^Today$|^Yesterday$/)).toBeNull();
+  });
+
+  it('dates a row with the date and time, never "yesterday" or a weekday, and names its space when the task has no mission', () => {
+    show(board([item({ since: at(18, 17, 10) }), item({ key: 'b', taskId: 'loose', text: 'Loose step', since: at(16, 8) })], [task(), task({ id: 'loose', project: null })]));
+    expect(within(row('Send the signed offer to Acme')).getByText('18 Nov 17:10')).toBeTruthy();
+    expect(within(row('Loose step')).getByText('16 Nov 08:00')).toBeTruthy();
+    expect(within(row('Loose step')).getByTitle('Mission: Main')).toBeTruthy();
   });
 
   it('has no FYI or Parked fold', () => {

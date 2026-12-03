@@ -1,17 +1,20 @@
 // The Inbox's list column (decisions 5b787b23, 94981205, redesign-slice-3-inplace-build-choices): a one-row header
 // with "Inbox" and the space filter shared with Tasks (all spaces by default), then only what is the viewer's turn —
 // questions, results to review, steps that are theirs to take ("Your move"), agents that stopped and stalled steps —
-// one row per item, newest first, no day headings. Unread answers fold at the end of the list, Running is pinned
+// one row per item, newest first, no day headings. A row (decision inbox-row-layout): the kind word in its colour as a
+// column of its own, then the task's name, the ask on up to two lines, and its mission with the date and time. Unread answers fold at the end of the list, Running is pinned
 // under it. A row has no buttons: it opens its task next to the list, whose panel has them. An item clears itself
 // when its session is answered, the result reviewed, the step marked done or the task closed. On a phone the
 // column fills the width.
 import type { AllSession } from '@/components/sidebar/allSessions';
-import { askKey, type Board, type InboxItem, readable, when } from '@/lib/task-board';
+import { projectNameOf } from '@/lib/open-task';
+import { askKey, type Board, boardDate, type InboxItem, readable } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import type { WorkingRow } from '@/lib/working-now';
 import { FOCUS } from '@/shared/view/ui';
 
 import { SpaceFilter } from './FilterBar';
+import { Mission } from './parts';
 import { UnreadFold } from './UnreadFold';
 import { Running } from './WorkingNow';
 
@@ -100,7 +103,7 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
               : 'New questions and results land here.'}
           </div>
         )}
-        {rows.map((item) => <Row key={rowKey(item)} item={item} now={now} current={isCurrent(item, openTaskId, openAsk)} onOpen={onOpen} />)}
+        {rows.map((item) => <Row key={rowKey(item)} item={item} mission={missionOf(board, item)} now={now} current={isCurrent(item, openTaskId, openAsk)} onOpen={onOpen} />)}
         <UnreadFold {...unread} now={now} openSessionId={openSessionId} />
       </div>
       <Running {...running} now={now} />
@@ -108,19 +111,35 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
   );
 }
 
-/** One waiting item: the kind word in its colour, the title and the time; the ask on one cut-off line under it. */
-function Row({ item, now, current, onOpen }: { item: InboxItem; now: number; current: boolean; onOpen: (item: InboxItem) => void }) {
+/** The mission an item's task belongs to, else its space, as the task's panel names it. */
+const missionOf = (board: Board, item: InboxItem): string => {
+  const task = item.taskId ? board.tasks.find((t) => t.id === item.taskId && t.spaceId === item.space) : undefined;
+  return task ? projectNameOf(board, task) || task.spaceName : '';
+};
+
+/**
+ * One waiting item: the kind word in its colour on the left; to its right the task's name, the ask on up to two lines,
+ * and the mission with the date and time (never "yesterday" or a weekday). No agent.
+ */
+function Row({ item, mission, now, current, onOpen }: { item: InboxItem; mission: string; now: number; current: boolean; onOpen: (item: InboxItem) => void }) {
   const kind = kindOf(item);
   const ask = askLine(item);
+  const at = boardDate(item.since, now);
   return (
     <button type="button" aria-current={current || undefined} onClick={() => onOpen(item)}
-      className={cn('flex w-full min-w-0 flex-col gap-px border-b border-border py-2 pr-3 pl-3 text-left shadow-inbox-you hover:bg-muted/60 aria-[current=true]:bg-muted', FOCUS)}>
-      <span className="flex min-w-0 items-center gap-2">
-        <span className={cn('shrink-0 text-caption font-semibold', TONE[kind.tone])}>{kind.word}</span>
-        <span className="min-w-0 flex-1 truncate text-ui font-medium">{readable(item.title)}</span>
-        <time className="shrink-0 text-caption tabular-nums text-muted-foreground">{when(item.since, now)}</time>
+      className={cn('grid w-full grid-cols-(--grid-inbox-row) items-start gap-2.5 border-b border-border py-2 pr-3 pl-3 text-left shadow-inbox-you hover:bg-muted/60 aria-[current=true]:bg-muted', FOCUS)}>
+      <span className={cn('text-caption font-semibold leading-5', TONE[kind.tone])}>{kind.word}</span>
+      <span className="flex min-w-0 flex-col gap-px">
+        <span className="truncate text-ui font-medium leading-5">{readable(item.title)}</span>
+        {ask && <span className="line-clamp-2 text-caption text-muted-foreground">{ask}</span>}
+        {(mission || at) && (
+          <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+            <Mission name={mission} className="min-w-0 flex-1" />
+            {!mission && <span className="flex-1" />}
+            {at && <time className="shrink-0 whitespace-nowrap tabular-nums">{at}</time>}
+          </span>
+        )}
       </span>
-      {ask && <span className="truncate text-ui text-muted-foreground">{ask}</span>}
     </button>
   );
 }
