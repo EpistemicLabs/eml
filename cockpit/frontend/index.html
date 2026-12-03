@@ -15,8 +15,8 @@
         var mode = null;
         try { mode = localStorage.getItem('themeMode'); } catch (e) {}
         var dark = mode === 'dark' || (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        // A window wider than a phone shows the redesigned UI: light only, with its own tokens.
-        var v2 = !window.matchMedia('(max-width: 767px)').matches;
+        // The redesigned UI is light only, with its own tokens (decision cockpit-theme-v1).
+        var v2 = true;
         if (v2) dark = false;
         document.documentElement.classList.toggle('dark', dark);
         document.documentElement.classList.toggle('ui-v2', v2);

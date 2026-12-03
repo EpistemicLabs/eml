@@ -1,7 +1,6 @@
 // Settings › Preferences: the user's personal setup, one section per area
 // (Appearance, Time, Sidebar, Sessions, Notifications).
 import { Select, Switch, ThemeModeSelector } from '@/shared/view/ui';
-import { useCompactLayout } from '@/hooks/useCompactLayout';
 import { setTasksCardPlace, setTasksCardShown, useTasksCard } from '@/stores/useTasksCardStore';
 import type { ProjectSortOrder } from '../../types/types';
 import SettingsCard from '../SettingsCard';
@@ -27,8 +26,8 @@ export default function PreferencesTab({
   onGreetOnStartChange,
 }: PreferencesTabProps) {
   const tasksCard = useTasksCard();
-  // Light only for now outside the phone layout (decision cockpit-theme-v1).
-  const lightOnly = !useCompactLayout();
+  // Light only for now (decision cockpit-theme-v1).
+  const lightOnly = true;
   return (
     <div className="space-y-8">
       <SettingsSection title="Appearance">

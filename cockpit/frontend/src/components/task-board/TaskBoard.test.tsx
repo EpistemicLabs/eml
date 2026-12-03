@@ -19,7 +19,8 @@ vi.mock('@/lib/queries', () => ({ useEngram: () => ({ data: undefined }) }));
 import { resetTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 import { setTaskView } from '@/stores/useTaskViewStore';
 import { DEFAULT_TASK_FILTER, setTaskFilter } from '@/stores/useTaskFilterStore';
-import { TaskNav } from '@/components/sidebar/nav/SidebarNav';
+import { PageNav } from '@/components/sidebar/nav/SidebarNav';
+import { TasksPageHeader } from './TasksPageHeader';
 import { useCockpitShortcuts } from '@/components/top-bar/useCockpitShortcuts';
 
 import { TaskBoard } from './TaskBoard';
@@ -68,10 +69,10 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); document.documentElement.style.removeProperty('--duration-toast'); });
 
-// The board with the sidebar's task views and the app's shortcuts, as the cockpit mounts them.
+// The board with the sidebar's pages, the Tasks header and the app's shortcuts, as the cockpit mounts them.
 function WithBar() {
   useCockpitShortcuts(() => {});
-  return <><TaskNav /><TaskBoard /></>;
+  return <><PageNav /><TasksPageHeader /><TaskBoard /></>;
 }
 const mount = () => render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><WithBar /></QueryClientProvider></MemoryRouter>);
 
@@ -88,7 +89,7 @@ describe('the task board', () => {
     mount();
     await screen.findByRole('region', { name: 'Needs you' });
     expect((await screen.findByRole('button', { name: /^Inbox/ })).textContent).toContain('1');
-    fireEvent.click(screen.getByRole('button', { name: /^Plan/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Plan/ }));
     expect(await screen.findByText(/Stuck until you act/)).toBeTruthy();
     fireEvent.keyDown(document, { key: '2' });
     expect(screen.getByText(/Stuck until you act/)).toBeTruthy();
@@ -112,11 +113,12 @@ describe('the task board', () => {
     // Away to the Inbox and Plan and back: the picks are still set, on Plan too.
     fireEvent.click(screen.getByRole('button', { name: /^Inbox/ }));
     await screen.findByText(/One last check on Thursday\?/);
-    fireEvent.click(screen.getByRole('button', { name: /^Plan/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Tasks/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Plan/ }));
     await screen.findByText(/Stuck until you act/);
     expect(within(screen.getByRole('group', { name: 'Space' })).getByRole('button', { name: 'Ebisu' }).getAttribute('aria-pressed')).toBe('true');
     expect(within(screen.getByRole('group', { name: 'Owner' })).getByRole('button', { name: 'Everyone' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: /^Now/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Now/ }));
     expect(within(await screen.findByRole('region', { name: 'Needs you' })).getByText('Ebisu onboarding')).toBeTruthy();
     expect(within(screen.getByRole('group', { name: 'Space' })).getByRole('button', { name: 'Ebisu' }).getAttribute('aria-pressed')).toBe('true');
   });
@@ -127,7 +129,7 @@ describe('the task board', () => {
     const space = () => within(screen.getByRole('group', { name: 'Space' }));
     expect(within(await screen.findByRole('region', { name: 'Needs you' })).getByText('Acme cancellation rescue')).toBeTruthy();
     expect(space().getByRole('button', { name: 'All' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: /^Plan/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Plan/ }));
     await screen.findByText(/Stuck until you act/);
     expect(screen.getAllByText('Acme').length).toBeGreaterThan(0);
     expect(space().getByRole('button', { name: 'All' }).getAttribute('aria-pressed')).toBe('true');
@@ -441,7 +443,8 @@ describe('the Unread fold', () => {
     expect(screen.getByText(/Unread · 2/)).toBeTruthy();
     expect(screen.queryByText('Answer of s2')).toBeNull();
     expect(screen.getByLabelText('1 waiting for you').textContent).toBe('1');
-    expect(navDot()).toBeTruthy();
+    // One marker per row (decision sidebar-one-marker-per-row): the count wins over the unread dot.
+    expect(navDot()).toBeNull();
     fireEvent.click(toggle);
     expect(screen.getByText('Answer of s2')).toBeTruthy();
   });

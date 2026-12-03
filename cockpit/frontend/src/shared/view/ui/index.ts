@@ -26,3 +26,4 @@ export { NAV_ROW, NavItem } from './NavItem';
 export { RadioCard } from './RadioCard';
 export { Table, TableCell, TableRow } from './Table';
 export { Tree, TreeItem, type TreeLine } from './Tree';
+export { PageHeader } from './PageHeader';

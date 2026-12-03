@@ -1,8 +1,9 @@
 // Appearance preference (System / Light / Dark): stored under `themeMode`,
 // resolved against the OS colour scheme, and applied as the `dark` class on
 // <html>. index.html's pre-paint script resolves the same way, so the first
-// render matches what is already on screen. A window wider than a phone is light only
-// (decision cockpit-theme-v1): the stored choice stays, but dark is not applied there.
+// render matches what is already on screen. The cockpit is light only for now (decision
+// cockpit-theme-v1): the stored choice stays, but dark is not applied; `ui-v2` on <html> scopes the
+// redesign's tokens (index.css).
 import {
   createContext,
   useCallback,
@@ -14,7 +15,6 @@ import {
   type ReactNode,
 } from 'react';
 
-import { useCompactLayout } from '@/hooks/useCompactLayout';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
@@ -52,8 +52,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [themeMode, setThemeModeState] = useState<ThemeMode>(readStoredMode);
   const [systemDark, setSystemDark] = useState<boolean>(readSystemDark);
 
-  // Light only outside the phone layout (decision cockpit-theme-v1).
-  const forcedLight = !useCompactLayout();
+  // Light only for now (decision cockpit-theme-v1).
+  const forcedLight = true;
   const isDarkMode = !forcedLight && resolveDark(themeMode, systemDark);
 
   useEffect(() => {
@@ -76,6 +76,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // and CSS variables and must already see the new palette.
   useLayoutEffect(() => {
     document.documentElement.classList.toggle('dark', isDarkMode);
+    document.documentElement.classList.add('ui-v2');
   }, [isDarkMode]);
 
   const setThemeMode = useCallback((mode: ThemeMode) => {

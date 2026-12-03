@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// Outside the phone layout desks are one free order across spaces; ⌘1–9 and ⌘K number them by that
-// list. On a phone, ⌘K keeps the order grouped by space, and moveDesk stays within a space.
+// Desks are one free order across spaces; ⌘1–9 and ⌘K number them by that list, on a phone too.
+// moveDesk (the old grouped move) stays within a space.
 
 const spaces = [
   { id: 'main', name: 'Main', main: true, agent: null, upgrade: null, shared: false },
@@ -34,7 +34,7 @@ describe('the flat desk order', () => {
     expect(names()).toEqual(['B1', first.name, 'A2']);
   });
 
-  it('numbers ⌘K by the flat list outside the phone layout', async () => {
+  it('numbers ⌘K by the flat list on a wide window', async () => {
     const { store, first, b1, ordered } = await setup(true);
     store.moveDeskFlat(b1, first.id, 'after');
     expect(ordered()).toEqual([first.name, 'B1', 'A2']);
@@ -46,10 +46,10 @@ describe('the flat desk order', () => {
     expect(ordered()).not.toContain('Gone');
   });
 
-  it('keeps the order grouped by space on a phone', async () => {
+  it('numbers ⌘K by the flat list on a phone too', async () => {
     const { store, first, b1, ordered } = await setup(false);
     store.moveDeskFlat(b1, first.id, 'after');
-    expect(ordered()).toEqual([first.name, 'A2', 'B1']);
+    expect(ordered()).toEqual([first.name, 'B1', 'A2']);
   });
 
   it('leaves moveDesk within one space', async () => {

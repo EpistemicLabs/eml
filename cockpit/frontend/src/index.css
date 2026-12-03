@@ -499,7 +499,7 @@ html.dark {
 
 /* The new interface (components/v2, decision cockpit-theme-v1): light only, black/grey/white with
    EML orange ("asks you") and red ("stopped"), Geist and Geist Mono. On <html> (class ui-v2, set by
-   index.html before first paint and by V2Shell), so portals and the tokens derived in @theme follow.
+   index.html before first paint and by ThemeContext), so portals and the tokens derived in @theme follow.
    Text keeps WCAG AA: the mockup's faint grey (#8b8b94) is darkened to --color-v2-faint, and the
    inks mix a little more of the text colour (--mix-ink) so orange text holds 4.5:1 on its tints. */
 html.ui-v2 {

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-// The new sidebar: Missions · Tasks · Brain · Inbox, then every desk in one list with its space tag
+// The sidebar: Missions · Tasks · Brain · Inbox, then every desk in one list with its space tag
 // and ⌘ number, one marker per row, desks folding open to their chat sessions.
 
 const fx = vi.hoisted(() => ({
@@ -49,7 +49,7 @@ vi.mock('@/lib/task-board', async (importOriginal) => ({
 }));
 vi.mock('@/hooks/useUnreadAnswers', () => ({ useUnreadAnswers: () => [] }));
 vi.mock('@/hooks/useAboutInfo', () => ({ useAboutInfo: () => ({ info: { version: '0.25.1', runMode: 'dev' }, failed: false }) }));
-vi.mock('@/components/v2/useReviewCounts', () => ({
+vi.mock('@/lib/useReviewCounts', () => ({
   useReviewCounts: () => ({ bySpace: new Map([['main', 2], ['eml', 1]]), total: 3, spaces: [] }),
 }));
 
@@ -57,12 +57,12 @@ import { MOD } from '@/components/top-bar/shortcuts';
 import { getTaskView } from '@/stores/useTaskViewStore';
 import { getTopView, setTopView } from '@/stores/useTopViewStore';
 
-import { V2Sidebar } from './V2Sidebar';
+import Sidebar from './Sidebar';
 
 const mod = MOD === '⌘' ? { metaKey: true } : { ctrlKey: true };
-const mount = () => render(
+const mount = (drawer?: { open: boolean; onClose: () => void }) => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <V2Sidebar onShowSettings={() => {}} />
+    <Sidebar onShowSettings={() => {}} drawer={drawer} />
   </QueryClientProvider>,
 );
 const panel = () => screen.getByRole('navigation', { name: 'Cockpit' });
@@ -90,7 +90,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-describe('the new sidebar', () => {
+describe('the sidebar', () => {
   it('lists Missions · Tasks · Brain · Inbox in that order, Brain and Inbox with their orange counts', () => {
     mount();
     const rows = within(panel()).getAllByRole('button').map((b) => b.textContent ?? '');
@@ -112,7 +112,7 @@ describe('the new sidebar', () => {
     expect(getTopView()).toBe('missions');
   });
 
-  it('lists every desk in one list with its space tag and ⌘ number, and a grey DEV label', () => {
+  it('lists every desk in one list with its space tag and ⌘ number, and the DEV label', () => {
     mount();
     const desks = within(panel()).getByRole('group', { name: 'Desks' });
     const names = within(desks).getAllByTitle(/double-click to rename/).map((b) => b.textContent);
@@ -176,5 +176,27 @@ describe('the new sidebar', () => {
     expect(within(dialog).getByRole('textbox', { name: 'What should it do?' })).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('textbox', { name: 'What should it do?' })).toBeNull();
+  });
+});
+
+describe('the sidebar on a phone', () => {
+  it('is a drawer with the same rows and a close button instead of the pin', () => {
+    mount({ open: true, onClose: () => {} });
+    const drawer = screen.getByRole('dialog', { name: 'Navigation' });
+    expect(within(drawer).getByRole('button', { name: 'Close navigation' })).toBeTruthy();
+    expect(within(drawer).queryByRole('button', { name: /Pin the sidebar|Sidebar pinned/ })).toBeNull();
+    const rows = within(panel()).getAllByRole('button').map((b) => b.textContent ?? '').filter((t) => /^(Missions|Tasks|Brain|Inbox)/.test(t));
+    expect(rows).toEqual(['Missions', 'Tasks', 'Brain3', 'Inbox4']);
+  });
+
+  it('closes after a pick', () => {
+    let closed = 0;
+    mount({ open: true, onClose: () => { closed++; } });
+    fireEvent.click(within(panel()).getByRole('button', { name: /^Inbox/ }));
+    expect(getTopView()).toBe('tasks');
+    const desks = within(panel()).getByRole('group', { name: 'Desks' });
+    fireEvent.click(within(desks).getAllByTitle(/double-click to rename/)[1]);
+    expect(fx.activated).toEqual(['d2']);
+    expect(closed).toBe(2);
   });
 });

@@ -58,11 +58,11 @@ import { cn } from '@/lib/utils';
 import { useDrawerSwipe } from '@/hooks/useDrawerSwipe';
 import { useSoftKeyboardOpen } from '@/hooks/useSoftKeyboardOpen';
 import { APP_HEIGHT_VAR, useVisibleViewportHeight } from '@/hooks/useVisibleViewportHeight';
-import { TasksCard } from '@/components/tasks-card/TasksCard';
-import { useTasksCard } from '@/stores/useTasksCardStore';
 import { OpenTaskToast } from '@/components/command-palette/OpenTaskToast';
 import { FileSlideOver } from '@/components/media/FileSlideOver';
-import { V2Shell } from '@/components/v2/V2Shell';
+import { BrainPageHeader } from '@/components/brain/BrainPageHeader';
+import { TasksPageHeader } from '@/components/task-board/TasksPageHeader';
+import { MissionsPage } from '@/components/missions/MissionsPage';
 
 export default function AppContent() {
   return (
@@ -311,40 +311,11 @@ function AppContentInner() {
     paneStore.openInPane({ surface: 'session', projectId: project.projectId });
   }, []);
 
-  // The tasks card: next to the sidebar or right of the desk, never on a phone. It belongs to a desk: the
-  // pages across spaces (Inbox, Now, Plan, Brain) go without it.
-  const tasksCard = useTasksCard();
-  const tasksCardPlace = !compact && tasksCard.shown && topView === 'desks' ? tasksCard.place : null;
+  // The tasks card is not shown any more (decision tasks-card-out-of-ui); its code goes in the cleanup at the end.
 
   // ── Sidebar derives its selection from the active pane.
   const activePaneCtx = usePaneContext(activePaneId, projects);
   useDocumentTitle(activePaneCtx.project?.displayName, unseenTotal);
-
-  // The redesigned shell on every window wider than a phone; a phone keeps the layout below.
-  if (!compact) {
-    return (
-      <V2Shell
-        keyboardOpen={keyboardOpen}
-        projects={projects}
-        projectsBySpace={projectsBySpace}
-        topView={topView}
-        desks={desks}
-        activeDeskId={activeDeskId}
-        mountedDeskIds={mountedDeskIds}
-        projectActions={projectActions}
-        showSettings={showSettings}
-        settingsInitialTab={settingsInitialTab}
-        setShowSettings={setShowSettings}
-        openSettings={openSettings}
-        activeProject={activePaneCtx.project}
-        onSidebarRefresh={handleSidebarRefresh}
-        onProjectDelete={handleProjectDelete}
-        onSessionStarted={refreshProjectsSilently}
-        onStartNewChat={handleNewSession}
-        onSessionSelect={handleSessionSelect}
-      />
-    );
-  }
 
   return (
     <div
@@ -359,17 +330,12 @@ function AppContentInner() {
           this wrapper — overflow-hidden here would clip it. The chrome layer
           lifts the overlay above the pane grid; the row stretches it to its
           height less the margins. */}
-      <div className={compact ? 'contents' : 'relative z-(--z-chrome) my-(--gap-shell) ml-(--gap-shell) flex-shrink-0 self-stretch'}>
+      <div className={compact ? 'contents' : 'relative z-(--z-chrome) flex-shrink-0 self-stretch'}>
         <Sidebar
           drawer={compact ? { open: drawerOpen, onClose: closeDrawer } : undefined}
           onShowSettings={(tab) => { setDrawerOpen(false); openSettings(tab); }}
         />
       </div>
-      {tasksCardPlace === 'left' && (
-        <div className="relative my-(--gap-shell) ml-(--gap-shell) flex-shrink-0 self-stretch">
-          <TasksCard projects={projectsBySpace} />
-        </div>
-      )}
 
       {/* The home indicator's inset is only needed at the screen's bottom edge. With the keyboard
           up the app already ends above it, but iOS keeps reporting the inset. */}
@@ -393,14 +359,25 @@ function AppContentInner() {
               active; the desks below stay mounted (hidden) so terminals
               keep running. */}
           {topView === 'brain' && (
-            <div className="absolute inset-0 flex min-h-0 min-w-0 flex-col">
-              <BrainDashboard />
+            <div className="absolute inset-0 flex min-h-0 min-w-0 flex-col bg-card">
+              {!compact && <BrainPageHeader />}
+              <div className="relative flex min-h-0 flex-1 flex-col">
+                <BrainDashboard />
+              </div>
             </div>
           )}
           {/* With no banner above, the task views start below the phone's floating buttons, as a pane does. */}
           {topView === 'tasks' && (
             <div className={cn('absolute inset-0 flex min-h-0 min-w-0 flex-col bg-background', compact && '[.peer:empty~*_&]:pt-[calc(env(safe-area-inset-top)+var(--pad-pane-compact-top))]')}>
-              <TaskBoard projects={projectsBySpace} projectActions={projectActions} />
+              {!compact && <TasksPageHeader />}
+              <div className="relative flex min-h-0 flex-1 flex-col">
+                <TaskBoard projects={projectsBySpace} projectActions={projectActions} />
+              </div>
+            </div>
+          )}
+          {topView === 'missions' && (
+            <div className="absolute inset-0 flex min-h-0 min-w-0 flex-col">
+              <MissionsPage />
             </div>
           )}
           {/* All visited desks stay mounted, stacked in the same box; only
@@ -438,11 +415,6 @@ function AppContentInner() {
             })}
         </div>
       </div>
-      {tasksCardPlace === 'right' && (
-        <div className="relative my-(--gap-shell) mr-(--gap-shell) flex-shrink-0 self-stretch">
-          <TasksCard projects={projectsBySpace} />
-        </div>
-      )}
       {/* Inside the row, not on the viewport: the drawer starts and ends
           where the sidebar does, under the header and any banner. */}
       <EngramDrawer projects={projects} />

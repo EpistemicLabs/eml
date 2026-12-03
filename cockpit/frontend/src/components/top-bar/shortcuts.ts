@@ -4,7 +4,6 @@ import { useSyncExternalStore } from 'react';
 
 import { detectMac } from '@/components/command-palette/paletteSearch';
 import type { DeskState } from '@/stores/usePaneStore';
-import { COMPACT_LAYOUT_QUERY } from '@/hooks/useCompactLayout';
 import { paneSpaceKey, type SpaceInfo } from '@/stores/useSpaceStore';
 
 export const IS_MAC = detectMac();
@@ -40,8 +39,7 @@ export const SHORTCUTS: Shortcut[] = [
 /** The keys of a shortcut as one hint string ("G I", "⌘ ."). */
 export const keysHint = (keys: string[]) => keys.filter((k) => k !== 'then').join(' ');
 
-/** Every desk of every space, left to right as the bar shows them: ⌘1–9 counts this order. */
-/** The order outside the phone layout: every desk of a known space, in one free order across spaces. */
+/** The sidebar's order, which ⌘1–9 and ⌘K count: every desk of a known space, in one free order across spaces. */
 export function flatDesks(desks: DeskState[], spaces: SpaceInfo[]): DeskState[] {
   if (spaces.length === 0) return desks;
   const known = new Set(spaces.map(paneSpaceKey));
@@ -49,11 +47,8 @@ export function flatDesks(desks: DeskState[], spaces: SpaceInfo[]): DeskState[] 
 }
 
 export function orderedDesks(desks: DeskState[], spaces: SpaceInfo[]): DeskState[] {
-  // Outside the phone layout desks are one free order across spaces (decision slice-1-build-choices).
-  const compact = typeof window.matchMedia === 'function' && window.matchMedia(COMPACT_LAYOUT_QUERY).matches;
-  if (!compact) return flatDesks(desks, spaces);
-  if (spaces.length === 0) return desks;
-  return spaces.flatMap((space) => desks.filter((desk) => desk.spaceId === paneSpaceKey(space)));
+  // Desks are one free order across spaces (decision slice-1-build-choices).
+  return flatDesks(desks, spaces);
 }
 
 // The shortcut sheet's open state: opened by ?, the palette and Settings.

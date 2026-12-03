@@ -1,65 +1,75 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { installedApp, MOD } from '@/components/top-bar/shortcuts';
 import { useSoftKeyboardOpen } from '@/hooks/useSoftKeyboardOpen';
 import { APP_HEIGHT_VAR } from '@/hooks/useVisibleViewportHeight';
 import { cn } from '@/lib/utils';
-import { NavFooter, NavHeader, NavRail, SearchTasks, SpacesNav, TaskNav } from '../nav/SidebarNav';
+import { DeskList, NavFooter, NavHeader, NavRail, NewTaskRow, PageNav, SearchTasks } from '../nav/SidebarNav';
+import { useDeskNav } from '../nav/useDeskNav';
 import type { SidebarDrawer, SidebarProps } from '../types';
 import { useSidebarState } from '../useSidebarState';
-import { SidebarErrorLine } from './subcomponents/SidebarChrome';
-import { SidebarNewSession } from './subcomponents/SidebarNewSession';
+import { NewTaskDialog } from './subcomponents/NewTaskDialog';
 
 const CLOSE_GRACE_MS = 200;
 
 /**
- * The cockpit's one navigation (decision cockpit-sidebar-replaces-top-bar): pinned open, or a rail
- * that opens over the panes while the pointer is on it; on a phone, a drawer the page opens.
+ * The cockpit's one navigation (decision cockpit-sidebar-replaces-top-bar; mockups SidebarV2 and
+ * SidebarV2Collapsed): pinned open, or a rail that opens over the panes while the pointer is on it;
+ * on a phone, a drawer the page opens, with the same rows made taller for touch.
  */
 export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { drawer?: SidebarDrawer }) {
   const controller = useSidebarState();
   const keyboardOpen = useSoftKeyboardOpen();
+  const desks = useDeskNav({ shortcuts: true });
+
+  // New task: its own window holding today's New session form (decision slice-1-build-choices).
+  const [newTask, setNewTask] = useState(false);
+  const openNewTask = () => { drawer?.onClose(); setNewTask(true); };
+  // ⌘/Ctrl N opens it where the cockpit runs as an installed app; a browser tab keeps the key.
+  const newTaskKey = installedApp() ? `${MOD}N` : null;
+  useEffect(() => {
+    if (!newTaskKey) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'n') return;
+      e.preventDefault();
+      setNewTask(true);
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [newTaskKey]);
 
   const [hovered, setHovered] = useState(false);
   const closeTimer = useRef<number | null>(null);
   const cancelClose = useCallback(() => {
-    if (closeTimer.current !== null) {
-      window.clearTimeout(closeTimer.current);
-      closeTimer.current = null;
-    }
+    if (closeTimer.current !== null) { window.clearTimeout(closeTimer.current); closeTimer.current = null; }
   }, []);
-  const openPanel = useCallback(() => {
-    cancelClose();
-    setHovered(true);
-  }, [cancelClose]);
+  const openPanel = useCallback(() => { cancelClose(); setHovered(true); }, [cancelClose]);
   const scheduleClose = useCallback(() => {
     cancelClose();
-    closeTimer.current = window.setTimeout(() => {
-      closeTimer.current = null;
-      setHovered(false);
-    }, CLOSE_GRACE_MS);
+    closeTimer.current = window.setTimeout(() => { closeTimer.current = null; setHovered(false); }, CLOSE_GRACE_MS);
   }, [cancelClose]);
   useEffect(() => cancelClose, [cancelClose]);
 
-  const isOpen = controller.isPinnedOpen || hovered;
-  const showSettings = onShowSettings;
+  const pinned = controller.isPinnedOpen;
+  const isOpen = pinned || hovered;
+  const onNavigate = drawer?.onClose;
 
   const panel = (
-    <>
+    <nav aria-label="Cockpit" className="flex h-full flex-col gap-px p-2.5 text-body text-foreground">
       <NavHeader
-        pinned={controller.isPinnedOpen}
+        pinned={pinned}
         onTogglePinned={drawer ? undefined : controller.togglePinnedOpen}
         onClose={drawer?.onClose}
-        onOpenAbout={() => showSettings('about')}
+        onOpenAbout={() => onShowSettings('about')}
       />
-      <SidebarNewSession onError={controller.reportError} />
-      <SearchTasks onNavigate={drawer?.onClose} />
-      <SidebarErrorLine error={controller.error} onDismiss={controller.dismissError} />
-      <div className="min-h-0 flex-1 overflow-y-auto pb-3">
-        <TaskNav onNavigate={drawer?.onClose} />
-        <SpacesNav onNavigate={drawer?.onClose} />
+      <NewTaskRow onNewTask={openNewTask} newTaskKey={newTaskKey} />
+      <SearchTasks onNavigate={onNavigate} />
+      <PageNav onNavigate={onNavigate} />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <DeskList desks={desks} onNavigate={onNavigate} />
       </div>
-      <NavFooter onShowSettings={showSettings} />
-    </>
+      <NavFooter onShowSettings={onShowSettings} />
+    </nav>
   );
 
   // Phone: no rail and no hover; the panel slides in over the page and a tap beside it closes it.
@@ -84,7 +94,9 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
           // Sized to the visible viewport like the app: a raised keyboard would cover its lower part.
           style={{ height: `var(${APP_HEIGHT_VAR}, 100dvh)` }}
           className={cn(
-            'fixed top-0 left-0 z-(--z-modal) flex w-(--size-sidebar-drawer) flex-col border-r border-border bg-background select-none',
+            'fixed top-0 left-0 z-(--z-modal) flex w-(--size-sidebar-drawer) flex-col border-r border-border bg-(--color-v2-sidebar) select-none',
+            // Rows tall enough to tap.
+            '[--size-v2-row:var(--target-comfortable)]',
             // Off screen its shadow would still fall on the page's left edge.
             drawer.open && 'shadow-modal',
             'pt-[env(safe-area-inset-top)] transition-transform duration-(--duration-fast) [-webkit-touch-callout:none]',
@@ -94,39 +106,33 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
         >
           {panel}
         </div>
+        <NewTaskDialog open={newTask} onClose={() => setNewTask(false)} />
       </>
     );
   }
 
   return (
     <>
-      <div className={cn('relative h-full', controller.isPinnedOpen ? 'w-(--size-sidebar)' : 'w-(--size-sidebar-rail)')}>
+      <div className={cn('relative h-full flex-shrink-0', pinned ? 'w-(--size-v2-sidebar)' : 'w-(--size-v2-rail)')}>
         <div
+          data-sidebar
           onMouseEnter={openPanel}
           onMouseLeave={scheduleClose}
           className={cn(
-            'absolute top-0 left-0 z-(--z-modal) h-full overflow-hidden rounded-xl transition-[width] duration-(--duration-fast)',
-            isOpen ? 'glass-thick w-(--size-sidebar)' : 'glass w-(--size-sidebar-rail)',
+            'absolute top-0 left-0 z-(--z-modal) h-full overflow-hidden border-r border-border bg-(--color-v2-sidebar) transition-[width] duration-(--duration-fast)',
+            isOpen ? 'w-(--size-v2-sidebar)' : 'w-(--size-v2-rail)',
+            isOpen && !pinned && 'shadow-overlay',
           )}
         >
-          <div
-            className={cn(
-              'absolute top-0 left-0 h-full w-(--size-sidebar-rail) transition-opacity duration-(--duration-fast)',
-              isOpen ? 'pointer-events-none opacity-0' : 'opacity-100',
-            )}
-          >
-            <NavRail onOpen={openPanel} onShowSettings={showSettings} />
+          <div className={cn('absolute top-0 left-0 h-full w-(--size-v2-rail) transition-opacity duration-(--duration-fast)', isOpen ? 'pointer-events-none opacity-0' : 'opacity-100')} aria-hidden={isOpen} inert={isOpen}>
+            <NavRail desks={desks} onOpen={openPanel} onNewTask={() => setNewTask(true)} onShowSettings={onShowSettings} />
           </div>
-          <div
-            className={cn(
-              'absolute top-0 left-0 flex h-full w-(--size-sidebar) flex-col select-none transition-[opacity,visibility] duration-(--duration-fast)',
-              isOpen ? 'opacity-100' : 'pointer-events-none invisible opacity-0',
-            )}
-          >
+          <div className={cn('absolute top-0 left-0 flex h-full w-(--size-v2-sidebar) flex-col select-none transition-[opacity,visibility] duration-(--duration-fast)', isOpen ? 'opacity-100' : 'pointer-events-none invisible opacity-0')} aria-hidden={!isOpen} inert={!isOpen}>
             {panel}
           </div>
         </div>
       </div>
+      <NewTaskDialog open={newTask} onClose={() => setNewTask(false)} />
     </>
   );
 }

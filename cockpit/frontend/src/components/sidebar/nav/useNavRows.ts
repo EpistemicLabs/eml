@@ -1,4 +1,4 @@
-// The four pages in the new sidebar, in the agreed order Missions · Tasks · Brain · Inbox (decision
+// The four pages in the sidebar, in the agreed order Missions · Tasks · Brain · Inbox (decision
 // navigation-with-missions), with their markers: Brain counts what is due for review in all spaces,
 // Inbox what waits for you (a grey dot for unread answers when nothing waits). Missions and Tasks
 // carry none (decision sidebar-one-marker-per-row).
@@ -11,11 +11,12 @@ import { unreadLabel } from '@/components/task-board/parts';
 import { useTaskView } from '@/stores/useTaskViewStore';
 import { setTopView, useTopView } from '@/stores/useTopViewStore';
 
-import { type Marker, navMarker } from '../markers';
-import { openInbox, openTasks } from '../pages/taskPages';
-import { useReviewCounts } from '../useReviewCounts';
+import { openInbox, openTasks } from '@/components/top-bar/taskPages';
+import { useReviewCounts } from '@/lib/useReviewCounts';
 
-export interface V2NavItem {
+import { type Marker, navMarker } from '../markers';
+
+export interface NavRow {
   key: 'missions' | 'tasks' | 'brain' | 'inbox';
   label: string;
   icon: typeof Inbox;
@@ -27,7 +28,7 @@ export interface V2NavItem {
   onSelect: () => void;
 }
 
-export function useV2Nav(): V2NavItem[] {
+export function useNavRows(): NavRow[] {
   const topView = useTopView();
   const { view } = useTaskView();
   const inbox = useTaskBoard().data?.counts?.inbox ?? 0;

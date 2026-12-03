@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 
-// Outside the phone layout the cockpit is light only: a stored dark choice is kept but not applied.
+// The cockpit is light only for now: a stored dark choice is kept but not applied, on a phone too.
 
 let compact = false;
 beforeEach(() => {
@@ -31,17 +31,18 @@ async function mount() {
 }
 
 describe('the light-only theme', () => {
-  it('stays light outside the phone layout, and keeps the stored choice', async () => {
+  it('stays light, and keeps the stored choice', async () => {
     localStorage.setItem('themeMode', 'dark');
     expect(await mount()).toBe('dark:light');
     expect(document.documentElement.classList.contains('dark')).toBe(false);
     expect(localStorage.getItem('themeMode')).toBe('dark');
   });
 
-  it('applies dark on a phone-sized window, which keeps the old UI', async () => {
+  it('stays light on a phone-sized window too, with the redesign\'s tokens', async () => {
     localStorage.setItem('themeMode', 'dark');
     compact = true;
-    expect(await mount()).toBe('dark:dark');
-    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(await mount()).toBe('dark:light');
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    expect(document.documentElement.classList.contains('ui-v2')).toBe(true);
   });
 });

@@ -15,26 +15,26 @@ vi.mock('@/lib/brain-nav', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   reset: () => { fx.resets++; },
 }));
-vi.mock('@/components/v2/useReviewCounts', () => ({
+vi.mock('@/lib/useReviewCounts', () => ({
   useReviewCounts: () => ({
     bySpace: new Map([['main', 3], ['eml', 0]]),
     total: 3,
     spaces: [{ id: 'main', name: 'Wildfang', main: true }, { id: 'eml', name: 'Private', main: false }],
   }),
 }));
-vi.mock('@/components/brain/BrainDashboard', () => ({ default: () => <div>dashboard</div> }));
-vi.mock('@/components/task-board/TaskBoard', () => ({ TaskBoard: () => <div>board</div> }));
 
 import { getTaskView, setTaskView } from '@/stores/useTaskViewStore';
 
-import { V2BrainPage, V2MissionsPage, V2TasksPage } from './V2Pages';
+import { BrainPageHeader } from '@/components/brain/BrainPageHeader';
+import { MissionsPage } from '@/components/missions/MissionsPage';
+import { TasksPageHeader } from '@/components/task-board/TasksPageHeader';
 
 beforeEach(() => { fx.activated = []; fx.resets = 0; try { localStorage.clear(); } catch { /* none */ } });
 afterEach(() => cleanup());
 
 describe('the Brain page', () => {
   it('has a tab per space, each with its own review count', () => {
-    render(<V2BrainPage />);
+    render(<BrainPageHeader />);
     const tabs = within(screen.getByRole('tablist', { name: 'Space' })).getAllByRole('tab');
     expect(tabs.map((t) => t.textContent)).toEqual(['Wildfang3', 'Private']);
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
@@ -42,7 +42,7 @@ describe('the Brain page', () => {
   });
 
   it('opens another space\'s brain from its tab, and goes back to the dashboard on its own', () => {
-    render(<V2BrainPage />);
+    render(<BrainPageHeader />);
     fireEvent.click(screen.getByRole('tab', { name: 'Private' }));
     expect(fx.activated).toEqual(['eml']);
     fireEvent.click(screen.getByRole('tab', { name: /Wildfang/ }));
@@ -53,7 +53,7 @@ describe('the Brain page', () => {
 describe('the Tasks page', () => {
   it('switches between Now and Plan', () => {
     setTaskView('now');
-    render(<V2TasksPage projects={{}} projectActions={{} as never} />);
+    render(<TasksPageHeader />);
     expect(screen.getByRole('heading', { name: 'Tasks' })).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Plan' }));
     expect(getTaskView()).toBe('plan');
@@ -62,7 +62,7 @@ describe('the Tasks page', () => {
 
   it('is the Inbox page while the board shows the Inbox', () => {
     setTaskView('inbox');
-    render(<V2TasksPage projects={{}} projectActions={{} as never} />);
+    render(<TasksPageHeader />);
     expect(screen.getByRole('heading', { name: 'Inbox' })).toBeTruthy();
     expect(screen.queryByRole('tablist')).toBeNull();
   });
@@ -70,7 +70,7 @@ describe('the Tasks page', () => {
 
 describe('the Missions page', () => {
   it('is empty until missions have content', () => {
-    render(<V2MissionsPage />);
+    render(<MissionsPage />);
     expect(screen.getByRole('heading', { name: 'Missions' })).toBeTruthy();
   });
 });
