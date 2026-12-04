@@ -208,8 +208,9 @@ export interface DeskState {
 
 interface PaneStoreSnapshot {
   desks: DeskState[];
+  /** The desk shown, always one of the active space; '' when that space has no desk open. */
   activeDeskId: string;
-  /** The space of the active desk — the space the cockpit shows (null = main). */
+  /** The space the cockpit shows (null = main). It stands on its own: a space may have no desk. */
   activeSpaceId: string | null;
 }
 
@@ -400,7 +401,14 @@ const loadPersisted = (): PaneStoreSnapshot | null => {
     const desks = rawDesks
       .map(s => parseDesk(s))
       .filter((s): s is DeskState => s !== null);
+    const rawSpace = obj.activeSpaceId;
+    const storedSpace = typeof rawSpace === 'string' && rawSpace ? rawSpace : null;
+    // Every desk closed (the user may close the last one): the layout stays empty, in the space it was in.
+    // Desks that were stored but none of which parses are a broken layout: back to the default.
+    if (rawDesks.length === 0) return { desks: [], activeDeskId: '', activeSpaceId: storedSpace };
     if (desks.length === 0) return null;
+    // A space whose desks were all closed is stored with no active desk.
+    if (rawActive === '') return { desks, activeDeskId: '', activeSpaceId: storedSpace };
     const wanted = typeof rawActive === 'string' ? rawActive : '';
     const activeDesk = desks.find(s => s.id === wanted) ?? desks[0];
     return { desks, activeDeskId: activeDesk.id, activeSpaceId: activeDesk.spaceId };
@@ -411,11 +419,7 @@ const loadPersisted = (): PaneStoreSnapshot | null => {
 
 const persist = (snap: PaneStoreSnapshot): void => {
   try {
-    if (snap.desks.length === 0) {
-      // Don't persist a corrupt empty layout; let next load fall back to default.
-      localStorage.removeItem(STORAGE_KEY);
-      return;
-    }
+    // An empty layout is stored too: the user closed every desk, and a reload keeps it so.
     localStorage.setItem(STORAGE_KEY, JSON.stringify(snap));
   } catch {
     // Storage unavailable / quota exceeded — non-fatal.
@@ -513,10 +517,22 @@ export function getDesks(): DeskState[] {
   return snapshot.desks;
 }
 
-export function getActiveDesk(): DeskState {
-  return snapshot.desks.find(s => s.id === snapshot.activeDeskId)
-    ?? snapshot.desks.find(s => s.spaceId === snapshot.activeSpaceId)
-    ?? snapshot.desks[0];
+/** The desk shown; undefined when the active space has no desk open (every desk of it closed). */
+export function getActiveDesk(): DeskState | undefined {
+  return snapshot.desks.find(s => s.id === snapshot.activeDeskId);
+}
+
+/**
+ * The desk shown, made when the active space has none: for what needs a desk to land on (a pane
+ * opened, a session started). A space without desks gets its "Desk 1" only then.
+ */
+export function ensureActiveDesk(): DeskState {
+  const active = getActiveDesk();
+  if (active) return active;
+  const spaceId = snapshot.activeSpaceId;
+  const desk = createDeskWithPane(uniqueSlug('desk-1'), `Desk ${getSpaceDesks(spaceId).length + 1}`, null, spaceId);
+  setSnapshot({ ...snapshot, desks: [...snapshot.desks, desk], activeDeskId: desk.id });
+  return desk;
 }
 
 export function getActiveSpaceId(): string | null {
@@ -534,30 +550,20 @@ export function getDeskOfPane(paneId: string): DeskState | undefined {
 }
 
 /**
- * Show a space: its last active desk, else its first, else a fresh "Desk 1"
- * made for it. Desks of other spaces stay mounted, just hidden.
+ * Show a space: its last active desk, else its first. A space without desks is shown with no desk
+ * (the desk area offers a new one); no desk is made for it here (ensureActiveDesk makes one when
+ * something needs it). Desks of other spaces stay mounted, just hidden.
  */
 export function activateSpace(spaceId: string | null): void {
-  if (snapshot.activeSpaceId === spaceId && getActiveDesk().spaceId === spaceId) return;
-  const existing = lastActiveDesk.get(spaceId) ?? getSpaceDesks(spaceId)[0];
-  if (existing) {
-    setSnapshot({ ...snapshot, activeDeskId: existing.id, activeSpaceId: spaceId });
-    return;
-  }
-  const desk = createDeskWithPane(uniqueSlug('desk-1'), 'Desk 1', null, spaceId);
-  setSnapshot({ ...snapshot, desks: [...snapshot.desks, desk], activeDeskId: desk.id, activeSpaceId: spaceId });
+  const active = getActiveDesk();
+  if (snapshot.activeSpaceId === spaceId && (active ? active.spaceId === spaceId : getSpaceDesks(spaceId).length === 0)) return;
+  const remembered = lastActiveDesk.get(spaceId);
+  const existing = (remembered && snapshot.desks.find(s => s.id === remembered.id)) ?? getSpaceDesks(spaceId)[0];
+  setSnapshot({ ...snapshot, activeDeskId: existing?.id ?? '', activeSpaceId: spaceId });
 }
 
-/**
- * Show a space's data without making a desk for it (the Inbox and Tasks opening a task of another space): its
- * last active desk when it has one, as activateSpace does; with none, only the active space changes and the desk
- * shown stays. A desk is made later, when the user goes to the space's desks.
- */
-export function showSpace(spaceId: string | null): void {
-  if (lastActiveDesk.get(spaceId) ?? getSpaceDesks(spaceId)[0]) { activateSpace(spaceId); return; }
-  if (snapshot.activeSpaceId === spaceId) return;
-  setSnapshot({ ...snapshot, activeSpaceId: spaceId });
-}
+/** Show a space's data (the Inbox and Tasks opening a task of another space); the same as activateSpace. */
+export const showSpace = activateSpace;
 
 // Per space, the desk that was active when the user left it (not persisted:
 // after a reload the first desk of a space is as good as any). Seeded with the
@@ -568,8 +574,9 @@ const lastActiveDesk = new Map<string | null, DeskState>();
   if (loadedActive) lastActiveDesk.set(loadedActive.spaceId, loadedActive);
 }
 
+/** The shown desk's id; '' when the active space has no desk open. */
 export function getActiveDeskId(): string {
-  return getActiveDesk().id;
+  return getActiveDesk()?.id ?? '';
 }
 
 export function createDesk(opts: {
@@ -622,18 +629,20 @@ export function renameDesk(id: string, name: string): void {
   setSnapshot({ ...snapshot, desks });
 }
 
+/**
+ * Close a desk, the last one of its space too. Closing the desk shown moves to its neighbour in the
+ * same space; with none left the space stays shown, with no desk.
+ */
 export function removeDesk(id: string): void {
   const desk = snapshot.desks.find(s => s.id === id);
   if (!desk) return;
-  // A space keeps at least one desk.
   const siblings = getSpaceDesks(desk.spaceId);
-  if (siblings.length <= 1) return;
   const idx = siblings.findIndex(s => s.id === id);
   const desks = snapshot.desks.filter(s => s.id !== id);
   let activeDeskId = snapshot.activeDeskId;
   if (activeDeskId === id) {
     const remaining = siblings.filter(s => s.id !== id);
-    activeDeskId = remaining[Math.max(0, idx - 1)]?.id ?? remaining[0].id;
+    activeDeskId = remaining[Math.max(0, idx - 1)]?.id ?? remaining[0]?.id ?? '';
   }
   lastActiveDesk.delete(desk.spaceId);
   setSnapshot({ ...snapshot, desks, activeDeskId });
@@ -684,7 +693,7 @@ export function activateDesk(id: string): void {
 // ── Imperative API: panes ────────────────────────────────────────────
 export function getActivePane(): PaneState | undefined {
   const desk = getActiveDesk();
-  return desk.panes.find(p => p.id === desk.activePaneId);
+  return desk?.panes.find(p => p.id === desk.activePaneId);
 }
 
 export function getPane(id: string): PaneState | undefined {
@@ -696,8 +705,9 @@ export function getPanes(): PaneState[] {
   return snapshot.desks.flatMap(s => s.panes);
 }
 
+/** The shown desk's active pane; '' when no desk is shown. */
 export function getActivePaneId(): string {
-  return getActiveDesk().activePaneId;
+  return getActiveDesk()?.activePaneId ?? '';
 }
 
 /** Add a pane to a specific desk (no focus change to the desk). */
@@ -705,7 +715,7 @@ export function addPaneToDesk(
   deskId: string,
   init: Partial<Omit<PaneState, 'id'>> = {},
 ): string {
-  const desk = snapshot.desks.find(s => s.id === deskId) ?? getActiveDesk();
+  const desk = snapshot.desks.find(s => s.id === deskId) ?? ensureActiveDesk();
   const newPane: PaneState = {
     ...createPane(init.paneView ?? 'chat'),
     ...init,
@@ -1135,7 +1145,7 @@ export function openInPane(target: OpenTarget): string {
     setSnapshot({ ...snapshot, desks });
     return active.id;
   }
-  return addPaneNextTo(getActiveDesk().activePaneId, {
+  return addPaneNextTo(ensureActiveDesk().activePaneId, {
     ...fields,
     ...(target.surface === 'session' ? {} : { sessionId: null }),
   });
@@ -1192,8 +1202,8 @@ export function useDesks(): DeskState[] {
   return useSyncExternalStore(subscribe, getDesks);
 }
 
-/** Subscribe to the active desk (its panes + active pane id). */
-export function useActiveDesk(): DeskState {
+/** Subscribe to the active desk (its panes + active pane id); undefined when no desk is shown. */
+export function useActiveDesk(): DeskState | undefined {
   return useSyncExternalStore(subscribe, getActiveDesk);
 }
 
@@ -1230,7 +1240,7 @@ export function useActivePaneId(): string {
  * arrives — loading its project can auto-select it into that pane.
  */
 export function findEmptyDeskPane(): string | null {
-  const desk = snapshot.desks.find(s => s.id === snapshot.activeDeskId) ?? snapshot.desks[0];
+  const desk = getActiveDesk();
   const only = desk?.panes.length === 1 ? desk.panes[0] : null;
   return only && isEmptyPane(only) ? only.id : null;
 }
@@ -1292,14 +1302,16 @@ export function addWorkerPane(opts: {
   let desk =
     snapshot.desks.find(s => s.id === opts.deskId) ??
     live(from?.desk) ??
-    (opts.spaceId !== undefined && getActiveDesk().spaceId !== opts.spaceId
+    (opts.spaceId !== undefined && getActiveDesk()?.spaceId !== opts.spaceId
       ? (live(lastActiveDesk.get(opts.spaceId)) ?? getSpaceDesks(opts.spaceId)[0])
-      : undefined);
-  if (!desk && !replaced && opts.spaceId !== undefined && getActiveDesk().spaceId !== opts.spaceId) {
-    desk = { ...createDeskWithPane(uniqueSlug('desk-1'), 'Desk 1', null, opts.spaceId), panes: [], activePaneId: newPane.id };
+      : undefined) ??
+    getActiveDesk();
+  // No desk for it (its space has none, or the active space has none open): one is made, the worker its only pane.
+  if (!desk && !replaced) {
+    const spaceId = opts.spaceId !== undefined ? opts.spaceId : snapshot.activeSpaceId;
+    desk = { ...createDeskWithPane(uniqueSlug('desk-1'), `Desk ${getSpaceDesks(spaceId).length + 1}`, null, spaceId), panes: [], activePaneId: newPane.id };
     desks = [...snapshot.desks, desk];
   }
-  desk ??= getActiveDesk();
   if (replaced) {
     setSnapshot({
       ...snapshot,
@@ -1310,10 +1322,12 @@ export function addWorkerPane(opts: {
     setTopView('desks');
     return newPane.id;
   }
-  const target = desk;
+  const target = desk!; // made above when missing; only a replaced desk returns earlier
   const idx = from && from.desk.id === target.id ? target.panes.findIndex(p => p.id === from.pane.id) : target.panes.length - 1;
   const panes = [...target.panes.slice(0, idx + 1), newPane, ...target.panes.slice(idx + 1)];
-  setSnapshot({ ...snapshot, desks: desks.map(s => (s.id === target.id ? { ...s, panes } : s)) });
+  // A desk made in the space shown while it had none is shown: there was nothing on screen to keep.
+  const show = !snapshot.activeDeskId && target.spaceId === snapshot.activeSpaceId;
+  setSnapshot({ ...snapshot, desks: desks.map(s => (s.id === target.id ? { ...s, panes } : s)), ...(show ? { activeDeskId: target.id } : {}) });
   return newPane.id;
 }
 

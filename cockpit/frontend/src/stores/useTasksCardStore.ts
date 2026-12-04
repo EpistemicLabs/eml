@@ -28,7 +28,8 @@ function set(next: ReadonlySet<string>): void {
 }
 
 export function setTasksCardShown(deskId: string, on: boolean): void {
-  if (shown.has(deskId) === on) return;
+  // '' is no desk (the space shown has none open): nothing to switch.
+  if (!deskId || shown.has(deskId) === on) return;
   const next = new Set(shown);
   if (on) next.add(deskId); else next.delete(deskId);
   set(next);

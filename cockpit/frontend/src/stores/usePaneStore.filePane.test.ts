@@ -24,7 +24,7 @@ describe('a file pane', () => {
   });
 
   it('opens next to a busy pane, holds no session and survives a reload', async () => {
-    const first = store.getActiveDesk().panes[0].id;
+    const first = store.getActiveDesk()!.panes[0].id;
     store.updatePane(first, { projectId: 'p' });
     const id = store.openInPane({ surface: 'file', projectId: 'p', filePath: '/w/out/a.csv' });
     expect(id).not.toBe(first);
@@ -35,7 +35,7 @@ describe('a file pane', () => {
   });
 
   it('takes an empty pane, dropping the session id it was minted with', () => {
-    const empty = store.getActiveDesk().panes[0];
+    const empty = store.getActiveDesk()!.panes[0];
     expect(empty.sessionId).toBeTruthy();
     const id = store.openInPane({ surface: 'file', projectId: null, filePath: '/w/b.pdf' });
     expect(id).toBe(empty.id);
@@ -43,11 +43,11 @@ describe('a file pane', () => {
   });
 
   it('is found again instead of opened twice', () => {
-    store.updatePane(store.getActiveDesk().panes[0].id, { projectId: 'p' });
+    store.updatePane(store.getActiveDesk()!.panes[0].id, { projectId: 'p' });
     const id = store.openInPane({ surface: 'file', projectId: 'p', filePath: '/w/c.md' });
-    store.activatePane(store.getActiveDesk().panes[0].id);
+    store.activatePane(store.getActiveDesk()!.panes[0].id);
     expect(store.openInPane({ surface: 'file', projectId: 'p', filePath: '/w/c.md' })).toBe(id);
-    expect(store.getActiveDesk().panes).toHaveLength(2);
+    expect(store.getActiveDesk()!.panes).toHaveLength(2);
   });
 
   it('drops a stored file path that is not absolute', async () => {

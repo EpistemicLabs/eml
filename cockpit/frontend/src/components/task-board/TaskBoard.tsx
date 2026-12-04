@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils';
 import { nextRuns, type WorkingRow, workingNow } from '@/lib/working-now';
 import { Sheet } from '@/shared/view/ui/Sheet';
 import { Toast, type ToastMessage } from '@/shared/view/ui/Toast';
-import { addPaneToDesk, addWorkerPane, ensureDeskBySlug, getActiveDesk, getActiveSpaceId, removePane, showSpace, useDesks } from '@/stores/usePaneStore';
+import { addPaneToDesk, addWorkerPane, ensureActiveDesk, ensureDeskBySlug, getActiveSpaceId, removePane, showSpace, useDesks } from '@/stores/usePaneStore';
 import { paneSpaceKey, useSpaces } from '@/stores/useSpaceStore';
 import { getTaskBoardPage, openItemIn, type OpenItem, setDonePanel, setFold, setInboxPick, setOpenItem, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 import { setTaskFilter, useTaskFilter } from '@/stores/useTaskFilterStore';
@@ -414,7 +414,8 @@ export function TaskBoard() {
   const deskActions = {
     nameOf: (id: string) => desks.find((d) => d.panes.some((p) => p.sessionId === id))?.name ?? null,
     open: (session: AllSession) => {
-      const desk = getActiveDesk();
+      // The desk shown; one is made when its space has none open.
+      const desk = ensureActiveDesk();
       const pane = addPaneToDesk(desk.id, { sessionId: session.id, projectId: session.__projectId ?? null, paneView: 'chat' });
       say(`The chat is on desk ${desk.name} too.`, { label: 'Undo', run: () => removePane(pane) });
     },

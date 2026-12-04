@@ -24,7 +24,7 @@ describe('a desk\'s main pane', () => {
     await load();
   });
 
-  const desk = () => store.getActiveDesk();
+  const desk = () => store.getActiveDesk()!;
   const ids = () => desk().panes.map((pane) => pane.id);
   const threePanes = () => {
     const first = ids()[0];

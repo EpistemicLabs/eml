@@ -56,7 +56,6 @@ export function useDeskNav({ shortcuts = false }: { shortcuts?: boolean } = {}) 
   // Only desks of a space the cockpit knows, in the order ⌘K numbers them (flatDesks).
   const desks = useMemo(() => flatDesks(allDesks, spaces), [allDesks, spaces]);
   const spaceOf = (desk: DeskState): SpaceInfo | undefined => spaces.find((space) => paneSpaceKey(space) === desk.spaceId);
-  const siblingsOf = (desk: DeskState): number => allDesks.filter((d) => d.spaceId === desk.spaceId).length;
 
   // Only chat sessions sit under a desk (decision slice-1-build-choices).
   const sessionsOf = (desk: DeskState): DeskSession[] => desk.panes
@@ -146,8 +145,8 @@ export function useDeskNav({ shortcuts = false }: { shortcuts?: boolean } = {}) 
     const id = paneStore.createDesk({ name: `Desk ${count + 1}`, spaceId: key });
     startEditing(id, '');
   };
-  const closeDesk = (desk: DeskState, siblings: number) => {
-    if (siblings <= 1) return;
+  /** Close a desk, the last one of its space too: the space then shows no desk until one is made. */
+  const closeDesk = (desk: DeskState) => {
     if (desk.panes.some((p) => p.sessionId) && !window.confirm(`Close the "${desk.name}" desk and its terminals?`)) return;
     setEditingId(null);
     paneStore.removeDesk(desk.id);
@@ -198,7 +197,7 @@ export function useDeskNav({ shortcuts = false }: { shortcuts?: boolean } = {}) 
   });
 
   return {
-    desks, spaces, topView, spaceOf, siblingsOf, sessionsOf, markerOf,
+    desks, spaces, topView, spaceOf, sessionsOf, markerOf,
     isOpen, toggleOpen, openDesk, isOpenDesk, openSession, createDesk, closeDesk,
     editingId, startEditing, renameInputProps,
     dropTarget, paneDropId, deskDragProps,

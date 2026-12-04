@@ -11,7 +11,7 @@ import { durationMs } from '@/lib/time';
 import type { TaskLocation } from '@/lib/open-task';
 import type { ToastMessage } from '@/shared/view/ui/Toast';
 import {
-  activateDesk, activatePane, activateSpace, ensureDeskBySlug, getActiveDeskId, getActivePaneId,
+  activateDesk, activatePane, activateSpace, ensureActiveDesk, ensureDeskBySlug, getActiveDeskId, getActivePaneId,
   getActiveSpaceId, openInPane, removeDesk, removePane, getDesks,
 } from '@/stores/usePaneStore';
 
@@ -70,8 +70,9 @@ export async function openTask(task: BoardTask, where: TaskLocation, opts: { new
   // Everything else adds a pane: on this desk, the task's space's desk, or a new desk named after the task.
   if (where.otherSpace) activateSpace(where.otherSpace.key);
   const existingDesks = new Set(getDesks().map((d) => d.id));
-  const deskId = opts.newDesk ? ensureDeskBySlug(`task-${task.title}`, { name: title }) : getActiveDeskId();
-  const madeDesk = opts.newDesk && !existingDesks.has(deskId);
+  // The desk shown; a space with none open gets one here, and a failed start takes it away again.
+  const deskId = opts.newDesk ? ensureDeskBySlug(`task-${task.title}`, { name: title }) : ensureActiveDesk().id;
+  const madeDesk = !existingDesks.has(deskId);
   if (opts.newDesk) activateDesk(deskId);
   const dropDesk = () => { if (madeDesk) removeDesk(deskId); };
 
