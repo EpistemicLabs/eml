@@ -1,10 +1,12 @@
 #!/usr/bin/env node
-// CI: a stand-in for the EML account service's release routes, for the install
-// tests. It serves the release assets of one folder to the account login
-// `emla_test` only:
+// CI: a stand-in for the EML account service's sign-in and release routes, for
+// the install tests. It serves the release assets of one folder to the account
+// login `emla_test` only:
 //
 //   node scripts/fake-account-service.mjs <assets dir> <port>
 //
+//   POST /v1/signin {email}                202 for any email
+//   POST /v1/signin/verify {email, code}   {session: emla_test} for the code 123456, else 401
 //   GET /v1/releases[?channel=…]           the one release the folder holds; 401 without the login
 //   GET /v1/releases/<tag>/assets/<name>   302 to the file on another host name (localhost instead
 //                                          of 127.0.0.1), like the real service's redirect to GitHub
@@ -20,6 +22,7 @@ if (!dir || !port) {
   process.exit(2)
 }
 const LOGIN = 'emla_test'
+const CODE = '123456'
 
 const names = readdirSync(dir)
 const cockpit = names.find(n => /^eml-cockpit-.+\.tgz$/.test(n))
@@ -43,6 +46,18 @@ createServer((req, res) => {
     if (!names.includes(name)) return send(404, { error: 'not_found' })
     res.writeHead(200, { 'content-type': 'application/octet-stream' })
     return res.end(readFileSync(join(dir, name)))
+  }
+  if (req.method === 'POST' && pathname === '/v1/signin') return send(202, {})
+  if (req.method === 'POST' && pathname === '/v1/signin/verify') {
+    let body = ''
+    req.on('data', chunk => { body += chunk })
+    req.on('end', () => {
+      let code
+      try { code = JSON.parse(body).code } catch { /* not JSON */ }
+      if (code === CODE) send(200, { session: LOGIN })
+      else send(401, { error: 'code_invalid' })
+    })
+    return
   }
   if (req.headers.authorization !== `Bearer ${LOGIN}`) return send(401, { error: 'unauthorized' })
   if (pathname === '/v1/releases') return send(200, { releases: [release] })

@@ -79,10 +79,13 @@ try {
     if (Test-Path (Join-Path $homeDir 'app\current')) { throw 'a refused login left a version behind' }
 
     $env:EML_ACCOUNT_SESSION = 'emla_test'
+    $env:EML_CHANNEL = 'alpha'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\install.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'install.ps1 through the account service failed' }
     $account = Get-Content -LiteralPath (Join-Path $homeDir 'account') -Raw | ConvertFrom-Json
     if ($account.session -ne 'emla_test' -or $account.url -ne $env:EML_ACCOUNT_URL) { throw 'the account file does not hold the login and the service' }
+    $update = Get-Content -LiteralPath (Join-Path $homeDir 'app\update.json') -Raw | ConvertFrom-Json
+    if ($update.channel -ne 'alpha') { throw 'the alpha install did not keep the alpha update channel' }
     $status = & $node $entry service status | Out-String
     if ($status -notmatch 'port 4399: responds') { throw 'the cockpit installed through the account service does not respond' }
     & $node $entry service uninstall
