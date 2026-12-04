@@ -197,8 +197,8 @@ describe('the task board', () => {
     expect(within(list).getByText('Acme cancellation rescue').closest('button')?.getAttribute('aria-current')).toBe('true');
     // No glyph before a row: the state's glyph sits only on the grey section band.
     for (const r of list.querySelectorAll('button[data-task]')) expect(r.querySelector('svg')).toBeNull();
-    // The question is the Waiting on line; with no session on it in this fixture, the panel says how to answer.
-    expect(within(panel).getByText('Waiting on')).toBeTruthy();
+    // The question is the red activity box; with no session on it in this fixture, the panel says how to answer.
+    expect(within(within(panel).getByRole('region', { name: 'Activity' })).getByText('Waiting for your answer')).toBeTruthy();
     expect(within(panel).getByRole('textbox', { name: 'Answer Atlas…' })).toBeTruthy();
     // The task's header: its mission; the chat's: who it is with.
     expect(within(panel).getByRole('navigation', { name: 'Mission' }).textContent).toContain('Acme');

@@ -10,7 +10,10 @@ import { DAY_MS } from '@/lib/time';
 // The journal shows or hides with its engram's load; that is what moved the Related block's copies in.
 const live = vi.hoisted(() => ({ engram: undefined as unknown }));
 vi.mock('@/lib/queries', () => ({ useEngram: () => ({ data: live.engram }) }));
-vi.mock('@/components/task-sections', () => ({ TaskJournal: () => <div>journal</div> }));
+vi.mock('@/components/task-sections', () => ({
+  TaskJournal: () => <div>journal</div>, TaskStageCard: () => null, TaskHubBlocks: () => null,
+  useTaskHub: () => ({ parentId: null, children: [], decisions: [], notes: [], rest: [] }),
+}));
 vi.mock('@/components/ui/session-chat', () => ({ SessionChat: ({ composer }: { composer?: React.ReactNode }) => <div data-testid="session-chat">{composer}</div> }));
 
 import { TaskPanel } from './TaskPanel';
@@ -35,7 +38,7 @@ const acts = { onBar: async () => {}, onTell: async () => true, onTake: () => {}
 afterEach(() => { cleanup(); live.engram = undefined; });
 
 describe('the task panel', () => {
-  it('shows the Related block once while the journal and the question box come and go', () => {
+  it('shows the task tree once while the journal and the question box come and go', () => {
     const panel = (t: BoardTask) => (
       <MemoryRouter><QueryClientProvider client={client}>
         <TaskPanel {...acts} task={t} board={board(t)} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
@@ -46,8 +49,8 @@ describe('the task panel', () => {
       live.engram = i % 2 === 0 ? { id: 'parent' } : undefined;
       const t = i % 3 === 0 ? { ...parent, group: 'asked' as const, waitingOn: { who: 'lara', kind: 'question' as const, why: 'Go?' } } : { ...parent };
       rerender(panel(t));
-      expect(screen.getAllByRole('heading', { name: 'Related' })).toHaveLength(1);
-      expect(screen.getAllByRole('tree', { name: 'Related tasks' })).toHaveLength(1);
+      expect(screen.getAllByRole('heading', { name: 'Task tree' })).toHaveLength(1);
+      expect(screen.getAllByRole('tree', { name: 'Task tree' })).toHaveLength(1);
     }
   });
 
@@ -250,10 +253,16 @@ describe('the task panel', () => {
       const steps = { covered: true, open: [{ id: 'a', name: 'A', how: 'working' as const, who: 'atlas' }] };
       const waitingOn = { who: 'lara', kind: 'review', why: 'Review: done' };
       show(task({ id: 'h', delegate: 'atlas', turn: 'agent_scheduled', group: 'steps', steps, waitingOn, heldReview: true }));
-      expect(screen.queryByText(/a result to review/)).toBeNull();
+      expect(screen.queryByText(/your review/)).toBeNull();
+      expect(screen.getByLabelText('Activity').className).not.toContain('status-you');
       cleanup();
-      show(task({ id: 'h', delegate: 'atlas', turn: 'review', group: undefined, waitingOn }));
-      expect(screen.getByText(/a result to review/)).toBeTruthy();
+      const review = { key: 'r', kind: 'review' as const, space: 'main', title: 'task', text: 'Review: done', since: new Date(NOW).toISOString(), taskId: 'h', waitId: 'w' };
+      render(
+        <MemoryRouter><QueryClientProvider client={client}>
+          <TaskPanel {...acts} task={task({ id: 'h', delegate: 'atlas', turn: 'review', group: undefined, waitingOn })} board={{ ...board(parent), inbox: [review] }} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
+        </QueryClientProvider></MemoryRouter>,
+      );
+      expect(screen.getByText('Waiting for your review')).toBeTruthy();
     });
 
   });
@@ -267,13 +276,21 @@ describe('the task panel on the task state model (v0.23)', () => {
     </QueryClientProvider></MemoryRouter>,
   );
 
-  it('shows another member\'s session in the session switcher, named by its state and cockpit; the question is one short Waiting on line', () => {
-    show(task({ group: 'asked', delegate: 'atlas', waitingOn: { who: 'lara', kind: 'question', why: 'Which address? · Which tone? · One job or several?' }, runs: [
+  it('shows another member\'s session in the session switcher, named by its state and cockpit; several questions are a numbered list', () => {
+    const why = 'Which address? · Which tone? · One job or several?';
+    const t = task({ group: 'asked', delegate: 'atlas', waitingOn: { who: 'lara', kind: 'question', why }, runs: [
       { id: 'b', member: 'dominik', agent: 'motti', state: 'stale', lastActivityAt: new Date(NOW - 2 * 3_600_000).toISOString(), here: false },
-    ] }));
+    ] });
+    const asked = { key: 'q', kind: 'question' as const, space: 'main', title: 'task', text: why, since: new Date(NOW).toISOString(), taskId: 't', waitId: 'w', sessionId: 'b' };
+    render(
+      <MemoryRouter><QueryClientProvider client={client}>
+        <TaskPanel {...acts} task={t} board={{ ...board(t), inbox: [asked] }} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onSchedule={async () => true} onReopen={() => {}} onContinue={async () => true} />
+      </QueryClientProvider></MemoryRouter>,
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Sessions on it' }));
     expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(["Motti · silent · Dominik's cockpit"]);
-    expect(screen.getByText('You · 3 questions from Atlas')).toBeTruthy();
+    expect(screen.getByText('Waiting for your answer')).toBeTruthy();
+    expect(within(screen.getByLabelText('Activity')).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Which address?', 'Which tone?', 'One job or several?']);
     // its session runs on another cockpit: nothing here starts a second one
     expect(screen.queryByRole('textbox')).toBeNull();
   });
@@ -336,15 +353,15 @@ describe('the task panel on the task state model (v0.23)', () => {
     const at = new Date(NOW + DAY_MS).toISOString();
     show(task({ turn: 'agent_scheduled', group: 'mission', delegate: 'atlas', goal: 'Orders sync both ways', nextRunAt: at, hasSchedule: true, schedule: { at, why: 'Check whether the supplier answered.', by_session: 's1' },
       waitingOn: { who: 'lara', kind: 'question', why: 'Which warehouse?', since: new Date(NOW - 60_000).toISOString() } }), { onHandOver });
-    expect(screen.getByText('until the goal is reached')).toBeTruthy();
+    expect(screen.getByText(/^Until the goal is reached\. Atlas checks again/)).toBeTruthy();
     const section = within(screen.getByRole('region', { name: 'Schedule' }));
     expect(screen.getByText(/^Wake-up \d{1,2} \w{3}( \d{4})? \d\d:\d\d$/)).toBeTruthy();
     expect(screen.getByText('Check whether the supplier answered.')).toBeTruthy();
     expect(section.getByText(/^Next run \d{1,2} \w{3} /)).toBeTruthy();
     expect(section.queryByRole('list', { name: 'Repeating times' })).toBeNull();
-    // the goal sits under the title
+    // the goal is in its fold
     expect(screen.getByLabelText('Goal').textContent).toBe('GoalOrders sync both ways');
-    expect(screen.getByText(/You · Which warehouse\?/)).toBeTruthy();
+    expect(screen.getByLabelText('Goal').closest('details')?.textContent).toMatch(/^Goal & description/);
     fireEvent.click(screen.getByRole('button', { name: 'Add a time…' }));
     expect(onHandOver).toHaveBeenCalledWith(expect.objectContaining({ id: 't' }), 'schedule');
   });

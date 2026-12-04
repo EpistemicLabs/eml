@@ -1,0 +1,134 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+
+import { type BoardTask, type InboxItem, nextLine, nowLine, panelBar } from '@/lib/task-board';
+import { setTimeZoneForTest } from '@/lib/time-zone';
+
+import { ActivityBox, askParts } from './ActivityBox';
+import { delegateMeaning } from './TaskPanel';
+
+const NOW = Date.parse('2026-12-04T05:00:00Z');
+const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
+const task = (patch: Partial<BoardTask>): BoardTask => ({
+  id: 't', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'task', status: 'active', parentId: null, updatedAt: null,
+  turn: null, coverage: { ok: false, group: 'mine' }, urgency: 0, important: false, sessionIds: [], working: false, nextRunAt: null, hasSchedule: false, ...patch,
+});
+const item = (patch: Partial<InboxItem>): InboxItem => ({ key: 'k', kind: 'question', space: 'main', title: 'task', text: 'Go?', since: ago(10), taskId: 't', waitId: 'w', ...patch });
+
+beforeAll(() => setTimeZoneForTest('Asia/Bangkok'));
+afterAll(() => setTimeZoneForTest(null));
+afterEach(cleanup);
+
+describe('nowLine', () => {
+  it('says who works on it and where; a silent run since when', () => {
+    const run = { id: 'r', member: 'lasse', agent: 'atlas', state: 'running' as const, lastActivityAt: ago(5), here: true };
+    expect(nowLine(task({ turn: 'agent_working', delegate: 'nova', runs: [run] }), 'dominik', NOW)).toMatchObject({ text: 'Atlas is working on it', time: null });
+    expect(nowLine(task({ turn: 'agent_working', runs: [{ ...run, here: false }] }), 'dominik', NOW)).toMatchObject({ text: 'Atlas is working on it', time: "on Lasse's cockpit" });
+    expect(nowLine(task({ turn: 'agent_working', group: 'stale', runs: [{ ...run, state: 'stale' }] }), 'dominik', NOW))
+      .toMatchObject({ text: 'Atlas has gone silent', time: 'since 11:55', note: 'It may have crashed: open it or run it again.' });
+  });
+
+  it('says whom a wait is on, since when, and puts the check-back into next', () => {
+    const t = task({ turn: 'waiting_on_others', delegate: 'atlas', nextRunAt: '2026-12-05T02:00:00Z', waitingOn: { who: 'lasse', kind: 'question', why: 'Skip test 0.2?', since: '2026-12-03T06:23:00Z' } });
+    const now = nowLine(t, 'dominik', NOW);
+    expect(now).toEqual({ text: 'Atlas waits on lasse', time: 'since 3 Dec 13:23', note: 'Skip test 0.2?.', look: 'Atlas checks back 5 Dec 09:00' });
+    expect(nextLine({ statusLine: { now: 'Ready', next: 'Dominik: say yes', at: ago(60) } }, now.look)).toBe('Dominik: say yes · Atlas checks back 5 Dec 09:00');
+    expect(nowLine(task({ turn: 'waiting_on_others', owner: 'dominik', waitingOn: { who: 'dominik', kind: 'outside', why: 'Kevin signs' } }), 'dominik', NOW).text).toBe('Waiting on someone outside');
+  });
+
+  it('says a parked task comes back, and by whom it is parked', () => {
+    expect(nowLine(task({ turn: 'parked' }), 'dominik', NOW, '2026-12-08T02:00:00Z')).toMatchObject({ text: 'Parked', time: 'back 8 Dec 09:00' });
+    expect(nowLine(task({ turn: 'parked', waitingOn: { who: 'lasse' } }), 'dominik', NOW, 'open')).toMatchObject({ text: 'Parked by lasse', time: 'no date' });
+  });
+
+  it('says how a closed task ended and when', () => {
+    expect(nowLine(task({ status: 'resolved', closedAt: '2026-12-03T10:40:00Z' }), 'dominik', NOW)).toEqual({ text: 'Done', time: '3 Dec 17:40' });
+    expect(nowLine(task({ status: 'superseded' }), 'dominik', NOW)).toEqual({ text: 'Replaced', time: null });
+  });
+
+  it('says the board\'s sentence otherwise: an undo while handing over, a routine, its steps', () => {
+    expect(nowLine(task({ delegate: 'nova', pending: { opId: 'o', kind: 'hand_over', undoUntil: ago(-1) } }), 'dominik', NOW).text).toBe('Handed to Nova. You can undo this for a few seconds');
+    expect(nowLine(task({ turn: 'agent_scheduled', group: 'steps', steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working', who: 'atlas' }] } }), 'dominik', NOW).text).toBe('Waiting on step “A” · Atlas working');
+    const routine = nowLine(task({ turn: 'agent_scheduled', group: 'routine', delegate: 'otto', hasSchedule: true, schedule: { crons: ['0 8 * * 1-5'], at: '2026-12-05T01:00:00Z' }, nextRunAt: '2026-12-05T01:00:00Z' }), 'dominik', NOW);
+    // Its sentence says the next run: no second time in next.
+    expect(routine.text).toMatch(/^Repeats/);
+    expect(routine.look).toBeUndefined();
+  });
+
+  it('adds a wake-up to next where the sentence does not say it', () => {
+    const t = task({ turn: 'needs_you', group: 'own', schedule: { at: '2026-12-05T02:00:00Z', by: 'nova' } });
+    expect(nowLine(t, 'dominik', NOW).look).toBe('Nova checks back 5 Dec 09:00');
+    expect(nextLine({}, undefined)).toBeNull();
+  });
+});
+
+describe('askParts', () => {
+  it('splits several questions and drops a review prefix', () => {
+    expect(askParts('Which address? · Which tone?')).toEqual(['Which address?', 'Which tone?']);
+    expect(askParts('Review: three mails built')).toEqual(['three mails built']);
+  });
+});
+
+describe('the activity box', () => {
+  const box = (t: BoardTask, ask: { item: InboxItem; parked: boolean } | null, extra: Partial<Parameters<typeof ActivityBox>[0]> = {}) => {
+    const onAct = vi.fn(async () => {});
+    render(<ActivityBox task={t} viewer="dominik" now={NOW} ask={ask} bar={t.status === 'active' || t.status === 'planned' ? panelBar(t, ask, 'dominik', NOW) : null} busy={false} onAct={onAct} parkedAt={null} commandNote={null} {...extra} />);
+    return { region: screen.getByRole('region', { name: 'Activity' }), onAct };
+  };
+
+  it('is red with what is asked, the buttons and one effect line, and no You decide / Got it explanations', () => {
+    const { region } = box(task({ delegate: 'atlas', group: 'asked', turn: 'needs_you' }), { item: item({ text: 'Refund, or a new tent?' }), parked: false });
+    expect(region.className).toContain('status-you');
+    expect(within(region).getByText('Waiting for your answer')).toBeTruthy();
+    expect(within(region).getByText('Refund, or a new tent?')).toBeTruthy();
+    expect(within(region).getAllByRole('button').map((b) => b.textContent)).toEqual(['You decide', 'Got it', 'Later ▾']);
+    expect(within(region).getByText('Write your answer in the chat.')).toBeTruthy();
+    expect(screen.queryByText(/^You decide:|^Got it:/)).toBeNull();
+  });
+
+  it('is red for a stalled step with Start', () => {
+    const { region } = box(task({ turn: 'needs_you' }), { item: item({ kind: 'stalled', text: 'Step "Run the test" has nobody on it.' }), parked: false });
+    expect(within(region).getByText('A step is stalled')).toBeTruthy();
+    expect(within(region).getByRole('button', { name: 'Start' })).toBeTruthy();
+  });
+
+  it('is grey for a parked ask, with Bring back', async () => {
+    const { region, onAct } = box(task({ turn: 'parked' }), { item: item({}), parked: true });
+    expect(region.className).not.toContain('status-you');
+    fireEvent.click(within(region).getByRole('button', { name: 'Bring back' }));
+    expect(onAct).toHaveBeenCalledWith({ kind: 'bring_back' });
+  });
+
+  it('draws happened, now and next; a task without a handoff has no happened point', () => {
+    const t = task({ turn: 'agent_working', delegate: 'nova', runs: [{ id: 'r', member: 'dominik', agent: 'nova', state: 'running', lastActivityAt: ago(1), here: true }],
+      statusLine: { now: 'Day 6 of 14, split even.', next: 'Nova: report on 12 Dec', at: ago(80) } });
+    const { region } = box(t, null, { commandNote: 'A command is still running (export, 4 min); the session continues when it finishes.' });
+    const points = within(region).getAllByRole('listitem').map((li) => li.textContent);
+    expect(points).toEqual(['10:40 · Day 6 of 14, split even.', 'Nova is working on itA command is still running (export, 4 min); the session continues when it finishes.', 'Next · Nova: report on 12 Dec']);
+    cleanup();
+    const quiet = box(task({ turn: 'agent_working', delegate: 'nova' }), null).region;
+    expect(within(quiet).getAllByRole('listitem')).toHaveLength(1);
+  });
+
+  it('shows a held review as grey, without asking the viewer', () => {
+    const { region } = box(task({ turn: 'agent_scheduled', group: 'steps', heldReview: true, steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working', who: 'atlas' }] } }), null);
+    expect(region.className).not.toContain('status-you');
+    expect(within(region).queryByText(/your review/)).toBeNull();
+  });
+
+  it('on a closed task from Board.closed shows only now, its outcome and the Reopen part', () => {
+    const t = task({ status: 'resolved', turn: 'done', closedAt: '2026-12-03T10:40:00Z', outcome: 'Three mails built' });
+    const { region } = box(t, null, { closedPart: <button type="button">Reopen</button> });
+    expect(within(region).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Done · 3 Dec 17:40 · Three mails built']);
+    expect(within(region).getByRole('button', { name: 'Reopen' })).toBeTruthy();
+  });
+});
+
+describe('the delegate ⓘ', () => {
+  it('says what the delegate means by the checkpoint', () => {
+    expect(delegateMeaning('Nova', 'after')).toMatch(/^Nova works on this task alone, then hands it back for your review\./);
+    expect(delegateMeaning('Nova', 'before')).toMatch(/asks you before it acts/);
+    expect(delegateMeaning('Nova', 'none')).toMatch(/without handing it back/);
+  });
+});
