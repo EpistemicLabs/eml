@@ -572,7 +572,7 @@ describe('Working now', () => {
     expect(within(column).getByText('Kit v4 rollout')).toBeTruthy();
     expect(within(column).getByText('Rolling out to the second shop')).toBeTruthy();
     expect(within(column).getByText('4 min')).toBeTruthy();
-    expect(within(column).getByText('worker')).toBeTruthy();
+    expect(within(column).getByText('Kit v4 rollout').closest('button')!.title).toMatch(/worker$/);
     expect(within(column).queryByText('Weekly report')).toBeNull();
     fireEvent.click(within(column).getByText('Kit v4 rollout'));
     await waitFor(() => expect(screen.getByTestId('session-chat').textContent).toContain('w1'));

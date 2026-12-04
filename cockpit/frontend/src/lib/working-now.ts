@@ -119,13 +119,6 @@ export function commandLine(command: NonNullable<WorkingRow['command']>, now: nu
   return `${command.label} · ${command.description} · ${workingFor(command.since, now)}`;
 }
 
-/** The count in the header: "3", or "2 working · 1 waiting for a command" when some rows wait for a command. */
-export function workingCount(rows: WorkingRow[]): string {
-  const waiting = rows.filter((row) => row.command).length;
-  if (waiting === 0) return String(rows.length);
-  return `${rows.length - waiting} working · ${waiting} waiting for ${waiting === 1 ? 'a command' : 'commands'}`;
-}
-
 /** The extra line on a task whose session waits for its commands; null while none runs. */
 export function commandsNote(task: Pick<BoardTask, 'commands'>, now: number): string | null {
   const commands = task.commands ?? [];

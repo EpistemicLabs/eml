@@ -31,12 +31,11 @@ describe('Running', () => {
     expect(screen.queryByText('Grade the batches')).toBeNull();
   });
 
-  it('keeps alpha\'s row: the letter, the task, where, what kind, how long and the status line', () => {
+  it('lays a row out as an Inbox row: the letter, the task, how long and the status line; where and what kind in its tooltip', () => {
     show([row()]);
     expect(screen.getByTitle('Atlas').textContent).toContain('A');
     expect(screen.getByText('Grade the batches')).toBeTruthy();
-    expect(screen.getByText('Main · UI')).toBeTruthy();
-    expect(screen.getByText('worker')).toBeTruthy();
+    expect(screen.getByTitle('Main · UI · worker')).toBeTruthy();
     expect(screen.getByText('5 min')).toBeTruthy();
     expect(screen.getByText('Grading the batches')).toBeTruthy();
   });
@@ -49,10 +48,10 @@ describe('Running', () => {
 
   const command = { label: 'Waiting for a command', description: 'Run the tests', since: '2026-02-01T10:53:00.000Z' };
 
-  it('shows a row waiting for a command with how long it runs, and counts it apart in the header', () => {
+  it('shows a row waiting for a command with how long it runs, and the header says only how many', () => {
     show([row({ key: 'a' }), row({ key: 'b' }), row({ key: 'c', command })]);
     expect(screen.getByText('Waiting for a command · Run the tests · 12 min')).toBeTruthy();
-    expect(screen.getByText('2 working · 1 waiting for a command')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Running' }).nextElementSibling?.textContent).toBe('3');
   });
 
   it('says that no agent works, without next runs', () => {

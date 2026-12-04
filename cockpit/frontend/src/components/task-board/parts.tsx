@@ -140,7 +140,7 @@ export function BacklogFold({ count, open, onToggle, className }: { count: numbe
  */
 export function SectionBand({ column, count, tip, className }: { column: BoardColumn; count: number; tip?: string; className?: string }) {
   return (
-    <div title={tip} className={cn(LABEL, 'flex items-center gap-2 bg-muted text-foreground', className)}>
+    <div title={tip} className={cn(LABEL, 'flex items-center gap-2 bg-(--color-v2-sidebar) text-foreground', className)}>
       <ColumnGlyph column={column} className="size-3.5" />
       <h2 className="m-0 min-w-0 flex-1 truncate text-caption font-semibold">{boardColumnName(column)}</h2>
       <span className="font-medium tabular-nums text-muted-foreground">{count}</span>
