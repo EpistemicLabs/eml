@@ -124,11 +124,6 @@
   --container-window-list: 18.75rem;
   /* The Done panel that slides in over Mine or Team (decision 7a67113b): about one board column and a half. */
   --container-done-panel: 26rem;
-  /* An Inbox row's bottom line (decision inbox-row-layout): kind chip, mission in the middle, date. The sides are equal while
-     there is room, so the mission sits in the row's middle; a long mission is cut off before the chip or the date is. */
-  --grid-inbox-meta: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
-  /* An Inbox row that was never open: a stripe in ink on its left edge. */
-  --shadow-inbox-new: inset 2px 0 0 var(--color-foreground);
   /* Running, pinned under the Inbox list: no taller than this, then it scrolls on its own. */
   --size-inbox-running: 16rem;
   --container-measure: 45rem;
@@ -527,6 +522,13 @@ html.ui-v2 {
   --color-v2-faint: #6b6b74;
   /* An orange count's ground: the orange at the tint step over white, solid so it can sit on an icon. */
   --color-v2-you-tint: color-mix(in srgb, var(--color-status-you) var(--mix-tint), var(--color-card));
+  /* An Inbox row's kind icon (decision inbox-row-layout, option I): a calm blue for a result to review, and the
+     red of an agent that stopped, each on its own light tint. */
+  --color-v2-review: #2f64c8;
+  --color-v2-review-tint: color-mix(in srgb, var(--color-v2-review) var(--mix-tint), var(--color-card));
+  --color-v2-stopped-tint: color-mix(in srgb, var(--color-status-stopped) var(--mix-tint), var(--color-card));
+  /* An Inbox row's title once it was open: a step softer than the ink of an unread one. */
+  --color-v2-read: #3a3a41;
   --mix-ink: 70%;
   --font-ui: "Geist Variable", "Geist", system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;

@@ -50,7 +50,7 @@ const serve = (t: BoardTask, inbox: InboxItem[], snoozed: InboxItem[] = [], more
 };
 /** Pick a session in the chat header's switcher. */
 const session = (name: RegExp, nth = 0) => { fireEvent.click(screen.getByRole('button', { name: 'Sessions on it' })); fireEvent.click(screen.getAllByRole('menuitem', { name })[nth]); };
-const open = async () => { fireEvent.click((await screen.findAllByText('What it asks'))[0]); return within(await screen.findByRole('region', { name: 'Task' })); };
+const open = async () => { fireEvent.click((await screen.findAllByText(/· What it asks$/))[0]); return within(await screen.findByRole('region', { name: 'Task' })); };
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 // The menus offer the date, not a word (decision ui-time-formats): tomorrow and next Monday at 09:00.
 const TOMORROW = () => dayTime(snoozeTimes(Date.now()).tomorrow);
@@ -164,7 +164,7 @@ describe('each main button, by what it sends', () => {
     await open();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox')));
     (document.activeElement as HTMLElement).blur();
-    fireEvent.click(screen.getAllByText('Another ask')[0]);
+    fireEvent.click(screen.getAllByText(/· Another ask$/)[0]);
     await new Promise((r) => setTimeout(r, 200));
     expect(document.activeElement).not.toBe(screen.getByRole('textbox'));
   });
@@ -211,7 +211,7 @@ describe('each main button, by what it sends', () => {
     serve(task({ sessionIds: ['s1', 's2'] }), [item('question', { sessionId: 's1' }), item('review', { key: 'k2', waitId: 'w2', sessionId: 's2', text: 'Another ask' })]);
     await open();
     expect(screen.getByTestId('session-chat').textContent).toBe('s1 Answer Atlas…');
-    fireEvent.click(screen.getAllByText('Another ask')[0]);
+    fireEvent.click(screen.getAllByText(/· Another ask$/)[0]);
     await waitFor(() => expect(screen.getByTestId('session-chat').textContent).toBe('s2 Ask for changes…'));
     session(/Atlas · /);
     await waitFor(() => expect(screen.getByTestId('session-chat').textContent).toMatch(/^s1 Message Atlas…$/));
@@ -271,7 +271,7 @@ describe('each main button, by what it sends', () => {
     await open();
     click('Got it');
     expect((screen.getByRole('button', { name: 'Got it' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getAllByText('Second task')[0]);
+    fireEvent.click(screen.getAllByText(/· Second task$/)[0]);
     await waitFor(() => expect((screen.getByRole('button', { name: 'Got it' }) as HTMLButtonElement).disabled).toBe(false));
     click('Got it');
     await waitFor(() => expect(posts.at(-1)).toMatchObject({ body: { waitId: 'w9' } }));
@@ -313,7 +313,7 @@ describe('each main button, by what it sends', () => {
     }));
     await open();
     pick('More task actions', 'Not needed');
-    fireEvent.click(screen.getAllByText('Second task')[0]);
+    fireEvent.click(screen.getAllByText(/· Second task$/)[0]);
     await screen.findByRole('heading', { name: 'second' });
     pick('More task actions', 'Not needed');
     await screen.findByRole('checkbox', { name: /theirs/ });
@@ -423,7 +423,7 @@ describe('the quiet buttons', () => {
     await waitFor(() => expect((screen.getByRole('button', { name: 'Got it' }) as HTMLButtonElement).disabled).toBe(false));
     pick('Later', 'Pick a date…');
     expect(screen.getByRole('group', { name: 'Later: pick a date' })).toBeTruthy();
-    fireEvent.click(screen.getAllByText('Another ask')[0]);
+    fireEvent.click(screen.getAllByText(/· Another ask$/)[0]);
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Later: pick a date' })).toBeNull());
   });
 

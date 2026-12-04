@@ -7,7 +7,7 @@ import type { Board, BoardTask, InboxItem } from '@/lib/task-board';
 import { setTimeZoneForTest } from '@/lib/time-zone';
 import { resetTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 
-import { askLine, firstOpenable, InboxView, inboxRows, isCurrent, kindOf, type RunningProps, seenKey, type UnreadProps } from './InboxView';
+import { askLine, firstOpenable, InboxView, inboxRows, isCurrent, kindOf, reasonOf, type RunningProps, seenKey, type UnreadProps } from './InboxView';
 
 const NOW = Date.parse('2026-11-19T10:35:00Z'); // Thu 19 Nov 2026, 10:35 UTC
 const at = (day: number, hour: number, minute = 0) => new Date(Date.UTC(2026, 10, day, hour, minute)).toISOString();
@@ -41,12 +41,12 @@ afterEach(() => { cleanup(); setTimeZoneForTest(null); });
 
 describe('the list\'s helpers', () => {
   it('names each kind in its colour; an unknown kind reads as a question', () => {
-    expect(kindOf(item({ kind: 'question' }))).toEqual({ word: 'question', tone: 'you' });
-    expect(kindOf(item({ kind: 'do' }))).toEqual({ word: 'Your move', tone: 'you' });
-    expect(kindOf(item({ kind: 'review' }))).toEqual({ word: 'review', tone: 'review' });
-    expect(kindOf(item({ kind: 'stopped' }))).toEqual({ word: 'stopped', tone: 'stopped' });
-    expect(kindOf(item({ kind: 'stalled' }))).toEqual({ word: 'step stalled', tone: 'stopped' });
-    expect(kindOf(item({ kind: 'later' as never }))).toEqual({ word: 'question', tone: 'you' });
+    expect(kindOf(item({ kind: 'question' }))).toEqual({ word: 'Question', tone: 'you' });
+    expect(kindOf(item({ kind: 'do' }))).toEqual({ word: 'Your move', tone: 'move' });
+    expect(kindOf(item({ kind: 'review' }))).toEqual({ word: 'Review', tone: 'review' });
+    expect(kindOf(item({ kind: 'stopped' }))).toEqual({ word: 'Stopped', tone: 'stopped' });
+    expect(kindOf(item({ kind: 'stalled' }))).toEqual({ word: 'Stalled', tone: 'stopped' });
+    expect(kindOf(item({ kind: 'later' as never }))).toEqual({ word: 'Question', tone: 'you' });
   });
 
   it('keeps the items of the picked space, all without one, in the host\'s order', () => {
@@ -74,6 +74,15 @@ describe('the list\'s helpers', () => {
     expect(askLine(item({ text: 'Review: the draft is ready' }))).toBe('the draft is ready');
     expect(askLine(item({ text: 'Which warehouse?' }))).toBe('Which warehouse?');
   });
+
+  it('gives a stalled step\'s reason without "Step <name> stalled:", a quiet one as "No activity for …"', () => {
+    const stalled = (text: string) => item({ kind: 'stalled', title: 'check-the-links', text });
+    expect(reasonOf(stalled('Step check-the-links stalled: nothing happened on it for 25 h, and nothing will start it.'))).toBe('No activity for 25h');
+    expect(reasonOf(stalled('Step check-the-links stalled: nothing happened on it for 3 days, and nothing will start it.'))).toBe('No activity for 3 days');
+    expect(reasonOf(stalled('Step check-the-links stalled: it was due 2026-11-12 and is still open.'))).toBe('It was due 2026-11-12 and is still open.');
+    expect(reasonOf(stalled('Step other name stalled: something new.'))).toBe('Something new.');
+    expect(reasonOf(item({ kind: 'review', text: 'Review: the draft is ready' }))).toBe('the draft is ready');
+  });
 });
 
 describe('the list column', () => {
@@ -85,20 +94,36 @@ describe('the list column', () => {
     expect(onSpace).toHaveBeenCalledWith('ebisu');
   });
 
-  it.each(['question', 'review', 'stopped', 'do', 'stalled'] as const)('a %s is one row: the name, the ask, then a line with the kind chip, the mission in the middle and the date; it opens on click', (kind) => {
+  it.each(['question', 'review', 'stopped', 'do', 'stalled'] as const)('a %s is one row: its icon, the name with the time, then the kind word and the reason; it opens on click', (kind) => {
     const one = item({ kind, text: 'The row' });
     const { onOpen } = show(board([one]), { seen: new Set([seenKey(one)]) });
-    const r = row('The row');
-    const [name, ask, meta] = Array.from(r.children);
-    expect(Array.from(meta.children).map((c) => c.textContent)).toEqual([kindOf(item({ kind })).word, 'Acme', '09:00']);
-    expect(meta.children[0].className).toContain('rounded-full');
-    expect(meta.children[1].className).toContain('justify-self-center');
+    const r = within(screen.getByRole('navigation', { name: 'Inbox list' })).getByRole('button', { name: /Acme offer/ });
+    const [icon, body] = Array.from(r.children);
+    expect(icon.getAttribute('data-tone')).toBe(kindOf(item({ kind })).tone);
+    expect(icon.querySelector('svg')).toBeTruthy();
+    const [head, line] = Array.from(body.children);
+    const [name, time] = Array.from(head.children);
     expect(name.textContent).toBe('Acme offer');
-    expect(ask.textContent).toBe('The row');
     expect(name.className).toContain('line-clamp-2');
-    expect(ask.className).toContain('line-clamp-2');
+    expect(time.textContent).toBe('09:00');
+    expect(line.textContent).toBe(`${kindOf(item({ kind })).word} · The row`);
+    expect(line.className).toContain('truncate');
     fireEvent.click(r);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ kind }));
+  });
+
+  it('reads a stalled step without its title again', () => {
+    show(board([item({ kind: 'stalled', title: 'check-the-links', text: 'Step check-the-links stalled: nothing happened on it for 25 h, and nothing will start it.' })]));
+    expect(screen.getByText('Stalled · No activity for 25h')).toBeTruthy();
+    expect(screen.queryByText(/Step check-the-links stalled/)).toBeNull();
+  });
+
+  it('shows no mission and no chip on a row', () => {
+    show(board([item()]));
+    const r = row('Your move · Send the signed offer to Acme');
+    expect(within(r).queryByText('Acme')).toBeNull();
+    expect(within(r).queryByTitle(/Mission/)).toBeNull();
+    expect(r.querySelector('.rounded-full:not([data-testid] *)')).toBeNull();
   });
 
   it('shows no due date, check-back, news, project, who or day headings on a row', () => {
@@ -107,11 +132,10 @@ describe('the list column', () => {
     expect(screen.queryByText(/due today|checks back|has news|Nova|^Today$|^Yesterday$/)).toBeNull();
   });
 
-  it('dates a row with the date and time, never "yesterday" or a weekday, and names its space when the task has no mission', () => {
+  it('dates a row with the date and time, never "yesterday" or a weekday', () => {
     show(board([item({ since: at(18, 17, 10) }), item({ key: 'b', taskId: 'loose', text: 'Loose step', since: at(16, 8) })], [task(), task({ id: 'loose', project: null })]));
-    expect(within(row('Send the signed offer to Acme')).getByText('18 Nov 17:10')).toBeTruthy();
-    expect(within(row('Loose step')).getByText('16 Nov 08:00')).toBeTruthy();
-    expect(within(row('Loose step')).getByTitle('Mission: Main')).toBeTruthy();
+    expect(within(row('Your move · Send the signed offer to Acme')).getByText('18 Nov 17:10')).toBeTruthy();
+    expect(within(row('Your move · Loose step')).getByText('16 Nov 08:00')).toBeTruthy();
   });
 
   it('has no FYI or Parked fold', () => {
@@ -120,27 +144,32 @@ describe('the list column', () => {
     expect(screen.queryByText(/FYI|Parked/)).toBeNull();
   });
 
-  it('marks a row that was never open with the orange stripe, and a new ask on the same task as new again', () => {
+  it('marks a row that was never open with a dot and a heavier title, no stripe; a new ask on the same task is new again', () => {
     const old = item({ text: 'Seen ask', waitId: 'w1' });
     show(board([old, item({ key: 'b', text: 'Fresh ask', waitId: 'w2' })]), { seen: new Set([seenKey(old)]) });
-    expect(row('Fresh ask').getAttribute('data-new')).toBe('true');
-    expect(row('Fresh ask').className).toContain('shadow-inbox-new');
-    expect(within(row('Fresh ask')).getByText('New:')).toBeTruthy();
-    expect(row('Seen ask').getAttribute('data-new')).toBeNull();
-    expect(row('Seen ask').className).not.toContain('shadow-inbox-new');
+    const fresh = row('Your move · Fresh ask');
+    const seen = row('Your move · Seen ask');
+    expect(fresh.getAttribute('data-new')).toBe('true');
+    expect(within(fresh).getByTestId('unread-dot')).toBeTruthy();
+    expect(within(fresh).getByText('New:')).toBeTruthy();
+    expect(within(fresh).getByText('Acme offer').className).toContain('font-semibold');
+    expect(seen.getAttribute('data-new')).toBeNull();
+    expect(within(seen).queryByTestId('unread-dot')).toBeNull();
+    expect(within(seen).getByText('Acme offer').className).toContain('font-medium');
+    for (const r of [fresh, seen]) expect(r.className).not.toMatch(/shadow-|border-b/);
     expect(seenKey(old)).not.toBe(seenKey({ ...old, since: at(19, 10) }));
   });
 
   it('marks the open row', () => {
     show(board([item({ text: 'First', waitId: 'w1' }), item({ key: 'b', text: 'Second', waitId: 'w2' })]), { openTaskId: 'offer', openAsk: 'w2' });
-    expect(row('Second').getAttribute('aria-current')).toBe('true');
-    expect(row('First').getAttribute('aria-current')).toBeNull();
+    expect(row('Your move · Second').getAttribute('aria-current')).toBe('true');
+    expect(row('Your move · First').getAttribute('aria-current')).toBeNull();
   });
 
   it('keeps two waits of one task apart: without a time they share the item key, their wait ids differ', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     show(board(['First', 'Second'].map((n) => item({ key: 'task:offer@', title: `${n}-undated`, text: `${n} undated step`, since: '', waitId: n }))));
-    expect(screen.getAllByText(/^(First|Second) undated step$/)).toHaveLength(2);
+    expect(screen.getAllByText(/^Your move · (First|Second) undated step$/)).toHaveLength(2);
     expect(errors).not.toHaveBeenCalled();
     errors.mockRestore();
   });
