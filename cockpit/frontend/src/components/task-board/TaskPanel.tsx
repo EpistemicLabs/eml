@@ -301,7 +301,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
               </>} />
             {/* The tree it is in; a closed ancestor isn't on the board, so its engram opens. Its key differs from the
                 journal's: siblings sharing a key make React leave copies of the block behind. */}
-            <TaskRelated key={`related-${task.id}`} task={task} board={board} onOpen={(r) => (r.task ? onOpenTask(r.task) : go(r.id))} />
+            <TaskRelated key={`related-${task.id}`} task={task} board={board} now={now} onOpen={(r) => (r.task ? onOpenTask(r.task) : go(r.id))} />
             <TaskFolds key={`folds-${task.id}`} task={task} engram={engram.data} projectName={project?.name} now={now} relationHref={hrefFor} broughtBack={broughtBack || null}
               nextLook={!closed && onSchedule ? <NextLook key={`look-${task.id}`} mine={!task.owner || task.owner === board.viewer} cannotClose={cannotClose || acting} task={task} viewer={board.viewer} now={now} onAct={(a) => onSchedule(task, a)} onEndSchedule={() => onEndSchedule(task)} canSet={Boolean(task.delegate) || spaceAgents.length > 0} /> : null}
               schedule={!closed && onSchedule ? <ScheduleSection task={task} now={now} onAct={onSchedule} onAddTime={(t) => onHandOver(t, 'schedule')} /> : null} />

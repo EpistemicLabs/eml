@@ -4,6 +4,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import type { BoardTask } from '@/lib/task-board';
 
+import { setTimeZoneForTest } from '@/lib/time-zone';
+
 import { TaskRelated } from './TaskRelated';
 
 const t = (patch: Partial<BoardTask>): BoardTask => ({
@@ -39,15 +41,37 @@ describe('TaskRelated', () => {
     expect(screen.queryByText('Release widget')).toBeNull();
   });
 
-  it('says rows by icon and title only: no state word, no relation word, no latest result, no legend', () => {
+  it('shows an open step\'s latest result under it, not a closed one\'s, the root\'s or a spun-off task\'s', () => {
+    setTimeZoneForTest('Asia/Bangkok');
+    const now = Date.parse('2026-12-01T07:00:00Z');
+    const latest = (text: string, at = '2026-12-01T05:52:00Z') => ({ latest: { text, at } });
+    const step = (id: string, patch: Partial<BoardTask>) => t({ id, title: id, parentId: 'root', ...patch });
+    const root = t({ id: 'root', title: 'root', ...latest('of the root') });
+    render(<TaskRelated task={root} now={now} onOpen={() => {}} board={{ tasks: [root,
+      step('today', latest('The change is ready')), step('earlier', latest('The script is ready', '2026-11-30T05:55:00Z')),
+      step('closed', { status: 'resolved', ...latest('of a closed one') }), step('spun', { parentId: null, originId: 'root', ...latest('of a spun-off one') }), step('none', {}),
+    ] }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Show done' }));
+    expect(screen.getByTitle('The change is ready').textContent).toBe('12:52 · The change is ready');
+    expect(screen.getByTitle('The change is ready').className).toContain('truncate');
+    expect(screen.getByTitle('The script is ready').textContent).toBe('30 Nov 12:55 · The script is ready');
+    expect(screen.queryByTitle(/of a|of the root/)).toBeNull();
+    expect(row(/^Today|^today/).getAttribute('aria-label')).toMatch(/12:52 · The change is ready$/);
+    expect(row(/^Today|^today/).getAttribute('aria-label')).toMatch(/sub-task/);
+    // The relation is said to a screen reader only: no caption on the row.
+    expect(row(/^Today|^today/).textContent).not.toMatch(/sub-task/);
+    setTimeZoneForTest(null);
+  });
+
+  it('says rows by icon and title: no state word, no relation word, no legend', () => {
     const root = t({ id: 'root', title: 'root' });
     render(<TaskRelated task={root} onOpen={() => {}} board={{ tasks: [root,
       t({ id: 'step', title: 'step', parentId: 'root', latest: { text: 'The change is ready', at: '2026-12-01T05:52:00Z' } }),
       t({ id: 'spun', title: 'spun', originId: 'root', turn: 'agent_working' }),
     ] }} />);
-    expect(row(/^step/i).textContent).toMatch(/^step$/i);
+    expect(row(/^step/i).textContent).not.toMatch(/sub-task|Active/);
     expect(row(/^spun/i).textContent).toMatch(/^spun$/i);
-    expect(screen.queryByText(/The change is ready/)).toBeNull();
+    // A step's latest result is a line under it (the test above); nothing else beside the title.
     expect(screen.queryByText(/sub-task|spun off/)).toBeNull();
     expect(row(/^spun/i).querySelector('svg')?.getAttribute('class')).toContain('animate-');
   });
