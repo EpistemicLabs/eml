@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeLabel, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, when, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, parkedUntil, putOffUntil, cardStatus, cardWaiting, doneOf, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckNote, workerOf, type TaskFilter } from './task-board';
+import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeLabel, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, when, whenDay, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, parkedUntil, putOffUntil, cardStatus, cardWaiting, doneOf, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckNote, workerOf, type TaskFilter } from './task-board';
 import { DAY_MS } from './time';
 import { setTimeZoneForTest } from './time-zone';
 
@@ -19,6 +19,15 @@ describe('times', () => {
     expect(when(local(23, 9), NOW)).toBe('23 Nov 09:00');
     expect(when(local(30, 9), NOW)).toBe('30 Nov 09:00');
     expect(when(null, NOW)).toBe('');
+  });
+
+  it('says only the day of a moment for an Inbox row: today its time, else its date without a time', () => {
+    expect(whenDay(local(19, 10, 27), NOW)).toBe('10:27');
+    expect(whenDay(local(18, 22, 9), NOW)).toBe('18 Nov');
+    expect(whenDay(local(3, 9), NOW)).toBe('3 Nov');
+    expect(whenDay(new Date(2025, 11, 3, 9).toISOString(), NOW)).toBe('3 Dec 2025');
+    expect(whenDay(null, NOW)).toBe('');
+    expect(whenDay('not a date', NOW)).toBe('');
   });
 
   it('says a due date', () => {

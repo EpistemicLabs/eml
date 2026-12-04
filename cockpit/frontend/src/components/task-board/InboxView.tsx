@@ -2,13 +2,13 @@
 // with "Inbox" and the space filter shared with Tasks (all spaces by default), then only what is the viewer's turn —
 // questions, results to review, steps that are theirs to take ("Your move"), agents that stopped and stalled steps —
 // one row per item, newest first, no day headings. A row (decision inbox-row-layout, option I): a small icon tinted by
-// kind, the task's name on one line with the time beside it, then one grey line with the kind and a short reason.
+// kind, the task's name on one line, the time in a column on the right, then one grey line with the kind and a short reason.
 // Whether an item was ever open is still kept (useInboxSeenStore, data-new on the row) but shows nothing for now. Unread answers fold at the end of the list, Running is pinned
 // under it. A row has no buttons: it opens its task next to the list, whose panel has them. An item clears itself
 // when its session is answered, the result reviewed, the step marked done or the task closed. On a phone the
 // column fills the width.
 import type { AllSession } from '@/components/sidebar/allSessions';
-import { askKey, type Board, type InboxItem, readable, when } from '@/lib/task-board';
+import { askKey, type Board, type InboxItem, readable, whenDay } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import type { WorkingRow } from '@/lib/working-now';
 import { FOCUS } from '@/shared/view/ui';
@@ -144,27 +144,24 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
 
 /**
  * One waiting item (decision inbox-row-layout, option I, mockup InboxModernVariants column I): the kind's sign on the
- * left; beside it the task's name in ink on one line with the date and time on its right (never "yesterday" or a
- * weekday), and under it one faint line with the kind word and the short reason. No mission, no agent, no lines between
- * rows. Hover and the open row as in the Tasks list beside it; on the open row the faint grey turns muted, to stay legible.
+ * left; beside it the task's name in ink on one line and under it one faint line with the kind word and the short
+ * reason; on the right the time in a column of its own over both lines, today's clock time, else only the date
+ * (whenDay; never "yesterday" or a weekday). No mission, no agent, no lines between rows. Hover and the open row as in
+ * the Tasks list beside it; on the open row the faint grey turns muted, to stay legible.
  */
 function Row({ item, now, current, fresh, onOpen }: { item: InboxItem; now: number; current: boolean; fresh: boolean; onOpen: (item: InboxItem) => void }) {
   const kind = kindOf(item);
   const icon = ICON[kind.tone];
   const reason = reasonOf(item);
-  const at = when(item.since, now);
+  const at = whenDay(item.since, now);
   return (
     <button type="button" aria-current={current || undefined} data-new={fresh || undefined} onClick={() => onOpen(item)}
-      className={cn('group flex w-full items-start gap-2.5 rounded-lg px-3.5 py-2.5 text-left hover:bg-muted/60 aria-[current=true]:bg-muted', FOCUS)}>
-      <span aria-hidden data-tone={kind.tone} className={cn('grid size-7 shrink-0 place-items-center rounded-lg text-body font-semibold', icon.className)}>{icon.glyph}</span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex items-center gap-2">
-          <span className="min-w-0 flex-1 truncate text-body leading-5 font-semibold text-foreground">{readable(item.title)}</span>
-          {at && <time className="shrink-0 text-caption leading-5 whitespace-nowrap text-(--color-v2-faint) tabular-nums group-aria-[current=true]:text-muted-foreground">{at}</time>}
-        </span>
-        <span className="truncate text-ui text-(--color-v2-faint) group-aria-[current=true]:text-muted-foreground">
-          <b className="font-medium text-muted-foreground">{kind.word}</b>{reason && ` · ${reason}`}
-        </span>
+      className={cn('group grid w-full grid-cols-(--grid-inbox-row) gap-x-2.5 rounded-lg px-3.5 py-2.5 text-left hover:bg-muted/60 aria-[current=true]:bg-muted', FOCUS)}>
+      <span aria-hidden data-tone={kind.tone} className={cn('row-span-2 grid size-7 place-items-center rounded-lg text-body font-semibold', icon.className)}>{icon.glyph}</span>
+      <span className="col-start-2 row-start-1 min-w-0 truncate text-body leading-5 font-medium text-foreground">{readable(item.title)}</span>
+      <time className="col-start-3 row-span-2 row-start-1 self-start text-right text-caption leading-5 whitespace-nowrap text-(--color-v2-faint) tabular-nums group-aria-[current=true]:text-muted-foreground">{at}</time>
+      <span className="col-start-2 row-start-2 min-w-0 truncate text-ui text-(--color-v2-faint) group-aria-[current=true]:text-muted-foreground">
+        <b className="font-medium text-muted-foreground">{kind.word}</b>{reason && ` · ${reason}`}
       </span>
     </button>
   );

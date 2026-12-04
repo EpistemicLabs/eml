@@ -98,17 +98,23 @@ describe('the list column', () => {
     const one = item({ kind, text: 'The row' });
     const { onOpen } = show(board([one]), { seen: new Set([seenKey(one)]) });
     const r = within(screen.getByRole('navigation', { name: 'Inbox list' })).getByRole('button', { name: /Acme offer/ });
-    const [icon, body] = Array.from(r.children);
+    expect(r.className).toContain('grid-cols-(--grid-inbox-row)');
+    const [icon, name, time, line] = Array.from(r.children);
     expect(icon.getAttribute('data-tone')).toBe(kindOf(item({ kind })).tone);
     expect(icon.textContent).toBe({ you: '?', review: '✓', move: '→', stopped: '!' }[kindOf(item({ kind })).tone]);
     expect(icon.className).toMatch(/size-7 .*rounded-lg/);
-    const [head, line] = Array.from(body.children);
-    const [name, time] = Array.from(head.children);
     expect(name.textContent).toBe('Acme offer');
     expect(name.className).toContain('truncate');
     expect(name.className).not.toContain('line-clamp');
-    expect(name.className).toContain('font-semibold');
+    expect(name.className).toContain('font-medium');
+    expect(name.className).toContain('text-foreground');
     expect(time.textContent).toBe('09:00');
+    expect(time.tagName).toBe('TIME');
+    // The time's own column over both lines: neither the title nor the grey line runs under it.
+    expect(time.className).toMatch(/col-start-3 row-span-2 .*self-start text-right/);
+    expect(name.className).toContain('col-start-2');
+    expect(line.className).toContain('col-start-2');
+    expect(icon.className).toContain('row-span-2');
     expect(time.className).toContain('text-(--color-v2-faint)');
     expect(line.textContent).toBe(`${kindOf(item({ kind })).word} · The row`);
     expect(line.className).toMatch(/truncate.*text-\(--color-v2-faint\)/);
@@ -138,10 +144,13 @@ describe('the list column', () => {
     expect(screen.queryByText(/due today|checks back|has news|Nova|^Today$|^Yesterday$/)).toBeNull();
   });
 
-  it('dates a row with the date and time, never "yesterday" or a weekday', () => {
-    show(board([item({ since: at(18, 17, 10) }), item({ key: 'b', taskId: 'loose', text: 'Loose step', since: at(16, 8) })], [task(), task({ id: 'loose', project: null })]));
-    expect(within(row('· Send the signed offer to Acme')).getByText('18 Nov 17:10')).toBeTruthy();
-    expect(within(row('· Loose step')).getByText('16 Nov 08:00')).toBeTruthy();
+  it('dates a row with today\'s time, else only the date, never "yesterday" or a weekday', () => {
+    show(board([item({ since: at(18, 17, 10) }), item({ key: 'b', taskId: 'loose', text: 'Loose step', since: at(16, 8) }), item({ key: 'c', taskId: 'old', text: 'Old step', since: '2025-12-03T09:00:00Z' }), item({ key: 'd', text: 'Today step', since: at(19, 8, 5) })],
+      [task(), task({ id: 'loose', project: null }), task({ id: 'old' })]));
+    expect(within(row('· Send the signed offer to Acme')).getByText('18 Nov')).toBeTruthy();
+    expect(within(row('· Loose step')).getByText('16 Nov')).toBeTruthy();
+    expect(within(row('· Old step')).getByText('3 Dec 2025')).toBeTruthy();
+    expect(within(row('· Today step')).getByText('08:05')).toBeTruthy();
   });
 
   it('has no FYI or Parked fold', () => {
