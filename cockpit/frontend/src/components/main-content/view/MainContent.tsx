@@ -21,9 +21,10 @@ import { FilePane } from '../../media/FilePane';
 import { useSwitchBlocked } from '../../chat/chat-store';
 import { LimitsBadge } from '../../chat/LimitsBadge';
 import type { MainContentProps } from '../types/types';
-import { addPaneNextTo, closeTerminalFallback, newCliSessionId, openTerminalFallback, usePane, type PaneView } from '@/stores/usePaneStore';
+import { addPaneNextTo, closeTerminalFallback, useActiveDeskId, newCliSessionId, openTerminalFallback, usePane, type PaneView } from '@/stores/usePaneStore';
 import { queueChatStart } from '@/components/chat/chat-start';
 import { cn } from '@/lib/utils';
+import { toggleTasksCard, useTasksCardShown } from '@/stores/useTasksCardStore';
 import { PLUGIN_DEFS, useViewEnabled } from '@/lib/pane-views';
 import { useTerminalFallback } from '@/lib/terminal-fallback';
 
@@ -71,6 +72,9 @@ function MainContent({
   const switchBlocked = useSwitchBlocked(sessionId);
   // The ··· menu's Rename: a count the title watches, so it opens its own field.
   const [renameRequest, setRenameRequest] = useState(0);
+  // The desk's tasks card, switched from the ··· menu; a pane is only shown on the desk in front.
+  const deskId = useActiveDeskId();
+  const tasksCardOn = useTasksCardShown(deskId);
 
   // "+" in the toolbar: a new pane to the right of this one. Project: what
   // this pane resolves to (a pane opened from a sidebar session may carry no
@@ -165,6 +169,7 @@ function MainContent({
                 switchBlocked={switchBlocked}
                 fallback={fallbackActions}
                 onRename={paneView === 'chat' && sessionId ? () => setRenameRequest((n) => n + 1) : undefined}
+                tasksCard={{ on: tasksCardOn, toggle: () => toggleTasksCard(deskId) }}
               />
             </div>
           </div>

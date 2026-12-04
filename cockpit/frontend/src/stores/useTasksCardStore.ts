@@ -1,46 +1,42 @@
-// Where the tasks card sits: next to the sidebar (the default), right of the desk, or hidden; and whether it
-// is collapsed to a rail.
-// Settings picks the place; ⌘T (installed app), G then T and its own button collapse it and open it again.
-// Same module-store pattern as useTaskViewStore; remembered per viewer.
+// Which desks show the tasks card (Dominik 2026-12-04): it is switched per desk and is off on a desk at first. A pane's
+// ⋯ menu, G then T and ⌘T (installed app) switch it on the desk in front. It always sits next to the sidebar; there is
+// no rail any more. Same module-store pattern as useTaskViewStore; remembered per viewer.
 import { useSyncExternalStore } from 'react';
 
-export type TasksCardPlace = 'left' | 'right';
-export interface TasksCardState { place: TasksCardPlace; shown: boolean; collapsed: boolean }
+const STORAGE_KEY = 'cockpit-tasks-card-desks';
 
-const STORAGE_KEY = 'cockpit-tasks-card';
-const DEFAULT: TasksCardState = { place: 'left', shown: true, collapsed: false };
-
-function load(): TasksCardState {
+function load(): ReadonlySet<string> {
   try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as Partial<TasksCardState> | null;
-    return {
-      place: raw?.place === 'right' ? 'right' : 'left',
-      shown: typeof raw?.shown === 'boolean' ? raw.shown : DEFAULT.shown,
-      collapsed: raw?.collapsed === true,
-    };
+    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]') as unknown;
+    return new Set(Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : []);
   } catch {
-    return DEFAULT;
+    return new Set();
   }
 }
 
-let state = load();
+let shown = load();
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 };
 
-function set(next: TasksCardState): void {
-  state = next;
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { /* per-viewer only */ }
+function set(next: ReadonlySet<string>): void {
+  shown = next;
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify([...next])); } catch { /* per-viewer only */ }
   for (const listener of listeners) listener();
 }
 
-export const setTasksCardPlace = (place: TasksCardPlace): void => set({ ...state, place, shown: true });
-export const setTasksCardShown = (shown: boolean): void => set({ ...state, shown });
-/** Collapses or opens it; one that Settings hid comes back open. */
-export const toggleTasksCard = (): void => set({ ...state, shown: true, collapsed: state.shown && !state.collapsed });
+export function setTasksCardShown(deskId: string, on: boolean): void {
+  if (shown.has(deskId) === on) return;
+  const next = new Set(shown);
+  if (on) next.add(deskId); else next.delete(deskId);
+  set(next);
+}
 
-export function useTasksCard(): TasksCardState {
-  return useSyncExternalStore(subscribe, () => state);
+export const toggleTasksCard = (deskId: string): void => setTasksCardShown(deskId, !shown.has(deskId));
+
+/** Whether the card shows on this desk. */
+export function useTasksCardShown(deskId: string): boolean {
+  return useSyncExternalStore(subscribe, () => shown.has(deskId));
 }

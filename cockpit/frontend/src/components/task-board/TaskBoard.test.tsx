@@ -572,7 +572,7 @@ describe('Working now', () => {
     expect(within(column).getByText('Kit v4 rollout')).toBeTruthy();
     expect(within(column).getByText('Rolling out to the second shop')).toBeTruthy();
     expect(within(column).getByText('4 min')).toBeTruthy();
-    expect(within(column).getByText('worker')).toBeTruthy();
+    expect(within(column).getByText('Kit v4 rollout').closest('button')!.title).toMatch(/worker$/);
     expect(within(column).queryByText('Weekly report')).toBeNull();
     fireEvent.click(within(column).getByText('Kit v4 rollout'));
     await waitFor(() => expect(screen.getByTestId('session-chat').textContent).toContain('w1'));
@@ -599,13 +599,14 @@ describe('Working now', () => {
     expect(within(again).getByRole('button', { name: 'Show running' }).getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('says so when no agent is working, and names no next run', async () => {
+  it('says so when no agent is working, and keeps the next runs in their own fold', async () => {
     withRunning();
     setTaskView('inbox');
     mount();
     const column = await screen.findByRole('complementary', { name: 'Running' });
     expect(within(column).getByText('No agent is working')).toBeTruthy();
-    expect(screen.queryByText(/Next run/)).toBeNull();
+    expect(within(column).queryByText(/Next run/)).toBeNull();
+    expect(screen.getByRole('complementary', { name: 'Next runs' })).toBeTruthy();
   });
 });
 

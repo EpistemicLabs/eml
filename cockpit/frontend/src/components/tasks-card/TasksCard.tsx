@@ -1,23 +1,26 @@
 // The tasks card next to the sidebar: for each project with a session open on this desk, the whole trees those sessions
 // belong to (taskTree.ts), drawn like a Related block. A row's dot is its state, the number the pane it is open in; the
 // active pane's row is marked. A click focuses the session's pane or opens it, and a task without a session here opens
-// its panel: no click starts an agent. Collapsed, the card is a rail of dots.
-import { useCallback, useMemo, useRef, useState } from 'react';
+// its panel: no click starts an agent. It is switched per desk (pane ⋯ menu, G then T) and always sits next to the
+// sidebar, flat in the new look: a hairline beside the panes, the project heads as section bands (Dominik 2026-12-04).
+import { useCallback, useMemo, useState } from 'react';
 
 import { allSessionState, commandWord, MARK_WORD, sessionMark, waitsForCommand, workingWord, type AllSession } from '@/components/sidebar/allSessions';
 import { useAllSessions } from '@/components/sidebar/useAllSessions';
 import { projectsOfSpace, type ProjectsBySpace } from '@/hooks/useProjectsState';
 import { closedAsTask, useClosedTasks, useTaskBoard } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
-import { Dot, Empty, FOCUS, Switch, Tree, TreeItem } from '@/shared/view/ui';
+import { Empty, FOCUS, Switch, Tree, TreeItem } from '@/shared/view/ui';
+import { CloseTool } from '@/components/ui/pane-tools';
+import { BAND } from '@/components/task-board/parts';
 import { lineOf, TaskNodeContent } from '@/components/task-tree/TaskNodeContent';
 import { DoneRow } from '@/components/task-tree/DoneRow';
-import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { openTaskSearch, tellOnDesk } from '@/components/command-palette/openTask';
 import { MOD } from '@/components/top-bar/shortcuts';
 import { openSessionInSpace, useActiveDesk, useActivePane } from '@/stores/usePaneStore';
 import { paneSpaceKey, useSpaces } from '@/stores/useSpaceStore';
-import { toggleTasksCard, useTasksCard } from '@/stores/useTasksCardStore';
+import { setTasksCardShown } from '@/stores/useTasksCardStore';
 import { requestTaskPanel } from '@/stores/useTaskViewStore';
 import { setTopView } from '@/stores/useTopViewStore';
 import { useTurnStore } from '@/stores/useTurnStateStore';
@@ -67,8 +70,6 @@ function writeSwitches(deskId: string, switches: Switches) {
   } catch { /* storage blocked: the switches last for this visit */ }
 }
 
-const ICON = 'flex size-(--target-min) shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground';
-
 /** The number of the pane a session is open in. */
 function PaneNumber({ n, current }: { n: number; current: boolean }) {
   return (
@@ -79,13 +80,6 @@ function PaneNumber({ n, current }: { n: number; current: boolean }) {
 export function TasksCard({ projects: bySpace }: { projects: ProjectsBySpace }) {
   const desk = useActiveDesk();
   const activePane = useActivePane();
-  const { collapsed, place } = useTasksCard();
-  const CloseIcon = place === 'right' ? PanelRightClose : PanelLeftClose;
-  const OpenIcon = place === 'right' ? PanelRightOpen : PanelLeftOpen;
-  // Pressed, the button goes and its counterpart comes: the focus goes there. The shortcut leaves the focus where it is.
-  const pressed = useRef(false);
-  const toggle = () => { pressed.current = true; toggleTasksCard(); };
-  const focusIfPressed = (el: HTMLButtonElement | null) => { if (el && pressed.current) { pressed.current = false; el.focus(); } };
   const spaces = useSpaces();
   const { data: board, isPending } = useTaskBoard();
   const { sessions } = useAllSessions(true);
@@ -245,52 +239,25 @@ export function TasksCard({ projects: bySpace }: { projects: ProjectsBySpace }) 
     );
   };
 
-  if (collapsed) {
-    const byId = new Map<string, TreeNode>();
-    const collect = (n: TreeNode) => { if (!byId.has(n.id)) byId.set(n.id, n); n.children.forEach(collect); };
-    sections.forEach((section) => section.nodes.forEach(collect));
-    // Until the board is in, a session with a task would show as a bare session and then change.
-    const nodes = isPending ? [] : [...byId.values()];
-    const openDots = [...paneNumbers].flatMap(([sessionId, n]) => {
-      const node = nodes.find((x) => x.sessions.some((s) => s.id === sessionId));
-      const leaf = node?.sessions.find((s) => s.id === sessionId);
-      return node && leaf ? [{ node, leaf, n }] : [];
-    });
-    const needYou = nodes.filter((n) => n.needsYou && !n.sessions.some((s) => s.open));
-    const dot = (key: string, words: string, state: NodeState, current: boolean, open: () => void) => (
-      <button key={key} type="button" title={words} aria-label={words} aria-current={current || undefined} onClick={open} className={cn(ICON, current && 'bg-muted', FOCUS)}>
-        <Dot hue={state.hue} hollow={state.hollow} />
-      </button>
-    );
-    return (
-      <aside aria-label={`Tasks on ${desk.name}`} className="glass flex h-full w-(--size-sidebar-rail) flex-col items-center gap-2 overflow-y-auto rounded-xl py-3">
-        <button ref={focusIfPressed} type="button" aria-label="Open the tasks card" title="Open the tasks card (G then T)" onClick={toggle} className={cn(ICON, FOCUS)}><OpenIcon aria-hidden className="size-4" /></button>
-        {openDots.map(({ node, leaf, n }) => dot(leaf.id, `${node.title}, ${node.state.label}, pane ${n}`, node.state, leaf.current, () => openSession(leaf)))}
-        {openDots.length > 0 && needYou.length > 0 && <hr className="w-5 shrink-0 border-border" />}
-        {needYou.map((node) => dot(node.key, `${node.title}, ${node.state.label}`, node.state, false, () => selectNode(node)))}
-      </aside>
-    );
-  }
-
   return (
-    <aside aria-label={`Tasks on ${desk.name}`} className="glass flex h-full w-(--size-tasks-card) flex-col overflow-hidden rounded-xl">
-      <div className="flex items-center gap-2 px-3 pt-3 pb-2">
+    <aside aria-label={`Tasks on ${desk.name}`} className="flex h-full w-(--size-tasks-card) flex-col overflow-hidden border-r border-border bg-card">
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-2 pl-3">
         <h2 className="min-w-0 flex-1 truncate text-body font-semibold text-foreground">Tasks · {desk.name}</h2>
-        <button ref={focusIfPressed} type="button" aria-label="Collapse the tasks card" title="Collapse the tasks card (G then T)" onClick={toggle} className={cn(ICON, FOCUS)}><CloseIcon aria-hidden className="size-4" /></button>
+        <CloseTool label="Hide the tasks card (G then T)" onClick={() => setTasksCardShown(desk.id, false)} />
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 pb-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pb-2">
         {/* Until the board is in, a session with a task would show as a bare session and then jump. */}
         {isPending && <Empty>Loading tasks…</Empty>}
         {!isPending && sections.length === 0 && <Empty>No sessions on this desk yet.</Empty>}
         {!isPending && sections.map((section) => {
           const count = countTasks(section.nodes);
           return (
-          <section key={section.key} aria-label={section.title} className="flex flex-col gap-1">
-            <div className="flex items-baseline justify-between gap-2 px-1">
-              <h3 className="min-w-0 truncate text-ui font-semibold text-foreground">{section.title}</h3>
+          <section key={section.key} aria-label={section.title} className="flex flex-col gap-1 first:-mt-px">
+            <div className={cn(BAND, 'h-7.5 justify-between px-3')}>
+              <h3 className="m-0 min-w-0 truncate text-ui font-semibold">{section.title}</h3>
               {count.total > 1 && <span className="shrink-0 text-caption text-muted-foreground tabular-nums">{count.done} of {count.total} done</span>}
             </div>
-            <Tree label={section.title}>{section.nodes.map(renderNode)}</Tree>
+            <div className="px-2"><Tree label={section.title}>{section.nodes.map(renderNode)}</Tree></div>
             {(() => {
               const more = moreOpenTasks(section, board?.tasks ?? []);
               return more > 0 && section.project ? (
@@ -308,7 +275,7 @@ export function TasksCard({ projects: bySpace }: { projects: ProjectsBySpace }) 
           );
         })}
         {!isPending && (
-          <button type="button" onClick={() => openTaskSearch()} className={cn('flex min-h-(--target-comfortable) items-center gap-2 rounded-lg border border-dashed border-border px-2 text-ui text-muted-foreground hover:text-foreground', FOCUS)}>
+          <button type="button" onClick={() => openTaskSearch()} className={cn('mx-2 flex min-h-(--target-comfortable) items-center gap-2 rounded-lg border border-dashed border-border px-2 text-ui text-muted-foreground hover:text-foreground', FOCUS)}>
             <Search aria-hidden className="size-3.5" />
             <span className="flex-1 text-left">Open task…</span>
             <kbd className="font-code text-caption">{MOD}K</kbd>

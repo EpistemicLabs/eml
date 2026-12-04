@@ -13,6 +13,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useProviders } from '@/lib/providers';
 import Sidebar from '../sidebar/view/Sidebar';
+import { TasksCard } from '../tasks-card/TasksCard';
+import { useTasksCardShown } from '@/stores/useTasksCardStore';
 import BrainDashboard from '../brain/BrainDashboard';
 import { TaskBoard } from '../task-board/TaskBoard';
 import { taskSessionsKey, useTaskBoard } from '@/lib/task-board';
@@ -265,6 +267,7 @@ function AppContentInner() {
     [desks, turnSnapshot],
   );
   const activeDeskId = paneStore.useActiveDeskId();
+  const tasksCardOn = useTasksCardShown(activeDeskId) && !compact && topView === 'desks';
   const activeDesk = useMemo(
     () => desks.find(s => s.id === activeDeskId) ?? desks[0],
     [desks, activeDeskId],
@@ -336,6 +339,13 @@ function AppContentInner() {
           onShowSettings={(tab) => { setDrawerOpen(false); openSettings(tab); }}
         />
       </div>
+
+      {/* The desk's tasks card, next to the sidebar while it is on for the desk in front (Dominik 2026-12-04). */}
+      {tasksCardOn && (
+        <div className="relative flex-shrink-0 self-stretch">
+          <TasksCard projects={projectsBySpace} />
+        </div>
+      )}
 
       {/* The home indicator's inset is only needed at the screen's bottom edge. With the keyboard
           up the app already ends above it, but iOS keeps reporting the inset. */}
