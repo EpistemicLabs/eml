@@ -4,7 +4,7 @@
 # SHA256SUMS, in ./release/<version>/,
 # and the one-line installers install.sh (macOS) and install.ps1 (Windows) with
 # its double-click starter install-eml-cockpit.cmd,
-# linked via releases/latest/download/<installer>.
+# which the EML account service serves at https://account.eml-cockpit.com/<installer>.
 # Attach them to the GitHub release of tag v<version>:
 #   gh release create v<version> release/<version>/* --notes-file docs/release-notes/v<version>.md
 # The cockpit's updater and the installers download the cockpit and mcp-server
