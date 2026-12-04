@@ -93,6 +93,31 @@ describe('the activity box', () => {
     expect(within(region).getByRole('button', { name: 'Start' })).toBeTruthy();
   });
 
+  it('is red for a task nobody started, with Start and its effect', () => {
+    const { region } = box(task({ status: 'planned', turn: 'needs_you', place: 'not_started' }), null);
+    expect(region.className).toContain('status-you');
+    expect(within(region).getByText('Not started')).toBeTruthy();
+    expect(within(region).getByRole('button', { name: 'Start' })).toBeTruthy();
+    expect(within(region).getByText('Asks for the goal, then who works on it.')).toBeTruthy();
+  });
+
+  it('is red when nobody is on it, with the reason alpha gives and no new button', () => {
+    const { region } = box(task({ turn: 'needs_you', place: 'nobody', group: 'nobody', reason: 'no_owner' }), null);
+    expect(region.className).toContain('status-you');
+    expect(within(region).getByText('Nobody on it')).toBeTruthy();
+    expect(within(region).getByText('Nobody owns it: claim it or drop it.')).toBeTruthy();
+    expect(within(region).queryAllByRole('button')).toEqual([]);
+    expect(within(region).getByText('Nobody is on it. Write in its chat or hand it over to go on.')).toBeTruthy();
+  });
+
+  it('is red while a channel waits for the OK; Approve stays in the schedule section', () => {
+    const { region } = box(task({ turn: 'agent_scheduled', group: 'routine', delegate: 'otto', hasSchedule: true, needsOk: true }), null);
+    expect(region.className).toContain('status-you');
+    expect(within(region).getByText('Waiting for your OK')).toBeTruthy();
+    expect(within(region).getByText(/until you approve them under Schedule\.$/)).toBeTruthy();
+    expect(within(region).queryAllByRole('button')).toEqual([]);
+  });
+
   it('is grey for a parked ask, with Bring back', async () => {
     const { region, onAct } = box(task({ turn: 'parked' }), { item: item({}), parked: true });
     expect(region.className).not.toContain('status-you');

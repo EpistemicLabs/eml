@@ -1,11 +1,12 @@
 // The activity box of an opened task (decision f2e826a6, change list 207bf82e): one box under the owner line that says
-// each thing once. Red when the viewer has an own Inbox item on the task that is not parked: what it is and since
-// when, what is asked, the buttons (ActionBar) and one effect line. Grey otherwise, a small timeline: what happened
+// each thing once. Red when the viewer is needed: an own Inbox item on the task that is not parked (what it is and
+// since when, what is asked), or a task nobody started, nobody is on, or whose channel waits for the OK (neededOf);
+// then the buttons (ActionBar) and one effect line. Grey otherwise, a small timeline: what happened
 // (the agent's last report), now (who · state · one time) and next (the next step, when someone looks again), with
 // the buttons alpha has there (Bring back, Start) and, on a closed task, Reopen.
 import type { ReactNode } from 'react';
 
-import { askKey, type BoardTask, type InboxItem, nextLine, nowLine, type PanelBar, readableTimes, when } from '@/lib/task-board';
+import { askKey, type BoardTask, cardLine, CLOSED_STATUSES, type InboxItem, nextLine, notStarted, nowLine, type PanelBar, readableTimes, when } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { StateIcon, stateIconOf, type StateIconKind } from '@/components/task-tree/StateIcon';
 
@@ -20,8 +21,22 @@ const ASKS: Record<InboxItem['kind'], string> = {
   stalled: 'A step is stalled',
 };
 
+const RED = 'flex flex-col gap-1.5 rounded-xl border border-status-you/40 bg-status-you/10 px-3 py-2.5 text-body';
+
 /** A panel bar that offers nothing and says nothing worth a line. */
 export const quietBar = (bar: PanelBar): boolean => !bar.main && !bar.decide && !bar.gotIt && !bar.later && bar.effect === 'Nothing to do.';
+
+/**
+ * The viewer is needed without an Inbox item of theirs: nobody started the task, nobody is on it, or a new channel
+ * address of it waits for the OK. The first line, and what alpha says about it. Null: none of these.
+ */
+export function neededOf(task: BoardTask, now: number): { head: string; text: string } | null {
+  if (CLOSED_STATUSES.has(task.status) || task.turn === 'parked' || task.pending) return null;
+  if (notStarted(task)) return { head: 'Not started', text: cardLine(task, now) };
+  if (task.place === 'nobody' || task.group === 'nobody') return { head: 'Nobody on it', text: cardLine(task, now) };
+  if (task.needsOk) return { head: 'Waiting for your OK', text: 'New channel addresses want to wake this task. Messages for it wait, and its repeating times and Run now are held, until you approve them under Schedule.' };
+  return null;
+}
 
 /** An ask's text without its "Review:" prefix; several questions (" · ") as their list. */
 export function askParts(text: string): string[] {
@@ -52,7 +67,7 @@ export function ActivityBox({ task, viewer, now, ask, bar, busy, onAct, parkedAt
   if (red && ask && bar) {
     const parts = askParts(ask.item.text);
     return (
-      <section aria-label="Activity" className="flex flex-col gap-1.5 rounded-xl border border-status-you/40 bg-status-you/10 px-3 py-2.5 text-body">
+      <section aria-label="Activity" className={RED}>
         <div className="flex items-start gap-2 font-semibold text-you-ink">
           <StateIcon kind="you" className="mt-1.5" />
           <span>{ASKS[ask.item.kind]} <span className="font-normal tabular-nums text-muted-foreground">· {ask.item.kind === 'stopped' ? '' : 'since '}{when(ask.item.since, now)}</span></span>
@@ -63,6 +78,22 @@ export function ActivityBox({ task, viewer, now, ask, bar, busy, onAct, parkedAt
         {lines}
         {commandNote && <p className="m-0 text-ui text-muted-foreground">{commandNote}</p>}
         <ActionBar key={`bar-${task.id}-${askKey(ask.item)}`} bar={bar} now={now} busy={busy} onAct={onAct} />
+      </section>
+    );
+  }
+
+  const needed = !closed && !ask ? neededOf(task, now) : null;
+  if (needed) {
+    return (
+      <section aria-label="Activity" className={RED}>
+        <div className="flex items-start gap-2 font-semibold text-you-ink">
+          <StateIcon kind="you" className="mt-1.5" />
+          <span>{needed.head}</span>
+        </div>
+        <p className="m-0">{needed.text}</p>
+        {lines}
+        {commandNote && <p className="m-0 text-ui text-muted-foreground">{commandNote}</p>}
+        {bar && !quietBar(bar) && <ActionBar key={`bar-${task.id}`} bar={bar} now={now} busy={busy} onAct={onAct} />}
       </section>
     );
   }

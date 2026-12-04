@@ -1620,7 +1620,7 @@ export function ownItem(task: Pick<BoardTask, 'id' | 'spaceId' | 'turn'>, board:
 }
 
 /** Nobody started it: the panel offers Start. An older host does not say where Now shows it. */
-const notStarted = (task: BoardTask): boolean => task.place === 'not_started' || (!task.place && task.status === 'planned' && task.turn === 'needs_you' && task.group !== 'asked' && task.group !== 'failed');
+export const notStarted = (task: BoardTask): boolean => task.place === 'not_started' || (!task.place && task.status === 'planned' && task.turn === 'needs_you' && task.group !== 'asked' && task.group !== 'failed');
 
 /** What Approve does on the task, in a line. `bound`: how many decisions and notes are tied to it. */
 function approveEffect(task: BoardTask, viewer: string, now: number, bound: number, others: number): string {
