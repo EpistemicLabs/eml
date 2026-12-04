@@ -9,9 +9,9 @@ import { Bot, Clock, LayoutGrid, User } from 'lucide-react';
 import { type BoardColumn, type BoardTask, isDue, repeats, repeatsText, taskName, when } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { commandLine, type WorkingRow, workingFor } from '@/lib/working-now';
-import { FOCUS, LABEL } from '@/shared/view/ui';
+import { FOCUS } from '@/shared/view/ui';
 
-import { ColumnGlyph } from './parts';
+import { BAND, ColumnGlyph } from './parts';
 
 /** What kind of session works, as the Inbox row's sign square (option P): a desk's, a worker's, or another member's. */
 const KIND_ICON = { desk: LayoutGrid, worker: Bot, member: User } as const;
@@ -35,12 +35,12 @@ const LINE = 'col-start-2 row-start-2 min-w-0 truncate text-ui text-(--color-v2-
 /** A pinned fold's band under the Inbox list: glyph, name, how many, and Hide / Show. */
 function Band({ column, name, count, open, onToggle }: { column: BoardColumn; name: string; count: number; open: boolean; onToggle: () => void }) {
   return (
-    <header className={cn(LABEL, 'flex h-7 shrink-0 items-center gap-2 bg-(--color-v2-sidebar) pr-1.5 pl-3 text-foreground')}>
+    <header className={cn(BAND, 'h-7.5 shrink-0 pr-1.5 pl-3')}>
       <ColumnGlyph column={column} className="size-3.5" />
-      <h2 className="m-0 text-caption font-semibold">{name}</h2>
-      <span className="font-medium tabular-nums text-muted-foreground">{count}</span>
+      <h2 className="m-0 text-ui font-semibold">{name}</h2>
+      <span className="text-caption font-medium tabular-nums text-muted-foreground">{count}</span>
       <button type="button" onClick={onToggle} aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} ${name.toLowerCase()}`}
-        className={cn('ml-auto rounded-md px-1.5 text-caption font-medium normal-case tracking-normal text-muted-foreground hover:text-foreground', FOCUS)}>
+        className={cn('ml-auto rounded-md px-1.5 text-caption font-medium text-muted-foreground hover:text-foreground', FOCUS)}>
         {open ? 'Hide' : 'Show'}
       </button>
     </header>
@@ -59,7 +59,7 @@ export function Running({ rows, now, current, open, onToggle, onOpen }: {
   onOpen: (row: WorkingRow) => void;
 }) {
   return (
-    <aside aria-label="Running" className="flex max-h-(--size-inbox-running) shrink-0 flex-col border-t border-border">
+    <aside aria-label="Running" className="flex max-h-(--size-inbox-running) shrink-0 flex-col">
       <Band column="running" name="Running" count={rows.length} open={open} onToggle={onToggle} />
       {open && (
         <div className="min-h-0 overflow-y-auto">
@@ -113,7 +113,7 @@ export function NextRuns({ tasks, now, current, open, onToggle, onOpen }: {
   onOpen: (task: BoardTask) => void;
 }) {
   return (
-    <aside aria-label="Next runs" className="flex shrink-0 flex-col border-t border-border">
+    <aside aria-label="Next runs" className="-mt-px flex shrink-0 flex-col">
       <Band column="scheduled" name="Next runs" count={tasks.length} open={open} onToggle={onToggle} />
       {open && (
         tasks.length === 0

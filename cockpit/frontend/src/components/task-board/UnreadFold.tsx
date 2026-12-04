@@ -11,6 +11,8 @@ import { answerLine, answerTime } from '@/lib/unread-answers';
 import { cn } from '@/lib/utils';
 import { FOCUS } from '@/shared/view/ui';
 
+import { BAND } from './parts';
+
 export function UnreadFold({ sessions, now, open, openSessionId, onToggle, onOpen, onMarkAllRead }: {
   sessions: AllSession[];
   now: number;
@@ -26,10 +28,10 @@ export function UnreadFold({ sessions, now, open, openSessionId, onToggle, onOpe
   return (
     <section aria-label="Unread answers">
       <button type="button" aria-expanded={open} onClick={onToggle} title="Answers you haven't opened, nothing to do"
-        className={cn('flex h-9 w-full items-center gap-2 border-b border-border px-3 text-left text-ui font-semibold text-muted-foreground hover:bg-muted/60', FOCUS)}>
-        <Chevron aria-hidden className="size-3.5 shrink-0" />
+        className={cn(BAND, 'h-7.5 w-full px-3 text-left text-ui font-semibold hover:bg-muted/60', FOCUS)}>
+        <Chevron aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         Unread answers
-        <span className="font-medium tabular-nums">{sessions.length}</span>
+        <span className="text-caption font-medium tabular-nums text-muted-foreground">{sessions.length}</span>
       </button>
       {open && sessions.map((session) => (
         <button key={session.id} type="button" aria-current={session.id === openSessionId || undefined} onClick={() => onOpen(session)}
