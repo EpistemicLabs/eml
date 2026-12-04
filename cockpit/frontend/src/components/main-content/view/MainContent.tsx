@@ -1,5 +1,5 @@
-// Kept: the pane layout (title row, floating view-mode toolbar — shown on the
-// active pane, on hover of the corner elsewhere — error-bounded body), the
+// Kept: the pane layout (one header row: title, then the pane's tools — shown on the
+// active pane, on hover elsewhere — error-bounded body), the
 // empty "Choose Your Project" state, the body dispatch on paneView. Adapted: dispatch is chat → SessionChat
 // (the session's chat, or its terminal while the pane is in the terminal fallback), brain → BrainPane (decision cockpit-pane-types), note → NotePane (decision
 // cockpit-notes-pane), worktrees → WorktreesPane, repository → RepositoryPane (loaded
@@ -9,7 +9,7 @@
 // ops, UI preferences, mobile menu, loading state.
 import { useCompactLayout } from '@/hooks/useCompactLayout';
 import type { LLMProvider } from '@/types/app';
-import React, { Suspense, lazy, useEffect } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 
 import { BrainPane } from '../../brain/BrainPane';
 import { NotePane } from '../../notes/NotePane';
@@ -69,6 +69,8 @@ function MainContent({
       : { label: 'Open in terminal (fallback)', run: () => openTerminalFallback(paneId) }
     : null;
   const switchBlocked = useSwitchBlocked(sessionId);
+  // The ··· menu's Rename: a count the title watches, so it opens its own field.
+  const [renameRequest, setRenameRequest] = useState(0);
 
   // "+" in the toolbar: a new pane to the right of this one. Project: what
   // this pane resolves to (a pane opened from a sidebar session may carry no
@@ -133,31 +135,26 @@ function MainContent({
 
   return (
     <div className="flex h-full overflow-hidden">
-      {/* Body area: title (top-left), floating toolbar (top-right of THIS
-          area), and the pane body. */}
+      {/* Body area: the header row, then the pane body. */}
       <div className="relative flex min-h-0 min-w-(--size-pane-min) flex-1 flex-col overflow-hidden">
-        {/* pr-64 keeps the title clear of the absolutely positioned tab
-            switcher. It must not be overridden by a responsive px-* (a
-            former sm:px-4 reset it to 1rem, and long titles ran under the
-            icons). */}
-        {/* Compact layout: the header's pickers name, switch, add and close
-            panes, so the pane gives that height to its content. */}
+        {/* One header row (mockup ChatHeaderDesk): the title and the task's agent and mode on the left, the pane's
+            tools at the right in the same row, so they never cover the title. It is a size container: a narrow
+            pane folds the agent's name into the mode chip, then the chip to its icon. Compact layout: the header's
+            pickers name, switch, add and close panes, so the pane gives that height to its content. */}
         {!compact && (
-          <>
-            <div className="flex flex-shrink-0 items-center gap-2 pt-2 pr-64 pb-1 pl-3 sm:pl-4">
-              <MainContentTitle
-                paneId={paneId}
-                selectedProject={selectedProject}
-                selectedSession={selectedSession}
-                paneLabel={paneLabel}
-                badge={paneView === 'chat' && sessionId ? (
-                  // The task's mode beside its name (with you / the agent works alone), with the one action that switches it.
-                  <span className="flex items-center gap-1"><ModeChip taskId={selectedSession?.taskId as string | null | undefined} sessionId={sessionId} /><LimitsBadge sessionId={sessionId} /></span>
-                ) : null}
-              />
-            </div>
-
-            <div className={cn('pointer-events-auto absolute top-0 right-0 z-(--z-pane-toolbar) pt-2 pr-2 pb-1 sm:pr-3', toolbarReveal)}>
+          <div className="@container/pane flex h-11 flex-shrink-0 items-center gap-2 pr-2 pl-3 sm:pl-4">
+            <MainContentTitle
+              paneId={paneId}
+              selectedProject={selectedProject}
+              selectedSession={selectedSession}
+              paneLabel={paneLabel}
+              renameRequest={renameRequest}
+              badge={paneView === 'chat' && sessionId ? (
+                // Who works on the task and its mode (with you / works alone), with the one action that switches it.
+                <span className="flex items-center gap-1"><ModeChip taskId={selectedSession?.taskId as string | null | undefined} sessionId={sessionId} withAgent /><LimitsBadge sessionId={sessionId} /></span>
+              ) : null}
+            />
+            <div className={cn('pointer-events-auto flex-shrink-0', toolbarReveal)}>
               <MainContentTabSwitcher
                 paneView={paneView}
                 onSetPaneView={onSetPaneView}
@@ -167,9 +164,10 @@ function MainContent({
                 onToggleMainPane={onToggleMainPane}
                 switchBlocked={switchBlocked}
                 fallback={fallbackActions}
+                onRename={paneView === 'chat' && sessionId ? () => setRenameRequest((n) => n + 1) : undefined}
               />
             </div>
-          </>
+          </div>
         )}
 
         <div

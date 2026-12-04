@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { MoreHorizontal } from 'lucide-react';
+import { Check, MoreHorizontal } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 
@@ -13,6 +13,8 @@ export type MenuItem = {
   /** Deletes or closes something: drawn in the error red. */
   destructive?: boolean;
   disabled?: boolean;
+  /** One of a set to pick from (a pane's view): the picked one carries a check. */
+  checked?: boolean;
 };
 
 /** The space a menu keeps to the window's edge. */
@@ -45,7 +47,7 @@ export function Menu({ label, items, className, children, header, footer, align 
   const menu = React.useRef<HTMLDivElement>(null);
   const menuId = React.useId();
 
-  const enabled = () => [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? [])];
+  const enabled = () => [...(menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])') ?? [])];
   const close = React.useCallback((refocus = true) => {
     setOpen(false);
     if (refocus) trigger.current?.focus();
@@ -132,13 +134,15 @@ export function Menu({ label, items, className, children, header, footer, align 
             <button
               key={item.label}
               type="button"
-              role="menuitem"
+              role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
+              aria-checked={item.checked}
               disabled={item.disabled}
               onClick={() => { close(); item.onSelect(); }}
               className={cn(ROW, 'disabled:cursor-default disabled:text-muted-foreground disabled:hover:bg-transparent', item.destructive && 'text-stopped-ink')}
             >
               {item.icon && <item.icon aria-hidden className="size-4 flex-shrink-0" />}
               {item.label}
+              {item.checked && <Check aria-hidden className="ml-auto size-4 flex-shrink-0" />}
             </button>
           ))}
           {footer}

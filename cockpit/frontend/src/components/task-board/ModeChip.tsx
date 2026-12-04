@@ -1,11 +1,14 @@
-// The task's mode next to its name in a session's chat header (decision session-kind-follows-task-delegate):
-// "With you" or "<agent> works alone". Clicking it offers the one action that switches it: Take over on a task the
+// The task's mode in a session's chat header, on a desk pane and in a task window (decision session-kind-follows-task-delegate):
+// "with you" or "works alone", next to who works on it. Clicking it offers the one action that switches it: Take over on a task the
 // agent works on alone, only in the task's own session (the one Take over takes over), and Delegate on one that is
 // with its owner (only with a name and a goal). Delegate lets the agent carry on in the task's own session when it can,
 // else it starts a new one; the confirmation says which. Both can be undone for a few seconds.
 import { useState } from 'react';
 
-import { agentName, type BoardTask, canDelegate, type CommandAnswer, handOver, modeLabel, takeOver, takeOverDone, taskMode, undo, useTaskBoard } from '@/lib/task-board';
+import { ChevronDown, Sparkle } from 'lucide-react';
+
+import { agentName, type BoardTask, canDelegate, type CommandAnswer, handOver, modeWords, takeOver, takeOverDone, taskMode, undo, useTaskBoard } from '@/lib/task-board';
+import { cn } from '@/lib/utils';
 import { durationMs } from '@/lib/time';
 import { Menu, type MenuItem } from '@/shared/view/ui';
 import { Toast, type ToastMessage } from '@/shared/view/ui/Toast';
@@ -32,13 +35,19 @@ export function modeAction(task: BoardTask, agents: string[], sessionId: string 
   };
 }
 
-export function ModeChip({ taskId, sessionId }: { taskId: string | null | undefined; sessionId: string | null }) {
+/**
+ * `withAgent` (a desk pane, whose title is the task): who works on it goes before the chip, and the pane's width decides
+ * how much shows (mockup ChatHeaderDesk): wide "✦ Atlas  with you ⌄", medium "✦ with you ⌄", narrow "✦ ⌄". The task
+ * window names the agent itself and shows the chip alone.
+ */
+export function ModeChip({ taskId, sessionId, withAgent = false }: { taskId: string | null | undefined; sessionId: string | null; withAgent?: boolean }) {
   const { data: board, refetch } = useTaskBoard();
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const task = taskId ? board?.tasks.find((t) => t.id === taskId) : undefined;
   if (!board || !task || !OPEN.has(task.status)) return null;
   const say = (text: string, action?: ToastMessage['action'], until?: string) => setToast({ id: crypto.randomUUID(), text, action, until, ms: durationMs('--duration-toast') });
-  const action = modeAction(task, board.spaces.find((s) => s.id === task.spaceId)?.agents ?? [], sessionId);
+  const agents = board.spaces.find((s) => s.id === task.spaceId)?.agents ?? [];
+  const action = modeAction(task, agents, sessionId);
   const items: MenuItem[] = action ? [{
     label: action.label,
     onSelect: () => {
@@ -49,17 +58,36 @@ export function ModeChip({ taskId, sessionId }: { taskId: string | null | undefi
       });
     },
   }] : [];
-  const label = modeLabel(task);
+  const mode = modeWords(task);
+  // Who the chat is with: the agent of this session's run, else the task's delegate, else the space's first agent.
+  const partner = agentName(task.runs?.find((r) => r.id === sessionId)?.agent ?? task.delegate ?? agents[0]);
+  const chip = (
+    <>
+      {withAgent && <Sparkle aria-hidden className="size-3 shrink-0 @xl/pane:hidden" />}
+      <span className={cn(withAgent && 'hidden @sm/pane:inline')}>{mode}</span>
+      {items.length > 0 && <ChevronDown aria-hidden className="size-3 shrink-0" />}
+    </>
+  );
+  const CHIP = 'inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-muted px-2 text-caption font-medium';
   return (
     <>
-      {items.length > 0 ? (
-        <Menu label={`${label}: change`} items={items} align="start" className="size-auto min-h-(--target-min) w-auto whitespace-nowrap rounded-full bg-muted px-2 text-caption font-medium">
-          {label}
-        </Menu>
-      ) : (
-        <span className="inline-flex items-center whitespace-nowrap rounded-full bg-muted px-2 text-caption font-medium text-muted-foreground">{label}</span>
-      )}
-      <Toast message={toast} onDone={(id) => setToast((t) => (t?.id === id ? null : t))} />
+      <span className="flex min-w-0 items-center gap-2">
+        {withAgent && <span aria-hidden className="h-4 w-px shrink-0 bg-border" />}
+        {withAgent && (
+          <span className="hidden shrink-0 items-center gap-1 text-ui whitespace-nowrap text-muted-foreground @xl/pane:flex">
+            <Sparkle aria-hidden className="size-3.5" />{partner}
+          </span>
+        )}
+        {items.length > 0 ? (
+          <Menu label={`${partner} · ${mode}: change`} items={items} align="start" className={cn(CHIP, 'size-auto min-h-(--target-min) w-auto')}>
+            {chip}
+          </Menu>
+        ) : (
+          <span title={`${partner} · ${mode}`} className={cn(CHIP, 'min-h-(--target-min) text-muted-foreground')}>{chip}</span>
+        )}
+      </span>
+      {/* Only while it has something to say: the task window has its own message line already. */}
+      {toast && <Toast message={toast} onDone={(id) => setToast((t) => (t?.id === id ? null : t))} />}
     </>
   );
 }

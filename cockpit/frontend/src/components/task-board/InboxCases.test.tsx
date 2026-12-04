@@ -538,7 +538,7 @@ describe('the quiet buttons', () => {
     serve(task({ sessionIds: ['s-desk'] }), [item('question', { sessionId: 's-desk' })]);
     await open();
     const panes = () => getDesks().flatMap((d) => d.panes).filter((p) => p.sessionId === 's-desk');
-    pick('More task actions', 'Open on desk');
+    fireEvent.click(screen.getByRole('button', { name: 'Open on desk' }));
     await waitFor(() => expect(panes()).toHaveLength(1));
     fireEvent.click((await screen.findAllByRole('button', { name: 'Bring back here' }))[0]);
     await waitFor(() => expect(panes()).toHaveLength(0));

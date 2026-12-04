@@ -2,15 +2,14 @@
 // (beside the list, full screen on a phone), never on its desk by itself (2026-11-23). There is no task to show, so
 // it is the session's chat in the same flat frame as a task's chat (decision 5b787b23): one header row with the
 // session's name, where it sits, Open on desk and ×.
-import { X } from 'lucide-react';
-
 import type { AllSession } from '@/components/sidebar/allSessions';
 import { sessionDisplayName } from '@/components/sidebar/utils';
+import { CloseTool, DeskTool } from '@/components/ui/pane-tools';
 import { SessionChat } from '@/components/ui/session-chat';
 import { type Board, readable } from '@/lib/task-board';
 import { deskOf } from '@/lib/unread-answers';
 import { cn } from '@/lib/utils';
-import { FOCUS, MINI } from '@/shared/view/ui';
+import { FOCUS } from '@/shared/view/ui';
 import { paneSpaceKey, type SpaceInfo } from '@/stores/useSpaceStore';
 
 import { CHAT_ID, TASK_BOARD_PANE_ID, TASK_TITLE_ID, useSeenWhileShown } from './TaskPanel';
@@ -38,13 +37,10 @@ export function SessionPanel({ session, board, spaces, desk, onClose }: {
         {/* A session whose task is closed is off the board too; it opens here, but it has a task. */}
         {session && !session.taskId && <span className="shrink-0 text-ui text-muted-foreground">no task</span>}
         <span className="flex-1" />
-        {session && (onDesk !== null
-          ? <button type="button" title={`Also on desk ${onDesk}`} className={MINI} onClick={() => desk.back(session.id)}>Bring back here</button>
-          : <button type="button" className={MINI} onClick={() => desk.open(session)}>Open on desk</button>)}
-        <button type="button" aria-label="Close" title="Close" onClick={onClose}
-          className={cn('grid size-(--target-min) shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-foreground/8 hover:text-foreground', FOCUS)}>
-          <X aria-hidden className="size-4" />
-        </button>
+        <span className="flex shrink-0 items-center gap-0.5">
+          {session && <DeskTool onDesk={onDesk} onOpen={() => desk.open(session)} onBack={() => desk.back(session.id)} />}
+          <CloseTool label="Close" onClick={onClose} />
+        </span>
       </div>
       {session ? (
         <SessionChat key={session.id} paneId={TASK_BOARD_PANE_ID} projectId={session.__projectId ?? null} sessionId={session.id} session={session} spaceId={space ? paneSpaceKey(space) : null} />

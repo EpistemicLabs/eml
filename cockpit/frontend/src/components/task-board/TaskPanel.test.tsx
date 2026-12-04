@@ -222,9 +222,9 @@ describe('the task panel', () => {
     const entries = () => { fireEvent.click(screen.getByRole('button', { name: 'More task actions' })); return screen.getAllByRole('menuitem').map((m) => `${m.textContent}${(m as HTMLButtonElement).disabled ? ' (off)' : ''}`); };
     const pick = (name: string) => { fireEvent.click(screen.getByRole('button', { name: 'More task actions' })); fireEvent.click(screen.getByRole('menuitem', { name })); };
 
-    it('is the same four entries on every open task, and each does what it says', () => {
+    it('is the same three entries on every open task, and each does what it says', () => {
       const on = show(task({ id: 'o' }));
-      expect(entries()).toEqual(['Hand over…', 'Open on desk (off)', 'Close as done', 'Not needed']);
+      expect(entries()).toEqual(['Hand over…', 'Close as done', 'Not needed']);
       fireEvent.keyDown(document, { key: 'Escape' });
       pick('Hand over…');
       expect(on.onHandOver).toHaveBeenCalledWith(expect.objectContaining({ id: 'o' }), 'now');
@@ -239,11 +239,11 @@ describe('the task panel', () => {
 
     it('closes nothing the host would refuse: open steps, and a routine someone else owns', () => {
       show(task({ id: 'p', turn: 'agent_scheduled', group: 'steps', steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working', who: 'atlas' }] } }));
-      expect(entries()).toEqual(['Hand over…', 'Open on desk (off)', 'Close as done (off)', 'Not needed (off)']);
+      expect(entries()).toEqual(['Hand over…', 'Close as done (off)', 'Not needed (off)']);
       expect(screen.getByText('It has open steps: close or move them first.')).toBeTruthy();
       cleanup();
       show(task({ id: 'r', owner: 'dominik', hasSchedule: true, schedule: { crons: ['0 8 * * *'] } }));
-      expect(entries()).toEqual(['Hand over…', 'Open on desk (off)', 'Close as done (off)', 'Not needed (off)']);
+      expect(entries()).toEqual(['Hand over…', 'Close as done (off)', 'Not needed (off)']);
     });
 
     it('does not say a review held back is waiting on you', () => {

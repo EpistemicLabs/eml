@@ -61,7 +61,7 @@ describe('the mode chip', () => {
   it('takes the task over from its own session\'s header, and Undo puts it back', async () => {
     live.board = boardOf(task({ delegate: 'atlas', checkpoint: 'after', ownSession: own }));
     render(<ModeChip taskId="t" sessionId="s1" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Atlas works alone: change' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Atlas · works alone: change' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Take over' }));
     await vi.waitFor(() => expect(screen.getByText('Taken over: Atlas finishes the turn it is in, then the session is yours.')).toBeTruthy());
     expect(calls[0]).toMatchObject({ url: '/api/v1/tasks/t/hand-over', body: { spaceId: 'main', mode: 'together', delegate: 'atlas', checkpoint: 'after' } });
@@ -75,7 +75,7 @@ describe('the mode chip', () => {
     live.board = boardOf(task({ goal: 'Orders sync', checkpoint: 'none', ownSession: own }));
     render(<ModeChip taskId="t" sessionId="s1" />);
     refuse = { code: 'task_closed', message: 'The task is closed.' };
-    fireEvent.click(screen.getByRole('button', { name: 'With you: change' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Atlas · with you: change' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delegate to Atlas (checkpoint none)' }));
     await vi.waitFor(() => expect(screen.getByText('The task is closed.')).toBeTruthy());
     expect(calls[0].body).toMatchObject({ mode: 'now', delegate: 'atlas', checkpoint: 'none' });
@@ -85,7 +85,8 @@ describe('the mode chip', () => {
   it('shows the mode only where no action fits, and nothing for a closed or unknown task', () => {
     live.board = boardOf(task({ delegate: 'atlas', ownSession: own }));
     render(<ModeChip taskId="t" sessionId="helper" />);
-    expect(screen.getByText('Atlas works alone')).toBeTruthy();
+    expect(screen.getByText('works alone')).toBeTruthy();
+    expect(screen.getByTitle('Atlas · works alone')).toBeTruthy();
     expect(screen.queryByRole('button')).toBeNull();
     cleanup();
     live.board = boardOf(task({ status: 'resolved' }));

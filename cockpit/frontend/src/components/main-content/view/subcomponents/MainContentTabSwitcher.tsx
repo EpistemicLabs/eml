@@ -1,14 +1,15 @@
-// Adapted: the views come from lib/pane-views.ts, in two groups — the
-// session's (its chat) and the plugins switched on; a group with none shows no pill.
+// Adapted: the views come from lib/pane-views.ts — the session's (its chat) and the plugins switched on — and sit in
+// one view button's menu, the chat first (mockup ChatHeaderDesk); with the chat alone there is no button.
 // The "+" menu's sessions are the agent picker's (components/agent-picker): a new chat per agent and model.
-// The ··· menu holds the session's terminal fallback while it is on (lib/terminal-fallback.ts).
+// The ··· menu holds the rest: main pane, the session's terminal fallback while it is on (lib/terminal-fallback.ts), rename.
+// The tools sit 2px apart: view ⌄ · + · ··· · ×.
 // Trimmed: additive sub-pane toggles (Files / Source Control), i18n.
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { PanelLeft, Plus, SquareTerminal, X, type LucideIcon } from 'lucide-react';
+import { ChevronDown, LayoutGrid, PanelLeft, Pencil, Plus, SquareTerminal, type LucideIcon } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
-import { buttonVariants, LABEL, Menu, POPOVER, ROW, TAB, TRACK } from '@/shared/view/ui';
-import Tooltip from '@/shared/view/ui/Tooltip';
+import { LABEL, Menu, type MenuItem, POPOVER, ROW } from '@/shared/view/ui';
+import { CloseTool, MENU_TOOL, TOOL } from '@/components/ui/pane-tools';
 import { PANE_VIEW_DEFS, useViewEnabled, type PaneViewDef } from '@/lib/pane-views';
 import { useAgentChoice } from '@/components/agent-picker/AgentPicker';
 import { newSessionLabel, useProviders } from '@/lib/providers';
@@ -40,6 +41,8 @@ type MainContentTabSwitcherProps = {
   groups?: ReadonlyArray<PaneViewDef['group']>;
   // The session's terminal fallback, while it is on or the pane shows it: the ··· menu's one action.
   fallback?: { label: string; run: () => void } | null;
+  // Renames the pane's title (the title itself also renames on a click): offered in the ··· menu.
+  onRename?: () => void;
 };
 
 const GROUPS = [
@@ -47,12 +50,7 @@ const GROUPS = [
   { group: 'plugin', title: 'Plugins' },
 ] as const;
 
-/**
- * Apple-style toolbar: a Segmented Control for the pane's view mode
- * (mutually exclusive, grouped: session views │ plugins). Active segment gets a subtle
- * frosted background highlight on top of a shared pill. A dezenter divider
- * separates it from the pane-level close action.
- */
+/** A pane's tools at the right of its header row: view ⌄, +, ··· and ×. */
 export default function MainContentTabSwitcher({
   paneView,
   onSetPaneView,
@@ -63,6 +61,7 @@ export default function MainContentTabSwitcher({
   switchBlocked = null,
   groups = ['session', 'plugin'],
   fallback = null,
+  onRename,
 }: MainContentTabSwitcherProps) {
   const closeLabel = 'Close this pane';
   const addLabel = 'New pane next to this one';
@@ -116,57 +115,34 @@ export default function MainContentTabSwitcher({
     };
   }, [addOpen]);
 
+  // One view button (mockup ChatHeaderDesk): its menu holds the chat on top, then the plugins switched on; the button
+  // shows the view the pane is in (the chat as a grid of views).
+  const current = modes.find((mode) => mode.view === paneView);
+  const ViewIcon = current && current.view !== 'chat' ? current.icon : LayoutGrid;
+  const viewItems: MenuItem[] = modes.map((mode) => ({
+    label: mode.view === 'chat' && paneView !== 'chat' ? 'Back to chat' : mode.label,
+    icon: mode.icon,
+    checked: mode.view === paneView,
+    disabled: mode.view !== paneView && !!switchBlocked && mode.group === 'session',
+    onSelect: () => { if (mode.view !== paneView) onSetPaneView(mode.view); },
+  }));
+  // The rest of the pane's actions: main pane, the terminal fallback, rename.
+  const moreItems: MenuItem[] = [
+    ...(onToggleMainPane ? [{ label: isMainPane ? 'Back to the even grid' : 'Make main pane', icon: PanelLeft, onSelect: onToggleMainPane }] : []),
+    ...(fallback ? [{ label: fallback.label, icon: SquareTerminal, onSelect: fallback.run }] : []),
+    ...(onRename ? [{ label: 'Rename', icon: Pencil, onSelect: onRename }] : []),
+  ];
+
   return (
-    <div className="flex items-center gap-2">
-      {/* View-mode segmented control, one pill per group: the session's views │ the plugins. */}
-      {shown.length > 0 && <div role="radiogroup" className="flex items-center gap-1.5">
-        {shown.map(({ group }) => (
-          <div key={group} className={cn(TRACK, 'bg-foreground/8')}>
-            {modes.filter((mode) => mode.group === group).map((mode) => {
-              const isActive = paneView === mode.view;
-              const blocked = !isActive && !!switchBlocked && mode.group === 'session';
-              return (
-                <Tooltip key={mode.view} content={blocked ? switchBlocked : mode.label} position="bottom">
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={isActive}
-                    aria-label={mode.label}
-                    disabled={blocked}
-                    onClick={() => onSetPaneView(mode.view)}
-                    className={cn(TAB, 'px-2 transition-colors duration-(--duration-fast) disabled:opacity-40 aria-checked:bg-card aria-checked:text-foreground aria-checked:shadow-(--shadow-pill)')}
-                  >
-                    <mode.icon aria-hidden className="size-3.5" strokeWidth={isActive ? 2.2 : 1.8} />
-                  </button>
-                </Tooltip>
-              );
-            })}
-          </div>
-        ))}
-      </div>}
-
-      {shown.length > 0 && (onAddPane || onClosePane || onToggleMainPane || fallback) && <div className="h-5 w-px bg-border" aria-hidden="true" />}
-
-      {fallback && (
-        <Menu
-          label="More session actions"
-          className="size-(--size-tab) rounded-(--radius-tab)"
-          items={[{ label: fallback.label, icon: SquareTerminal, onSelect: fallback.run }]}
-        />
-      )}
-
-      {onToggleMainPane && (
-        <Tooltip content={isMainPane ? 'Main pane: back to the even grid (can then be closed)' : 'Make main pane'} position="bottom">
-          <button
-            type="button"
-            onClick={onToggleMainPane}
-            aria-label={isMainPane ? 'Stop being the main pane' : 'Make main pane'}
-            aria-pressed={isMainPane}
-            className={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }), 'size-(--size-tab) rounded-(--radius-tab)', isMainPane && 'bg-muted text-foreground')}
-          >
-            <PanelLeft aria-hidden className="size-4" strokeWidth={isMainPane ? 2.2 : 1.8} />
-          </button>
-        </Tooltip>
+    <div className="flex items-center gap-0.5">
+      {modes.length > 1 && (
+        <Menu label={switchBlocked && paneView !== 'chat' ? `Switch view (${switchBlocked})` : 'Switch view'} items={viewItems}
+          className={cn(MENU_TOOL, 'size-auto h-(--size-tab) w-auto gap-0.5 px-1.5', paneView !== 'chat' && 'bg-foreground/8 text-foreground')}>
+          <span className="flex items-center gap-0.5">
+            <ViewIcon aria-hidden className="size-4" strokeWidth={1.8} />
+            <ChevronDown aria-hidden className="size-3" />
+          </span>
+        </Menu>
       )}
 
       {onAddPane && (
@@ -178,7 +154,7 @@ export default function MainContentTabSwitcher({
             aria-label={addLabel}
             aria-haspopup="menu"
             aria-expanded={addOpen}
-            className={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }), 'size-(--size-tab) rounded-(--radius-tab)', addOpen && 'bg-muted text-foreground')}
+            className={cn(TOOL, addOpen && 'bg-muted text-foreground')}
           >
             <Plus aria-hidden className="size-4" strokeWidth={1.8} />
           </button>
@@ -212,21 +188,9 @@ export default function MainContentTabSwitcher({
         </div>
       )}
 
-      {onClosePane && (
-        <>
-          <Tooltip content={closeLabel} position="bottom">
-            <button
-              type="button"
-              onClick={onClosePane}
-              aria-label={closeLabel}
-              data-pane-close
-              className={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }), 'size-(--size-tab) rounded-(--radius-tab)')}
-            >
-              <X aria-hidden className="size-4" strokeWidth={1.8} />
-            </button>
-          </Tooltip>
-        </>
-      )}
+      {moreItems.length > 0 && <Menu label="More pane actions" items={moreItems} className={MENU_TOOL} />}
+
+      {onClosePane && <CloseTool label={closeLabel} onClick={onClosePane} pane />}
     </div>
   );
 }
