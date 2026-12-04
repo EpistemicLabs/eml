@@ -62,7 +62,7 @@ import { createBackup, listBackups, readBrainInfo, revealBrainFile } from './bra
 import { PasteImageError, pastedImageFile, savePastedImage } from './paste-images.js'
 import { createRecentFiles, handleFilesApi, type FilesDeps } from './files-api.js'
 import { acknowledgeUpdateStatus, readUpdateStatus } from './update-status.js'
-import { applyUpdate, changesBrainSchema, checkForUpdate, readAppUpdateStatus, releaseNotesBetween, rollbackUpdate, setUpdateChannel, writeGithubToken } from './app-update.js'
+import { applyUpdate, changesBrainSchema, checkForUpdate, readAppUpdateStatus, releaseNotesBetween, rollbackUpdate, setUpdateChannel } from './app-update.js'
 import { handleAccountApi } from './account.js'
 import { handleNotesApi, type NotesChange } from './notes-api.js'
 import { projectKey, type TimeTracker } from './time-tracking.js'
@@ -1197,10 +1197,9 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     }
 
     // App updates (Settings › About › Updates, the update banner): status, a
-    // check against GitHub Releases, install + restart, go back, the update
-    // channel (stable | alpha, checked again right away), and the GitHub
-    // token — write-only from the browser (GET reports only its source). The
-    // banner after an update reads the "What's new" of the releases it brought.
+    // check against the account service's releases, install + restart, go
+    // back, and the update channel (stable | alpha, checked again right away).
+    // The banner after an update reads the "What's new" of the releases it brought.
     if (resource === 'app-update') {
       if (!id && method === 'GET') { json(res, 200, readAppUpdateStatus()); return true }
       if (id === 'notes' && method === 'GET') {
@@ -1231,13 +1230,6 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
         const error = setUpdateChannel(body?.channel)
         if (error) { json(res, 400, { error: { code: 'INVALID_INPUT', message: error } }); return true }
         json(res, 200, await checkForUpdate())
-        return true
-      }
-      if (id === 'token' && (method === 'PUT' || method === 'DELETE')) {
-        const body = method === 'PUT' ? ((await readJson(req)) as { token?: unknown }) : { token: null }
-        const error = writeGithubToken(body?.token ?? null)
-        if (error) { json(res, 400, { error: { code: 'INVALID_INPUT', message: error } }); return true }
-        json(res, 200, method === 'PUT' ? await checkForUpdate() : readAppUpdateStatus())
         return true
       }
     }

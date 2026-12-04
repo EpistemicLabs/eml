@@ -10,12 +10,11 @@ export type AppUpdateStatus = {
   channel: UpdateChannel;
   current: string;
   previous: string | null;
-  latest: { version: string; url: string; publishedAt: string | null } | null;
+  latest: { version: string; publishedAt: string | null } | null;
   available: boolean;
   lastCheckAt: string | null;
   error: string | null;
   lastResult: { at: string; outcome: 'updated' | 'rolled_back' | 'failed'; from?: string; to?: string; error?: string } | null;
-  token: { source: 'file' | 'gh' | 'none' };
   canRollback: boolean;
   rollbackBlocked: string | null;
   busy: boolean;
@@ -126,16 +125,6 @@ export function useAppUpdate() {
     if (status?.previous) void runAndRestart('/api/app-update/rollback', {}, status.previous);
   }, [runAndRestart, status?.previous]);
 
-  const setToken = useCallback(async (token: string | null) => {
-    setError(null);
-    const res = token === null
-      ? await fetch('/api/app-update/token', { method: 'DELETE' })
-      : await post('/api/app-update/token', { token });
-    if (res.ok) setStatus((await res.json()) as AppUpdateStatus);
-    else setError(await errorMessage(res));
-    return res.ok;
-  }, []);
-
   // The host checks the new channel right away and answers with the status.
   const setChannel = useCallback(async (channel: UpdateChannel) => {
     setPhase('checking');
@@ -149,5 +138,5 @@ export function useAppUpdate() {
     }
   }, []);
 
-  return { status, phase, error, refresh, check, apply, rollback, setToken, setChannel };
+  return { status, phase, error, refresh, check, apply, rollback, setChannel };
 }

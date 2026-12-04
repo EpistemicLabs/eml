@@ -4,7 +4,8 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { APP_DIR, COCKPIT_HOME, HOST_ROOT } from './paths.js'
+import { APP_DIR, HOST_ROOT } from './paths.js'
+import { AccountApiError, fetchWithLogin } from './account.js'
 import { platform } from './infrastructure/platform/index.js'
 import { SERVICE_ENV } from './domain/autostart.js'
 import { FS_RETRY, renameWithRetry } from './fs-retry.js'
@@ -18,24 +19,22 @@ import { compareVersions, isAppVersion, isPrerelease, isUpdateChannel, minorOf, 
  *   <home>/app/current -> versions/<v>                 what the service runs (a junction on Windows)
  *   <home>/app/update.json                             current/previous, last check, last result
  *
- * Releases come from GitHub Releases (tag v<X.Y.Z>; assets: the eml-cockpit and
- * mcp-server tarballs + SHA256SUMS). The channel picks which: stable (the
- * default) takes GitHub's latest release, which is never a pre-release; alpha
- * takes the highest of the releases and pre-releases (v<X.Y.Z>-alpha.<N>). Nothing installs on its own: the host only
+ * Releases come from the EML account service, with the account login in
+ * <home>/account (account.ts): it lists them per channel and hands each asset
+ * out (tag v<X.Y.Z>; assets: the eml-cockpit and mcp-server tarballs +
+ * SHA256SUMS). Without an account login there are no updates. The channel
+ * picks which: stable (the default) takes the highest release, never a
+ * pre-release; alpha takes the highest of the releases and pre-releases
+ * (v<X.Y.Z>-alpha.<N>). Nothing installs on its own: the host only
  * checks; the user clicks Update. An update downloads and verifies both
  * tarballs, installs them into their own version folder, switches `current` in
  * one rename and exits — the service starts the new version, whose brain server
  * migrates the brain through the safety pipeline. The previous version stays
  * for "go back" (refused across a schema minor: the brain has moved on).
  *
- * The repository is public, so no token is needed. An optional read-only token
- * (raises GitHub's rate limit) comes from the file <home>/github-token (chmod
- * 600, write-only from the browser) or, failing that, a logged-in `gh` CLI.
  * A dev cockpit (run from source) has no updater.
  */
 
-const REPO = process.env.EML_COCKPIT_UPDATE_REPO || 'EpistemicLabs/eml'
-const API = (process.env.EML_COCKPIT_UPDATE_API || 'https://api.github.com').replace(/\/+$/, '')
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
 const FIRST_CHECK_DELAY_MS = 60 * 1000
 const LOCK_STALE_MS = 15 * 60 * 1000
@@ -44,7 +43,7 @@ const VERSIONS_DIR = path.join(APP_DIR, 'versions')
 const CURRENT_LINK = path.join(APP_DIR, 'current')
 const STATE_FILE = path.join(APP_DIR, 'update.json')
 const LOCK_FILE = path.join(APP_DIR, '.lock')
-export const GITHUB_TOKEN_FILE = path.join(COCKPIT_HOME, 'github-token')
+const DOWNLOAD_TIMEOUT_MS = 5 * 60_000
 
 /** Where the service runs the host from when this cockpit is an installed app. */
 export const CURRENT_HOST_ROOT = path.join(CURRENT_LINK, 'node_modules', 'eml-cockpit')
@@ -60,12 +59,10 @@ export interface UpdateResult {
 interface UpdateState {
   channel: UpdateChannel
   previous: string | null
-  /** Where the last check got its token from ('gh' is only known after a check). */
-  tokenSource: 'file' | 'gh' | 'none'
   /** A version the user went back from — not offered again; a newer release is. */
   skipVersion: string | null
   lastCheckAt: string | null
-  latest: { version: string; url: string; publishedAt: string | null } | null
+  latest: { version: string; publishedAt: string | null } | null
   lastError: string | null
   lastResult: UpdateResult | null
 }
@@ -81,13 +78,12 @@ export interface AppUpdateStatus {
   lastCheckAt: string | null
   error: string | null
   lastResult: UpdateResult | null
-  token: { source: 'file' | 'gh' | 'none' }
   canRollback: boolean
   rollbackBlocked: string | null
   busy: boolean
 }
 
-const DEFAULT_STATE: UpdateState = { channel: 'stable', previous: null, tokenSource: 'none', skipVersion: null, lastCheckAt: null, latest: null, lastError: null, lastResult: null }
+const DEFAULT_STATE: UpdateState = { channel: 'stable', previous: null, skipVersion: null, lastCheckAt: null, latest: null, lastError: null, lastResult: null }
 
 // --- versions -----------------------------------------------------------------
 
@@ -135,7 +131,7 @@ function writeState(patch: Partial<UpdateState>): UpdateState {
   return state
 }
 
-// --- GitHub access -----------------------------------------------------------------
+// --- releases from the account service -------------------------------------------
 
 function run(file: string, args: string[], opts: { cwd?: string; timeout?: number } = {}): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
@@ -147,89 +143,39 @@ function run(file: string, args: string[], opts: { cwd?: string; timeout?: numbe
   })
 }
 
-async function githubToken(): Promise<{ token: string | null; source: 'file' | 'gh' | 'none' }> {
-  try {
-    const token = fs.readFileSync(GITHUB_TOKEN_FILE, 'utf8').trim()
-    if (token) return { token, source: 'file' }
-  } catch { /* no file */ }
-  const gh = await run('gh', ['auth', 'token'], { timeout: 5_000 })
-  const token = gh.code === 0 ? gh.stdout.trim() : ''
-  return token ? { token, source: 'gh' } : { token: null, source: 'none' }
-}
-
-function tokenSourceSync(state: UpdateState): 'file' | 'gh' | 'none' {
-  try {
-    if (fs.readFileSync(GITHUB_TOKEN_FILE, 'utf8').trim()) return 'file'
-  } catch { /* no file */ }
-  // `gh` is a subprocess — probed during a check, remembered in the state.
-  return state.tokenSource === 'gh' ? 'gh' : 'none'
-}
-
-/** Store or remove the GitHub token (write-only from the browser). */
-export function writeGithubToken(token: unknown): string | null {
-  if (token === null || token === '') {
-    fs.rmSync(GITHUB_TOKEN_FILE, { force: true })
-    return null
-  }
-  if (typeof token !== 'string' || !/^(github_pat_|ghp_|gho_)[A-Za-z0-9_]{20,}$/.test(token.trim())) {
-    return 'That does not look like a GitHub token (expected github_pat_…).'
-  }
-  fs.writeFileSync(GITHUB_TOKEN_FILE, token.trim() + '\n', { mode: 0o600 })
-  fs.chmodSync(GITHUB_TOKEN_FILE, 0o600)
-  return null
-}
-
-interface ReleaseAsset { name: string; url: string; size: number }
-export interface Release { version: string; url: string; publishedAt: string | null; assets: ReleaseAsset[]; body: string }
+interface ReleaseAsset { name: string; size: number }
+export interface Release { version: string; publishedAt: string | null; assets: ReleaseAsset[]; body: string }
 
 /** One release's "What's new" bullets, for the notes shown after an update. */
-export interface ReleaseNotes { version: string; url: string; highlights: string[] }
+export interface ReleaseNotes { version: string; highlights: string[] }
 
-function githubApiGet(pathname: string, token: string | null): Promise<Response> {
-  return fetch(`${API}${pathname}`, {
-    headers: {
-      Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'eml-cockpit',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    signal: AbortSignal.timeout(30_000),
+/** The service's error as the updater shows it: without an account login there are no updates. */
+function updateError(err: unknown): Error {
+  if (err instanceof AccountApiError && err.code === 'NOT_SIGNED_IN') {
+    return new Error('Sign in to your EML account (Settings › Account) to get updates.')
+  }
+  return err instanceof Error ? err : new Error(String(err))
+}
+
+/** The channel's releases as the account service lists them; entries that are no release are left out. */
+async function listReleases(channel: UpdateChannel): Promise<Release[]> {
+  let res: Response
+  try {
+    res = await fetchWithLogin(`/v1/releases?channel=${channel}`, { timeoutMs: 30_000 })
+  } catch (err) {
+    throw updateError(err)
+  }
+  if (!res.ok) throw new Error(`The account service answered ${res.status} for the releases.`)
+  const body = await res.json() as { releases?: unknown }
+  if (!Array.isArray(body.releases)) throw new Error('The account service sent no release list.')
+  return body.releases.flatMap((raw: unknown) => {
+    const r = raw as { version?: unknown; published_at?: unknown; assets?: unknown; body?: unknown }
+    if (!isAppVersion(r.version)) return []
+    if (channel === 'stable' && isPrerelease(r.version)) return []
+    const assets = Array.isArray(r.assets) ? r.assets.flatMap((a: { name?: unknown; size?: unknown }) =>
+      typeof a?.name === 'string' ? [{ name: a.name, size: typeof a.size === 'number' ? a.size : 0 }] : []) : []
+    return [{ version: r.version, publishedAt: typeof r.published_at === 'string' ? r.published_at : null, assets, body: typeof r.body === 'string' ? r.body : '' }]
   })
-}
-
-async function githubResponse(pathname: string, token: string | null): Promise<Response> {
-  const res = await githubApiGet(pathname, token)
-  // A public repository needs no token: an expired or revoked one must not
-  // block updates, so a rejected token gets one retry without it.
-  if (res.status === 401 && token) {
-    const anonymous = await githubApiGet(pathname, null)
-    if (anonymous.ok) return anonymous
-  }
-  if (res.status === 401) throw new Error('GitHub rejected the token (expired or revoked) — replace it in Settings › About › Updates.')
-  if (res.status === 404) {
-    throw new Error(token
-      ? `No release found for ${REPO} (or the token has no access to it).`
-      : `No release found for ${REPO}.`)
-  }
-  if (!res.ok) throw new Error(`GitHub API ${pathname} → HTTP ${res.status}`)
-  return res
-}
-
-async function githubJson(pathname: string, token: string | null): Promise<unknown> {
-  return (await githubResponse(pathname, token)).json()
-}
-
-function parseRelease(raw: unknown): Release {
-  const r = raw as { tag_name?: string; html_url?: string; published_at?: string | null; assets?: Array<{ name: string; url: string; size: number }>; body?: string | null }
-  const version = (r.tag_name ?? '').replace(/^v/, '')
-  if (!isAppVersion(version)) throw new Error(`release tag '${r.tag_name}' is not vX.Y.Z or vX.Y.Z-pre`)
-  return {
-    version,
-    url: r.html_url ?? '',
-    publishedAt: r.published_at ?? null,
-    assets: (r.assets ?? []).map((a) => ({ name: a.name, url: a.url, size: a.size })),
-    body: r.body ?? '',
-  }
 }
 
 /**
@@ -257,64 +203,32 @@ export function extractReleaseHighlights(body: string): string[] {
 
 /**
  * The notes of the releases an update went through: after `from`, up to and
- * including `to`, newest first; pre-releases only on the alpha channel. Read on demand when the user opens them after
- * an update; nothing is stored. Releases are listed newest first, so the pages
- * stop at the first one at or below `from`.
+ * including `to`, newest first; pre-releases only on the alpha channel. Read on
+ * demand when the user opens them after an update; nothing is stored.
  */
 export async function releaseNotesBetween(from: string, to: string): Promise<ReleaseNotes[]> {
   if (!isAppVersion(from) || !isAppVersion(to)) throw new Error('from and to must be X.Y.Z or X.Y.Z-pre')
-  const withPrereleases = readState().channel === 'alpha'
-  const { token } = await githubToken()
-  const notes: ReleaseNotes[] = []
-  for (let page = 1; ; page++) {
-    const res = await githubResponse(`/repos/${REPO}/releases?per_page=100&page=${page}`, token)
-    const list = await res.json() as Array<{ draft?: boolean; prerelease?: boolean }>
-    let reachedFrom = false
-    for (const raw of list) {
-      if (raw.draft || (raw.prerelease && !withPrereleases)) continue
-      let release: Release
-      try { release = parseRelease(raw) } catch { continue /* not a vX.Y.Z tag */ }
-      if (compareVersions(release.version, from) <= 0) reachedFrom = true
-      else if (compareVersions(release.version, to) <= 0) notes.push({ version: release.version, url: release.url, highlights: extractReleaseHighlights(release.body) })
-    }
-    if (reachedFrom || !/rel="next"/.test(res.headers.get('link') ?? '')) break
-  }
-  return notes.sort((a, b) => compareVersions(b.version, a.version))
+  return (await listReleases(readState().channel))
+    .filter((r) => compareVersions(r.version, from) > 0 && compareVersions(r.version, to) <= 0)
+    .sort((a, b) => compareVersions(b.version, a.version))
+    .map((r) => ({ version: r.version, highlights: extractReleaseHighlights(r.body) }))
 }
 
-/**
- * The newest release the channel offers. Stable asks GitHub for its latest
- * release. Alpha takes the highest version among the newest 100 releases,
- * pre-releases included, drafts and tags that are no version left out.
- */
-export async function findLatestRelease(channel: UpdateChannel, token: string | null): Promise<Release> {
-  if (channel === 'stable') return parseRelease(await githubJson(`/repos/${REPO}/releases/latest`, token))
-  const list = await githubJson(`/repos/${REPO}/releases?per_page=100`, token) as Array<{ draft?: boolean }>
-  let newest: Release | null = null
-  for (const raw of list) {
-    if (raw.draft) continue
-    let release: Release
-    try { release = parseRelease(raw) } catch { continue /* not a version tag */ }
-    if (!newest || compareVersions(release.version, newest.version) > 0) newest = release
-  }
-  if (!newest) throw new Error(`No release found for ${REPO}.`)
-  return newest
+/** The newest release the channel offers: the highest version the account service lists for it. */
+export async function findLatestRelease(channel: UpdateChannel): Promise<Release> {
+  const releases = await listReleases(channel)
+  if (releases.length === 0) throw new Error('No release found.')
+  return releases.reduce((newest, r) => compareVersions(r.version, newest.version) > 0 ? r : newest)
 }
 
-async function download(asset: ReleaseAsset, dest: string, token: string | null): Promise<void> {
-  // The asset API URL redirects to storage; fetch drops Authorization on the
-  // cross-origin redirect, so the token only ever goes to the GitHub API.
-  const get = (withToken: string | null) => fetch(asset.url, {
-    headers: {
-      Accept: 'application/octet-stream',
-      'User-Agent': 'eml-cockpit',
-      ...(withToken ? { Authorization: `Bearer ${withToken}` } : {}),
-    },
-    signal: AbortSignal.timeout(5 * 60_000),
-  })
-  let res = await get(token)
-  // Same as githubJson: a rejected token gets one retry without it.
-  if (res.status === 401 && token) res = await get(null)
+/** One asset of release v<version> into `dest`, through the account service (a redirect to the file's short-lived link). */
+async function download(version: string, asset: ReleaseAsset, dest: string): Promise<void> {
+  let res: Response
+  try {
+    res = await fetchWithLogin(`/v1/releases/v${version}/assets/${encodeURIComponent(asset.name)}`, { timeoutMs: DOWNLOAD_TIMEOUT_MS })
+  } catch (err) {
+    throw updateError(err)
+  }
   if (!res.ok || !res.body) throw new Error(`download ${asset.name} → HTTP ${res.status}`)
   await pipeline(Readable.fromWeb(res.body as never), fs.createWriteStream(dest))
   const size = fs.statSync(dest).size
@@ -381,7 +295,11 @@ function prune(keep: Array<string | null>): void {
   }
 }
 
-async function installRelease(release: Release, token: string | null): Promise<void> {
+/**
+ * Downloads the release's two tarballs and SHA256SUMS into `dir` and checks
+ * the tarballs against their SHA256SUMS lines.
+ */
+export async function downloadVerified(release: Release, dir: string): Promise<void> {
   const v = release.version
   const want = [`eml-cockpit-${v}.tgz`, `engramprotocol-mcp-server-${v}.tgz`, 'SHA256SUMS']
   const assets = want.map((name) => {
@@ -389,22 +307,27 @@ async function installRelease(release: Release, token: string | null): Promise<v
     if (!asset) throw new Error(`release v${v} has no asset ${name}`)
     return asset
   })
+  for (const asset of assets) await download(v, asset, path.join(dir, asset.name))
+  const sums = new Map<string, string>()
+  for (const line of fs.readFileSync(path.join(dir, 'SHA256SUMS'), 'utf8').split('\n')) {
+    const m = line.trim().match(/^([0-9a-f]{64})\s+\*?(.+)$/)
+    if (m) sums.set(m[2], m[1])
+  }
+  for (const name of want.slice(0, 2)) {
+    const expected = sums.get(name)
+    if (!expected) throw new Error(`SHA256SUMS has no entry for ${name}`)
+    if ((await sha256(path.join(dir, name))) !== expected) throw new Error(`${name}: checksum mismatch`)
+  }
+}
 
+async function installRelease(release: Release): Promise<void> {
+  const v = release.version
+  const want = [`eml-cockpit-${v}.tgz`, `engramprotocol-mcp-server-${v}.tgz`]
   const staging = path.join(APP_DIR, `.staging-${v}-${randomBytes(4).toString('hex')}`)
   const tarballs = path.join(staging, 'tarballs')
   fs.mkdirSync(tarballs, { recursive: true })
   try {
-    for (const asset of assets) await download(asset, path.join(tarballs, asset.name), token)
-    const sums = new Map<string, string>()
-    for (const line of fs.readFileSync(path.join(tarballs, 'SHA256SUMS'), 'utf8').split('\n')) {
-      const m = line.trim().match(/^([0-9a-f]{64})\s+\*?(.+)$/)
-      if (m) sums.set(m[2], m[1])
-    }
-    for (const name of want.slice(0, 2)) {
-      const expected = sums.get(name)
-      if (!expected) throw new Error(`SHA256SUMS has no entry for ${name}`)
-      if ((await sha256(path.join(tarballs, name))) !== expected) throw new Error(`${name}: checksum mismatch`)
-    }
+    await downloadVerified(release, tarballs)
 
     fs.writeFileSync(path.join(staging, 'package.json'), JSON.stringify({ name: 'eml-cockpit-app', private: true }, null, 2) + '\n')
     const npm = platform.npm()
@@ -463,23 +386,20 @@ export function readAppUpdateStatus(): AppUpdateStatus {
     lastCheckAt: state.lastCheckAt,
     error: state.lastError,
     lastResult: state.lastResult,
-    token: { source: tokenSourceSync(state) },
     canRollback: managed && previousInstalled && !rollbackBlocked,
     rollbackBlocked,
     busy: isBusy(),
   }
 }
 
-/** Ask GitHub for the newest release of the channel. Records the result; never installs. */
+/** Ask the account service for the newest release of the channel. Records the result; never installs. */
 export async function checkForUpdate(): Promise<AppUpdateStatus> {
   if (!isManaged()) return readAppUpdateStatus()
   try {
-    const { token, source } = await githubToken()
-    writeState({ tokenSource: source })
-    const release = await findLatestRelease(readState().channel, token)
+    const release = await findLatestRelease(readState().channel)
     writeState({
       lastCheckAt: new Date().toISOString(),
-      latest: { version: release.version, url: release.url, publishedAt: release.publishedAt },
+      latest: { version: release.version, publishedAt: release.publishedAt },
       lastError: null,
     })
   } catch (err) {
@@ -511,9 +431,9 @@ export async function applyUpdate(version: unknown): Promise<{ restarting: boole
   if (compareVersions(version, current) <= 0) throw new Error(`v${version} is not newer than the running v${current}`)
   await withLock(async () => {
     try {
-      const { token } = await githubToken()
-      const release = parseRelease(await githubJson(`/repos/${REPO}/releases/tags/v${version}`, token))
-      await installRelease(release, token)
+      const release = (await listReleases(readState().channel)).find((r) => r.version === version)
+      if (!release) throw new Error(`v${version} is not a release of the ${readState().channel} channel.`)
+      await installRelease(release)
       switchCurrent(version)
       writeState({ previous: current, skipVersion: null, lastError: null, lastResult: { at: new Date().toISOString(), outcome: 'updated', from: current, to: version } })
       prune([version, current])

@@ -18,7 +18,7 @@ import SettingsCard from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
 import SettingsSegmented from '../SettingsSegmented';
-import { SETTINGS_BUTTON_CLASS, SETTINGS_INPUT_CLASS } from '../../constants/constants';
+import { SETTINGS_BUTTON_CLASS } from '../../constants/constants';
 import { when } from '@/lib/task-board';
 
 export default function AboutTab() {
@@ -107,12 +107,6 @@ function Mono({ children, className }: { children: React.ReactNode; className?: 
   );
 }
 
-const TOKEN_SOURCE: Record<'file' | 'gh' | 'none', string> = {
-  file: 'Connected with a token',
-  gh: 'Connected through the GitHub CLI (gh)',
-  none: 'No token',
-};
-
 const CHANNELS: ReadonlyArray<{ value: UpdateChannel; label: string }> = [
   { value: 'stable', label: 'Stable' },
   { value: 'alpha', label: 'Alpha (experimental)' },
@@ -129,13 +123,12 @@ function formatTime(iso: string | null): string {
 
 /**
  * Settings › About › Updates: the channel (stable, or alpha with the
- * experimental pre-releases), the release the host last saw on GitHub, check
- * now, install, go back, and the GitHub token (write-only: the browser can set
- * or remove it, never read it). A dev cockpit runs from source and has no updater.
+ * experimental pre-releases), the release the host last saw through the EML
+ * account, check now, install and go back. A dev cockpit runs from source and
+ * has no updater.
  */
 function UpdatesCard() {
-  const { status, phase, error, check, apply, rollback, setToken, setChannel } = useAppUpdate();
-  const [token, setTokenInput] = useState('');
+  const { status, phase, error, check, apply, rollback, setChannel } = useAppUpdate();
 
   if (!status) {
     return (
@@ -197,36 +190,6 @@ function UpdatesCard() {
           </button>
         </SettingsRow>
       )}
-      <SettingsRow
-        label="GitHub"
-        description={`${TOKEN_SOURCE[status.token.source]}. Updates need no token; an optional read-only token raises GitHub's rate limit.`}
-      >
-        {status.token.source === 'file' ? (
-          <button type="button" className={button} disabled={busy} onClick={() => void setToken(null)}>
-            Remove token
-          </button>
-        ) : (
-          <form
-            className="flex items-center gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void setToken(token).then((ok) => { if (ok) setTokenInput(''); });
-            }}
-          >
-            <input
-              type="password"
-              autoComplete="off"
-              placeholder="github_pat_…"
-              value={token}
-              onChange={(e) => setTokenInput(e.target.value)}
-              className={cn(SETTINGS_INPUT_CLASS, 'w-44 font-code')}
-            />
-            <button type="submit" className={button} disabled={busy || !token.trim()}>
-              Save
-            </button>
-          </form>
-        )}
-      </SettingsRow>
       {(error || status.error || status.lastResult?.outcome === 'failed') && (
         <div className="px-4 py-3 text-ui text-stopped-ink">
           {error ?? status.error ?? `Last update failed: ${status.lastResult?.error ?? 'unknown error'}`}
