@@ -31,6 +31,7 @@ function cardFacts(task: BoardTask, column: BoardColumn, { board, now, agents }:
     wait: (() => { const w = column === 'waiting' ? cardWaiting(task, board.viewer) : null; return w && { ...w, text: readableTimes(w.text, now) }; })(),
     status: cardStatus(task, column, now),
     note: stuckNote(task),
+    noteHelp: stuckHelp(task),
     worker: workerOf(task, board.viewer, agents),
     mission: projectNameOf(board, task),
     time: boardTime(task, column, now, parkedUntil(task, board.snoozed)),
@@ -73,7 +74,7 @@ const YouEdge = () => <span aria-hidden data-you-edge className="absolute inset-
 
 /** A card (decisions ac617fee, 71f71ed6, 4da160c0): the name on up to two lines, Waiting line, mission · who · time, red "!". No status line. */
 function Card({ task, column, shared }: { task: BoardTask; column: BoardColumn; shared: Shared }) {
-  const { wait, note, worker, mission, time } = cardFacts(task, column, shared);
+  const { wait, note, noteHelp, worker, mission, time } = cardFacts(task, column, shared);
   return (
     <button type="button" data-task={task.id} onClick={() => shared.onOpen(task)}
       className={cn('relative flex w-full shrink-0 flex-col gap-1.25 overflow-hidden rounded-lg border border-border bg-card px-2.5 py-2.25 text-left shadow-card hover:border-border-strong', FOCUS, shared.movedId === task.id && 'animate-arrive')}>
@@ -88,7 +89,7 @@ function Card({ task, column, shared }: { task: BoardTask; column: BoardColumn; 
         {worker && <WorkerChip worker={worker} />}
         <span className="flex min-w-max flex-1 basis-0 justify-end"><BoardTimeLabel time={time} /></span>
       </span>
-      {note && <span title={stuckHelp(note) ?? undefined} className="flex items-center gap-1.5 border-t border-dashed border-border pt-1.25 text-caption text-muted-foreground"><Bang />{note}</span>}
+      {note && <span title={noteHelp ?? undefined} className="flex items-center gap-1.5 border-t border-dashed border-border pt-1.25 text-caption text-muted-foreground"><Bang />{note}</span>}
     </button>
   );
 }
@@ -114,7 +115,7 @@ function TaskList({ cols, shared, backlogOpen, onToggleBacklog }: { cols: BoardC
 }
 
 function Row({ task, column, shared }: { task: BoardTask; column: BoardColumn; shared: Shared }) {
-  const { wait, status, note, worker, mission, time } = cardFacts(task, column, shared);
+  const { wait, status, note, noteHelp, worker, mission, time } = cardFacts(task, column, shared);
   return (
     <button type="button" data-task={task.id} onClick={() => shared.onOpen(task)}
       className={cn('relative grid h-9 w-full grid-cols-(--grid-tasks-row) items-center gap-4 border-b border-border px-5 text-left hover:bg-muted/60', FOCUS)}>
@@ -122,7 +123,7 @@ function Row({ task, column, shared }: { task: BoardTask; column: BoardColumn; s
       <span className={cn('truncate text-body font-medium', column === 'done' && 'text-muted-foreground')}>{taskName(task)}</span>
       <span className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-ui text-muted-foreground">
         {wait && <><span className={cn('shrink-0 font-medium', wait.you ? 'text-you-ink' : 'text-muted-foreground')}>{wait.text}</span>{(note || status) && <span aria-hidden>·</span>}</>}
-        {note && <><Bang /><span title={stuckHelp(note) ?? undefined} className="shrink-0">{note}</span>{status && <span aria-hidden>·</span>}</>}
+        {note && <><Bang /><span title={noteHelp ?? undefined} className="shrink-0">{note}</span>{status && <span aria-hidden>·</span>}</>}
         {status && <span className="min-w-0 truncate">{status}</span>}
       </span>
       <Mission name={mission} />
@@ -157,8 +158,9 @@ export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { b
   const listRow = (t: BoardTask, column: BoardColumn) => {
     const wait = column === 'waiting' ? cardWaiting(t, board.viewer) : null;
     const note = stuckNote(t);
+    const noteHelp = stuckHelp(t);
     return row(t, wait?.you ? <span className="shrink-0 text-caption font-medium text-you-ink">Waiting</span>
-      : note ? <span title={stuckHelp(note) ? `${note}: ${stuckHelp(note)}` : note} className="shrink-0 text-caption"><Bang /></span>
+      : note ? <span title={noteHelp ? `${note}: ${noteHelp}` : note} className="shrink-0 text-caption"><Bang /></span>
         : <BoardTimeLabel time={boardTime(t, column, now, parkedUntil(t, board.snoozed))} />);
   };
   return (

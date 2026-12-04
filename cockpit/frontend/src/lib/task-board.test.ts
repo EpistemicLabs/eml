@@ -297,10 +297,10 @@ describe('the Tasks page', () => {
   });
 
   it('explains each red ! note: No owner and Nobody on it say different things', () => {
-    expect(stuckHelp('No owner')).toContain('No person owns this task');
-    expect(stuckHelp('Nobody on it')).toBe('In progress, but no agent works on it and no check is set. Write in its chat or hand it over.');
-    expect(stuckHelp('Agent stopped')).toBeTruthy();
-    expect(stuckHelp('Something else')).toBeNull();
+    expect(stuckHelp(task({ owner: undefined, place: 'nobody', group: 'nobody', reason: 'no_owner' }))).toContain('No person owns this task');
+    expect(stuckHelp(task({ place: 'nobody', group: 'nobody', reason: 'stopped' }))).toBe('In progress, but no agent works on it and no check is set. Write in its chat or hand it over.');
+    expect(stuckHelp(task({ group: 'failed', reason: 'stopped' }))).toBeTruthy();
+    expect(stuckHelp(task({ place: 'not_started', group: 'own' }))).toBeNull();
   });
 
   it('shows the task\'s own status line or "Command still running", and names who works on it, never the viewer', () => {
