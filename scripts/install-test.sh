@@ -65,4 +65,33 @@ node "$entry" service uninstall
 sleep 2
 if curl -fs -o /dev/null "http://127.0.0.1:$port/health"; then echo "the host still runs after service uninstall"; exit 1; fi
 [[ ! -e "$unit" ]] || { echo "the unit file is still there after service uninstall"; exit 1; }
+
+# The account path: release list and downloads through the account service
+# (scripts/fake-account-service.mjs serves the same assets to the login emla_test).
+account_port=4390
+node "$root/scripts/fake-account-service.mjs" "$assets" "$account_port" &
+account_pid=$!
+trap 'kill "$account_pid" 2>/dev/null || true; on_exit' EXIT
+for _ in $(seq 1 20); do curl -s -o /dev/null "http://127.0.0.1:$account_port/v1/releases" && break; sleep 0.5; done
+unset EML_FROM
+export EML_ACCOUNT_URL="http://127.0.0.1:$account_port"
+home_dir="$(mktemp -d)/eml-home"
+export EML_COCKPIT_HOME="$home_dir"
+entry="$home_dir/app/current/node_modules/eml-cockpit/dist/index.js"
+
+# A login the service does not know gets no download.
+if EML_ACCOUNT_SESSION=emla_wrong bash "$root/scripts/install.sh" </dev/null; then echo "install.sh installed with a login the account service refused"; exit 1; fi
+[[ -z "$(ls -A "$home_dir/app/versions" 2>/dev/null)" ]] || { echo "a refused login left a version behind"; exit 1; }
+
+EML_ACCOUNT_SESSION=emla_test bash "$root/scripts/install.sh" </dev/null
+version="$(node -p "require('$home_dir/app/current/node_modules/eml-cockpit/package.json').version")"
+echo "installed v$version through the account service"
+node -e '
+  const fs = require("fs"), file = process.argv[1]
+  const account = JSON.parse(fs.readFileSync(file, "utf8"))
+  if (account.session !== "emla_test" || account.url !== process.argv[2]) throw new Error("the account file does not hold the login and the service")
+  if ((fs.statSync(file).mode & 0o077) !== 0) throw new Error("the account file is readable by others")
+' "$home_dir/account" "$EML_ACCOUNT_URL"
+curl -fs -o /dev/null "http://127.0.0.1:$port/health" || { echo "the cockpit installed through the account service does not respond"; exit 1; }
+node "$entry" service uninstall
 echo "install test passed"
