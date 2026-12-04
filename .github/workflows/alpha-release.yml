@@ -1,0 +1,91 @@
+name: Alpha release
+
+# Once a day, and on demand ("Run workflow"), the alpha branch is published as
+# an experimental pre-release v<X.Y.Z>-alpha.<N> with the assets
+# pack-release.sh builds, when anything landed since the last one. Only
+# cockpits on the Alpha (experimental) update channel are offered it; GitHub
+# never marks a pre-release as the latest release, so stable cockpits and the
+# one-line installers keep seeing the newest stable release.
+# GitHub reads a schedule and the button from the default branch (main), so
+# this file lives on main as well; it always publishes the alpha branch.
+on:
+  schedule:
+    - cron: '0 2 * * *' # 02:00 UTC
+  workflow_dispatch:
+
+# One release at a time: N comes from the existing tags.
+concurrency:
+  group: alpha-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # The alpha commit to publish, and whether anything landed since the last alpha tag.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      due: ${{ steps.check.outputs.due }}
+      sha: ${{ steps.check.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: alpha
+          fetch-depth: 0
+      - id: check
+        run: |
+          sha="$(git rev-parse HEAD)"
+          last="$(git describe --tags --match 'v*-alpha.*' --abbrev=0 2>/dev/null || true)"
+          due=true
+          if [ -n "$last" ] && [ "$(git rev-list -n 1 "$last")" = "$sha" ]; then due=false; fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "due=$due" >> "$GITHUB_OUTPUT"
+          echo "alpha at $sha, last alpha tag ${last:-none}, release due: $due"
+
+  # The Linux jobs a pull request passes (ci.yml), on the commit to publish.
+  gates:
+    needs: changes
+    if: needs.changes.outputs.due == 'true'
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.changes.outputs.sha }}
+
+  release:
+    needs: [changes, gates]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and its tag
+      pull-requests: read # titles of the merged pull requests for the notes
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.changes.outputs.sha }}
+          fetch-depth: 0 # the tags count N; the history since the last alpha makes the notes
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Version
+        id: version
+        run: echo "version=$(node scripts/alpha-release.mjs version)" >> "$GITHUB_OUTPUT"
+      # The version is stamped into this checkout only; alpha keeps its X.Y.Z-alpha.<floor>.
+      - run: bash scripts/bump-version.sh "${{ steps.version.outputs.version }}"
+      - name: Release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/alpha-release.mjs notes "${{ steps.version.outputs.version }}"
+      - run: bash scripts/pack-release.sh
+      - name: Publish the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          SHA: ${{ needs.changes.outputs.sha }}
+        run: |
+          gh release create "v$VERSION" release/"$VERSION"/* \
+            --target "$SHA" \
+            --prerelease \
+            --latest=false \
+            --title "v$VERSION (Experimental)" \
+            --notes-file "docs/release-notes/v$VERSION.md"
