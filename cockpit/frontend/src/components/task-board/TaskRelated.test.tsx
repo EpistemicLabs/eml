@@ -4,8 +4,6 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import type { BoardTask } from '@/lib/task-board';
 
-import { setTimeZoneForTest } from '@/lib/time-zone';
-
 import { TaskRelated } from './TaskRelated';
 
 const t = (patch: Partial<BoardTask>): BoardTask => ({
@@ -24,30 +22,34 @@ describe('TaskRelated', () => {
     t({ id: 'k2', title: 'release-widget', parentId: 'self', status: 'resolved' }),
   ];
 
-  it('shows the whole tree, marks the open task and counts all of it', () => {
+  it('shows the whole tree with spun-off tasks, marks the open task and counts all of it; done branches wait for Show done', () => {
     render(<TaskRelated task={self} board={{ tasks }} onOpen={() => {}} />);
+    expect(screen.getByRole('heading', { name: 'Task tree' })).toBeTruthy();
+    // A done task that has open ones below it stays; a done branch hides until Show done.
     expect(screen.getAllByRole('treeitem').map((r) => r.getAttribute('aria-label'))).toEqual([
       expect.stringMatching(/^Widget ab test/), expect.stringMatching(/^Preview skews readout, Done/), expect.stringMatching(/^This task, Builder dock/),
-      expect.stringMatching(/^Emulator test, Parked, spun off$/), expect.stringMatching(/^Release widget, Done/),
+      expect.stringMatching(/^Emulator test, Parked, spun off$/),
     ]);
     expect(row(/^This task/).getAttribute('aria-selected')).toBe('true');
     expect(row(/^Emulator test/).className).toContain('before:border-dashed');
     expect(screen.getByText('2 of 5 done')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show done' }));
+    expect(row(/^Release widget, Done, sub-task$/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide done' }));
+    expect(screen.queryByText('Release widget')).toBeNull();
   });
 
-  it('folds the done branches of a tree of 15 tasks and more, and a click opens them', () => {
-    const many = (n: number) => [top, ...Array.from({ length: n }, (_, i) => t({ id: `d${i}`, title: `done-${i}`, parentId: 'top', status: 'resolved' })), t({ id: 'live', title: 'live-one', parentId: 'top' })];
-    const { unmount } = render(<TaskRelated task={top} board={{ tasks: many(12) }} onOpen={() => {}} />);
-    expect(screen.getByText('Done 11')).toBeTruthy();
-    unmount();
-    render(<TaskRelated task={top} board={{ tasks: many(13) }} onOpen={() => {}} />);
-    expect(screen.queryByText('Done 11')).toBeNull();
-    expect(screen.getByText('Live one')).toBeTruthy();
-    expect(screen.getByText('13 of 15 done')).toBeTruthy();
-    fireEvent.click(row(/^13 done, show$/).querySelector('[data-tree-row]')!);
-    expect(screen.getByText('Done 11')).toBeTruthy();
-    fireEvent.click(row(/^13 done, hide$/).querySelector('[data-tree-row]')!);
-    expect(screen.queryByText('Done 11')).toBeNull();
+  it('says rows by icon and title only: no state word, no relation word, no latest result, no legend', () => {
+    const root = t({ id: 'root', title: 'root' });
+    render(<TaskRelated task={root} onOpen={() => {}} board={{ tasks: [root,
+      t({ id: 'step', title: 'step', parentId: 'root', latest: { text: 'The change is ready', at: '2026-12-01T05:52:00Z' } }),
+      t({ id: 'spun', title: 'spun', originId: 'root', turn: 'agent_working' }),
+    ] }} />);
+    expect(row(/^step/i).textContent).toMatch(/^step$/i);
+    expect(row(/^spun/i).textContent).toMatch(/^spun$/i);
+    expect(screen.queryByText(/The change is ready/)).toBeNull();
+    expect(screen.queryByText(/sub-task|spun off/)).toBeNull();
+    expect(row(/^spun/i).querySelector('svg')?.getAttribute('class')).toContain('animate-');
   });
 
   it('adds a step by its name, and keeps the text when the host refuses', async () => {
@@ -78,29 +80,10 @@ describe('TaskRelated', () => {
     expect(document.querySelector('[data-tree-toggle]')).toBeNull();
   });
 
-  it('shows an open step\'s latest result under it, not a closed one\'s, the root\'s or a spun-off task\'s', () => {
-    setTimeZoneForTest('Asia/Bangkok');
-    const now = Date.parse('2026-12-01T07:00:00Z');
-    const latest = (text: string, at = '2026-12-01T05:52:00Z') => ({ latest: { text, at } });
-    const step = (id: string, patch: Partial<BoardTask>) => t({ id, title: id, parentId: 'root', ...patch });
-    const root = t({ id: 'root', title: 'root', ...latest('of the root') });
-    render(<TaskRelated task={root} now={now} onOpen={() => {}} board={{ tasks: [root,
-      step('today', latest('The change is ready')), step('earlier', latest('The script is ready', '2026-11-30T05:55:00Z')),
-      step('closed', { status: 'resolved', ...latest('of a closed one') }), step('spun', { parentId: null, originId: 'root', ...latest('of a spun-off one') }), step('none', {}),
-    ] }} />);
-    expect(screen.getByTitle('The change is ready').textContent).toBe('12:52 · The change is ready');
-    expect(screen.getByTitle('The change is ready').className).toContain('truncate');
-    expect(screen.getByTitle('The script is ready').textContent).toBe('30 Nov 12:55 · The script is ready');
-    expect(screen.queryByTitle(/of a|of the root/)).toBeNull();
-    expect(row(/^Today|^today/).getAttribute('aria-label')).toMatch(/12:52 · The change is ready$/);
-    // The caption stays once, beside the title.
-    expect(row(/^Today|^today/).textContent!.match(/sub-task/g)).toHaveLength(1);
-    setTimeZoneForTest(null);
-  });
-
-  it('says so in one line when there is nothing related', () => {
+  it('shows a task alone as its tree of one, without a count or Show done', () => {
     render(<TaskRelated task={top} board={{ tasks: [top] }} onOpen={() => {}} />);
-    expect(screen.getByText(/No parent, sub-tasks or spun-off tasks/)).toBeTruthy();
-    expect(screen.queryByRole('tree')).toBeNull();
+    expect(screen.getAllByRole('treeitem').map((r) => r.getAttribute('aria-label'))).toEqual([expect.stringMatching(/^This task, Widget ab test/)]);
+    expect(screen.queryByText(/ done$/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Show done' })).toBeNull();
   });
 });
