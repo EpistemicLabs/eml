@@ -106,26 +106,35 @@ function clearAccountFile(): void {
 
 interface ServiceReply { status: number, body: Record<string, unknown> }
 
-/** One call to the service; a network failure or timeout is 'unavailable'. */
-async function call(url: string, path: string, init: { method: string, body?: unknown, session?: string }): Promise<ServiceReply> {
-  let res: Response
+/** One request to the service; a network failure or timeout is ACCOUNT_UNAVAILABLE. */
+async function send(url: string, init: { method: string, body?: unknown, session?: string, timeoutMs?: number }): Promise<Response> {
   try {
-    res = await fetch(url + path, {
+    return await fetch(url, {
       method: init.method,
       headers: {
         ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}),
         ...(init.session ? { authorization: `Bearer ${init.session}` } : {}),
       },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(init.timeoutMs ?? TIMEOUT_MS),
     })
   } catch {
     throw new AccountApiError(503, 'ACCOUNT_UNAVAILABLE', 'The account service cannot be reached right now.')
   }
-  if (res.status === 204) return { status: 204, body: {} }
+}
+
+/** A response's JSON object; {} for no body, no JSON or anything but an object. */
+async function bodyOf(res: Response): Promise<Record<string, unknown>> {
+  if (res.status === 204) return {}
   let body: unknown = {}
   try { body = await res.json() } catch { /* no JSON body */ }
-  return { status: res.status, body: body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {} }
+  return body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {}
+}
+
+/** One call to the service with its JSON answer. */
+async function call(url: string, path: string, init: { method: string, body?: unknown, session?: string }): Promise<ServiceReply> {
+  const res = await send(url + path, init)
+  return { status: res.status, body: await bodyOf(res) }
 }
 
 function brainList(value: unknown): AccountBrain[] {
@@ -218,16 +227,7 @@ export async function signOut(): Promise<{ revoked: boolean }> {
 export async function fetchWithLogin(path: string, init: { method?: string, timeoutMs?: number } = {}): Promise<Response> {
   const file = readAccountFile()
   if (!file) throw new AccountApiError(401, 'NOT_SIGNED_IN', 'Sign in to your EML account first.')
-  let res: Response
-  try {
-    res = await fetch(file.url + path, {
-      method: init.method ?? 'GET',
-      headers: { authorization: `Bearer ${file.session}` },
-      signal: AbortSignal.timeout(init.timeoutMs ?? TIMEOUT_MS),
-    })
-  } catch {
-    throw new AccountApiError(503, 'ACCOUNT_UNAVAILABLE', 'The account service cannot be reached right now.')
-  }
+  const res = await send(file.url + path, { method: init.method ?? 'GET', session: file.session, timeoutMs: init.timeoutMs })
   if (res.status === 401) {
     clearAccountFile()
     throw new AccountApiError(401, 'NOT_SIGNED_IN', 'Your EML account login has ended. Sign in again.')
@@ -245,9 +245,7 @@ export async function requestGrant(): Promise<CreationGrant> {
   if (res.status === 403) throw new AccountApiError(403, 'NO_BETA', 'Your account is not in the team-brain beta.')
   if (res.status === 409) throw new AccountApiError(409, 'BRAIN_CAP', 'Your account has reached its number of team brains.')
   if (res.status === 503) throw new AccountApiError(503, 'ACCOUNT_UNAVAILABLE', 'The account service cannot read the relay right now.')
-  let body: Record<string, unknown> = {}
-  try { body = await res.json() as Record<string, unknown> } catch { /* no JSON body */ }
-  const { brain, grant, relay, expires_at } = body ?? {}
+  const { brain, grant, relay, expires_at } = await bodyOf(res)
   if (res.status !== 200 || typeof brain !== 'string' || !UUID.test(brain) || typeof grant !== 'string' || typeof relay !== 'string' || typeof expires_at !== 'string') {
     throw new AccountApiError(502, 'ACCOUNT_ERROR', `The account service answered ${res.status}.`)
   }
