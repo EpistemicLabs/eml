@@ -5,7 +5,7 @@ import type { SpaceInfo } from '@/stores/useSpaceStore';
 import type { TurnInfo } from '@/stores/useTurnStateStore';
 
 import type { Board, BoardTask, ClosedTask } from './task-board';
-import { commandLine, commandsNote, workingCount, workingFor, workingNow } from './working-now';
+import { commandLine, commandsNote, workingFor, workingNow } from './working-now';
 
 const NOW = Date.parse('2026-02-01T12:00:00.000Z');
 const space = { id: 'space', name: 'Main', main: true, agent: 'atlas', upgrade: null, shared: false, agentName: 'Atlas' } as SpaceInfo;
@@ -132,11 +132,6 @@ describe('a session waiting for a command', () => {
     expect(row).toMatchObject({ command: null, since: '2026-02-01T11:59:00.000Z' });
   });
 
-  it('is counted apart in the header', () => {
-    const rows = workingNow([session('a'), session('b'), session('w', { state: 'running' })], { a: working(tests.since), b: working(tests.since), w: done() }, board([]), [space]);
-    expect(workingCount(rows)).toBe('2 working · 1 waiting for a command');
-    expect(workingCount(rows.filter((r) => !r.command))).toBe('2');
-  });
 });
 
 describe('commandsNote', () => {

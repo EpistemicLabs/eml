@@ -115,6 +115,18 @@ describe('the pane toolbar\'s ··· menu', () => {
     expect(rename).toHaveBeenCalledTimes(1);
   });
 
+  it('shows or hides the desk\'s tasks card from the ··· menu', () => {
+    const toggle = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MainContentTabSwitcher paneView="chat" onSetPaneView={() => {}} tasksCard={{ on: false, toggle }} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'More pane actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Show tasks card' }));
+    expect(toggle).toHaveBeenCalledTimes(1);
+  });
+
   it('has one view button: the chat first and checked, then the plugins, and no Terminal', () => {
     mount(() => {});
     expect(screen.queryByRole('radio')).toBeNull();

@@ -197,8 +197,8 @@ describe('the task board', () => {
     expect(within(list).getByText('Acme cancellation rescue').closest('button')?.getAttribute('aria-current')).toBe('true');
     // No glyph before a row: the state's glyph sits only on the grey section band.
     for (const r of list.querySelectorAll('button[data-task]')) expect(r.querySelector('svg')).toBeNull();
-    // The question is the Waiting on line; with no session on it in this fixture, the panel says how to answer.
-    expect(within(panel).getByText('Waiting on')).toBeTruthy();
+    // The question is the red activity box; with no session on it in this fixture, the panel says how to answer.
+    expect(within(within(panel).getByRole('region', { name: 'Activity' })).getByText('Waiting for your answer')).toBeTruthy();
     expect(within(panel).getByRole('textbox', { name: 'Answer Atlas…' })).toBeTruthy();
     // The task's header: its mission; the chat's: who it is with.
     expect(within(panel).getByRole('navigation', { name: 'Mission' }).textContent).toContain('Acme');
@@ -572,7 +572,7 @@ describe('Working now', () => {
     expect(within(column).getByText('Kit v4 rollout')).toBeTruthy();
     expect(within(column).getByText('Rolling out to the second shop')).toBeTruthy();
     expect(within(column).getByText('4 min')).toBeTruthy();
-    expect(within(column).getByText('worker')).toBeTruthy();
+    expect(within(column).getByText('Kit v4 rollout').closest('button')!.title).toMatch(/worker$/);
     expect(within(column).queryByText('Weekly report')).toBeNull();
     fireEvent.click(within(column).getByText('Kit v4 rollout'));
     await waitFor(() => expect(screen.getByTestId('session-chat').textContent).toContain('w1'));
@@ -599,13 +599,14 @@ describe('Working now', () => {
     expect(within(again).getByRole('button', { name: 'Show running' }).getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('says so when no agent is working, and names no next run', async () => {
+  it('says so when no agent is working, and keeps the next runs in their own fold', async () => {
     withRunning();
     setTaskView('inbox');
     mount();
     const column = await screen.findByRole('complementary', { name: 'Running' });
     expect(within(column).getByText('No agent is working')).toBeTruthy();
-    expect(screen.queryByText(/Next run/)).toBeNull();
+    expect(within(column).queryByText(/Next run/)).toBeNull();
+    expect(screen.getByRole('complementary', { name: 'Next runs' })).toBeTruthy();
   });
 });
 

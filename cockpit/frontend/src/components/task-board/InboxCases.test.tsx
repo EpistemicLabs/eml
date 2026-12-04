@@ -394,9 +394,11 @@ describe('each main button, by what it sends', () => {
     serve(task(patch), []);
     setTaskView('mine');
     fireEvent.click(await screen.findByText('The task'));
-    const bar = within(await screen.findByRole('group', { name: 'What to do' }));
-    expect(bar.queryAllByRole('button')).toEqual([]);
-    expect(bar.getByText('Nothing to do.')).toBeTruthy();
+    // The grey activity box says what goes on; with nothing to do there is no bar and no "Nothing to do." line.
+    const box = within(await screen.findByRole('region', { name: 'Activity' }));
+    expect(box.queryAllByRole('button')).toEqual([]);
+    expect(screen.queryByRole('group', { name: 'What to do' })).toBeNull();
+    expect(screen.queryByText('Nothing to do.')).toBeNull();
   });
 });
 

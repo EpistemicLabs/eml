@@ -1,36 +1,38 @@
 // A task opened from the board: the task on the left, its session's chat on the right, two flat columns with a
 // one-row header each (decision 5b787b23): the task's mission (no parent) and its ⋯ menu; the chat's partner, mode,
-// session switcher, Open on desk and ×. Right under Now sit the few buttons the task calls for (ActionBar; panelBar
-// decides), and the ⋯ menu has the rest: Hand over…, Close as done, Not needed. Answering, asking for changes and going on are writing in the chat; without a session the
-// message box starts one. When someone looks again is edited at its line (NextLook), the owner by Take it, steps by
-// Add step. A closed task keeps its chat: writing there reopens it or starts a follow-up, and Reopen still reopens without a message.
+// session switcher, Open on desk and ×. The task column (change list 207bf82e): the full title, Owner and Delegate,
+// one activity box (ActivityBox: what is asked with the few buttons the task calls for, panelBar decides; else what
+// happened, now and next), the task tree, and the folds (TaskFolds). The chat's mode is the same ModeChip as on a
+// desk pane. The ⋯ menu has the rest: Hand over…, Close as done, Not needed. Answering, asking for changes and going
+// on are writing in the chat; without a session the message box starts one. When someone looks again is edited in
+// Details (NextLook), the owner by Take it. A closed task keeps its chat: writing there reopens it or starts a
+// follow-up, and Reopen still reopens without a message.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Flag, Sparkle } from 'lucide-react';
+import { Check, ChevronDown, Flag, Info, Sparkle } from 'lucide-react';
 
 import { CloseTool, DeskTool } from '@/components/ui/pane-tools';
 import { SessionChat } from '@/components/ui/session-chat';
-import { TaskJournal } from '@/components/task-sections';
 import type { AllSession } from '@/components/sidebar/allSessions';
 import { sessionDisplayName } from '@/components/sidebar/utils';
 import { useEngramPanel } from '@/lib/engram-panel';
 import { projectNameOf } from '@/lib/open-task';
 import { useEngram } from '@/lib/queries';
-import { agentName, askKey, type Board, type BoardTask, cardLine, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, waitingLine, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, dueLabel, type HandOverMode, hasOpenSteps, type InboxItem, type Telling, hueOf, repeats, type ScheduleAction, originName, readable, readableTimes, stateName, taskName, useBound, when } from '@/lib/task-board';
+import { agentName, askKey, type Board, type BoardTask, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, type HandOverMode, hasOpenSteps, type InboxItem, type Telling, repeats, type ScheduleAction, readable, taskName, useBound, when, parkedUntil } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { commandsNote } from '@/lib/working-now';
-import { Chip, FIELD, FOCUS, HUE, LABEL, LINK, Menu, type MenuItem, PRIMARY } from '@/shared/view/ui';
+import { FIELD, FOCUS, LABEL, LINK, Menu, type MenuItem, PRIMARY } from '@/shared/view/ui';
 import { paneSpaceKey, type SpaceInfo } from '@/stores/useSpaceStore';
 import { markSeen, useTurnStore } from '@/stores/useTurnStateStore';
 
-import { ActionBar, type BarAction } from './ActionBar';
+import { ActivityBox } from './ActivityBox';
+import type { BarAction } from './ActionBar';
 import { ModeChip } from './ModeChip';
 import { ContinueComposer } from './ContinueComposer';
 import { MessageBox, passDraft } from './MessageBox';
 import { NextLook } from './NextLook';
-import { AgentBadge, FromOrigin } from './parts';
 import { ScheduleSection } from './ScheduleSection';
 import { TaskRelated } from './TaskRelated';
-import { TaskThreads } from './TaskThreads';
+import { TaskFolds } from './TaskFolds';
 
 export const TASK_TITLE_ID = 'task-board-title';
 /** The surface id the board's chat goes by (scroll and draft are kept per surface). */
@@ -59,8 +61,6 @@ export function focusReply(): void {
   document.querySelector<HTMLTextAreaElement>(`#${CHAT_ID} textarea`)?.focus();
 }
 
-/** How a closed task ended, in a word. */
-const ENDED: Record<string, string> = { resolved: 'Done', invalidated: 'Dropped', superseded: 'Replaced' };
 
 export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, spaces, sessionId, ask: openedAsk, openedAt, acting = false, onClose, onOpenTask, onHandOver, onBar, onTell, onTake, onAddStep, desk, onCloseDone, onDrop, onEndSchedule, onSchedule, onReopen, onContinue }: {
   task: BoardTask;
@@ -123,10 +123,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   const current = own.find((s) => s.id === pick) ?? sessions.find((s) => s.id === pick && earlier.some((r) => r.id === s.id)) ?? own[0];
   useSeenWhileShown(current?.id ?? null);
   const project = board.projects.find((p) => p.spaceId === task.spaceId && p.id === task.project);
-  const hue = hueOf(task);
   const closed = CLOSED_STATUSES.has(task.status);
-  // The viewer's own ask: the row they opened, else the first that is live. The panel reads it, not the task's most urgent wait.
-  const asking = !closed && Boolean(ask);
   // Its session's turn is over while a command it started runs: one line beside the real state.
   const commandNote = commandsNote(task, now);
   // A task closed in the Done window comes from the board's tasks; when and why it can't reopen are in its closed entry.
@@ -164,9 +161,6 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
     else if (done) onOpenTask(closedAsTask(done));
     else go(id);
   };
-  // What it asks, unless Now says it already; a stalled step's text only says that it stalled.
-  const plain = (text: string | undefined) => (text ?? '').replace(/^Review:\s*/, '').replace(/\.$/, '');
-  const askText = bar && ask && !ask.parked && ask.item.kind !== 'stalled' && plain(ask.item.text) !== plain(task.statusLine?.now) ? ask.item.text.replace(/^Review:\s*/, '') : '';
   // The shown ask became another one (the first was answered elsewhere): its session is shown, unless someone is writing in
   // the chat; then the line says where the answer belongs.
   const shownAsk = ask ? askKey(ask.item) : null;
@@ -202,16 +196,11 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   const menuNote = held ? 'It has open steps: close or move them first.' : cannotClose ? `Its routine is ${task.owner}'s to end.` : null;
 
 
-  // A closed task: how it ended, and Reopen, or why it can't be reopened here.
+  // A closed task: Reopen, or why it can't be reopened here. How it ended is the activity box's now line.
   const parent = task.parentId ? board.tasks.find((t) => t.id === task.parentId) ?? board.closed?.find((c) => c.id === task.parentId) : undefined;
   const mine = !task.owner || task.owner === board.viewer;
   const reopen = closed && (
-    <div aria-label="Closed" className="flex flex-col gap-2 rounded-xl border border-border px-3 py-2.5 text-body">
-      <div>
-        <b className="font-semibold">{ENDED[task.status] ?? 'Closed'}</b>
-        {(task.closedAt ?? closedEntry?.closedAt) && <span className="tabular-nums text-muted-foreground"> · {when((task.closedAt ?? closedEntry?.closedAt)!, now)}</span>}
-        {(task.outcome ?? closedEntry?.outcome) && <span className="text-muted-foreground"> · {task.outcome ?? closedEntry?.outcome}</span>}
-      </div>
+    <div aria-label="Closed" className="flex flex-col gap-2">
       {blocked === 'superseded' ? (
         <span className="text-ui text-muted-foreground">{replacementLink ? <>Replaced by {replacementLink}: go on there.</> : 'Another task replaced it: go on there.'}</span>
       ) : blocked === 'parent_closed' ? (
@@ -275,95 +264,39 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
             )}
           </div>
           <div className="flex flex-col gap-3 p-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
-            <div className="flex flex-wrap items-center gap-2">
-              <Chip hue={hue}>{ask?.parked ? 'Parked' : task.group === 'nobody' && !task.place ? 'nobody on it' : stateName(task)}</Chip>
-              {task.priority === 'high' && <Chip hue="stopped">high</Chip>}
-              {task.due && (() => { const d = dueLabel(task.due, now); return <Chip hue={d.overdue ? 'stopped' : 'mark'}>{d.text}</Chip>; })()}
-              {task.checkpoint && <Chip>checkpoint {task.checkpoint}</Chip>}
+            <h2 id={TASK_TITLE_ID} tabIndex={-1} data-autofocus className={cn('m-0 text-display font-semibold tracking-title text-balance break-words', FOCUS)}>{taskName(task)}</h2>
+            <div aria-label="Owner and delegate" className="-mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-ui text-muted-foreground">
+              <span className="flex flex-wrap items-baseline gap-x-1.5">
+                Owner{' '}
+                {task.owner
+                  ? <b className="font-medium text-foreground">{task.owner === board.viewer ? 'You' : task.owner}</b>
+                  : <>nobody{!closed && <button type="button" className={LINK} onClick={() => onTake(task)}>Take it</button>}</>}
+              </span>
+              <span className="flex flex-wrap items-center gap-x-1.5">
+                {task.delegate ? <>Delegate <b className="font-medium text-foreground">{agentName(task.delegate)}</b></> : 'Not delegated'}
+                {task.delegate && <DelegateInfo agent={agentName(task.delegate)} checkpoint={task.checkpoint} />}
+                {/* Alpha's Delegate row said it; a grey box's now line says it already. */}
+                {task.group === 'mission' && ask && !ask.parked && <span>· until the goal is reached</span>}
+              </span>
             </div>
-            <h2 id={TASK_TITLE_ID} tabIndex={-1} data-autofocus className={cn('m-0 text-display font-semibold tracking-title text-balance', FOCUS)}>{taskName(task)}</h2>
-            {task.goal && (
-              <div aria-label="Goal" className="flex flex-col gap-0.5">
-                <span className={LABEL}>Goal</span>
-                <span className="text-body">{task.goal}</span>
-              </div>
-            )}
-            <details className="group text-ui text-muted-foreground">
-              <summary className={cn('inline-flex cursor-pointer list-none gap-1.5', FOCUS)}>
-                <span aria-hidden className="inline-block transition-transform duration-(--duration-fast) group-open:rotate-90">›</span>
-                {task.spaceName} · {project?.name ?? (task.project ? readable(task.project) : 'No project')}
-              </summary>
-              <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 tabular-nums text-caption">
-                <span>project.{task.project ?? '–'}</span><span>{task.status}</span><span>{task.id}</span>
-              </div>
-            </details>
-            {(() => {
-              const from = originName(task, board);
-              if (!from || !task.originId) return null;
-              const open = board.tasks.find((t) => t.id === task.originId && t.spaceId === task.spaceId);
-              return <FromOrigin name={from} className="text-ui" onOpen={() => (open ? onOpenTask(open) : go(task.originId!))} />;
-            })()}
-            {task.statusLine && (
-              // Where it stands: the newest handoff's Result and Next (host domain/status-line.ts).
-              <div aria-label="Where it stands" className="flex flex-col gap-0.5 rounded-xl bg-background px-3 py-2 text-body">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span><b className="font-semibold">Now:</b> {readableTimes(task.statusLine.now, now)}</span>
-                  <time className="shrink-0 whitespace-nowrap tabular-nums text-caption text-muted-foreground">{when(task.statusLine.at, now)}</time>
-                </div>
-                {task.statusLine.next && <span className="text-ui text-muted-foreground">Next: {task.statusLine.next}</span>}
-              </div>
-            )}
-            {askText && <p className="m-0 text-body">{askText}</p>}
-            {otherChat && <p className="m-0 text-ui text-muted-foreground">Another session asks this: <button type="button" className={LINK} onClick={() => setPick(askSession!)}>open its chat</button>.</p>}
-            {bar && news && (
-              <button type="button" onClick={() => openStep(news.taskId)}
-                className={cn('min-h-(--target-min) -mx-1 max-w-full self-start rounded px-1 py-0.5 text-left text-ui font-medium break-words text-you-ink underline underline-offset-2 max-md:min-h-(--target-touch)', FOCUS)}>
-                A step has news since this {ask?.item.kind === 'do' ? 'ask' : 'question'} · {readable(news.name)} · <span className="tabular-nums">{when(news.at, now)}</span>
-              </button>
-            )}
-            {bar && <ActionBar key={`bar-${task.id}-${ask ? askKey(ask.item) : ''}`} bar={bar} now={now} busy={acting} onAct={(action) => onBar(task, action, ask?.item ?? null)} />}
-            <TaskThreads key={`threads-${task.id}`} taskId={task.id} />
-            {/* Where it came from and what came out of it; a closed ancestor isn't on the board, so its engram opens.
-                Its key differs from the journal's: siblings sharing a key make React leave copies of the block behind. */}
-            <TaskRelated key={`related-${task.id}`} task={task} board={board} now={now} onOpen={(r) => (r.task ? onOpenTask(r.task) : go(r.id))} onAddStep={closed ? undefined : (title, opId) => onAddStep(task, title, opId)} />
-            <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 rounded-xl border border-border px-3 py-2.5 text-body">
-              <dt className={LABEL}>Owner</dt>
-              <dd className="m-0 flex flex-wrap items-baseline gap-2">{task.owner ? (task.owner === board.viewer ? 'You' : task.owner) : <><span className="text-muted-foreground">nobody</span>{!closed && <button type="button" className={LINK} onClick={() => onTake(task)}>Take it</button>}</>}</dd>
-              <dt className={LABEL}>Delegate</dt>
-              <dd className="m-0 flex flex-wrap items-center gap-2">
-                {task.delegate ? <AgentBadge handle={task.delegate} /> : <span className="text-muted-foreground">not delegated</span>}
-                {task.group === 'mission' && <span className="text-ui text-muted-foreground">until the goal is reached</span>}
-              </dd>
-              {task.waitingOn && !closed && !task.heldReview && (
-                <>
-                  <dt className={LABEL}>Waiting on</dt>
-                  <dd className="m-0 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-ui">
-                    <span className="line-clamp-1 min-w-0">{waitingLine(task, board.viewer)}</span>
-                    {task.waitingOn.since && <span className="whitespace-nowrap tabular-nums text-muted-foreground">· since {when(task.waitingOn.since, now)}</span>}
-                  </dd>
-                </>
-              )}
-              {!closed && onSchedule && (
-                <>
-                  <dt className={LABEL}>Next look</dt>
-                  <dd className="m-0 min-w-0"><NextLook key={`look-${task.id}`} mine={!task.owner || task.owner === board.viewer} cannotClose={cannotClose || acting} task={task} viewer={board.viewer} now={now} onAct={(a) => onSchedule(task, a)} onEndSchedule={() => onEndSchedule(task)} canSet={Boolean(task.delegate) || spaceAgents.length > 0} /></dd>
-                </>
-              )}
-            </dl>
-
-            {!closed && onSchedule && <ScheduleSection task={task} now={now} onAct={onSchedule} onAddTime={(t) => onHandOver(t, 'schedule')} />}
-
-            {!closed && !asking && task.group !== 'own' && task.turn !== 'review' ? (
-              <div className={cn('rounded-xl border px-3 py-2.5 text-body', HUE[hue].tint, HUE[hue].edge)}>
-                <div className={cn(LABEL, 'mb-1', HUE[hue].ink)}>{task.group === 'nobody' && !task.place ? 'Nobody on it' : stateName(task)}</div>
-                {cardLine(task, now)}
-                {commandNote && <p className="m-0 mt-1 text-ui text-muted-foreground">{commandNote}</p>}
-              </div>
-            ) : !closed && commandNote ? <p className="m-0 text-ui text-muted-foreground">{commandNote}</p> : null}
-
-            {reopen}
-            {broughtBack}
-            {engram.data && <TaskJournal key={`journal-${task.id}`} engram={engram.data} relationHref={hrefFor} foldable />}
+            <ActivityBox task={closed ? { ...task, closedAt: task.closedAt ?? closedEntry?.closedAt ?? null, outcome: task.outcome ?? closedEntry?.outcome } : task}
+              viewer={board.viewer} now={now} ask={closed ? null : ask} bar={bar} busy={acting} onAct={(action) => onBar(task, action, ask?.item ?? null)}
+              parkedAt={parkedUntil(task, board.snoozed)} commandNote={closed ? null : commandNote} closedPart={reopen || undefined}
+              lines={<>
+                {otherChat && <p className="m-0 text-ui text-muted-foreground">Another session asks this: <button type="button" className={LINK} onClick={() => setPick(askSession!)}>open its chat</button>.</p>}
+                {bar && news && (
+                  <button type="button" onClick={() => openStep(news.taskId)}
+                    className={cn('min-h-(--target-min) -mx-1 max-w-full self-start rounded px-1 py-0.5 text-left text-ui font-medium break-words text-you-ink underline underline-offset-2 max-md:min-h-(--target-touch)', FOCUS)}>
+                    A step has news since this {ask?.item.kind === 'do' ? 'ask' : 'question'} · {readable(news.name)} · <span className="tabular-nums">{when(news.at, now)}</span>
+                  </button>
+                )}
+              </>} />
+            {/* The tree it is in; a closed ancestor isn't on the board, so its engram opens. Its key differs from the
+                journal's: siblings sharing a key make React leave copies of the block behind. */}
+            <TaskRelated key={`related-${task.id}`} task={task} board={board} now={now} onOpen={(r) => (r.task ? onOpenTask(r.task) : go(r.id))} />
+            <TaskFolds key={`folds-${task.id}`} task={task} engram={engram.data} projectName={project?.name} now={now} relationHref={hrefFor} broughtBack={broughtBack || null}
+              nextLook={!closed && onSchedule ? <NextLook key={`look-${task.id}`} mine={!task.owner || task.owner === board.viewer} cannotClose={cannotClose || acting} task={task} viewer={board.viewer} now={now} onAct={(a) => onSchedule(task, a)} onEndSchedule={() => onEndSchedule(task)} canSet={Boolean(task.delegate) || spaceAgents.length > 0} /> : null}
+              schedule={!closed && onSchedule ? <ScheduleSection task={task} now={now} onAct={onSchedule} onAddTime={(t) => onHandOver(t, 'schedule')} /> : null} />
           </div>
         </section>
 
@@ -404,6 +337,29 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
         </section>
       </div>
     </>
+  );
+}
+
+/** What the delegate means, worded by the checkpoint: on hover, and on focus for keyboard and touch. */
+export function delegateMeaning(agent: string, checkpoint: string | undefined): string {
+  const owner = 'The owner stays the owner and gets its questions and reviews.';
+  if (checkpoint === 'after') return `${agent} works on this task alone, then hands it back for your review. ${owner}`;
+  if (checkpoint === 'before') return `${agent} works on this task, but asks you before it acts. ${owner}`;
+  if (checkpoint === 'none') return `${agent} works on this task alone and runs it to the end without handing it back. ${owner}`;
+  return `${agent} works on this task. ${owner}`;
+}
+
+function DelegateInfo({ agent, checkpoint }: { agent: string; checkpoint: string | undefined }) {
+  const text = delegateMeaning(agent, checkpoint);
+  return (
+    <span className="group/info relative inline-flex">
+      <button type="button" aria-label="What the delegate means" aria-describedby="task-delegate-info"
+        className={cn('grid size-(--target-min) place-items-center rounded-full text-muted-foreground hover:text-foreground max-md:size-(--target-touch)', FOCUS)}><Info aria-hidden className="size-3.5" /></button>
+      <span id="task-delegate-info" role="tooltip"
+        className="invisible absolute top-full left-1/2 z-(--z-chrome) mt-1.5 w-64 -translate-x-1/2 rounded-md bg-foreground px-2.5 py-1.5 text-caption text-background opacity-0 shadow-md group-focus-within/info:visible group-focus-within/info:opacity-100 group-hover/info:visible group-hover/info:opacity-100">
+        {text}
+      </span>
+    </span>
   );
 }
 

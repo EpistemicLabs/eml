@@ -1,5 +1,5 @@
-// The buttons of an open task, right under Now: at most one filled, beside it You decide, Got it and Later, and a line
-// that says what they do. What a task offers comes from panelBar (lib/task-board.ts).
+// The buttons of an open task, in its activity box: at most one filled, beside it You decide, Got it and Later, and
+// one line that says what the main one does. What a task offers comes from panelBar (lib/task-board.ts).
 import { useRef, useState } from 'react';
 
 import { dayTime, type MainAction, type PanelBar, snoozeTimes } from '@/lib/task-board';
@@ -46,11 +46,7 @@ export function ActionBar({ bar, now, busy, onAct }: {
         </div>
       )}
       {picking && bar.later && <PickTime label="Later: pick a date" start={times.tomorrow} now={now} busy={busy} onPick={later} onCancel={() => { setPicking(false); laterButton.current?.focus(); }} />}
-      <p className="m-0 text-ui text-muted-foreground">
-        {bar.effect}
-        {bar.decide && <span className="block">You decide: the agent uses its own judgement and goes on.</span>}
-        {bar.gotIt && <span className="block">Got it: out of your Inbox, the task stays as it is.</span>}
-      </p>
+      <p className="m-0 text-ui text-muted-foreground">{bar.effect}</p>
     </div>
   );
 }
