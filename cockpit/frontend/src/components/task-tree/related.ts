@@ -3,10 +3,14 @@
 import { closedAsTask, OPEN_STATUSES, taskName, type Board, type BoardTask } from '@/lib/task-board';
 import { byTurn, taskState, type NodeState, type TaskLike } from '@/components/tasks-card/taskTree';
 
+import { stateIconOf, type StateIconKind } from './StateIcon';
+
 export interface RelatedTask {
   id: string;
   title: string;
   state: NodeState;
+  /** Its state icon in the task column. */
+  icon: StateIconKind;
   /** How it hangs from the row above it. */
   rel: 'sub' | 'spun' | null;
   /** The board's task, to open in the task view; missing for a closed ancestor it does not list (only its engram opens). */
@@ -64,7 +68,7 @@ export function relatedOf(task: TaskLike, board: Pick<Board, 'tasks' | 'lineage'
     const children = depth >= MAX_DEPTH ? [] : (kids.get(id) ?? []).filter((k) => !placed.has(k)).map((k) => node(k, depth + 1));
     // Open ones first, the person's turn before the agent's, the rest as the board lists them.
     children.sort(byTurn);
-    return { id, title: taskName(like), state: taskState(like), rel: relOf(like), ...(t ? { task: t } : {}), open, children };
+    return { id, title: taskName(like), state: taskState(like), icon: stateIconOf(like), rel: relOf(like), ...(t ? { task: t } : {}), open, children };
   };
   const tree = node(root, 0);
   return total === 1 ? null : { root: tree, total, done };

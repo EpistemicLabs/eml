@@ -299,8 +299,9 @@ export function journalGist(entries: Array<Pick<TaskEntry, "kind" | "text">>): {
 /**
  * The task's append-only journal, newest first, under a one-line composer. `foldable`: it starts folded to
  * one line (count, newest time, the newest note's gist) and opens on a click; folded again for each task.
+ * `bare`: the entries alone, without card, heading or composer (the task column's Journal fold shows entries only).
  */
-export function TaskJournal({ engram, relationHref, foldable = false }: { engram: Engram; relationHref: (otherId: string) => string; foldable?: boolean }) {
+export function TaskJournal({ engram, relationHref, foldable = false, bare = false }: { engram: Engram; relationHref: (otherId: string) => string; foldable?: boolean; bare?: boolean }) {
   // newest first: where the task stands is the latest entry
   const entries: TaskEntry[] = (engram.entries ?? []).filter((e) => e.kind === "note" || e.kind === "change").reverse();
   const [open, setOpen] = useState(!foldable);
@@ -320,6 +321,53 @@ export function TaskJournal({ engram, relationHref, foldable = false }: { engram
       { onSuccess: () => { setText(""); setStage(""); } },
     );
   }
+
+  const list = entries.length === 0 ? (
+        <p className="text-caption text-muted-foreground">No entries yet.</p>
+      ) : (
+        <ol className="flex flex-col">
+          {entries.map((e, i) => {
+            // A stage change is only visible against the entry before it in time
+            // (the next one down) — the oldest entry just carries the stage the task had then.
+            const moved = i < entries.length - 1 && e.stage !== null && e.stage !== entries[i + 1].stage;
+            const change = e.kind === "change";
+            const linked = change ? TRAILING_ID.exec(e.text) : null;
+            return (
+              <li key={e.id} className="grid grid-cols-(--grid-journal) gap-2.5">
+                <div className="flex flex-col items-center">
+                  {/* A note is a solid dot; a change the server wrote is a hollow one. */}
+                  <span
+                    aria-hidden
+                    className={cn("mt-1.5 size-(--size-journal-dot) shrink-0 rounded-full", change ? "border border-border-strong" : "bg-foreground")}
+                  />
+                  {i < entries.length - 1 && <span className="mt-1 w-px flex-1 bg-border" />}
+                </div>
+                <div className="pb-3">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-caption text-muted-foreground">
+                    <span>{formatAt(e.at)}</span>
+                    {e.author && <span>{e.author}</span>}
+                    {moved && <StageChip stage={e.stage!} move />}
+                    {change && <span className="rounded-full border border-dashed border-border px-1.5 text-caption">change</span>}
+                  </div>
+                  <div className={change ? "mt-0.5 text-caption whitespace-pre-wrap text-muted-foreground" : "mt-0.5 text-ui whitespace-pre-wrap text-foreground"}>
+                    {linked ? (
+                      <>
+                        {linked[1]}{" "}
+                        <Link to={relationHref(linked[2])} className={cn("rounded-sm underline decoration-dotted underline-offset-2 hover:text-foreground", FOCUS)}>
+                          open
+                        </Link>
+                      </>
+                    ) : (
+                      e.text
+                    )}
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      );
+  if (bare) return <div id={`journal-${engram.id}`}>{list}</div>;
 
   return (
     <BrainCard className={foldable ? "px-1.5 py-1.5" : "px-4 py-3"}>
@@ -386,51 +434,7 @@ export function TaskJournal({ engram, relationHref, foldable = false }: { engram
         </button>
       </form>
       {add.error && <p className="-mt-1 mb-3 text-caption text-stopped-ink">{(add.error as Error).message}</p>}
-      {entries.length === 0 ? (
-        <p className="text-caption text-muted-foreground">No entries yet.</p>
-      ) : (
-        <ol className="flex flex-col">
-          {entries.map((e, i) => {
-            // A stage change is only visible against the entry before it in time
-            // (the next one down) — the oldest entry just carries the stage the task had then.
-            const moved = i < entries.length - 1 && e.stage !== null && e.stage !== entries[i + 1].stage;
-            const change = e.kind === "change";
-            const linked = change ? TRAILING_ID.exec(e.text) : null;
-            return (
-              <li key={e.id} className="grid grid-cols-(--grid-journal) gap-2.5">
-                <div className="flex flex-col items-center">
-                  {/* A note is a solid dot; a change the server wrote is a hollow one. */}
-                  <span
-                    aria-hidden
-                    className={cn("mt-1.5 size-(--size-journal-dot) shrink-0 rounded-full", change ? "border border-border-strong" : "bg-foreground")}
-                  />
-                  {i < entries.length - 1 && <span className="mt-1 w-px flex-1 bg-border" />}
-                </div>
-                <div className="pb-3">
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-caption text-muted-foreground">
-                    <span>{formatAt(e.at)}</span>
-                    {e.author && <span>{e.author}</span>}
-                    {moved && <StageChip stage={e.stage!} move />}
-                    {change && <span className="rounded-full border border-dashed border-border px-1.5 text-caption">change</span>}
-                  </div>
-                  <div className={change ? "mt-0.5 text-caption whitespace-pre-wrap text-muted-foreground" : "mt-0.5 text-ui whitespace-pre-wrap text-foreground"}>
-                    {linked ? (
-                      <>
-                        {linked[1]}{" "}
-                        <Link to={relationHref(linked[2])} className={cn("rounded-sm underline decoration-dotted underline-offset-2 hover:text-foreground", FOCUS)}>
-                          open
-                        </Link>
-                      </>
-                    ) : (
-                      e.text
-                    )}
-                  </div>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
-      )}
+      {list}
       </div>
       )}
     </BrainCard>

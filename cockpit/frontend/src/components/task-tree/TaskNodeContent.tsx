@@ -17,8 +17,10 @@ export function relWord(rel: 'sub' | 'spun' | null | undefined): string {
   return rel === 'spun' ? 'spun off' : rel === 'sub' ? 'sub-task' : '';
 }
 
-export function TaskNodeContent({ state, title, muted = false, aside, below }: {
+export function TaskNodeContent({ state, title, muted = false, aside, below, icon }: {
   state: NodeState;
+  /** Drawn instead of the state dot (the task column's state icon). */
+  icon?: ReactNode;
   title: ReactNode;
   /** The title in the muted colour (done); the row's name says why. */
   muted?: boolean;
@@ -33,7 +35,7 @@ export function TaskNodeContent({ state, title, muted = false, aside, below }: {
   const tall = Boolean(below);
   return (
     <span className={cn('flex min-w-0 flex-1 gap-2', tall ? 'items-start py-1' : 'items-center')}>
-      <span className={cn('flex shrink-0', tall && 'h-lh items-center')}><Dot hue={state.hue} hollow={state.hollow} /></span>
+      <span className={cn('flex shrink-0', tall && 'h-lh items-center')}>{icon ?? <Dot hue={state.hue} hollow={state.hollow} />}</span>
       {below
         // The caption stays beside the title and the line below has the whole width.
         ? <span className="flex min-w-0 flex-1 flex-col gap-1"><span className="flex min-w-0 items-center gap-2">{name}{end}</span>{below}</span>
