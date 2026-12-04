@@ -1054,6 +1054,61 @@ function cardText(task: BoardTask, now: number): string {
   return task.status === 'active' ? 'Your task, in progress.' : 'Your task.';
 }
 
+/** How a closed task ended, in a word. */
+export const ENDED: Record<string, string> = { resolved: 'Done', invalidated: 'Dropped', superseded: 'Replaced' };
+
+/**
+ * The "now" point of a task's activity box (decision f2e826a6): who · state in `text`, the one time that goes with it
+ * in `time`, a sentence the state needs besides (`note`), and when someone looks again where `text` does not say it
+ * (`look`). A run says who works on it and where, a wait whom it waits on and since when, a parked task when it comes
+ * back, a closed one how it ended; everything else says the board's sentence (cardLine). `parkedAt`: parkedUntil.
+ */
+export interface NowLine { text: string; time: string | null; note?: string; look?: string }
+
+export function nowLine(task: BoardTask, viewer: string, now: number, parkedAt: string | null = null): NowLine {
+  const ended = ENDED[task.status];
+  if (ended) return { text: ended, time: task.closedAt ? when(task.closedAt, now) : null };
+  const agent = agentName(task.delegate);
+  // A wake-up said beside the state; the sentences of some groups already say their next run.
+  const wake = task.schedule?.at ? checkBackText({ at: task.schedule.at, by: task.schedule.by ?? null }, viewer, now) : undefined;
+  if (task.pending) return { text: sentence(cardText(task, now)), time: null };
+  if (task.turn === 'agent_working') {
+    const run = task.runs?.find((r) => r.state === 'running') ?? task.runs?.[0];
+    const who = agentName(run?.agent ?? task.delegate);
+    if (task.group === 'stale' && run) return { text: `${who} has gone silent`, time: `since ${when(run.lastActivityAt, now)}`, note: 'It may have crashed: open it or run it again.', look: wake };
+    if (run && !run.here) return { text: `${who} is working on it`, time: `on ${agentName(run.member)}'s cockpit`, look: wake };
+    return { text: `${who} is working on it`, time: null, look: wake };
+  }
+  if (task.turn === 'parked') {
+    const by = task.waitingOn && task.waitingOn.who !== viewer ? ` by ${task.waitingOn.who}` : '';
+    return { text: `Parked${by}`, time: parkedAt === 'open' ? 'no date' : parkedAt ? `back ${when(parkedAt, now)}` : null };
+  }
+  const w = task.waitingOn;
+  const waits = task.turn === 'waiting_on_others' || (task.turn === 'agent_scheduled' && w?.kind === 'outside');
+  if (waits && w && !task.heldReview && waitsInLine(task) !== 'first') {
+    const whom = keptOutside(w, [viewer, task.owner]) ? 'someone outside' : w.who === viewer ? 'you' : w.who;
+    const place = waitsInLine(task) === 'also' ? sentence(placeShort(task.line!)) : '';
+    const note = [w.why ? sentence(w.why.replace(/^Review:\s*/, '')) : '', place].filter(Boolean).join('; ');
+    const checks = task.nextRunAt
+      ? (isDue(task.nextRunAt, now) ? `${agent}'s check is due since ${when(task.nextRunAt, now)}` : `${agent} checks back ${when(task.nextRunAt, now)}`)
+      : undefined;
+    return {
+      text: task.delegate ? `${agent} waits on ${whom}` : `Waiting on ${whom}`,
+      time: w.since ? `since ${when(w.since, now)}` : null,
+      ...(note ? { note: `${note}.` } : {}),
+      ...(checks ?? wake ? { look: checks ?? wake } : {}),
+    };
+  }
+  const saysNextRun = waits || task.group === 'mission' || task.group === 'routine' || task.group === 'at_time';
+  return { text: sentence(cardLine(task, now)), time: null, ...(wake && !saysNextRun ? { look: wake } : {}) };
+}
+
+/** The "next" point of the activity box: the agent's next step (statusLine.next) and when someone looks again. */
+export function nextLine(task: Pick<BoardTask, 'statusLine'>, look: string | undefined): string | null {
+  const parts = [task.statusLine?.next, look].filter((p): p is string => Boolean(p?.trim()));
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
 /** Who works on it and where: this cockpit's session, another member's, or one gone silent. */
 function workingLine(task: BoardTask, now: number): string {
   const run = task.runs?.find((r) => r.state === 'running') ?? task.runs?.[0];
