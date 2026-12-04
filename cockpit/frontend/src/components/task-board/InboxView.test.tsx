@@ -105,7 +105,8 @@ describe('the list column', () => {
     const [head, line] = Array.from(body.children);
     const [name, time] = Array.from(head.children);
     expect(name.textContent).toBe('Acme offer');
-    expect(name.className).toContain('line-clamp-2');
+    expect(name.className).toContain('truncate');
+    expect(name.className).not.toContain('line-clamp');
     expect(name.className).toContain('font-semibold');
     expect(time.textContent).toBe('09:00');
     expect(time.className).toContain('text-(--color-v2-faint)');
@@ -168,7 +169,7 @@ describe('the list column', () => {
     show(board([item({ text: 'First', waitId: 'w1' }), item({ key: 'b', text: 'Second', waitId: 'w2' })]), { openTaskId: 'offer', openAsk: 'w2' });
     expect(row('· Second').getAttribute('aria-current')).toBe('true');
     expect(row('· First').getAttribute('aria-current')).toBeNull();
-    expect(row('· Second').className).toMatch(/px-3\.5 py-2\.5 .*hover:bg-\(--color-v2-row-hover\) aria-\[current=true\]:bg-\(--color-v2-row-open\)/);
+    expect(row('· Second').className).toMatch(/px-3\.5 py-2\.5 .*hover:bg-muted\/60 aria-\[current=true\]:bg-muted/);
   });
 
   it('keeps two waits of one task apart: without a time they share the item key, their wait ids differ', () => {
