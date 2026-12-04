@@ -18,7 +18,7 @@ import { type WorkingRow, workingNow } from '@/lib/working-now';
 import { Sheet } from '@/shared/view/ui/Sheet';
 import { Toast, type ToastMessage } from '@/shared/view/ui/Toast';
 import { addPaneToDesk, addWorkerPane, ensureDeskBySlug, getActiveDesk, getActiveSpaceId, removePane, showSpace, useDesks } from '@/stores/usePaneStore';
-import { paneSpaceKey, switchSpace, useSpaces } from '@/stores/useSpaceStore';
+import { paneSpaceKey, useSpaces } from '@/stores/useSpaceStore';
 import { getTaskBoardPage, openItemIn, type OpenItem, setDonePanel, setFold, setInboxPick, setOpenItem, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 import { setTaskFilter, useTaskFilter } from '@/stores/useTaskFilterStore';
 import { clearTaskPanelRequest, getTaskView, setTaskView, taskPanelRequestTask, useTaskPanelRequest, useTaskView, type TaskView } from '@/stores/useTaskViewStore';
@@ -355,7 +355,7 @@ export function TaskBoard() {
     const t = session.taskId ? byId.get(session.taskId) : undefined;
     if (t?.sessionIds.includes(session.id)) { openTask(t, session.id); return; }
     const space = spaces.find((s) => s.id === session.spaceId);
-    if (space && paneSpaceKey(space) !== getActiveSpaceId()) switchSpace(space);
+    if (space && paneSpaceKey(space) !== getActiveSpaceId()) showSpace(paneSpaceKey(space));
     setOpen({ sessionId: session.id });
   }, [byId, openTask, spaces]);
 
@@ -368,7 +368,7 @@ export function TaskBoard() {
     const session = sessions?.find((s) => s.id === row.sessionId);
     if (!session) return;
     const space = spaces.find((s) => s.id === session.spaceId);
-    if (space && paneSpaceKey(space) !== getActiveSpaceId()) switchSpace(space);
+    if (space && paneSpaceKey(space) !== getActiveSpaceId()) showSpace(paneSpaceKey(space));
     setOpen({ sessionId: session.id });
   }, [openTask, sessions, spaces]);
 

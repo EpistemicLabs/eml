@@ -609,6 +609,43 @@ describe('Working now', () => {
   });
 });
 
+describe('opening a session of a space with no desk (an unread answer, a Running row)', () => {
+  const spaceList = [{ id: 'main', name: 'Main', main: true }, { id: 'ebisu', name: 'Ebisu', main: false }];
+  const serveSpaces = (list: unknown[]) => vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/v1/tasks/board') return new Response(JSON.stringify({ ...board(), inbox: [], counts: { needsYou: 0, inbox: 0 } }), { status: 200 });
+    if (url === '/api/spaces') return new Response(JSON.stringify({ spaces: list }), { status: 200 });
+    return new Response('{}', { status: 200 });
+  }));
+  beforeEach(async () => {
+    const { loadSpaces } = await import('@/stores/useSpaceStore');
+    serveSpaces(spaceList);
+    await loadSpaces();
+  });
+  afterEach(async () => {
+    const { loadSpaces } = await import('@/stores/useSpaceStore');
+    const { activateSpace } = await import('@/stores/usePaneStore');
+    activateSpace(null);
+    serveSpaces([]);
+    await loadSpaces();
+  });
+
+  it.each([
+    ['an unread answer', { attention: { kind: 'done', reason: 'Answer of e1', at: iso(3) }, readAt: null, resultAt: null, state: 'ended' }, 'Answer of e1'],
+    ['a Running row', { state: 'running', turnState: 'working', turnSince: iso(4) }, 'Ebisu run'],
+  ])('%s shows the space without making it an empty desk', async (_label, fields, text) => {
+    const { getActiveSpaceId, getDesks } = await import('@/stores/usePaneStore');
+    live.sessions = [{ id: 'e1', spaceId: 'ebisu', summary: 'Ebisu run', createdAt: iso(90), lastActivity: iso(3), ...fields }];
+    const desks = getDesks().map((d) => d.id);
+    expect(getDesks().some((d) => d.spaceId === 'ebisu')).toBe(false);
+    setTaskView('inbox');
+    mount();
+    fireEvent.click(await screen.findByText(text));
+    expect((await screen.findByTestId('session-chat')).textContent).toBe('e1');
+    expect(getActiveSpaceId()).toBe('ebisu');
+    expect(getDesks().map((d) => d.id)).toEqual(desks);
+  });
+});
+
 describe('the Unread fold', () => {
   const answer = (id: string, minutesAgo: number, fields: Record<string, unknown> = {}) => ({
     id, spaceId: 'main', __projectId: 'bp-acme', state: 'ended', summary: `Session ${id}`, createdAt: iso(90), lastActivity: iso(minutesAgo),
