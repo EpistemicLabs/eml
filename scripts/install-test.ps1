@@ -59,6 +59,36 @@ try {
   if ($stillUp) { throw 'the host still runs after service uninstall' }
   $left = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'EML Cockpit 4399' -ErrorAction SilentlyContinue
   if ($left) { throw 'the Run key value is still there after service uninstall' }
+
+  # The account path: release list and downloads through the account service
+  # (scripts/fake-account-service.mjs serves the same assets to the login emla_test).
+  $fake = Start-Process -FilePath 'node' -ArgumentList "`"$(Join-Path $root 'scripts\fake-account-service.mjs')`"", "`"$assets`"", '4390' -NoNewWindow -PassThru
+  try {
+    Start-Sleep -Seconds 2
+    Remove-Item Env:\EML_FROM
+    $env:EML_ACCOUNT_URL = 'http://127.0.0.1:4390'
+    $homeDir = Join-Path ([System.IO.Path]::GetTempPath()) ('eml-home-' + [System.IO.Path]::GetRandomFileName())
+    $env:EML_COCKPIT_HOME = $homeDir
+    $node = Join-Path $homeDir 'node\current\node.exe'
+    $entry = Join-Path $homeDir 'app\current\node_modules\eml-cockpit\dist\index.js'
+
+    # A login the service does not know gets no download.
+    $env:EML_ACCOUNT_SESSION = 'emla_wrong'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\install.ps1')
+    if ($LASTEXITCODE -eq 0) { throw 'install.ps1 installed with a login the account service refused' }
+    if (Test-Path (Join-Path $homeDir 'app\current')) { throw 'a refused login left a version behind' }
+
+    $env:EML_ACCOUNT_SESSION = 'emla_test'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\install.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'install.ps1 through the account service failed' }
+    $account = Get-Content -LiteralPath (Join-Path $homeDir 'account') -Raw | ConvertFrom-Json
+    if ($account.session -ne 'emla_test' -or $account.url -ne $env:EML_ACCOUNT_URL) { throw 'the account file does not hold the login and the service' }
+    $status = & $node $entry service status | Out-String
+    if ($status -notmatch 'port 4399: responds') { throw 'the cockpit installed through the account service does not respond' }
+    & $node $entry service uninstall
+  } finally {
+    Stop-Process -Id $fake.Id -Force -ErrorAction SilentlyContinue
+  }
   Write-Host 'install test passed'
 } catch {
   # What a failed run needs to be understood: the autostart's files, and the host run in the foreground.
