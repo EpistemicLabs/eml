@@ -133,7 +133,6 @@ function DeskRow({ desk, index, desks, onNavigate }: { desk: DeskState; index: n
   const label = markerLabel(marker, 'desk');
   const drop = desks.dropTarget?.id === desk.id ? desks.dropTarget.place : null;
   const sessions = open ? desks.sessionsOf(desk) : [];
-  const siblings = desks.siblingsOf(desk);
   return (
     <>
       <div {...desks.deskDragProps(desk)} className={cn('group relative flex items-center', desks.paneDropId === desk.id && 'rounded-md ring-2 ring-ring')}>
@@ -163,7 +162,7 @@ function DeskRow({ desk, index, desks, onNavigate }: { desk: DeskState; index: n
             <Menu label={`${desk.name} actions`} className="hidden group-focus-within:grid group-hover:grid aria-expanded:grid"
               items={[
                 { label: 'Rename desk', icon: Pencil, onSelect: () => desks.startEditing(desk.id, desk.name) },
-                { label: 'Close desk', icon: X, destructive: true, disabled: siblings <= 1, onSelect: () => desks.closeDesk(desk, siblings) },
+                { label: 'Close desk', icon: X, destructive: true, onSelect: () => desks.closeDesk(desk) },
               ]} />
           </div>
         )}

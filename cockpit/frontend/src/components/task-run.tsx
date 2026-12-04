@@ -72,7 +72,7 @@ export function TaskRunCard({ engram, projects, onStarted, background = false }:
   // A shared brain that is not live takes no write; a run would write (useTeamStore).
   const brain = useWritable();
   const activeSpace = useActiveSpace();
-  const [deskId, setDeskId] = useState<string>(background ? NO_DESK : activeDeskId);
+  const [deskId, setDeskId] = useState<string>(background ? NO_DESK : activeDeskId || NEW_DESK);
   const [error, setError] = useState<string | null>(null);
   const [projectId, setProjectId] = useState<string>(defaultProject?.projectId ?? "");
   const [extra, setExtra] = useState("");

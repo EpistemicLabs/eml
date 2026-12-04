@@ -19,7 +19,7 @@ const CAPSULE_BUTTON_CLASS = cn(
 export default function CompactNavBar({ onOpenMenu }: { onOpenMenu: () => void }) {
   const activeDesk = paneStore.useActiveDesk();
   const activePaneId = paneStore.useActivePaneId();
-  const panes = activeDesk.panes;
+  const panes = activeDesk?.panes ?? [];
   const shownPane = panes.find((pane) => pane.id === activePaneId) ?? panes[0];
   const overChat = shownPane?.paneView === 'chat';
   const capsule = cn('rounded-full', overChat ? 'glass' : 'glass-solid');

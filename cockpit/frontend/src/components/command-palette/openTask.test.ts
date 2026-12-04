@@ -12,6 +12,7 @@ vi.mock('@/stores/usePaneStore', () => {
     activatePane: rec('activatePane'),
     activateSpace: rec('activateSpace'),
     addWorkerPane: rec('addWorkerPane', 'p-worker'),
+    ensureActiveDesk: () => ({ id: 'd1' }),
     ensureDeskBySlug: (...args: unknown[]) => { calls.log.push(['ensureDeskBySlug', ...args]); calls.desks.push('d-new'); return 'd-new'; },
     getActiveDeskId: () => 'd1',
     getActivePaneId: () => 'p1',

@@ -43,6 +43,7 @@ import { useNotesLiveSync } from '@/lib/notes';
 import { useTimeBeat } from '@/components/time-plugin/useTimeBeat';
 import type { Project, ProjectSession } from '@/types/app';
 
+import { NoDesk } from './NoDesk';
 import { PaneGridLayout } from './PaneGrid';
 import { ShortcutSheet } from '../top-bar/ShortcutSheet';
 import { useCockpitShortcuts } from '../top-bar/useCockpitShortcuts';
@@ -268,21 +269,22 @@ function AppContentInner() {
   );
   const activeDeskId = paneStore.useActiveDeskId();
   const tasksCardOn = useTasksCardShown(activeDeskId) && !compact && topView === 'desks';
+  // Undefined while the space shown has no desk open (its last one closed): the desk area shows NoDesk.
   const activeDesk = useMemo(
-    () => desks.find(s => s.id === activeDeskId) ?? desks[0],
+    () => desks.find(s => s.id === activeDeskId),
     [desks, activeDeskId],
   );
-  const activePaneId = activeDesk.activePaneId;
+  const activePaneId = activeDesk?.activePaneId ?? '';
 
   // Lazy-mount: a desk is added the first time it becomes active (or gets a
   // waiting worker pane) and never removed (until deleted, when it drops out
   // of `desks`), so a desk you never open doesn't start its terminals.
   const [mountedDeskIds, setMountedDeskIds] = React.useState<Set<string>>(
-    () => new Set([activeDeskId]),
+    () => new Set(activeDeskId ? [activeDeskId] : []),
   );
   // Workers start in the chat on the host, so a desk with a new worker pane waits to be opened like any other.
   useEffect(() => {
-    setMountedDeskIds(prev => (prev.has(activeDeskId) ? prev : new Set([...prev, activeDeskId])));
+    setMountedDeskIds(prev => (!activeDeskId || prev.has(activeDeskId) ? prev : new Set([...prev, activeDeskId])));
   }, [activeDeskId]);
 
   // ── Sidebar handlers (drive the active pane) ────────────────────────
@@ -390,6 +392,7 @@ function AppContentInner() {
               <MissionsPage />
             </div>
           )}
+          {topView === 'desks' && !activeDesk && <NoDesk />}
           {/* All visited desks stay mounted, stacked in the same box; only
               the active one is shown. Hiding (not unmounting) keeps each
               desk's terminals/WebSockets alive across switches. */}

@@ -18,7 +18,7 @@ import { DoneRow } from '@/components/task-tree/DoneRow';
 import { Search } from 'lucide-react';
 import { openTaskSearch, tellOnDesk } from '@/components/command-palette/openTask';
 import { MOD } from '@/components/top-bar/shortcuts';
-import { openSessionInSpace, useActiveDesk, useActivePane } from '@/stores/usePaneStore';
+import { openSessionInSpace, useActiveDesk, useActivePane, type DeskState } from '@/stores/usePaneStore';
 import { paneSpaceKey, useSpaces } from '@/stores/useSpaceStore';
 import { setTasksCardShown } from '@/stores/useTasksCardStore';
 import { requestTaskPanel } from '@/stores/useTaskViewStore';
@@ -77,8 +77,13 @@ function PaneNumber({ n, current }: { n: number; current: boolean }) {
   );
 }
 
-export function TasksCard({ projects: bySpace }: { projects: ProjectsBySpace }) {
+/** The card of the desk shown; none while the space shown has no desk. */
+export function TasksCard({ projects }: { projects: ProjectsBySpace }) {
   const desk = useActiveDesk();
+  return desk ? <DeskTasksCard desk={desk} projects={projects} /> : null;
+}
+
+function DeskTasksCard({ desk, projects: bySpace }: { desk: DeskState; projects: ProjectsBySpace }) {
   const activePane = useActivePane();
   const spaces = useSpaces();
   const { data: board, isPending } = useTaskBoard();

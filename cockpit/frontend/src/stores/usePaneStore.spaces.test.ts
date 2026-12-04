@@ -85,13 +85,12 @@ describe('showing a space\'s data (a task of another space opens in the Inbox or
     store = await import('./usePaneStore');
   });
 
-  it('makes no desk for a space that has none: only the active space changes', () => {
+  it('makes no desk for a space that has none: the space is shown with no desk', () => {
     const desks = store.getDesks().length;
-    const desk = store.getActiveDeskId();
     store.showSpace(OTHER);
     expect(store.getActiveSpaceId()).toBe(OTHER);
     expect(store.getDesks()).toHaveLength(desks);
-    expect(store.getActiveDeskId()).toBe(desk);
+    expect(store.getActiveDeskId()).toBe('');
   });
 
   it('goes to the space\'s desk when it has one, as a switch does', () => {
