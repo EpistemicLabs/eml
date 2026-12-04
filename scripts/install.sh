@@ -1,25 +1,36 @@
 #!/usr/bin/env bash
 # Install the EML Cockpit on a Mac or a Linux machine — the one-line installer
-# for people without a developer setup. It is attached to every GitHub release, so
+# for people without a developer setup. The EML account service serves the
+# installer of the newest release, so
 #
-#   curl -fsSL https://github.com/EpistemicLabs/eml/releases/latest/download/install.sh | bash
+#   curl -fsSL https://account.eml-cockpit.com/install.sh | bash
 #
 # always runs the installer of the newest release. It needs only Node ≥ 22: no
-# git, no gh, no GitHub account. It downloads the release tarballs, checks them
-# against SHA256SUMS, installs them into <home>/app/versions/<v>/ (the layout the
-# in-app updater uses) and registers the login service (launchd on macOS, a
-# systemd user unit on Linux). Later updates come through the cockpit's update
-# banner. scripts/install-app.sh stays the developer path (local assets via --from).
+# git, no gh, no GitHub account. It needs an EML account: it asks for the email,
+# the account service mails a code, and with the account login it gets the
+# release tarballs through the service, checks them against SHA256SUMS, installs
+# them into <home>/app/versions/<v>/ (the layout the in-app updater uses), keeps
+# the account login in <home>/account (so the cockpit starts signed in) and
+# registers the login service (launchd on macOS, a systemd user unit on Linux).
+# Later updates come through the cockpit's update banner.
+# scripts/install-app.sh stays the developer path (local assets via --from).
 #
 # Env overrides: EML_COCKPIT_HOME (default ~/.eml-cockpit), COCKPIT_PORT (4317),
-# EML_VERSION (default: newest release), EML_NO_OPEN=1 (don't open the browser),
-# EML_FROM (a folder with the release assets instead of downloading them).
+# EML_VERSION (default: newest release of the channel), EML_CHANNEL (stable, the
+# default, or alpha: the experimental pre-releases), EML_NO_OPEN=1 (don't open
+# the browser), EML_ACCOUNT_SESSION (an account login from another cockpit's
+# <home>/account, for an install without a terminal to ask in),
+# EML_ACCOUNT_URL (the account service, default https://account.eml-cockpit.com),
+# EML_FROM (a folder with the release assets instead of downloading them; no
+# sign-in, as in CI).
 
 # Everything runs inside main, so a download cut off halfway through runs nothing.
 main() {
   set -euo pipefail
 
-  local repo="EpistemicLabs/eml"
+  local account_url="${EML_ACCOUNT_URL:-https://account.eml-cockpit.com}"
+  account_url="${account_url%/}"
+  local channel="${EML_CHANNEL:-stable}"
   local home_dir="${EML_COCKPIT_HOME:-$HOME/.eml-cockpit}"
   local port="${COCKPIT_PORT:-4317}"
   local url="http://127.0.0.1:$port"
@@ -30,7 +41,7 @@ main() {
   say() { printf '\033[1m%s\033[0m\n' "$*"; }
   fail() { printf '\n\033[31mInstallation stopped:\033[0m %s\n' "$*" >&2; exit 1; }
 
-  [[ "$os" == "Darwin" || "$os" == "Linux" ]] || fail "this installer is for macOS and Linux. On Windows, see https://github.com/$repo/blob/main/INSTALL.md#installing-on-windows-beta"
+  [[ "$os" == "Darwin" || "$os" == "Linux" ]] || fail "this installer is for macOS and Linux. On Windows, run in PowerShell: irm $account_url/install.ps1 | iex"
   (( EUID != 0 )) || fail "run the command without sudo. The cockpit installs into your own user account."
 
   if ! command -v node >/dev/null 2>&1; then
@@ -51,6 +62,71 @@ main() {
     elif command -v ss >/dev/null 2>&1; then [[ -n "$(ss -Hltn "sport = :$port" 2>/dev/null)" ]]
     else return 1; fi
   }
+  # One field of a JSON object read from stdin, as text ('' when it is missing).
+  json_field() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let v;try{v=JSON.parse(s)[process.argv[1]]}catch{}process.stdout.write(typeof v==="string"?v:"")})' "$1"; }
+  # A JSON object of string fields, built by node so no value needs shell escaping.
+  json_object() { node -e 'const a=process.argv.slice(1),o={};for(let i=0;i<a.length;i+=2)o[a[i]]=a[i+1];process.stdout.write(JSON.stringify(o))' "$@"; }
+  # POST a JSON body to the account service; prints "<status> <body>".
+  account_post() {
+    local out
+    out="$(curl -sS -m 30 -w '\n%{http_code}' -H 'content-type: application/json' --data-binary "$2" "$account_url$1")" \
+      || fail "could not reach the EML account service. Check your internet connection and try again."
+    printf '%s %s' "${out##*$'\n'}" "${out%$'\n'*}"
+  }
+
+  # The account login: the email, a mailed code, and the session the service
+  # hands out for them. The questions go to the terminal (/dev/tty), since the
+  # script itself comes in on stdin with curl | bash.
+  local email="" session="${EML_ACCOUNT_SESSION:-}"
+  account_signin() {
+    [[ -z "$session" ]] || return 0
+    { : </dev/tty; } 2>/dev/null || fail "the installer needs a terminal to ask for your EML account email. Without one, set EML_ACCOUNT_SESSION to an account login (the \"session\" in <home>/account of a signed-in cockpit)."
+    say "Sign in with your EML account."
+    echo "EML is in a closed beta: only invited email addresses get a sign-in code."
+    local reply
+    while :; do
+      read -r -p "  Email: " email </dev/tty
+      email="$(printf '%s' "$email" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+      [[ "$email" =~ ^[^@]+@[^@]+\.[^@]+$ ]] && break
+      echo "  That does not look like an email address."
+    done
+    reply="$(account_post /v1/signin "$(json_object email "$email")")"
+    [[ "${reply%% *}" == 202 ]] || fail "the EML account service answered ${reply%% *}. Try again in a few minutes."
+    echo "  If $email is invited, a 6-digit code is on its way (check the spam folder too)."
+    local code tries=0
+    while :; do
+      read -r -p "  Code: " code </dev/tty
+      code="${code//[[:space:]]/}"
+      if [[ "$code" =~ ^[0-9]{6}$ ]]; then
+        reply="$(account_post /v1/signin/verify "$(json_object email "$email" code "$code")")"
+        if [[ "${reply%% *}" == 200 ]]; then
+          session="$(printf '%s' "${reply#* }" | json_field session)"
+          [[ -n "$session" ]] && break
+        fi
+        [[ "${reply%% *}" == 401 ]] || fail "the EML account service answered ${reply%% *}. Try again in a few minutes."
+      fi
+      tries=$((tries + 1))
+      (( tries < 3 )) || fail "the code was not accepted. Run the command again for a new code; if no mail comes, ask us for an invitation."
+      echo "  That code is not valid. Check it and type it again."
+    done
+    echo "  signed in as $email"
+  }
+  # GET from the account service with the account login; a 401 means it is no longer valid.
+  account_get() {
+    local status
+    status="$(curl -sS -m "${3:-60}" -L --retry 2 -o "$2" -w '%{http_code}' -H "Authorization: Bearer $session" "$account_url$1")" \
+      || fail "could not reach the EML account service. Check your internet connection and try again."
+    [[ "$status" != 401 ]] || fail "the EML account login is not valid (signed out, expired or the account was removed). Run the command again to sign in."
+    [[ "$status" == 200 ]] || return 1
+  }
+  # <home>/account: what the cockpit signs in with, owner-only from the first byte.
+  write_account_file() {
+    local tmp="$home_dir/account.tmp"
+    rm -f "$tmp"
+    (umask 077 && json_object url "$account_url" email "$email" session "$session" > "$tmp")
+    mv -f "$tmp" "$home_dir/account"
+  }
+
   # Checks the named files against their lines in SHA256SUMS, one by one: the
   # file lists every asset of the release, more than the two installed here.
   sha256_check() {
@@ -88,11 +164,16 @@ main() {
       tarball="$(cd "$from" && ls eml-cockpit-*.tgz 2>/dev/null | head -1)" || true
       [[ -n "$tarball" ]] || fail "no eml-cockpit-<version>.tgz in $from"
       tag="v${tarball#eml-cockpit-}"; tag="${tag%.tgz}"
-    elif [[ -z "$tag" ]]; then
-      # The releases/latest page redirects to .../releases/tag/v<version>; no API, no rate limit.
-      tag="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")" \
-        || fail "could not reach GitHub. Check your internet connection and try again."
-      tag="${tag##*/}"
+    else
+      [[ "$channel" == stable || "$channel" == alpha ]] || fail "EML_CHANNEL is stable or alpha, not '$channel'."
+      account_signin
+      if [[ -z "$tag" ]]; then
+        local list
+        list="$(mktemp)"
+        account_get "/v1/releases?channel=$channel" "$list" 30 || { rm -f "$list"; fail "could not get the list of releases from the EML account service. Try again in a few minutes."; }
+        tag="$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).releases;process.stdout.write(r&&r[0]?r[0].tag:"")' "$list")"
+        rm -f "$list"
+      fi
     fi
     [[ "$tag" == v* ]] || tag="v$tag"
     local v="${tag#v}"
@@ -106,14 +187,15 @@ main() {
     trap 'rm -rf "$staging"' EXIT
     mkdir -p "$staging/tarballs"
 
-    local base="https://github.com/$repo/releases/download/$tag" name
+    local name
     for name in "eml-cockpit-$v.tgz" "engramprotocol-mcp-server-$v.tgz" SHA256SUMS; do
       if [[ -n "$from" ]]; then
         cp "$from/$name" "$staging/tarballs/$name" || fail "$name is missing in $from"
         continue
       fi
       echo "  downloading $name"
-      curl -fsSL --retry 2 -o "$staging/tarballs/$name" "$base/$name" || fail "download of $name failed. Check your internet connection and try again."
+      # A redirect to the file's short-lived download link; curl does not send the login on to that other host.
+      account_get "/v1/releases/$tag/assets/$name" "$staging/tarballs/$name" 600 || fail "download of $name failed (no release $tag, or a network error). Try again in a few minutes."
     done
     (cd "$staging/tarballs" && sha256_check "eml-cockpit-$v.tgz" "engramprotocol-mcp-server-$v.tgz") || fail "the downloaded files do not match their checksums. Nothing was installed."
     echo "  checksums ok"
@@ -127,6 +209,11 @@ main() {
     mv "$staging" "$app/versions/$v"
     trap - EXIT
     ln -sfn "versions/$v" "$app/current"
+    if [[ -n "$session" ]]; then
+      write_account_file
+      # The alpha channel stays the cockpit's update channel; an update.json already there wins.
+      [[ "$channel" != alpha || -e "$app/update.json" ]] || echo '{ "channel": "alpha" }' > "$app/update.json"
+    fi
   fi
 
   EML_COCKPIT_HOME="$home_dir" COCKPIT_PORT="$port" node "$app/current/node_modules/eml-cockpit/dist/index.js" service install >/dev/null \

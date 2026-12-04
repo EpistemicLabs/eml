@@ -30,17 +30,19 @@ Press **Cmd + Space**, type **Terminal** and press **Enter**. A window with a te
 Copy this line, paste it into the Terminal window (**Cmd + V**) and press **Enter**:
 
 ```bash
-curl -fsSL https://github.com/EpistemicLabs/eml/releases/latest/download/install.sh | bash
+curl -fsSL https://account.eml-cockpit.com/install.sh | bash
 ```
 
-It downloads the newest release, checks the cockpit's files against their published checksums, installs
-them and starts the cockpit. When it says **Done**, your browser opens the cockpit at
+It asks for the email of your EML account and mails you a 6-digit code: type it into the Terminal. EML
+is in a closed beta, so only invited email addresses get a code. Then it downloads the newest release,
+checks the cockpit's files against their published checksums, installs them and starts the cockpit,
+already signed in to your account. When it says **Done**, your browser opens the cockpit at
 [http://127.0.0.1:4317](http://127.0.0.1:4317). You can close the Terminal now.
 
 > **Prefer to read a script before you run it?** Download it, look at it, then run it:
 >
 > ```bash
-> curl -fsSLO https://github.com/EpistemicLabs/eml/releases/latest/download/install.sh
+> curl -fsSLO https://account.eml-cockpit.com/install.sh
 > open -e install.sh      # opens it in TextEdit
 > bash install.sh
 > ```
@@ -67,6 +69,8 @@ Everything stays on your computer. Your brain (what your agent learns) lives in 
 | `Node.js is not installed` | Do step 1, then open a **new** Terminal window and run step 3 again. |
 | `Node.js … is too old` | Install the LTS version from [nodejs.org](https://nodejs.org) (step 1), then run step 3 again. |
 | `download … failed` | Check your internet connection and run step 3 again. |
+| No code arrives, or `the code was not accepted` | Check the spam folder and the email address. Only invited addresses get a code: ask us for an invitation. |
+| `the EML account login is not valid` | Run step 3 again and sign in. |
 | `already installed` | Nothing to do. Open [http://127.0.0.1:4317](http://127.0.0.1:4317). |
 | `port 4317 is already in use` | Another program uses the cockpit's address. If you started a cockpit some other way, stop it, then run step 3 again. |
 | `run the command without sudo` | Paste the line from step 3 exactly as it is, without `sudo` in front. |
@@ -111,10 +115,11 @@ needed: the installer brings the Node.js the cockpit runs on into the cockpit's 
 commands in Git Bash when it is there and in PowerShell when it is not.
 
 1. Download the installer:
-   **[install-eml-cockpit.cmd](https://github.com/EpistemicLabs/eml/releases/latest/download/install-eml-cockpit.cmd)**
+   **[install-eml-cockpit.cmd](https://account.eml-cockpit.com/install-eml-cockpit.cmd)**
 2. Open the downloaded file. Windows warns that it protected your PC, because the file comes from the
    internet and is not signed. Click **More info**, then **Run anyway**.
-3. A window shows the installation. When it says **Done**, your browser opens the cockpit at
+3. A window shows the installation. It asks for the email of your EML account and the 6-digit code it
+   mails you (closed beta: only invited addresses get one). When it says **Done**, your browser opens the cockpit at
    [http://127.0.0.1:4317](http://127.0.0.1:4317). Press a key to close the window.
 
 The installer checks every file against its published checksum and installs the cockpit and its Node.js
@@ -123,7 +128,7 @@ the cockpit starts on its own when you log in (a PowerShell window may flash up 
 itself through the banner, as on a Mac.
 
 > **Prefer PowerShell?** The same installer as one line: open PowerShell and paste
-> `irm https://github.com/EpistemicLabs/eml/releases/latest/download/install.ps1 | iex`
+> `irm https://account.eml-cockpit.com/install.ps1 | iex`
 
 To uninstall, paste this into PowerShell. Your brain stays in `.eml-cockpit`, as on a Mac:
 
@@ -145,8 +150,13 @@ It needs Node.js 22 or newer, from [nodejs.org](https://nodejs.org), your packag
 [nvm](https://github.com/nvm-sh/nvm). Run it as your own user, without `sudo`:
 
 ```bash
-curl -fsSL https://github.com/EpistemicLabs/eml/releases/latest/download/install.sh | bash
+curl -fsSL https://account.eml-cockpit.com/install.sh | bash
 ```
+
+It asks for your EML account email and the mailed code in the terminal. On a machine without a terminal
+to ask in, pass an account login from a signed-in cockpit instead: `EML_ACCOUNT_SESSION=<the "session"
+in ~/.eml-cockpit/account> bash install.sh`. The experimental alpha releases install with
+`curl -fsSL 'https://account.eml-cockpit.com/install.sh?channel=alpha' | EML_CHANNEL=alpha bash`.
 
 It installs into `~/.eml-cockpit` and registers a systemd user service, `eml-cockpit-4317`, which starts
 the cockpit, starts it again after a crash or an update, and runs it while you are logged in. Check it
