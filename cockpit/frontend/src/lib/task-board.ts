@@ -1517,8 +1517,8 @@ export function waitingLine(task: BoardTask, viewer: string): string {
 export type TaskMode = 'alone' | 'with_you';
 export const taskMode = (task: Pick<BoardTask, 'delegate'>): TaskMode => (task.delegate ? 'alone' : 'with_you');
 
-/** The mode in a few words, for the chip next to a session's task: "With you" or "Atlas works alone". */
-export const modeLabel = (task: Pick<BoardTask, 'delegate'>): string => (task.delegate ? `${agentName(task.delegate)} works alone` : 'With you');
+/** The mode in a few words, for the chip in a chat's header next to who works on it: "with you" or "works alone". */
+export const modeWords = (task: Pick<BoardTask, 'delegate'>): string => (taskMode(task) === 'alone' ? 'works alone' : 'with you');
 
 /** The name a session's task has until the work is clear (host domain/task-title.ts PLACEHOLDER_TITLE). */
 const PLACEHOLDER_TITLE = /^session-\d{4}-\d{2}-\d{2}-[0-9a-f]{8}$/;

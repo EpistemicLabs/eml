@@ -87,21 +87,41 @@ describe('the pane toolbar\'s ··· menu', () => {
   it('holds the session\'s terminal fallback when it is given, and nothing otherwise', () => {
     const run = vi.fn();
     mount(() => {});
-    expect(screen.queryByRole('button', { name: 'More session actions' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'More pane actions' })).toBeNull();
     cleanup();
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <MainContentTabSwitcher paneView="chat" onSetPaneView={() => {}} fallback={{ label: 'Open in terminal (fallback)', run }} />
       </QueryClientProvider>,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'More session actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More pane actions' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Open in terminal (fallback)' }));
     expect(run).toHaveBeenCalledTimes(1);
   });
 
-  it('has no Terminal tab: the session\'s one view is the chat', () => {
+  it('holds Make main pane and Rename, so the bar keeps view, +, ··· and ×', () => {
+    const toggle = vi.fn(), rename = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MainContentTabSwitcher paneView="chat" onSetPaneView={() => {}} onToggleMainPane={toggle} onRename={rename} />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByRole('button', { name: 'Make main pane' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'More pane actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Make main pane' }));
+    expect(toggle).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'More pane actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+    expect(rename).toHaveBeenCalledTimes(1);
+  });
+
+  it('has one view button: the chat first and checked, then the plugins, and no Terminal', () => {
     mount(() => {});
-    expect(screen.queryByRole('radio', { name: 'Terminal' })).toBeNull();
-    expect(screen.getByRole('radio', { name: 'Chat' })).toBeTruthy();
+    expect(screen.queryByRole('radio')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Switch view' }));
+    const views = screen.getAllByRole('menuitemradio');
+    expect(views[0].textContent).toBe('Chat');
+    expect(views[0].getAttribute('aria-checked')).toBe('true');
+    expect(views.some((v) => v.textContent === 'Terminal')).toBe(false);
   });
 });

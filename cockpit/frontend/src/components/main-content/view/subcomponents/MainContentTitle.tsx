@@ -38,6 +38,8 @@ type MainContentTitleProps = {
   paneLabel?: string | null;
   /** Shown right after the title, e.g. a chat session's limits. */
   badge?: ReactNode;
+  /** Counts up when the pane's ··· menu asks for a rename: each new count opens the field. */
+  renameRequest?: number;
 };
 
 // The stored session name — the ledger title. Used as the edit seed and the
@@ -51,7 +53,7 @@ function getSessionTitle(session: ProjectSession, paneLabel?: string | null): st
   return (session.summary as string) || paneLabel || 'New Session';
 }
 
-export default function MainContentTitle({ paneId, selectedProject, selectedSession, paneLabel, badge }: MainContentTitleProps) {
+export default function MainContentTitle({ paneId, selectedProject, selectedSession, paneLabel, badge, renameRequest = 0 }: MainContentTitleProps) {
   const { refreshProjects } = usePaletteOps();
 
   // Live pane from the store: holds the user-chosen `title` override and the
@@ -162,6 +164,11 @@ export default function MainContentTitle({ paneId, selectedProject, selectedSess
     setIsEditing(true);
   };
 
+  // The ··· menu's Rename, as a click on the title would.
+  const startRef = useRef(startEditing);
+  startRef.current = startEditing;
+  useEffect(() => { if (renameRequest > 0) startRef.current(); }, [renameRequest]);
+
   const commitRename = async () => {
     setIsEditing(false);
     const trimmed = draft.trim();
@@ -200,7 +207,7 @@ export default function MainContentTitle({ paneId, selectedProject, selectedSess
   };
 
   return (
-    <div className="scrollbar-hide flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
+    <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
       <div className="min-w-0 flex-1">
         <div className="min-w-0">
           {isEditing ? (
@@ -263,10 +270,11 @@ export default function MainContentTitle({ paneId, selectedProject, selectedSess
             >
               {title}
             </h2>
+            {/* A chat's pane leaves its space to the sidebar; a plugin view names what it shows (mockup ChatHeaderDesk). */}
+            {pane?.paneView !== 'chat' && subtitle && <span className="min-w-0 shrink truncate px-1 text-ui text-muted-foreground">{subtitle}</span>}
             {badge && <span className="ml-1 flex-shrink-0">{badge}</span>}
             </div>
           )}
-          <div className="truncate px-1 text-caption leading-tight text-muted-foreground">{subtitle}</div>
         </div>
       </div>
     </div>

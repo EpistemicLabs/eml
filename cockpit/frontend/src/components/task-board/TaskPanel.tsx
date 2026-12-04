@@ -1,12 +1,13 @@
 // A task opened from the board: the task on the left, its session's chat on the right, two flat columns with a
 // one-row header each (decision 5b787b23): the task's mission (no parent) and its ⋯ menu; the chat's partner, mode,
 // session switcher, Open on desk and ×. Right under Now sit the few buttons the task calls for (ActionBar; panelBar
-// decides), and the ⋯ menu has the rest: Hand over…, Open on desk, Close as done, Not needed. Answering, asking for changes and going on are writing in the chat; without a session the
+// decides), and the ⋯ menu has the rest: Hand over…, Close as done, Not needed. Answering, asking for changes and going on are writing in the chat; without a session the
 // message box starts one. When someone looks again is edited at its line (NextLook), the owner by Take it, steps by
 // Add step. A closed task keeps its chat: writing there reopens it or starts a follow-up, and Reopen still reopens without a message.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Flag, Sparkle, X } from 'lucide-react';
+import { Check, ChevronDown, Flag, Sparkle } from 'lucide-react';
 
+import { CloseTool, DeskTool } from '@/components/ui/pane-tools';
 import { SessionChat } from '@/components/ui/session-chat';
 import { TaskJournal } from '@/components/task-sections';
 import type { AllSession } from '@/components/sidebar/allSessions';
@@ -14,14 +15,15 @@ import { sessionDisplayName } from '@/components/sidebar/utils';
 import { useEngramPanel } from '@/lib/engram-panel';
 import { projectNameOf } from '@/lib/open-task';
 import { useEngram } from '@/lib/queries';
-import { agentName, askKey, type Board, type BoardTask, cardLine, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, waitingLine, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, dueLabel, type HandOverMode, hasOpenSteps, type InboxItem, type Telling, hueOf, repeats, type ScheduleAction, originName, readable, readableTimes, stateName, taskMode, taskName, useBound, when } from '@/lib/task-board';
+import { agentName, askKey, type Board, type BoardTask, cardLine, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, waitingLine, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, dueLabel, type HandOverMode, hasOpenSteps, type InboxItem, type Telling, hueOf, repeats, type ScheduleAction, originName, readable, readableTimes, stateName, taskName, useBound, when } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { commandsNote } from '@/lib/working-now';
-import { Chip, FIELD, FOCUS, HUE, LABEL, LINK, Menu, type MenuItem, MINI, PRIMARY } from '@/shared/view/ui';
+import { Chip, FIELD, FOCUS, HUE, LABEL, LINK, Menu, type MenuItem, PRIMARY } from '@/shared/view/ui';
 import { paneSpaceKey, type SpaceInfo } from '@/stores/useSpaceStore';
 import { markSeen, useTurnStore } from '@/stores/useTurnStateStore';
 
 import { ActionBar, type BarAction } from './ActionBar';
+import { ModeChip } from './ModeChip';
 import { ContinueComposer } from './ContinueComposer';
 import { MessageBox, passDraft } from './MessageBox';
 import { NextLook } from './NextLook';
@@ -194,9 +196,6 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   const cannotClose = held || (scheduled && Boolean(task.owner) && task.owner !== board.viewer);
   const menu: MenuItem[] = closed ? [] : [
     { label: 'Hand over…', onSelect: () => onHandOver(task, 'now') },
-    current && onDesk !== null
-      ? { label: 'Bring back here', onSelect: () => desk.back(current.id) }
-      : { label: 'Open on desk', disabled: !current, onSelect: () => { if (current) desk.open(current); } },
     { label: 'Close as done', disabled: cannotClose || acting, onSelect: () => onCloseDone(task) },
     { label: 'Not needed', disabled: cannotClose || acting, onSelect: () => onDrop(task), destructive: true },
   ];
@@ -372,22 +371,21 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
           <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pl-4 pr-2">
             <Sparkle aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="truncate text-body font-semibold">{agentName(partner)}</span>
-            <span className="shrink-0 text-ui text-muted-foreground">{taskMode(task) === 'alone' ? 'works alone' : 'with you'}</span>
-            {switcher && (
+            {/* The same mode chip as on a desk pane, with Take over / Delegate (mockup ChatHeaderVariants). */}
+            <ModeChip taskId={task.id} sessionId={current?.id ?? null} />
+            {switcher && <>
+              <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
               <Menu label="Sessions on it" items={sessionItems} align="start"
-                className="size-auto inline-flex h-7 w-auto min-w-0 max-w-56 gap-1 border border-border px-2 tabular-nums text-ui">
+                className="size-auto inline-flex h-7 w-auto min-w-0 max-w-56 gap-1 px-1.5 tabular-nums text-ui">
                 <span className="min-w-0 truncate">{shownSession}</span>
                 <ChevronDown aria-hidden className="size-3 shrink-0" />
               </Menu>
-            )}
+            </>}
             <span className="flex-1" />
-            {current && (onDesk !== null
-              ? <button type="button" title={`Also on desk ${onDesk}`} className={MINI} onClick={() => desk.back(current.id)}>Bring back here</button>
-              : <button type="button" className={MINI} onClick={() => desk.open(current)}>Open on desk</button>)}
-            <button type="button" aria-label="Close" title="Close" onClick={onClose}
-              className={cn('grid size-(--target-min) shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-foreground/8 hover:text-foreground', FOCUS)}>
-              <X aria-hidden className="size-4" />
-            </button>
+            <span className="flex shrink-0 items-center gap-0.5">
+              {current && <DeskTool onDesk={onDesk} onOpen={() => desk.open(current)} onBack={() => desk.back(current.id)} />}
+              <CloseTool label="Close" onClick={onClose} />
+            </span>
           </div>
           {current ? (
             <SessionChat key={current.id} paneId={TASK_BOARD_PANE_ID} projectId={current.__projectId ?? null} sessionId={current.id} session={current} spaceId={spaceKey(current.spaceId)} placeholder={hint} {...(closed ? { composer: composer || <ClosedNote task={task} pending={Boolean(task.pending)} /> } : {})} />
