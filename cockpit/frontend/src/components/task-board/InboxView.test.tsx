@@ -100,30 +100,35 @@ describe('the list column', () => {
     const r = within(screen.getByRole('navigation', { name: 'Inbox list' })).getByRole('button', { name: /Acme offer/ });
     const [icon, body] = Array.from(r.children);
     expect(icon.getAttribute('data-tone')).toBe(kindOf(item({ kind })).tone);
-    expect(icon.querySelector('svg')).toBeTruthy();
+    expect(icon.textContent).toBe({ you: '?', review: '✓', move: '→', stopped: '!' }[kindOf(item({ kind })).tone]);
+    expect(icon.className).toMatch(/size-7 .*rounded-lg/);
     const [head, line] = Array.from(body.children);
     const [name, time] = Array.from(head.children);
     expect(name.textContent).toBe('Acme offer');
     expect(name.className).toContain('line-clamp-2');
+    expect(name.className).toContain('font-semibold');
     expect(time.textContent).toBe('09:00');
+    expect(time.className).toContain('text-(--color-v2-faint)');
     expect(line.textContent).toBe(`${kindOf(item({ kind })).word} · The row`);
-    expect(line.className).toContain('truncate');
+    expect(line.className).toMatch(/truncate.*text-\(--color-v2-faint\)/);
+    expect(line.querySelector('b')!.textContent).toBe(kindOf(item({ kind })).word);
+    expect(line.querySelector('b')!.className).toBe('font-medium text-muted-foreground');
     fireEvent.click(r);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ kind }));
   });
 
   it('reads a stalled step without its title again', () => {
     show(board([item({ kind: 'stalled', title: 'check-the-links', text: 'Step check-the-links stalled: nothing happened on it for 25 h, and nothing will start it.' })]));
-    expect(screen.getByText('Stalled · No activity for 25h')).toBeTruthy();
+    expect(row('· No activity for 25h').textContent).toContain('Stalled · No activity for 25h');
     expect(screen.queryByText(/Step check-the-links stalled/)).toBeNull();
   });
 
   it('shows no mission and no chip on a row', () => {
     show(board([item()]));
-    const r = row('Your move · Send the signed offer to Acme');
+    const r = row('· Send the signed offer to Acme');
     expect(within(r).queryByText('Acme')).toBeNull();
     expect(within(r).queryByTitle(/Mission/)).toBeNull();
-    expect(r.querySelector('.rounded-full:not([data-testid] *)')).toBeNull();
+    expect(r.querySelector('.rounded-full')).toBeNull();
   });
 
   it('shows no due date, check-back, news, project, who or day headings on a row', () => {
@@ -134,8 +139,8 @@ describe('the list column', () => {
 
   it('dates a row with the date and time, never "yesterday" or a weekday', () => {
     show(board([item({ since: at(18, 17, 10) }), item({ key: 'b', taskId: 'loose', text: 'Loose step', since: at(16, 8) })], [task(), task({ id: 'loose', project: null })]));
-    expect(within(row('Your move · Send the signed offer to Acme')).getByText('18 Nov 17:10')).toBeTruthy();
-    expect(within(row('Your move · Loose step')).getByText('16 Nov 08:00')).toBeTruthy();
+    expect(within(row('· Send the signed offer to Acme')).getByText('18 Nov 17:10')).toBeTruthy();
+    expect(within(row('· Loose step')).getByText('16 Nov 08:00')).toBeTruthy();
   });
 
   it('has no FYI or Parked fold', () => {
@@ -144,32 +149,32 @@ describe('the list column', () => {
     expect(screen.queryByText(/FYI|Parked/)).toBeNull();
   });
 
-  it('marks a row that was never open with a dot and a heavier title, no stripe; a new ask on the same task is new again', () => {
+  it('shows nothing for a row that was never open (no dot, no stripe, the same title), but keeps it marked; a new ask on the same task is new again', () => {
     const old = item({ text: 'Seen ask', waitId: 'w1' });
     show(board([old, item({ key: 'b', text: 'Fresh ask', waitId: 'w2' })]), { seen: new Set([seenKey(old)]) });
-    const fresh = row('Your move · Fresh ask');
-    const seen = row('Your move · Seen ask');
+    const fresh = row('· Fresh ask');
+    const seen = row('· Seen ask');
     expect(fresh.getAttribute('data-new')).toBe('true');
-    expect(within(fresh).getByTestId('unread-dot')).toBeTruthy();
-    expect(within(fresh).getByText('New:')).toBeTruthy();
-    expect(within(fresh).getByText('Acme offer').className).toContain('font-semibold');
     expect(seen.getAttribute('data-new')).toBeNull();
-    expect(within(seen).queryByTestId('unread-dot')).toBeNull();
-    expect(within(seen).getByText('Acme offer').className).toContain('font-medium');
+    expect(within(fresh).getByText('Acme offer').className).toBe(within(seen).getByText('Acme offer').className);
+    expect(fresh.className).toBe(seen.className);
+    expect(fresh.children).toHaveLength(seen.children.length);
+    expect(within(fresh).queryByText('New:')).toBeNull();
     for (const r of [fresh, seen]) expect(r.className).not.toMatch(/shadow-|border-b/);
     expect(seenKey(old)).not.toBe(seenKey({ ...old, since: at(19, 10) }));
   });
 
   it('marks the open row', () => {
     show(board([item({ text: 'First', waitId: 'w1' }), item({ key: 'b', text: 'Second', waitId: 'w2' })]), { openTaskId: 'offer', openAsk: 'w2' });
-    expect(row('Your move · Second').getAttribute('aria-current')).toBe('true');
-    expect(row('Your move · First').getAttribute('aria-current')).toBeNull();
+    expect(row('· Second').getAttribute('aria-current')).toBe('true');
+    expect(row('· First').getAttribute('aria-current')).toBeNull();
+    expect(row('· Second').className).toMatch(/px-3\.5 py-2\.5 .*hover:bg-\(--color-v2-row-hover\) aria-\[current=true\]:bg-\(--color-v2-row-open\)/);
   });
 
   it('keeps two waits of one task apart: without a time they share the item key, their wait ids differ', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     show(board(['First', 'Second'].map((n) => item({ key: 'task:offer@', title: `${n}-undated`, text: `${n} undated step`, since: '', waitId: n }))));
-    expect(screen.getAllByText(/^Your move · (First|Second) undated step$/)).toHaveLength(2);
+    expect(screen.getAllByText(/^· (First|Second) undated step$/)).toHaveLength(2);
     expect(errors).not.toHaveBeenCalled();
     errors.mockRestore();
   });

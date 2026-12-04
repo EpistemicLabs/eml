@@ -162,10 +162,13 @@ describe('new interface tokens (html.ui-v2)', () => {
       check(`muted-foreground on ${s}`, c('--color-muted-foreground'), c(s));
     }
     check('background on foreground (primary)', c('--color-background'), c('--color-foreground'));
-    // An Inbox row: a read title on white, on hover and on the open row; the review icon on its tint (an icon: 3:1).
-    for (const s of ['--color-card', '--color-muted']) check(`v2-read on ${s}`, c('--color-v2-read'), c(s));
-    const tint = Number.parseFloat(UI_V2.get('--mix-tint') ?? 'NaN') / 100;
-    check('v2-review on its tint', c('--color-v2-review'), mix(c('--color-v2-review'), c('--color-card'), tint), 3);
+    // An Inbox row: its title, kind word and faint line on a hovered and an open row; the review sign on its ground (an icon: 3:1).
+    for (const s of ['--color-v2-row-hover', '--color-v2-row-open']) {
+      check(`foreground on ${s}`, c('--color-foreground'), c(s));
+      check(`muted-foreground on ${s}`, c('--color-muted-foreground'), c(s));
+      check(`v2-faint on ${s}`, c('--color-v2-faint'), c(s));
+    }
+    check('v2-review on its icon ground', c('--color-v2-review'), c('--color-v2-icon-review'), 3);
     for (const h of [...HUES.map((n) => `--color-status-${n}`), '--color-mark']) {
       const ink = mix(c(h), c('--color-foreground'), inkMix);
       for (const step of MIX_STEPS) {

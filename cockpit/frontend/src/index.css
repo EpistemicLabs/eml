@@ -522,13 +522,16 @@ html.ui-v2 {
   --color-v2-faint: #6b6b74;
   /* An orange count's ground: the orange at the tint step over white, solid so it can sit on an icon. */
   --color-v2-you-tint: color-mix(in srgb, var(--color-status-you) var(--mix-tint), var(--color-card));
-  /* An Inbox row's kind icon (decision inbox-row-layout, option I): a calm blue for a result to review, and the
-     red of an agent that stopped, each on its own light tint. */
-  --color-v2-review: #2f64c8;
-  --color-v2-review-tint: color-mix(in srgb, var(--color-v2-review) var(--mix-tint), var(--color-card));
-  --color-v2-stopped-tint: color-mix(in srgb, var(--color-status-stopped) var(--mix-tint), var(--color-card));
-  /* An Inbox row's title once it was open: a step softer than the ink of an unread one. */
-  --color-v2-read: #3a3a41;
+  /* An Inbox row (decision inbox-row-layout, option I, mockup InboxModernVariants): the kind icon's sign and its
+     light ground, as the mockup has them; a calm blue for a result to review. */
+  --color-v2-review: #3b5bdb;
+  --color-v2-icon-you: #fdf0e8;
+  --color-v2-icon-review: #edf1fd;
+  --color-v2-icon-stopped: #fdecea;
+  --color-v2-icon-move: #f0f0f3;
+  /* A hovered Inbox row, and the one open beside the list: lighter than muted. */
+  --color-v2-row-hover: #f6f6f8;
+  --color-v2-row-open: #f1f1f4;
   --mix-ink: 70%;
   --font-ui: "Geist Variable", "Geist", system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;

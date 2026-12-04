@@ -3,12 +3,10 @@
 // questions, results to review, steps that are theirs to take ("Your move"), agents that stopped and stalled steps —
 // one row per item, newest first, no day headings. A row (decision inbox-row-layout, option I): a small icon tinted by
 // kind, the task's name on up to two lines with the time beside it, then one grey line with the kind and a short reason.
-// A dot in ink on the left edge and a heavier title mark an item that was never open (useInboxSeenStore). Unread answers fold at the end of the list, Running is pinned
+// Whether an item was ever open is still kept (useInboxSeenStore, data-new on the row) but shows nothing for now. Unread answers fold at the end of the list, Running is pinned
 // under it. A row has no buttons: it opens its task next to the list, whose panel has them. An item clears itself
 // when its session is answered, the result reviewed, the step marked done or the task closed. On a phone the
 // column fills the width.
-import { AlertTriangle, ArrowRight, Check, CircleHelp, type LucideIcon } from 'lucide-react';
-
 import type { AllSession } from '@/components/sidebar/allSessions';
 import { askKey, type Board, type InboxItem, readable, when } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
@@ -51,12 +49,12 @@ const KIND: Record<InboxItem['kind'], { word: string; tone: KindTone }> = {
 /** A kind this build does not know (a newer host) reads as a question: it is the viewer's turn either way. */
 export const kindOf = (item: InboxItem) => KIND[item.kind] ?? KIND.question;
 
-/** The kind's icon: its sign in the kind's colour on a light tint of it. */
-const ICON: Record<KindTone, { icon: LucideIcon; className: string }> = {
-  you: { icon: CircleHelp, className: 'bg-(--color-v2-you-tint) text-you-ink' },
-  review: { icon: Check, className: 'bg-(--color-v2-review-tint) text-(--color-v2-review)' },
-  move: { icon: ArrowRight, className: 'bg-muted text-foreground' },
-  stopped: { icon: AlertTriangle, className: 'bg-(--color-v2-stopped-tint) text-stopped-ink' },
+/** The kind's icon: a plain sign in the kind's colour on a light ground of it (the mockup's glyphs). */
+const ICON: Record<KindTone, { glyph: string; className: string }> = {
+  you: { glyph: '?', className: 'bg-(--color-v2-icon-you) text-you-ink' },
+  review: { glyph: '✓', className: 'bg-(--color-v2-icon-review) text-(--color-v2-review)' },
+  move: { glyph: '→', className: 'bg-(--color-v2-icon-move) text-foreground' },
+  stopped: { glyph: '!', className: 'bg-(--color-v2-icon-stopped) text-status-stopped' },
 };
 
 /** The items of one space, or of all (null), in the host's order (newest first). */
@@ -110,7 +108,7 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
   openAsk: string | null;
   /** The session open on its own (an unread answer without its task). */
   openSessionId: string | null;
-  /** The items that were open once (seenKey): the others carry the unread dot. */
+  /** The items that were open once (seenKey): the others carry data-new (nothing shows for it for now). */
   seen: ReadonlySet<string>;
   unread: UnreadProps;
   running: RunningProps;
@@ -145,34 +143,28 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
 }
 
 /**
- * One waiting item (decision inbox-row-layout, option I): the kind's icon on the left; beside it the task's name on up
- * to two lines with the date and time on the right of the first (never "yesterday" or a weekday), and under it one grey
- * line with the kind word and the short reason. No mission, no agent, no lines between rows. A row never opened has a
- * dot on its left edge and its title in ink, heavier.
+ * One waiting item (decision inbox-row-layout, option I, mockup InboxModernVariants column I): the kind's sign on the
+ * left; beside it the task's name in ink on up to two lines with the date and time on the right of the first (never
+ * "yesterday" or a weekday), and under it one faint line with the kind word and the short reason. No mission, no agent,
+ * no lines between rows.
  */
 function Row({ item, now, current, fresh, onOpen }: { item: InboxItem; now: number; current: boolean; fresh: boolean; onOpen: (item: InboxItem) => void }) {
   const kind = kindOf(item);
-  const { icon: Icon, className: tint } = ICON[kind.tone];
+  const icon = ICON[kind.tone];
   const reason = reasonOf(item);
   const at = when(item.since, now);
   return (
     <button type="button" aria-current={current || undefined} data-new={fresh || undefined} onClick={() => onOpen(item)}
-      className={cn('relative flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left hover:bg-muted/60 aria-[current=true]:bg-muted', FOCUS)}>
-      {fresh && (
-        <span data-testid="unread-dot" aria-hidden className="absolute top-2 left-1 flex h-5 items-center">
-          <span className="block size-(--size-v2-dot) rounded-full bg-foreground" />
-        </span>
-      )}
-      <span aria-hidden data-tone={kind.tone} className={cn('grid size-7 shrink-0 place-items-center rounded-md', tint)}>
-        <Icon className="size-3.5" />
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        {fresh && <span className="sr-only">New: </span>}
+      className={cn('flex w-full items-start gap-2.5 rounded-lg px-3.5 py-2.5 text-left hover:bg-(--color-v2-row-hover) aria-[current=true]:bg-(--color-v2-row-open)', FOCUS)}>
+      <span aria-hidden data-tone={kind.tone} className={cn('grid size-7 shrink-0 place-items-center rounded-lg text-body font-semibold', icon.className)}>{icon.glyph}</span>
+      <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex items-start gap-2">
-          <span className={cn('line-clamp-2 min-w-0 flex-1 text-body leading-5 break-words', fresh ? 'font-semibold text-foreground' : 'font-medium text-(--color-v2-read)')}>{readable(item.title)}</span>
-          {at && <time className="shrink-0 text-caption leading-5 whitespace-nowrap text-muted-foreground tabular-nums">{at}</time>}
+          <span className="line-clamp-2 min-w-0 flex-1 text-body leading-5 font-semibold break-words text-foreground">{readable(item.title)}</span>
+          {at && <time className="shrink-0 text-caption leading-5 whitespace-nowrap text-(--color-v2-faint) tabular-nums">{at}</time>}
         </span>
-        <span className="truncate text-ui text-muted-foreground">{reason ? `${kind.word} · ${reason}` : kind.word}</span>
+        <span className="truncate text-ui text-(--color-v2-faint)">
+          <b className="font-medium text-muted-foreground">{kind.word}</b>{reason && ` · ${reason}`}
+        </span>
       </span>
     </button>
   );

@@ -131,7 +131,7 @@ describe('the task board', () => {
     fireEvent.keyDown(document, { key: 'g' });
     fireEvent.keyDown(document, { key: 'i' });
     const list = await screen.findByRole('navigation', { name: 'Inbox list' });
-    expect(within(list).getByText('Question · One last check on Thursday?')).toBeTruthy();
+    expect(within(list).getByText('· One last check on Thursday?')).toBeTruthy();
   });
 
   it('Mine holds the viewer\'s tasks, Team everyone\'s; Space and people narrow every column, and the picks stay', async () => {
@@ -397,7 +397,7 @@ describe('the task board', () => {
     }));
     setTaskView('inbox');
     mount();
-    const row = (await screen.findByText('Stopped · No activity for 1 h')).closest('button')!;
+    const row = (await screen.findByText('· No activity for 1 h')).closest('button')!;
     expect(row.textContent).toContain('Stopped · ');
     expect(screen.getByRole('button', { name: /^Inbox/ }).textContent).toContain('2');
     fireEvent.click(row);
@@ -413,7 +413,7 @@ describe('the task board', () => {
     }));
     setTaskView('inbox');
     mount();
-    const row = (await screen.findByText('Question · Take over the rollout')).closest('button')!;
+    const row = (await screen.findByText('· Take over the rollout')).closest('button')!;
     expect(row.textContent).toContain('Question · ');
     expect(row.textContent).not.toMatch(/handover/i);
     fireEvent.click(row);
@@ -464,7 +464,7 @@ describe('the Inbox window', () => {
       act(() => setTaskView('inbox'));
       await waitFor(() => expect(title()).toContain('Ebisu onboarding'));
       const list = screen.getByRole('navigation', { name: 'Inbox list' });
-      expect(within(list).getByText('Question · Which plan for Ebisu?').closest('button')!.getAttribute('aria-current')).toBe('true');
+      expect(within(list).getByText('· Which plan for Ebisu?').closest('button')!.getAttribute('aria-current')).toBe('true');
       await act(async () => { vi.advanceTimersByTime(500); });
       expect(document.activeElement?.tagName).not.toBe('TEXTAREA');
       fireEvent.keyDown(document, { key: 'Escape' });
@@ -482,7 +482,7 @@ describe('the Inbox window', () => {
     setTaskView('inbox');
     const { unmount } = mount();
     await waitFor(() => expect(title()).toContain('Ebisu onboarding'));
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Inbox list' })).getByText('Question · One last check on Thursday?'));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Inbox list' })).getByText('· One last check on Thursday?'));
     await waitFor(() => expect(title()).toContain('Acme cancellation rescue'));
     unmount();
     mount();
@@ -505,25 +505,25 @@ describe('the Inbox window', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Space: All spaces' }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Main' }));
     await waitFor(() => expect(title()).toContain('Acme cancellation rescue'));
-    expect(within(screen.getByRole('navigation', { name: 'Inbox list' })).queryByText('Question · Which plan for Ebisu?')).toBeNull();
+    expect(within(screen.getByRole('navigation', { name: 'Inbox list' })).queryByText('· Which plan for Ebisu?')).toBeNull();
     // Back to All spaces: the open item is in it and stays.
     fireEvent.click(screen.getByRole('button', { name: 'Space: Main' }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'All spaces' }));
-    await screen.findByText('Question · Which plan for Ebisu?');
+    await screen.findByText('· Which plan for Ebisu?');
     expect(title()).toContain('Acme cancellation rescue');
   });
 
-  it('keeps the unread dot on what was never open: opening, also by itself, takes it away', async () => {
+  it('keeps what was never open marked (data-new): opening, also by itself, takes the mark away', async () => {
     resetInboxSeen();
     two();
     setTaskView('inbox');
     mount();
     await waitFor(() => expect(title()).toContain('Ebisu onboarding'));
     const list = screen.getByRole('navigation', { name: 'Inbox list' });
-    await waitFor(() => expect(within(list).getByText('Question · Which plan for Ebisu?').closest('button')!.getAttribute('data-new')).toBeNull());
-    expect(within(list).getByText('Question · One last check on Thursday?').closest('button')!.getAttribute('data-new')).toBe('true');
-    fireEvent.click(within(list).getByText('Question · One last check on Thursday?'));
-    await waitFor(() => expect(within(list).getByText('Question · One last check on Thursday?').closest('button')!.getAttribute('data-new')).toBeNull());
+    await waitFor(() => expect(within(list).getByText('· Which plan for Ebisu?').closest('button')!.getAttribute('data-new')).toBeNull());
+    expect(within(list).getByText('· One last check on Thursday?').closest('button')!.getAttribute('data-new')).toBe('true');
+    fireEvent.click(within(list).getByText('· One last check on Thursday?'));
+    await waitFor(() => expect(within(list).getByText('· One last check on Thursday?').closest('button')!.getAttribute('data-new')).toBeNull());
   });
 
   it('an empty Inbox leaves the middle empty', async () => {
@@ -543,7 +543,7 @@ describe('the Inbox window', () => {
       mount();
       const list = await screen.findByRole('navigation', { name: 'Inbox list' });
       isClosed();
-      fireEvent.click(within(list).getByText('Question · One last check on Thursday?'));
+      fireEvent.click(within(list).getByText('· One last check on Thursday?'));
       await waitFor(() => expect(title()).toContain('Acme cancellation rescue'));
     } finally {
       delete (window as { matchMedia?: unknown }).matchMedia;
