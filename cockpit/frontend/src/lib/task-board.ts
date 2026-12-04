@@ -1251,7 +1251,7 @@ export interface TaskFilter { spaceId: string | null; people: string[] | null; l
 export const resolveFilter = (f: TaskFilter, spaces: Board['spaces']): TaskFilter =>
   f.spaceId && !spaces.some((s) => s.id === f.spaceId) ? { ...f, spaceId: null } : f;
 
-/** Mine: the viewer's own tasks and those nobody owns (they carry "Nobody on it"). */
+/** Mine: the viewer's own tasks and those nobody owns (they carry "No owner"). */
 export const isMine = (task: Pick<BoardTask, 'owner'>, viewer: string): boolean => !task.owner || task.owner === viewer;
 
 /** Who a task involves: its owner, its delegate, and whoever runs a session on it (member and agent). */
@@ -1431,17 +1431,31 @@ export function cardWaiting(task: BoardTask, viewer: string): { text: string; yo
 }
 
 /**
- * The red "!" on a card (decisions 7e319142, b4bcdaad): nobody owns it, its agent stopped, it is delegated but
- * nothing will start it, or nobody is on it. Never on the viewer's own task nobody started.
+ * The red "!" on a card (decisions 7e319142, b4bcdaad): nobody owns it ("No owner"), its agent stopped, it is
+ * delegated but nothing will start it, or nobody is on it ("Nobody on it": in progress, no agent, no check).
+ * Never on the viewer's own task nobody started. stuckHelp says what each means.
  */
-export function stuckNote(task: BoardTask): string | null {
+const STUCK = {
+  no_owner: { note: 'No owner', help: 'No person owns this task (its assignee_ids are empty): open it and set an owner, or drop it.' },
+  failed: { note: 'Agent stopped', help: NOBODY.stopped },
+  idle: { note: 'Delegated, but nothing will start it', help: 'Delegated to an agent, but it has no checkpoint or is not handed over, so the runner will not start it.' },
+  nobody: { note: 'Nobody on it', help: PLACE_META.nobody.rule },
+} as const;
+type Stuck = (typeof STUCK)[keyof typeof STUCK];
+
+function stuckOf(task: BoardTask): Stuck | null {
   if (CLOSED_STATUSES.has(task.status) || task.turn === 'done') return null;
-  if (!task.owner) return 'Nobody on it';
-  if (task.group === 'failed') return 'Agent stopped';
-  if (!task.coverage.ok && task.coverage.group === 'idle') return 'Delegated, but nothing will start it';
-  if (task.group === 'nobody') return 'Nobody on it';
+  if (!task.owner) return STUCK.no_owner;
+  if (task.group === 'failed') return STUCK.failed;
+  if (!task.coverage.ok && task.coverage.group === 'idle') return STUCK.idle;
+  if (task.group === 'nobody') return STUCK.nobody;
   return null;
 }
+
+export const stuckNote = (task: BoardTask): string | null => stuckOf(task)?.note ?? null;
+
+/** What a card's red "!" note means, for its tooltip; null when it has none. */
+export const stuckHelp = (task: BoardTask): string | null => stuckOf(task)?.help ?? null;
 
 /** The card's status line: the task's own (no sentence made up), or "Command still running" (decision ac617fee). */
 export function cardStatus(task: BoardTask, column: BoardColumn | null, now: number): string | null {

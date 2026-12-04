@@ -17,7 +17,7 @@ import { sessionDisplayName } from '@/components/sidebar/utils';
 import { useEngramPanel } from '@/lib/engram-panel';
 import { projectNameOf } from '@/lib/open-task';
 import { useEngram } from '@/lib/queries';
-import { agentName, askKey, ownAgent, type Board, type BoardTask, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, type HandOverMode, hasOpenSteps, type InboxItem, type Telling, repeats, type ScheduleAction, originName, readable, taskName, useBound, when, parkedUntil } from '@/lib/task-board';
+import { agentName, askKey, ownAgent, type Board, type BoardTask, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, type HandOverMode, hasOpenSteps, type InboxItem, type Telling, repeats, type ScheduleAction, readable, taskName, useBound, when, parkedUntil } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { commandsNote } from '@/lib/working-now';
 import { FIELD, FOCUS, LABEL, LINK, Menu, type MenuItem, PRIMARY } from '@/shared/view/ui';
@@ -30,7 +30,6 @@ import { ModeChip } from './ModeChip';
 import { ContinueComposer } from './ContinueComposer';
 import { MessageBox, passDraft } from './MessageBox';
 import { NextLook } from './NextLook';
-import { FromOrigin } from './parts';
 import { ScheduleSection } from './ScheduleSection';
 import { TaskRelated } from './TaskRelated';
 import { TaskFolds } from './TaskFolds';
@@ -282,12 +281,6 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
                 {task.group === 'mission' && ask && !ask.parked && <span>· until the goal is reached</span>}
               </span>
             </div>
-            {(() => {
-              const from = originName(task, board);
-              if (!from || !task.originId) return null;
-              const open = board.tasks.find((t) => t.id === task.originId && t.spaceId === task.spaceId);
-              return <FromOrigin name={from} className="text-ui" onOpen={() => (open ? onOpenTask(open) : go(task.originId!))} />;
-            })()}
             <ActivityBox task={closed ? { ...task, closedAt: task.closedAt ?? closedEntry?.closedAt ?? null, outcome: task.outcome ?? closedEntry?.outcome } : task}
               viewer={board.viewer} now={now} ask={closed ? null : ask} bar={bar} busy={acting} onAct={(action) => onBar(task, action, ask?.item ?? null)}
               parkedAt={parkedUntil(task, board.snoozed)} commandNote={closed ? null : commandNote} closedPart={reopen || undefined}

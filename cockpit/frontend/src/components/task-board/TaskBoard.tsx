@@ -14,7 +14,7 @@ import { durationMs } from '@/lib/time';
 import { useTimeZone } from '@/lib/time-zone';
 import { answerTime, readBefore, unreadAnswers, unreadFoldOpen } from '@/lib/unread-answers';
 import { cn } from '@/lib/utils';
-import { type WorkingRow, workingNow } from '@/lib/working-now';
+import { nextRuns, type WorkingRow, workingNow } from '@/lib/working-now';
 import { Sheet } from '@/shared/view/ui/Sheet';
 import { Toast, type ToastMessage } from '@/shared/view/ui/Toast';
 import { addPaneToDesk, addWorkerPane, ensureDeskBySlug, getActiveDesk, getActiveSpaceId, removePane, showSpace, useDesks } from '@/stores/usePaneStore';
@@ -361,6 +361,7 @@ export function TaskBoard() {
 
   // Working now: this cockpit's working sessions (live turn state) and other members' runs from the board.
   const working = useMemo(() => (board ? workingNow(sessions ?? [], turns, board, spaces) : []), [board, sessions, turns, spaces]);
+  const upcoming = useMemo(() => (board ? nextRuns(board) : []), [board]);
 
   /** A working row opens as an Inbox item does: with its task when the task lists the session, else the session on its own. */
   const openWorking = useCallback((row: WorkingRow) => {
@@ -518,6 +519,7 @@ export function TaskBoard() {
       seen={seen}
       unread={unread}
       running={{ rows: working, open: page.folds.working, current: panel ? currentWorking : null, onToggle: () => setFold('working', !page.folds.working), onOpen: openWorking }}
+      next={{ tasks: upcoming, open: page.folds.next, current: panel && !currentWorking ? (task?.id ?? null) : null, onToggle: () => setFold('next', !page.folds.next), onOpen: (t) => openTask(t) }}
       onOpen={(item) => openItem(item)}
     />
   );

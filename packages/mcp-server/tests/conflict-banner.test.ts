@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { conflictBanner, closedSubjectBanner, unresolvedLinksBanner, openSubtasksBanner, statusTracksBanner, boundItemsBanner, writeBanner, handOverBanner, handOver, startRequest, goalBanner, CONFLICT_ESCALATION_COVERAGE } from '../src/tools/_helpers'
+import { conflictBanner, closedSubjectBanner, unresolvedLinksBanner, openSubtasksBanner, statusTracksBanner, boundItemsBanner, writeBanner, handOverBanner, handOver, ownerSetBanner, startRequest, goalBanner, CONFLICT_ESCALATION_COVERAGE } from '../src/tools/_helpers'
 
 // v0.10.9 write-time conflict guardrail — rendering layer. conflictBanner turns the
 // store response's advisory `potential_conflicts` into the banner prepended to the
@@ -213,6 +213,14 @@ describe('boundItemsBanner', () => {
     const b = writeBanner({ type: 'status', scope: 'global', previous_state: null, properties: { state: 's' }, potential_conflicts: [cand(0.6)], closed_with_task: [item('a')] })!
     expect(b.indexOf('status (first)')).toBeLessThan(b.indexOf('possibly conflicting'))
     expect(b.indexOf('possibly conflicting')).toBeLessThan(b.indexOf('closed with the task'))
+  })
+})
+
+describe('ownerSetBanner', () => {
+  it('says the owner the server set and where it came from; nothing when none was set', () => {
+    expect(ownerSetBanner({ owner_set: { assignee_ids: ['ada'], from: 'writer' } })).toBe('Owner set to ada (the person you work for): the task had no assignee_ids. Another owner → eml_track_task assignee_ids.')
+    expect(ownerSetBanner({ owner_set: { assignee_ids: ['mara'], from: 'parent' } })).toContain('(the parent task\'s owner)')
+    expect(ownerSetBanner({ id: 'x' })).toBeNull()
   })
 })
 

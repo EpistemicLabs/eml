@@ -1,13 +1,20 @@
 name: Alpha release
 
-# Every push to alpha publishes an experimental pre-release v<X.Y.Z>-alpha.<N>
-# with the assets pack-release.sh builds. Only cockpits on the Alpha
-# (experimental) update channel are offered it; GitHub never marks a
-# pre-release as the latest release, so stable cockpits and the one-line
-# installers keep seeing the newest stable release.
+# Once a day, and on demand ("Run workflow"), the alpha branch is published as
+# an experimental pre-release v<X.Y.Z>-alpha.<N> with the assets
+# pack-release.sh builds, when anything landed since the last one. Only
+# cockpits on the Alpha (experimental) update channel are offered it; GitHub
+# never marks a pre-release as the latest release, so stable cockpits and the
+# one-line installers keep seeing the newest stable release.
+# GitHub reads a schedule and the button from the default branch (main), so
+# this file lives on main as well. The schedule only starts this workflow on
+# the alpha branch; every release step runs there, in alpha's own context,
+# so alpha code never runs with main's caches. The button: gh workflow run
+# alpha-release.yml --ref alpha.
 on:
-  push:
-    branches: [alpha]
+  schedule:
+    - cron: '0 2 * * *' # 02:00 UTC
+  workflow_dispatch:
 
 # One release at a time: N comes from the existing tags.
 concurrency:
@@ -18,13 +25,43 @@ permissions:
   contents: read
 
 jobs:
-  # Every job a pull request passes (ci.yml: Linux and Windows tests, the smoke
-  # and install tests on three OSes) before anything ships.
+  # On main's schedule: start this workflow on alpha.
+  start-on-alpha:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # start a workflow run
+    steps:
+      - run: gh workflow run alpha-release.yml --repo "$GITHUB_REPOSITORY" --ref alpha
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # On alpha: whether anything landed since the last alpha tag.
+  changes:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/alpha'
+    runs-on: ubuntu-latest
+    outputs:
+      due: ${{ steps.check.outputs.due }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: check
+        run: |
+          last="$(git describe --tags --match 'v*-alpha.*' --abbrev=0 2>/dev/null || true)"
+          due=true
+          if [ -n "$last" ] && [ "$(git rev-list -n 1 "$last")" = "$GITHUB_SHA" ]; then due=false; fi
+          echo "due=$due" >> "$GITHUB_OUTPUT"
+          echo "alpha at $GITHUB_SHA, last alpha tag ${last:-none}, release due: $due"
+
+  # The Linux jobs a pull request passes (ci.yml).
   gates:
+    needs: changes
+    if: needs.changes.outputs.due == 'true'
     uses: ./.github/workflows/ci.yml
 
   release:
-    needs: gates
+    needs: [changes, gates]
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the release and its tag

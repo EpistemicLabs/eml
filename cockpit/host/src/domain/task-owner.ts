@@ -49,9 +49,10 @@ export function firingOf(shared: boolean | null, task: OwnedTask, me: string, me
 export const firesHere = (firing: TaskFiring, hasRecord: boolean): boolean => firing === 'mine' || (firing === 'ownerless' && hasRecord)
 
 /**
- * The owners of a task this cockpit makes. The brain refuses a task an agent writes without a person as its owner
- * (packages/server/src/write.ts checkAgentTask), so the cockpit names one: the owners of the task the new one comes
- * from (its parent, the task it follows or splits from), else this cockpit's member.
+ * The owners of a task this cockpit makes. A task an agent writes has a person as its owner (packages/server/src/write.ts
+ * checkAgentTask; left out, the brain fills in the parent's owner or the writer, defaultAgentTaskOwner); the cockpit names
+ * one itself because it knows more origins: the owners of the task the new one comes from (its parent, the task it
+ * follows or splits from), else this cockpit's member.
  */
 export const ownersFor = (from: OwnedTask | null | undefined, me: string): string[] => {
   const owners = from?.properties?.assignee_ids ?? []

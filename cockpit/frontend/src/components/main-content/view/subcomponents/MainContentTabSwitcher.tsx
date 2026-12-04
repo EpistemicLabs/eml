@@ -1,11 +1,12 @@
 // Adapted: the views come from lib/pane-views.ts — the session's (its chat) and the plugins switched on — and sit in
 // one view button's menu, the chat first (mockup ChatHeaderDesk); with the chat alone there is no button.
 // The "+" menu's sessions are the agent picker's (components/agent-picker): a new chat per agent and model.
-// The ··· menu holds the rest: main pane, the session's terminal fallback while it is on (lib/terminal-fallback.ts), rename.
+// The ··· menu holds the rest: main pane, the session's terminal fallback while it is on (lib/terminal-fallback.ts), rename,
+// and the desk's tasks card.
 // The tools sit 2px apart: view ⌄ · + · ··· · ×.
 // Trimmed: additive sub-pane toggles (Files / Source Control), i18n.
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { ChevronDown, LayoutGrid, PanelLeft, Pencil, Plus, SquareTerminal, type LucideIcon } from 'lucide-react';
+import { ChevronDown, LayoutGrid, ListTree, PanelLeft, Pencil, Plus, SquareTerminal, type LucideIcon } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { LABEL, Menu, type MenuItem, POPOVER, ROW } from '@/shared/view/ui';
@@ -43,6 +44,8 @@ type MainContentTabSwitcherProps = {
   fallback?: { label: string; run: () => void } | null;
   // Renames the pane's title (the title itself also renames on a click): offered in the ··· menu.
   onRename?: () => void;
+  // The desk's tasks card: whether it shows, and switching it (decision desk-task-panel-and-section-bands).
+  tasksCard?: { on: boolean; toggle: () => void };
 };
 
 const GROUPS = [
@@ -62,6 +65,7 @@ export default function MainContentTabSwitcher({
   groups = ['session', 'plugin'],
   fallback = null,
   onRename,
+  tasksCard,
 }: MainContentTabSwitcherProps) {
   const closeLabel = 'Close this pane';
   const addLabel = 'New pane next to this one';
@@ -131,6 +135,7 @@ export default function MainContentTabSwitcher({
     ...(onToggleMainPane ? [{ label: isMainPane ? 'Back to the even grid' : 'Make main pane', icon: PanelLeft, onSelect: onToggleMainPane }] : []),
     ...(fallback ? [{ label: fallback.label, icon: SquareTerminal, onSelect: fallback.run }] : []),
     ...(onRename ? [{ label: 'Rename', icon: Pencil, onSelect: onRename }] : []),
+    ...(tasksCard ? [{ label: tasksCard.on ? 'Hide tasks card' : 'Show tasks card', icon: ListTree, onSelect: tasksCard.toggle }] : []),
   ];
 
   return (

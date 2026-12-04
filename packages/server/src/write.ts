@@ -103,11 +103,7 @@ function checkAgentTask(eml: EML, command: { name: CommandName, input: unknown }
   const owners = create ? (input?.properties as Record<string, unknown> | undefined)?.assignee_ids : input?.assignee_ids
   if (!create && owners === undefined) return
   const handles = Array.isArray(owners) ? owners.filter((h): h is string => typeof h === 'string') : []
-  const { users, agents } = spacePeople(eml, spaceMembers(sync))
-  const agentIds = new Set([...agents.map(a => a.id), env.actor.agent])
-  const people = new Set(users.map(u => u.id as string))
-  if (env.actor.handle) people.add(env.actor.handle)
-  for (const id of agentIds) if (id !== env.actor.handle) people.delete(id)
+  const { people, agentIds } = taskOwnerPeople(eml, env, sync, env.actor.handle)
   const asAgents = handles.filter(h => agentIds.has(h) && !people.has(h))
   if (asAgents.length > 0) {
     throw new CommandError('INVALID', `Invalid engram: assignee_ids names the agent ${asAgents.map(h => `"${h}"`).join(', ')} — assignee_ids is the task's owner, a person; an agent working on it is its delegate.`)
@@ -115,6 +111,60 @@ function checkAgentTask(eml: EML, command: { name: CommandName, input: unknown }
   if (!handles.some(h => people.has(h))) {
     throw new CommandError('INVALID', `Invalid engram: a task an agent ${create ? 'creates' : 'changes'} has an owner — assignee_ids names at least one person (${[...people].sort().join(', ') || 'none'}). Take the parent task's owner for a sub-task, else ${env.actor.handle ?? 'the person you work for'}.`)
   }
+}
+
+/**
+ * Who may own a task an agent writes: the people of the brain (spacePeople's users, and `self`, the person
+ * writing) without its agents; and the agents, the writer's own among them. One set for the check
+ * (checkAgentTask) and the default (defaultAgentTaskOwner), so an owner the default picks passes the check.
+ */
+function taskOwnerPeople(eml: EML, env: Env, sync: Sync | Error | undefined, self: string | null): { people: Set<string>, agentIds: Set<string> } {
+  const { users, agents } = spacePeople(eml, spaceMembers(sync))
+  const agentIds = new Set<string>([...agents.map(a => a.id as string), ...(env.actor.agent ? [env.actor.agent] : [])])
+  const people = new Set(users.map(u => u.id as string))
+  if (self) people.add(self)
+  for (const id of agentIds) if (id !== self) people.delete(id)
+  return { people, agentIds }
+}
+
+/** The owner the server set on a task an agent created without one, and where it came from. */
+export interface OwnerSet {
+  assignee_ids: string[]
+  /** parent: the parent task's owners (a sub-task) · writer: the person the agent works for */
+  from: 'parent' | 'writer'
+}
+
+/**
+ * A task an agent creates without an owner gets one here, before the write is authored: the owners of
+ * its parent task for a sub-task (those of them who are people of the brain), else the person the agent
+ * writes for (a shared brain's own member, else the token's handle). The owner lands in the command's
+ * input, so the logged op carries it and every replay derives the same task; checkAgentTask then finds
+ * it set. Returns what was set, for the reply; null when the agent named an owner, a person writes
+ * (a person's own writes are free), or there is nobody to name (checkAgentTask then refuses as before).
+ */
+export function defaultAgentTaskOwner(eml: EML, command: { name: CommandName, input: unknown }, env: Env, sync: Sync | Error | undefined): OwnerSet | null {
+  if (!env.actor.agent || command.name !== 'engram.create') return null
+  const input = command.input as Record<string, unknown> | null
+  if (input?.type !== 'task') return null
+  const props = (input.properties ?? {}) as Record<string, unknown>
+  // only a missing owner is filled in: any other value goes on to be checked (and refused) as sent
+  const given = props.assignee_ids
+  if (given !== undefined && given !== null && !(Array.isArray(given) && given.length === 0)) return null
+  const live = sync !== undefined && !(sync instanceof Error)
+  const writer = (live ? sync.ownHandle() : null) ?? env.actor.handle ?? null
+  const { people } = taskOwnerPeople(eml, env, sync, writer)
+  let owners: string[] = []
+  let from: OwnerSet['from'] = 'writer'
+  if (typeof input.parent_id === 'string') {
+    const parent = eml.engrams.getRaw(input.parent_id)
+    const theirs = parent?.type === 'task' ? (parent.properties as { assignee_ids?: unknown } | null)?.assignee_ids : undefined
+    owners = Array.isArray(theirs) ? theirs.filter((h): h is string => typeof h === 'string' && people.has(h)) : []
+    if (owners.length > 0) from = 'parent'
+  }
+  if (owners.length === 0 && writer && people.has(writer)) owners = [writer]
+  if (owners.length === 0) return null
+  input.properties = { ...props, assignee_ids: owners }
+  return { assignee_ids: owners, from }
 }
 
 /**

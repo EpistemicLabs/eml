@@ -537,6 +537,8 @@ html.ui-v2 {
      a hovered row a step darker. */
   --color-v2-sidebar: #efeff1;
   --color-v2-sidebar-hover: #e6e6ea;
+  /* A section's band in a list (Inbox folds, the Tasks list sections): lighter than the sidebar, between hairlines. */
+  --color-v2-band: #f4f4f6;
   /* Open and collapsed widths (mockup SidebarV2, SidebarV2Collapsed). */
   --size-v2-sidebar: 220px;
   --size-v2-rail: 56px;

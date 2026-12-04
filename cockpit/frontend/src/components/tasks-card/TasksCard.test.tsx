@@ -42,7 +42,6 @@ vi.mock('@/components/command-palette/openTask', async (importOriginal) => ({
   tellOnDesk: (text: string) => { live.told.push(text); },
 }));
 
-import { setTasksCardPlace } from '@/stores/useTasksCardStore';
 
 import { TasksCard } from './TasksCard';
 
@@ -93,7 +92,6 @@ beforeEach(() => {
     if (url.endsWith('/start')) { live.posts.push({ url, body: JSON.parse(String(init?.body)) }); return new Response(JSON.stringify({ sessionId: 's-x' }), { status: 202 }); }
     return new Response('{}', { status: 404 });
   }));
-  setTasksCardPlace('left');
   try { localStorage.clear(); } catch { /* no storage */ }
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -176,25 +174,6 @@ describe('the tasks card', () => {
     expect(live.started).toEqual([]);
   });
 
-  it('collapses to a rail: a dot per open session, then one per other task that needs you, each opening its task', async () => {
-    vi.mocked(fetch).mockImplementation(async (url) => {
-      if (url !== '/api/v1/tasks/board') return new Response('{}', { status: 404 });
-      const b = board();
-      return new Response(JSON.stringify({ ...b, tasks: b.tasks.map((t) => (t.id === 'task-board-mock' ? { ...t, turn: 'review' } : t)) }), { status: 200 });
-    });
-    renderCard();
-    await screen.findByRole('tree', { name: 'EML UI/UX' });
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse the tasks card' }));
-    expect(screen.queryByRole('tree')).toBeNull();
-    const rail = screen.getByRole('complementary', { name: 'Tasks on Desk 1' });
-    expect(rail.className).toContain('h-full');
-    expect([...rail.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Open the tasks card', 'Session review ui, Needs you, pane 1', 'Task board mock, Review']);
-    fireEvent.click(screen.getByRole('button', { name: 'Task board mock, Review' }));
-    expect(live.opened).toEqual([[null, { surface: 'session', projectId: 'p-ui', sessionId: 's-a' }]]);
-    fireEvent.click(screen.getByRole('button', { name: 'Open the tasks card' }));
-    expect(await screen.findByRole('tree', { name: 'EML UI/UX' })).toBeTruthy();
-  });
-
   it('folds done branches to one line that opens', async () => {
     vi.mocked(fetch).mockImplementation(async (url) => {
       if (url !== '/api/v1/tasks/board') return new Response('{}', { status: 404 });
@@ -235,15 +214,6 @@ describe('the tasks card', () => {
     fireEvent.click(row(/^Task board mock/).querySelector('[data-tree-row]')!);
     expect(live.opened).toHaveLength(1);
     expect(live.panels).toEqual([['panel', 'task-board-mock', undefined], ['view', 'tasks']]);
-  });
-
-  it('moves the focus between the collapse and the open button when one is pressed', async () => {
-    renderCard();
-    await screen.findByRole('tree', { name: 'EML UI/UX' });
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse the tasks card' }));
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open the tasks card' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Open the tasks card' }));
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Collapse the tasks card' }));
   });
 
   it('keeps a fold arrow\'s place while it is hidden, and shows it on a folded row', async () => {
