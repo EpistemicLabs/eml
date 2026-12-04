@@ -1429,24 +1429,25 @@ export function boardColumns(board: Pick<Board, 'tasks' | 'closed' | 'viewer' | 
 export const doneOf = (board: Pick<Board, 'tasks' | 'closed' | 'viewer'>, f: TaskFilter, tab: TasksTab, now: number): BoardTask[] =>
   doneTasks(board, now).filter((t) => inFilter(t, board.viewer, f, tab));
 
-const WAIT_KIND: Record<string, string> = { question: 'question', review: 'review', do: 'your move', stopped: 'agent stopped' };
+const WAIT_KIND: Record<string, string> = { question: 'Question', review: 'Review', do: 'Your move', stopped: 'Agent stopped' };
 
 /**
- * The card's "Waiting" line (decision a3aeda5f, note 961bcf1c): "Waiting for your OK", "Waiting · question" when it
- * is the viewer's move, "Waiting on <name>" (" · review") when it is someone else's. `you`: orange, it waits on the
+ * The card's wait line in the Waiting column (decision a3aeda5f, note 961bcf1c): only what is to do, since the column
+ * already says Waiting (Dominik 2026-12-04): "Your OK", "Question", "Review", "Your move" when it is the viewer's move,
+ * "<Name>'s move" (" · review") when it is someone else's, an outside wait's why. `you`: orange, it waits on the
  * viewer (or a review of the viewer's own task). Null outside Waiting.
  */
 export function cardWaiting(task: BoardTask, viewer: string): { text: string; you: boolean } | null {
   const w = task.waitingOn;
   if (!w) {
-    if (task.group === 'parent') return { text: 'Waiting on its parent', you: false };
-    if (task.turn === 'review') return { text: 'Waiting · review', you: isMine(task, viewer) };
+    if (task.group === 'parent') return { text: 'Its parent', you: false };
+    if (task.turn === 'review') return { text: 'Review', you: isMine(task, viewer) };
     return null;
   }
-  if (keptOutside(w, [viewer, task.owner])) return { text: w.why ? `Waiting · ${w.why.replace(/\.$/, '')}` : 'Waiting on someone outside', you: false };
-  if (w.who === viewer) return { text: w.kind === 'go' ? 'Waiting for your OK' : `Waiting · ${WAIT_KIND[w.kind ?? ''] ?? 'your move'}`, you: true };
+  if (keptOutside(w, [viewer, task.owner])) return { text: w.why ? sentence(w.why) : 'Someone outside', you: false };
+  if (w.who === viewer) return { text: w.kind === 'go' ? 'Your OK' : WAIT_KIND[w.kind ?? ''] ?? 'Your move', you: true };
   const review = w.kind === 'review';
-  return { text: `Waiting on ${agentName(w.who)}${review ? ' · review' : ''}`, you: review && task.owner === viewer };
+  return { text: `${agentName(w.who)}'s move${review ? ' · review' : ''}`, you: review && task.owner === viewer };
 }
 
 /**

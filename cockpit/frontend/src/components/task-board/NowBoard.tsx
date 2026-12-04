@@ -159,7 +159,8 @@ export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { b
     const wait = column === 'waiting' ? cardWaiting(t, board.viewer) : null;
     const note = stuckNote(t);
     const noteHelp = stuckHelp(t);
-    return row(t, wait?.you ? <span className="shrink-0 text-caption font-medium text-you-ink">Waiting</span>
+    // The section already says Waiting: the row names what is to do (Dominik 2026-12-04).
+    return row(t, wait?.you ? <span className="shrink-0 text-caption font-medium text-you-ink">{wait.text}</span>
       : note ? <span title={noteHelp ? `${note}: ${noteHelp}` : note} className="shrink-0 text-caption"><Bang /></span>
         : <BoardTimeLabel time={boardTime(t, column, now, parkedUntil(t, board.snoozed))} />);
   };

@@ -90,7 +90,7 @@ describe('the task board', () => {
     const waiting = await screen.findByRole('region', { name: 'Waiting' });
     expect(within(waiting).getByText('Acme cancellation rescue')).toBeTruthy();
     // The question is the viewer's: the Waiting line says so, in orange.
-    expect(within(waiting).getByText('Waiting · question').className).toContain('text-you-ink');
+    expect(within(waiting).getByText('Question').className).toContain('text-you-ink');
     expect(within(screen.getByRole('region', { name: 'Running' })).getByText('Kit v4 rollout')).toBeTruthy();
     expect(within(screen.getByRole('region', { name: 'Open' })).getByText('Demo meeting prep')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Scheduled' })).toBeTruthy();
@@ -180,7 +180,7 @@ describe('the task board', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show as list' }));
     const waiting = await screen.findByRole('region', { name: 'Waiting' });
     const row = within(waiting).getByText('Acme cancellation rescue').closest('button')!;
-    expect(row.textContent).toContain('Waiting · question');
+    expect(row.textContent).toContain('Question');
     expect(screen.queryByRole('button', { name: 'Show as list' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Show as board' })).toBeTruthy();
   });
