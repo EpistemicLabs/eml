@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeWords, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, when, whenDay, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, parkedUntil, putOffUntil, cardStatus, cardWaiting, doneOf, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckNote, workerOf, type TaskFilter } from './task-board';
+import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeWords, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, when, whenDay, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, parkedUntil, putOffUntil, cardStatus, cardWaiting, doneOf, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckHelp, stuckNote, workerOf, type TaskFilter } from './task-board';
 import { DAY_MS } from './time';
 import { setTimeZoneForTest } from './time-zone';
 
@@ -288,12 +288,19 @@ describe('the Tasks page', () => {
   });
 
   it('puts a red ! on what is stuck, never on the viewer\'s own task nobody started', () => {
-    expect(stuckNote(task({ owner: undefined, place: 'nobody', group: 'nobody', reason: 'no_owner' }))).toBe('Nobody on it');
+    expect(stuckNote(task({ owner: undefined, place: 'nobody', group: 'nobody', reason: 'no_owner' }))).toBe('No owner');
     expect(stuckNote(task({ group: 'failed', reason: 'stopped' }))).toBe('Agent stopped');
     expect(stuckNote(task({ place: 'not_started', delegate: 'atlas', coverage: { ok: false, group: 'idle' } }))).toBe('Delegated, but nothing will start it');
     expect(stuckNote(task({ place: 'nobody', group: 'nobody', reason: 'stopped' }))).toBe('Nobody on it');
     expect(stuckNote(task({ place: 'not_started', group: 'own' }))).toBeNull();
     expect(stuckNote(task({ status: 'resolved', turn: 'done', owner: undefined }))).toBeNull();
+  });
+
+  it('explains each red ! note: No owner and Nobody on it say different things', () => {
+    expect(stuckHelp(task({ owner: undefined, place: 'nobody', group: 'nobody', reason: 'no_owner' }))).toContain('No person owns this task');
+    expect(stuckHelp(task({ place: 'nobody', group: 'nobody', reason: 'stopped' }))).toBe('In progress, but no agent works on it and no check is set. Write in its chat or hand it over.');
+    expect(stuckHelp(task({ group: 'failed', reason: 'stopped' }))).toBeTruthy();
+    expect(stuckHelp(task({ place: 'not_started', group: 'own' }))).toBeNull();
   });
 
   it('shows the task\'s own status line or "Command still running", and names who works on it, never the viewer', () => {

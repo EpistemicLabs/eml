@@ -107,7 +107,7 @@ import {
 import { ConnectionPool, openBrain } from './pool'
 import { authenticate as authMiddleware, type AuthContext } from './middleware/auth'
 import { route as routeMiddleware } from './middleware/routing'
-import { applyWrite, SharedWriteError, commandStatus, readOnly, spaceMembers } from './write'
+import { applyWrite, defaultAgentTaskOwner, SharedWriteError, commandStatus, readOnly, spaceMembers } from './write'
 import { HeadReadError, headFailure, headQuery, logHead, waitForHead } from './head'
 import { HygieneReports } from './hygiene-reports'
 import { requestLabel, watchLoop } from './loop-watch'
@@ -781,8 +781,20 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       if (body.origin === SEED_ORIGIN) return json(res, 400, { error: `Invalid engram: origin ${SEED_ORIGIN} is set by the brain's own seed only.` })
       const { fields, rest } = splitFields(type, body)
       const input = { ...rest, type, properties: fields } as unknown as EngramInput
-      const engram = await applyWrite(eml, { name: 'engram.create', input }, env, sync, held)
-      return json(res, 201, withClosedSubjectNotice(engram, body.subjects))
+      const command = { name: 'engram.create' as const, input }
+      // A task an agent creates without an owner gets one: the parent's, else the person it works for.
+      const ownerSet = defaultAgentTaskOwner(eml, command, env, sync)
+      let engram = await applyWrite(eml, command, env, sync, held)
+      if (ownerSet) {
+        const whose = ownerSet.from === 'parent' ? 'the parent task\'s owner' : 'the person the agent works for'
+        const text = `Owner set to ${ownerSet.assignee_ids.join(', ')} (${whose}): the task was created without assignee_ids.`
+        // The journal note accompanies the create: the task stands with its owner whether or not the note lands,
+        // so a failed note is logged, not answered. A landed one moved the task's rev: the answer carries it.
+        const noted = await applyWrite(eml, { name: 'task.track', input: { id: engram.id, text } }, env, sync, held)
+          .catch((err: unknown) => { console.error(`[engram.create] owner note on ${engram.id} failed: ${err instanceof Error ? err.message : String(err)}`); return null })
+        if (noted) engram = { ...engram, rev: noted.rev, updated_at: noted.updated_at }
+      }
+      return json(res, 201, { ...withClosedSubjectNotice(engram, body.subjects), ...(ownerSet && { owner_set: ownerSet }) })
     }
 
     // POST /task/:id/track — everything that happens to an existing task.

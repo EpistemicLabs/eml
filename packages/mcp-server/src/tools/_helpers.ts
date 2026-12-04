@@ -196,6 +196,14 @@ export function writeBanner(result: unknown): string | null {
   return parts.length > 0 ? parts.join('\n\n') : null
 }
 
+/** The owner the server set on a task created without one (POST /engram/task owner_set): say so, so the agent can pass it on. */
+export function ownerSetBanner(result: unknown): string | null {
+  const set = (result as { owner_set?: { assignee_ids?: string[], from?: string } } | null)?.owner_set
+  if (!set?.assignee_ids?.length) return null
+  const whose = set.from === 'parent' ? 'the parent task\'s owner' : 'the person you work for'
+  return `Owner set to ${set.assignee_ids.join(', ')} (${whose}): the task had no assignee_ids. Another owner → eml_track_task assignee_ids.`
+}
+
 /**
  * A task half handed to an agent: a checkpoint without a delegate, or a delegate without a
  * checkpoint. The runner starts a task only with both, so say what is missing.

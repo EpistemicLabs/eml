@@ -328,6 +328,9 @@ describe('a shared brain through the server', () => {
     const typo = await task(['lase', 'juno'])
     expect(typo).toMatchObject({ status: 400 })
     expect(typo.body.error).toBe('Invalid engram: assignee_ids names "lase", who does not work in this brain. Known handles: juno, lara, pilot (eml_read_object object=user · agent).')
+    // no owner given: the member this device writes as, never the agent
+    const unowned = await task([])
+    expect(unowned).toMatchObject({ status: 201, body: { properties: { assignee_ids: ['juno'] }, owner_set: { assignee_ids: ['juno'], from: 'writer' } } })
 
     expect((await get(BRAIN, '/object/user')).body).toEqual({ count: 2, objects: [{ id: 'juno', name: 'juno', self: true }, { id: 'lara', name: 'lara' }] })
     expect((await get(BRAIN, '/object/user/lara')).body).toEqual({ object: { id: 'lara', name: 'lara' } })
