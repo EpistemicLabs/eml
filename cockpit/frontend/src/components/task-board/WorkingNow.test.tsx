@@ -49,10 +49,11 @@ describe('Running', () => {
 
   const command = { label: 'Waiting for a command', description: 'Run the tests', since: '2026-02-01T10:53:00.000Z' };
 
-  it('shows a row waiting for a command with how long it runs, and counts it apart in the header', () => {
+  it('shows a row waiting for a command with how long it runs, and counts every row as one number in the header', () => {
     show([row({ key: 'a' }), row({ key: 'b' }), row({ key: 'c', command })]);
     expect(screen.getByText('Waiting for a command · Run the tests · 12 min')).toBeTruthy();
-    expect(screen.getByText('2 working · 1 waiting for a command')).toBeTruthy();
+    expect(screen.getByText('3')).toBeTruthy();
+    expect(screen.queryByText(/working ·/)).toBeNull();
   });
 
   it('says that no agent works, without next runs', () => {

@@ -119,11 +119,12 @@ export function commandLine(command: NonNullable<WorkingRow['command']>, now: nu
   return `${command.label} · ${command.description} · ${workingFor(command.since, now)}`;
 }
 
-/** The count in the header: "3", or "2 working · 1 waiting for a command" when some rows wait for a command. */
+/**
+ * The count in the header: the number of rows, "3". What a row waits for (a command, subagents) the row itself says,
+ * so the header never repeats it in other words or counts a part that is zero.
+ */
 export function workingCount(rows: WorkingRow[]): string {
-  const waiting = rows.filter((row) => row.command).length;
-  if (waiting === 0) return String(rows.length);
-  return `${rows.length - waiting} working · ${waiting} waiting for ${waiting === 1 ? 'a command' : 'commands'}`;
+  return String(rows.length);
 }
 
 /** The extra line on a task whose session waits for its commands; null while none runs. */

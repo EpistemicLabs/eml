@@ -132,10 +132,11 @@ describe('a session waiting for a command', () => {
     expect(row).toMatchObject({ command: null, since: '2026-02-01T11:59:00.000Z' });
   });
 
-  it('is counted apart in the header', () => {
+  it('counts every row in the header as one number, whatever the rows wait for', () => {
     const rows = workingNow([session('a'), session('b'), session('w', { state: 'running' })], { a: working(tests.since), b: working(tests.since), w: done() }, board([]), [space]);
-    expect(workingCount(rows)).toBe('2 working · 1 waiting for a command');
-    expect(workingCount(rows.filter((r) => !r.command))).toBe('2');
+    expect(workingCount(rows)).toBe('3');
+    expect(workingCount(rows.filter((r) => r.command))).toBe('1');
+    expect(workingCount([])).toBe('0');
   });
 });
 

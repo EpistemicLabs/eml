@@ -33,8 +33,8 @@ export function Running({ rows, now, current, open, onToggle, onOpen }: {
     <aside aria-label="Running" className="flex max-h-(--size-inbox-running) shrink-0 flex-col border-t border-border">
       <header className={cn(LABEL, 'flex h-7 shrink-0 items-center gap-2 bg-muted pr-1.5 pl-3 text-foreground')}>
         <ColumnGlyph column="running" className="size-3.5" />
-        <h2 className="m-0 text-caption font-semibold">Running</h2>
-        <span className="font-medium tabular-nums text-muted-foreground">{workingCount(rows)}</span>
+        <h2 className="m-0 shrink-0 text-caption font-semibold">Running</h2>
+        <span className="truncate font-medium tabular-nums text-muted-foreground">{workingCount(rows)}</span>
         <button type="button" onClick={onToggle} aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} running`}
           className={cn('ml-auto rounded-md px-1.5 text-caption font-medium normal-case tracking-normal text-muted-foreground hover:text-foreground', FOCUS)}>
           {open ? 'Hide' : 'Show'}
