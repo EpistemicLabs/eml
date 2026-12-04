@@ -173,8 +173,8 @@ function DeskRow({ desk, index, desks, onNavigate }: { desk: DeskState; index: n
           aria-current={current && s.pane.id === desk.activePaneId ? 'page' : undefined}
           title={markerLabel(s.marker, 'session') ? `${s.name} · ${markerLabel(s.marker, 'session')}` : s.name}
           className={cn(V2_ROW, 'pl-7')}>
-          {/* A session's marker stands before its name, under the desk name's start. */}
-          <span className={V2_LEAD}><SessionMarker marker={s.marker} label={markerLabel(s.marker, 'session')} /></span>
+          {/* A session's marker starts where the desk name starts (left-aligned under it), its name follows. */}
+          <span className="flex w-2 shrink-0 items-center justify-start"><SessionMarker marker={s.marker} label={markerLabel(s.marker, 'session')} /></span>
           <span className={V2_LABEL}>{s.name}</span>
         </button>
       ))}
@@ -193,7 +193,7 @@ export function NavFooter({ onShowSettings }: { onShowSettings: (tab?: string) =
         Settings
       </button>
       <span className="flex-1" />
-      {about && <span className="font-code text-caption text-(--color-v2-faint) tabular-nums">v{about.version}</span>}
+      {about && <span className="shrink-0 font-code text-caption whitespace-nowrap text-(--color-v2-faint) tabular-nums">v{about.version}</span>}
     </div>
   );
 }
