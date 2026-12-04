@@ -4,12 +4,16 @@ import { useSyncExternalStore } from 'react';
 
 import { detectMac } from '@/components/command-palette/paletteSearch';
 import type { DeskState } from '@/stores/usePaneStore';
-import { isNewInterfaceActive } from '@/stores/useNewInterfaceStore';
 import { paneSpaceKey, type SpaceInfo } from '@/stores/useSpaceStore';
 
 export const IS_MAC = detectMac();
 /** The modifier as the user's keyboard names it. */
 export const MOD = IS_MAC ? '⌘' : 'Ctrl';
+/**
+ * The cockpit's modifier is held: ⌘ on a Mac, Ctrl elsewhere. On a Mac, Ctrl stays the terminal's (Ctrl+N is
+ * readline's next line), so ⌘N and ⌘1–9 never take it.
+ */
+export const modHeld = (e: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey'>, mac = IS_MAC): boolean => (mac ? e.metaKey : e.ctrlKey);
 
 /** Running as an installed app (standalone window), where the page gets keys a browser tab keeps (⌘/Ctrl N, T). */
 export function installedApp(): boolean {
@@ -27,8 +31,8 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: [MOD, '1–9'], label: 'Desk 1–9, counted top to bottom in the sidebar', group: 'Desks' },
   { keys: [MOD, '.'], label: 'Open the Inbox from anywhere', group: 'Tasks' },
   { keys: ['G', 'then', 'I'], label: 'Inbox', group: 'Tasks' },
-  { keys: ['G', 'then', 'N'], label: 'Now', group: 'Tasks' },
-  { keys: ['G', 'then', 'P'], label: 'Plan', group: 'Tasks' },
+  { keys: ['G', 'then', 'N'], label: 'Mine', group: 'Tasks' },
+  { keys: ['G', 'then', 'P'], label: 'Routines', group: 'Tasks' },
   { keys: ['G', 'then', 'T'], label: 'Collapse or open the tasks card', group: 'Tasks' },
   { keys: [MOD, 'T'], label: 'Collapse or open the tasks card (installed app)', group: 'Tasks' },
   { keys: ['Esc'], label: 'Close the task panel or a dialog', group: 'Tasks' },
@@ -40,8 +44,7 @@ export const SHORTCUTS: Shortcut[] = [
 /** The keys of a shortcut as one hint string ("G I", "⌘ ."). */
 export const keysHint = (keys: string[]) => keys.filter((k) => k !== 'then').join(' ');
 
-/** Every desk of every space, left to right as the bar shows them: ⌘1–9 counts this order. */
-/** The new interface's order: every desk of a known space, in one free order across spaces. */
+/** The sidebar's order, which ⌘1–9 and ⌘K count: every desk of a known space, in one free order across spaces. */
 export function flatDesks(desks: DeskState[], spaces: SpaceInfo[]): DeskState[] {
   if (spaces.length === 0) return desks;
   const known = new Set(spaces.map(paneSpaceKey));
@@ -49,10 +52,8 @@ export function flatDesks(desks: DeskState[], spaces: SpaceInfo[]): DeskState[] 
 }
 
 export function orderedDesks(desks: DeskState[], spaces: SpaceInfo[]): DeskState[] {
-  // The new interface lists desks in one free order across spaces (decision slice-1-build-choices).
-  if (isNewInterfaceActive()) return flatDesks(desks, spaces);
-  if (spaces.length === 0) return desks;
-  return spaces.flatMap((space) => desks.filter((desk) => desk.spaceId === paneSpaceKey(space)));
+  // Desks are one free order across spaces (decision slice-1-build-choices).
+  return flatDesks(desks, spaces);
 }
 
 // The shortcut sheet's open state: opened by ?, the palette and Settings.

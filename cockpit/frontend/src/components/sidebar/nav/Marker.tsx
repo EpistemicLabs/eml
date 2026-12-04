@@ -3,7 +3,7 @@
 // agent works, a grey dot for something new.
 import { cn } from '@/lib/utils';
 
-import { type Marker } from './markers';
+import { type Marker } from '../markers';
 
 const DOT = 'block size-(--size-v2-dot) flex-shrink-0 rounded-full';
 

@@ -1,45 +1,97 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
 import type { Board, BoardTask } from '@/lib/task-board';
+import { resetTaskBoardPage } from '@/stores/useTaskBoardPageStore';
+import { DEFAULT_TASK_FILTER, setTaskFilter } from '@/stores/useTaskFilterStore';
 
 import { NowBoard } from './NowBoard';
 
 const now = Date.parse('2026-02-01T12:00:00.000Z');
 const task = (patch: Partial<BoardTask> = {}): BoardTask => ({
   id: 't', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'rescue-acme', displayTitle: 'Rescue Acme', status: 'active', parentId: null, updatedAt: '2026-02-01T11:00:00.000Z',
-  turn: 'agent_scheduled', group: 'mission', coverage: { ok: true, how: 'checks_back' }, urgency: 0, important: false, sessionIds: [], working: false,
-  nextRunAt: '2026-02-01T17:00:00.000Z', hasSchedule: true, owner: 'lara', delegate: 'atlas', ...patch,
+  turn: 'agent_scheduled', group: 'at_time', coverage: { ok: true, how: 'at_time' }, urgency: 0, important: false, sessionIds: [], working: false,
+  nextRunAt: '2026-02-01T17:00:00.000Z', hasSchedule: false, owner: 'lara', delegate: 'atlas', ...patch,
 });
-const board = (t: BoardTask): Board => ({
+const board = (...tasks: BoardTask[]): Board => ({
   at: '2026-02-01T12:00:00.000Z', viewer: 'lara',
   spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }],
   projects: [{ spaceId: 'main', id: 'acme', name: 'Acme', goal: null }],
-  tasks: [t], inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 },
+  tasks, inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 },
 });
 const noop = () => {};
+const show = (b: Board) => render(<NowBoard board={b} now={now} tab="mine" onOpen={noop} movedId={null} />);
+const card = (name: string) => screen.getByText(name).closest('button')!;
 
+beforeEach(() => { setTaskFilter(DEFAULT_TASK_FILTER); resetTaskBoardPage(); });
 afterEach(cleanup);
 
-describe('the Now card', () => {
-  it('adds a line while a command of its session still runs', () => {
-    render(<NowBoard board={board(task({ commands: [{ description: 'Run the tests', since: '2026-02-01T11:48:00.000Z' }] }))} now={now} onOpen={noop} movedId={null} />);
-    expect(screen.getByText('Rescue Acme')).toBeTruthy();
-    expect(screen.getByText('A command is still running (Run the tests, 12 min); the session continues when it finishes.')).toBeTruthy();
+describe('a task card', () => {
+  it('shows the title, the mission, the agent and when it starts; nothing it does not need', () => {
+    show(board(task({ due: '2026-02-03', priority: 'high', needsOk: true, originId: 'x' })));
+    const c = within(card('Rescue Acme'));
+    expect(c.getByText('Acme')).toBeTruthy();
+    expect(c.getByText('Atlas')).toBeTruthy();
+    expect(c.getByTitle('When the agent starts').textContent).toMatch(/\d\d:\d\d/);
+    // No due or high chip, no "from …", no channel-OK line, no sentence made up from the turn.
+    expect(c.queryByText(/due/)).toBeNull();
+    expect(c.queryByText('high')).toBeNull();
+    expect(c.queryByText(/waiting for your OK/)).toBeNull();
+    expect(c.queryByText(/starts/)).toBeNull();
   });
 
-  it('says that a channel of the task waits for the user\'s OK, without the panel being open', () => {
-    render(<NowBoard board={board(task({ needsOk: true }))} now={now} onOpen={noop} movedId={null} />);
-    expect(screen.getByText('waiting for your OK')).toBeTruthy();
-    cleanup();
-    render(<NowBoard board={board(task())} now={now} onOpen={noop} movedId={null} />);
-    expect(screen.queryByText('waiting for your OK')).toBeNull();
+  it('puts a card under Running while a command of its session runs after the turn ended, without a status line', () => {
+    show(board(task({ turn: 'needs_you', group: 'own', place: 'nobody', commands: [{ description: 'Run the tests', since: '2026-02-01T11:48:00.000Z' }] as never })));
+    const running = within(screen.getByRole('region', { name: 'Running' }));
+    expect(running.getByText('Rescue Acme')).toBeTruthy();
+    expect(running.queryByText('Command still running')).toBeNull();
   });
 
-  it('has no such line while none runs', () => {
-    render(<NowBoard board={board(task())} now={now} onOpen={noop} movedId={null} />);
-    expect(screen.getByText('Rescue Acme')).toBeTruthy();
-    expect(screen.queryByText(/still running/)).toBeNull();
+  it('shows no status line, the name on up to two lines, last activity, and the red ! when nobody owns it', () => {
+    show(board(task({ owner: undefined, delegate: undefined, turn: 'needs_you', group: 'nobody', reason: 'no_owner', place: 'nobody', nextRunAt: null, coverage: { ok: false, group: 'idle' }, statusLine: { now: 'Draft is half done.', next: null, at: '' } })));
+    const c = within(card('Rescue Acme'));
+    expect(c.queryByText('Draft is half done.')).toBeNull();
+    expect(c.getByText('Rescue Acme').className).toContain('line-clamp-2');
+    expect(c.getByText('Nobody on it')).toBeTruthy();
+    expect(c.getByTitle('Last activity').textContent).toBe('1h ago');
+  });
+
+  it('never names the viewer as who works on it, and leaves their own unstarted task without a red !', () => {
+    show(board(task({ delegate: undefined, turn: 'needs_you', group: 'own', place: 'not_started', nextRunAt: null })));
+    const c = within(card('Rescue Acme'));
+    expect(c.queryByText(/Lara|You/)).toBeNull();
+    expect(c.queryByText('!')).toBeNull();
+  });
+
+  it('marks what waits on the viewer in orange', () => {
+    show(board(task({ turn: 'needs_you', group: 'asked', waitingOn: { who: 'lara', kind: 'go' } })));
+    expect(within(card('Rescue Acme')).getByText('Waiting for your OK').className).toContain('text-you-ink');
+  });
+
+  it('heads each column with its count and says what it holds as a tooltip', () => {
+    show(board(task()));
+    const column = screen.getByRole('region', { name: 'Scheduled' });
+    expect(within(column).getByText('1')).toBeTruthy();
+    expect(within(column).getByTitle(/picks it up at a set time/)).toBeTruthy();
+  });
+
+  it('keeps every card its height in a long column: cards do not shrink', () => {
+    show(board(...Array.from({ length: 40 }, (_, i) => task({ id: `t${i}`, displayTitle: `Task ${i}`, turn: 'needs_you', group: 'own', place: 'not_started', nextRunAt: null }))));
+    expect(card('Task 39').className).toContain('shrink-0');
+  });
+
+  it('folds open tasks nobody touched for 4 weeks at the end of Open, counted on their own, and opens them inline', () => {
+    const old = new Date(now - 30 * 86_400_000).toISOString();
+    show(board(task({ id: 'fresh', displayTitle: 'Fresh', turn: 'needs_you', group: 'own', place: 'not_started', nextRunAt: null, coverage: { ok: false, group: 'idle' } }),
+      task({ id: 'stale', displayTitle: 'Stale', turn: 'needs_you', group: 'own', place: 'not_started', nextRunAt: null, coverage: { ok: false, group: 'idle' }, updatedAt: old })));
+    const open = within(screen.getByRole('region', { name: 'Open' }));
+    expect(open.getByText('1')).toBeTruthy();
+    expect(open.queryByText('Stale')).toBeNull();
+    const fold = open.getByRole('button', { name: /Backlog/ });
+    expect(fold.textContent).toContain('· 1');
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(fold);
+    expect(open.getByText('Stale')).toBeTruthy();
   });
 });

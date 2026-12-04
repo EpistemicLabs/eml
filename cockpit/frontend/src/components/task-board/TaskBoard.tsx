@@ -1,43 +1,45 @@
-// The Tasks screen on tokens v2 (mockup v4): three views (Inbox · Now · Plan), picked in the top bar.
-// A task opens over the view it was clicked in (Inbox: split next to the list). Glass only on the
-// control layer; content on solid surfaces; colour only for Needs you and stopped.
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+// The task board: the Inbox, and the Tasks page's tabs Mine · Team · Routines (decision bc4bd937), picked in the
+// sidebar and the page header. A task opened from a tab opens as a window on a wide screen: the tab's list, the
+// task and its chat side by side (decision 5b787b23); on a phone it slides in over the tab. The Inbox opens it
+// next to its list: the Inbox is always the window list · task · chat on a wide screen, and a pick of it opens its
+// newest item (decision redesign-slice-3-inplace-build-choices). Colour only for what waits on the viewer and what is stuck.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { ProjectActions } from '@/components/projects/useProjectActions';
 import type { AllSession } from '@/components/sidebar/allSessions';
 import { useAllSessions } from '@/components/sidebar/useAllSessions';
-import type { ProjectsBySpace } from '@/hooks/useProjectsState';
 import { projectIdOfBrain } from '@/lib/project-lead';
 import { markSessionRead, restoreSessionRead } from '@/lib/session-actions';
-import { addStep, agentName, approve, askKey, newOpId, type Board, type BoardTask, type InboxItem, type Keep, changeRecord, closeTask, closedAsTask, type ContinueHow, continueTask, endSchedule, followUpTask, gotIt, markDone, removeWake, repeats, rescheduleWake, setWake, reopenTask, type CommandAnswer, handOver, type HandOverInput, type HandOverMode, pauseSchedule, removeTime, resumeSchedule, reviewDone, runNow, type ScheduleAction, scheduleDone, snooze, takeTask, taskName, tell, type Telling, undo, useTaskBoard, when } from '@/lib/task-board';
+import { addStep, agentName, approve, askKey, newOpId, resolveFilter, type Board, type BoardTask, type InboxItem, type Keep, changeRecord, closeTask, closedAsTask, type ContinueHow, continueTask, endSchedule, followUpTask, gotIt, markDone, removeWake, repeats, rescheduleWake, setWake, reopenTask, type CommandAnswer, handOver, type HandOverInput, type HandOverMode, pauseSchedule, removeTime, resumeSchedule, reviewDone, runNow, type ScheduleAction, scheduleDone, snooze, takeTask, taskName, tell, type Telling, undo, useTaskBoard, when } from '@/lib/task-board';
 import { durationMs } from '@/lib/time';
 import { useTimeZone } from '@/lib/time-zone';
 import { answerTime, readBefore, unreadAnswers, unreadFoldOpen } from '@/lib/unread-answers';
 import { cn } from '@/lib/utils';
-import { nextRuns, type WorkingRow, workingNow } from '@/lib/working-now';
+import { type WorkingRow, workingNow } from '@/lib/working-now';
 import { Sheet } from '@/shared/view/ui/Sheet';
 import { Toast, type ToastMessage } from '@/shared/view/ui/Toast';
-import { addPaneToDesk, addWorkerPane, ensureDeskBySlug, getActiveDesk, getActiveSpaceId, removePane, useDesks } from '@/stores/usePaneStore';
+import { addPaneToDesk, addWorkerPane, ensureDeskBySlug, getActiveDesk, getActiveSpaceId, removePane, showSpace, useDesks } from '@/stores/usePaneStore';
 import { paneSpaceKey, switchSpace, useSpaces } from '@/stores/useSpaceStore';
-import { openItemIn, type OpenItem, setFold, setOpenItem, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
+import { getTaskBoardPage, openItemIn, type OpenItem, setDonePanel, setFold, setInboxPick, setOpenItem, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
+import { setTaskFilter, useTaskFilter } from '@/stores/useTaskFilterStore';
 import { clearTaskPanelRequest, getTaskView, setTaskView, taskPanelRequestTask, useTaskPanelRequest, useTaskView, type TaskView } from '@/stores/useTaskViewStore';
 import { useTurnStore } from '@/stores/useTurnStateStore';
-import { useCompactLayout } from '@/hooks/useCompactLayout';
-import { BUTTON, FOCUS, LABEL, PRIMARY } from '@/shared/view/ui';
+import { useCompactLayout, useSideBySide } from '@/hooks/useCompactLayout';
+import { BUTTON, FOCUS } from '@/shared/view/ui';
 
 import type { BarAction } from './ActionBar';
-import { InboxView, type UnreadProps } from './InboxView';
+import { firstOpenable, InboxView, inboxRows, isCurrent, seenKey, type UnreadProps } from './InboxView';
+import { keepInboxSeen, markInboxSeen, useInboxSeen } from '@/stores/useInboxSeenStore';
 import { HandOverDialog } from './HandOverDialog';
 import { KeepDialog } from './KeepDialog';
-import { NowBoard } from './NowBoard';
-import { PlanView } from './PlanView';
+import { DonePanel, NowBoard, TaskWindowList } from './NowBoard';
+import { RoutinesView } from './RoutinesView';
 import { SessionPanel } from './SessionPanel';
+import { TASKS_TABS, TasksFilters } from './TasksPageHeader';
 import { UnreadDot } from './parts';
-import { WorkingFold, WorkingStrip } from './WorkingNow';
 import { focusReply, TaskPanel, TASK_TITLE_ID } from './TaskPanel';
 
 type View = TaskView;
-const VIEWS: Array<[View, string]> = [['inbox', 'Inbox'], ['now', 'Now'], ['plan', 'Plan']];
+const VIEWS: Array<[View, string]> = [['inbox', 'Inbox'], ...TASKS_TABS];
 /** Relative times ("asked 10:27", "in 3 days") are worked out again this often. */
 const NOW_TICK_MS = 30_000;
 /** How long after its undo window a follow-up's panel still opens on its own once the board has it. */
@@ -54,35 +56,17 @@ const REPLY_FOCUS_MS = 100;
 /** A row read here is hidden by its answer: a newer answer of the same session shows again. */
 const readKey = (session: AllSession) => `${session.id}@${answerTime(session)}`;
 
-/** What a view drawn in place of Now and Plan gets from the board (the new interface's Tasks page). */
-export interface TaskBoardViewApi {
-  board: Board;
-  now: number;
-  /** Opens the task's panel over the view, as a card on Now does. */
-  openTask: (task: BoardTask) => void;
-  /** The task that moved last: its card arrives with a short animation. */
-  movedId: string | null;
-  /** The open task's id, if one is open. */
-  openId: string | null;
-  /** The open task's panel (task and chat): the view lays it out; no sheet opens over it. Null while none is open. */
-  panel: ReactNode | null;
-  /** Closes the open task. */
-  closeTask: () => void;
-}
-
-/**
- * `projects` and `projectActions`: Plan's project list and its actions (both live in AppContent, so the launcher's add-project works anywhere).
- * `renderView`: drawn instead of Now and Plan, edge to edge, and it lays out an open task's panel itself (no sheet, the panel in the new
- * look); the Inbox, the panel's content and the dialogs stay the board's. Without it nothing changes.
- */
-export function TaskBoard({ projects, projectActions, renderView }: { projects?: ProjectsBySpace; projectActions?: ProjectActions; renderView?: (api: TaskBoardViewApi) => ReactNode } = {}) {
+export function TaskBoard() {
   const { data: board, error, refetch } = useTaskBoard();
   const { sessions } = useAllSessions(true);
   const spaces = useSpaces();
   const desks = useDesks();
-  // The view is picked in the top bar (TaskViewSwitch, G then I / N / P); on a phone in the board's own tabs.
+  // The view is picked in the sidebar and the page header (G then I / N / P); on a phone in the board's own tabs.
   const { view, picks } = useTaskView();
   const compact = useCompactLayout();
+  // The Inbox opens an item by itself only where the list and the task fit side by side.
+  const sideBySide = useSideBySide();
+  const rawFilter = useTaskFilter();
   const page = useTaskBoardPage();
   // Every time on the board shows in the user's time zone: a change of it shows at once.
   useTimeZone();
@@ -97,9 +81,10 @@ export function TaskBoard({ projects, projectActions, renderView }: { projects?:
   useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), NOW_TICK_MS); return () => window.clearInterval(t); }, []);
   useEffect(() => { if (board) setNow(Date.now()); }, [board]);
 
-  // Every pick of a view, the same one again too, closes an open task.
+  // Every pick of a Tasks tab, the same one again too, closes an open task. The Inbox answers its picks below.
   const seenPicks = useRef(picks);
-  useEffect(() => { if (picks !== seenPicks.current) { seenPicks.current = picks; setOpen(null); } }, [picks]);
+  // The Done panel closes on every pick too.
+  useEffect(() => { if (picks !== seenPicks.current) { seenPicks.current = picks; setDonePanel(false); if (getTaskView() !== 'inbox') setOpen(null); } }, [picks]);
 
   // A closed task older than the board's lists that someone asked for (the tasks card's Show done): the panel shows it.
   const [requested, setRequested] = useState<BoardTask | null>(null);
@@ -115,19 +100,86 @@ export function TaskBoard({ projects, projectActions, renderView }: { projects?:
   const say = useCallback((text: string, action?: ToastMessage['action'], until?: string) => setToast({ id: crypto.randomUUID(), text, action, until, ms: durationMs('--duration-toast') }), []);
 
   const closePanel = useCallback(() => setOpen(null), []);
+  // An open task in a Tasks tab on a wide screen is a window with no page header; Escape closes it, as the slide-over did.
+  const windowOpen = view !== 'inbox' && !compact && Boolean(open);
+  useEffect(() => {
+    if (!windowOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if (e.key !== 'Escape' || e.defaultPrevented || target?.closest('input, textarea, select, [contenteditable="true"], .xterm, [role="dialog"], [role="menu"]')) return;
+      closePanel();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [windowOpen, closePanel]);
+  // A task opened in the window takes the focus on its title, as the slide-over did: the keyboard starts in it.
+  const openTaskId = open?.taskId;
+  useEffect(() => {
+    if (!windowOpen || !openTaskId) return;
+    const frame = window.requestAnimationFrame(() => document.getElementById(TASK_TITLE_ID)?.focus({ preventScroll: true }));
+    return () => window.cancelAnimationFrame(frame);
+  }, [windowOpen, openTaskId]);
   // The cursor goes into a question's chat a moment after it opens, unless something else was opened by then.
   const replyFocus = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(replyFocus.current), []);
   const openTask = useCallback((t: BoardTask, sessionId?: string, ask?: string) => {
     window.clearTimeout(replyFocus.current);
-    // The task's journal and chat load from its own space.
+    // The task's journal and chat load from its own space. A space with no desk gets none from this: only its data shows.
     const space = spaces.find((s) => s.id === t.spaceId);
-    if (space && paneSpaceKey(space) !== getActiveSpaceId()) switchSpace(space);
+    if (space && paneSpaceKey(space) !== getActiveSpaceId()) showSpace(paneSpaceKey(space));
     setOpen({ taskId: t.id, ...(sessionId ? { sessionId } : {}), ...(ask ? { ask } : {}) });
   }, [spaces]);
 
-  // ⌘K or the tasks card asked for a task's panel: open it once the board has it.
+  /** An Inbox item opens its task on the item's session and ask. */
+  const openItem = useCallback((item: InboxItem, focus = true) => {
+    const t = item.taskId ? byId.get(item.taskId) : undefined;
+    if (!t) return;
+    openTask(t, item.sessionId, askKey(item));
+    // A question is answered in the chat, so a click puts the cursor there; opening by itself does not (shortcuts
+    // would type into it). Not on a phone, where the keyboard would cover it.
+    if (focus && item.kind === 'question' && !item.until && !compact) replyFocus.current = window.setTimeout(focusReply, REPLY_FOCUS_MS);
+  }, [byId, openTask, compact]);
+
+  // The Inbox's list: the items of the space picked in the filter shared with Tasks, newest first.
+  const inboxSpace = board ? resolveFilter(rawFilter, board.spaces).spaceId : null;
+  const rows = useMemo(() => (board ? inboxRows(board.inbox, inboxSpace) : []), [board, inboxSpace]);
   const panelRequest = useTaskPanelRequest();
+  // A pick of the Inbox (sidebar, ⌘., G then I, ⌘K) opens the newest item of the list, or leaves the middle empty
+  // when there is none; coming back from a desk is no pick and keeps what was open. Picking another space opens its
+  // newest item, unless the open one is in it. Where list and task don't fit side by side, nothing opens by itself.
+  const seenSpace = useRef(rawFilter.spaceId);
+  useEffect(() => {
+    if (view !== 'inbox' || !board) return;
+    const picked = getTaskBoardPage().inboxPick !== picks;
+    const spaceMoved = rawFilter.spaceId !== seenSpace.current;
+    seenSpace.current = rawFilter.spaceId;
+    if (!picked && !spaceMoved) return;
+    if (picked) setInboxPick(picks);
+    // A task asked for with ⌘K opens instead.
+    if (panelRequest) return;
+    if (compact || !sideBySide) { if (picked) setOpen(null); return; }
+    const first = firstOpenable(rows, (id) => byId.has(id));
+    if (!picked) {
+      const current = openItemIn(getTaskBoardPage(), 'inbox');
+      if ((current?.taskId && rows.some((r) => r.taskId === current.taskId)) || !first) return;
+    }
+    if (first) openItem(first, false);
+    else setOpen(null);
+  }, [view, board, picks, rawFilter.spaceId, rows, byId, openItem, compact, sideBySide, panelRequest]);
+
+  // What was open in the Inbox, by a click or by itself, is seen: its stripe goes. Items that left are forgotten.
+  const seen = useInboxSeen();
+  const openAsk = open?.ask ?? null;
+  useEffect(() => {
+    if (view !== 'inbox' || !openTaskId) return;
+    const shown = rows.filter((r) => isCurrent(r, openTaskId, openAsk));
+    if (shown.length) markInboxSeen(shown.map(seenKey));
+  }, [view, rows, openTaskId, openAsk]);
+  useEffect(() => {
+    if (board) keepInboxSeen(new Set([...board.inbox, ...board.snoozed].map(seenKey)));
+  }, [board]);
+
+  // ⌘K or the tasks card asked for a task's panel: open it once the board has it.
   useEffect(() => {
     if (!panelRequest || !board) return;
     const extra = taskPanelRequestTask();
@@ -254,7 +306,7 @@ export function TaskBoard({ projects, projectActions, renderView }: { projects?:
 
   // Parking puts the snooze on the task's wait in the brain, so it holds on every device and for every member.
   const park = useCallback(async (item: InboxItem, until: string) => {
-    const said = until === 'open' ? 'Parked with no date: bring it back from the Inbox\'s Parked fold.' : until === 'now' ? 'Brought back.' : `Parked until ${when(until, Date.now())}.`;
+    const said = until === 'open' ? 'Parked with no date: find it under Tasks › Parked.' : until === 'now' ? 'Brought back.' : `Parked until ${when(until, Date.now())}.`;
     await answered(await snooze(item, until), said);
   }, [answered]);
 
@@ -309,7 +361,6 @@ export function TaskBoard({ projects, projectActions, renderView }: { projects?:
 
   // Working now: this cockpit's working sessions (live turn state) and other members' runs from the board.
   const working = useMemo(() => (board ? workingNow(sessions ?? [], turns, board, spaces) : []), [board, sessions, turns, spaces]);
-  const upcoming = useMemo(() => (board ? nextRuns(board) : []), [board]);
 
   /** A working row opens as an Inbox item does: with its task when the task lists the session, else the session on its own. */
   const openWorking = useCallback((row: WorkingRow) => {
@@ -346,38 +397,32 @@ export function TaskBoard({ projects, projectActions, renderView }: { projects?:
     );
   }
 
-  const openItem = (item: InboxItem) => {
-    const t = item.taskId ? byId.get(item.taskId) : undefined;
-    if (!t) return;
-    openTask(t, item.sessionId, askKey(item));
-    // A question is answered in the chat, so the cursor is there. Not on a phone, where the keyboard would cover it.
-    if (item.kind === 'question' && !item.until && !compact) replyFocus.current = window.setTimeout(focusReply, REPLY_FOCUS_MS);
-  };
   const confirmKeep = async (kept: Keep) => {
     if (!keeping) return;
     setKeepQueue((q) => q.slice(1));
     await oneAtATime(keeping.task.id, async () => answered(await keeping.close(kept), keeping.done));
   };
-  const split = view === 'inbox' && Boolean(task || sessionOnly);
-  // A view drawn in place of Now and Plan lays out the open task itself.
-  const ownView = Boolean(renderView) && view !== 'inbox';
   const unread: UnreadProps = {
     sessions: unreadSessions,
-    spaces,
     open: unreadFoldOpen(unreadPicked, board.inbox.length),
     onToggle: () => setFold('unread', !unreadFoldOpen(unreadPicked, board.inbox.length)),
     onOpen: openUnread,
     onMarkAllRead: markAllRead,
   };
   const currentWorking = working.find((r) => (r.sessionId ? r.sessionId === (open?.sessionId ?? sessionOnly) : r.task?.id === task?.id))?.key ?? null;
-  const workingFold = (
-    <WorkingFold open={page.folds.working} onToggle={() => setFold('working', !page.folds.working)} rows={working} next={upcoming} now={now} current={split ? currentWorking : null} onOpen={openWorking} onOpenTask={(t) => openTask(t)} onShowNow={() => setTaskView('now')} />
-  );
+  const deskActions = {
+    nameOf: (id: string) => desks.find((d) => d.panes.some((p) => p.sessionId === id))?.name ?? null,
+    open: (session: AllSession) => {
+      const desk = getActiveDesk();
+      const pane = addPaneToDesk(desk.id, { sessionId: session.id, projectId: session.__projectId ?? null, paneView: 'chat' });
+      say(`The chat is on desk ${desk.name} too.`, { label: 'Undo', run: () => removePane(pane) });
+    },
+    back: (id: string) => { for (const d of desks) for (const p of d.panes) if (p.sessionId === id) removePane(p.id); say('The chat is back next to the task.'); },
+  };
   const panel = task ? (
     <TaskPanel
       key={task.id}
       task={task}
-      frame={ownView ? 'v2' : undefined}
       board={board}
       now={now}
       sessions={sessions ?? []}
@@ -393,15 +438,7 @@ export function TaskBoard({ projects, projectActions, renderView }: { projects?:
       onTell={tellAgent}
       onTake={async (t) => { await atOnce(await takeTask(t), 'It is yours now.'); }}
       onAddStep={async (t, title, opId) => atOnce(await addStep(t, title, opId), `Step added: ${title}`, false)}
-      desk={{
-        nameOf: (id) => desks.find((d) => d.panes.some((p) => p.sessionId === id))?.name ?? null,
-        open: (session) => {
-          const desk = getActiveDesk();
-          const pane = addPaneToDesk(desk.id, { sessionId: session.id, projectId: session.__projectId ?? null, paneView: 'chat' });
-          say(`The chat is on desk ${desk.name} too.`, { label: 'Undo', run: () => removePane(pane) });
-        },
-        back: (id) => { for (const d of desks) for (const p of d.panes) if (p.sessionId === id) removePane(p.id); say('The chat is back next to the task.'); },
-      }}
+      desk={deskActions}
       onCloseDone={(t) => void oneAtATime(t.id, () => closeDone(t))}
       onEndSchedule={(t) => void oneAtATime(t.id, () => endTaskSchedule(t))}
       onSchedule={scheduleAct}
@@ -411,7 +448,7 @@ export function TaskBoard({ projects, projectActions, renderView }: { projects?:
       onClose={closePanel}
     />
   ) : sessionOnly ? (
-    <SessionPanel key={sessionOnly} session={sessions?.find((s) => s.id === sessionOnly)} board={board} spaces={spaces} onClose={closePanel} />
+    <SessionPanel key={sessionOnly} session={sessions?.find((s) => s.id === sessionOnly)} board={board} spaces={spaces} desk={deskActions} onClose={closePanel} />
   ) : null;
   const dialogTask = dialog ? byId.get(dialog.taskId) : undefined;
   const spaceAgents = (t: BoardTask) => {
@@ -419,38 +456,8 @@ export function TaskBoard({ projects, projectActions, renderView }: { projects?:
     return t.delegate && agents.includes(t.delegate) ? [t.delegate, ...agents.filter((a) => a !== t.delegate)] : agents;
   };
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-background">
-      {ownView && renderView ? renderView({ board, now, openTask: (t) => openTask(t), movedId: board.events[0]?.taskId ?? null, openId: task?.id ?? null, panel, closeTask: closePanel }) : (<>
-      {/* An open task in the Inbox fills the height, with the same gap below as above; the list beside it scrolls on its own.
-          Wide: the shell's gap on every side and between the columns, as around the sidebar and between desk panes. */}
-      <div className={cn('flex w-full flex-col gap-4', compact ? 'px-4 pt-3' : 'px-(--gap-shell) pt-(--gap-shell)', split ? (compact ? 'min-h-0 flex-1 pb-3' : 'min-h-0 flex-1 pb-(--gap-shell)') : 'pb-10')}>
-        {compact && <ControlBar board={board} unread={unreadSessions.length} view={open && !split ? null : view} onView={setTaskView} />}
-        {split ? (
-          <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-1 gap-4 lg:grid-cols-(--grid-inbox-split) lg:gap-(--gap-shell)">
-            <div className="hidden min-h-0 min-w-0 overflow-y-auto lg:block">
-              <InboxView board={board} now={now} compact currentTaskId={task?.id ?? null} unread={unread} working={workingFold} onOpen={openItem} onOpenTask={(t) => openTask(t)} />
-            </div>
-            <section aria-labelledby={TASK_TITLE_ID} className="flex min-h-(--size-split-panel-min) min-w-0 flex-col gap-2.5">
-              {panel}
-            </section>
-          </div>
-        ) : view === 'inbox' ? (
-          <div className="flex min-w-0 flex-col gap-4">
-            {/* Wide: the list's last fold. Narrow: a strip of cards above it, gone while nothing works. */}
-            <div className="min-w-0 lg:hidden"><WorkingStrip rows={working} now={now} onOpen={openWorking} /></div>
-            <InboxView board={board} now={now} compact={false} currentTaskId={null} unread={unread} working={workingFold} onOpen={openItem} onOpenTask={(t) => openTask(t)} />
-          </div>
-        ) : view === 'now' ? (
-          <NowBoard board={board} now={now} onOpen={(t) => openTask(t)} movedId={board.events[0]?.taskId ?? null} />
-        ) : (
-          <PlanView board={board} now={now} onOpen={(t) => openTask(t)} onCloseTask={(t) => void drop(t)} onEndSchedule={(t) => void endTaskSchedule(t)} projects={projects} projectActions={projectActions} />
-        )}
-      </div>
-      </>)}
-
-      <Sheet open={Boolean(panel && !split && !ownView)} onClose={closePanel} labelledBy={TASK_TITLE_ID}>{!split && !ownView && panel}</Sheet>
-
+  const dialogs = (
+    <>
       {dialog && dialogTask && (
         <HandOverDialog
           task={dialogTask}
@@ -465,6 +472,74 @@ export function TaskBoard({ projects, projectActions, renderView }: { projects?:
       )}
       {keeping && <KeepDialog key={keeping.task.id} task={keeping.task} onClose={() => setKeepQueue((q) => q.slice(1))} onConfirm={(kept) => void confirmKeep(kept)} />}
       <Toast message={toast} onDone={(id) => setToast((t) => (t?.id === id ? null : t))} />
+    </>
+  );
+
+  if (view !== 'inbox') {
+    const tabView = view === 'routines'
+      ? <RoutinesView board={board} now={now} onOpen={(t) => openTask(t)} />
+      : <NowBoard board={board} now={now} tab={view} compact={compact} onOpen={(t) => openTask(t)} movedId={board.events[0]?.taskId ?? null} />;
+    return (
+      <div className="flex min-h-0 flex-1 flex-col bg-background">
+        {compact ? (
+          // A phone: the board's own tabs, the filters wrapping under them, board only; a task slides in over it.
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            <div className="flex flex-col gap-3 px-4 pt-3 pb-10">
+              <ControlBar board={board} unread={unreadSessions.length} view={open ? null : view} onView={setTaskView} />
+              <TasksFilters tab={view} compact />
+              {tabView}
+            </div>
+          </div>
+        ) : windowOpen ? (
+          <div className="flex min-h-0 flex-1">
+            <TaskWindowList board={board} now={now} tab={view} current={task} onOpen={(t) => openTask(t)} onBack={closePanel} />
+            <section aria-labelledby={TASK_TITLE_ID} className="flex min-h-0 min-w-0 flex-1 flex-col">{panel}</section>
+          </div>
+        ) : tabView}
+        <Sheet open={compact && Boolean(panel)} onClose={closePanel} labelledBy={TASK_TITLE_ID}>{compact && panel}</Sheet>
+        <DonePanel board={board} now={now} tab={view} onOpen={(t) => openTask(t)} />
+        {dialogs}
+      </div>
+    );
+  }
+
+  const list = (
+    <InboxView
+      board={board}
+      rows={rows}
+      spaceId={inboxSpace}
+      onSpace={(spaceId) => setTaskFilter({ spaceId })}
+      now={now}
+      compact={compact}
+      openTaskId={task?.id ?? null}
+      openAsk={open?.ask ?? null}
+      openSessionId={panel ? (open?.sessionId ?? null) : null}
+      seen={seen}
+      unread={unread}
+      running={{ rows: working, open: page.folds.working, current: panel ? currentWorking : null, onToggle: () => setFold('working', !page.folds.working), onOpen: openWorking }}
+      onOpen={(item) => openItem(item)}
+    />
+  );
+  // The Inbox is the window list · task · chat, flat like the Tasks window; × leaves the middle empty. On a phone the
+  // list fills the screen and a tapped item opens over it full screen, × back to the list.
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-background">
+      {compact ? (
+        panel ? <section aria-labelledby={TASK_TITLE_ID} className="flex min-h-0 min-w-0 flex-1 flex-col">{panel}</section> : (
+          <div className="flex min-h-0 flex-1 flex-col gap-3 pt-3">
+            <div className="px-4"><ControlBar board={board} unread={unreadSessions.length} view={view} onView={setTaskView} /></div>
+            {list}
+          </div>
+        )
+      ) : (
+        <div className="flex min-h-0 flex-1">
+          {list}
+          {panel
+            ? <section aria-labelledby={TASK_TITLE_ID} className="flex min-h-0 min-w-0 flex-1 flex-col">{panel}</section>
+            : <div role="region" aria-label="Nothing open" className="min-w-0 flex-1 bg-card" />}
+        </div>
+      )}
+      {dialogs}
     </div>
   );
 }

@@ -1,153 +1,149 @@
-// Inbox: only what is the viewer's turn — questions, results to review, steps that are theirs to take
-// ("Your move") and agents that stopped. An item clears itself when its session is answered, the result
-// reviewed, the step marked done or the task closed. A row has no buttons: it opens its task, whose panel has them. Under an item, the task's wake-up: the owner's move
-// and the agent's check-back stand side by side.
-import type { ReactNode } from 'react';
-import { Clock } from 'lucide-react';
-
+// The Inbox's list column (decisions 5b787b23, 94981205, redesign-slice-3-inplace-build-choices): a one-row header
+// with "Inbox" and the space filter shared with Tasks (all spaces by default), then only what is the viewer's turn —
+// questions, results to review, steps that are theirs to take ("Your move"), agents that stopped and stalled steps —
+// one row per item, newest first, no day headings. A row (decision inbox-row-layout): the task's name and the ask, each
+// on up to two lines, then a small line with the kind chip, the mission in the middle and the date. A stripe in
+// ink on the left edge marks an item that was never open (useInboxSeenStore). Unread answers fold at the end of the list, Running is pinned
+// under it. A row has no buttons: it opens its task next to the list, whose panel has them. An item clears itself
+// when its session is answered, the result reviewed, the step marked done or the task closed. On a phone the
+// column fills the width.
 import type { AllSession } from '@/components/sidebar/allSessions';
 import { projectNameOf } from '@/lib/open-task';
-import { askDueLabel, type Board, type BoardTask, checkBackText, fyi, type InboxItem, originName, readable, taskName, when } from '@/lib/task-board';
-import { dayNumber, formatInZone, userTimeZone } from '@/lib/time-zone';
+import { askKey, type Board, type InboxItem, readable, when } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
-import { Chip, FOCUS, LABEL } from '@/shared/view/ui';
-import type { SpaceInfo } from '@/stores/useSpaceStore';
-import { setFold, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
+import type { WorkingRow } from '@/lib/working-now';
+import { FOCUS } from '@/shared/view/ui';
 
-import { Fold, FromOrigin, Who } from './parts';
+import { SpaceFilter } from './FilterBar';
+import { Mission } from './parts';
 import { UnreadFold } from './UnreadFold';
+import { Running } from './WorkingNow';
 
 /** The Unread fold's sessions and what the page does with them. */
 export interface UnreadProps {
   sessions: AllSession[];
-  spaces: SpaceInfo[];
   open: boolean;
   onToggle: () => void;
   onOpen: (session: AllSession) => void;
   onMarkAllRead: () => void;
 }
 
-/** A wait's time that can be read; a wait may carry none, or a text that is no date. */
-const isDated = (iso: string) => Number.isFinite(Date.parse(iso));
+/** Running's rows and what the page does with them. */
+export interface RunningProps {
+  rows: WorkingRow[];
+  open: boolean;
+  /** The row that is open next to the list. */
+  current: string | null;
+  onToggle: () => void;
+  onOpen: (row: WorkingRow) => void;
+}
 
-/** The items as the list shows them: the host's order, those without a readable time last, so that heading appears once. */
-const datedFirst = (items: InboxItem[]) => [...items.filter((i) => isDated(i.since)), ...items.filter((i) => !isDated(i.since))];
+/** The kind chip's colour: orange for the viewer's move, plain for a review, red for an agent that stopped. */
+export type KindTone = 'you' | 'review' | 'stopped';
 
-/** A row of the FYI and Parked folds: it opens its task. */
-const FOLD_ROW = 'border-t border-border px-3 py-2 text-ui text-muted-foreground hover:bg-muted';
-const FOLD_BUTTON = cn('flex w-full items-baseline gap-2.5 text-left', FOCUS);
-
-/** A row's key: two waits of one task without a time share the item's key. */
-const rowKey = (item: InboxItem) => `${item.key}:${item.waitId ?? ''}`;
-
-/** The day heading an item goes under: Today, Yesterday, else the date, on the user's calendar; No date without a readable time. */
-export const dayOf = (iso: string, now: number) => {
-  if (!isDated(iso)) return 'No date';
-  const zone = userTimeZone();
-  const days = dayNumber(now, zone) - dayNumber(Date.parse(iso), zone);
-  return days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : formatInZone(iso, { weekday: 'long', day: 'numeric', month: 'short' }, zone);
-};
-
-const KIND: Record<InboxItem['kind'], { label: string; hue: 'you' | 'review' | 'stopped' }> = {
-  question: { label: 'question', hue: 'you' },
-  do: { label: 'Your move', hue: 'you' },
-  review: { label: 'review', hue: 'review' },
-  stopped: { label: 'stopped', hue: 'stopped' },
-  stalled: { label: 'step stalled', hue: 'stopped' },
+const KIND: Record<InboxItem['kind'], { word: string; tone: KindTone }> = {
+  question: { word: 'question', tone: 'you' },
+  do: { word: 'Your move', tone: 'you' },
+  review: { word: 'review', tone: 'review' },
+  stopped: { word: 'stopped', tone: 'stopped' },
+  stalled: { word: 'step stalled', tone: 'stopped' },
 };
 /** A kind this build does not know (a newer host) reads as a question: it is the viewer's turn either way. */
-const kindOf = (item: InboxItem) => KIND[item.kind] ?? KIND.question;
+export const kindOf = (item: InboxItem) => KIND[item.kind] ?? KIND.question;
 
-export function InboxView({ board, now, compact, currentTaskId, unread, working, onOpen, onOpenTask }: {
+/** The kind chip: a light wash of the kind's colour behind its word. */
+const CHIP: Record<KindTone, string> = { you: 'bg-status-you/12 text-you-ink', review: 'bg-muted text-foreground', stopped: 'bg-status-stopped/12 text-stopped-ink' };
+
+/** The items of one space, or of all (null), in the host's order (newest first). */
+export const inboxRows = (inbox: InboxItem[], spaceId: string | null): InboxItem[] =>
+  spaceId ? inbox.filter((i) => i.space === spaceId) : inbox;
+
+/** The first row that opens: its task is on the board. Null when none does. */
+export const firstOpenable = (rows: InboxItem[], hasTask: (taskId: string) => boolean): InboxItem | null =>
+  rows.find((i) => !!i.taskId && hasTask(i.taskId)) ?? null;
+
+/** The row is the one open: by its ask, so two waits of one task do not both light up; by its task when no ask was given. */
+export const isCurrent = (item: InboxItem, openTaskId: string | null, openAsk: string | null) =>
+  !!openTaskId && item.taskId === openTaskId && (openAsk ? askKey(item) === openAsk : true);
+
+/** What marks an item as seen: its ask in its space, at its time, so a new ask on the same task is new again. */
+export const seenKey = (item: InboxItem) => `${item.space}/${askKey(item)}@${item.since}`;
+
+/** A row's key: two waits of one task without a time share the item's key. */
+export const rowKey = (item: InboxItem) => `${item.key}:${item.waitId ?? ''}`;
+
+/** The ask on one line, without the "Review:" the host puts before a result to review. */
+export const askLine = (item: InboxItem) => item.text.replace(/^Review:\s*/, '');
+
+export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTaskId, openAsk, openSessionId, seen, unread, running, onOpen }: {
   board: Board;
+  /** The items of the picked space, newest first (inboxRows). */
+  rows: InboxItem[];
+  spaceId: string | null;
+  onSpace: (spaceId: string | null) => void;
   now: number;
-  /** The list sits next to an open task (split): a row's text is cut after two lines. */
+  /** A phone: the column fills the width. */
   compact: boolean;
-  currentTaskId: string | null;
+  openTaskId: string | null;
+  openAsk: string | null;
+  /** The session open on its own (an unread answer without its task). */
+  openSessionId: string | null;
+  /** The items that were open once (seenKey): the others carry the stripe. */
+  seen: ReadonlySet<string>;
   unread: UnreadProps;
-  /** The last fold of the list: the agents working now. */
-  working?: ReactNode;
+  running: RunningProps;
   onOpen: (item: InboxItem) => void;
-  onOpenTask: (task: BoardTask) => void;
 }) {
-  // Kept outside the page: leaving for a desk and coming back finds the folds as they were.
-  const { fyi: showFyi, snoozed: showSnoozed } = useTaskBoardPage().folds;
-  const byId = new Map(board.tasks.map((t) => [t.id, t]));
-  const results = fyi(board.tasks);
-  let day: string | null = null;
-
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <div className="flex flex-col overflow-hidden rounded-xl border border-border bg-card">
-        {board.inbox.length === 0 && (
-          <div className="m-3 rounded-xl border border-dashed border-border p-3 text-ui text-muted-foreground">
-            <b className="block text-heading font-semibold text-foreground">Nothing needs you</b>
+    <nav aria-label="Inbox list" className={cn('flex min-h-0 shrink-0 flex-col bg-card', compact ? 'w-full flex-1' : 'w-(--container-window-list) border-r border-border')}>
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-2 pl-3">
+        <h1 className="m-0 text-body font-semibold">Inbox</h1>
+        <span className="flex-1" />
+        <SpaceFilter spaceId={spaceId} spaces={board.spaces} onChange={onSpace} />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {rows.length === 0 && (
+          <div className="px-3 py-4 text-ui text-muted-foreground">
+            <b className="block text-body font-semibold text-foreground">Nothing needs you</b>
             {unread.sessions.length > 0
               ? `${unread.sessions.length} session${unread.sessions.length === 1 ? '' : 's'} answered since you last looked.`
               : 'New questions and results land here.'}
           </div>
         )}
-        {datedFirst(board.inbox).map((item) => {
-          const head = dayOf(item.since, now);
-          const showHead = head !== day;
-          day = head;
-          const task = item.taskId ? byId.get(item.taskId) : undefined;
-          return (
-            <div key={rowKey(item)}>
-              {showHead && <div className={cn(LABEL, 'bg-muted px-3 py-2')}>{head}</div>}
-              <Item item={item} task={task} project={task ? projectNameOf(board, task) : ''} from={task ? originName(task, board) : null} viewer={board.viewer} now={now} compact={compact} current={!!item.taskId && item.taskId === currentTaskId} onOpen={onOpen} />
-            </div>
-          );
-        })}
-        <Fold label={`FYI · ${results.length} result${results.length === 1 ? '' : 's'}, nothing to do`} open={showFyi} onToggle={() => setFold('fyi', !showFyi)} />
-        {showFyi && results.map((t) => (
-          <div key={t.id} className={FOLD_ROW}><button type="button" onClick={() => onOpenTask(t)} className={FOLD_BUTTON}>
-            <time className="w-16 shrink-0 tabular-nums text-caption">{when(t.updatedAt, now)}</time>
-            <span><b className="font-medium text-foreground">{taskName(t)}</b> · done by {t.delegate}</span>
-          </button></div>
-        ))}
-        {board.snoozed.length > 0 && <Fold label={`Parked · ${board.snoozed.length}`} open={showSnoozed} onToggle={() => setFold('snoozed', !showSnoozed)} />}
-        {showSnoozed && board.snoozed.map((item) => (
-          <div key={rowKey(item)} className={FOLD_ROW}><button type="button" onClick={() => onOpen(item)} className={FOLD_BUTTON}>
-            <span className="w-24 shrink-0 tabular-nums text-caption">{item.until === 'open' ? 'no date' : `back ${when(item.until, now)}`}</span>
-            <b className="min-w-0 flex-1 font-medium text-foreground">{readable(item.title)}</b>
-          </button></div>
-        ))}
-        <UnreadFold sessions={unread.sessions} board={board} spaces={unread.spaces} now={now} open={unread.open} compact={compact} onToggle={unread.onToggle} onOpen={unread.onOpen} onMarkAllRead={unread.onMarkAllRead} />
-        {working}
+        {rows.map((item) => <Row key={rowKey(item)} item={item} mission={missionOf(board, item)} now={now} current={isCurrent(item, openTaskId, openAsk)} fresh={!seen.has(seenKey(item))} onOpen={onOpen} />)}
+        <UnreadFold {...unread} now={now} openSessionId={openSessionId} />
       </div>
-    </div>
+      <Running {...running} now={now} />
+    </nav>
   );
 }
 
-function Item({ item, task, project, from, viewer, now, compact, current, onOpen }: {
-  item: InboxItem; task: BoardTask | undefined; project: string; from: string | null; viewer: string; now: number; compact: boolean; current: boolean;
-  onOpen: (item: InboxItem) => void;
-}) {
+/** The mission an item's task belongs to, else its space, as the task's panel names it. */
+const missionOf = (board: Board, item: InboxItem): string => {
+  const task = item.taskId ? board.tasks.find((t) => t.id === item.taskId && t.spaceId === item.space) : undefined;
+  return task ? projectNameOf(board, task) || task.spaceName : '';
+};
+
+/**
+ * One waiting item (decision inbox-row-layout): the task's name on top, then the ask, each on up to two lines over the
+ * row's full width; at the bottom a small line with the kind as a chip on the left, the mission in the middle and the date
+ * and time on the right (never "yesterday" or a weekday). No agent.
+ */
+function Row({ item, mission, now, current, fresh, onOpen }: { item: InboxItem; mission: string; now: number; current: boolean; fresh: boolean; onOpen: (item: InboxItem) => void }) {
   const kind = kindOf(item);
-  const due = item.due ? askDueLabel(item.due, now) : null;
+  const ask = askLine(item);
+  const at = when(item.since, now);
   return (
-    <div className={cn('grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 border-t border-border px-3 py-3 hover:bg-muted', current && 'border-l-2 border-l-mark bg-mark/10')}>
-      <span aria-hidden className="mt-1.5 size-2 rounded-full bg-mark" />
-      <button type="button" onClick={() => onOpen(item)} className={cn('flex min-w-0 flex-col gap-1 text-left', FOCUS)}>
-        <span className="text-heading font-semibold">{readable(item.title)}</span>
-        <span className={cn('text-body text-muted-foreground', compact && 'line-clamp-2')}>{item.text}</span>
-        {item.news && <span className={"line-clamp-3 text-ui font-medium break-words text-you-ink"}>A step has news since then · {readable(item.news.name)}: "{item.news.text}"</span>}
-        <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-ui text-muted-foreground">
-          <Chip hue={kind.hue}>{kind.label}</Chip>
-          {project && <Chip>{project}</Chip>}
-          {from && <FromOrigin name={from} />}
-          {due && <Chip hue={due.overdue ? 'stopped' : 'mark'}>{due.text}</Chip>}
-          {task ? <Who task={task} viewer={viewer} /> : <span>no task</span>}
-          <time className="tabular-nums text-caption">{when(item.since, now)}</time>
-        </span>
-        {item.checkBack && (
-          <span className="flex items-center gap-1.5 text-caption text-muted-foreground">
-            <Clock aria-hidden className="size-3.5 shrink-0" />
-            <span className="tabular-nums">{checkBackText(item.checkBack, viewer, now)}</span>
-          </span>
-        )}
-      </button>
-    </div>
+    <button type="button" aria-current={current || undefined} data-new={fresh || undefined} onClick={() => onOpen(item)}
+      className={cn('flex w-full flex-col gap-0.5 border-b border-border px-3 py-2 text-left hover:bg-muted/60 aria-[current=true]:bg-muted', fresh && 'shadow-inbox-new', FOCUS)}>
+      {fresh && <span className="sr-only">New: </span>}
+      <span className="line-clamp-2 text-body font-medium leading-5 break-words">{readable(item.title)}</span>
+      {ask && <span className="line-clamp-2 text-ui text-muted-foreground">{ask}</span>}
+      <span className="mt-0.5 grid grid-cols-(--grid-inbox-meta) items-center gap-2 text-caption text-muted-foreground">
+        <span className={cn('inline-flex h-4 items-center justify-self-start rounded-full px-1.5 font-semibold', CHIP[kind.tone])}>{kind.word}</span>
+        {mission ? <Mission name={mission} className="min-w-0 justify-self-center" /> : <span />}
+        {at ? <time className="justify-self-end whitespace-nowrap tabular-nums">{at}</time> : <span />}
+      </span>
+    </button>
   );
 }

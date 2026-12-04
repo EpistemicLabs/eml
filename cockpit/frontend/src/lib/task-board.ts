@@ -4,7 +4,7 @@
 import { useEffect } from 'react';
 import { keepPreviousData, type QueryClient, type QueryKey, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { runLabel, type RunOutcome, type RunTone } from '@/lib/job-run-label';
-import { DAY_MS } from '@/lib/time';
+import { age, DAY_MS } from '@/lib/time';
 import { clock, dayNumber, formatInZone, userTimeZone, wallClock, zonedTime } from '@/lib/time-zone';
 import { LEFT_OUT_NOTE, NO_ROOM_NOTE, WAITS_FOR_SESSION_NOTE, placeShort, placeText, type LinePlace } from '@/lib/waiting-line';
 import type { Hue } from '@/shared/view/ui/hue';
@@ -786,26 +786,10 @@ const PLACE_META: Record<Place, { name: string; rule: string; hue: Hue }> = {
   not_started: { name: 'Not started', rule: 'Planned. Nobody started it yet.', hue: 'waiting' },
 };
 export const COLUMN_META: Record<ColumnKey, { name: string; rule: string; hue: Hue }> = { ...TURN_META, ...PLACE_META };
-const COLUMN_ORDER: readonly ColumnKey[] = ['needs_you', 'review', 'agent_working', 'agent_scheduled', 'waiting_on_others', 'nobody', 'not_started', 'parked', 'done'];
 /** The column a task is in; null: none (it has no turn). */
 export const columnOf = (task: Pick<BoardTask, 'turn' | 'place'>): ColumnKey | null => task.place ?? task.turn;
 /** Whose turn it is, in words, as the panel, the trees and Plan say it. */
 export const stateName = (task: Pick<BoardTask, 'turn' | 'place' | 'status'>): string => { const key = columnOf(task); return key ? COLUMN_META[key].name : task.status; };
-
-export const GROUP_META: Record<TurnGroup, { name: string; hue: Hue }> = {
-  asked: { name: 'Asked you', hue: 'you' },
-  own: { name: 'Your own tasks', hue: 'mark' },
-  parent: { name: 'Waits for its parent', hue: 'stopped' },
-  nobody: { name: 'Nobody on it', hue: 'stopped' },
-  steps: { name: 'Waiting on its steps', hue: 'scheduled' },
-  failed: { name: 'Agent stopped', hue: 'stopped' },
-  mission: { name: 'Missions: until the goal is reached', hue: 'scheduled' },
-  routine: { name: 'Routines', hue: 'scheduled' },
-  at_time: { name: 'Starts later', hue: 'scheduled' },
-  runner: { name: 'Next in line for the runner', hue: 'scheduled' },
-  blocked: { name: 'Waits before it starts', hue: 'waiting' },
-  stale: { name: 'Stale: no activity for over an hour', hue: 'stopped' },
-};
 
 /** The hue of a task: its turn's, except a stopped or stuck one is red. */
 export function hueOf(task: Pick<BoardTask, 'turn' | 'group' | 'status'> & { place?: Place }): Hue {
@@ -850,55 +834,49 @@ export function readable(title: string): string {
 // ---- times ----
 
 /**
- * A moment as a person says it: "10:27" today, "yesterday 22:09" or "tomorrow 09:00", the weekday within a week,
- * else day and month. In the user's time zone (lib/time-zone.ts), whatever zone the browser runs in.
+ * A point in time (decision ui-time-formats): "10:27" today, any other day its date and time, "4 Dec 09:00", with
+ * the year only when it is not this one ("4 Jan 2027 09:00"). Never "tomorrow", "yesterday" or a weekday. In the
+ * user's time zone (lib/time-zone.ts), whatever zone the browser runs in.
  */
 export function when(iso: string | null | undefined, now: number, zone: string = userTimeZone()): string {
   if (!iso) return '';
   const at = Date.parse(iso);
   if (!Number.isFinite(at)) return '';
   const hhmm = clock(at, zone);
-  const days = dayNumber(at, zone) - dayNumber(now, zone);
-  if (days === 0) return hhmm;
-  if (days === 1) return `tomorrow ${hhmm}`;
-  if (days === -1) return `yesterday ${hhmm}`;
-  if (Math.abs(days) <= 6) return `${formatInZone(at, { weekday: 'short' }, zone)} ${hhmm}`;
-  return `${formatInZone(at, { day: 'numeric', month: 'short' }, zone)} ${hhmm}`;
+  // Today is its time; any other day, past or ahead, its date with the month cut short, never "tomorrow" or a
+  // weekday (Dominik 2026-12-03); the year only when it is not this one.
+  if (dayNumber(at, zone) === dayNumber(now, zone)) return hhmm;
+  const year = (t: number) => formatInZone(t, { year: 'numeric' }, zone);
+  return `${formatInZone(at, { day: 'numeric', month: 'short', ...(year(at) === year(now) ? {} : { year: 'numeric' }) }, zone)} ${hhmm}`;
 }
 
-/** A moment with its day, for a menu whose entries name the day themselves: "Tue 1 Dec, 09:00". */
-export const dayTime = (iso: string, zone: string = userTimeZone()): string =>
-  `${formatInZone(Date.parse(iso), { weekday: 'short', day: 'numeric', month: 'short' }, zone).replace(',', '')}, ${clock(Date.parse(iso), zone)}`;
-
-/** A due date (a calendar day, no zone of its own): "today", "tomorrow", "in 3 days", "3 days late", or the date. Today is the user's. */
-export function dueLabel(due: string, now: number, zone: string = userTimeZone()): string {
-  const date = Date.parse(`${due.slice(0, 10)}T00:00:00Z`);
-  const days = Math.round(date / DAY_MS) - dayNumber(now, zone);
-  if (days === 0) return 'today';
-  if (days === 1) return 'tomorrow';
-  if (days > 1 && days <= 6) return `in ${days} days`;
-  if (days < 0) return `${-days} day${days === -1 ? '' : 's'} late`;
-  return formatInZone(date, { day: 'numeric', month: 'short' }, 'UTC');
-}
+/** A choice in a menu (decision ui-time-formats): the date and time, "4 Dec 09:00", never "Tomorrow" or a weekday. */
+export const dayTime = (iso: string, zone: string = userTimeZone(), now: number = Date.now()): string => {
+  const at = Date.parse(iso);
+  const year = (t: number) => formatInZone(t, { year: 'numeric' }, zone);
+  return `${formatInZone(at, { day: 'numeric', month: 'short', ...(year(at) === year(now) ? {} : { year: 'numeric' }) }, zone)} ${clock(at, zone)}`;
+};
 
 /**
- * When a step the owner takes is due, for its Inbox item: "due today", "overdue", "due tomorrow", else "due" and the
- * date (a date has no zone of its own; today is the user's). An instant says its time too: "due today 17:00".
+ * A due date (decision ui-time-formats): always with the word, "due 4 Dec" ("due 4 Jan 2027" in another year), never
+ * "today", "tomorrow" or "in 3 days"; `overdue` (shown red) once its day is over. A calendar day has no zone of its
+ * own; today is the user's. A due instant reads as a point in time: "due 17:00" today, "due 23 Nov 09:00".
  */
-export function askDueLabel(due: string, now: number, zone: string = userTimeZone()): { text: string; overdue: boolean } {
+export function dueLabel(due: string, now: number, zone: string = userTimeZone()): { text: string; overdue: boolean } {
   if (/^\d{4}-\d{2}-\d{2}$/.test(due)) {
-    const days = Math.round(Date.parse(`${due}T00:00:00Z`) / DAY_MS) - dayNumber(now, zone);
-    if (days < 0) return { text: 'overdue', overdue: true };
-    if (days === 0) return { text: 'due today', overdue: false };
-    if (days === 1) return { text: 'due tomorrow', overdue: false };
-    return { text: `due ${formatInZone(Date.parse(`${due}T00:00:00Z`), { day: 'numeric', month: 'short' }, 'UTC')}`, overdue: false };
+    const day = Date.parse(`${due}T00:00:00Z`);
+    const days = Math.round(day / DAY_MS) - dayNumber(now, zone);
+    const year = (t: number, z: string) => formatInZone(t, { year: 'numeric' }, z);
+    const date = formatInZone(day, { day: 'numeric', month: 'short', ...(year(day, 'UTC') === year(now, zone) ? {} : { year: 'numeric' }) }, 'UTC');
+    return { text: `due ${date}`, overdue: days < 0 };
   }
   const at = Date.parse(due);
   if (!Number.isFinite(at)) return { text: `due ${due}`, overdue: false };
-  if (at <= now) return { text: 'overdue', overdue: true };
-  const days = dayNumber(at, zone) - dayNumber(now, zone);
-  return { text: days === 0 ? `due today ${clock(at, zone)}` : `due ${when(due, now, zone)}`, overdue: false };
+  return { text: `due ${when(due, now, zone)}`, overdue: at <= now };
 }
+
+/** When a step the owner takes is due, for its Inbox item: the same as any due date (dueLabel). */
+export const askDueLabel = dueLabel;
 
 /**
  * Who a wake-up is for, in words: "Nova checks back", or `own` when it is the viewer's (a reminder: "Reminder", "Reminder
@@ -1185,190 +1163,271 @@ export function repeatsText(schedule: TaskSchedule | undefined, zone: string = u
   return `Repeats ${crons.map((cron) => cronWords(cron) ?? `(${cron})`).join('; ')}${other ? ` (${other})` : ''}`;
 }
 
+// ---- Tasks page (Mine · Team · Routines) ----
+
+export type TasksTab = 'mine' | 'team' | 'routines';
+export type TasksLayout = 'board' | 'list';
+
 /**
- * The line under a task's name on a card: where it stands (its status line), unless something more
- * urgent says why it sits where it is — an undo window, a question to answer, a stop, a wait for its parent.
+ * The Tasks page's picks (decisions 32f29f95, 3cf12fbc): the space (shared with the Inbox), the people Team and
+ * Routines show (null: everyone), and board or list. Done is no column: it is a panel (doneOf, decision 7a67113b).
  */
-export function statusOrTurn(task: BoardTask, now: number): string {
-  const urgent = task.pending || task.group === 'asked' || task.reason || task.group === 'parent' || task.group === 'blocked' || task.group === 'steps' || waitsInLine(task);
-  return !urgent && task.statusLine ? task.statusLine.now : cardLine(task, now);
-}
-
-/** The time on a card is the event that put it in its column, named; scheduled work shows its next run. */
-export function cardTime(task: BoardTask, now: number): { label: string; future: boolean } | null {
-  const named = (word: string, iso: string | null | undefined, future = false) => (iso ? { label: `${word} ${when(iso, now)}`, future } : null);
-  if (task.group === 'asked') return named('asked', task.waitingOn?.since);
-  if (task.reason === 'stopped') return named('stopped', task.waitingOn?.since);
-  if (task.reason === 'idle') return named('idle since', task.runs?.[0]?.lastActivityAt ?? task.updatedAt);
-  if (task.turn === 'agent_working') return named('last activity', task.runs?.find((r) => r.state === 'running')?.lastActivityAt ?? task.runs?.[0]?.lastActivityAt ?? task.updatedAt);
-  if (task.turn === 'review') return named('finished', task.waitingOn?.since ?? task.updatedAt);
-  if (task.turn === 'done') return named('closed', task.updatedAt);
-  if (task.nextRunAt && (task.turn === 'agent_scheduled' || task.turn === 'waiting_on_others')) return { label: nextRunText(task.nextRunAt, now), future: true };
-  if (task.turn === 'waiting_on_others') return named('waiting since', task.waitingOn?.since ?? task.updatedAt);
-  return named('updated', task.updatedAt);
-}
-
-// ---- Now: the columns ----
-
-export interface Column {
-  key: ColumnKey;
-  tasks: BoardTask[];
-  groups: Array<{ group: TurnGroup; tasks: BoardTask[] }>;
-}
-
-const NEEDS_YOU_GROUPS: readonly TurnGroup[] = ['asked', 'failed', 'own', 'parent', 'nobody'];
-const SCHEDULED_GROUPS: readonly TurnGroup[] = ['steps', 'mission', 'routine', 'at_time', 'runner', 'blocked'];
-const WORKING_GROUPS: readonly TurnGroup[] = ['stale'];
-const latest = (t: BoardTask) => t.waitingOn?.since ?? t.updatedAt ?? '';
-
-/** The board's tasks by whose turn it is, newest first, with the groups inside Needs you and Agent scheduled. */
-export function columns(tasks: BoardTask[]): Column[] {
-  return COLUMN_ORDER.map((key) => {
-    const list = tasks.filter((t) => columnOf(t) === key).sort((a, b) => latest(b).localeCompare(latest(a)));
-    const order = key === 'needs_you' || key === 'nobody' ? NEEDS_YOU_GROUPS : key === 'agent_scheduled' ? SCHEDULED_GROUPS : key === 'agent_working' ? WORKING_GROUPS : [];
-    const groups = order.map((group) => ({ group, tasks: list.filter((t) => t.group === group) })).filter((g) => g.tasks.length > 0);
-    return { key, tasks: list, groups };
-  });
-}
-
-// ---- Plan ----
-
-export const COVERAGE_META: Record<CoverageGroup, { name: string; hue: Hue }> = {
-  ask: { name: 'Answer an agent', hue: 'you' },
-  review: { name: 'Look at a result', hue: 'review' },
-  due: { name: 'Due soon, nobody on it', hue: 'mark' },
-  high: { name: 'High priority, nobody on it', hue: 'stopped' },
-  blocked: { name: 'Blocked until you start it', hue: 'stopped' },
-  idle: { name: 'Delegated, but nothing will start it', hue: 'stopped' },
-  nofollow: { name: 'Waiting, nobody checks back', hue: 'waiting' },
-  stopped: { name: 'Agent stopped or never started', hue: 'stopped' },
-  owner: { name: 'No owner: claim it or drop it', hue: 'stopped' },
-  mine: { name: 'Your tasks', hue: 'mark' },
-};
-const COVERAGE_ORDER = Object.keys(COVERAGE_META) as CoverageGroup[];
-
-/** In words: who takes care of a task, or what has to happen. */
-export function coverageText(task: BoardTask, now: number): string {
-  const waits = waitsInLine(task);
-  if (waits === 'first') return `${agentName(task.delegate)} · ${placeShort(task.line!)}`;
-  const text = coverText(task, now);
-  return waits === 'also' ? `${text} · ${placeShort(task.line!)}` : text;
-}
-
-function coverText(task: BoardTask, now: number): string {
-  const c = task.coverage;
-  const agent = agentName(task.delegate);
-  if (c.ok) {
-    if (c.how === 'working') return `${agent} working now`;
-    if (c.how === 'parked') return c.at ? `parked · back ${when(c.at, now)}` : 'parked until you bring it back';
-    if (c.how === 'checks_back') return `${waitText(task)} · ${agent} ${isDue(c.at, now) ? `due since ${when(c.at, now)}` : `checks ${when(c.at, now)}`}`;
-    if (c.how === 'at_time') return `${agent} · ${isDue(c.at, now) ? `due since ${when(c.at, now)}` : when(c.at, now)}`;
-    if (c.how === 'steps') return stepsLine(task, now);
-    const b = task.runner;
-    if (b?.kind === 'depends') return `${agent} · after ${b.step?.turn === 'review' ? 'your review of ' : ''}${quoted(b.title)}`;
-    if (b?.kind === 'cap') return `${agent} · waits for a free slot (${b.running} of ${b.max} run)`;
-    if (b?.kind === 'busy') return `${agent} · a session is open on it`;
-    if (b?.kind === 'held') return `${agent} · held for now`;
-    if (b?.kind === 'other_member') return `${agent} · next in line on ${b.owner ? `${agentName(b.owner)}'s` : 'its owner\'s'} cockpit`;
-    return `${agent} · next in line for the runner`;
-  }
-  if (c.group === 'ask') return 'answer the agent';
-  if (c.group === 'review') return 'review the result';
-  if (c.group === 'stopped') return 'agent stopped: continue or close';
-  if (c.group === 'blocked') return c.reason === 'steps_wait' ? `start it: ${c.steps} steps wait for it` : 'waits for its parent: start the parent';
-  if (c.group === 'idle') {
-    if (c.reason === 'no_project') return 'delegated outside a project: move it into one';
-    if (c.reason === 'step_dropped') return 'waits for a step that will never finish: change the plan';
-    return 'delegated without a checkpoint: set one';
-  }
-  if (c.group === 'nofollow') return `${waitText(task)} · nobody checks back`;
-  if (c.group === 'owner') return 'no owner: claim it or drop it';
-  if (c.group === 'due') return `due ${task.due ? dueLabel(task.due, now) : ''}`.trim();
-  if (c.group === 'high') return 'high · nobody on it';
-  return 'your task';
-}
-
-/** The Owner and Space picks Now and Plan share. */
-export interface TaskFilter { everyone: boolean; spaceId: string | null }
+export interface TaskFilter { spaceId: string | null; people: string[] | null; layout: TasksLayout }
 
 /** The filter as the board can use it: a space the board no longer has falls back to All. */
 export const resolveFilter = (f: TaskFilter, spaces: Board['spaces']): TaskFilter =>
   f.spaceId && !spaces.some((s) => s.id === f.spaceId) ? { ...f, spaceId: null } : f;
 
-/** A task the filter keeps: the viewer's and those nobody owns (Everyone: all), in one space or all. */
-export const inFilter = (task: BoardTask, viewer: string, f: TaskFilter) =>
-  (f.everyone || !task.owner || task.owner === viewer) && (!f.spaceId || task.spaceId === f.spaceId);
+/** Mine: the viewer's own tasks and those nobody owns (they carry "Nobody on it"). */
+export const isMine = (task: Pick<BoardTask, 'owner'>, viewer: string): boolean => !task.owner || task.owner === viewer;
 
-/** Open tasks in Plan, as the filter keeps them. */
-export const visibleInPlan = (task: BoardTask, viewer: string, f: TaskFilter) =>
-  task.status !== 'resolved' && inFilter(task, viewer, f);
+/** Who a task involves: its owner, its delegate, and whoever runs a session on it (member and agent). */
+const peopleOn = (task: Pick<BoardTask, 'owner' | 'delegate' | 'runs'>): string[] =>
+  [task.owner, task.delegate, ...(task.runs ?? []).flatMap((r) => [r.member, r.agent ?? undefined])].filter((p): p is string => Boolean(p));
 
-/** Plan's two boxes: important top-level tasks nothing moves without the viewer (by reason), and those an agent covers. */
-export function focus(tasks: BoardTask[]) {
-  const important = tasks.filter((t) => t.important && !t.parentId).sort((a, b) => b.urgency - a.urgency);
-  const act = COVERAGE_ORDER
-    .map((group) => ({ group, tasks: important.filter((t) => !t.coverage.ok && t.coverage.group === group) }))
-    .filter((g) => g.tasks.length > 0);
-  const covered = important.filter((t) => t.coverage.ok).sort((a, b) => (a.due ?? '9').localeCompare(b.due ?? '9'));
-  return { act, actCount: act.reduce((n, g) => n + g.tasks.length, 0), covered };
+/** The people filter: everyone (null), or a task that involves one of the picked. */
+export const inPeople = (task: Pick<BoardTask, 'owner' | 'delegate' | 'runs'>, people: string[] | null): boolean =>
+  people === null || peopleOn(task).some((p) => people.includes(p));
+
+/** A task the tab and the filter keep: Mine by owner, Team and Routines by the people picked; in one space or all. */
+export const inFilter = (task: BoardTask, viewer: string, f: TaskFilter, tab: TasksTab = 'mine'): boolean =>
+  (tab === 'mine' ? isMine(task, viewer) : inPeople(task, f.people)) && (!f.spaceId || task.spaceId === f.spaceId);
+
+/** Everyone the people filter can pick, people first, then agents, by name; the viewer is "You". */
+export function peopleOf(board: Pick<Board, 'tasks' | 'spaces' | 'viewer'>): Array<{ id: string; kind: 'person' | 'agent' }> {
+  const agents = new Set(board.spaces.flatMap((s) => s.agents));
+  for (const t of board.tasks) { if (t.delegate) agents.add(t.delegate); for (const r of t.runs ?? []) if (r.agent) agents.add(r.agent); }
+  const people = new Set<string>([board.viewer]);
+  for (const t of board.tasks) { if (t.owner && !agents.has(t.owner)) people.add(t.owner); for (const r of t.runs ?? []) if (!agents.has(r.member)) people.add(r.member); }
+  const byName = (a: string, b: string) => a.localeCompare(b);
+  return [...[...people].sort(byName).map((id) => ({ id, kind: 'person' as const })), ...[...agents].sort(byName).map((id) => ({ id, kind: 'agent' as const }))];
 }
 
-export interface ProjectRow {
-  key: string;
-  spaceId: string;
-  spaceName: string;
-  id: string | null;
-  name: string;
-  goal: string | null;
-  open: number;
-  needsYou: number;
-  delegated: number;
-  waiting: number;
-  high: number;
-  due: string | null;
-  urgency: number;
-  /** Parents by urgency, each followed by its own steps. */
-  tasks: Array<{ task: BoardTask; step: boolean }>;
+/** The board's columns (decision 6430c890). */
+export type BoardColumn = 'waiting' | 'running' | 'scheduled' | 'open' | 'parked' | 'done';
+export const BOARD_COLUMNS: ReadonlyArray<{ key: BoardColumn; name: string; tip: string }> = [
+  { key: 'waiting', name: 'Waiting', tip: 'Someone has the next move: you (an answer, a review, your OK, your own step) or someone else. The card says who.' },
+  { key: 'running', name: 'Running', tip: 'An agent session works on it right now, or a command it started still runs.' },
+  { key: 'scheduled', name: 'Scheduled', tip: 'Delegated. An agent picks it up at a set time, when the runner has a free slot, or after the step it waits for.' },
+  { key: 'open', name: 'Open', tip: 'Not started yet, or nobody is on it. A red ! says what is missing.' },
+  { key: 'parked', name: 'Parked', tip: 'Its wait is snoozed: it comes back by itself at the date, on every device. Nothing runs meanwhile.' },
+  { key: 'done', name: 'Done', tip: 'Closed as done in the last 7 days.' },
+];
+/** The board's columns; Done is not one of them, it slides in as a panel (decision 7a67113b). */
+const BOARD_KEYS = BOARD_COLUMNS.map((c) => c.key).filter((k) => k !== 'done');
+export const boardColumnName = (key: BoardColumn): string => BOARD_COLUMNS.find((c) => c.key === key)!.name;
+
+/** An open task nobody touched for this long folds into Open's Backlog. */
+export const BACKLOG_DAYS = 28;
+/** Done reaches back this far. */
+export const DONE_DAYS = 7;
+
+/** When anything last happened on a task: its last change, a session's last activity, or its close. */
+export function lastActive(task: Pick<BoardTask, 'updatedAt' | 'runs' | 'closedAt'>): number | null {
+  const times = [task.updatedAt, task.closedAt, ...(task.runs ?? []).map((r) => r.lastActivityAt)]
+    .map((t) => (t ? Date.parse(t) : NaN)).filter((t) => Number.isFinite(t));
+  return times.length ? Math.max(...times) : null;
 }
 
-/** One row per project with open tasks, the most urgent first. */
-export function projectRows(tasks: BoardTask[], projects: Board['projects']): ProjectRow[] {
-  const groups = new Map<string, BoardTask[]>();
-  for (const t of tasks) {
-    const key = `${t.spaceId}/${t.project ?? ''}`;
-    groups.set(key, [...(groups.get(key) ?? []), t]);
-  }
-  return [...groups.entries()].map(([key, list]) => {
-    const first = list[0];
-    const p = projects.find((x) => x.spaceId === first.spaceId && x.id === first.project);
-    const ids = new Set(list.map((t) => t.id));
-    const byUrgency = (a: BoardTask, b: BoardTask) => b.urgency - a.urgency;
-    const tops = list.filter((t) => !t.parentId || !ids.has(t.parentId)).sort(byUrgency);
-    const dues = list.map((t) => t.due).filter((d): d is string => Boolean(d)).sort();
-    return {
-      key, spaceId: first.spaceId, spaceName: first.spaceName, id: first.project,
-      name: p?.name ?? (first.project ? readable(first.project) : 'No project'), goal: p?.goal ?? null,
-      open: list.length,
-      needsYou: list.filter((t) => t.turn === 'needs_you' && !t.place).length,
-      delegated: list.filter((t) => t.delegate).length,
-      waiting: list.filter((t) => t.turn === 'waiting_on_others').length,
-      high: list.filter((t) => t.priority === 'high').length,
-      due: dues[0] ?? null,
-      urgency: Math.max(...list.map((t) => t.urgency)),
-      tasks: tops.flatMap((parent) => [{ task: parent, step: false }, ...list.filter((c) => c.parentId === parent.id).sort(byUrgency).map((task) => ({ task, step: true }))]),
-    };
-  }).sort((a, b) => b.urgency - a.urgency || b.open - a.open);
+/** How long ago, in the UI's one form (lib/time age): "now", "5m ago", "3h ago" … */
+export const agoShort = (at: number | null, now: number): string => age(at, now);
+
+/**
+ * A start time still to come: its next run or wake-up lies ahead, or what covers it is a time (a wake-up the agent
+ * checks back at, or a set time). A task the viewer owns with a wake-up is Scheduled, not Open (Dominik's dev check
+ * 2026-12-03).
+ */
+function startsLater(task: BoardTask, now: number): boolean {
+  const ahead = (at: string | undefined | null) => Boolean(at) && Date.parse(at!) > now;
+  return ahead(task.nextRunAt) || ahead(task.schedule?.at) || (task.coverage.ok && (task.coverage.how === 'at_time' || task.coverage.how === 'checks_back'));
 }
 
 /**
- * The projects Plan's table leaves out: those without an open task the filter shows (none at all,
- * or only someone else's), in the chosen space, by name. The global scope is not a project.
+ * The column a task sits in, checked in this order: Done; a routine is on no board (only in Routines); Waiting
+ * (a question, a review, your OK, a stop, someone else's move: before a command that still runs); Running; Scheduled
+ * (the runner's, or a start time still to come); Parked; Open. Null: on no board.
  */
-export function quietProjects(rows: ProjectRow[], projects: Board['projects'], f: TaskFilter): Board['projects'] {
-  const shown = new Set(rows.map((r) => r.key));
-  return projects
-    .filter((p) => p.id !== 'global' && (!f.spaceId || p.spaceId === f.spaceId) && !shown.has(`${p.spaceId}/${p.id}`))
-    .sort((a, b) => a.name.localeCompare(b.name));
+export function boardColumnOf(task: BoardTask, now: number): BoardColumn | null {
+  if (task.status === 'invalidated' || task.status === 'superseded') return null;
+  if (task.turn === 'done' || task.status === 'resolved') return 'done';
+  if (repeats(task)) return null;
+  const turn = task.turn;
+  // Needs you that asks nothing (the viewer's own, nobody on it) is Open; an older host leaves out its place.
+  const asks = turn === 'needs_you' && !task.place && task.group !== 'own' && task.group !== 'nobody';
+  if (turn === 'review' || asks || (turn === 'waiting_on_others' && task.waitingOn)) return 'waiting';
+  if (turn === 'agent_working' || (task.commands?.length ?? 0) > 0) return 'running';
+  if (turn === 'agent_scheduled') return 'scheduled';
+  if (turn === 'parked') return 'parked';
+  if (startsLater(task, now)) return 'scheduled';
+  return 'open';
+}
+
+/**
+ * A stalled step the viewer put off (Later on its Inbox item): when it comes back, 'open' for no date; null when it is
+ * not put off. The host keeps that snooze on this cockpit, not on a wait, so the task's turn never says parked
+ * (decision redesign-slice-3-inplace-build-choices): the Tasks page shows it under Parked all the same.
+ */
+export function putOffUntil(task: Pick<BoardTask, 'id' | 'spaceId'>, snoozed: readonly InboxItem[] | undefined): string | null {
+  const item = (snoozed ?? []).find((i) => i.kind === 'stalled' && i.taskId === task.id && i.space === task.spaceId);
+  return item?.until ?? null;
+}
+
+/**
+ * When a card in Parked comes back (Dominik 2026-12-03: every Parked card says "back <date>" or "no date"): the
+ * viewer's own put-off item of the task first (its until: a parked wait, a put-off stalled step), else what the host
+ * says covers a parked task (coverage parked, at its snoozed_until; without a date it is parked with no date).
+ * 'open' for no date; null when the board does not say (an older host, a task that is not parked).
+ */
+export function parkedUntil(task: Pick<BoardTask, 'id' | 'spaceId' | 'turn' | 'coverage'>, snoozed: readonly InboxItem[] | undefined): string | null {
+  const own = (snoozed ?? []).find((i) => i.taskId === task.id && i.space === task.spaceId && i.until)?.until;
+  if (own) return own;
+  if (task.turn === 'parked' && task.coverage.ok && task.coverage.how === 'parked') return task.coverage.at ?? 'open';
+  return null;
+}
+
+/** An open task nobody touched for BACKLOG_DAYS: folded at the end of Open, the Backlog (Dominik 2026-12-03). */
+export function isBacklog(task: BoardTask, now: number): boolean {
+  const at = lastActive(task);
+  return at !== null && now - at > BACKLOG_DAYS * DAY_MS && boardColumnOf(task, now) === 'open';
+}
+
+/** Done in the last DONE_DAYS: the board's done tasks and the closed ones it keeps (resolved only), newest first. */
+export function doneTasks(board: Pick<Board, 'tasks' | 'closed'>, now: number): BoardTask[] {
+  const since = now - DONE_DAYS * DAY_MS;
+  const seen = new Set<string>();
+  const out: BoardTask[] = [];
+  const add = (t: BoardTask) => { const key = `${t.spaceId}/${t.id}`; if (!seen.has(key)) { seen.add(key); out.push(t); } };
+  for (const t of board.tasks) if (boardColumnOf(t, now) === 'done') add(t);
+  for (const c of board.closed ?? []) {
+    if (c.status !== 'resolved' || !c.closedAt || Date.parse(c.closedAt) < since) continue;
+    add(closedAsTask(c));
+  }
+  return out.sort((a, b) => (lastActive(b) ?? 0) - (lastActive(a) ?? 0));
+}
+
+/** A column's tasks; Open also holds its Backlog, folded at its end and counted on its own. */
+export interface BoardCol { key: BoardColumn; tasks: BoardTask[]; backlog: BoardTask[] }
+
+/**
+ * A tab's columns, as the filter keeps them: Waiting · Running · Scheduled · Open · Parked. Newest first; Scheduled
+ * by when it starts. Done is the panel's (doneOf).
+ */
+export function boardColumns(board: Pick<Board, 'tasks' | 'closed' | 'viewer' | 'spaces'> & Partial<Pick<Board, 'snoozed'>>, f: TaskFilter, tab: TasksTab, now: number): BoardCol[] {
+  const keep = (t: BoardTask) => inFilter(t, board.viewer, f, tab);
+  const keys = BOARD_KEYS;
+  const byColumn = new Map<BoardColumn, BoardTask[]>(keys.map((k) => [k, []]));
+  for (const t of board.tasks) {
+    const own = boardColumnOf(t, now);
+    // A put-off stalled step is Parked unless an agent works on it.
+    const key = own && own !== 'done' && own !== 'running' && putOffUntil(t, board.snoozed) ? 'parked' : own;
+    if (key && key !== 'done' && keep(t)) byColumn.get(key)?.push(t);
+  }
+  const newest = (a: BoardTask, b: BoardTask) => (lastActive(b) ?? 0) - (lastActive(a) ?? 0);
+  const starts = (t: BoardTask) => (t.nextRunAt ? Date.parse(t.nextRunAt) : Infinity);
+  return keys.map((key) => {
+    const all = byColumn.get(key) ?? [];
+    if (key === 'scheduled') all.sort((a, b) => starts(a) - starts(b) || newest(a, b));
+    else all.sort(newest);
+    if (key !== 'open') return { key, tasks: all, backlog: [] };
+    return { key, tasks: all.filter((t) => !isBacklog(t, now)), backlog: all.filter((t) => isBacklog(t, now)) };
+  });
+}
+
+/** The Done panel of a tab (decision 7a67113b): done in the last DONE_DAYS, as the tab and the filter keep them, newest first. */
+export const doneOf = (board: Pick<Board, 'tasks' | 'closed' | 'viewer'>, f: TaskFilter, tab: TasksTab, now: number): BoardTask[] =>
+  doneTasks(board, now).filter((t) => inFilter(t, board.viewer, f, tab));
+
+const WAIT_KIND: Record<string, string> = { question: 'question', review: 'review', do: 'your move', stopped: 'agent stopped' };
+
+/**
+ * The card's "Waiting" line (decision a3aeda5f, note 961bcf1c): "Waiting for your OK", "Waiting · question" when it
+ * is the viewer's move, "Waiting on <name>" (" · review") when it is someone else's. `you`: orange, it waits on the
+ * viewer (or a review of the viewer's own task). Null outside Waiting.
+ */
+export function cardWaiting(task: BoardTask, viewer: string): { text: string; you: boolean } | null {
+  const w = task.waitingOn;
+  if (!w) {
+    if (task.group === 'parent') return { text: 'Waiting on its parent', you: false };
+    if (task.turn === 'review') return { text: 'Waiting · review', you: isMine(task, viewer) };
+    return null;
+  }
+  if (keptOutside(w, [viewer, task.owner])) return { text: w.why ? `Waiting · ${w.why.replace(/\.$/, '')}` : 'Waiting on someone outside', you: false };
+  if (w.who === viewer) return { text: w.kind === 'go' ? 'Waiting for your OK' : `Waiting · ${WAIT_KIND[w.kind ?? ''] ?? 'your move'}`, you: true };
+  const review = w.kind === 'review';
+  return { text: `Waiting on ${agentName(w.who)}${review ? ' · review' : ''}`, you: review && task.owner === viewer };
+}
+
+/**
+ * The red "!" on a card (decisions 7e319142, b4bcdaad): nobody owns it, its agent stopped, it is delegated but
+ * nothing will start it, or nobody is on it. Never on the viewer's own task nobody started.
+ */
+export function stuckNote(task: BoardTask): string | null {
+  if (CLOSED_STATUSES.has(task.status) || task.turn === 'done') return null;
+  if (!task.owner) return 'Nobody on it';
+  if (task.group === 'failed') return 'Agent stopped';
+  if (!task.coverage.ok && task.coverage.group === 'idle') return 'Delegated, but nothing will start it';
+  if (task.group === 'nobody') return 'Nobody on it';
+  return null;
+}
+
+/** The card's status line: the task's own (no sentence made up), or "Command still running" (decision ac617fee). */
+export function cardStatus(task: BoardTask, column: BoardColumn | null, now: number): string | null {
+  if (column === 'running' && task.turn !== 'agent_working' && (task.commands?.length ?? 0) > 0) return 'Command still running';
+  return task.statusLine ? readableTimes(task.statusLine.now, now) : null;
+}
+
+/** A text with the instants written into it (a journal note's "until 2026-12-07T02:00:00Z") said as a person does. */
+export const readableTimes = (text: string, now: number): string =>
+  text.replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g, (iso) => when(iso, now) || iso);
+
+/**
+ * Who works on it, on a card (decisions ac617fee, 7e319142): another person first (its owner or whoever runs a
+ * session on it), else its agent; never the viewer. Null: the viewer's own work, or nobody.
+ */
+export function workerOf(task: Pick<BoardTask, 'owner' | 'delegate' | 'runs'>, viewer: string, agents: ReadonlySet<string>): { id: string; kind: 'person' | 'agent' } | null {
+  const person = [task.owner, ...(task.runs ?? []).map((r) => r.member)].find((p) => p && p !== viewer && !agents.has(p));
+  if (person) return { id: person, kind: 'person' };
+  const agent = task.delegate ?? (task.runs ?? []).find((r) => r.agent)?.agent ?? (task.owner && agents.has(task.owner) ? task.owner : undefined);
+  return agent ? { id: agent, kind: 'agent' } : null;
+}
+
+/** The agents a board knows: every space's, and every delegate. */
+export const agentsOf = (board: Pick<Board, 'spaces' | 'tasks'>): ReadonlySet<string> =>
+  new Set([...board.spaces.flatMap((s) => s.agents), ...board.tasks.map((t) => t.delegate).filter((d): d is string => Boolean(d))]);
+
+/**
+ * The time on a card (decision 4da160c0): when anything last happened, as one short word; on a Scheduled card when
+ * it starts, marked as ahead, or nothing when no time is known.
+ */
+export function boardTime(task: BoardTask, column: BoardColumn | null, now: number, putOff: string | null = null): { label: string; future: boolean; title: string } | null {
+  // In Parked: when it comes back (parkedUntil), else its last activity when the board does not say.
+  if (column === 'parked' && putOff) return putOff === 'open' ? { label: 'no date', future: false, title: 'Parked with no date' } : { label: `back ${when(putOff, now)}`, future: true, title: 'When it comes back' };
+  if (column === 'scheduled') {
+    // Never last activity here: when it starts (its next run, else its wake-up), or no time when the runner or its
+    // steps start it.
+    const at = task.nextRunAt ?? task.schedule?.at ?? (task.coverage.ok ? task.coverage.at : undefined);
+    return at ? { label: when(at, now), future: true, title: 'When the agent starts' } : null;
+  }
+  const at = column === 'done' && task.closedAt ? Date.parse(task.closedAt) : lastActive(task);
+  const label = agoShort(at, now);
+  return label ? { label, future: false, title: column === 'done' ? 'When it closed' : 'Last activity' } : null;
+}
+
+/** A routine's row (decision e02ee820): next run, its rhythm, its last run in short, and whether that failed. */
+export interface RoutineRow { task: BoardTask; next: string; running: boolean; at: number; repeats: string; last: string; failed: boolean }
+
+/** The routines (tasks with repeating times) the filter keeps, by their next run: running first, paused and unknown last. */
+export function routineRows(board: Pick<Board, 'tasks' | 'viewer'>, f: TaskFilter, now: number): RoutineRow[] {
+  return board.tasks.filter((t) => repeats(t) && t.turn !== 'done' && inFilter(t, board.viewer, f, 'routines')).map((task) => {
+    const running = task.turn === 'agent_working';
+    const paused = Boolean(task.schedule?.paused);
+    const next = running ? 'Running' : paused ? 'Paused' : task.nextRunAt ? when(task.nextRunAt, now) : '–';
+    const at = running ? -Infinity : !paused && task.nextRunAt ? Date.parse(task.nextRunAt) : Infinity;
+    const run = task.earlierRuns?.[0];
+    const last = run ? (readableTimes(run.result?.trim() ?? '', now) || `${ENDED_HOW[run.endReason ?? ''] ?? 'ended'} ${when(run.endedAt ?? run.startedAt, now)}`.trim()) : '';
+    const rhythm = repeatsText(task.schedule).replace(/^Repeats ?/, '');
+    return { task, next, running, at, repeats: rhythm ? sentence(rhythm) : '', last, failed: task.group === 'failed' || run?.endReason === 'failed' || run?.endReason === 'crashed' };
+  }).sort((a, b) => a.at - b.at || taskName(a.task).localeCompare(taskName(b.task)));
 }
 
 /** Results that needed nobody: done in the last day, delegated with checkpoint none. */
@@ -1487,8 +1546,9 @@ export function ownItem(task: Pick<BoardTask, 'id' | 'spaceId' | 'turn'>, board:
   const all = [...of(board.inbox, false), ...of(board.snoozed, true)];
   return (opened.ask && all.find((o) => askKey(o.item) === opened.ask))
     || (opened.sessionId && all.find((o) => !o.parked && o.item.sessionId === opened.sessionId))
-    // A parked ask stands for the task only when the task is parked: else its live state is the one to act on.
-    || all.find((o) => !o.parked || task.turn === 'parked') || null;
+    // A parked ask stands for the task only when the task is parked: else its live state is the one to act on. A
+    // put-off stalled step has no wait to park, so its put-off item stands for it: opened anywhere, it offers Bring back.
+    || all.find((o) => !o.parked || task.turn === 'parked' || o.item.kind === 'stalled') || null;
 }
 
 /** Nobody started it: the panel offers Start. An older host does not say where Now shows it. */

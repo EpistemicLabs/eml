@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-// Brain picks its space with tabs carrying each space's review count; Tasks is the new Tasks page, the Inbox today's.
+// Brain picks its space with tabs carrying each space's review count; Tasks switches Now and Plan.
 
 const fx = vi.hoisted(() => ({ activated: [] as Array<string | null>, resets: 0 }));
 
@@ -15,27 +16,26 @@ vi.mock('@/lib/brain-nav', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   reset: () => { fx.resets++; },
 }));
-vi.mock('@/components/v2/useReviewCounts', () => ({
+vi.mock('@/lib/useReviewCounts', () => ({
   useReviewCounts: () => ({
     bySpace: new Map([['main', 3], ['eml', 0]]),
     total: 3,
     spaces: [{ id: 'main', name: 'Wildfang', main: true }, { id: 'eml', name: 'Private', main: false }],
   }),
 }));
-vi.mock('@/components/brain/BrainDashboard', () => ({ default: () => <div>dashboard</div> }));
-vi.mock('@/components/task-board/TaskBoard', () => ({ TaskBoard: () => <div>board</div> }));
-vi.mock('./tasks/V2TasksPage', () => ({ V2TasksPage: () => <h1>Tasks</h1> }));
 
 import { getTaskView, setTaskView } from '@/stores/useTaskViewStore';
 
-import { V2BrainPage, V2MissionsPage, V2TasksPage } from './V2Pages';
+import { BrainPageHeader } from '@/components/brain/BrainPageHeader';
+import { MissionsPage } from '@/components/missions/MissionsPage';
+import { TasksPageHeader } from '@/components/task-board/TasksPageHeader';
 
 beforeEach(() => { fx.activated = []; fx.resets = 0; try { localStorage.clear(); } catch { /* none */ } });
 afterEach(() => cleanup());
 
 describe('the Brain page', () => {
   it('has a tab per space, each with its own review count', () => {
-    render(<V2BrainPage />);
+    render(<BrainPageHeader />);
     const tabs = within(screen.getByRole('tablist', { name: 'Space' })).getAllByRole('tab');
     expect(tabs.map((t) => t.textContent)).toEqual(['Wildfang3', 'Private']);
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
@@ -43,7 +43,7 @@ describe('the Brain page', () => {
   });
 
   it('opens another space\'s brain from its tab, and goes back to the dashboard on its own', () => {
-    render(<V2BrainPage />);
+    render(<BrainPageHeader />);
     fireEvent.click(screen.getByRole('tab', { name: 'Private' }));
     expect(fx.activated).toEqual(['eml']);
     fireEvent.click(screen.getByRole('tab', { name: /Wildfang/ }));
@@ -52,28 +52,28 @@ describe('the Brain page', () => {
 });
 
 describe('the Tasks page', () => {
-  it('is the new Tasks page on Now and on Plan', () => {
-    for (const view of ['now', 'plan'] as const) {
-      setTaskView(view);
-      render(<V2TasksPage projects={{}} projectActions={{} as never} />);
-      expect(screen.getByRole('heading', { name: 'Tasks' })).toBeTruthy();
-      expect(screen.queryByText('board')).toBeNull();
-      cleanup();
-    }
-    expect(getTaskView()).toBe('plan');
+  it('switches between Mine, Team and Routines; the filters follow the tab', () => {
+    setTaskView('mine');
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } })}><TasksPageHeader /></QueryClientProvider>);
+    expect(screen.getByRole('heading', { name: 'Tasks' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Routines' }));
+    expect(getTaskView()).toBe('routines');
+    expect(screen.getByRole('tab', { name: 'Routines' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('tab', { name: 'Team' }));
+    expect(getTaskView()).toBe('team');
   });
 
-  it('is the Inbox page while the board shows the Inbox', () => {
+  it('shows no page header for the Inbox: its list column carries "Inbox"', () => {
     setTaskView('inbox');
-    render(<V2TasksPage projects={{}} projectActions={{} as never} />);
-    expect(screen.getByRole('heading', { name: 'Inbox' })).toBeTruthy();
-    expect(screen.queryByRole('tablist')).toBeNull();
+    const { container } = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } })}><TasksPageHeader /></QueryClientProvider>);
+    expect(container.innerHTML).toBe('');
   });
 });
 
 describe('the Missions page', () => {
-  it('is empty until missions have content', () => {
-    render(<V2MissionsPage />);
+  it('keeps its header and says Coming soon until missions have content', () => {
+    render(<MissionsPage />);
     expect(screen.getByRole('heading', { name: 'Missions' })).toBeTruthy();
+    expect(screen.getByText('Coming soon').className).toContain('text-muted-foreground');
   });
 });

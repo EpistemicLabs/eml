@@ -171,12 +171,14 @@ export function inputStamp(at: number, zone: string = userTimeZone()): { date: s
   return { date: `${c.year}-${pad(c.month)}-${pad(c.day)}`, time: `${pad(c.hour)}:${pad(c.minute)}` };
 }
 
-/** "Mon 9 Nov 08:00", with the year when it is not this one; in the user's time zone. */
-export function formatWhen(iso: string): string {
+/**
+ * A point in time (decision ui-time-formats): "08:00" today, else "9 Nov 08:00", with the year when it is not this
+ * one; never a weekday. In the user's time zone. The same rule as task-board's when().
+ */
+export function formatWhen(iso: string, now: number = Date.now()): string {
   const zone = userTimeZone();
   const at = Date.parse(iso);
-  const sameYear = wallClock(at, zone).year === wallClock(Date.now(), zone).year;
-  return formatInZone(at, {
-    weekday: 'short', day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }), hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }, zone).replace(/,/g, '');
+  if (dayNumber(at, zone) === dayNumber(now, zone)) return clock(at, zone);
+  const sameYear = wallClock(at, zone).year === wallClock(now, zone).year;
+  return `${formatInZone(at, { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) }, zone)} ${clock(at, zone)}`;
 }

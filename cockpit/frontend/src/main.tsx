@@ -5,6 +5,9 @@ import { BrowserRouter } from "react-router";
 import "@xterm/xterm/css/xterm.css";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/schibsted-grotesk";
+// The redesign's fonts (decision desks-flat-order-geist-fonts); index.css names them.
+import "@fontsource-variable/geist";
+import "@fontsource-variable/geist-mono";
 import "./index.css";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { PanelSourceContext } from "@/lib/engram-panel";

@@ -204,7 +204,7 @@ function CommitsTab({ where, commit, onCommit, onOpenFile }: {
             <div className="text-body font-medium text-foreground">{picked?.subject ?? commit}</div>
             {picked && (
               <div className="text-caption text-muted-foreground">
-                <span className="font-code">{picked.hash}</span> · {picked.author} · {compactAge(picked.at, now)} ago
+                <span className="font-code">{picked.hash}</span> · {picked.author} · {compactAge(picked.at, now)}
               </div>
             )}
           </div>
@@ -240,7 +240,7 @@ function CommitsTab({ where, commit, onCommit, onOpenFile }: {
                 <span className="flex-shrink-0 font-code text-muted-foreground">{c.hash}</span>
                 <span className="min-w-0 flex-1 truncate text-foreground" title={c.subject}>{c.subject}</span>
                 <span className="hidden flex-shrink-0 text-caption text-muted-foreground sm:inline">{c.author}</span>
-                <span className="w-8 flex-shrink-0 text-right text-caption tabular-nums text-muted-foreground">{compactAge(c.at, now)}</span>
+                <span className="flex-shrink-0 whitespace-nowrap text-right text-caption tabular-nums text-muted-foreground">{compactAge(c.at, now)}</span>
               </button>
             ))}
           </div>

@@ -113,7 +113,7 @@ describe('scheduling a hand-over', () => {
     setTimeZoneForTest('Asia/Bangkok');
     const has = task({ delegate: 'atlas', hasSchedule: true, schedule: { crons: ['0 8 * * 1-5'], at: '2026-11-23T02:00:00.000Z' } });
     render(<HandOverDialog task={has} mode="schedule" agents={['atlas']} desks={[]} now={LATE} onClose={() => {}} onAnswerFirst={() => {}} onSubmit={() => {}} />);
-    expect(screen.getByText(/It replaces the wake-up set for Mon 09:00\./)).toBeTruthy();
+    expect(screen.getByText(/It replaces the wake-up set for 23 Nov 09:00\./)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Repeat…' }));
     expect(screen.getByText(/The time is added to those the task repeats at\. The task sits/)).toBeTruthy();
     cleanup();

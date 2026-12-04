@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useLocation } from 'react-router';
 
-import type { Board, BoardTask, InboxItem } from '@/lib/task-board';
+import { type Board, type BoardTask, dayTime, type InboxItem, snoozeTimes } from '@/lib/task-board';
 
 const live = vi.hoisted(() => ({ sessions: [] as unknown[], shown: [] as string[] }));
 vi.mock('@/components/sidebar/useAllSessions', () => ({ useAllSessions: () => ({ sessions: live.sessions, queued: [], refresh: () => {} }) }));
@@ -48,8 +48,13 @@ const serve = (t: BoardTask, inbox: InboxItem[], snoozed: InboxItem[] = [], more
   setTaskView('inbox');
   render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TaskBoard /><Where /></QueryClientProvider></MemoryRouter>);
 };
+/** Pick a session in the chat header's switcher. */
+const session = (name: RegExp, nth = 0) => { fireEvent.click(screen.getByRole('button', { name: 'Sessions on it' })); fireEvent.click(screen.getAllByRole('menuitem', { name })[nth]); };
 const open = async () => { fireEvent.click((await screen.findAllByText('What it asks'))[0]); return within(await screen.findByRole('region', { name: 'Task' })); };
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+// The menus offer the date, not a word (decision ui-time-formats): tomorrow and next Monday at 09:00.
+const TOMORROW = () => dayTime(snoozeTimes(Date.now()).tomorrow);
+const MONDAY = () => dayTime(snoozeTimes(Date.now()).monday);
 const pick = (menu: string, entry: string | RegExp) => { click(menu); fireEvent.click(screen.getByRole('menuitem', { name: entry })); };
 const sent = async (url: string, body: object = {}) => { await waitFor(() => expect(posts.length).toBeGreaterThan(0)); expect(posts[0]).toMatchObject({ url, body: { spaceId: 'main', ...body } }); };
 const boundRefusal = (_url: string, body: Record<string, unknown>) => (body.keep ? null : new Response(JSON.stringify({ error: { code: 'bound_items', message: 'x', retry: false } }), { status: 409 }));
@@ -184,7 +189,7 @@ describe('each main button, by what it sends', () => {
   it('a stalled step: Start asks for the goal and hands it over; Later puts it off', async () => {
     serve(task({ group: 'nobody', delegate: undefined, goal: undefined }), [item('stalled', { key: 'stall:t@x', waitId: undefined })]);
     await open();
-    pick('Later', /^Next Monday/);
+    pick('Later', MONDAY());
     await sent('snooze', { key: 'stall:t@x' });
     posts = [];
     await waitFor(() => expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(false));
@@ -208,7 +213,7 @@ describe('each main button, by what it sends', () => {
     expect(screen.getByTestId('session-chat').textContent).toBe('s1 Answer Atlas…');
     fireEvent.click(screen.getAllByText('Another ask')[0]);
     await waitFor(() => expect(screen.getByTestId('session-chat').textContent).toBe('s2 Ask for changes…'));
-    fireEvent.click(screen.getAllByRole('button', { name: /Atlas · / })[0]);
+    session(/Atlas · /);
     await waitFor(() => expect(screen.getByTestId('session-chat').textContent).toMatch(/^s1 Message Atlas…$/));
   });
 
@@ -216,7 +221,7 @@ describe('each main button, by what it sends', () => {
     live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }, { id: 's2', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }];
     serve(task({ sessionIds: ['s1', 's2'] }), [item('review', { sessionId: 's1' })]);
     await open();
-    fireEvent.click(screen.getAllByRole('button', { name: /Atlas · /, pressed: false })[0]);
+    session(/Atlas · /, 1);
     await waitFor(() => expect(screen.getByTestId('session-chat').textContent).toMatch(/^s2/));
     expect(screen.getByText(/Another session asks this/)).toBeTruthy();
     await open();
@@ -327,14 +332,13 @@ describe('each main button, by what it sends', () => {
     serve(task({ id: 't', earlierRuns: [{ id: 'old', member: 'lara', agent: 'atlas', startedAt: at, endedAt: at, endReason: 'finished', result: null, here: true }] }), [item('review')]);
     await open();
     fireEvent.change(screen.getByRole('textbox', { name: 'Ask for changes…' }), { target: { value: 'Kept' } });
-    click(/1 earlier session/);
-    click(/Atlas · .* finished/);
+    session(/Atlas · .* finished/);
     expect(screen.getByTestId('session-chat').textContent).toMatch(/^old/);
     expect(localStorage.getItem('cockpit-chat-draft:old')).toBeNull();
-    click(/Atlas · .* finished/);
+    session(/Atlas · .* finished/);
     expect((screen.getByRole('textbox', { name: 'Ask for changes…' }) as HTMLTextAreaElement).value).toBe('Kept');
     // Written to, it is open again while its chat is on screen: that chat would not read the text.
-    click(/Atlas · .* finished/);
+    session(/Atlas · .* finished/);
     update({ sessionIds: ['old'], displayTitle: 'The board moved' });
     await screen.findByRole('heading', { name: 'The board moved' });
     expect(localStorage.getItem('cockpit-chat-draft:old')).toBeNull();
@@ -353,8 +357,8 @@ describe('each main button, by what it sends', () => {
 
   it('a task nobody started: Start, and Take it makes it yours', async () => {
     serve(task({ status: 'planned', place: 'not_started', group: 'nobody', owner: undefined, delegate: undefined, goal: undefined }), []);
-    setTaskView('now');
-    const column = await screen.findByRole('region', { name: 'Not started' });
+    setTaskView('mine');
+    const column = await screen.findByRole('region', { name: 'Open' });
     fireEvent.click(within(column).getByText('The task'));
     const panel = within(await screen.findByRole('region', { name: 'Task' }));
     expect(panel.getByRole('button', { name: 'Start' })).toBeTruthy();
@@ -362,10 +366,10 @@ describe('each main button, by what it sends', () => {
     await sent('take');
   });
 
-  it('a parked row opens its task: Bring back', async () => {
+  it('a parked task opens from Tasks › Parked: Bring back', async () => {
     serve(task({ turn: 'parked', group: undefined }), [], [item('question', { until: 'open' })]);
-    fireEvent.click(within((await screen.findByText('Parked · 1')).parentElement!).getByRole('button', { name: 'Show' }));
-    fireEvent.click(await screen.findByRole('button', { name: /no date/ }));
+    setTaskView('mine');
+    fireEvent.click(within(await screen.findByRole('region', { name: 'Parked' })).getByText('The task'));
     fireEvent.click(await screen.findByRole('button', { name: 'Bring back' }));
     await sent('snooze', { until: 'now', waitId: 'w1' });
   });
@@ -376,7 +380,7 @@ describe('each main button, by what it sends', () => {
     ['someone outside', { turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'outside:Kevin', kind: 'outside' } }],
   ])('what waits on %s has no row and no button', async (_, patch) => {
     serve(task(patch), []);
-    setTaskView('now');
+    setTaskView('mine');
     fireEvent.click(await screen.findByText('The task'));
     const bar = within(await screen.findByRole('group', { name: 'What to do' }));
     expect(bar.queryAllByRole('button')).toEqual([]);
@@ -397,7 +401,7 @@ describe('the quiet buttons', () => {
     await open();
     expect(screen.queryByRole('button', { name: 'Got it' })).toBeNull();
     click('Later');
-    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual([expect.stringMatching(/^Tomorrow: /), expect.stringMatching(/^Next Monday: /), 'Pick a date…']);
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual([TOMORROW(), MONDAY(), 'Pick a date…']);
   });
 
   it('the buttons wait until the board shows the effect, and a date picker never carries over to another ask', async () => {
@@ -443,7 +447,7 @@ describe('the quiet buttons', () => {
     click('Send');
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[0].body.opId).toBe(posts[1].body.opId);
-    click('Close this pane');
+    click('Close');
     await open();
     expect((screen.getByRole('textbox', { name: 'Ask for changes…' }) as HTMLTextAreaElement).value).toBe('Fewer columns');
     refuse = null;
@@ -470,12 +474,13 @@ describe('the quiet buttons', () => {
   it('Later: tomorrow, no date, or a date picked', async () => {
     serve(task(), [item('review')]);
     await open();
-    pick('Later', /^Tomorrow/);
+    pick('Later', TOMORROW());
     await sent('snooze', { key: 'task:t@x', waitId: 'w1' });
     posts = [];
     await waitFor(() => expect((screen.getByRole('button', { name: 'Got it' }) as HTMLButtonElement).disabled).toBe(false));
     pick('Later', 'No date');
     await sent('snooze', { until: 'open' });
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Parked with no date: find it under Tasks › Parked.'));
     posts = [];
     await waitFor(() => expect((screen.getByRole('button', { name: 'Got it' }) as HTMLButtonElement).disabled).toBe(false));
     pick('Later', 'Pick a date…');
@@ -501,7 +506,7 @@ describe('the quiet buttons', () => {
   it('a next look is looked at now, moved, removed, or set where there is none', async () => {
     serve(task({ hasSchedule: true, nextRunAt: CHECK, schedule: { at: CHECK, by: 'atlas' } }), [item('question')]);
     await open();
-    for (const [entry, url] of [['Look now', 'run-now'], [/^Tomorrow/, 'reschedule-wake'], ['No more looks', 'remove-wake']] as const) {
+    for (const [entry, url] of [['Look now', 'run-now'], [TOMORROW(), 'reschedule-wake'], ['No more looks', 'remove-wake']] as const) {
       posts = [];
       await waitFor(() => { if (!screen.queryByRole('menu')) click('Change next look'); expect((screen.getByRole('menuitem', { name: entry }) as HTMLButtonElement).disabled).toBe(false); });
       fireEvent.click(screen.getByRole('menuitem', { name: entry }));
@@ -512,7 +517,7 @@ describe('the quiet buttons', () => {
     posts = [];
     serve(task(), [item('question')]);
     await open();
-    pick('Set next look', /^Next Monday/);
+    pick('Set next look', MONDAY());
     await sent('set-wake');
   });
 

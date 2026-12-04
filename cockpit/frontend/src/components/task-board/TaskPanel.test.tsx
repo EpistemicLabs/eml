@@ -51,6 +51,16 @@ describe('the task panel', () => {
     }
   });
 
+  it('names only the mission in its header, also for a step: no parent there', () => {
+    const child = task({ id: 'child', title: 'claude-channel-demand-check', parentId: 'parent' });
+    render(
+      <MemoryRouter><QueryClientProvider client={client}>
+        <TaskPanel {...acts} task={child} board={{ ...board(parent), tasks: [parent, child] }} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
+      </QueryClientProvider></MemoryRouter>,
+    );
+    expect(screen.getByRole('navigation', { name: 'Mission' }).textContent).toBe('Acme');
+  });
+
   describe('a closed task', () => {
     const closed = (patch: Partial<BoardTask>) => task({ id: 'c', status: 'invalidated', turn: null, group: undefined, closedAt: new Date(NOW).toISOString(), outcome: 'Not needed', delegate: 'atlas', checkpoint: 'after', ...patch });
     const show = (t: BoardTask, onReopen = vi.fn(), viewer = 'lara', onContinue = vi.fn(async () => true)) => {
@@ -257,17 +267,18 @@ describe('the task panel on the task state model (v0.23)', () => {
     </QueryClientProvider></MemoryRouter>,
   );
 
-  it('shows another member\'s session as a tab named by its state and cockpit; the question is one short Waiting on line', () => {
+  it('shows another member\'s session in the session switcher, named by its state and cockpit; the question is one short Waiting on line', () => {
     show(task({ group: 'asked', delegate: 'atlas', waitingOn: { who: 'lara', kind: 'question', why: 'Which address? · Which tone? · One job or several?' }, runs: [
       { id: 'b', member: 'dominik', agent: 'motti', state: 'stale', lastActivityAt: new Date(NOW - 2 * 3_600_000).toISOString(), here: false },
     ] }));
-    expect(screen.getByLabelText('Sessions on it').textContent).toBe("Motti · silent · Dominik's cockpit");
+    fireEvent.click(screen.getByRole('button', { name: 'Sessions on it' }));
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(["Motti · silent · Dominik's cockpit"]);
     expect(screen.getByText('You · 3 questions from Atlas')).toBeTruthy();
     // its session runs on another cockpit: nothing here starts a second one
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
-  it('orders its own session tabs by attention: the one the task waits on first, named needs input', () => {
+  it('orders its own sessions in the switcher by attention: the one the task waits on first, named needs input', () => {
     const session = (id: string, minutesAgo: number) => ({ id, spaceId: 'main', __projectId: 'bp-acme', state: 'ended', summary: id, createdAt: new Date(NOW - 3_600_000).toISOString(), lastActivity: new Date(NOW - minutesAgo * 60_000).toISOString(), readAt: null, resultAt: null, attention: null }) as never;
     render(
       <MemoryRouter><QueryClientProvider client={client}>
@@ -275,10 +286,11 @@ describe('the task panel on the task state model (v0.23)', () => {
           board={board(parent)} now={NOW} sessions={[session('newer', 1), session('asking', 30)]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
       </QueryClientProvider></MemoryRouter>,
     );
-    expect([...screen.getByLabelText('Sessions on it').querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Atlas · needs input', 'Atlas · idle']);
+    fireEvent.click(screen.getByRole('button', { name: 'Sessions on it' }));
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Atlas · needs input', 'Atlas · idle']);
   });
 
-  it('folds the earlier sessions: its own reopen their chat, another member\'s is a row', () => {
+  it('lists the earlier sessions in the switcher: its own reopen their chat, another member\'s is only shown', () => {
     const at = new Date(NOW - DAY_MS).toISOString();
     const put = { id: 'old', spaceId: 'main', __projectId: 'bp-acme', state: 'ended', summary: 'old', createdAt: at, lastActivity: at, readAt: null, resultAt: null, attention: null, archivedAt: at } as never;
     render(
@@ -289,11 +301,10 @@ describe('the task panel on the task state model (v0.23)', () => {
         ] })} board={board(parent)} now={NOW} sessions={[put]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
       </QueryClientProvider></MemoryRouter>,
     );
-    fireEvent.click(screen.getByRole('button', { name: /2 earlier sessions/ }));
-    const list = screen.getByLabelText('Earlier sessions');
-    expect(list.textContent).toContain("Motti · ");
-    expect(list.textContent).toContain("on Dominik's cockpit");
-    fireEvent.click(screen.getByRole('button', { name: /Atlas · .* · finished · 4 mails need you/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sessions on it' }));
+    const theirs = screen.getByRole('menuitem', { name: /Motti · .*on Dominik's cockpit/ });
+    expect((theirs as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('menuitem', { name: /Atlas · .* · finished · 4 mails need you/ }));
     expect(screen.getByTestId('session-chat')).toBeTruthy();
   });
 
@@ -327,9 +338,9 @@ describe('the task panel on the task state model (v0.23)', () => {
       waitingOn: { who: 'lara', kind: 'question', why: 'Which warehouse?', since: new Date(NOW - 60_000).toISOString() } }), { onHandOver });
     expect(screen.getByText('until the goal is reached')).toBeTruthy();
     const section = within(screen.getByRole('region', { name: 'Schedule' }));
-    expect(screen.getByText(/^Wake-up tomorrow \d\d:\d\d$/)).toBeTruthy();
+    expect(screen.getByText(/^Wake-up \d{1,2} \w{3}( \d{4})? \d\d:\d\d$/)).toBeTruthy();
     expect(screen.getByText('Check whether the supplier answered.')).toBeTruthy();
-    expect(section.getByText(/^Next run tomorrow /)).toBeTruthy();
+    expect(section.getByText(/^Next run \d{1,2} \w{3} /)).toBeTruthy();
     expect(section.queryByRole('list', { name: 'Repeating times' })).toBeNull();
     // the goal sits under the title
     expect(screen.getByLabelText('Goal').textContent).toBe('GoalOrders sync both ways');
@@ -351,39 +362,5 @@ describe('a task without a schedule', () => {
     cleanup();
     panel(task({ status: 'resolved', turn: null, group: undefined, schedule: { crons: ['0 8 * * 1-5'] } }));
     expect(screen.queryByRole('region', { name: 'Schedule' })).toBeNull();
-  });
-});
-
-describe('the task panel in the new look (frame v2)', () => {
-  const show = (t: BoardTask, frame?: 'v2', onClose = vi.fn(), onHandOver = vi.fn()) => {
-    render(
-      <MemoryRouter><QueryClientProvider client={client}>
-        <TaskPanel {...acts} frame={frame} task={t} board={{ ...board(parent), tasks: [parent, t] }} now={NOW} sessions={[]} spaces={[]} onClose={onClose} onOpenTask={() => {}} onHandOver={onHandOver} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
-      </QueryClientProvider></MemoryRouter>,
-    );
-    return { onClose, onHandOver };
-  };
-
-  it('gives the task and the chat a header each: the mission and parent, then who the chat is with, Hand over… and ×', () => {
-    const { onClose, onHandOver } = show(task({ id: 'child', title: 'claude-channel-demand-check', parentId: 'parent', delegate: 'atlas' }), 'v2');
-    const crumb = screen.getByRole('navigation', { name: 'Where it belongs' });
-    expect(crumb.textContent).toContain('Acme');
-    expect(crumb.textContent).toContain('Claude mcp plugin marketing channel research');
-    expect(screen.getByText('works alone')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Hand over…' }));
-    expect(onHandOver).toHaveBeenCalledWith(expect.objectContaining({ id: 'child' }), 'now');
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(onClose).toHaveBeenCalled();
-    // Hand over… and Open on desk sit in the chat's header, not twice in the menu.
-    fireEvent.click(screen.getByRole('button', { name: 'More task actions' }));
-    expect(screen.queryByRole('menuitem', { name: 'Hand over…' })).toBeNull();
-    expect(screen.getByRole('menuitem', { name: 'Close as done' })).toBeTruthy();
-  });
-
-  it('stays as it is without the frame', () => {
-    show(task({ id: 'child', title: 'claude-channel-demand-check', parentId: 'parent' }));
-    expect(screen.queryByRole('navigation', { name: 'Where it belongs' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'More task actions' }));
-    expect(screen.getByRole('menuitem', { name: 'Hand over…' })).toBeTruthy();
   });
 });

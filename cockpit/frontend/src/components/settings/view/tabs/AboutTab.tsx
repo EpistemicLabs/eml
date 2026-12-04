@@ -19,6 +19,7 @@ import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
 import SettingsSegmented from '../SettingsSegmented';
 import { SETTINGS_BUTTON_CLASS, SETTINGS_INPUT_CLASS } from '../../constants/constants';
+import { when } from '@/lib/task-board';
 
 export default function AboutTab() {
   const { info, failed } = useAboutInfo();
@@ -123,7 +124,7 @@ const CHANNEL_DESCRIPTION: Record<UpdateChannel, string> = {
 };
 
 function formatTime(iso: string | null): string {
-  return iso ? new Date(iso).toLocaleString() : 'never';
+  return iso ? when(iso, Date.now()) : 'never';
 }
 
 /**

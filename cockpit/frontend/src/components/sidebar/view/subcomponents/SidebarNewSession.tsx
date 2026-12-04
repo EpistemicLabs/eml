@@ -6,7 +6,7 @@ import { queueChatStart } from '@/components/chat/chat-start';
 import { SPACE_HEADER } from '@/lib/space-fetch';
 import { SESSIONS_CHANGED_EVENT } from '@/lib/session-actions';
 import { cn } from '@/lib/utils';
-import { installedApp, MOD } from '@/components/top-bar/shortcuts';
+import { installedApp, MOD, modHeld } from '@/components/top-bar/shortcuts';
 import { FIELD, FOCUS } from '@/shared/view/ui';
 import { newCliSessionId, openSessionInSpace, useActiveSpaceId } from '@/stores/usePaneStore';
 import { paneSpaceKey, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
@@ -59,7 +59,7 @@ export function SidebarNewSession({ onError, defaultOpen = false, onClose }: {
   useEffect(() => {
     if (!newSessionKey) return;
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'n') return;
+      if (!modHeld(e) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'n') return;
       e.preventDefault();
       setOpen(true);
     };

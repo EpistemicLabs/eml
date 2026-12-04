@@ -1,8 +1,9 @@
 // Appearance preference (System / Light / Dark): stored under `themeMode`,
 // resolved against the OS colour scheme, and applied as the `dark` class on
 // <html>. index.html's pre-paint script resolves the same way, so the first
-// render matches what is already on screen. While the new interface is on screen
-// (useNewInterfaceStore) it is light only: the stored choice stays, but dark is not applied.
+// render matches what is already on screen. The cockpit is light only for now (decision
+// cockpit-theme-v1): the stored choice stays, but dark is not applied; `ui-v2` on <html> scopes the
+// redesign's tokens (index.css).
 import {
   createContext,
   useCallback,
@@ -14,7 +15,6 @@ import {
   type ReactNode,
 } from 'react';
 
-import { useNewInterfaceActive } from '@/stores/useNewInterfaceStore';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
@@ -48,13 +48,14 @@ function readSystemDark(): boolean {
 const resolveDark = (mode: ThemeMode, systemDark: boolean): boolean =>
   mode === 'system' ? systemDark : mode === 'dark';
 
+/** Light only for now (decision cockpit-theme-v1): dark mode and its switches are off until it returns. */
+export const LIGHT_ONLY = true;
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [themeMode, setThemeModeState] = useState<ThemeMode>(readStoredMode);
   const [systemDark, setSystemDark] = useState<boolean>(readSystemDark);
 
-  // The new interface starts light only (decision cockpit-theme-v1).
-  const forcedLight = useNewInterfaceActive();
-  const isDarkMode = !forcedLight && resolveDark(themeMode, systemDark);
+  const isDarkMode = !LIGHT_ONLY && resolveDark(themeMode, systemDark);
 
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return;
@@ -76,6 +77,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // and CSS variables and must already see the new palette.
   useLayoutEffect(() => {
     document.documentElement.classList.toggle('dark', isDarkMode);
+    document.documentElement.classList.add('ui-v2');
   }, [isDarkMode]);
 
   const setThemeMode = useCallback((mode: ThemeMode) => {

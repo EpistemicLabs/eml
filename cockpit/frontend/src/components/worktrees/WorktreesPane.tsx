@@ -20,6 +20,7 @@ import { FOCUS, LABEL } from '@/shared/view/ui';
 import { openInPane } from '@/stores/usePaneStore';
 import { isUnseenDone, useTurnStore } from '@/stores/useTurnStateStore';
 import type { Project, ProjectSession } from '@/types/app';
+import { when } from '@/lib/task-board';
 
 interface Commit {
   hash: string;
@@ -226,7 +227,7 @@ function WorktreeCard({ worktree, base, projectId, sessions, ports, lastActive, 
         <div className="mt-2 space-y-2.5 pl-(--indent-worktree)">
           <div className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground">
             <span className="min-w-0 truncate font-code" title={worktree.path}>{worktree.path}</span>
-            {worktree.createdAt && <span className="flex-shrink-0">· added {age(worktree.createdAt, now)} ago</span>}
+            {worktree.createdAt && <span className="flex-shrink-0">· added {age(worktree.createdAt, now)}</span>}
           </div>
           {(sessions.length > 0 || ports.length > 0) && (
             <DetailList title="Running here">
@@ -380,7 +381,7 @@ function PortRow({ port, now }: { port: ListeningPort; now: Date }) {
         <span className="ml-auto flex flex-shrink-0 items-center gap-2 text-caption tabular-nums text-muted-foreground">
           {!local && <Chip strong title={`Listens on ${port.address}: reachable from other machines`}>{port.address}</Chip>}
           {port.memory !== null && <span title="Memory in use">{megabytes(port.memory)}</span>}
-          <span className="w-8 text-right" title={port.startedAt ? `Running since ${new Date(port.startedAt).toLocaleString()}` : undefined}>
+          <span className="w-8 text-right" title={port.startedAt ? `Running since ${when(port.startedAt, Date.now())}` : undefined}>
             {age(port.startedAt, now)}
           </span>
           {reachable ? (

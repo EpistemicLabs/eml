@@ -1,21 +1,25 @@
-// Which task view is shown: Inbox, Now or Plan. The top bar switches it and the task board
-// reads it, so both live outside the board. Same module-store pattern as useTopViewStore;
-// remembered per viewer.
+// Which task view is shown: the Inbox, or the Tasks page's Mine, Team or Routines tab. The sidebar
+// and the page header switch it and the task board reads it, so both live outside the board. Same
+// module-store pattern as useTopViewStore; remembered per viewer.
 import { useSyncExternalStore } from 'react';
 
-import type { BoardTask } from '@/lib/task-board';
+import type { BoardTask, TasksTab } from '@/lib/task-board';
 
-export type TaskView = 'inbox' | 'now' | 'plan';
+export type TaskView = 'inbox' | TasksTab;
 
 const STORAGE_KEY = 'cockpit-task-board-view';
-const isTaskView = (value: unknown): value is TaskView => value === 'inbox' || value === 'now' || value === 'plan';
+/** The Tasks tab shown last, whichever way it was opened (sidebar, page header, ⌘., the G-chords, ⌘K). */
+const LAST_TAB_KEY = 'cockpit-v2-tasks-view';
+const TABS: readonly TasksTab[] = ['mine', 'team', 'routines'];
+const isTaskView = (value: unknown): value is TaskView => value === 'inbox' || value === 'mine' || value === 'team' || value === 'routines';
 
+/** A view saved before the Tasks page had tabs (Now, Plan) opens Mine. */
 function load(): TaskView {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return isTaskView(raw) ? raw : 'now';
+    return isTaskView(raw) ? raw : 'mine';
   } catch {
-    return 'now';
+    return 'mine';
   }
 }
 
@@ -32,10 +36,35 @@ export function getTaskView(): TaskView {
   return state.view;
 }
 
-export function setTaskView(view: TaskView): void {
-  state = { view, picks: state.picks + 1 };
-  try { localStorage.setItem(STORAGE_KEY, view); } catch { /* per-viewer only */ }
+function show(view: TaskView, picks: number): void {
+  state = { view, picks };
+  try {
+    localStorage.setItem(STORAGE_KEY, view);
+    if (view !== 'inbox') localStorage.setItem(LAST_TAB_KEY, view);
+  } catch { /* per-viewer only */ }
   for (const listener of listeners) listener();
+}
+
+export function setTaskView(view: TaskView): void {
+  show(view, state.picks + 1);
+}
+
+/** The Tasks tab to return to: the one shown, else the one shown last, else Mine. */
+export function lastTasksTab(): TasksTab {
+  if (state.view !== 'inbox') return state.view;
+  try {
+    const saved = localStorage.getItem(LAST_TAB_KEY);
+    return TABS.find((t) => t === saved) ?? 'mine';
+  } catch { return 'mine'; }
+}
+
+/**
+ * Switch the view without a pick: the open-task window's tabs show another tab's list and keep the task open
+ * (Dominik 2026-12-03). Every other switch is a pick (setTaskView).
+ */
+export function switchTaskView(view: TaskView): void {
+  if (state.view === view) return;
+  show(view, state.picks);
 }
 
 export function useTaskView(): { view: TaskView; picks: number } {

@@ -29,3 +29,25 @@ export function isTouchScreen(): boolean {
 export function useCompactLayout(): boolean {
   return useSyncExternalStore(subscribe, isCompact, () => false);
 }
+
+/**
+ * Wide enough for the Inbox's list and an open task side by side (Tailwind's lg). Below it the Inbox opens nothing
+ * by itself (decision redesign-slice-3-inplace-build-choices).
+ */
+export const SIDE_BY_SIDE_QUERY = '(min-width: 1024px)';
+
+function subscribeSideBySide(onChange: () => void): () => void {
+  if (typeof window.matchMedia !== 'function') return () => {};
+  const media = window.matchMedia(SIDE_BY_SIDE_QUERY);
+  media.addEventListener('change', onChange);
+  return () => media.removeEventListener('change', onChange);
+}
+
+/** Without matchMedia (tests) a desktop is assumed, as useCompactLayout does. */
+function isSideBySide(): boolean {
+  return typeof window.matchMedia !== 'function' || window.matchMedia(SIDE_BY_SIDE_QUERY).matches;
+}
+
+export function useSideBySide(): boolean {
+  return useSyncExternalStore(subscribeSideBySide, isSideBySide, () => true);
+}

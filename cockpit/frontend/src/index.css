@@ -37,6 +37,9 @@
   --text-caption: 11px;
   --text-ui: 12px;
   --text-body: 13px;
+  /* The open-task window's list (mockup TasksOpenModern): its compact rows. */
+  --text-compact: 12.5px;
+  --text-compact--line-height: 16px;
   --text-heading: 14px;
   --text-caption--line-height: 16px;
   --text-ui--line-height: 16px;
@@ -113,8 +116,21 @@
   --size-media-stage: 22rem;
   --container-task-pane: 27rem;
   --container-board-col: 14rem;
-  --container-board-col-slim: 8rem;
-  --container-plan-table: 52rem;
+  /* The Tasks list and the Routines table: no wider than their content needs (decisions 48f64fbb, e02ee820). */
+  --container-tasks-list: 75rem;
+  --container-routines: 62.5rem;
+  /* The left column of a list · task · chat window (Inbox, Tasks, later Missions): the list. Wider beside the
+     sidebar's rail, which frees about 164px (html[data-sidebar="rail"], set by the Sidebar; Dominik 2026-12-03). */
+  --container-window-list: 18.75rem;
+  /* The Done panel that slides in over Mine or Team (decision 7a67113b): about one board column and a half. */
+  --container-done-panel: 26rem;
+  /* An Inbox row's bottom line (decision inbox-row-layout): kind chip, mission in the middle, date. The sides are equal while
+     there is room, so the mission sits in the row's middle; a long mission is cut off before the chip or the date is. */
+  --grid-inbox-meta: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
+  /* An Inbox row that was never open: a stripe in ink on its left edge. */
+  --shadow-inbox-new: inset 2px 0 0 var(--color-foreground);
+  /* Running, pinned under the Inbox list: no taller than this, then it scrolls on its own. */
+  --size-inbox-running: 16rem;
   --container-measure: 45rem;
 
   /* Dialog animations used by the ported Dialog primitive. */
@@ -226,17 +242,12 @@ html.dark {
   --gap-tooltip: 6px;
   /* The shell's one gap: around the sidebar and the tasks card, and the task views' edges and columns. */
   --gap-shell: calc(var(--spacing) * 2);
-  /* The Inbox with a task open: the list is 20% narrower than when a 17rem column stood left of it and it
-     had 4 of 10 parts of the rest (.4 * .8 = .32); the task and its chat get everything else. */
-  --grid-inbox-split: minmax(0, calc((100% - 17rem - 2 * var(--gap-shell)) * .32)) minmax(0, 1fr);
-  /* The Inbox's task panel fills the board's height, never shorter than this. */
-  --size-split-panel-min: 35rem;
   /* The opened task: the task on the left, its session's chat on the right. */
   --grid-task: minmax(0, var(--container-task-pane)) minmax(0, 1fr);
-  /* Plan's project table: caret, project, space, five counts, next due. */
-  --grid-plan-row: calc(var(--spacing) * 6) minmax(0, 2.2fr) calc(var(--spacing) * 20) repeat(5, calc(var(--spacing) * 18)) calc(var(--spacing) * 24);
-  /* On a phone: caret and project; the space and the counts wrap under the name, each with its label. */
-  --grid-plan-row-phone: calc(var(--spacing) * 6) minmax(0, 1fr);
+  /* A Tasks list row: title, status, mission, who, time. */
+  --grid-tasks-row: minmax(0, 2fr) minmax(0, 2.6fr) 7.5rem 7rem 5rem;
+  /* A Routines row: next run, routine, repeats, last run, mission, who. */
+  --grid-routines-row: 6rem minmax(0, 1.6fr) 8rem minmax(0, 1.4fr) 7rem 6rem;
   --glass-blur: 24px;
   --glass-blur-thick: 32px;
   --glass-saturate: 180%;
@@ -499,11 +510,11 @@ html.dark {
 
 /* The new interface (components/v2, decision cockpit-theme-v1): light only, black/grey/white with
    EML orange ("asks you") and red ("stopped"), Geist and Geist Mono. On <html> (class ui-v2, set by
-   index.html before first paint and by V2Shell), so portals and the tokens derived in @theme follow.
+   index.html before first paint and by ThemeContext), so portals and the tokens derived in @theme follow.
    Text keeps WCAG AA: the mockup's faint grey (#8b8b94) is darkened to --color-v2-faint, and the
    inks mix a little more of the text colour (--mix-ink) so orange text holds 4.5:1 on its tints. */
 html.ui-v2 {
-  --color-background: #f7f7f8;
+  --color-background: #f9f9fa;
   --color-card: #ffffff;
   --color-muted: #e9e9ee;
   --color-foreground: #1c1c1f;
@@ -525,7 +536,7 @@ html.ui-v2 {
   --color-v2-sidebar: #efeff1;
   --color-v2-sidebar-hover: #e6e6ea;
   /* Open and collapsed widths (mockup SidebarV2, SidebarV2Collapsed). */
-  --size-v2-sidebar: 236px;
+  --size-v2-sidebar: 220px;
   --size-v2-rail: 56px;
   /* A row: lead icon, label, marker and shortcut columns line up in every row. */
   --size-v2-row: 28px;
@@ -536,25 +547,6 @@ html.ui-v2 {
   --animate-v2-pulse: v2-pulse 2s ease-in-out infinite;
   /* The New task window. */
   --size-v2-new-task: 26rem;
-  /* area: v2 Tasks page (mockups TasksBoardV2, TasksListV2, TasksRoutinesV2) */
-  /* A board column's ground, a step off the white cards; a picked filter or view a light grey fill. */
-  --color-v2-column: #fafafb;
-  --color-v2-picked: #ececf0;
-  /* A card or row that waits on the viewer: an orange stripe on its left edge. */
-  --shadow-v2-you: inset 3px 0 0 var(--color-status-you);
-  /* List and Routines are only as wide as they need (decisions tasks-list-one-line-rows, routines-tab-flat-by-next-run). */
-  --size-v2-list: 1200px;
-  --size-v2-routines: 1000px;
-  /* An open task's window: the tab's list on the left (mockup TasksOpenModern), then the task and its chat. */
-  --size-v2-side: 300px;
-  --size-v2-task: 380px;
-  /* The task column, a breath off white so the chat beside it stands apart. */
-  --color-v2-task: #fcfcfd;
-  /* A list row: title · status · mission · who · time. A routine row: next run · routine · repeats · last run · mission · who. */
-  --grid-v2-list-row: minmax(0, 2fr) minmax(0, 2.6fr) 140px 120px 110px;
-  --grid-v2-routine-row: 100px minmax(0, 1.6fr) 140px minmax(0, 1.4fr) 120px 100px;
-  /* The working agent's bar on a card, without numbers. */
-  --size-v2-bar: 3px;
 }
 
 @keyframes v2-pulse { 50% { opacity: .35; } }
@@ -706,4 +698,9 @@ body {
 @utility scrollbar-hide {
   scrollbar-width: none;
   &::-webkit-scrollbar { display: none; }
+}
+
+/* The sidebar is a rail (not kept open): a list · task · chat window's list column takes 360px instead of 300px. */
+html[data-sidebar="rail"] {
+  --container-window-list: 22.5rem;
 }

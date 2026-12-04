@@ -90,7 +90,7 @@ describe('TaskRelated', () => {
     ] }} />);
     expect(screen.getByTitle('The change is ready').textContent).toBe('12:52 · The change is ready');
     expect(screen.getByTitle('The change is ready').className).toContain('truncate');
-    expect(screen.getByTitle('The script is ready').textContent).toBe('yesterday 12:55 · The script is ready');
+    expect(screen.getByTitle('The script is ready').textContent).toBe('30 Nov 12:55 · The script is ready');
     expect(screen.queryByTitle(/of a|of the root/)).toBeNull();
     expect(row(/^Today|^today/).getAttribute('aria-label')).toMatch(/12:52 · The change is ready$/);
     // The caption stays once, beside the title.

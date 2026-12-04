@@ -62,27 +62,27 @@ describe('the line of an end_turn call', () => {
 
   it('the owner asked is a review of the result; with a when it is their own step and the agent checks back (as the host reads it)', () => {
     expect(line({ result: 'Draft is ready', ask: { who: 'kim', what: 'Read the draft' } })).toBe('Review · Draft is ready');
-    expect(line({ result: 'Draft is ready', ask: { who: '@Kim', what: 'Read the draft', kind: 'do' }, check: { when: '2026-11-26T10:00', why: '' } })).toBe('Your move · Read the draft · checks tomorrow 10:00');
+    expect(line({ result: 'Draft is ready', ask: { who: '@Kim', what: 'Read the draft', kind: 'do' }, check: { when: '2026-11-26T10:00', why: '' } })).toBe('Your move · Read the draft · checks 26 Nov 10:00');
     expect(line({ result: '', ask: { who: 'kim', what: 'Read the draft' } })).toBe('Review · Read the draft');
   });
 
   it('another member or agent asked is a wait on them, with the check if one is set', () => {
     expect(line({ result: 'Sent over', ask: { who: 'sam', what: 'Approve the budget' } })).toBe('Waiting on Sam · Approve the budget');
-    expect(line({ result: 'Sent over', ask: { who: 'echo', what: 'Run the import' }, check: { when: '2026-11-26T10:00', why: '' } })).toBe('Waiting on Echo · Run the import · checks tomorrow 10:00');
+    expect(line({ result: 'Sent over', ask: { who: 'echo', what: 'Run the import' }, check: { when: '2026-11-26T10:00', why: '' } })).toBe('Waiting on Echo · Run the import · checks 26 Nov 10:00');
   });
 
   it('someone outside is named without the prefix', () => {
     expect(line({ result: 'Mail sent', ask: { who: 'outside:Acme GmbH', what: 'Sign the offer' } })).toBe('Waiting on Acme GmbH · Sign the offer');
-    expect(line({ result: 'Mail sent', ask: { who: 'outside: Jane', what: 'Reply' }, check: { when: '2026-11-27T10:00', why: '' } })).toBe('Waiting on Jane · Reply · checks Fri 10:00');
+    expect(line({ result: 'Mail sent', ask: { who: 'outside: Jane', what: 'Reply' }, check: { when: '2026-11-27T10:00', why: '' } })).toBe('Waiting on Jane · Reply · checks 27 Nov 10:00');
     expect(line({ result: 'Mail sent', ask: { who: 'outside:', what: 'Reply' } })).toBe('Waiting on someone outside · Reply');
     // Outside wins over a handle of the same name.
     expect(line({ result: 'Mail sent', ask: { who: 'outside:kim', what: 'Reply' } })).toBe('Waiting on kim · Reply');
   });
 
   it('the agent itself with a check is a scheduled check, at a time written like the others in the app', () => {
-    expect(line({ result: 'Deploy runs', ask: { who: 'nova', what: 'See if it is up' }, check: { when: '2026-11-26T10:00', why: '' } })).toBe('Check scheduled · tomorrow 10:00');
+    expect(line({ result: 'Deploy runs', ask: { who: 'nova', what: 'See if it is up' }, check: { when: '2026-11-26T10:00', why: '' } })).toBe('Check scheduled · 26 Nov 10:00');
     expect(line({ result: 'Deploy runs', ask: { who: 'me', what: 'See if it is up' }, check: { when: '2026-11-25T15:30', why: '' } })).toBe('Check scheduled · 15:30');
-    expect(line({ result: 'Deploy runs', ask: { who: 'self', what: 'See if it is up' }, check: { when: '2026-11-27T10:00', why: '' } })).toBe('Check scheduled · Fri 10:00');
+    expect(line({ result: 'Deploy runs', ask: { who: 'self', what: 'See if it is up' }, check: { when: '2026-11-27T10:00', why: '' } })).toBe('Check scheduled · 27 Nov 10:00');
     expect(line({ result: 'Deploy runs', ask: { who: 'agent', what: 'See if it is up' }, check: { when: '2026-12-14T10:00', why: '' } })).toBe('Check scheduled · 14 Dec 10:00');
     expect(line({ result: 'Deploy runs', ask: { who: 'me', what: 'See if it is up' }, check: { when: 'next week', why: '' } })).toBe('Check scheduled · next week');
   });
@@ -100,7 +100,7 @@ describe('the line of an end_turn call', () => {
       expect(line({ result: 'Draft is ready', ask: { who, what: 'Read the draft' } }, { now: NOW }), who).toBe('Review · Draft is ready');
     }
     for (const who of ['me', 'self', 'agent', 'myself', 'Myself']) {
-      expect(line({ result: 'Runs', ask: { who, what: 'Check' }, check: { when: '2026-11-26T10:00', why: '' } }, { now: NOW }), who).toBe('Check scheduled · tomorrow 10:00');
+      expect(line({ result: 'Runs', ask: { who, what: 'Check' }, check: { when: '2026-11-26T10:00', why: '' } }, { now: NOW }), who).toBe('Check scheduled · 26 Nov 10:00');
     }
     // The owner comes before the agent, as on the host: an owner called "agent" is still the owner.
     expect(line({ result: 'Draft is ready', ask: { who: 'agent', what: 'Read' } }, { now: NOW, owner: 'agent' })).toBe('Review · Draft is ready');
@@ -118,8 +118,8 @@ describe('the line of an end_turn call', () => {
 
   it('without the agent\'s handle only me, self and agent are the agent itself', () => {
     const unknown = { now: NOW, owner: 'kim' };
-    expect(line({ result: 'Runs', ask: { who: 'self', what: 'Check' }, check: { when: '2026-11-26T10:00', why: '' } }, unknown)).toBe('Check scheduled · tomorrow 10:00');
-    expect(line({ result: 'Runs', ask: { who: 'nova', what: 'Check' }, check: { when: '2026-11-26T10:00', why: '' } }, unknown)).toBe('Waiting on Nova · Check · checks tomorrow 10:00');
+    expect(line({ result: 'Runs', ask: { who: 'self', what: 'Check' }, check: { when: '2026-11-26T10:00', why: '' } }, unknown)).toBe('Check scheduled · 26 Nov 10:00');
+    expect(line({ result: 'Runs', ask: { who: 'nova', what: 'Check' }, check: { when: '2026-11-26T10:00', why: '' } }, unknown)).toBe('Waiting on Nova · Check · checks 26 Nov 10:00');
   });
 });
 
@@ -128,17 +128,17 @@ describe('the line of an end_turn call with ask and check (0.25)', () => {
     expect(line({ result: 'Offer drafted', ask: { who: 'kim', what: 'Send the offer to Acme', kind: 'do' } })).toBe('Your move · Send the offer to Acme');
     expect(line({ result: 'Offer drafted', ask: { who: 'user', what: '', kind: 'do' } })).toBe('Your move · Offer drafted');
     expect(line({ result: 'Offer drafted', ask: { who: 'kim', what: 'Send the offer', kind: 'do' }, check: { when: '2026-11-26T10:00', why: 'Did Acme answer?' } }))
-      .toBe('Your move · Send the offer · checks tomorrow 10:00');
+      .toBe('Your move · Send the offer · checks 26 Nov 10:00');
   });
 
   it('the owner asked for a review (or with no kind) is Review of the result', () => {
     expect(line({ result: 'Draft is ready', ask: { who: 'kim', what: 'Read the draft', kind: 'review' } })).toBe('Review · Draft is ready');
     expect(line({ result: 'Draft is ready', ask: { who: 'owner', what: 'Read the draft' } })).toBe('Review · Draft is ready');
-    expect(line({ result: 'Draft is ready', ask: { who: 'kim', kind: 'review' }, check: { when: '2026-11-27T10:00', why: 'Merge it' } })).toBe('Review · Draft is ready · checks Fri 10:00');
+    expect(line({ result: 'Draft is ready', ask: { who: 'kim', kind: 'review' }, check: { when: '2026-11-27T10:00', why: 'Merge it' } })).toBe('Review · Draft is ready · checks 27 Nov 10:00');
   });
 
   it('anyone else is a wait on them, with the check when one is set', () => {
-    expect(line({ result: 'Sent', ask: { who: 'sam', what: 'Approve the budget' }, check: { when: '2026-11-26T10:00', why: 'x' } })).toBe('Waiting on Sam · Approve the budget · checks tomorrow 10:00');
+    expect(line({ result: 'Sent', ask: { who: 'sam', what: 'Approve the budget' }, check: { when: '2026-11-26T10:00', why: 'x' } })).toBe('Waiting on Sam · Approve the budget · checks 26 Nov 10:00');
     expect(line({ result: 'Sent', ask: { who: 'outside:Acme GmbH', what: 'Sign' } })).toBe('Waiting on Acme GmbH · Sign');
   });
 
@@ -168,7 +168,7 @@ describe('the check\'s time in the user\'s time zone (the tests run in UTC)', ()
     // 18:00 UTC is 01:00 on the 26th in Bangkok: a check at 09:00 on the 26th is today there, though tomorrow in UTC.
     const early = { ...own, check: { ...own.check, when: '2026-11-26T09:00' } };
     expect(line(early, { ...ctx, now: Date.parse('2026-11-25T18:00:00Z') })).toBe('Check scheduled · 09:00');
-    expect(line(early, { ...ctx, now: Date.parse('2026-11-25T18:00:00Z'), zone: 'UTC' })).toBe('Check scheduled · tomorrow 09:00');
+    expect(line(early, { ...ctx, now: Date.parse('2026-11-25T18:00:00Z'), zone: 'UTC' })).toBe('Check scheduled · 26 Nov 09:00');
   });
 
   it('shows the instant the host saved, from the tool\'s answer, in the user\'s zone: the same time the task panel shows', () => {

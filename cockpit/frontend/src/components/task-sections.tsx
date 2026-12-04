@@ -10,6 +10,8 @@ import { cn } from "@/lib/utils";
 import { FIELD, FOCUS, LABEL, PRIMARY, Select } from "@/shared/view/ui";
 import { ReviewFlag, TypeBadge } from "@/shared/view/ui/EngramType";
 import { clock, dayNumber, formatInZone, userTimeZone } from "@/lib/time-zone";
+import { ageOf, parseTime } from '@/lib/time';
+import { when } from '@/lib/task-board';
 
 // v0.15 (spec §2–§4, cockpit Cluster K): the task as a hub inside the engram
 // drawer — stage + status, outcome on close, parent / sub-tasks, the decisions
@@ -271,20 +273,13 @@ export function TaskHubBlocks({
 // linked. Only used for the link, not to tell change from note.
 const TRAILING_ID = /^(.*) \(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)$/s;
 
-/** A journal entry's time, in the user's time zone. */
-export function formatAt(iso: string): string {
-  const at = Date.parse(iso);
-  if (Number.isNaN(at)) return iso;
-  return `${formatInZone(at, { day: "numeric", month: "short" })} ${clock(at)}`;
+/** A journal entry's time as a point in time (decision ui-time-formats): "09:00" today, else "4 Dec 09:00". */
+export function formatAt(iso: string, now = Date.now()): string {
+  return Number.isNaN(Date.parse(iso)) ? iso : when(iso, now);
 }
 
-/** A folded journal's time: the clock today, the day before that (the user's today, in their time zone). */
-export function shortAt(iso: string, now = Date.now()): string {
-  const at = Date.parse(iso);
-  if (Number.isNaN(at)) return iso;
-  const zone = userTimeZone();
-  return dayNumber(at, zone) === dayNumber(now, zone) ? clock(at, zone) : formatInZone(at, { day: "numeric", month: "short" }, zone);
-}
+/** A folded journal's time: the same point in time. */
+export const shortAt = formatAt;
 
 /**
  * The one line a folded journal shows: the newest note (the server's change entries only restate a field),
@@ -453,20 +448,11 @@ export function filterByStage(tasks: Engram[], f: StageFilter): Engram[] {
 }
 
 // Brain timestamps come as ISO ('…T…Z') or SQLite UTC ('YYYY-MM-DD HH:MM:SS').
-export function parseBrainTime(t: string): number {
-  return Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(t) ? t : `${t.replace(" ", "T")}Z`);
-}
+export const parseBrainTime = parseTime;
 
-/** "just now" · "5h ago" · "3d ago" · "4mo ago". */
+/** The age in the UI's one form (lib/time ageOf); the date as written when it cannot be read. */
 export function timeAgo(t: string, now = Date.now()): string {
-  const ms = now - parseBrainTime(t);
-  if (!Number.isFinite(ms)) return t.slice(0, 10);
-  const h = Math.floor(ms / 3_600_000);
-  if (h < 1) return "just now";
-  if (h < 24) return `${h}h ago`;
-  const d = Math.floor(h / 24);
-  if (d < 60) return `${d}d ago`;
-  return `${Math.floor(d / 30)}mo ago`;
+  return Number.isFinite(parseBrainTime(t)) ? ageOf(t, now) : t.slice(0, 10);
 }
 
 /** Open tasks, most recently updated first (no priority sort until priority-significance-rework). */

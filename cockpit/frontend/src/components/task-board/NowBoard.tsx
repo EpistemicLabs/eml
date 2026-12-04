@@ -1,86 +1,221 @@
-// Now: every moving task by whose turn it is, starting with what needs the viewer; the Owner and
-// Space picks (shared with Plan) narrow every column and its counts.
-import { type Board, type BoardTask, COLUMN_META, columns, dueLabel, GROUP_META, inFilter, NEEDS_OK, originName, readable, resolveFilter, statusOrTurn, taskName } from '@/lib/task-board';
+// Mine and Team (decisions bc4bd937, 6430c890, 48f64fbb): the tab's tasks by state, as a board of columns
+// (Waiting · Running · Scheduled · Open · Parked; Open's Backlog folded at its end) or as a list grouped the same
+// way, one line per task. Done slides in as a panel from the right (decision 7a67113b). The window's left column, once a task is open, is the same list made compact.
+import { type ReactNode, useMemo } from 'react';
+
+import { switchTasksKeepingOpen } from '@/components/top-bar/taskPages';
+import { projectNameOf } from '@/lib/open-task';
+import { agentsOf, type Board, type BoardCol, type BoardColumn, BOARD_COLUMNS, boardColumns, boardTime, type BoardTask, cardStatus, doneOf, parkedUntil, cardWaiting, readableTimes, resolveFilter, routineRows, stuckNote, type TasksTab, taskName, workerOf } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
-import { commandsNote } from '@/lib/working-now';
-import { Chip, Dot, Empty, FOCUS, HUE, LABEL } from '@/shared/view/ui';
-import { setTaskFilter, useTaskFilter } from '@/stores/useTaskFilterStore';
+import { Empty, FOCUS } from '@/shared/view/ui';
+import { Sheet } from '@/shared/view/ui/Sheet';
+import { setDonePanel, setFold, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
+import { useTaskFilter } from '@/stores/useTaskFilterStore';
 
-import { FilterBar } from './FilterBar';
-import { CardTime, FromOrigin, Who } from './parts';
+import { BacklogFold, Bang, BoardTimeLabel, ColumnHead, Mission, SectionBand, WorkerChip } from './parts';
+import { TasksTabs } from './TasksPageHeader';
 
-export function NowBoard({ board, now, onOpen, movedId }: { board: Board; now: number; onOpen: (task: BoardTask) => void; movedId: string | null }) {
+/** Open's Backlog fold: folded at first, its state kept while the page lives (as the Inbox's folds). */
+function useBacklogFold(): [boolean, () => void] {
+  const open = useTaskBoardPage().folds.backlog;
+  return [open, () => setFold('backlog', !open)];
+}
+
+const tipOf = (key: BoardColumn) => BOARD_COLUMNS.find((c) => c.key === key)!.tip;
+
+interface Shared { board: Board; now: number; tab: Exclude<TasksTab, 'routines'>; agents: ReadonlySet<string>; onOpen: (task: BoardTask) => void; movedId: string | null }
+
+/** What one card or row shows, worked out once. */
+function cardFacts(task: BoardTask, column: BoardColumn, { board, now, agents }: Shared) {
+  return {
+    wait: (() => { const w = column === 'waiting' ? cardWaiting(task, board.viewer) : null; return w && { ...w, text: readableTimes(w.text, now) }; })(),
+    status: cardStatus(task, column, now),
+    note: stuckNote(task),
+    worker: workerOf(task, board.viewer, agents),
+    mission: projectNameOf(board, task),
+    time: boardTime(task, column, now, parkedUntil(task, board.snoozed)),
+  };
+}
+
+export function NowBoard({ board, now, tab, onOpen, movedId, compact = false }: { board: Board; now: number; tab: Exclude<TasksTab, 'routines'>; onOpen: (task: BoardTask) => void; movedId: string | null; compact?: boolean }) {
   const filter = resolveFilter(useTaskFilter(), board.spaces);
-  const cols = columns(board.tasks.filter((t) => inFilter(t, board.viewer, filter)));
-
+  const cols = useMemo(() => boardColumns(board, filter, tab, now), [board, filter, tab, now]);
+  const agents = useMemo(() => agentsOf(board), [board]);
+  const shared: Shared = { board, now, tab, agents, onOpen, movedId };
+  const [backlogOpen, toggleBacklog] = useBacklogFold();
+  if (filter.layout === 'list' && !compact) return <TaskList cols={cols} shared={shared} backlogOpen={backlogOpen} onToggleBacklog={toggleBacklog} />;
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <FilterBar filter={filter} spaces={board.spaces} onChange={setTaskFilter} />
-      <div className="overflow-x-auto pb-1.5">
-        {/* On a phone the columns stack: one column per screen width, no sideways scrolling. */}
-        <div className="grid min-w-min grid-flow-col gap-3 max-md:min-w-0 max-md:grid-flow-row max-md:grid-cols-1! max-md:gap-6" style={{ gridTemplateColumns: cols.map((c) => (c.tasks.length ? 'minmax(var(--container-board-col), 1fr)' : 'var(--container-board-col-slim)')).join(' ') }}>
-          {cols.map((col) => {
-            const meta = COLUMN_META[col.key];
-            return (
-              <section key={col.key} aria-label={meta.name} className="flex min-w-0 flex-col gap-2">
-                <div className={cn('sticky top-0 z-(--z-raised) flex items-center gap-2 border-b-2 bg-background px-0.5 pb-1.5 pt-2', HUE[meta.hue].rule)}>
-                  <Dot hue={meta.hue} live={col.key === 'agent_working' && col.tasks.length > 0} />
-                  <h2 title={meta.name} className="m-0 min-w-0 truncate text-body font-semibold">{meta.name}</h2>
-                  <span className="ml-auto text-ui tabular-nums text-muted-foreground">{col.tasks.length}</span>
-                </div>
-                {col.tasks.length > 0 && <p className="m-0 mx-0.5 text-ui text-muted-foreground">{meta.rule}</p>}
-                {col.tasks.length === 0 && <Empty>{col.key === 'agent_working' ? 'No agent is working right now.' : 'Empty.'}</Empty>}
-                {/* Tasks outside the column's groups first (an agent working), then each group. */}
-                {col.groups.length > 0 && col.tasks.filter((t) => !col.groups.some((g) => g.group === t.group))
-                  .map((t) => <Card key={t.id} task={t} now={now} viewer={board.viewer} from={originName(t, board)} onOpen={onOpen} moved={movedId === t.id} />)}
-                {col.groups.length > 0
-                  ? col.groups.map((g) => (
-                    <div key={g.group} className="flex flex-col gap-2">
-                      <div className={cn(LABEL, 'mx-0.5 mt-2', HUE[GROUP_META[g.group].hue].ink)}>{GROUP_META[g.group].name} · {g.tasks.length}</div>
-                      {g.tasks.map((t) => <Card key={t.id} task={t} now={now} viewer={board.viewer} from={originName(t, board)} onOpen={onOpen} moved={movedId === t.id} />)}
-                    </div>
-                  ))
-                  : col.tasks.map((t) => <Card key={t.id} task={t} now={now} viewer={board.viewer} from={originName(t, board)} onOpen={onOpen} moved={movedId === t.id} />)}
-              </section>
-            );
-          })}
-        </div>
+    // On a phone the columns stack: one column per screen width, no sideways scrolling.
+    <div className="flex min-h-0 flex-1 overflow-x-auto max-md:flex-col max-md:gap-6 max-md:overflow-x-visible">
+      {cols.map((col) => (
+        <section key={col.key} aria-label={BOARD_COLUMNS.find((c) => c.key === col.key)!.name}
+          // Every column has the same width, empty or not: the board stays calm.
+          className="flex min-w-(--container-board-col) flex-1 basis-0 flex-col gap-2 border-r border-border px-2.5 py-3 last:border-r-0 max-md:min-w-0 max-md:border-r-0 max-md:px-0 md:min-h-0">
+          <ColumnHead column={col.key} count={col.tasks.length} tip={tipOf(col.key)} className="h-7 shrink-0 px-1" />
+          {col.tasks.length === 0 && col.backlog.length === 0 && <Empty>{col.key === 'running' ? 'No agent is working right now.' : 'Empty.'}</Empty>}
+          {/* The cards keep their height; the column scrolls. */}
+          <div className="flex flex-col gap-2 md:min-h-0 md:overflow-y-auto">
+            {col.tasks.map((t) => <Card key={`${t.spaceId}/${t.id}`} task={t} column={col.key} shared={shared} />)}
+            {col.backlog.length > 0 && <BacklogFold count={col.backlog.length} open={backlogOpen} onToggle={toggleBacklog} className="mt-1 min-h-(--target-min) px-1" />}
+            {backlogOpen && col.backlog.map((t) => <Card key={`${t.spaceId}/${t.id}`} task={t} column={col.key} shared={shared} />)}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The orange edge of a card or row that waits on the viewer: in Team only, where it picks the viewer's own out of
+ * everyone's; Mine is all the viewer's anyway (decision 7a67113b).
+ */
+const YouEdge = () => <span aria-hidden data-you-edge className="absolute inset-y-0 left-0 w-0.75 bg-status-you" />;
+
+/** A card (decisions ac617fee, 71f71ed6, 4da160c0): the name on up to two lines, Waiting line, mission · who · time, red "!". No status line. */
+function Card({ task, column, shared }: { task: BoardTask; column: BoardColumn; shared: Shared }) {
+  const { wait, note, worker, mission, time } = cardFacts(task, column, shared);
+  return (
+    <button type="button" data-task={task.id} onClick={() => shared.onOpen(task)}
+      className={cn('relative flex w-full shrink-0 flex-col gap-1.25 overflow-hidden rounded-lg border border-border bg-card px-2.5 py-2.25 text-left shadow-card hover:border-border-strong', FOCUS, shared.movedId === task.id && 'animate-arrive')}>
+      {wait?.you && shared.tab === 'team' && <YouEdge />}
+      {/* The name on up to two lines; no status line on a card (Dominik 2026-12-03): the list rows keep theirs. */}
+      <span className={cn('line-clamp-2 break-words text-body font-medium', column === 'done' && 'text-muted-foreground')}>{taskName(task)}</span>
+      {wait && <span className={cn('truncate text-ui font-medium', wait.you ? 'text-you-ink' : 'text-muted-foreground')}>{wait.text}</span>}
+      <span className="mt-0.5 flex min-w-0 items-center gap-1.5 border-t border-border pt-1.5">
+        {/* The mission left, who works on it in the middle, the time right. Only the mission gives way: the chip and
+            the time always show in full, and the chip stays centred while there is room. */}
+        <span className="flex min-w-0 flex-1 basis-0"><Mission name={mission} /></span>
+        {worker && <WorkerChip worker={worker} />}
+        <span className="flex min-w-max flex-1 basis-0 justify-end"><BoardTimeLabel time={time} /></span>
+      </span>
+      {note && <span className="flex items-center gap-1.5 border-t border-dashed border-border pt-1.25 text-caption text-muted-foreground"><Bang />{note}</span>}
+    </button>
+  );
+}
+
+/** The list (decision 48f64fbb): a maximum width, a section per state, every row on one line. */
+function TaskList({ cols, shared, backlogOpen, onToggleBacklog }: { cols: BoardCol[]; shared: Shared; backlogOpen: boolean; onToggleBacklog: () => void }) {
+  const shown = cols.filter((c) => c.tasks.length > 0 || c.backlog.length > 0);
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="w-full max-w-(--container-tasks-list) py-2">
+        {shown.length === 0 && <div className="px-5 py-4"><Empty>Nothing here.</Empty></div>}
+        {shown.map((col) => (
+          <section key={col.key} aria-label={BOARD_COLUMNS.find((c) => c.key === col.key)!.name}>
+            <SectionBand column={col.key} count={col.tasks.length} tip={tipOf(col.key)} className="mt-3 h-8 px-5" />
+            {col.tasks.map((t) => <Row key={`${t.spaceId}/${t.id}`} task={t} column={col.key} shared={shared} />)}
+            {col.backlog.length > 0 && <BacklogFold count={col.backlog.length} open={backlogOpen} onToggle={onToggleBacklog} className="h-9 border-b border-border px-5" />}
+            {backlogOpen && col.backlog.map((t) => <Row key={`${t.spaceId}/${t.id}`} task={t} column={col.key} shared={shared} />)}
+          </section>
+        ))}
       </div>
     </div>
   );
 }
 
-function Card({ task, now, viewer, from, onOpen, moved }: { task: BoardTask; now: number; viewer: string; from: string | null; onOpen: (task: BoardTask) => void; moved: boolean }) {
-  // Content first, metadata last; at most two badges (due and high): the column and group already say the rest.
-  const done = task.turn === 'done';
-  // Its session's turn is over while a command it started runs.
-  const note = commandsNote(task, now);
+function Row({ task, column, shared }: { task: BoardTask; column: BoardColumn; shared: Shared }) {
+  const { wait, status, note, worker, mission, time } = cardFacts(task, column, shared);
   return (
-    <button
-      type="button"
-      data-task={task.id}
-      onClick={() => onOpen(task)}
-      className={cn('relative flex w-full flex-col gap-1.5 rounded-xl border border-border bg-card px-3 py-3 text-left shadow-card hover:border-border-strong', FOCUS, moved && 'animate-arrive')}
-    >
-      <span className="text-heading font-semibold text-pretty">{taskName(task)}</span>
-      <span className="line-clamp-2 text-ui text-muted-foreground">{statusOrTurn(task, now)}</span>
-      {note && <span className="line-clamp-2 text-caption text-muted-foreground">{note}</span>}
-      {task.turn === 'agent_working' && (
-        <span aria-hidden className="block h-1 overflow-hidden rounded-full bg-muted"><span className="block h-full w-2/5 bg-status-agent" /></span>
-      )}
-      {!done && (task.due || task.priority === 'high' || task.needsOk) && (
-        <span className="flex flex-wrap gap-1">
-          {task.needsOk && <Chip hue="you">{NEEDS_OK}</Chip>}
-          {task.due && <Chip hue="mark">due {dueLabel(task.due, now)}</Chip>}
-          {task.priority === 'high' && <Chip hue="stopped">high</Chip>}
-        </span>
-      )}
-      {from && <FromOrigin name={from} />}
-      <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-2 border-t border-border/60 pt-2 text-caption text-muted-foreground">
-        <span className="min-w-0 truncate">{task.project ? readable(task.project) : task.spaceName}</span>
-        <Who task={task} viewer={viewer} />
-        <CardTime task={task} now={now} />
+    <button type="button" data-task={task.id} onClick={() => shared.onOpen(task)}
+      className={cn('relative grid h-9 w-full grid-cols-(--grid-tasks-row) items-center gap-4 border-b border-border px-5 text-left hover:bg-muted/60', FOCUS)}>
+      {wait?.you && shared.tab === 'team' && <YouEdge />}
+      <span className={cn('truncate text-body font-medium', column === 'done' && 'text-muted-foreground')}>{taskName(task)}</span>
+      <span className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-ui text-muted-foreground">
+        {wait && <><span className={cn('shrink-0 font-medium', wait.you ? 'text-you-ink' : 'text-muted-foreground')}>{wait.text}</span>{(note || status) && <span aria-hidden>·</span>}</>}
+        {note && <><Bang /><span className="shrink-0">{note}</span>{status && <span aria-hidden>·</span>}</>}
+        {status && <span className="min-w-0 truncate">{status}</span>}
       </span>
+      <Mission name={mission} />
+      <span className="flex">{worker && <WorkerChip worker={worker} />}</span>
+      <BoardTimeLabel time={time} className="justify-end" />
     </button>
+  );
+}
+
+/**
+ * The window's left column (decision bc4bd937, mockup TasksOpenModern): the tab's list in compact rows under the grey
+ * state bands, the open task picked. Its head is the page header's: "‹" back to the tab, "Tasks" and the tabs
+ * Mine · Team · Routines, which switch the list and keep the task open.
+ */
+export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { board: Board; now: number; tab: TasksTab; current: BoardTask | undefined; onOpen: (task: BoardTask) => void; onBack: () => void }) {
+  const filter = resolveFilter(useTaskFilter(), board.spaces);
+  const cols = useMemo(() => (tab === 'routines' ? [] : boardColumns(board, filter, tab, now)), [board, filter, tab, now]);
+  const routines = useMemo(() => (tab === 'routines' ? routineRows(board, filter, now) : []), [board, filter, tab, now]);
+  const name = tab === 'mine' ? 'Mine' : tab === 'team' ? 'Team' : 'Routines';
+  const isCurrent = (t: BoardTask) => current?.id === t.id && current.spaceId === t.spaceId;
+  const [backlogOpen, toggleBacklog] = useBacklogFold();
+  // A compact row (mockup TasksOpenModern): 28px, the name cut off, a short label on the right. No glyph before the name:
+  // the state's glyph sits only on the grey section band (decision 53cf67c8, Dominik 2026-12-03).
+  const row = (t: BoardTask, meta: ReactNode) => (
+    <button key={`${t.spaceId}/${t.id}`} type="button" data-task={t.id} aria-current={isCurrent(t) || undefined} onClick={() => onOpen(t)}
+      className={cn('relative flex h-7 w-full items-center gap-2 px-3 text-left text-compact hover:bg-muted/60 aria-[current=true]:bg-muted aria-[current=true]:font-medium', FOCUS)}>
+      {isCurrent(t) && <span aria-hidden className="absolute inset-y-0 left-0 w-0.5 bg-foreground" />}
+      <span className="min-w-0 flex-1 truncate">{taskName(t)}</span>
+      {meta}
+    </button>
+  );
+  const listRow = (t: BoardTask, column: BoardColumn) => {
+    const wait = column === 'waiting' ? cardWaiting(t, board.viewer) : null;
+    const note = stuckNote(t);
+    return row(t, wait?.you ? <span className="shrink-0 text-caption font-medium text-you-ink">Waiting</span>
+      : note ? <span title={note} className="shrink-0 text-caption"><Bang /></span>
+        : <BoardTimeLabel time={boardTime(t, column, now, parkedUntil(t, board.snoozed))} />);
+  };
+  return (
+    <section aria-label={name} className="flex min-h-0 w-(--container-window-list) shrink-0 flex-col border-r border-border bg-card">
+      {/* The head is the Tasks page header's, with "‹" before "Tasks" back to the overview. Its tabs switch the
+          list and keep the task open; only "‹" goes back (Dominik 2026-12-03). */}
+      <div className="flex h-11 shrink-0 items-center gap-4 border-b border-border px-5">
+        <span className="flex items-center gap-1.5">
+          <button type="button" aria-label={`Back to ${name}`} title={`Back to ${name}`} onClick={onBack}
+            className={cn('-ml-1.5 grid h-5.5 w-4.5 place-items-center rounded-md text-heading text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS)}>‹</button>
+          <h1 className="m-0 text-heading font-semibold text-foreground">Tasks</h1>
+        </span>
+        <TasksTabs view={tab} onPick={switchTasksKeepingOpen} />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto pb-2">
+        {tab === 'routines'
+          ? routines.map((r) => row(r.task, <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{r.next}</span>))
+          : cols.filter((c) => c.tasks.length > 0 || c.backlog.length > 0).map((col) => (
+            <div key={col.key}>
+              <SectionBand column={col.key} count={col.tasks.length} tip={tipOf(col.key)} className="mt-3 h-7 px-3" />
+              {col.tasks.map((t) => listRow(t, col.key))}
+              {col.backlog.length > 0 && <BacklogFold count={col.backlog.length} open={backlogOpen} onToggle={toggleBacklog} className="h-7.5 px-3" />}
+              {/* The open task shows even while its Backlog is folded. */}
+              {col.backlog.filter((t) => backlogOpen || isCurrent(t)).map((t) => listRow(t, col.key))}
+            </div>
+          ))}
+      </div>
+    </section>
+  );
+}
+
+const DONE_TITLE_ID = 'done-panel-title';
+
+/**
+ * Done (decision 7a67113b): no column, a panel that slides in from the right over Mine or Team with the tab's tasks
+ * done in the last 7 days, as cards, newest first. Escape, × or a click beside it closes it; a card opens its task.
+ */
+export function DonePanel({ board, now, tab, onOpen }: { board: Board; now: number; tab: TasksTab; onOpen: (task: BoardTask) => void }) {
+  const { done: open } = useTaskBoardPage();
+  const filter = resolveFilter(useTaskFilter(), board.spaces);
+  const shown = open && tab !== 'routines';
+  const tasks = useMemo(() => (shown ? doneOf(board, filter, tab, now) : []), [shown, board, filter, tab, now]);
+  const agents = useMemo(() => agentsOf(board), [board]);
+  if (tab === 'routines') return null;
+  const shared: Shared = { board, now, tab, agents, movedId: null, onOpen: (t) => { setDonePanel(false); onOpen(t); } };
+  return (
+    <Sheet open={shown} onClose={() => setDonePanel(false)} labelledBy={DONE_TITLE_ID} className="max-w-(--container-done-panel) gap-0 p-0">
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-4">
+        <ColumnHead column="done" count={tasks.length} tip={tipOf('done')} className="flex-1" />
+        <span id={DONE_TITLE_ID} className="sr-only">Done in the last 7 days</span>
+        <button type="button" aria-label="Close" title="Close (Esc)" onClick={() => setDonePanel(false)}
+          className={cn('grid size-7 place-items-center rounded-md text-body text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS)}>×</button>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
+        {tasks.length === 0 && <Empty>Nothing done in the last 7 days.</Empty>}
+        {tasks.map((t) => <Card key={`${t.spaceId}/${t.id}`} task={t} column="done" shared={shared} />)}
+      </div>
+    </Sheet>
   );
 }

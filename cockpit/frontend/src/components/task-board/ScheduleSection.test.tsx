@@ -44,7 +44,7 @@ describe('the schedule section of a task', () => {
     const times = within(section().getByRole('list', { name: 'Repeating times' })).getAllByRole('listitem');
     expect(times.map((li) => li.textContent)).toEqual(['On weekdays at 08:00Remove', 'On weekdays at 18:00 and 22:00Remove']);
     expect(section().getByRole('button', { name: 'Remove the time: On weekdays at 08:00' })).toBeTruthy();
-    expect(section().getByText('Next run tomorrow 08:00')).toBeTruthy();
+    expect(section().getByText('Next run 20 Nov 08:00')).toBeTruthy();
     // its zone is the user's: not named
     expect(section().queryByText(/^Times in /)).toBeNull();
     expect(section().queryByLabelText('Wake-up')).toBeNull();
@@ -121,25 +121,25 @@ describe('the schedule section of a task', () => {
   it('says when the schedule ends, and that nothing runs once its end has passed', () => {
     setTimeZoneForTest('Asia/Bangkok');
     show(task({ schedule: { crons: ['0 8 * * 1-5'], ends_at: at(30, 9) } }));
-    expect(section().getByText('Next run tomorrow 08:00 · ends 30 Nov 09:00')).toBeTruthy();
+    expect(section().getByText('Next run 20 Nov 08:00 · ends 30 Nov 09:00')).toBeTruthy();
     cleanup();
     show(task({ nextRunAt: null, schedule: { crons: ['0 8 * * 1-5'], ends_at: at(18, 9) } }));
-    expect(section().getByText('Its end has passed (yesterday 09:00): nothing runs any more.')).toBeTruthy();
+    expect(section().getByText('Its end has passed (18 Nov 09:00): nothing runs any more.')).toBeTruthy();
   });
 
   it('past its end the repeating times have ended, and a wake-up that is still set runs at its time', () => {
     setTimeZoneForTest('Asia/Bangkok');
     show(task({ nextRunAt: at(23, 9), schedule: { crons: ['0 8 * * 1-5'], at: at(23, 9), why: 'Check the answer', ends_at: at(18, 9) } }));
     expect(section().queryByText(/nothing runs any more/)).toBeNull();
-    expect(section().getByText('Its end has passed (yesterday 09:00): the repeating times no longer run, the wake-up still does. Next run Mon 09:00')).toBeTruthy();
+    expect(section().getByText('Its end has passed (18 Nov 09:00): the repeating times no longer run, the wake-up still does. Next run 23 Nov 09:00')).toBeTruthy();
     cleanup();
     // the wake-up's time has come and it has not started yet
     show(task({ nextRunAt: at(19, 9), schedule: { crons: ['0 8 * * 1-5'], at: at(19, 9), ends_at: at(18, 9) } }));
-    expect(section().getByText('Its end has passed (yesterday 09:00): the repeating times no longer run, the wake-up still does. Run due since 09:00')).toBeTruthy();
+    expect(section().getByText('Its end has passed (18 Nov 09:00): the repeating times no longer run, the wake-up still does. Run due since 09:00')).toBeTruthy();
     cleanup();
     // an end on a schedule without a repeating time ends nothing
     show(task({ nextRunAt: at(23, 9), schedule: { at: at(23, 9), ends_at: at(18, 9) } }));
-    expect(section().getByText('Next run Mon 09:00')).toBeTruthy();
+    expect(section().getByText('Next run 23 Nov 09:00')).toBeTruthy();
   });
 
   it('asks this cockpit for the task\'s record in its space; the newest run reads without opening the fold, four more inside', async () => {

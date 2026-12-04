@@ -38,7 +38,7 @@ import {
   DialogContent,
   DialogTitle,
 } from '@/shared/view/ui';
-import { useTheme } from '@/contexts/ThemeContext';
+import { LIGHT_ONLY, useTheme } from '@/contexts/ThemeContext';
 import { useViewEnabled } from '@/lib/pane-views';
 import { useProviders } from '@/lib/providers';
 import { useList } from '@/lib/queries';
@@ -473,12 +473,14 @@ export default function CommandPalette({
     actions.push(
       { label: 'Open the Inbox', icon: Inbox, hint: hint('Open the Inbox from anywhere'), onSelect: () => run(() => openTaskView('inbox')) },
       { label: 'Tasks: Inbox', icon: ListChecks, hint: hint('Inbox'), onSelect: () => run(() => openTaskView('inbox')) },
-      { label: 'Tasks: Now', icon: ListChecks, hint: hint('Now'), onSelect: () => run(() => openTaskView('now')) },
-      { label: 'Tasks: Plan', icon: ListChecks, hint: hint('Plan'), onSelect: () => run(() => openTaskView('plan')) },
+      { label: 'Tasks: Mine', icon: ListChecks, hint: hint('Mine'), onSelect: () => run(() => openTaskView('mine')) },
+      { label: 'Tasks: Team', icon: ListChecks, hint: hint('Team'), onSelect: () => run(() => openTaskView('team')) },
+      { label: 'Tasks: Routines', icon: ListChecks, hint: hint('Routines'), onSelect: () => run(() => openTaskView('routines')) },
       { label: 'Open settings', icon: SettingsIcon, hint: hint('Settings'), onSelect: () => run(() => onOpenSettings()) },
       { label: 'Keyboard shortcuts', icon: Keyboard, hint: hint('This list of shortcuts'), onSelect: () => run(() => setShortcutSheet(true)) },
-      { label: 'Toggle theme', icon: SunMoon, onSelect: () => run(toggleDarkMode) },
     );
+    // No theme switch while the cockpit is light only: it would flip a mode nobody sees.
+    if (!LIGHT_ONLY) actions.push({ label: 'Toggle theme', icon: SunMoon, onSelect: () => run(toggleDarkMode) });
     orderedDesks(desks, spaces).forEach((desk, i) => {
       const space = spaces.find((sp) => paneSpaceKey(sp) === desk.spaceId);
       actions.push({

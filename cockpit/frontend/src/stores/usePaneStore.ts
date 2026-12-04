@@ -548,6 +548,17 @@ export function activateSpace(spaceId: string | null): void {
   setSnapshot({ ...snapshot, desks: [...snapshot.desks, desk], activeDeskId: desk.id, activeSpaceId: spaceId });
 }
 
+/**
+ * Show a space's data without making a desk for it (the Inbox and Tasks opening a task of another space): its
+ * last active desk when it has one, as activateSpace does; with none, only the active space changes and the desk
+ * shown stays. A desk is made later, when the user goes to the space's desks.
+ */
+export function showSpace(spaceId: string | null): void {
+  if (lastActiveDesk.get(spaceId) ?? getSpaceDesks(spaceId)[0]) { activateSpace(spaceId); return; }
+  if (snapshot.activeSpaceId === spaceId) return;
+  setSnapshot({ ...snapshot, activeSpaceId: spaceId });
+}
+
 // Per space, the desk that was active when the user left it (not persisted:
 // after a reload the first desk of a space is as good as any). Seeded with the
 // loaded layout's active desk so the first switch away and back returns to it.

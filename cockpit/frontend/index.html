@@ -15,10 +15,8 @@
         var mode = null;
         try { mode = localStorage.getItem('themeMode'); } catch (e) {}
         var dark = mode === 'dark' || (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        // The new interface (src/stores/useNewInterfaceStore.ts) is light only and has its own tokens;
-        // a phone-sized window keeps the old UI.
-        var v2 = false;
-        try { v2 = localStorage.getItem('cockpit-new-interface') === '1' && !window.matchMedia('(max-width: 767px)').matches; } catch (e) {}
+        // The redesigned UI is light only, with its own tokens (decision cockpit-theme-v1).
+        var v2 = true;
         if (v2) dark = false;
         document.documentElement.classList.toggle('dark', dark);
         document.documentElement.classList.toggle('ui-v2', v2);

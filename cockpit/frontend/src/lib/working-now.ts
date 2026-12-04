@@ -104,13 +104,6 @@ export function workingNow(sessions: AllSession[], turns: Record<string, TurnInf
   return rows.sort((a, b) => (a.since ?? '￿').localeCompare(b.since ?? '￿'));
 }
 
-/** Tasks an agent picks up at a set time, soonest first. */
-export function nextRuns(board: Pick<Board, 'tasks'>): BoardTask[] {
-  return board.tasks
-    .filter((t) => t.nextRunAt && !t.working)
-    .sort((a, b) => String(a.nextRunAt).localeCompare(String(b.nextRunAt)));
-}
-
 /** How long a turn or a command has been running: "4 min", "1 h 05", "2 d 4 h". */
 export function workingFor(since: string | null, now: number): string {
   const at = since ? Date.parse(since) : NaN;

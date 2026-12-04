@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeLabel, takeOver, taskMode, cardLine, cardTime, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownItem, repeatsText, sessionState, waitingLine, columns, continueMode, coverageText, REOPEN_DAYS, statusOrTurn, dueLabel, fetchClosedTasks, focus, hueOf, inFilter, projectRows, quietProjects, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, visibleInPlan, when, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake } from './task-board';
+import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeLabel, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, when, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, parkedUntil, putOffUntil, cardStatus, cardWaiting, doneOf, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckNote, workerOf, type TaskFilter } from './task-board';
 import { DAY_MS } from './time';
 import { setTimeZoneForTest } from './time-zone';
 
@@ -14,19 +14,19 @@ const task = (patch: Partial<BoardTask> = {}): BoardTask => ({
 describe('times', () => {
   it('says a moment the way a person does', () => {
     expect(when(local(19, 10, 27), NOW)).toBe('10:27');
-    expect(when(local(20, 9), NOW)).toBe('tomorrow 09:00');
-    expect(when(local(18, 22, 9), NOW)).toBe('yesterday 22:09');
-    expect(when(local(23, 9), NOW)).toBe('Mon 09:00');
+    expect(when(local(20, 9), NOW)).toBe('20 Nov 09:00');
+    expect(when(local(18, 22, 9), NOW)).toBe('18 Nov 22:09');
+    expect(when(local(23, 9), NOW)).toBe('23 Nov 09:00');
     expect(when(local(30, 9), NOW)).toBe('30 Nov 09:00');
     expect(when(null, NOW)).toBe('');
   });
 
   it('says a due date', () => {
-    expect(dueLabel('2026-11-19', NOW)).toBe('today');
-    expect(dueLabel('2026-11-20', NOW)).toBe('tomorrow');
-    expect(dueLabel('2026-11-23', NOW)).toBe('in 4 days');
-    expect(dueLabel('2026-11-18', NOW)).toBe('1 day late');
-    expect(dueLabel('2027-02-15', NOW)).toBe('15 Feb');
+    // Always "due" and the date, never today / tomorrow / in N days; red (overdue) once the day is over.
+    expect(dueLabel('2026-11-19', NOW)).toEqual({ text: 'due 19 Nov', overdue: false });
+    expect(dueLabel('2026-11-20', NOW)).toEqual({ text: 'due 20 Nov', overdue: false });
+    expect(dueLabel('2026-11-18', NOW)).toEqual({ text: 'due 18 Nov', overdue: true });
+    expect(dueLabel('2027-02-15', NOW)).toEqual({ text: 'due 15 Feb 2027', overdue: false });
   });
 
   it('snoozes to tomorrow 09:00 and next Monday 09:00', () => {
@@ -42,17 +42,17 @@ describe('times', () => {
       setTimeZoneForTest('Asia/Bangkok');
       expect(when('2026-11-19T22:30:00Z', LATE)).toBe('05:30');
       expect(when('2026-11-20T13:15:00Z', LATE)).toBe('20:15');
-      expect(when('2026-11-20T20:15:00Z', LATE)).toBe('tomorrow 03:15');
-      expect(when('2026-11-19T16:00:00Z', LATE)).toBe('yesterday 23:00');
+      expect(when('2026-11-20T20:15:00Z', LATE)).toBe('21 Nov 03:15');
+      expect(when('2026-11-19T16:00:00Z', LATE)).toBe('19 Nov 23:00');
       // An explicit zone wins over the setting.
-      expect(when('2026-11-20T13:15:00Z', LATE, 'UTC')).toBe('tomorrow 13:15');
+      expect(when('2026-11-20T13:15:00Z', LATE, 'UTC')).toBe('20 Nov 13:15');
     });
 
     it('counts a due date from the user\'s today', () => {
       setTimeZoneForTest('Asia/Bangkok');
-      expect(dueLabel('2026-11-20', LATE)).toBe('today');
-      expect(dueLabel('2026-11-19', LATE)).toBe('1 day late');
-      expect(dueLabel('2026-11-20', LATE, 'UTC')).toBe('tomorrow');
+      expect(dueLabel('2026-11-20', LATE).overdue).toBe(false);
+      expect(dueLabel('2026-11-19', LATE).overdue).toBe(true);
+      expect(dueLabel('2026-11-19', LATE, 'UTC').overdue).toBe(false);
     });
 
     it('parks until 09:00 on the user\'s clock: tomorrow and next Monday there', () => {
@@ -67,11 +67,9 @@ describe('what a card says', () => {
   it('says what someone outside has to do instead of naming the owner who keeps an eye on it', () => {
     const outside = { who: 'lara', kind: 'outside', why: 'Waiting for the supplier: API access, key, filters' };
     const scheduled = task({ turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', nextRunAt: local(23, 9), waitingOn: outside, coverage: { ok: true, how: 'checks_back', at: local(23, 9) } });
-    expect(cardLine(scheduled, NOW)).toBe('Waiting for the supplier: API access, key, filters; Atlas checks again Mon 09:00.');
-    expect(coverageText(scheduled, NOW)).toBe('Waiting for the supplier: API access, key, filters · Atlas checks Mon 09:00');
+    expect(cardLine(scheduled, NOW)).toBe('Waiting for the supplier: API access, key, filters; Atlas checks again 23 Nov 09:00.');
     const waiting = task({ turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'lara', kind: 'outside', why: 'The accountant has not filed the VAT return yet.' }, coverage: { ok: false, group: 'nofollow' } });
     expect(cardLine(waiting, NOW)).toBe('The accountant has not filed the VAT return yet.');
-    expect(coverageText(waiting, NOW)).toBe('The accountant has not filed the VAT return yet · nobody checks back');
     const customer = task({ turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'kim', kind: 'outside', why: 'reply to the offer' }, coverage: { ok: false, group: 'nofollow' } });
     expect(cardLine(customer, NOW)).toBe('Waiting on kim.');
   });
@@ -79,10 +77,8 @@ describe('what a card says', () => {
   it('names the event that put it in its column', () => {
     const asked = task({ group: 'asked', waitingOn: { who: 'lara', kind: 'question', why: 'Count the 07.11. booking?', since: local(19, 10, 27) }, delegate: 'atlas' });
     expect(cardLine(asked, NOW)).toBe('Count the 07.11. booking?');
-    expect(cardTime(asked, NOW)).toEqual({ label: 'asked 10:27', future: false });
     const scheduled = task({ turn: 'agent_scheduled', group: 'at_time', delegate: 'atlas', nextRunAt: local(23, 9) });
-    expect(cardLine(scheduled, NOW)).toBe('Atlas starts Mon 09:00.');
-    expect(cardTime(scheduled, NOW)).toEqual({ label: 'next Mon 09:00', future: true });
+    expect(cardLine(scheduled, NOW)).toBe('Atlas starts 23 Nov 09:00.');
     expect(cardLine(task({ turn: 'needs_you', group: 'nobody', reason: 'no_checkpoint', delegate: 'atlas' }), NOW)).toBe('Delegated without a checkpoint, so nothing will start it.');
     expect(cardLine(task({ turn: 'review', group: undefined, waitingOn: { who: 'lara', why: 'Review: draft written' } }), NOW)).toBe('draft written');
     expect(cardLine(task({ pending: { opId: 'o', kind: 'hand_over', undoUntil: '' }, delegate: 'atlas' }), NOW)).toMatch(/^Handed to Atlas/);
@@ -109,7 +105,7 @@ describe('what a card says', () => {
     expect(cardLine(task({ turn: 'agent_scheduled', group: 'runner', delegate: 'motti', runner: { kind: 'other_member', owner: 'dominik' } }), NOW)).toBe("Motti is next in line on Dominik's cockpit.");
     expect(cardLine(task({ turn: 'agent_scheduled', group: 'runner', delegate: 'atlas' }), NOW)).toBe('Atlas is next in line for the runner.');
     const line = { position: 2, reason: 'cap' as const, running: 5, cap: 5 };
-    const says = (over: object) => { const t = task({ delegate: 'atlas', line, ...over } as never); return [cardLine(t, NOW), coverageText(t, NOW)]; };
+    const says = (over: object) => { const t = task({ delegate: 'atlas', line, ...over } as never); return [cardLine(t, NOW)]; };
     const place = 'Waits for a free place, 2nd in line: 5 of 5 sessions are running.';
     const short = 'waits for a free place, 2nd in line';
     // A place is what it waits for: that comes first, also before a status line and a guess that nobody is on it.
@@ -118,8 +114,7 @@ describe('what a card says', () => {
       { turn: 'agent_scheduled', group: 'blocked', runner: { kind: 'busy' } }, { turn: 'agent_scheduled', group: 'blocked', runner: { kind: 'held' } },
       { turn: 'needs_you', group: 'nobody', reason: 'stopped' }, { turn: 'needs_you', group: 'nobody', reason: 'idle' },
     ]) {
-      expect(says(over)).toEqual([place, `Atlas · ${short}`]);
-      expect(statusOrTurn(task({ delegate: 'atlas', line, ...over, statusLine: { now: 'Planned.' } } as never), NOW)).toBe(place);
+      expect(says(over)).toEqual([place]);
     }
     // Something else comes first: it keeps its words, and the place is added.
     for (const [over, words] of [
@@ -141,9 +136,6 @@ describe('what a card says', () => {
       { turn: 'needs_you', group: 'asked', waitingOn: { who: 'lara', kind: 'question', why: 'Which one?' } }, { turn: 'needs_you', group: 'nobody', reason: 'no_owner' },
     ]) for (const text of says(over)) expect(text).not.toContain('free place');
     // The reason wins over a status line, as a question or a stop does.
-    expect(statusOrTurn(blocked({ kind: 'busy' }, { statusLine: { now: 'Planned.' } as BoardTask['statusLine'] }), NOW)).toBe('A session is open on it, so the runner leaves it to that session.');
-    expect(coverageText(blocked(dep({ turn: 'review' }), { coverage: { ok: true, how: 'runner' } }), NOW)).toBe('Atlas · after your review of “Open the pr”');
-    expect(columns([blocked({ kind: 'busy' })]).find((c) => c.key === 'agent_scheduled')!.groups.map((g) => g.group)).toEqual(['blocked']);
   });
 
   it('colours only Needs you and what is stuck', () => {
@@ -154,8 +146,6 @@ describe('what a card says', () => {
   });
 
   it('says when a parked task comes back, or that it has no date', () => {
-    expect(coverageText(task({ turn: 'parked', coverage: { ok: true, how: 'parked' } }), NOW)).toBe('parked until you bring it back');
-    expect(coverageText(task({ turn: 'parked', coverage: { ok: true, how: 'parked', at: new Date(NOW + 86_400_000).toISOString() } }), NOW)).toMatch(/^parked · back /);
   });
 
   it('reads anchors as titles', () => {
@@ -166,63 +156,179 @@ describe('what a card says', () => {
   });
 });
 
-describe('Now', () => {
-  it('sorts the board by turn, with groups inside Needs you and Agent scheduled', () => {
-    const cols = columns([
-      task({ id: 'a', group: 'asked', waitingOn: { who: 'lara', since: local(19, 10) } }),
-      task({ id: 'b', group: 'own' }),
-      task({ id: 'c', turn: 'agent_scheduled', group: 'runner' }),
-    ]);
-    expect(cols.map((c) => [c.key, c.tasks.map((t) => t.id)])).toEqual([
-      ['needs_you', ['a', 'b']], ['review', []], ['agent_working', []], ['agent_scheduled', ['c']], ['waiting_on_others', []], ['nobody', []], ['not_started', []], ['parked', []], ['done', []],
-    ]);
-    expect(cols[0].groups.map((g) => g.group)).toEqual(['asked', 'own']);
-  });
-});
+describe('the Tasks page', () => {
+  const filter = (patch: Partial<TaskFilter> = {}): TaskFilter => ({ spaceId: null, people: null, layout: 'board', ...patch });
 
-describe('Plan', () => {
-  it('splits important tasks into stuck (by reason) and covered', () => {
-    const f = focus([
-      task({ id: 'ask', important: true, urgency: 1300, coverage: { ok: false, group: 'ask' } }),
-      task({ id: 'covered', important: true, coverage: { ok: true, how: 'runner' }, delegate: 'atlas' }),
-      task({ id: 'step', important: true, parentId: 'ask', coverage: { ok: false, group: 'mine' } }),
-      task({ id: 'minor', coverage: { ok: false, group: 'mine' } }),
-    ]);
-    expect(f.act).toEqual([{ group: 'ask', tasks: [expect.objectContaining({ id: 'ask' })] }]);
-    expect(f.covered.map((t) => t.id)).toEqual(['covered']);
-    expect(coverageText(f.covered[0], NOW)).toBe('Atlas · next in line for the runner');
+  it('puts each task in one column: Waiting before a command that runs, what asks nobody in Open, a routine on no board', () => {
+    const col = (patch: Partial<BoardTask>) => boardColumnOf(task(patch), NOW);
+    expect(col({ group: 'asked', waitingOn: { who: 'lara', kind: 'question' } })).toBe('waiting');
+    expect(col({ turn: 'review', group: undefined })).toBe('waiting');
+    expect(col({ group: 'failed', reason: 'stopped' })).toBe('waiting');
+    expect(col({ turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'kim' } })).toBe('waiting');
+    expect(col({ turn: 'waiting_on_others', group: undefined })).toBe('open');
+    expect(col({ group: 'asked', waitingOn: { who: 'lara', kind: 'question' }, commands: [{ id: 'c', command: 'npm test', since: local(19, 10) }] as never })).toBe('waiting');
+    expect(col({ turn: 'agent_working', group: undefined })).toBe('running');
+    expect(col({ turn: 'needs_you', group: 'own', place: 'nobody', commands: [{ id: 'c', command: 'npm test', since: local(19, 10) }] as never })).toBe('running');
+    expect(col({ turn: 'agent_scheduled', group: 'runner' })).toBe('scheduled');
+    expect(col({ place: 'not_started' })).toBe('open');
+    expect(col({ place: 'nobody', group: 'nobody' })).toBe('open');
+    expect(col({ group: 'own' })).toBe('open');
+    expect(col({ turn: 'parked', group: undefined })).toBe('parked');
+    expect(col({ turn: 'done', status: 'resolved' })).toBe('done');
+    expect(col({ turn: 'done', status: 'invalidated' })).toBeNull();
+    expect(col({ turn: 'agent_scheduled', group: 'routine', hasSchedule: true, schedule: { crons: ['0 8 * * *'] } })).toBeNull();
   });
 
-  it('shows the viewer\'s and unowned tasks unless Everyone, and groups by project with steps under their parent', () => {
-    const tasks = [task({ id: 'p', urgency: 10 }), task({ id: 's', parentId: 'p', urgency: 99 }), task({ id: 'x', owner: 'dominik', project: 'eml-code' })];
-    expect(tasks.filter((t) => visibleInPlan(t, 'lara', { everyone: false, spaceId: null })).map((t) => t.id)).toEqual(['p', 's']);
-    const rows = projectRows(tasks, [{ spaceId: 'main', id: 'acme', name: 'Acme', goal: null }]);
-    expect(rows[0]).toMatchObject({ name: 'Acme', open: 2 });
-    expect(rows[0].tasks.map((r) => [r.task.id, r.step])).toEqual([['p', false], ['s', true]]);
-    expect(rows[1].name).toBe('Eml code');
+  it('puts a stalled step the viewer put off under Parked with when it comes back, unless an agent works on it', () => {
+    const at = new Date(NOW + DAY_MS).toISOString();
+    const stalled = (taskId: string, until: string) => ({ key: `stall:${taskId}@x`, kind: 'stalled' as const, space: 'main', title: taskId, text: '', since: '', taskId, until });
+    const snoozed = [stalled('a', 'open'), stalled('b', at), stalled('c', 'open')];
+    const tasks = [task({ id: 'a', place: 'not_started' }), task({ id: 'b', group: 'own' }), task({ id: 'c', turn: 'agent_working', group: undefined }), task({ id: 'd', place: 'not_started' })];
+    expect(putOffUntil(tasks[0], snoozed)).toBe('open');
+    expect(putOffUntil(tasks[3], snoozed)).toBeNull();
+    const cols = boardColumns({ viewer: 'lara', spaces: [{ id: 'main', name: 'Main', agents: [] }], tasks, closed: [], snoozed }, filter(), 'mine', NOW);
+    const ids = (key: string) => cols.find((c) => c.key === key)!.tasks.map((t) => t.id);
+    expect(ids('parked')).toEqual(expect.arrayContaining(['a', 'b']));
+    expect(ids('running')).toEqual(['c']);
+    expect(ids('open')).toEqual(['d']);
+    expect(boardTime(tasks[0], 'parked', NOW, 'open')).toMatchObject({ label: 'no date' });
+    expect(boardTime(tasks[1], 'parked', NOW, at)).toMatchObject({ label: `back ${when(at, NOW)}`, future: true });
   });
 
-  it('filters by owner and space for Now too, closed tasks included, and drops a space that is gone', () => {
-    const tasks = [task({ id: 'mine' }), task({ id: 'free', owner: undefined }), task({ id: 'other', owner: 'dominik' }), task({ id: 'ebisu', spaceId: 'ebisu' }), task({ id: 'done', status: 'resolved', turn: 'done' })];
-    const ids = (f: { everyone: boolean; spaceId: string | null }) => tasks.filter((t) => inFilter(t, 'lara', f)).map((t) => t.id);
-    expect(ids({ everyone: false, spaceId: null })).toEqual(['mine', 'free', 'ebisu', 'done']);
-    expect(ids({ everyone: true, spaceId: 'ebisu' })).toEqual(['ebisu']);
+  it('says when every Parked card comes back: the viewer\'s own put-off item first, else the host\'s parked coverage, else nothing', () => {
+    const at = new Date(NOW + 2 * DAY_MS).toISOString();
+    const parked = (patch: Partial<BoardTask>) => task({ id: 'p', turn: 'parked', group: undefined, ...patch });
+    expect(parkedUntil(parked({ coverage: { ok: true, how: 'parked', at } }), [])).toBe(at);
+    expect(parkedUntil(parked({ coverage: { ok: true, how: 'parked' } }), [])).toBe('open');
+    const own = { key: 'task:p@x', kind: 'question' as const, space: 'main', title: 'p', text: '', since: '', taskId: 'p', until: 'open' };
+    expect(parkedUntil(parked({ coverage: { ok: true, how: 'parked', at } }), [own])).toBe('open');
+    // An older host leaves out the parked coverage: the card keeps its last activity.
+    expect(parkedUntil(parked({ coverage: { ok: false, group: 'idle' } }), [])).toBeNull();
+    expect(parkedUntil(task({ id: 'p', coverage: { ok: true, how: 'at_time', at } }), [])).toBeNull();
+    expect(boardTime(parked({}), 'parked', NOW, at)).toMatchObject({ label: `back ${when(at, NOW)}`, future: true });
+    expect(boardTime(parked({}), 'parked', NOW, 'open')).toMatchObject({ label: 'no date' });
+  });
+
+  it('puts a task with a start time still to come in Scheduled, with that time; Waiting still wins', () => {
+    const at = new Date(NOW + DAY_MS).toISOString();
+    // The shape of task 3a19cd3f on dev a: the viewer's own, nobody on it, a wake-up by its agent.
+    const woken = task({ turn: 'needs_you', place: 'nobody', group: 'own', delegate: undefined, coverage: { ok: true, how: 'at_time', at }, nextRunAt: at, schedule: { at, by: 'motti' } as never });
+    expect(boardColumnOf(woken, NOW)).toBe('scheduled');
+    expect(boardTime(woken, 'scheduled', NOW)).toMatchObject({ future: true, label: when(at, NOW) });
+    expect(boardColumnOf(task({ turn: 'needs_you', place: 'nobody', group: 'own', coverage: { ok: true, how: 'checks_back', at } }), NOW)).toBe('scheduled');
+    expect(boardColumnOf(task({ turn: 'needs_you', place: 'nobody', group: 'own', schedule: { at } as never }), NOW)).toBe('scheduled');
+    expect(boardColumnOf(task({ turn: 'needs_you', place: 'nobody', group: 'own', schedule: { at: new Date(NOW - DAY_MS).toISOString() } as never }), NOW)).toBe('open');
+    expect(boardColumnOf(task({ group: 'asked', waitingOn: { who: 'lara', kind: 'question' }, coverage: { ok: true, how: 'at_time', at }, nextRunAt: at }), NOW)).toBe('waiting');
+    expect(boardColumnOf(task({ turn: 'agent_scheduled', group: 'routine', hasSchedule: true, nextRunAt: at, schedule: { crons: ['0 8 * * *'] } }), NOW)).toBeNull();
+    // The runner's, covered by its steps: Scheduled with no time.
+    const steps = task({ turn: 'agent_scheduled', group: undefined, coverage: { ok: true, how: 'steps' } });
+    expect(boardColumnOf(steps, NOW)).toBe('scheduled');
+    expect(boardTime(steps, 'scheduled', NOW)).toBeNull();
+  });
+
+  it('folds open tasks nobody touched for 4 weeks into the Backlog; parked ones stay in Parked, nothing that waits or runs', () => {
+    const old = new Date(NOW - 29 * DAY_MS).toISOString();
+    expect(isBacklog(task({ place: 'not_started', updatedAt: old }), NOW)).toBe(true);
+    expect(isBacklog(task({ turn: 'parked', group: undefined, updatedAt: old }), NOW)).toBe(false);
+    expect(boardColumnOf(task({ turn: 'parked', group: undefined, updatedAt: old }), NOW)).toBe('parked');
+    expect(isBacklog(task({ place: 'not_started', updatedAt: old, runs: [{ id: 'r', member: 'lara', agent: null, state: 'idle', lastActivityAt: local(19, 9), here: true }] }), NOW)).toBe(false);
+    expect(isBacklog(task({ group: 'asked', waitingOn: { who: 'lara' }, updatedAt: old }), NOW)).toBe(false);
+    expect(isBacklog(task({ turn: 'agent_scheduled', group: 'runner', updatedAt: old }), NOW)).toBe(false);
+  });
+
+  it('Mine holds the viewer\'s and unowned tasks, Team narrows by people, both by space; Open keeps its Backlog apart; Done only when on', () => {
+    const old = new Date(NOW - 40 * DAY_MS).toISOString();
+    const b = {
+      viewer: 'lara', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }],
+      tasks: [task({ id: 'mine', place: 'not_started' }), task({ id: 'free', owner: undefined, place: 'nobody', group: 'nobody', reason: 'no_owner' }), task({ id: 'other', owner: 'dominik', place: 'not_started' }),
+        task({ id: 'ebisu', spaceId: 'ebisu', place: 'not_started' }), task({ id: 'old', place: 'not_started', updatedAt: old }), task({ id: 'atlas', owner: 'dominik', delegate: 'atlas', turn: 'agent_working', group: undefined })],
+      closed: [
+        { id: 'closed', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'closed', status: 'resolved', closedAt: local(17, 9), owner: 'lara', parentId: null, originId: null, sessionIds: [] },
+        { id: 'dropped', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'dropped', status: 'invalidated', closedAt: local(18, 9), owner: 'lara', parentId: null, originId: null, sessionIds: [] },
+        { id: 'long-ago', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'long-ago', status: 'resolved', closedAt: local(1, 9), owner: 'lara', parentId: null, originId: null, sessionIds: [] },
+      ],
+    };
+    const ids = (f: TaskFilter, tab: 'mine' | 'team') => Object.fromEntries(boardColumns(b, f, tab, NOW).map((c) => [c.key, c.tasks.map((t) => t.id)]));
+    expect(ids(filter(), 'mine')).toEqual({ waiting: [], running: [], scheduled: [], open: ['mine', 'free', 'ebisu'], parked: [] });
+    expect(boardColumns(b, filter(), 'mine', NOW).find((c) => c.key === 'open')!.backlog.map((t) => t.id)).toEqual(['old']);
+    // Done is no column: the panel's doneOf has it, resolved in the last 7 days only.
+    expect(doneOf(b, filter(), 'mine', NOW).map((t) => t.id)).toEqual(['closed']);
+    expect(ids(filter({ spaceId: 'ebisu' }), 'mine').open).toEqual(['ebisu']);
+    expect(ids(filter(), 'team').open).toEqual(['mine', 'free', 'other', 'ebisu']);
+    expect(ids(filter({ people: ['atlas'] }), 'team')).toMatchObject({ running: ['atlas'], open: [] });
+    expect(isMine(task({ owner: undefined }), 'lara')).toBe(true);
+    expect(inPeople(task({ owner: 'dominik', runs: [{ id: 'r', member: 'kim', agent: 'nova', state: 'running', lastActivityAt: null, here: false }] }), ['nova'])).toBe(true);
+    expect(peopleOf(b)).toEqual([{ id: 'dominik', kind: 'person' }, { id: 'lara', kind: 'person' }, { id: 'atlas', kind: 'agent' }]);
+    expect(doneTasks(b, NOW).map((t) => t.id)).toEqual(['closed']);
     const spaces = [{ id: 'main', name: 'Main', agents: [] }];
-    expect(resolveFilter({ everyone: true, spaceId: 'gone' }, spaces)).toEqual({ everyone: true, spaceId: null });
-    expect(resolveFilter({ everyone: false, spaceId: 'main' }, spaces)).toEqual({ everyone: false, spaceId: 'main' });
+    expect(resolveFilter(filter({ spaceId: 'gone' }), spaces).spaceId).toBeNull();
+    expect(resolveFilter(filter({ spaceId: 'main' }), spaces).spaceId).toBe('main');
   });
 
-  it('lists the projects the table leaves out, by name, in the chosen space', () => {
-    const rows = projectRows([task({ id: 'p' })], []);
-    const projects = [
-      { spaceId: 'main', id: 'acme', name: 'Acme', goal: null },
-      { spaceId: 'main', id: 'brightline', name: 'brightline', goal: null },
-      { spaceId: 'main', id: 'pawsome', name: 'Pawsome', goal: 'dogs' },
-      { spaceId: 'main', id: 'global', name: 'Global', goal: null },
-      { spaceId: 'ebisu', id: 'portfolio', name: 'Portfolio', goal: null },
-    ];
-    expect(quietProjects(rows, projects, { everyone: false, spaceId: null }).map((p) => p.name)).toEqual(['brightline', 'Pawsome', 'Portfolio']);
-    expect(quietProjects(rows, projects, { everyone: false, spaceId: 'ebisu' }).map((p) => p.name)).toEqual(['Portfolio']);
+  it('says what a task waits on: your OK, your move by kind, or someone else; orange only when it is yours', () => {
+    const wait = (w: BoardTask['waitingOn'], patch: Partial<BoardTask> = {}) => cardWaiting(task({ group: 'asked', waitingOn: w, ...patch }), 'lara');
+    expect(wait({ who: 'lara', kind: 'go' })).toEqual({ text: 'Waiting for your OK', you: true });
+    expect(wait({ who: 'lara', kind: 'question' })).toEqual({ text: 'Waiting · question', you: true });
+    expect(wait({ who: 'lara', kind: 'review' })).toEqual({ text: 'Waiting · review', you: true });
+    expect(wait({ who: 'lara', kind: 'do' })).toEqual({ text: 'Waiting · your move', you: true });
+    expect(wait({ who: 'elif' })).toEqual({ text: 'Waiting on Elif', you: false });
+    expect(wait({ who: 'jonas', kind: 'review' }, { owner: 'dominik' })).toEqual({ text: 'Waiting on Jonas · review', you: false });
+    expect(wait({ who: 'jonas', kind: 'review' })).toEqual({ text: 'Waiting on Jonas · review', you: true });
+    expect(wait({ who: 'lara', kind: 'outside', why: 'The supplier sends the key.' })).toEqual({ text: 'Waiting · The supplier sends the key', you: false });
+    expect(cardWaiting(task({ group: 'parent' }), 'lara')).toEqual({ text: 'Waiting on its parent', you: false });
+  });
+
+  it('puts a red ! on what is stuck, never on the viewer\'s own task nobody started', () => {
+    expect(stuckNote(task({ owner: undefined, place: 'nobody', group: 'nobody', reason: 'no_owner' }))).toBe('Nobody on it');
+    expect(stuckNote(task({ group: 'failed', reason: 'stopped' }))).toBe('Agent stopped');
+    expect(stuckNote(task({ place: 'not_started', delegate: 'atlas', coverage: { ok: false, group: 'idle' } }))).toBe('Delegated, but nothing will start it');
+    expect(stuckNote(task({ place: 'nobody', group: 'nobody', reason: 'stopped' }))).toBe('Nobody on it');
+    expect(stuckNote(task({ place: 'not_started', group: 'own' }))).toBeNull();
+    expect(stuckNote(task({ status: 'resolved', turn: 'done', owner: undefined }))).toBeNull();
+  });
+
+  it('shows the task\'s own status line or "Command still running", and names who works on it, never the viewer', () => {
+    expect(cardStatus(task({ statusLine: { now: 'Moved the data.', next: null, at: local(19, 9) } }), 'open', NOW)).toBe('Moved the data.');
+    expect(cardStatus(task({}), 'open', NOW)).toBeNull();
+    expect(cardStatus(task({ commands: [{ id: 'c' }] as never, statusLine: { now: 'x', next: null, at: '' } }), 'running', NOW)).toBe('Command still running');
+    // An instant written into the line is said as a person does.
+    expect(cardStatus(task({ turn: 'parked', statusLine: { now: `Parked by the owner until ${local(23, 9)}.`, next: null, at: '' } }), 'parked', NOW)).toBe('Parked by the owner until 23 Nov 09:00.');
+    const agents = new Set(['atlas', 'nova']);
+    expect(workerOf(task({ delegate: 'atlas' }), 'lara', agents)).toEqual({ id: 'atlas', kind: 'agent' });
+    expect(workerOf(task({ owner: 'jonas', delegate: 'atlas' }), 'lara', agents)).toEqual({ id: 'jonas', kind: 'person' });
+    expect(workerOf(task({}), 'lara', agents)).toBeNull();
+    expect(workerOf(task({ runs: [{ id: 'r', member: 'lara', agent: 'nova', state: 'running', lastActivityAt: null, here: true }] }), 'lara', agents)).toEqual({ id: 'nova', kind: 'agent' });
+  });
+
+  it('times a card by its last activity in one word; a Scheduled card by when it starts', () => {
+    const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
+    expect(lastActive(task({ updatedAt: at(90), runs: [{ id: 'r', member: 'lara', agent: 'atlas', state: 'running', lastActivityAt: at(2), here: true }] }))).toBe(Date.parse(at(2)));
+    expect([agoShort(NOW - 20_000, NOW), agoShort(NOW - 5 * 60_000, NOW), agoShort(NOW - 3 * 3600_000, NOW), agoShort(NOW - 2 * DAY_MS, NOW), agoShort(NOW - 21 * DAY_MS, NOW), agoShort(NOW - 120 * DAY_MS, NOW)])
+      .toEqual(['now', '5m ago', '3h ago', '2d ago', '3w ago', '4mo ago']);
+    expect(boardTime(task({ updatedAt: at(5) }), 'open', NOW)).toEqual({ label: '5m ago', future: false, title: 'Last activity' });
+    expect(boardTime(task({ turn: 'agent_scheduled', nextRunAt: local(23, 9) }), 'scheduled', NOW)).toEqual({ label: '23 Nov 09:00', future: true, title: 'When the agent starts' });
+    // Ahead on the board is always the date and the time, never "tomorrow" or a weekday; the year only outside this one.
+    expect(when(local(19, 17), NOW)).toBe('17:00');
+    expect(when(local(20, 9), NOW)).toBe('20 Nov 09:00');
+    expect(when(new Date(2027, 0, 4, 8, 0).toISOString(), NOW)).toBe('4 Jan 2027 08:00');
+    expect(when('soon', NOW)).toBe('');
+    expect(boardTime(task({ turn: 'agent_scheduled', schedule: { at: local(20, 9) } }), 'scheduled', NOW)?.label).toBe('20 Nov 09:00');
+    expect(boardTime(task({ turn: 'agent_scheduled', group: 'runner', updatedAt: local(19, 9) }), 'scheduled', NOW)).toBeNull();
+  });
+
+  it('lists routines by their next run: running first, paused last, with the last run in short and a failed one marked', () => {
+    const routine = (id: string, patch: Partial<BoardTask>) => task({ id, title: id, turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', hasSchedule: true, schedule: { crons: ['0 8 * * 1-5'] }, ...patch });
+    const b = { viewer: 'lara', tasks: [
+      routine('later', { nextRunAt: local(23, 9) }),
+      routine('paused', { nextRunAt: null, schedule: { crons: ['0 8 * * 1-5'], paused: true } }),
+      routine('now', { turn: 'agent_working', group: undefined }),
+      routine('soon', { nextRunAt: local(19, 17), earlierRuns: [{ id: 'e', member: 'lara', agent: 'atlas', startedAt: local(18, 17), endedAt: local(18, 17, 5), endReason: 'failed', result: null, here: true }] }),
+      task({ id: 'one-off', place: 'not_started' }),
+    ] };
+    const rows = routineRows(b, filter(), NOW);
+    expect(rows.map((r) => [r.task.id, r.next])).toEqual([['now', 'Running'], ['soon', '17:00'], ['later', '23 Nov 09:00'], ['paused', 'Paused']]);
+    expect(rows[1]).toMatchObject({ failed: true, last: 'failed 18 Nov 17:05', repeats: 'On weekdays at 08:00' });
+    expect(routineRows(b, filter({ people: ['nova'] }), NOW)).toEqual([]);
   });
 });
 
@@ -298,22 +404,11 @@ describe('the task state screens (v0.23)', () => {
     expect(cardLine(task({ turn: 'agent_scheduled', group: 'mission', delegate: 'atlas', nextRunAt: at }), NOW)).toMatch(/^Until the goal is reached\. Atlas checks again /);
     expect(cardLine(task({ turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', nextRunAt: at, schedule: { crons: ['0 8 * * 1-5'] } }), NOW)).toMatch(/^Repeats on weekdays at 08:00\. Next /);
     // past its end the repeating times repeat no more; a wake-up ahead is still its next run
-    expect(cardLine(task({ turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', nextRunAt: local(23, 9), schedule: { crons: ['0 8 * * 1-5'], at: local(23, 9), ends_at: local(18, 9) } }), NOW)).toBe('Its repeating times have ended. Next Mon 09:00.');
+    expect(cardLine(task({ turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', nextRunAt: local(23, 9), schedule: { crons: ['0 8 * * 1-5'], at: local(23, 9), ends_at: local(18, 9) } }), NOW)).toBe('Its repeating times have ended. Next 23 Nov 09:00.');
     expect(repeatsText({ crons: ['30 9 * * 1'] })).toBe('Repeats every Monday at 09:30');
     expect(repeatsText({ crons: ['0 7 1 1 *'] })).toBe('Repeats (0 7 1 1 *)');
   });
 
-  it('groups Needs you and Agent scheduled by the new groups, and keeps working tasks next to the Stale group', () => {
-    const cols = columns([
-      task({ id: 'f', group: 'failed', reason: 'stopped' }), task({ id: 'a', group: 'asked' }),
-      task({ id: 'm', turn: 'agent_scheduled', group: 'mission' }), task({ id: 'r', turn: 'agent_scheduled', group: 'routine' }), task({ id: 'l', turn: 'agent_scheduled', group: 'at_time' }),
-      task({ id: 'w', turn: 'agent_working', group: undefined }), task({ id: 's', turn: 'agent_working', group: 'stale' }),
-    ]);
-    expect(cols.find((c) => c.key === 'needs_you')!.groups.map((g) => g.group)).toEqual(['asked', 'failed']);
-    expect(cols.find((c) => c.key === 'agent_scheduled')!.groups.map((g) => g.group)).toEqual(['mission', 'routine', 'at_time']);
-    const working = cols.find((c) => c.key === 'agent_working')!;
-    expect([working.tasks.map((t) => t.id).sort(), working.groups.map((g) => g.group)]).toEqual([['s', 'w'], ['stale']]);
-  });
 });
 
 describe('a task whose schedule is still on', () => {
@@ -393,21 +488,13 @@ describe('the task panel logic (v0.23)', () => {
     expect(modeLabel(task({ delegate: 'atlas' }))).toBe('Atlas works alone');
   });
 
-  it('times a working card by its last activity: a running run first, then any run, then the task', () => {
-    const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
-    const runs = [{ ...run('idle'), id: 'a', lastActivityAt: at(30) }, { ...run('running'), id: 'b', lastActivityAt: at(2) }];
-    expect(cardTime(task({ turn: 'agent_working', group: undefined, runs }), NOW)?.label).toBe(`last activity ${when(at(2), NOW)}`);
-    expect(cardTime(task({ turn: 'agent_working', group: undefined, runs: [runs[0]] }), NOW)?.label).toBe(`last activity ${when(at(30), NOW)}`);
-    expect(cardTime(task({ turn: 'agent_working', group: undefined, updatedAt: at(90) }), NOW)?.label).toBe(`last activity ${when(at(90), NOW)}`);
-  });
 });
 
 describe('a delegated task whose session is open but idle', () => {
-  it('says the session waits and times the card by its last activity', () => {
+  it('says the session waits', () => {
     const at = new Date(NOW - 45 * 60_000).toISOString();
     const idle = task({ turn: 'needs_you', group: 'nobody', reason: 'idle', delegate: 'atlas', runs: [{ id: 's1', member: 'lara', agent: 'atlas', state: 'idle' as const, lastActivityAt: at, here: true }] });
     expect(cardLine(idle, NOW)).toBe('Its session is open but idle: nothing asked, nothing scheduled. Write to it or close the task.');
-    expect(cardTime(idle, NOW)?.label).toBe(`idle since ${when(at, NOW)}`);
     expect(hueOf(idle)).toBe('stopped');
   });
 });
@@ -484,19 +571,15 @@ describe('a task holds its schedule', () => {
     expect(isDue(past, NOW)).toBe(true);
     expect(isDue(ahead, NOW)).toBe(false);
     expect(isDue(null, NOW)).toBe(false);
-    expect(nextRunText(ahead, NOW)).toBe('next Mon 09:00');
+    expect(nextRunText(ahead, NOW)).toBe('next 23 Nov 09:00');
     expect(nextRunText(past, NOW)).toBe('due since 10:27');
     expect(nextRunText(null, NOW)).toBe('');
     const scheduled = (patch: Partial<BoardTask>) => task({ turn: 'agent_scheduled', delegate: 'atlas', nextRunAt: past, hasSchedule: true, ...patch });
     expect(cardLine(scheduled({ group: 'at_time' }), NOW)).toBe('Atlas\'s run is due since 10:27.');
     expect(cardLine(scheduled({ group: 'mission' }), NOW)).toBe('Until the goal is reached. Atlas\'s run is due since 10:27.');
     expect(cardLine(scheduled({ group: 'routine', schedule: { crons: ['0 8 * * 1-5'] } }), NOW)).toBe('Repeats on weekdays at 08:00. Due since 10:27.');
-    expect(cardLine(scheduled({ group: 'routine', nextRunAt: ahead, schedule: { crons: ['0 8 * * 1-5'] } }), NOW)).toBe('Repeats on weekdays at 08:00. Next Mon 09:00.');
+    expect(cardLine(scheduled({ group: 'routine', nextRunAt: ahead, schedule: { crons: ['0 8 * * 1-5'] } }), NOW)).toBe('Repeats on weekdays at 08:00. Next 23 Nov 09:00.');
     expect(cardLine(task({ turn: 'waiting_on_others', delegate: 'atlas', nextRunAt: past, waitingOn: { who: 'supplier', kind: 'outside' } }), NOW)).toBe('Waiting on supplier; Atlas\'s run is due since 10:27.');
-    expect(cardTime(scheduled({ group: 'at_time' }), NOW)).toEqual({ label: 'due since 10:27', future: true });
-    expect(coverageText(scheduled({ group: 'at_time', coverage: { ok: true, how: 'at_time', at: past } }), NOW)).toBe('Atlas · due since 10:27');
-    expect(coverageText(scheduled({ group: 'at_time', coverage: { ok: true, how: 'at_time', at: ahead } }), NOW)).toBe('Atlas · Mon 09:00');
-    expect(coverageText(scheduled({ waitingOn: { who: 'supplier', kind: 'outside' }, coverage: { ok: true, how: 'checks_back', at: past } }), NOW)).toBe('waiting on supplier · Atlas due since 10:27');
   });
 
   it('knows the one time whose removal ends the schedule: the only repeating time of a task without a wake-up', () => {
@@ -639,20 +722,19 @@ describe('asks and check-backs', () => {
     expect(repeats(task({ status: 'resolved', hasSchedule: true, schedule: { crons: ['0 8 * * 1-5'] } }))).toBe(false);
   });
 
-  it('says when a step is due: today, overdue, tomorrow, or the date; an instant with its time', () => {
-    expect(askDueLabel('2026-11-19', NOW)).toEqual({ text: 'due today', overdue: false });
-    expect(askDueLabel('2026-11-18', NOW)).toEqual({ text: 'overdue', overdue: true });
-    expect(askDueLabel('2026-11-20', NOW)).toEqual({ text: 'due tomorrow', overdue: false });
+  it('says when a step is due: "due" and the date, red once over; an instant with its time', () => {
+    expect(askDueLabel('2026-11-19', NOW)).toEqual({ text: 'due 19 Nov', overdue: false });
+    expect(askDueLabel('2026-11-18', NOW)).toEqual({ text: 'due 18 Nov', overdue: true });
     expect(askDueLabel('2026-12-02', NOW)).toEqual({ text: 'due 2 Dec', overdue: false });
-    expect(askDueLabel(local(19, 17), NOW)).toEqual({ text: 'due today 17:00', overdue: false });
-    expect(askDueLabel(local(23, 9), NOW)).toEqual({ text: 'due Mon 09:00', overdue: false });
-    expect(askDueLabel(local(19, 9), NOW)).toEqual({ text: 'overdue', overdue: true });
+    expect(askDueLabel(local(19, 17), NOW)).toEqual({ text: 'due 17:00', overdue: false });
+    expect(askDueLabel(local(23, 9), NOW)).toEqual({ text: 'due 23 Nov 09:00', overdue: false });
+    expect(askDueLabel(local(19, 9), NOW)).toEqual({ text: 'due 09:00', overdue: true });
   });
 
   it('says who checks back and when: an agent, a reminder for the viewer, or a wake-up that names nobody', () => {
-    expect(checkBackText({ at: local(20, 9), by: 'nova' }, 'dev-user', NOW)).toBe('Nova checks back tomorrow 09:00');
-    expect(checkBackText({ at: local(20, 9), by: 'dev-user' }, 'dev-user', NOW)).toBe('Reminder tomorrow 09:00');
-    expect(checkBackText({ at: local(20, 9), by: 'dev-user' }, 'dev-user', NOW, 'Reminder for you')).toBe('Reminder for you tomorrow 09:00');
+    expect(checkBackText({ at: local(20, 9), by: 'nova' }, 'dev-user', NOW)).toBe('Nova checks back 20 Nov 09:00');
+    expect(checkBackText({ at: local(20, 9), by: 'dev-user' }, 'dev-user', NOW)).toBe('Reminder 20 Nov 09:00');
+    expect(checkBackText({ at: local(20, 9), by: 'dev-user' }, 'dev-user', NOW, 'Reminder for you')).toBe('Reminder for you 20 Nov 09:00');
     expect(checkBackText({ at: local(19, 15), by: null }, 'dev-user', NOW)).toBe('Wake-up 15:00');
     expect(checkBackWho('nova', 'dev-user')).toBe('Nova checks back');
     expect(checkBackWho('nova', 'dev-user', { short: true })).toBe('Nova');
@@ -675,22 +757,15 @@ describe('waiting on its steps', () => {
   const steps = (open: NonNullable<BoardTask['steps']>['open']) => ({ covered: true, open });
   const waiting = (open: NonNullable<BoardTask['steps']>['open']) => task({ delegate: 'atlas', turn: 'agent_scheduled', group: 'steps', coverage: { ok: true, how: 'steps' }, steps: steps(open), statusLine: { now: 'Moved the data.' } as BoardTask['statusLine'] });
 
-  it('says which step it waits on and what covers it, on the card and in Plan', () => {
+  it('says which step it waits on and what covers it', () => {
     const working = waiting([{ id: 'a', name: 'Delete the legacy service', how: 'working', who: 'atlas' }, { id: 'b', name: 'Tell Acme', how: 'waits', who: 'outside:Kim' }]);
     expect(cardLine(working, NOW)).toBe('Waiting on 2 steps · Atlas working on “Delete the legacy service”.');
-    expect(statusOrTurn(working, NOW)).toBe('Waiting on 2 steps · Atlas working on “Delete the legacy service”.');
-    expect(coverageText(working, NOW)).toBe('Waiting on 2 steps · Atlas working on “Delete the legacy service”');
-    expect(cardLine(waiting([{ id: 'a', name: 'Check the service', how: 'checks_back', at: local(20, 9), who: 'atlas' }]), NOW)).toBe('Waiting on step “Check the service” · checks back tomorrow 09:00.');
+    expect(cardLine(waiting([{ id: 'a', name: 'Check the service', how: 'checks_back', at: local(20, 9), who: 'atlas' }]), NOW)).toBe('Waiting on step “Check the service” · checks back 20 Nov 09:00.');
     expect(cardLine(waiting([{ id: 'b', name: 'Tell Acme', how: 'waits', who: 'outside:Kim' }]), NOW)).toBe('Waiting on step “Tell Acme” · waits on Kim.');
   });
 
   it('with several steps and none working, names the first and what covers it', () => {
-    expect(cardLine(waiting([{ id: 'a', name: 'Check', how: 'checks_back', at: local(20, 9) }, { id: 'b', name: 'B', how: 'parked' }]), NOW)).toBe('Waiting on 2 steps · checks back tomorrow 09:00: “Check”.');
-  });
-
-  it('is its own group in Agent scheduled, first', () => {
-    const cols = columns([waiting([{ id: 'a', name: 'A', how: 'runner', who: 'atlas' }]), task({ id: 'r', delegate: 'atlas', turn: 'agent_scheduled', group: 'runner', coverage: { ok: true, how: 'runner' } })]);
-    expect(cols.find((c) => c.key === 'agent_scheduled')!.groups.map((g) => g.group)).toEqual(['steps', 'runner']);
+    expect(cardLine(waiting([{ id: 'a', name: 'Check', how: 'checks_back', at: local(20, 9) }, { id: 'b', name: 'B', how: 'parked' }]), NOW)).toBe('Waiting on 2 steps · checks back 20 Nov 09:00: “Check”.');
   });
 
 });
@@ -722,8 +797,8 @@ describe('the panel\'s bar (panelBar)', () => {
     const review = item({ kind: 'review' });
     expect(bar({}, review).effect).toBe('Closes the task as done. You can undo for a few seconds.');
     expect(bar({}, review, { others: 1 }).effect).toBe('Closes the task as done. You can undo for a few seconds. Its 1 other open ask to you ends with it.');
-    expect(bar({ hasSchedule: true, schedule: { at: local(20, 9), by: 'atlas' } }, review, { bound: 2 }).effect).toBe('Clears the review. Atlas still checks back tomorrow 09:00.');
-    expect(bar({ hasSchedule: true, schedule: { crons: ['0 8 * * *'] }, nextRunAt: local(20, 8) }, review).effect).toBe('Approves this run. The routine goes on: next run tomorrow 08:00.');
+    expect(bar({ hasSchedule: true, schedule: { at: local(20, 9), by: 'atlas' } }, review, { bound: 2 }).effect).toBe('Clears the review. Atlas still checks back 20 Nov 09:00.');
+    expect(bar({ hasSchedule: true, schedule: { crons: ['0 8 * * *'] }, nextRunAt: local(20, 8) }, review).effect).toBe('Approves this run. The routine goes on: next run 20 Nov 08:00.');
     expect(bar({}, review, { bound: 2 }).effect).toBe('Closes the task, and asks first which of the 2 decisions and notes tied to it stay valid.');
     expect(bar({ steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working' }] } }, review).main).toBeNull();
   });
@@ -750,6 +825,13 @@ describe('the panel\'s bar (panelBar)', () => {
     expect(bar({ turn: 'parked', group: undefined, waitingOn: { who: 'kim' } }, null).main).toBeNull();
   });
 
+  it('a put-off stalled step stands for its step wherever it opens, so the panel offers Bring back', () => {
+    const stalled = { ...item({ kind: 'stalled' }).item, waitId: undefined, key: 'stall:t@x', until: 'open' };
+    const own = ownItem(task({ id: 't', turn: 'needs_you' }), { inbox: [], snoozed: [stalled] });
+    expect(own).toMatchObject({ parked: true, item: { key: 'stall:t@x' } });
+    expect(panelBar(task({ id: 't', turn: 'needs_you' }), own, 'lara', NOW).main).toBe('bring_back');
+  });
+
   it('a session on another cockpit cannot be told anything from here; seeing it and putting it off stay', () => {
     for (const kind of ['question', 'do', 'stopped']) expect(bar({}, item({ kind }), { elsewhere: true })).toMatchObject({ main: null, decide: false, later: true });
   });
@@ -758,11 +840,5 @@ describe('the panel\'s bar (panelBar)', () => {
     const hint = (kind: string | null, delegate?: string) => messageHint({ delegate }, kind ? item({ kind: kind as 'review' }) : null, 'nova');
     expect([hint('question', 'atlas'), hint('review'), hint('stopped', 'atlas'), hint('stalled'), hint('do', 'atlas'), hint(null)])
       .toEqual(['Answer Atlas…', 'Ask for changes…', 'Tell Atlas what to do differently…', 'Write to start Nova…', 'Message Atlas…', 'Message Nova…']);
-  });
-
-  it('puts what asks nobody in its own column, not in Needs you', () => {
-    const cols = columns([task({ id: 'p', place: 'not_started' }), task({ id: 'n', place: 'nobody' }), task({ id: 'a', group: 'asked' })]);
-    const ids = (key: string) => cols.find((c) => c.key === key)!.tasks.map((t) => t.id);
-    expect([ids('not_started'), ids('nobody'), ids('needs_you')]).toEqual([['p'], ['n'], ['a']]);
   });
 });

@@ -18,6 +18,7 @@ import { useBrainNav } from "./BrainSurface";
 import { BrainCard, EmptyNote, ListPanel, SectionHeader, Segmented, ToggleChip } from "./ui";
 import { STAGE_FILTER_OPTIONS, TaskRow, byLastUpdate, filterByStage, type StageFilter } from "@/components/task-sections";
 import { useEngramPanel } from "@/lib/engram-panel";
+import { ageOf } from '@/lib/time';
 
 // Brain spaces: the project list is filtered by space.
 // Until spaces exist there is one, "main", and it is the default; "all
@@ -86,16 +87,6 @@ function ProjectCard({
   );
 }
 
-function daysAgo(iso: string): string {
-  const then = new Date(iso.replace(" ", "T"));
-  const ms = Date.now() - then.getTime();
-  const d = Math.floor(ms / 86_400_000);
-  if (d <= 0) return "today";
-  if (d === 1) return "yesterday";
-  if (d < 7) return `${d}d ago`;
-  if (d < 30) return `${Math.floor(d / 7)}w ago`;
-  return `${Math.floor(d / 30)}mo ago`;
-}
 
 export default function BrainHome() {
   const { go } = useBrainNav();
@@ -250,7 +241,7 @@ export default function BrainHome() {
                     project={p}
                     status={statusByScope.get(`project.${p.id}`)}
                     openTasks={taskCountByScope.get(`project.${p.id}`) ?? 0}
-                    lastActivity={last ? daysAgo(last) : undefined}
+                    lastActivity={last ? ageOf(last) : undefined}
                   />
                 );
               })}

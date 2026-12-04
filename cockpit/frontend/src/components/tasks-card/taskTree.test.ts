@@ -324,10 +324,10 @@ describe('a task\'s chips: whose move it waits on, and its wake-up', () => {
   });
 
   it('adds a clock for the wake-up beside the wait: who and when, a reminder when it is the viewer\'s', () => {
-    expect(chips({ waitingOn: { who: 'dev-user', kind: 'do' }, schedule: { at: at(20, 9), by: 'nova' } })).toEqual([['wait', 'Your move', 'you'], ['clock', 'Nova · tomorrow 09:00', null]]);
+    expect(chips({ waitingOn: { who: 'dev-user', kind: 'do' }, schedule: { at: at(20, 9), by: 'nova' } })).toEqual([['wait', 'Your move', 'you'], ['clock', 'Nova · 20 Nov 09:00', null]]);
     expect(chips({ schedule: { at: at(19, 15), by: 'dev-user' } })).toEqual([['clock', 'Reminder · 15:00', null]]);
     expect(chips({ schedule: { at: at(19, 15) } })).toEqual([['clock', '15:00', null]]);
-    expect(taskChips(task('t', { schedule: { at: at(20, 9), by: 'nova' } }), 'dev-user', NOW)[0].words).toBe('Nova checks back tomorrow 09:00');
+    expect(taskChips(task('t', { schedule: { at: at(20, 9), by: 'nova' } }), 'dev-user', NOW)[0].words).toBe('Nova checks back 20 Nov 09:00');
   });
 
   it('shows nothing for a stop, a parked wait, repeating times alone or a closed task', () => {
@@ -339,6 +339,6 @@ describe('a task\'s chips: whose move it waits on, and its wake-up', () => {
 
   it('are on each task row of the tree, said at the input\'s time for its viewer', () => {
     const [ui] = buildTaskTree(input({ board: board([task('offer', { sessionIds: ['s1'], waitingOn: { who: 'dev-user', kind: 'do' }, schedule: { at: at(20, 9), by: 'nova' } })]), sessions: [session('s1', { taskId: 'offer' })], desk: desk('s1'), viewer: 'dev-user', now: NOW }));
-    expect(ui.nodes[0].chips?.map((c) => c.label)).toEqual(['Your move', 'Nova · tomorrow 09:00']);
+    expect(ui.nodes[0].chips?.map((c) => c.label)).toEqual(['Your move', 'Nova · 20 Nov 09:00']);
   });
 });

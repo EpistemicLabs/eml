@@ -1,19 +1,21 @@
-// The Owner and Space picks of the task board, shared by Now and Plan: a pick on one is set on
-// the other, and stays when the viewer goes to the Inbox, a desk or reloads. Same module-store
-// pattern as useTaskViewStore; remembered per viewer.
+// The Tasks page's picks: the space (shared with the Inbox), the people Team and Routines show, and board or
+// list. They stay when the viewer goes to the Inbox, a desk or reloads. Same
+// module-store pattern as useTaskViewStore; remembered per viewer (this browser).
 import { useSyncExternalStore } from 'react';
 
 import type { TaskFilter } from '@/lib/task-board';
 
 const STORAGE_KEY = 'cockpit-task-board-filter';
-export const DEFAULT_TASK_FILTER: TaskFilter = { everyone: false, spaceId: null };
+export const DEFAULT_TASK_FILTER: TaskFilter = { spaceId: null, people: null, layout: 'board' };
 
+/** A filter saved before the tabs (Owner Me or Everyone) keeps only its space. */
 function load(): TaskFilter {
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as Partial<TaskFilter> | null;
     return {
-      everyone: raw?.everyone === true,
       spaceId: typeof raw?.spaceId === 'string' && raw.spaceId ? raw.spaceId : null,
+      people: Array.isArray(raw?.people) && raw.people.every((p) => typeof p === 'string') ? raw.people : null,
+      layout: raw?.layout === 'list' ? 'list' : 'board',
     };
   } catch {
     return DEFAULT_TASK_FILTER;
@@ -26,6 +28,10 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 };
+
+export function getTaskFilter(): TaskFilter {
+  return state;
+}
 
 export function setTaskFilter(patch: Partial<TaskFilter>): void {
   state = { ...state, ...patch };
