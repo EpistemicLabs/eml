@@ -16,12 +16,11 @@ const status = (patch: Partial<AppUpdateStatus> = {}): AppUpdateStatus => ({
   channel: 'stable',
   current: '0.21.5',
   previous: null,
-  latest: { version: '0.21.5', url: 'https://example.test', publishedAt: null },
+  latest: { version: '0.21.5', publishedAt: null },
   available: false,
   lastCheckAt: null,
   error: null,
   lastResult: null,
-  token: { source: 'none' },
   canRollback: false,
   rollbackBlocked: null,
   busy: false,
@@ -32,7 +31,7 @@ const setChannel = vi.fn();
 const mockHook = (s: AppUpdateStatus) => {
   vi.mocked(useAppUpdate).mockReturnValue({
     status: s, phase: 'idle', error: null,
-    refresh: vi.fn(), check: vi.fn(), apply: vi.fn(), rollback: vi.fn(), setToken: vi.fn(), setChannel,
+    refresh: vi.fn(), check: vi.fn(), apply: vi.fn(), rollback: vi.fn(), setChannel,
   } as ReturnType<typeof useAppUpdate>);
 };
 const channel = (name: string) => screen.getByRole('radio', { name });
@@ -58,10 +57,24 @@ describe('AboutTab › Updates › Channel', () => {
   });
 
   it('warns on alpha that the builds are experimental and a shared space needs the same alpha', () => {
-    mockHook(status({ channel: 'alpha', latest: { version: '0.22.0-alpha.3', url: 'u', publishedAt: null } }));
+    mockHook(status({ channel: 'alpha', latest: { version: '0.22.0-alpha.3', publishedAt: null } }));
     render(<AboutTab />);
     expect(channel('Alpha (experimental)').getAttribute('aria-checked')).toBe('true');
     expect(screen.getByText(/Early builds for testing\. Things may break; your brain stays compatible only while everyone in a shared space runs the same alpha\./)).toBeTruthy();
     expect(screen.getByText(/Latest: v0\.22\.0-alpha\.3/)).toBeTruthy();
+  });
+});
+
+describe('AboutTab › Updates', () => {
+  it('asks for no GitHub token: updates come through the EML account', () => {
+    render(<AboutTab />);
+    expect(screen.queryByText('GitHub')).toBeNull();
+    expect(screen.queryByPlaceholderText(/github_pat_/)).toBeNull();
+  });
+
+  it('shows why there are no updates without an account login', () => {
+    mockHook(status({ error: 'Sign in to your EML account (Settings › Account) to get updates.' }));
+    render(<AboutTab />);
+    expect(screen.getByText('Sign in to your EML account (Settings › Account) to get updates.')).toBeTruthy();
   });
 });

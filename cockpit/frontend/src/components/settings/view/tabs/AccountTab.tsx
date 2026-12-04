@@ -59,8 +59,8 @@ export default function AccountTab() {
   );
 }
 
-/** Sign-in by email and code, or the signed-in account with sign-out. */
-function AccountCard({ account }: { account: ReturnType<typeof useAccount> }) {
+/** Sign-in by email and code, or the signed-in account with sign-out. The cockpit's sign-in screen (AccountGate) shows it too. */
+export function AccountCard({ account }: { account: ReturnType<typeof useAccount> }) {
   const { status, failed, step, busy, error, sendCode, signIn, signOut, restart } = account;
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');

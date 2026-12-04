@@ -64,7 +64,7 @@ describe('account', () => {
     expect(calls[1].body).toEqual({ email: 'dominik@example.com', code: '123456' })
     expect(calls[2].auth).toBe('Bearer emla_' + 'A'.repeat(43))
     expectOwnerOnly(file)
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ url: 'http://account.test', email: 'dominik@example.com', session: 'emla_' + 'A'.repeat(43) })
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ url: 'http://account.test', email: 'dominik@example.com', session: 'emla_' + 'A'.repeat(43), verifiedAt: expect.any(String) })
     expect(status).toEqual({ signedIn: true, url: 'http://account.test', email: 'dominik@example.com', service: 'ok', account: me.account, beta: true, brains: me.brains })
   })
 
@@ -143,11 +143,13 @@ describe('account', () => {
     expect(existsSync(file)).toBe(false)
   })
 
-  it('serves the four routes and nothing else', async () => {
+  it('serves the four routes and nothing else, and tells the account gate', async () => {
     const sent: Array<{ status: number, payload: unknown }> = []
     const json = (_res: unknown, status: number, payload: unknown) => { sent.push({ status, payload }) }
+    let locked = true
+    const gate = { locked: () => locked, check: vi.fn(async () => locked), signedIn: vi.fn(() => { locked = false }), signedOut: vi.fn(() => { locked = true }) }
     const route = (path: string, method: string, body: Record<string, unknown> = {}) =>
-      mod.handleAccountApi({} as never, {} as never, new URL(`http://localhost${path}`), method, json, async () => body)
+      mod.handleAccountApi({} as never, {} as never, new URL(`http://localhost${path}`), method, json, async () => body, gate)
     expect(await route('/api/account/other', 'GET')).toBe(false)
     expect(await route('/api/account', 'DELETE')).toBe(false)
     expect(await route('/api/accounts', 'GET')).toBe(false)
@@ -161,9 +163,12 @@ describe('account', () => {
     expect(await route('/api/account/code', 'POST', { code: '123456' })).toBe(true)
     expect(await route('/api/account/signout', 'POST')).toBe(true)
     expect(sent.map(s => s.status)).toEqual([200, 202, 400, 200, 200])
-    expect(sent[0].payload).toEqual({ signedIn: false, url: 'http://account.test' })
+    expect(sent[0].payload).toEqual({ signedIn: false, url: 'http://account.test', locked: true })
+    expect(gate.check).toHaveBeenCalledTimes(1)
+    expect(gate.signedIn).toHaveBeenCalledTimes(1)
+    expect(gate.signedOut).toHaveBeenCalledTimes(1)
     expect(sent[2].payload).toEqual({ error: { code: 'INVALID_INPUT', message: 'The code is 6 digits.' } })
-    expect((sent[3].payload as { signedIn: boolean }).signedIn).toBe(true)
-    expect(sent[4].payload).toMatchObject({ revoked: true, signedIn: false })
+    expect(sent[3].payload).toMatchObject({ signedIn: true, locked: false })
+    expect(sent[4].payload).toMatchObject({ revoked: true, signedIn: false, locked: true })
   })
 })

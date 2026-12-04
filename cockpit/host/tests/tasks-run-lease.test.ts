@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net'
 import type { Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { openAccountGate } from './helpers/account-gate.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-tasks-run-lease-test-'))
@@ -58,7 +59,7 @@ describe('a task run without a desk', () => {
         stale: (request: { id: string }) => staleRequests.get(request.id) ?? null,
       },
     }
-    server = createHostServer(deps as never, [ORIGIN])
+    server = createHostServer(Object.assign(deps, { accountGate: openAccountGate }) as never, [ORIGIN])
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   })

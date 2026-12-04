@@ -62,8 +62,10 @@ import { createBackup, listBackups, readBrainInfo, revealBrainFile } from './bra
 import { PasteImageError, pastedImageFile, savePastedImage } from './paste-images.js'
 import { createRecentFiles, handleFilesApi, type FilesDeps } from './files-api.js'
 import { acknowledgeUpdateStatus, readUpdateStatus } from './update-status.js'
-import { applyUpdate, changesBrainSchema, checkForUpdate, readAppUpdateStatus, releaseNotesBetween, rollbackUpdate, setUpdateChannel, writeGithubToken } from './app-update.js'
+import { applyUpdate, changesBrainSchema, checkForUpdate, readAppUpdateStatus, releaseNotesBetween, rollbackUpdate, setUpdateChannel } from './app-update.js'
 import { handleAccountApi } from './account.js'
+import type { AccountGate } from './account-gate.js'
+import { accountRequired } from './domain/account-gate.js'
 import { handleNotesApi, type NotesChange } from './notes-api.js'
 import { projectKey, type TimeTracker } from './time-tracking.js'
 import { handlePluginsApi, mcpRelay, spacePlugins, type PluginsApiDeps, type TimeNames, type PortSession } from './plugins-api.js'
@@ -109,6 +111,8 @@ const MIME: Record<string, string> = {
 }
 
 export interface HostDeps {
+  /** Whether the cockpit is locked until an EML account signs in (account-gate.ts). */
+  accountGate: AccountGate
   /**
    * The brain spaces (brain-space.ts). A request names its space in the
    * `x-cockpit-space` header; without one it means the main space.
@@ -866,7 +870,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
 
   // The EML account (Settings › Account): sign-in by email code, the account
   // and its team brains, sign-out. The session stays in the host (account.ts).
-  if (resource === 'account' && await handleAccountApi(req, res, url, method, json, readJson)) return true
+  if (resource === 'account' && await handleAccountApi(req, res, url, method, json, readJson, deps.accountGate)) return true
 
   // Settings › Models › Logins (application/logins.ts): the logins with their sign-ins per agent CLI and the spaces on
   // each, a new one, its name, the default, and its removal.
@@ -1197,10 +1201,9 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     }
 
     // App updates (Settings › About › Updates, the update banner): status, a
-    // check against GitHub Releases, install + restart, go back, the update
-    // channel (stable | alpha, checked again right away), and the GitHub
-    // token — write-only from the browser (GET reports only its source). The
-    // banner after an update reads the "What's new" of the releases it brought.
+    // check against the account service's releases, install + restart, go
+    // back, and the update channel (stable | alpha, checked again right away).
+    // The banner after an update reads the "What's new" of the releases it brought.
     if (resource === 'app-update') {
       if (!id && method === 'GET') { json(res, 200, readAppUpdateStatus()); return true }
       if (id === 'notes' && method === 'GET') {
@@ -1231,13 +1234,6 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
         const error = setUpdateChannel(body?.channel)
         if (error) { json(res, 400, { error: { code: 'INVALID_INPUT', message: error } }); return true }
         json(res, 200, await checkForUpdate())
-        return true
-      }
-      if (id === 'token' && (method === 'PUT' || method === 'DELETE')) {
-        const body = method === 'PUT' ? ((await readJson(req)) as { token?: unknown }) : { token: null }
-        const error = writeGithubToken(body?.token ?? null)
-        if (error) { json(res, 400, { error: { code: 'INVALID_INPUT', message: error } }); return true }
-        json(res, 200, method === 'PUT' ? await checkForUpdate() : readAppUpdateStatus())
         return true
       }
     }
@@ -1716,6 +1712,12 @@ export function createHostServer(deps: HostDeps, allowedOrigins: string[]): http
         return
       }
     }
+    // Locked without an EML account login: only the account routes and the page answer,
+    // so the page shows the sign-in.
+    if (deps.accountGate.locked() && (accountRequired(url) || url.startsWith('/v1/'))) {
+      json(res, 401, { error: { code: 'ACCOUNT_REQUIRED', message: 'Sign in to your EML account to use this cockpit.' } })
+      return
+    }
     // The channel bridge, with a space's token (job-contract-api.ts); no page calls these.
     if (url.startsWith('/v1/') && deps.jobContract) {
       void handleJobContract(req, res, deps.jobContract, json, readJson).catch((err) => fail(res, err))
@@ -1744,6 +1746,7 @@ export function createHostServer(deps: HostDeps, allowedOrigins: string[]): http
   server.on('upgrade', (req, socket, head) => {
     const { pathname, searchParams } = new URL(req.url ?? '', 'http://127.0.0.1')
     if (pathname !== '/ws/shell' && pathname !== '/ws/chat') { socket.destroy(); return }
+    if (deps.accountGate.locked()) { socket.destroy(); return }
     const gate = requestGate(req, allowedOrigins)
     const origin = req.headers.origin
     if (!gate.allowed || !origin || !gate.origins.includes(origin)) { socket.destroy(); return }

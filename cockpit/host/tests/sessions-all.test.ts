@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net'
 import type { Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { openAccountGate } from './helpers/account-gate.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-sessions-all-test-'))
@@ -69,7 +70,7 @@ describe('sessions across spaces', () => {
       hookToken: 'hook-token',
       turnHookConfig: '',
     }
-    server = createHostServer(deps as never, ['http://cockpit.test'])
+    server = createHostServer(Object.assign(deps, { accountGate: openAccountGate }) as never, ['http://cockpit.test'])
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   })

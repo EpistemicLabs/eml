@@ -83,15 +83,21 @@ entry="$home_dir/app/current/node_modules/eml-cockpit/dist/index.js"
 if EML_ACCOUNT_SESSION=emla_wrong bash "$root/scripts/install.sh" </dev/null; then echo "install.sh installed with a login the account service refused"; exit 1; fi
 [[ -z "$(ls -A "$home_dir/app/versions" 2>/dev/null)" ]] || { echo "a refused login left a version behind"; exit 1; }
 
-EML_ACCOUNT_SESSION=emla_test bash "$root/scripts/install.sh" </dev/null
+# A wrong code, three times: no download either. The questions go to a terminal, so `script` gives the run one.
+if printf 'tester@example.com\n000000\n000000\n000000\n' | script -qec "bash '$root/scripts/install.sh'" /dev/null; then echo "install.sh installed after three wrong codes"; exit 1; fi
+[[ -z "$(ls -A "$home_dir/app/versions" 2>/dev/null)" ]] || { echo "three wrong codes left a version behind"; exit 1; }
+
+# Email and code typed in, on the alpha channel.
+printf 'tester@example.com\n123456\n' | EML_CHANNEL=alpha script -qec "bash '$root/scripts/install.sh'" /dev/null
 version="$(node -p "require('$home_dir/app/current/node_modules/eml-cockpit/package.json').version")"
 echo "installed v$version through the account service"
 node -e '
-  const fs = require("fs"), file = process.argv[1]
+  const fs = require("fs"), [file, url, update] = process.argv.slice(1)
   const account = JSON.parse(fs.readFileSync(file, "utf8"))
-  if (account.session !== "emla_test" || account.url !== process.argv[2]) throw new Error("the account file does not hold the login and the service")
+  if (account.session !== "emla_test" || account.url !== url || account.email !== "tester@example.com") throw new Error("the account file does not hold the login, the service and the email")
   if ((fs.statSync(file).mode & 0o077) !== 0) throw new Error("the account file is readable by others")
-' "$home_dir/account" "$EML_ACCOUNT_URL"
+  if (JSON.parse(fs.readFileSync(update, "utf8")).channel !== "alpha") throw new Error("the alpha install did not keep the alpha update channel")
+' "$home_dir/account" "$EML_ACCOUNT_URL" "$home_dir/app/update.json"
 curl -fs -o /dev/null "http://127.0.0.1:$port/health" || { echo "the cockpit installed through the account service does not respond"; exit 1; }
 node "$entry" service uninstall
 echo "install test passed"

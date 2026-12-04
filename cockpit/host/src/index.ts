@@ -100,7 +100,8 @@ import { SERVICE_ENV } from './domain/autostart.js'
 import { idleMs, readLimits, sessionLimits } from './session-limits.js'
 import { runRemoteCommand } from './remote.js'
 import { runAgentCommand } from './agent-command.js'
-import { scheduleUpdateChecks } from './app-update.js'
+import { isManaged, scheduleUpdateChecks } from './app-update.js'
+import { CHECK_INTERVAL_MS as ACCOUNT_CHECK_INTERVAL_MS, createAccountGate } from './account-gate.js'
 import { platform } from './infrastructure/platform/index.js'
 import { JobStore, jobsSetAsideNotice } from './job-store.js'
 import { JobRunner, KEY_MEMORY_MS, runProjectOf, type RunnerSpace, type RunnerTask } from './application/job-runner.js'
@@ -233,6 +234,10 @@ async function main() {
     provider.runtime.scheduleUpdates()
   }
   scheduleUpdateChecks()
+  // An installed cockpit runs only with an EML account login (account-gate.ts).
+  const accountGate = createAccountGate({ managed: isManaged(), log })
+  void accountGate.check()
+  setInterval(() => { void accountGate.check() }, ACCOUNT_CHECK_INTERVAL_MS).unref()
 
   // The host port is needed before the brain (a fresh home serves the setup
   // on it) and before the isolation files: the session hooks report turn
@@ -1537,7 +1542,7 @@ async function main() {
   })
 
   const hostDeps: HostDeps =
-    { spaces, bridge, chat, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
+    { accountGate, spaces, bridge, chat, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
       taskLease: taskLease.spawn, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),
@@ -1576,7 +1581,7 @@ async function main() {
   }).then((recovered) => { if (recovered > 0) log(`[worker] ${recovered} worker(s) continue after the restart`) })
   // A worker no tab takes starts without a pane (worker-start.ts).
   const workers = new WorkerStarter({
-    spawns, log, stale: taskLease.spawn.stale,
+    spawns, log, stale: taskLease.spawn.stale, locked: accountGate.locked,
     bridge: {
       startWorker: (request) => startWorker.start(request),
       place: (request) => line.take(inLine(request)),

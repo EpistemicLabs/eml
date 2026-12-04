@@ -9,7 +9,7 @@
 // brain is offline. An in-app update's success is not a strip but a dialog
 // over the page, with the notes of the releases it brought; closing it dismisses.
 import { useState } from 'react';
-import { ArrowUpCircle, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, FolderSearch, XCircle } from 'lucide-react';
+import { ArrowUpCircle, CheckCircle2, ChevronDown, ChevronRight, FolderSearch, XCircle } from 'lucide-react';
 
 import { useAppUpdate } from '@/hooks/useAppUpdate';
 import { dismissUpdateStatus, failedUnresolved, useUpdateStatus, type MigrationReport } from '@/stores/useUpdateStatusStore';
@@ -97,7 +97,6 @@ export default function UpdateBanner() {
           detail={app.error}
           actions={app.phase === 'idle' && (
             <>
-              {latest.url && <BannerLink href={latest.url} icon={ExternalLink}>Release notes</BannerLink>}
               <BannerButton onClick={() => void app.apply(latest.version)}>Update</BannerButton>
             </>
           )}

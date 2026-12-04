@@ -41,6 +41,8 @@ export interface WorkerStartDeps {
   log: (line: string) => void
   /** Why a queued request must not start any more (fencing, domain/task-lease.ts), or null when it may. */
   stale?: (request: SpawnRequest) => string | null
+  /** True while the cockpit is locked without an EML account login (account-gate.ts): requests wait. */
+  locked?: () => boolean
   graceMs?: number
   /** How long a quiet worker keeps its process; read at every sweep. */
   idleMs?: () => number
@@ -78,6 +80,7 @@ export class WorkerStarter {
   tick(): void {
     const ended = this.deps.bridge.sweepIdleWorkers(this.deps.idleMs?.() ?? IDLE_MS, this.deps.turnOf)
     if (ended > 0) this.deps.log(`[worker] stopped ${ended} idle session(s)`)
+    if (this.deps.locked?.()) return
     for (const request of this.due()) {
       const stale = this.deps.stale?.(request) ?? null
       if (stale) {

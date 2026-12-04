@@ -12,6 +12,7 @@ import "./index.css";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { PanelSourceContext } from "@/lib/engram-panel";
 import { App } from "@/App";
+import { AccountGate } from "@/components/first-run/AccountGate";
 import { FirstRunGate } from "@/components/first-run/FirstRun";
 import { SingleWindowGate } from "@/components/app/SingleWindowGate";
 import { installSpaceHeader } from "@/lib/space-fetch";
@@ -38,9 +39,11 @@ function Root() {
         <BrowserRouter>
           <PanelSourceContext.Provider value={{ source, setSource }}>
             <FirstRunGate>
-              <SingleWindowGate>
-                <App />
-              </SingleWindowGate>
+              <AccountGate>
+                <SingleWindowGate>
+                  <App />
+                </SingleWindowGate>
+              </AccountGate>
             </FirstRunGate>
           </PanelSourceContext.Provider>
         </BrowserRouter>

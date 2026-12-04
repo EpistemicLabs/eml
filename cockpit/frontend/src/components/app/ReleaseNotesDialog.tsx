@@ -4,14 +4,12 @@
 // update went through, newest first, read from GitHub when it opens. Closing it
 // is the banner's dismiss — the update is seen; nothing else is stored.
 import { useEffect, useState } from 'react';
-import { CheckCircle2, ExternalLink, Loader2 } from 'lucide-react';
+import { CheckCircle2, Loader2 } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
-import { Button, Dialog, DialogContent, DialogTitle, FOCUS, LABEL } from '@/shared/view/ui';
+import { Button, Dialog, DialogContent, DialogTitle, LABEL } from '@/shared/view/ui';
 
-type ReleaseNotes = { version: string; url: string; highlights: string[] };
-
-const RELEASES_URL = 'https://github.com/EpistemicLabs/eml/releases';
+type ReleaseNotes = { version: string; highlights: string[] };
 
 export default function ReleaseNotesDialog({ from, to, brainLine, onClose }: {
   from: string;
@@ -46,8 +44,7 @@ export default function ReleaseNotesDialog({ from, to, brainLine, onClose }: {
         <h3 className={cn('mt-5', LABEL)}>What’s new since v{from}</h3>
         {error ? (
           <p className="mt-4 text-body text-muted-foreground">
-            The release notes could not be loaded ({error}).{' '}
-            <a className={cn('text-foreground underline underline-offset-2 hover:no-underline', FOCUS)} href={RELEASES_URL} target="_blank" rel="noreferrer">Read them on GitHub</a>.
+            The release notes could not be loaded ({error}).
           </p>
         ) : !notes ? (
           <Loader2 className="mt-4 size-4 animate-spin text-muted-foreground" />
@@ -56,11 +53,6 @@ export default function ReleaseNotesDialog({ from, to, brainLine, onClose }: {
             <section key={release.version} className="mt-4">
               <h3 className="flex items-center gap-2 text-body font-semibold text-foreground">
                 v{release.version}
-                {release.url && (
-                  <a className={cn('inline-flex min-h-(--target-min) items-center gap-1 text-ui font-normal text-muted-foreground underline underline-offset-2 hover:text-foreground', FOCUS)} href={release.url} target="_blank" rel="noreferrer">
-                    Full notes <ExternalLink aria-hidden className="size-3" />
-                  </a>
-                )}
               </h3>
               {release.highlights.length > 0 ? (
                 <ul className="mt-2 list-disc space-y-1.5 pl-5 text-body text-foreground">
