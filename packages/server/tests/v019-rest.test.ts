@@ -174,9 +174,28 @@ describe('v0.19 REST', () => {
     it('a task an agent writes has a project and a person as owner; a person\'s own writes are free', async () => {
       const asAgent = { 'X-EML-Agent': 'default' }
       expect((await post('/object/project', { id: 'agent-work', name: 'Agent work' })).status).toBe(201)
+      // no owner given: the person the agent works for, said in the reply and the journal
       const noOwner = await create(validTask({ title: 'agent-no-owner', scope: 'project.agent-work' }), asAgent)
-      expect(noOwner.status).toBe(400)
-      expect(noOwner.body.error).toBe('Invalid engram: a task an agent creates has an owner — assignee_ids names at least one person (bootstrap). Take the parent task\'s owner for a sub-task, else bootstrap.')
+      expect(noOwner.status).toBe(201)
+      expect(noOwner.body.properties.assignee_ids).toEqual(['bootstrap'])
+      expect(noOwner.body.owner_set).toEqual({ assignee_ids: ['bootstrap'], from: 'writer' })
+      const journal = (await get(`/engram/${noOwner.body.id}`)).body.entries.map((e: { text: string }) => e.text)
+      expect(journal).toContain('Owner set to bootstrap (the person the agent works for): the task was created without assignee_ids.')
+      // an empty list counts as none
+      expect((await create(validTask({ title: 'agent-empty-owner', scope: 'project.agent-work', properties: { assignee_ids: [] } }), asAgent)).body.owner_set).toEqual({ assignee_ids: ['bootstrap'], from: 'writer' })
+      // a sub-task takes its parent's owners
+      expect((await post('/object/user', { id: 'mara', name: 'Mara' })).status).toBe(201)
+      const parent = await create(validTask({ title: 'agent-parent', scope: 'project.agent-work', properties: { assignee_ids: ['mara'] } }), asAgent)
+      const sub = await create(validTask({ title: 'agent-sub', scope: 'project.agent-work', parent_id: parent.body.id }), asAgent)
+      expect(sub.status).toBe(201)
+      expect(sub.body.properties.assignee_ids).toEqual(['mara'])
+      expect(sub.body.owner_set).toEqual({ assignee_ids: ['mara'], from: 'parent' })
+      // a named owner stays and nothing is said; a person's own task gets no owner made up
+      const named = await create(validTask({ title: 'agent-named', scope: 'project.agent-work', properties: { assignee_ids: ['mara'] } }), asAgent)
+      expect(named.body.owner_set).toBeUndefined()
+      const own = await create(validTask({ title: 'person-no-owner', scope: 'project.agent-work' }))
+      expect(own.body.owner_set).toBeUndefined()
+      expect(own.body.properties.assignee_ids).toBeUndefined()
       const inGlobal = await create(validTask({ title: 'agent-global', properties: { assignee_ids: ['bootstrap'] } }), asAgent)
       expect(inGlobal.status).toBe(400)
       expect(inGlobal.body.error).toBe('Invalid engram: a task an agent creates belongs to a project — scope project.<id>, not global. Take the project the work is for (the parent task\'s project for a sub-task).')

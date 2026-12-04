@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { EmlApi } from '../http-client'
-import { callTool, goalBanner, handOverBanner, writeBanner } from './_helpers'
+import { callTool, goalBanner, handOverBanner, ownerSetBanner, writeBanner } from './_helpers'
 import {
   BINDINGS, CHANGE_TYPES, CHECKPOINTS, PRIORITIES, PROVIDERS, RULE_TYPES, STAGES, SCOPE_ANY,
   content, detail, isoDate, optIsoDate, scope, subjects, supersedes, tags, taskId, title,
@@ -98,7 +98,7 @@ export function registerCreateTaskTool(server: McpServer, http: EmlApi): void {
       status: z.enum(['planned', 'active']).optional().describe('planned (default) = not started yet · active = started. Done things are not tasks.'),
       stage: z.enum(STAGES).optional().describe('ideation · planning · ready · implementation. Leave out for small tasks.'),
       priority: z.enum(PRIORITIES).optional().describe('urgent · high · normal (default) · low. Execution urgency.'),
-      assignee_ids: z.array(z.string()).optional().describe('The task\'s owner: at least one person (eml_read_object object=user). Required when an agent creates the task: the parent task\'s owner for a sub-task, else the person you work for. An agent is never the owner; it works on the task as its delegate.'),
+      assignee_ids: z.array(z.string()).optional().describe('The task\'s owner: at least one person (eml_read_object object=user). Left out when an agent creates the task, it is set for you: the parent task\'s owner for a sub-task, else the person you work for (the reply says so). An agent is never the owner; it works on the task as its delegate.'),
       due_date: optIsoDate('ISO date, only for a real external deadline.'),
       parent_id: z.string().optional().describe('Parent task id → sub-task (part_of). Only for truly separate work; a sub-task needs a goal of its own and content a fresh session can work from alone.'),
         checkpoint: z.enum(CHECKPOINTS).optional().describe('Task system: where this step stops for its person — before (prepares, then asks before acting) · after (acts, then waits for review) · none (runs alone). Set it, together with delegate, whenever an agent can do the task: default after; before when the plan needs the user\'s OK first. The runner starts a task only when it has both. Leave both out when the person does it themselves or the user says so. Say in your reply which checkpoint and delegate you set.'),
@@ -111,7 +111,7 @@ export function registerCreateTaskTool(server: McpServer, http: EmlApi): void {
       subjects: subjects(),
     }).strict(),
   }, async (args) => callTool(() => http.post('/engram/task', body(args)), {
-    prefix: (result) => [handOverBanner(args), goalBanner(args), writeBanner(result)].filter(Boolean).join('\n\n') || null,
+    prefix: (result) => [ownerSetBanner(result), handOverBanner(args), goalBanner(args), writeBanner(result)].filter(Boolean).join('\n\n') || null,
   }))
 }
 
