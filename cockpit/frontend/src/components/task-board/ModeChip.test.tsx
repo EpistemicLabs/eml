@@ -17,8 +17,8 @@ const task = (patch: Partial<BoardTask> = {}): BoardTask => ({
   id: 't', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'fix-sync', status: 'active', parentId: null, updatedAt: null,
   turn: 'needs_you', group: 'own', coverage: { ok: false, group: 'mine' }, urgency: 0, important: false, sessionIds: ['s1'], working: false, nextRunAt: null, hasSchedule: false, owner: 'lara', ...patch,
 });
-const boardOf = (t: BoardTask): Board => ({
-  at: new Date().toISOString(), viewer: 'lara', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }], projects: [],
+const boardOf = (t: BoardTask, space: Partial<Board['spaces'][number]> = {}): Board => ({
+  at: new Date().toISOString(), viewer: 'lara', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'], ...space }], projects: [],
   tasks: [t], inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 },
 });
 const own = { sessionId: 's1', continues: true };
@@ -80,6 +80,18 @@ describe('the mode chip', () => {
     await vi.waitFor(() => expect(screen.getByText('The task is closed.')).toBeTruthy());
     expect(calls[0].body).toMatchObject({ mode: 'now', delegate: 'atlas', checkpoint: 'none' });
     expect(calls[0].body).not.toHaveProperty('fresh');
+  });
+
+  it('names and offers the home\'s own agent in a shared space whose first agent is another member\'s', async () => {
+    const shared = { agents: ['atlas', 'motti'], agent: 'motti' };
+    expect(modeAction(task({ goal: 'Orders sync' }), shared.agents, 's1', 'motti')?.label).toBe('Delegate to Motti (checkpoint after)');
+    // A hand-over target the task names still wins over the home's agent.
+    expect(modeAction(task({ goal: 'Orders sync', handTo: 'atlas' }), shared.agents, 's1', 'motti')?.label).toBe('Delegate to Atlas (checkpoint after)');
+    live.board = boardOf(task({ goal: 'Orders sync', ownSession: own }), shared);
+    render(<ModeChip taskId="t" sessionId="s1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Motti · with you: change' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delegate to Motti (checkpoint after)' }));
+    await vi.waitFor(() => expect(calls[0]?.body).toMatchObject({ mode: 'now', delegate: 'motti', checkpoint: 'after' }));
   });
 
   it('shows the mode only where no action fits, and nothing for a closed or unknown task', () => {

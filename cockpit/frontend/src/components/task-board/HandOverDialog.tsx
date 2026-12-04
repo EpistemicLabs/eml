@@ -32,11 +32,13 @@ const PILL = cn('min-h-(--target-comfortable) rounded-full border border-border 
 const NEW_DESK = '__new';
 
 
-export function HandOverDialog({ task, mode: initialMode, agents, desks, now, onClose, onAnswerFirst, onSubmit }: {
+export function HandOverDialog({ task, mode: initialMode, agents, own, desks, now, onClose, onAnswerFirst, onSubmit }: {
   task: BoardTask;
   mode: HandOverMode;
   /** The agents of the task's space; its current delegate first. */
   agents: string[];
+  /** The agent this home binds in the task's space (ownAgent): preselected when the task names none. */
+  own?: string;
   desks: Array<{ id: string; name: string }>;
   now: number;
   onClose: () => void;
@@ -49,7 +51,7 @@ export function HandOverDialog({ task, mode: initialMode, agents, desks, now, on
   const localStamp = (iso: string) => inputStamp(Date.parse(iso), timeZone);
   const [mode, setMode] = useState<HandOverMode>(initialMode);
   const preferred = task.delegate ?? task.handTo;
-  const [agent, setAgent] = useState(preferred && agents.includes(preferred) ? preferred : agents[0] ?? '');
+  const [agent, setAgent] = useState(preferred && agents.includes(preferred) ? preferred : own && agents.includes(own) ? own : agents[0] ?? '');
   const [checkpoint, setCheckpoint] = useState<Checkpoint>((task.checkpoint as Checkpoint | undefined) ?? 'after');
   const [choosing, setChoosing] = useState(false);
   const [when, setWhen] = useState<When>('tomorrow');

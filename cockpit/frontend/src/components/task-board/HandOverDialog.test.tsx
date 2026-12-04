@@ -20,6 +20,17 @@ const open = (t: BoardTask, mode: 'now' | 'together' = 'now') => {
 afterEach(() => { cleanup(); setTimeZoneForTest(null); });
 
 describe('the hand-over dialog', () => {
+  it('preselects the home\'s own agent in a shared space whose first agent is another member\'s; the task\'s delegate still wins', () => {
+    const onSubmit = vi.fn();
+    const dialog = (t: BoardTask) => <HandOverDialog task={t} mode="now" agents={['atlas', 'motti']} own="motti" desks={[]} now={NOW} onClose={() => {}} onAnswerFirst={() => {}} onSubmit={onSubmit} />;
+    render(dialog(task()));
+    fireEvent.click(screen.getByRole('button', { name: 'Delegate to Motti' }));
+    expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ delegate: 'motti' }), null);
+    cleanup();
+    render(dialog(task({ delegate: 'atlas' })));
+    expect(screen.getByRole('button', { name: 'Delegate to Atlas' })).toBeTruthy();
+  });
+
   it('continues the task\'s own session by default and says so; Start fresh asks for a new session', () => {
     const onSubmit = open(task({ ownSession: { sessionId: 's1', continues: true } }));
     expect(screen.getByText(/carries on in the task's session/)).toBeTruthy();

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeWords, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, when, whenDay, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, parkedUntil, putOffUntil, cardStatus, cardWaiting, doneOf, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckNote, workerOf, type TaskFilter } from './task-board';
+import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeWords, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownAgent, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeTimes, startTaskSession, taskSessionsKey, when, whenDay, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, parkedUntil, putOffUntil, cardStatus, cardWaiting, doneOf, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckNote, workerOf, type TaskFilter } from './task-board';
 import { DAY_MS } from './time';
 import { setTimeZoneForTest } from './time-zone';
 
@@ -849,5 +849,14 @@ describe('the panel\'s bar (panelBar)', () => {
     const hint = (kind: string | null, delegate?: string) => messageHint({ delegate }, kind ? item({ kind: kind as 'review' }) : null, 'nova');
     expect([hint('question', 'atlas'), hint('review'), hint('stopped', 'atlas'), hint('stalled'), hint('do', 'atlas'), hint(null)])
       .toEqual(['Answer Atlas…', 'Ask for changes…', 'Tell Atlas what to do differently…', 'Write to start Nova…', 'Message Atlas…', 'Message Nova…']);
+  });
+
+  it('means the home\'s own agent in a shared space, not the first of the space\'s brain', () => {
+    const shared = { agents: ['atlas', 'motti'], agent: 'motti' };
+    expect(ownAgent(shared)).toBe('motti');
+    expect(messageHint({}, null, ownAgent(shared))).toBe('Message Motti…');
+    expect(messageHint({ delegate: 'atlas' }, null, ownAgent(shared))).toBe('Message Atlas…');
+    // A private space, an unbound home or an older host without the field: the space's first agent.
+    expect([ownAgent({ agents: ['nova'] }), ownAgent({ agents: ['nova'], agent: null }), ownAgent({ agents: [] }), ownAgent(undefined)]).toEqual(['nova', 'nova', undefined, undefined]);
   });
 });

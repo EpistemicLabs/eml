@@ -17,7 +17,7 @@ import { sessionDisplayName } from '@/components/sidebar/utils';
 import { useEngramPanel } from '@/lib/engram-panel';
 import { projectNameOf } from '@/lib/open-task';
 import { useEngram } from '@/lib/queries';
-import { agentName, askKey, type Board, type BoardTask, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, type HandOverMode, hasOpenSteps, type InboxItem, type Telling, repeats, type ScheduleAction, originName, readable, taskName, useBound, when, parkedUntil } from '@/lib/task-board';
+import { agentName, askKey, ownAgent, type Board, type BoardTask, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, type HandOverMode, hasOpenSteps, type InboxItem, type Telling, repeats, type ScheduleAction, originName, readable, taskName, useBound, when, parkedUntil } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { commandsNote } from '@/lib/working-now';
 import { FIELD, FOCUS, LABEL, LINK, Menu, type MenuItem, PRIMARY } from '@/shared/view/ui';
@@ -150,9 +150,11 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   const elsewhere = ask?.item.sessionId ? remote.some((r) => r.id === ask.item.sessionId) : ask?.item.kind !== 'do' && own.length === 0 && remote.length > 0;
   const others = board.inbox.filter((i) => i.taskId === task.id && i.space === task.spaceId && i.kind !== 'stalled' && (!ask || askKey(i) !== askKey(ask.item))).length;
   const bar = closed ? null : panelBar(task, ask, board.viewer, now, { bound: bound.data?.length ?? 0, others, elsewhere });
-  const spaceAgents = board.spaces.find((s) => s.id === task.spaceId)?.agents ?? [];
+  const taskSpace = board.spaces.find((s) => s.id === task.spaceId);
+  const spaceAgents = taskSpace?.agents ?? [];
+  const ownSpaceAgent = ownAgent(taskSpace);
   // What the box says is about the ask only where the ask's own session is the one shown.
-  const hint = messageHint(task, !ask?.item.sessionId || !current || ask.item.sessionId === current.id ? ask : null, spaceAgents[0]);
+  const hint = messageHint(task, !ask?.item.sessionId || !current || ask.item.sessionId === current.id ? ask : null, ownSpaceAgent);
   // A step below it saved something after it asked: what the answer is about may have changed.
   const news = ask?.item.news;
   const openStep = (id: string) => {
@@ -233,7 +235,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   );
 
   // The chat's header: who the viewer talks to, how the task runs, which session is shown.
-  const partner = (current ? runOf(current.id)?.agent : null) ?? task.delegate ?? spaceAgents[0];
+  const partner = (current ? runOf(current.id)?.agent : null) ?? task.delegate ?? ownSpaceAgent;
   const sessionLabel = (id: string) => `${agentName(task.runs?.find((r) => r.id === id)?.agent ?? task.delegate)} · ${stateOf(id)}`;
   const earlierShown = current && !own.some((s) => s.id === current.id) ? earlier.find((r) => r.id === current.id) : undefined;
   const sessionItems: MenuItem[] = [
@@ -335,7 +337,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
               <b className="text-foreground">{closed ? 'No session on this task.' : remote.length > 0 ? 'Its session runs on another cockpit.' : 'No session on this task.'}</b>
               {closed ? (goOn?.primary === 'reopen' ? 'Write below to reopen it: a session starts with your message.' : null)
                 : remote.length > 0 ? 'Only the member it runs for can write in it.'
-                  : `Write below: ${agentName(task.delegate ?? spaceAgents[0])} starts with your message${ask ? ', what it asks' : ''} and the journal.`}
+                  : `Write below: ${agentName(task.delegate ?? ownSpaceAgent)} starts with your message${ask ? ', what it asks' : ''} and the journal.`}
             </div>
             {composer}
             {!closed && remote.length === 0 && (sessionsLoaded || task.sessionIds.length === 0) && <MessageBox key={`message-${task.id}`} taskId={task.id} placeholder={hint} onSend={(message, opId) => onTell(task, { how: 'message', message }, opId)} />}

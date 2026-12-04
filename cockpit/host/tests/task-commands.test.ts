@@ -10,7 +10,8 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }))
 type Task = { id: string; status: string; scope?: string; title?: string; properties: Record<string, unknown>; relations?: Array<{ source_id: string; target_id: string; relation: string }> }
 
 const baseWorld = world
-function world(tasks: Task[], opts: { bound?: string[]; candidates?: Array<{ id: string; type: string; title: string | null; status: string }> } = {}) {
+/** `agent`: the one this home binds in the space, whose agents are [atlas, motti] in brain order. */
+function world(tasks: Task[], opts: { bound?: string[]; candidates?: Array<{ id: string; type: string; title: string | null; status: string }>; agent?: string } = {}) {
   const byId = new Map(tasks.map((t) => [t.id, t]))
   const posts: Array<{ path: string; body: Record<string, unknown> }> = []
   const brain = {
@@ -41,7 +42,7 @@ function world(tasks: Task[], opts: { bound?: string[]; candidates?: Array<{ id:
   }
   const clock = { now: Date.parse('2026-11-19T10:00:00Z') }
   const changed: string[] = []
-  const space = { id: 'main', name: 'Main', shared: false }
+  const space = { id: 'main', name: 'Main', shared: false, agent: opts.agent ?? null }
   const store = new TaskCommandStore(join(dir, `${Math.random()}.json`))
   const deps: TaskCommandsDeps = {
     store,
@@ -1846,6 +1847,15 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     let reads = 0
     w.deps.brain = (space) => { const b = get(space)!; return { ...b, get: async (p: string, q?: Record<string, unknown>) => { if (++reads === 2) w.byId.get('free')!.properties.assignee_ids = ['dominik']; return b.get(p, q) } } as never }
     expect(await w.commands.submit({ opId: 'b', kind: 'take', spaceId: 'main', taskId: 'free' })).toMatchObject({ ok: false, refusal: 'not_owner' })
+  })
+
+  it('a next look without a delegate is set for the agent this home binds in a shared space, not the space\'s first one', async () => {
+    const w = world([owned('t', { delegate: 'atlas' }, 'active'), owned('u', {}, 'active')], { agent: 'motti' })
+    const set = (taskId: string) => w.commands.submit({ opId: `w-${taskId}`, kind: 'set_wake', spaceId: 'main', taskId, at: '2026-11-21T01:00:00Z' })
+    expect(await set('t')).toMatchObject({ ok: true })
+    expect(await set('u')).toMatchObject({ ok: true })
+    expect(w.byId.get('t')!.properties.schedule).toMatchObject({ by: 'atlas' })
+    expect(w.byId.get('u')!.properties.schedule).toMatchObject({ by: 'motti' })
   })
 
   it('a next look is set for the task\'s agent, else the space\'s, and only ahead', async () => {

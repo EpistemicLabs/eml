@@ -947,7 +947,9 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         if (Date.parse(at) <= deps.now()) return { ok: false, refusal: 'invalid', message: 'That time has passed: pick one still to come.' }
         if (scheduleOf(task)?.paused) return { ok: false, refusal: 'invalid', message: 'Its schedule is paused: resume it first.' }
         if (scheduleOf(task)?.at) return { ok: false, refusal: 'invalid', message: 'It has a next look already: change that one.' }
-        const by = task.properties?.delegate ?? (await deps.agentsOf(deps.space(input.spaceId)!))[0]
+        // No delegate: the home's own agent looks, as the schedule tool does (jobs.ts by()); another member's agent would run it.
+        const space = deps.space(input.spaceId)!
+        const by = task.properties?.delegate ?? space.agent ?? (await deps.agentsOf(space))[0]
         if (!by) return { ok: false, refusal: 'delegate_not_in_space', message: 'The space has no agent to look at it.' }
         // Judged again on the schedule it writes to: an agent may have set its own look meanwhile.
         let taken = false
