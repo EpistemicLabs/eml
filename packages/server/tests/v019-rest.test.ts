@@ -179,10 +179,15 @@ describe('v0.19 REST', () => {
       expect(noOwner.status).toBe(201)
       expect(noOwner.body.properties.assignee_ids).toEqual(['bootstrap'])
       expect(noOwner.body.owner_set).toEqual({ assignee_ids: ['bootstrap'], from: 'writer' })
-      const journal = (await get(`/engram/${noOwner.body.id}`)).body.entries.map((e: { text: string }) => e.text)
+      const stored = (await get(`/engram/${noOwner.body.id}`)).body
+      const journal = stored.entries.map((e: { text: string }) => e.text)
+      // the note moved the rev: the answer carries the current one, so a base_rev from it does not conflict
+      expect(noOwner.body.rev).toBe(stored.rev)
       expect(journal).toContain('Owner set to bootstrap (the person the agent works for): the task was created without assignee_ids.')
       // an empty list counts as none
       expect((await create(validTask({ title: 'agent-empty-owner', scope: 'project.agent-work', properties: { assignee_ids: [] } }), asAgent)).body.owner_set).toEqual({ assignee_ids: ['bootstrap'], from: 'writer' })
+      // a malformed owner is refused as sent, never replaced
+      expect((await create(validTask({ title: 'agent-bad-owner', scope: 'project.agent-work', properties: { assignee_ids: 'bootstrap' } }), asAgent)).status).toBe(400)
       // a sub-task takes its parent's owners
       expect((await post('/object/user', { id: 'mara', name: 'Mara' })).status).toBe(201)
       const parent = await create(validTask({ title: 'agent-parent', scope: 'project.agent-work', properties: { assignee_ids: ['mara'] } }), asAgent)

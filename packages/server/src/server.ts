@@ -784,12 +784,15 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       const command = { name: 'engram.create' as const, input }
       // A task an agent creates without an owner gets one: the parent's, else the person it works for.
       const ownerSet = defaultAgentTaskOwner(eml, command, env, sync)
-      const engram = await applyWrite(eml, command, env, sync, held)
+      let engram = await applyWrite(eml, command, env, sync, held)
       if (ownerSet) {
         const whose = ownerSet.from === 'parent' ? 'the parent task\'s owner' : 'the person the agent works for'
         const text = `Owner set to ${ownerSet.assignee_ids.join(', ')} (${whose}): the task was created without assignee_ids.`
-        // The journal note is a courtesy: the task stands with its owner whether or not the note lands.
-        await applyWrite(eml, { name: 'task.track', input: { id: engram.id, text } as never }, env, sync, held).catch(() => undefined)
+        // The journal note accompanies the create: the task stands with its owner whether or not the note lands,
+        // so a failed note is logged, not answered. A landed one moved the task's rev: the answer carries it.
+        const noted = await applyWrite(eml, { name: 'task.track', input: { id: engram.id, text } }, env, sync, held)
+          .catch((err: unknown) => { console.error(`[engram.create] owner note on ${engram.id} failed: ${err instanceof Error ? err.message : String(err)}`); return null })
+        if (noted) engram = { ...engram, rev: noted.rev, updated_at: noted.updated_at }
       }
       return json(res, 201, { ...withClosedSubjectNotice(engram, body.subjects), ...(ownerSet && { owner_set: ownerSet }) })
     }
