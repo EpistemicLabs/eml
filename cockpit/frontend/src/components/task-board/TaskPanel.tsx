@@ -274,8 +274,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
                   : <>nobody{!closed && <button type="button" className={LINK} onClick={() => onTake(task)}>Take it</button>}</>}
               </span>
               <span className="flex flex-wrap items-center gap-x-1.5">
-                Delegate{' '}
-                {task.delegate ? <b className="font-medium text-foreground">{agentName(task.delegate)}</b> : 'not delegated'}
+                {task.delegate ? <>Delegate <b className="font-medium text-foreground">{agentName(task.delegate)}</b></> : 'Not delegated'}
                 {task.delegate && <DelegateInfo agent={agentName(task.delegate)} checkpoint={task.checkpoint} />}
                 {/* Alpha's Delegate row said it; a grey box's now line says it already. */}
                 {task.group === 'mission' && ask && !ask.parked && <span>· until the goal is reached</span>}

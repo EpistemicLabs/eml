@@ -11,7 +11,7 @@ import { DAY_MS } from '@/lib/time';
 const live = vi.hoisted(() => ({ engram: undefined as unknown }));
 vi.mock('@/lib/queries', () => ({ useEngram: () => ({ data: live.engram }) }));
 vi.mock('@/components/task-sections', () => ({
-  TaskJournal: () => <div>journal</div>, TaskStageCard: () => null, TaskHubBlocks: () => null,
+  TaskJournal: () => <div>journal</div>, TaskHubBlocks: () => null,
   useTaskHub: () => ({ parentId: null, children: [], decisions: [], notes: [], rest: [] }),
 }));
 vi.mock('@/components/ui/session-chat', () => ({ SessionChat: ({ composer }: { composer?: React.ReactNode }) => <div data-testid="session-chat">{composer}</div> }));
@@ -52,6 +52,24 @@ describe('the task panel', () => {
       expect(screen.getAllByRole('heading', { name: 'Task tree' })).toHaveLength(1);
       expect(screen.getAllByRole('tree', { name: 'Task tree' })).toHaveLength(1);
     }
+  });
+
+  it('lists the folds closed, Details first, by title and count only; stage is a plain row; no delegate reads Not delegated', () => {
+    live.engram = { id: 't', content: 'The description.', tags: [], subjects: [], properties: { context: 'Came up in a call.' }, entries: [
+      { id: 'e1', kind: 'note', text: 'one', at: new Date(NOW).toISOString() }, { id: 'e2', kind: 'change', text: 'two', at: new Date(NOW).toISOString() },
+    ] };
+    render(
+      <MemoryRouter><QueryClientProvider client={client}>
+        <TaskPanel {...acts} task={task({ goal: 'Shipped', stage: 'planning', checkpoint: 'after' })} board={board(parent)} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
+      </QueryClientProvider></MemoryRouter>,
+    );
+    const folds = [...document.querySelectorAll('details')];
+    expect(folds.map((d) => d.querySelector('summary')!.textContent)).toEqual(['Details', 'Goal & description', 'Context', 'Journal2']);
+    expect(folds.every((d) => !d.open)).toBe(true);
+    const details = within(folds[0]);
+    expect(details.getByText('Stage').nextElementSibling?.textContent).toBe('planning');
+    expect(screen.getByLabelText('Owner and delegate').textContent).toMatch(/Not delegated$/);
+    expect(screen.getByLabelText('Owner and delegate').textContent).not.toMatch(/Delegate/);
   });
 
   it('names only the mission in its header, also for a step: no parent there', () => {
