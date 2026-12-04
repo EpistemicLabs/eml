@@ -66,7 +66,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          # No cache: this job runs the alpha commit in main's context (see ci.yml).
       - name: Version
         id: version
         run: echo "version=$(node scripts/alpha-release.mjs version)" >> "$GITHUB_OUTPUT"
