@@ -172,9 +172,9 @@ function DeskRow({ desk, index, desks, onNavigate }: { desk: DeskState; index: n
         <button key={s.pane.id} type="button" onClick={() => { desks.openSession(desk, s.pane); onNavigate?.(); }}
           aria-current={current && s.pane.id === desk.activePaneId ? 'page' : undefined}
           title={markerLabel(s.marker, 'session') ? `${s.name} · ${markerLabel(s.marker, 'session')}` : s.name}
-          className={cn(V2_ROW, 'pl-1.5')}>
-          {/* A session's marker stands under the desk's fold arrow, so its name starts where the desk name does. */}
-          <span className={V2_LEAD}><SessionMarker marker={s.marker} label={markerLabel(s.marker, 'session')} /></span>
+          className={cn(V2_ROW, 'pl-7')}>
+          {/* A session's marker starts where the desk name starts (left-aligned under it), its name follows. */}
+          <span className="flex w-2 shrink-0 items-center justify-start"><SessionMarker marker={s.marker} label={markerLabel(s.marker, 'session')} /></span>
           <span className={V2_LABEL}>{s.name}</span>
         </button>
       ))}
