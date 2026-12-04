@@ -82,6 +82,17 @@ describe('the task panel', () => {
     expect(screen.getByRole('navigation', { name: 'Mission' }).textContent).toBe('Acme');
   });
 
+  it('shows no "from <origin task>" line for a spun-off task: the tree shows where it came from', () => {
+    const spun = task({ id: 'spun', title: 'spun-off-task', originId: 'parent', rel: 'spun' });
+    render(
+      <MemoryRouter><QueryClientProvider client={client}>
+        <TaskPanel {...acts} task={spun} board={{ ...board(parent), tasks: [parent, spun] }} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
+      </QueryClientProvider></MemoryRouter>,
+    );
+    expect(screen.queryByText(/^from\b/)).toBeNull();
+    expect(screen.getByRole('tree', { name: 'Task tree' })).toBeTruthy();
+  });
+
   describe('a closed task', () => {
     const closed = (patch: Partial<BoardTask>) => task({ id: 'c', status: 'invalidated', turn: null, group: undefined, closedAt: new Date(NOW).toISOString(), outcome: 'Not needed', delegate: 'atlas', checkpoint: 'after', ...patch });
     const show = (t: BoardTask, onReopen = vi.fn(), viewer = 'lara', onContinue = vi.fn(async () => true)) => {
