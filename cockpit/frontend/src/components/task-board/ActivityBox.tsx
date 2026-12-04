@@ -6,7 +6,8 @@
 // the buttons alpha has there (Bring back, Start) and, on a closed task, Reopen.
 import type { ReactNode } from 'react';
 
-import { askKey, type BoardTask, cardLine, CLOSED_STATUSES, type InboxItem, nextLine, notStarted, nowLine, type PanelBar, readableTimes, when } from '@/lib/task-board';
+import { askKey, type BoardTask, cardLine, CLOSED_STATUSES, type InboxItem, nextLine, notStarted, nowLine, type PanelBar, readableTimes, taskName, when } from '@/lib/task-board';
+import { LINK } from '@/shared/view/ui';
 import { cn } from '@/lib/utils';
 import { StateIcon, stateIconOf, type StateIconKind } from '@/components/task-tree/StateIcon';
 
@@ -43,8 +44,11 @@ export function askParts(text: string): string[] {
   return text.replace(/^Review:\s*/, '').split(' · ').map((p) => p.trim()).filter(Boolean);
 }
 
-export function ActivityBox({ task, viewer, now, ask, bar, busy, onAct, parkedAt, lines, closedPart, commandNote }: {
+export function ActivityBox({ task, viewer, now, ask, bar, busy, onAct, parkedAt, lines, closedPart, commandNote, tasks = [], onOpenTask }: {
   task: BoardTask;
+  /** The board's tasks: a wait's why that names one shows it as a link. */
+  tasks?: readonly BoardTask[];
+  onOpenTask?: (task: BoardTask) => void;
   viewer: string;
   now: number;
   /** The viewer's own Inbox item on the task (ownItem). */
@@ -98,7 +102,7 @@ export function ActivityBox({ task, viewer, now, ask, bar, busy, onAct, parkedAt
     );
   }
 
-  const nowPoint = nowLine(task, viewer, now, parkedAt);
+  const nowPoint = nowLine(task, viewer, now, parkedAt, tasks);
   const next = closed ? null : nextLine(task, nowPoint.look);
   const happened = task.statusLine;
   const icon: StateIconKind = stateIconOf(task);
@@ -114,6 +118,9 @@ export function ActivityBox({ task, viewer, now, ask, bar, busy, onAct, parkedAt
         <Point icon={icon} line={Boolean(next)} aria-current="step">
           <span>
             <b className="font-semibold">{nowPoint.text}</b>
+            {nowPoint.blocking && (
+              <> <button type="button" onClick={() => onOpenTask?.(nowPoint.blocking!)} className={cn(LINK, 'font-semibold')}>{taskName(nowPoint.blocking)}</button></>
+            )}
             {nowPoint.time && <span className="tabular-nums text-ui text-muted-foreground"> · {nowPoint.time}</span>}
             {outcome && <span className="text-ui text-muted-foreground"> · {outcome}</span>}
             {nowPoint.note && <span className="block text-ui text-muted-foreground">{nowPoint.note}</span>}

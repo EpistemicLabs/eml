@@ -957,7 +957,9 @@ function stepLine(block: Extract<RunnerBlock, { kind: 'depends' }>): string {
   if (step.group === 'at_time') return `${name}, which starts at a set time`;
   if (step.group === 'runner') return `${name}, next in line for the runner`;
   if (step.group === 'blocked') return `${name}, which waits itself`;
-  if (step.turn === 'waiting_on_others') return `${name}, which waits on ${keptOutside(step.waitingOn, [step.owner]) ? 'someone outside' : step.waitingOn?.who ?? step.owner ?? 'someone'}`;
+  if (step.turn === 'waiting_on_others') return keptOutside(step.waitingOn, [step.owner]) && step.waitingOn?.why
+    ? `${name}, which waits: ${step.waitingOn.why.replace(/\.$/, '')}`
+    : `${name}, which waits on ${keptOutside(step.waitingOn, [step.owner]) ? 'someone outside' : step.waitingOn?.who ?? step.owner ?? 'someone'}`;
   return name;
 }
 
@@ -1068,9 +1070,20 @@ export const ENDED: Record<string, string> = { resolved: 'Done', invalidated: 'D
  * (`look`). A run says who works on it and where, a wait whom it waits on and since when, a parked task when it comes
  * back, a closed one how it ended; everything else says the board's sentence (cardLine). `parkedAt`: parkedUntil.
  */
-export interface NowLine { text: string; time: string | null; note?: string; look?: string }
+export interface NowLine { text: string; time: string | null; note?: string; look?: string; blocking?: BoardTask }
 
-export function nowLine(task: BoardTask, viewer: string, now: number, parkedAt: string | null = null): NowLine {
+/**
+ * The open task a wait's why names by its title (an old blocker kept as an outside wait on the owner, note a357b885):
+ * the longest title that stands in the why, not the task itself.
+ */
+export function blockingTask(why: string | undefined, self: Pick<BoardTask, 'id'>, tasks: readonly BoardTask[]): BoardTask | undefined {
+  if (!why) return undefined;
+  return tasks
+    .filter((t) => t.id !== self.id && t.title.length > 6 && why.includes(t.title))
+    .sort((a, b) => b.title.length - a.title.length)[0];
+}
+
+export function nowLine(task: BoardTask, viewer: string, now: number, parkedAt: string | null = null, tasks: readonly BoardTask[] = []): NowLine {
   const ended = ENDED[task.status];
   if (ended) return { text: ended, time: task.closedAt ? when(task.closedAt, now) : null };
   const agent = agentName(task.delegate);
@@ -1091,14 +1104,20 @@ export function nowLine(task: BoardTask, viewer: string, now: number, parkedAt: 
   const w = task.waitingOn;
   const waits = task.turn === 'waiting_on_others' || (task.turn === 'agent_scheduled' && w?.kind === 'outside');
   if (waits && w && !task.heldReview && waitsInLine(task) !== 'first') {
-    const whom = keptOutside(w, [viewer, task.owner]) ? 'someone outside' : w.who === viewer ? 'you' : w.who;
+    const kept = keptOutside(w, [viewer, task.owner]);
+    const whom = w.who === viewer ? 'you' : w.who;
     const place = waitsInLine(task) === 'also' ? sentence(placeShort(task.line!)) : '';
-    const note = [w.why ? sentence(w.why.replace(/^Review:\s*/, '')) : '', place].filter(Boolean).join('; ');
+    // A wait its owner keeps (an old blocker): its why is what it waits for, so it is the headline, never "someone
+    // outside" (Dominik 2026-12-04); a task the why names is a link, the why stays under it.
+    const blocking = kept ? blockingTask(w.why, task, tasks) : undefined;
+    const why = w.why ? sentence(w.why.replace(/^Review:\s*/, '')) : '';
+    const note = [kept && !blocking ? '' : why, place].filter(Boolean).join('; ');
     const checks = task.nextRunAt
       ? (isDue(task.nextRunAt, now) ? `${agent}'s check is due since ${when(task.nextRunAt, now)}` : `${agent} checks back ${when(task.nextRunAt, now)}`)
       : undefined;
     return {
-      text: task.delegate ? `${agent} waits on ${whom}` : `Waiting on ${whom}`,
+      text: blocking ? 'Waits on' : kept ? (why ? `Waits: ${why}` : 'Waiting on someone outside') : task.delegate ? `${agent} waits on ${whom}` : `Waiting on ${whom}`,
+      ...(blocking ? { blocking } : {}),
       time: w.since ? `since ${when(w.since, now)}` : null,
       ...(note ? { note: `${note}.` } : {}),
       ...(checks ?? wake ? { look: checks ?? wake } : {}),
