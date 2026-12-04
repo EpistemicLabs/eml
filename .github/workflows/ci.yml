@@ -1,17 +1,30 @@
 name: CI
 
+# Linux runs on every pull request; Windows and macOS (10x the minutes) run for a
+# stable release (a pull request into main, and main itself) and on demand
+# (all-os). The alpha releases are gated on Linux.
 on:
   push:
     branches: [main]
   pull_request:
+  # alpha-release.yml runs these jobs as the gates before it publishes.
+  workflow_call:
+    inputs:
+      all-os:
+        type: boolean
+        default: false
+  # "Run workflow": every OS on any branch, e.g. before a stable release.
+  workflow_dispatch:
+    inputs:
+      all-os:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 jobs:
   build-test:
-    # Linux only while the repository is private (macOS runners count 10x against
-    # the free Actions minutes); add macos-latest when it goes public.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,6 +52,7 @@ jobs:
   # Native Windows: the same build, tests
   # and bundles. No one on the team runs Windows, so this job is how we know.
   build-test-windows:
+    if: ${{ inputs.all-os || github.base_ref == 'main' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: windows-latest
     steps:
       # The tests write their brains and homes to os.tmpdir(), which is on C:
@@ -74,7 +88,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON((inputs.all-os || github.base_ref == 'main' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - run: git config --global core.autocrlf false
