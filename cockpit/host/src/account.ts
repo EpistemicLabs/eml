@@ -209,21 +209,45 @@ export async function signOut(): Promise<{ revoked: boolean }> {
 }
 
 /**
+ * A request to the account service with the account login. No login, or one
+ * the service refuses (401, the file is dropped), is NOT_SIGNED_IN; a service
+ * that cannot be reached is ACCOUNT_UNAVAILABLE. Any other answer is the caller's.
+ */
+export async function fetchWithLogin(path: string, init: { method?: string, timeoutMs?: number } = {}): Promise<Response> {
+  const file = readAccountFile()
+  if (!file) throw new AccountApiError(401, 'NOT_SIGNED_IN', 'Sign in to your EML account first.')
+  let res: Response
+  try {
+    res = await fetch(file.url + path, {
+      method: init.method ?? 'GET',
+      headers: { authorization: `Bearer ${file.session}` },
+      signal: AbortSignal.timeout(init.timeoutMs ?? TIMEOUT_MS),
+    })
+  } catch {
+    throw new AccountApiError(503, 'ACCOUNT_UNAVAILABLE', 'The account service cannot be reached right now.')
+  }
+  if (res.status === 401) {
+    clearAccountFile()
+    throw new AccountApiError(401, 'NOT_SIGNED_IN', 'Your account session has ended. Sign in again.')
+  }
+  return res
+}
+
+/**
  * A creation grant for a new team brain — the membership flow hands it, with
  * the brain id and the relay URL, to the brain server's create. 403 without
  * the beta entitlement, 409 at the cap, as the service says.
  */
 export async function requestGrant(): Promise<CreationGrant> {
-  const file = readAccountFile()
-  if (!file) throw new AccountApiError(401, 'NOT_SIGNED_IN', 'Sign in to your EML account first.')
-  const reply = await call(file.url, '/v1/grants', { method: 'POST', session: file.session })
-  if (reply.status === 401) { clearAccountFile(); throw new AccountApiError(401, 'NOT_SIGNED_IN', 'Your account session has ended. Sign in again.') }
-  if (reply.status === 403) throw new AccountApiError(403, 'NO_BETA', 'Your account is not in the team-brain beta.')
-  if (reply.status === 409) throw new AccountApiError(409, 'BRAIN_CAP', 'Your account has reached its number of team brains.')
-  if (reply.status === 503) throw new AccountApiError(503, 'ACCOUNT_UNAVAILABLE', 'The account service cannot read the relay right now.')
-  const { brain, grant, relay, expires_at } = reply.body
-  if (reply.status !== 200 || typeof brain !== 'string' || !UUID.test(brain) || typeof grant !== 'string' || typeof relay !== 'string' || typeof expires_at !== 'string') {
-    throw new AccountApiError(502, 'ACCOUNT_ERROR', `The account service answered ${reply.status}.`)
+  const res = await fetchWithLogin('/v1/grants', { method: 'POST' })
+  if (res.status === 403) throw new AccountApiError(403, 'NO_BETA', 'Your account is not in the team-brain beta.')
+  if (res.status === 409) throw new AccountApiError(409, 'BRAIN_CAP', 'Your account has reached its number of team brains.')
+  if (res.status === 503) throw new AccountApiError(503, 'ACCOUNT_UNAVAILABLE', 'The account service cannot read the relay right now.')
+  let body: Record<string, unknown> = {}
+  try { body = await res.json() as Record<string, unknown> } catch { /* no JSON body */ }
+  const { brain, grant, relay, expires_at } = body ?? {}
+  if (res.status !== 200 || typeof brain !== 'string' || !UUID.test(brain) || typeof grant !== 'string' || typeof relay !== 'string' || typeof expires_at !== 'string') {
+    throw new AccountApiError(502, 'ACCOUNT_ERROR', `The account service answered ${res.status}.`)
   }
   return { brain, grant, relay, expires_at }
 }
