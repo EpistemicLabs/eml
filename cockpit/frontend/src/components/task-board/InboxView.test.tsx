@@ -103,6 +103,10 @@ describe('the list column', () => {
     expect(icon.getAttribute('data-tone')).toBe(kindOf(item({ kind })).tone);
     expect(icon.textContent).toBe({ you: '?', review: '✓', move: '→', stopped: '!' }[kindOf(item({ kind })).tone]);
     expect(icon.className).toMatch(/size-7 .*rounded-lg/);
+    // Review and Your move: ink on white with a hairline, so they stand out on a hovered or open row; ? and ! on their tint.
+    const neutral = ['review', 'move'].includes(kindOf(item({ kind })).tone);
+    expect(icon.className.includes('border border-border bg-card text-foreground')).toBe(neutral);
+    expect(/bg-\(--color-v2-(you|stopped)-tint\)/.test(icon.className)).toBe(!neutral);
     expect(name.textContent).toBe('Acme offer');
     expect(name.className).toContain('truncate');
     expect(name.className).not.toContain('line-clamp');
@@ -112,6 +116,7 @@ describe('the list column', () => {
     expect(time.tagName).toBe('TIME');
     // The time's own column over both lines: neither the title nor the grey line runs under it.
     expect(time.className).toMatch(/col-start-3 row-span-2 .*self-start text-right/);
+    expect(time.className).not.toContain('group-aria');
     expect(name.className).toContain('col-start-2');
     expect(line.className).toContain('col-start-2');
     expect(icon.className).toContain('row-span-2');
@@ -178,7 +183,7 @@ describe('the list column', () => {
     show(board([item({ text: 'First', waitId: 'w1' }), item({ key: 'b', text: 'Second', waitId: 'w2' })]), { openTaskId: 'offer', openAsk: 'w2' });
     expect(row('· Second').getAttribute('aria-current')).toBe('true');
     expect(row('· First').getAttribute('aria-current')).toBeNull();
-    expect(row('· Second').className).toMatch(/px-3\.5 py-2\.5 .*hover:bg-muted\/60 aria-\[current=true\]:bg-muted/);
+    expect(row('· Second').className).toMatch(/px-3\.5 py-2\.5 .*hover:bg-muted\/40 aria-\[current=true\]:bg-muted\/60/);
   });
 
   it('keeps two waits of one task apart: without a time they share the item key, their wait ids differ', () => {

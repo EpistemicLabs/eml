@@ -522,10 +522,8 @@ html.ui-v2 {
   --color-v2-faint: #6b6b74;
   /* An orange count's ground: the orange at the tint step over white, solid so it can sit on an icon. */
   --color-v2-you-tint: color-mix(in srgb, var(--color-status-you) var(--mix-tint), var(--color-card));
-  /* An Inbox row's kind icon (decision inbox-row-layout, option I): a calm blue for a result to review; the review
-     and stopped grounds are mixed at the tint step over white, as the orange one is. */
-  --color-v2-review: #3b5bdb;
-  --color-v2-review-tint: color-mix(in srgb, var(--color-v2-review) var(--mix-tint), var(--color-card));
+  /* An Inbox row's red kind icon (decision inbox-row-layout, option I): its ground mixed at the tint step over white,
+     as the orange one is. */
   --color-v2-stopped-tint: color-mix(in srgb, var(--color-status-stopped) var(--mix-tint), var(--color-card));
   /* An Inbox row: icon | the title over the grey line | the time, a column of its own over both lines, wide enough
      for "28 Nov" and "09:00" (an older year's date widens it). */
