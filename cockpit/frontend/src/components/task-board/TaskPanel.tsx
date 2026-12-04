@@ -284,6 +284,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
             <ActivityBox task={closed ? { ...task, closedAt: task.closedAt ?? closedEntry?.closedAt ?? null, outcome: task.outcome ?? closedEntry?.outcome } : task}
               viewer={board.viewer} now={now} ask={closed ? null : ask} bar={bar} busy={acting} onAct={(action) => onBar(task, action, ask?.item ?? null)}
               parkedAt={parkedUntil(task, board.snoozed)} commandNote={closed ? null : commandNote} closedPart={reopen || undefined}
+              tasks={board.tasks} onOpenTask={onOpenTask}
               lines={<>
                 {otherChat && <p className="m-0 text-ui text-muted-foreground">Another session asks this: <button type="button" className={LINK} onClick={() => setPick(askSession!)}>open its chat</button>.</p>}
                 {bar && news && (

@@ -34,7 +34,16 @@ describe('nowLine', () => {
     const now = nowLine(t, 'dominik', NOW);
     expect(now).toEqual({ text: 'Atlas waits on lasse', time: 'since 3 Dec 13:23', note: 'Skip test 0.2?.', look: 'Atlas checks back 5 Dec 09:00' });
     expect(nextLine({ statusLine: { now: 'Ready', next: 'Dominik: say yes', at: ago(60) } }, now.look)).toBe('Dominik: say yes · Atlas checks back 5 Dec 09:00');
-    expect(nowLine(task({ turn: 'waiting_on_others', owner: 'dominik', waitingOn: { who: 'dominik', kind: 'outside', why: 'Kevin signs' } }), 'dominik', NOW).text).toBe('Waiting on someone outside');
+    expect(nowLine(task({ turn: 'waiting_on_others', owner: 'dominik', waitingOn: { who: 'dominik', kind: 'outside', why: 'Kevin signs' } }), 'dominik', NOW)).toMatchObject({ text: 'Waits: Kevin signs' });
+    expect(nowLine(task({ turn: 'waiting_on_others', owner: 'dominik', waitingOn: { who: 'dominik', kind: 'outside' } }), 'dominik', NOW).text).toBe('Waiting on someone outside');
+  });
+
+  it('heads a kept wait that names another task with that task, the why under it', () => {
+    const blocker = task({ id: 'b', title: 'pin-op-log-replay-before-schema-22' });
+    const t = task({ turn: 'waiting_on_others', delegate: 'motti', owner: 'dominik', waitingOn: { who: 'dominik', kind: 'outside', why: 'PHASE 2 only: pin-op-log-replay-before-schema-22 must land first' } });
+    const line = nowLine(t, 'dominik', NOW, null, [t, blocker]);
+    expect(line).toMatchObject({ text: 'Waits on', blocking: expect.objectContaining({ id: 'b' }), note: 'PHASE 2 only: pin-op-log-replay-before-schema-22 must land first.' });
+    expect(line.text).not.toContain('someone outside');
   });
 
   it('says a parked task comes back, and by whom it is parked', () => {
