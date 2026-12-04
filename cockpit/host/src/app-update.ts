@@ -221,6 +221,14 @@ export async function findLatestRelease(channel: UpdateChannel): Promise<Release
   return releases.reduce((newest, r) => compareVersions(r.version, newest.version) > 0 ? r : newest)
 }
 
+/** Release v<version> as the channel lists it; an update installs nothing the channel does not list. */
+export async function releaseFor(version: string): Promise<Release> {
+  const channel = readState().channel
+  const release = (await listReleases(channel)).find((r) => r.version === version)
+  if (!release) throw new Error(`v${version} is not a release of the ${channel} channel.`)
+  return release
+}
+
 /** One asset of release v<version> into `dest`, through the account service (a redirect to the file's short-lived link). */
 async function download(version: string, asset: ReleaseAsset, dest: string): Promise<void> {
   let res: Response
@@ -431,9 +439,7 @@ export async function applyUpdate(version: unknown): Promise<{ restarting: boole
   if (compareVersions(version, current) <= 0) throw new Error(`v${version} is not newer than the running v${current}`)
   await withLock(async () => {
     try {
-      const release = (await listReleases(readState().channel)).find((r) => r.version === version)
-      if (!release) throw new Error(`v${version} is not a release of the ${readState().channel} channel.`)
-      await installRelease(release)
+      await installRelease(await releaseFor(version))
       switchCurrent(version)
       writeState({ previous: current, skipVersion: null, lastError: null, lastResult: { at: new Date().toISOString(), outcome: 'updated', from: current, to: version } })
       prune([version, current])

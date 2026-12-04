@@ -88,6 +88,14 @@ describe('update channels', () => {
     expect((await mod.findLatestRelease('stable')).version).toBe('0.21.5')
   })
 
+  it('an update installs only a release the channel lists', async () => {
+    stubReleases([release('0.22.0-alpha.2'), release('0.21.5')])
+    expect((await mod.releaseFor('0.21.5')).version).toBe('0.21.5')
+    await expect(mod.releaseFor('0.22.0-alpha.2')).rejects.toThrow('v0.22.0-alpha.2 is not a release of the stable channel.')
+    mod.setUpdateChannel('alpha')
+    expect((await mod.releaseFor('0.22.0-alpha.2')).version).toBe('0.22.0-alpha.2')
+  })
+
   it('says so when there is no release at all', async () => {
     stubReleases([])
     await expect(mod.findLatestRelease('alpha')).rejects.toThrow(/No release found/)
