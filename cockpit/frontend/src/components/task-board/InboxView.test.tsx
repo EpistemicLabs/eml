@@ -7,7 +7,7 @@ import type { Board, BoardTask, InboxItem } from '@/lib/task-board';
 import { setTimeZoneForTest } from '@/lib/time-zone';
 import { resetTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 
-import { askLine, firstOpenable, InboxView, inboxRows, isCurrent, kindOf, needOf, type RunningProps, seenKey, type UnreadProps } from './InboxView';
+import { askLine, firstOpenable, InboxView, inboxRows, isCurrent, kindOf, needOf, type NextRunsProps, type RunningProps, seenKey, type UnreadProps } from './InboxView';
 
 const NOW = Date.parse('2026-11-19T10:35:00Z'); // Thu 19 Nov 2026, 10:35 UTC
 const at = (day: number, hour: number, minute = 0) => new Date(Date.UTC(2026, 10, day, hour, minute)).toISOString();
@@ -26,12 +26,13 @@ const board = (items: InboxItem[], tasks: BoardTask[] = [task()]): Board => ({
 });
 const noUnread: UnreadProps = { sessions: [], open: false, onToggle: () => {}, onOpen: () => {}, onMarkAllRead: () => {} };
 const noRunning: RunningProps = { rows: [], open: true, current: null, onToggle: () => {}, onOpen: () => {} };
+const noNext: NextRunsProps = { tasks: [], open: true, current: null, onToggle: () => {}, onOpen: () => {} };
 
 function show(b: Board, patch: Partial<Parameters<typeof InboxView>[0]> = {}) {
   const onOpen = vi.fn<(i: InboxItem) => void>();
   const onSpace = vi.fn<(id: string | null) => void>();
   render(<InboxView board={b} rows={b.inbox} spaceId={null} onSpace={onSpace} now={NOW} compact={false} openTaskId={null} openAsk={null} openSessionId={null} seen={new Set()}
-    unread={noUnread} running={noRunning} onOpen={onOpen} {...patch} />);
+    unread={noUnread} running={noRunning} next={noNext} onOpen={onOpen} {...patch} />);
   return { onOpen, onSpace };
 }
 const row = (text: string) => screen.getByText(text).closest('button')!;
@@ -196,5 +197,20 @@ describe('the list column', () => {
     show(board([item()]));
     const list = screen.getByRole('navigation', { name: 'Inbox list' });
     expect(within(list).getByRole('complementary', { name: 'Running' })).toBeTruthy();
+  });
+
+  it('pins Next runs under Running: the three soonest as rows, all of them counted, and hides on Hide', () => {
+    const runs = ['a', 'b', 'c', 'd'].map((id, i) => task({ id, title: `run-${id}`, nextRunAt: at(21 + i, 8), hasSchedule: true, schedule: { crons: ['0 8 * * *'] } }));
+    const onToggle = vi.fn(), onOpenTask = vi.fn();
+    show(board([item()]), { next: { tasks: runs, open: true, current: 'b', onToggle, onOpen: onOpenTask } });
+    const fold = screen.getByRole('complementary', { name: 'Next runs' });
+    expect(within(fold).getByRole('heading', { name: 'Next runs' }).nextElementSibling?.textContent).toBe('4');
+    expect(within(fold).getAllByRole('button').filter((b) => b.textContent?.includes('Run ')).length).toBe(3);
+    expect(within(fold).queryByText('Run d')).toBeNull();
+    expect(within(fold).getByText('Run b').closest('button')!.getAttribute('aria-current')).toBe('true');
+    fireEvent.click(within(fold).getByText('Run a'));
+    expect(onOpenTask).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }));
+    fireEvent.click(within(fold).getByRole('button', { name: 'Hide next runs' }));
+    expect(onToggle).toHaveBeenCalled();
   });
 });

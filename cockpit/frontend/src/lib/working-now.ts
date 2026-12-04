@@ -127,3 +127,10 @@ export function commandsNote(task: Pick<BoardTask, 'commands'>, now: number): st
   if (commands.length === 1) return `A command is still running (${first.description}, ${workingFor(first.since, now)}); the session continues when it finishes.`;
   return `${commands.length} commands are still running; the session continues when they finish.`;
 }
+
+/** The tasks whose schedule runs next, soonest first: for the Inbox's Next runs. A task working now is in Running. */
+export function nextRuns(board: Pick<Board, 'tasks'>): BoardTask[] {
+  return board.tasks
+    .filter((t) => t.nextRunAt && !t.working)
+    .sort((a, b) => String(a.nextRunAt).localeCompare(String(b.nextRunAt)));
+}

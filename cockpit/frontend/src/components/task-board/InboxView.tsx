@@ -8,14 +8,14 @@
 // when its session is answered, the result reviewed, the step marked done or the task closed. On a phone the
 // column fills the width.
 import type { AllSession } from '@/components/sidebar/allSessions';
-import { askKey, type Board, type InboxItem, readable, whenDay } from '@/lib/task-board';
+import { askKey, type Board, type BoardTask, type InboxItem, readable, whenDay } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import type { WorkingRow } from '@/lib/working-now';
 import { FOCUS } from '@/shared/view/ui';
 
 import { SpaceFilter } from './FilterBar';
 import { UnreadFold } from './UnreadFold';
-import { Running } from './WorkingNow';
+import { NextRuns, Running } from './WorkingNow';
 
 /** The Unread fold's sessions and what the page does with them. */
 export interface UnreadProps {
@@ -34,6 +34,16 @@ export interface RunningProps {
   current: string | null;
   onToggle: () => void;
   onOpen: (row: WorkingRow) => void;
+}
+
+/** Next runs' tasks and what the page does with them. */
+export interface NextRunsProps {
+  tasks: BoardTask[];
+  open: boolean;
+  /** The task that is open next to the list. */
+  current: string | null;
+  onToggle: () => void;
+  onOpen: (task: BoardTask) => void;
 }
 
 /** The kind's sign: orange for a question, red for an agent that stopped or a stalled step, neutral else. */
@@ -80,7 +90,7 @@ export const askLine = (item: InboxItem) => item.text.replace(/^Review:\s*/, '')
 /** What the row asks of the viewer: a question's own text, else what to do about the kind (the ask of an unknown kind). */
 export const needOf = (item: InboxItem): string => kindOf(item).need ?? askLine(item);
 
-export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTaskId, openAsk, openSessionId, seen, unread, running, onOpen }: {
+export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTaskId, openAsk, openSessionId, seen, unread, running, next, onOpen }: {
   board: Board;
   /** The items of the picked space, newest first (inboxRows). */
   rows: InboxItem[];
@@ -97,6 +107,7 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
   seen: ReadonlySet<string>;
   unread: UnreadProps;
   running: RunningProps;
+  next: NextRunsProps;
   onOpen: (item: InboxItem) => void;
 }) {
   return (
@@ -123,6 +134,7 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
         <UnreadFold {...unread} now={now} openSessionId={openSessionId} />
       </div>
       <Running {...running} now={now} />
+      <NextRuns {...next} now={now} />
     </nav>
   );
 }

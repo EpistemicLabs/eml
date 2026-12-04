@@ -599,13 +599,14 @@ describe('Working now', () => {
     expect(within(again).getByRole('button', { name: 'Show running' }).getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('says so when no agent is working, and names no next run', async () => {
+  it('says so when no agent is working, and keeps the next runs in their own fold', async () => {
     withRunning();
     setTaskView('inbox');
     mount();
     const column = await screen.findByRole('complementary', { name: 'Running' });
     expect(within(column).getByText('No agent is working')).toBeTruthy();
-    expect(screen.queryByText(/Next run/)).toBeNull();
+    expect(within(column).queryByText(/Next run/)).toBeNull();
+    expect(screen.getByRole('complementary', { name: 'Next runs' })).toBeTruthy();
   });
 });
 

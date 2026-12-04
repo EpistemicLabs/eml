@@ -31,11 +31,11 @@ describe('Running', () => {
     expect(screen.queryByText('Grade the batches')).toBeNull();
   });
 
-  it('lays a row out as an Inbox row: the letter, the task, how long and the status line; where and what kind in its tooltip', () => {
+  it('lays a row out as an Inbox row: the kind\'s sign, the task, how long and the status line; agent, where and kind in its tooltip', () => {
     show([row()]);
-    expect(screen.getByTitle('Atlas').textContent).toContain('A');
+    expect(screen.getByTitle('Worker')).toBeTruthy();
     expect(screen.getByText('Grade the batches')).toBeTruthy();
-    expect(screen.getByTitle('Main · UI · worker')).toBeTruthy();
+    expect(screen.getByTitle('Atlas · Main · UI · worker')).toBeTruthy();
     expect(screen.getByText('5 min')).toBeTruthy();
     expect(screen.getByText('Grading the batches')).toBeTruthy();
   });
