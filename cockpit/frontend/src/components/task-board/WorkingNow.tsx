@@ -6,10 +6,10 @@
 // A session waiting for a command it started is a row too. The sign square shows what kind of session it is.
 import { Bot, Clock, LayoutGrid, User } from 'lucide-react';
 
-import { type BoardColumn, type BoardTask, isDue, repeats, repeatsText, taskName, when } from '@/lib/task-board';
+import { agentName, type BoardColumn, type BoardTask, isDue, repeats, repeatsText, taskName, when } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { commandLine, type WorkingRow, workingFor } from '@/lib/working-now';
-import { FOCUS } from '@/shared/view/ui';
+import { Chip, FOCUS } from '@/shared/view/ui';
 
 import { BAND, ColumnGlyph } from './parts';
 
@@ -83,6 +83,8 @@ export function Running({ rows, now, current, open, onToggle, onOpen }: {
                     {row.since && !row.command && <time title="Working since the turn started">{workingFor(row.since, now)}</time>}
                   </span>
                   <span className={LINE}>
+                    {/* A run on another member's cockpit says whose (Dominik 2026-12-04). */}
+                    {row.kind === 'member' && row.member && <Chip className="mr-1.5 align-[1px]">{agentName(row.member)}'s cockpit</Chip>}
                     {row.command ? commandLine(row.command, now) : row.waiting ?? row.step ?? 'No status line yet'}
                   </span>
                 </button>

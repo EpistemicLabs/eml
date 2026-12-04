@@ -68,4 +68,8 @@ describe('Running', () => {
     fireEvent.click(screen.getByText('First'));
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ key: 'a' }));
   });
+  it('says in a chip when a row runs on another member\'s cockpit', () => {
+    show([row({ key: 'm', kind: 'member', member: 'lasse' }), row({ key: 'd' })]);
+    expect(screen.getAllByText("Lasse's cockpit")).toHaveLength(1);
+  });
 });
