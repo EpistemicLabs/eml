@@ -18,9 +18,10 @@ engrams, graph relations, provenance, lifecycle. This repo is the local product 
 
 ## Conventions
 
-- `alpha` is development: every push to it publishes a pre-release `vX.Y.Z-alpha.N` for cockpits on the Alpha
-  update channel (`.github/workflows/alpha-release.yml`). `main` holds the stable releases; a tag `vX.Y.Z` on it is
-  a release. One product version for the whole repo.
+- `alpha` is development: once a day, when anything landed, and on demand (`gh workflow run alpha-release.yml`) it
+  is published as a pre-release `vX.Y.Z-alpha.N` for cockpits on the Alpha update channel
+  (`.github/workflows/alpha-release.yml`, Linux-gated). `main` holds the stable releases; a tag `vX.Y.Z` on it is
+  a release, and its pull request runs CI on Linux, macOS and Windows. One product version for the whole repo.
 - Brain schema N ↔ release v0.N: a schema change is a new minor with a migrate file and an updated
   fresh schema (the `schema-baseline` test keeps both paths identical).
 - A brain schema change is one that needs a SQL migration, a new MIGRATION hygiene check
