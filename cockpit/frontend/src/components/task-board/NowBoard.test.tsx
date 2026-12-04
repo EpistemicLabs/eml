@@ -66,7 +66,7 @@ describe('a task card', () => {
 
   it('marks what waits on the viewer in orange', () => {
     show(board(task({ turn: 'needs_you', group: 'asked', waitingOn: { who: 'lara', kind: 'go' } })));
-    expect(within(card('Rescue Acme')).getByText('Waiting for your OK').className).toContain('text-you-ink');
+    expect(within(card('Rescue Acme')).getByText('Your OK').className).toContain('text-you-ink');
   });
 
   it('heads each column with its count and says what it holds as a tooltip', () => {

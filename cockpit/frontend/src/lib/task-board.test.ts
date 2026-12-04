@@ -276,15 +276,15 @@ describe('the Tasks page', () => {
 
   it('says what a task waits on: your OK, your move by kind, or someone else; orange only when it is yours', () => {
     const wait = (w: BoardTask['waitingOn'], patch: Partial<BoardTask> = {}) => cardWaiting(task({ group: 'asked', waitingOn: w, ...patch }), 'lara');
-    expect(wait({ who: 'lara', kind: 'go' })).toEqual({ text: 'Waiting for your OK', you: true });
-    expect(wait({ who: 'lara', kind: 'question' })).toEqual({ text: 'Waiting · question', you: true });
-    expect(wait({ who: 'lara', kind: 'review' })).toEqual({ text: 'Waiting · review', you: true });
-    expect(wait({ who: 'lara', kind: 'do' })).toEqual({ text: 'Waiting · your move', you: true });
-    expect(wait({ who: 'elif' })).toEqual({ text: 'Waiting on Elif', you: false });
-    expect(wait({ who: 'jonas', kind: 'review' }, { owner: 'dominik' })).toEqual({ text: 'Waiting on Jonas · review', you: false });
-    expect(wait({ who: 'jonas', kind: 'review' })).toEqual({ text: 'Waiting on Jonas · review', you: true });
-    expect(wait({ who: 'lara', kind: 'outside', why: 'The supplier sends the key.' })).toEqual({ text: 'Waiting · The supplier sends the key', you: false });
-    expect(cardWaiting(task({ group: 'parent' }), 'lara')).toEqual({ text: 'Waiting on its parent', you: false });
+    expect(wait({ who: 'lara', kind: 'go' })).toEqual({ text: 'Your OK', you: true });
+    expect(wait({ who: 'lara', kind: 'question' })).toEqual({ text: 'Question', you: true });
+    expect(wait({ who: 'lara', kind: 'review' })).toEqual({ text: 'Review', you: true });
+    expect(wait({ who: 'lara', kind: 'do' })).toEqual({ text: 'Your move', you: true });
+    expect(wait({ who: 'elif' })).toEqual({ text: "Elif's move", you: false });
+    expect(wait({ who: 'jonas', kind: 'review' }, { owner: 'dominik' })).toEqual({ text: "Jonas's move · review", you: false });
+    expect(wait({ who: 'jonas', kind: 'review' })).toEqual({ text: "Jonas's move · review", you: true });
+    expect(wait({ who: 'lara', kind: 'outside', why: 'The supplier sends the key.' })).toEqual({ text: 'The supplier sends the key', you: false });
+    expect(cardWaiting(task({ group: 'parent' }), 'lara')).toEqual({ text: 'Its parent', you: false });
   });
 
   it('puts a red ! on what is stuck, never on the viewer\'s own task nobody started', () => {
