@@ -63,15 +63,17 @@ describe('TaskRelated', () => {
     setTimeZoneForTest(null);
   });
 
-  it('says rows by icon and title: no state word, no relation word, no legend', () => {
+  it('says rows by icon, title and state word: no relation word, no legend', () => {
     const root = t({ id: 'root', title: 'root' });
     render(<TaskRelated task={root} onOpen={() => {}} board={{ tasks: [root,
       t({ id: 'step', title: 'step', parentId: 'root', latest: { text: 'The change is ready', at: '2026-12-01T05:52:00Z' } }),
       t({ id: 'spun', title: 'spun', originId: 'root', turn: 'agent_working' }),
+      t({ id: 'parked', title: 'parked', parentId: 'root', turn: 'parked' }),
     ] }} />);
-    expect(row(/^step/i).textContent).not.toMatch(/sub-task|Active/);
-    expect(row(/^spun/i).textContent).toMatch(/^spun$/i);
-    // A step's latest result is a line under it (the test above); nothing else beside the title.
+    expect(row(/^step/i).textContent).not.toMatch(/sub-task/);
+    expect(row(/^spun/i).textContent).toMatch(/^spunAgent working$/i);
+    expect(row(/^parked/i).textContent).toMatch(/^parkedParked$/i);
+    // The relation stays a screen reader's: no relation word or legend on the rows.
     expect(screen.queryByText(/sub-task|spun off/)).toBeNull();
     expect(row(/^spun/i).querySelector('svg')?.getAttribute('class')).toContain('animate-');
   });

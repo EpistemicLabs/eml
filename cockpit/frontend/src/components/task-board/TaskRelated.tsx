@@ -1,6 +1,7 @@
 // The task tree of an opened task (decision 3eace208, item 5 as amended 4 Dec): the whole tree it is in, from the root,
-// every level, drawn like the tasks card's (solid line = sub-task, dashed = spun off). Each row is its state icon and
-// title, an open sub-task's latest result under it; the open task is marked, every other row opens that task here.
+// every level, drawn like the tasks card's (solid line = sub-task, dashed = spun off). Each row is its state icon,
+// title and state word (Lasse 2026-12-04: the icons alone don't tell Scheduled, Parked and Nobody on it apart), an
+// open sub-task's latest result under it; the open task is marked, every other row opens that task here.
 // Done branches stay hidden until Show done.
 import { useMemo, useRef, useState, type ReactElement } from 'react';
 
@@ -53,7 +54,7 @@ export function TaskRelated({ task, board, now = Date.now(), onOpen, onAddStep }
         onSelect={here ? undefined : () => onOpen(n)}
         expanded={children.length > 0 ? true : undefined}
         foldable={false}
-        content={<TaskNodeContent state={n.state} title={n.title} muted={!n.open} icon={<StateIcon kind={n.icon} />}
+        content={<TaskNodeContent state={n.state} title={n.title} muted={!n.open} icon={<StateIcon kind={n.icon} />} aside={n.state.label}
           below={result && <span title={latest.text} className="block truncate text-ui font-normal text-muted-foreground"><span className="tabular-nums">{at}</span> · {latest.text}</span>} />}
       >
         {children}
