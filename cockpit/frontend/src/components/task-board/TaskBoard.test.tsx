@@ -397,8 +397,8 @@ describe('the task board', () => {
     }));
     setTaskView('inbox');
     mount();
-    const row = (await screen.findByText('No activity for 1 h')).closest('button')!;
-    expect(within(row).getByText('stopped')).toBeTruthy();
+    const row = (await screen.findByText('Look at why the agent stopped')).closest('button')!;
+    expect(row.textContent).toContain('!');
     expect(screen.getByRole('button', { name: /^Inbox/ }).textContent).toContain('2');
     fireEvent.click(row);
     // Beside the list, as a question opens.
@@ -414,8 +414,8 @@ describe('the task board', () => {
     setTaskView('inbox');
     mount();
     const row = (await screen.findByText('Take over the rollout')).closest('button')!;
-    expect(within(row).getByText('question')).toBeTruthy();
-    expect(within(row).queryByText('handover')).toBeNull();
+    expect(row.textContent).toContain('?');
+    expect(row.textContent).not.toMatch(/handover/i);
     fireEvent.click(row);
     await waitFor(() => expect(document.getElementById('task-board-title')?.textContent).toContain('Kit v4 rollout'));
   });
@@ -513,7 +513,7 @@ describe('the Inbox window', () => {
     expect(title()).toContain('Acme cancellation rescue');
   });
 
-  it('keeps the orange stripe on what was never open: opening, also by itself, takes it away', async () => {
+  it('keeps what was never open marked (data-new): opening, also by itself, takes the mark away', async () => {
     resetInboxSeen();
     two();
     setTaskView('inbox');
@@ -606,6 +606,43 @@ describe('Working now', () => {
     const column = await screen.findByRole('complementary', { name: 'Running' });
     expect(within(column).getByText('No agent is working')).toBeTruthy();
     expect(screen.queryByText(/Next run/)).toBeNull();
+  });
+});
+
+describe('opening a session of a space with no desk (an unread answer, a Running row)', () => {
+  const spaceList = [{ id: 'main', name: 'Main', main: true }, { id: 'ebisu', name: 'Ebisu', main: false }];
+  const serveSpaces = (list: unknown[]) => vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/v1/tasks/board') return new Response(JSON.stringify({ ...board(), inbox: [], counts: { needsYou: 0, inbox: 0 } }), { status: 200 });
+    if (url === '/api/spaces') return new Response(JSON.stringify({ spaces: list }), { status: 200 });
+    return new Response('{}', { status: 200 });
+  }));
+  beforeEach(async () => {
+    const { loadSpaces } = await import('@/stores/useSpaceStore');
+    serveSpaces(spaceList);
+    await loadSpaces();
+  });
+  afterEach(async () => {
+    const { loadSpaces } = await import('@/stores/useSpaceStore');
+    const { activateSpace } = await import('@/stores/usePaneStore');
+    activateSpace(null);
+    serveSpaces([]);
+    await loadSpaces();
+  });
+
+  it.each([
+    ['an unread answer', { attention: { kind: 'done', reason: 'Answer of e1', at: iso(3) }, readAt: null, resultAt: null, state: 'ended' }, 'Answer of e1'],
+    ['a Running row', { state: 'running', turnState: 'working', turnSince: iso(4) }, 'Ebisu run'],
+  ])('%s shows the space without making it an empty desk', async (_label, fields, text) => {
+    const { getActiveSpaceId, getDesks } = await import('@/stores/usePaneStore');
+    live.sessions = [{ id: 'e1', spaceId: 'ebisu', summary: 'Ebisu run', createdAt: iso(90), lastActivity: iso(3), ...fields }];
+    const desks = getDesks().map((d) => d.id);
+    expect(getDesks().some((d) => d.spaceId === 'ebisu')).toBe(false);
+    setTaskView('inbox');
+    mount();
+    fireEvent.click(await screen.findByText(text));
+    expect((await screen.findByTestId('session-chat')).textContent).toBe('e1');
+    expect(getActiveSpaceId()).toBe('ebisu');
+    expect(getDesks().map((d) => d.id)).toEqual(desks);
   });
 });
 

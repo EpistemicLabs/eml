@@ -162,6 +162,14 @@ describe('new interface tokens (html.ui-v2)', () => {
       check(`muted-foreground on ${s}`, c('--color-muted-foreground'), c(s));
     }
     check('background on foreground (primary)', c('--color-background'), c('--color-foreground'));
+    // An Inbox row: its title, kind word and faint time and line on a hovered (muted at 40% over white) and the open
+    // row (60%).
+    for (const step of [0.4, 0.6]) {
+      const ground = mix(c('--color-muted'), c('--color-card'), step);
+      check(`foreground on muted/${step * 100}`, c('--color-foreground'), ground);
+      check(`muted-foreground on muted/${step * 100}`, c('--color-muted-foreground'), ground);
+      check(`v2-faint on muted/${step * 100}`, c('--color-v2-faint'), ground);
+    }
     for (const h of [...HUES.map((n) => `--color-status-${n}`), '--color-mark']) {
       const ink = mix(c(h), c('--color-foreground'), inkMix);
       for (const step of MIX_STEPS) {

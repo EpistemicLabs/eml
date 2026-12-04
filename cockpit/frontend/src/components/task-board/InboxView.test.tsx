@@ -7,7 +7,7 @@ import type { Board, BoardTask, InboxItem } from '@/lib/task-board';
 import { setTimeZoneForTest } from '@/lib/time-zone';
 import { resetTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 
-import { askLine, firstOpenable, InboxView, inboxRows, isCurrent, kindOf, type RunningProps, seenKey, type UnreadProps } from './InboxView';
+import { askLine, firstOpenable, InboxView, inboxRows, isCurrent, kindOf, needOf, type RunningProps, seenKey, type UnreadProps } from './InboxView';
 
 const NOW = Date.parse('2026-11-19T10:35:00Z'); // Thu 19 Nov 2026, 10:35 UTC
 const at = (day: number, hour: number, minute = 0) => new Date(Date.UTC(2026, 10, day, hour, minute)).toISOString();
@@ -17,7 +17,7 @@ const task = (patch: Partial<BoardTask> = {}): BoardTask => ({
   owner: 'dev-user', delegate: 'nova', ...patch,
 });
 const item = (patch: Partial<InboxItem> = {}): InboxItem => ({
-  key: 'task:offer@x', kind: 'do', space: 'main', title: 'acme-offer', text: 'Send the signed offer to Acme', since: at(19, 9), taskId: 'offer', sessionId: 's1', waitId: 's1', ...patch,
+  key: 'task:offer@x', kind: 'question', space: 'main', title: 'acme-offer', text: 'Send the signed offer to Acme', since: at(19, 9), taskId: 'offer', sessionId: 's1', waitId: 's1', ...patch,
 });
 const board = (items: InboxItem[], tasks: BoardTask[] = [task()]): Board => ({
   at: new Date(NOW).toISOString(), viewer: 'dev-user', spaces: [{ id: 'main', name: 'Main', agents: ['nova'] }, { id: 'ebisu', name: 'Ebisu', agents: ['nova'] }],
@@ -40,13 +40,17 @@ beforeEach(() => { setTimeZoneForTest('UTC'); resetTaskBoardPage(); });
 afterEach(() => { cleanup(); setTimeZoneForTest(null); });
 
 describe('the list\'s helpers', () => {
-  it('names each kind in its colour; an unknown kind reads as a question', () => {
-    expect(kindOf(item({ kind: 'question' }))).toEqual({ word: 'question', tone: 'you' });
-    expect(kindOf(item({ kind: 'do' }))).toEqual({ word: 'Your move', tone: 'you' });
-    expect(kindOf(item({ kind: 'review' }))).toEqual({ word: 'review', tone: 'review' });
-    expect(kindOf(item({ kind: 'stopped' }))).toEqual({ word: 'stopped', tone: 'stopped' });
-    expect(kindOf(item({ kind: 'stalled' }))).toEqual({ word: 'step stalled', tone: 'stopped' });
-    expect(kindOf(item({ kind: 'later' as never }))).toEqual({ word: 'question', tone: 'you' });
+  it('gives each kind its sign and what it needs; a question its own text; an unknown kind reads as a question', () => {
+    expect(kindOf(item({ kind: 'question' }))).toEqual({ glyph: '?', tone: 'you', need: null });
+    expect(kindOf(item({ kind: 'do' }))).toEqual({ glyph: '→', tone: 'neutral', need: 'Start it or hand it to an agent' });
+    expect(kindOf(item({ kind: 'review' }))).toEqual({ glyph: '✓', tone: 'neutral', need: 'Check the result and close it' });
+    expect(kindOf(item({ kind: 'stopped' }))).toEqual({ glyph: '!', tone: 'stopped', need: 'Look at why the agent stopped' });
+    expect(kindOf(item({ kind: 'stalled' }))).toEqual({ glyph: '!', tone: 'stopped', need: 'Restart, hand over or close the step' });
+    expect(kindOf(item({ kind: 'later' as never }))).toEqual(kindOf(item({ kind: 'question' })));
+    expect(needOf(item({ kind: 'question', text: 'Which warehouse?' }))).toBe('Which warehouse?');
+    expect(needOf(item({ kind: 'later' as never, text: 'Take over the rollout' }))).toBe('Take over the rollout');
+    expect(needOf(item({ kind: 'review', text: 'Review: the draft is ready' }))).toBe('Check the result and close it');
+    expect(needOf(item({ kind: 'stalled', text: 'Step x stalled: nothing happened on it for 25 h, and nothing will start it.' }))).toBe('Restart, hand over or close the step');
   });
 
   it('keeps the items of the picked space, all without one, in the host\'s order', () => {
@@ -74,6 +78,7 @@ describe('the list\'s helpers', () => {
     expect(askLine(item({ text: 'Review: the draft is ready' }))).toBe('the draft is ready');
     expect(askLine(item({ text: 'Which warehouse?' }))).toBe('Which warehouse?');
   });
+
 });
 
 describe('the list column', () => {
@@ -85,20 +90,45 @@ describe('the list column', () => {
     expect(onSpace).toHaveBeenCalledWith('ebisu');
   });
 
-  it.each(['question', 'review', 'stopped', 'do', 'stalled'] as const)('a %s is one row: the name, the ask, then a line with the kind chip, the mission in the middle and the date; it opens on click', (kind) => {
+  it.each(['question', 'review', 'stopped', 'do', 'stalled'] as const)('a %s is one row: its sign, the name with the time beside it, then what is needed; it opens on click', (kind) => {
     const one = item({ kind, text: 'The row' });
     const { onOpen } = show(board([one]), { seen: new Set([seenKey(one)]) });
-    const r = row('The row');
-    const [name, ask, meta] = Array.from(r.children);
-    expect(Array.from(meta.children).map((c) => c.textContent)).toEqual([kindOf(item({ kind })).word, 'Acme', '09:00']);
-    expect(meta.children[0].className).toContain('rounded-full');
-    expect(meta.children[1].className).toContain('justify-self-center');
+    const r = within(screen.getByRole('navigation', { name: 'Inbox list' })).getByRole('button', { name: /Acme offer/ });
+    expect(r.className).toContain('grid-cols-(--grid-inbox-row)');
+    expect(r.getAttribute('data-ask')).toBe('s1');
+    const [sign, name, time, line] = Array.from(r.children);
+    const { glyph, tone } = kindOf(item({ kind }));
+    // The sign: a 20px square over both lines; ? and ! on their tint, ✓ and → in ink on white with a hairline.
+    expect(sign.textContent).toBe(glyph);
+    expect(sign.className).toMatch(/row-span-2 .*size-5 .*self-start rounded-md text-caption font-semibold/);
+    expect(sign.className).toContain({ you: 'bg-(--color-v2-you-tint) text-you-ink', neutral: 'border border-border bg-card text-foreground', stopped: 'bg-(--color-v2-stopped-tint) text-stopped-ink' }[tone]);
     expect(name.textContent).toBe('Acme offer');
-    expect(ask.textContent).toBe('The row');
-    expect(name.className).toContain('line-clamp-2');
-    expect(ask.className).toContain('line-clamp-2');
+    expect(name.className).toMatch(/col-start-2 row-start-1 line-clamp-2 .*text-body .*font-medium .*text-foreground/);
+    // The time's own column over both lines: neither the title nor the line under it runs under it.
+    expect(time.tagName).toBe('TIME');
+    expect(time.textContent).toBe('09:00');
+    expect(time.className).toMatch(/col-start-3 row-span-2 .*self-start text-right/);
+    expect(time.className).toContain('text-(--color-v2-faint)');
+    // What is needed: one faint line, no bold kind word.
+    expect(line.className).toMatch(/col-start-2 row-start-2 .*truncate text-ui text-\(--color-v2-faint\)/);
+    expect(line.textContent).toBe(kind === 'question' ? 'The row' : kindOf(item({ kind })).need);
+    expect(line.children).toHaveLength(0);
     fireEvent.click(r);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ kind }));
+  });
+
+  it('says what a stalled step needs, not the host\'s text with its title', () => {
+    show(board([item({ kind: 'stalled', title: 'check-the-links', text: 'Step check-the-links stalled: nothing happened on it for 25 h, and nothing will start it.' })]));
+    expect(screen.getByText('Restart, hand over or close the step')).toBeTruthy();
+    expect(screen.queryByText(/Step check-the-links stalled/)).toBeNull();
+  });
+
+  it('shows no mission and no chip on a row', () => {
+    show(board([item()]));
+    const r = row('Send the signed offer to Acme');
+    expect(within(r).queryByText('Acme')).toBeNull();
+    expect(within(r).queryByTitle(/Mission/)).toBeNull();
+    expect(r.querySelector('.rounded-full')).toBeNull();
   });
 
   it('shows no due date, check-back, news, project, who or day headings on a row', () => {
@@ -107,11 +137,13 @@ describe('the list column', () => {
     expect(screen.queryByText(/due today|checks back|has news|Nova|^Today$|^Yesterday$/)).toBeNull();
   });
 
-  it('dates a row with the date and time, never "yesterday" or a weekday, and names its space when the task has no mission', () => {
-    show(board([item({ since: at(18, 17, 10) }), item({ key: 'b', taskId: 'loose', text: 'Loose step', since: at(16, 8) })], [task(), task({ id: 'loose', project: null })]));
-    expect(within(row('Send the signed offer to Acme')).getByText('18 Nov 17:10')).toBeTruthy();
-    expect(within(row('Loose step')).getByText('16 Nov 08:00')).toBeTruthy();
-    expect(within(row('Loose step')).getByTitle('Mission: Main')).toBeTruthy();
+  it('dates a row with today\'s time, else only the date, never "yesterday" or a weekday', () => {
+    show(board([item({ since: at(18, 17, 10) }), item({ key: 'b', taskId: 'loose', text: 'Loose step', since: at(16, 8) }), item({ key: 'c', taskId: 'old', text: 'Old step', since: '2025-12-03T09:00:00Z' }), item({ key: 'd', text: 'Today step', since: at(19, 8, 5) })],
+      [task(), task({ id: 'loose', project: null }), task({ id: 'old' })]));
+    expect(within(row('Send the signed offer to Acme')).getByText('18 Nov')).toBeTruthy();
+    expect(within(row('Loose step')).getByText('16 Nov')).toBeTruthy();
+    expect(within(row('Old step')).getByText('3 Dec 2025')).toBeTruthy();
+    expect(within(row('Today step')).getByText('08:05')).toBeTruthy();
   });
 
   it('has no FYI or Parked fold', () => {
@@ -120,14 +152,18 @@ describe('the list column', () => {
     expect(screen.queryByText(/FYI|Parked/)).toBeNull();
   });
 
-  it('marks a row that was never open with the orange stripe, and a new ask on the same task as new again', () => {
+  it('shows nothing for a row that was never open (no dot, no stripe, the same title), but keeps it marked; a new ask on the same task is new again', () => {
     const old = item({ text: 'Seen ask', waitId: 'w1' });
     show(board([old, item({ key: 'b', text: 'Fresh ask', waitId: 'w2' })]), { seen: new Set([seenKey(old)]) });
-    expect(row('Fresh ask').getAttribute('data-new')).toBe('true');
-    expect(row('Fresh ask').className).toContain('shadow-inbox-new');
-    expect(within(row('Fresh ask')).getByText('New:')).toBeTruthy();
-    expect(row('Seen ask').getAttribute('data-new')).toBeNull();
-    expect(row('Seen ask').className).not.toContain('shadow-inbox-new');
+    const fresh = row('Fresh ask');
+    const seen = row('Seen ask');
+    expect(fresh.getAttribute('data-new')).toBe('true');
+    expect(seen.getAttribute('data-new')).toBeNull();
+    expect(within(fresh).getByText('Acme offer').className).toBe(within(seen).getByText('Acme offer').className);
+    expect(fresh.className).toBe(seen.className);
+    expect(fresh.children).toHaveLength(seen.children.length);
+    expect(within(fresh).queryByText('New:')).toBeNull();
+    for (const r of [fresh, seen]) expect(r.className).not.toMatch(/shadow-|border-b/);
     expect(seenKey(old)).not.toBe(seenKey({ ...old, since: at(19, 10) }));
   });
 
@@ -135,6 +171,7 @@ describe('the list column', () => {
     show(board([item({ text: 'First', waitId: 'w1' }), item({ key: 'b', text: 'Second', waitId: 'w2' })]), { openTaskId: 'offer', openAsk: 'w2' });
     expect(row('Second').getAttribute('aria-current')).toBe('true');
     expect(row('First').getAttribute('aria-current')).toBeNull();
+    expect(row('Second').className).toMatch(/px-3 py-2\.5 .*hover:bg-muted\/40 aria-\[current=true\]:bg-muted\/60/);
   });
 
   it('keeps two waits of one task apart: without a time they share the item key, their wait ids differ', () => {

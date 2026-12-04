@@ -850,6 +850,19 @@ export function when(iso: string | null | undefined, now: number, zone: string =
   return `${formatInZone(at, { day: 'numeric', month: 'short', ...(year(at) === year(now) ? {} : { year: 'numeric' }) }, zone)} ${hhmm}`;
 }
 
+/**
+ * The day of a moment, for an Inbox row's time column: today its time ("09:00"), any other day only its date with the
+ * month cut short ("3 Dec"), the year only when it is not this one ("3 Dec 2025"). when() keeps the time on other days.
+ */
+export function whenDay(iso: string | null | undefined, now: number, zone: string = userTimeZone()): string {
+  if (!iso) return '';
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at)) return '';
+  if (dayNumber(at, zone) === dayNumber(now, zone)) return clock(at, zone);
+  const year = (t: number) => formatInZone(t, { year: 'numeric' }, zone);
+  return formatInZone(at, { day: 'numeric', month: 'short', ...(year(at) === year(now) ? {} : { year: 'numeric' }) }, zone);
+}
+
 /** A choice in a menu (decision ui-time-formats): the date and time, "4 Dec 09:00", never "Tomorrow" or a weekday. */
 export const dayTime = (iso: string, zone: string = userTimeZone(), now: number = Date.now()): string => {
   const at = Date.parse(iso);
