@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SessionLogin } from '../src/domain/login.js'
 import type { LoginTarget } from '../src/domain/agent-provider.js'
+import { openAccountGate } from './helpers/account-gate.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-logins-api-test-'))
@@ -93,7 +94,7 @@ describe('the logins API', () => {
       hookToken: 'hook-token',
       turnHookConfig: '',
     }
-    server = createHostServer(deps as never, [ORIGIN])
+    server = createHostServer(Object.assign(deps, { accountGate: openAccountGate }) as never, [ORIGIN])
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   })

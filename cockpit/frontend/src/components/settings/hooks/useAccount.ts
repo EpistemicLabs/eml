@@ -6,11 +6,13 @@ import { useCallback, useEffect, useState } from 'react';
 
 export type AccountBrain = { brain: string; created_at: string; members: number };
 
+/** `locked`: the cockpit runs only after an EML account login is confirmed (the host's account gate). */
 export type AccountStatus =
-  | { signedIn: false; url: string }
+  | { signedIn: false; url: string; locked: boolean }
   | {
       signedIn: true;
       url: string;
+      locked: boolean;
       email: string;
       /** 'unavailable' when the host could not reach the service; account, beta and brains are then unknown. */
       service: 'ok' | 'unavailable';

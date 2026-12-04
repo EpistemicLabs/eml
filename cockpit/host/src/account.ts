@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import type * as http from 'node:http'
 import { ACCOUNT_FILE, ACCOUNT_URL } from './paths.js'
+import type { AccountGate } from './account-gate.js'
 
 /**
  * The EML account (Settings › Account): the cockpit host signs in with the
@@ -19,11 +20,12 @@ import { ACCOUNT_FILE, ACCOUNT_URL } from './paths.js'
 type Json = (res: http.ServerResponse, status: number, payload: unknown) => void
 type ReadJson = (req: http.IncomingMessage) => Promise<Record<string, unknown>>
 
-/** The file: which service the session was made against, whose it is, and the session itself. */
+/** The file: which service the session was made against, whose it is, the session itself, and when the service last confirmed it. */
 export interface AccountFile {
   url: string
   email: string
   session: string
+  verifiedAt?: string
 }
 
 export interface AccountBrain {
@@ -71,7 +73,7 @@ export function readAccountFile(): AccountFile | null {
   try {
     const parsed = JSON.parse(fs.readFileSync(ACCOUNT_FILE, 'utf8')) as Partial<AccountFile>
     if (typeof parsed.url !== 'string' || typeof parsed.email !== 'string' || typeof parsed.session !== 'string') return null
-    return { url: parsed.url, email: parsed.email, session: parsed.session }
+    return { url: parsed.url, email: parsed.email, session: parsed.session, ...(typeof parsed.verifiedAt === 'string' ? { verifiedAt: parsed.verifiedAt } : {}) }
   } catch {
     return null
   }
@@ -83,7 +85,7 @@ export function readAccountFile(): AccountFile | null {
  * readable through an older file's wider bits, and a crash leaves the old
  * file or the new one, never a torn one (the team file's pattern).
  */
-function writeAccountFile(file: AccountFile): void {
+export function writeAccountFile(file: AccountFile): void {
   const tmp = `${ACCOUNT_FILE}.tmp`
   fs.rmSync(tmp, { force: true })  // a leftover (a crash, or made with wider bits) would keep its mode
   const fd = fs.openSync(tmp, 'wx', 0o600)
@@ -157,7 +159,7 @@ export async function finishSignIn(code: unknown): Promise<AccountStatus> {
   const reply = await call(ACCOUNT_URL, '/v1/signin/verify', { method: 'POST', body: { email: pending, code: text } })
   if (reply.status === 401) throw new AccountApiError(400, 'CODE_INVALID', 'That code is not valid. Check it, or ask for a new one.')
   if (reply.status !== 200 || typeof reply.body.session !== 'string') throw new AccountApiError(502, 'ACCOUNT_ERROR', `The account service answered ${reply.status}.`)
-  writeAccountFile({ url: ACCOUNT_URL, email: pending, session: reply.body.session })
+  writeAccountFile({ url: ACCOUNT_URL, email: pending, session: reply.body.session, verifiedAt: new Date().toISOString() })
   pending = null
   console.log('account: signed in')
   return accountStatus()
@@ -228,7 +230,7 @@ export async function fetchWithLogin(path: string, init: { method?: string, time
   }
   if (res.status === 401) {
     clearAccountFile()
-    throw new AccountApiError(401, 'NOT_SIGNED_IN', 'Your account session has ended. Sign in again.')
+    throw new AccountApiError(401, 'NOT_SIGNED_IN', 'Your EML account login has ended. Sign in again.')
   }
   return res
 }
@@ -252,20 +254,38 @@ export async function requestGrant(): Promise<CreationGrant> {
   return { brain, grant, relay, expires_at }
 }
 
-/** The /api/account routes; false when the request is not one of them. */
-export async function handleAccountApi(req: http.IncomingMessage, res: http.ServerResponse, url: URL, method: string, json: Json, readJson: ReadJson): Promise<boolean> {
+/**
+ * The /api/account routes; false when the request is not one of them. The
+ * status says whether the cockpit is locked (account-gate.ts); while it is,
+ * a status read asks the service again first, so a new login opens it at once.
+ */
+export async function handleAccountApi(req: http.IncomingMessage, res: http.ServerResponse, url: URL, method: string, json: Json, readJson: ReadJson, gate: AccountGate): Promise<boolean> {
   const parts = url.pathname.split('/').filter(Boolean) // ['api', 'account', action?]
   if (parts[1] !== 'account' || parts.length > 3) return false
   const action = parts[2]
   try {
-    if (!action && method === 'GET') { json(res, 200, await accountStatus()); return true }
+    if (!action && method === 'GET') {
+      if (gate.locked()) await gate.check()
+      json(res, 200, { ...(await accountStatus()), locked: gate.locked() })
+      return true
+    }
     if (action === 'signin' && method === 'POST') {
       await startSignIn((await readJson(req)).email)
       json(res, 202, { ok: true })
       return true
     }
-    if (action === 'code' && method === 'POST') { json(res, 200, await finishSignIn((await readJson(req)).code)); return true }
-    if (action === 'signout' && method === 'POST') { json(res, 200, { ...(await signOut()), ...(await accountStatus()) }); return true }
+    if (action === 'code' && method === 'POST') {
+      const status = await finishSignIn((await readJson(req)).code)
+      gate.signedIn()
+      json(res, 200, { ...status, locked: gate.locked() })
+      return true
+    }
+    if (action === 'signout' && method === 'POST') {
+      const revoked = await signOut()
+      gate.signedOut()
+      json(res, 200, { ...revoked, ...(await accountStatus()), locked: gate.locked() })
+      return true
+    }
     return false
   } catch (err) {
     if (err instanceof AccountApiError) json(res, err.status, { error: { code: err.code, message: err.message } })

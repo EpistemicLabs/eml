@@ -98,6 +98,18 @@ describe('worker start without a tab', () => {
     expect(bridge.started).toHaveLength(5)
   })
 
+  it('a request waits while the cockpit is locked without an EML account login', () => {
+    request(spawns)
+    let locked = true
+    const starter = new WorkerStarter({ spawns, bridge, turnOf: () => ({ state: 'idle', since: null }), log: () => {}, locked: () => locked })
+    starter.tick()
+    expect(bridge.started).toHaveLength(0)
+    expect(spawns.list()).toHaveLength(1)
+    locked = false
+    starter.tick()
+    expect(bridge.started).toHaveLength(1)
+  })
+
   it('a request waits while the machine has little free memory', () => {
     request(spawns)
     bridge.room = false

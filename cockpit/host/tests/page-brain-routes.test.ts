@@ -5,6 +5,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { openAccountGate } from './helpers/account-gate.js'
 
 // The host's brain proxy (http.ts proxyBrain) passes only the routes the
 // cockpit page uses (page-brain-routes.ts). Everything else — deleting a
@@ -34,7 +35,7 @@ beforeAll(async () => {
   const main = { id: 'brain-main', name: 'Main', main: true, url, token: 'space-token', projects: { invalidate: () => {} } }
   const { createHostServer } = await import('../src/http.js')
   const deps = { spaces: { fromHeader: (h: unknown) => (h === undefined ? main : null) } }
-  host = createHostServer(deps as never, [ORIGIN])
+  host = createHostServer(Object.assign(deps, { accountGate: openAccountGate }) as never, [ORIGIN])
   base = `http://127.0.0.1:${await listen(host)}`
 })
 

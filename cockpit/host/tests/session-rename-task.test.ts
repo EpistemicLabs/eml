@@ -5,6 +5,7 @@ import type { Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EmlApiError } from '@engramprotocol/mcp-server'
+import { openAccountGate } from './helpers/account-gate.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-session-rename-task-test-'))
@@ -82,7 +83,7 @@ describe('a session called by its task', () => {
       },
       tasks: { board: { nameOf: (taskId: string) => names.get(taskId) ?? null, delegated: (taskId: string) => delegated.get(taskId) ?? null, waitsSeen: (_spaceId: string | null, taskId: string) => seen.get(taskId) ?? null, refresh: async () => { refreshes += 1 } } },
     }
-    server = createHostServer(deps as never, ['http://cockpit.test'])
+    server = createHostServer(Object.assign(deps, { accountGate: openAccountGate }) as never, ['http://cockpit.test'])
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   })
