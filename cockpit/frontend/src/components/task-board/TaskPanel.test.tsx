@@ -146,7 +146,8 @@ describe('the task panel', () => {
 
     it('says how it ended and reopens with the reason; no hand-over buttons', () => {
       const onReopen = show(closed({}));
-      expect(screen.getByText('Dropped')).toBeTruthy();
+      // The ending in the panel; the task tree's row says the state word too.
+      expect(screen.getByText('Dropped', { selector: 'b' })).toBeTruthy();
       expect(screen.getByText(/Not needed/)).toBeTruthy();
       expect(screen.queryByRole('button', { name: /Delegate now|Run Atlas now/ })).toBeNull();
       fireEvent.change(screen.getByRole('textbox', { name: 'Why reopen (optional)' }), { target: { value: 'found a bug' } });
