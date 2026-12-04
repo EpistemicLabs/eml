@@ -9,7 +9,7 @@ import type { AllSession } from '@/components/sidebar/allSessions';
 import { useAllSessions } from '@/components/sidebar/useAllSessions';
 import { projectIdOfBrain } from '@/lib/project-lead';
 import { markSessionRead, restoreSessionRead } from '@/lib/session-actions';
-import { addStep, agentName, approve, askKey, newOpId, resolveFilter, type Board, type BoardTask, type InboxItem, type Keep, changeRecord, closeTask, closedAsTask, type ContinueHow, continueTask, endSchedule, followUpTask, gotIt, markDone, removeWake, repeats, rescheduleWake, setWake, reopenTask, type CommandAnswer, handOver, type HandOverInput, type HandOverMode, pauseSchedule, removeTime, resumeSchedule, reviewDone, runNow, type ScheduleAction, scheduleDone, snooze, takeTask, taskName, tell, type Telling, undo, useTaskBoard, when } from '@/lib/task-board';
+import { addStep, agentName, ownAgent, approve, askKey, newOpId, resolveFilter, type Board, type BoardTask, type InboxItem, type Keep, changeRecord, closeTask, closedAsTask, type ContinueHow, continueTask, endSchedule, followUpTask, gotIt, markDone, removeWake, repeats, rescheduleWake, setWake, reopenTask, type CommandAnswer, handOver, type HandOverInput, type HandOverMode, pauseSchedule, removeTime, resumeSchedule, reviewDone, runNow, type ScheduleAction, scheduleDone, snooze, takeTask, taskName, tell, type Telling, undo, useTaskBoard, when } from '@/lib/task-board';
 import { durationMs } from '@/lib/time';
 import { useTimeZone } from '@/lib/time-zone';
 import { answerTime, readBefore, unreadAnswers, unreadFoldOpen } from '@/lib/unread-answers';
@@ -319,7 +319,7 @@ export function TaskBoard() {
   }, [refetch, say]);
 
   const tellAgent = useCallback(async (t: BoardTask, telling: Telling, opId: string) => {
-    const agent = agentName(t.delegate ?? board?.spaces.find((s) => s.id === t.spaceId)?.agents[0]);
+    const agent = agentName(t.delegate ?? ownAgent(board?.spaces.find((s) => s.id === t.spaceId)));
     const done = telling.how === 'decide' ? `${agent} is told to decide and goes on.` : telling.how === 'again' ? `${agent} tries again.` : `Sent: ${agent} starts with it.`;
     // A written message is free again as soon as the host has it: its box does not act on the ask shown.
     return atOnce(await tell(t, telling, opId), done, telling.how !== 'message');
@@ -464,6 +464,7 @@ export function TaskBoard() {
           task={dialogTask}
           mode={dialog.mode}
           agents={spaceAgents(dialogTask)}
+          own={ownAgent(board?.spaces.find((s) => s.id === dialogTask.spaceId))}
           desks={desks.filter((d) => d.spaceId === (spaces.find((s) => s.id === dialogTask.spaceId) ? paneSpaceKey(spaces.find((s) => s.id === dialogTask.spaceId)!) : null)).map((d) => ({ id: d.id, name: d.name }))}
           now={now}
           onClose={() => setDialog(null)}

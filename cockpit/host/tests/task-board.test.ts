@@ -45,9 +45,10 @@ function brainOf(rows: Row[], agents = ['atlas'], projects = [{ id: 'acme', name
   }
 }
 
-function setup(opts: { viewer?: string; main: Row[]; other?: Row[]; unlisted?: Row[]; oldBrain?: boolean; working?: string[]; jobs?: Record<string, string>; openJobs?: string[]; pending?: TaskBoardDeps['pendingCommands']; released?: Record<string, string>; head?: TaskBoardDeps['head']; log?: string[]; busy?: string[]; held?: string[]; ledger?: Record<string, string[]>; runs?: Array<Record<string, unknown>>; schedules?: Record<string, Record<string, unknown>>; started?: Record<string, number>; own?: Record<string, { sessionId: string; continues: true }>; heldFor?: string[]; commands?: Record<string, Array<Array<{ description: string; since: string }>>>; scheduleFacts?: Record<string, { cursor?: string | null; firedWake?: string | null; waitingRunDueAt?: string | null; needsOk?: boolean }>; replaced?: string[][]; inLine?: Record<string, { position: number; reason: 'cap' | 'memory' | null; running: number; cap: number }>; unrouted?: ReturnType<TaskBoardDeps['unrouted']>; askedAt?: TaskBoardDeps['askedAt'] } ) {
-  const main = { id: 'main', name: 'Main', shared: false, main: true }
-  const ebisu = { id: 'ebisu', name: 'Ebisu', shared: true }
+function setup(opts: { viewer?: string; main: Row[]; other?: Row[]; unlisted?: Row[]; oldBrain?: boolean; working?: string[]; jobs?: Record<string, string>; openJobs?: string[]; pending?: TaskBoardDeps['pendingCommands']; released?: Record<string, string>; head?: TaskBoardDeps['head']; log?: string[]; busy?: string[]; held?: string[]; ledger?: Record<string, string[]>; runs?: Array<Record<string, unknown>>; schedules?: Record<string, Record<string, unknown>>; started?: Record<string, number>; own?: Record<string, { sessionId: string; continues: true }>; heldFor?: string[]; commands?: Record<string, Array<Array<{ description: string; since: string }>>>; scheduleFacts?: Record<string, { cursor?: string | null; firedWake?: string | null; waitingRunDueAt?: string | null; needsOk?: boolean }>; replaced?: string[][]; inLine?: Record<string, { position: number; reason: 'cap' | 'memory' | null; running: number; cap: number }>; unrouted?: ReturnType<TaskBoardDeps['unrouted']>; askedAt?: TaskBoardDeps['askedAt']; agents?: string[]; agent?: string } ) {
+  // `agents`: the main space's agents in brain order; `agent`: the one this home binds there.
+  const main = { id: 'main', name: 'Main', shared: false, main: true, agent: opts.agent ?? 'atlas' }
+  const ebisu = { id: 'ebisu', name: 'Ebisu', shared: true, agent: null }
   // A planned task handed over with the flat fields has the delegation core mirrors, with a request (v0.23).
   const requested = (rows: Row[]) => rows.map((r) => {
     const p = r.properties ?? {}
@@ -63,7 +64,7 @@ function setup(opts: { viewer?: string; main: Row[]; other?: Row[]; unlisted?: R
     // the schedule is the task's own field, beside its delegation
     return { ...r, properties: { ...p, delegation: { agent: p.delegate ?? 'atlas', ...(p.checkpoint ? { checkpoint: p.checkpoint } : {}), ...(p.delegation as Record<string, unknown> | undefined) }, schedule } } as Row
   })
-  const brains = new Map<string, ReturnType<typeof brainOf>>([['main', brainOf(requested(scheduled(opts.main)), undefined, undefined, opts.unlisted, !opts.oldBrain, opts.runs)], ['ebisu', brainOf(requested(opts.other ?? []), [])]])
+  const brains = new Map<string, ReturnType<typeof brainOf>>([['main', brainOf(requested(scheduled(opts.main)), opts.agents, undefined, opts.unlisted, !opts.oldBrain, opts.runs)], ['ebisu', brainOf(requested(opts.other ?? []), [])]])
   const clock = { now: Date.parse('2026-11-19T10:00:00Z') }
   const sessions: Array<{ sessionId: string; taskId: string; working: boolean; commands?: Array<{ description: string; since: string }> }> = (opts.working ?? []).map((taskId, i) => ({ sessionId: `s${i}`, taskId, working: true }))
   // Sessions whose turn is over while the background commands they started still run, per task.
@@ -430,8 +431,14 @@ describe('the task board', () => {
     expect(turn('closed')?.turn).toBe('done')
     expect(model.counts).toEqual({ needsYou: 1, inbox: 2 })
     expect(model.inbox.map((i) => [i.kind, i.taskId])).toEqual([['question', 'asked'], ['review', 'review']])
-    expect(model.spaces).toEqual([{ id: 'main', name: 'Main', agents: ['atlas'] }, { id: 'ebisu', name: 'Ebisu', agents: [] }])
+    expect(model.spaces).toEqual([{ id: 'main', name: 'Main', agents: ['atlas'], agent: 'atlas' }, { id: 'ebisu', name: 'Ebisu', agents: [], agent: null }])
     expect(model.projects).toContainEqual({ spaceId: 'main', id: 'acme', name: 'Acme', goal: 'keep the customer' })
+  })
+
+  it('names the agent this home binds in a shared space beside all of the space\'s agents in brain order', async () => {
+    const { board } = setup({ main: [mine('a')], agents: ['atlas', 'motti'], agent: 'motti' })
+    const model = await board.refresh()
+    expect(model.spaces[0]).toEqual({ id: 'main', name: 'Main', agents: ['atlas', 'motti'], agent: 'motti' })
   })
 
   it('says why the runner does not start a delegated task, from the runner\'s own checks', async () => {
@@ -1061,7 +1068,8 @@ describe('the task board', () => {
       const { board, brains } = setup({ main: [mine('a')], other: [mine('e1')] })
       breakBrain(brains.get('main')!, timeout)
       const model = await board.refresh()
-      expect(model.spaces[0]).toEqual({ id: 'main', name: 'Main', agents: [], stale: true })
+      // Which agent this home binds there is the home's own word: it holds without the brain.
+      expect(model.spaces[0]).toEqual({ id: 'main', name: 'Main', agents: [], agent: 'atlas', stale: true })
       expect(model.tasks.map((t) => t.id)).toEqual(['e1'])
     })
 

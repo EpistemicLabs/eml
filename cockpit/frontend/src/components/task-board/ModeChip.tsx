@@ -7,7 +7,7 @@ import { useState } from 'react';
 
 import { ChevronDown, Sparkle } from 'lucide-react';
 
-import { agentName, type BoardTask, canDelegate, type CommandAnswer, handOver, modeWords, takeOver, takeOverDone, taskMode, undo, useTaskBoard } from '@/lib/task-board';
+import { agentName, ownAgent, type BoardTask, canDelegate, type CommandAnswer, handOver, modeWords, takeOver, takeOverDone, taskMode, undo, useTaskBoard } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { durationMs } from '@/lib/time';
 import { Menu, type MenuItem } from '@/shared/view/ui';
@@ -16,13 +16,13 @@ import { Toast, type ToastMessage } from '@/shared/view/ui/Toast';
 const OPEN = new Set(['planned', 'active']);
 
 /** The one action that switches the task's mode from the chip in `sessionId`'s header, or null when none fits there. */
-export function modeAction(task: BoardTask, agents: string[], sessionId: string | null): { label: string; run: () => Promise<CommandAnswer>; done: string } | null {
+export function modeAction(task: BoardTask, agents: string[], sessionId: string | null, homeAgent = agents[0]): { label: string; run: () => Promise<CommandAnswer>; done: string } | null {
   const own = task.ownSession && task.ownSession.sessionId === sessionId ? task.ownSession : null;
   if (taskMode(task) === 'alone') {
     // Another session on the task (a helper, a job's run, an older one) is not what Take over takes over.
     return own ? { label: 'Take over', run: () => takeOver(task), done: takeOverDone(task.delegate) } : null;
   }
-  const agent = task.handTo && agents.includes(task.handTo) ? task.handTo : agents[0];
+  const agent = task.handTo && agents.includes(task.handTo) ? task.handTo : homeAgent;
   if (!agent || !canDelegate(task)) return null;
   const checkpoint = (task.checkpoint as 'before' | 'after' | 'none' | undefined) ?? 'after';
   return {
@@ -46,8 +46,10 @@ export function ModeChip({ taskId, sessionId, withAgent = false }: { taskId: str
   const task = taskId ? board?.tasks.find((t) => t.id === taskId) : undefined;
   if (!board || !task || !OPEN.has(task.status)) return null;
   const say = (text: string, action?: ToastMessage['action'], until?: string) => setToast({ id: crypto.randomUUID(), text, action, until, ms: durationMs('--duration-toast') });
-  const agents = board.spaces.find((s) => s.id === task.spaceId)?.agents ?? [];
-  const action = modeAction(task, agents, sessionId);
+  const space = board.spaces.find((s) => s.id === task.spaceId);
+  const agents = space?.agents ?? [];
+  const own = ownAgent(space);
+  const action = modeAction(task, agents, sessionId, own);
   const items: MenuItem[] = action ? [{
     label: action.label,
     onSelect: () => {
@@ -59,8 +61,8 @@ export function ModeChip({ taskId, sessionId, withAgent = false }: { taskId: str
     },
   }] : [];
   const mode = modeWords(task);
-  // Who the chat is with: the agent of this session's run, else the task's delegate, else the space's first agent.
-  const partner = agentName(task.runs?.find((r) => r.id === sessionId)?.agent ?? task.delegate ?? agents[0]);
+  // Who the chat is with: the agent of this session's run, else the task's delegate, else this home's agent in the space.
+  const partner = agentName(task.runs?.find((r) => r.id === sessionId)?.agent ?? task.delegate ?? own);
   const chip = (
     <>
       {withAgent && <Sparkle aria-hidden className="size-3 shrink-0 @xl/pane:hidden" />}

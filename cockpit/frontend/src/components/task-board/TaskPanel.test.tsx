@@ -396,6 +396,21 @@ describe('the task panel on the task state model (v0.23)', () => {
   });
 });
 
+describe('a task in a shared space', () => {
+  it('names the home\'s own agent, not the first agent of the space\'s brain, when the task has no delegate', () => {
+    const t = task({ id: 'shared', title: 'shared-task' });
+    const shared: Board = { ...board(t), spaces: [{ id: 'main', name: 'Main', agents: ['atlas', 'motti'], agent: 'motti' }] };
+    render(
+      <MemoryRouter><QueryClientProvider client={client}>
+        <TaskPanel {...acts} task={t} board={shared} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
+      </QueryClientProvider></MemoryRouter>,
+    );
+    expect(screen.getByText(/Write below: Motti starts with your message/)).toBeTruthy();
+    expect(screen.getByPlaceholderText('Message Motti…')).toBeTruthy();
+    expect(screen.queryByText(/Atlas/)).toBeNull();
+  });
+});
+
 describe('a task without a schedule', () => {
   it('shows no Schedule section, and none on a closed task that had one', () => {
     const panel = (t: BoardTask) => render(

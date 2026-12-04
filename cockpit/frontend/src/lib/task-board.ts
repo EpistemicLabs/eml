@@ -275,7 +275,12 @@ export interface BoardEvent { at: string; taskId: string; spaceId: string; from:
 export interface Board {
   at: string;
   viewer: string;
-  spaces: Array<{ id: string; name: string; agents: string[] }>;
+  /**
+   * `agents`: every agent of the space's brain, in brain order: in a shared space also other members' agents, which a
+   * task can be handed to. `agent`: the one this home binds in the space, null while none is bound; missing from an
+   * older host. Which agent a fallback means: ownAgent().
+   */
+  spaces: Array<{ id: string; name: string; agents: string[]; agent?: string | null }>;
   projects: Array<{ spaceId: string; id: string; name: string; goal: string | null }>;
   tasks: BoardTask[];
   /** Closed tasks for Reopen and ⌘K; missing from an older host. */
@@ -1669,6 +1674,14 @@ export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolea
   if (notStarted(task)) return bar('start', 'Asks for the goal, then who works on it.');
   if (task.place === 'nobody') return bar(null, 'Nobody is on it. Write in its chat or hand it over to go on.');
   return bar(null, 'Nothing to do.');
+}
+
+/**
+ * The agent meant when a task names none: the one this home binds in the space, else the space's first agent (a private
+ * space holds one). Never another member's agent by brain order: in a shared space the first one may be theirs.
+ */
+export function ownAgent(space: Pick<Board['spaces'][number], 'agents' | 'agent'> | undefined): string | undefined {
+  return space ? space.agent ?? space.agents[0] : undefined;
 }
 
 /** What the message box next to an open task says, by what the task needs of the viewer. */

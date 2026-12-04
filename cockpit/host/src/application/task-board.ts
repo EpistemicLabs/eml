@@ -200,8 +200,13 @@ export interface BoardEvent {
 export interface Board {
   at: string
   viewer: string
-  /** `stale`: the space's brain did not answer the last build; what the board shows of it is its last state. */
-  spaces: Array<{ id: string; name: string; agents: string[]; stale?: true }>
+  /**
+   * `agents`: every agent of the space's brain, in brain order: in a shared space also other members' agents.
+   * `agent`: the agent this home binds in the space (BrainSpace.agent), null while none is bound: the one a
+   * fallback means when no agent is named. `stale`: the space's brain did not answer the last build; what the
+   * board shows of it is its last state.
+   */
+  spaces: Array<{ id: string; name: string; agents: string[]; agent: string | null; stale?: true }>
   projects: Array<{ spaceId: string; id: string; name: string; goal: string | null }>
   tasks: BoardTask[]
   /** Closed tasks, newest first per space: what the panel can reopen and ⌘K finds. */
@@ -628,7 +633,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
     /** One space from its brain. Throws BrainUnreachable when a read got no answer: half a space would read as tasks gone. */
     const buildSpace = async (space: BrainSpace, brain: Pick<EmlApi, 'get'>): Promise<SpaceSlice> => {
       const agents = (await objects(brain, 'agent')).map((a) => String(a.id))
-      const slice: SpaceSlice = { space: { id: space.id, name: space.name, agents }, projects: [], tasks: [], closed: [], lineage: [], inboxTasks: [], stallTasks: [], waits: new Map(), readAt: new Date(now).toISOString() }
+      const slice: SpaceSlice = { space: { id: space.id, name: space.name, agents, agent: space.agent }, projects: [], tasks: [], closed: [], lineage: [], inboxTasks: [], stallTasks: [], waits: new Map(), readAt: new Date(now).toISOString() }
       for (const p of await objects(brain, 'project')) {
         slice.projects.push({ spaceId: space.id, id: String(p.id), name: String(p.name ?? p.id), goal: typeof p.goal === 'string' ? p.goal : null })
       }
@@ -874,7 +879,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
 
     for (const space of deps.spaces()) {
       const brain = deps.brain(space)
-      let slice: SpaceSlice = { space: { id: space.id, name: space.name, agents: [] }, projects: [], tasks: [], closed: [], lineage: [], inboxTasks: [], stallTasks: [], waits: new Map(), readAt: new Date(now).toISOString() }
+      let slice: SpaceSlice = { space: { id: space.id, name: space.name, agents: [], agent: space.agent }, projects: [], tasks: [], closed: [], lineage: [], inboxTasks: [], stallTasks: [], waits: new Map(), readAt: new Date(now).toISOString() }
       if (brain) {
         try {
           slice = await buildSpace(space, brain)
