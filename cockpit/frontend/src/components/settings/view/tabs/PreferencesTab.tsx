@@ -1,7 +1,6 @@
 // Settings › Preferences: the user's personal setup, one section per area
 // (Appearance, Time, Sidebar, Sessions, Notifications).
 import { Select, Switch, ThemeModeSelector } from '@/shared/view/ui';
-import { setTasksCardPlace, setTasksCardShown, useTasksCard } from '@/stores/useTasksCardStore';
 import type { ProjectSortOrder } from '../../types/types';
 import SettingsCard from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
@@ -25,7 +24,6 @@ export default function PreferencesTab({
   greetOnStart,
   onGreetOnStartChange,
 }: PreferencesTabProps) {
-  const tasksCard = useTasksCard();
   // Light only for now (decision cockpit-theme-v1).
   const lightOnly = true;
   return (
@@ -58,25 +56,6 @@ export default function PreferencesTab({
             >
               <option value="name">Alphabetical</option>
               <option value="date">Recent Activity</option>
-            </Select>
-          </SettingsRow>
-          <SettingsRow
-            label="Tasks card"
-            description="The task trees of the sessions on a desk. G then T collapses or opens it (⌘T in the installed app)."
-          >
-            <Select
-              value={tasksCard.shown ? tasksCard.place : 'hidden'}
-              onChange={(event) => {
-                const value = event.target.value;
-                if (value === 'hidden') setTasksCardShown(false);
-                else setTasksCardPlace(value === 'right' ? 'right' : 'left');
-              }}
-              className="w-36"
-              aria-label="Tasks card"
-            >
-              <option value="left">Next to the sidebar</option>
-              <option value="right">Right of the desk</option>
-              <option value="hidden">Hidden</option>
             </Select>
           </SettingsRow>
         </SettingsCard>

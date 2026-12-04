@@ -3,46 +3,38 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, renderHook } from '@testing-library/react';
 
 import { useCockpitShortcuts } from '@/components/top-bar/useCockpitShortcuts';
+import { getActiveDeskId } from '@/stores/usePaneStore';
 
-import { setTasksCardPlace, setTasksCardShown, toggleTasksCard, useTasksCard } from './useTasksCardStore';
+import { setTasksCardShown, toggleTasksCard, useTasksCardShown } from './useTasksCardStore';
 
-afterEach(() => { cleanup(); act(() => setTasksCardPlace('left')); });
+afterEach(() => { cleanup(); act(() => { setTasksCardShown('d1', false); setTasksCardShown('d2', false); setTasksCardShown(getActiveDeskId(), false); }); });
 
 const key = (k: string) => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
 
-describe('the tasks card place', () => {
-  it('sits next to the sidebar by default and is remembered', () => {
-    const { result } = renderHook(() => useTasksCard());
-    expect(result.current).toEqual({ place: 'left', shown: true, collapsed: false });
-    act(() => setTasksCardPlace('right'));
-    expect(JSON.parse(localStorage.getItem('cockpit-tasks-card')!)).toEqual({ place: 'right', shown: true, collapsed: false });
+describe('the tasks card per desk', () => {
+  it('is off at first and switches per desk, remembered', () => {
+    const one = renderHook(() => useTasksCardShown('d1'));
+    const two = renderHook(() => useTasksCardShown('d2'));
+    expect(one.result.current).toBe(false);
+    act(() => toggleTasksCard('d1'));
+    expect(one.result.current).toBe(true);
+    expect(two.result.current).toBe(false);
+    expect(JSON.parse(localStorage.getItem('cockpit-tasks-card-desks')!)).toEqual(['d1']);
   });
 
-  it('collapses and opens again where it was with G then T', () => {
-    act(() => setTasksCardPlace('right'));
-    const { result } = renderHook(() => { useCockpitShortcuts(() => {}); return useTasksCard(); });
+  it('switches on the desk in front with G then T', () => {
+    const desk = getActiveDeskId();
+    const { result } = renderHook(() => { useCockpitShortcuts(() => {}); return useTasksCardShown(desk); });
     act(() => { key('g'); key('t'); });
-    expect(result.current).toEqual({ place: 'right', shown: true, collapsed: true });
+    expect(result.current).toBe(true);
     act(() => { key('g'); key('t'); });
-    expect(result.current).toEqual({ place: 'right', shown: true, collapsed: false });
+    expect(result.current).toBe(false);
   });
 
-  it('comes back open with the shortcut after Settings hid it', () => {
-    act(() => { toggleTasksCard(); setTasksCardShown(false); toggleTasksCard(); });
-    expect(renderHook(() => useTasksCard()).result.current).toMatchObject({ shown: true, collapsed: false });
-  });
-
-  it('reads back that it was collapsed', async () => {
-    localStorage.setItem('cockpit-tasks-card', JSON.stringify({ place: 'left', shown: true, collapsed: true }));
+  it('reads back the desks it shows on', async () => {
+    localStorage.setItem('cockpit-tasks-card-desks', JSON.stringify(['d2']));
     vi.resetModules();
     const fresh = await import('./useTasksCardStore');
-    expect(renderHook(() => fresh.useTasksCard()).result.current.collapsed).toBe(true);
-  });
-
-  it('shows again when a place is picked', () => {
-    act(() => setTasksCardShown(false));
-    act(() => setTasksCardPlace('left'));
-    const { result } = renderHook(() => useTasksCard());
-    expect(result.current.shown).toBe(true);
+    expect(renderHook(() => fresh.useTasksCardShown('d2')).result.current).toBe(true);
   });
 });

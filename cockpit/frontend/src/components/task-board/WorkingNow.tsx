@@ -84,7 +84,7 @@ export function Running({ rows, now, current, open, onToggle, onOpen }: {
                   </span>
                   <span className={LINE}>
                     {/* A run on another member's cockpit says whose (Dominik 2026-12-04). */}
-                    {row.kind === 'member' && row.member && <Chip className="mr-1.5 align-[1px]">{agentName(row.member)}'s cockpit</Chip>}
+                    {row.kind === 'member' && row.member && <Chip className="mr-1.5">{agentName(row.member)}'s cockpit</Chip>}
                     {row.command ? commandLine(row.command, now) : row.waiting ?? row.step ?? 'No status line yet'}
                   </span>
                 </button>
