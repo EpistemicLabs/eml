@@ -5,7 +5,7 @@ import { type ReactNode, useMemo } from 'react';
 
 import { switchTasksKeepingOpen } from '@/components/top-bar/taskPages';
 import { projectNameOf } from '@/lib/open-task';
-import { agentsOf, type Board, type BoardCol, type BoardColumn, BOARD_COLUMNS, boardColumns, boardTime, type BoardTask, cardStatus, doneOf, parkedUntil, cardWaiting, readableTimes, resolveFilter, routineRows, stuckNote, type TasksTab, taskName, workerOf } from '@/lib/task-board';
+import { agentsOf, type Board, type BoardCol, type BoardColumn, BOARD_COLUMNS, boardColumns, boardTime, type BoardTask, cardStatus, doneOf, parkedUntil, cardWaiting, readableTimes, resolveFilter, routineRows, stuckHelp, stuckNote, type TasksTab, taskName, workerOf } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { Empty, FOCUS } from '@/shared/view/ui';
 import { Sheet } from '@/shared/view/ui/Sheet';
@@ -88,7 +88,7 @@ function Card({ task, column, shared }: { task: BoardTask; column: BoardColumn; 
         {worker && <WorkerChip worker={worker} />}
         <span className="flex min-w-max flex-1 basis-0 justify-end"><BoardTimeLabel time={time} /></span>
       </span>
-      {note && <span className="flex items-center gap-1.5 border-t border-dashed border-border pt-1.25 text-caption text-muted-foreground"><Bang />{note}</span>}
+      {note && <span title={stuckHelp(note) ?? undefined} className="flex items-center gap-1.5 border-t border-dashed border-border pt-1.25 text-caption text-muted-foreground"><Bang />{note}</span>}
     </button>
   );
 }
@@ -122,7 +122,7 @@ function Row({ task, column, shared }: { task: BoardTask; column: BoardColumn; s
       <span className={cn('truncate text-body font-medium', column === 'done' && 'text-muted-foreground')}>{taskName(task)}</span>
       <span className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-ui text-muted-foreground">
         {wait && <><span className={cn('shrink-0 font-medium', wait.you ? 'text-you-ink' : 'text-muted-foreground')}>{wait.text}</span>{(note || status) && <span aria-hidden>·</span>}</>}
-        {note && <><Bang /><span className="shrink-0">{note}</span>{status && <span aria-hidden>·</span>}</>}
+        {note && <><Bang /><span title={stuckHelp(note) ?? undefined} className="shrink-0">{note}</span>{status && <span aria-hidden>·</span>}</>}
         {status && <span className="min-w-0 truncate">{status}</span>}
       </span>
       <Mission name={mission} />
@@ -158,7 +158,7 @@ export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { b
     const wait = column === 'waiting' ? cardWaiting(t, board.viewer) : null;
     const note = stuckNote(t);
     return row(t, wait?.you ? <span className="shrink-0 text-caption font-medium text-you-ink">Waiting</span>
-      : note ? <span title={note} className="shrink-0 text-caption"><Bang /></span>
+      : note ? <span title={stuckHelp(note) ? `${note}: ${stuckHelp(note)}` : note} className="shrink-0 text-caption"><Bang /></span>
         : <BoardTimeLabel time={boardTime(t, column, now, parkedUntil(t, board.snoozed))} />);
   };
   return (

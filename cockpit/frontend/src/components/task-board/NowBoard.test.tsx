@@ -53,7 +53,7 @@ describe('a task card', () => {
     const c = within(card('Rescue Acme'));
     expect(c.queryByText('Draft is half done.')).toBeNull();
     expect(c.getByText('Rescue Acme').className).toContain('line-clamp-2');
-    expect(c.getByText('Nobody on it')).toBeTruthy();
+    expect(c.getByText('No owner').getAttribute('title')).toContain('No person owns this task');
     expect(c.getByTitle('Last activity').textContent).toBe('1h ago');
   });
 
