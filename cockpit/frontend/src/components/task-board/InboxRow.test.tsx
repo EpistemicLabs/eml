@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { InboxItem } from '@/lib/task-board';
 import { setTimeZoneForTest } from '@/lib/time-zone';
 
-import { InboxRow, Sign } from './InboxRow';
+import { InboxRow } from './InboxRow';
 
 const NOW = Date.parse('2026-11-19T10:35:00Z');
 const item = (patch: Partial<InboxItem> = {}): InboxItem => ({
@@ -15,19 +15,19 @@ const item = (patch: Partial<InboxItem> = {}): InboxItem => ({
 beforeEach(() => setTimeZoneForTest('UTC'));
 afterEach(cleanup);
 
-describe('Sign', () => {
+describe('the sign', () => {
+  const sign = (patch: Partial<InboxItem>) => render(<InboxRow item={item(patch)} now={NOW} current={false} fresh={false} onOpen={() => {}} />).getByRole('button').firstElementChild!;
+
   it('shows its glyph, hidden from a screen reader, in its tone', () => {
-    const { container } = render(<Sign glyph="!" tone="stopped" />);
-    const sign = container.firstElementChild!;
-    expect(sign.textContent).toBe('!');
-    expect(sign.getAttribute('aria-hidden')).toBe('true');
-    expect(sign.getAttribute('data-tone')).toBe('stopped');
-    expect(sign.className).toContain('text-stopped-ink');
+    const el = sign({ kind: 'stopped' });
+    expect(el.textContent).toBe('!');
+    expect(el.getAttribute('aria-hidden')).toBe('true');
+    expect(el.getAttribute('data-tone')).toBe('stopped');
+    expect(el.className).toContain('text-stopped-ink');
   });
 
   it('draws the neutral sign with the strong hairline', () => {
-    const { container } = render(<Sign glyph="✓" tone="neutral" />);
-    expect(container.firstElementChild!.className).toContain('border-border-strong');
+    expect(sign({ kind: 'review' }).className).toContain('border-border-strong');
   });
 });
 

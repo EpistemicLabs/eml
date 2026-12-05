@@ -30,9 +30,9 @@ const SIGN: Record<KindTone, string> = {
 };
 
 /** The small square at the start of a row with the kind's glyph (? → ✓ !), over both of the row's lines. */
-export function Sign({ glyph, tone, className }: { glyph: string; tone: KindTone; className?: string }) {
+function Sign({ glyph, tone }: { glyph: string; tone: KindTone }) {
   return (
-    <span aria-hidden data-tone={tone} className={cn('row-span-2 grid size-5 place-items-center self-start rounded-md text-caption font-semibold', SIGN[tone], className)}>
+    <span aria-hidden data-tone={tone} className={cn('row-span-2 grid size-5 place-items-center self-start rounded-md text-caption font-semibold', SIGN[tone])}>
       {glyph}
     </span>
   );
