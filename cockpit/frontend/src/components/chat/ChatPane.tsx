@@ -493,6 +493,8 @@ export const readsNote = (reads: number | undefined): string | null =>
 const FLASH_ATTR = 'data-reply-flash';
 /** How long the mark stays under reduced motion, which has no animation to end it: the flash's own --duration-highlight. */
 export const FLASH_MS = 2000;
+/** The reader asked for reduced motion, or the browser cannot say: a scroll then jumps instead of gliding. */
+const reducedMotion = (): boolean => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? true;
 
 /** What a change to the collected reply says to a screen reader: the answer added or changed, or a removal. */
 export function replyChange(before: ReplyItem[], after: ReplyItem[]): string | null {
@@ -867,7 +869,7 @@ export function ChatPane({
     if (!found) return;
     const { element } = found;
     unpinRef.current?.();
-    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? true;
+    const still = reducedMotion();
     element.scrollIntoView?.({ block: 'center', behavior: still ? 'auto' : 'smooth' });
     element.removeAttribute(FLASH_ATTR);
     // Read back so a second jump to the same passage starts the flash again.
