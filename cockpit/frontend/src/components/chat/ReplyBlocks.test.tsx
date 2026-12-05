@@ -200,6 +200,15 @@ describe('the margin of a paragraph', () => {
     expect(explain).toHaveBeenCalledWith('The build is green.');
   });
 
+  it('takes the pointer only while shown, so the hidden icons of the next block never cover a block\'s own', () => {
+    setup();
+    // The icons stand in a column taller than a one-line paragraph, beside the block under it.
+    const icons = screen.getAllByRole('button', { name: 'Explain this paragraph' })[0].parentElement!;
+    const classes = icons.className.split(' ');
+    expect(classes).toContain('pointer-events-none');
+    expect(classes).toEqual(expect.arrayContaining(['group-hover/block:pointer-events-auto', 'group-focus-within/block:pointer-events-auto']));
+  });
+
   it('comments on the whole paragraph: the comment shows under it with Edit and Remove', () => {
     const sessionId = setup();
     fireEvent.click(screen.getAllByRole('button', { name: 'Comment on this paragraph' })[0]);

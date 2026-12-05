@@ -132,13 +132,14 @@ function MarginIcons({ shown, onComment, onExplain }: { shown: boolean; onCommen
   );
   return (
     // In the margin, against the block's edge with no gap, so the pointer on its way there never leaves the block.
-    // On a touch screen inside the block at its right, shown by a tap on the block.
+    // On a touch screen inside the block at its right, shown by a tap on the block. Hidden, they take no pointer:
+    // the column is taller than a one-line block, and the hidden icons of the block under it would cover its own.
     <span
       className={cn(
-        'absolute top-0 right-full z-(--z-raised) flex flex-col gap-0.5 pe-1 opacity-0 transition-opacity duration-(--duration-fast)',
-        'group-hover/block:opacity-100 group-focus-within/block:opacity-100',
+        'pointer-events-none absolute top-0 right-full z-(--z-raised) flex flex-col gap-0.5 pe-1 opacity-0 transition-opacity duration-(--duration-fast)',
+        'group-hover/block:pointer-events-auto group-hover/block:opacity-100 group-focus-within/block:pointer-events-auto group-focus-within/block:opacity-100',
         'pointer-coarse:right-0 pointer-coarse:flex-row pointer-coarse:gap-1 pointer-coarse:pe-0',
-        shown ? 'opacity-100' : 'pointer-coarse:pointer-events-none',
+        shown && 'pointer-events-auto opacity-100',
       )}
     >
       <button type="button" {...{ [COMMENT_ATTR]: '' }} aria-label="Comment on this paragraph" title="Comment on this paragraph" onClick={onComment} className={icon}>
