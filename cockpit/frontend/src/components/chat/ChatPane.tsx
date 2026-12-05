@@ -15,7 +15,8 @@ import { buttonVariants, FIELD, FOCUS } from '@/shared/view/ui';
 import type { ProjectSession } from '@/types/app';
 import { copyTextToClipboard } from '@/utils/clipboard';
 import { closesPaneOnUndo, sessionToOpen, sortSummary, undoSplit } from '@/lib/split';
-import { closeTask, useTaskBoard } from '@/lib/task-board';
+import { agentName, closeTask, useTaskBoard } from '@/lib/task-board';
+import { StateIcon } from '@/components/task-tree/StateIcon';
 import { useTimeZone } from '@/lib/time-zone';
 import { activatePane, getDeskOfPane, openInPane, paneHoldingSession, removePane } from '@/stores/usePaneStore';
 import { useSpaces } from '@/stores/useSpaceStore';
@@ -473,11 +474,21 @@ function PinOnSend({ pinRef, unpinRef }: { pinRef: React.MutableRefObject<(() =>
 
 /**
  * Where the agent ended its turn, as one quiet line under its reply: the state in words, so it
- * reads without colour.
+ * reads without colour. A turn that ends on questions to the user is marked in the green of "waits for you", with the
+ * state icon so it reads without colour too: "Atlas asks you · 2 questions" (the chat's items carry no time, so the
+ * count stands in its place).
  */
-function TurnEnd({ call, owner, agent }: { call: TurnEndCall; owner: string | null; agent: string | null }) {
+export function TurnEnd({ call, owner, agent }: { call: TurnEndCall; owner: string | null; agent: string | null }) {
   const { zone } = useTimeZone();
   const { label, detail } = turnEndLine(call, { owner, agent, now: Date.now(), zone });
+  if (!call.failed && call.questions.length > 0) {
+    return (
+      <div className="flex items-center gap-2 px-1 font-semibold text-you-ink break-words">
+        <StateIcon kind="you" className="text-you-ink" />
+        <span>{agentName(agent ?? undefined)} asks you{detail && ` · ${detail}`}</span>
+      </div>
+    );
+  }
   return (
     <div className="px-1 text-muted-foreground break-words">
       <span className="font-medium">{label}</span>{detail && ` · ${detail}`}

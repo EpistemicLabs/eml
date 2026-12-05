@@ -1,9 +1,8 @@
 // Appearance preference (System / Light / Dark): stored under `themeMode`,
 // resolved against the OS colour scheme, and applied as the `dark` class on
 // <html>. index.html's pre-paint script resolves the same way, so the first
-// render matches what is already on screen. The cockpit is light only for now (decision
-// cockpit-theme-v1): the stored choice stays, but dark is not applied; `ui-v2` on <html> scopes the
-// redesign's tokens (index.css).
+// render matches what is already on screen. `ui-v2` on <html> scopes the redesign's tokens, and
+// with `dark` beside it their dark values (html.ui-v2.dark in index.css).
 import {
   createContext,
   useCallback,
@@ -48,8 +47,8 @@ function readSystemDark(): boolean {
 const resolveDark = (mode: ThemeMode, systemDark: boolean): boolean =>
   mode === 'system' ? systemDark : mode === 'dark';
 
-/** Light only for now (decision cockpit-theme-v1): dark mode and its switches are off until it returns. */
-export const LIGHT_ONLY = true;
+/** Light only: true turns dark mode and its switches off. */
+export const LIGHT_ONLY = false;
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [themeMode, setThemeModeState] = useState<ThemeMode>(readStoredMode);

@@ -2,17 +2,17 @@
 // every level, drawn like the tasks card's (solid line = sub-task, dashed = spun off). Each row is its state icon,
 // title and state word (Lasse 2026-12-04: the icons alone don't tell Scheduled, Parked and Nobody on it apart), an
 // open sub-task's latest result under it; the open task is marked, every other row opens that task here.
-// Done branches stay hidden until Show done.
+// Done branches stay hidden until Show done. A task alone (no parent, no origin, no sub-tasks) has no tree: it would
+// only repeat the title.
 import { useMemo, useRef, useState, type ReactElement } from 'react';
 
-import { type Board, type BoardTask, newOpId, TASK_NAME_MAX, taskName, when } from '@/lib/task-board';
+import { type Board, type BoardTask, newOpId, TASK_NAME_MAX, when } from '@/lib/task-board';
 import { escapes } from '@/lib/escapes';
 import { cn } from '@/lib/utils';
 import { FIELD, LABEL, LINK, MINI, Tree, TreeItem } from '@/shared/view/ui';
-import { StateIcon, stateIconOf } from '@/components/task-tree/StateIcon';
+import { StateIcon } from '@/components/task-tree/StateIcon';
 import { lineOf, relWord, TaskNodeContent } from '@/components/task-tree/TaskNodeContent';
 import { isDoneBranch, relatedOf, type RelatedNode, type RelatedTask } from '@/components/task-tree/related';
-import { taskState } from '@/components/tasks-card/taskTree';
 
 /** A row's name is read out on every arrow key. */
 const shortened = (text: string): string => (text.length > 120 ? `${text.slice(0, 119)}…` : text);
@@ -29,14 +29,14 @@ export function TaskRelated({ task, board, now = Date.now(), onOpen, onAddStep }
 }) {
   const related = useMemo(() => relatedOf(task, board), [task, board]);
   const [showDone, setShowDone] = useState(false);
-  // A task alone is its own tree of one.
-  const root: RelatedNode = related?.root ?? { id: task.id, title: taskName(task), state: taskState(task), icon: stateIconOf(task), rel: null, task, open: true, children: [] };
+  const root = related?.root ?? null;
   const hidden = useMemo(() => {
     let count = 0;
     const walk = (n: RelatedNode) => { for (const c of n.children) { if (isDoneBranch(c, task.id)) count += 1; else walk(c); } };
-    walk(root);
+    if (root) walk(root);
     return count;
   }, [root, task.id]);
+  if (!root && !onAddStep) return null;
 
   const row = (n: RelatedNode, top: boolean): ReactElement => {
     const here = n.id === task.id;
@@ -68,10 +68,10 @@ export function TaskRelated({ task, board, now = Date.now(), onOpen, onAddStep }
         <h3 id={RELATED_LABEL_ID} className={LABEL}>Task tree</h3>
         {related && <span className="ml-auto text-caption tabular-nums text-muted-foreground">{related.done} of {related.total} done</span>}
         {hidden > 0 || showDone ? (
-          <button type="button" aria-pressed={showDone} className={cn(LINK, 'text-caption', !related && 'ml-auto')} onClick={() => setShowDone((s) => !s)}>{showDone ? 'Hide done' : 'Show done'}</button>
+          <button type="button" aria-pressed={showDone} className={cn(LINK, 'text-caption')} onClick={() => setShowDone((s) => !s)}>{showDone ? 'Hide done' : 'Show done'}</button>
         ) : null}
       </div>
-      <Tree label="Task tree">{row(root, true)}</Tree>
+      {root && <Tree label="Task tree">{row(root, true)}</Tree>}
       {onAddStep && <AddStep onAdd={onAddStep} />}
     </section>
   );

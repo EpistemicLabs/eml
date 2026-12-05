@@ -1,16 +1,17 @@
 // A session without a task, opened from the Inbox's Unread answers or Running: it opens where Inbox items open
 // (beside the list, full screen on a phone), never on its desk by itself (2026-11-23). There is no task to show, so
 // it is the session's chat in the same flat frame as a task's chat (decision 5b787b23): one header row with the
-// session's name, where it sits, Open on desk and ×.
+// session's name, where it sits, Open on desk and ×. The agent's tile leads it when the session's space names its agent.
 import type { AllSession } from '@/components/sidebar/allSessions';
 import { sessionDisplayName } from '@/components/sidebar/utils';
 import { CloseTool, DeskTool } from '@/components/ui/pane-tools';
 import { SessionChat } from '@/components/ui/session-chat';
-import { type Board, readable } from '@/lib/task-board';
+import { agentName, type Board, readable } from '@/lib/task-board';
 import { deskOf } from '@/lib/unread-answers';
 import { cn } from '@/lib/utils';
-import { FOCUS } from '@/shared/view/ui';
+import { AgentTile, FOCUS } from '@/shared/view/ui';
 import { paneSpaceKey, type SpaceInfo } from '@/stores/useSpaceStore';
+import { useTurnStore } from '@/stores/useTurnStateStore';
 
 import { CHAT_ID, TASK_BOARD_PANE_ID, TASK_TITLE_ID, useSeenWhileShown } from './TaskPanel';
 
@@ -27,9 +28,13 @@ export function SessionPanel({ session, board, spaces, desk, onClose }: {
   const space = session ? spaces.find((s) => s.id === session.spaceId) : undefined;
   const where = session ? deskOf(session, board, space) : '';
   const onDesk = session ? desk.nameOf(session.id) : null;
+  // Who the session runs as: its space's agent, by name; unknown without one.
+  const agent = space?.agentName ?? (space?.agent ? agentName(space.agent) : null);
+  const working = useTurnStore().turns[session?.id ?? '']?.state === 'working';
   return (
     <section aria-label="Session" id={CHAT_ID} className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pl-4 pr-2">
+        {session && agent && <AgentTile name={agent} working={working} label={working ? `${agent}, working` : agent} />}
         <h2 id={TASK_TITLE_ID} tabIndex={-1} data-autofocus className={cn('m-0 min-w-0 truncate text-body font-semibold', FOCUS)}>
           {session ? readable(sessionDisplayName(session)) : 'Session'}
         </h2>

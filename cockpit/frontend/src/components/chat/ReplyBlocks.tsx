@@ -8,7 +8,6 @@ import { createContext, isValidElement, useContext, useEffect, useId, useRef, us
 import { Bot, Check, CircleX, HelpCircle, MessageSquare, type LucideIcon } from 'lucide-react';
 import { defaultComponents, type ExtraProps } from 'streamdown';
 
-import { SIGN } from '@/components/task-board/InboxView';
 import { MOD } from '@/components/top-bar/shortcuts';
 import { isTouchScreen } from '@/hooks/useCompactLayout';
 import type { HastNode } from '@/lib/rehype';
@@ -19,6 +18,9 @@ import { CARD_BUTTON } from './card-button';
 import { BLOCK_ATTR, holdsQuestion, ownText, QUESTION_ATTR } from './reply-blocks';
 import { dispatchReply, takeEditorFocus, type Passage, type ReplyDraft, type ReplyItem } from './reply-draft';
 import type { AnswerKind } from './reply-format';
+
+/** An open question's sign in the colours of "waits for you", as the Inbox row's sign: its ink on its tint. */
+export const WAITS_SIGN = 'bg-(--color-v2-you-tint) text-you-ink';
 
 /** What the blocks of every message need from the chat that shows them. */
 export interface ReplyContextValue {
@@ -117,7 +119,7 @@ function QuestionSign({ n, open }: { n: number; open: boolean }) {
       data-reply-sign=""
       className={cn(
         'grid size-(--size-inbox-sign) shrink-0 place-items-center rounded-full text-ui font-medium tabular-nums',
-        open ? SIGN.you : 'text-(--color-v2-faint)',
+        open ? WAITS_SIGN : 'text-(--color-v2-faint)',
       )}
     >
       {n}

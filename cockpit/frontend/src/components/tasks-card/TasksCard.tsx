@@ -140,7 +140,7 @@ function DeskTasksCard({ desk, projects: bySpace }: { desk: DeskState; projects:
     if (waitsForCommand(s, turn)) return { hue: 'agent', hollow: false, label: commandWord(turn) };
     const mark = sessionMark(s, turn);
     if (mark === 'failed') return { hue: 'stopped', hollow: false, label: MARK_WORD[mark] };
-    // A question, a wait, a result to check: all the person's turn, so all amber.
+    // A question, a wait, a result to check: all the person's turn, so all green.
     if (mark) return { hue: 'you', hollow: false, label: MARK_WORD[mark] };
     return { hue: 'waiting', hollow: true, label: 'Idle' };
   }, [turns]);

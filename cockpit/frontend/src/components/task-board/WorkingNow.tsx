@@ -1,139 +1,108 @@
-// The Inbox's Running (decisions 5b787b23, 94981205, redesign-slice-3-inplace-build-choices): the agents working now
-// on every space, pinned under the Inbox list on every width, set off by a grey band with no dot; it can be shown or
-// hidden; its band says only how many. A row looks like an Inbox row (option P): the agent's letter in the sign square,
-// the task, how long, and the status line or the command it waits for; where and what kind sit in its tooltip. It opens
-// next to the list as an Inbox item does. Grey: agents working need nothing.
-// A session waiting for a command it started is a row too. The sign square shows what kind of session it is.
-import { Bot, Clock, LayoutGrid, User } from 'lucide-react';
+// The Inbox's Running and Next runs: pinned under the
+// Inbox list on every width, always in view, each under a grey band. Running: the agents working now on every space,
+// its band says how many; a row is one line: the agent's tile with its pulsing dot, the task, the space. Next runs: the
+// three tasks whose schedule runs soonest; a row is one line: a dotted ring (planned, as "next" in the task's
+// timeline), the task, when it runs and which agent. "All schedules ›" opens Tasks › Routines. A row opens next to the
+// list as an Inbox item does. Grey: agents working need nothing. Who, where and what kind sit in a row's tooltip.
+// A session waiting for a command it started is a Running row too.
+import type { ReactNode } from 'react';
 
-import { agentName, type BoardColumn, type BoardTask, isDue, repeats, repeatsText, taskName, when } from '@/lib/task-board';
+import { StateIcon } from '@/components/task-tree/StateIcon';
+import { agentName, type BoardTask, repeats, repeatsText, taskName, when } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
-import { commandLine, type WorkingRow, workingFor } from '@/lib/working-now';
-import { Chip, FOCUS } from '@/shared/view/ui';
+import type { WorkingRow } from '@/lib/working-now';
+import { AgentTile, FOCUS } from '@/shared/view/ui';
 
-import { BAND, ColumnGlyph } from './parts';
+import { BAND } from './parts';
 
-/** What kind of session works, as the Inbox row's sign square (option P): a desk's, a worker's, or another member's. */
-const KIND_ICON = { desk: LayoutGrid, worker: Bot, member: User } as const;
-const KIND_NAME = { desk: 'On a desk', worker: 'Worker', member: 'On another cockpit' } as const;
+/** A one-line run row: the tile or state icon | the task | where or when, as wide as its text. */
+const ROW = cn('grid h-(--size-v2-run-row) w-full shrink-0 grid-cols-(--grid-inbox-run) items-center gap-2 px-3.5 text-left text-ui hover:bg-muted/40 aria-[current=true]:bg-muted/60', FOCUS);
+const TITLE = 'min-w-0 truncate text-foreground';
+const AFTER = 'whitespace-nowrap text-(--color-v2-faint) tabular-nums';
 
-function KindSign({ row }: { row: WorkingRow }) {
-  const Icon = KIND_ICON[row.kind];
+/** A pinned band under the Inbox list: the name, then what the section adds (a count, a link). */
+function Band({ name, children }: { name: string; children?: ReactNode }) {
   return (
-    <span aria-hidden title={KIND_NAME[row.kind]} className={SIGN}>
-      <Icon className="size-3" strokeWidth={2} />
-    </span>
-  );
-}
-
-const SIGN = 'row-span-2 grid size-5 place-items-center self-start rounded-md border border-border bg-card text-muted-foreground';
-const ROW = cn('grid w-full grid-cols-(--grid-inbox-row) gap-x-2.5 gap-y-px rounded-lg px-3 py-2.5 text-left hover:bg-muted/40 aria-[current=true]:bg-muted/60', FOCUS);
-const TITLE = 'col-start-2 row-start-1 line-clamp-2 min-w-0 text-body leading-4.5 font-medium break-words text-foreground';
-const TIME = 'col-start-3 row-span-2 row-start-1 self-start text-right text-caption leading-4.5 whitespace-nowrap text-(--color-v2-faint) tabular-nums';
-const LINE = 'col-start-2 row-start-2 min-w-0 truncate text-ui text-(--color-v2-faint)';
-
-/** A pinned fold's band under the Inbox list: glyph, name, how many, and Hide / Show. */
-function Band({ column, name, count, open, onToggle }: { column: BoardColumn; name: string; count: number; open: boolean; onToggle: () => void }) {
-  return (
-    <header className={cn(BAND, 'h-7.5 shrink-0 pr-1.5 pl-3')}>
-      <ColumnGlyph column={column} className="size-3.5" />
+    <header className={cn(BAND, 'h-(--size-v2-band) shrink-0 px-3.5')}>
       <h2 className="m-0 text-ui font-semibold">{name}</h2>
-      <span className="text-caption font-medium tabular-nums text-muted-foreground">{count}</span>
-      <button type="button" onClick={onToggle} aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} ${name.toLowerCase()}`}
-        className={cn('ml-auto rounded-md px-1.5 text-caption font-medium text-muted-foreground hover:text-foreground', FOCUS)}>
-        {open ? 'Hide' : 'Show'}
-      </button>
+      {children}
     </header>
   );
 }
 
 const kindLabel = (row: WorkingRow) => (row.kind === 'member' ? `on ${row.member}'s cockpit` : row.kind);
 
-export function Running({ rows, now, current, open, onToggle, onOpen }: {
+/** The space a Running row works in: its task's, else where the session sits. */
+const spaceOf = (row: WorkingRow) => row.task?.spaceName || row.where;
+
+export function Running({ rows, current, onOpen }: {
   rows: WorkingRow[];
-  now: number;
   /** The row open next to the list. */
   current: string | null;
-  open: boolean;
-  onToggle: () => void;
   onOpen: (row: WorkingRow) => void;
 }) {
   return (
-    <aside aria-label="Running" className="flex max-h-(--size-inbox-running) shrink-0 flex-col">
-      <Band column="running" name="Running" count={rows.length} open={open} onToggle={onToggle} />
-      {open && (
-        <div className="min-h-0 overflow-y-auto">
-          {rows.length === 0 && <p className="m-0 px-3 py-2 text-ui text-muted-foreground">No agent is working</p>}
-          {rows.length > 0 && (
-            <div className="flex flex-col p-1.5">
-              {rows.map((row) => (
-                // Laid out as an Inbox row (option P): sign, the task on up to two lines, how long in the time column,
-                // one faint line with what it does now. Where it runs and what kind is in the row's tooltip.
-                <button
-                  key={row.key}
-                  type="button"
-                  onClick={() => onOpen(row)}
-                  aria-current={current === row.key || undefined}
-                  title={[row.agent, row.where, kindLabel(row)].filter(Boolean).join(' · ')}
-                  className={ROW}
-                >
-                  <KindSign row={row} />
-                  <span className={TITLE}>{row.name}</span>
-                  <span className={TIME}>
-                    {row.since && !row.command && <time title="Working since the turn started">{workingFor(row.since, now)}</time>}
-                  </span>
-                  <span className={LINE}>
-                    {/* A run on another member's cockpit says whose (Dominik 2026-12-04). */}
-                    {row.kind === 'member' && row.member && <Chip className="mr-1.5">{agentName(row.member)}'s cockpit</Chip>}
-                    {row.command ? commandLine(row.command, now) : row.waiting ?? row.step ?? 'No status line yet'}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+    <aside aria-label="Running" className="-mt-px flex max-h-(--size-inbox-running) shrink-0 flex-col">
+      <Band name="Running">
+        <span className="font-normal tabular-nums text-(--color-v2-faint)">{rows.length}</span>
+      </Band>
+      <div className="min-h-0 overflow-y-auto">
+        {rows.length === 0 && <p className="m-0 px-3.5 py-2 text-ui text-muted-foreground">No agent is working</p>}
+        {rows.map((row) => (
+          <button key={row.key} type="button" onClick={() => onOpen(row)} aria-current={current === row.key || undefined}
+            title={[row.agent, row.where, kindLabel(row)].filter(Boolean).join(' · ')} className={ROW}>
+            <AgentTile name={row.agent} working label={`${row.agent}, working`} />
+            <span className={TITLE}>{row.name}</span>
+            <span className={AFTER}>{spaceOf(row)}</span>
+          </button>
+        ))}
+      </div>
     </aside>
   );
 }
 
-/** How many next runs the Inbox shows; the Tasks page's Scheduled has them all. */
+/** How many next runs the Inbox shows; Tasks › Routines has them all. */
 export const NEXT_RUNS_SHOWN = 3;
+
+/** When a next run runs and which agent runs it: "13:00 · Atlas", "6 Dec 08:00 · Otto". */
+export const runLine = (task: Pick<BoardTask, 'nextRunAt' | 'delegate'>, now: number): string =>
+  [when(task.nextRunAt, now), task.delegate ? agentName(task.delegate) : ''].filter(Boolean).join(' · ');
 
 /**
  * The Inbox's Next runs, under Running (Dominik 2026-12-04): the three tasks whose schedule runs soonest, on every
- * space, laid out as Inbox rows: a clock in the sign square, the task, when it runs (due when it is past), and how it
- * repeats. The band counts all of them. A row opens the task next to the list.
+ * space, one line each: a dotted ring, the task, when and which agent. Where and how it repeats are in the tooltip.
+ * "All schedules ›" in the band opens Tasks › Routines, when the page gives a way there.
  */
-export function NextRuns({ tasks, now, current, open, onToggle, onOpen }: {
+export function NextRuns({ tasks, now, current, onOpen, onAllSchedules }: {
   tasks: BoardTask[];
   now: number;
   /** The task open next to the list. */
   current: string | null;
-  open: boolean;
-  onToggle: () => void;
   onOpen: (task: BoardTask) => void;
+  /** Opens every schedule (Tasks › Routines); without it the band has no link. */
+  onAllSchedules?: () => void;
 }) {
   return (
     <aside aria-label="Next runs" className="-mt-px flex shrink-0 flex-col">
-      <Band column="scheduled" name="Next runs" count={tasks.length} open={open} onToggle={onToggle} />
-      {open && (
-        tasks.length === 0
-          ? <p className="m-0 px-3 py-2 text-ui text-muted-foreground">Nothing scheduled</p>
-          : (
-            <div className="flex flex-col p-1.5">
-              {tasks.slice(0, NEXT_RUNS_SHOWN).map((task) => (
-                <button key={task.id} type="button" onClick={() => onOpen(task)} aria-current={current === task.id || undefined}
-                  title={task.spaceName || undefined} className={ROW}>
-                  <span aria-hidden className={SIGN}><Clock className="size-3" strokeWidth={2} /></span>
-                  <span className={TITLE}>{taskName(task)}</span>
-                  <time className={TIME}>{isDue(task.nextRunAt, now) ? 'due ' : ''}{when(task.nextRunAt, now)}</time>
-                  <span className={LINE}>{repeats(task) ? repeatsText(task.schedule) : 'Once'}</span>
-                </button>
-              ))}
-            </div>
-          )
-      )}
+      <Band name="Next runs">
+        <span className="flex-1" />
+        {onAllSchedules && (
+          <button type="button" onClick={onAllSchedules}
+            className={cn('min-h-(--target-min) text-ui font-normal text-muted-foreground underline underline-offset-2 hover:text-foreground', FOCUS)}>
+            All schedules<span aria-hidden> ›</span>
+          </button>
+        )}
+      </Band>
+      {tasks.length === 0
+        ? <p className="m-0 px-3.5 py-2 text-ui text-muted-foreground">Nothing scheduled</p>
+        : tasks.slice(0, NEXT_RUNS_SHOWN).map((task) => (
+          <button key={task.id} type="button" onClick={() => onOpen(task)} aria-current={current === task.id || undefined}
+            title={[task.spaceName, repeats(task) ? repeatsText(task.schedule) : 'Once'].filter(Boolean).join(' · ')} className={ROW}>
+            <StateIcon kind="planned" className="justify-self-center" />
+            <span className={TITLE}>{taskName(task)}</span>
+            <time className={AFTER}>{runLine(task, now)}</time>
+          </button>
+        ))}
     </aside>
   );
 }

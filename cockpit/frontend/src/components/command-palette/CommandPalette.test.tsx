@@ -20,7 +20,7 @@ const board = {
 
 vi.mock('@/lib/task-board', async (importOriginal) => ({ ...(await importOriginal<object>()), useTaskBoard: () => ({ data: board }) }));
 vi.mock('@/components/sidebar/useAllSessions', () => ({ useAllSessions: () => ({ sessions: [], queued: [], refresh: () => {} }) }));
-vi.mock('@/contexts/ThemeContext', () => ({ LIGHT_ONLY: true, useTheme: () => ({ toggleDarkMode: () => {} }) }));
+vi.mock('@/contexts/ThemeContext', () => ({ LIGHT_ONLY: false, useTheme: () => ({ toggleDarkMode: () => {} }) }));
 vi.mock('@/lib/pane-views', () => ({ useViewEnabled: () => () => true }));
 vi.mock('@/lib/providers', () => ({ useProviders: () => ({ data: [] }) }));
 vi.mock('@/lib/queries', () => ({ useList: () => ({ data: undefined, isFetching: false }) }));
@@ -113,9 +113,9 @@ describe('the terminal fallback in ⌘K', () => {
     return screen.getByRole('combobox');
   };
 
-  it('offers no Toggle theme while the cockpit is light only', () => {
+  it('offers Toggle theme now that the cockpit has dark mode again', () => {
     fireEvent.change(open(), { target: { value: 'theme' } });
-    expect(screen.queryByText('Toggle theme')).toBeNull();
+    expect(screen.getByText('Toggle theme')).toBeTruthy();
   });
 
   it('is not offered while the switch is off', () => {

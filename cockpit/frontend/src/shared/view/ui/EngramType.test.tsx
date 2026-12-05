@@ -36,7 +36,7 @@ describe('engram type in tokens v2', () => {
     expect(onClick.mock.calls[0][0].shiftKey).toBe(true);
   });
 
-  it('marks a review flag in the needs-you amber', () => {
+  it('marks a review flag in the needs-you green', () => {
     render(<ReviewFlag />);
     expect(screen.getByText('review').className).toContain('text-you-ink');
   });

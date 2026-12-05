@@ -1,5 +1,6 @@
 // Settings › Preferences: the user's personal setup, one section per area
 // (Appearance, Time, Sidebar, Sessions, Notifications).
+import { LIGHT_ONLY } from '@/contexts/ThemeContext';
 import { Select, Switch, ThemeModeSelector } from '@/shared/view/ui';
 import type { ProjectSortOrder } from '../../types/types';
 import SettingsCard from '../SettingsCard';
@@ -24,8 +25,8 @@ export default function PreferencesTab({
   greetOnStart,
   onGreetOnStartChange,
 }: PreferencesTabProps) {
-  // Light only for now (decision cockpit-theme-v1).
-  const lightOnly = true;
+  // Off while the cockpit is light only (LIGHT_ONLY).
+  const lightOnly = LIGHT_ONLY;
   return (
     <div className="space-y-8">
       <SettingsSection title="Appearance">

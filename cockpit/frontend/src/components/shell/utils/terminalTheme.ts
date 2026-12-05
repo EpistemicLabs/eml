@@ -37,7 +37,7 @@ export function getXtermTheme(scope: Element): ITheme {
 }
 
 /**
- * Highlight colours for scrollback search: amber matches, a stronger amber for the current one
+ * Highlight colours for scrollback search: grey matches, a darker grey for the current one
  * (--term-match, --term-match-active). xterm takes them as #RRGGBB only (no alpha).
  */
 export function getSearchDecorations(scope: Element): ISearchOptions['decorations'] {

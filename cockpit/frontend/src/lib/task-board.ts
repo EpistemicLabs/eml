@@ -1441,7 +1441,7 @@ const WAIT_KIND: Record<string, string> = { question: 'Question', review: 'Revie
 /**
  * The card's wait line in the Waiting column (decision a3aeda5f, note 961bcf1c): only what is to do, since the column
  * already says Waiting (Dominik 2026-12-04): "Your OK", "Question", "Review", "Your move" when it is the viewer's move,
- * "<Name>'s move" (" · review") when it is someone else's, an outside wait's why. `you`: orange, it waits on the
+ * "<Name>'s move" (" · review") when it is someone else's, an outside wait's why. `you`: green, it waits on the
  * viewer (or a review of the viewer's own task). Null outside Waiting.
  */
 export function cardWaiting(task: BoardTask, viewer: string): { text: string; you: boolean } | null {

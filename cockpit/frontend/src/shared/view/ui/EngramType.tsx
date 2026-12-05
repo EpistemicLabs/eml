@@ -56,7 +56,7 @@ export function TypeToggle({ type, on, onClick, title, children }: {
   );
 }
 
-/** Flagged for review: something waits for you, so it is amber. */
+/** Flagged for review: something waits for you, so it is green. */
 export function ReviewFlag() {
   return (
     <Chip hue="you" className="shrink-0 uppercase tracking-label">

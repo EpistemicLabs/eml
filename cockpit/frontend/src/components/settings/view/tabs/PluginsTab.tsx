@@ -81,13 +81,13 @@ export default function PluginsTab({ tab }: { tab: SettingsMainTabMeta }) {
   );
 }
 
-/** Amber: it needs the user once — the servers from the Claude config became plugins. */
+/** Orange, a notice: it needs the user once — the servers from the Claude config became plugins. */
 function ImportNotice({ count, onReview }: { count: number; onReview: () => void }) {
   const dismiss = useDismissImportNotice();
   return (
-    <div role="status" className={cn('flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3 text-body', HUE.you.edge, HUE.you.tint)}>
+    <div role="status" className={cn('flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3 text-body', HUE.warn.edge, HUE.warn.tint)}>
       <span className="min-w-0 flex-1 text-foreground">
-        <b className={HUE.you.ink}>{count} MCP server{count === 1 ? ' from your Claude config was' : 's from your Claude config were'} imported</b>
+        <b className={HUE.warn.ink}>{count} MCP server{count === 1 ? ' from your Claude config was' : 's from your Claude config were'} imported</b>
         {' '}as custom MCP plugins; their space assignments were kept.
       </span>
       <span className="flex gap-2">
@@ -131,7 +131,7 @@ function Installed({ plugins, filtered, onShowAll, spaces, connections, onOpen }
               </span>
               <span className="min-w-0 text-ui text-muted-foreground">
                 {!needsSignIn(plugin) && 'No sign-in needed'}
-                {needsSignIn(plugin) && own.length === 0 && <span className={HUE.you.ink}>No sign-in yet</span>}
+                {needsSignIn(plugin) && own.length === 0 && <span className={HUE.warn.ink}>No sign-in yet</span>}
                 {needsSignIn(plugin) && own.map((c) => (
                   <span key={c.id} className="flex items-center gap-1.5">
                     <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', c.signInNeeded ? 'bg-status-stopped' : 'bg-foreground')} />
@@ -203,7 +203,7 @@ function SpacesTable({ plugins, spaces, connections, onOpen }: { plugins: Plugin
                   {server.name.replace(/^claude\.ai /, '')}
                   <span className="block text-ui font-normal text-muted-foreground">{server.kind === 'connector' ? 'claude.ai connector' : 'Claude Code plugin'}</span>
                   {server.signIn === 'needs-sign-in' && (
-                    <span className={cn('block text-ui font-normal', HUE.you.ink)}>
+                    <span className={cn('block text-ui font-normal', HUE.warn.ink)}>
                       Not signed in: its tools fail in every space where it is on. Sign in with /mcp in a session{server.kind === 'connector' ? ' or in claude.ai\'s connector settings' : ''}, or switch it off.
                     </span>
                   )}

@@ -7,7 +7,7 @@
 // /api/plugins/worktrees/git and /ports (host plugins-api.ts), the sessions
 // from the project list (their workdir, from the agent's hooks). Drawn with
 // the brain surface's cards (../brain/ui.tsx). Tokens v2: state is grey with a
-// label; only a session waiting for you is amber.
+// label; only a session waiting for you is green.
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, ExternalLink, FileDiff, GitBranch, Loader2, RefreshCw, Terminal } from 'lucide-react';
@@ -299,7 +299,7 @@ function Dot({ state }: { state: SessionState }) {
     <span
       className={cn(
         'block size-1.5 flex-shrink-0 rounded-full',
-        // Waiting for you is the one amber state; finished is the text colour, idle a grey.
+        // Waiting for you is the one green state; finished is the text colour, idle a grey.
         state === 'working' ? 'animate-pulse bg-foreground' : state === 'waiting' ? 'bg-status-you' : state ? 'bg-foreground' : 'bg-border-strong',
       )}
     />

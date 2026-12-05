@@ -123,7 +123,7 @@ export function taskState(task: TaskLike): NodeState {
   if (task.status === 'resolved') return { hue: 'done', hollow: false, label: 'Done' };
   if (task.status === 'invalidated') return { hue: 'done', hollow: false, label: 'Dropped' };
   if (task.status === 'superseded') return { hue: 'done', hollow: false, label: 'Replaced' };
-  // Review is the person's turn too: amber like Needs you, so a finished result never looks like work in progress.
+  // Review is the person's turn too: green like Needs you, so a finished result never looks like work in progress.
   const hue = task.turn === 'review' ? 'you' : hueOf({ turn: task.turn ?? null, place: task.place, group: task.group, status: task.status });
   if (!task.turn) return task.status === 'planned' ? { hue: 'waiting', hollow: true, label: 'Parked' } : { hue, hollow: false, label: 'Active' };
   const hollow = task.turn === 'agent_scheduled' || task.turn === 'waiting_on_others';

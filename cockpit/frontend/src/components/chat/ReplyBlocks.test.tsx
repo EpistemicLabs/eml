@@ -6,11 +6,10 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { useState } from 'react';
 import { Streamdown } from 'streamdown';
 
-import { SIGN } from '@/components/task-board/InboxView';
 import { cn } from '@/lib/utils';
 import { buttonVariants } from '@/shared/view/ui';
 
-import { ReplyContext, ReplyMessageContext, replyComponents } from './ReplyBlocks';
+import { ReplyContext, ReplyMessageContext, replyComponents, WAITS_SIGN } from './ReplyBlocks';
 import { dispatchReply, useReplyDraft } from './reply-draft';
 import { rehypeReplyBlocks } from './reply-blocks';
 import { replyRehypePlugins } from './reply-markdown';
@@ -65,14 +64,14 @@ const question = (n: number) => screen.getByLabelText(new RegExp(`^Question ${n}
 const sign = (n: number) => question(n).querySelector('[data-reply-sign]') as HTMLElement;
 
 describe('a question in the waiting message', () => {
-  it('shows the orange sign, takes focus and offers the four answers', () => {
+  it('shows the waits-for-you sign, takes focus and offers the four answers', () => {
     setup();
     const first = question(1);
     expect(first.getAttribute('aria-label')).toBe('Question 1, needs your answer');
     expect(first.tabIndex).toBe(0);
     expect(document.getElementById(first.getAttribute('aria-describedby')!)?.textContent).toBe('Should I deploy to staging?');
     expect(sign(1).textContent).toBe('1');
-    for (const part of SIGN.you.split(' ')) expect(sign(1).className).toContain(part);
+    for (const part of WAITS_SIGN.split(' ')) expect(sign(1).className).toContain(part);
     const buttons = within(first).getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent);
     expect(buttons).toEqual(expect.arrayContaining(['Yes', 'No', 'Comment', 'You decide']));
   });

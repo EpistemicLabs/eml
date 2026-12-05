@@ -16,7 +16,7 @@ vi.mock('@/stores/usePaneStore', () => ({
   getPane: () => undefined,
 }));
 vi.mock('@/stores/useSpaceStore', () => ({ useSpaces: () => [] }));
-vi.mock('@/lib/task-board', () => ({ useTaskBoard: () => ({ data: undefined }), closeTask: vi.fn() }));
+vi.mock('@/lib/task-board', async (importActual) => ({ ...(await importActual<typeof import('@/lib/task-board')>()), useTaskBoard: () => ({ data: undefined }), closeTask: vi.fn() }));
 vi.mock('@/components/settings/utils/settingsStorage', () => ({ readSettings: () => ({ greetOnStart: false }) }));
 vi.mock('@/utils/clipboard', () => ({ copyTextToClipboard: vi.fn(async () => true) }));
 vi.mock('@/hooks/useCompactLayout', async (importActual) => ({ ...(await importActual<typeof import('@/hooks/useCompactLayout')>()), useCompactLayout: () => false }));

@@ -281,7 +281,7 @@ function NoteEditor({ paneId, noteId }: { paneId: string; noteId: string }) {
       </div>
       <NoteToolbar editor={editor} />
       {conflict && (
-        <div role="alert" className="mx-3 mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-status-you/40 bg-status-you/10 px-3 py-2 text-body">
+        <div role="alert" className="mx-3 mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-status-warn/40 bg-status-warn/10 px-3 py-2 text-body">
           <span className="flex-1">
             {conflict.lastEditor === 'agent' ? 'The agent' : 'Someone'} changed this note while you were typing.
           </span>

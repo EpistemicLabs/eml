@@ -4,12 +4,13 @@
 // next to its list: the Inbox is always the window list · task · chat on a wide screen, and a pick of it opens its
 // newest item (decision redesign-slice-3-inplace-build-choices). Colour only for what waits on the viewer and what is stuck.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 
 import type { AllSession } from '@/components/sidebar/allSessions';
 import { useAllSessions } from '@/components/sidebar/useAllSessions';
 import { projectIdOfBrain } from '@/lib/project-lead';
 import { markSessionRead, restoreSessionRead } from '@/lib/session-actions';
-import { addStep, agentName, ownAgent, approve, askKey, newOpId, resolveFilter, type Board, type BoardTask, type InboxItem, type Keep, changeRecord, closeTask, closedAsTask, type ContinueHow, continueTask, endSchedule, followUpTask, gotIt, markDone, removeWake, repeats, rescheduleWake, setWake, reopenTask, type CommandAnswer, handOver, type HandOverInput, type HandOverMode, pauseSchedule, removeTime, resumeSchedule, reviewDone, runNow, type ScheduleAction, scheduleDone, snooze, takeTask, taskName, tell, type Telling, undo, useTaskBoard, when } from '@/lib/task-board';
+import { addStep, agentName, ownAgent, approve, askKey, newOpId, resolveFilter, type Board, type BoardTask, type InboxItem, type Keep, changeRecord, closeTask, closedAsTask, type ContinueHow, continueTask, endSchedule, followUpTask, gotIt, markDone, removeWake, repeats, rescheduleWake, setWake, reopenTask, type CommandAnswer, handOver, type HandOverInput, type HandOverMode, pauseSchedule, removeTime, resumeSchedule, reviewDone, runNow, type ScheduleAction, scheduleDone, snooze, takeTask, taskName, tell, type Telling, undo, useTaskBoard, when, BOARD_KEY } from '@/lib/task-board';
 import { durationMs } from '@/lib/time';
 import { useTimeZone } from '@/lib/time-zone';
 import { answerTime, readBefore, unreadAnswers, unreadFoldOpen } from '@/lib/unread-answers';
@@ -34,6 +35,7 @@ import { KeepDialog } from './KeepDialog';
 import { DonePanel, NowBoard, TaskWindowList } from './NowBoard';
 import { RoutinesView } from './RoutinesView';
 import { SessionPanel } from './SessionPanel';
+import { TaskColumnSkeleton } from './TaskColumnSkeleton';
 import { TASKS_TABS, TasksFilters } from './TasksPageHeader';
 import { UnreadDot } from './parts';
 import { focusReply, TaskPanel, TASK_TITLE_ID } from './TaskPanel';
@@ -58,6 +60,7 @@ const readKey = (session: AllSession) => `${session.id}@${answerTime(session)}`;
 
 export function TaskBoard() {
   const { data: board, error, refetch } = useTaskBoard();
+  const client = useQueryClient();
   const { sessions } = useAllSessions(true);
   const spaces = useSpaces();
   const desks = useDesks();
@@ -390,10 +393,16 @@ export function TaskBoard() {
     }, new Date(Date.now() + UNREAD_UNDO_MS).toISOString());
   }, [unreadSessions, say]);
 
+  // The first load: the task column's skeleton, which says so when it takes long; its Try again drops the hanging
+  // request, as a refetch alone joins it. An error says what went wrong.
   if (!board) {
-    return (
+    return error ? (
       <div className="flex flex-1 items-center justify-center bg-background p-6 text-body text-muted-foreground">
-        {error ? <span>{(error as Error).message} <button type="button" className={BUTTON} onClick={() => void refetch()}>Try again</button></span> : 'Loading the tasks…'}
+        <span>{(error as Error).message} <button type="button" className={BUTTON} onClick={() => void refetch()}>Try again</button></span>
+      </div>
+    ) : (
+      <div className="flex min-h-0 flex-1 bg-card">
+        <div className="flex min-h-0 w-full flex-col lg:max-w-task-pane lg:border-r lg:border-border"><TaskColumnSkeleton onRetry={() => void client.cancelQueries({ queryKey: BOARD_KEY }).then(() => refetch())} /></div>
       </div>
     );
   }
@@ -519,9 +528,10 @@ export function TaskBoard() {
       openSessionId={panel ? (open?.sessionId ?? null) : null}
       seen={seen}
       unread={unread}
-      running={{ rows: working, open: page.folds.working, current: panel ? currentWorking : null, onToggle: () => setFold('working', !page.folds.working), onOpen: openWorking }}
-      next={{ tasks: upcoming, open: page.folds.next, current: panel && !currentWorking ? (task?.id ?? null) : null, onToggle: () => setFold('next', !page.folds.next), onOpen: (t) => openTask(t) }}
+      running={{ rows: working, current: panel ? currentWorking : null, onOpen: openWorking }}
+      next={{ tasks: upcoming, current: panel && !currentWorking ? (task?.id ?? null) : null, onOpen: (t) => openTask(t) }}
       onOpen={(item) => openItem(item)}
+      onAllSchedules={() => setTaskView('routines')}
     />
   );
   // The Inbox is the window list · task · chat, flat like the Tasks window; × leaves the middle empty. On a phone the

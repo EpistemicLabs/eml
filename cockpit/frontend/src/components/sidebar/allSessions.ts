@@ -1,6 +1,7 @@
 // What a session's row says about it: its state, its mark, the words for what it waits on.
 // Pure, so the rules are tested without a browser.
 import { count } from '@/lib/count';
+import { agentLetter as letterOf } from '@/shared/view/ui/AgentTile';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
 import type { TurnInfo, TurnState, WorkflowWait } from '@/stores/useTurnStateStore';
 import type { ProjectSession } from '@/types/app';
@@ -26,7 +27,7 @@ export const MARK_WORD: Record<SessionMark, string> = {
 /** Who a session of this space is, for a row or its letter: the agent's name (host sessionAgentName); without an agent bound the row falls back to the space. */
 export const agentLabel = (space: SpaceInfo): string => space.agentName ?? space.name;
 
-export const agentLetter = (space: SpaceInfo): string => agentLabel(space).charAt(0).toUpperCase();
+export const agentLetter = (space: SpaceInfo): string => letterOf(agentLabel(space));
 
 /**
  * The turn state to show. The host keeps a session's last state after its
