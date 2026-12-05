@@ -4,6 +4,8 @@
 // call goes through the host's /api/account routes.
 import { useCallback, useEffect, useState } from 'react';
 
+import { postToHost } from '@/lib/host-error';
+
 export type AccountBrain = { brain: string; created_at: string; members: number };
 
 /** `locked`: the cockpit runs only after an EML account login is confirmed (the host's account gate). */
@@ -22,18 +24,6 @@ export type AccountStatus =
     };
 
 export type SignInStep = 'email' | 'code';
-
-type HostError = { error?: { code?: string; message?: string } };
-
-async function hostError(res: Response): Promise<string> {
-  try {
-    const body = (await res.json()) as HostError;
-    if (body.error?.message) return body.error.message;
-  } catch {
-    /* no JSON body */
-  }
-  return `The cockpit answered ${res.status}.`;
-}
 
 export function useAccount() {
   const [status, setStatus] = useState<AccountStatus | null>(null);
@@ -58,23 +48,11 @@ export function useAccount() {
   const post = useCallback(async (path: string, body?: unknown): Promise<Response | null> => {
     setBusy(true);
     setError(null);
-    try {
-      const res = await fetch(path, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body ?? {}),
-      });
-      if (!res.ok) {
-        setError(await hostError(res));
-        return null;
-      }
-      return res;
-    } catch {
-      setError('The cockpit could not be reached.');
-      return null;
-    } finally {
-      setBusy(false);
-    }
+    const posted = await postToHost(path, body);
+    setBusy(false);
+    if (posted.ok) return posted.res;
+    setError(posted.message);
+    return null;
   }, []);
 
   /** Asks the service to mail a code; the answer is the same whether the email is known or not. */

@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 
 import { brainGet, brainPost, ApiError } from '@/lib/api';
+import { postToHost } from '@/lib/host-error';
 import { followUpTitle } from '@/lib/queries';
 import { newOpId, startTaskSession, type Board, type StartOutcome } from '@/lib/task-board';
 import type { LikePromptDismissal } from '@/components/settings/types/types';
@@ -39,14 +40,8 @@ export function useReferral() {
 export type Sent = { ok: true } | { ok: false; message: string };
 
 async function postAccount(path: string, body: unknown): Promise<Sent> {
-  try {
-    const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (res.ok) return { ok: true };
-    const data = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-    return { ok: false, message: data.error?.message ?? `The cockpit answered ${res.status}.` };
-  } catch {
-    return { ok: false, message: 'The cockpit could not be reached.' };
-  }
+  const posted = await postToHost(path, body);
+  return posted.ok ? { ok: true } : posted;
 }
 
 /** Mails the invite link; `opId` makes Send again after a lost answer the same send. */
