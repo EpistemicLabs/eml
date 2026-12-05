@@ -10,7 +10,7 @@ const BAR = 'rounded-sm bg-(--color-v2-band)';
 
 export function TaskColumnSkeleton({ onRetry }: { onRetry: () => void }) {
   const [attempt, setAttempt] = useState(0);
-  const slow = useSlow(true, attempt);
+  const slow = useSlow(attempt);
   return (
     <section aria-label="Loading the task" aria-busy className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pl-4 pr-2">
