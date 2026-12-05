@@ -38,7 +38,8 @@ export function modeAction(task: BoardTask, agents: string[], sessionId: string 
 /**
  * `withAgent` (a desk pane, whose title is the task): who works on it goes before the chip, and the pane's width decides
  * how much shows (mockup ChatHeaderDesk): wide "✦ Atlas  with you ⌄", medium "✦ with you ⌄", narrow "✦ ⌄". The task
- * window names the agent itself and shows the chip alone.
+ * window names the agent itself (its tile and name) and shows the chip alone, in the faint grey and saying what the
+ * partner is: "agent · works alone ⌄" (Inbox proposal, 5 Dec).
  */
 export function ModeChip({ taskId, sessionId, withAgent = false }: { taskId: string | null | undefined; sessionId: string | null; withAgent?: boolean }) {
   const { data: board, refetch } = useTaskBoard();
@@ -66,11 +67,13 @@ export function ModeChip({ taskId, sessionId, withAgent = false }: { taskId: str
   const chip = (
     <>
       {withAgent && <Sparkle aria-hidden className="size-3 shrink-0 @xl/pane:hidden" />}
-      <span className={cn(withAgent && 'hidden @sm/pane:inline')}>{mode}</span>
+      <span className={cn(withAgent && 'hidden @sm/pane:inline')}>{withAgent ? mode : `agent · ${mode}`}</span>
       {items.length > 0 && <ChevronDown aria-hidden className="size-3 shrink-0" />}
     </>
   );
-  const CHIP = 'inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-muted px-2 text-caption font-medium';
+  // A desk pane's chip is a grey pill; the task window's is a quiet line of the header, with the menu's hover ground.
+  const CHIP = withAgent ? 'inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-muted px-2 text-caption font-medium'
+    : 'inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-ui text-(--color-v2-faint)';
   return (
     <>
       <span className="flex min-w-0 items-center gap-2">
@@ -85,7 +88,7 @@ export function ModeChip({ taskId, sessionId, withAgent = false }: { taskId: str
             {chip}
           </Menu>
         ) : (
-          <span title={`${partner} · ${mode}`} className={cn(CHIP, 'min-h-(--target-min) text-muted-foreground')}>{chip}</span>
+          <span title={`${partner} · ${mode}`} className={cn(CHIP, 'min-h-(--target-min)', withAgent && 'text-muted-foreground')}>{chip}</span>
         )}
       </span>
       {/* Only while it has something to say: the task window has its own message line already. */}
