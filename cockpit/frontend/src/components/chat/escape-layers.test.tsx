@@ -99,6 +99,28 @@ describe('Esc in a task panel chat', () => {
     window.getSelection()!.removeAllRanges();
   });
 
+  it('while the agent waits on open questions, Esc in the empty box goes to them and leaves the panel open', () => {
+    const onClose = vi.fn();
+    const toQuestions = vi.fn(() => true);
+    function Waiting() {
+      const [open, setOpen] = useState(true);
+      return (
+        <Sheet open={open} onClose={() => { onClose(); setOpen(false); }} labelledBy="waiting-title">
+          <h2 id="waiting-title">Task</h2>
+          <Composer
+            sessionId="s-waiting" running={false} status={null} chat={EMPTY_CHAT} session={null}
+            onUse={() => {}} onSend={() => true} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true}
+            waiting={{ messageId: 'a1', questions: [{ n: 1, text: 'Should I tag the release today?' }] }} onToQuestions={toQuestions}
+          />
+        </Sheet>
+      );
+    }
+    render(<Waiting />);
+    fireEvent.keyDown(input(), { key: 'Escape' });
+    expect([toQuestions.mock.calls.length, onClose.mock.calls.length]).toEqual([1, 0]);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
   it('closes the panel at once when nothing runs', () => {
     const onClose = vi.fn();
     function Idle() {

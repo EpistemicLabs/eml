@@ -6,7 +6,7 @@ import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { FOCUS, buttonVariants } from '@/shared/view/ui';
 
-import { ANSWER_ICON, ANSWER_WORD } from './ReplyBlocks';
+import { ANSWER_ICON, ANSWER_WORD, KEY_HINT } from './ReplyBlocks';
 import { dispatchReply, trayHead, type ReplyItem } from './reply-draft';
 import { TARGET } from './tool-icons';
 
@@ -14,13 +14,16 @@ import { TARGET } from './tool-icons';
 const passageOf = (item: ReplyItem): string => (item.question === null ? item.quote : `${item.question} · ${item.quote}`);
 
 export function ReplyTray({
-  sessionId, items, open, folded, onJump, onEmptied,
+  sessionId, items, open, hint = null, hintId, folded, onJump, onEmptied,
 }: {
   sessionId: string;
   /** The collected items, in the conversation's order. */
   items: ReplyItem[];
   /** How many of the waiting message's questions have no answer yet. */
   open: number;
+  /** The keys that go to the open questions, said after their count. */
+  hint?: string | null;
+  hintId?: string;
   folded: boolean;
   onJump: (item: ReplyItem) => void;
   /** The last item was removed with its ×: the focus has nowhere left in the tray. */
@@ -48,6 +51,7 @@ export function ReplyTray({
         {/* The dot is a part of its own, so the row's gap stands on either side of it. */}
         {head.open && head.count && <span aria-hidden="true">·</span>}
         {head.open && <span className="text-you-ink">{head.open}</span>}
+        {hint && <span id={hintId} className={cn('min-w-0 truncate', KEY_HINT)}>{hint}</span>}
         <button
           type="button"
           aria-expanded={!folded}

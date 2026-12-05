@@ -391,3 +391,94 @@ describe('replyChange', () => {
     expect(replyChange([yes], [yes])).toBeNull();
   });
 });
+
+describe('from the message box to the questions', () => {
+  const HINT = 'Ctrl+↑ or Esc to answer the questions';
+  const box = () => screen.getByRole('textbox', { name: /message/i }) as HTMLTextAreaElement;
+  /** Presses a key in the message box; true when the box let the key do its native thing. */
+  const press = (init: Parameters<typeof fireEvent.keyDown>[1]) => fireEvent.keyDown(box(), init);
+  // jsdom lays nothing out and has no scrollIntoView.
+  const scrolled = vi.fn();
+  beforeEach(() => { scrolled.mockClear(); Element.prototype.scrollIntoView = scrolled; });
+  afterEach(() => { delete (Element.prototype as Partial<Element>).scrollIntoView; });
+
+  it('Ctrl+↑ focuses the first open question whatever the box holds, and scrolls it into view without motion when asked', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)', addEventListener() {}, removeEventListener() {} }));
+    await openPane(turn('idle'));
+    answer(1, 'Yes');
+    box().focus();
+    fireEvent.change(box(), { target: { value: 'Half a thought' } });
+    expect(press({ key: 'ArrowUp', ctrlKey: true })).toBe(false);
+    expect(document.activeElement).toBe(question(2));
+    expect(scrolled).toHaveBeenCalledWith({ block: 'nearest', behavior: 'auto' });
+    expect(box().value).toBe('Half a thought');
+  });
+
+  it('leaves ⌘↑ to the box on a keyboard whose modifier is Ctrl', async () => {
+    await openPane(turn('idle'));
+    box().focus();
+    fireEvent.change(box(), { target: { value: 'Half a thought' } });
+    expect(press({ key: 'ArrowUp', metaKey: true })).toBe(true);
+    expect(document.activeElement).toBe(box());
+  });
+
+  it('with no question open, Ctrl+↑ and Esc do nothing of their own', async () => {
+    await openPane(turn('idle'));
+    for (const n of [1, 2, 3]) answer(n, 'Yes');
+    box().focus();
+    expect(press({ key: 'ArrowUp', ctrlKey: true })).toBe(true);
+    expect(press({ key: 'Escape' })).toBe(true);
+    expect(document.activeElement).toBe(box());
+  });
+
+  it('Esc in an empty box while the agent waits focuses the first open question; with text in the box it does not', async () => {
+    await openPane(turn('idle'));
+    box().focus();
+    fireEvent.change(box(), { target: { value: 'Not yet' } });
+    expect(press({ key: 'Escape' })).toBe(true);
+    expect(document.activeElement).toBe(box());
+
+    fireEvent.change(box(), { target: { value: '' } });
+    expect(press({ key: 'Escape' })).toBe(false);
+    expect(document.activeElement).toBe(question(1));
+  });
+
+  it('Esc while the agent runs still stops it and leaves the focus in the box', async () => {
+    const socket = await openPane(turn('working'));
+    box().focus();
+    press({ key: 'Escape' });
+    expect(socket.sent.filter((frame) => frame.type === 'interrupt')).toHaveLength(1);
+    expect(document.activeElement).toBe(box());
+  });
+
+  it('Esc with the / menu open closes the menu only', async () => {
+    await openPane(turn('idle'));
+    box().focus();
+    fireEvent.change(box(), { target: { value: '/' } });
+    expect(screen.getByRole('listbox', { name: 'Commands' })).toBeTruthy();
+    press({ key: 'Escape' });
+    expect(screen.queryByRole('listbox', { name: 'Commands' })).toBeNull();
+    expect(document.activeElement).toBe(box());
+  });
+
+  it('names both keys while a question is open: under the box, in the reply\'s head once it shows, gone when none is open', async () => {
+    await openPane(turn('idle'));
+    expect(screen.getAllByText(HINT)).toHaveLength(1);
+    expect(box().getAttribute('aria-describedby')).toBe(screen.getByText(HINT).id);
+
+    answer(1, 'Yes');
+    const head = screen.getByText('2 questions open').parentElement!;
+    expect(within(head).getByText(HINT)).toBeTruthy();
+    expect(screen.getAllByText(HINT)).toHaveLength(1);
+
+    answer(2, 'No');
+    answer(3, 'You decide');
+    expect(screen.queryByText(HINT)).toBeNull();
+    expect(box().hasAttribute('aria-describedby')).toBe(false);
+  });
+
+  it('never moves the focus to a question on its own', async () => {
+    await openPane(turn('idle'));
+    expect(document.activeElement?.closest('[data-reply-open]') ?? null).toBeNull();
+  });
+});
