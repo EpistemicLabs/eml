@@ -944,8 +944,7 @@ export function ChatPane({
         root={rootRef}
         onSend={(text) => onSend(text, [])}
         hidden={!!splitFrom || !!sortOpen || searching || serversOpen}
-        canComment={canCollect}
-        onComment={commentOnSelection}
+        onComment={canCollect ? commentOnSelection : undefined}
       />
       {compact && <div aria-hidden="true" className="glass-edge-bottom pointer-events-none absolute inset-x-0 bottom-0 z-(--z-chat-fade)" style={{ height: 'calc(var(--composer-offset) + var(--spacing) * 4)' }} />}
       <div

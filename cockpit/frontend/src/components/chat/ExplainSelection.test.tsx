@@ -6,18 +6,17 @@ import { useRef } from 'react';
 
 import { ExplainSelection, TOUCH_SETTLE_MS } from './ExplainSelection';
 
-function Pane({ onSend, hidden = false, onComment, canComment }: {
+function Pane({ onSend, hidden = false, onComment }: {
   onSend: (text: string) => boolean;
   hidden?: boolean;
-  onComment?: (text: string) => void;
-  canComment?: boolean;
+  onComment?: () => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   return (
     <div ref={root}>
       <div role="log"><p>The runner starts a step once its dependencies close.</p></div>
       <textarea aria-label="Message" defaultValue="a draft" />
-      <ExplainSelection root={root} onSend={onSend} hidden={hidden} onComment={onComment} canComment={canComment} />
+      <ExplainSelection root={root} onSend={onSend} hidden={hidden} onComment={onComment} />
     </div>
   );
 }
@@ -163,7 +162,7 @@ describe('Comment on a selection', () => {
   };
 
   it('shows Comment before Explain this when comments can be collected', async () => {
-    render(<Pane onSend={() => true} onComment={() => {}} canComment />);
+    render(<Pane onSend={() => true} onComment={() => {}} />);
     await selectRunner();
     const names = Array.from(popover()!.querySelectorAll('button')).map((element) => element.textContent);
     expect(names).toEqual(['Comment', 'Explain this']);
@@ -173,11 +172,11 @@ describe('Comment on a selection', () => {
     let selectedDuringCall = '';
     const onComment = vi.fn(() => { selectedDuringCall = window.getSelection()!.toString(); });
     const onSend = vi.fn(() => true);
-    render(<Pane onSend={onSend} onComment={onComment} canComment />);
+    render(<Pane onSend={onSend} onComment={onComment} />);
     await selectRunner();
 
     fireEvent.click(commentButton()!);
-    expect(onComment).toHaveBeenCalledWith('runner');
+    expect(onComment).toHaveBeenCalledTimes(1);
     expect(selectedDuringCall).toBe('runner');
     expect(onSend).not.toHaveBeenCalled();
     expect(popover()).toBeNull();
@@ -185,21 +184,21 @@ describe('Comment on a selection', () => {
   });
 
   it('keeps the selection when Comment is pressed', async () => {
-    render(<Pane onSend={() => true} onComment={() => {}} canComment />);
+    render(<Pane onSend={() => true} onComment={() => {}} />);
     await selectRunner();
     expect(fireEvent.pointerDown(commentButton()!)).toBe(false);
     expect(fireEvent.mouseDown(commentButton()!)).toBe(false);
   });
 
   it('shows only Explain this when comments cannot be collected', async () => {
-    render(<Pane onSend={() => true} onComment={() => {}} canComment={false} />);
+    render(<Pane onSend={() => true} />);
     await selectRunner();
     expect(commentButton()).toBeNull();
     expect(button()).not.toBeNull();
   });
 
   it('hides both buttons on Esc', async () => {
-    render(<Pane onSend={() => true} onComment={() => {}} canComment />);
+    render(<Pane onSend={() => true} onComment={() => {}} />);
     await selectRunner();
     expect(fireEvent.keyDown(document, { key: 'Escape' })).toBe(false);
     expect(commentButton()).toBeNull();
@@ -209,7 +208,7 @@ describe('Comment on a selection', () => {
   it('places the popover below the selection on touch', () => {
     vi.useFakeTimers();
     pointer(true);
-    render(<Pane onSend={() => true} onComment={() => {}} canComment />);
+    render(<Pane onSend={() => true} onComment={() => {}} />);
     select(screen.getByText(/runner starts/).firstChild!, 4, 10);
     act(() => { document.dispatchEvent(new Event('selectionchange')); vi.advanceTimersByTime(TOUCH_SETTLE_MS); });
     expect(commentButton()).not.toBeNull();

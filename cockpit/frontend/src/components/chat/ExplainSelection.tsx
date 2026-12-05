@@ -24,15 +24,16 @@ function readSelection(root: RefObject<HTMLElement | null>, below: boolean): Sho
   return { text, first: rects[0], last: rects[rects.length - 1], below };
 }
 
-export function ExplainSelection({ root, onSend, hidden, onComment, canComment = false }: {
+export function ExplainSelection({ root, onSend, hidden, onComment }: {
   root: RefObject<HTMLElement | null>;
   onSend: (text: string) => boolean;
   /** A dialog of the pane is open. */
   hidden: boolean;
-  /** Starts a comment on the selected text; called while the selection is still in place, so it can be anchored. */
-  onComment?: (text: string) => void;
-  /** Comments can be collected for a reply now; without it only "Explain this" shows. */
-  canComment?: boolean;
+  /**
+   * Starts a comment on the selected text; called while the selection is still in place, so it can be anchored.
+   * Without it comments cannot be collected now, and only "Explain this" shows.
+   */
+  onComment?: () => void;
 }) {
   const [shown, setShown] = useState<Shown | null>(null);
   const groupRef = useRef<HTMLDivElement>(null);
@@ -114,12 +115,12 @@ export function ExplainSelection({ root, onSend, hidden, onComment, canComment =
       onMouseDown={(event) => event.preventDefault()}
       className="absolute z-(--z-popover) flex gap-1 rounded-xl bg-card p-1 shadow-raised"
     >
-      {canComment && onComment && (
+      {onComment && (
         <button
           type="button"
           aria-label="Comment on the selected text"
           onClick={() => {
-            onComment(shown.text);
+            onComment();
             done();
           }}
           className={button}
