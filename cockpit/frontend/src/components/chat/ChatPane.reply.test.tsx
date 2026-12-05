@@ -261,6 +261,11 @@ describe('a reply, more closely', () => {
     fireEvent.change(box, { target: { value: 'Only the frontend.' } });
     fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
     expect(screen.queryByRole('textbox', { name: 'Your comment' })).toBeNull();
+    // Listed under the message, to open again by keyboard too.
+    expect(within(own).getByText('Only the frontend.')).toBeTruthy();
+    fireEvent.click(within(own).getByRole('button', { name: 'Edit' }));
+    expect((within(own).getByRole('textbox', { name: 'Your comment' }) as HTMLTextAreaElement).value).toBe('Only the frontend.');
+    fireEvent.keyDown(within(own).getByRole('textbox', { name: 'Your comment' }), { key: 'Escape' });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(String(socket.sends()[0].text)).toContain('Comment 1:\n   > the release\n   Only the frontend.');
   });

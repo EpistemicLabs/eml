@@ -166,8 +166,11 @@ function QuestionActions({ onAnswer }: { onAnswer: (kind: AnswerKind) => void })
   );
 }
 
-/** One collected answer under its block: icon and word, or the comment; Undo, or Edit and Remove for a comment. */
-function AnswerLine({ item, onEdit, onRemove }: { item: ReplyItem; onEdit: () => void; onRemove: () => void }) {
+/**
+ * One collected answer under its block: icon and word, or the comment; Undo, or Edit and Remove for a comment. A
+ * comment on a passage inside the block names its passage first.
+ */
+export function AnswerLine({ item, passage, onEdit, onRemove }: { item: ReplyItem; passage?: string; onEdit: () => void; onRemove: () => void }) {
   const Icon = ANSWER_ICON[item.kind];
   const comment = item.kind === 'comment';
   return (
@@ -176,6 +179,7 @@ function AnswerLine({ item, onEdit, onRemove }: { item: ReplyItem; onEdit: () =>
         <Icon aria-hidden className={ICON} />
         {!comment && ANSWER_WORD[item.kind as Exclude<AnswerKind, 'comment'>]}
       </span>
+      {passage && <span title={passage} className="max-w-full truncate">“{passage}”</span>}
       {comment && <span className="whitespace-pre-wrap break-words text-foreground">{item.text}</span>}
       {comment && <button type="button" onClick={onEdit} className={LINK}>Edit</button>}
       <button type="button" onClick={onRemove} className={LINK}>{comment ? 'Remove' : 'Undo'}</button>
@@ -263,8 +267,11 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
   const textId = useId();
   const key = blockKey(messageId, block);
   const answer = question === null ? null : draft.items.find((item) => item.messageId === messageId && item.question === question) ?? null;
-  // Comments on the whole block show under it; one on a passage inside shows as a mark on the passage (reply-locate).
-  const comments = draft.items.filter((item) => item.messageId === messageId && item.block === block && item.question === null && item.kind === 'comment' && item.quote === text);
+  // Every comment on the block shows under it, in the order of its passages, so each can be edited or removed by
+  // keyboard; one on a passage inside also marks the passage (reply-locate).
+  const comments = draft.items
+    .filter((item) => item.messageId === messageId && item.block === block && item.question === null && item.kind === 'comment')
+    .sort((a, b) => a.offset - b.offset);
   const editing = draft.editing?.messageId === messageId && draft.editing.block === block ? draft.editing : null;
   const passage: Passage = { messageId, block, offset: 0, quote: text, question };
 
@@ -325,7 +332,13 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
       {answer && !editsAnswer && <AnswerLine item={answer} onEdit={() => startEdit(passage, answer.id)} onRemove={() => remove(answer)} />}
       {open && !editing && <QuestionActions onAnswer={onAnswer} />}
       {comments.filter((item) => editing?.itemId !== item.id).map((item) => (
-        <AnswerLine key={item.id} item={item} onEdit={() => startEdit({ ...passage, question: null }, item.id)} onRemove={() => remove(item)} />
+        <AnswerLine
+          key={item.id}
+          item={item}
+          passage={item.quote === text ? undefined : item.quote}
+          onEdit={() => startEdit({ messageId, block, offset: item.offset, quote: item.quote, question: null }, item.id)}
+          onRemove={() => remove(item)}
+        />
       ))}
       {editing && <CommentEditor sessionId={sessionId} quote={editing.quote} text={editing.text} onDone={doneEditing} />}
     </>

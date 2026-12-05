@@ -36,7 +36,7 @@ import { SortDialog } from './SortDialog';
 import { ChatSearch } from './ChatSearch';
 import { ExplainSelection } from './ExplainSelection';
 import { explainMessage } from './explain-selection';
-import { ANSWER_WORD, CommentEditor, PART_ATTR, ReplyContext, ReplyMessageContext, replyComponents, type ReplyContextValue } from './ReplyBlocks';
+import { ANSWER_WORD, AnswerLine, CommentEditor, PART_ATTR, ReplyContext, ReplyMessageContext, replyComponents, type ReplyContextValue } from './ReplyBlocks';
 import { QUESTION_ATTR, rehypeReplyBlocks } from './reply-blocks';
 import { dispatchReply, openQuestions, useReplyDraft, type ReplyItem } from './reply-draft';
 import { parseReply, type OpenQuestion } from './reply-format';
@@ -396,14 +396,28 @@ function QuestionCard({ item, onAnswer }: { item: QuestionItem; onAnswer: (id: s
   );
 }
 
-/** The comment box under the user's own message, while a passage of it is being commented on. */
-function OwnMessageComment({ messageId }: { messageId: string }) {
+/** Under the user's own message: the comments on its passages, each with Edit and Remove, and the open comment box. */
+function OwnMessageComments({ messageId }: { messageId: string }) {
   const reply = useContext(ReplyContext);
-  const editing = reply?.draft.editing;
-  if (!reply?.canCollect || editing?.messageId !== messageId) return null;
+  if (!reply?.canCollect) return null;
+  const { sessionId, draft } = reply;
+  const editing = draft.editing?.messageId === messageId ? draft.editing : null;
+  const comments = draft.items
+    .filter((item) => item.messageId === messageId && item.kind === 'comment' && item.id !== editing?.itemId)
+    .sort((a, b) => a.offset - b.offset);
+  if (comments.length === 0 && !editing) return null;
   return (
-    <div className="w-full max-w-(--size-chat-bubble)">
-      <CommentEditor sessionId={reply.sessionId} quote={editing.quote} text={editing.text} onDone={() => reply.onAnswered?.()} />
+    <div className="flex w-full max-w-(--size-chat-bubble) flex-col gap-1.5">
+      {comments.map((item) => (
+        <AnswerLine
+          key={item.id}
+          item={item}
+          passage={item.quote}
+          onEdit={() => dispatchReply(sessionId, { type: 'startEdit', at: item, itemId: item.id })}
+          onRemove={() => { dispatchReply(sessionId, { type: 'remove', id: item.id }); reply.onAnswered?.(); }}
+        />
+      ))}
+      {editing && <CommentEditor sessionId={sessionId} quote={editing.quote} text={editing.text} onDone={() => reply.onAnswered?.()} />}
     </div>
   );
 }
@@ -597,7 +611,7 @@ const Messages = memo(function Messages({
                   </div>
                 )}
                 {item.text && <SentReply text={item.text} onJump={(passage) => onJumpBack(item.id, passage)} />}
-                <OwnMessageComment messageId={item.id} />
+                <OwnMessageComments messageId={item.id} />
                 {item.queued && <span className="text-muted-foreground">queued</span>}
                 <MessageActions onSplit={() => onSplit(item.id)} />
               </div>

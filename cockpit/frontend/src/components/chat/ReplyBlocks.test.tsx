@@ -272,11 +272,27 @@ describe('the margin of a paragraph', () => {
     fireEvent.click(screen.getByRole('button', { name: /Add comment/ }));
     expect(screen.getByText('Which build?')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Remove' })).toBeTruthy();
-    // A comment on a passage in the block shows as a grey mark, not under it.
+  });
+
+  it('lists a comment on a passage under its paragraph with the passage, to edit or remove by keyboard too', () => {
+    const sessionId = setup();
     act(() => dispatchReply(sessionId, { type: 'startEdit', at: { messageId: 'm1', block: 0, offset: 4, quote: 'build', question: null } }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Your comment' }), { target: { value: 'the nightly one' } });
     fireEvent.keyDown(screen.getByRole('textbox', { name: 'Your comment' }), { key: 'Enter', ctrlKey: true });
-    expect(screen.queryByText('the nightly one')).toBeNull();
+    const paragraph = screen.getByText('The build is green.').closest('p')!;
+    expect(within(paragraph).getByText('the nightly one')).toBeTruthy();
+    expect(within(paragraph).getByText('“build”')).toBeTruthy();
+
+    fireEvent.click(within(paragraph).getByRole('button', { name: 'Edit' }));
+    const box = screen.getByRole('textbox', { name: 'Your comment' }) as HTMLTextAreaElement;
+    expect(box.value).toBe('the nightly one');
+    expect(screen.getByText('On “build”')).toBeTruthy();
+    fireEvent.change(box, { target: { value: 'the weekly one' } });
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    expect(within(paragraph).getByText('the weekly one')).toBeTruthy();
+
+    fireEvent.click(within(paragraph).getByRole('button', { name: 'Remove' }));
+    expect(within(paragraph).queryByText('the weekly one')).toBeNull();
   });
 
   it('leaves out a paragraph that is only an image: it has no words to comment on', () => {
