@@ -8,7 +8,7 @@
 import { useState } from 'react';
 
 import { BUTTON, Dialog, DialogContent, DialogTitle, FOCUS, LABEL, LINK, PRIMARY, RadioCard, FIELD } from '@/shared/view/ui';
-import { agentName, dayTime, hasName, type BoardTask, type HandOverInput, type HandOverMode, snoozeTimes, taskName, when as whenText, TASK_GOAL_MAX, TASK_NAME_MAX, TASK_PROVIDERS } from '@/lib/task-board';
+import { agentName, hasName, type BoardTask, type HandOverInput, type HandOverMode, snoozeLabel, snoozeTimes, taskName, when as whenText, TASK_GOAL_MAX, TASK_NAME_MAX, TASK_PROVIDERS } from '@/lib/task-board';
 import { inputStamp, useTimeZone } from '@/lib/time-zone';
 import { cn } from '@/lib/utils';
 
@@ -148,7 +148,7 @@ export function HandOverDialog({ task, mode: initialMode, agents, own, desks, no
                   <div className="flex flex-col gap-1.5">
                     <span className={LABEL}>When</span>
                     <div className="flex flex-wrap gap-1.5">
-                      {([['tomorrow', dayTime(times.tomorrow)], ['monday', dayTime(times.monday)], ['pick', 'Pick a date…']] as Array<[When, string]>).map(([k, label]) => (
+                      {([['tomorrow', snoozeLabel('tomorrow', times.tomorrow)], ['monday', snoozeLabel('monday', times.monday)], ['pick', 'Pick a date…']] as Array<[When, string]>).map(([k, label]) => (
                         <button key={k} type="button" aria-pressed={when === k} onClick={() => setWhen(k)} className={PILL}>{label}</button>
                       ))}
                     </div>

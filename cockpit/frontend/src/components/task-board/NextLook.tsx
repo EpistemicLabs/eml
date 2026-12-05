@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
-import { type BoardTask, checkBackWho, dayTime, isDue, nextRunText, RECORD_KEY, repeats, type ScheduleAction, snoozeTimes, useTaskRecord, waitsForSession, when } from '@/lib/task-board';
+import { type BoardTask, checkBackWho, isDue, nextRunText, RECORD_KEY, repeats, type ScheduleAction, snoozeLabel, snoozeTimes, useTaskRecord, waitsForSession, when } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { LINK, Menu, type MenuItem } from '@/shared/view/ui';
 
@@ -43,8 +43,8 @@ export function NextLook({ task, viewer, now, onAct, onEndSchedule, canSet, mine
   const items: MenuItem[] = !mine ? [] : [
     ...(task.hasSchedule && !paused ? [{ label: 'Look now', disabled: task.working || task.needsOk, onSelect: () => void act({ kind: 'run_now' }) }] : []),
     ...(settable ? [
-      { label: dayTime(times.tomorrow), onSelect: () => to(times.tomorrow) },
-      { label: dayTime(times.monday), onSelect: () => to(times.monday) },
+      { label: snoozeLabel('tomorrow', times.tomorrow), onSelect: () => to(times.tomorrow) },
+      { label: snoozeLabel('monday', times.monday), onSelect: () => to(times.monday) },
       { label: 'Pick a date…', onSelect: () => setPicking(true) },
     ] : []),
     ...(wake ? [{ label: 'No more looks', onSelect: () => void act({ kind: 'remove_wake' }) }] : []),

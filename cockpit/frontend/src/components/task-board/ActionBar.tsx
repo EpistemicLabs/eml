@@ -2,7 +2,7 @@
 // one line that says what the main one does. What a task offers comes from panelBar (lib/task-board.ts).
 import { useRef, useState } from 'react';
 
-import { dayTime, type MainAction, type PanelBar, snoozeTimes } from '@/lib/task-board';
+import { type MainAction, type PanelBar, snoozeLabel, snoozeTimes } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { BUTTON, Menu, PRIMARY } from '@/shared/view/ui';
 
@@ -37,8 +37,8 @@ export function ActionBar({ bar, now, busy, onAct }: {
           {bar.gotIt && <button type="button" className={BUTTON} disabled={busy} onClick={() => void act({ kind: 'got_it' })}>Got it</button>}
           {bar.later && (
             <Menu label="Later" align="start" buttonRef={laterButton} className={cn(BUTTON, 'inline-flex size-auto')} items={[
-              { label: dayTime(times.tomorrow), disabled: busy, onSelect: () => later(times.tomorrow) },
-              { label: dayTime(times.monday), disabled: busy, onSelect: () => later(times.monday) },
+              { label: snoozeLabel('tomorrow', times.tomorrow), disabled: busy, onSelect: () => later(times.tomorrow) },
+              { label: snoozeLabel('monday', times.monday), disabled: busy, onSelect: () => later(times.monday) },
               { label: 'Pick a date…', disabled: busy, onSelect: () => setPicking(true) },
               ...(bar.noDate ? [{ label: 'No date', disabled: busy, onSelect: () => later('open') }] : []),
             ]}>Later ▾</Menu>

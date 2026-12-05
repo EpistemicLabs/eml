@@ -868,12 +868,19 @@ export function whenDay(iso: string | null | undefined, now: number, zone: strin
   return formatInZone(at, { day: 'numeric', month: 'short', ...(year(at) === year(now) ? {} : { year: 'numeric' }) }, zone);
 }
 
-/** A choice in a menu (decision ui-time-formats): the date and time, "4 Dec 09:00", never "Tomorrow" or a weekday. */
+/** The date and time of a choice in a menu (decision ui-time-formats): "4 Dec 09:00"; snoozeLabel() puts the day word before it. */
 export const dayTime = (iso: string, zone: string = userTimeZone(), now: number = Date.now()): string => {
   const at = Date.parse(iso);
   const year = (t: number) => formatInZone(t, { year: 'numeric' }, zone);
   return `${formatInZone(at, { day: 'numeric', month: 'short', ...(year(at) === year(now) ? {} : { year: 'numeric' }) }, zone)} ${clock(at, zone)}`;
 };
+
+/**
+ * A snooze choice in a menu (Later, Next look, Hand over): the day word, then the date and time, "Tomorrow · 6 Dec 09:00",
+ * "Monday · 8 Dec 09:00" (Lasse 2026-12-05, refining decision ui-time-formats rule 5). Only these menu choices carry a word.
+ */
+export const snoozeLabel = (which: 'tomorrow' | 'monday', iso: string, zone: string = userTimeZone(), now: number = Date.now()): string =>
+  `${which === 'tomorrow' ? 'Tomorrow' : 'Monday'} · ${dayTime(iso, zone, now)}`;
 
 /**
  * A due date (decision ui-time-formats): always with the word, "due 4 Dec" ("due 4 Jan 2027" in another year), never
