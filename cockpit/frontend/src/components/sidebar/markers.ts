@@ -1,5 +1,5 @@
 // One marker per sidebar row (decision sidebar-one-marker-per-row), the most important wins:
-// red "!" (a session stopped with an error) > orange (it asks you; on a nav row the count) >
+// red "!" (a session stopped with an error) > green (it asks you; on a nav row the count) >
 // pulsing dot (an agent is working) > grey dot (finished or new, nothing to do). Pure, so the
 // order is tested without a browser.
 
@@ -27,7 +27,7 @@ export interface SessionSignal {
 
 /**
  * A session's marker. "!" as in today's sidebar: a failed session while it is still to look at
- * (asking or finished unseen); once looked at it reads by its turn like any other. Orange while it
+ * (asking or finished unseen); once looked at it reads by its turn like any other. Green while it
  * waits for you: its turn is waiting, or it ended with a question (decision
  * sidebar-one-marker-per-row), until it works again.
  */
@@ -52,7 +52,7 @@ export function strongest(markers: Marker[]): Marker {
 }
 
 /**
- * A nav row's marker: an orange count of what asks you; without one, a grey dot for something
+ * A nav row's marker: a green count of what asks you; without one, a grey dot for something
  * new (the Inbox's unread answers).
  */
 export function navMarker(count: number, hasNew = false): Marker {

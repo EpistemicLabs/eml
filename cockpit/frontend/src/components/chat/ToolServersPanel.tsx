@@ -46,7 +46,7 @@ function statusOf(server: ToolServer): { label: string; icon: ReactNode } {
     case 'pending':
       return { label: 'Connecting', icon: <Loader2 className={cn(size, 'animate-spin text-muted-foreground')} /> };
     case 'needs-auth':
-      return { label: 'Needs sign-in', icon: <AlertTriangle className={cn(size, 'text-you-ink')} /> };
+      return { label: 'Needs sign-in', icon: <AlertTriangle className={cn(size, 'text-warn-ink')} /> };
     case 'failed':
       return { label: 'Failed', icon: <AlertTriangle className={cn(size, 'text-stopped-ink')} /> };
     case 'disabled':

@@ -278,7 +278,7 @@ describe('the Tasks page', () => {
     expect(resolveFilter(filter({ spaceId: 'main' }), spaces).spaceId).toBe('main');
   });
 
-  it('says what a task waits on: your OK, your move by kind, or someone else; orange only when it is yours', () => {
+  it('says what a task waits on: your OK, your move by kind, or someone else; green only when it is yours', () => {
     const wait = (w: BoardTask['waitingOn'], patch: Partial<BoardTask> = {}) => cardWaiting(task({ group: 'asked', waitingOn: w, ...patch }), 'lara');
     expect(wait({ who: 'lara', kind: 'go' })).toEqual({ text: 'Your OK', you: true });
     expect(wait({ who: 'lara', kind: 'question' })).toEqual({ text: 'Question', you: true });

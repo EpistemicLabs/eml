@@ -7,7 +7,8 @@ import type { Board, BoardTask, InboxItem } from '@/lib/task-board';
 import { setTimeZoneForTest } from '@/lib/time-zone';
 import { resetTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 
-import { askLine, firstOpenable, InboxView, inboxRows, isCurrent, kindOf, needOf, type NextRunsProps, type RunningProps, seenKey, type UnreadProps } from './InboxView';
+import { askLine, kindOf, needOf } from './InboxRow';
+import { firstOpenable, InboxView, inboxRows, isCurrent, type NextRunsProps, type RunningProps, seenKey, type UnreadProps } from './InboxView';
 
 const NOW = Date.parse('2026-11-19T10:35:00Z'); // Thu 19 Nov 2026, 10:35 UTC
 const at = (day: number, hour: number, minute = 0) => new Date(Date.UTC(2026, 10, day, hour, minute)).toISOString();
@@ -25,8 +26,8 @@ const board = (items: InboxItem[], tasks: BoardTask[] = [task()]): Board => ({
   tasks, inbox: items, snoozed: [], events: [], counts: { needsYou: items.length, inbox: items.length },
 });
 const noUnread: UnreadProps = { sessions: [], open: false, onToggle: () => {}, onOpen: () => {}, onMarkAllRead: () => {} };
-const noRunning: RunningProps = { rows: [], open: true, current: null, onToggle: () => {}, onOpen: () => {} };
-const noNext: NextRunsProps = { tasks: [], open: true, current: null, onToggle: () => {}, onOpen: () => {} };
+const noRunning: RunningProps = { rows: [], current: null, onOpen: () => {} };
+const noNext: NextRunsProps = { tasks: [], current: null, onOpen: () => {} };
 
 function show(b: Board, patch: Partial<Parameters<typeof InboxView>[0]> = {}) {
   const onOpen = vi.fn<(i: InboxItem) => void>();
@@ -99,10 +100,10 @@ describe('the list column', () => {
     expect(r.getAttribute('data-ask')).toBe('s1');
     const [sign, name, time, line] = Array.from(r.children);
     const { glyph, tone } = kindOf(item({ kind }));
-    // The sign: a 20px square over both lines; ? and ! on their tint, ✓ and → in ink on white with a hairline.
+    // The sign: a 20px square over both lines; ? and ! on their tint, ✓ and → in ink on the card with a strong hairline.
     expect(sign.textContent).toBe(glyph);
     expect(sign.className).toMatch(/row-span-2 .*size-5 .*self-start rounded-md text-caption font-semibold/);
-    expect(sign.className).toContain({ you: 'bg-(--color-v2-you-tint) text-you-ink', neutral: 'border border-border bg-card text-foreground', stopped: 'bg-(--color-v2-stopped-tint) text-stopped-ink' }[tone]);
+    expect(sign.className).toContain({ you: 'bg-(--color-v2-you-tint) text-you-ink', neutral: 'border border-border-strong bg-card text-foreground', stopped: 'bg-(--color-v2-stopped-tint) text-stopped-ink' }[tone]);
     expect(name.textContent).toBe('Acme offer');
     expect(name.className).toMatch(/col-start-2 row-start-1 line-clamp-2 .*text-body .*font-medium .*text-foreground/);
     // The time's own column over both lines: neither the title nor the line under it runs under it.
@@ -183,14 +184,27 @@ describe('the list column', () => {
     errors.mockRestore();
   });
 
-  it('says Nothing needs you when empty, with the unread answers counted', () => {
+  it('says Nothing waits for you when empty, with the unread answers counted', () => {
     show(board([]));
-    expect(screen.getByText('Nothing needs you')).toBeTruthy();
-    expect(screen.getByText('New questions and results land here.')).toBeTruthy();
+    expect(screen.getByText('Nothing waits for you')).toBeTruthy();
+    expect(screen.getByText('New questions, reviews and stopped agents show up here. Below: what runs now and what runs next.')).toBeTruthy();
+    expect(screen.queryByText(/answered since you last looked/)).toBeNull();
     cleanup();
     const session = { id: 's9', name: 'Morning digest', spaceId: 'main' } as unknown as AllSession;
     show(board([]), { unread: { ...noUnread, sessions: [session] } });
     expect(screen.getByText('1 session answered since you last looked.')).toBeTruthy();
+  });
+
+  it('pins Unread answers under the list, out of its scroll, above Running, headed by a band', () => {
+    const session = { id: 's9', name: 'Morning digest', spaceId: 'main' } as unknown as AllSession;
+    show(board([item()]), { unread: { ...noUnread, sessions: [session] } });
+    const list = screen.getByRole('navigation', { name: 'Inbox list' });
+    const fold = within(list).getByRole('region', { name: 'Unread answers' });
+    expect(fold.parentElement).toBe(list);
+    expect(fold.compareDocumentPosition(within(list).getByRole('complementary', { name: 'Running' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const band = within(fold).getByRole('button', { name: /^Unread answers/ });
+    expect(band.className).toContain('h-(--size-v2-band)');
+    expect(band.className).toContain('bg-(--color-v2-band)');
   });
 
   it('pins Running under the list', () => {
@@ -199,18 +213,21 @@ describe('the list column', () => {
     expect(within(list).getByRole('complementary', { name: 'Running' })).toBeTruthy();
   });
 
-  it('pins Next runs under Running: the three soonest as rows, all of them counted, and hides on Hide', () => {
+  it('pins Next runs under Running: the three soonest as one-line rows, no count, and All schedules when the page gives it', () => {
     const runs = ['a', 'b', 'c', 'd'].map((id, i) => task({ id, title: `run-${id}`, nextRunAt: at(21 + i, 8), hasSchedule: true, schedule: { crons: ['0 8 * * *'] } }));
-    const onToggle = vi.fn(), onOpenTask = vi.fn();
-    show(board([item()]), { next: { tasks: runs, open: true, current: 'b', onToggle, onOpen: onOpenTask } });
+    const onOpenTask = vi.fn(), onAllSchedules = vi.fn();
+    show(board([item()]), { next: { ...noNext, tasks: runs, current: 'b', onOpen: onOpenTask }, onAllSchedules });
     const fold = screen.getByRole('complementary', { name: 'Next runs' });
-    expect(within(fold).getByRole('heading', { name: 'Next runs' }).nextElementSibling?.textContent).toBe('4');
+    expect(screen.getByRole('complementary', { name: 'Running' }).compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(fold).getByRole('heading', { name: 'Next runs' }).nextElementSibling?.textContent).toBe('');
     expect(within(fold).getAllByRole('button').filter((b) => b.textContent?.includes('Run ')).length).toBe(3);
     expect(within(fold).queryByText('Run d')).toBeNull();
+    expect(within(fold).getByText('21 Nov 08:00 · Nova')).toBeTruthy();
     expect(within(fold).getByText('Run b').closest('button')!.getAttribute('aria-current')).toBe('true');
     fireEvent.click(within(fold).getByText('Run a'));
     expect(onOpenTask).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }));
-    fireEvent.click(within(fold).getByRole('button', { name: 'Hide next runs' }));
-    expect(onToggle).toHaveBeenCalled();
+    expect(within(fold).queryByRole('button', { name: /Hide|Show/ })).toBeNull();
+    fireEvent.click(within(fold).getByRole('button', { name: 'All schedules' }));
+    expect(onAllSchedules).toHaveBeenCalled();
   });
 });

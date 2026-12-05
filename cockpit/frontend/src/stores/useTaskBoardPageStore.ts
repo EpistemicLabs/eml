@@ -10,13 +10,13 @@ import type { TaskView } from './useTaskViewStore';
 /** `ask`: the Inbox row it was opened from (its wait's id), so the panel reads that ask among several. */
 export type OpenItem = { taskId: string; sessionId?: string; ask?: string } | { taskId?: undefined; sessionId: string; ask?: undefined };
 
-export type FoldName = 'unread' | 'working' | 'next' | 'backlog';
+export type FoldName = 'unread' | 'backlog';
 
 export interface TaskBoardPage {
   /** The open item and the view it was opened in: it shows again only there. */
   open: { item: OpenItem; view: TaskView } | null;
   /** null for Unread: nobody picked, so it follows the Inbox (open only when it is empty). */
-  folds: { unread: boolean | null; working: boolean; next: boolean; backlog: boolean };
+  folds: { unread: boolean | null; backlog: boolean };
   /**
    * The last pick of the Inbox (useTaskViewStore's picks) the board answered by opening its newest item. Kept here so
    * that coming back from a desk is no pick and keeps what was open; a reload starts at null, so it opens again.
@@ -26,7 +26,7 @@ export interface TaskBoardPage {
   done: boolean;
 }
 
-const INITIAL: TaskBoardPage = { open: null, folds: { unread: null, working: true, next: true, backlog: false }, inboxPick: null, done: false };
+const INITIAL: TaskBoardPage = { open: null, folds: { unread: null, backlog: false }, inboxPick: null, done: false };
 
 let state: TaskBoardPage = INITIAL;
 const listeners = new Set<() => void>();

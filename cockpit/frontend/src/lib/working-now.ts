@@ -5,6 +5,7 @@ import { sessionDisplayName } from '@/components/sidebar/utils';
 import { projectNameOf } from '@/lib/open-task';
 import { agentName, type Board, type BoardTask, CLOSED_STATUSES, readable, taskName } from '@/lib/task-board';
 import { deskOf } from '@/lib/unread-answers';
+import { agentLetter as letterOf } from '@/shared/view/ui/AgentTile';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
 import type { RunningCommand, TurnInfo } from '@/stores/useTurnStateStore';
 
@@ -88,7 +89,7 @@ export function workingNow(sessions: AllSession[], turns: Record<string, TurnInf
         key: `${run.member}:${run.id}`,
         sessionId: null,
         task,
-        letter: name.charAt(0).toUpperCase(),
+        letter: letterOf(name),
         agent: name,
         name: taskName(task),
         where: [task.spaceName, projectNameOf(board, task)].filter(Boolean).join(' · '),

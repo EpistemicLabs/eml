@@ -1,30 +1,52 @@
-// The state icon of a task in the task column (decision 3eace208): one shape per state, no colour but the red of "you
-// are needed". Only the task column uses it so far; the rest of the cockpit follows in task 2e98a694.
+// The state icon of a task: one shape per state, colour only where the viewer is needed (green) or something stopped
+// (red). The task column, its tree, its timeline and the Inbox's Next runs use it.
 import { cn } from '@/lib/utils';
 import { OPEN_STATUSES } from '@/lib/task-board';
 import { taskState, type TaskLike } from '@/components/tasks-card/taskTree';
 
-export type StateIconKind = 'you' | 'working' | 'quiet' | 'planned' | 'done' | 'dropped';
+export type StateIconKind = 'you' | 'stopped' | 'working' | 'quiet' | 'planned' | 'done' | 'dropped';
 
-/** you: needed or stopped (red dot) · working (pulsing dot) · quiet (circle) · planned (dotted) · done (tick) · dropped or replaced (stroke). */
+/** you: waits for you · stopped: stopped or stuck · working · quiet · planned · done · dropped or replaced. */
 export function stateIconOf(task: TaskLike): StateIconKind {
   if (task.status === 'resolved') return 'done';
   if (!OPEN_STATUSES.has(task.status)) return 'dropped';
+  // Its agent's run stopped: the board calls that the viewer's move (needs_you), the column shows it red.
+  if (stoppedRun(task)) return 'stopped';
   const { hue } = taskState(task);
-  if (hue === 'you' || hue === 'stopped') return 'you';
+  if (hue === 'you') return 'you';
+  if (hue === 'stopped') return 'stopped';
   if (task.turn === 'agent_working') return 'working';
   if (task.status === 'planned') return 'planned';
   return 'quiet';
 }
 
-/** Drawn on a 12-unit grid at the size of a caption's dot; strokes in the muted ink, the "you" dot in its status colour. */
+/** The task's agent stopped (its run failed): what the Inbox calls "Stopped". */
+export const stoppedRun = (task: Pick<TaskLike, 'status' | 'group' | 'waitingOn'>): boolean =>
+  OPEN_STATUSES.has(task.status) && (task.group === 'failed' || task.waitingOn?.kind === 'stopped');
+
+const COLOUR: Record<StateIconKind, string> = {
+  you: 'text-status-you',
+  stopped: 'text-status-stopped',
+  working: 'animate-(--animate-v2-pulse) text-foreground',
+  quiet: 'text-(--color-v2-faint)',
+  planned: 'text-(--color-v2-faint)',
+  done: 'text-(--color-v2-faint)',
+  dropped: 'text-(--color-v2-faint)',
+};
+
+/**
+ * Drawn on a 12-unit grid at --size-state-icon. you and stopped: a ring with a dot inside, in their hue · working: a
+ * smaller filled dot that pulses · quiet: a ring · planned: a dotted ring · done: a ring with a tick · dropped: a ring
+ * struck through. The quiet shapes are in the faint grey.
+ */
 export function StateIcon({ kind, className }: { kind: StateIconKind; className?: string }) {
   const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.5 } as const;
   return (
-    <svg aria-hidden viewBox="0 0 12 12" className={cn('block size-3 shrink-0', kind === 'you' ? 'text-status-you' : kind === 'working' ? 'animate-(--animate-v2-pulse) text-foreground' : 'text-muted-foreground', className)}>
-      {kind === 'you' || kind === 'working' ? <circle cx="6" cy="6" r="5" fill="currentColor" />
+    <svg aria-hidden viewBox="0 0 12 12" data-kind={kind} className={cn('block size-(--size-state-icon) shrink-0', COLOUR[kind], className)}>
+      {kind === 'working' ? <circle cx="6" cy="6" r="4" fill="currentColor" />
         : kind === 'planned' ? <circle cx="6" cy="6" r="5" {...stroke} strokeDasharray="1.2 1.8" strokeLinecap="round" />
           : <circle cx="6" cy="6" r="5" {...stroke} />}
+      {(kind === 'you' || kind === 'stopped') && <circle cx="6" cy="6" r="2.5" fill="currentColor" />}
       {kind === 'done' && <path d="M3.7 6.2 5.3 7.8 8.4 4.4" {...stroke} strokeLinecap="round" strokeLinejoin="round" />}
       {kind === 'dropped' && <path d="M2.6 9.4 9.4 2.6" {...stroke} strokeLinecap="round" />}
     </svg>

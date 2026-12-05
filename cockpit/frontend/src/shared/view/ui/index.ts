@@ -21,6 +21,7 @@ export { Select, Textarea } from './Input';
 export { Switch } from './Switch';
 export { Count } from './Count';
 export { Menu, type MenuItem } from './Menu';
+export { AgentTile, agentLetter } from './AgentTile';
 export { Monogram, monograms } from './Monogram';
 export { NAV_ROW, NavItem } from './NavItem';
 export { RadioCard } from './RadioCard';

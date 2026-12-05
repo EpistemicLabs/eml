@@ -76,7 +76,7 @@ export function ScheduleSection({ task, now, onAct, onAddTime }: {
 
   const next = task.nextRunAt ? (isDue(task.nextRunAt, now) ? `Run ${nextRunText(task.nextRunAt, now)}` : `Next run ${when(task.nextRunAt, now)}`) : '';
   let stands: ReactNode = null;
-  if (paused) stands = record?.pausedReason ? <span className="text-you-ink">Paused by the cockpit: {record.pausedReason}</span> : 'Paused: nothing runs until you resume it at Next look.';
+  if (paused) stands = record?.pausedReason ? <span className="text-warn-ink">Paused by the cockpit: {record.pausedReason}</span> : 'Paused: nothing runs until you resume it at Next look.';
   else if (ended && schedule?.at) stands = `Its end has passed (${when(schedule.ends_at, now)}): the repeating times no longer run, the wake-up still does.${next ? ` ${next}` : ''}`;
   else if (ended) stands = `Its end has passed (${when(schedule?.ends_at, now)}): nothing runs any more.`;
   else if (kept.some(waitsForSession)) stands = 'The run that is due waits until the current session of the task is done.';

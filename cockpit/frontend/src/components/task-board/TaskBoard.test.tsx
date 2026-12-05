@@ -89,7 +89,7 @@ describe('the task board', () => {
     mount();
     const waiting = await screen.findByRole('region', { name: 'Waiting' });
     expect(within(waiting).getByText('Acme cancellation rescue')).toBeTruthy();
-    // The question is the viewer's: the Waiting line says so, in orange.
+    // The question is the viewer's: the Waiting line says so, in green.
     expect(within(waiting).getByText('Question').className).toContain('text-you-ink');
     expect(within(screen.getByRole('region', { name: 'Running' })).getByText('Kit v4 rollout')).toBeTruthy();
     expect(within(screen.getByRole('region', { name: 'Open' })).getByText('Demo meeting prep')).toBeTruthy();
@@ -108,7 +108,29 @@ describe('the task board', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Done in the last 7 days' })).toBeNull());
   });
 
-  it('shows the orange edge of what waits on the viewer in Team only, not in Mine', async () => {
+  it('shows the loading task column on the first load; Try again after the slow duration fetches the board again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // jsdom has no stylesheet: the token's value is set here.
+    document.documentElement.style.setProperty('--duration-loading-slow', '10000ms');
+    const fetch = vi.fn((_url: string) => new Promise<Response>(() => {}));
+    vi.stubGlobal('fetch', fetch);
+    const boardFetches = () => fetch.mock.calls.filter(([url]) => url === '/api/v1/tasks/board').length;
+    try {
+      mount();
+      expect((await screen.findByRole('status')).textContent).toBe('Loading the task…');
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+      await act(async () => { vi.advanceTimersByTime(10_000); });
+      const before = boardFetches();
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      await waitFor(() => expect(boardFetches()).toBe(before + 1));
+      expect(screen.getByRole('status').textContent).toBe('Loading the task…');
+    } finally {
+      vi.useRealTimers();
+      document.documentElement.style.removeProperty('--duration-loading-slow');
+    }
+  });
+
+  it('shows the green edge of what waits on the viewer in Team only, not in Mine', async () => {
     mount();
     const edge = async () => within(await screen.findByRole('region', { name: 'Waiting' })).getByText('Acme cancellation rescue').closest('button')!.querySelector('[data-you-edge]');
     expect(await edge()).toBeNull();
@@ -157,7 +179,7 @@ describe('the task board', () => {
     // Away to the Inbox and back: the space is still picked, on Mine too. The Inbox shares it: Ebisu asks nothing.
     fireEvent.click(screen.getByRole('button', { name: /^Inbox/ }));
     const list = await screen.findByRole('navigation', { name: 'Inbox list' });
-    expect(within(list).getByText('Nothing needs you')).toBeTruthy();
+    expect(within(list).getByText('Nothing waits for you')).toBeTruthy();
     expect(within(list).getByRole('button', { name: 'Space: Ebisu' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /^Tasks/ }));
     fireEvent.click(await screen.findByRole('tab', { name: 'Mine' }));
@@ -455,6 +477,16 @@ describe('the Inbox window', () => {
     expect(screen.queryByRole('tab', { name: 'Mine' })).toBeNull();
   });
 
+  it('All schedules in the Next runs band opens Tasks › Routines', async () => {
+    setTaskView('inbox');
+    mount();
+    const next = await screen.findByRole('complementary', { name: 'Next runs' });
+    fireEvent.click(within(next).getByRole('button', { name: /All schedules/ }));
+    expect(await screen.findByText('No routines.')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Routines' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.queryByRole('navigation', { name: 'Inbox list' })).toBeNull();
+  });
+
   it('a pick opens the newest item, without the cursor in its reply box; × leaves the middle empty and Escape does nothing', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
@@ -530,7 +562,7 @@ describe('the Inbox window', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/api/v1/tasks/board' ? new Response(JSON.stringify({ ...board(), inbox: [], counts: { needsYou: 0, inbox: 0 } }), { status: 200 }) : new Response('{}', { status: 404 }))));
     setTaskView('inbox');
     mount();
-    expect(await screen.findByText('Nothing needs you')).toBeTruthy();
+    expect(await screen.findByText('Nothing waits for you')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Nothing open' })).toBeTruthy();
     isClosed();
   });
@@ -570,8 +602,7 @@ describe('Working now', () => {
     const list = await screen.findByRole('navigation', { name: 'Inbox list' });
     const column = within(list).getByRole('complementary', { name: 'Running' });
     expect(within(column).getByText('Kit v4 rollout')).toBeTruthy();
-    expect(within(column).getByText('Rolling out to the second shop')).toBeTruthy();
-    expect(within(column).getByText('4 min')).toBeTruthy();
+    expect(within(column).getByText('Kit v4 rollout').closest('button')!.textContent).not.toContain('Rolling out to the second shop');
     expect(within(column).getByText('Kit v4 rollout').closest('button')!.title).toMatch(/worker$/);
     expect(within(column).queryByText('Weekly report')).toBeNull();
     fireEvent.click(within(column).getByText('Kit v4 rollout'));
@@ -580,23 +611,19 @@ describe('Working now', () => {
     expect(within(column).getByText('Kit v4 rollout').closest('button')!.getAttribute('aria-current')).toBe('true');
   });
 
-  it('sits under the Unread answers, hides to its count, and stays hidden after leaving the Inbox', async () => {
+  it('sits under the Unread answers and is always in view', async () => {
     live.sessions = [
       { id: 'w1', spaceId: 'main', summary: 'w1', state: 'running', turnState: 'working', turnSince: iso(4), worker: true, taskId: 'running' },
       { id: 'u1', spaceId: 'main', __projectId: 'bp-acme', state: 'ended', summary: 'Session u1', createdAt: iso(90), lastActivity: iso(5), attention: { kind: 'done', reason: 'Answer of u1', at: iso(5) }, readAt: null, resultAt: null },
     ];
     withRunning();
     setTaskView('inbox');
-    const { unmount } = mount();
+    mount();
     const box = await screen.findByRole('complementary', { name: 'Running' });
     expect(screen.getByRole('button', { name: /Unread answers/ }).compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    fireEvent.click(within(box).getByRole('button', { name: 'Hide running' }));
-    expect(within(box).queryByText('Kit v4 rollout')).toBeNull();
+    expect(within(box).getByText('Kit v4 rollout')).toBeTruthy();
     expect(within(box).getByText('1')).toBeTruthy();
-    unmount();
-    mount();
-    const again = await screen.findByRole('complementary', { name: 'Running' });
-    expect(within(again).getByRole('button', { name: 'Show running' }).getAttribute('aria-expanded')).toBe('false');
+    expect(within(box).queryByRole('button', { name: /^(Hide|Show) running$/ })).toBeNull();
   });
 
   it('says so when no agent is working, and keeps the next runs in their own fold', async () => {
@@ -681,7 +708,7 @@ describe('the Unread fold', () => {
     withBoard({ inbox: [], snoozed: [{ key: 'task:asked@x', kind: 'question', space: 'main', title: 'acme-cancellation-rescue', text: '', since: iso(5), taskId: 'asked', until: iso(-600) }], counts: { needsYou: 0, inbox: 0 } });
     setTaskView('inbox');
     mount();
-    expect(await screen.findByText('Nothing needs you')).toBeTruthy();
+    expect(await screen.findByText('Nothing waits for you')).toBeTruthy();
     expect(screen.getByText(/1 session answered since you last looked\./)).toBeTruthy();
     expect(screen.getByText('Answer of s2')).toBeTruthy();
     expect(screen.queryByText('Answer of listed')).toBeNull();

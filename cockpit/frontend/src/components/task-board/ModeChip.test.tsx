@@ -94,10 +94,20 @@ describe('the mode chip', () => {
     await vi.waitFor(() => expect(calls[0]?.body).toMatchObject({ mode: 'now', delegate: 'motti', checkpoint: 'after' }));
   });
 
+  it('reads "agent · <mode>" in the task window and the mode alone on a desk pane, with its menu in both', () => {
+    live.board = boardOf(task({ delegate: 'atlas', ownSession: own }));
+    render(<ModeChip taskId="t" sessionId="s1" />);
+    expect(screen.getByRole('button', { name: 'Atlas · works alone: change' }).textContent).toBe('agent · works alone');
+    cleanup();
+    render(<ModeChip taskId="t" sessionId="s1" withAgent />);
+    expect(screen.getByRole('button', { name: 'Atlas · works alone: change' }).textContent).toBe('works alone');
+  });
+
   it('shows the mode only where no action fits, and nothing for a closed or unknown task', () => {
     live.board = boardOf(task({ delegate: 'atlas', ownSession: own }));
     render(<ModeChip taskId="t" sessionId="helper" />);
-    expect(screen.getByText('works alone')).toBeTruthy();
+    // the task window says what the partner is beside its mode
+    expect(screen.getByText('agent · works alone')).toBeTruthy();
     expect(screen.getByTitle('Atlas · works alone')).toBeTruthy();
     expect(screen.queryByRole('button')).toBeNull();
     cleanup();

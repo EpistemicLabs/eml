@@ -1,5 +1,5 @@
 // The buttons of an open task, in its activity box: at most one filled, beside it You decide, Got it and Later, and
-// one line that says what the main one does. What a task offers comes from panelBar (lib/task-board.ts).
+// one line that says what the main one does (the activity box shows that line as its Next step instead: showEffect). What a task offers comes from panelBar (lib/task-board.ts).
 import { useRef, useState } from 'react';
 
 import { type MainAction, type PanelBar, snoozeLabel, snoozeTimes } from '@/lib/task-board';
@@ -11,8 +11,10 @@ import { PickTime } from './PickTime';
 /** What the viewer chose. `until`: 'open' or an instant (ISO). */
 export type BarAction = { kind: MainAction | 'decide' | 'got_it' } | { kind: 'later'; until: string };
 
-export function ActionBar({ bar, now, busy, onAct }: {
+export function ActionBar({ bar, now, busy, onAct, showEffect = true }: {
   bar: PanelBar;
+  /** Says what the main button does under the buttons; false where the caller shows bar.effect itself. */
+  showEffect?: boolean;
   now: number;
   /** An action is under way until the board shows its effect: a second click sends nothing and reaches no other ask. */
   busy: boolean;
@@ -46,7 +48,7 @@ export function ActionBar({ bar, now, busy, onAct }: {
         </div>
       )}
       {picking && bar.later && <PickTime label="Later: pick a date" start={times.tomorrow} now={now} busy={busy} onPick={later} onCancel={() => { setPicking(false); laterButton.current?.focus(); }} />}
-      <p className="m-0 text-ui text-muted-foreground">{bar.effect}</p>
+      {showEffect && <p className="m-0 text-ui text-muted-foreground">{bar.effect}</p>}
     </div>
   );
 }

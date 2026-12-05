@@ -91,7 +91,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('the sidebar', () => {
-  it('lists Missions · Tasks · Brain · Inbox in that order, Brain and Inbox with their orange counts', () => {
+  it('lists Missions · Tasks · Brain · Inbox in that order, Brain and Inbox with their green counts', () => {
     mount();
     const rows = within(panel()).getAllByRole('button').map((b) => b.textContent ?? '');
     const nav = rows.filter((t) => /^(Missions|Tasks|Brain|Inbox)/.test(t));

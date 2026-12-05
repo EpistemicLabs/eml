@@ -54,7 +54,7 @@ describe('the task panel', () => {
     }
   });
 
-  it('lists the folds closed, Details first, by title and count only; stage is a plain row; no delegate reads Not delegated', () => {
+  it('lists the folds closed, Goal & description first, by title, count and a hint; stage is a plain row; no delegate reads Not delegated', () => {
     live.engram = { id: 't', content: 'The description.', tags: [], subjects: [], properties: { context: 'Came up in a call.' }, entries: [
       { id: 'e1', kind: 'note', text: 'one', at: new Date(NOW).toISOString() }, { id: 'e2', kind: 'change', text: 'two', at: new Date(NOW).toISOString() },
     ] };
@@ -64,9 +64,11 @@ describe('the task panel', () => {
       </QueryClientProvider></MemoryRouter>,
     );
     const folds = [...document.querySelectorAll('details')];
-    expect(folds.map((d) => d.querySelector('summary')!.textContent)).toEqual(['Details', 'Goal & description', 'Context', 'Journal2']);
+    expect(folds.map((d) => d.querySelector('summary')!.textContent)).toEqual([
+      'Goal & descriptionShipped', 'Detailsstage planning · checkpoint after', 'ContextCame up in a call.', expect.stringMatching(/^Journal2newest /),
+    ]);
     expect(folds.every((d) => !d.open)).toBe(true);
-    const details = within(folds[0]);
+    const details = within(folds[1]);
     expect(details.getByText('Stage').nextElementSibling?.textContent).toBe('planning');
     expect(screen.getByLabelText('Owner and delegate').textContent).toMatch(/Not delegated$/);
     expect(screen.getByLabelText('Owner and delegate').textContent).not.toMatch(/Delegate/);
@@ -320,7 +322,7 @@ describe('the task panel on the task state model (v0.23)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sessions on it' }));
     expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(["Motti · silent · Dominik's cockpit"]);
     expect(screen.getByText('Waiting for your answer')).toBeTruthy();
-    expect(within(screen.getByLabelText('Activity')).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Which address?', 'Which tone?', 'One job or several?']);
+    expect(within(screen.getByRole('list', { name: 'Questions' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Which address?', 'Which tone?', 'One job or several?']);
     // its session runs on another cockpit: nothing here starts a second one
     expect(screen.queryByRole('textbox')).toBeNull();
   });
@@ -394,6 +396,43 @@ describe('the task panel on the task state model (v0.23)', () => {
     expect(screen.getByLabelText('Goal').closest('details')?.textContent).toMatch(/^Goal & description/);
     fireEvent.click(screen.getByRole('button', { name: 'Add a time…' }));
     expect(onHandOver).toHaveBeenCalledWith(expect.objectContaining({ id: 't' }), 'schedule');
+  });
+});
+
+describe('the chat column', () => {
+  const asked = (sessionId: string) => ({ key: 'q', kind: 'question' as const, space: 'main', title: 'task', text: 'Go?', since: new Date(NOW).toISOString(), taskId: 't', waitId: 'w', sessionId });
+  const panel = (t: BoardTask, b: Board) => render(
+    <MemoryRouter><QueryClientProvider client={client}>
+      <TaskPanel {...acts} task={t} board={b} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
+    </QueryClientProvider></MemoryRouter>,
+  );
+
+  it('heads the chat with the agent\'s tile and the title in the title size; no ⓘ beside Delegate', () => {
+    const t = task({ delegate: 'atlas', checkpoint: 'after' });
+    panel(t, board(t));
+    const chat = within(screen.getByRole('region', { name: 'Session' }));
+    expect(chat.getByText('A').closest('[aria-hidden]')).toBeTruthy();
+    expect(chat.getByText('Atlas')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: 'task' }).className).toContain('text-title');
+    expect(screen.queryByRole('button', { name: 'What the delegate means' })).toBeNull();
+  });
+
+  it('says the session has ended when the question\'s session is gone, and that answering starts a new one', () => {
+    const t = task({ group: 'asked', delegate: 'atlas', waitingOn: { who: 'lara', kind: 'question', why: 'Go?', session_id: 'gone' } });
+    panel(t, { ...board(t), inbox: [asked('gone')] });
+    const box = within(screen.getByLabelText('No session'));
+    expect(box.getByText('This session has ended')).toBeTruthy();
+    expect(box.getByText("Its question is still open. Answer below: Atlas starts a new session with the task's journal and your answer.")).toBeTruthy();
+    expect(screen.getByRole('textbox')).toBeTruthy();
+  });
+
+  it('keeps alpha\'s words when the task has no session at all', () => {
+    const t = task({ delegate: 'atlas' });
+    panel(t, board(t));
+    const box = within(screen.getByLabelText('No session'));
+    expect(box.getByText('No session on this task.')).toBeTruthy();
+    expect(box.getByText(/^Write below: Atlas starts with your message/)).toBeTruthy();
+    expect(screen.queryByText('This session has ended')).toBeNull();
   });
 });
 

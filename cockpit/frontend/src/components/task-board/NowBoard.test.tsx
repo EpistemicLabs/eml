@@ -64,7 +64,7 @@ describe('a task card', () => {
     expect(c.queryByText('!')).toBeNull();
   });
 
-  it('marks what waits on the viewer in orange', () => {
+  it('marks what waits on the viewer in green', () => {
     show(board(task({ turn: 'needs_you', group: 'asked', waitingOn: { who: 'lara', kind: 'go' } })));
     expect(within(card('Rescue Acme')).getByText('Your OK').className).toContain('text-you-ink');
   });

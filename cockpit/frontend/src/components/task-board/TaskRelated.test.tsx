@@ -106,10 +106,23 @@ describe('TaskRelated', () => {
     expect(document.querySelector('[data-tree-toggle]')).toBeNull();
   });
 
-  it('shows a task alone as its tree of one, without a count or Show done', () => {
-    render(<TaskRelated task={top} board={{ tasks: [top] }} onOpen={() => {}} />);
-    expect(screen.getAllByRole('treeitem').map((r) => r.getAttribute('aria-label'))).toEqual([expect.stringMatching(/^This task, Widget ab test/)]);
-    expect(screen.queryByText(/ done$/)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Show done' })).toBeNull();
+  it('shows no tree for a task alone: no parent, no origin, no sub-tasks', () => {
+    const { container } = render(<TaskRelated task={top} board={{ tasks: [top] }} onOpen={() => {}} />);
+    expect(container.innerHTML).toBe('');
+    cleanup();
+    // Adding a step still has its place.
+    render(<TaskRelated task={top} board={{ tasks: [top] }} onOpen={() => {}} onAddStep={async () => true} />);
+    expect(screen.queryByRole('tree')).toBeNull();
+    expect(screen.getByRole('button', { name: '+ Add step' })).toBeTruthy();
+  });
+
+  it('says a step whose agent stopped "Stopped", in red, not "Needs you"', () => {
+    const root = t({ id: 'root', title: 'root' });
+    render(<TaskRelated task={root} onOpen={() => {}} board={{ tasks: [root,
+      t({ id: 'sync', title: 'sync', parentId: 'root', turn: 'needs_you', group: 'failed', waitingOn: { who: 'dominik', kind: 'stopped' } }),
+    ] }} />);
+    expect(row(/^sync/i).textContent).toMatch(/^syncStopped$/i);
+    expect(row(/^sync/i).getAttribute('aria-label')).toMatch(/^sync, Stopped/i);
+    expect(row(/^sync/i).querySelector('svg')?.getAttribute('data-kind')).toBe('stopped');
   });
 });

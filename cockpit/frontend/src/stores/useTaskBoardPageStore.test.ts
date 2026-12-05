@@ -5,15 +5,14 @@ import { getTaskBoardPage, openItemIn, resetTaskBoardPage, setFold, setInboxPick
 beforeEach(() => resetTaskBoardPage());
 
 describe('the task board page store', () => {
-  it('starts with nothing open, Unread left to the Inbox, Running shown, the Backlog folded and no Inbox pick answered, Done closed', () => {
-    expect(getTaskBoardPage()).toEqual({ open: null, folds: { unread: null, working: true, next: true, backlog: false }, inboxPick: null, done: false });
+  it('starts with nothing open, Unread left to the Inbox, the Backlog folded and no Inbox pick answered, Done closed', () => {
+    expect(getTaskBoardPage()).toEqual({ open: null, folds: { unread: null, backlog: false }, inboxPick: null, done: false });
   });
 
   it('keeps each fold as it was set', () => {
     setFold('unread', false);
-    setFold('working', false);
-    setFold('next', false);
-    expect(getTaskBoardPage().folds).toEqual({ unread: false, working: false, next: false, backlog: false });
+    setFold('backlog', true);
+    expect(getTaskBoardPage().folds).toEqual({ unread: false, backlog: true });
   });
 
   it('remembers the Inbox pick it answered until a fresh visit', () => {

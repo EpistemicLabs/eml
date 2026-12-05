@@ -53,8 +53,8 @@ function CustomForm({ spaces, onAdded, onCancel }: { spaces: SpaceInfo[]; onAdde
     <div className="space-y-4">
       <Button variant="outline" size="sm" aria-label="Back to Add plugin" onClick={onCancel}><ChevronLeft aria-hidden="true" /> Add plugin</Button>
       <h3 className="text-title font-semibold text-foreground">Add custom MCP</h3>
-      <p className={cn('rounded-lg border px-3 py-2 text-body text-foreground', HUE.you.edge, HUE.you.tint)}>
-        <b className={HUE.you.ink}>Runs with your user rights.</b> The server starts as its own process on the cockpit's machine and can do what your user can. It only gets the values you enter here. From another device it can be added once remote access lets the shell in too (eml-cockpit remote shell on).
+      <p className={cn('rounded-lg border px-3 py-2 text-body text-foreground', HUE.warn.edge, HUE.warn.tint)}>
+        <b className={HUE.warn.ink}>Runs with your user rights.</b> The server starts as its own process on the cockpit's machine and can do what your user can. It only gets the values you enter here. From another device it can be added once remote access lets the shell in too (eml-cockpit remote shell on).
       </p>
       <form
         className="grid gap-3"

@@ -38,7 +38,7 @@ describe('the state as the UI titles it', () => {
     expect(joinStep({ kind: 'offline' })).toBeNull();
   });
 
-  it('is amber while something is under way and red when it is broken; a stopped join is dead', () => {
+  it('is orange while something is under way and red when it is broken; a stopped join is dead', () => {
     expect(stateTone({ kind: 'joining', waiting: 'key' })).toBe('info');
     expect(stateTone({ kind: 'catching_up' })).toBe('info');
     expect(stateTone({ kind: 'waiting_key', epoch: 1 })).toBe('info');

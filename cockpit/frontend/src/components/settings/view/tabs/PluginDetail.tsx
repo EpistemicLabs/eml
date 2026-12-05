@@ -70,8 +70,8 @@ export default function PluginDetail({ plugin, spaces, connections, onBack }: {
         </div>
       </div>
       {plugin.tier === 'custom' && (
-        <p className={cn('rounded-lg border px-3 py-2 text-body text-foreground', HUE.you.edge, HUE.you.tint)}>
-          <b className={HUE.you.ink}>Runs with your user rights.</b> A custom MCP server can do what your user account can do on this machine. Only add servers you trust.
+        <p className={cn('rounded-lg border px-3 py-2 text-body text-foreground', HUE.warn.edge, HUE.warn.tint)}>
+          <b className={HUE.warn.ink}>Runs with your user rights.</b> A custom MCP server can do what your user account can do on this machine. Only add servers you trust.
         </p>
       )}
 
@@ -93,7 +93,7 @@ export default function PluginDetail({ plugin, spaces, connections, onBack }: {
         <SettingsPanel title="Sign-ins">
           {!needsSignIn(plugin) && !oauth && <p className="text-body text-muted-foreground">This plugin needs no sign-in.</p>}
           {oauth && !plugin.auth && <p className="text-body text-muted-foreground">Until you sign in here, each Claude config signs in to this server itself.</p>}
-          {needsSignIn(plugin) && own.length === 0 && <p className={cn('text-body', HUE.you.ink)}>No sign-in yet: add one to use it in a space.</p>}
+          {needsSignIn(plugin) && own.length === 0 && <p className={cn('text-body', HUE.warn.ink)}>No sign-in yet: add one to use it in a space.</p>}
           {own.map((connection) => {
             const note = signInNote(plugin, connection, spaceName);
             return (
@@ -101,7 +101,7 @@ export default function PluginDetail({ plugin, spaces, connections, onBack }: {
               <SettingsPanelLine
                 label={connection.label}
                 note={note.text}
-                noteClassName={note.tone === 'act' ? (connection.signInNeeded || connection.health === 'refused' ? 'text-stopped-ink' : HUE.you.ink) : undefined}
+                noteClassName={note.tone === 'act' ? (connection.signInNeeded || connection.health === 'refused' ? 'text-stopped-ink' : HUE.warn.ink) : undefined}
               >
                 {oauth && connection.oauth && <McpOAuthSignInAgain plugin={plugin} connection={connection} onPaste={() => setAgainFor(connection.id)} />}
                 {google && againFor !== connection.id && <Button variant="outline" size="sm" onClick={() => setAgainFor(connection.id)}>Sign in again</Button>}
