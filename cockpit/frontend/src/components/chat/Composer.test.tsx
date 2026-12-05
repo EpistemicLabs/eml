@@ -116,13 +116,23 @@ describe('a collected reply', () => {
   const answerFirst = (sessionId: string) => act(() => {
     dispatchReply(sessionId, { type: 'answer', messageId: 'm1', block: 1, quote: 'Ship the report today?', question: 1, kind: 'yes' });
   });
-  const composer = (sessionId: string, props: { onSend?: (text: string, images: string[]) => boolean; onDraft?: (holds: boolean) => void; onJump?: (item: ReplyItem) => void; running?: boolean } = {}) => (
+  const composer = (sessionId: string, props: { onSend?: (text: string, images: string[]) => boolean; onDraft?: (holds: boolean) => void; onJump?: (item: ReplyItem) => void; running?: boolean; note?: string } = {}) => (
     <Composer
       sessionId={sessionId} running={props.running ?? false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}}
       onSend={props.onSend ?? (() => true)} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true}
-      onDraft={props.onDraft} waiting={waiting} messageOrder={['m1']} onJump={props.onJump}
+      onDraft={props.onDraft} waiting={waiting} messageOrder={['m1']} onJump={props.onJump} note={props.note}
     />
   );
+
+  it('shows what goes along with the reply under an empty box, as the box\'s description', () => {
+    const sessionId = freshSession();
+    const note = 'The agent reads 2 steps before it answers';
+    render(composer(sessionId, { note }));
+    const box = screen.getByLabelText('Message');
+    expect(screen.queryByText(note)).toBeNull();
+    answerFirst(sessionId);
+    expect(document.getElementById(box.getAttribute('aria-describedby') ?? '')?.textContent).toBe(note);
+  });
 
   it('shows the tray only while it holds items, and asks for a note to it', () => {
     const sessionId = freshSession();
