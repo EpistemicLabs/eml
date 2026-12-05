@@ -2,10 +2,12 @@
 import { readFileSync } from 'node:fs';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import { COMMAND, BackgroundChip, commandMenuNote, Composer } from './Composer';
 import { EMPTY_CHAT, reduceChat, type ChatEvent, type ChatState } from './chat-state';
+import { dispatchReply, readReply, type ReplyItem } from './reply-draft';
+import { formatReply } from './reply-format';
 
 const fold = (events: ChatEvent[]): ChatState => events.reduce((state, event, index) => reduceChat(state, event, index + 1), EMPTY_CHAT);
 
@@ -103,5 +105,128 @@ describe('what the empty box says', () => {
     expect(box(false)).toMatch(/^Message/);
     cleanup();
     expect(box(true, 'Answer Atlas…')).toBe('Queue a message…');
+  });
+});
+
+describe('a collected reply', () => {
+  let next = 0;
+  /** A session of its own per test: the reply stores live for the whole run. */
+  const freshSession = () => `s-reply-${next++}`;
+  const waiting = { messageId: 'm1', questions: [{ n: 1, text: 'Ship the report today?' }, { n: 2, text: 'Delete the old drafts?' }] };
+  const answerFirst = (sessionId: string) => act(() => {
+    dispatchReply(sessionId, { type: 'answer', messageId: 'm1', block: 1, quote: 'Ship the report today?', question: 1, kind: 'yes' });
+  });
+  const composer = (sessionId: string, props: { onSend?: (text: string, images: string[]) => boolean; onDraft?: (holds: boolean) => void; onJump?: (item: ReplyItem) => void; running?: boolean } = {}) => (
+    <Composer
+      sessionId={sessionId} running={props.running ?? false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}}
+      onSend={props.onSend ?? (() => true)} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true}
+      onDraft={props.onDraft} waiting={waiting} messageOrder={['m1']} onJump={props.onJump}
+    />
+  );
+
+  it('shows the tray only while it holds items, and asks for a note to it', () => {
+    const sessionId = freshSession();
+    render(composer(sessionId));
+    const box = screen.getByLabelText('Message') as HTMLTextAreaElement;
+    expect(screen.queryByText(/in your reply/)).toBeNull();
+    expect(box.placeholder).toMatch(/^Message/);
+    answerFirst(sessionId);
+    expect(screen.getByText('1 in your reply')).toBeTruthy();
+    expect(screen.getByText('· 1 question open')).toBeTruthy();
+    expect(box.placeholder).toBe('Add a note to your reply…');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove from your reply' }));
+    expect(screen.queryByText(/in your reply/)).toBeNull();
+    expect(box.placeholder).toMatch(/^Message/);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it('asks for a note to the reply also while a turn runs, and offers Send', () => {
+    const sessionId = freshSession();
+    render(composer(sessionId, { running: true }));
+    answerFirst(sessionId);
+    expect((screen.getByLabelText('Message') as HTMLTextAreaElement).placeholder).toBe('Add a note to your reply…');
+    expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('jumps to a passage from its row', () => {
+    const sessionId = freshSession();
+    const onJump = vi.fn();
+    render(composer(sessionId, { onJump }));
+    answerFirst(sessionId);
+    fireEvent.click(screen.getByRole('button', { name: /Ship the report today\?/ }));
+    expect(onJump).toHaveBeenCalledWith(expect.objectContaining({ id: 'm1/q1' }));
+  });
+
+  it('sends with an empty box, as one formatted message, then empties the reply', () => {
+    const sessionId = freshSession();
+    const onSend = vi.fn((_text: string, _images: string[]) => true);
+    render(composer(sessionId, { onSend }));
+    answerFirst(sessionId);
+    const send = screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement;
+    expect(send.disabled).toBe(false);
+    fireEvent.click(send);
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend).toHaveBeenCalledWith(
+      formatReply([{ question: 1, quote: 'Ship the report today?', kind: 'yes', text: '' }], [{ n: 2, text: 'Delete the old drafts?' }], ''),
+      [],
+    );
+    expect(screen.queryByText(/in your reply/)).toBeNull();
+    expect(readReply(sessionId).items).toEqual([]);
+  });
+
+  it('sends the items in the conversation\'s order with the note under them on Enter', () => {
+    const sessionId = freshSession();
+    const onSend = vi.fn((_text: string, _images: string[]) => true);
+    render(composer(sessionId, { onSend }));
+    act(() => {
+      dispatchReply(sessionId, { type: 'answer', messageId: 'm1', block: 2, quote: 'Delete the old drafts?', question: 2, kind: 'no' });
+    });
+    answerFirst(sessionId);
+    const box = screen.getByLabelText('Message');
+    fireEvent.change(box, { target: { value: '  Thanks.  ' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend.mock.calls[0][0]).toBe(formatReply(
+      [{ question: 1, quote: 'Ship the report today?', kind: 'yes', text: '' }, { question: 2, quote: 'Delete the old drafts?', kind: 'no', text: '' }],
+      [],
+      'Thanks.',
+    ));
+    expect((box as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('keeps the items and the text when the send is refused', () => {
+    const sessionId = freshSession();
+    render(composer(sessionId, { onSend: () => false }));
+    answerFirst(sessionId);
+    const box = screen.getByLabelText('Message') as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'Thanks.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(box.value).toBe('Thanks.');
+    expect(screen.getByText('1 in your reply')).toBeTruthy();
+    expect(readReply(sessionId).items).toHaveLength(1);
+  });
+
+  it('sends a command as it is and keeps the reply for later', () => {
+    const sessionId = freshSession();
+    const onSend = vi.fn((_text: string, _images: string[]) => true);
+    render(composer(sessionId, { onSend }));
+    answerFirst(sessionId);
+    const box = screen.getByLabelText('Message');
+    fireEvent.change(box, { target: { value: '/compact' } });
+    fireEvent.keyDown(box, { key: 'Escape' });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(onSend).toHaveBeenCalledWith('/compact', []);
+    expect(readReply(sessionId).items).toHaveLength(1);
+  });
+
+  it('tells the host a draft is held while the reply has items, with the box empty', () => {
+    const sessionId = freshSession();
+    const told = vi.fn();
+    render(composer(sessionId, { onDraft: told }));
+    expect(told).toHaveBeenLastCalledWith(false);
+    answerFirst(sessionId);
+    expect(told).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(told).toHaveBeenLastCalledWith(false);
   });
 });
