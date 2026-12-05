@@ -1,0 +1,237 @@
+// @vitest-environment jsdom
+// Answering an agent's questions in place and sending one reply, through the whole chat pane: the questions of the
+// turn's end_turn call are marked in the agent's message, answers and comments collect above the message box, and
+// Send puts out one message in the agreed text, shown back as a structured bubble.
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+vi.mock('@/stores/usePaneStore', () => ({
+  paneHoldingSession: () => undefined,
+  activatePane: vi.fn(),
+  openInPane: vi.fn(),
+  removePane: vi.fn(),
+  getDeskOfPane: () => undefined,
+  chatProviderOfPane: () => null,
+  getPane: () => undefined,
+}));
+vi.mock('@/stores/useSpaceStore', () => ({ useSpaces: () => [] }));
+vi.mock('@/lib/task-board', () => ({ useTaskBoard: () => ({ data: undefined }), closeTask: vi.fn() }));
+vi.mock('@/components/settings/utils/settingsStorage', () => ({ readSettings: () => ({ greetOnStart: false }) }));
+vi.mock('@/utils/clipboard', () => ({ copyTextToClipboard: vi.fn(async () => true) }));
+vi.mock('@/hooks/useCompactLayout', async (importActual) => ({ ...(await importActual<typeof import('@/hooks/useCompactLayout')>()), useCompactLayout: () => false }));
+vi.mock('@/components/main-content/view/subcomponents/SessionStatusBar', async (importActual) => ({
+  ...(await importActual<typeof import('@/components/main-content/view/subcomponents/SessionStatusBar')>()),
+  default: () => null,
+}));
+
+import { ChatPane, replyChange } from './ChatPane';
+import type { ChatEvent } from './chat-state';
+import { explainMessage } from './explain-selection';
+import type { ReplyItem } from './reply-draft';
+import { COMMENT_HIGHLIGHT } from './reply-locate';
+
+/** The chat socket as the host sees it: what the pane sends, and frames the host sends back. */
+class Socket {
+  static OPEN = 1;
+  static all: Socket[] = [];
+  readyState = 1;
+  sent: Array<Record<string, unknown>> = [];
+  onopen?: () => void;
+  onmessage?: (m: { data: string }) => void;
+  onclose?: (e: { reason: string }) => void;
+  constructor() { Socket.all.push(this); }
+  send(raw: string) { this.sent.push(JSON.parse(raw)); }
+  close() {}
+  host(frame: unknown) { this.onmessage?.({ data: JSON.stringify(frame) }); }
+  sends() { return this.sent.filter((frame) => frame.type === 'send'); }
+}
+
+type Globals = { CSS: { highlights?: unknown }; Highlight?: unknown };
+const highlights = new Map<string, { ranges: Range[] }>();
+const box = { left: 10, top: 100, right: 60, bottom: 120, width: 50, height: 20, x: 10, y: 100, toJSON: () => ({}) };
+const clientRects = Range.prototype.getClientRects;
+
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+});
+beforeEach(() => {
+  Socket.all = [];
+  vi.stubGlobal('WebSocket', Socket);
+  vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ nonce: 'n' }) }));
+  highlights.clear();
+  (globalThis as unknown as Globals).CSS.highlights = highlights;
+  (window as unknown as Globals).Highlight = class { ranges: Range[]; constructor(...ranges: Range[]) { this.ranges = ranges; } };
+  Range.prototype.getClientRects = () => [box] as unknown as DOMRectList;
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  window.getSelection()?.removeAllRanges();
+  delete (globalThis as unknown as Globals).CSS.highlights;
+  delete (window as unknown as Globals).Highlight;
+  Range.prototype.getClientRects = clientRects;
+  localStorage.clear();
+});
+
+const MESSAGE = [
+  'The release notes are drafted.',
+  '',
+  '1. Should I tag the release today?',
+  '2. Keep the old changelog format?',
+  '3. Publish the notes to the wiki?',
+].join('\n');
+const QUESTIONS = ['Should I tag the release today?', 'Keep the old changelog format?', 'Publish the notes to the wiki?'];
+
+/** A finished turn: the user asked, the agent answered with three questions and named them in its end_turn call. */
+function turn(activity: 'idle' | 'working'): ChatEvent[] {
+  return [
+    { kind: 'user_message', id: 'u1', text: 'Prepare the release.', queued: false },
+    { kind: 'activity', state: 'working' },
+    { kind: 'text', blockId: 'a1', text: MESSAGE },
+    { kind: 'tool_call', toolId: 'end1', name: 'mcp__cockpit__end_turn', toolKind: 'other', title: '', input: { result: 'Drafted the release notes', questions: QUESTIONS } },
+    { kind: 'tool_result', toolId: 'end1', status: 'completed', output: '' },
+    { kind: 'turn_end', reason: 'success' },
+    ...(activity === 'idle' ? [{ kind: 'activity', state: 'idle' } as const] : []),
+  ];
+}
+
+let sessions = 0;
+
+/** The pane on a new session, its socket joined and the events played in. */
+async function openPane(events: ChatEvent[], composer?: React.ReactNode): Promise<Socket> {
+  const sessionId = `s-reply-${++sessions}`;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChatPane paneId="p1" projectId="proj" sessionId={sessionId} session={null} isActive composer={composer} />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(Socket.all.length).toBe(1));
+  const socket = Socket.all[0];
+  act(() => {
+    socket.onopen?.();
+    socket.host({ type: 'joined' });
+    events.forEach((event, index) => socket.host({ type: 'event', seq: index + 1, event }));
+  });
+  // Events reach the view on the next frame.
+  await waitFor(() => expect(document.querySelector('[data-chat-item="a1"]')).toBeTruthy());
+  return socket;
+}
+
+/** What the pane's status line last said to a screen reader. */
+const said = () => document.querySelector('.sr-only[role="status"]')?.textContent;
+const question = (n: number) => screen.getByLabelText(new RegExp(`^Question ${n},`));
+const answer = (n: number, word: string) => fireEvent.click(within(question(n)).getByRole('button', { name: word }));
+
+/** Selects part of a text node and lets the selection popover come up. */
+async function select(element: HTMLElement, from: number, to: number) {
+  const range = document.createRange();
+  range.setStart(element.firstChild!, from);
+  range.setEnd(element.firstChild!, to);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  await act(async () => { fireEvent.mouseUp(document); await new Promise((resolve) => setTimeout(resolve, 0)); });
+}
+
+describe('a reply to the agent\'s questions', () => {
+  it('marks the questions, collects two answers and a comment, and sends them as one message', async () => {
+    const socket = await openPane(turn('idle'));
+    for (const n of [1, 2, 3]) {
+      expect(question(n).getAttribute('aria-label')).toBe(`Question ${n}, needs your answer`);
+      expect(within(question(n)).getByText(String(n))).toBeTruthy();
+      expect(within(question(n)).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Comment on this paragraph', 'Explain this paragraph', 'Yes', 'No', 'Comment', 'You decide']);
+    }
+
+    answer(1, 'Yes');
+    expect(said()).toBe('Question 1: Yes. 2 questions open.');
+    answer(2, 'No');
+    expect(question(2).getAttribute('aria-label')).toBe('Question 2, answered: No');
+
+    await select(screen.getByText('The release notes are drafted.'), 4, 17);
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on the selected text' }));
+    const box = screen.getByRole('textbox', { name: 'Your comment' });
+    fireEvent.change(box, { target: { value: 'Add the migration steps.' } });
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    expect(highlights.get(COMMENT_HIGHLIGHT)!.ranges.map(String)).toEqual(['release notes']);
+    // A click on the marked passage opens its comment again.
+    fireEvent.click(screen.getByText('The release notes are drafted.'), { clientX: 20, clientY: 110 });
+    expect((screen.getByRole('textbox', { name: 'Your comment' }) as HTMLTextAreaElement).value).toBe('Add the migration steps.');
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Your comment' }), { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'Your comment' })).toBeNull();
+    expect(screen.getByText('3 in your reply')).toBeTruthy();
+    expect(screen.getByText('· 1 question open')).toBeTruthy();
+
+    const input = screen.getByRole('textbox', { name: /message/i });
+    fireEvent.change(input, { target: { value: 'Thanks.' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(socket.sends().map((frame) => frame.text)).toEqual([[
+      'Replying to your message:',
+      '',
+      'Comment 1:',
+      '   > release notes',
+      '   Add the migration steps.',
+      'Question 1:',
+      '   > Should I tag the release today?',
+      '   Yes',
+      'Question 2:',
+      '   > Keep the old changelog format?',
+      '   No: don\'t do it.',
+      '',
+      'Not answered yet: question 3 ("Publish the notes to the wiki?").',
+      '',
+      'Thanks.',
+    ].join('\n')]);
+    expect(said()).toBe('Reply sent.');
+
+    // The bubble shows each quote over its answer; the old message waits on nothing now and keeps no marks.
+    const quotes = screen.getAllByRole('button', { name: 'Show in the message' });
+    expect(quotes.map((quote) => quote.textContent)).toEqual(['release notes', 'Should I tag the release today?', 'Keep the old changelog format?']);
+    expect(screen.getByText('Add the migration steps.')).toBeTruthy();
+    expect(screen.getByText('Thanks.')).toBeTruthy();
+    expect(screen.queryByLabelText(/^Question \d,/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Yes' })).toBeNull();
+    expect(highlights.has(COMMENT_HIGHLIGHT)).toBe(false);
+    expect(screen.queryByText(/in your reply/)).toBeNull();
+
+    // A quote leads back to its passage in the message before the reply.
+    fireEvent.click(quotes[1]);
+    const agentMessage = document.querySelector<HTMLElement>('[data-chat-item="a1"]')!;
+    expect(within(agentMessage).getByText('Should I tag the release today?').hasAttribute('data-reply-flash')).toBe(true);
+  });
+
+  it('sent while the agent works, the reply is queued like any message', async () => {
+    const socket = await openPane(turn('working'));
+    answer(3, 'You decide');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(socket.sends()).toHaveLength(1);
+    expect(String(socket.sends()[0].text)).toContain('Question 3:\n   > Publish the notes to the wiki?\n   You decide: go with what you think is best.');
+    expect(screen.getByText('queued')).toBeTruthy();
+    expect(said()).toBe('Reply queued.');
+  });
+
+  it('a closed task\'s chat collects nothing, and Explain this still sends', async () => {
+    const socket = await openPane(turn('idle'), <div>Reopen the task to write</div>);
+    expect(screen.queryByLabelText(/^Question \d,/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Comment on this paragraph' })).toBeNull();
+
+    await select(screen.getByText('The release notes are drafted.'), 4, 17);
+    expect(screen.queryByRole('button', { name: 'Comment on the selected text' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Explain the selected text' }));
+    expect(socket.sends().map((frame) => frame.text)).toEqual([explainMessage('release notes')]);
+  });
+});
+
+describe('replyChange', () => {
+  const item = (id: string, question: number | null, kind: ReplyItem['kind'], text = ''): ReplyItem =>
+    ({ id, messageId: 'a1', block: 0, offset: 0, quote: 'q', question, kind, text });
+
+  it('says the answer added or changed, a comment, and a removal; nothing for no change', () => {
+    const yes = item('q1', 1, 'yes');
+    expect(replyChange([], [yes])).toBe('Question 1: Yes.');
+    expect(replyChange([yes], [item('q1', 1, 'decide')])).toBe('Question 1: You decide.');
+    expect(replyChange([yes], [yes, item('c', null, 'comment', 'Shorter.')])).toBe('Comment added.');
+    expect(replyChange([yes, item('c', null, 'comment', 'Shorter.')], [yes])).toBe('Removed from your reply.');
+    expect(replyChange([yes], [yes])).toBeNull();
+  });
+});

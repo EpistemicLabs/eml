@@ -56,6 +56,8 @@ const ANSWERS: Array<{ kind: AnswerKind; key: string }> = [
 ];
 const LABEL: Record<AnswerKind, string> = { ...ANSWER_WORD, comment: 'Comment' };
 
+/** Every block's own element: a tap outside all of them hides the margin icons a tap showed. */
+export const PART_ATTR = 'data-reply-part';
 /** The focusable element of a question no answer is collected for yet. */
 const OPEN_ATTR = 'data-reply-open';
 /** The margin's comment button, where focus returns on a block that takes none itself. */
@@ -333,6 +335,7 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
       {...elementProps}
       ref={(element: HTMLElement | null) => { ref.current = element; }}
       className={className}
+      {...{ [PART_ATTR]: '' }}
       {...(isQuestion ? { role: Element === 'p' ? 'group' : undefined, tabIndex: 0, 'aria-label': label, 'aria-describedby': textId, onKeyDown, ...(open ? { [OPEN_ATTR]: '' } : {}) } : {})}
       onClick={onClick}
     >
