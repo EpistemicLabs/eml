@@ -98,16 +98,16 @@ function turn(activity: 'idle' | 'working'): ChatEvent[] {
 
 let sessions = 0;
 
-/** The pane on a new session, its socket joined and the events played in. */
-async function openPane(events: ChatEvent[], composer?: React.ReactNode): Promise<Socket> {
-  const sessionId = `s-reply-${++sessions}`;
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <ChatPane paneId="p1" projectId="proj" sessionId={sessionId} session={null} isActive composer={composer} />
-    </QueryClientProvider>,
-  );
-  await waitFor(() => expect(Socket.all.length).toBe(1));
-  const socket = Socket.all[0];
+const pane = (sessionId: string, composer?: React.ReactNode) => (
+  <QueryClientProvider client={new QueryClient()}>
+    <ChatPane paneId="p1" projectId="proj" sessionId={sessionId} session={null} isActive composer={composer} />
+  </QueryClientProvider>
+);
+
+/** Joins the newest socket and plays the events in. */
+async function play(events: ChatEvent[]): Promise<Socket> {
+  await waitFor(() => expect(Socket.all.length).toBeGreaterThan(0));
+  const socket = Socket.all.at(-1)!;
   act(() => {
     socket.onopen?.();
     socket.host({ type: 'joined' });
@@ -116,6 +116,12 @@ async function openPane(events: ChatEvent[], composer?: React.ReactNode): Promis
   // Events reach the view on the next frame.
   await waitFor(() => expect(document.querySelector('[data-chat-item="a1"]')).toBeTruthy());
   return socket;
+}
+
+/** The pane on a new session, its socket joined and the events played in. */
+async function openPane(events: ChatEvent[], composer?: React.ReactNode): Promise<Socket> {
+  render(pane(`s-reply-${++sessions}`, composer));
+  return play(events);
 }
 
 /** What the pane's status line last said to a screen reader. */
@@ -241,6 +247,93 @@ describe('a reply to the agent\'s questions', () => {
     expect(screen.queryByRole('button', { name: 'Comment on the selected text' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Explain this' }));
     expect(socket.sends().map((frame) => frame.text)).toEqual([explainMessage('release notes')]);
+  });
+});
+
+describe('a reply, more closely', () => {
+  it('comments on a passage of the user\'s own message, in a box under it', async () => {
+    const socket = await openPane(turn('idle'));
+    const own = document.querySelector<HTMLElement>('[data-chat-item="u1"]')!;
+    await select(within(own).getByText('Prepare the release.'), 8, 19);
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on the selected text' }));
+    const box = within(own).getByRole('textbox', { name: 'Your comment' });
+    expect(within(own).getByText('On “the release”')).toBeTruthy();
+    fireEvent.change(box, { target: { value: 'Only the frontend.' } });
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    expect(screen.queryByRole('textbox', { name: 'Your comment' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(String(socket.sends()[0].text)).toContain('Comment 1:\n   > the release\n   Only the frontend.');
+  });
+
+  it('without an end_turn call, takes the blocks ending in "?" for the questions once the turn is over', async () => {
+    const socket = await openPane(turn('idle').filter((event) => !('toolId' in event)));
+    expect([1, 2, 3].map((n) => question(n).getAttribute('aria-label'))).toEqual([1, 2, 3].map((n) => `Question ${n}, needs your answer`));
+    answer(1, 'Yes');
+    expect(screen.getByText('· 2 questions open')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(String(socket.sends()[0].text)).toContain(
+      'Not answered yet: question 2 ("Keep the old changelog format?"), question 3 ("Publish the notes to the wiki?").',
+    );
+  });
+
+  it('offers nothing to answer or comment on while the message still streams in', async () => {
+    await openPane([
+      { kind: 'user_message', id: 'u1', text: 'Prepare the release.', queued: false },
+      { kind: 'activity', state: 'working' },
+      { kind: 'text_delta', blockId: 'a1', delta: MESSAGE },
+    ]);
+    expect(document.querySelector('[data-chat-item="a1"] [data-reply-block]')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Comment on this paragraph' })).toBeNull();
+    const socket = Socket.all[0];
+    act(() => socket.host({ type: 'event', seq: 4, event: { kind: 'turn_end', reason: 'success' } }));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Comment on this paragraph' }).length).toBeGreaterThan(0));
+  });
+
+  it('on a touch screen a tap shows a paragraph\'s margin icons; a tap elsewhere or a scroll hides them', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)', addEventListener() {}, removeEventListener() {} }));
+    await openPane(turn('idle'));
+    const paragraph = () => screen.getByText('The release notes are drafted.').closest<HTMLElement>('[data-reply-part]')!;
+    const shown = (block: HTMLElement) => within(block).getByRole('button', { name: 'Explain this paragraph' }).parentElement!.className.split(' ').includes('opacity-100');
+
+    fireEvent.click(screen.getByText('The release notes are drafted.'));
+    expect(shown(paragraph())).toBe(true);
+    // A control in a block does what it does and leaves the icons where they are.
+    fireEvent.click(within(question(1)).getByRole('button', { name: 'Yes' }));
+    expect([shown(paragraph()), shown(question(1))]).toEqual([true, false]);
+
+    fireEvent.pointerDown(document.querySelector('[data-chat-item="u1"]')!);
+    expect(shown(paragraph())).toBe(false);
+    fireEvent.click(screen.getByText('The release notes are drafted.'));
+    fireEvent.scroll(screen.getByRole('log'));
+    expect(shown(paragraph())).toBe(false);
+  });
+
+  it('a row of the reply shows its passage in the message', async () => {
+    await openPane(turn('idle'));
+    answer(1, 'Yes');
+    fireEvent.click(screen.getByRole('button', { name: /^1 · Should I tag the release today\?/ }));
+    expect(within(question(1)).getByText('Should I tag the release today?').hasAttribute('data-reply-flash')).toBe(true);
+  });
+
+  it('says "No question open." once the last question is answered', async () => {
+    await openPane(turn('idle'));
+    answer(1, 'Yes');
+    answer(2, 'No');
+    answer(3, 'You decide');
+    expect(said()).toBe('Question 3: You decide. No question open.');
+  });
+
+  it('says nothing when it opens on a session with a stored reply', async () => {
+    const { rerender } = render(pane('s-reply-stored-a'));
+    await play(turn('idle'));
+    localStorage.setItem('cockpit-chat-reply:s-reply-stored-b', JSON.stringify({
+      items: [{ id: 'a1/q1', messageId: 'a1', block: 1, offset: 0, quote: QUESTIONS[0], question: 1, kind: 'yes', text: '' }],
+      editing: null, folded: false, drafts: {},
+    }));
+    rerender(pane('s-reply-stored-b'));
+    await play(turn('idle'));
+    expect(question(1).getAttribute('aria-label')).toBe('Question 1, answered: Yes');
+    expect(said()).toBe('');
   });
 });
 
