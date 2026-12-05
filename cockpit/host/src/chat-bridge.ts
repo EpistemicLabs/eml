@@ -851,7 +851,8 @@ export class ChatBridge {
     // A worker runs unattended in the terminal too, whatever Settings says for other sessions.
     const stored = this.ctx.ledger.get(sessionId)
     if (stored?.worker && !stored.chatMode) this.ctx.ledger.setChatSettings(sessionId, { mode: this.runtimeOf(provider).workerMode })
-    this.startRuntime(entry, provider, space, resume)
+    // A greeting alone is nobody's work yet: it never stops another session to make room.
+    this.startRuntime(entry, provider, space, resume, !greeted)
     this.log(`${resume ? 'resuming' : 'starting'} chat session ${sessionId} in ${projectPath}`)
   }
 
@@ -1040,7 +1041,8 @@ export class ChatBridge {
     return this.ctx.stepsRead.insert(entry.sessionId, marked)
   }
 
-  private startRuntime(entry: ChatEntry, provider: AgentProvider, space: BrainSpace, resume: boolean): void {
+  /** `makeRoom`: over the cap, stop the quietest session at rest for this one (false: a greeting-only start). */
+  private startRuntime(entry: ChatEntry, provider: AgentProvider, space: BrainSpace, resume: boolean, makeRoom = true): void {
     const { sessionId, projectId, projectPath } = entry
     const runtimes = this.runtimeOf(provider)
     const address = sessionAddress(sessionId, projectId)
@@ -1089,7 +1091,7 @@ export class ChatBridge {
       onSpawn: (pid) => { entry.pid = pid; this.placeInCeiling(entry, pid) },
     })
     // Over the cap: a session someone opens starts anyway, and the quietest one at rest makes room.
-    if (this.ctx.overCap?.()) this.stopOneForRoom(sessionId)
+    if (makeRoom && this.ctx.overCap?.()) this.stopOneForRoom(sessionId)
   }
 
   private placeInCeiling(entry: ChatEntry, pid: number): void {

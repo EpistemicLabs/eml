@@ -23,6 +23,7 @@ export function chatInitFrame(opts: {
   /** Where the view stands in the session's events (chat-store resumePoint). */
   resume: Record<string, unknown>;
   wait: boolean;
+  /** The Settings switch; the frame asks for the greeting only with a launcher's `start`. */
   greet: boolean;
   provider: string | null;
   start: ChatStart | null;
@@ -34,8 +35,10 @@ export function chatInitFrame(opts: {
   return {
     type: 'init', paneId: opts.paneId, projectId: opts.projectId, sessionId: opts.sessionId, spaceId: opts.spaceId, ...opts.resume, readOnly: true,
     ...(opts.wait ? { whenIdle: true } : {}),
-    // Settings › Preferences › Sessions; the host greets only a plain new chat, as in the terminal.
-    greet: opts.greet,
+    // Settings › Preferences › Sessions. Only a chat someone started on purpose (a launcher queued its start)
+    // may greet: a pane that merely shows an id the host does not know (restored, switched to, or whose old
+    // session the host forgot) must not start a session nobody asked for. Its first message starts it.
+    greet: opts.greet && start !== null,
     ...(provider ? { provider } : {}),
     // A chat started from a launcher: its first message and model.
     ...(start?.prompt ? { prompt: start.prompt, ...(start.byCockpit ? { promptByCockpit: true } : {}) } : {}),

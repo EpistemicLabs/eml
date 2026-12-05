@@ -885,6 +885,25 @@ describe('ChatBridge', () => {
     expect(bridge.runningCount()).toBe(1)
   })
 
+  it('over the cap, a greeting-only start stops no other session; the user\'s first message does', async () => {
+    const { bridge, runtimes } = setup()
+    const ctx = (bridge as unknown as { ctx: ChatContext }).ctx
+    let cap = 0
+    ctx.overCap = () => cap > 0 && bridge.runningCount() > cap
+    bridge.startWorker({ id: 'old', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })
+    runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
+    ;(bridge as unknown as { entries: Map<string, { lastActivity: number }> }).entries.get('old')!.lastActivity -= 10 * 60 * 1000
+    cap = 1
+    connect(bridge, { readOnly: true, greet: true, sessionId: 'greeted' })
+    await flush()
+    expect(runtimes[1].sent).toEqual([GREETING_PROMPT])
+    expect(runtimes[0].closed).toBe(false)
+
+    connect(bridge, { readOnly: true, greet: true, sessionId: 'asked', prompt: 'Fix the import' })
+    await flush()
+    expect(runtimes[0].closed).toBe(true)
+  })
+
   it('says whether room could be made, and stops nothing for it', () => {
     const { bridge, runtimes } = setup()
     bridge.startWorker({ id: 'one', projectId: 'p1', prompt: 'x', title: null, fromSessionId: 'r', createdAt: '' })

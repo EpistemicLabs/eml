@@ -13,7 +13,7 @@ import { platform } from './infrastructure/platform/index.js'
 import type { Platform } from './domain/platform.js'
 import type { ProviderRegistry } from './infrastructure/providers/registry.js'
 import type { AgentProvider, SessionRef, TurnState } from './domain/agent-provider.js'
-import type { SessionLedger } from './session-ledger.js'
+import { ledgerShowsWork, type SessionLedger } from './session-ledger.js'
 import { brainIdFromProjectId } from './project-registry.js'
 import { sessionAddress } from './session-address.js'
 import { launchProblem, resumeRefusal, sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
@@ -480,12 +480,13 @@ export class PtyBridge {
    * A session that never ran a turn has nothing to resume (no transcript), so
    * once its last process is gone it is dropped from the ledger instead of
    * piling up in the sidebar's History (0.15.1). Kept when the user named or
-   * pinned it. A pane still holding the id just starts it fresh on its next
-   * attach (unknown id → `--session-id`).
+   * pinned it, and when the ledger shows it worked (ledgerShowsWork): its
+   * transcript may just have aged out. A pane still holding a forgotten id
+   * shows an empty chat; its first message starts it fresh.
    */
   private forgetIfEmpty(sessionId: string): boolean {
     const entry = this.ledger.get(sessionId)
-    if (!entry || entry.title || entry.pinned) return false
+    if (!entry || entry.title || entry.pinned || ledgerShowsWork(entry)) return false
     // A folder that is away says nothing about the transcript in it.
     if (launchProblem(this.ctx.spaces.resolve(entry.spaceId), entry.provider)) return false
     if (this.sessionState(sessionId) !== 'ended' || this.hasTranscript(sessionId)) return false
