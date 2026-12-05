@@ -261,6 +261,8 @@ export interface ChatContext {
     forget(sessionId: string): void
     tree(sessionId: string): Promise<{ text: string; isError: boolean }>
   }
+  /** Feedback to the makers of EML under the account, for the send_feedback tool; absent: no tool. */
+  sendFeedback?: SessionRuntimeStart['sendFeedback']
   /** Keeps the line of each read, for a conversation that is read back. */
   stepsRead: Pick<StepsReadStore, 'add' | 'insert'>
   /** A turn finished with this text: the task router reads its end_turn call, else its handoff (application/task-router.ts). */
@@ -1079,6 +1081,7 @@ export class ChatBridge {
       worker: this.reporting(entry),
       ...(this.ctx.jobs ? { jobs: (input: Record<string, unknown>) => this.ctx.jobs!(entry.sessionId, input) } : {}),
       readTree: () => this.ctx.stepReads.tree(entry.sessionId),
+      ...(this.ctx.sendFeedback ? { sendFeedback: this.ctx.sendFeedback } : {}),
       ...(this.ctx.readThread ? { readThread: () => this.ctx.readThread!(entry.sessionId) } : {}),
       ...(this.ctx.callTime ? { timeZone: zoneLabel(this.ctx.callTime().zone) } : {}),
       onEvent: (event) => this.onRuntimeEvent(entry, event),

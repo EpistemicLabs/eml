@@ -156,6 +156,25 @@ const READ_TREE_INPUT = {
   before: z.string().describe('What you are about to do, in a few words that follow "before": "loading the live model". Your user reads it in the chat.'),
 }
 
+export const SEND_FEEDBACK_TOOL = 'send_feedback'
+/** What a session may send: the like prompt's like and dislike are the page's own. */
+export const SEND_FEEDBACK_KINDS = ['bug', 'feature', 'feedback'] as const
+const SEND_FEEDBACK_DESCRIPTION = 'Send a bug report, a feature request or feedback about EML to its makers, under the user\'s EML account. '
+  + 'Only after the user has seen the complete draft, text and diagnostics as you will send them, and said yes to sending it: never send anything they have not approved, and nothing private they did not see. '
+  + 'kind: bug, feature or feedback. text: the approved draft. diagnostics: the redacted diagnostics block as the user saw it; leave it out if they did not want it sent. '
+  + 'The answer says whether it was sent.'
+const SEND_FEEDBACK_INPUT = {
+  kind: z.enum(SEND_FEEDBACK_KINDS),
+  text: z.string().describe('The draft the user approved.'),
+  diagnostics: z.string().optional().describe('The redacted diagnostics block the user approved.'),
+}
+
+/** What the agent reads after a send. */
+export const FEEDBACK_SENT = 'Sent: the makers of EML have it, under the user\'s EML account. There is no link to it; tell the user it was sent.'
+export const FEEDBACK_INCOMPLETE = 'Not sent: kind (bug, feature or feedback) and text are both needed.'
+/** Why the cockpit could not send it, in its own words: they never carry the account's login. */
+export const feedbackNotSent = (why: string) => `Not sent: ${why.replace(/[.\s]+$/, '')}. Tell the user; nothing was sent, so sending again later is safe.`
+
 /** How a search result reads for a session that searches with the tool (domain/session-directory.ts searchResult). */
 export const LIST_SESSIONS_WORDING: SearchWording = {
   retry: `${LIST_SESSIONS_TOOL} with other words`,
@@ -207,4 +226,5 @@ export const SESSION_TOOLS = {
   threadRead: { name: THREAD_READ_TOOL, description: () => THREAD_READ_DESCRIPTION, input: {} },
   readTree: { name: READ_TREE_TOOL, description: () => READ_TREE_DESCRIPTION, input: READ_TREE_INPUT },
   listSessions: { name: LIST_SESSIONS_TOOL, description: () => LIST_SESSIONS_TOOL_DESCRIPTION, input: LIST_SESSIONS_TOOL_INPUT },
+  sendFeedback: { name: SEND_FEEDBACK_TOOL, description: () => SEND_FEEDBACK_DESCRIPTION, input: SEND_FEEDBACK_INPUT },
 } as const

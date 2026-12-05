@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { directoryQueryOf, endTurn, listSessions, schedule, sendMessage, type SendMessagePorts } from '../src/application/session-tools.js'
+import { directoryQueryOf, endTurn, listSessions, schedule, sendFeedback, sendMessage, type SendMessagePorts } from '../src/application/session-tools.js'
 import type { MessageRequest } from '../src/application/deliver-message.js'
 import { searchResult, searchSessions, type DirectoryEntry } from '../src/domain/session-directory.js'
 import type { DeliveryOutcome } from '../src/domain/session-delivery.js'
@@ -19,7 +19,7 @@ const DIRECTORY = [
 describe('the tool definitions', () => {
   it('have one name each, as the agent calls them', () => {
     expect(Object.values(SESSION_TOOLS).map((tool) => tool.name))
-      .toEqual(['end_turn', 'schedule', 'offer_split', 'propose_sort', 'send_message', 'thread_read', 'read_tree', 'list_sessions'])
+      .toEqual(['end_turn', 'schedule', 'offer_split', 'propose_sort', 'send_message', 'thread_read', 'read_tree', 'list_sessions', 'send_feedback'])
   })
 
   it('name the user\'s time zone where a tool reads times', () => {
@@ -240,5 +240,37 @@ describe('list_sessions', () => {
     expect(directoryQueryOf({ words: '  release   notes ', state: 'stopped', project: 'EML', archived: true, limit: 1000 }))
       .toEqual({ words: ['release', 'notes'], state: 'stopped', project: 'EML', archived: true, limit: 200 })
     expect(directoryQueryOf({ words: ['release', 'notes'], state: 'archived', project: ' ', limit: 0 })).toEqual({ words: ['release', 'notes'], archived: false, limit: 10 })
+  })
+})
+
+describe('send_feedback', () => {
+  it('says the user must have approved the draft, and takes only bug, feature and feedback', () => {
+    const text = SESSION_TOOLS.sendFeedback.description()
+    expect(text).toContain('Only after the user has seen the complete draft')
+    expect(text).toContain('never send anything they have not approved')
+    expect(Object.keys(SESSION_TOOLS.sendFeedback.input)).toEqual(['kind', 'text', 'diagnostics'])
+    expect(SESSION_TOOLS.sendFeedback.input.kind.options).toEqual(['bug', 'feature', 'feedback'])
+  })
+
+  it('hands what was approved to the account, and says it was sent', async () => {
+    const sent: unknown[] = []
+    const answer = await sendFeedback({ send: async (f) => { sent.push(f) } }, { kind: 'bug', text: 'The pane loses focus.', diagnostics: '## Diagnostics\n…' })
+    expect(answer).toEqual({ text: expect.stringMatching(/^Sent: /), isError: false })
+    expect(sent).toEqual([{ kind: 'bug', text: 'The pane loses focus.', diagnostics: '## Diagnostics\n…' }])
+    await sendFeedback({ send: async (f) => { sent.push(f) } }, { kind: 'feedback', text: 'More themes.', diagnostics: '  ' })
+    expect(sent.at(-1)).toEqual({ kind: 'feedback', text: 'More themes.' })
+  })
+
+  it('asks nothing of the account for a call without a kind it takes or without text', async () => {
+    const sent: unknown[] = []
+    for (const input of [{ kind: 'like', text: 'x' }, { kind: 'bug', text: '  ' }, { text: 'x' }]) {
+      expect(await sendFeedback({ send: async (f) => { sent.push(f) } }, input)).toEqual({ text: 'Not sent: kind (bug, feature or feedback) and text are both needed.', isError: true })
+    }
+    expect(sent).toEqual([])
+  })
+
+  it('says why it was not sent, in the reason the account gave', async () => {
+    const answer = await sendFeedback({ send: async () => { throw new Error('Sign in to your EML account first.') } }, { kind: 'bug', text: 'x' })
+    expect(answer).toEqual({ text: 'Not sent: Sign in to your EML account first. Tell the user; nothing was sent, so sending again later is safe.', isError: true })
   })
 })

@@ -39,6 +39,17 @@ describe('a Claude Code session in the chat', () => {
     expect(start({}).allowedTools).not.toContain('mcp__cockpit__read_tree')
   })
 
+  it('sends feedback the user approved through the account, without a card, and answers whether it went', async () => {
+    const sent: unknown[] = []
+    const options = start({ sendFeedback: async (f) => { if (f.text === 'fail') throw new Error('Sign in to your EML account first.'); sent.push(f) } })
+    expect(options.allowedTools).toContain('mcp__cockpit__send_feedback')
+    const run = options.mcpServers.cockpit.tools.find((t) => t.name === 'send_feedback')!.run
+    expect(await run({ kind: 'bug', text: 'It broke.' })).toEqual({ content: [{ type: 'text', text: expect.stringMatching(/^Sent: /) }] })
+    expect(sent).toEqual([{ kind: 'bug', text: 'It broke.' }])
+    expect(await run({ kind: 'bug', text: 'fail' })).toEqual({ content: [{ type: 'text', text: expect.stringMatching(/^Not sent: Sign in/) }], isError: true })
+    expect(start({}).allowedTools).not.toContain('mcp__cockpit__send_feedback')
+  })
+
   it('waits for what is added to a prompt, which is read by the prompt\'s text', async () => {
     const asked: unknown[] = []
     const added = ['where they stand', null, null]

@@ -325,6 +325,8 @@ export interface SessionRuntimeStart {
   readThread?: () => Promise<{ text: string; isError: boolean }>
   /** The whole tree of the session's task (the read_tree tool). */
   readTree?: () => Promise<{ text: string; isError: boolean }>
+  /** Feedback to the makers of EML under the account (the send_feedback tool); rejects with why it was not sent. Absent: no tool. */
+  sendFeedback?: (feedback: { kind: 'bug' | 'feature' | 'feedback'; text: string; diagnostics?: string }) => Promise<void>
   /** The user's time zone as the session's tools name it, "Asia/Bangkok (UTC+7)" (domain/schedule.ts zoneLabel). */
   timeZone?: string
 }
