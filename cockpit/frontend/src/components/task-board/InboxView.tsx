@@ -60,7 +60,7 @@ const KIND: Record<InboxItem['kind'], { glyph: string; tone: KindTone; need: str
 export const kindOf = (item: InboxItem) => KIND[item.kind] ?? KIND.question;
 
 /** The sign's square: orange and red on a light tint of their colour, the neutral ones in ink on white with a hairline. */
-const SIGN: Record<KindTone, string> = {
+export const SIGN: Record<KindTone, string> = {
   you: 'bg-(--color-v2-you-tint) text-you-ink',
   neutral: 'border border-border bg-card text-foreground',
   stopped: 'bg-(--color-v2-stopped-tint) text-stopped-ink',

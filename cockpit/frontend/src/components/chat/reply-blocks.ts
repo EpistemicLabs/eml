@@ -6,7 +6,7 @@
 // parseMarkdownIntoBlocksFn. Streaming mode renders block by block: the step is for static messages only.
 import { fallbackQuestions, matchQuestions } from './reply-questions';
 
-type HastNode = { type: string; tagName?: string; properties?: Record<string, unknown>; children?: HastNode[]; value?: string };
+export type HastNode = { type: string; tagName?: string; properties?: Record<string, unknown>; children?: HastNode[]; value?: string };
 
 /** The attribute every block carries: its index in the message. */
 export const BLOCK_ATTR = 'data-reply-block';
@@ -28,7 +28,7 @@ const NESTED = new Set(['ul', 'ol', 'p']);
 const isElement = (node: HastNode, tag?: string): boolean => node.type === 'element' && (!tag || node.tagName === tag);
 
 /** A block's own text, without that of the blocks nested in it, in single spaces. */
-function ownText(node: HastNode): string {
+export function ownText(node: HastNode): string {
   const parts: string[] = [];
   const visit = (current: HastNode) => {
     if (current.type === 'text') parts.push(current.value ?? '');
