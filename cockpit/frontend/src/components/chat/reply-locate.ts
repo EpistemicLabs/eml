@@ -3,6 +3,7 @@
 // Messages are found by their data-chat-item, passages by data-reply-block (reply-blocks.ts).
 // A quote is matched with all whitespace ignored, so line breaks, block boundaries and inline
 // formatting (<strong>, <code>) between its words do not matter.
+import { BLOCK_ATTR } from './reply-blocks';
 
 /** What locating needs of a reply item (reply-draft.ts ReplyItem fits it). */
 export interface Passage { messageId: string; block: number; quote: string }
@@ -11,7 +12,6 @@ export interface Passage { messageId: string; block: number; quote: string }
 export interface LocatedItem extends Passage { id: string; question: number | null }
 
 const ITEM_ATTR = 'data-chat-item';
-const BLOCK_ATTR = 'data-reply-block';
 /** The CSS Highlight that marks commented passages, styled by ::highlight(chat-comment). */
 export const COMMENT_HIGHLIGHT = 'chat-comment';
 /** A cut quote ends with this mark; the text before it is what is searched for. */
