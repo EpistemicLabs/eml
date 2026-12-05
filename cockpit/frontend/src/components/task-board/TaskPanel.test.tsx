@@ -399,6 +399,43 @@ describe('the task panel on the task state model (v0.23)', () => {
   });
 });
 
+describe('the chat column', () => {
+  const asked = (sessionId: string) => ({ key: 'q', kind: 'question' as const, space: 'main', title: 'task', text: 'Go?', since: new Date(NOW).toISOString(), taskId: 't', waitId: 'w', sessionId });
+  const panel = (t: BoardTask, b: Board) => render(
+    <MemoryRouter><QueryClientProvider client={client}>
+      <TaskPanel {...acts} task={t} board={b} now={NOW} sessions={[]} spaces={[]} onClose={() => {}} onOpenTask={() => {}} onHandOver={() => {}} onDrop={() => {}} onEndSchedule={() => {}} onReopen={() => {}} onContinue={async () => true} />
+    </QueryClientProvider></MemoryRouter>,
+  );
+
+  it('heads the chat with the agent\'s tile and the title in the title size; no ⓘ beside Delegate', () => {
+    const t = task({ delegate: 'atlas', checkpoint: 'after' });
+    panel(t, board(t));
+    const chat = within(screen.getByRole('region', { name: 'Session' }));
+    expect(chat.getByText('A').closest('[aria-hidden]')).toBeTruthy();
+    expect(chat.getByText('Atlas')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: 'task' }).className).toContain('text-title');
+    expect(screen.queryByRole('button', { name: 'What the delegate means' })).toBeNull();
+  });
+
+  it('says the session has ended when the question\'s session is gone, and that answering starts a new one', () => {
+    const t = task({ group: 'asked', delegate: 'atlas', waitingOn: { who: 'lara', kind: 'question', why: 'Go?', session_id: 'gone' } });
+    panel(t, { ...board(t), inbox: [asked('gone')] });
+    const box = within(screen.getByLabelText('No session'));
+    expect(box.getByText('This session has ended')).toBeTruthy();
+    expect(box.getByText("Its question is still open. Answer below: Atlas starts a new session with the task's journal and your answer.")).toBeTruthy();
+    expect(screen.getByRole('textbox')).toBeTruthy();
+  });
+
+  it('keeps alpha\'s words when the task has no session at all', () => {
+    const t = task({ delegate: 'atlas' });
+    panel(t, board(t));
+    const box = within(screen.getByLabelText('No session'));
+    expect(box.getByText('No session on this task.')).toBeTruthy();
+    expect(box.getByText(/^Write below: Atlas starts with your message/)).toBeTruthy();
+    expect(screen.queryByText('This session has ended')).toBeNull();
+  });
+});
+
 describe('a task in a shared space', () => {
   it('names the home\'s own agent, not the first agent of the space\'s brain, when the task has no delegate', () => {
     const t = task({ id: 'shared', title: 'shared-task' });

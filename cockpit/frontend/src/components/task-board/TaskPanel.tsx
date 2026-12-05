@@ -8,7 +8,7 @@
 // Details (NextLook), the owner by Take it. A closed task keeps its chat: writing there reopens it or starts a
 // follow-up, and Reopen still reopens without a message.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Flag, Info, Sparkle } from 'lucide-react';
+import { Check, ChevronDown, Flag } from 'lucide-react';
 
 import { CloseTool, DeskTool } from '@/components/ui/pane-tools';
 import { SessionChat } from '@/components/ui/session-chat';
@@ -20,7 +20,7 @@ import { useEngram } from '@/lib/queries';
 import { agentName, askKey, ownAgent, type Board, type BoardTask, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, type HandOverMode, hasOpenSteps, type InboxItem, type Telling, repeats, type ScheduleAction, readable, taskName, useBound, when, parkedUntil } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { commandsNote } from '@/lib/working-now';
-import { FIELD, FOCUS, LABEL, LINK, Menu, type MenuItem, PRIMARY } from '@/shared/view/ui';
+import { AgentTile, FIELD, FOCUS, LABEL, LINK, Menu, type MenuItem, PRIMARY } from '@/shared/view/ui';
 import { paneSpaceKey, type SpaceInfo } from '@/stores/useSpaceStore';
 import { markSeen, useTurnStore } from '@/stores/useTurnStateStore';
 
@@ -177,6 +177,10 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
     if (before.openedAt !== openedAt || before.ask === shownAsk) return;
     if (askSession && !document.getElementById(CHAT_ID)?.contains(document.activeElement)) setPick(askSession);
   }, [shownAsk, askSession, openedAt]);
+  // The question's session is gone (archived, deleted, or its record lost) while the question is still open: answering
+  // starts a new one. Only once the list of sessions is there, else it may only not be known yet.
+  const sessionEnded = !closed && sessionsLoaded && ask?.item.kind === 'question' && Boolean(askSession)
+    && !own.some((s) => s.id === askSession) && !remote.some((r) => r.id === askSession);
   const otherChat = Boolean(askSession && current && askSession !== current.id && own.some((s) => s.id === askSession));
   // An earlier session is only looked at: the text stays for a new one.
   const openNow = own.some((s) => s.id === current?.id) ? current!.id : null;
@@ -235,6 +239,9 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
 
   // The chat's header: who the viewer talks to, how the task runs, which session is shown.
   const partner = (current ? runOf(current.id)?.agent : null) ?? task.delegate ?? ownSpaceAgent;
+  // The tile pulses while the shown session's agent works: its live turn, else what the board knows of its run.
+  const liveTurn = useTurnStore().turns[current?.id ?? '']?.state;
+  const partnerWorks = current ? liveTurn === 'working' || (liveTurn === undefined && stateOf(current.id) === 'working') : false;
   const sessionLabel = (id: string) => `${agentName(task.runs?.find((r) => r.id === id)?.agent ?? task.delegate)} · ${stateOf(id)}`;
   const earlierShown = current && !own.some((s) => s.id === current.id) ? earlier.find((r) => r.id === current.id) : undefined;
   const sessionItems: MenuItem[] = [
@@ -266,7 +273,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
             )}
           </div>
           <div className="flex flex-col gap-3 p-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
-            <h2 id={TASK_TITLE_ID} tabIndex={-1} data-autofocus className={cn('m-0 text-display font-semibold tracking-title text-balance break-words', FOCUS)}>{taskName(task)}</h2>
+            <h2 id={TASK_TITLE_ID} tabIndex={-1} data-autofocus className={cn('m-0 text-title font-semibold tracking-title text-balance break-words', FOCUS)}>{taskName(task)}</h2>
             <div aria-label="Owner and delegate" className="-mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-ui text-muted-foreground">
               <span className="flex flex-wrap items-baseline gap-x-1.5">
                 Owner{' '}
@@ -276,7 +283,6 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
               </span>
               <span className="flex flex-wrap items-center gap-x-1.5">
                 {task.delegate ? <>Delegate <b className="font-medium text-foreground">{agentName(task.delegate)}</b></> : 'Not delegated'}
-                {task.delegate && <DelegateInfo agent={agentName(task.delegate)} checkpoint={task.checkpoint} />}
                 {/* Alpha's Delegate row said it; a grey box's now line says it already. */}
                 {task.group === 'mission' && ask && !ask.parked && <span>· until the goal is reached</span>}
               </span>
@@ -305,18 +311,17 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
 
         <section aria-label="Session" id={CHAT_ID} className="flex min-h-0 min-w-0 flex-col">
           <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pl-4 pr-2">
-            <Sparkle aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            <AgentTile name={agentName(partner)} working={partnerWorks} />
             <span className="truncate text-body font-semibold">{agentName(partner)}</span>
             {/* The same mode chip as on a desk pane, with Take over / Delegate (mockup ChatHeaderVariants). */}
             <ModeChip taskId={task.id} sessionId={current?.id ?? null} />
-            {switcher && <>
-              <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
+            {switcher && (
               <Menu label="Sessions on it" items={sessionItems} align="start"
-                className="size-auto inline-flex h-7 w-auto min-w-0 max-w-56 gap-1 px-1.5 tabular-nums text-ui">
+                className="size-auto inline-flex h-(--target-min) w-auto min-w-0 max-w-56 gap-1 border border-border-strong px-2 tabular-nums text-ui">
                 <span className="min-w-0 truncate">{shownSession}</span>
                 <ChevronDown aria-hidden className="size-3 shrink-0" />
               </Menu>
-            </>}
+            )}
             <span className="flex-1" />
             <span className="flex shrink-0 items-center gap-0.5">
               {current && <DeskTool onDesk={onDesk} onOpen={() => desk.open(current)} onBack={() => desk.back(current.id)} />}
@@ -327,11 +332,12 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
             <SessionChat key={current.id} paneId={TASK_BOARD_PANE_ID} projectId={current.__projectId ?? null} sessionId={current.id} session={current} spaceId={spaceKey(current.spaceId)} placeholder={hint} {...(closed ? { composer: composer || <ClosedNote task={task} pending={Boolean(task.pending)} /> } : {})} />
           ) : (
             <>
-            <div className="m-auto flex max-w-dialog flex-col items-center gap-3 px-5 py-10 text-center text-body text-muted-foreground">
-              <b className="text-foreground">{closed ? 'No session on this task.' : remote.length > 0 ? 'Its session runs on another cockpit.' : 'No session on this task.'}</b>
-              {closed ? (goOn?.primary === 'reopen' ? 'Write below to reopen it: a session starts with your message.' : null)
-                : remote.length > 0 ? 'Only the member it runs for can write in it.'
-                  : `Write below: ${agentName(task.delegate ?? ownSpaceAgent)} starts with your message${ask ? ', what it asks' : ''} and the journal.`}
+            <div aria-label="No session" className="m-4 mb-auto flex flex-col gap-2 rounded-lg bg-(--color-v2-band) p-3 text-ui text-muted-foreground">
+              <b className="text-body font-semibold text-foreground">{sessionEnded ? 'This session has ended' : closed ? 'No session on this task.' : remote.length > 0 ? 'Its session runs on another cockpit.' : 'No session on this task.'}</b>
+              {sessionEnded ? `Its question is still open. Answer below: ${agentName(task.delegate ?? ownSpaceAgent)} starts a new session with the task's journal and your answer.`
+                : closed ? (goOn?.primary === 'reopen' ? 'Write below to reopen it: a session starts with your message.' : null)
+                  : remote.length > 0 ? 'Only the member it runs for can write in it.'
+                    : `Write below: ${agentName(task.delegate ?? ownSpaceAgent)} starts with your message${ask ? ', what it asks' : ''} and the journal.`}
             </div>
             {composer}
             {!closed && remote.length === 0 && (sessionsLoaded || task.sessionIds.length === 0) && <MessageBox key={`message-${task.id}`} taskId={task.id} placeholder={hint} onSend={(message, opId) => onTell(task, { how: 'message', message }, opId)} />}
@@ -343,27 +349,13 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   );
 }
 
-/** What the delegate means, worded by the checkpoint: on hover, and on focus for keyboard and touch. */
+/** What the delegate means, worded by the checkpoint. */
 export function delegateMeaning(agent: string, checkpoint: string | undefined): string {
   const owner = 'The owner stays the owner and gets its questions and reviews.';
   if (checkpoint === 'after') return `${agent} works on this task alone, then hands it back for your review. ${owner}`;
   if (checkpoint === 'before') return `${agent} works on this task, but asks you before it acts. ${owner}`;
   if (checkpoint === 'none') return `${agent} works on this task alone and runs it to the end without handing it back. ${owner}`;
   return `${agent} works on this task. ${owner}`;
-}
-
-function DelegateInfo({ agent, checkpoint }: { agent: string; checkpoint: string | undefined }) {
-  const text = delegateMeaning(agent, checkpoint);
-  return (
-    <span className="group/info relative inline-flex">
-      <button type="button" aria-label="What the delegate means" aria-describedby="task-delegate-info"
-        className={cn('grid size-(--target-min) place-items-center rounded-full text-muted-foreground hover:text-foreground max-md:size-(--target-touch)', FOCUS)}><Info aria-hidden className="size-3.5" /></button>
-      <span id="task-delegate-info" role="tooltip"
-        className="invisible absolute top-full left-1/2 z-(--z-chrome) mt-1.5 w-64 -translate-x-1/2 rounded-md bg-foreground px-2.5 py-1.5 text-caption text-background opacity-0 shadow-md group-focus-within/info:visible group-focus-within/info:opacity-100 group-hover/info:visible group-hover/info:opacity-100">
-        {text}
-      </span>
-    </span>
-  );
 }
 
 /** Under a closed task's chat when writing can't go on from here: being reopened, or not the viewer's. */
