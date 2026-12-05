@@ -171,6 +171,10 @@ describe('account', () => {
     await refused(() => mod.sendReferral('mara@example.com'), 403, 'NO_INVITES_LEFT')
     answers['/v1/referral/send'] = { status: 429, body: { error: 'rate_limited' } }
     await refused(() => mod.sendReferral('mara@example.com'), 429, 'RATE_LIMITED')
+    answers['/v1/referral/send'] = { status: 502, body: { error: 'mail_unavailable' } }
+    await refused(() => mod.sendReferral('mara@example.com'), 502, 'MAIL_UNAVAILABLE')
+    answers['/v1/referral/send'] = { status: 502, body: {} }
+    await refused(() => mod.sendReferral('mara@example.com'), 502, 'ACCOUNT_ERROR')
     answers['/v1/referral/send'] = { status: 500, body: {} }
     await refused(() => mod.sendReferral('mara@example.com'), 502, 'ACCOUNT_ERROR')
   })

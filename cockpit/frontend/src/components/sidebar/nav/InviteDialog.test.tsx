@@ -87,12 +87,16 @@ describe('the invite dialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Not sent: that is the limit for now.'));
 
+    fx.sendAnswer = { status: 502, body: { error: { code: 'MAIL_UNAVAILABLE', message: 'Your invitation could not be mailed right now. Send it again in a moment.' } } };
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Your invitation could not be mailed right now. Send it again in a moment.'));
+
     fx.sendAnswer = { status: 202, body: { ok: true } };
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect((await screen.findByRole('status')).textContent).toBe('Sent to joe@example.com.');
-    expect(fx.sends.map((s) => s.email)).toEqual(['joe@example.com', 'joe@example.com']);
+    expect(fx.sends.map((s) => s.email)).toEqual(['joe@example.com', 'joe@example.com', 'joe@example.com']);
     // Again for the same address is the same send.
-    expect(fx.sends[0].opId).toBe(fx.sends[1].opId);
+    expect(new Set(fx.sends.map((s) => s.opId)).size).toBe(1);
     expect((field as HTMLInputElement).value).toBe('');
   });
 

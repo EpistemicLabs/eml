@@ -298,8 +298,11 @@ export async function sendReferral(email: unknown, opId?: unknown): Promise<void
   if (res.status === 202) return
   // The contract's only 403 here is no_invites_left.
   if (res.status === 403) throw new AccountApiError(403, 'NO_INVITES_LEFT', 'All your invites are used, so your link no longer works.')
-  if (res.status === 429) throw new AccountApiError(429, 'RATE_LIMITED', 'Not sent: that is the limit for now (10 invitations a day, one per address a day). Try again tomorrow.')
+  if (res.status === 429) throw new AccountApiError(429, 'RATE_LIMITED', 'Not sent: that is the limit for now. Try again tomorrow, or copy your link and share it yourself.')
   if (res.status === 400) throw new AccountApiError(400, 'INVALID_INPUT', 'The account service did not take that email address.')
+  if (res.status === 502 && (await bodyOf(res)).error === 'mail_unavailable') {
+    throw new AccountApiError(502, 'MAIL_UNAVAILABLE', 'Your invitation could not be mailed right now. Send it again in a moment.')
+  }
   throw new AccountApiError(502, 'ACCOUNT_ERROR', `The account service answered ${res.status}.`)
 }
 
