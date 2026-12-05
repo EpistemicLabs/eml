@@ -138,6 +138,16 @@ describe('a question in the waiting message', () => {
     expect(question(1).getAttribute('aria-label')).toBe('Question 1, needs your answer');
   });
 
+  it('in a list with blank lines between its items, the sign stands in for the list number', () => {
+    setup({ markdown: '1. Should I deploy to staging?\n\n2. Keep the old flag?' });
+    const item = question(1).closest('li')!;
+    // The paragraph inside is the question; its item shows no number of its own beside the sign.
+    expect(question(1).tagName).toBe('P');
+    expect(item.className).toContain('list-none');
+    // and lays it out as a block (sign beside the text, answers under it), not as inline text.
+    expect(item.className).not.toContain('[&>p]:inline');
+  });
+
   it('shows no controls while nothing can be collected', () => {
     setup({ canCollect: false });
     expect(screen.queryByRole('button')).toBeNull();

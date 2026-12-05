@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils';
 import { buttonVariants, FIELD, FOCUS, LINK } from '@/shared/view/ui';
 
 import { CARD_BUTTON } from './card-button';
-import { BLOCK_ATTR, ownText, QUESTION_ATTR, type HastNode } from './reply-blocks';
+import { BLOCK_ATTR, holdsQuestion, ownText, QUESTION_ATTR, type HastNode } from './reply-blocks';
 import { dispatchReply, type Passage, type ReplyDraft, type ReplyItem } from './reply-draft';
 import type { AnswerKind } from './reply-format';
 
@@ -390,8 +390,14 @@ function ReplyParagraph(props: PProps) {
 }
 
 function ReplyListItem(props: LiProps) {
+  const reply = useContext(ReplyContext);
   const state = useBlock(props as Record<string, unknown> & ExtraProps);
-  if (!state) return <DefaultLi {...props} />;
+  if (!state) {
+    // The sign of the question inside is the item's number: no list number beside it, and the question keeps its
+    // own layout instead of Streamdown's inline paragraph.
+    const signed = !!reply?.canCollect && holdsQuestion(props.node as unknown as HastNode | undefined);
+    return <DefaultLi {...props} className={cn(props.className, signed && 'list-none [&>p]:flex')} />;
+  }
   // Streamdown's own list-item classes and attributes, which its default li adds.
   return (
     <ReplyBlock state={state} as="li" elementProps={{ ...elementPropsOf(props as Record<string, unknown>), 'data-streamdown': 'list-item', className: cn('py-1 [&>p]:inline', props.className) }}>

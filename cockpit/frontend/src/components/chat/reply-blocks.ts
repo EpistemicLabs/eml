@@ -41,6 +41,11 @@ export function ownText(node: HastNode): string {
   return parts.join('').replace(/\s+/g, ' ').trim();
 }
 
+/** A list item whose own paragraph is a question, as in a list with blank lines between its items. */
+export function holdsQuestion(node: HastNode | undefined): boolean {
+  return !!node?.children?.some((child) => isElement(child, 'p') && child.properties?.[QUESTION_PROP] !== undefined);
+}
+
 function collectBlocks(tree: HastNode): HastNode[] {
   const blocks: HastNode[] = [];
   const visit = (node: HastNode) => {
