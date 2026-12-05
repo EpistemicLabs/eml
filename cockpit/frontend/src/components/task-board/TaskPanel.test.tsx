@@ -54,7 +54,7 @@ describe('the task panel', () => {
     }
   });
 
-  it('lists the folds closed, Details first, by title and count only; stage is a plain row; no delegate reads Not delegated', () => {
+  it('lists the folds closed, Goal & description first, by title, count and a hint; stage is a plain row; no delegate reads Not delegated', () => {
     live.engram = { id: 't', content: 'The description.', tags: [], subjects: [], properties: { context: 'Came up in a call.' }, entries: [
       { id: 'e1', kind: 'note', text: 'one', at: new Date(NOW).toISOString() }, { id: 'e2', kind: 'change', text: 'two', at: new Date(NOW).toISOString() },
     ] };
@@ -64,9 +64,11 @@ describe('the task panel', () => {
       </QueryClientProvider></MemoryRouter>,
     );
     const folds = [...document.querySelectorAll('details')];
-    expect(folds.map((d) => d.querySelector('summary')!.textContent)).toEqual(['Details', 'Goal & description', 'Context', 'Journal2']);
+    expect(folds.map((d) => d.querySelector('summary')!.textContent)).toEqual([
+      'Goal & descriptionShipped', 'Detailsstage planning · checkpoint after', 'ContextCame up in a call.', expect.stringMatching(/^Journal2newest /),
+    ]);
     expect(folds.every((d) => !d.open)).toBe(true);
-    const details = within(folds[0]);
+    const details = within(folds[1]);
     expect(details.getByText('Stage').nextElementSibling?.textContent).toBe('planning');
     expect(screen.getByLabelText('Owner and delegate').textContent).toMatch(/Not delegated$/);
     expect(screen.getByLabelText('Owner and delegate').textContent).not.toMatch(/Delegate/);
