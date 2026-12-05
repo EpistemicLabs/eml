@@ -86,42 +86,68 @@ describe('the activity box', () => {
     return { region: screen.getByRole('region', { name: 'Activity' }), onAct };
   };
 
-  it('is red with what is asked, the buttons and one effect line, and no You decide / Got it explanations', () => {
-    const { region } = box(task({ delegate: 'atlas', group: 'asked', turn: 'needs_you' }), { item: item({ text: 'Refund, or a new tent?' }), parked: false });
-    expect(region.className).toContain('status-you');
-    expect(within(region).getByText('Waiting for your answer')).toBeTruthy();
+  const tone = (region: HTMLElement) => region.getAttribute('data-tone');
+  const points = (region: HTMLElement) => [...region.querySelector('ol')!.children].map((li) => li.textContent);
+
+  it('is green with what is asked and the buttons on the now step; what the main one does is the next step', () => {
+    const { region } = box(task({ delegate: 'atlas', group: 'asked', turn: 'needs_you', statusLine: { now: 'Test 0.1 passed.', next: '', at: ago(30) } }), { item: item({ text: 'Refund, or a new tent?' }), parked: false });
+    expect(tone(region)).toBe('you');
+    expect(region.className).toContain('bg-(--color-v2-you-tint)');
+    expect(region.className).not.toContain('border');
+    expect(within(region).getByText('Waiting for your answer').className).toContain('text-you-ink');
     expect(within(region).getByText('Refund, or a new tent?')).toBeTruthy();
     expect(within(region).getAllByRole('button').map((b) => b.textContent)).toEqual(['You decide', 'Got it', 'Later ▾']);
-    expect(within(region).getByText('Write your answer in the chat.')).toBeTruthy();
+    expect(points(region)).toEqual([
+      '11:30 · Test 0.1 passed.',
+      'Waiting for your answer · since 11:50Refund, or a new tent?You decideGot itLater ▾',
+      'Next · Write your answer in the chat.',
+    ]);
+    expect(region.querySelector('[aria-current="step"] svg')?.getAttribute('data-kind')).toBe('you');
     expect(screen.queryByText(/^You decide:|^Got it:/)).toBeNull();
+  });
+
+  it('lists several questions by number', () => {
+    const { region } = box(task({ group: 'asked', turn: 'needs_you' }), { item: item({ text: 'Which address? · Which tone?' }), parked: false });
+    expect(within(within(region).getByRole('list', { name: 'Questions' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Which address?', 'Which tone?']);
+  });
+
+  it('is red when the agent stopped: the stopped tint, its ink and icon, not the green of waits for you', () => {
+    const t = task({ delegate: 'otto', group: 'failed', turn: 'needs_you', waitingOn: { who: 'dominik', kind: 'stopped' } });
+    const { region } = box(t, { item: item({ kind: 'stopped', text: 'Stopped while fetching stock: API timeout.' }), parked: false });
+    expect(tone(region)).toBe('stopped');
+    expect(region.className).toContain('bg-(--color-v2-stopped-tint)');
+    expect(region.className).not.toContain('you');
+    expect(within(region).getByText('Stopped').className).toContain('text-stopped-ink');
+    expect(region.querySelector('[aria-current="step"] svg')?.getAttribute('data-kind')).toBe('stopped');
   });
 
   it('is red for a stalled step with Start', () => {
     const { region } = box(task({ turn: 'needs_you' }), { item: item({ kind: 'stalled', text: 'Step "Run the test" has nobody on it.' }), parked: false });
+    expect(tone(region)).toBe('stopped');
     expect(within(region).getByText('A step is stalled')).toBeTruthy();
     expect(within(region).getByRole('button', { name: 'Start' })).toBeTruthy();
   });
 
-  it('is red for a task nobody started, with Start and its effect', () => {
+  it('is green for a task nobody started, with Start and its effect as next', () => {
     const { region } = box(task({ status: 'planned', turn: 'needs_you', place: 'not_started' }), null);
-    expect(region.className).toContain('status-you');
+    expect(tone(region)).toBe('you');
     expect(within(region).getByText('Not started')).toBeTruthy();
     expect(within(region).getByRole('button', { name: 'Start' })).toBeTruthy();
-    expect(within(region).getByText('Asks for the goal, then who works on it.')).toBeTruthy();
+    expect(points(region).at(-1)).toBe('Next · Asks for the goal, then who works on it.');
   });
 
   it('is red when nobody is on it, with the reason alpha gives and no new button', () => {
     const { region } = box(task({ turn: 'needs_you', place: 'nobody', group: 'nobody', reason: 'no_owner' }), null);
-    expect(region.className).toContain('status-you');
+    expect(tone(region)).toBe('stopped');
     expect(within(region).getByText('Nobody on it')).toBeTruthy();
     expect(within(region).getByText('Nobody owns it: claim it or drop it.')).toBeTruthy();
     expect(within(region).queryAllByRole('button')).toEqual([]);
     expect(within(region).getByText('Nobody is on it. Write in its chat or hand it over to go on.')).toBeTruthy();
   });
 
-  it('is red while a channel waits for the OK; Approve stays in the schedule section', () => {
+  it('is green while a channel waits for the OK; Approve stays in the schedule section', () => {
     const { region } = box(task({ turn: 'agent_scheduled', group: 'routine', delegate: 'otto', hasSchedule: true, needsOk: true }), null);
-    expect(region.className).toContain('status-you');
+    expect(tone(region)).toBe('you');
     expect(within(region).getByText('Waiting for your OK')).toBeTruthy();
     expect(within(region).getByText(/until you approve them under Schedule\.$/)).toBeTruthy();
     expect(within(region).queryAllByRole('button')).toEqual([]);
@@ -129,7 +155,8 @@ describe('the activity box', () => {
 
   it('is grey for a parked ask, with Bring back', async () => {
     const { region, onAct } = box(task({ turn: 'parked' }), { item: item({}), parked: true });
-    expect(region.className).not.toContain('status-you');
+    expect(tone(region)).toBe('quiet');
+    expect(region.className).toContain('bg-(--color-v2-band)');
     fireEvent.click(within(region).getByRole('button', { name: 'Bring back' }));
     expect(onAct).toHaveBeenCalledWith({ kind: 'bring_back' });
   });
@@ -138,23 +165,23 @@ describe('the activity box', () => {
     const t = task({ turn: 'agent_working', delegate: 'nova', runs: [{ id: 'r', member: 'dominik', agent: 'nova', state: 'running', lastActivityAt: ago(1), here: true }],
       statusLine: { now: 'Day 6 of 14, split even.', next: 'Nova: report on 12 Dec', at: ago(80) } });
     const { region } = box(t, null, { commandNote: 'A command is still running (export, 4 min); the session continues when it finishes.' });
-    const points = within(region).getAllByRole('listitem').map((li) => li.textContent);
-    expect(points).toEqual(['10:40 · Day 6 of 14, split even.', 'Nova is working on itA command is still running (export, 4 min); the session continues when it finishes.', 'Next · Nova: report on 12 Dec']);
+    expect(points(region)).toEqual(['10:40 · Day 6 of 14, split even.', 'Nova is working on itA command is still running (export, 4 min); the session continues when it finishes.', 'Next · Nova: report on 12 Dec']);
+    expect(region.querySelector('[aria-current="step"] svg')?.getAttribute('data-kind')).toBe('working');
     cleanup();
     const quiet = box(task({ turn: 'agent_working', delegate: 'nova' }), null).region;
-    expect(within(quiet).getAllByRole('listitem')).toHaveLength(1);
+    expect(points(quiet)).toHaveLength(1);
   });
 
   it('shows a held review as grey, without asking the viewer', () => {
     const { region } = box(task({ turn: 'agent_scheduled', group: 'steps', heldReview: true, steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working', who: 'atlas' }] } }), null);
-    expect(region.className).not.toContain('status-you');
+    expect(tone(region)).toBe('quiet');
     expect(within(region).queryByText(/your review/)).toBeNull();
   });
 
   it('on a closed task from Board.closed shows only now, its outcome and the Reopen part', () => {
     const t = task({ status: 'resolved', turn: 'done', closedAt: '2026-12-03T10:40:00Z', outcome: 'Three mails built' });
     const { region } = box(t, null, { closedPart: <button type="button">Reopen</button> });
-    expect(within(region).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Done · 3 Dec 17:40 · Three mails built']);
+    expect(points(region)).toEqual(['Done · 3 Dec 17:40 · Three mails builtReopen']);
     expect(within(region).getByRole('button', { name: 'Reopen' })).toBeTruthy();
   });
 });

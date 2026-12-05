@@ -322,7 +322,7 @@ describe('the task panel on the task state model (v0.23)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sessions on it' }));
     expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(["Motti · silent · Dominik's cockpit"]);
     expect(screen.getByText('Waiting for your answer')).toBeTruthy();
-    expect(within(screen.getByLabelText('Activity')).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Which address?', 'Which tone?', 'One job or several?']);
+    expect(within(screen.getByRole('list', { name: 'Questions' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Which address?', 'Which tone?', 'One job or several?']);
     // its session runs on another cockpit: nothing here starts a second one
     expect(screen.queryByRole('textbox')).toBeNull();
   });
