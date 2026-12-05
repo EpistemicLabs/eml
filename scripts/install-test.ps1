@@ -38,6 +38,12 @@ if ((SignInBody (@{ email = 'tester@example.com'; code = '123456' }) $null) -ne 
 $withInvite = SignInBody (@{ email = 'friend@example.com'; code = '123456' }) 'K7M2Q9XA' | ConvertFrom-Json
 if ($withInvite.invite -ne 'K7M2Q9XA' -or $withInvite.email -ne 'friend@example.com' -or $withInvite.code -ne '123456') { throw 'the verify body does not carry the invite' }
 if ((SignInBody (@{ email = 'friend@example.com' }) 'K7M2Q9XA' | ConvertFrom-Json).invite -ne 'K7M2Q9XA') { throw 'the signin body does not carry the invite' }
+# A refused code check (install.ps1 VerifyRefusal): a wrong code is typed again, a 403 with an invite says the
+# invite is used up or not valid, any other status ends the install with it.
+if ($null -ne (VerifyRefusal 401 'K7M2Q9XA')) { throw 'a wrong code ends the install instead of asking again' }
+if ((VerifyRefusal 403 'K7M2Q9XA') -notmatch '^this invite is used up or not valid\. Ask the person who invited you for a new link') { throw 'a used-up or unknown invite does not say so' }
+if ((VerifyRefusal 403 $null) -notmatch 'answered 403') { throw 'a 403 without an invite is not reported as the status' }
+if ((VerifyRefusal 500 'K7M2Q9XA') -notmatch 'answered 500') { throw 'another status is not reported' }
 
 try {
   # A machine without Node: nothing node-like on PATH for the installer.
