@@ -38,7 +38,7 @@ import { ExplainSelection } from './ExplainSelection';
 import { explainMessage } from './explain-selection';
 import { ANSWER_WORD, AnswerLine, CommentEditor, PART_ATTR, ReplyContext, ReplyMessageContext, replyComponents, type ReplyContextValue } from './ReplyBlocks';
 import { QUESTION_ATTR, rehypeReplyBlocks } from './reply-blocks';
-import { dispatchReply, openQuestions, useReplyDraft, type ReplyItem } from './reply-draft';
+import { answeredMessage, dispatchReply, openQuestions, useReplyDraft, type ReplyItem } from './reply-draft';
 import { parseReply, type OpenQuestion } from './reply-format';
 import { commentAt, locatePassage, paintComments, selectionAnchor } from './reply-locate';
 import { replyRehypePlugins } from './reply-markdown';
@@ -824,8 +824,10 @@ export function ChatPane({
   const canCollect = !composer && !terminalBusy;
   // The block whose margin icons a tap showed; a tap elsewhere or a scroll hides them.
   const [touched, setTouched] = useState<string | null>(null);
-  // The same object while the questions stay, so only the messages they concern render again.
-  const waitingKey = JSON.stringify(waitingMessage(chat.items, chat.activity));
+  const messageOrder = useMemo(() => chat.items.map((item) => item.id), [chat.items]);
+  // The same object while the questions stay, so only the messages they concern render again. A message whose
+  // questions the reply answers keeps waiting until the reply is sent or its answers are taken out.
+  const waitingKey = JSON.stringify(waitingMessage(chat.items, chat.activity, answeredMessage(reply.items, messageOrder)));
   const waiting = useMemo(() => JSON.parse(waitingKey) as Waiting | null, [waitingKey]);
   const logOf = useCallback(() => rootRef.current?.querySelector('[role="log"]') ?? null, []);
   const focusComposer = useCallback(() => { inputRef.current?.querySelector('textarea')?.focus(); }, []);
@@ -858,7 +860,6 @@ export function ChatPane({
     messageId: waiting.messageId,
     questions: waiting.questions ? waiting.questions.map((text, index) => ({ n: index + 1, text })) : fallbackAsked,
   } : null), [waiting, fallbackAsked]);
-  const messageOrder = useMemo(() => chat.items.map((item) => item.id), [chat.items]);
 
   // A jump to a passage: the view stops following the newest line, centres the passage and flashes it.
   const stillMark = useRef<ReturnType<typeof setTimeout>>(undefined);

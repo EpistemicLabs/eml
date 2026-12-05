@@ -97,6 +97,11 @@ export function orderedItems(items: ReplyItem[], messageOrder: string[]): ReplyI
   return [...items].sort((a, b) => place(a) - place(b) || (rank.has(a.messageId) ? a.block - b.block || a.offset - b.offset : 0));
 }
 
+/** The latest message, in the conversation's order, whose questions the reply answers; null when it answers none. */
+export function answeredMessage(items: ReplyItem[], messageOrder: string[]): string | null {
+  return orderedItems(items, messageOrder).filter((item) => item.question !== null).at(-1)?.messageId ?? null;
+}
+
 /** The waiting message's questions the reply has no answer for yet. */
 export function openQuestions(waiting: OpenQuestion[], items: ReplyItem[], messageId: string): OpenQuestion[] {
   const answered = new Set(items.filter((item) => item.messageId === messageId && item.question !== null).map((item) => item.question));

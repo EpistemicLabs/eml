@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, renderHook } from '@testing-library/react';
 
 import {
-  EMPTY_REPLY, dispatchReply, openQuestions, orderedItems, readReply, reduceReply, trayHead, useReplyDraft,
+  EMPTY_REPLY, answeredMessage, dispatchReply, openQuestions, orderedItems, readReply, reduceReply, trayHead, useReplyDraft,
   type ReplyAction, type ReplyDraft, type ReplyItem,
 } from './reply-draft';
 
@@ -91,6 +91,16 @@ describe('orderedItems', () => {
   it('puts items on messages no longer shown last, in the order they came', () => {
     const items = [item('x', 'gone', 0), item('a', 'm1', 0), item('y', 'gone', 0)];
     expect(orderedItems(items, ['m1']).map((one) => one.id)).toEqual(['a', 'x', 'y']);
+  });
+});
+
+describe('answeredMessage', () => {
+  it('is the latest message the reply answers questions of; comments alone answer none', () => {
+    const comment = fold([{ type: 'startEdit', at: { ...passage, messageId: 'm2' } }, { type: 'typeEdit', text: 'Why?' }, { type: 'saveEdit' }]).items;
+    expect(answeredMessage(comment, ['m1', 'm2'])).toBeNull();
+    const answers = fold([{ ...answerYes, messageId: 'm2' }, answerYes]).items;
+    expect(answeredMessage([...comment, ...answers], ['m1', 'm2'])).toBe('m2');
+    expect(answeredMessage([], ['m1'])).toBeNull();
   });
 });
 

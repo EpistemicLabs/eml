@@ -68,6 +68,28 @@ describe('waitingMessage', () => {
   });
 });
 
+describe('waitingMessage while a reply answers an earlier message', () => {
+  const asked = [user('u1'), assistant('a1'), endTurn('t1', { result: 'Waits.', questions: ['Should I deploy?'] })];
+  const explained = [...asked, user('u2'), assistant('a2'), endTurn('t2', { result: 'Explained.' })];
+
+  it('keeps the message the reply answers, with its questions, after a later round trip', () => {
+    expect(waitingMessage(explained, 'idle')).toBeNull();
+    expect(waitingMessage(explained, 'idle', 'a1')).toEqual({ messageId: 'a1', questions: ['Should I deploy?'] });
+    expect(waitingMessage([...explained.slice(0, -1)], 'working', 'a1')).toEqual({ messageId: 'a1', questions: ['Should I deploy?'] });
+  });
+
+  it('keeps a message of the "?" fallback, its turn being over', () => {
+    const items = [user('u1'), assistant('a1'), user('u2'), assistant('a2', true)];
+    expect(waitingMessage(items, 'working', 'a1')).toEqual({ messageId: 'a1', questions: null });
+  });
+
+  it('keeps none whose questions are not known, and none no longer shown', () => {
+    const marksNothing = [user('u1'), assistant('a1'), endTurn('t1', { result: 'Done.' }), user('u2'), assistant('a2')];
+    expect(waitingMessage(marksNothing, 'idle', 'a1')).toEqual({ messageId: 'a2', questions: null });
+    expect(waitingMessage(asked, 'idle', 'gone')).toEqual({ messageId: 'a1', questions: ['Should I deploy?'] });
+  });
+});
+
 describe('questionKey', () => {
   it('ignores numbering, markdown, case and punctuation', () => {
     expect(questionKey('1. **Should I** deploy to `prod`?')).toBe('should i deploy to prod');

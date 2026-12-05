@@ -19,8 +19,24 @@ const isUserMessage = (item: ChatItem): boolean => item.type === 'user' && !item
  * wrote (user items with an origin) are not the user. The questions are those of the last end_turn call since the
  * user's previous message: a call with questions names them, a call without marks nothing, and with no call the turn
  * must be over (idle) before the message's own question marks count.
+ *
+ * `answered`: the message whose questions the reply being collected answers (answeredMessage). While it is shown and
+ * its questions are known, it stays the waiting message, whatever came after it (an Explain this round trip): the
+ * questions are what it waited on when its turn ended.
  */
-export function waitingMessage(items: ChatItem[], activity: Activity): Waiting | null {
+export function waitingMessage(items: ChatItem[], activity: Activity, answered: string | null = null): Waiting | null {
+  const at = answered === null ? -1 : items.findIndex((item) => item.type === 'assistant' && item.id === answered);
+  if (at >= 0) {
+    let end = at + 1;
+    while (end < items.length && !isUserMessage(items[end])) end += 1;
+    // Its turn ends at the user's next message, and past that message it is over.
+    const then = latestWaiting(items.slice(0, end), end < items.length ? 'idle' : activity);
+    if (then?.messageId === answered) return then;
+  }
+  return latestWaiting(items, activity);
+}
+
+function latestWaiting(items: ChatItem[], activity: Activity): Waiting | null {
   let at = items.length - 1;
   while (at >= 0 && items[at].type !== 'assistant') {
     if (isUserMessage(items[at])) return null;

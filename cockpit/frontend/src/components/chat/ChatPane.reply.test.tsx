@@ -336,6 +336,26 @@ describe('a reply, more closely', () => {
     }
   });
 
+  it('an Explain this round trip leaves the questions being answered where they are', async () => {
+    const socket = await openPane(turn('idle'));
+    answer(1, 'Yes');
+    const explanation = 'It means the version is fixed in git.';
+    act(() => [
+      { kind: 'user_message', id: 'u2', text: explainMessage('tag the release'), queued: false },
+      { kind: 'activity', state: 'working' },
+      { kind: 'text', blockId: 'a2', text: explanation },
+      { kind: 'turn_end', reason: 'success' },
+      { kind: 'activity', state: 'idle' },
+    ].forEach((event, index) => socket.host({ type: 'event', seq: 100 + index, event })));
+    await waitFor(() => expect(screen.getByText(explanation)).toBeTruthy());
+
+    expect(question(1).getAttribute('aria-label')).toBe('Question 1, answered: Yes');
+    expect(question(2).getAttribute('aria-label')).toBe('Question 2, needs your answer');
+    expect(screen.getByText('· 2 questions open')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(String(socket.sends().at(-1)!.text)).toContain('Not answered yet: question 2');
+  });
+
   it('says "No question open." once the last question is answered', async () => {
     await openPane(turn('idle'));
     answer(1, 'Yes');
