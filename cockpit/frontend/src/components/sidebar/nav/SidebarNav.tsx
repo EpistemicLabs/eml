@@ -194,17 +194,19 @@ export function InviteRow({ onOpenInvite, onNavigate }: { onOpenInvite: () => vo
   if (!row.referral) return null;
   if (row.prompt) {
     return (
-      <div role="group" aria-label="Do you like EML?" className={cn(V2_ROW, 'text-foreground hover:bg-transparent')}>
+      <div role="group" aria-label="Do you like EML?" className={cn(V2_ROW, 'gap-1 pr-0.5 text-foreground hover:bg-transparent')}>
         <span className={V2_LABEL}>Do you like EML?</span>
-        <button type="button" disabled={row.busy} onClick={row.like} aria-label="Yes, I like EML" title="Yes" className={cn(V2_ICON_BUTTON, 'size-6')}>
-          <ThumbsUp aria-hidden className="size-3.5" />
-        </button>
-        <button type="button" disabled={row.busy} onClick={row.dislike} aria-label="No, tell EML what is missing" title="No: tell us what is missing" className={cn(V2_ICON_BUTTON, 'size-6')}>
-          <ThumbsDown aria-hidden className="size-3.5" />
-        </button>
-        <button type="button" disabled={row.busy} onClick={row.dismiss} aria-label="Not now" title="Not now" className={cn(V2_ICON_BUTTON, 'size-6')}>
-          <X aria-hidden className="size-3.5" />
-        </button>
+        <span className="flex flex-shrink-0">
+          <button type="button" disabled={row.busy} onClick={row.like} aria-label="Yes, I like EML" title="Yes" className={cn(V2_ICON_BUTTON, 'size-6')}>
+            <ThumbsUp aria-hidden className="size-3.5" />
+          </button>
+          <button type="button" disabled={row.busy} onClick={row.dislike} aria-label="No, tell EML what is missing" title="No: tell us what is missing" className={cn(V2_ICON_BUTTON, 'size-6')}>
+            <ThumbsDown aria-hidden className="size-3.5" />
+          </button>
+          <button type="button" disabled={row.busy} onClick={row.dismiss} aria-label="Not now" title="Not now" className={cn(V2_ICON_BUTTON, 'size-6')}>
+            <X aria-hidden className="size-3.5" />
+          </button>
+        </span>
       </div>
     );
   }
