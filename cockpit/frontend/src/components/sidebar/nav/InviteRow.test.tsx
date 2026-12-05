@@ -22,7 +22,7 @@ vi.mock('@/lib/referral', async (importOriginal) => ({
   startFeedbackTask: async (space: string, viewer: string) => { fx.started.push([space, viewer]); return { kind: 'started', sessionId: 's1' }; },
 }));
 
-import { InviteRow } from './SidebarNav';
+import { InviteRow, NavRail } from './SidebarNav';
 
 const board = () => ({
   at: '', viewer: 'lara', spaces: [], projects: [], inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 }, lineage: [],
@@ -123,5 +123,29 @@ describe('the row above Settings', () => {
     cleanup();
     mount();
     expect(await screen.findByRole('button', { name: /Invite a friend/ })).toBeTruthy();
+  });
+});
+
+describe('the collapsed rail', () => {
+  const rail = (onOpenInvite: () => void) => render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <NavRail desks={{ desks: [] } as never} onOpen={() => {}} onNewTask={() => {}} onShowSettings={() => {}} onOpenInvite={onOpenInvite} />
+    </QueryClientProvider>,
+  );
+
+  it('has Invite a friend with the invites left, which opens the dialog', async () => {
+    const open = vi.fn();
+    rail(open);
+    fireEvent.click(await screen.findByRole('button', { name: 'Invite a friend · 2 left' }));
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it('has no Invite a friend without an account login', async () => {
+    fx.signedIn = false;
+    rail(() => {});
+    await screen.findByRole('button', { name: 'Settings' });
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledWith('/api/account/referral', expect.anything()));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole('button', { name: /Invite a friend/ })).toBeNull();
   });
 });
