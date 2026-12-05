@@ -1,5 +1,6 @@
-// Unread answers at the end of the Inbox list (decisions 94981205, redesign-slice-3-inplace-build-choices): sessions
-// that answered and that nobody has opened since, one line each (name, the answer cut off, time), on every space.
+// Unread answers under the Inbox list (decisions 94981205, redesign-slice-3-inplace-build-choices): sessions that
+// answered and that nobody has opened since, one line each (name, the answer cut off, time), on every space. Pinned
+// above Running, out of the list's scroll, under a band as Running's; open, its rows scroll on their own.
 // Folded unless the Inbox is empty (unreadFoldOpen); opening a row reads it; Mark all read can be undone.
 // Nothing to do, so it has no colour of its own and never counts in the badge.
 import { ChevronDown, ChevronRight } from 'lucide-react';
@@ -10,6 +11,8 @@ import { readable, when } from '@/lib/task-board';
 import { answerLine, answerTime } from '@/lib/unread-answers';
 import { cn } from '@/lib/utils';
 import { FOCUS } from '@/shared/view/ui';
+
+import { BAND } from './parts';
 
 export function UnreadFold({ sessions, now, open, openSessionId, onToggle, onOpen, onMarkAllRead }: {
   sessions: AllSession[];
@@ -24,25 +27,27 @@ export function UnreadFold({ sessions, now, open, openSessionId, onToggle, onOpe
   if (sessions.length === 0) return null;
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <section aria-label="Unread answers">
+    <section aria-label="Unread answers" className="shrink-0">
       <button type="button" aria-expanded={open} onClick={onToggle} title="Answers you haven't opened, nothing to do"
-        className={cn('flex h-9 w-full items-center gap-2 border-b border-border px-3 text-left text-ui font-semibold text-muted-foreground hover:bg-muted/60', FOCUS)}>
-        <Chevron aria-hidden className="size-3.5 shrink-0" />
+        className={cn(BAND, 'h-(--size-v2-band) w-full px-3.5 text-left text-ui font-semibold hover:bg-muted', FOCUS)}>
+        <Chevron aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         Unread answers
-        <span className="font-medium tabular-nums">{sessions.length}</span>
+        <span className="font-normal tabular-nums text-(--color-v2-faint)">{sessions.length}</span>
       </button>
-      {open && sessions.map((session) => (
-        <button key={session.id} type="button" aria-current={session.id === openSessionId || undefined} onClick={() => onOpen(session)}
-          className={cn('flex h-8 w-full min-w-0 items-center gap-2 border-b border-border pr-3 pl-3 text-left text-ui hover:bg-muted/60 aria-[current=true]:bg-muted', FOCUS)}>
-          <span className="max-w-1/2 min-w-0 shrink-0 truncate font-medium">{readable(sessionDisplayName(session))}</span>
-          <span className="min-w-0 flex-1 truncate text-muted-foreground">{answerLine(session)}</span>
-          <time className="shrink-0 text-caption tabular-nums text-muted-foreground">{when(answerTime(session), now)}</time>
-        </button>
-      ))}
       {open && (
-        <div className="flex items-center justify-between gap-3 border-b border-border px-3 py-1.5 text-caption text-muted-foreground">
-          <span>Clears when you open a session.</span>
-          <button type="button" onClick={onMarkAllRead} className={cn('min-h-(--target-min) text-foreground underline underline-offset-2', FOCUS)}>Mark all read</button>
+        <div className="max-h-(--size-inbox-running) overflow-y-auto">
+          {sessions.map((session) => (
+            <button key={session.id} type="button" aria-current={session.id === openSessionId || undefined} onClick={() => onOpen(session)}
+              className={cn('flex h-8 w-full min-w-0 items-center gap-2 border-b border-border pr-3 pl-3 text-left text-ui hover:bg-muted/60 aria-[current=true]:bg-muted', FOCUS)}>
+              <span className="max-w-1/2 min-w-0 shrink-0 truncate font-medium">{readable(sessionDisplayName(session))}</span>
+              <span className="min-w-0 flex-1 truncate text-muted-foreground">{answerLine(session)}</span>
+              <time className="shrink-0 text-caption tabular-nums text-muted-foreground">{when(answerTime(session), now)}</time>
+            </button>
+          ))}
+          <div className="flex items-center justify-between gap-3 border-b border-border px-3 py-1.5 text-caption text-muted-foreground">
+            <span>Clears when you open a session.</span>
+            <button type="button" onClick={onMarkAllRead} className={cn('min-h-(--target-min) text-foreground underline underline-offset-2', FOCUS)}>Mark all read</button>
+          </div>
         </div>
       )}
     </section>

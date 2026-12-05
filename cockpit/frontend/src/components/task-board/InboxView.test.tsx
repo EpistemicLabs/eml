@@ -194,6 +194,18 @@ describe('the list column', () => {
     expect(screen.getByText('1 session answered since you last looked.')).toBeTruthy();
   });
 
+  it('pins Unread answers under the list, out of its scroll, above Running, headed by a band', () => {
+    const session = { id: 's9', name: 'Morning digest', spaceId: 'main' } as unknown as AllSession;
+    show(board([item()]), { unread: { ...noUnread, sessions: [session] } });
+    const list = screen.getByRole('navigation', { name: 'Inbox list' });
+    const fold = within(list).getByRole('region', { name: 'Unread answers' });
+    expect(fold.parentElement).toBe(list);
+    expect(fold.compareDocumentPosition(within(list).getByRole('complementary', { name: 'Running' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const band = within(fold).getByRole('button', { name: /^Unread answers/ });
+    expect(band.className).toContain('h-(--size-v2-band)');
+    expect(band.className).toContain('bg-(--color-v2-band)');
+  });
+
   it('pins Running under the list', () => {
     show(board([item()]));
     const list = screen.getByRole('navigation', { name: 'Inbox list' });

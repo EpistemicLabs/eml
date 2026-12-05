@@ -105,8 +105,8 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
             {rows.map((item) => <InboxRow key={rowKey(item)} item={item} now={now} current={isCurrent(item, openTaskId, openAsk)} fresh={!seen.has(seenKey(item))} onOpen={onOpen} />)}
           </div>
         )}
-        <UnreadFold {...unread} now={now} openSessionId={openSessionId} />
       </div>
+      <UnreadFold {...unread} now={now} openSessionId={openSessionId} />
       <Running {...running} now={now} />
       <NextRuns {...next} now={now} />
     </nav>
