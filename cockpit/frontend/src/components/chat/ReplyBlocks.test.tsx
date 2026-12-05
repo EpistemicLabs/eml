@@ -200,6 +200,18 @@ describe('the margin of a paragraph', () => {
     expect(explain).toHaveBeenCalledWith('The build is green.');
   });
 
+  it('shows on a touch screen when the paragraph is tapped', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)', addEventListener() {}, removeEventListener() {} }));
+    try {
+      setup();
+      fireEvent.click(screen.getByText('The build is green.'));
+      const icons = screen.getAllByRole('button', { name: 'Explain this paragraph' })[0].parentElement!;
+      expect(icons.className.split(' ')).toEqual(expect.arrayContaining(['pointer-events-auto', 'opacity-100']));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('takes the pointer only while shown, so the hidden icons of the next block never cover a block\'s own', () => {
     setup();
     // The icons stand in a column taller than a one-line paragraph, beside the block under it.
