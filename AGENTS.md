@@ -5,4 +5,4 @@ The repository's conventions are in `CLAUDE.md`. Read it before you change anyth
 ## UI work
 
 Before you change anything under `cockpit/frontend/`, or build a mockup for the cockpit, read
-`docs/uiux/principles.md` and follow it. A deviation needs a code owner's OK in the pull request.
+`docs/uiux/principles/` (README.md, ux.md, ui.md) and check the change against them. A deviation needs a code owner's OK in the pull request.

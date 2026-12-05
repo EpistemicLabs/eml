@@ -4,4 +4,4 @@ paths:
   - 'cockpit/frontend/**'
 ---
 
-Before you change the cockpit's interface, read `docs/uiux/principles.md` and follow it. A deviation needs a code owner's OK in the pull request.
+Before you change the cockpit's interface, read `docs/uiux/principles/` (README.md, ux.md, ui.md) and check the change against them. A deviation needs a code owner's OK in the pull request.

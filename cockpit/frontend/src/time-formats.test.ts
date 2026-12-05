@@ -3,9 +3,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-// docs/uiux/principles.md, section 2: times have five forms, and they are written by the helpers in
+// docs/uiux/principles/ui.md, UI15: each kind of time has one format, written by the helpers in
 // lib/time.ts, lib/time-zone.ts and lib/task-board.ts. A component that formats a date on its own
-// brings a sixth form back, so date formatting APIs are only allowed in the helper and the files below.
+// brings a second format back, so date formatting APIs are only allowed in the helper and the files below.
 
 const SRC = import.meta.dirname;
 const HELPER = 'lib/time-zone.ts';
@@ -23,7 +23,7 @@ function sourceFiles(dir = SRC): string[] {
   });
 }
 
-describe('time formats (docs/uiux/principles.md, section 2)', () => {
+describe('time formats (docs/uiux/principles/ui.md, UI15)', () => {
   it('formats dates only in the time helpers', () => {
     const offenders = sourceFiles()
       .map((p) => relative(SRC, p).split(sep).join('/'))
