@@ -143,6 +143,98 @@ describe('account', () => {
     expect(existsSync(file)).toBe(false)
   })
 
+  const SESSION = 'emla_' + 'A'.repeat(43)
+  const referral = { code: 'K7M2Q9XA', link: 'https://eml-cockpit.test/i/K7M2Q9XA', quota: 3, left: 2, joined: [{ email: 'mara@example.com', joined_at: '2026-12-01T10:00:00.000Z' }], feedback_answered: false }
+
+  it('reads the referral with the login, and keeps only well-formed joins', async () => {
+    await refused(() => mod.readReferral(), 401, 'NOT_SIGNED_IN')
+    await signedIn()
+    answers['/v1/referral'] = { status: 200, body: { ...referral, joined: [...referral.joined, { email: 7 }, 'x'], extra: true } }
+    expect(await mod.readReferral()).toEqual(referral)
+    expect(calls.at(-1)).toMatchObject({ method: 'GET', path: '/v1/referral', auth: `Bearer ${SESSION}` })
+    answers['/v1/referral'] = { status: 200, body: { code: 'K7M2Q9XA' } }
+    await refused(() => mod.readReferral(), 502, 'ACCOUNT_ERROR')
+    answers['/v1/referral'] = { status: 401, body: { error: 'unauthorized' } }
+    await refused(() => mod.readReferral(), 401, 'NOT_SIGNED_IN')
+    expect(existsSync(file)).toBe(false)
+  })
+
+  it('sends the link by email with an op id, the page\'s when it is one, and maps what the service refuses', async () => {
+    await signedIn()
+    answers['/v1/referral/send'] = { status: 202, body: {} }
+    await mod.sendReferral(' Mara@Example.com ', '4f0b7c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e')
+    expect(calls.at(-1)).toEqual({ method: 'POST', path: '/v1/referral/send', auth: `Bearer ${SESSION}`, body: { email: 'mara@example.com', op_id: '4f0b7c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e' } })
+    await mod.sendReferral('mara@example.com', 'not-an-id')
+    expect((calls.at(-1)?.body as { op_id: string }).op_id).toMatch(/^[0-9a-f-]{36}$/)
+    await refused(() => mod.sendReferral('nobody'), 400, 'INVALID_INPUT')
+    answers['/v1/referral/send'] = { status: 403, body: { error: 'no_invites_left' } }
+    await refused(() => mod.sendReferral('mara@example.com'), 403, 'NO_INVITES_LEFT')
+    answers['/v1/referral/send'] = { status: 429, body: { error: 'rate_limited' } }
+    await refused(() => mod.sendReferral('mara@example.com'), 429, 'RATE_LIMITED')
+    answers['/v1/referral/send'] = { status: 500, body: {} }
+    await refused(() => mod.sendReferral('mara@example.com'), 502, 'ACCOUNT_ERROR')
+  })
+
+  it('sends feedback of a known kind within 63 KiB, and no reason it gives names the login', async () => {
+    expect(mod.readFeedback({ kind: 'like', text: '  ', diagnostics: 3 })).toEqual({ kind: 'like' })
+    expect(mod.readFeedback({ kind: 'bug', text: 'It broke', diagnostics: '## Diagnostics' })).toEqual({ kind: 'bug', text: 'It broke', diagnostics: '## Diagnostics' })
+    let error: unknown
+    try { mod.readFeedback({ kind: 'rant' }) } catch (e) { error = e }
+    expect((error as InstanceType<Mod['AccountApiError']>).code).toBe('INVALID_INPUT')
+    try { mod.readFeedback({ kind: 'bug', text: 'x'.repeat(64 * 1024) }) } catch (e) { error = e }
+    expect((error as InstanceType<Mod['AccountApiError']>).code).toBe('TOO_LONG')
+
+    const reasons: string[] = []
+    const reasonOf = async (run: () => Promise<unknown>) => { try { await run() } catch (e) { reasons.push((e as Error).message) } }
+    await reasonOf(() => mod.sendFeedback({ kind: 'bug', text: 'x' }))
+    await signedIn()
+    answers['/v1/feedback'] = { status: 201, body: { ok: true } }
+    await mod.sendFeedback({ kind: 'dislike' }, '4f0b7c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e')
+    expect(calls.at(-1)).toEqual({ method: 'POST', path: '/v1/feedback', auth: `Bearer ${SESSION}`, body: { op_id: '4f0b7c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e', kind: 'dislike' } })
+    for (const status of [400, 429, 500]) {
+      answers['/v1/feedback'] = { status, body: { error: SESSION } }
+      await reasonOf(() => mod.sendFeedback({ kind: 'bug', text: 'x' }))
+    }
+    down = true
+    await reasonOf(() => mod.sendFeedback({ kind: 'bug', text: 'x' }))
+    down = false
+    answers['/v1/feedback'] = { status: 401, body: {} }
+    await reasonOf(() => mod.sendFeedback({ kind: 'bug', text: 'x' }))
+    expect(reasons).toHaveLength(6)
+    for (const reason of reasons) expect(reason).not.toContain(SESSION)
+  })
+
+  it('serves the referral and feedback routes, and maps the service\'s refusals to UI errors', async () => {
+    const sent: Array<{ status: number, payload: unknown }> = []
+    const json = (_res: unknown, status: number, payload: unknown) => { sent.push({ status, payload }) }
+    const gate = { locked: () => false, check: vi.fn(async () => false), signedIn: vi.fn(), signedOut: vi.fn() }
+    const route = (path: string, method: string, body: Record<string, unknown> = {}) =>
+      mod.handleAccountApi({} as never, {} as never, new URL(`http://localhost${path}`), method, json, async () => body, gate)
+    expect(await route('/api/account/referral', 'GET')).toBe(true)
+    expect(sent.at(-1)).toEqual({ status: 401, payload: { error: { code: 'NOT_SIGNED_IN', message: 'Sign in to your EML account first.' } } })
+    await signedIn()
+    answers['/v1/referral'] = { status: 200, body: referral }
+    answers['/v1/referral/send'] = { status: 202, body: {} }
+    answers['/v1/feedback'] = { status: 201, body: {} }
+    expect(await route('/api/account/referral', 'GET')).toBe(true)
+    expect(await route('/api/account/referral/send', 'POST', { email: 'mara@example.com' })).toBe(true)
+    expect(await route('/api/account/feedback', 'POST', { kind: 'like' })).toBe(true)
+    expect(await route('/api/account/feedback', 'POST', { kind: 'rant' })).toBe(true)
+    answers['/v1/referral/send'] = { status: 403, body: { error: 'no_invites_left' } }
+    expect(await route('/api/account/referral/send', 'POST', { email: 'mara@example.com' })).toBe(true)
+    answers['/v1/referral/send'] = { status: 429, body: { error: 'rate_limited' } }
+    expect(await route('/api/account/referral/send', 'POST', { email: 'mara@example.com' })).toBe(true)
+    expect(sent.slice(1).map(s => s.status)).toEqual([200, 202, 201, 400, 403, 429])
+    expect(sent[1].payload).toEqual(referral)
+    expect(sent[5].payload).toEqual({ error: { code: 'NO_INVITES_LEFT', message: 'All your invites are used, so your link no longer works.' } })
+    expect((sent[6].payload as { error: { code: string } }).error.code).toBe('RATE_LIMITED')
+    // Not routes: another method, another sub-path, deeper paths.
+    expect(await route('/api/account/referral', 'POST')).toBe(false)
+    expect(await route('/api/account/referral/other', 'POST')).toBe(false)
+    expect(await route('/api/account/referral/send', 'GET')).toBe(false)
+    expect(await route('/api/account/referral/send/x', 'POST')).toBe(false)
+  })
+
   it('serves the four routes and nothing else, and tells the account gate', async () => {
     const sent: Array<{ status: number, payload: unknown }> = []
     const json = (_res: unknown, status: number, payload: unknown) => { sent.push({ status, payload }) }
