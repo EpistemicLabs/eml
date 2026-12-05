@@ -108,6 +108,28 @@ describe('the task board', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Done in the last 7 days' })).toBeNull());
   });
 
+  it('shows the loading task column on the first load; Try again after the slow duration fetches the board again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // jsdom has no stylesheet: the token's value is set here.
+    document.documentElement.style.setProperty('--duration-loading-slow', '10000ms');
+    const fetch = vi.fn((_url: string) => new Promise<Response>(() => {}));
+    vi.stubGlobal('fetch', fetch);
+    const boardFetches = () => fetch.mock.calls.filter(([url]) => url === '/api/v1/tasks/board').length;
+    try {
+      mount();
+      expect((await screen.findByRole('status')).textContent).toBe('Loading the task…');
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+      await act(async () => { vi.advanceTimersByTime(10_000); });
+      const before = boardFetches();
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      await waitFor(() => expect(boardFetches()).toBe(before + 1));
+      expect(screen.getByRole('status').textContent).toBe('Loading the task…');
+    } finally {
+      vi.useRealTimers();
+      document.documentElement.style.removeProperty('--duration-loading-slow');
+    }
+  });
+
   it('shows the green edge of what waits on the viewer in Team only, not in Mine', async () => {
     mount();
     const edge = async () => within(await screen.findByRole('region', { name: 'Waiting' })).getByText('Acme cancellation rescue').closest('button')!.querySelector('[data-you-edge]');

@@ -4,12 +4,13 @@
 // next to its list: the Inbox is always the window list · task · chat on a wide screen, and a pick of it opens its
 // newest item (decision redesign-slice-3-inplace-build-choices). Colour only for what waits on the viewer and what is stuck.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 
 import type { AllSession } from '@/components/sidebar/allSessions';
 import { useAllSessions } from '@/components/sidebar/useAllSessions';
 import { projectIdOfBrain } from '@/lib/project-lead';
 import { markSessionRead, restoreSessionRead } from '@/lib/session-actions';
-import { addStep, agentName, ownAgent, approve, askKey, newOpId, resolveFilter, type Board, type BoardTask, type InboxItem, type Keep, changeRecord, closeTask, closedAsTask, type ContinueHow, continueTask, endSchedule, followUpTask, gotIt, markDone, removeWake, repeats, rescheduleWake, setWake, reopenTask, type CommandAnswer, handOver, type HandOverInput, type HandOverMode, pauseSchedule, removeTime, resumeSchedule, reviewDone, runNow, type ScheduleAction, scheduleDone, snooze, takeTask, taskName, tell, type Telling, undo, useTaskBoard, when } from '@/lib/task-board';
+import { addStep, agentName, ownAgent, approve, askKey, newOpId, resolveFilter, type Board, type BoardTask, type InboxItem, type Keep, changeRecord, closeTask, closedAsTask, type ContinueHow, continueTask, endSchedule, followUpTask, gotIt, markDone, removeWake, repeats, rescheduleWake, setWake, reopenTask, type CommandAnswer, handOver, type HandOverInput, type HandOverMode, pauseSchedule, removeTime, resumeSchedule, reviewDone, runNow, type ScheduleAction, scheduleDone, snooze, takeTask, taskName, tell, type Telling, undo, useTaskBoard, when, BOARD_KEY } from '@/lib/task-board';
 import { durationMs } from '@/lib/time';
 import { useTimeZone } from '@/lib/time-zone';
 import { answerTime, readBefore, unreadAnswers, unreadFoldOpen } from '@/lib/unread-answers';
@@ -59,6 +60,7 @@ const readKey = (session: AllSession) => `${session.id}@${answerTime(session)}`;
 
 export function TaskBoard() {
   const { data: board, error, refetch } = useTaskBoard();
+  const client = useQueryClient();
   const { sessions } = useAllSessions(true);
   const spaces = useSpaces();
   const desks = useDesks();
@@ -391,7 +393,8 @@ export function TaskBoard() {
     }, new Date(Date.now() + UNREAD_UNDO_MS).toISOString());
   }, [unreadSessions, say]);
 
-  // The first load: the task column's skeleton, which says so when it takes long. An error says what went wrong.
+  // The first load: the task column's skeleton, which says so when it takes long; its Try again drops the hanging
+  // request, as a refetch alone joins it. An error says what went wrong.
   if (!board) {
     return error ? (
       <div className="flex flex-1 items-center justify-center bg-background p-6 text-body text-muted-foreground">
@@ -399,7 +402,7 @@ export function TaskBoard() {
       </div>
     ) : (
       <div className="flex min-h-0 flex-1 bg-card">
-        <div className="flex min-h-0 w-full flex-col lg:max-w-task-pane lg:border-r lg:border-border"><TaskColumnSkeleton onRetry={() => void refetch()} /></div>
+        <div className="flex min-h-0 w-full flex-col lg:max-w-task-pane lg:border-r lg:border-border"><TaskColumnSkeleton onRetry={() => void client.cancelQueries({ queryKey: BOARD_KEY }).then(() => refetch())} /></div>
       </div>
     );
   }
