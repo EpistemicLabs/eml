@@ -224,7 +224,7 @@ export function InviteRow({ onOpenInvite, onNavigate }: { onOpenInvite: () => vo
 export function NavFooter({ onShowSettings }: { onShowSettings: (tab?: string) => void }) {
   const { info: about } = useAboutInfo();
   return (
-    <div className="mt-auto flex h-12 flex-shrink-0 items-center gap-2 border-t border-border pt-2.5 pr-1.5 pl-2 text-muted-foreground">
+    <div className="mt-auto flex h-12 flex-shrink-0 items-center gap-2 pr-1.5 pl-2 text-muted-foreground">
       <button type="button" onClick={() => onShowSettings()} title="Settings · About shows the version"
         className={cn('flex h-(--size-v2-row) items-center gap-2 rounded-md hover:text-foreground', FOCUS)}>
         <Settings aria-hidden className="size-4" />
@@ -311,7 +311,7 @@ export function NavRail({ desks, onOpen, onNewTask, onShowSettings, onOpenInvite
           <UserPlus aria-hidden className="size-4" />
         </button>
       )}
-      <div className="mt-auto flex h-12 flex-shrink-0 items-center justify-center border-t border-border pt-2.5">
+      <div className="mt-auto flex h-12 flex-shrink-0 items-center justify-center">
         <button type="button" onClick={() => onShowSettings()} aria-label="Settings" title="Settings" className={cn('grid h-(--size-v2-row) w-9 place-items-center rounded-md text-muted-foreground hover:bg-(--color-v2-sidebar-hover) hover:text-foreground', FOCUS)}>
           <Settings aria-hidden className="size-4" />
         </button>
