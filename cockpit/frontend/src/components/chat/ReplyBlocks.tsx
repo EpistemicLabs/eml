@@ -296,7 +296,9 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
       moveOn();
       return;
     }
-    if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus({ preventScroll: true });
+    // Back where the box was opened from; a click that focused nothing (Safari's on a button) leaves the block.
+    const from = opener.current;
+    if (from instanceof HTMLElement && from !== document.body && from.isConnected) from.focus({ preventScroll: true });
     else focusBlock(ref.current);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {

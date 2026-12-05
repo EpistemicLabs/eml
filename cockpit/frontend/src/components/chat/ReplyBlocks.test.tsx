@@ -172,6 +172,21 @@ describe('where the focus goes', () => {
     fireEvent.click(within(question(1)).getByRole('button', { name: 'Remove' }));
     expect(document.activeElement).toBe(question(1));
   });
+
+  it('on a paragraph\'s comment icon after Esc in its comment box and after its comment is removed', () => {
+    setup();
+    const commentIcon = () => screen.getAllByRole('button', { name: 'Comment on this paragraph' })[0];
+    // A click that does not focus the button it pressed, as in Safari.
+    fireEvent.click(commentIcon());
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Your comment' }), { key: 'Escape' });
+    expect(document.activeElement).toBe(commentIcon());
+
+    fireEvent.click(commentIcon());
+    fireEvent.change(screen.getByRole('textbox', { name: 'Your comment' }), { target: { value: 'Which build?' } });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Your comment' }), { key: 'Enter', ctrlKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(document.activeElement).toBe(commentIcon());
+  });
 });
 
 describe('the comment box', () => {
