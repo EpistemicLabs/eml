@@ -30,8 +30,10 @@ const QUESTIONS = ['Should I deploy to staging?', 'Keep the old flag?'];
 
 let sessions = 0;
 
-function Chat({ sessionId, markdown = MESSAGE, questions = QUESTIONS, canCollect = true, explain = () => {}, onAnswered }: {
+function Chat({ sessionId, markdown = MESSAGE, questions = QUESTIONS, canCollect = true, explain = () => {}, onAnswered, safe = true }: {
   sessionId: string;
+  /** Through the reply's own sanitizing steps; false renders what the markdown holds, an image's data: URL too. */
+  safe?: boolean;
   markdown?: string;
   questions?: string[] | null;
   canCollect?: boolean;
@@ -44,7 +46,7 @@ function Chat({ sessionId, markdown = MESSAGE, questions = QUESTIONS, canCollect
     <ReplyContext.Provider value={{ sessionId, draft, canCollect, touched, setTouched, explain, onAnswered }}>
       <div data-chat-item="m1">
         <ReplyMessageContext.Provider value="m1">
-          <Streamdown mode="static" components={replyComponents} rehypePlugins={[...replyRehypePlugins, rehypeReplyBlocks(questions)]}>
+          <Streamdown mode="static" components={replyComponents} rehypePlugins={[...(safe ? replyRehypePlugins : []), rehypeReplyBlocks(questions)]}>
             {markdown}
           </Streamdown>
         </ReplyMessageContext.Provider>
@@ -157,6 +159,21 @@ describe('a question in the waiting message', () => {
   });
 });
 
+describe('where the focus goes', () => {
+  it('back on the question after Undo, and after its comment is removed', () => {
+    setup();
+    fireEvent.click(within(question(1)).getByRole('button', { name: 'Yes' }));
+    fireEvent.click(within(question(1)).getByRole('button', { name: 'Undo' }));
+    expect(document.activeElement).toBe(question(1));
+
+    fireEvent.click(within(question(1)).getByRole('button', { name: 'Comment' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Your comment' }), { target: { value: 'Only after the review.' } });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Your comment' }), { key: 'Enter', ctrlKey: true });
+    fireEvent.click(within(question(1)).getByRole('button', { name: 'Remove' }));
+    expect(document.activeElement).toBe(question(1));
+  });
+});
+
 describe('the comment box', () => {
   it('takes Esc for itself, closes and keeps what was typed', () => {
     setup();
@@ -245,6 +262,12 @@ describe('the margin of a paragraph', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Your comment' }), { target: { value: 'the nightly one' } });
     fireEvent.keyDown(screen.getByRole('textbox', { name: 'Your comment' }), { key: 'Enter', ctrlKey: true });
     expect(screen.queryByText('the nightly one')).toBeNull();
+  });
+
+  it('leaves out a paragraph that is only an image: it has no words to comment on', () => {
+    setup({ markdown: '![A chart](data:image/png;base64,AAAA)\n\nThe build is green.', questions: [], safe: false });
+    expect(screen.getByRole('img', { name: 'A chart' })).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Comment on this paragraph' })).toHaveLength(1);
   });
 
   it('renders the plain paragraph without the reply around it', () => {
