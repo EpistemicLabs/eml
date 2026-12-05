@@ -4,7 +4,7 @@
 // no role and no tab stop, so a keyboard or screen reader meets each file once (at its chip).
 // A rehype step after the sanitizer, so the span it adds is its own.
 
-type HastNode = { type: string; tagName?: string; properties?: Record<string, unknown>; children?: HastNode[]; value?: string };
+import { namedStep, type HastNode } from '@/lib/rehype';
 
 /** The attribute a clickable path carries: the path as the reply names it. */
 export const FILE_REF_ATTR = 'data-file-ref';
@@ -47,8 +47,5 @@ export function rehypeFileRefs(refs: string[]) {
     };
     visit(tree);
   };
-  // Streamdown reuses one processor for every render whose plugins have the same function names, so the step's
-  // name must carry its input: otherwise a message would be marked with another message's file references.
-  Object.defineProperty(attacher, 'name', { value: `rehypeFileRefs ${JSON.stringify(refs)}` });
-  return attacher;
+  return namedStep(attacher, 'rehypeFileRefs', refs);
 }

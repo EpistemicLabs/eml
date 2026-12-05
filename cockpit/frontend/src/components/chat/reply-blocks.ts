@@ -4,9 +4,9 @@
 // message; code blocks and tables are not. Streamdown's static mode hands a rehype step the whole message as one
 // tree (reply-blocks.test.tsx holds it), so the numbers run across the message without a custom
 // parseMarkdownIntoBlocksFn. Streaming mode renders block by block: the step is for static messages only.
-import { fallbackQuestions, matchQuestions } from './reply-questions';
+import { namedStep, type HastNode } from '@/lib/rehype';
 
-export type HastNode = { type: string; tagName?: string; properties?: Record<string, unknown>; children?: HastNode[]; value?: string };
+import { fallbackQuestions, matchQuestions } from './reply-questions';
 
 /** The attribute every block carries: its index in the message. */
 export const BLOCK_ATTR = 'data-reply-block';
@@ -95,8 +95,5 @@ export function rehypeReplyBlocks(questions: string[] | null | undefined) {
     if (unplaced.length === 0) return;
     tree.children = [...(tree.children ?? []), { type: 'element', tagName: 'ol', properties: { [UNPLACED_PROP]: '' }, children: unplaced }];
   };
-  // Streamdown reuses one processor for every render whose plugins have the same function names, so the step's
-  // name must carry its input: otherwise a message would be marked with another message's questions.
-  Object.defineProperty(attacher, 'name', { value: `rehypeReplyBlocks ${questions === undefined ? 'blocks' : JSON.stringify(questions)}` });
-  return attacher;
+  return namedStep(attacher, 'rehypeReplyBlocks', questions === undefined ? 'blocks' : questions);
 }

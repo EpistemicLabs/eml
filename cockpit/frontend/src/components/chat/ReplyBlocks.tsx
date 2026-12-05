@@ -11,11 +11,12 @@ import { defaultComponents, type ExtraProps } from 'streamdown';
 import { SIGN } from '@/components/task-board/InboxView';
 import { MOD } from '@/components/top-bar/shortcuts';
 import { isTouchScreen } from '@/hooks/useCompactLayout';
+import type { HastNode } from '@/lib/rehype';
 import { cn } from '@/lib/utils';
 import { buttonVariants, FIELD, FOCUS, LINK } from '@/shared/view/ui';
 
 import { CARD_BUTTON } from './card-button';
-import { BLOCK_ATTR, holdsQuestion, ownText, QUESTION_ATTR, type HastNode } from './reply-blocks';
+import { BLOCK_ATTR, holdsQuestion, ownText, QUESTION_ATTR } from './reply-blocks';
 import { dispatchReply, type Passage, type ReplyDraft, type ReplyItem } from './reply-draft';
 import type { AnswerKind } from './reply-format';
 
