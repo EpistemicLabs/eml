@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useLocation } from 'react-router';
 
-import { type Board, type BoardTask, dayTime, type InboxItem, snoozeTimes } from '@/lib/task-board';
+import { type Board, type BoardTask, type InboxItem, snoozeLabel, snoozeTimes } from '@/lib/task-board';
 
 const live = vi.hoisted(() => ({ sessions: [] as unknown[], shown: [] as string[] }));
 vi.mock('@/components/sidebar/useAllSessions', () => ({ useAllSessions: () => ({ sessions: live.sessions, queued: [], refresh: () => {} }) }));
@@ -64,9 +64,9 @@ const open = async () => {
   return within(await screen.findByRole('region', { name: 'Task' }));
 };
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
-// The menus offer the date, not a word (decision ui-time-formats): tomorrow and next Monday at 09:00.
-const TOMORROW = () => dayTime(snoozeTimes(Date.now()).tomorrow);
-const MONDAY = () => dayTime(snoozeTimes(Date.now()).monday);
+// The menus offer the day word and the date: "Tomorrow · 6 Dec 09:00", "Monday · 8 Dec 09:00".
+const TOMORROW = () => snoozeLabel('tomorrow', snoozeTimes(Date.now()).tomorrow);
+const MONDAY = () => snoozeLabel('monday', snoozeTimes(Date.now()).monday);
 const pick = (menu: string, entry: string | RegExp) => { click(menu); fireEvent.click(screen.getByRole('menuitem', { name: entry })); };
 const sent = async (url: string, body: object = {}) => { await waitFor(() => expect(posts.length).toBeGreaterThan(0)); expect(posts[0]).toMatchObject({ url, body: { spaceId: 'main', ...body } }); };
 const boundRefusal = (_url: string, body: Record<string, unknown>) => (body.keep ? null : new Response(JSON.stringify({ error: { code: 'bound_items', message: 'x', retry: false } }), { status: 409 }));
