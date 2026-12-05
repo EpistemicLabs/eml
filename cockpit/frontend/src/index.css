@@ -92,9 +92,14 @@
   --animate-sheet-in: sheet-in var(--duration-base) var(--ease-emphasized);
   --animate-fade-in: fade-in var(--duration-base) var(--ease-out);
   --animate-arrive: arrive var(--duration-highlight) var(--ease-out);
+  --animate-flash: flash var(--duration-highlight) var(--ease-out);
   --animate-live: live var(--duration-pulse) var(--ease-out) var(--pulse-iterations);
   @keyframes sheet-in { from { transform: translateX(100%); } to { transform: none; } }
   @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes flash {
+    from { background-color: color-mix(in srgb, var(--color-foreground) var(--mix-flash), transparent); }
+    to { background-color: transparent; }
+  }
   @keyframes arrive {
     from { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-foreground) var(--mix-glow), transparent); }
     to { box-shadow: 0 0 0 0 transparent; }
@@ -300,6 +305,8 @@ html.dark {
   --composer-height-initial: 96px;
   --pad-composer-bottom: 5px;
   --pad-chat-compact-top: 60px;
+  /* Room at the chat column's start for the margin icons beside a message's paragraphs (ReplyBlocks). */
+  --pad-chat-margin: calc(var(--target-min) + var(--spacing));
   --size-chat-menu-max: 80vw;
   /* The outline around the current search match. */
   --width-chat-current: 1px;
@@ -737,6 +744,17 @@ body {
 .chat-pane .file-ref { cursor: pointer; text-decoration: underline; text-decoration-color: var(--color-border-strong); text-underline-offset: calc(var(--spacing) * .5); border-radius: calc(var(--spacing) * .5); }
 .chat-pane .file-ref:hover { text-decoration-color: currentColor; }
 ::highlight(chat-search) { background-color: color-mix(in srgb, var(--color-foreground) var(--mix-flash), transparent); }
+/* A passage with a comment in the reply: grey and underlined, never the amber of "needs you". */
+::highlight(chat-comment) { background-color: var(--color-muted); text-decoration-line: underline; text-decoration-color: var(--color-border-strong); }
+/* With a mouse the margin icons sit left of a paragraph: the column's start makes room for them. On a touch
+   screen they stand under the paragraph, so the column keeps its padding. */
+@media (pointer: fine) { .chat-pane .chat-column { padding-inline-start: var(--pad-chat-margin); } }
+/* A passage a jump led to flashes once; with reduced motion, which stops every animation, it is marked for as long
+   (ChatPane FLASH_MS). */
+.chat-pane [data-reply-flash] { animation: var(--animate-flash); border-radius: calc(var(--spacing) * .5); }
+@media (prefers-reduced-motion: reduce) {
+  .chat-pane [data-reply-flash] { background-color: color-mix(in srgb, var(--color-foreground) var(--mix-flash), transparent); }
+}
 /* Below --text-field-touch (16px), iOS zooms the page when a field takes the focus. */
 @media (pointer: coarse) { .chat-pane textarea, .chat-pane input { font-size: var(--text-field-touch); } }
 

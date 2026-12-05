@@ -1,7 +1,7 @@
 // The input: text, the `/` command menu, the mode switch and what runs in the
 // background, one container. The model picker sits in the status bar below it,
 // and on a phone, where there is no status bar, behind the context chip.
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowUp, Brain, Check, ChevronDown, Cpu, Gauge, Loader2, Paperclip, Shield, Square, Terminal, Users, Workflow, X } from 'lucide-react';
 
 import { contextWindow, formatAge, formatTokens, modelLabel } from '@/components/main-content/view/subcomponents/SessionStatusBar';
@@ -14,6 +14,9 @@ import type { ProjectSession } from '@/types/app';
 import { backgroundLabel, currentModelOption, effortChoice, hasFeature, matchCommands, nextCycleMode, sentMessages, withPaneCommands, stepHistory, workflowDetail, type ChatState, type CommandInfo } from './chat-state';
 import { readDraft, writeDraft } from './chat-store';
 import { pasteTextDirectly } from './pasteText';
+import { ReplyTray } from './ReplyTray';
+import { dispatchReply, openQuestions, orderedItems, useReplyDraft, type ReplyItem } from './reply-draft';
+import { formatReply, type OpenQuestion } from './reply-format';
 import { TARGET } from './tool-icons';
 
 /** A small button opening a list above it. */
@@ -273,11 +276,14 @@ interface Attachment {
   name: string | null;
 }
 
+const NO_MESSAGES: string[] = [];
+
 /** A command as it is written (host domain/session-runtime.ts COMMAND). */
 export const COMMAND = /^\/[\w:-]+(\s|$)/;
 
 export function Composer({
   sessionId, running, status, chat, onUse, onSend, onStop, onSetMode, onStopAgent, session, onSetModel, onDraft, note, placeholder,
+  waiting = null, messageOrder = NO_MESSAGES, onJump,
 }: {
   sessionId: string;
   running: boolean;
@@ -298,6 +304,12 @@ export function Composer({
   onDraft?: (holds: boolean) => void;
   /** What goes along with the message in the box, under it. */
   note?: string | null;
+  /** The agent's message that waits on the user, and its questions: the reply names the ones it leaves open. */
+  waiting?: { messageId: string; questions: OpenQuestion[] } | null;
+  /** The conversation's message ids in order: the reply's items follow it. */
+  messageOrder?: string[];
+  /** A row of the reply's tray was picked: show its passage. */
+  onJump?: (item: ReplyItem) => void;
 }) {
   const compact = useCompactLayout();
   const [draft, setDraft] = useState(() => readDraft(sessionId));
@@ -312,15 +324,19 @@ export function Composer({
   const filePicker = useRef<HTMLInputElement>(null);
   const previews = useRef(new Set<string>());
   const input = useRef<HTMLTextAreaElement>(null);
+  const reply = useReplyDraft(sessionId);
+  const items = useMemo(() => orderedItems(reply.items, messageOrder), [reply.items, messageOrder]);
+  const open = useMemo(() => (waiting ? openQuestions(waiting.questions, reply.items, waiting.messageId) : []), [waiting, reply.items]);
+  const focusInput = useCallback(() => input.current?.focus(), []);
 
   useEffect(() => { setDraft(readDraft(sessionId)); }, [sessionId]);
   useEffect(() => {
     const open = previews.current;
     return () => { open.forEach((preview) => URL.revokeObjectURL(preview)); open.clear(); };
   }, []);
-  // A command goes to the agent as it is: nothing goes along.
-  const along = draft.trim() && !COMMAND.test(draft) ? note : null;
-  const holds = !!draft.trim() || attachments.length > 0;
+  // A command goes to the agent as it is: nothing goes along, and a collected reply waits for the next message.
+  const along = (draft.trim() || items.length > 0) && !COMMAND.test(draft) ? note : null;
+  const holds = !!draft.trim() || attachments.length > 0 || items.length > 0;
   useEffect(() => { onDraft?.(holds); }, [holds, onDraft]);
   // The field grows with its text; the stylesheet's max-height bounds it.
   useLayoutEffect(() => {
@@ -381,9 +397,16 @@ export function Composer({
     }
   };
   const uploading = attachments.some((attachment) => attachment.name === null);
-  const canSend = (text: string) => !uploading && (!!text.trim() || attachments.length > 0);
+  // A collected reply goes with any message but a command, so with an empty box too.
+  const repliesWith = (text: string) => items.length > 0 && !COMMAND.test(text);
+  const canSend = (text: string) => !uploading && (!!text.trim() || attachments.length > 0 || repliesWith(text));
   const sendText = (text: string) => {
-    if (!canSend(text) || !onSend(text, attachments.flatMap((attachment) => (attachment.name ? [attachment.name] : [])))) return;
+    const replying = repliesWith(text);
+    const message = replying
+      ? formatReply(items.map(({ question, quote, kind, text: answer }) => ({ question, quote, kind, text: answer })), open, text.trim())
+      : text;
+    if (!canSend(text) || !onSend(message, attachments.flatMap((attachment) => (attachment.name ? [attachment.name] : [])))) return;
+    if (replying) dispatchReply(sessionId, { type: 'clear' });
     change('');
     attachments.forEach((attachment) => removeAttachment(attachment.id));
     setAttachProblem(null);
@@ -440,6 +463,7 @@ export function Composer({
           addFiles(files);
         }}
       >
+        <ReplyTray sessionId={sessionId} items={items} open={open.length} folded={reply.folded} onJump={(item) => onJump?.(item)} onEmptied={focusInput} />
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-2 px-3 pt-2.5">
             {attachments.map((attachment) => (
@@ -465,7 +489,7 @@ export function Composer({
           aria-describedby={along ? noteId : undefined}
           rows={1}
           value={draft}
-          placeholder={running ? 'Queue a message…' : placeholder ? placeholder : agentCommands ? 'Message, or / for commands' : 'Message'}
+          placeholder={items.length > 0 ? 'Add a note to your reply…' : running ? 'Queue a message…' : placeholder ? placeholder : agentCommands ? 'Message, or / for commands' : 'Message'}
           onPointerDown={onUse}
           onChange={(event) => {
             if (!draft) onUse();
@@ -525,7 +549,7 @@ export function Composer({
               <Square className="size-3.5" />
             </button>
           )}
-          {(!running || draft.trim() || attachments.length > 0) && (
+          {(!running || draft.trim() || attachments.length > 0 || items.length > 0) && (
             <button
               type="button"
               aria-label="Send"

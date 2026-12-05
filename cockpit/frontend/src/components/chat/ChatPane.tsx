@@ -1,6 +1,6 @@
 // The chat view of a session: conversation, tool rows, permission and question
 // cards, input. Everything it shows comes from the session's event log.
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Streamdown } from 'streamdown';
 import { StickToBottom, useStickToBottomContext } from 'use-stick-to-bottom';
 import {
@@ -36,7 +36,15 @@ import { CreatedMarker, MessageActions, OfferCard, SortCard, SplitMarker, type S
 import { SortDialog } from './SortDialog';
 import { ChatSearch } from './ChatSearch';
 import { ExplainSelection } from './ExplainSelection';
+import { explainMessage } from './explain-selection';
+import { ANSWER_WORD, AnswerLine, CommentEditor, PART_ATTR, ReplyContext, ReplyMessageContext, replyComponents, type ReplyContextValue } from './ReplyBlocks';
+import { QUESTION_ATTR, rehypeReplyBlocks } from './reply-blocks';
+import { answeredMessage, dispatchReply, openQuestions, useReplyDraft, type ReplyItem } from './reply-draft';
+import { parseReply, type OpenQuestion } from './reply-format';
+import { commentAt, locatePassage, paintComments, selectionAnchor } from './reply-locate';
 import { replyRehypePlugins } from './reply-markdown';
+import { waitingMessage, type Waiting } from './reply-questions';
+import { SentReply, type SentPassage } from './SentReply';
 import { FileChips, openChatFile, resolvedRefs, useChatFiles } from '@/components/media/FileChips';
 import { FILE_REF_ATTR, rehypeFileRefs } from '@/components/media/inline-refs';
 import { turnEndLine, type TurnEndCall } from './turn-end-line';
@@ -47,8 +55,9 @@ type ToolItem = Extract<ChatItem, { type: 'tool' }>;
 type PermissionItem = Extract<ChatItem, { type: 'permission' }>;
 type QuestionItem = Extract<ChatItem, { type: 'question' }>;
 
-// Centered, as wide as one of two panes side by side on a large screen.
-const COLUMN = 'mx-auto w-full max-w-(--size-chat-column) px-3 md:px-4';
+// Centered, as wide as one of two panes side by side on a large screen. chat-column: room at its start for the
+// margin icons of a message's paragraphs (index.css).
+const COLUMN = 'chat-column mx-auto w-full max-w-(--size-chat-column) px-3 md:px-4';
 /** The host is told of input at most this often: its window is a minute. */
 const PRESENCE_EVERY_MS = 5_000;
 
@@ -60,17 +69,24 @@ const OUTCOME_LABEL: Record<RequestOutcome, string> = {
   cancelled: 'No longer asked',
 };
 
-const Assistant = memo(function Assistant({ text, streaming, fileRefs = '', onOpenRef }: {
+const Assistant = memo(function Assistant({ text, streaming, fileRefs = '', questions, onOpenRef }: {
   text: string;
   streaming: boolean;
   /** The file paths in the text to make clickable, one per line (a string, so the memo holds). */
   fileRefs?: string;
+  /**
+   * The questions the message waits on (rehypeReplyBlocks): the end_turn call's, null for those ending in "?",
+   * undefined for a message that waits on nothing. Kept the same array while they stay, so the memo holds.
+   */
+  questions?: string[] | null;
   onOpenRef?: (ref: string) => void;
 }) {
-  const plugins = useMemo(
-    () => (fileRefs ? [...replyRehypePlugins, rehypeFileRefs(fileRefs.split('\n'))] : replyRehypePlugins),
-    [fileRefs],
-  );
+  // A finished message takes part in the reply: its blocks are numbered and its questions marked.
+  const plugins = useMemo(() => {
+    const base = fileRefs ? [...replyRehypePlugins, rehypeFileRefs(fileRefs.split('\n'))] : replyRehypePlugins;
+    return streaming ? base : [...base, rehypeReplyBlocks(questions)];
+  }, [fileRefs, questions, streaming]);
+  const asked = streaming ? '' : questions === undefined ? 'blocks' : JSON.stringify(questions);
   // One handler for every path in the reply. Mouse only: the chip under the reply is the keyboard's way in.
   const open = (event: React.MouseEvent) => {
     const ref = (event.target as HTMLElement).closest?.(`[${FILE_REF_ATTR}]`)?.getAttribute(FILE_REF_ATTR);
@@ -83,8 +99,16 @@ const Assistant = memo(function Assistant({ text, streaming, fileRefs = '', onOp
       className="min-w-0 break-words text-foreground"
       onClick={fileRefs ? open : undefined}
     >
-      {/* Keyed by the paths: the renderer keeps its rendered blocks while the text stays, so new plugins need a fresh one. */}
-      <Streamdown key={fileRefs} mode={streaming ? 'streaming' : 'static'} isAnimating={streaming} rehypePlugins={plugins}>{text}</Streamdown>
+      {/* Keyed by the paths and the questions: the renderer keeps its rendered blocks while the text stays, so new plugins need a fresh one. */}
+      <Streamdown
+        key={`${fileRefs}\n${asked}`}
+        mode={streaming ? 'streaming' : 'static'}
+        isAnimating={streaming}
+        rehypePlugins={plugins}
+        {...(streaming ? {} : { components: replyComponents })}
+      >
+        {text}
+      </Streamdown>
     </div>
   );
 });
@@ -373,6 +397,32 @@ function QuestionCard({ item, onAnswer }: { item: QuestionItem; onAnswer: (id: s
   );
 }
 
+/** Under the user's own message: the comments on its passages, each with Edit and Remove, and the open comment box. */
+function OwnMessageComments({ messageId }: { messageId: string }) {
+  const reply = useContext(ReplyContext);
+  if (!reply?.canCollect) return null;
+  const { sessionId, draft } = reply;
+  const editing = draft.editing?.messageId === messageId ? draft.editing : null;
+  const comments = draft.items
+    .filter((item) => item.messageId === messageId && item.kind === 'comment' && item.id !== editing?.itemId)
+    .sort((a, b) => a.offset - b.offset);
+  if (comments.length === 0 && !editing) return null;
+  return (
+    <div className="flex w-full max-w-(--size-chat-bubble) flex-col gap-1.5">
+      {comments.map((item) => (
+        <AnswerLine
+          key={item.id}
+          item={item}
+          passage={item.quote}
+          onEdit={() => dispatchReply(sessionId, { type: 'startEdit', at: item, itemId: item.id })}
+          onRemove={() => { dispatchReply(sessionId, { type: 'remove', id: item.id }); reply.onAnswered?.(); }}
+        />
+      ))}
+      {editing && <CommentEditor sessionId={sessionId} quote={editing.quote} text={editing.text} onDone={() => reply.onAnswered?.()} />}
+    </div>
+  );
+}
+
 function JumpToLatest() {
   const { isAtBottom, scrollToBottom } = useStickToBottomContext();
   const compact = useCompactLayout();
@@ -450,15 +500,37 @@ export function TurnEnd({ call, owner, agent }: { call: TurnEndCall; owner: stri
 export const readsNote = (reads: number | undefined): string | null =>
   reads ? `The agent reads ${count(reads, 'step')} before it answers` : null;
 
+/** A passage shown on a jump back to it carries this for a moment: index.css flashes it, or marks it under reduced motion. */
+const FLASH_ATTR = 'data-reply-flash';
+/** How long the mark stays under reduced motion, which has no animation to end it: the flash's own --duration-highlight. */
+export const FLASH_MS = 2000;
+
+/** What a change to the collected reply says to a screen reader: the answer added or changed, or a removal. */
+export function replyChange(before: ReplyItem[], after: ReplyItem[]): string | null {
+  const changed = after.find((item) => {
+    const was = before.find((one) => one.id === item.id);
+    return !was || was.kind !== item.kind || was.text !== item.text;
+  });
+  if (changed) {
+    if (changed.question === null) return 'Comment added.';
+    return `Question ${changed.question}: ${changed.kind === 'comment' ? 'comment added' : ANSWER_WORD[changed.kind]}.`;
+  }
+  return after.length < before.length ? 'Removed from your reply.' : null;
+}
+
 /** The newest item's id: where a split from the end of the chat is marked. */
 const latestItemId = (items: ChatItem[]): string | null => items.at(-1)?.id ?? null;
 
 const Messages = memo(function Messages({
-  sessionId, items, owner, agent, agents, agentTools, opened, onToggle: toggle, onAnswer, onStopAgent, onSplit, marks, renderMark, offers, onOffer, onKeep, sorts, onSort, onLater, renderCreated,
+  sessionId, items, waiting, onJumpBack, owner, agent, agents, agentTools, opened, onToggle: toggle, onAnswer, onStopAgent, onSplit, marks, renderMark, offers, onOffer, onKeep, sorts, onSort, onLater, renderCreated,
 }: {
   /** The session, for the files its replies name (relative paths are read from its folder). */
   sessionId: string;
   items: ChatItem[];
+  /** The agent's message that waits on the user, whose questions are marked; null for none. */
+  waiting: Waiting | null;
+  /** A quote in a sent reply was picked: show its passage in the messages before that reply. */
+  onJumpBack: (replyId: string, passage: SentPassage) => void;
   /** The user's handle and the session's agent's, for the line that ends a turn; null while not known. */
   owner: string | null;
   agent: string | null;
@@ -549,7 +621,8 @@ const Messages = memo(function Messages({
                     )))}
                   </div>
                 )}
-                {item.text && <div className="max-w-(--size-chat-bubble) rounded-2xl bg-muted px-3 py-1.5 whitespace-pre-wrap break-words">{item.text}</div>}
+                {item.text && <SentReply text={item.text} onJump={(passage) => onJumpBack(item.id, passage)} />}
+                <OwnMessageComments messageId={item.id} />
                 {item.queued && <span className="text-muted-foreground">queued</span>}
                 <MessageActions onSplit={() => onSplit(item.id)} />
               </div>
@@ -557,12 +630,15 @@ const Messages = memo(function Messages({
           case 'assistant':
             return (
               <div key={item.id} data-chat-item={item.id} className="group/msg relative">
-                <Assistant
-                  text={item.text}
-                  streaming={item.streaming}
-                  fileRefs={item.streaming ? '' : resolvedRefs(item.text, chatFiles).join('\n')}
-                  onOpenRef={(ref) => { const file = chatFiles.byRef.get(ref); if (file) openChatFile(chatFiles, file); }}
-                />
+                <ReplyMessageContext.Provider value={item.id}>
+                  <Assistant
+                    text={item.text}
+                    streaming={item.streaming}
+                    fileRefs={item.streaming ? '' : resolvedRefs(item.text, chatFiles).join('\n')}
+                    questions={waiting?.messageId === item.id ? waiting.questions : undefined}
+                    onOpenRef={(ref) => { const file = chatFiles.byRef.get(ref); if (file) openChatFile(chatFiles, file); }}
+                  />
+                </ReplyMessageContext.Provider>
                 {!item.streaming && <FileChips text={item.text} files={chatFiles} />}
                 {!item.streaming && <MessageActions onSplit={() => onSplit(item.id)} />}
               </div>
@@ -717,14 +793,18 @@ export function ChatPane({
     presence(draftRef.current, true);
   }, [presence]);
 
+  // A collected reply that went out: the message box clears it next, which says nothing more.
+  const replySent = useRef(false);
   const onSend = useCallback((text: string, images: string[]) => {
     if (text.trim() === '/mcp' && images.length === 0) { setServersOpen(true); return true; }
     if (isPaneCommand(text, 'split') && images.length === 0) { setSplitFrom({}); return true; }
     if (text.trim() === '/restart' && images.length === 0) { restart(); return true; }
     const sent = send(text, images);
     if (sent) pinWhenSentArrives.current = true;
+    replySent.current = sent && parseReply(text) !== null;
+    if (replySent.current) setAnnounced(running ? 'Reply queued.' : 'Reply sent.');
     return sent;
-  }, [send, restart, paneId]);
+  }, [send, restart, running]);
 
   // Pinned on arrival, not on send: the message comes back from the host, and an input
   // shrinking in between scrolls the view up, which the library takes for the reader's doing.
@@ -749,11 +829,121 @@ export function ChatPane({
     return () => observer.disconnect();
   }, [compact]);
 
+  // The reply being collected: answers to the waiting message's questions and comments on any passage. A closed
+  // task's chat and one the terminal fallback holds collect nothing: their input does not send to the session.
+  const reply = useReplyDraft(sessionId);
+  const canCollect = !composer && !terminalBusy;
+  // The block whose margin icons a tap showed; a tap elsewhere or a scroll hides them.
+  const [touched, setTouched] = useState<string | null>(null);
+  const messageOrder = useMemo(() => chat.items.map((item) => item.id), [chat.items]);
+  // The same object while the questions stay, so only the messages they concern render again. A message whose
+  // questions the reply answers keeps waiting until the reply is sent or its answers are taken out.
+  const waitingKey = JSON.stringify(waitingMessage(chat.items, chat.activity, answeredMessage(reply.items, messageOrder)));
+  const waiting = useMemo(() => JSON.parse(waitingKey) as Waiting | null, [waitingKey]);
+  const logOf = useCallback(() => rootRef.current?.querySelector('[role="log"]') ?? null, []);
+  const focusComposer = useCallback(() => { inputRef.current?.querySelector('textarea')?.focus(); }, []);
+  const replyContext = useMemo<ReplyContextValue>(() => ({
+    sessionId,
+    draft: reply,
+    canCollect,
+    touched,
+    setTouched,
+    explain: (text) => { onSend(explainMessage(text), []); },
+    onAnswered: focusComposer,
+  }), [sessionId, reply, canCollect, touched, onSend, focusComposer]);
+  const untouch = (event: React.PointerEvent) => {
+    if (!(event.target as Element).closest?.(`[${PART_ATTR}]`)) setTouched(null);
+  };
+
+  // Without an end_turn call the questions are the blocks that end in "?", as the message rendered them.
+  const [fallbackAsked, setFallbackAsked] = useState<OpenQuestion[]>([]);
+  useEffect(() => {
+    const log = logOf();
+    const found = waiting && waiting.questions === null && log
+      ? Array.from(log.querySelectorAll(`[data-chat-item="${CSS.escape(waiting.messageId)}"] [${QUESTION_ATTR}]`)).map((element) => ({
+        n: Number(element.getAttribute(QUESTION_ATTR)),
+        text: (element.textContent ?? '').replace(/\s+/g, ' ').trim(),
+      }))
+      : [];
+    setFallbackAsked((prev) => (JSON.stringify(prev) === JSON.stringify(found) ? prev : found));
+  }, [waiting, chat.items, logOf]);
+  const asked = useMemo(() => (waiting ? {
+    messageId: waiting.messageId,
+    questions: waiting.questions ? waiting.questions.map((text, index) => ({ n: index + 1, text })) : fallbackAsked,
+  } : null), [waiting, fallbackAsked]);
+
+  // A jump to a passage: the view stops following the newest line, centres the passage and flashes it.
+  const stillMark = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const showPassage = useCallback((found: { element: Element } | null) => {
+    if (!found) return;
+    const { element } = found;
+    unpinRef.current?.();
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? true;
+    element.scrollIntoView?.({ block: 'center', behavior: still ? 'auto' : 'smooth' });
+    element.removeAttribute(FLASH_ATTR);
+    // Read back so a second jump to the same passage starts the flash again.
+    void (element as HTMLElement).offsetWidth;
+    element.setAttribute(FLASH_ATTR, '');
+    clearTimeout(stillMark.current);
+    if (still) stillMark.current = setTimeout(() => element.removeAttribute(FLASH_ATTR), FLASH_MS);
+    else element.addEventListener('animationend', () => element.removeAttribute(FLASH_ATTR), { once: true });
+  }, []);
+  const jumpToItem = useCallback((item: ReplyItem) => {
+    const log = logOf();
+    if (log) showPassage(locatePassage(log, item));
+  }, [logOf, showPassage]);
+  // A sent reply's quote is found in the messages before that reply.
+  const jumpBack = useCallback((replyId: string, passage: SentPassage) => {
+    const log = logOf();
+    if (!log) return;
+    const sent = log.querySelector(`[data-chat-item="${CSS.escape(replyId)}"]`) ?? undefined;
+    showPassage(locatePassage(log, { messageId: '', block: -1, quote: passage.quote }, sent));
+  }, [logOf, showPassage]);
+
+  // Comment on the selected text: anchored to its passage while the selection is still in place. A comment of its
+  // own even inside a question, which keeps its answer: only the question's buttons and margin answer it.
+  const commentOnSelection = useCallback(() => {
+    const log = logOf();
+    const selection = window.getSelection();
+    const at = log && selection ? selectionAnchor(log, selection) : null;
+    if (!log || !at) return;
+    dispatchReply(sessionId, { type: 'startEdit', at: { ...at, question: null } });
+  }, [logOf, sessionId]);
+
+  // Commented passages carry a grey mark; a click on one opens its comment.
+  useEffect(() => {
+    const log = logOf();
+    if (!log) return undefined;
+    paintComments(log, canCollect ? reply.items : []);
+    return () => paintComments(log, []);
+  }, [logOf, reply.items, chat.items, canCollect]);
+  const editCommentAt = (event: React.MouseEvent) => {
+    const log = logOf();
+    if (!canCollect || !log || (event.target as Element).closest?.('button, a, textarea, input') || !window.getSelection()?.isCollapsed) return;
+    const item = commentAt(log, reply.items, event.clientX, event.clientY);
+    if (item) dispatchReply(sessionId, { type: 'startEdit', at: item, itemId: item.id });
+  };
+
+  // Each answer, comment and removal is said through the pane's status line, with the questions still open.
+  const lastReply = useRef({ sessionId, items: reply.items });
+  useEffect(() => {
+    const last = lastReply.current;
+    lastReply.current = { sessionId, items: reply.items };
+    if (last.sessionId !== sessionId || last.items === reply.items) return;
+    if (replySent.current) { replySent.current = false; return; }
+    const said = replyChange(last.items, reply.items);
+    if (!said) return;
+    if (!asked || asked.questions.length === 0) { setAnnounced(said); return; }
+    const open = openQuestions(asked.questions, reply.items, asked.messageId).length;
+    setAnnounced(`${said} ${open > 0 ? `${count(open, 'question')} open.` : 'No question open.'}`);
+  }, [sessionId, reply.items, asked]);
+
   return (
     <div
       ref={rootRef}
       onKeyDownCapture={onInput}
-      onPointerDownCapture={onInput}
+      onPointerDownCapture={(event) => { onInput(); untouch(event); }}
+      onScrollCapture={() => setTouched(null)}
       onWheelCapture={onInput}
       onTouchMoveCapture={onInput}
       className="chat-pane relative flex h-full min-h-0 flex-col"
@@ -762,8 +952,10 @@ export function ChatPane({
     >
       <StickToBottom className="relative min-h-0 flex-1 overflow-hidden" resize="smooth" initial="instant">
         <StickToBottom.Content>
-          <div style={compact ? { paddingTop: 'calc(env(safe-area-inset-top) + var(--pad-chat-compact-top))', paddingBottom: 'calc(var(--composer-offset) + var(--spacing) * 3)' } : undefined}>
-          <Messages sessionId={sessionId} items={chat.items} owner={board?.viewer || null} agent={agent} agents={chat.agents} agentTools={chat.agentTools} opened={opened} onToggle={toggle} onAnswer={answer} onStopAgent={hasFeature(chat, 'stopAgent') ? stopAgent : null} onSplit={openSplit} marks={marks} renderMark={renderMark} offers={offers} onOffer={openOffer} onKeep={keepOffer} sorts={sorts} onSort={openSort} onLater={sortLater} renderCreated={renderCreated} />
+          <div onClick={editCommentAt} style={compact ? { paddingTop: 'calc(env(safe-area-inset-top) + var(--pad-chat-compact-top))', paddingBottom: 'calc(var(--composer-offset) + var(--spacing) * 3)' } : undefined}>
+          <ReplyContext.Provider value={replyContext}>
+          <Messages sessionId={sessionId} items={chat.items} waiting={waiting} onJumpBack={jumpBack} owner={board?.viewer || null} agent={agent} agents={chat.agents} agentTools={chat.agentTools} opened={opened} onToggle={toggle} onAnswer={answer} onStopAgent={hasFeature(chat, 'stopAgent') ? stopAgent : null} onSplit={openSplit} marks={marks} renderMark={renderMark} offers={offers} onOffer={openOffer} onKeep={keepOffer} sorts={sorts} onSort={openSort} onLater={sortLater} renderCreated={renderCreated} />
+          </ReplyContext.Provider>
           {chat.items.length === 0 && chat.process === 'unknown' && connection !== 'superseded' && !problem && !terminalBusy && (
             <div role="status" className={cn(COLUMN, 'py-6 text-center text-muted-foreground')}>Loading conversation…</div>
           )}
@@ -779,7 +971,12 @@ export function ChatPane({
         <PinOnSend pinRef={pinRef} unpinRef={unpinRef} />
         <FollowOnViewResize />
       </StickToBottom>
-      <ExplainSelection root={rootRef} onSend={(text) => onSend(text, [])} hidden={!!splitFrom || !!sortOpen || searching || serversOpen} />
+      <ExplainSelection
+        root={rootRef}
+        onSend={(text) => onSend(text, [])}
+        hidden={!!splitFrom || !!sortOpen || searching || serversOpen}
+        onComment={canCollect ? commentOnSelection : undefined}
+      />
       {compact && <div aria-hidden="true" className="glass-edge-bottom pointer-events-none absolute inset-x-0 bottom-0 z-(--z-chat-fade)" style={{ height: 'calc(var(--composer-offset) + var(--spacing) * 4)' }} />}
       <div
         ref={inputRef}
@@ -879,6 +1076,9 @@ export function ChatPane({
           onSetModel={setModel}
           onDraft={onDraft}
           note={readsNote(board?.tasks.find((t) => t.sessionIds.includes(sessionId))?.reads)}
+          waiting={asked}
+          messageOrder={messageOrder}
+          onJump={jumpToItem}
         />
         )}
         {!compact && <SessionStatusBar

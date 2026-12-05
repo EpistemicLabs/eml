@@ -1,14 +1,16 @@
-// A small "Explain this" button over text selected in the conversation; a click sends the question to this chat.
-import { HelpCircle } from 'lucide-react';
+// A small popover over text selected in the conversation: "Comment" adds a comment on it to the reply
+// being collected, "Explain this" sends the question to this chat at once.
+import { HelpCircle, MessageSquare } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 import { cn } from '@/lib/utils';
+import { POPOVER } from '@/shared/view/ui';
 
 import { CARD_BUTTON } from './card-button';
 import { buttonPosition, explainMessage } from './explain-selection';
 import { selectedLogText } from './useChatShortcuts';
 
-/** A phone's selection settles over a few change events; the button waits for the last one. */
+/** A phone's selection settles over a few change events; the popover waits for the last one. */
 export const TOUCH_SETTLE_MS = 250;
 
 type Shown = { text: string; first: DOMRect; last: DOMRect; below: boolean };
@@ -23,14 +25,19 @@ function readSelection(root: RefObject<HTMLElement | null>, below: boolean): Sho
   return { text, first: rects[0], last: rects[rects.length - 1], below };
 }
 
-export function ExplainSelection({ root, onSend, hidden }: {
+export function ExplainSelection({ root, onSend, hidden, onComment }: {
   root: RefObject<HTMLElement | null>;
   onSend: (text: string) => boolean;
   /** A dialog of the pane is open. */
   hidden: boolean;
+  /**
+   * Starts a comment on the selected text; called while the selection is still in place, so it can be anchored.
+   * Without it comments cannot be collected now, and only "Explain this" shows.
+   */
+  onComment?: () => void;
 }) {
   const [shown, setShown] = useState<Shown | null>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
+  const groupRef = useRef<HTMLDivElement>(null);
   const visible = !!shown && !hidden;
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
@@ -43,7 +50,7 @@ export function ExplainSelection({ root, onSend, hidden }: {
     // A tick later: a click that clears the selection has done so by then.
     const onMouseUp = () => { setTimeout(() => show(false), 0); };
     const onKeyUp = (event: KeyboardEvent) => { if (event.shiftKey) show(false); };
-    // One Esc, one layer: with the button up, Esc takes the button away and leaves a running turn
+    // One Esc, one layer: with the popover up, Esc takes it away and leaves a running turn
     // and the panel around the chat alone. Caught on the way down, before their own listeners.
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || !visibleRef.current) return;
@@ -58,7 +65,7 @@ export function ExplainSelection({ root, onSend, hidden }: {
         else if (touch()) show(true);
       }, TOUCH_SETTLE_MS);
     };
-    // The conversation scrolls while a reply streams in: the button follows its selection.
+    // The conversation scrolls while a reply streams in: the popover follows its selection.
     // Scroll events do not bubble, so the conversation's own scroller is caught on the way down.
     const onScroll = () => { if (visibleRef.current) show(belowRef.current); };
     const pane = root.current;
@@ -77,40 +84,63 @@ export function ExplainSelection({ root, onSend, hidden }: {
     };
   }, [root]);
 
-  // Placed once the button is on the page, so its own size keeps it inside the pane.
+  // Placed once the popover is on the page, so its own size keeps it inside the pane.
   useLayoutEffect(() => {
-    const button = buttonRef.current;
+    const group = groupRef.current;
     const pane = root.current;
-    if (!shown || !visible || !button || !pane) return;
+    if (!shown || !visible || !group || !pane) return;
     const { left, top } = buttonPosition({
       first: shown.first,
       last: shown.last,
       pane: pane.getBoundingClientRect(),
-      button: { width: button.offsetWidth, height: button.offsetHeight },
+      button: { width: group.offsetWidth, height: group.offsetHeight },
       below: shown.below,
     });
-    button.style.left = `${left}px`;
-    button.style.top = `${top}px`;
+    group.style.left = `${left}px`;
+    group.style.top = `${top}px`;
   }, [shown, visible, root]);
 
   if (!shown || !visible) return null;
+  const done = () => {
+    window.getSelection()?.removeAllRanges();
+    setShown(null);
+  };
+  const button = cn(CARD_BUTTON, 'gap-1.5 text-ui');
   return (
-    <button
-      ref={buttonRef}
-      type="button"
-      aria-label="Explain the selected text"
-      // Pressing the button must not clear the selection it is about.
+    <div
+      ref={groupRef}
+      role="group"
+      aria-label="Selected text"
+      // Pressing a button must not clear the selection it is about.
       onPointerDown={(event) => event.preventDefault()}
       onMouseDown={(event) => event.preventDefault()}
-      onClick={() => {
-        if (!onSend(explainMessage(shown.text))) return;
-        window.getSelection()?.removeAllRanges();
-        setShown(null);
-      }}
-      className={cn(CARD_BUTTON, 'absolute z-(--z-popover) gap-1.5 bg-card text-ui shadow-raised')}
+      className={cn(POPOVER, 'absolute flex gap-1')}
     >
-      <HelpCircle className="size-3.5" aria-hidden="true" />
-      Explain this
-    </button>
+      {onComment && (
+        <button
+          type="button"
+          aria-label="Comment on the selected text"
+          onClick={() => {
+            onComment();
+            done();
+          }}
+          className={button}
+        >
+          <MessageSquare className="size-3.5" aria-hidden="true" />
+          Comment
+        </button>
+      )}
+      {/* Named by its visible words: the group around it says what they are about. */}
+      <button
+        type="button"
+        onClick={() => {
+          if (onSend(explainMessage(shown.text))) done();
+        }}
+        className={button}
+      >
+        <HelpCircle className="size-3.5" aria-hidden="true" />
+        Explain this
+      </button>
+    </div>
   );
 }

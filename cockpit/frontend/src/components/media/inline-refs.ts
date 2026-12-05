@@ -4,7 +4,7 @@
 // no role and no tab stop, so a keyboard or screen reader meets each file once (at its chip).
 // A rehype step after the sanitizer, so the span it adds is its own.
 
-type HastNode = { type: string; tagName?: string; properties?: Record<string, unknown>; children?: HastNode[]; value?: string };
+import { namedStep, type HastNode } from '@/lib/rehype';
 
 /** The attribute a clickable path carries: the path as the reply names it. */
 export const FILE_REF_ATTR = 'data-file-ref';
@@ -30,7 +30,7 @@ export function splitByRefs(value: string, refs: string[]): Array<{ text: string
 
 /** A rehype plugin that wraps every occurrence of `refs` in a clickable span; links and code blocks stay as they are. */
 export function rehypeFileRefs(refs: string[]) {
-  return () => (tree: HastNode) => {
+  const attacher = () => (tree: HastNode) => {
     if (refs.length === 0) return;
     const visit = (node: HastNode) => {
       if (!node.children) return;
@@ -47,4 +47,5 @@ export function rehypeFileRefs(refs: string[]) {
     };
     visit(tree);
   };
+  return namedStep(attacher, 'rehypeFileRefs', refs);
 }

@@ -1,0 +1,117 @@
+import { describe, expect, it } from 'vitest';
+
+import { ANSWER_TEXT, OPEN_PREVIEW, QUOTE_MAX, formatReply, parseReply, type ReplyLine } from './reply-format';
+
+const yes = (question: number, quote: string): ReplyLine => ({ question, quote, kind: 'yes', text: '' });
+const comment = (quote: string, text: string, question: number | null = null): ReplyLine => ({ question, quote, kind: 'comment', text });
+
+describe('formatReply', () => {
+  it('sends the free text unchanged when nothing is collected', () => {
+    expect(formatReply([], [{ n: 2, text: 'Ship it?' }], '  just this  ')).toBe('  just this  ');
+  });
+
+  it('writes answers, comments, the open questions and the free text in the agreed shape', () => {
+    const text = formatReply(
+      [
+        yes(1, 'Should the report go out today?'),
+        { question: 2, quote: 'Delete the old drafts?', kind: 'no', text: '' },
+        comment('The import runs every hour.', 'Every day is enough.'),
+      ],
+      [{ n: 4, text: 'Which of the two layouts do you prefer for the overview page?' }],
+      'Thanks.',
+    );
+    expect(text).toBe([
+      'Replying to your message:',
+      '',
+      'Question 1:',
+      '   > Should the report go out today?',
+      '   Yes',
+      'Question 2:',
+      '   > Delete the old drafts?',
+      "   No: don't do it.",
+      'Comment 3:',
+      '   > The import runs every hour.',
+      '   Every day is enough.',
+      '',
+      `Not answered yet: question 4 ("${'Which of the two layouts do you prefer for the overview page?'.slice(0, OPEN_PREVIEW)}…").`,
+      '',
+      'Thanks.',
+    ].join('\n'));
+  });
+
+  it('writes the fixed sentence for "You decide"', () => {
+    const text = formatReply([{ question: 3, quote: 'Pick a name?', kind: 'decide', text: '' }], [], '');
+    expect(text).toBe(`Replying to your message:\n\nQuestion 3:\n   > Pick a name?\n   ${ANSWER_TEXT.decide}`);
+  });
+
+  it('answers a question with a comment under its own number', () => {
+    const text = formatReply([comment('Ship it?', 'Only after the review.', 5)], [], '');
+    expect(text).toBe('Replying to your message:\n\nQuestion 5:\n   > Ship it?\n   Only after the review.');
+  });
+
+  it('collapses the quote to one line and cuts a long one', () => {
+    const long = `${'word '.repeat(QUOTE_MAX)}`;
+    const text = formatReply([comment('  two\n\n  lines\t here ', 'ok'), comment(long, 'ok')], [], '');
+    const quotes = text.split('\n').filter((line) => line.startsWith('   > '));
+    expect(quotes[0]).toBe('   > two lines here');
+    expect(quotes[1]).toBe(`   > ${long.trim().slice(0, QUOTE_MAX).trimEnd()}…`);
+  });
+
+  it('indents every line of a comment and drops its blank lines', () => {
+    const text = formatReply([comment('Plan', 'First point.\n\n  Second point.  \n')], [], '');
+    expect(text.split('\n').slice(3)).toEqual(['   > Plan', '   First point.', '     Second point.']);
+  });
+
+  it('leaves out a line without an answer', () => {
+    expect(formatReply([comment('Plan', '  \n ')], [], 'Note')).toBe('Note');
+  });
+
+  it('lists several open questions and keeps a short one whole', () => {
+    const text = formatReply([yes(1, 'A?')], [{ n: 2, text: 'B?' }, { n: 3, text: 'C?' }], '');
+    expect(text.endsWith('\n\nNot answered yet: question 2 ("B?"), question 3 ("C?").')).toBe(true);
+  });
+});
+
+describe('parseReply', () => {
+  it('reads back what formatReply wrote', () => {
+    const lines: ReplyLine[] = [
+      yes(1, 'Should the report go out today?'),
+      { question: 2, quote: 'Delete the old drafts?', kind: 'no', text: '' },
+      { question: 4, quote: 'Pick a name?', kind: 'decide', text: '' },
+      comment('The import runs every hour.', 'Every day is enough.\nOr every week.'),
+      comment('Ship it?', 'After the review.', 6),
+    ];
+    const parsed = parseReply(formatReply(lines, [{ n: 3, text: 'Which layout?' }], 'Thanks.\n\nSee you.'));
+    expect(parsed).toEqual({ lines, open: [3], free: 'Thanks.\n\nSee you.' });
+  });
+
+  it('reads a reply without open questions or free text', () => {
+    expect(parseReply(formatReply([yes(1, 'A?')], [], ''))).toEqual({ lines: [yes(1, 'A?')], open: [], free: '' });
+  });
+
+  it('reads free text right after the items', () => {
+    expect(parseReply(formatReply([yes(1, 'A?')], [], 'More.'))?.free).toBe('More.');
+  });
+
+  it('keeps a comment that reads "Yes" a comment', () => {
+    expect(parseReply(formatReply([comment('Plan', 'Yes')], [], ''))?.lines[0].kind).toBe('comment');
+  });
+
+  it('is null for text that does not follow the grammar', () => {
+    expect(parseReply('Just a message.')).toBeNull();
+    expect(parseReply('Replying to your message:\n\nSomething else')).toBeNull();
+    expect(parseReply('Replying to your message:')).toBeNull();
+    expect(parseReply('Replying to your message:\n\nQuestion 1:\n   Yes')).toBeNull();
+    expect(parseReply('Replying to your message:\n\nQuestion 1:\n   > A?')).toBeNull();
+    expect(parseReply('Replying to your message:\n\nQuestion 1:\n   > A?\n   Yes\nloose line')).toBeNull();
+  });
+
+  it('reads everything after the blank line that ends the items as free text', () => {
+    expect(parseReply('Replying to your message:\n\nQuestion 1:\n   > A?\n   Yes\n\nNot answered yet: none.')).toEqual({
+      lines: [yes(1, 'A?')], open: [], free: 'Not answered yet: none.',
+    });
+    expect(parseReply('Replying to your message:\n\nQuestion 1:\n   > A?\n   Yes\n\nQuestion 2:\n   > B?\n   No')).toEqual({
+      lines: [yes(1, 'A?')], open: [], free: 'Question 2:\n   > B?\n   No',
+    });
+  });
+});
