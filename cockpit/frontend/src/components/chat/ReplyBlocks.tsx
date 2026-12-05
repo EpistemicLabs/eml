@@ -17,7 +17,7 @@ import { buttonVariants, FIELD, FOCUS, LINK } from '@/shared/view/ui';
 
 import { CARD_BUTTON } from './card-button';
 import { BLOCK_ATTR, holdsQuestion, ownText, QUESTION_ATTR } from './reply-blocks';
-import { dispatchReply, type Passage, type ReplyDraft, type ReplyItem } from './reply-draft';
+import { dispatchReply, takeEditorFocus, type Passage, type ReplyDraft, type ReplyItem } from './reply-draft';
 import type { AnswerKind } from './reply-format';
 
 /** What the blocks of every message need from the chat that shows them. */
@@ -237,13 +237,13 @@ export function CommentEditor({ sessionId, quote, text, onDone }: {
 }) {
   const id = useId();
   const box = useRef<HTMLTextAreaElement>(null);
-  // The caret after what was typed before, so typing goes on from there.
+  // Opened just now: the focus in it, the caret after what was typed before, so typing goes on from there.
   useEffect(() => {
     const element = box.current;
-    if (!element) return;
+    if (!element || !takeEditorFocus(sessionId)) return;
     element.focus({ preventScroll: true });
     element.setSelectionRange(element.value.length, element.value.length);
-  }, []);
+  }, [sessionId]);
   const empty = !text.trim();
   const save = () => {
     if (empty) return;

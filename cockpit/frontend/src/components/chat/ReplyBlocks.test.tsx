@@ -251,6 +251,17 @@ describe('the comment box', () => {
     expect([box.selectionStart, box.selectionEnd]).toEqual(['half a thought'.length, 'half a thought'.length]);
   });
 
+  it('takes the focus when it is opened, not when it shows again', () => {
+    const sessionId = setup();
+    fireEvent.click(within(question(1)).getByRole('button', { name: 'Comment' }));
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Your comment' }));
+    // The chat shows again, as when its pane is opened again: the box is there and the focus stays where it is.
+    cleanup();
+    render(<Chat sessionId={sessionId} />);
+    expect(screen.getByRole('textbox', { name: 'Your comment' })).toBeTruthy();
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it('refuses an empty comment', () => {
     setup();
     fireEvent.click(within(question(1)).getByRole('button', { name: 'Comment' }));

@@ -134,7 +134,10 @@ function isEditing(value: unknown): value is Editing {
   return isObject(value) && isPlace(value) && (value.itemId === null || typeof value.itemId === 'string') && typeof value.text === 'string';
 }
 
-/** The session's stored reply; whatever in it is not a valid part reads as empty. */
+/**
+ * The session's stored reply; whatever in it is not a valid part reads as empty. A comment box left open reads as
+ * closed, what was typed in it kept for its passage like a box closed with Esc: a page that loads opens no box.
+ */
 export function readReply(sessionId: string): ReplyDraft {
   let stored: unknown;
   try {
@@ -144,12 +147,13 @@ export function readReply(sessionId: string): ReplyDraft {
   }
   if (!isObject(stored)) return EMPTY_REPLY;
   const drafts = isObject(stored.drafts) ? stored.drafts : {};
-  return {
+  const read: ReplyDraft = {
     items: Array.isArray(stored.items) ? stored.items.filter(isItem) : [],
     editing: isEditing(stored.editing) ? stored.editing : null,
     folded: stored.folded === true,
     drafts: Object.fromEntries(Object.entries(drafts).filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
   };
+  return reduceReply(read, { type: 'cancelEdit' });
 }
 
 function writeReply(sessionId: string, draft: ReplyDraft): void {
@@ -160,21 +164,33 @@ function writeReply(sessionId: string, draft: ReplyDraft): void {
   } catch { /* a collected reply is a convenience, like the composer's draft */ }
 }
 
-interface ReplyStore { draft: ReplyDraft; listeners: Set<() => void> }
+interface ReplyStore { draft: ReplyDraft; listeners: Set<() => void>; opened: boolean }
 
 const stores = new Map<string, ReplyStore>();
 
 function storeOf(sessionId: string): ReplyStore {
   let store = stores.get(sessionId);
   if (!store) {
-    store = { draft: readReply(sessionId), listeners: new Set() };
+    store = { draft: readReply(sessionId), listeners: new Set(), opened: false };
     stores.set(sessionId, store);
   }
   return store;
 }
 
+/**
+ * Whether a comment box opened since the last call: the box takes the focus once, when it is opened, and never when it
+ * only shows again (its pane opened again, its message rendered anew).
+ */
+export function takeEditorFocus(sessionId: string): boolean {
+  const store = storeOf(sessionId);
+  const opened = store.opened;
+  store.opened = false;
+  return opened;
+}
+
 export function dispatchReply(sessionId: string, action: ReplyAction): void {
   const store = storeOf(sessionId);
+  if (action.type === 'startEdit') store.opened = true;
   const next = reduceReply(store.draft, action);
   if (next === store.draft) return;
   store.draft = next;

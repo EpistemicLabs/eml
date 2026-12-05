@@ -148,6 +148,16 @@ describe('the stored reply', () => {
     expect(readReply('s-f')).toEqual({ ...EMPTY_REPLY, items: [good], folded: true });
   });
 
+  it('opens with the comment box closed, keeping what was typed in it for that passage', () => {
+    const open = { ...passage, itemId: null };
+    localStorage.setItem('cockpit-chat-reply:s-i', JSON.stringify({ ...EMPTY_REPLY, editing: { ...open, text: 'half a thought' } }));
+    const read = readReply('s-i');
+    expect(read.editing).toBeNull();
+    expect(reduceReply(read, { type: 'startEdit', at: passage }).editing?.text).toBe('half a thought');
+    localStorage.setItem('cockpit-chat-reply:s-j', JSON.stringify({ ...EMPTY_REPLY, editing: { ...open, text: '  ' } }));
+    expect(readReply('s-j')).toEqual(EMPTY_REPLY);
+  });
+
   it('updates the components that show it', () => {
     const { result } = renderHook(() => useReplyDraft('s-g'));
     expect(result.current.items).toEqual([]);
