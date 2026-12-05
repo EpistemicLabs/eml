@@ -455,6 +455,16 @@ describe('the Inbox window', () => {
     expect(screen.queryByRole('tab', { name: 'Mine' })).toBeNull();
   });
 
+  it('All schedules in the Next runs band opens Tasks › Routines', async () => {
+    setTaskView('inbox');
+    mount();
+    const next = await screen.findByRole('complementary', { name: 'Next runs' });
+    fireEvent.click(within(next).getByRole('button', { name: /All schedules/ }));
+    expect(await screen.findByText('No routines.')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Routines' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.queryByRole('navigation', { name: 'Inbox list' })).toBeNull();
+  });
+
   it('a pick opens the newest item, without the cursor in its reply box; × leaves the middle empty and Escape does nothing', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
