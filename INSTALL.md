@@ -85,8 +85,8 @@ project names and keys already taken out — paste its output into the issue too
 node ~/.eml-cockpit/app/current/node_modules/eml-cockpit/dist/index.js diagnose
 ```
 
-If the cockpit runs, it is easier from inside a session: type `/report-issue` and your agent writes the
-issue with you, diagnostics included.
+If the cockpit runs, it is easier from a chat in the cockpit: type `/report-issue` and your agent writes the
+report with you, diagnostics included, and sends it to us once you approved it.
 
 ## Uninstalling
 
