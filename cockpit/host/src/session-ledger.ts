@@ -110,6 +110,18 @@ export interface LedgerEntry {
   unrouted?: Unrouted
 }
 
+/**
+ * What the ledger itself remembers of a session having worked: a title the agent gave it, a task or a
+ * worker's prompt, a result or status it reported, a folder its hooks named, its greeting. Its transcript is no
+ * proof either way: the agent CLI deletes old ones (Claude Code after 30 days), and a session forgotten for that
+ * came back as a "new" one under its old id in every pane still holding it.
+ */
+export function ledgerShowsWork(entry: LedgerEntry): boolean {
+  return entry.agentTitle !== null || entry.taskId !== null || entry.worker || entry.greeted === true ||
+    entry.resultAt !== null || entry.lastStatus !== null || entry.attention !== null || entry.workdir !== null ||
+    entry.jobId !== null
+}
+
 export interface Unrouted {
   at: string
   call: EndTurn | null

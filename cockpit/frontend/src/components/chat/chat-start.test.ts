@@ -16,8 +16,14 @@ const frame = (over: Partial<Parameters<typeof chatInitFrame>[0]> = {}) => chatI
 describe('chatInitFrame', () => {
   it('names the provider a new chat starts with, so the host does not fall back to its own', () => {
     expect(frame({ provider: 'codex' })).toEqual({
-      type: 'init', paneId: 'pane-1', projectId: 'p1', sessionId: 's1', spaceId: null, epoch: 3, after: 12, readOnly: true, greet: true, provider: 'codex',
+      type: 'init', paneId: 'pane-1', projectId: 'p1', sessionId: 's1', spaceId: null, epoch: 3, after: 12, readOnly: true, greet: false, provider: 'codex',
     });
+  });
+
+  it('asks for the greeting only for a chat a launcher started, never for a pane that only shows an id', () => {
+    expect(frame()).toHaveProperty('greet', false);
+    expect(frame({ start: { provider: null, prompt: null, model: null } })).toHaveProperty('greet', true);
+    expect(frame({ greet: false, start: { provider: null, prompt: null, model: null } })).toHaveProperty('greet', false);
   });
 
   it('names none when the view knows none: the host then starts its default, as before', () => {
