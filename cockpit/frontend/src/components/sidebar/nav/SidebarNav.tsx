@@ -2,13 +2,15 @@
 // navigation-with-missions, sidebar-pin-and-foldable-desks, sidebar-one-marker-per-row,
 // slice-1-sidebar-details, slice-1-build-choices, space-choice-where-needed): the EML logo with the
 // DEV label and the pin (on a phone the close button), New task, search, Missions · Tasks · Brain ·
-// Inbox, the desks, Settings with the version at the foot; collapsed, the same rows as a rail.
+// Inbox, the desks, Invite a friend (or "Do you like EML?" in its place), Settings with the version at the foot;
+// collapsed, the same rows as a rail.
 // `onNavigate` runs after a pick, so the phone's drawer closes.
-import { ChevronRight, Pencil, Pin, PinOff, Plus, Search, Settings, X } from 'lucide-react';
+import { ChevronRight, Pencil, Pin, PinOff, Plus, Search, Settings, ThumbsDown, ThumbsUp, UserPlus, X } from 'lucide-react';
 
 import { openTaskSearch } from '@/components/command-palette/openTask';
 import { MOD } from '@/components/top-bar/shortcuts';
 import { useAboutInfo } from '@/hooks/useAboutInfo';
+import { useReferral } from '@/lib/referral';
 import { cn } from '@/lib/utils';
 import { FOCUS, Menu } from '@/shared/view/ui';
 import type { DeskState } from '@/stores/usePaneStore';
@@ -16,6 +18,7 @@ import type { DeskState } from '@/stores/usePaneStore';
 import { markerLabel } from '../markers';
 import { BadgeMarker, RowMarker, SessionMarker } from './Marker';
 import { deskKey, type DeskNav } from './useDeskNav';
+import { useInviteRow } from './useInviteRow';
 import { useNavRows } from './useNavRows';
 import { V2_ICON_BUTTON, V2_KBD, V2_KEYCOL, V2_LABEL, V2_LEAD, V2_RENAME, V2_ROW, V2_TAG } from './styles';
 
@@ -181,6 +184,40 @@ function DeskRow({ desk, index, desks, onNavigate }: { desk: DeskState; index: n
   );
 }
 
+/**
+ * Invite a friend with the invites left, right above Settings; "Do you like EML?" in its place when it is due
+ * (useInviteRow). Nothing without an account login.
+ */
+export function InviteRow({ onOpenInvite, onNavigate }: { onOpenInvite: () => void; onNavigate?: () => void }) {
+  const open = () => { onOpenInvite(); onNavigate?.(); };
+  const row = useInviteRow(open);
+  if (!row.referral) return null;
+  if (row.prompt) {
+    return (
+      <div role="group" aria-label="Do you like EML?" className={cn(V2_ROW, 'text-foreground hover:bg-transparent')}>
+        <span className={V2_LABEL}>Do you like EML?</span>
+        <button type="button" disabled={row.busy} onClick={row.like} aria-label="Yes, I like EML" title="Yes" className={cn(V2_ICON_BUTTON, 'size-6')}>
+          <ThumbsUp aria-hidden className="size-3.5" />
+        </button>
+        <button type="button" disabled={row.busy} onClick={row.dislike} aria-label="No, tell EML what is missing" title="No: tell us what is missing" className={cn(V2_ICON_BUTTON, 'size-6')}>
+          <ThumbsDown aria-hidden className="size-3.5" />
+        </button>
+        <button type="button" disabled={row.busy} onClick={row.dismiss} aria-label="Not now" title="Not now" className={cn(V2_ICON_BUTTON, 'size-6')}>
+          <X aria-hidden className="size-3.5" />
+        </button>
+      </div>
+    );
+  }
+  const { left } = row.referral;
+  return (
+    <button type="button" onClick={open} title={`Invite a friend · ${left} left`} className={V2_ROW}>
+      <span className={V2_LEAD}><UserPlus aria-hidden className="size-4" /></span>
+      <span className={V2_LABEL}>Invite a friend</span>
+      <span className={cn(V2_TAG, 'tabular-nums')}>{left} left</span>
+    </button>
+  );
+}
+
 /** Settings, and the cockpit's version. */
 export function NavFooter({ onShowSettings }: { onShowSettings: (tab?: string) => void }) {
   const { info: about } = useAboutInfo();
@@ -205,13 +242,15 @@ const CELL = cn('relative grid h-(--size-v2-row) w-full flex-shrink-0 place-item
  * sessions as rows of their markers), the gear at the foot. Counts show as a dot (the number is in
  * the tooltip).
  */
-export function NavRail({ desks, onOpen, onNewTask, onShowSettings }: {
+export function NavRail({ desks, onOpen, onNewTask, onShowSettings, onOpenInvite }: {
   desks: DeskNav;
   onOpen: () => void;
   onNewTask: () => void;
   onShowSettings: (tab?: string) => void;
+  onOpenInvite: () => void;
 }) {
   const rows = useNavRows();
+  const referral = useReferral().data;
   return (
     <div className="flex h-full w-(--size-v2-rail) flex-col gap-px px-2 py-2.5">
       {/* EML centred in the rail; the open sidebar's logo stands at the same place. */}
@@ -265,6 +304,11 @@ export function NavRail({ desks, onOpen, onNewTask, onShowSettings }: {
           );
         })}
       </div>
+      {referral && (
+        <button type="button" onClick={onOpenInvite} aria-label={`Invite a friend · ${referral.left} left`} title={`Invite a friend · ${referral.left} left`} className={CELL}>
+          <UserPlus aria-hidden className="size-4" />
+        </button>
+      )}
       <div className="mt-auto flex h-12 flex-shrink-0 items-center justify-center border-t border-border pt-2.5">
         <button type="button" onClick={() => onShowSettings()} aria-label="Settings" title="Settings" className={cn('grid h-(--size-v2-row) w-9 place-items-center rounded-md text-muted-foreground hover:bg-(--color-v2-sidebar-hover) hover:text-foreground', FOCUS)}>
           <Settings aria-hidden className="size-4" />

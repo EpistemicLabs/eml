@@ -2,12 +2,18 @@
 // writes are announced with a window event (same tab), the `storage` event
 // covers other tabs.
 import { DEFAULT_PROJECT_SORT_ORDER } from '../constants/constants';
-import type { CockpitSettings, ProjectSortOrder } from '../types/types';
+import type { CockpitSettings, LikePromptDismissal, ProjectSortOrder } from '../types/types';
 
 export const SETTINGS_STORAGE_KEY = 'cockpit-settings';
 export const SETTINGS_CHANGED_EVENT = 'cockpit-settings-changed';
 
 const toSortOrder = (value: unknown): ProjectSortOrder => (value === 'date' ? 'date' : DEFAULT_PROJECT_SORT_ORDER);
+
+function toDismissal(value: unknown): LikePromptDismissal | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { dismissedAt, dismissCount } = value as Record<string, unknown>;
+  return typeof dismissedAt === 'string' && Number.isInteger(dismissCount) ? { dismissedAt, dismissCount: dismissCount as number } : undefined;
+}
 
 // What this browser stored itself.
 function readStored(): Record<string, unknown> {
@@ -44,6 +50,7 @@ export function readSettings(): CockpitSettings {
   return {
     projectSortOrder: toSortOrder(stored.projectSortOrder),
     greetOnStart: stored.greetOnStart !== false,
+    ...(toDismissal(stored.likePrompt) ? { likePrompt: toDismissal(stored.likePrompt) } : {}),
     lastUpdated: typeof stored.lastUpdated === 'string' ? stored.lastUpdated : undefined,
   };
 }
