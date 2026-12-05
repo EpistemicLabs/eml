@@ -168,6 +168,17 @@ describe('the comment box', () => {
     expect((screen.getByRole('textbox', { name: 'Your comment' }) as HTMLTextAreaElement).value).toBe('half a thought');
   });
 
+  it('opens on what was typed with the caret at its end, so typing goes on from there', () => {
+    setup();
+    fireEvent.click(within(question(1)).getByRole('button', { name: 'Comment' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Your comment' }), { target: { value: 'half a thought' } });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Your comment' }), { key: 'Escape' });
+    fireEvent.click(within(question(1)).getByRole('button', { name: 'Comment' }));
+    const box = screen.getByRole('textbox', { name: 'Your comment' }) as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(box);
+    expect([box.selectionStart, box.selectionEnd]).toEqual(['half a thought'.length, 'half a thought'.length]);
+  });
+
   it('refuses an empty comment', () => {
     setup();
     fireEvent.click(within(question(1)).getByRole('button', { name: 'Comment' }));

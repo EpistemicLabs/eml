@@ -198,7 +198,13 @@ export function CommentEditor({ sessionId, quote, text, onDone }: {
 }) {
   const id = useId();
   const box = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { box.current?.focus({ preventScroll: true }); }, []);
+  // The caret after what was typed before, so typing goes on from there.
+  useEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    element.focus({ preventScroll: true });
+    element.setSelectionRange(element.value.length, element.value.length);
+  }, []);
   const empty = !text.trim();
   const save = () => {
     if (empty) return;
