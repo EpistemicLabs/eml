@@ -3,13 +3,13 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { McpHttpEndpoint } from '@engramprotocol/mcp-server'
 import type { MessageRequest } from './application/deliver-message.js'
 import { recordEndTurn, type RecordEndTurnDeps, type SaidTurn } from './application/record-end-turn.js'
-import { endTurn, listSessions, schedule, sendFeedback, sendMessage, type SendFeedbackPorts, type ToolAnswer } from './application/session-tools.js'
+import { endTurn, listSessions, schedule, sendFeedback, sendMessage, type ToolAnswer } from './application/session-tools.js'
 import { header, mcpStatus, refuse, sessionCaller } from './brain-mcp.js'
 import type { BrainSpaces } from './brain-space.js'
 import type { AgentProvider } from './domain/agent-provider.js'
 import type { DeliveryOutcome } from './domain/session-delivery.js'
 import type { DirectoryEntry } from './domain/session-directory.js'
-import { SESSION_TOOLS } from './domain/session-tools.js'
+import { SESSION_TOOLS, type FeedbackDraft, type FeedbackOutcome } from './domain/session-tools.js'
 import { COCKPIT_MCP_SERVER, MCP_SESSION_HEADER, MCP_TOKEN_HEADER } from './infrastructure/providers/shared.js'
 import type { SessionLedger } from './session-ledger.js'
 
@@ -92,8 +92,8 @@ export interface CockpitMcpDeps {
   receives?: (sessionId: string) => boolean
   /** The user's time zone as a session is told it (domain/schedule.ts zoneLabel). */
   timeZone?: () => string
-  /** Feedback to the makers of EML under the account (account.ts sendFeedback); absent: no tool. */
-  sendFeedback?: SendFeedbackPorts['send']
+  /** Feedback to the makers of EML under the account, as the calling session's send (index.ts feedbackToMakers); absent: no tool. */
+  sendFeedback?: (sessionId: string, feedback: FeedbackDraft) => Promise<FeedbackOutcome>
   serverVersion?: string
 }
 
@@ -141,7 +141,7 @@ export function createCockpitMcpHandler(deps: CockpitMcpDeps) {
     const send = deps.sendFeedback
     if (send) {
       server.registerTool(T.sendFeedback.name, { description: T.sendFeedback.description(), inputSchema: T.sendFeedback.input },
-        async (input) => answered(await sendFeedback({ send }, input)))
+        async (input) => answered(await sendFeedback({ send: (draft) => send(sessionId, draft) }, input)))
     }
     if (inChat(sessionId)) {
       // Change nothing: the chat renders the call as a card, and the user's choice comes back as a message.

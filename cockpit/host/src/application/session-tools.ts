@@ -1,7 +1,8 @@
+import { readFeedback } from '../domain/feedback.js'
 import { searchResult, searchSessions, SEARCH_LIMIT, type DirectoryEntry, type DirectoryQuery } from '../domain/session-directory.js'
 import type { DeliveryOutcome } from '../domain/session-delivery.js'
 import type { EndTurnRecorded } from '../domain/session-runtime.js'
-import { type FeedbackDraft, FEEDBACK_INCOMPLETE, FEEDBACK_SENT, feedbackNotSent, LIST_SESSIONS_MAX, LIST_SESSIONS_WORDING, notReachable, scheduleFailed, SEND_FEEDBACK_KINDS, SEND_MESSAGE_INCOMPLETE, sendMessageAnswer, sendMessageFailed, wasDelivered } from '../domain/session-tools.js'
+import { type FeedbackDraft, type FeedbackOutcome, FEEDBACK_INCOMPLETE, FEEDBACK_SENT, feedbackMaybeSent, feedbackNotSent, LIST_SESSIONS_MAX, LIST_SESSIONS_WORDING, notReachable, scheduleFailed, SEND_FEEDBACK_KINDS, SEND_MESSAGE_INCOMPLETE, sendMessageAnswer, sendMessageFailed, wasDelivered } from '../domain/session-tools.js'
 import { endTurnAnswer, notRecorded, readEndTurn, type EndTurn } from '../domain/turn-end.js'
 import type { MessageRequest } from './deliver-message.js'
 
@@ -112,20 +113,22 @@ export function listSessions(ports: ListSessionsPorts, input: Parameters<typeof 
 }
 
 export interface SendFeedbackPorts {
-  /** Sends it under the account (account.ts sendFeedback). Rejects with a reason that never carries the login. */
-  send(feedback: FeedbackDraft): Promise<void>
+  /** Sends it under the account, as one send per draft (index.ts feedbackToMakers). */
+  send(feedback: FeedbackDraft): Promise<FeedbackOutcome>
 }
 
 /** send_feedback: what the user approved goes to the makers of EML; the answer says whether it went. */
-export async function sendFeedback(ports: SendFeedbackPorts, input: { kind?: unknown; text?: unknown; diagnostics?: unknown }): Promise<ToolAnswer> {
-  const kind = SEND_FEEDBACK_KINDS.find((k) => k === input.kind)
-  const text = typeof input.text === 'string' ? input.text : ''
-  if (!kind || !text.trim()) return { text: FEEDBACK_INCOMPLETE, isError: true }
-  const diagnostics = typeof input.diagnostics === 'string' && input.diagnostics.trim() ? input.diagnostics : undefined
+export async function sendFeedback(ports: SendFeedbackPorts, input: Record<string, unknown>): Promise<ToolAnswer> {
+  const read = readFeedback(input, SEND_FEEDBACK_KINDS)
+  if (!read.ok && read.code === 'TOO_LONG') return { text: feedbackNotSent(read.message), isError: true }
+  if (!read.ok || !read.feedback.text) return { text: FEEDBACK_INCOMPLETE, isError: true }
+  const { kind, text, diagnostics } = read.feedback
+  let outcome: FeedbackOutcome
   try {
-    await ports.send({ kind, text, ...(diagnostics ? { diagnostics } : {}) })
-    return { text: FEEDBACK_SENT, isError: false }
-  } catch (error: unknown) {
-    return { text: feedbackNotSent(reasonOf(error)), isError: true }
+    outcome = await ports.send({ kind, text, ...(diagnostics ? { diagnostics } : {}) })
+  } catch {
+    outcome = { sent: false, why: 'the cockpit could not send it', unsure: true }
   }
+  if (outcome.sent) return { text: FEEDBACK_SENT, isError: false }
+  return { text: outcome.unsure ? feedbackMaybeSent(outcome.why) : feedbackNotSent(outcome.why), isError: true }
 }

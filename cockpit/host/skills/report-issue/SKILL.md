@@ -90,5 +90,5 @@ send_feedback { kind: "<bug|feature|feedback>", text: "<the approved text>", dia
 
 Leave `diagnostics` out when there is none or the user did not want it sent.
 Tell the user what the answer says: sent, or why not (for instance not signed
-in to an EML account: Settings › Account). Nothing was sent when it says
-"Not sent", so sending again later is safe.
+in to an EML account: Settings › Account). "Maybe not sent" means it may have
+arrived: sending the same draft again is safe, the makers get it once.

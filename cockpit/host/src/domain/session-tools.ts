@@ -171,11 +171,20 @@ const SEND_FEEDBACK_INPUT = {
   diagnostics: z.string().optional().describe('The redacted diagnostics block the user approved.'),
 }
 
+/**
+ * What came of a send. `unsure`: no answer, or one that does not say (the service unreachable, a server error):
+ * it may have arrived. `why` is the cockpit's own words, never anything of the account's login.
+ */
+export type FeedbackOutcome = { sent: true } | { sent: false; why: string; unsure: boolean }
+
 /** What the agent reads after a send. */
 export const FEEDBACK_SENT = 'Sent: the makers of EML have it, under the user\'s EML account. There is no link to it; tell the user it was sent.'
 export const FEEDBACK_INCOMPLETE = 'Not sent: kind (bug, feature or feedback) and text are both needed.'
-/** Why the cockpit could not send it, in its own words: they never carry the account's login. */
-export const feedbackNotSent = (why: string) => `Not sent: ${why.replace(/[.\s]+$/, '')}. Tell the user; nothing was sent, so sending again later is safe.`
+const reason = (why: string) => why.replace(/[.\s]+$/, '')
+/** The service refused it: nothing arrived. */
+export const feedbackNotSent = (why: string) => `Not sent: ${reason(why)}. Tell the user; nothing arrived.`
+/** No answer that says: it may have arrived, and the same draft again is the same send. */
+export const feedbackMaybeSent = (why: string) => `Maybe not sent: ${reason(why)}. It may have arrived. Sending the same draft again is safe: it goes under the same id, and the makers get it once.`
 
 /** How a search result reads for a session that searches with the tool (domain/session-directory.ts searchResult). */
 export const LIST_SESSIONS_WORDING: SearchWording = {

@@ -50,7 +50,7 @@ const scheduled: Array<[string, Record<string, unknown>]> = []
 const delivered: MessageRequest[] = []
 const listed: string[] = []
 const checks: Array<[string, string | null]> = []
-const feedback: unknown[] = []
+const feedback: Array<[string, unknown]> = []
 /** The session's task has a next run from its schedule (application/turn-wake.ts settle). */
 let taskHasNextRun = false
 /** The sessions a message sent back would reach, as their providers say (index.ts receives). */
@@ -88,7 +88,11 @@ beforeAll(async () => {
     addressOf: (sessionId) => `eml-${sessionId}`,
     deliver: async (request) => { delivered.push(request); return 'resumed' },
     timeZone: () => ZONE,
-    sendFeedback: async (f) => { if (f.text === 'fail') throw new Error('The account service cannot be reached right now.'); feedback.push(f) },
+    sendFeedback: async (sessionId, f) => {
+      if (f.text === 'fail') return { sent: false, why: 'The account service cannot be reached right now.', unsure: true }
+      feedback.push([sessionId, f])
+      return { sent: true }
+    },
   })
   closeHandler = handler.close
   host = http.createServer((req, res) => { void handler.handle(req, res) })
@@ -282,11 +286,11 @@ describe('the tools a terminal session gets', () => {
     expect(scheduled.map(([, input]) => input.max_runs)).toEqual([3, '3', null])
   })
 
-  it('forwards send_feedback to the account, and answers whether it was sent', async () => {
+  it('forwards send_feedback to the account as the calling session\'s send, and answers whether it was sent', async () => {
     const { client } = await connect('term-1')
     expect(await call(client, 'send_feedback', { kind: 'feature', text: 'Dark mode for the graph.' })).toEqual({ text: expect.stringMatching(/^Sent: /), isError: false })
-    expect(feedback).toEqual([{ kind: 'feature', text: 'Dark mode for the graph.' }])
-    expect(await call(client, 'send_feedback', { kind: 'bug', text: 'fail' })).toEqual({ text: expect.stringMatching(/^Not sent: The account service cannot be reached right now\./), isError: true })
+    expect(feedback).toEqual([['term-1', { kind: 'feature', text: 'Dark mode for the graph.' }]])
+    expect(await call(client, 'send_feedback', { kind: 'bug', text: 'fail' })).toEqual({ text: expect.stringMatching(/^Maybe not sent: The account service cannot be reached right now\./), isError: true })
     await client.close()
   })
 

@@ -159,6 +159,8 @@ import { liveFactsOf, runsBlockRunner, runsOf, type RunFacts } from './domain/ru
 import { parseHandoff } from './domain/handoff.js'
 import { projectIdForBrain } from './project-registry.js'
 import { AccountApiError, sendFeedback as sendAccountFeedback } from './account.js'
+import { feedbackOpId } from './domain/feedback.js'
+import type { FeedbackDraft, FeedbackOutcome } from './domain/session-tools.js'
 
 /**
  * Cockpit host entrypoint: set up the cockpit's own Claude Code → load the local
@@ -770,13 +772,15 @@ async function main() {
   // A session flagged for the user (a question, a failure) shows as a new result: its desk dot
   // clears once seen; the flag keeps it in Your turn (decision desk-dot-until-seen).
   const flagged = (sessionId: string) => { if (turns.get(sessionId)?.state !== 'working') turns.apply({ sessionId, state: 'done' }) }
-  // The send_feedback tool: it goes out under the account. Only the cockpit's own reasons come back to the
-  // session, never anything of the login.
-  const feedbackToMakers = async (feedback: Parameters<typeof sendAccountFeedback>[0]): Promise<void> => {
+  // The send_feedback tool: it goes out under the account, one op id per session and draft, so a send again after a
+  // lost answer is the same send. Only the cockpit's own reasons come back to the session, never anything of the login.
+  const feedbackToMakers = async (sessionId: string, draft: FeedbackDraft): Promise<FeedbackOutcome> => {
     try {
-      await sendAccountFeedback(feedback)
+      await sendAccountFeedback(draft, feedbackOpId(sessionId, draft))
+      return { sent: true }
     } catch (err) {
-      throw new Error(err instanceof AccountApiError ? err.message : 'the cockpit could not send it')
+      if (!(err instanceof AccountApiError)) return { sent: false, why: 'the cockpit could not send it', unsure: true }
+      return { sent: false, why: err.message, unsure: err.code === 'ACCOUNT_UNAVAILABLE' || err.status >= 500 }
     }
   }
   // The schedule tool (application/jobs.ts), for the session that calls it: its answer is the text the agent reads.
