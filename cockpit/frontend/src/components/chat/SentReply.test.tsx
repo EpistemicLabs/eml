@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // A sent reply in the chat's history: each answer under its quoted passage, which leads back to the passage; any other
-// message stays the plain bubble it always was.
+// message shows as a plain bubble with its text.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 

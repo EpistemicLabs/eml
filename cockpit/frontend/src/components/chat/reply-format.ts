@@ -17,13 +17,15 @@ export const QUOTE_MAX = 600;
 /** How much of an unanswered question the reply repeats. */
 export const OPEN_PREVIEW = 48;
 
-/** What the three fixed answers say to the agent. */
+/** What the three fixed answers say to the agent; part of the wire format (see HEADER). */
 export const ANSWER_TEXT: Record<Exclude<AnswerKind, 'comment'>, string> = {
   yes: 'Yes',
   no: "No: don't do it.",
   decide: 'You decide: go with what you think is best.',
 };
 
+// The wire format: HEADER, ITEM, OPEN_LEAD and ANSWER_TEXT are fixed English, never reworded or localised. A sent
+// reply is read back from history by parseReply, so every message sent with them must keep parsing.
 const HEADER = 'Replying to your message:';
 const INDENT = '   ';
 const QUOTE_MARK = '> ';
