@@ -183,10 +183,11 @@ describe('the list column', () => {
     errors.mockRestore();
   });
 
-  it('says Nothing needs you when empty, with the unread answers counted', () => {
+  it('says Nothing waits for you when empty, with the unread answers counted', () => {
     show(board([]));
-    expect(screen.getByText('Nothing needs you')).toBeTruthy();
-    expect(screen.getByText('New questions and results land here.')).toBeTruthy();
+    expect(screen.getByText('Nothing waits for you')).toBeTruthy();
+    expect(screen.getByText('New questions, reviews and stopped agents show up here. Below: what runs now and what runs next.')).toBeTruthy();
+    expect(screen.queryByText(/answered since you last looked/)).toBeNull();
     cleanup();
     const session = { id: 's9', name: 'Morning digest', spaceId: 'main' } as unknown as AllSession;
     show(board([]), { unread: { ...noUnread, sessions: [session] } });

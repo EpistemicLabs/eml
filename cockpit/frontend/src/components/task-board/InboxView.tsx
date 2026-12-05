@@ -94,11 +94,10 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {rows.length === 0 && (
-          <div className="px-3 py-4 text-ui text-muted-foreground">
-            <b className="block text-body font-semibold text-foreground">Nothing needs you</b>
-            {unread.sessions.length > 0
-              ? `${unread.sessions.length} session${unread.sessions.length === 1 ? '' : 's'} answered since you last looked.`
-              : 'New questions and results land here.'}
+          <div className="flex flex-col items-start gap-1.5 px-5 py-7 text-ui text-muted-foreground">
+            <b className="text-body font-semibold text-foreground">Nothing waits for you</b>
+            <p className="m-0">New questions, reviews and stopped agents show up here. Below: what runs now and what runs next.</p>
+            {unread.sessions.length > 0 && <p className="m-0">{`${unread.sessions.length} session${unread.sessions.length === 1 ? '' : 's'} answered since you last looked.`}</p>}
           </div>
         )}
         {rows.length > 0 && (

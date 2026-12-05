@@ -157,7 +157,7 @@ describe('the task board', () => {
     // Away to the Inbox and back: the space is still picked, on Mine too. The Inbox shares it: Ebisu asks nothing.
     fireEvent.click(screen.getByRole('button', { name: /^Inbox/ }));
     const list = await screen.findByRole('navigation', { name: 'Inbox list' });
-    expect(within(list).getByText('Nothing needs you')).toBeTruthy();
+    expect(within(list).getByText('Nothing waits for you')).toBeTruthy();
     expect(within(list).getByRole('button', { name: 'Space: Ebisu' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /^Tasks/ }));
     fireEvent.click(await screen.findByRole('tab', { name: 'Mine' }));
@@ -530,7 +530,7 @@ describe('the Inbox window', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/api/v1/tasks/board' ? new Response(JSON.stringify({ ...board(), inbox: [], counts: { needsYou: 0, inbox: 0 } }), { status: 200 }) : new Response('{}', { status: 404 }))));
     setTaskView('inbox');
     mount();
-    expect(await screen.findByText('Nothing needs you')).toBeTruthy();
+    expect(await screen.findByText('Nothing waits for you')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Nothing open' })).toBeTruthy();
     isClosed();
   });
@@ -681,7 +681,7 @@ describe('the Unread fold', () => {
     withBoard({ inbox: [], snoozed: [{ key: 'task:asked@x', kind: 'question', space: 'main', title: 'acme-cancellation-rescue', text: '', since: iso(5), taskId: 'asked', until: iso(-600) }], counts: { needsYou: 0, inbox: 0 } });
     setTaskView('inbox');
     mount();
-    expect(await screen.findByText('Nothing needs you')).toBeTruthy();
+    expect(await screen.findByText('Nothing waits for you')).toBeTruthy();
     expect(screen.getByText(/1 session answered since you last looked\./)).toBeTruthy();
     expect(screen.getByText('Answer of s2')).toBeTruthy();
     expect(screen.queryByText('Answer of listed')).toBeNull();
