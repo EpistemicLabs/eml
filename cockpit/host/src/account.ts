@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import type * as http from 'node:http'
 import { ACCOUNT_FILE, ACCOUNT_URL } from './paths.js'
 import type { AccountGate } from './account-gate.js'
+import { FEEDBACK_KINDS, readFeedback, type Feedback } from './domain/feedback.js'
 
 /**
  * The EML account (Settings › Account): the cockpit host signs in with the
@@ -11,10 +13,13 @@ import type { AccountGate } from './account-gate.js'
  * creation grant. One home = one human = at most one account; nothing here
  * reads a main or a token of the brain.
  *
- * The four UI routes are write-gated by the host's Origin check like every
- * other /api route; none is a token endpoint a session could reach, and no
- * path to the account file goes into a session's env or files. Logged: that
- * a sign-in or sign-out happened — never the email, a code or the session.
+ * The UI routes are write-gated by the host's Origin check like every other
+ * /api route, and the referral read is too (http.ts: it lists the emails of
+ * the people who joined); none is a token endpoint a session could reach, and
+ * no path to the account file goes into a session's env or files. A session
+ * reaches the account only through the send_feedback tool, which answers
+ * whether it was sent and never the session. Logged: that a sign-in or
+ * sign-out happened — never the email, a code or the session.
  */
 
 type Json = (res: http.ServerResponse, status: number, payload: unknown) => void
@@ -54,6 +59,17 @@ export interface CreationGrant {
   grant: string
   relay: string
   expires_at: string
+}
+
+/** The account's referral (GET /v1/referral): its link, how many may still join through it, and who did. */
+export interface Referral {
+  code: string
+  link: string
+  quota: number
+  left: number
+  joined: Array<{ email: string, joined_at: string }>
+  /** Whether the account answered "Do you like EML?" (a like or a dislike was sent). */
+  feedback_answered: boolean
 }
 
 /** What the service refused or could not do, with the status the UI gets. */
@@ -224,10 +240,10 @@ export async function signOut(): Promise<{ revoked: boolean }> {
  * the service refuses (401, the file is dropped), is NOT_SIGNED_IN; a service
  * that cannot be reached is ACCOUNT_UNAVAILABLE. Any other answer is the caller's.
  */
-export async function fetchWithLogin(path: string, init: { method?: string, timeoutMs?: number } = {}): Promise<Response> {
+export async function fetchWithLogin(path: string, init: { method?: string, body?: unknown, timeoutMs?: number } = {}): Promise<Response> {
   const file = readAccountFile()
   if (!file) throw new AccountApiError(401, 'NOT_SIGNED_IN', 'Sign in to your EML account first.')
-  const res = await send(file.url + path, { method: init.method ?? 'GET', session: file.session, timeoutMs: init.timeoutMs })
+  const res = await send(file.url + path, { method: init.method ?? 'GET', body: init.body, session: file.session, timeoutMs: init.timeoutMs })
   if (res.status === 401) {
     clearAccountFile()
     throw new AccountApiError(401, 'NOT_SIGNED_IN', 'Your EML account login has ended. Sign in again.')
@@ -252,16 +268,83 @@ export async function requestGrant(): Promise<CreationGrant> {
   return { brain, grant, relay, expires_at }
 }
 
+function joinedList(value: unknown): Referral['joined'] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((j: unknown) => {
+    if (!j || typeof j !== 'object') return []
+    const { email, joined_at } = j as Record<string, unknown>
+    return typeof email === 'string' && typeof joined_at === 'string' ? [{ email, joined_at }] : []
+  })
+}
+
+/** The account's referral; the service makes its code on the first read. */
+export async function readReferral(): Promise<Referral> {
+  const res = await fetchWithLogin('/v1/referral')
+  const { code, link, quota, left, joined, feedback_answered } = await bodyOf(res)
+  if (res.status !== 200 || typeof code !== 'string' || typeof link !== 'string' || !Number.isInteger(quota) || !Number.isInteger(left)) {
+    throw new AccountApiError(502, 'ACCOUNT_ERROR', `The account service answered ${res.status}.`)
+  }
+  return { code, link, quota: quota as number, left: left as number, joined: joinedList(joined), feedback_answered: feedback_answered === true }
+}
+
+/** The page's op id when it sent a well-formed one (an Again after a lost answer is then the same send), else a new one. */
+const opIdOf = (value: unknown): string => (typeof value === 'string' && UUID.test(value) ? value : randomUUID())
+
+/** Mails the referral link to `email`; the service keeps no recipient. */
+export async function sendReferral(email: unknown, opId?: unknown): Promise<void> {
+  const normalized = typeof email === 'string' ? email.trim().toLowerCase() : ''
+  if (!EMAIL.test(normalized)) throw new AccountApiError(400, 'INVALID_INPUT', 'That does not look like an email address.')
+  const res = await fetchWithLogin('/v1/referral/send', { method: 'POST', body: { email: normalized, op_id: opIdOf(opId) } })
+  if (res.status === 202) return
+  // The contract's only 403 here is no_invites_left.
+  if (res.status === 403) throw new AccountApiError(403, 'NO_INVITES_LEFT', 'All your invites are used, so your link no longer works.')
+  if (res.status === 429) throw new AccountApiError(429, 'RATE_LIMITED', 'Not sent: that is the limit for now. Try again tomorrow, or copy your link and share it yourself.')
+  if (res.status === 400) throw new AccountApiError(400, 'INVALID_INPUT', 'The account service did not take that email address.')
+  if (res.status === 502 && (await bodyOf(res)).error === 'mail_unavailable') {
+    throw new AccountApiError(502, 'MAIL_UNAVAILABLE', 'Your invitation could not be mailed right now. Send it again in a moment.')
+  }
+  throw new AccountApiError(502, 'ACCOUNT_ERROR', `The account service answered ${res.status}.`)
+}
+
+/** Sends feedback to the makers of EML, under the account. */
+export async function sendFeedback(feedback: Feedback, opId?: unknown): Promise<void> {
+  const res = await fetchWithLogin('/v1/feedback', { method: 'POST', body: { op_id: opIdOf(opId), ...feedback } })
+  if (res.status === 201 || res.status === 200) return
+  if (res.status === 400) throw new AccountApiError(400, 'INVALID_INPUT', 'The account service did not take this feedback.')
+  if (res.status === 429) throw new AccountApiError(429, 'RATE_LIMITED', 'Not sent: too much feedback at once. Try again later.')
+  throw new AccountApiError(502, 'ACCOUNT_ERROR', `The account service answered ${res.status}.`)
+}
+
 /**
  * The /api/account routes; false when the request is not one of them. The
  * status says whether the cockpit is locked (account-gate.ts); while it is,
  * a status read asks the service again first, so a new login opens it at once.
  */
 export async function handleAccountApi(req: http.IncomingMessage, res: http.ServerResponse, url: URL, method: string, json: Json, readJson: ReadJson, gate: AccountGate): Promise<boolean> {
-  const parts = url.pathname.split('/').filter(Boolean) // ['api', 'account', action?]
-  if (parts[1] !== 'account' || parts.length > 3) return false
+  const parts = url.pathname.split('/').filter(Boolean) // ['api', 'account', action?, sub?]
+  if (parts[1] !== 'account' || parts.length > 4) return false
   const action = parts[2]
   try {
+    if (parts.length === 4) {
+      if (action !== 'referral' || parts[3] !== 'send' || method !== 'POST') return false
+      const body = await readJson(req)
+      await sendReferral(body.email, body.opId)
+      json(res, 202, { ok: true })
+      return true
+    }
+    // Only for the cockpit page, though it is a read (http.ts isOriginRead).
+    if (action === 'referral' && method === 'GET') {
+      json(res, 200, await readReferral())
+      return true
+    }
+    if (action === 'feedback' && method === 'POST') {
+      const body = await readJson(req)
+      const read = readFeedback(body, FEEDBACK_KINDS)
+      if (!read.ok) throw new AccountApiError(400, read.code, read.message)
+      await sendFeedback(read.feedback, body.opId)
+      json(res, 201, { ok: true })
+      return true
+    }
     if (!action && method === 'GET') {
       if (gate.locked()) await gate.check()
       json(res, 200, { ...(await accountStatus()), locked: gate.locked() })

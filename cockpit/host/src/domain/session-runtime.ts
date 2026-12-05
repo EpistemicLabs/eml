@@ -1,6 +1,7 @@
 import type { CockpitMark } from './message-origin.js'
 import type { WorkerStatus } from './session-attention.js'
 import type { CheckFix, CheckTime, DerivedTurn, EndTurn, Missing } from './turn-end.js'
+import type { FeedbackDraft, FeedbackOutcome } from './session-tools.js'
 /**
  * A session driven through a structured harness instead of a terminal: the port
  * the chat view runs on. It says nothing about any one agent: an adapter
@@ -325,6 +326,8 @@ export interface SessionRuntimeStart {
   readThread?: () => Promise<{ text: string; isError: boolean }>
   /** The whole tree of the session's task (the read_tree tool). */
   readTree?: () => Promise<{ text: string; isError: boolean }>
+  /** Feedback to the makers of EML under the account (the send_feedback tool), as this session's send. Absent: no tool. */
+  sendFeedback?: (feedback: FeedbackDraft) => Promise<FeedbackOutcome>
   /** The user's time zone as the session's tools name it, "Asia/Bangkok (UTC+7)" (domain/schedule.ts zoneLabel). */
   timeZone?: string
 }

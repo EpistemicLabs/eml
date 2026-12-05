@@ -147,8 +147,8 @@ with any MCP client.
      - `/getting-started` — this tour, any time again.
 
      *Cockpit:* also `/schedule` — work at a time or on a rhythm; and
-     `/report-issue` — sends a bug or a wish for EML to its makers as a
-     GitHub issue. Work you hand to an agent becomes a task, which the
+     `/report-issue` — sends a bug or a wish for EML to its makers, once
+     you approved the draft. Work you hand to an agent becomes a task, which the
      cockpit starts in a session of its own.
 
    - **Asking** works in plain language: "where do we stand on X?" or "what did

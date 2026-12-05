@@ -1672,6 +1672,27 @@ export function isTokenEndpoint(url: string): boolean {
   return /^\/api\/(hook|jobs|session-task|session-title\/[0-9a-f-]{36}|sessions\/[a-zA-Z0-9_.:-]+\/message)(\?|$)/.test(url)
 }
 
+/**
+ * The one read that needs the cockpit page like a write does: GET /api/account/referral lists the emails of the
+ * people who joined through the user's link, which no session and no other page may read. Every other read is
+ * open (createHostServer).
+ */
+export function isOriginRead(url: string): boolean {
+  return /^\/api\/account\/referral(\?|$)/.test(url)
+}
+
+/**
+ * Whether a request comes from the cockpit page: an allowlisted Origin, or, on a GET, Sec-Fetch-Site same-origin.
+ * Browsers send no Origin on a same-origin GET (Fetch spec), so the page's own read carries only the second; a
+ * page of another origin can set neither, and a client outside a browser that forges one is a session working
+ * around the guard on purpose, as it could forge the Origin.
+ */
+export function fromPage(req: http.IncomingMessage, origins: string[]): boolean {
+  const origin = req.headers.origin
+  if (origin !== undefined) return origins.includes(origin)
+  return (req.method === 'GET' || req.method === 'HEAD') && req.headers['sec-fetch-site'] === 'same-origin'
+}
+
 export function createHostServer(deps: HostDeps, allowedOrigins: string[]): http.Server {
   const server = http.createServer((req, res) => {
     const url = req.url ?? '/'
@@ -1704,10 +1725,14 @@ export function createHostServer(deps: HostDeps, allowedOrigins: string[]): http
     // the x-cockpit-hook header), /api/session-title/<id> (a session naming itself) and
     // /api/sessions/<target>/message and /api/jobs (a session scheduling), all X-Cockpit-Token. Reads
     // (GET/HEAD) are open; a cross-origin page still can't read the response.
+    // One read is not (isOriginRead): the referral, which lists the emails of
+    // the people who joined, would otherwise be one curl away for any session
+    // on this machine. It needs the page as a write does (fromPage).
     if (url.startsWith('/api/')) {
       const method = req.method ?? 'GET'
       const write = method !== 'GET' && method !== 'HEAD'
-      if (write && !isTokenEndpoint(url) && !gate.origins.includes(req.headers.origin ?? '')) {
+      const refused = write ? !isTokenEndpoint(url) && !gate.origins.includes(req.headers.origin ?? '') : isOriginRead(url) && !fromPage(req, gate.origins)
+      if (refused) {
         json(res, 403, { error: { code: 'FORBIDDEN', message: 'Cross-origin request refused' } })
         return
       }

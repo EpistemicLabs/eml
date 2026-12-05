@@ -1,7 +1,8 @@
+import { readFeedback } from '../domain/feedback.js'
 import { searchResult, searchSessions, SEARCH_LIMIT, type DirectoryEntry, type DirectoryQuery } from '../domain/session-directory.js'
 import type { DeliveryOutcome } from '../domain/session-delivery.js'
 import type { EndTurnRecorded } from '../domain/session-runtime.js'
-import { LIST_SESSIONS_MAX, LIST_SESSIONS_WORDING, notReachable, scheduleFailed, SEND_MESSAGE_INCOMPLETE, sendMessageAnswer, sendMessageFailed, wasDelivered } from '../domain/session-tools.js'
+import { type FeedbackDraft, type FeedbackOutcome, FEEDBACK_INCOMPLETE, FEEDBACK_SENT, feedbackMaybeSent, feedbackNotSent, LIST_SESSIONS_MAX, LIST_SESSIONS_WORDING, notReachable, scheduleFailed, SEND_FEEDBACK_KINDS, SEND_MESSAGE_INCOMPLETE, sendMessageAnswer, sendMessageFailed, wasDelivered } from '../domain/session-tools.js'
 import { endTurnAnswer, notRecorded, readEndTurn, type EndTurn } from '../domain/turn-end.js'
 import type { MessageRequest } from './deliver-message.js'
 
@@ -109,4 +110,25 @@ export function directoryQueryOf(input: { words?: unknown; state?: unknown; proj
 export function listSessions(ports: ListSessionsPorts, input: Parameters<typeof directoryQueryOf>[0]): ToolAnswer {
   const query = directoryQueryOf(input)
   return { text: searchResult(searchSessions(ports.directory(), query), query, LIST_SESSIONS_WORDING), isError: false }
+}
+
+export interface SendFeedbackPorts {
+  /** Sends it under the account, as one send per draft (index.ts feedbackToMakers). */
+  send(feedback: FeedbackDraft): Promise<FeedbackOutcome>
+}
+
+/** send_feedback: what the user approved goes to the makers of EML; the answer says whether it went. */
+export async function sendFeedback(ports: SendFeedbackPorts, input: Record<string, unknown>): Promise<ToolAnswer> {
+  const read = readFeedback(input, SEND_FEEDBACK_KINDS)
+  if (!read.ok && read.code === 'TOO_LONG') return { text: feedbackNotSent(read.message), isError: true }
+  if (!read.ok || !read.feedback.text) return { text: FEEDBACK_INCOMPLETE, isError: true }
+  const { kind, text, diagnostics } = read.feedback
+  let outcome: FeedbackOutcome
+  try {
+    outcome = await ports.send({ kind, text, ...(diagnostics ? { diagnostics } : {}) })
+  } catch {
+    outcome = { sent: false, why: 'the cockpit could not send it', unsure: true }
+  }
+  if (outcome.sent) return { text: FEEDBACK_SENT, isError: false }
+  return { text: outcome.unsure ? feedbackMaybeSent(outcome.why) : feedbackNotSent(outcome.why), isError: true }
 }

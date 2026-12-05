@@ -4,7 +4,8 @@ import { installedApp, MOD, modHeld } from '@/components/top-bar/shortcuts';
 import { useSoftKeyboardOpen } from '@/hooks/useSoftKeyboardOpen';
 import { APP_HEIGHT_VAR } from '@/hooks/useVisibleViewportHeight';
 import { cn } from '@/lib/utils';
-import { DeskList, NavFooter, NavHeader, NavRail, NewTaskRow, PageNav, SearchTasks } from '../nav/SidebarNav';
+import { InviteDialog } from '../nav/InviteDialog';
+import { DeskList, InviteRow, NavFooter, NavHeader, NavRail, NewTaskRow, PageNav, SearchTasks } from '../nav/SidebarNav';
 import { useDeskNav } from '../nav/useDeskNav';
 import type { SidebarDrawer, SidebarProps } from '../types';
 import { useSidebarState } from '../useSidebarState';
@@ -25,6 +26,9 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
   // New task: its own window holding today's New session form (decision slice-1-build-choices).
   const [newTask, setNewTask] = useState(false);
   const openNewTask = () => { drawer?.onClose(); setNewTask(true); };
+  // Invite a friend: a dialog over the page, from the row, the rail or the like prompt's 👍.
+  const [invite, setInvite] = useState(false);
+  const openInvite = () => setInvite(true);
   // ⌘/Ctrl N opens it where the cockpit runs as an installed app; a browser tab keeps the key.
   const newTaskKey = installedApp() ? `${MOD}N` : null;
   useEffect(() => {
@@ -76,6 +80,7 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
       <div className="min-h-0 flex-1 overflow-y-auto">
         <DeskList desks={desks} onNavigate={onNavigate} />
       </div>
+      <InviteRow onOpenInvite={openInvite} onNavigate={onNavigate} />
       <NavFooter onShowSettings={onShowSettings} />
     </nav>
   );
@@ -115,6 +120,7 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
           {panel}
         </div>
         <NewTaskDialog open={newTask} onClose={() => setNewTask(false)} />
+        <InviteDialog open={invite} onClose={() => setInvite(false)} />
       </>
     );
   }
@@ -133,7 +139,7 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
           )}
         >
           <div className={cn('absolute top-0 left-0 h-full w-(--size-v2-rail) transition-opacity duration-(--duration-fast)', isOpen ? 'pointer-events-none opacity-0' : 'opacity-100')} aria-hidden={isOpen} inert={isOpen}>
-            <NavRail desks={desks} onOpen={openPanel} onNewTask={() => setNewTask(true)} onShowSettings={onShowSettings} />
+            <NavRail desks={desks} onOpen={openPanel} onNewTask={() => setNewTask(true)} onShowSettings={onShowSettings} onOpenInvite={openInvite} />
           </div>
           <div className={cn('absolute top-0 left-0 flex h-full w-(--size-v2-sidebar) flex-col select-none transition-[opacity,visibility] duration-(--duration-fast)', isOpen ? 'opacity-100' : 'pointer-events-none invisible opacity-0')} aria-hidden={!isOpen} inert={!isOpen}>
             {panel}
@@ -141,6 +147,7 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
         </div>
       </div>
       <NewTaskDialog open={newTask} onClose={() => setNewTask(false)} />
+      <InviteDialog open={invite} onClose={() => setInvite(false)} />
     </>
   );
 }

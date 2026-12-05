@@ -156,6 +156,36 @@ const READ_TREE_INPUT = {
   before: z.string().describe('What you are about to do, in a few words that follow "before": "loading the live model". Your user reads it in the chat.'),
 }
 
+export const SEND_FEEDBACK_TOOL = 'send_feedback'
+/** What a session may send: the like prompt's like and dislike are the page's own. */
+export const SEND_FEEDBACK_KINDS = ['bug', 'feature', 'feedback'] as const
+/** What a session sends: a draft the user approved. */
+export type FeedbackDraft = { kind: typeof SEND_FEEDBACK_KINDS[number]; text: string; diagnostics?: string }
+const SEND_FEEDBACK_DESCRIPTION = 'Send a bug report, a feature request or feedback about EML to its makers, under the user\'s EML account. '
+  + 'Only after the user has seen the complete draft, text and diagnostics as you will send them, and said yes to sending it: never send anything they have not approved, and nothing private they did not see. '
+  + 'kind: bug, feature or feedback. text: the approved draft. diagnostics: the redacted diagnostics block as the user saw it; leave it out if they did not want it sent. '
+  + 'The answer says whether it was sent.'
+const SEND_FEEDBACK_INPUT = {
+  kind: z.enum(SEND_FEEDBACK_KINDS),
+  text: z.string().describe('The draft the user approved.'),
+  diagnostics: z.string().optional().describe('The redacted diagnostics block the user approved.'),
+}
+
+/**
+ * What came of a send. `unsure`: no answer, or one that does not say (the service unreachable, a server error):
+ * it may have arrived. `why` is the cockpit's own words, never anything of the account's login.
+ */
+export type FeedbackOutcome = { sent: true } | { sent: false; why: string; unsure: boolean }
+
+/** What the agent reads after a send. */
+export const FEEDBACK_SENT = 'Sent: the makers of EML have it, under the user\'s EML account. There is no link to it; tell the user it was sent.'
+export const FEEDBACK_INCOMPLETE = 'Not sent: kind (bug, feature or feedback) and text are both needed.'
+const reason = (why: string) => why.replace(/[.\s]+$/, '')
+/** The service refused it: nothing arrived. */
+export const feedbackNotSent = (why: string) => `Not sent: ${reason(why)}. Tell the user; nothing arrived.`
+/** No answer that says: it may have arrived, and the same draft again is the same send. */
+export const feedbackMaybeSent = (why: string) => `Maybe not sent: ${reason(why)}. It may have arrived. Sending the same draft again is safe: it goes under the same id, and the makers get it once.`
+
 /** How a search result reads for a session that searches with the tool (domain/session-directory.ts searchResult). */
 export const LIST_SESSIONS_WORDING: SearchWording = {
   retry: `${LIST_SESSIONS_TOOL} with other words`,
@@ -207,4 +237,5 @@ export const SESSION_TOOLS = {
   threadRead: { name: THREAD_READ_TOOL, description: () => THREAD_READ_DESCRIPTION, input: {} },
   readTree: { name: READ_TREE_TOOL, description: () => READ_TREE_DESCRIPTION, input: READ_TREE_INPUT },
   listSessions: { name: LIST_SESSIONS_TOOL, description: () => LIST_SESSIONS_TOOL_DESCRIPTION, input: LIST_SESSIONS_TOOL_INPUT },
+  sendFeedback: { name: SEND_FEEDBACK_TOOL, description: () => SEND_FEEDBACK_DESCRIPTION, input: SEND_FEEDBACK_INPUT },
 } as const

@@ -50,6 +50,7 @@ const scheduled: Array<[string, Record<string, unknown>]> = []
 const delivered: MessageRequest[] = []
 const listed: string[] = []
 const checks: Array<[string, string | null]> = []
+const feedback: Array<[string, unknown]> = []
 /** The session's task has a next run from its schedule (application/turn-wake.ts settle). */
 let taskHasNextRun = false
 /** The sessions a message sent back would reach, as their providers say (index.ts receives). */
@@ -87,6 +88,11 @@ beforeAll(async () => {
     addressOf: (sessionId) => `eml-${sessionId}`,
     deliver: async (request) => { delivered.push(request); return 'resumed' },
     timeZone: () => ZONE,
+    sendFeedback: async (sessionId, f) => {
+      if (f.text === 'fail') return { sent: false, why: 'The account service cannot be reached right now.', unsure: true }
+      feedback.push([sessionId, f])
+      return { sent: true }
+    },
   })
   closeHandler = handler.close
   host = http.createServer((req, res) => { void handler.handle(req, res) })
@@ -128,7 +134,7 @@ afterAll(async () => {
 })
 
 beforeEach(() => {
-  for (const list of [scheduled, delivered, listed, checks, saidInChat]) list.length = 0
+  for (const list of [scheduled, delivered, listed, checks, saidInChat, feedback]) list.length = 0
   taskHasNextRun = false
 })
 
@@ -216,7 +222,7 @@ describe('cockpit MCP endpoint access', () => {
 })
 
 describe('the tools a terminal session gets', () => {
-  it('lists exactly the six session tools, as the shared definitions describe them, under the server name cockpit', async () => {
+  it('lists exactly the seven session tools, as the shared definitions describe them, under the server name cockpit', async () => {
     const { client } = await connect('term-1')
     expect(client.getServerVersion()?.name).toBe('cockpit')
     const { tools } = await client.listTools()
@@ -228,8 +234,9 @@ describe('the tools a terminal session gets', () => {
       [T.readTree.name, T.readTree.description()],
       [T.sendMessage.name, T.sendMessage.description()],
       [T.listSessions.name, T.listSessions.description()],
+      [T.sendFeedback.name, T.sendFeedback.description()],
     ])
-    expect(tools.map((t) => t.name)).toEqual(['end_turn', 'schedule', 'thread_read', 'read_tree', 'send_message', 'list_sessions'])
+    expect(tools.map((t) => t.name)).toEqual(['end_turn', 'schedule', 'thread_read', 'read_tree', 'send_message', 'list_sessions', 'send_feedback'])
     expect(Object.keys(tools[4].inputSchema.properties ?? {})).toEqual(['to', 'text'])
     await client.close()
   })
@@ -277,6 +284,14 @@ describe('the tools a terminal session gets', () => {
     const { client } = await connect('term-1')
     for (const max_runs of [3, '3', null]) await call(client, 'schedule', { action: 'list', max_runs })
     expect(scheduled.map(([, input]) => input.max_runs)).toEqual([3, '3', null])
+  })
+
+  it('forwards send_feedback to the account as the calling session\'s send, and answers whether it was sent', async () => {
+    const { client } = await connect('term-1')
+    expect(await call(client, 'send_feedback', { kind: 'feature', text: 'Dark mode for the graph.' })).toEqual({ text: expect.stringMatching(/^Sent: /), isError: false })
+    expect(feedback).toEqual([['term-1', { kind: 'feature', text: 'Dark mode for the graph.' }]])
+    expect(await call(client, 'send_feedback', { kind: 'bug', text: 'fail' })).toEqual({ text: expect.stringMatching(/^Maybe not sent: The account service cannot be reached right now\./), isError: true })
+    await client.close()
   })
 
   it('closes the MCP sessions of a session that is gone', async () => {

@@ -20,10 +20,14 @@ export type SettingsProps = {
   initialTab?: string;
 };
 
+/** "Do you like EML?" was put away with ×: when last, and how often (lib/referral.ts likePromptDue). */
+export type LikePromptDismissal = { dismissedAt: string; dismissCount: number };
+
 /** What the cockpit persists client-side (localStorage `cockpit-settings`). */
 export type CockpitSettings = {
   projectSortOrder: ProjectSortOrder;
   /** A plain new session opens with a greeting and the project's state (default on). */
   greetOnStart: boolean;
+  likePrompt?: LikePromptDismissal;
   lastUpdated?: string;
 };

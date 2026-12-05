@@ -158,6 +158,9 @@ import { formatInZone, zoneLabel } from './domain/schedule.js'
 import { liveFactsOf, runsBlockRunner, runsOf, type RunFacts } from './domain/runs.js'
 import { parseHandoff } from './domain/handoff.js'
 import { projectIdForBrain } from './project-registry.js'
+import { AccountApiError, sendFeedback as sendAccountFeedback } from './account.js'
+import { feedbackOpId } from './domain/feedback.js'
+import type { FeedbackDraft, FeedbackOutcome } from './domain/session-tools.js'
 
 /**
  * Cockpit host entrypoint: set up the cockpit's own Claude Code → load the local
@@ -769,6 +772,17 @@ async function main() {
   // A session flagged for the user (a question, a failure) shows as a new result: its desk dot
   // clears once seen; the flag keeps it in Your turn (decision desk-dot-until-seen).
   const flagged = (sessionId: string) => { if (turns.get(sessionId)?.state !== 'working') turns.apply({ sessionId, state: 'done' }) }
+  // The send_feedback tool: it goes out under the account, one op id per session and draft, so a send again after a
+  // lost answer is the same send. Only the cockpit's own reasons come back to the session, never anything of the login.
+  const feedbackToMakers = async (sessionId: string, draft: FeedbackDraft): Promise<FeedbackOutcome> => {
+    try {
+      await sendAccountFeedback(draft, feedbackOpId(sessionId, draft))
+      return { sent: true }
+    } catch (err) {
+      if (!(err instanceof AccountApiError)) return { sent: false, why: 'the cockpit could not send it', unsure: true }
+      return { sent: false, why: err.message, unsure: err.code === 'ACCOUNT_UNAVAILABLE' || err.status >= 500 }
+    }
+  }
   // The schedule tool (application/jobs.ts), for the session that calls it: its answer is the text the agent reads.
   const scheduleFor = async (sessionId: string, input: Record<string, unknown>): Promise<string> => {
     const caller = jobCaller(sessionId)
@@ -832,6 +846,7 @@ async function main() {
     clearJobProfile: (jobId) => clearJobProfile(jobStore, jobId),
     jobs: scheduleFor,
     readThread: (sessionId) => threadReader.read(sessionId),
+    sendFeedback: feedbackToMakers,
     onSessionEvent: (sessionId, event) => { threadCapture.onEvent(sessionId, event); threadReader.onEvent(sessionId, event) },
     endTurnTool,
     modelsOffered: (provider, models) => reportedModels.remember(provider, models),
@@ -1538,6 +1553,7 @@ async function main() {
     timeZone: () => zoneLabel(userTimeZone()),
     readTree: (sessionId) => stepReads.tree(sessionId),
     readThread: (sessionId) => threadReader.read(sessionId),
+    sendFeedback: feedbackToMakers,
     serverVersion: ABOUT.version,
   })
 

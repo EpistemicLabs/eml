@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 
 /**
- * Redaction for diagnostics that go into a public GitHub issue (report-issue
- * skill, `eml-cockpit diagnose`). Deterministic and in code, so what leaves the
+ * Redaction for diagnostics that leave the machine: feedback to the makers of
+ * EML (report-issue skill, send_feedback) or a public GitHub issue a user
+ * pastes them into (`eml-cockpit diagnose`). Deterministic and in code, so what leaves the
  * machine does not depend on an agent's judgement:
  *
  *   - known personal strings (project folders and names, space and brain

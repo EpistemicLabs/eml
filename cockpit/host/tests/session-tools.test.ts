@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { directoryQueryOf, endTurn, listSessions, schedule, sendMessage, type SendMessagePorts } from '../src/application/session-tools.js'
+import { feedbackOpId } from '../src/domain/feedback.js'
+import { directoryQueryOf, endTurn, listSessions, schedule, sendFeedback, sendMessage, type SendMessagePorts } from '../src/application/session-tools.js'
 import type { MessageRequest } from '../src/application/deliver-message.js'
 import { searchResult, searchSessions, type DirectoryEntry } from '../src/domain/session-directory.js'
 import type { DeliveryOutcome } from '../src/domain/session-delivery.js'
@@ -19,7 +20,7 @@ const DIRECTORY = [
 describe('the tool definitions', () => {
   it('have one name each, as the agent calls them', () => {
     expect(Object.values(SESSION_TOOLS).map((tool) => tool.name))
-      .toEqual(['end_turn', 'schedule', 'offer_split', 'propose_sort', 'send_message', 'thread_read', 'read_tree', 'list_sessions'])
+      .toEqual(['end_turn', 'schedule', 'offer_split', 'propose_sort', 'send_message', 'thread_read', 'read_tree', 'list_sessions', 'send_feedback'])
   })
 
   it('name the user\'s time zone where a tool reads times', () => {
@@ -240,5 +241,56 @@ describe('list_sessions', () => {
     expect(directoryQueryOf({ words: '  release   notes ', state: 'stopped', project: 'EML', archived: true, limit: 1000 }))
       .toEqual({ words: ['release', 'notes'], state: 'stopped', project: 'EML', archived: true, limit: 200 })
     expect(directoryQueryOf({ words: ['release', 'notes'], state: 'archived', project: ' ', limit: 0 })).toEqual({ words: ['release', 'notes'], archived: false, limit: 10 })
+  })
+})
+
+describe('send_feedback', () => {
+  it('says the user must have approved the draft, and takes only bug, feature and feedback', () => {
+    const text = SESSION_TOOLS.sendFeedback.description()
+    expect(text).toContain('Only after the user has seen the complete draft')
+    expect(text).toContain('never send anything they have not approved')
+    expect(Object.keys(SESSION_TOOLS.sendFeedback.input)).toEqual(['kind', 'text', 'diagnostics'])
+    expect(SESSION_TOOLS.sendFeedback.input.kind.options).toEqual(['bug', 'feature', 'feedback'])
+  })
+
+  it('hands what was approved to the account, and says it was sent', async () => {
+    const sent: unknown[] = []
+    const send = async (f: unknown) => { sent.push(f); return { sent: true as const } }
+    const answer = await sendFeedback({ send }, { kind: 'bug', text: 'The pane loses focus.', diagnostics: '## Diagnostics\n…' })
+    expect(answer).toEqual({ text: expect.stringMatching(/^Sent: /), isError: false })
+    expect(sent).toEqual([{ kind: 'bug', text: 'The pane loses focus.', diagnostics: '## Diagnostics\n…' }])
+    await sendFeedback({ send }, { kind: 'feedback', text: 'More themes.', diagnostics: '  ' })
+    expect(sent.at(-1)).toEqual({ kind: 'feedback', text: 'More themes.' })
+  })
+
+  it('asks nothing of the account for a call without a kind it takes, without text, or over 63 KiB', async () => {
+    const sent: unknown[] = []
+    const send = async (f: unknown) => { sent.push(f); return { sent: true as const } }
+    for (const input of [{ kind: 'like', text: 'x' }, { kind: 'bug', text: '  ' }, { text: 'x' }]) {
+      expect(await sendFeedback({ send }, input)).toEqual({ text: 'Not sent: kind (bug, feature or feedback) and text are both needed.', isError: true })
+    }
+    expect(await sendFeedback({ send }, { kind: 'bug', text: 'x'.repeat(64 * 1024) })).toEqual({ text: expect.stringMatching(/^Not sent: The feedback is longer than 63 KiB/), isError: true })
+    expect(sent).toEqual([])
+  })
+
+  it('says nothing arrived when the account refused it, and that it may have when no answer said', async () => {
+    const refused = await sendFeedback({ send: async () => ({ sent: false, why: 'Sign in to your EML account first.', unsure: false }) }, { kind: 'bug', text: 'x' })
+    expect(refused).toEqual({ text: 'Not sent: Sign in to your EML account first. Tell the user; nothing arrived.', isError: true })
+    const unsure = await sendFeedback({ send: async () => ({ sent: false, why: 'The account service cannot be reached right now.', unsure: true }) }, { kind: 'bug', text: 'x' })
+    expect(unsure.text).toBe('Maybe not sent: The account service cannot be reached right now. It may have arrived. Sending the same draft again is safe: it goes under the same id, and the makers get it once.')
+    const thrown = await sendFeedback({ send: async () => { throw new Error('boom') } }, { kind: 'bug', text: 'x' })
+    expect(thrown.text).toMatch(/^Maybe not sent: the cockpit could not send it\./)
+  })
+})
+
+describe('the op id of a feedback draft', () => {
+  it('is the same for the same session and draft, and another for any change', () => {
+    const id = feedbackOpId('s1', { kind: 'bug', text: 'x' })
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    expect(feedbackOpId('s1', { kind: 'bug', text: 'x' })).toBe(id)
+    // A UUIDv5 as any other implementation computes it (Python's uuid.uuid5 gives the same).
+    expect(id).toBe('0ff6736b-2838-5230-aed5-f2731b477447')
+    const others = [feedbackOpId('s2', { kind: 'bug', text: 'x' }), feedbackOpId('s1', { kind: 'feature', text: 'x' }), feedbackOpId('s1', { kind: 'bug', text: 'y' }), feedbackOpId('s1', { kind: 'bug', text: 'x', diagnostics: 'd' })]
+    expect(new Set([id, ...others]).size).toBe(5)
   })
 })
