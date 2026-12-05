@@ -1,0 +1,52 @@
+// @vitest-environment jsdom
+// A sent reply in the chat's history: each answer under its quoted passage, which leads back to the passage; any other
+// message stays the plain bubble it always was.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+
+import { SentReply } from './SentReply';
+import { formatReply } from './reply-format';
+
+afterEach(cleanup);
+
+const REPLY = formatReply(
+  [
+    { question: 1, quote: 'Should I deploy to staging?', kind: 'yes', text: '' },
+    { question: 2, quote: 'Keep the old flag?', kind: 'decide', text: '' },
+    { question: null, quote: 'the nightly build', kind: 'comment', text: 'Run it twice.\nThen merge.' },
+  ],
+  [{ n: 3, text: 'Rename the module?' }],
+  'Thanks, carry on.',
+);
+
+describe('SentReply', () => {
+  it('shows a plain message as the plain bubble', () => {
+    const { container } = render(<SentReply text={'Hello\nthere'} onJump={() => {}} />);
+    const bubble = container.firstElementChild as HTMLElement;
+    expect(bubble.textContent).toBe('Hello\nthere');
+    expect(bubble.className).toContain('whitespace-pre-wrap');
+    expect(bubble.getAttribute('data-reply-block')).toBe('0');
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('shows each answer under its quote, then the free text', () => {
+    render(<SentReply text={REPLY} onJump={() => {}} />);
+    const quotes = screen.getAllByRole('button', { name: 'Show in the message' });
+    expect(quotes.map((quote) => quote.textContent)).toEqual(['Should I deploy to staging?', 'Keep the old flag?', 'the nightly build']);
+    expect(screen.getByText('Yes')).toBeTruthy();
+    expect(screen.getByText('You decide')).toBeTruthy();
+    expect(screen.getByText(/Run it twice\.\s+Then merge\./)).toBeTruthy();
+    expect(screen.getByText('Thanks, carry on.')).toBeTruthy();
+    expect(screen.queryByText(/Replying to your message/)).toBeNull();
+    expect(screen.queryByText(/Not answered yet/)).toBeNull();
+  });
+
+  it('a quote leads back to its passage', () => {
+    const onJump = vi.fn();
+    render(<SentReply text={REPLY} onJump={onJump} />);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show in the message' })[2]);
+    expect(onJump).toHaveBeenCalledWith({ quote: 'the nightly build', question: null });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show in the message' })[0]);
+    expect(onJump).toHaveBeenLastCalledWith({ quote: 'Should I deploy to staging?', question: 1 });
+  });
+});
