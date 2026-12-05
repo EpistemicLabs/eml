@@ -4,7 +4,6 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import type { BoardTask } from '@/lib/task-board';
 
-import { setTimeZoneForTest } from '@/lib/time-zone';
 
 import { TaskRelated } from './TaskRelated';
 
@@ -41,26 +40,14 @@ describe('TaskRelated', () => {
     expect(screen.queryByText('Release widget')).toBeNull();
   });
 
-  it('shows an open step\'s latest result under it, not a closed one\'s, the root\'s or a spun-off task\'s', () => {
-    setTimeZoneForTest('Asia/Bangkok');
-    const now = Date.parse('2026-12-01T07:00:00Z');
-    const latest = (text: string, at = '2026-12-01T05:52:00Z') => ({ latest: { text, at } });
-    const step = (id: string, patch: Partial<BoardTask>) => t({ id, title: id, parentId: 'root', ...patch });
-    const root = t({ id: 'root', title: 'root', ...latest('of the root') });
-    render(<TaskRelated task={root} now={now} onOpen={() => {}} board={{ tasks: [root,
-      step('today', latest('The change is ready')), step('earlier', latest('The script is ready', '2026-11-30T05:55:00Z')),
-      step('closed', { status: 'resolved', ...latest('of a closed one') }), step('spun', { parentId: null, originId: 'root', ...latest('of a spun-off one') }), step('none', {}),
+  it('draws every row on one line: no latest result under a step', () => {
+    const root = t({ id: 'root', title: 'root' });
+    render(<TaskRelated task={root} onOpen={() => {}} board={{ tasks: [root,
+      t({ id: 'step', title: 'step', parentId: 'root', latest: { text: 'The change is ready', at: '2026-12-01T05:52:00Z' } }),
     ] }} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Show done' }));
-    expect(screen.getByTitle('The change is ready').textContent).toBe('12:52 · The change is ready');
-    expect(screen.getByTitle('The change is ready').className).toContain('truncate');
-    expect(screen.getByTitle('The script is ready').textContent).toBe('30 Nov 12:55 · The script is ready');
-    expect(screen.queryByTitle(/of a|of the root/)).toBeNull();
-    expect(row(/^Today|^today/).getAttribute('aria-label')).toMatch(/12:52 · The change is ready$/);
-    expect(row(/^Today|^today/).getAttribute('aria-label')).toMatch(/sub-task/);
-    // The relation is said to a screen reader only: no caption on the row.
-    expect(row(/^Today|^today/).textContent).not.toMatch(/sub-task/);
-    setTimeZoneForTest(null);
+    expect(screen.queryByText(/The change is ready/)).toBeNull();
+    expect(row(/^step/i).getAttribute('aria-label')).not.toMatch(/The change is ready/);
+    expect(row(/^step/i).getAttribute('aria-label')).toMatch(/sub-task/);
   });
 
   it('says rows by icon, title and state word: no relation word, no legend', () => {
