@@ -159,6 +159,44 @@ describe('a question in the waiting message', () => {
   });
 });
 
+describe('the keyboard on a question', () => {
+  const toolbar = (n: number) => within(question(n)).getByRole('toolbar', { name: `Answer question ${n}` });
+  const tabbable = (scope: HTMLElement) => within(scope).getAllByRole('button').filter((button) => button.tabIndex >= 0).map((button) => button.textContent);
+
+  it('is one tab stop for the question and one for its answers; its margin icons take none', () => {
+    setup();
+    expect(question(1).tabIndex).toBe(0);
+    for (const name of ['Comment on this paragraph', 'Explain this paragraph']) {
+      expect(within(question(1)).getByRole('button', { name }).tabIndex).toBe(-1);
+    }
+    expect(tabbable(question(1))).toEqual(['YesY']);
+    // A paragraph's margin icons stay in the tab order: it has no keys of its own.
+    const paragraph = screen.getByText('The build is green.').closest('p')!;
+    expect(within(paragraph).getAllByRole('button').map((button) => button.tabIndex)).toEqual([0, 0]);
+  });
+
+  it('moves between the answers with the arrow keys, Home and End, wrapping around', () => {
+    setup();
+    const bar = toolbar(1);
+    const focused = () => document.activeElement?.getAttribute('aria-label');
+    act(() => within(bar).getByRole('button', { name: 'Yes' }).focus());
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
+    expect(focused()).toBe('No');
+    expect(tabbable(question(1))).toEqual(['NoN']);
+    fireEvent.keyDown(document.activeElement!, { key: 'End' });
+    expect(focused()).toBe('You decide');
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
+    expect(focused()).toBe('Yes');
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
+    expect(focused()).toBe('You decide');
+    fireEvent.keyDown(document.activeElement!, { key: 'Home' });
+    expect(focused()).toBe('Yes');
+    // The keys of the question itself stay with the question.
+    fireEvent.keyDown(document.activeElement!, { key: 'n' });
+    expect(question(1).getAttribute('aria-label')).toBe('Question 1, needs your answer');
+  });
+});
+
 describe('where the focus goes', () => {
   it('back on the question after Undo, and after its comment is removed', () => {
     setup();

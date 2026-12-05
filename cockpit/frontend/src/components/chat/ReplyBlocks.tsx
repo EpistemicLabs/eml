@@ -4,7 +4,7 @@
 // holds for a block shows under it: the answer with Undo, a comment with Edit and Remove, the open comment box.
 // The block's element stays the paragraph or list item Streamdown renders; its text moves into a span that keeps the
 // data attributes, so a quote is found in the text alone and the controls around it stay valid inside a <p>.
-import { createContext, isValidElement, useContext, useEffect, useId, useRef, type ComponentProps, type ComponentType, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { createContext, isValidElement, useContext, useEffect, useId, useRef, useState, type ComponentProps, type ComponentType, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { Bot, Check, CircleX, HelpCircle, MessageSquare, type LucideIcon } from 'lucide-react';
 import { defaultComponents, type ExtraProps } from 'streamdown';
 
@@ -125,7 +125,13 @@ function QuestionSign({ n, open }: { n: number; open: boolean }) {
   );
 }
 
-function MarginIcons({ shown, onComment, onExplain }: { shown: boolean; onComment: () => void; onExplain: () => void }) {
+function MarginIcons({ shown, tabbable, onComment, onExplain }: {
+  shown: boolean;
+  /** In the tab order; a question's are not: C comments on it, and the mouse or a selection explains it. */
+  tabbable: boolean;
+  onComment: () => void;
+  onExplain: () => void;
+}) {
   const icon = cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }), 'pointer-coarse:size-(--target-touch) pointer-coarse:bg-card pointer-coarse:shadow-raised');
   return (
     // In the margin, against the block's edge with no gap, so the pointer on its way there never leaves the block.
@@ -139,23 +145,54 @@ function MarginIcons({ shown, onComment, onExplain }: { shown: boolean; onCommen
         shown && 'pointer-events-auto opacity-100',
       )}
     >
-      <button type="button" {...{ [COMMENT_ATTR]: '' }} aria-label="Comment on this paragraph" title="Comment on this paragraph" onClick={onComment} className={icon}>
+      <button type="button" {...{ [COMMENT_ATTR]: '' }} tabIndex={tabbable ? undefined : -1} aria-label="Comment on this paragraph" title="Comment on this paragraph" onClick={onComment} className={icon}>
         <MessageSquare aria-hidden className={ICON} />
       </button>
-      <button type="button" aria-label="Explain this paragraph" title="Explain this" onClick={onExplain} className={icon}>
+      <button type="button" tabIndex={tabbable ? undefined : -1} aria-label="Explain this paragraph" title="Explain this" onClick={onExplain} className={icon}>
         <HelpCircle aria-hidden className={ICON} />
       </button>
     </span>
   );
 }
 
-function QuestionActions({ onAnswer }: { onAnswer: (kind: AnswerKind) => void }) {
+/** The key that moves the focus in the answers, to the index it moves to; null for any other key. */
+function movedTo(key: string, at: number, count: number): number | null {
+  if (key === 'ArrowRight') return (at + 1) % count;
+  if (key === 'ArrowLeft') return (at - 1 + count) % count;
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  return null;
+}
+
+/**
+ * The four answers as one toolbar: one tab stop, on the answer last moved to; the arrow keys, Home and End move
+ * between them (WAI-ARIA toolbar, roving tabindex).
+ */
+function QuestionActions({ question, onAnswer }: { question: number; onAnswer: (kind: AnswerKind) => void }) {
+  const [current, setCurrent] = useState(0);
+  const bar = useRef<HTMLSpanElement>(null);
+  const onKeyDown = (event: KeyboardEvent<HTMLSpanElement>) => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    const next = movedTo(event.key, current, ANSWERS.length);
+    if (next === null) return;
+    event.preventDefault();
+    setCurrent(next);
+    bar.current?.querySelectorAll('button')[next]?.focus();
+  };
   return (
-    <span className="flex flex-wrap gap-1.5">
-      {ANSWERS.map(({ kind, key }) => {
+    <span ref={bar} role="toolbar" aria-label={`Answer question ${question}`} onKeyDown={onKeyDown} className="flex flex-wrap gap-1.5">
+      {ANSWERS.map(({ kind, key }, index) => {
         const Icon = ANSWER_ICON[kind];
         return (
-          <button key={kind} type="button" aria-label={LABEL[kind]} onClick={() => onAnswer(kind)} className={kind === 'decide' ? GHOST_ACTION : ACTION}>
+          <button
+            key={kind}
+            type="button"
+            tabIndex={index === current ? 0 : -1}
+            aria-label={LABEL[kind]}
+            onFocus={() => setCurrent(index)}
+            onClick={() => onAnswer(kind)}
+            className={kind === 'decide' ? GHOST_ACTION : ACTION}
+          >
             <Icon aria-hidden className={ICON} />
             {LABEL[kind]}
             <kbd aria-hidden className={KEY_HINT}>{key.toUpperCase()}</kbd>
@@ -330,7 +367,7 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
   const under = (
     <>
       {answer && !editsAnswer && <AnswerLine item={answer} onEdit={() => startEdit(passage, answer.id)} onRemove={() => remove(answer)} />}
-      {open && !editing && <QuestionActions onAnswer={onAnswer} />}
+      {open && !editing && <QuestionActions question={question} onAnswer={onAnswer} />}
       {comments.filter((item) => editing?.itemId !== item.id).map((item) => (
         <AnswerLine
           key={item.id}
@@ -360,6 +397,7 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
     >
       <MarginIcons
         shown={reply.touched === key}
+        tabbable={!isQuestion}
         onComment={() => startEdit(passage)}
         onExplain={() => reply.explain(text)}
       />
