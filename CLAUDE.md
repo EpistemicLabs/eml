@@ -55,6 +55,8 @@ engrams, graph relations, provenance, lifecycle. This repo is the local product 
   first, and `git fetch` before, others push to alpha too. After the merge, GitHub
   deletes the remote branch; remove the worktree (`git worktree remove <path>`) and the local branch
   (`git branch -d <branch>`) once `git status` is clean and everything is pushed. No `--force` deletes.
+- UI changes follow `docs/uiux/principles.md` (loaded with `cockpit/frontend/CLAUDE.md` when you work there); read it
+  before a mockup too.
 - Check UI and host changes in the running dev cockpit in a browser before committing; `tsc` and the
   build alone miss them. One browser tab per cockpit: a second tab takes over every pane's PTY.
 
