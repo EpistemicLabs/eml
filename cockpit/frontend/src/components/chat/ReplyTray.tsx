@@ -1,23 +1,14 @@
 // The reply being collected, on top of the composer: how much is in it and how many questions are still open, then
 // one row per item in the conversation's order. A row jumps to its passage; its × takes the item out of the reply.
 import { useEffect, useId, useRef } from 'react';
-import { Check, CircleX, MessageSquare, Split, X, type LucideIcon } from 'lucide-react';
+import { X } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { FOCUS, buttonVariants } from '@/shared/view/ui';
 
+import { ANSWER_ICON, ANSWER_WORD } from './ReplyBlocks';
 import { dispatchReply, trayHead, type ReplyItem } from './reply-draft';
-import type { AnswerKind } from './reply-format';
 import { TARGET } from './tool-icons';
-
-/**
- * One icon per kind of answer, the same as on the answer under a question. You decide is Split: the choice between the
- * ways forward is handed to the agent.
- */
-export const ANSWER_ICONS: Record<AnswerKind, LucideIcon> = { yes: Check, no: CircleX, decide: Split, comment: MessageSquare };
-
-/** A fixed answer as the tray and the message show it: the word alone, without what the agent is told. */
-export const ANSWER_WORD: Record<Exclude<AnswerKind, 'comment'>, string> = { yes: 'Yes', no: 'No', decide: 'You decide' };
 
 /** The passage as a row names it: a question leads with its number. */
 const passageOf = (item: ReplyItem): string => (item.question === null ? item.quote : `${item.question} · ${item.quote}`);
@@ -68,7 +59,7 @@ export function ReplyTray({
       {!folded && (
         <ul id={listId} ref={list} className="flex flex-col gap-0.5">
           {items.map((item, index) => {
-            const Icon = ANSWER_ICONS[item.kind];
+            const Icon = ANSWER_ICON[item.kind];
             return (
               <li key={item.id} className="flex items-start gap-1">
                 <button

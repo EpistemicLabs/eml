@@ -44,6 +44,7 @@ export const blockKey = (messageId: string, block: number) => `${messageId}/${bl
 
 /** How an answer reads in the chat, short: the agent receives the full sentence (reply-format ANSWER_TEXT). */
 export const ANSWER_WORD: Record<Exclude<AnswerKind, 'comment'>, string> = { yes: 'Yes', no: 'No', decide: 'You decide' };
+/** One icon per kind of answer, wherever an answer shows. You decide is Bot: Split already means "Split from here" in the chat. */
 export const ANSWER_ICON: Record<AnswerKind, LucideIcon> = { yes: Check, no: CircleX, decide: Bot, comment: MessageSquare };
 
 /** The answers a question offers, in order, with the key that gives each on the focused question. */
