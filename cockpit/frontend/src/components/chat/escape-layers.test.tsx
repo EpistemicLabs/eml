@@ -84,11 +84,11 @@ describe('Esc in a task panel chat', () => {
     window.getSelection()!.removeAllRanges();
     window.getSelection()!.addRange(range);
     await act(async () => { fireEvent.mouseUp(document); await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(screen.getByRole('button', { name: /explain the selected text/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Explain this' })).toBeTruthy();
 
     // A selection in the conversation took the focus out of the input: the press lands on the page.
     fireEvent.keyDown(document.body, { key: 'Escape' });
-    expect(screen.queryByRole('button', { name: /explain the selected text/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Explain this' })).toBeNull();
     expect([onStop.mock.calls.length, onClose.mock.calls.length]).toEqual([0, 0]);
 
     fireEvent.keyDown(input(), { key: 'Escape' });

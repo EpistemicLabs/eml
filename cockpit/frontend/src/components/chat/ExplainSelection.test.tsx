@@ -21,7 +21,7 @@ function Pane({ onSend, hidden = false, onComment }: {
   );
 }
 
-const button = () => screen.queryByRole('button', { name: /explain the selected text/i });
+const button = () => screen.queryByRole('button', { name: 'Explain this' });
 const commentButton = () => screen.queryByRole('button', { name: /comment on the selected text/i });
 const popover = () => screen.queryByRole('group', { name: 'Selected text' });
 
@@ -188,6 +188,14 @@ describe('Comment on a selection', () => {
     await selectRunner();
     expect(fireEvent.pointerDown(commentButton()!)).toBe(false);
     expect(fireEvent.mouseDown(commentButton()!)).toBe(false);
+  });
+
+  it('names each button by the words it shows', async () => {
+    render(<Pane onSend={() => true} onComment={() => {}} />);
+    await selectRunner();
+    for (const element of Array.from(popover()!.querySelectorAll('button'))) {
+      expect(element.getAttribute('aria-label') ?? element.textContent).toContain(element.textContent);
+    }
   });
 
   it('shows only Explain this when comments cannot be collected', async () => {

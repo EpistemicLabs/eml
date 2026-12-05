@@ -129,9 +129,9 @@ export function ExplainSelection({ root, onSend, hidden, onComment }: {
           Comment
         </button>
       )}
+      {/* Named by its visible words: the group around it says what they are about. */}
       <button
         type="button"
-        aria-label="Explain the selected text"
         onClick={() => {
           if (onSend(explainMessage(shown.text))) done();
         }}

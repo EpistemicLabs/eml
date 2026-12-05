@@ -239,7 +239,7 @@ describe('a reply to the agent\'s questions', () => {
 
     await select(screen.getByText('The release notes are drafted.'), 4, 17);
     expect(screen.queryByRole('button', { name: 'Comment on the selected text' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Explain the selected text' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Explain this' }));
     expect(socket.sends().map((frame) => frame.text)).toEqual([explainMessage('release notes')]);
   });
 });
