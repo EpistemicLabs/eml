@@ -71,7 +71,7 @@ export function joinStep(state: SyncState): string | null {
   }
 }
 
-/** How the state is shown: amber while something is under way, red when it is broken. */
+/** How the state is shown: the banner's orange info tone while something is under way, red when it is broken. */
 export function stateTone(state: SyncState): 'info' | 'destructive' {
   return state.kind === 'joining' || state.kind === 'catching_up' || state.kind === 'waiting_key' ? 'info' : 'destructive';
 }

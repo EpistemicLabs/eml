@@ -1,6 +1,6 @@
 // The strip over the panes that every banner renders through (update,
 // brain hygiene, agent upgrade, shared space): one layout, and a tone that says
-// the state, not the sender — info: something is up to you (amber), success:
+// the state, not the sender — info: a warning or something under way (orange), success:
 // done (grey), destructive: broken (red). Tokens v2: colour only for meaning.
 // Every banner has a ×: one dismissed with its `dismissKey`
 // stays away in this browser until what it says changes (its key does).
@@ -13,11 +13,11 @@ import { FIELD, FOCUS, HUE, PRIMARY } from '@/shared/view/ui';
 export type BannerTone = 'info' | 'success' | 'destructive';
 
 const TONE: Record<BannerTone, string> = {
-  info: cn(HUE.you.edge, HUE.you.tint),
+  info: cn(HUE.warn.edge, HUE.warn.tint),
   success: 'border-border bg-card',
   destructive: cn(HUE.stopped.edge, HUE.stopped.tint),
 };
-const INK: Record<BannerTone, string> = { info: HUE.you.ink, success: 'text-foreground', destructive: HUE.stopped.ink };
+const INK: Record<BannerTone, string> = { info: HUE.warn.ink, success: 'text-foreground', destructive: HUE.stopped.ink };
 
 /** A field inside a banner's form (a handle, an invite link). */
 export const BANNER_FIELD = cn(FIELD, 'min-h-(--target-min) w-auto px-2 text-ui');

@@ -14,13 +14,13 @@ export function SignInPicker({ plugin, space, connections }: { plugin: PluginVie
   const own = connections.filter((c) => c.plugin === plugin.id);
   const picked = plugin.spaces[space.id] ?? [];
   if (!on || !needsSignIn(plugin)) return <span className="text-ui text-muted-foreground">–</span>;
-  if (own.length === 0) return <span className={cn('text-ui', HUE.you.ink)}>needs a sign-in</span>;
+  if (own.length === 0) return <span className={cn('text-ui', HUE.warn.ink)}>needs a sign-in</span>;
   if (own.length === 1) {
     // Its only sign-in, but not picked here: sessions in this space would not reach the server.
     if (picked.includes(own[0].id)) return <span className="text-ui text-foreground">{own[0].label}</span>;
     return (
       <span className="flex flex-wrap items-center gap-2">
-        <span className={cn('text-ui', HUE.you.ink)}>not used here</span>
+        <span className={cn('text-ui', HUE.warn.ink)}>not used here</span>
         <button
           type="button"
           disabled={setPlugin.isPending}
@@ -50,7 +50,7 @@ export function SignInPicker({ plugin, space, connections }: { plugin: PluginVie
           </button>
         );
       })}
-      {picked.length === 0 && <span className={cn('text-ui', HUE.you.ink)}>pick one</span>}
+      {picked.length === 0 && <span className={cn('text-ui', HUE.warn.ink)}>pick one</span>}
     </span>
   );
 }
