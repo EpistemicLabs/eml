@@ -25,7 +25,8 @@
 # <home>\account, for an install without a console to ask in), EML_ACCOUNT_URL
 # (the account service, default https://account.eml-cockpit.com), EML_FROM (a
 # folder with the release assets instead of downloading them; no sign-in, as
-# in CI).
+# in CI), EML_INVITE (the code of the invite link someone sent: it lets an
+# email without an account sign up).
 
 # The Node major the cockpit runs on Windows: the one the CI tests
 # (node-version in .github/workflows/ci.yml). Change both together.
@@ -66,6 +67,12 @@ function Install-EmlCockpit {
   # hands out for them. Sets $script:email and $script:session.
   $script:email = ''
   $script:session = $env:EML_ACCOUNT_SESSION
+  # A sign-in request's body: with the invite code when there is one, else exactly as without invites.
+  $invite = $env:EML_INVITE
+  function SignInBody($fields) {
+    if ($invite) { $fields.invite = $invite }
+    return $fields | ConvertTo-Json -Compress
+  }
   function Connect-Account {
     if ($script:session) { return }
     if (-not [Environment]::UserInteractive) { Fail 'the installer needs a console to ask for your EML account email. Without one, set EML_ACCOUNT_SESSION to an account login (the "session" in <home>\account of a signed-in cockpit).' }
@@ -77,7 +84,7 @@ function Install-EmlCockpit {
       Write-Host '  That does not look like an email address.'
     }
     try {
-      Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$accountUrl/v1/signin" -ContentType 'application/json' -Body (@{ email = $script:email } | ConvertTo-Json -Compress) | Out-Null
+      Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$accountUrl/v1/signin" -ContentType 'application/json' -Body (SignInBody (@{ email = $script:email })) | Out-Null
     } catch {
       if ((StatusOf $_) -eq 0) { AccountUnreachable }
       Fail "the EML account service answered $(StatusOf $_). Try again in a few minutes."
@@ -87,11 +94,12 @@ function Install-EmlCockpit {
       $code = (Read-Host '  Code') -replace '\s', ''
       if ($code -match '^\d{6}$') {
         try {
-          $reply = Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$accountUrl/v1/signin/verify" -ContentType 'application/json' -Body (@{ email = $script:email; code = $code } | ConvertTo-Json -Compress)
+          $reply = Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$accountUrl/v1/signin/verify" -ContentType 'application/json' -Body (SignInBody (@{ email = $script:email; code = $code }))
           if ($reply.session) { $script:session = [string]$reply.session; break }
         } catch {
           $status = StatusOf $_
           if ($status -eq 0) { AccountUnreachable }
+          if ($invite -and $status -eq 403) { Fail 'this invite link is used up: all its places are taken.' }
           if ($status -ne 401) { Fail "the EML account service answered $status. Try again in a few minutes." }
         }
       }

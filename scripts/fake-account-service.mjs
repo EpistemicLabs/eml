@@ -3,22 +3,27 @@
 // the install tests. It serves the release assets of one folder to the account
 // login `emla_test` only:
 //
-//   node scripts/fake-account-service.mjs <assets dir> <port>
+//   node scripts/fake-account-service.mjs <assets dir> <port> [<body log>]
 //
-//   POST /v1/signin {email}                202 for any email
-//   POST /v1/signin/verify {email, code}   {session: emla_test} for the code 123456, else 401
+//   POST /v1/signin {email, invite?}       202 for any email
+//   POST /v1/signin/verify {email, code, invite?}
+//                                          {session: emla_test} for the code 123456, else 401;
+//                                          403 invite_exhausted for the invite USEDUP00
+//
+// With a body log, each sign-in request's path and raw body is appended to it,
+// one line each, so a test can check what the installer sent byte for byte.
 //   GET /v1/releases[?channel=…]           the one release the folder holds; 401 without the login
 //   GET /v1/releases/<tag>/assets/<name>   302 to the file on another host name (localhost instead
 //                                          of 127.0.0.1), like the real service's redirect to GitHub
 //   GET /files/<name>                      the file; 400 when an Authorization header arrives, so an
 //                                          installer that sends the login on to the download host fails
 import { createServer } from 'node:http'
-import { readdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const [dir, port] = process.argv.slice(2)
+const [dir, port, bodyLog] = process.argv.slice(2)
 if (!dir || !port) {
-  console.error('usage: fake-account-service.mjs <assets dir> <port>')
+  console.error('usage: fake-account-service.mjs <assets dir> <port> [<body log>]')
   process.exit(2)
 }
 const LOGIN = 'emla_test'
@@ -47,14 +52,16 @@ createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/octet-stream' })
     return res.end(readFileSync(join(dir, name)))
   }
-  if (req.method === 'POST' && pathname === '/v1/signin') return send(202, {})
-  if (req.method === 'POST' && pathname === '/v1/signin/verify') {
+  if (req.method === 'POST' && (pathname === '/v1/signin' || pathname === '/v1/signin/verify')) {
     let body = ''
     req.on('data', chunk => { body += chunk })
     req.on('end', () => {
-      let code
-      try { code = JSON.parse(body).code } catch { /* not JSON */ }
-      if (code === CODE) send(200, { session: LOGIN })
+      if (bodyLog) appendFileSync(bodyLog, `${pathname} ${body}\n`)
+      if (pathname === '/v1/signin') return send(202, {})
+      let parsed = {}
+      try { parsed = JSON.parse(body) } catch { /* not JSON */ }
+      if (parsed.invite === 'USEDUP00') send(403, { error: 'invite_exhausted' })
+      else if (parsed.code === CODE) send(200, { session: LOGIN })
       else send(401, { error: 'code_invalid' })
     })
     return

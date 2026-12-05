@@ -22,7 +22,8 @@
 # <home>/account, for an install without a terminal to ask in),
 # EML_ACCOUNT_URL (the account service, default https://account.eml-cockpit.com),
 # EML_FROM (a folder with the release assets instead of downloading them; no
-# sign-in, as in CI).
+# sign-in, as in CI), EML_INVITE (the code of the invite link someone sent:
+# it lets an email without an account sign up).
 
 # Everything runs inside main, so a download cut off halfway through runs nothing.
 main() {
@@ -66,6 +67,9 @@ main() {
   json_field() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let v;try{v=JSON.parse(s)[process.argv[1]]}catch{}process.stdout.write(typeof v==="string"?v:"")})' "$1"; }
   # A JSON object of string fields, built by node so no value needs shell escaping.
   json_object() { node -e 'const a=process.argv.slice(1),o={};for(let i=0;i<a.length;i+=2)o[a[i]]=a[i+1];process.stdout.write(JSON.stringify(o))' "$@"; }
+  # A sign-in request's body: with the invite code when there is one, else exactly as without invites.
+  local invite="${EML_INVITE:-}"
+  signin_body() { if [[ -n "$invite" ]]; then json_object "$@" invite "$invite"; else json_object "$@"; fi; }
   # POST a JSON body to the account service; prints "<status> <body>".
   account_post() {
     local out
@@ -90,7 +94,7 @@ main() {
       [[ "$email" =~ ^[^@]+@[^@]+\.[^@]+$ ]] && break
       echo "  That does not look like an email address."
     done
-    reply="$(account_post /v1/signin "$(json_object email "$email")")"
+    reply="$(account_post /v1/signin "$(signin_body email "$email")")"
     [[ "${reply%% *}" == 202 ]] || fail "the EML account service answered ${reply%% *}. Try again in a few minutes."
     echo "  If $email is invited, a 6-digit code is on its way (check the spam folder too)."
     local code tries=0
@@ -98,11 +102,12 @@ main() {
       read -r -p "  Code: " code </dev/tty
       code="${code//[[:space:]]/}"
       if [[ "$code" =~ ^[0-9]{6}$ ]]; then
-        reply="$(account_post /v1/signin/verify "$(json_object email "$email" code "$code")")"
+        reply="$(account_post /v1/signin/verify "$(signin_body email "$email" code "$code")")"
         if [[ "${reply%% *}" == 200 ]]; then
           session="$(printf '%s' "${reply#* }" | json_field session)"
           [[ -n "$session" ]] && break
         fi
+        [[ -z "$invite" || "${reply%% *}" != 403 ]] || fail "this invite link is used up: all its places are taken."
         [[ "${reply%% *}" == 401 ]] || fail "the EML account service answered ${reply%% *}. Try again in a few minutes."
       fi
       tries=$((tries + 1))
