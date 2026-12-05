@@ -132,17 +132,18 @@ function MarginIcons({ shown, tabbable, onComment, onExplain }: {
   onComment: () => void;
   onExplain: () => void;
 }) {
-  const icon = cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }), 'pointer-coarse:size-(--target-touch) pointer-coarse:bg-card pointer-coarse:shadow-raised');
+  const icon = cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }), 'pointer-coarse:size-(--target-touch)');
   return (
     // In the margin, against the block's edge with no gap, so the pointer on its way there never leaves the block.
-    // On a touch screen inside the block at its right, shown by a tap on the block. Hidden, they take no pointer:
-    // the column is taller than a one-line block, and the hidden icons of the block under it would cover its own.
+    // Hidden, they take no pointer: the column is taller than a one-line block, and the hidden icons of the block
+    // under it would cover its own. On a touch screen, shown by a tap on the block, they stand in a row under its
+    // text, covering none of it; under any other block they take no room.
     <span
       className={cn(
         'pointer-events-none absolute top-0 right-full z-(--z-raised) flex flex-col gap-0.5 pe-1 opacity-0 transition-opacity duration-(--duration-fast)',
         'group-hover/block:pointer-events-auto group-hover/block:opacity-100 group-focus-within/block:pointer-events-auto group-focus-within/block:opacity-100',
-        'pointer-coarse:right-0 pointer-coarse:flex-row pointer-coarse:gap-1 pointer-coarse:pe-0',
-        shown && 'pointer-events-auto opacity-100',
+        'pointer-coarse:static pointer-coarse:hidden pointer-coarse:flex-row pointer-coarse:justify-end pointer-coarse:gap-1 pointer-coarse:pe-0',
+        shown && 'pointer-events-auto opacity-100 pointer-coarse:flex',
       )}
     >
       <button type="button" {...{ [COMMENT_ATTR]: '' }} tabIndex={tabbable ? undefined : -1} aria-label="Comment on this paragraph" title="Comment on this paragraph" onClick={onComment} className={icon}>
@@ -381,6 +382,8 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
     </>
   );
   const hasUnder = !!answer || open || comments.length > 0 || !!editing;
+  // After the text: placed in the margin with a mouse, the row under the text on a touch screen.
+  const margin = <MarginIcons shown={reply.touched === key} tabbable={!isQuestion} onComment={() => startEdit(passage)} onExplain={() => reply.explain(text)} />;
   const className = cn(
     elementProps.className as string | undefined,
     'group/block relative rounded-md',
@@ -395,24 +398,20 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
       {...(isQuestion ? { role: Element === 'p' ? 'group' : undefined, tabIndex: 0, 'aria-label': label, 'aria-describedby': textId, onKeyDown, ...(open ? { [OPEN_ATTR]: '' } : {}) } : {})}
       onClick={onClick}
     >
-      <MarginIcons
-        shown={reply.touched === key}
-        tabbable={!isQuestion}
-        onComment={() => startEdit(passage)}
-        onExplain={() => reply.explain(text)}
-      />
       {isQuestion ? (
         <>
           <span className="flex gap-2">
             <QuestionSign n={question} open={open} />
             {textSpan}
           </span>
+          {margin}
           {/* Past the sign and its gap, so what lies under a question lines up with its text. */}
           {hasUnder && <span className="ps-(--size-inbox-sign)"><span className="ms-2 flex flex-col gap-1.5">{under}</span></span>}
         </>
       ) : (
         <>
           {textSpan}
+          {margin}
           {hasUnder && <span className="mt-1 flex flex-col gap-1.5">{under}</span>}
         </>
       )}

@@ -303,6 +303,23 @@ describe('the margin of a paragraph', () => {
     }
   });
 
+  it('on a touch screen, stand in a row under the tapped paragraph\'s text, and take no room under any other', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)', addEventListener() {}, removeEventListener() {} }));
+    try {
+      setup();
+      fireEvent.click(screen.getByText('The build is green.'));
+      const [tapped, other] = screen.getAllByRole('button', { name: 'Explain this paragraph' }).map((button) => button.parentElement!);
+      const classes = (icons: HTMLElement) => icons.className.split(' ');
+      // In the flow after the text, so they cover none of it.
+      expect(screen.getByText('The build is green.').compareDocumentPosition(tapped) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(classes(tapped)).toEqual(expect.arrayContaining(['pointer-coarse:static', 'pointer-coarse:flex']));
+      expect(classes(tapped)).not.toContain('pointer-coarse:hidden');
+      expect(classes(other)).toContain('pointer-coarse:hidden');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('takes the pointer only while shown, so the hidden icons of the next block never cover a block\'s own', () => {
     setup();
     // The icons stand in a column taller than a one-line paragraph, beside the block under it.

@@ -692,7 +692,7 @@ body {
 /* A passage with a comment in the reply: grey and underlined, never the amber of "needs you". */
 ::highlight(chat-comment) { background-color: var(--color-muted); text-decoration-line: underline; text-decoration-color: var(--color-border-strong); }
 /* With a mouse the margin icons sit left of a paragraph: the column's start makes room for them. On a touch
-   screen they sit inside the paragraph, so the column keeps its padding. */
+   screen they stand under the paragraph, so the column keeps its padding. */
 @media (pointer: fine) { .chat-pane .chat-column { padding-inline-start: var(--pad-chat-margin); } }
 /* A passage a jump led to flashes once; with reduced motion, which stops every animation, it is marked for as long
    (ChatPane FLASH_MS). */
