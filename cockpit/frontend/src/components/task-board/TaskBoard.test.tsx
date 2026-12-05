@@ -16,7 +16,7 @@ vi.mock('@/stores/useTurnStateStore', async (importOriginal) => ({
 }));
 vi.mock('@/lib/queries', () => ({ useEngram: () => ({ data: undefined }) }));
 
-import { resetTaskBoardPage, setDonePanel, setFold } from '@/stores/useTaskBoardPageStore';
+import { resetTaskBoardPage, setDonePanel } from '@/stores/useTaskBoardPageStore';
 import { resetInboxSeen } from '@/stores/useInboxSeenStore';
 import { setTaskView } from '@/stores/useTaskViewStore';
 import { DEFAULT_TASK_FILTER, setTaskFilter } from '@/stores/useTaskFilterStore';
@@ -579,15 +579,13 @@ describe('Working now', () => {
     expect(within(column).getByText('Kit v4 rollout').closest('button')!.getAttribute('aria-current')).toBe('true');
   });
 
-  it('sits under the Unread answers and is always in view, also for a page that hid it before', async () => {
+  it('sits under the Unread answers and is always in view', async () => {
     live.sessions = [
       { id: 'w1', spaceId: 'main', summary: 'w1', state: 'running', turnState: 'working', turnSince: iso(4), worker: true, taskId: 'running' },
       { id: 'u1', spaceId: 'main', __projectId: 'bp-acme', state: 'ended', summary: 'Session u1', createdAt: iso(90), lastActivity: iso(5), attention: { kind: 'done', reason: 'Answer of u1', at: iso(5) }, readAt: null, resultAt: null },
     ];
     withRunning();
     setTaskView('inbox');
-    setFold('working', false);
-    setFold('next', false);
     mount();
     const box = await screen.findByRole('complementary', { name: 'Running' });
     expect(screen.getByRole('button', { name: /Unread answers/ }).compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

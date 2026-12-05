@@ -525,8 +525,8 @@ export function TaskBoard() {
       openSessionId={panel ? (open?.sessionId ?? null) : null}
       seen={seen}
       unread={unread}
-      running={{ rows: working, open: page.folds.working, current: panel ? currentWorking : null, onToggle: () => setFold('working', !page.folds.working), onOpen: openWorking }}
-      next={{ tasks: upcoming, open: page.folds.next, current: panel && !currentWorking ? (task?.id ?? null) : null, onToggle: () => setFold('next', !page.folds.next), onOpen: (t) => openTask(t) }}
+      running={{ rows: working, current: panel ? currentWorking : null, onOpen: openWorking }}
+      next={{ tasks: upcoming, current: panel && !currentWorking ? (task?.id ?? null) : null, onOpen: (t) => openTask(t) }}
       onOpen={(item) => openItem(item)}
       onAllSchedules={() => setTaskView('routines')}
     />

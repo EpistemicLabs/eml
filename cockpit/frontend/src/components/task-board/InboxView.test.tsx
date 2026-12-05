@@ -25,8 +25,8 @@ const board = (items: InboxItem[], tasks: BoardTask[] = [task()]): Board => ({
   tasks, inbox: items, snoozed: [], events: [], counts: { needsYou: items.length, inbox: items.length },
 });
 const noUnread: UnreadProps = { sessions: [], open: false, onToggle: () => {}, onOpen: () => {}, onMarkAllRead: () => {} };
-const noRunning: RunningProps = { rows: [], open: true, current: null, onToggle: () => {}, onOpen: () => {} };
-const noNext: NextRunsProps = { tasks: [], open: true, current: null, onToggle: () => {}, onOpen: () => {} };
+const noRunning: RunningProps = { rows: [], current: null, onOpen: () => {} };
+const noNext: NextRunsProps = { tasks: [], current: null, onOpen: () => {} };
 
 function show(b: Board, patch: Partial<Parameters<typeof InboxView>[0]> = {}) {
   const onOpen = vi.fn<(i: InboxItem) => void>();

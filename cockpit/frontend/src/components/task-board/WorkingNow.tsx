@@ -37,12 +37,8 @@ const spaceOf = (row: WorkingRow) => row.task?.spaceName || row.where;
 
 export function Running({ rows, current, onOpen }: {
   rows: WorkingRow[];
-  now?: number;
   /** The row open next to the list. */
   current: string | null;
-  /** Kept for callers from before Running was always in view; Running no longer hides. */
-  open?: boolean;
-  onToggle?: () => void;
   onOpen: (row: WorkingRow) => void;
 }) {
   return (
@@ -82,9 +78,6 @@ export function NextRuns({ tasks, now, current, onOpen, onAllSchedules }: {
   now: number;
   /** The task open next to the list. */
   current: string | null;
-  /** Kept for callers from before Next runs was always in view; Next runs no longer hides. */
-  open?: boolean;
-  onToggle?: () => void;
   onOpen: (task: BoardTask) => void;
   /** Opens every schedule (Tasks › Routines); without it the band has no link. */
   onAllSchedules?: () => void;

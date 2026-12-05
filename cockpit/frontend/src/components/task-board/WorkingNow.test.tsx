@@ -15,7 +15,7 @@ const row = (patch: Partial<WorkingRow> = {}): WorkingRow => ({
 const now = Date.parse('2026-02-01T11:05:00.000Z');
 const noop = () => {};
 const show = (rows: WorkingRow[], patch: Partial<Parameters<typeof Running>[0]> = {}) =>
-  render(<Running rows={rows} now={now} current={null} onOpen={noop} {...patch} />);
+  render(<Running rows={rows} current={null} onOpen={noop} {...patch} />);
 
 beforeEach(() => setTimeZoneForTest('UTC'));
 afterEach(cleanup);

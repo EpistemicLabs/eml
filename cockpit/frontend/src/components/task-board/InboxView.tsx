@@ -25,23 +25,19 @@ export interface UnreadProps {
   onMarkAllRead: () => void;
 }
 
-/** Running's rows and what the page does with them. Running is always in view: open and onToggle are no longer read. */
+/** Running's rows and what the page does with them. */
 export interface RunningProps {
   rows: WorkingRow[];
-  open?: boolean;
   /** The row that is open next to the list. */
   current: string | null;
-  onToggle?: () => void;
   onOpen: (row: WorkingRow) => void;
 }
 
-/** Next runs' tasks and what the page does with them. Next runs is always in view: open and onToggle are no longer read. */
+/** Next runs' tasks and what the page does with them. */
 export interface NextRunsProps {
   tasks: BoardTask[];
-  open?: boolean;
   /** The task that is open next to the list. */
   current: string | null;
-  onToggle?: () => void;
   onOpen: (task: BoardTask) => void;
 }
 
@@ -109,7 +105,7 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
         )}
       </div>
       <UnreadFold {...unread} now={now} openSessionId={openSessionId} />
-      <Running {...running} now={now} />
+      <Running {...running} />
       <NextRuns {...next} now={now} onAllSchedules={onAllSchedules} />
     </nav>
   );
