@@ -22,10 +22,10 @@ export const askLine = (item: InboxItem) => item.text.replace(/^Review:\s*/, '')
 /** What the row asks of the viewer: a question's own text, else what to do about the kind (the ask of an unknown kind). */
 export const needOf = (item: InboxItem): string => kindOf(item).need ?? askLine(item);
 
-/** The sign's square: green and red on a light tint of their colour, the neutral ones in ink on white with a hairline. */
+/** The sign's square: green and red on a light tint of their colour, the neutral ones in ink on the card with a strong hairline. */
 const SIGN: Record<KindTone, string> = {
   you: 'bg-(--color-v2-you-tint) text-you-ink',
-  neutral: 'border border-border bg-card text-foreground',
+  neutral: 'border border-border-strong bg-card text-foreground',
   stopped: 'bg-(--color-v2-stopped-tint) text-stopped-ink',
 };
 

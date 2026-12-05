@@ -24,6 +24,11 @@ describe('Sign', () => {
     expect(sign.getAttribute('data-tone')).toBe('stopped');
     expect(sign.className).toContain('text-stopped-ink');
   });
+
+  it('draws the neutral sign with the strong hairline', () => {
+    const { container } = render(<Sign glyph="✓" tone="neutral" />);
+    expect(container.firstElementChild!.className).toContain('border-border-strong');
+  });
 });
 
 describe('InboxRow', () => {

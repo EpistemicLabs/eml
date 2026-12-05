@@ -99,10 +99,10 @@ describe('the list column', () => {
     expect(r.getAttribute('data-ask')).toBe('s1');
     const [sign, name, time, line] = Array.from(r.children);
     const { glyph, tone } = kindOf(item({ kind }));
-    // The sign: a 20px square over both lines; ? and ! on their tint, ✓ and → in ink on white with a hairline.
+    // The sign: a 20px square over both lines; ? and ! on their tint, ✓ and → in ink on the card with a strong hairline.
     expect(sign.textContent).toBe(glyph);
     expect(sign.className).toMatch(/row-span-2 .*size-5 .*self-start rounded-md text-caption font-semibold/);
-    expect(sign.className).toContain({ you: 'bg-(--color-v2-you-tint) text-you-ink', neutral: 'border border-border bg-card text-foreground', stopped: 'bg-(--color-v2-stopped-tint) text-stopped-ink' }[tone]);
+    expect(sign.className).toContain({ you: 'bg-(--color-v2-you-tint) text-you-ink', neutral: 'border border-border-strong bg-card text-foreground', stopped: 'bg-(--color-v2-stopped-tint) text-stopped-ink' }[tone]);
     expect(name.textContent).toBe('Acme offer');
     expect(name.className).toMatch(/col-start-2 row-start-1 line-clamp-2 .*text-body .*font-medium .*text-foreground/);
     // The time's own column over both lines: neither the title nor the line under it runs under it.
