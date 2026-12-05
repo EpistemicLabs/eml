@@ -1,0 +1,150 @@
+// @vitest-environment jsdom
+// Text selected in the conversation gets an "Explain this" button; a click sends the question.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useRef } from 'react';
+
+import { ExplainSelection, TOUCH_SETTLE_MS } from './ExplainSelection';
+
+function Pane({ onSend, hidden = false }: { onSend: (text: string) => boolean; hidden?: boolean }) {
+  const root = useRef<HTMLDivElement>(null);
+  return (
+    <div ref={root}>
+      <div role="log"><p>The runner starts a step once its dependencies close.</p></div>
+      <textarea aria-label="Message" defaultValue="a draft" />
+      <ExplainSelection root={root} onSend={onSend} hidden={hidden} />
+    </div>
+  );
+}
+
+const button = () => screen.queryByRole('button', { name: /explain the selected text/i });
+
+function select(node: Node, start: number, end: number) {
+  const range = document.createRange();
+  range.setStart(node, start);
+  range.setEnd(node, end);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+async function releaseMouse() {
+  await act(async () => {
+    fireEvent.mouseUp(document);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+// jsdom lays nothing out: a selection gets one line box, the pane and the button sit at 0 with no size.
+function lineAt(top: number) {
+  const box = { left: 10, top, right: 60, bottom: top + 20, width: 50, height: 20, x: 10, y: top, toJSON: () => ({}) };
+  Range.prototype.getClientRects = () => [box] as unknown as DOMRectList;
+}
+
+function pointer(coarse: boolean) {
+  window.matchMedia = ((query: string) => ({ matches: coarse && query === '(pointer: coarse)' })) as unknown as typeof window.matchMedia;
+}
+
+beforeEach(() => {
+  lineAt(100);
+  pointer(false);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  window.getSelection()?.removeAllRanges();
+  cleanup();
+});
+
+describe('Explain this on a selection', () => {
+  it('shows the button for text selected in the conversation and sends the question on click', async () => {
+    const onSend = vi.fn(() => true);
+    render(<Pane onSend={onSend} />);
+    select(screen.getByText(/runner starts/).firstChild!, 4, 10);
+    await releaseMouse();
+
+    fireEvent.click(button()!);
+    expect(onSend).toHaveBeenCalledWith('Explain this: "runner"');
+    expect(button()).toBeNull();
+    expect(window.getSelection()!.isCollapsed).toBe(true);
+  });
+
+  it('keeps the selection when the button is pressed', async () => {
+    render(<Pane onSend={() => true} />);
+    select(screen.getByText(/runner starts/).firstChild!, 4, 10);
+    await releaseMouse();
+    expect(fireEvent.pointerDown(button()!)).toBe(false);
+  });
+
+  it('shows nothing for a selection outside the conversation', async () => {
+    render(<Pane onSend={() => true} />);
+    select(screen.getByRole('textbox', { name: 'Message' }).parentNode!, 1, 2);
+    await releaseMouse();
+    expect(button()).toBeNull();
+  });
+
+  it('sits above the selection, inside the pane', async () => {
+    render(<Pane onSend={() => true} />);
+    select(screen.getByText(/runner starts/).firstChild!, 4, 10);
+    await releaseMouse();
+    expect([button()!.style.left, button()!.style.top]).toEqual(['8px', '92px']);
+  });
+
+  it('hides on Esc, which then reaches nothing else', async () => {
+    render(<Pane onSend={() => true} />);
+    select(screen.getByText(/runner starts/).firstChild!, 4, 10);
+    await releaseMouse();
+    // Marked handled, so the same Esc does not also stop a running turn.
+    expect(fireEvent.keyDown(document, { key: 'Escape' })).toBe(false);
+    expect(button()).toBeNull();
+    expect(fireEvent.keyDown(document, { key: 'Escape' })).toBe(true);
+  });
+
+  it('follows its selection when the conversation scrolls', async () => {
+    render(<Pane onSend={() => true} />);
+    select(screen.getByText(/runner starts/).firstChild!, 4, 10);
+    await releaseMouse();
+    lineAt(200);
+    fireEvent.scroll(screen.getByRole('log'));
+    expect(button()!.style.top).toBe('192px');
+  });
+
+  it('shows after a selection made with Shift and the arrow keys', () => {
+    render(<Pane onSend={() => true} />);
+    select(screen.getByText(/runner starts/).firstChild!, 4, 10);
+    act(() => { fireEvent.keyUp(document, { key: 'ArrowRight', shiftKey: true }); });
+    expect(button()).not.toBeNull();
+  });
+
+  it('shows below the selection on touch once it settles, and goes when it collapses', () => {
+    vi.useFakeTimers();
+    pointer(true);
+    render(<Pane onSend={() => true} />);
+    select(screen.getByText(/runner starts/).firstChild!, 4, 10);
+    act(() => { document.dispatchEvent(new Event('selectionchange')); });
+    expect(button()).toBeNull();
+    act(() => { vi.advanceTimersByTime(TOUCH_SETTLE_MS); });
+    expect(button()!.style.top).toBe('128px');
+
+    window.getSelection()!.removeAllRanges();
+    act(() => { document.dispatchEvent(new Event('selectionchange')); vi.advanceTimersByTime(TOUCH_SETTLE_MS); });
+    expect(button()).toBeNull();
+  });
+
+  it('stays hidden while a dialog of the pane is open, and is placed once it closes', async () => {
+    const { rerender } = render(<Pane onSend={() => true} hidden />);
+    select(screen.getByText(/runner starts/).firstChild!, 4, 10);
+    await releaseMouse();
+    expect(button()).toBeNull();
+    rerender(<Pane onSend={() => true} hidden={false} />);
+    expect(button()!.style.top).toBe('92px');
+  });
+
+  it('keeps the button when the send is refused, so it can be tried again', async () => {
+    render(<Pane onSend={() => false} />);
+    select(screen.getByText(/runner starts/).firstChild!, 4, 10);
+    await releaseMouse();
+    fireEvent.click(button()!);
+    expect(button()).not.toBeNull();
+  });
+});

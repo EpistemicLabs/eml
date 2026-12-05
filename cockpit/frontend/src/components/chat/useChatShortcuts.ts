@@ -32,6 +32,11 @@ export function selectedText(selection: Pick<Selection, 'isCollapsed' | 'anchorN
   return text.trim() ? text : null;
 }
 
+/** The text selected in the pane's conversation, if any. */
+export function selectedLogText(root: RefObject<HTMLElement | null>): string | null {
+  return selectedText(window.getSelection(), root.current?.querySelector('[role="log"]') ?? null);
+}
+
 export function useChatShortcuts(
   root: RefObject<HTMLElement | null>,
   running: boolean,
@@ -72,7 +77,7 @@ export function useChatShortcuts(
     const onMouseUp = () => {
       // A tick later: a click that clears the selection has done so by then.
       setTimeout(() => {
-        const text = selectedText(window.getSelection(), root.current?.querySelector('[role="log"]') ?? null);
+        const text = selectedLogText(root);
         if (text) void copyTextToClipboard(text);
       }, 0);
     };

@@ -3,7 +3,7 @@
 // takes the press before the slide-over does. A running agent stops, the panel stays; the next
 // Esc closes the panel. The search in the chat closes before the panel too.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useRef, useState } from 'react';
 
 import { Sheet } from '@/shared/view/ui/Sheet';
@@ -11,6 +11,7 @@ import { Sheet } from '@/shared/view/ui/Sheet';
 import { ChatSearch } from './ChatSearch';
 import { Composer } from './Composer';
 import { EMPTY_CHAT } from './chat-state';
+import { ExplainSelection } from './ExplainSelection';
 import { useChatShortcuts } from './useChatShortcuts';
 
 afterEach(cleanup);
@@ -27,6 +28,8 @@ function Panel({ onStop, onClose, search = false }: { onStop: () => void; onClos
     <Sheet open={open} onClose={() => { onClose(); setOpen(false); }} labelledBy="panel-title">
       <h2 id="panel-title">Task</h2>
       <section ref={root}>
+        <div role="log"><p>The runner starts a step once its dependencies close.</p></div>
+        <ExplainSelection root={root} onSend={() => true} hidden={searching} />
         {searching && <ChatSearch items={[]} opened={new Set()} root={root} onReveal={() => {}} onUnpin={() => {}} onClose={() => setSearching(false)} />}
         <Composer
           sessionId="s-esc" running={running} status={null} chat={EMPTY_CHAT} session={null}
@@ -69,6 +72,31 @@ describe('Esc in a task panel chat', () => {
 
     fireEvent.keyDown(input(), { key: 'Escape' });
     expect([onStop.mock.calls.length, onClose.mock.calls.length]).toEqual([1, 1]);
+  });
+
+  it('takes the Explain button away first, then stops, then closes the panel', async () => {
+    const onStop = vi.fn(); const onClose = vi.fn();
+    const box = { left: 10, top: 100, right: 60, bottom: 120, width: 50, height: 20, x: 10, y: 100, toJSON: () => ({}) };
+    Range.prototype.getClientRects = () => [box] as unknown as DOMRectList;
+    render(<Panel onStop={onStop} onClose={onClose} />);
+    const range = document.createRange();
+    range.selectNodeContents(screen.getByText(/runner starts/));
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    await act(async () => { fireEvent.mouseUp(document); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(screen.getByRole('button', { name: /explain the selected text/i })).toBeTruthy();
+
+    // A selection in the conversation took the focus out of the input: the press lands on the page.
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('button', { name: /explain the selected text/i })).toBeNull();
+    expect([onStop.mock.calls.length, onClose.mock.calls.length]).toEqual([0, 0]);
+
+    fireEvent.keyDown(input(), { key: 'Escape' });
+    expect([onStop.mock.calls.length, onClose.mock.calls.length]).toEqual([1, 0]);
+
+    fireEvent.keyDown(input(), { key: 'Escape' });
+    expect([onStop.mock.calls.length, onClose.mock.calls.length]).toEqual([1, 1]);
+    window.getSelection()!.removeAllRanges();
   });
 
   it('closes the panel at once when nothing runs', () => {
