@@ -34,6 +34,7 @@ import { SplitDialog } from './SplitDialog';
 import { CreatedMarker, MessageActions, OfferCard, SortCard, SplitMarker, type SplitMark } from './SplitParts';
 import { SortDialog } from './SortDialog';
 import { ChatSearch } from './ChatSearch';
+import { ExplainSelection } from './ExplainSelection';
 import { replyRehypePlugins } from './reply-markdown';
 import { FileChips, openChatFile, resolvedRefs, useChatFiles } from '@/components/media/FileChips';
 import { FILE_REF_ATTR, rehypeFileRefs } from '@/components/media/inline-refs';
@@ -767,6 +768,7 @@ export function ChatPane({
         <PinOnSend pinRef={pinRef} unpinRef={unpinRef} />
         <FollowOnViewResize />
       </StickToBottom>
+      <ExplainSelection root={rootRef} onSend={(text) => onSend(text, [])} hidden={!!splitFrom || !!sortOpen || searching || serversOpen} />
       {compact && <div aria-hidden="true" className="glass-edge-bottom pointer-events-none absolute inset-x-0 bottom-0 z-(--z-chat-fade)" style={{ height: 'calc(var(--composer-offset) + var(--spacing) * 4)' }} />}
       <div
         ref={inputRef}
