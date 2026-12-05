@@ -126,11 +126,7 @@ function QuestionSign({ n, open }: { n: number; open: boolean }) {
 }
 
 function MarginIcons({ shown, onComment, onExplain }: { shown: boolean; onComment: () => void; onExplain: () => void }) {
-  const icon = cn(
-    'flex size-(--target-min) items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground',
-    'pointer-coarse:size-(--target-touch) pointer-coarse:bg-card pointer-coarse:shadow-raised',
-    FOCUS,
-  );
+  const icon = cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }), 'pointer-coarse:size-(--target-touch) pointer-coarse:bg-card pointer-coarse:shadow-raised');
   return (
     // In the margin, against the block's edge with no gap, so the pointer on its way there never leaves the block.
     // On a touch screen inside the block at its right, shown by a tap on the block. Hidden, they take no pointer:

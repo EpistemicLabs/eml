@@ -7,6 +7,8 @@ import { useState } from 'react';
 import { Streamdown } from 'streamdown';
 
 import { SIGN } from '@/components/task-board/InboxView';
+import { cn } from '@/lib/utils';
+import { buttonVariants } from '@/shared/view/ui';
 
 import { ReplyContext, ReplyMessageContext, replyComponents } from './ReplyBlocks';
 import { dispatchReply, useReplyDraft } from './reply-draft';
@@ -198,6 +200,14 @@ describe('the margin of a paragraph', () => {
     expect(screen.getAllByRole('button', { name: 'Comment on this paragraph' })).toHaveLength(3);
     fireEvent.click(screen.getAllByRole('button', { name: 'Explain this paragraph' })[0]);
     expect(explain).toHaveBeenCalledWith('The build is green.');
+  });
+
+  it('are the cockpit\'s small ghost icon buttons', () => {
+    setup();
+    for (const name of ['Comment on this paragraph', 'Explain this paragraph']) {
+      const classes = screen.getAllByRole('button', { name })[0].className.split(' ');
+      expect(classes).toEqual(expect.arrayContaining(cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' })).split(' ')));
+    }
   });
 
   it('shows on a touch screen when the paragraph is tapped', () => {
