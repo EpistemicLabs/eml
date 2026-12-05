@@ -34,6 +34,7 @@ import { KeepDialog } from './KeepDialog';
 import { DonePanel, NowBoard, TaskWindowList } from './NowBoard';
 import { RoutinesView } from './RoutinesView';
 import { SessionPanel } from './SessionPanel';
+import { TaskColumnSkeleton } from './TaskColumnSkeleton';
 import { TASKS_TABS, TasksFilters } from './TasksPageHeader';
 import { UnreadDot } from './parts';
 import { focusReply, TaskPanel, TASK_TITLE_ID } from './TaskPanel';
@@ -390,10 +391,15 @@ export function TaskBoard() {
     }, new Date(Date.now() + UNREAD_UNDO_MS).toISOString());
   }, [unreadSessions, say]);
 
+  // The first load: the task column's skeleton, which says so when it takes long. An error says what went wrong.
   if (!board) {
-    return (
+    return error ? (
       <div className="flex flex-1 items-center justify-center bg-background p-6 text-body text-muted-foreground">
-        {error ? <span>{(error as Error).message} <button type="button" className={BUTTON} onClick={() => void refetch()}>Try again</button></span> : 'Loading the tasks…'}
+        <span>{(error as Error).message} <button type="button" className={BUTTON} onClick={() => void refetch()}>Try again</button></span>
+      </div>
+    ) : (
+      <div className="flex min-h-0 flex-1 bg-card">
+        <div className="flex min-h-0 w-full flex-col lg:max-w-task-pane lg:border-r lg:border-border"><TaskColumnSkeleton onRetry={() => void refetch()} /></div>
       </div>
     );
   }
