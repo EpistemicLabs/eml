@@ -352,7 +352,7 @@ export async function handleAccountApi(req: http.IncomingMessage, res: http.Serv
       json(res, 202, { ok: true })
       return true
     }
-    // Requires the page's Origin, though it is a read (http.ts originRead).
+    // Only for the cockpit page, though it is a read (http.ts isOriginRead).
     if (action === 'referral' && method === 'GET') {
       json(res, 200, await readReferral())
       return true
