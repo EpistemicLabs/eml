@@ -30,7 +30,7 @@ export function splitByRefs(value: string, refs: string[]): Array<{ text: string
 
 /** A rehype plugin that wraps every occurrence of `refs` in a clickable span; links and code blocks stay as they are. */
 export function rehypeFileRefs(refs: string[]) {
-  return () => (tree: HastNode) => {
+  const attacher = () => (tree: HastNode) => {
     if (refs.length === 0) return;
     const visit = (node: HastNode) => {
       if (!node.children) return;
@@ -47,4 +47,8 @@ export function rehypeFileRefs(refs: string[]) {
     };
     visit(tree);
   };
+  // Streamdown reuses one processor for every render whose plugins have the same function names, so the step's
+  // name must carry its input: otherwise a message would be marked with another message's file references.
+  Object.defineProperty(attacher, 'name', { value: `rehypeFileRefs ${JSON.stringify(refs)}` });
+  return attacher;
 }
