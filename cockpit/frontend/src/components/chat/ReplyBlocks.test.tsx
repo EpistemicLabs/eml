@@ -262,6 +262,15 @@ describe('the comment box', () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it('names its passage on one line, cut short with the whole passage in its title', () => {
+    const sessionId = setup();
+    const quote = 'The build is green.';
+    act(() => dispatchReply(sessionId, { type: 'startEdit', at: { messageId: 'm1', block: 0, offset: 0, quote, question: null } }));
+    const line = screen.getByText(`On “${quote}”`);
+    expect(line.getAttribute('title')).toBe(quote);
+    expect(line.className.split(' ')).toEqual(expect.arrayContaining(['block', 'min-w-0', 'truncate']));
+  });
+
   it('refuses an empty comment', () => {
     setup();
     fireEvent.click(within(question(1)).getByRole('button', { name: 'Comment' }));

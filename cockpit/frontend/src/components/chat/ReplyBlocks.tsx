@@ -266,7 +266,7 @@ export function CommentEditor({ sessionId, quote, text, onDone }: {
   };
   return (
     <span className="mt-1.5 flex flex-col gap-1.5">
-      <span className="truncate text-ui text-muted-foreground">On “{quote}”</span>
+      <span title={quote} className="block min-w-0 truncate text-ui text-muted-foreground">On “{quote}”</span>
       <label htmlFor={id} className="sr-only">Your comment</label>
       <textarea
         id={id}
