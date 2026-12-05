@@ -1,2 +1,2 @@
-# Code owners are asked for review automatically. The UI/UX principles change only with both owners' agreement.
-/docs/uiux/ @dominiktilman @lasselung
+# Code owners are asked for review automatically when a pull request is ready.
+/docs/uiux/ @lasselung
