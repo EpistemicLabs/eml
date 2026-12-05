@@ -24,6 +24,10 @@ describe('stateIconOf', () => {
   it('tells a stopped or stuck task from one that waits for you', () => {
     expect(stateIconOf(task({ turn: 'agent_working', group: 'stale' }))).toBe('stopped');
     expect(stateIconOf(task({ turn: 'needs_you', group: 'nobody' }))).toBe('stopped');
+    // A run that failed: the board's needs_you, but stopped.
+    expect(stateIconOf(task({ turn: 'needs_you', group: 'failed' }))).toBe('stopped');
+    expect(stateIconOf(task({ turn: 'needs_you', waitingOn: { who: 'lara', kind: 'stopped' } }))).toBe('stopped');
+    expect(stateIconOf(task({ status: 'resolved', group: 'failed' }))).toBe('done');
   });
 });
 

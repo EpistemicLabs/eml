@@ -11,6 +11,8 @@ export type StateIconKind = 'you' | 'stopped' | 'working' | 'quiet' | 'planned' 
 export function stateIconOf(task: TaskLike): StateIconKind {
   if (task.status === 'resolved') return 'done';
   if (!OPEN_STATUSES.has(task.status)) return 'dropped';
+  // Its agent's run stopped: the board calls that the viewer's move (needs_you), the column shows it red.
+  if (stoppedRun(task)) return 'stopped';
   const { hue } = taskState(task);
   if (hue === 'you') return 'you';
   if (hue === 'stopped') return 'stopped';
@@ -18,6 +20,10 @@ export function stateIconOf(task: TaskLike): StateIconKind {
   if (task.status === 'planned') return 'planned';
   return 'quiet';
 }
+
+/** The task's agent stopped (its run failed): what the Inbox calls "Stopped". */
+export const stoppedRun = (task: Pick<TaskLike, 'status' | 'group' | 'waitingOn'>): boolean =>
+  OPEN_STATUSES.has(task.status) && (task.group === 'failed' || task.waitingOn?.kind === 'stopped');
 
 const COLOUR: Record<StateIconKind, string> = {
   you: 'text-status-you',
