@@ -44,6 +44,12 @@ function writeViaExecCommand(text: string): boolean {
     pointerEvents: 'none',
   } satisfies Partial<CSSStyleDeclaration>);
 
+  // The textarea takes the page's selection and focus to copy; both go back after, so what was selected stays
+  // selected (a copy on selecting must leave the selection to act on).
+  const selection = document.getSelection();
+  const ranges = selection ? Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index).cloneRange()) : [];
+  const focused = document.activeElement;
+
   document.body.appendChild(scratch);
   try {
     scratch.focus();
@@ -53,5 +59,10 @@ function writeViaExecCommand(text: string): boolean {
     return false;
   } finally {
     scratch.remove();
+    if (focused instanceof HTMLElement && focused !== document.body) focused.focus({ preventScroll: true });
+    if (selection && ranges.length > 0) {
+      selection.removeAllRanges();
+      ranges.forEach((range) => selection.addRange(range));
+    }
   }
 }
