@@ -16,7 +16,7 @@ vi.mock('@/stores/useTurnStateStore', async (importOriginal) => ({
 }));
 vi.mock('@/lib/queries', () => ({ useEngram: () => ({ data: undefined }) }));
 
-import { resetTaskBoardPage, setDonePanel } from '@/stores/useTaskBoardPageStore';
+import { resetTaskBoardPage, setDonePanel, setFold } from '@/stores/useTaskBoardPageStore';
 import { resetInboxSeen } from '@/stores/useInboxSeenStore';
 import { setTaskView } from '@/stores/useTaskViewStore';
 import { DEFAULT_TASK_FILTER, setTaskFilter } from '@/stores/useTaskFilterStore';
@@ -570,8 +570,7 @@ describe('Working now', () => {
     const list = await screen.findByRole('navigation', { name: 'Inbox list' });
     const column = within(list).getByRole('complementary', { name: 'Running' });
     expect(within(column).getByText('Kit v4 rollout')).toBeTruthy();
-    expect(within(column).getByText('Rolling out to the second shop')).toBeTruthy();
-    expect(within(column).getByText('4 min')).toBeTruthy();
+    expect(within(column).getByText('Kit v4 rollout').closest('button')!.textContent).not.toContain('Rolling out to the second shop');
     expect(within(column).getByText('Kit v4 rollout').closest('button')!.title).toMatch(/worker$/);
     expect(within(column).queryByText('Weekly report')).toBeNull();
     fireEvent.click(within(column).getByText('Kit v4 rollout'));
@@ -580,23 +579,21 @@ describe('Working now', () => {
     expect(within(column).getByText('Kit v4 rollout').closest('button')!.getAttribute('aria-current')).toBe('true');
   });
 
-  it('sits under the Unread answers, hides to its count, and stays hidden after leaving the Inbox', async () => {
+  it('sits under the Unread answers and is always in view, also for a page that hid it before', async () => {
     live.sessions = [
       { id: 'w1', spaceId: 'main', summary: 'w1', state: 'running', turnState: 'working', turnSince: iso(4), worker: true, taskId: 'running' },
       { id: 'u1', spaceId: 'main', __projectId: 'bp-acme', state: 'ended', summary: 'Session u1', createdAt: iso(90), lastActivity: iso(5), attention: { kind: 'done', reason: 'Answer of u1', at: iso(5) }, readAt: null, resultAt: null },
     ];
     withRunning();
     setTaskView('inbox');
-    const { unmount } = mount();
+    setFold('working', false);
+    setFold('next', false);
+    mount();
     const box = await screen.findByRole('complementary', { name: 'Running' });
     expect(screen.getByRole('button', { name: /Unread answers/ }).compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    fireEvent.click(within(box).getByRole('button', { name: 'Hide running' }));
-    expect(within(box).queryByText('Kit v4 rollout')).toBeNull();
+    expect(within(box).getByText('Kit v4 rollout')).toBeTruthy();
     expect(within(box).getByText('1')).toBeTruthy();
-    unmount();
-    mount();
-    const again = await screen.findByRole('complementary', { name: 'Running' });
-    expect(within(again).getByRole('button', { name: 'Show running' }).getAttribute('aria-expanded')).toBe('false');
+    expect(within(box).queryByRole('button', { name: /^(Hide|Show) running$/ })).toBeNull();
   });
 
   it('says so when no agent is working, and keeps the next runs in their own fold', async () => {

@@ -3,10 +3,10 @@
 // questions, results to review, steps that are theirs to take ("Your move"), agents that stopped and stalled steps —
 // one row per item, newest first, no day headings. A row (decision inbox-row-layout, option P): a small sign of the kind,
 // the task's name on up to two lines, the time in a column on the right, then one faint line with what is needed.
-// Whether an item was ever open is still kept (useInboxSeenStore, data-new on the row) but shows nothing for now. Unread answers fold at the end of the list, Running is pinned
-// under it. A row has no buttons: it opens its task next to the list, whose panel has them. An item clears itself
-// when its session is answered, the result reviewed, the step marked done or the task closed. On a phone the
-// column fills the width.
+// Whether an item was ever open is still kept (useInboxSeenStore, data-new on the row) but shows nothing for now.
+// Under the list, out of its scroll: Unread answers (folded), then Running and Next runs, one line per row. A row has
+// no buttons: it opens its task next to the list, whose panel has them. An item clears itself when its session is
+// answered, the result reviewed, the step marked done or the task closed. On a phone the column fills the width.
 import type { AllSession } from '@/components/sidebar/allSessions';
 import { askKey, type Board, type BoardTask, type InboxItem } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
@@ -25,23 +25,23 @@ export interface UnreadProps {
   onMarkAllRead: () => void;
 }
 
-/** Running's rows and what the page does with them. */
+/** Running's rows and what the page does with them. Running is always in view: open and onToggle are no longer read. */
 export interface RunningProps {
   rows: WorkingRow[];
-  open: boolean;
+  open?: boolean;
   /** The row that is open next to the list. */
   current: string | null;
-  onToggle: () => void;
+  onToggle?: () => void;
   onOpen: (row: WorkingRow) => void;
 }
 
-/** Next runs' tasks and what the page does with them. */
+/** Next runs' tasks and what the page does with them. Next runs is always in view: open and onToggle are no longer read. */
 export interface NextRunsProps {
   tasks: BoardTask[];
-  open: boolean;
+  open?: boolean;
   /** The task that is open next to the list. */
   current: string | null;
-  onToggle: () => void;
+  onToggle?: () => void;
   onOpen: (task: BoardTask) => void;
 }
 
@@ -65,7 +65,7 @@ export const seenKey = (item: InboxItem) => `${item.space}/${askKey(item)}@${ite
 /** A row's key: two waits of one task without a time share the item's key. */
 export const rowKey = (item: InboxItem) => `${item.key}:${item.waitId ?? ''}`;
 
-export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTaskId, openAsk, openSessionId, seen, unread, running, next, onOpen }: {
+export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTaskId, openAsk, openSessionId, seen, unread, running, next, onAllSchedules, onOpen }: {
   board: Board;
   /** The items of the picked space, newest first (inboxRows). */
   rows: InboxItem[];
@@ -83,6 +83,8 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
   unread: UnreadProps;
   running: RunningProps;
   next: NextRunsProps;
+  /** Opens every schedule (Tasks › Routines) from Next runs' band; without it the band has no link. */
+  onAllSchedules?: () => void;
   onOpen: (item: InboxItem) => void;
 }) {
   return (
@@ -108,7 +110,7 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
       </div>
       <UnreadFold {...unread} now={now} openSessionId={openSessionId} />
       <Running {...running} now={now} />
-      <NextRuns {...next} now={now} />
+      <NextRuns {...next} now={now} onAllSchedules={onAllSchedules} />
     </nav>
   );
 }
