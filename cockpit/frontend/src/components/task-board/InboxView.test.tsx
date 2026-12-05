@@ -7,7 +7,8 @@ import type { Board, BoardTask, InboxItem } from '@/lib/task-board';
 import { setTimeZoneForTest } from '@/lib/time-zone';
 import { resetTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 
-import { askLine, firstOpenable, InboxView, inboxRows, isCurrent, kindOf, needOf, type NextRunsProps, type RunningProps, seenKey, type UnreadProps } from './InboxView';
+import { askLine, kindOf, needOf } from './InboxRow';
+import { firstOpenable, InboxView, inboxRows, isCurrent, type NextRunsProps, type RunningProps, seenKey, type UnreadProps } from './InboxView';
 
 const NOW = Date.parse('2026-11-19T10:35:00Z'); // Thu 19 Nov 2026, 10:35 UTC
 const at = (day: number, hour: number, minute = 0) => new Date(Date.UTC(2026, 10, day, hour, minute)).toISOString();

@@ -41,8 +41,6 @@ export interface NextRunsProps {
   onOpen: (task: BoardTask) => void;
 }
 
-export { askLine, kindOf, type KindTone, needOf } from './InboxRow';
-
 /** The items of one space, or of all (null), in the host's order (newest first). */
 export const inboxRows = (inbox: InboxItem[], spaceId: string | null): InboxItem[] =>
   spaceId ? inbox.filter((i) => i.space === spaceId) : inbox;
