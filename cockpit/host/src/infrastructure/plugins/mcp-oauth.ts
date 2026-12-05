@@ -29,16 +29,16 @@ const tokenSchema = z.object({ access_token: z.string().min(1), refresh_token: z
 
 /**
  * The cockpit's OAuth Client ID Metadata Document (MCP authorization; draft-ietf-oauth-client-id-metadata-document),
- * published at CLIENT_METADATA_URL (the repository's GitHub Pages, branch gh-pages, oauth/client.json). A sign-in
+ * published at CLIENT_METADATA_URL (the website on hel1; the file is site/www/oauth/client.json in eml-ops). A sign-in
  * service without dynamic registration fetches it by its address, which is then the cockpit's client_id. It names
  * no secret: the app and the loopback callbacks of the production (4317) and the dev (4318) cockpit. A change here
  * is published there too, or sign-ins through it fail.
  */
-export const CLIENT_METADATA_URL = 'https://epistemiclabs.github.io/eml/oauth/client.json'
+export const CLIENT_METADATA_URL = 'https://eml-cockpit.com/oauth/client.json'
 export const CLIENT_METADATA = {
   client_id: CLIENT_METADATA_URL,
   client_name: 'EML Cockpit',
-  client_uri: 'https://github.com/EpistemicLabs/eml',
+  client_uri: 'https://eml-cockpit.com',
   redirect_uris: [4317, 4318].map((port) => `http://127.0.0.1:${port}/api/plugins/oauth/callback`),
   grant_types: ['authorization_code', 'refresh_token'],
   response_types: ['code'],

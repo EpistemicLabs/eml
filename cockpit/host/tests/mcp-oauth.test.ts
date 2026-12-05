@@ -109,7 +109,9 @@ describe('McpOAuth', () => {
   })
 
   it('the published client document names itself and the cockpit\'s callbacks', () => {
+    expect(CLIENT_METADATA_URL).toBe('https://eml-cockpit.com/oauth/client.json')
     expect(CLIENT_METADATA.client_id).toBe(CLIENT_METADATA_URL)
+    expect(CLIENT_METADATA.client_uri).toBe('https://eml-cockpit.com')
     expect(CLIENT_METADATA.redirect_uris).toEqual(['http://127.0.0.1:4317/api/plugins/oauth/callback', 'http://127.0.0.1:4318/api/plugins/oauth/callback'])
     expect(CLIENT_METADATA.token_endpoint_auth_method).toBe('none')
   })
