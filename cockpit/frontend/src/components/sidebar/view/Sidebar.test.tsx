@@ -100,6 +100,12 @@ describe('the sidebar', () => {
     expect(within(panel()).getByLabelText('4 waiting for you')).toBeTruthy();
   });
 
+  it('draws no line above Settings', () => {
+    mount();
+    const foot = within(panel()).getByTitle(/^Settings/).parentElement;
+    expect(foot?.className).not.toMatch(/border-t/);
+  });
+
   it('opens the pages: Inbox and Tasks are the task board, Missions its own view', () => {
     mount();
     fireEvent.click(within(panel()).getByRole('button', { name: /^Inbox/ }));

@@ -17,7 +17,7 @@ export function relWord(rel: 'sub' | 'spun' | null | undefined): string {
   return rel === 'spun' ? 'spun off' : rel === 'sub' ? 'sub-task' : '';
 }
 
-export function TaskNodeContent({ state, title, muted = false, aside, below, icon }: {
+export function TaskNodeContent({ state, title, muted = false, aside, icon }: {
   state: NodeState;
   /** Drawn instead of the state dot (the task column's state icon). */
   icon?: ReactNode;
@@ -26,21 +26,14 @@ export function TaskNodeContent({ state, title, muted = false, aside, below, ico
   muted?: boolean;
   /** A short caption at the end of the row: the pane it is open in, or how it relates. */
   aside?: ReactNode;
-  /** A line under the title: a step's latest result in a Related block. */
-  below?: ReactNode;
 }) {
   const name = <span className={cn('min-w-0 flex-1 truncate font-medium', muted ? 'text-muted-foreground' : 'text-foreground')}>{title}</span>;
   const end = aside && <span className="flex-shrink-0 truncate text-caption font-normal text-muted-foreground">{aside}</span>;
-  // Two lines: the dot stays on the first, where the tree's connector ends.
-  const tall = Boolean(below);
   return (
-    <span className={cn('flex min-w-0 flex-1 gap-2', tall ? 'items-start py-1' : 'items-center')}>
-      <span className={cn('flex shrink-0', tall && 'h-lh items-center')}>{icon ?? <Dot hue={state.hue} hollow={state.hollow} />}</span>
-      {below
-        // The caption stays beside the title and the line below has the whole width.
-        ? <span className="flex min-w-0 flex-1 flex-col gap-1"><span className="flex min-w-0 items-center gap-2">{name}{end}</span>{below}</span>
-        : name}
-      {!below && end}
+    <span className="flex min-w-0 flex-1 items-center gap-2">
+      <span className="flex shrink-0">{icon ?? <Dot hue={state.hue} hollow={state.hollow} />}</span>
+      {name}
+      {end}
     </span>
   );
 }

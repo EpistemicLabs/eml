@@ -1,12 +1,11 @@
 // The task tree of an opened task (decision 3eace208, item 5 as amended 4 Dec): the whole tree it is in, from the root,
 // every level, drawn like the tasks card's (solid line = sub-task, dashed = spun off). Each row is its state icon,
-// title and state word (Lasse 2026-12-04: the icons alone don't tell Scheduled, Parked and Nobody on it apart), an
-// open sub-task's latest result under it; the open task is marked, every other row opens that task here.
+// title and state word, on one line; the open task is marked, every other row opens that task here.
 // Done branches stay hidden until Show done. A task alone (no parent, no origin, no sub-tasks) has no tree: it would
 // only repeat the title.
 import { useMemo, useRef, useState, type ReactElement } from 'react';
 
-import { type Board, type BoardTask, newOpId, TASK_NAME_MAX, when } from '@/lib/task-board';
+import { type Board, type BoardTask, newOpId, TASK_NAME_MAX } from '@/lib/task-board';
 import { escapes } from '@/lib/escapes';
 import { cn } from '@/lib/utils';
 import { FIELD, LABEL, LINK, MINI, Tree, TreeItem } from '@/shared/view/ui';
@@ -15,14 +14,12 @@ import { lineOf, relWord, TaskNodeContent } from '@/components/task-tree/TaskNod
 import { isDoneBranch, relatedOf, type RelatedNode, type RelatedTask } from '@/components/task-tree/related';
 
 /** A row's name is read out on every arrow key. */
-const shortened = (text: string): string => (text.length > 120 ? `${text.slice(0, 119)}…` : text);
 
 export const RELATED_LABEL_ID = 'task-related-label';
 
-export function TaskRelated({ task, board, now = Date.now(), onOpen, onAddStep }: {
+export function TaskRelated({ task, board, onOpen, onAddStep }: {
   task: BoardTask;
   board: Pick<Board, 'tasks' | 'lineage'> & { closed?: Board['closed'] };
-  now?: number;
   onOpen: (item: RelatedTask) => void;
   /** Adds a step of the task; true once it is there. The task column leaves it out. */
   onAddStep?: (title: string, opId: string) => Promise<boolean>;
@@ -41,21 +38,16 @@ export function TaskRelated({ task, board, now = Date.now(), onOpen, onAddStep }
   const row = (n: RelatedNode, top: boolean): ReactElement => {
     const here = n.id === task.id;
     const children = n.children.filter((c) => showDone || !isDoneBranch(c, task.id)).map((c) => row(c, false));
-    // An open step's latest result; a closed one's is a click away.
-    const latest = !top && n.open && n.rel === 'sub' ? n.task?.latest : undefined;
-    const at = latest && when(latest.at, now);
-    const result = latest && `${at} · ${latest.text}`;
     return (
       <TreeItem
         key={n.id}
         line={top ? undefined : lineOf(n.rel)}
-        label={[here ? `This task, ${n.title}` : n.title, n.state.label, top ? '' : relWord(n.rel), result && shortened(result)].filter(Boolean).join(', ')}
+        label={[here ? `This task, ${n.title}` : n.title, n.state.label, top ? '' : relWord(n.rel)].filter(Boolean).join(', ')}
         selected={here}
         onSelect={here ? undefined : () => onOpen(n)}
         expanded={children.length > 0 ? true : undefined}
         foldable={false}
-        content={<TaskNodeContent state={n.state} title={n.title} muted={!n.open} icon={<StateIcon kind={n.icon} />} aside={n.state.label}
-          below={result && <span title={latest.text} className="block truncate text-ui font-normal text-muted-foreground"><span className="tabular-nums">{at}</span> · {latest.text}</span>} />}
+        content={<TaskNodeContent state={n.state} title={n.title} muted={!n.open} icon={<StateIcon kind={n.icon} />} aside={n.state.label} />}
       >
         {children}
       </TreeItem>
