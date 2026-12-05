@@ -54,8 +54,11 @@ function tokens(selector: RegExp): Map<string, string> {
 const THEME = tokens(/^@theme \{/);
 const LIGHT = new Map([...THEME, ...tokens(/^:root \{/)]);
 const DARK = tokens(/^html\.dark \{/);
-/** The new interface (components/v2): light only, its tokens over the light palette. */
-const UI_V2 = new Map([...LIGHT, ...tokens(/^html\.ui-v2 \{/)]);
+/** The new interface: its tokens over the light palette, and in dark its dark block over both and html.dark. */
+const UI_V2_OWN = tokens(/^html\.ui-v2 \{/);
+const UI_V2_DARK_OWN = tokens(/^html\.ui-v2\.dark \{/);
+const UI_V2 = new Map([...LIGHT, ...UI_V2_OWN]);
+const UI_V2_DARK = new Map([...LIGHT, ...DARK, ...UI_V2_OWN, ...UI_V2_DARK_OWN]);
 
 // ---- WCAG contrast, the same formula as review-ui-ux/scripts/contrast.py ----
 type Rgb = [number, number, number];
@@ -82,7 +85,7 @@ function palette(dark: boolean) {
   return get;
 }
 
-const HUES = ['you', 'stopped', 'review', 'agent', 'scheduled', 'waiting', 'done'];
+const HUES = ['you', 'stopped', 'warn', 'review', 'agent', 'scheduled', 'waiting', 'done'];
 const INK_MIX = Number.parseFloat(LIGHT.get('--mix-ink') ?? 'NaN') / 100;
 
 describe('tokens v2 contrast', () => {
@@ -130,60 +133,92 @@ describe('tokens v2 contrast', () => {
 });
 
 describe('new interface tokens (html.ui-v2)', () => {
-  const c = (name: string): Rgb => {
-    const v = UI_V2.get(name);
-    if (!v || !v.startsWith('#')) throw new Error(`${name} has no hex value (${v})`);
-    return hex(v);
-  };
-  const inkMix = Number.parseFloat(UI_V2.get('--mix-ink') ?? 'NaN') / 100;
-
-  it('keeps the agreed accents: orange #e8590c and red #d92d20', () => {
-    expect(UI_V2.get('--color-status-you')).toBe('#e8590c');
+  it('keeps the agreed accents: green #1f5c43 / #3f9a72, red #d92d20 / #ff6961, warning orange #e8590c / #ffb340', () => {
+    expect(UI_V2.get('--color-status-you')).toBe('#1f5c43');
     expect(UI_V2.get('--color-status-stopped')).toBe('#d92d20');
+    expect(UI_V2.get('--color-status-warn')).toBe('#e8590c');
+    expect(UI_V2_DARK.get('--color-status-you')).toBe('#3f9a72');
+    expect(UI_V2_DARK.get('--color-status-stopped')).toBe('#ff6961');
+    expect(UI_V2_DARK.get('--color-status-warn')).toBe('#ffb340');
   });
 
-  it('keeps text at 4.5:1 on every surface, and the inks on their tints', () => {
-    const failures: string[] = [];
-    const check = (label: string, fg: Rgb, bg: Rgb, min = 4.5) => {
-      const r = ratio(fg, bg);
-      if (r < min) failures.push(`${label} ${r.toFixed(2)}:1`);
+  it('gives every colour and mix step of html.ui-v2 a dark value', () => {
+    const needDark = [...UI_V2_OWN.keys()].filter((n) => /^--(color-|mix-)/.test(n) && !(UI_V2_OWN.get(n) ?? '').includes('var('));
+    expect(needDark.filter((n) => !UI_V2_DARK_OWN.has(n))).toEqual([]);
+  });
+
+  for (const dark of [false, true]) {
+    const scope = dark ? UI_V2_DARK : UI_V2;
+    const theme = dark ? 'dark' : 'light';
+    const c = (name: string): Rgb => {
+      const v = scope.get(name);
+      if (!v || !v.startsWith('#')) throw new Error(`${name} has no hex value (${v})`);
+      return hex(v);
     };
-    const surfaces = ['--color-background', '--color-card', '--color-muted'];
-    for (const s of surfaces) {
-      check(`foreground on ${s}`, c('--color-foreground'), c(s));
-      check(`muted-foreground on ${s}`, c('--color-muted-foreground'), c(s));
-      check(`border-strong on ${s}`, c('--color-border-strong'), c(s), 3);
-    }
-    // The faint grey (section labels, space tags, search) sits on the sidebar, the page and white.
-    for (const s of ['--color-background', '--color-card', '--color-v2-sidebar']) check(`v2-faint on ${s}`, c('--color-v2-faint'), c(s));
-    // The sidebar's rows: text and muted text on its ground and on a hovered row.
-    for (const s of ['--color-v2-sidebar', '--color-v2-sidebar-hover']) {
-      check(`foreground on ${s}`, c('--color-foreground'), c(s));
-      check(`muted-foreground on ${s}`, c('--color-muted-foreground'), c(s));
-    }
-    check('background on foreground (primary)', c('--color-background'), c('--color-foreground'));
-    // An Inbox row: its title, kind word and faint time and line on a hovered (muted at 40% over white) and the open
-    // row (60%).
-    for (const step of [0.4, 0.6]) {
-      const ground = mix(c('--color-muted'), c('--color-card'), step);
-      check(`foreground on muted/${step * 100}`, c('--color-foreground'), ground);
-      check(`muted-foreground on muted/${step * 100}`, c('--color-muted-foreground'), ground);
-      check(`v2-faint on muted/${step * 100}`, c('--color-v2-faint'), ground);
-    }
-    for (const h of [...HUES.map((n) => `--color-status-${n}`), '--color-mark']) {
-      const ink = mix(c(h), c('--color-foreground'), inkMix);
-      for (const step of MIX_STEPS) {
-        if (Number(step) > 20) continue;
-        check(`${h} ink on ${step}% tint`, ink, mix(c(h), c('--color-card'), Number(step) / 100));
-      }
-      for (const s of surfaces) check(`${h} ink on ${s}`, ink, c(s));
-    }
-    expect(failures).toEqual([]);
-  });
+    const inkMix = Number.parseFloat(scope.get('--mix-ink') ?? 'NaN') / 100;
+    const tintMix = Number.parseFloat(scope.get('--mix-tint') ?? 'NaN') / 100;
 
-  it('declares no dark values: the new interface is light only', () => {
-    expect(CSS).not.toMatch(/html\.dark\.ui-v2|html\.ui-v2\.dark/);
-  });
+    it(`keeps text at 4.5:1 on every surface, and the inks on their tints (${theme})`, () => {
+      const failures: string[] = [];
+      const check = (label: string, fg: Rgb, bg: Rgb, min = 4.5) => {
+        const r = ratio(fg, bg);
+        if (r < min) failures.push(`${label} ${r.toFixed(2)}:1`);
+      };
+      const surfaces = ['--color-background', '--color-card', '--color-muted'];
+      for (const s of surfaces) {
+        check(`foreground on ${s}`, c('--color-foreground'), c(s));
+        check(`muted-foreground on ${s}`, c('--color-muted-foreground'), c(s));
+        check(`border-strong on ${s}`, c('--color-border-strong'), c(s), 3);
+      }
+      // The faint grey (section labels, space tags, search, a run row's place and time) sits on the sidebar, the
+      // page, white and a band.
+      for (const s of ['--color-background', '--color-card', '--color-v2-sidebar', '--color-v2-band']) check(`v2-faint on ${s}`, c('--color-v2-faint'), c(s));
+      // The sidebar's rows and a band's header: text and muted text on their grounds.
+      for (const s of ['--color-v2-sidebar', '--color-v2-sidebar-hover', '--color-v2-band']) {
+        check(`foreground on ${s}`, c('--color-foreground'), c(s));
+        check(`muted-foreground on ${s}`, c('--color-muted-foreground'), c(s));
+      }
+      check('background on foreground (primary)', c('--color-background'), c('--color-foreground'));
+      // An Inbox row: its title, kind word and faint time and line on a hovered (muted at 40% over white) and the open
+      // row (60%).
+      for (const step of [0.4, 0.6]) {
+        const ground = mix(c('--color-muted'), c('--color-card'), step);
+        check(`foreground on muted/${step * 100}`, c('--color-foreground'), ground);
+        check(`muted-foreground on muted/${step * 100}`, c('--color-muted-foreground'), ground);
+        check(`v2-faint on muted/${step * 100}`, c('--color-v2-faint'), ground);
+      }
+      // The solid tints (--color-v2-you-tint, --color-v2-stopped-tint) under an activity box and a sign: its text,
+      // muted and faint text and its own ink.
+      for (const h of ['you', 'stopped']) {
+        const tint = mix(c(`--color-status-${h}`), c('--color-card'), tintMix);
+        check(`foreground on ${h} tint`, c('--color-foreground'), tint);
+        check(`muted-foreground on ${h} tint`, c('--color-muted-foreground'), tint);
+        check(`v2-faint on ${h} tint`, c('--color-v2-faint'), tint);
+        check(`${h} ink on ${h} tint`, mix(c(`--color-status-${h}`), c('--color-foreground'), inkMix), tint);
+      }
+      for (const h of [...HUES.map((n) => `--color-status-${n}`), '--color-mark']) {
+        const ink = mix(c(h), c('--color-foreground'), inkMix);
+        for (const step of MIX_STEPS) {
+          if (Number(step) > 20) continue;
+          check(`${h} ink on ${step}% tint`, ink, mix(c(h), c('--color-card'), Number(step) / 100));
+        }
+        for (const s of surfaces) check(`${h} ink on ${s}`, ink, c(s));
+      }
+      expect(failures).toEqual([]);
+    });
+
+    it(`draws the state icons and the agent's dot at 3:1 (${theme})`, () => {
+      const failures: string[] = [];
+      // A warning's icon is drawn in its ink (--color-warn-ink), checked with the inks above.
+      for (const icon of ['--color-status-you', '--color-status-stopped', '--color-v2-faint', '--color-foreground']) {
+        for (const s of ['--color-card', '--color-background', '--color-v2-band', '--color-muted']) {
+          const r = ratio(c(icon), c(s));
+          if (r < 3) failures.push(`${icon} on ${s} ${r.toFixed(2)}:1`);
+        }
+      }
+      expect(failures).toEqual([]);
+    });
+  }
 });
 
 describe('tokens v2 dark mode', () => {
@@ -209,7 +244,7 @@ function count(re: RegExp, text: string) {
 
 /** Lines of index.css outside the token blocks and the two glass utilities that hold a literal. */
 function cssLiterals(): number {
-  const allowed = [/^@theme \{/m, /^:root \{/gm, /^html\.dark \{/gm, /^html\.ui-v2 \{/gm, /^@utility glass \{/m, /^@utility glass-thick \{/m];
+  const allowed = [/^@theme \{/m, /^:root \{/gm, /^html\.dark \{/gm, /^html\.ui-v2 \{/gm, /^html\.ui-v2\.dark \{/gm, /^@utility glass \{/m, /^@utility glass-thick \{/m];
   let rest = CSS.replace(/\/\*[\s\S]*?\*\//g, '');
   for (const re of allowed) {
     for (const m of [...rest.matchAll(new RegExp(re.source, 'gm'))].reverse()) {

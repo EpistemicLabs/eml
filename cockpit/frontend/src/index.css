@@ -2,7 +2,7 @@
 @source "../node_modules/streamdown/dist/*.js";
 
 /* Tokens v2: monochrome glass, Schibsted Grotesk; code in the monospace. Colour only for meaning:
-   amber is "needs you", red is "stopped". Light in @theme and :root, dark under html.dark.
+   jungle green is "waits for you", red is "stopped", orange a warning. Light in @theme and :root, dark under html.dark.
    ThemeContext sets the class from the user's choice (System / Light / Dark); the dark variant is
    class-based so dark: styles resolve under <html class="dark">. */
 @custom-variant dark (&:where(.dark, .dark *));
@@ -58,9 +58,11 @@
   /* Code, paths and terminal output keep the monospace; everything else is the UI font. */
   --font-code: var(--font-mono);
 
-  /* Status hues. Text in a hue always uses its -ink token, never the hue itself. */
-  --color-status-you: #b35200;
+  /* Status hues. Text in a hue always uses its -ink token, never the hue itself. "you" (waits for you) is jungle
+     green; "warn" (a warning: runs with your rights, needs a sign-in, paused by the cockpit) keeps the orange. */
+  --color-status-you: #1f5c43;
   --color-status-stopped: #c4281c;
+  --color-status-warn: #b35200;
   --color-status-review: #2c2c2e;
   --color-status-agent: #48484a;
   --color-status-scheduled: #6e6e73;
@@ -71,6 +73,7 @@
   --color-person-2: #8a5a2b;
   --color-you-ink: color-mix(in srgb, var(--color-status-you) var(--mix-ink), var(--color-foreground));
   --color-stopped-ink: color-mix(in srgb, var(--color-status-stopped) var(--mix-ink), var(--color-foreground));
+  --color-warn-ink: color-mix(in srgb, var(--color-status-warn) var(--mix-ink), var(--color-foreground));
   --color-review-ink: color-mix(in srgb, var(--color-status-review) var(--mix-ink), var(--color-foreground));
   --color-agent-ink: color-mix(in srgb, var(--color-status-agent) var(--mix-ink), var(--color-foreground));
   --color-scheduled-ink: color-mix(in srgb, var(--color-status-scheduled) var(--mix-ink), var(--color-foreground));
@@ -198,6 +201,8 @@ html.dark {
   /* A toast that offers Undo stays long enough to reach for it. */
   --duration-toast-undo: 8000ms;
   --duration-feedback: 1500ms;
+  /* A first load that takes longer than this says so and offers to try again (the task column's skeleton). */
+  --duration-loading-slow: 10000ms;
   --pulse-iterations: 3;
   /* Layers sit around the app's own: chrome bars at 40, dialogs and drawers at 50. */
   --z-raised: 1;
@@ -442,8 +447,9 @@ html.dark {
   --color-border: #38383a;
   --color-border-strong: #757579;
   --color-ring: #f5f5f7;
-  --color-status-you: #ffb340;
+  --color-status-you: #3f9a72;
   --color-status-stopped: #ff6961;
+  --color-status-warn: #ffb340;
   --color-status-review: #f2f2f7;
   --color-status-agent: #d1d1d6;
   --color-status-scheduled: #aeaeb2;
@@ -503,11 +509,12 @@ html.dark {
   --syntax-property: #a8b8e8;
 }
 
-/* The new interface (components/v2, decision cockpit-theme-v1): light only, black/grey/white with
-   EML orange ("asks you") and red ("stopped"), Geist and Geist Mono. On <html> (class ui-v2, set by
+/* The new interface (decision cockpit-theme-v1): black/grey/white with jungle green ("waits for you"),
+   red ("stopped") and the orange of a warning, Geist and Geist Mono. On <html> (class ui-v2, set by
    index.html before first paint and by ThemeContext), so portals and the tokens derived in @theme follow.
-   Text keeps WCAG AA: the mockup's faint grey (#8b8b94) is darkened to --color-v2-faint, and the
-   inks mix a little more of the text colour (--mix-ink) so orange text holds 4.5:1 on its tints. */
+   Dark values under html.ui-v2.dark below (Lasse, 5 Dec). Text keeps WCAG AA: the mockup's faint grey
+   (#8b8b94) is darkened to --color-v2-faint, and the inks mix a little more of the text colour (--mix-ink)
+   so hue text holds 4.5:1 on its tints. */
 html.ui-v2 {
   --color-background: #f9f9fa;
   --color-card: #ffffff;
@@ -517,14 +524,15 @@ html.ui-v2 {
   --color-border: #ebebef;
   --color-border-strong: #808089;
   --color-ring: #1c1c1f;
-  --color-status-you: #e8590c;
+  --color-status-you: #1f5c43;
   --color-status-stopped: #d92d20;
+  --color-status-warn: #e8590c;
   --color-v2-faint: #6b6b74;
-  /* An orange count's ground: the orange at the tint step over white, solid so it can sit on an icon. */
+  /* A green count's ground: the green at the tint step over white, solid so it can sit on an icon. */
   --color-v2-you-tint: color-mix(in srgb, var(--color-status-you) var(--mix-tint), var(--color-card));
   /* An Inbox row (decision inbox-row-layout, option P): the sign | the title over what is needed | the time, a column
      of its own, wide enough for "28 Nov" and "09:00" (an older year's date widens it). The red sign's ground is mixed
-     at the tint step over white, as the orange one is. */
+     at the tint step over white, as the green one is. */
   --color-v2-stopped-tint: color-mix(in srgb, var(--color-status-stopped) var(--mix-tint), var(--color-card));
   --size-inbox-sign: 20px;
   --size-inbox-time: 2.5rem;
@@ -551,6 +559,53 @@ html.ui-v2 {
   --animate-v2-pulse: v2-pulse 2s ease-in-out infinite;
   /* The New task window. */
   --size-v2-new-task: 26rem;
+  /* area: v2 inbox list (Running and Next runs under the list) */
+  /* A band (Unread answers, Running, Next runs) and a one-line run row: the tile or state icon | the task | where or
+     when, the last column as wide as its text. */
+  --size-v2-band: 32px;
+  --size-v2-run-row: 32px;
+  --grid-inbox-run: var(--size-inbox-sign) minmax(0, 1fr) auto;
+  /* An agent's tile (AgentTile): a letter in a rounded square, the size of an Inbox row's sign; while the agent works,
+     a pulsing dot sits on its top right corner with a ring in the card colour that cuts it off the tile. */
+  --size-agent-tile: var(--size-inbox-sign);
+  --radius-agent-tile: 5px;
+  --size-agent-pulse: 7px;
+  --width-agent-pulse-ring: 1.5px;
+  --offset-agent-pulse: -2px;
+  /* area: v2 task column */
+  /* A task state icon (StateIcon). */
+  --size-state-icon: 12px;
+  /* A fold's hint beside its title (TaskFolds: "newest 10:05"): right-aligned, cut off past this width. */
+  --size-fold-hint: 200px;
+  /* The task column's loading skeleton: a title bar, a short line and the activity box's block. */
+  --size-skeleton-title: 18px;
+  --size-skeleton-line: 12px;
+  --size-skeleton-block: 96px;
+  --width-skeleton-title: 80%;
+  --width-skeleton-line: 45%;
+}
+
+/* The new interface in dark (Lasse, 5 Dec): the neutrals of html.dark, the green lifted for a black ground. Tints mix
+   more of the hue (--mix-tint) and inks more of it too (--mix-ink) so both still read on the dark card. Every colour
+   html.ui-v2 sets has its value here, since html.ui-v2 comes after html.dark. */
+html.ui-v2.dark {
+  --color-background: #000000;
+  --color-card: #1c1c1e;
+  --color-muted: #2c2c2e;
+  --color-foreground: #f5f5f7;
+  --color-muted-foreground: #a1a1a6;
+  --color-border: #38383a;
+  --color-border-strong: #757579;
+  --color-ring: #f5f5f7;
+  --color-status-you: #3f9a72;
+  --color-status-stopped: #ff6961;
+  --color-status-warn: #ffb340;
+  --color-v2-faint: #98989d;
+  --color-v2-sidebar: #111113;
+  --color-v2-sidebar-hover: #1c1c1e;
+  --color-v2-band: #242426;
+  --mix-tint: 18%;
+  --mix-ink: 80%;
 }
 
 @keyframes v2-pulse { 50% { opacity: .35; } }
@@ -676,7 +731,7 @@ body {
 /* Tables keep one line per row and show all their rows: wide ones scroll sideways, none scrolls down. */
 .chat-pane [data-streamdown="table-wrapper"] > div:has(> table) { max-height: none !important; overflow-y: hidden; }
 .chat-pane [data-streamdown="table-cell"] { white-space: nowrap; }
-/* Search marks are neutral (amber means "needs you"): a grey wash, the current match outlined in the text colour. */
+/* Search marks are neutral (colour means "waits for you" or "stopped"): a grey wash, the current match outlined in the text colour. */
 .chat-pane [data-chat-current] { outline: var(--width-chat-current) solid var(--color-foreground); outline-offset: var(--focus-offset); border-radius: calc(var(--spacing) * .5); }
 /* A file path in a reply opens the file (media viewer): underlined like a link, in the text colour. */
 .chat-pane .file-ref { cursor: pointer; text-decoration: underline; text-decoration-color: var(--color-border-strong); text-underline-offset: calc(var(--spacing) * .5); border-radius: calc(var(--spacing) * .5); }
