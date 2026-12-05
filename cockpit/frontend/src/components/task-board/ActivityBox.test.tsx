@@ -6,7 +6,6 @@ import { type BoardTask, type InboxItem, nextLine, nowLine, panelBar } from '@/l
 import { setTimeZoneForTest } from '@/lib/time-zone';
 
 import { ActivityBox, askParts } from './ActivityBox';
-import { delegateMeaning } from './TaskPanel';
 
 const NOW = Date.parse('2026-12-04T05:00:00Z');
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -183,13 +182,5 @@ describe('the activity box', () => {
     const { region } = box(t, null, { closedPart: <button type="button">Reopen</button> });
     expect(points(region)).toEqual(['Done · 3 Dec 17:40 · Three mails builtReopen']);
     expect(within(region).getByRole('button', { name: 'Reopen' })).toBeTruthy();
-  });
-});
-
-describe('the delegate ⓘ', () => {
-  it('says what the delegate means by the checkpoint', () => {
-    expect(delegateMeaning('Nova', 'after')).toMatch(/^Nova works on this task alone, then hands it back for your review\./);
-    expect(delegateMeaning('Nova', 'before')).toMatch(/asks you before it acts/);
-    expect(delegateMeaning('Nova', 'none')).toMatch(/without handing it back/);
   });
 });

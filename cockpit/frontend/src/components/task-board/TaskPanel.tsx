@@ -349,15 +349,6 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   );
 }
 
-/** What the delegate means, worded by the checkpoint. */
-export function delegateMeaning(agent: string, checkpoint: string | undefined): string {
-  const owner = 'The owner stays the owner and gets its questions and reviews.';
-  if (checkpoint === 'after') return `${agent} works on this task alone, then hands it back for your review. ${owner}`;
-  if (checkpoint === 'before') return `${agent} works on this task, but asks you before it acts. ${owner}`;
-  if (checkpoint === 'none') return `${agent} works on this task alone and runs it to the end without handing it back. ${owner}`;
-  return `${agent} works on this task. ${owner}`;
-}
-
 /** Under a closed task's chat when writing can't go on from here: being reopened, or not the viewer's. */
 function ClosedNote({ task, pending }: { task: BoardTask; pending: boolean }) {
   return (
