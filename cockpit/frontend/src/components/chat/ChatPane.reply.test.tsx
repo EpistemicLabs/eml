@@ -165,7 +165,7 @@ describe('a reply to the agent\'s questions', () => {
     fireEvent.keyDown(screen.getByRole('textbox', { name: 'Your comment' }), { key: 'Escape' });
     expect(screen.queryByRole('textbox', { name: 'Your comment' })).toBeNull();
     expect(screen.getByText('3 in your reply')).toBeTruthy();
-    expect(screen.getByText('· 1 question open')).toBeTruthy();
+    expect(screen.getByText('1 question open')).toBeTruthy();
 
     const input = screen.getByRole('textbox', { name: /message/i });
     fireEvent.change(input, { target: { value: 'Thanks.' } });
@@ -274,7 +274,7 @@ describe('a reply, more closely', () => {
     const socket = await openPane(turn('idle').filter((event) => !('toolId' in event)));
     expect([1, 2, 3].map((n) => question(n).getAttribute('aria-label'))).toEqual([1, 2, 3].map((n) => `Question ${n}, needs your answer`));
     answer(1, 'Yes');
-    expect(screen.getByText('· 2 questions open')).toBeTruthy();
+    expect(screen.getByText('2 questions open')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(String(socket.sends()[0].text)).toContain(
       'Not answered yet: question 2 ("Keep the old changelog format?"), question 3 ("Publish the notes to the wiki?").',
@@ -351,7 +351,7 @@ describe('a reply, more closely', () => {
 
     expect(question(1).getAttribute('aria-label')).toBe('Question 1, answered: Yes');
     expect(question(2).getAttribute('aria-label')).toBe('Question 2, needs your answer');
-    expect(screen.getByText('· 2 questions open')).toBeTruthy();
+    expect(screen.getByText('2 questions open')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(String(socket.sends().at(-1)!.text)).toContain('Not answered yet: question 2');
   });

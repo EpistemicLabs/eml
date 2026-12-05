@@ -45,7 +45,9 @@ export function ReplyTray({
     <div className="flex max-h-48 flex-col gap-0.5 overflow-y-auto border-b border-border p-1.5">
       <div className="flex items-center gap-1.5 px-1.5 text-ui text-muted-foreground">
         <span>{head.count}</span>
-        {head.open && <span className="text-you-ink">· {head.open}</span>}
+        {/* The dot is a part of its own, so the row's gap stands on either side of it. */}
+        {head.open && head.count && <span aria-hidden="true">·</span>}
+        {head.open && <span className="text-you-ink">{head.open}</span>}
         <button
           type="button"
           aria-expanded={!folded}

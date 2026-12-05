@@ -50,9 +50,12 @@ describe('ReplyTray', () => {
 
   it('heads with the count and the open questions, the open part in the asks-you ink and no zero part', () => {
     show([yes, note], 2);
-    const open = screen.getByText('· 2 questions open');
+    const open = screen.getByText('2 questions open');
     expect(open.className).toContain('text-you-ink');
-    expect(screen.getByText('2 in your reply')).toBeTruthy();
+    const count = screen.getByText('2 in your reply');
+    // The dot between them is a part of the head's row, so the row's one gap stands on either side of it.
+    const dot = count.nextElementSibling!;
+    expect([dot.textContent, dot.getAttribute('aria-hidden'), dot.nextElementSibling]).toEqual(['·', 'true', open]);
     cleanup();
     show([yes]);
     expect(screen.getByText('1 in your reply')).toBeTruthy();

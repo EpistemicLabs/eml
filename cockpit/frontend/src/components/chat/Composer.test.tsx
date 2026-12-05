@@ -142,7 +142,7 @@ describe('a collected reply', () => {
     expect(box.placeholder).toMatch(/^Message/);
     answerFirst(sessionId);
     expect(screen.getByText('1 in your reply')).toBeTruthy();
-    expect(screen.getByText('· 1 question open')).toBeTruthy();
+    expect(screen.getByText('1 question open')).toBeTruthy();
     expect(box.placeholder).toBe('Add a note to your reply…');
     fireEvent.click(screen.getByRole('button', { name: 'Remove from your reply' }));
     expect(screen.queryByText(/in your reply/)).toBeNull();
