@@ -96,6 +96,24 @@ describe('the row above Settings', () => {
     expect(fx.posts.map((p) => p.body.kind)).toEqual(['dislike']);
   });
 
+  it('👎 starts the feedback task even when the dislike was not sent, and asks again later', async () => {
+    vi.mocked(fetch).mockImplementation(async (url: string | URL | Request, init?: RequestInit) => {
+      if (url === '/api/account/referral') return new Response(JSON.stringify({ code: 'K', link: 'https://x.test/i/K', quota: 3, left: 2, joined: [], feedback_answered: false }));
+      if (url === '/api/v1/tasks/board') return new Response(JSON.stringify(board()));
+      if (init?.method === 'POST') { fx.posts.push({ url: String(url), body: JSON.parse(String(init.body)) }); return new Response('{}', { status: 503 }); }
+      return new Response('{}', { status: 404 });
+    });
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'No, tell EML what is missing' }));
+    await waitFor(() => expect(fx.started).toEqual([['own', 'lara']]));
+    expect(screen.getByRole('group', { name: 'Do you like EML?' })).toBeTruthy();
+    // Again: the same answer, under the same op id, and no second task.
+    fireEvent.click(screen.getByRole('button', { name: 'No, tell EML what is missing' }));
+    await waitFor(() => expect(fx.posts).toHaveLength(2));
+    expect(fx.posts[1].body.opId).toBe(fx.posts[0].body.opId);
+    expect(fx.started).toHaveLength(1);
+  });
+
   it('× puts it away in this browser\'s settings', async () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Not now' }));
