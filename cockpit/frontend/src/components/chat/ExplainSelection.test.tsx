@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useRef } from 'react';
 
+import { POPOVER } from '@/shared/view/ui';
+
 import { ExplainSelection, TOUCH_SETTLE_MS } from './ExplainSelection';
 
 function Pane({ onSend, hidden = false, onComment }: {
@@ -188,6 +190,12 @@ describe('Comment on a selection', () => {
     await selectRunner();
     expect(fireEvent.pointerDown(commentButton()!)).toBe(false);
     expect(fireEvent.mouseDown(commentButton()!)).toBe(false);
+  });
+
+  it('is the cockpit\'s popover, like the message box\'s menus', async () => {
+    render(<Pane onSend={() => true} onComment={() => {}} />);
+    await selectRunner();
+    expect(popover()!.className.split(' ')).toEqual(expect.arrayContaining(POPOVER.split(' ')));
   });
 
   it('names each button by the words it shows', async () => {

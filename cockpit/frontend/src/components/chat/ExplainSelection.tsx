@@ -4,6 +4,7 @@ import { HelpCircle, MessageSquare } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 import { cn } from '@/lib/utils';
+import { POPOVER } from '@/shared/view/ui';
 
 import { CARD_BUTTON } from './card-button';
 import { buttonPosition, explainMessage } from './explain-selection';
@@ -113,7 +114,7 @@ export function ExplainSelection({ root, onSend, hidden, onComment }: {
       // Pressing a button must not clear the selection it is about.
       onPointerDown={(event) => event.preventDefault()}
       onMouseDown={(event) => event.preventDefault()}
-      className="absolute z-(--z-popover) flex gap-1 rounded-xl bg-card p-1 shadow-raised"
+      className={cn(POPOVER, 'absolute flex gap-1')}
     >
       {onComment && (
         <button
