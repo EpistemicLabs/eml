@@ -41,7 +41,7 @@ function SignInBody($fields, $invite) {
 # Why a code check that came back with this status ends the install, or $null for a wrong code (401): the
 # person types it again. A network error (status 0) is the caller's.
 function VerifyRefusal($status, $invite) {
-  if ($invite -and $status -eq 403) { return 'this invite link is used up: all its places are taken.' }
+  if ($invite -and $status -eq 403) { return 'this invite is used up or not valid. Ask the person who invited you for a new link, then run the installer again with that EML_INVITE.' }
   if ($status -ne 401) { return "the EML account service answered $status. Try again in a few minutes." }
   return $null
 }

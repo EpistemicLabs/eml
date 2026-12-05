@@ -88,12 +88,12 @@ if EML_ACCOUNT_SESSION=emla_wrong bash "$root/scripts/install.sh" </dev/null; th
 if printf 'tester@example.com\n000000\n000000\n000000\n' | script -qec "bash '$root/scripts/install.sh'" /dev/null; then echo "install.sh installed after three wrong codes"; exit 1; fi
 [[ -z "$(ls -A "$home_dir/app/versions" 2>/dev/null)" ]] || { echo "three wrong codes left a version behind"; exit 1; }
 
-# Email and code typed in, on the alpha channel. Without EML_INVITE the sign-in bodies are exactly as before invites.
+# Email and code typed in, on the alpha channel. Without EML_INVITE the sign-in bodies hold the email and the code only.
 : > "$bodies"
 printf 'tester@example.com\n123456\n' | EML_CHANNEL=alpha script -qec "bash '$root/scripts/install.sh'" /dev/null
 expected='/v1/signin {"email":"tester@example.com"}
 /v1/signin/verify {"email":"tester@example.com","code":"123456"}'
-[[ "$(cat "$bodies")" == "$expected" ]] || { echo "the sign-in bodies without an invite changed:"; cat "$bodies"; exit 1; }
+[[ "$(cat "$bodies")" == "$expected" ]] || { echo "the sign-in bodies without an invite hold more than email and code:"; cat "$bodies"; exit 1; }
 version="$(node -p "require('$home_dir/app/current/node_modules/eml-cockpit/package.json').version")"
 echo "installed v$version through the account service"
 node -e '
@@ -113,7 +113,7 @@ if printf 'friend@example.com\n123456\n' | EML_INVITE=K7M2Q9XA EML_VERSION=0.0.0
 expected='/v1/signin {"email":"friend@example.com","invite":"K7M2Q9XA"}
 /v1/signin/verify {"email":"friend@example.com","code":"123456","invite":"K7M2Q9XA"}'
 [[ "$(cat "$bodies")" == "$expected" ]] || { echo "the sign-in bodies with an invite are not as expected:"; cat "$bodies"; exit 1; }
-# A used-up invite says so.
+# A used-up or unknown invite (403 at verify) says so and how to go on.
 out="$(printf 'friend@example.com\n123456\n' | EML_INVITE=USEDUP00 EML_COCKPIT_HOME="$(mktemp -d)/eml-home" script -qec "bash '$root/scripts/install.sh'" /dev/null || true)"
-grep -q "this invite link is used up" <<<"$out" || { echo "a used-up invite does not say so:"; echo "$out"; exit 1; }
+grep -q "this invite is used up or not valid" <<<"$out" || { echo "a used-up invite does not say so:"; echo "$out"; exit 1; }
 echo "install test passed"

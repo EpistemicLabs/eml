@@ -67,7 +67,7 @@ main() {
   json_field() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let v;try{v=JSON.parse(s)[process.argv[1]]}catch{}process.stdout.write(typeof v==="string"?v:"")})' "$1"; }
   # A JSON object of string fields, built by node so no value needs shell escaping.
   json_object() { node -e 'const a=process.argv.slice(1),o={};for(let i=0;i<a.length;i+=2)o[a[i]]=a[i+1];process.stdout.write(JSON.stringify(o))' "$@"; }
-  # A sign-in request's body: with the invite code when there is one, else exactly as without invites.
+  # A sign-in request's body: the given fields, and the invite code when there is one.
   local invite="${EML_INVITE:-}"
   signin_body() { if [[ -n "$invite" ]]; then json_object "$@" invite "$invite"; else json_object "$@"; fi; }
   # POST a JSON body to the account service; prints "<status> <body>".
@@ -107,7 +107,7 @@ main() {
           session="$(printf '%s' "${reply#* }" | json_field session)"
           [[ -n "$session" ]] && break
         fi
-        [[ -z "$invite" || "${reply%% *}" != 403 ]] || fail "this invite link is used up: all its places are taken."
+        [[ -z "$invite" || "${reply%% *}" != 403 ]] || fail "this invite is used up or not valid. Ask the person who invited you for a new link, then run the installer again with that EML_INVITE."
         [[ "${reply%% *}" == 401 ]] || fail "the EML account service answered ${reply%% *}. Try again in a few minutes."
       fi
       tries=$((tries + 1))
