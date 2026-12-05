@@ -20,7 +20,7 @@ const theme = EditorView.theme({
     backgroundColor: 'color-mix(in srgb, var(--color-foreground) var(--mix-flash), transparent) !important',
   },
   '.cm-selectionMatch': { backgroundColor: 'color-mix(in srgb, var(--color-foreground) var(--mix-tint), transparent)' },
-  // Search marks are neutral (amber means "needs you"), the current one outlined, as in the chat.
+  // Search marks are neutral (green means "needs you"), the current one outlined, as in the chat.
   '.cm-searchMatch': { backgroundColor: 'color-mix(in srgb, var(--color-foreground) var(--mix-flash), transparent)' },
   '.cm-searchMatch-selected': { outline: 'var(--width-chat-current) solid var(--color-foreground)' },
   '.cm-panels': { backgroundColor: 'var(--color-card)', color: 'var(--color-foreground)', borderColor: 'var(--color-border)' },

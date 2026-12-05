@@ -29,7 +29,7 @@ const SPACES: ReadonlyArray<{ value: SpaceFilter; label: string }> = [
   { value: "main", label: "main" },
 ];
 
-const REVIEW_ACCENT = "var(--color-status-you)"; // flagged for review waits for you: amber
+const REVIEW_ACCENT = "var(--color-status-you)"; // flagged for review waits for you: green
 
 function StatStrip({ items }: { items: { n: number; label: string; color?: string }[] }) {
   return (
@@ -271,7 +271,7 @@ export default function BrainHome() {
           )}
         </ListPanel>
         {/* v0.13: engrams due for a review (review_due_at passed; v0.15: active
-            tasks without movement for 30 days). Amber, matches the ReviewFlag. */}
+            tasks without movement for 30 days). Green, matches the ReviewFlag. */}
         <ListPanel title="Pending reviews" accent={REVIEW_ACCENT} count={pendingReviewRows.length}>
           {pendingReviewRows.length === 0 ? (
             <EmptyNote>Nothing to review.</EmptyNote>

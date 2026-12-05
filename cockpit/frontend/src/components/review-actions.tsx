@@ -71,7 +71,7 @@ export function ReviewActions({ engram }: { engram: Engram }) {
   const primary = cn(PRIMARY, "px-3 text-ui");
 
   return (
-    // Flagged for review waits for you: the one amber block in the drawer.
+    // Flagged for review waits for you: the one green block in the drawer.
     <div className="rounded-lg border border-status-you/40 bg-status-you/10 p-3">
       <div className={cn(LABEL, "mb-2 flex items-center gap-1.5 text-you-ink")}>
         <span aria-hidden>⚑</span> Flagged for review

@@ -67,7 +67,7 @@ export function NowBoard({ board, now, tab, onOpen, movedId, compact = false }: 
 }
 
 /**
- * The orange edge of a card or row that waits on the viewer: in Team only, where it picks the viewer's own out of
+ * The green edge of a card or row that waits on the viewer: in Team only, where it picks the viewer's own out of
  * everyone's; Mine is all the viewer's anyway (decision 7a67113b).
  */
 const YouEdge = () => <span aria-hidden data-you-edge className="absolute inset-y-0 left-0 w-0.75 bg-status-you" />;

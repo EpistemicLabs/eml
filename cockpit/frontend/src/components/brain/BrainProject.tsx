@@ -50,7 +50,7 @@ function ScrollColumn({
   );
 }
 
-const REVIEW_ACCENT = "var(--color-status-you)"; // flagged for review waits for you: amber
+const REVIEW_ACCENT = "var(--color-status-you)"; // flagged for review waits for you: green
 
 // v0.15: the open-tasks panel (half width, next to pending reviews) — lean task rows, newest update first,
 // filterable by stage. Loads the project's tasks itself: the brain state's

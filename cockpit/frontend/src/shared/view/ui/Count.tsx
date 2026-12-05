@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 /**
- * A count beside a name: grey for "something here", amber when it waits for you, red for
+ * A count beside a name: grey for "something here", green when it waits for you, red for
  * something that stopped with an error. The label says what it counts, for the reader and the tooltip.
  */
 export function Count({ children, label, tone = 'plain' }: { children: ReactNode; label: string; tone?: 'plain' | 'you' | 'stopped' }) {

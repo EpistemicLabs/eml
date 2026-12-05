@@ -89,7 +89,7 @@ describe('the task board', () => {
     mount();
     const waiting = await screen.findByRole('region', { name: 'Waiting' });
     expect(within(waiting).getByText('Acme cancellation rescue')).toBeTruthy();
-    // The question is the viewer's: the Waiting line says so, in orange.
+    // The question is the viewer's: the Waiting line says so, in green.
     expect(within(waiting).getByText('Question').className).toContain('text-you-ink');
     expect(within(screen.getByRole('region', { name: 'Running' })).getByText('Kit v4 rollout')).toBeTruthy();
     expect(within(screen.getByRole('region', { name: 'Open' })).getByText('Demo meeting prep')).toBeTruthy();
@@ -108,7 +108,7 @@ describe('the task board', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Done in the last 7 days' })).toBeNull());
   });
 
-  it('shows the orange edge of what waits on the viewer in Team only, not in Mine', async () => {
+  it('shows the green edge of what waits on the viewer in Team only, not in Mine', async () => {
     mount();
     const edge = async () => within(await screen.findByRole('region', { name: 'Waiting' })).getByText('Acme cancellation rescue').closest('button')!.querySelector('[data-you-edge]');
     expect(await edge()).toBeNull();

@@ -46,7 +46,7 @@ export interface NextRunsProps {
   onOpen: (task: BoardTask) => void;
 }
 
-/** The kind's sign: orange for a question, red for an agent that stopped or a stalled step, neutral else. */
+/** The kind's sign: green for a question, red for an agent that stopped or a stalled step, neutral else. */
 export type KindTone = 'you' | 'neutral' | 'stopped';
 
 const KIND: Record<InboxItem['kind'], { glyph: string; tone: KindTone; need: string | null }> = {
@@ -59,7 +59,7 @@ const KIND: Record<InboxItem['kind'], { glyph: string; tone: KindTone; need: str
 /** A kind this build does not know (a newer host) reads as a question: it is the viewer's turn either way. */
 export const kindOf = (item: InboxItem) => KIND[item.kind] ?? KIND.question;
 
-/** The sign's square: orange and red on a light tint of their colour, the neutral ones in ink on white with a hairline. */
+/** The sign's square: green and red on a light tint of their colour, the neutral ones in ink on white with a hairline. */
 const SIGN: Record<KindTone, string> = {
   you: 'bg-(--color-v2-you-tint) text-you-ink',
   neutral: 'border border-border bg-card text-foreground',

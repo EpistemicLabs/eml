@@ -119,7 +119,7 @@ export default function GraphPanel({ projectId, height = "h-(--size-graph-panel)
               onClick={() => setShowReviewOnly((v) => !v)}
               title="Show only engrams flagged for review"
               aria-pressed={showReviewOnly}
-              // Flagged for review waits for you: amber, filled while it filters.
+              // Flagged for review waits for you: green, filled while it filters.
               className={cn(
                 "inline-flex min-h-(--target-min) items-center gap-1 rounded-full border border-status-you px-2.5 text-caption font-medium transition-colors duration-(--duration-fast)",
                 showReviewOnly ? "bg-status-you text-background" : "text-you-ink",
