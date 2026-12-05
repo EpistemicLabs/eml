@@ -106,7 +106,7 @@ export const FEEDBACK_PROMPT = 'Use the report-issue skill. I answered 👎 to "
  */
 export async function startFeedbackTask(space: string, viewer: string): Promise<StartOutcome> {
   try {
-    await brainGet(`/object/project/${FEEDBACK_PROJECT.id}`, undefined, space).catch(async (err: unknown) => {
+    await brainGet(`/project/${FEEDBACK_PROJECT.id}`, undefined, space).catch(async (err: unknown) => {
       if (!(err instanceof ApiError) || err.status !== 404) throw err;
       await brainPost('/object/project', { ...FEEDBACK_PROJECT, status: 'active' }, space);
     });

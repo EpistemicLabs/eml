@@ -45,7 +45,7 @@ describe('👎: the "Feedback to EML" task', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
       calls.push({ method: init?.method ?? 'GET', url, space: headers.get('x-cockpit-space'), ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
-      if (url === '/api/brain/object/project/eml-feedback') return new Response(JSON.stringify({ error: 'project "eml-feedback" not found' }), { status: 404 });
+      if (url === '/api/brain/project/eml-feedback') return new Response(JSON.stringify({ error: 'project "eml-feedback" not found' }), { status: 404 });
       if (url === '/api/brain/object/project') return new Response(JSON.stringify({ object: {}, created: true }), { status: 201 });
       if (url === '/api/brain/engram/task') return new Response(JSON.stringify({ id: 'task-1' }), { status: 201 });
       if (url === '/api/v1/tasks/task-1/start') return new Response(JSON.stringify({ sessionId: 's1' }), { status: 202 });
@@ -53,7 +53,7 @@ describe('👎: the "Feedback to EML" task', () => {
     }));
     expect(await startFeedbackTask('own', 'lara')).toEqual({ kind: 'started', sessionId: 's1' });
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
-      'GET /api/brain/object/project/eml-feedback', 'POST /api/brain/object/project', 'POST /api/brain/engram/task', 'POST /api/v1/tasks/task-1/start',
+      'GET /api/brain/project/eml-feedback', 'POST /api/brain/object/project', 'POST /api/brain/engram/task', 'POST /api/v1/tasks/task-1/start',
     ]);
     expect(calls.slice(0, 3).map((c) => c.space)).toEqual(['own', 'own', 'own']);
     expect(calls[2].body).toMatchObject({ display_title: 'Feedback to EML', scope: 'project.eml-feedback', assignee_ids: ['lara'] });
