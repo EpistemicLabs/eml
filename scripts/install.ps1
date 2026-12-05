@@ -32,6 +32,20 @@
 # (node-version in .github/workflows/ci.yml). Change both together.
 $NodeMajor = 22
 
+# A sign-in request's body: the given fields, and the invite code when there is one.
+function SignInBody($fields, $invite) {
+  if ($invite) { $fields.invite = $invite }
+  return $fields | ConvertTo-Json -Compress
+}
+
+# Why a code check that came back with this status ends the install, or $null for a wrong code (401): the
+# person types it again. A network error (status 0) is the caller's.
+function VerifyRefusal($status, $invite) {
+  if ($invite -and $status -eq 403) { return 'this invite link is used up: all its places are taken.' }
+  if ($status -ne 401) { return "the EML account service answered $status. Try again in a few minutes." }
+  return $null
+}
+
 # Everything runs inside the function, so a download cut off halfway through runs nothing.
 function Install-EmlCockpit {
   $ErrorActionPreference = 'Stop'
@@ -67,12 +81,7 @@ function Install-EmlCockpit {
   # hands out for them. Sets $script:email and $script:session.
   $script:email = ''
   $script:session = $env:EML_ACCOUNT_SESSION
-  # A sign-in request's body: with the invite code when there is one, else exactly as without invites.
   $invite = $env:EML_INVITE
-  function SignInBody($fields) {
-    if ($invite) { $fields.invite = $invite }
-    return $fields | ConvertTo-Json -Compress
-  }
   function Connect-Account {
     if ($script:session) { return }
     if (-not [Environment]::UserInteractive) { Fail 'the installer needs a console to ask for your EML account email. Without one, set EML_ACCOUNT_SESSION to an account login (the "session" in <home>\account of a signed-in cockpit).' }
@@ -84,7 +93,7 @@ function Install-EmlCockpit {
       Write-Host '  That does not look like an email address.'
     }
     try {
-      Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$accountUrl/v1/signin" -ContentType 'application/json' -Body (SignInBody (@{ email = $script:email })) | Out-Null
+      Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$accountUrl/v1/signin" -ContentType 'application/json' -Body (SignInBody (@{ email = $script:email }) $invite) | Out-Null
     } catch {
       if ((StatusOf $_) -eq 0) { AccountUnreachable }
       Fail "the EML account service answered $(StatusOf $_). Try again in a few minutes."
@@ -94,13 +103,13 @@ function Install-EmlCockpit {
       $code = (Read-Host '  Code') -replace '\s', ''
       if ($code -match '^\d{6}$') {
         try {
-          $reply = Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$accountUrl/v1/signin/verify" -ContentType 'application/json' -Body (SignInBody (@{ email = $script:email; code = $code }))
+          $reply = Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$accountUrl/v1/signin/verify" -ContentType 'application/json' -Body (SignInBody (@{ email = $script:email; code = $code }) $invite)
           if ($reply.session) { $script:session = [string]$reply.session; break }
         } catch {
           $status = StatusOf $_
           if ($status -eq 0) { AccountUnreachable }
-          if ($invite -and $status -eq 403) { Fail 'this invite link is used up: all its places are taken.' }
-          if ($status -ne 401) { Fail "the EML account service answered $status. Try again in a few minutes." }
+          $refusal = VerifyRefusal $status $invite
+          if ($refusal) { Fail $refusal }
         }
       }
       if ($tries -ge 3) { Fail 'the code was not accepted. Run the command again for a new code; if no mail comes, ask us for an invitation.' }
@@ -290,4 +299,5 @@ function Install-EmlCockpit {
   if (-not $env:EML_NO_OPEN) { Start-Process $url }
 }
 
-Install-EmlCockpit
+# Dot-sourced with $EmlInstallDefineOnly set (scripts/install-test.ps1), the script only defines its functions.
+if (-not $EmlInstallDefineOnly) { Install-EmlCockpit }
