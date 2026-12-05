@@ -1,0 +1,400 @@
+// The blocks of an agent's message as parts of a reply. Every block (data-reply-block, stamped by rehypeReplyBlocks)
+// carries two icons in its margin, Comment on it and Explain it; a question (data-reply-question) also carries its
+// number sign and the answers Yes, No, Comment and You decide, by button or by key while it has focus. What the reply
+// holds for a block shows under it: the answer with Undo, a comment with Edit and Remove, the open comment box.
+// The block's element stays the paragraph or list item Streamdown renders; its text moves into a span that keeps the
+// data attributes, so a quote is found in the text alone and the controls around it stay valid inside a <p>.
+import { createContext, isValidElement, useContext, useEffect, useId, useRef, type ComponentProps, type ComponentType, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { Bot, Check, CircleX, HelpCircle, MessageSquare, type LucideIcon } from 'lucide-react';
+import { defaultComponents, type ExtraProps } from 'streamdown';
+
+import { SIGN } from '@/components/task-board/InboxView';
+import { MOD } from '@/components/top-bar/shortcuts';
+import { isTouchScreen } from '@/hooks/useCompactLayout';
+import { cn } from '@/lib/utils';
+import { buttonVariants, FIELD, FOCUS, LINK } from '@/shared/view/ui';
+
+import { CARD_BUTTON } from './card-button';
+import { BLOCK_ATTR, ownText, QUESTION_ATTR, type HastNode } from './reply-blocks';
+import { dispatchReply, type Passage, type ReplyDraft, type ReplyItem } from './reply-draft';
+import type { AnswerKind } from './reply-format';
+
+/** What the blocks of every message need from the chat that shows them. */
+export interface ReplyContextValue {
+  sessionId: string;
+  /** The reply being collected (useReplyDraft). */
+  draft: ReplyDraft;
+  /** A reply can be collected now; without it the blocks render as plain text. */
+  canCollect: boolean;
+  /** The block whose margin icons a tap showed on a touch screen, by blockKey; one at a time. */
+  touched: string | null;
+  setTouched: (key: string | null) => void;
+  /** Sends "Explain this" for the text at once. */
+  explain: (text: string) => void;
+  /** An answer left no question of the message open: focus goes on to the message box. */
+  onAnswered?: () => void;
+}
+
+export const ReplyContext = createContext<ReplyContextValue | null>(null);
+/** The chat item id of the message being rendered; ChatPane wraps each agent message in it. */
+export const ReplyMessageContext = createContext<string | null>(null);
+
+/** A block's key among all messages, as `touched` holds it. */
+export const blockKey = (messageId: string, block: number) => `${messageId}/${block}`;
+
+/** How an answer reads in the chat, short: the agent receives the full sentence (reply-format ANSWER_TEXT). */
+export const ANSWER_WORD: Record<Exclude<AnswerKind, 'comment'>, string> = { yes: 'Yes', no: 'No', decide: 'You decide' };
+export const ANSWER_ICON: Record<AnswerKind, LucideIcon> = { yes: Check, no: CircleX, decide: Bot, comment: MessageSquare };
+
+/** The answers a question offers, in order, with the key that gives each on the focused question. */
+const ANSWERS: Array<{ kind: AnswerKind; key: string }> = [
+  { kind: 'yes', key: 'y' },
+  { kind: 'no', key: 'n' },
+  { kind: 'comment', key: 'c' },
+  { kind: 'decide', key: 'd' },
+];
+const LABEL: Record<AnswerKind, string> = { ...ANSWER_WORD, comment: 'Comment' };
+
+/** The focusable element of a question no answer is collected for yet. */
+const OPEN_ATTR = 'data-reply-open';
+/** The margin's comment button, where focus returns on a block that takes none itself. */
+const COMMENT_ATTR = 'data-reply-comment';
+
+const ACTION = cn(CARD_BUTTON, 'gap-1.5 text-ui');
+const GHOST_ACTION = cn(buttonVariants({ variant: 'ghost' }), 'max-md:min-h-(--target-touch) gap-1.5 text-ui');
+const KEY_HINT = 'font-sans text-caption text-(--color-v2-faint) max-md:hidden pointer-coarse:hidden';
+const ICON = 'size-3.5 shrink-0';
+
+const answerWord = (item: ReplyItem) => (item.kind === 'comment' ? item.text : ANSWER_WORD[item.kind]);
+
+/** The open question to focus after this one: the next in the message, else the first; null when none is left. */
+function nextOpen(current: Element): HTMLElement | null {
+  const scope = current.closest('[data-chat-item]') ?? document;
+  const open = Array.from(scope.querySelectorAll<HTMLElement>(`[${OPEN_ATTR}]`)).filter((element) => element !== current);
+  return open.find((element) => current.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) ?? open[0] ?? null;
+}
+
+/** Focus back on the block: on itself when it takes focus (a question), else on its margin's comment button. */
+function focusBlock(block: HTMLElement | null) {
+  if (!block?.isConnected) return;
+  const target = block.tabIndex >= 0 ? block : block.querySelector<HTMLElement>(`[${COMMENT_ATTR}]`);
+  target?.focus({ preventScroll: true });
+}
+
+interface BlockState {
+  reply: ReplyContextValue;
+  messageId: string;
+  block: number;
+  /** The question's number, or null for any other block. */
+  question: number | null;
+  text: string;
+}
+
+/** The reply's view of a rendered block; null when the block takes no part (no context, nothing to collect, no stamp). */
+function useBlock(props: Record<string, unknown> & ExtraProps): BlockState | null {
+  const reply = useContext(ReplyContext);
+  const messageId = useContext(ReplyMessageContext);
+  const block = props[BLOCK_ATTR];
+  if (!reply || !reply.canCollect || messageId === null || block === undefined) return null;
+  const question = props[QUESTION_ATTR];
+  return {
+    reply,
+    messageId,
+    block: Number(block),
+    question: question === undefined ? null : Number(question),
+    text: props.node ? ownText(props.node as unknown as HastNode) : '',
+  };
+}
+
+function QuestionSign({ n, open }: { n: number; open: boolean }) {
+  return (
+    <span
+      aria-hidden
+      data-reply-sign=""
+      className={cn(
+        'grid size-(--size-inbox-sign) shrink-0 place-items-center rounded-full text-ui font-medium tabular-nums',
+        open ? SIGN.you : 'text-(--color-v2-faint)',
+      )}
+    >
+      {n}
+    </span>
+  );
+}
+
+function MarginIcons({ shown, onComment, onExplain }: { shown: boolean; onComment: () => void; onExplain: () => void }) {
+  const icon = cn(
+    'flex size-(--target-min) items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground',
+    'pointer-coarse:size-(--target-touch) pointer-coarse:bg-card pointer-coarse:shadow-raised',
+    FOCUS,
+  );
+  return (
+    // In the margin, against the block's edge with no gap, so the pointer on its way there never leaves the block.
+    // On a touch screen inside the block at its right, shown by a tap on the block.
+    <span
+      className={cn(
+        'absolute top-0 right-full z-(--z-raised) flex flex-col gap-0.5 pe-1 opacity-0 transition-opacity duration-(--duration-fast)',
+        'group-hover/block:opacity-100 group-focus-within/block:opacity-100',
+        'pointer-coarse:right-0 pointer-coarse:flex-row pointer-coarse:gap-1 pointer-coarse:pe-0',
+        shown ? 'opacity-100' : 'pointer-coarse:pointer-events-none',
+      )}
+    >
+      <button type="button" {...{ [COMMENT_ATTR]: '' }} aria-label="Comment on this paragraph" title="Comment on this paragraph" onClick={onComment} className={icon}>
+        <MessageSquare aria-hidden className={ICON} />
+      </button>
+      <button type="button" aria-label="Explain this paragraph" title="Explain this" onClick={onExplain} className={icon}>
+        <HelpCircle aria-hidden className={ICON} />
+      </button>
+    </span>
+  );
+}
+
+function QuestionActions({ onAnswer }: { onAnswer: (kind: AnswerKind) => void }) {
+  return (
+    <span className="flex flex-wrap gap-1.5">
+      {ANSWERS.map(({ kind, key }) => {
+        const Icon = ANSWER_ICON[kind];
+        return (
+          <button key={kind} type="button" aria-label={LABEL[kind]} onClick={() => onAnswer(kind)} className={kind === 'decide' ? GHOST_ACTION : ACTION}>
+            <Icon aria-hidden className={ICON} />
+            {LABEL[kind]}
+            <kbd aria-hidden className={KEY_HINT}>{key.toUpperCase()}</kbd>
+          </button>
+        );
+      })}
+    </span>
+  );
+}
+
+/** One collected answer under its block: icon and word, or the comment; Undo, or Edit and Remove for a comment. */
+function AnswerLine({ item, onEdit, onRemove }: { item: ReplyItem; onEdit: () => void; onRemove: () => void }) {
+  const Icon = ANSWER_ICON[item.kind];
+  const comment = item.kind === 'comment';
+  return (
+    <span className="flex flex-wrap items-center gap-1.5 text-ui text-muted-foreground">
+      <span className="inline-flex items-center gap-1 font-medium text-foreground">
+        <Icon aria-hidden className={ICON} />
+        {!comment && ANSWER_WORD[item.kind as Exclude<AnswerKind, 'comment'>]}
+      </span>
+      {comment && <span className="whitespace-pre-wrap break-words text-foreground">{item.text}</span>}
+      {comment && <button type="button" onClick={onEdit} className={LINK}>Edit</button>}
+      <button type="button" onClick={onRemove} className={LINK}>{comment ? 'Remove' : 'Undo'}</button>
+    </span>
+  );
+}
+
+/**
+ * The comment box under a passage. Esc closes it and keeps what was typed (taken here, so the chat's Esc does not also
+ * stop a running turn); Cmd/Ctrl+Enter adds the comment; an empty one is not added.
+ */
+export function CommentEditor({ sessionId, quote, text, onDone }: {
+  sessionId: string;
+  quote: string;
+  text: string;
+  /** The box closed: saved true when the comment was added. */
+  onDone: (saved: boolean) => void;
+}) {
+  const id = useId();
+  const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { box.current?.focus({ preventScroll: true }); }, []);
+  const empty = !text.trim();
+  const save = () => {
+    if (empty) return;
+    dispatchReply(sessionId, { type: 'saveEdit' });
+    onDone(true);
+  };
+  const cancel = () => {
+    dispatchReply(sessionId, { type: 'cancelEdit' });
+    onDone(false);
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      cancel();
+    } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      save();
+    }
+  };
+  return (
+    <span className="mt-1.5 flex flex-col gap-1.5">
+      <span className="truncate text-ui text-muted-foreground">On “{quote}”</span>
+      <label htmlFor={id} className="sr-only">Your comment</label>
+      <textarea
+        id={id}
+        ref={box}
+        value={text}
+        placeholder="Your comment"
+        rows={2}
+        onChange={(event) => dispatchReply(sessionId, { type: 'typeEdit', text: event.target.value })}
+        onKeyDown={onKeyDown}
+        className={cn(FIELD, 'resize-y py-1.5')}
+      />
+      <span className="flex justify-end gap-1.5">
+        <button type="button" onClick={cancel} className={GHOST_ACTION}>
+          Cancel <kbd aria-hidden className={KEY_HINT}>Esc</kbd>
+        </button>
+        <button type="button" onClick={save} disabled={empty} className={ACTION}>
+          Add comment <kbd aria-hidden className={KEY_HINT}>{MOD}↵</kbd>
+        </button>
+      </span>
+    </span>
+  );
+}
+
+/** A block of the reply: its own element (p or li) around the margin icons, the sign, its text and what lies under it. */
+function ReplyBlock({ state, as: Element, elementProps, children }: {
+  state: BlockState;
+  as: 'p' | 'li';
+  /** The element's props as Streamdown gives them, without the data attributes and node. */
+  elementProps: Record<string, unknown>;
+  children: ReactNode;
+}) {
+  const { reply, messageId, block, question, text } = state;
+  const { sessionId, draft } = reply;
+  const ref = useRef<HTMLElement | null>(null);
+  const opener = useRef<Element | null>(null);
+  const textId = useId();
+  const key = blockKey(messageId, block);
+  const answer = question === null ? null : draft.items.find((item) => item.messageId === messageId && item.question === question) ?? null;
+  // Comments on the whole block show under it; one on a passage inside shows as a mark on the passage (reply-locate).
+  const comments = draft.items.filter((item) => item.messageId === messageId && item.block === block && item.question === null && item.kind === 'comment' && item.quote === text);
+  const editing = draft.editing?.messageId === messageId && draft.editing.block === block ? draft.editing : null;
+  const passage: Passage = { messageId, block, offset: 0, quote: text, question };
+
+  const startEdit = (at: Passage, itemId?: string) => {
+    opener.current = document.activeElement;
+    dispatchReply(sessionId, { type: 'startEdit', at, itemId });
+  };
+  /** After an answer: on to the next open question, else to the message box. */
+  const moveOn = () => {
+    const next = ref.current ? nextOpen(ref.current) : null;
+    if (next) next.focus({ preventScroll: true });
+    else reply.onAnswered?.();
+  };
+  const onAnswer = (kind: AnswerKind) => {
+    if (question === null) return;
+    if (kind === 'comment') {
+      startEdit(passage);
+      return;
+    }
+    dispatchReply(sessionId, { type: 'answer', messageId, block, quote: text, question, kind });
+    moveOn();
+  };
+  const remove = (item: ReplyItem) => {
+    dispatchReply(sessionId, { type: 'remove', id: item.id });
+    focusBlock(ref.current);
+  };
+  const doneEditing = (saved: boolean) => {
+    if (saved && editing?.question != null && !editing.itemId) {
+      moveOn();
+      return;
+    }
+    if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus({ preventScroll: true });
+    else focusBlock(ref.current);
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.target !== event.currentTarget || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    const kind = ANSWERS.find((one) => one.key === event.key.toLowerCase())?.kind;
+    if (!kind) return;
+    event.preventDefault();
+    onAnswer(kind);
+  };
+  // A tap on a touch screen shows the margin icons, which have no hover to show them there.
+  const onClick = (event: MouseEvent<HTMLElement>) => {
+    if (!isTouchScreen() || (event.target as Element).closest('button, a, textarea')) return;
+    reply.setTouched(key);
+  };
+
+  const isQuestion = question !== null;
+  const open = isQuestion && !answer;
+  const label = isQuestion ? `Question ${question}, ${answer ? `answered: ${answerWord(answer)}` : 'needs your answer'}` : undefined;
+  const editsAnswer = !!editing && !!answer && editing.itemId === answer.id;
+  // The label says the question's state; the question's own words follow as its description.
+  const textSpan = <span id={textId} {...{ [BLOCK_ATTR]: String(block), ...(isQuestion ? { [QUESTION_ATTR]: String(question) } : {}) }}>{children}</span>;
+  const under = (
+    <>
+      {answer && !editsAnswer && <AnswerLine item={answer} onEdit={() => startEdit(passage, answer.id)} onRemove={() => remove(answer)} />}
+      {open && !editing && <QuestionActions onAnswer={onAnswer} />}
+      {comments.filter((item) => editing?.itemId !== item.id).map((item) => (
+        <AnswerLine key={item.id} item={item} onEdit={() => startEdit({ ...passage, question: null }, item.id)} onRemove={() => remove(item)} />
+      ))}
+      {editing && <CommentEditor sessionId={sessionId} quote={editing.quote} text={editing.text} onDone={doneEditing} />}
+    </>
+  );
+  const hasUnder = !!answer || open || comments.length > 0 || !!editing;
+  const className = cn(
+    elementProps.className as string | undefined,
+    'group/block relative rounded-md',
+    isQuestion ? cn('flex list-none flex-col gap-2 py-1', FOCUS) : 'hover:bg-(--color-v2-band)',
+  );
+  return (
+    <Element
+      {...elementProps}
+      ref={(element: HTMLElement | null) => { ref.current = element; }}
+      className={className}
+      {...(isQuestion ? { role: Element === 'p' ? 'group' : undefined, tabIndex: 0, 'aria-label': label, 'aria-describedby': textId, onKeyDown, ...(open ? { [OPEN_ATTR]: '' } : {}) } : {})}
+      onClick={onClick}
+    >
+      <MarginIcons
+        shown={reply.touched === key}
+        onComment={() => startEdit(passage)}
+        onExplain={() => reply.explain(text)}
+      />
+      {isQuestion ? (
+        <>
+          <span className="flex gap-2">
+            <QuestionSign n={question} open={open} />
+            {textSpan}
+          </span>
+          {/* Past the sign and its gap, so what lies under a question lines up with its text. */}
+          {hasUnder && <span className="ps-(--size-inbox-sign)"><span className="ms-2 flex flex-col gap-1.5">{under}</span></span>}
+        </>
+      ) : (
+        <>
+          {textSpan}
+          {hasUnder && <span className="mt-1 flex flex-col gap-1.5">{under}</span>}
+        </>
+      )}
+    </Element>
+  );
+}
+
+/** Splits Streamdown's props into the reply's stamps and what the element itself takes. */
+function elementPropsOf(props: Record<string, unknown>): Record<string, unknown> {
+  const { node: _node, children: _children, [BLOCK_ATTR]: _block, [QUESTION_ATTR]: _question, ...rest } = props;
+  return rest;
+}
+
+type PProps = ComponentProps<'p'> & ExtraProps;
+type LiProps = ComponentProps<'li'> & ExtraProps;
+
+const DefaultP = defaultComponents.p as ComponentType<PProps>;
+const DefaultLi = defaultComponents.li as ComponentType<LiProps>;
+
+/** A paragraph that is only an image or a code block, which Streamdown renders without the <p> around it. */
+function onlyEmbedded(children: ReactNode): boolean {
+  const parts = (Array.isArray(children) ? children : [children]).filter((part) => part != null && part !== '');
+  if (parts.length !== 1 || !isValidElement<ExtraProps & { 'data-block'?: unknown }>(parts[0])) return false;
+  const tag = parts[0].props.node?.tagName;
+  return tag === 'img' || (tag === 'code' && 'data-block' in parts[0].props);
+}
+
+function ReplyParagraph(props: PProps) {
+  const state = useBlock(props as Record<string, unknown> & ExtraProps);
+  if (!state || onlyEmbedded(props.children)) return <DefaultP {...props} />;
+  return <ReplyBlock state={state} as="p" elementProps={elementPropsOf(props as Record<string, unknown>)}>{props.children}</ReplyBlock>;
+}
+
+function ReplyListItem(props: LiProps) {
+  const state = useBlock(props as Record<string, unknown> & ExtraProps);
+  if (!state) return <DefaultLi {...props} />;
+  // Streamdown's own list-item classes and attributes, which its default li adds.
+  return (
+    <ReplyBlock state={state} as="li" elementProps={{ ...elementPropsOf(props as Record<string, unknown>), 'data-streamdown': 'list-item', className: cn('py-1 [&>p]:inline', props.className) }}>
+      {props.children}
+    </ReplyBlock>
+  );
+}
+
+/** Streamdown's components with paragraphs and list items taking part in the reply; outside a ReplyContext they are Streamdown's own. */
+export const replyComponents = { ...defaultComponents, p: ReplyParagraph, li: ReplyListItem };

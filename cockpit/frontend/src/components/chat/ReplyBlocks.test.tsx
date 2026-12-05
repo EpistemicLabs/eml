@@ -1,0 +1,203 @@
+// @vitest-environment jsdom
+// The blocks of an agent's message as the reply sees them: every paragraph can be commented on or explained from its
+// margin, a question takes Yes, No, Comment or You decide (by button or by key), and the answer stays under it.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
+import { Streamdown } from 'streamdown';
+
+import { SIGN } from '@/components/task-board/InboxView';
+
+import { ReplyContext, ReplyMessageContext, replyComponents } from './ReplyBlocks';
+import { dispatchReply, useReplyDraft } from './reply-draft';
+import { rehypeReplyBlocks } from './reply-blocks';
+import { replyRehypePlugins } from './reply-markdown';
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
+
+const MESSAGE = [
+  'The build is green.',
+  '',
+  '1. Should I deploy to staging?',
+  '2. Keep the old flag?',
+].join('\n');
+const QUESTIONS = ['Should I deploy to staging?', 'Keep the old flag?'];
+
+let sessions = 0;
+
+function Chat({ sessionId, markdown = MESSAGE, questions = QUESTIONS, canCollect = true, explain = () => {}, onAnswered }: {
+  sessionId: string;
+  markdown?: string;
+  questions?: string[] | null;
+  canCollect?: boolean;
+  explain?: (text: string) => void;
+  onAnswered?: () => void;
+}) {
+  const draft = useReplyDraft(sessionId);
+  const [touched, setTouched] = useState<string | null>(null);
+  return (
+    <ReplyContext.Provider value={{ sessionId, draft, canCollect, touched, setTouched, explain, onAnswered }}>
+      <div data-chat-item="m1">
+        <ReplyMessageContext.Provider value="m1">
+          <Streamdown mode="static" components={replyComponents} rehypePlugins={[...replyRehypePlugins, rehypeReplyBlocks(questions)]}>
+            {markdown}
+          </Streamdown>
+        </ReplyMessageContext.Provider>
+      </div>
+    </ReplyContext.Provider>
+  );
+}
+
+function setup(props: Partial<Parameters<typeof Chat>[0]> = {}) {
+  const sessionId = `s-blocks-${++sessions}`;
+  render(<Chat sessionId={sessionId} {...props} />);
+  return sessionId;
+}
+
+const question = (n: number) => screen.getByLabelText(new RegExp(`^Question ${n},`));
+const sign = (n: number) => question(n).querySelector('[data-reply-sign]') as HTMLElement;
+
+describe('a question in the waiting message', () => {
+  it('shows the orange sign, takes focus and offers the four answers', () => {
+    setup();
+    const first = question(1);
+    expect(first.getAttribute('aria-label')).toBe('Question 1, needs your answer');
+    expect(first.tabIndex).toBe(0);
+    expect(document.getElementById(first.getAttribute('aria-describedby')!)?.textContent).toBe('Should I deploy to staging?');
+    expect(sign(1).textContent).toBe('1');
+    for (const part of SIGN.you.split(' ')) expect(sign(1).className).toContain(part);
+    const buttons = within(first).getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent);
+    expect(buttons).toEqual(expect.arrayContaining(['Yes', 'No', 'Comment', 'You decide']));
+  });
+
+  it('answers by button: the answer shows under it with Undo, the sign turns grey', () => {
+    setup();
+    fireEvent.click(within(question(1)).getByRole('button', { name: 'Yes' }));
+    const first = question(1);
+    expect(first.getAttribute('aria-label')).toBe('Question 1, answered: Yes');
+    expect(within(first).queryByRole('button', { name: 'No' })).toBeNull();
+    expect(within(first).getByText('Yes')).toBeTruthy();
+    expect(sign(1).className).not.toContain('bg-(--color-v2-you-tint)');
+    expect(sign(1).className).toContain('text-(--color-v2-faint)');
+
+    fireEvent.click(within(first).getByRole('button', { name: 'Undo' }));
+    expect(question(1).getAttribute('aria-label')).toBe('Question 1, needs your answer');
+    expect(within(question(1)).getByRole('button', { name: 'No' })).toBeTruthy();
+  });
+
+  it('answers by key on the focused question: Y, N, D, and C opens the comment box', () => {
+    setup();
+    fireEvent.keyDown(question(1), { key: 'n' });
+    expect(question(1).getAttribute('aria-label')).toBe('Question 1, answered: No');
+    fireEvent.keyDown(question(2), { key: 'D' });
+    expect(question(2).getAttribute('aria-label')).toBe('Question 2, answered: You decide');
+    fireEvent.click(within(question(2)).getByRole('button', { name: 'Undo' }));
+    fireEvent.keyDown(question(2), { key: 'c' });
+    const box = screen.getByRole('textbox', { name: 'Your comment' });
+    expect(document.activeElement).toBe(box);
+    expect(screen.getByText('On “Keep the old flag?”')).toBeTruthy();
+  });
+
+  it('ignores the keys with a modifier held or when a control inside has focus', () => {
+    setup();
+    fireEvent.keyDown(question(1), { key: 'y', ctrlKey: true });
+    fireEvent.keyDown(question(1), { key: 'y', metaKey: true });
+    fireEvent.keyDown(question(1), { key: 'y', altKey: true });
+    fireEvent.keyDown(within(question(1)).getByRole('button', { name: 'No' }), { key: 'y' });
+    expect(question(1).getAttribute('aria-label')).toBe('Question 1, needs your answer');
+  });
+
+  it('moves focus to the next open question, and hands on once none is left', () => {
+    const onAnswered = vi.fn();
+    setup({ onAnswered });
+    act(() => question(2).focus());
+    fireEvent.keyDown(question(2), { key: 'y' });
+    expect(document.activeElement).toBe(question(1));
+    expect(onAnswered).not.toHaveBeenCalled();
+    fireEvent.keyDown(question(1), { key: 'y' });
+    expect(onAnswered).toHaveBeenCalledTimes(1);
+  });
+
+  it('a comment as the answer: Edit opens it again, Remove takes it away', () => {
+    setup();
+    fireEvent.click(within(question(1)).getByRole('button', { name: 'Comment' }));
+    const box = screen.getByRole('textbox', { name: 'Your comment' });
+    fireEvent.change(box, { target: { value: 'Only after the review.' } });
+    fireEvent.keyDown(box, { key: 'Enter', metaKey: true });
+    expect(screen.queryByRole('textbox', { name: 'Your comment' })).toBeNull();
+    expect(question(1).getAttribute('aria-label')).toBe('Question 1, answered: Only after the review.');
+    expect(within(question(1)).getByText('Only after the review.')).toBeTruthy();
+
+    fireEvent.click(within(question(1)).getByRole('button', { name: 'Edit' }));
+    expect((screen.getByRole('textbox', { name: 'Your comment' }) as HTMLTextAreaElement).value).toBe('Only after the review.');
+    fireEvent.click(screen.getByRole('button', { name: /Cancel/ }));
+    fireEvent.click(within(question(1)).getByRole('button', { name: 'Remove' }));
+    expect(question(1).getAttribute('aria-label')).toBe('Question 1, needs your answer');
+  });
+
+  it('shows no controls while nothing can be collected', () => {
+    setup({ canCollect: false });
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByLabelText(/^Question/)).toBeNull();
+  });
+});
+
+describe('the comment box', () => {
+  it('takes Esc for itself, closes and keeps what was typed', () => {
+    setup();
+    fireEvent.click(within(question(1)).getByRole('button', { name: 'Comment' }));
+    const box = screen.getByRole('textbox', { name: 'Your comment' });
+    fireEvent.change(box, { target: { value: 'half a thought' } });
+    // fireEvent returns false when the handler prevented the default, so useChatShortcuts leaves the turn alone.
+    expect(fireEvent.keyDown(box, { key: 'Escape' })).toBe(false);
+    expect(screen.queryByRole('textbox', { name: 'Your comment' })).toBeNull();
+    fireEvent.click(within(question(1)).getByRole('button', { name: 'Comment' }));
+    expect((screen.getByRole('textbox', { name: 'Your comment' }) as HTMLTextAreaElement).value).toBe('half a thought');
+  });
+
+  it('refuses an empty comment', () => {
+    setup();
+    fireEvent.click(within(question(1)).getByRole('button', { name: 'Comment' }));
+    const box = screen.getByRole('textbox', { name: 'Your comment' });
+    fireEvent.change(box, { target: { value: '   ' } });
+    expect((screen.getByRole('button', { name: /Add comment/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    expect(screen.getByRole('textbox', { name: 'Your comment' })).toBeTruthy();
+    expect(question(1).getAttribute('aria-label')).toBe('Question 1, needs your answer');
+  });
+});
+
+describe('the margin of a paragraph', () => {
+  it('offers Comment and Explain on every block; Explain sends the block text', () => {
+    const explain = vi.fn();
+    setup({ explain });
+    expect(screen.getAllByRole('button', { name: 'Comment on this paragraph' })).toHaveLength(3);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Explain this paragraph' })[0]);
+    expect(explain).toHaveBeenCalledWith('The build is green.');
+  });
+
+  it('comments on the whole paragraph: the comment shows under it with Edit and Remove', () => {
+    const sessionId = setup();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Comment on this paragraph' })[0]);
+    expect(screen.getByText('On “The build is green.”')).toBeTruthy();
+    const box = screen.getByRole('textbox', { name: 'Your comment' });
+    fireEvent.change(box, { target: { value: 'Which build?' } });
+    fireEvent.click(screen.getByRole('button', { name: /Add comment/ }));
+    expect(screen.getByText('Which build?')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Remove' })).toBeTruthy();
+    // A comment on a passage in the block shows as a grey mark, not under it.
+    act(() => dispatchReply(sessionId, { type: 'startEdit', at: { messageId: 'm1', block: 0, offset: 4, quote: 'build', question: null } }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Your comment' }), { target: { value: 'the nightly one' } });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Your comment' }), { key: 'Enter', ctrlKey: true });
+    expect(screen.queryByText('the nightly one')).toBeNull();
+  });
+
+  it('renders the plain paragraph without the reply around it', () => {
+    render(<Streamdown mode="static" components={replyComponents} rehypePlugins={[...replyRehypePlugins, rehypeReplyBlocks(QUESTIONS)]}>{MESSAGE}</Streamdown>);
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByText('The build is green.').tagName).toBe('P');
+  });
+});
