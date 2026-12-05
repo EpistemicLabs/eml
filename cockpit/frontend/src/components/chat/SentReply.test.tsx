@@ -31,8 +31,10 @@ describe('SentReply', () => {
 
   it('shows each answer under its quote, then the free text', () => {
     render(<SentReply text={REPLY} onJump={() => {}} />);
-    const quotes = screen.getAllByRole('button', { name: 'Show in the message' });
+    // Each quote is named by its own words; what it does is its description.
+    const quotes = screen.getAllByRole('button', { description: 'Show in the message' });
     expect(quotes.map((quote) => quote.textContent)).toEqual(['Should I deploy to staging?', 'Keep the old flag?', 'the nightly build']);
+    expect(screen.getByRole('button', { name: 'Keep the old flag?' })).toBe(quotes[1]);
     expect(screen.getByText('Yes')).toBeTruthy();
     expect(screen.getByText('You decide')).toBeTruthy();
     expect(screen.getByText(/Run it twice\.\s+Then merge\./)).toBeTruthy();
@@ -44,9 +46,9 @@ describe('SentReply', () => {
   it('a quote leads back to its passage', () => {
     const onJump = vi.fn();
     render(<SentReply text={REPLY} onJump={onJump} />);
-    fireEvent.click(screen.getAllByRole('button', { name: 'Show in the message' })[2]);
+    fireEvent.click(screen.getByRole('button', { name: 'the nightly build' }));
     expect(onJump).toHaveBeenCalledWith({ quote: 'the nightly build', question: null });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Show in the message' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Should I deploy to staging?' }));
     expect(onJump).toHaveBeenLastCalledWith({ quote: 'Should I deploy to staging?', question: 1 });
   });
 });

@@ -185,7 +185,7 @@ describe('a reply to the agent\'s questions', () => {
     expect(said()).toBe('Reply sent.');
 
     // The bubble shows each quote over its answer; the old message waits on nothing now and keeps no marks.
-    const quotes = screen.getAllByRole('button', { name: 'Show in the message' });
+    const quotes = screen.getAllByRole('button', { description: 'Show in the message' });
     expect(quotes.map((quote) => quote.textContent)).toEqual(['release notes', 'Should I tag the release today?', 'Keep the old changelog format?']);
     expect(screen.getByText('Add the migration steps.')).toBeTruthy();
     expect(screen.getByText('Thanks.')).toBeTruthy();

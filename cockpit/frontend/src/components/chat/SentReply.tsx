@@ -23,9 +23,9 @@ export function SentReply({ text, onJump }: { text: string; onJump: (passage: Se
     <div {...block} className={cn(BUBBLE, 'flex flex-col gap-2')}>
       {reply.lines.map((line, index) => (
         <div key={index} className="flex flex-col gap-0.5">
+          {/* Named by the quote it shows; what a press does is its title. */}
           <button
             type="button"
-            aria-label="Show in the message"
             title="Show in the message"
             onClick={() => onJump({ quote: line.quote, question: line.question })}
             className={cn(
