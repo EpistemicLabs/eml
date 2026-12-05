@@ -27,6 +27,22 @@ $env:EML_NO_OPEN = '1'
 $env:EML_NO_PAUSE = '1'
 $node = Join-Path $homeDir 'node\current\node.exe'
 $entry = Join-Path $homeDir 'app\current\node_modules\eml-cockpit\dist\index.js'
+
+# The sign-in bodies (install.ps1 SignInBody): exactly as before invites without EML_INVITE, with it the invite too.
+# The CI has no console to type into, so the function is read out of the installer and run on its own.
+$source = Get-Content -LiteralPath (Join-Path $root 'scripts\install.ps1') -Raw
+$signInBody = [regex]::Match($source, '(?ms)^  function SignInBody\(\$fields\) \{.*?^  \}').Value
+if (-not $signInBody) { throw 'install.ps1 has no SignInBody' }
+Invoke-Expression $signInBody
+$invite = $null
+if ((SignInBody (@{ email = 'tester@example.com' })) -ne (@{ email = 'tester@example.com' } | ConvertTo-Json -Compress)) { throw 'the signin body without an invite changed' }
+if ((SignInBody (@{ email = 'tester@example.com'; code = '123456' })) -ne (@{ email = 'tester@example.com'; code = '123456' } | ConvertTo-Json -Compress)) { throw 'the verify body without an invite changed' }
+$invite = 'K7M2Q9XA'
+$withInvite = SignInBody (@{ email = 'friend@example.com'; code = '123456' }) | ConvertFrom-Json
+if ($withInvite.invite -ne 'K7M2Q9XA' -or $withInvite.email -ne 'friend@example.com' -or $withInvite.code -ne '123456') { throw 'the verify body does not carry the invite' }
+if ((SignInBody (@{ email = 'friend@example.com' }) | ConvertFrom-Json).invite -ne 'K7M2Q9XA') { throw 'the signin body does not carry the invite' }
+$invite = $null
+
 try {
   # A machine without Node: nothing node-like on PATH for the installer.
   $fullPath = $env:PATH
