@@ -3,6 +3,7 @@ import * as fs from 'node:fs'
 import type * as http from 'node:http'
 import { ACCOUNT_FILE, ACCOUNT_URL } from './paths.js'
 import type { AccountGate } from './account-gate.js'
+import { FEEDBACK_KINDS, readFeedback, type Feedback } from './domain/feedback.js'
 
 /**
  * The EML account (Settings › Account): the cockpit host signs in with the
@@ -71,15 +72,6 @@ export interface Referral {
   feedback_answered: boolean
 }
 
-/** What the account service takes as feedback: the like prompt's two answers, and what the report-issue skill sends. */
-export const FEEDBACK_KINDS = ['like', 'dislike', 'bug', 'feature', 'feedback'] as const
-export type FeedbackKind = typeof FEEDBACK_KINDS[number]
-export interface Feedback {
-  kind: FeedbackKind
-  text?: string
-  diagnostics?: string
-}
-
 /** What the service refused or could not do, with the status the UI gets. */
 export class AccountApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
@@ -90,8 +82,6 @@ export class AccountApiError extends Error {
 const TIMEOUT_MS = 10_000
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-/** The service takes at most 64 KiB of feedback; a little stays free for the field names and the op_id. */
-const FEEDBACK_MAX_BYTES = 63 * 1024
 
 // --- the file ---
 
@@ -313,19 +303,6 @@ export async function sendReferral(email: unknown, opId?: unknown): Promise<void
   throw new AccountApiError(502, 'ACCOUNT_ERROR', `The account service answered ${res.status}.`)
 }
 
-/** Reads feedback from a request or a tool call: a known kind, and text and diagnostics only as strings. */
-export function readFeedback(input: Record<string, unknown>): Feedback {
-  const kind = FEEDBACK_KINDS.find((k) => k === input.kind)
-  if (!kind) throw new AccountApiError(400, 'INVALID_INPUT', `kind is one of ${FEEDBACK_KINDS.join(', ')}.`)
-  const text = typeof input.text === 'string' && input.text.trim() ? input.text : undefined
-  const diagnostics = typeof input.diagnostics === 'string' && input.diagnostics.trim() ? input.diagnostics : undefined
-  const feedback: Feedback = { kind, ...(text ? { text } : {}), ...(diagnostics ? { diagnostics } : {}) }
-  if (Buffer.byteLength(JSON.stringify(feedback)) > FEEDBACK_MAX_BYTES) {
-    throw new AccountApiError(400, 'TOO_LONG', 'The feedback is longer than 63 KiB: shorten the text or the diagnostics.')
-  }
-  return feedback
-}
-
 /** Sends feedback to the makers of EML, under the account. */
 export async function sendFeedback(feedback: Feedback, opId?: unknown): Promise<void> {
   const res = await fetchWithLogin('/v1/feedback', { method: 'POST', body: { op_id: opIdOf(opId), ...feedback } })
@@ -359,7 +336,9 @@ export async function handleAccountApi(req: http.IncomingMessage, res: http.Serv
     }
     if (action === 'feedback' && method === 'POST') {
       const body = await readJson(req)
-      await sendFeedback(readFeedback(body), body.opId)
+      const read = readFeedback(body, FEEDBACK_KINDS)
+      if (!read.ok) throw new AccountApiError(400, read.code, read.message)
+      await sendFeedback(read.feedback, body.opId)
       json(res, 201, { ok: true })
       return true
     }

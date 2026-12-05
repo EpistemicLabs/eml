@@ -159,6 +159,8 @@ const READ_TREE_INPUT = {
 export const SEND_FEEDBACK_TOOL = 'send_feedback'
 /** What a session may send: the like prompt's like and dislike are the page's own. */
 export const SEND_FEEDBACK_KINDS = ['bug', 'feature', 'feedback'] as const
+/** What a session sends: a draft the user approved. */
+export type FeedbackDraft = { kind: typeof SEND_FEEDBACK_KINDS[number]; text: string; diagnostics?: string }
 const SEND_FEEDBACK_DESCRIPTION = 'Send a bug report, a feature request or feedback about EML to its makers, under the user\'s EML account. '
   + 'Only after the user has seen the complete draft, text and diagnostics as you will send them, and said yes to sending it: never send anything they have not approved, and nothing private they did not see. '
   + 'kind: bug, feature or feedback. text: the approved draft. diagnostics: the redacted diagnostics block as the user saw it; leave it out if they did not want it sent. '
