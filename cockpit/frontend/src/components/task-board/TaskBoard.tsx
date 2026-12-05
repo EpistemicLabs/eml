@@ -528,6 +528,7 @@ export function TaskBoard() {
       running={{ rows: working, open: page.folds.working, current: panel ? currentWorking : null, onToggle: () => setFold('working', !page.folds.working), onOpen: openWorking }}
       next={{ tasks: upcoming, open: page.folds.next, current: panel && !currentWorking ? (task?.id ?? null) : null, onToggle: () => setFold('next', !page.folds.next), onOpen: (t) => openTask(t) }}
       onOpen={(item) => openItem(item)}
+      onAllSchedules={() => setTaskView('routines')}
     />
   );
   // The Inbox is the window list · task · chat, flat like the Tasks window; × leaves the middle empty. On a phone the
