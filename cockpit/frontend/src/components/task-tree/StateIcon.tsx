@@ -1,6 +1,5 @@
-// The state icon of a task (decision 3eace208, Inbox proposal 5 Dec): one shape per state, colour only where the
-// viewer is needed (green) or something stopped (red). The task column, its tree, its timeline and the Inbox's Next
-// runs use it; the rest of the cockpit follows in task 2e98a694.
+// The state icon of a task: one shape per state, colour only where the viewer is needed (green) or something stopped
+// (red). The task column, its tree, its timeline and the Inbox's Next runs use it.
 import { cn } from '@/lib/utils';
 import { OPEN_STATUSES } from '@/lib/task-board';
 import { taskState, type TaskLike } from '@/components/tasks-card/taskTree';

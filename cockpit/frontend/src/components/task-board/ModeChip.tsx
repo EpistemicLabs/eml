@@ -39,7 +39,7 @@ export function modeAction(task: BoardTask, agents: string[], sessionId: string 
  * `withAgent` (a desk pane, whose title is the task): who works on it goes before the chip, and the pane's width decides
  * how much shows (mockup ChatHeaderDesk): wide "✦ Atlas  with you ⌄", medium "✦ with you ⌄", narrow "✦ ⌄". The task
  * window names the agent itself (its tile and name) and shows the chip alone, in the faint grey and saying what the
- * partner is: "agent · works alone ⌄" (Inbox proposal, 5 Dec).
+ * partner is: "agent · works alone ⌄".
  */
 export function ModeChip({ taskId, sessionId, withAgent = false }: { taskId: string | null | undefined; sessionId: string | null; withAgent?: boolean }) {
   const { data: board, refetch } = useTaskBoard();

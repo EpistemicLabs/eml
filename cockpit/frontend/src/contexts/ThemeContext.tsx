@@ -2,7 +2,7 @@
 // resolved against the OS colour scheme, and applied as the `dark` class on
 // <html>. index.html's pre-paint script resolves the same way, so the first
 // render matches what is already on screen. `ui-v2` on <html> scopes the redesign's tokens, and
-// with `dark` beside it their dark values (html.ui-v2.dark in index.css; dark is back, Lasse 5 Dec).
+// with `dark` beside it their dark values (html.ui-v2.dark in index.css).
 import {
   createContext,
   useCallback,
@@ -47,7 +47,7 @@ function readSystemDark(): boolean {
 const resolveDark = (mode: ThemeMode, systemDark: boolean): boolean =>
   mode === 'system' ? systemDark : mode === 'dark';
 
-/** Light only (decision cockpit-theme-v1) until the new interface had dark values; true turns dark mode and its switches off again. */
+/** Light only: true turns dark mode and its switches off. */
 export const LIGHT_ONLY = false;
 
 export function ThemeProvider({ children }: { children: ReactNode }) {

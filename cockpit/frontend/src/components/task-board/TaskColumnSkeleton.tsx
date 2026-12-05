@@ -1,4 +1,4 @@
-// What shows while the board loads for the first time (Inbox proposal, 5 Dec): the task column's shape in the band
+// What shows while the board loads for the first time: the task column's shape in the band
 // grey, a title bar, a short line and the activity box's block, under a header that says what loads. After
 // --duration-loading-slow it says it is still loading and offers to try again.
 import { useState } from 'react';

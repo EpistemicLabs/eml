@@ -509,12 +509,12 @@ html.dark {
   --syntax-property: #a8b8e8;
 }
 
-/* The new interface (decision cockpit-theme-v1): black/grey/white with jungle green ("waits for you"),
+/* The new interface: black/grey/white with jungle green ("waits for you"),
    red ("stopped") and the orange of a warning, Geist and Geist Mono. On <html> (class ui-v2, set by
    index.html before first paint and by ThemeContext), so portals and the tokens derived in @theme follow.
-   Dark values under html.ui-v2.dark below (Lasse, 5 Dec). Text keeps WCAG AA: the mockup's faint grey
-   (#8b8b94) is darkened to --color-v2-faint, and the inks mix a little more of the text colour (--mix-ink)
-   so hue text holds 4.5:1 on its tints. */
+   Dark values under html.ui-v2.dark below. Text keeps WCAG AA: the faint grey (--color-v2-faint) is dark
+   enough for it, and the inks mix a little more of the text colour (--mix-ink) so hue text holds 4.5:1 on
+   its tints. */
 html.ui-v2 {
   --color-background: #f9f9fa;
   --color-card: #ffffff;
@@ -585,7 +585,7 @@ html.ui-v2 {
   --width-skeleton-line: 45%;
 }
 
-/* The new interface in dark (Lasse, 5 Dec): the neutrals of html.dark, the green lifted for a black ground. Tints mix
+/* The new interface in dark: the neutrals of html.dark, the green lifted for a black ground. Tints mix
    more of the hue (--mix-tint) and inks more of it too (--mix-ink) so both still read on the dark card. Every colour
    html.ui-v2 sets has its value here, since html.ui-v2 comes after html.dark. */
 html.ui-v2.dark {

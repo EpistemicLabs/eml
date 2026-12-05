@@ -1,4 +1,4 @@
-// The Inbox's Running and Next runs (decisions 5b787b23, 94981205, inbox-left-column-and-headers): pinned under the
+// The Inbox's Running and Next runs: pinned under the
 // Inbox list on every width, always in view, each under a grey band. Running: the agents working now on every space,
 // its band says how many; a row is one line: the agent's tile with its pulsing dot, the task, the space. Next runs: the
 // three tasks whose schedule runs soonest; a row is one line: a dotted ring (planned, as "next" in the task's

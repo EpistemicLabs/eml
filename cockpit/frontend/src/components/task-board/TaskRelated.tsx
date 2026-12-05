@@ -3,7 +3,7 @@
 // title and state word (Lasse 2026-12-04: the icons alone don't tell Scheduled, Parked and Nobody on it apart), an
 // open sub-task's latest result under it; the open task is marked, every other row opens that task here.
 // Done branches stay hidden until Show done. A task alone (no parent, no origin, no sub-tasks) has no tree: it would
-// only repeat the title (Inbox proposal 5 Dec).
+// only repeat the title.
 import { useMemo, useRef, useState, type ReactElement } from 'react';
 
 import { type Board, type BoardTask, newOpId, TASK_NAME_MAX, when } from '@/lib/task-board';

@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils';
 export const agentLetter = (name: string): string => (name.trim()[0] ?? '?').toUpperCase();
 
 /**
- * An agent's tile (UX20, agents look like agents): its first letter in a rounded square, where a person gets a round
+ * An agent's tile, so an agent looks like an agent: its first letter in a rounded square, where a person gets a round
  * avatar. While the agent works, a pulsing dot sits on the tile's corner. Used in the Inbox's Running rows and the chat
  * header. Without a `label` the tile is decoration beside the agent's name; with one it is an image that says it
  * ("Atlas, working").

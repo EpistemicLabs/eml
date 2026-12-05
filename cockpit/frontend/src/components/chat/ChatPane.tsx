@@ -425,8 +425,8 @@ function PinOnSend({ pinRef, unpinRef }: { pinRef: React.MutableRefObject<(() =>
 /**
  * Where the agent ended its turn, as one quiet line under its reply: the state in words, so it
  * reads without colour. A turn that ends on questions to the user is marked in the green of "waits for you", with the
- * state icon so it reads without colour too: "Atlas asks you · 2 questions" (Inbox proposal, 5 Dec; the chat's items
- * carry no time, so the count stands where the mock has the time).
+ * state icon so it reads without colour too: "Atlas asks you · 2 questions" (the chat's items carry no time, so the
+ * count stands in its place).
  */
 export function TurnEnd({ call, owner, agent }: { call: TurnEndCall; owner: string | null; agent: string | null }) {
   const { zone } = useTimeZone();

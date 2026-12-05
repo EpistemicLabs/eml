@@ -25,7 +25,7 @@ export default function PreferencesTab({
   greetOnStart,
   onGreetOnStartChange,
 }: PreferencesTabProps) {
-  // Off while the cockpit is light only (LIGHT_ONLY, decision cockpit-theme-v1).
+  // Off while the cockpit is light only (LIGHT_ONLY).
   const lightOnly = LIGHT_ONLY;
   return (
     <div className="space-y-8">

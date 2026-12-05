@@ -1,5 +1,5 @@
-// How a marker looks (decision sidebar-one-marker-per-row): red "!", green count (green digits
-// on a light green tint, decision slice-1-build-choices) or green dot, a pulsing dot while an
+// How a marker looks: red "!", green count (green digits on a light green tint) or green dot,
+// a pulsing dot while an
 // agent works, a grey dot for something new.
 import { cn } from '@/lib/utils';
 

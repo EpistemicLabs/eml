@@ -1,4 +1,4 @@
-// One row of the Inbox list (decision inbox-row-layout, option P) and the sign of its kind.
+// One row of the Inbox list and the sign of its kind.
 import { askKey, type InboxItem, readable, whenDay } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { FOCUS } from '@/shared/view/ui';

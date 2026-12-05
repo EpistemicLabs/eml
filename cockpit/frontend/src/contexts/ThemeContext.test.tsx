@@ -2,8 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 
-// Light, dark or the system's choice (dark is back for the new interface, Lasse 5 Dec), on a phone too; the
-// redesign's tokens (ui-v2) always.
+// Light, dark or the system's choice, on a phone too; the redesign's tokens (ui-v2) always.
 
 let compact = false;
 let systemDark = false;

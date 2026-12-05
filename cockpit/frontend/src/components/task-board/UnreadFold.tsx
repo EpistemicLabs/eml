@@ -1,4 +1,4 @@
-// Unread answers under the Inbox list (decisions 94981205, redesign-slice-3-inplace-build-choices): sessions that
+// Unread answers under the Inbox list: sessions that
 // answered and that nobody has opened since, one line each (name, the answer cut off, time), on every space. Pinned
 // above Running, out of the list's scroll, under a band as Running's; open, its rows scroll on their own.
 // Folded unless the Inbox is empty (unreadFoldOpen); opening a row reads it; Mark all read can be undone.

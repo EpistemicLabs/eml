@@ -1,7 +1,6 @@
 // The folds under an opened task's tree (decision 9b4e0a24, phase 1): alpha's existing parts in six folds, all closed,
-// each header its title, a count where there is one (Dominik on dev a, 4 Dec) and, right-aligned, a hint of what is
-// inside (Inbox proposal 5 Dec): Goal & description, Details, Context, Decisions & notes, Slack, Journal (its newest
-// entry's time). Their own design comes later.
+// each header its title, a count where there is one and, right-aligned, a hint of what is inside: Goal & description,
+// Details, Context, Decisions & notes, Slack, Journal (its newest entry's time).
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ChevronRight } from 'lucide-react';

@@ -3,7 +3,7 @@
 // questions, results to review, steps that are theirs to take ("Your move"), agents that stopped and stalled steps —
 // one row per item, newest first, no day headings. A row (decision inbox-row-layout, option P): a small sign of the kind,
 // the task's name on up to two lines, the time in a column on the right, then one faint line with what is needed.
-// Whether an item was ever open is still kept (useInboxSeenStore, data-new on the row) but shows nothing for now.
+// Whether an item was ever open is kept (useInboxSeenStore, data-new on the row) and shows nothing.
 // Under the list, out of its scroll: Unread answers (folded), then Running and Next runs, one line per row. A row has
 // no buttons: it opens its task next to the list, whose panel has them. An item clears itself when its session is
 // answered, the result reviewed, the step marked done or the task closed. On a phone the column fills the width.
