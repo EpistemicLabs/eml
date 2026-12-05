@@ -140,6 +140,23 @@ describe('paintComments', () => {
     paintComments(log, []);
     expect(registry.has(COMMENT_HIGHLIGHT)).toBe(false);
   });
+
+  it('keeps the marks of two conversations side by side, and drops those of one that left the page', () => {
+    const registry = new Map<string, { ranges: Range[] }>();
+    (globalThis as unknown as Globals).CSS.highlights = registry;
+    (window as unknown as Globals).Highlight = class { ranges: Range[]; constructor(...ranges: Range[]) { this.ranges = ranges; } };
+    document.body.innerHTML = `<div role="log" id="a">${message('m1', ['Alpha one.'])}</div><div role="log" id="b">${message('m2', ['Beta two.'])}</div>`;
+    const [a, b] = [document.getElementById('a')!, document.getElementById('b')!];
+    paintComments(a, [comment('c1', 'm1', 0, 'Alpha')]);
+    paintComments(b, [comment('c2', 'm2', 0, 'Beta')]);
+    expect(registry.get(COMMENT_HIGHLIGHT)!.ranges.map(String)).toEqual(['Alpha', 'Beta']);
+
+    a.remove();
+    paintComments(b, [comment('c2', 'm2', 0, 'Beta')]);
+    expect(registry.get(COMMENT_HIGHLIGHT)!.ranges.map(String)).toEqual(['Beta']);
+    paintComments(b, []);
+    expect(registry.has(COMMENT_HIGHLIGHT)).toBe(false);
+  });
 });
 
 describe('commentAt', () => {

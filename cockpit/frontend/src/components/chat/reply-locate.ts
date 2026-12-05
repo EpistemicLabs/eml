@@ -113,7 +113,13 @@ export function locatePassage(log: Element, at: Passage, before?: Element): { el
 type Registry = Map<string, unknown>;
 type HighlightClass = new (...ranges: Range[]) => unknown;
 
-/** Marks every commented passage on the page with the chat-comment highlight; does nothing without the CSS Highlight API. */
+/** The marked ranges of each conversation on the page: one highlight holds them all, so panes side by side keep theirs. */
+const painted = new Map<Element, Range[]>();
+
+/**
+ * Marks every commented passage of this conversation with the chat-comment highlight, beside those of the other
+ * conversations on the page; no items takes this conversation's marks away. Does nothing without the CSS Highlight API.
+ */
 export function paintComments(log: Element, items: ReadonlyArray<LocatedItem>): void {
   const registry = (CSS as unknown as { highlights?: Registry }).highlights;
   const Highlight = (window as unknown as { Highlight?: HighlightClass }).Highlight;
@@ -122,8 +128,12 @@ export function paintComments(log: Element, items: ReadonlyArray<LocatedItem>): 
     .filter((item) => item.question === null)
     .map((item) => locatePassage(log, item)?.range)
     .filter((range): range is Range => !!range);
-  if (ranges.length === 0) registry.delete(COMMENT_HIGHLIGHT);
-  else registry.set(COMMENT_HIGHLIGHT, new Highlight(...ranges));
+  if (ranges.length === 0) painted.delete(log);
+  else painted.set(log, ranges);
+  for (const shown of painted.keys()) if (!shown.isConnected) painted.delete(shown);
+  const all = [...painted.values()].flat();
+  if (all.length === 0) registry.delete(COMMENT_HIGHLIGHT);
+  else registry.set(COMMENT_HIGHLIGHT, new Highlight(...all));
 }
 
 /** The comment whose marked passage is under the point (client coordinates), or null. */
