@@ -475,8 +475,10 @@ function TurnEnd({ call, owner, agent }: { call: TurnEndCall; owner: string | nu
 export const readsNote = (reads: number | undefined): string | null =>
   reads ? `The agent reads ${count(reads, 'step')} before it answers` : null;
 
-/** A passage shown on a jump back to it carries this for a moment: index.css flashes it. */
+/** A passage shown on a jump back to it carries this for a moment: index.css flashes it, or marks it under reduced motion. */
 const FLASH_ATTR = 'data-reply-flash';
+/** How long the mark stays under reduced motion, which has no animation to end it: the flash's own --duration-highlight. */
+export const FLASH_MS = 2000;
 
 /** What a change to the collected reply says to a screen reader: the answer added or changed, or a removal. */
 export function replyChange(before: ReplyItem[], after: ReplyItem[]): string | null {
@@ -845,6 +847,7 @@ export function ChatPane({
   const messageOrder = useMemo(() => chat.items.map((item) => item.id), [chat.items]);
 
   // A jump to a passage: the view stops following the newest line, centres the passage and flashes it.
+  const stillMark = useRef<ReturnType<typeof setTimeout>>(undefined);
   const showPassage = useCallback((found: { element: Element } | null) => {
     if (!found) return;
     const { element } = found;
@@ -855,7 +858,9 @@ export function ChatPane({
     // Read back so a second jump to the same passage starts the flash again.
     void (element as HTMLElement).offsetWidth;
     element.setAttribute(FLASH_ATTR, '');
-    element.addEventListener('animationend', () => element.removeAttribute(FLASH_ATTR), { once: true });
+    clearTimeout(stillMark.current);
+    if (still) stillMark.current = setTimeout(() => element.removeAttribute(FLASH_ATTR), FLASH_MS);
+    else element.addEventListener('animationend', () => element.removeAttribute(FLASH_ATTR), { once: true });
   }, []);
   const jumpToItem = useCallback((item: ReplyItem) => {
     const log = logOf();

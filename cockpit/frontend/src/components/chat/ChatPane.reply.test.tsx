@@ -25,7 +25,7 @@ vi.mock('@/components/main-content/view/subcomponents/SessionStatusBar', async (
   default: () => null,
 }));
 
-import { ChatPane, replyChange } from './ChatPane';
+import { ChatPane, FLASH_MS, replyChange } from './ChatPane';
 import type { ChatEvent } from './chat-state';
 import { explainMessage } from './explain-selection';
 import type { ReplyItem } from './reply-draft';
@@ -313,6 +313,22 @@ describe('a reply, more closely', () => {
     answer(1, 'Yes');
     fireEvent.click(screen.getByRole('button', { name: /^1 · Should I tag the release today\?/ }));
     expect(within(question(1)).getByText('Should I tag the release today?').hasAttribute('data-reply-flash')).toBe(true);
+  });
+
+  it('with reduced motion, marks the passage it shows without the flash, for as long as the flash would last', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)', addEventListener() {}, removeEventListener() {} }));
+    await openPane(turn('idle'));
+    answer(1, 'Yes');
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: /^1 · Should I tag the release today\?/ }));
+      const passage = within(question(1)).getByText('Should I tag the release today?');
+      expect(passage.hasAttribute('data-reply-flash')).toBe(true);
+      act(() => { vi.advanceTimersByTime(FLASH_MS); });
+      expect(passage.hasAttribute('data-reply-flash')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says "No question open." once the last question is answered', async () => {

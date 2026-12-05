@@ -694,8 +694,12 @@ body {
 /* With a mouse the margin icons sit left of a paragraph: the column's start makes room for them. On a touch
    screen they sit inside the paragraph, so the column keeps its padding. */
 @media (pointer: fine) { .chat-pane .chat-column { padding-inline-start: var(--pad-chat-margin); } }
-/* A passage a jump led to flashes once (off with reduced motion, like every animation). */
+/* A passage a jump led to flashes once; with reduced motion, which stops every animation, it is marked for as long
+   (ChatPane FLASH_MS). */
 .chat-pane [data-reply-flash] { animation: var(--animate-flash); border-radius: calc(var(--spacing) * .5); }
+@media (prefers-reduced-motion: reduce) {
+  .chat-pane [data-reply-flash] { background-color: color-mix(in srgb, var(--color-foreground) var(--mix-flash), transparent); }
+}
 /* Below --text-field-touch (16px), iOS zooms the page when a field takes the focus. */
 @media (pointer: coarse) { .chat-pane textarea, .chat-pane input { font-size: var(--text-field-touch); } }
 
