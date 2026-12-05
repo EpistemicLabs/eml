@@ -200,6 +200,28 @@ describe('a reply to the agent\'s questions', () => {
     expect(within(agentMessage).getByText('Should I tag the release today?').hasAttribute('data-reply-flash')).toBe(true);
   });
 
+  it('a comment on part of a question is a comment of its own and keeps the question\'s answer', async () => {
+    const socket = await openPane(turn('idle'));
+    answer(2, 'No');
+    await select(within(question(2)).getByText('Keep the old changelog format?'), 13, 29);
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on the selected text' }));
+    const box = screen.getByRole('textbox', { name: 'Your comment' });
+    fireEvent.change(box, { target: { value: 'Which one is old?' } });
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+
+    expect(question(2).getAttribute('aria-label')).toBe('Question 2, answered: No');
+    expect(highlights.get(COMMENT_HIGHLIGHT)!.ranges.map(String)).toEqual(['changelog format']);
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(String(socket.sends()[0].text)).toContain([
+      'Question 2:',
+      '   > Keep the old changelog format?',
+      '   No: don\'t do it.',
+      'Comment 2:',
+      '   > changelog format',
+      '   Which one is old?',
+    ].join('\n'));
+  });
+
   it('sent while the agent works, the reply is queued like any message', async () => {
     const socket = await openPane(turn('working'));
     answer(3, 'You decide');

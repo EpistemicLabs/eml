@@ -869,15 +869,14 @@ export function ChatPane({
     showPassage(locatePassage(log, { messageId: '', block: -1, quote: passage.quote }, sent));
   }, [logOf, showPassage]);
 
-  // Comment on the selected text: anchored to its passage while the selection is still in place.
+  // Comment on the selected text: anchored to its passage while the selection is still in place. A comment of its
+  // own even inside a question, which keeps its answer: only the question's buttons and margin answer it.
   const commentOnSelection = useCallback(() => {
     const log = logOf();
     const selection = window.getSelection();
     const at = log && selection ? selectionAnchor(log, selection) : null;
     if (!log || !at) return;
-    const block = log.querySelector(`[data-chat-item="${CSS.escape(at.messageId)}"] [data-reply-block="${at.block}"]`);
-    const question = block?.getAttribute(QUESTION_ATTR);
-    dispatchReply(sessionId, { type: 'startEdit', at: { ...at, question: question ? Number(question) : null } });
+    dispatchReply(sessionId, { type: 'startEdit', at: { ...at, question: null } });
   }, [logOf, sessionId]);
 
   // Commented passages carry a grey mark; a click on one opens its comment.
