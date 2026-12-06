@@ -177,6 +177,8 @@ describe('POST /api/sessions/<id>/files', () => {
   let base: string
   let ledger: import('../src/session-ledger.js').SessionLedger
   const open = new Set<string>()
+  // What an upload does; a test puts a failing one in.
+  let save: ChatFileStore['save'] = () => Promise.reject(new Error('not set'))
 
   beforeAll(async () => {
     const { SessionLedger } = await import('../src/session-ledger.js')
@@ -204,8 +206,11 @@ describe('POST /api/sessions/<id>/files', () => {
       providers: { forSession: () => ({ deleteTranscript: () => {} }) },
       bridge: { ledger, sessionRef: (sessionId: string) => ({ sessionId }), killSession: () => {} },
       chat: { has: (sessionId: string) => open.has(sessionId), kill: async () => {} },
-      chatFiles,
+      chatFiles: { save: (...args: Parameters<ChatFileStore['save']>) => save(...args) },
+      // A route that fails outside the space routes' own try.
+      agentTemp: { read: () => { throw new Error('settings unreadable') }, write: () => 'unused', root: '/r' },
     }
+    save = (...args) => chatFiles.save(...args)
     server = createHostServer(deps as never, ['http://cockpit.test'])
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -261,5 +266,46 @@ describe('POST /api/sessions/<id>/files', () => {
     expect(res.status).toBe(200)
     expect(existsSync(join(root, 'deleted'))).toBe(false)
     expect((await upload('deleted', 'b.txt')).status).toBe(404)
+  })
+
+  it('answers a write that fails with 500, after taking the rest of the body, so the connection is not cut', async () => {
+    const real = save
+    // As a write stream that fails mid-file leaves it: part of the body read, the request held back for the disk.
+    save = async (_sessionId, _name, req) => {
+      await new Promise((resolve) => req.once('data', resolve))
+      req.pause()
+      throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' })
+    }
+    try {
+      const answer = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const req = http.request(`${base}/api/sessions/known/files?name=big.bin`, { method: 'POST', headers: { origin: 'http://cockpit.test' } }, (res) => {
+          let body = ''
+          res.on('data', (part: Buffer) => { body += part.toString() })
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, body }))
+        })
+        req.on('error', reject)
+        const chunk = Buffer.alloc(1024 * 1024)
+        let sent = 0
+        const more = () => {
+          while (sent < 20) {
+            sent += 1
+            if (!req.write(chunk)) { req.once('drain', more); return }
+          }
+          req.end()
+        }
+        more()
+      })
+      expect(answer.status).toBe(500)
+      expect(JSON.parse(answer.body)).toEqual({ error: { code: 'INTERNAL', message: 'no space left on device' } })
+    } finally {
+      save = real
+    }
+  })
+
+  it('answers a route that throws outside its own handling with 500, and the host goes on', async () => {
+    const res = await fetch(`${base}/api/agent-temp`)
+    expect(res.status).toBe(500)
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('INTERNAL')
+    expect((await upload('known', 'after.txt')).status).toBe(200)
   })
 })

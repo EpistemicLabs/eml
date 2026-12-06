@@ -1162,6 +1162,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       try {
         json(res, 200, await deps.chatFiles.save(id, name, req))
       } catch (error) {
+        // A write that failed mid-file (a full disk) left the rest of the body unread.
+        req.resume()
         if (!(error instanceof ChatFileError)) throw error
         json(res, error.status, { error: { code: error.code, message: error.message } })
       }
@@ -1782,7 +1784,7 @@ export function createHostServer(deps: HostDeps, allowedOrigins: string[]): http
     if (url.startsWith('/api/')) {
       void handleApi(req, res, deps).then((handled) => {
         if (!handled) json(res, 404, { error: { code: 'NOT_FOUND', message: 'No such endpoint' } })
-      })
+      }).catch((err) => fail(res, err))
       return
     }
     serveStatic(req, res)
