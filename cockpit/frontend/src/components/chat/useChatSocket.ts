@@ -54,6 +54,8 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
   // What the host was last told of the message box: said again after a reconnect, which is a new client to it.
   const draftRef = useRef(false);
   const waitingRef = useRef<Array<Record<string, unknown>>>([]);
+  // The files a waiting message shows with, by its id: its frame names them by upload id only.
+  const waitingFiles = useRef(new Map<string, SentFile[]>());
   // Bumped by "Reconnect": starts the effect over.
   const [attempt, setAttempt] = useState(0);
 
@@ -106,6 +108,7 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
           clearChatStart(sessionId);
           if (draftRef.current) socket.send(JSON.stringify({ type: 'presence', draft: true, input: false }));
           for (const waiting of waitingRef.current.splice(0)) socket.send(JSON.stringify(waiting));
+          waitingFiles.current.clear();
           return;
         }
         if (frame.type === 'terminal_busy') {
@@ -119,7 +122,11 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
           receiveEvent(sessionId, frame.seq, frame.event);
         } else if (frame.type === 'reset' && typeof frame.epoch === 'number') {
           resetChat(sessionId, frame.epoch);
-          for (const waiting of waitingRef.current) if (waiting.type === 'send') showSentMessage(sessionId, waiting.id as string, waiting.text as string);
+          for (const waiting of waitingRef.current) {
+            if (waiting.type !== 'send') continue;
+            const id = waiting.id as string;
+            showSentMessage(sessionId, id, waiting.text as string, waitingFiles.current.get(id));
+          }
         }
         else if (frame.type === 'switching') setSwitching(sessionId, frame.reason ?? 'Switching…');
         else if (frame.type === 'tool_servers') setToolServers(sessionId, frame.servers ?? [], frame.error ?? null);
@@ -174,7 +181,10 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
       const id = `sent-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       showSentMessage(sessionId, id, text, files);
       const frame = { type: 'send', id, text, ...(images.length > 0 ? { images } : {}), ...(files.length > 0 ? { files: files.map((file) => file.id) } : {}) };
-      if (!joinedRef.current || !sendFrame(frame)) waitingRef.current.push(frame);
+      if (!joinedRef.current || !sendFrame(frame)) {
+        waitingRef.current.push(frame);
+        if (files.length > 0) waitingFiles.current.set(id, files);
+      }
       return true;
     }, [sendFrame, sessionId]),
     start: useCallback(() => {
