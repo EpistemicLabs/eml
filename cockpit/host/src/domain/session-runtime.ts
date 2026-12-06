@@ -190,9 +190,10 @@ export type RuntimeEvent =
   /**
    * `images`: what came with it; `url` null for one that can only be counted (a stored conversation). `origin`: the
    * user did not write it (domain/message-origin.ts); only the host sets it, a runtime never does.
-   * `replaces`: the id its client showed it under, which the host did not take.
+   * `replaces`: the id its client showed it under, which the host did not take. `files`: the files attached to it,
+   * which the text the agent got names by path (domain/chat-attachments.ts); `size` null for one that is gone.
    */
-  | { kind: 'user_message'; id: string; text: string; queued: boolean; images?: Array<{ url: string | null }>; origin?: CockpitMark; replaces?: string }
+  | { kind: 'user_message'; id: string; text: string; queued: boolean; images?: Array<{ url: string | null }>; files?: Array<{ name: string; size: number | null; path: string }>; origin?: CockpitMark; replaces?: string }
   /** Streamed text of a block; a later `text` with the same blockId replaces it. */
   | { kind: 'text_delta'; blockId: string; delta: string }
   | { kind: 'text'; blockId: string; text: string }
@@ -299,6 +300,8 @@ export interface SessionRuntimeStart {
   env: Record<string, string>
   /** The session's address for cross-session messaging. */
   address: string
+  /** The folder of the files attached to its messages (chat-files.ts); it exists. The agent reads them without asking. */
+  attachmentsDir: string
   /**
    * What the provider's launch() made of this session. A runtime reads from it what its agent CLI takes
    * beside `env`: the session's limits from its tool profile, browser control.

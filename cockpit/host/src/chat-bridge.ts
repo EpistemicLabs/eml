@@ -16,6 +16,8 @@ import { brainIdFromProjectId } from './project-registry.js'
 import { baseAgentEnv, type SessionState } from './pty-bridge.js'
 import { sessionAddress } from './session-address.js'
 import { readPastedImage } from './paste-images.js'
+import type { ChatFileStore } from './chat-files.js'
+import { splitAttachmentLines, withAttachmentLines } from './domain/chat-attachments.js'
 import { promptOrigin, unattended, type SpawnRequest } from './domain/spawn-request.js'
 import { chatSessionShouldStop, IDLE_MS, sessionToStopForRoom } from './domain/session-lifecycle.js'
 import { ceilingNotice, heapCapEnv, type SessionLimits, type SessionMemory } from './domain/session-memory.js'
@@ -42,7 +44,7 @@ import { toolLabel } from './domain/tool-label.js'
  * Wire protocol:
  *   client → { type:'init', paneId, projectId, sessionId, spaceId?, epoch?, after?, whenIdle?, readOnly?, prompt?, model?, taskId? }
  *   client → { type:'start' }                        (a read-only view is about to be used)
- *   client → { type:'send', text, id? }              (`id`: the one the view already shows it under)
+ *   client → { type:'send', text, id?, images?, files? }  (`id`: the one the view already shows it under; `files`: upload ids)
  *   client → { type:'interrupt' }
  *   client → { type:'answer', requestId, answer }
  *   client → { type:'restart', unlimited?, forJob? } (a new process for the same conversation; `unlimited`: the user lifts its limits first)
@@ -95,6 +97,7 @@ export const IDLE_STOP = 'stopped while idle'
 const WS_MAX_BUFFERED = 16 * 1024 * 1024
 
 const MAX_IMAGES = 10
+const MAX_FILES = 10
 const SAFE_ID = /^[a-zA-Z0-9_.\-:]+$/
 // A model id may carry a variant: `opus[1m]`.
 export const SAFE_MODEL = /^[a-zA-Z0-9_.\-:[\]]+$/
@@ -244,6 +247,8 @@ export interface ChatContext {
   events: EventStore
   /** Which messages the cockpit wrote: theirs show as system lines, also when the chat is read back. */
   cockpitMessages: CockpitMessageStore
+  /** The files attached to the session's messages (chat-files.ts): the agent reads them in its own folder. */
+  chatFiles: Pick<ChatFileStore, 'resolve' | 'describe' | 'sessionDir' | 'ensureDir'>
   /** Report a session's turn state where hooks can't: a permission card brings no Notification hook. */
   onTurn: (sessionId: string, state: Exclude<TurnState, 'idle'>, settleMs?: number) => void
   /**
@@ -367,6 +372,8 @@ type ClientMessage = {
   readOnly?: unknown
   whenIdle?: unknown
   images?: unknown
+  /** send: the upload ids of the files that go with the message. */
+  files?: unknown
   type?: string
   paneId?: unknown
   projectId?: unknown
@@ -417,6 +424,11 @@ function parseImageNames(value: unknown): string[] {
   return value.filter((name): name is string => typeof name === 'string').slice(0, MAX_IMAGES)
 }
 
+function parseFileIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((id): id is string => typeof id === 'string').slice(0, MAX_FILES)
+}
+
 export function parseAnswer(value: unknown): PermissionAnswer | null {
   if (!value || typeof value !== 'object') return null
   const answer = value as { decision?: unknown; message?: unknown; interrupt?: unknown; answers?: unknown }
@@ -457,6 +469,11 @@ export class ChatBridge {
   /** The running sessions' agent processes, pid → session id (the Worktrees plugin: who started a port). */
   processes(): Map<number, string> {
     return new Map([...this.entries.values()].flatMap((entry) => (entry.pid ? [[entry.pid, entry.sessionId] as const] : [])))
+  }
+
+  /** Whether a view has the session open here, also a new chat the ledger does not know yet. */
+  has(sessionId: string): boolean {
+    return this.entries.has(sessionId)
   }
 
   // ── The chat side of the handoff ─────────────────────────────────────
@@ -657,7 +674,7 @@ export class ChatBridge {
         if (!entry?.clients.has(ws)) return
         if (data.type === 'start') this.ensureStarted(entry)
         else if (data.type === 'send') {
-          this.sendMessage(entry, text(data.text), { origin: 'user', imageNames: parseImageNames(data.images), clientId: text(data.id) })
+          this.sendMessage(entry, text(data.text), { origin: 'user', imageNames: parseImageNames(data.images), fileIds: parseFileIds(data.files), clientId: text(data.id) })
           this.ctx.userWrote?.(entry.sessionId)
         }
         else if (data.type === 'interrupt') void entry.runtime?.interrupt().catch((error: Error) => this.emit(entry, { kind: 'error', message: error.message }))
@@ -1041,7 +1058,17 @@ export class ChatBridge {
   private async earlier(entry: ChatEntry, provider: AgentProvider, space: BrainSpace): Promise<RuntimeEvent[]> {
     const events = await this.runtimeOf(provider).history(this.ctx.ledger.ref(entry.sessionId, entry.projectPath, space.runtime))
     const marked = this.ctx.cockpitMessages.mark(entry.sessionId, events)
-    return this.ctx.stepsRead.insert(entry.sessionId, marked)
+    return this.withFiles(entry.sessionId, this.ctx.stepsRead.insert(entry.sessionId, marked))
+  }
+
+  /** A stored message names its files in lines of its text: they show beside the user's own words, as they are now. */
+  private withFiles(sessionId: string, events: RuntimeEvent[]): RuntimeEvent[] {
+    const dir = this.ctx.chatFiles.sessionDir(sessionId)
+    return events.map((event) => {
+      if (event.kind !== 'user_message') return event
+      const { text, paths } = splitAttachmentLines(event.text, dir)
+      return paths.length === 0 ? event : { ...event, text, files: paths.map((path) => this.ctx.chatFiles.describe(path)) }
+    })
   }
 
   /** `makeRoom`: over the cap, stop the quietest session at rest for this one (false: a greeting-only start). */
@@ -1084,6 +1111,8 @@ export class ChatBridge {
     entry.runtime = runtimes.start({
       sessionId, resume, conversationId: providerSessionId, mode: stored?.chatMode ?? null, model: stored?.chatModel ?? null, effort: stored?.chatEffort ?? null,
       cwd: projectPath, env, address,
+      // Made before it starts: the agent reads the files attached to its messages there without asking.
+      attachmentsDir: this.ctx.chatFiles.ensureDir(sessionId),
       // The provider decides what the session is limited to and whether it gets a browser; its runtime reads it from these.
       launch, space: sessionSpace,
       worker: this.reporting(entry),
@@ -1456,15 +1485,16 @@ export class ChatBridge {
     }
   }
 
-  private sendMessage(entry: ChatEntry, message: string, opts: { origin: MessageOrigin; imageNames?: string[]; clientId?: string; reminder?: boolean; aboutStop?: boolean; keepAsk?: boolean }): void {
-    const { origin: by, imageNames = [], clientId = '' } = opts
+  private sendMessage(entry: ChatEntry, message: string, opts: { origin: MessageOrigin; imageNames?: string[]; fileIds?: string[]; clientId?: string; reminder?: boolean; aboutStop?: boolean; keepAsk?: boolean }): void {
+    const { origin: by, imageNames = [], fileIds = [], clientId = '' } = opts
     const reminder = opts.reminder === true
-    if (!message.trim() && imageNames.length === 0) return
+    if (!message.trim() && imageNames.length === 0 && fileIds.length === 0) return
     // Someone wrote to it: an idle stop it was about to make is off.
     entry.stopAfterTurn = false
     if (entry.closing) throw new Error('This session is closing. Send that again in a moment.')
     // First: an image that can't be read must not leave half a message behind.
     const images = imageNames.map(readPastedImage)
+    const files = fileIds.map((fileId) => this.ctx.chatFiles.resolve(entry.sessionId, fileId))
     entry.keepAsk = opts.keepAsk === true
     entry.aboutStop = reminder || opts.aboutStop === true
     this.ensureStarted(entry)
@@ -1478,6 +1508,7 @@ export class ChatBridge {
       ...(origin ? { origin } : {}),
       ...(SAFE_ID.test(clientId) && taken ? { replaces: clientId } : {}),
       ...(images.length > 0 ? { images: images.map(({ url }) => ({ url })) } : {}),
+      ...(files.length > 0 ? { files } : {}),
     })
     entry.lastActivity = Date.now()
     // A new turn: whoever it waited for has answered.
@@ -1499,9 +1530,11 @@ export class ChatBridge {
       entry.active = true
       this.emit(entry, { kind: 'activity', state: 'working' })
     }
+    // The agent gets the files as lines with their paths; its prompt is found again by that text.
+    const prompt = withAttachmentLines(message, files.map(({ path }) => path))
     // A command goes as it is: some agents take one only at the start of the text.
-    entry.prompts = [...entry.prompts.slice(-MAX_PROMPTS), { id, text: message, reads: !entry.aboutStop && !COMMAND.test(message) }]
-    entry.runtime?.send(id, message, images.map(({ mediaType, data }) => ({ mediaType, data })), origin !== null)
+    entry.prompts = [...entry.prompts.slice(-MAX_PROMPTS), { id, text: prompt, reads: !entry.aboutStop && !COMMAND.test(message) }]
+    entry.runtime?.send(id, prompt, images.map(({ mediaType, data }) => ({ mediaType, data })), origin !== null)
   }
 
   private async sendToolServers(entry: ChatEntry, ws: WebSocket, failure: string | null = null): Promise<void> {

@@ -20,7 +20,7 @@ function started(over: Partial<SessionRuntimeStart> = {}) {
   const events: RuntimeEvent[] = []
   const sessionId = randomUUID()
   const runtime = createQwenChatRuntimes(spawn, { configuredModel: () => 'qwen/qwen3.8-27b' }).start({
-    sessionId, resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: { QWEN_HOME: '/qwen', PATH: '/usr/bin' }, address: 'a',
+    sessionId, resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: { QWEN_HOME: '/qwen', PATH: '/usr/bin' }, address: 'a', attachmentsDir: '/chat-files/s',
     launch: { bin: 'node', args: [], env: {} },
     space: { id: 'space', mcpToken: 't', files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e/config' } },
     onEvent: (event) => events.push(event),
@@ -505,7 +505,7 @@ describe('the Qwen Code chat runtime', () => {
     const { spawn } = fakeQwenSpawn()
     const events: RuntimeEvent[] = []
     const runtime = createQwenChatRuntimes(spawn, { sandboxArgs: (mode) => (mode === 'yolo' ? [] : ['--sandbox', 'sandbox-exec']) }).start({
-      sessionId: randomUUID(), resume: false, conversationId: null, mode: 'yolo', model: null, cwd: '/work', env: {}, address: 'a',
+      sessionId: randomUUID(), resume: false, conversationId: null, mode: 'yolo', model: null, cwd: '/work', env: {}, address: 'a', attachmentsDir: '/chat-files/s',
       launch: { bin: 'node', args: [], env: {} },
       space: { id: 'space', mcpToken: 't', files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e/config' } },
       onEvent: (event) => events.push(event),
