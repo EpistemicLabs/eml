@@ -3,7 +3,7 @@ import { Dialog, DialogContent, DialogTitle, FOCUS } from '@/shared/view/ui';
 
 import { SHORTCUTS, setShortcutSheet, useShortcutSheet, type Shortcut } from './shortcuts';
 
-const GROUPS: Array<Shortcut['group']> = ['Desks', 'Tasks', 'Everywhere'];
+const GROUPS: Array<Shortcut['group']> = ['Desks', 'Tasks', 'Chat', 'Everywhere'];
 
 export function Keys({ keys }: { keys: string[] }) {
   return (

@@ -24,7 +24,7 @@ export interface Shortcut {
   /** The keys, in order; "then" separates a sequence. */
   keys: string[];
   label: string;
-  group: 'Desks' | 'Tasks' | 'Everywhere';
+  group: 'Desks' | 'Tasks' | 'Chat' | 'Everywhere';
 }
 
 export const SHORTCUTS: Shortcut[] = [
@@ -36,6 +36,14 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: ['G', 'then', 'T'], label: 'Show or hide the tasks card on this desk', group: 'Tasks' },
   { keys: [MOD, 'T'], label: 'Show or hide the tasks card on this desk (installed app)', group: 'Tasks' },
   { keys: ['Esc'], label: 'Close the task panel or a dialog', group: 'Tasks' },
+  { keys: ['Enter'], label: 'Send the message (Shift+Enter for a new line)', group: 'Chat' },
+  { keys: [MOD, '↑'], label: "From the message box to the agent's open questions", group: 'Chat' },
+  { keys: ['Esc'], label: 'The same, from an empty message box while the agent waits on you', group: 'Chat' },
+  { keys: ['Y', 'N', 'C', 'D'], label: 'Yes, No, Comment or You decide on the question in focus', group: 'Chat' },
+  { keys: ['←', '→'], label: "Move between a question's answers", group: 'Chat' },
+  { keys: ['↑'], label: 'Bring back your last message, in an empty message box', group: 'Chat' },
+  { keys: ['Shift', 'Tab'], label: 'Switch the permission mode, in the message box', group: 'Chat' },
+  { keys: ['Esc'], label: 'Stop the agent while it works', group: 'Chat' },
   { keys: [MOD, 'K'], label: 'Search and commands', group: 'Everywhere' },
   { keys: [MOD, ','], label: 'Settings', group: 'Everywhere' },
   { keys: ['?'], label: 'This list of shortcuts', group: 'Everywhere' },
