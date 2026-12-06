@@ -23,8 +23,8 @@ export interface ChatSnapshot {
   toolServerSignIns: Record<string, ToolServerSignIn>;
   /** What the session may not use, as the host last said; null until it did. */
   limits: SessionLimits | null;
-  /** The message the host refused last, taken back out of the chat: its text goes back into an empty box. */
-  refused: { id: string; text: string } | null;
+  /** Messages the host refused, or that never went out, taken back out of the chat in order; the box takes them once (takeRefused). */
+  refused: Array<{ id: string; text: string }>;
 }
 
 /** A session's limits: tools it may not use, MCP servers it is held to, and whether the user can lift them here. */
@@ -45,7 +45,8 @@ interface SessionStore {
   listeners: Set<() => void>;
 }
 
-const INITIAL: ChatSnapshot = { chat: EMPTY_CHAT, connection: 'connecting', switching: null, problem: null, terminalBusy: null, toolServers: null, toolServersError: null, toolServerSignIns: {}, limits: null, refused: null };
+const NO_REFUSALS: Array<{ id: string; text: string }> = [];
+const INITIAL: ChatSnapshot = { chat: EMPTY_CHAT, connection: 'connecting', switching: null, problem: null, terminalBusy: null, toolServers: null, toolServersError: null, toolServerSignIns: {}, limits: null, refused: NO_REFUSALS };
 // requestAnimationFrame stops in a hidden tab; the events must still arrive.
 const HIDDEN_FLUSH_MS = 250;
 
@@ -108,12 +109,20 @@ export function showSentMessage(sessionId: string, id: string, text: string, fil
   publish(store, { chat });
 }
 
-/** The host refused a message shown as sent: it leaves the chat, and its text is kept for the box. */
+/** The host refused a message shown as sent, or it never went out: it leaves the chat, and its text is kept for the box. */
 export function refuseSentMessage(sessionId: string, id: string): void {
   const store = storeOf(sessionId);
   flush(store);
   const taken = withoutRefused(store.snapshot.chat, id);
-  if (taken) publish(store, { chat: taken.state, refused: { id, text: taken.text } });
+  if (taken) publish(store, { chat: taken.state, refused: [...store.snapshot.refused, { id, text: taken.text }] });
+}
+
+/** The session's refused messages, handed over once: whoever takes them decides, and they are gone from here. */
+export function takeRefused(sessionId: string): Array<{ id: string; text: string }> {
+  const store = storeOf(sessionId);
+  const { refused } = store.snapshot;
+  if (refused.length > 0) publish(store, { refused: NO_REFUSALS });
+  return refused;
 }
 
 export function setConnection(sessionId: string, connection: Connection): void {

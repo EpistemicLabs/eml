@@ -15,7 +15,7 @@ import type { ProjectSession } from '@/types/app';
 
 import { attachmentKind, type SentFile } from './attachments';
 import { backgroundLabel, currentModelOption, effortChoice, hasFeature, matchCommands, nextCycleMode, sentMessages, withPaneCommands, stepHistory, workflowDetail, type ChatState, type CommandInfo } from './chat-state';
-import { readDraft, writeDraft } from './chat-store';
+import { readDraft, takeRefused, writeDraft } from './chat-store';
 import { pasteTextDirectly } from './pasteText';
 import { KEY_HINT } from './ReplyBlocks';
 import { ReplyTray } from './ReplyTray';
@@ -276,6 +276,7 @@ type Attachment =
   | { id: number; kind: 'file'; name: string; size: number; uploadId: string | null; progress: number };
 
 const NO_MESSAGES: string[] = [];
+const NO_REFUSALS: Array<{ id: string; text: string }> = [];
 
 /** The keys that leave the message box for the waiting message's open questions, as the keyboard names them. */
 export const QUESTION_KEYS_HINT = `${IS_MAC ? `${MOD}↑` : `${MOD}+↑`} or Esc to answer the questions`;
@@ -285,7 +286,7 @@ export const COMMAND = /^\/[\w:-]+(\s|$)/;
 
 export function Composer({
   sessionId, running, status, chat, onUse, onSend, onStop, onSetMode, onStopAgent, session, onSetModel, onDraft, note, placeholder,
-  waiting = null, messageOrder = NO_MESSAGES, onJump, onToQuestions, refused = null,
+  waiting = null, messageOrder = NO_MESSAGES, onJump, onToQuestions, refused = NO_REFUSALS,
 }: {
   sessionId: string;
   running: boolean;
@@ -314,8 +315,8 @@ export function Composer({
   onJump?: (item: ReplyItem) => void;
   /** Focus the waiting message's first open question; false when there is none to focus. */
   onToQuestions?: () => boolean;
-  /** The message the host refused last: its text comes back into the box while the box is empty. */
-  refused?: { id: string; text: string } | null;
+  /** The session's refused messages (chat-store.ts): the box takes them, and their text comes back into it while it is empty. */
+  refused?: Array<{ id: string; text: string }>;
 }) {
   const compact = useCompactLayout();
   const [draft, setDraft] = useState(() => readDraft(sessionId));
@@ -396,15 +397,16 @@ export function Composer({
     setDismissed(false);
     setRecalled(null);
   };
-  // A refused message comes back once, and only into an empty box: words written since stay.
-  const restored = useRef<string | null>(null);
+  // Refused messages are taken once, for this session, and come back only into its empty box: words kept there stay,
+  // and the refusals are dropped then.
   useEffect(() => {
-    if (!refused || restored.current === refused.id) return;
-    restored.current = refused.id;
-    if (draft.trim()) return;
-    setDraft(refused.text);
-    writeDraft(sessionId, refused.text);
-  }, [refused, draft, sessionId]);
+    if (refused.length === 0) return;
+    const taken = takeRefused(sessionId);
+    if (taken.length === 0 || readDraft(sessionId).trim()) return;
+    const text = taken.map((refusal) => refusal.text).join('\n\n');
+    setDraft(text);
+    writeDraft(sessionId, text);
+  }, [refused, sessionId]);
   const recall = (step: -1 | 1) => {
     const sent = sentMessages(chat.items);
     const next = stepHistory(sent.length, recalled, step);

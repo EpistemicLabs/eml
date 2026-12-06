@@ -15,6 +15,7 @@ import { EMPTY_CHAT, reduceChat, type ChatEvent, type ChatState } from './chat-s
 import { dispatchReply, readReply, type ReplyItem } from './reply-draft';
 import { formatReply } from './reply-format';
 import type { SentFile } from './attachments';
+import { readDraft, refuseSentMessage, showSentMessage, takeRefused, useChatSession, writeDraft } from './chat-store';
 import type { ChatFileUpload } from '@/components/shell/utils/hostChannel';
 
 const fold = (events: ChatEvent[]): ChatState => events.reduce((state, event, index) => reduceChat(state, event, index + 1), EMPTY_CHAT);
@@ -406,21 +407,6 @@ describe('attaching files', () => {
     vi.unstubAllGlobals();
   });
 
-  it('puts a refused message\'s text back into an empty box, once, and leaves a box that holds text', () => {
-    const box = (refused: { id: string; text: string } | null) => (
-      <Composer sessionId="s-refused-box" running={false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}} onSend={() => true} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true} refused={refused} />
-    );
-    const { rerender } = render(box(null));
-    const input = screen.getByLabelText('Message') as HTMLTextAreaElement;
-    rerender(box({ id: 'sent-1', text: 'keep me' }));
-    expect(input.value).toBe('keep me');
-    fireEvent.change(input, { target: { value: '' } });
-    rerender(box({ id: 'sent-1', text: 'keep me' }));
-    expect(input.value).toBe('');
-    fireEvent.change(input, { target: { value: 'newer words' } });
-    rerender(box({ id: 'sent-2', text: 'older words' }));
-    expect(input.value).toBe('newer words');
-  });
 
   it('shows how far a file has gone up, for the eye and for a screen reader', async () => {
     let progress: (fraction: number) => void = () => {};
@@ -465,5 +451,59 @@ describe('attaching files', () => {
     await pick(container.querySelector('input[type=file]') as HTMLInputElement, xlsx(), sized('b.pdf', 'application/pdf', 2048));
     unmount();
     expect(aborts).toEqual(['aborted', 'aborted']);
+  });
+});
+
+describe('a message the host refused', () => {
+  /** The box as the chat pane gives it its session's refusals. */
+  function Box({ sessionId }: { sessionId: string }) {
+    const { refused } = useChatSession(sessionId);
+    return <Composer sessionId={sessionId} running={false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}} onSend={() => true} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true} refused={refused} />;
+  }
+  const refuse = (sessionId: string, id: string, text: string) => act(() => { showSentMessage(sessionId, id, text); refuseSentMessage(sessionId, id); });
+  const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement;
+
+  it('comes back into an empty box once, several joined by a blank line, and not again after a remount', () => {
+    const { unmount } = render(<Box sessionId="r-once" />);
+    // Several come together: the messages that waited when the view left the session.
+    act(() => {
+      showSentMessage('r-once', 'm1', 'first');
+      showSentMessage('r-once', 'm2', 'second');
+      refuseSentMessage('r-once', 'm1');
+      refuseSentMessage('r-once', 'm2');
+    });
+    expect(box().value).toBe('first\n\nsecond');
+    expect(takeRefused('r-once')).toEqual([]);
+    fireEvent.change(box(), { target: { value: '' } });
+    unmount();
+    render(<Box sessionId="r-once" />);
+    expect(box().value).toBe('');
+  });
+
+  it('leaves a box that holds words, and is dropped then, not kept for later', () => {
+    writeDraft('r-full', 'mine');
+    render(<Box sessionId="r-full" />);
+    refuse('r-full', 'm1', 'older');
+    expect(box().value).toBe('mine');
+    expect(takeRefused('r-full')).toEqual([]);
+  });
+
+  it('goes into the box of its own session when the box switches to it, and leaves the other session\'s words', () => {
+    writeDraft('r-a', 'words of a');
+    refuse('r-b', 'm1', 'for b');
+    const { rerender } = render(<Box sessionId="r-a" />);
+    expect(box().value).toBe('words of a');
+    rerender(<Box sessionId="r-b" />);
+    expect(box().value).toBe('for b');
+    expect(readDraft('r-a')).toBe('words of a');
+  });
+
+  it('leaves the words a session kept when the box switches to it from an empty one', () => {
+    writeDraft('r-d', 'kept in d');
+    refuse('r-d', 'm1', 'refused in d');
+    const { rerender } = render(<Box sessionId="r-c" />);
+    expect(box().value).toBe('');
+    rerender(<Box sessionId="r-d" />);
+    expect(box().value).toBe('kept in d');
   });
 });
