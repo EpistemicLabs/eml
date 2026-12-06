@@ -175,10 +175,10 @@ const space = (id: string, agentId: string | null, extra: Partial<HomeSpace> = {
 const chat = (sessionId: string, spaceId: string | null, file?: string, extra: Partial<HomeSession> = {}): HomeSession & { file?: string } =>
   ({ sessionId, spaceId, provider: 'claude', providerSessionId: sessionId, loginId: null, ...(file ? { file } : {}), ...extra })
 
-/** A, B and C at once: atlas and juno share the home login, sachi has a v1 record. */
+/** A, B and C at once: ada and juno share the home login, bo has a v1 record. */
 const mixed = () => world({
-  agents: [agent('atlas'), agent('juno'), agent('sachi', { runtime: true, record: v1('sachi') })],
-  spaces: [space('m', 'atlas', { main: true }), space('life', 'juno'), space('s', 'sachi')],
+  agents: [agent('ada'), agent('juno'), agent('bo', { runtime: true, record: v1('bo') })],
+  spaces: [space('m', 'ada', { main: true }), space('life', 'juno'), space('s', 'bo')],
   sessions: [chat('a1', null, `${H}/claude-config/projects/-x/a1.jsonl`), chat('j1', 'life', `${H}/claude-config/projects/-y/j1.jsonl`, { loginId: 'home' })],
 })
 
@@ -187,24 +187,24 @@ describe('applying the runtime migration', () => {
     const w = mixed()
     const report = await w.service().atStart()
     expect(report.state).toBe('applied')
-    expect(report.agents.map((a) => [a.id, a.kind, a.signInNeeded])).toEqual([['atlas', 'B', []], ['juno', 'B', ['claude']], ['sachi', 'C', []]])
+    expect(report.agents.map((a) => [a.id, a.kind, a.signInNeeded])).toEqual([['ada', 'B', []], ['juno', 'B', ['claude']], ['bo', 'C', []]])
     const first = (prefix: string) => w.calls.findIndex((c) => c.startsWith(prefix))
     const last = (prefix: string) => w.calls.map((c) => c.startsWith(prefix)).lastIndexOf(true)
     expect(last('mkdir /h/agents/juno')).toBeLessThan(first('move'))
     expect(last('move')).toBeLessThan(first('rename'))
     expect(last('rename')).toBeLessThan(first('record'))
     expect(last('record')).toBeLessThan(first('runtime'))
-    // juno's chat moved into its own folder before atlas took the login's; atlas's chat went with the rename.
+    // juno's chat moved into its own folder before ada took the login's; ada's chat went with the rename.
     expect(w.paths.has(`${H}/agents/juno/claude-config/projects/-y/j1.jsonl`)).toBe(true)
-    expect(w.paths.has(`${H}/agents/atlas/claude-config/projects/-x/a1.jsonl`)).toBe(true)
+    expect(w.paths.has(`${H}/agents/ada/claude-config/projects/-x/a1.jsonl`)).toBe(true)
     // The sign-in went with the rename, and only there; the login has fresh, empty folders.
-    expect(w.paths.has(`${H}/agents/atlas/claude-config/.credentials.json`)).toBe(true)
+    expect(w.paths.has(`${H}/agents/ada/claude-config/.credentials.json`)).toBe(true)
     expect(w.paths.has(`${H}/agents/juno/claude-config/.credentials.json`)).toBe(false)
     expect(w.paths.has(`${H}/claude-config`)).toBe(true)
-    expect(w.state().runtime).toEqual({ atlas: true, juno: true, sachi: true })
+    expect(w.state().runtime).toEqual({ ada: true, juno: true, bo: true })
     expect(w.state().ledger).toEqual({ a1: null, j1: null })
-    expect(w.state().book).toEqual(['home', 'sachi'])
-    expect(JSON.parse(w.state().records.sachi!)).toMatchObject({ version: 2, login: 'sachi' })
+    expect(w.state().book).toEqual(['bo', 'home'])
+    expect(JSON.parse(w.state().records.bo!)).toMatchObject({ version: 2, login: 'bo' })
   })
 
   it('a restart after any journal line resumes without repeating a rename', async () => {
@@ -262,8 +262,8 @@ describe('applying the runtime migration', () => {
   })
 
   it('a fresh home plans nothing and writes no run', async () => {
-    const fresh = { version: 2 as const, agentId: 'atlas', login: 'home', skills: 'all' as const, chrome: true, tempDir: `${H}/agents/atlas/tmp`, harnesses: { claude: { configDir: `${H}/agents/atlas/claude-config` } } }
-    const w = world({ agents: [agent('atlas', { runtime: true, record: fresh })], spaces: [space('m', 'atlas', { main: true })], sessions: [] })
+    const fresh = { version: 2 as const, agentId: 'ada', login: 'home', skills: 'all' as const, chrome: true, tempDir: `${H}/agents/ada/tmp`, harnesses: { claude: { configDir: `${H}/agents/ada/claude-config` } } }
+    const w = world({ agents: [agent('ada', { runtime: true, record: fresh })], spaces: [space('m', 'ada', { main: true })], sessions: [] })
     expect((await w.service().atStart()).state).toBe('none')
     expect(w.stored).toEqual([])
     expect(w.calls).toEqual([])
@@ -272,9 +272,9 @@ describe('applying the runtime migration', () => {
 
 describe('undoing the runtime migration', () => {
   for (const [name, make] of [
-    ['A', () => world({ agents: [agent('atlas')], spaces: [space('m', 'atlas', { main: true })], sessions: [chat('a1', null, `${H}/claude-config/projects/-x/a1.jsonl`, { loginId: 'home' })] })],
+    ['A', () => world({ agents: [agent('ada')], spaces: [space('m', 'ada', { main: true })], sessions: [chat('a1', null, `${H}/claude-config/projects/-x/a1.jsonl`, { loginId: 'home' })] })],
     ['B', mixed],
-    ['C', () => world({ agents: [agent('sachi', { runtime: true, record: v1('sachi') })], spaces: [space('m', 'sachi', { main: true })], sessions: [] })],
+    ['C', () => world({ agents: [agent('bo', { runtime: true, record: v1('bo') })], spaces: [space('m', 'bo', { main: true })], sessions: [] })],
   ] as const) {
     it(`puts a kind ${name} home back exactly as it was`, async () => {
       const w = make()
@@ -293,11 +293,11 @@ describe('undoing the runtime migration', () => {
   it('keeps the chats started after the migration and lists them', async () => {
     const w = mixed()
     await w.service().atStart()
-    // juno started a chat in its own folder, atlas one in its renamed folder
+    // juno started a chat in its own folder, ada one in its renamed folder
     w.ledger.set('j2', { ...chat('j2', 'life'), loginId: null })
     w.paths.add(`${H}/agents/juno/claude-config/projects/-y/j2.jsonl`)
     w.ledger.set('a2', { ...chat('a2', null), loginId: null })
-    w.paths.add(`${H}/agents/atlas/claude-config/projects/-x/a2.jsonl`)
+    w.paths.add(`${H}/agents/ada/claude-config/projects/-x/a2.jsonl`)
     const report = await w.service().undo()
     expect(report.problems.join(' ')).toContain('a2')
     expect(report.problems.join(' ')).toContain('j2')
@@ -319,8 +319,8 @@ describe('undoing the runtime migration', () => {
 describe('a space held for an answer', () => {
   const heldHome = () => world({
     logins: [homeLogin, workLogin],
-    agents: [agent('atlas')],
-    spaces: [space('m', 'atlas', { main: true }), space('w', 'atlas', { login: 'work', name: 'Work' })],
+    agents: [agent('ada')],
+    spaces: [space('m', 'ada', { main: true }), space('w', 'ada', { login: 'work', name: 'Work' })],
     sessions: [chat('w1', 'w', `${H}/logins/work/claude-config/projects/-z/w1.jsonl`, { loginId: 'work' })],
   })
 
@@ -332,7 +332,7 @@ describe('a space held for an answer', () => {
     expect(w.paths.has(`${H}/logins/work/claude-config/projects/-z/w1.jsonl`)).toBe(true)
     const merged = await w.service().decide('w', 'merge')
     expect(merged.state).toBe('applied')
-    expect(w.paths.has(`${H}/agents/atlas/claude-config/projects/-z/w1.jsonl`)).toBe(true)
+    expect(w.paths.has(`${H}/agents/ada/claude-config/projects/-z/w1.jsonl`)).toBe(true)
     expect(w.ledger.get('w1')?.loginId).toBeNull()
   })
 
@@ -341,12 +341,12 @@ describe('a space held for an answer', () => {
     await w.service().atStart()
     const split = await w.service().decide('w', 'split')
     expect(split.state).toBe('applied')
-    expect(w.provisioned).toEqual(['atlas-work'])
-    expect(w.state().bound.w).toBe('atlas-work')
-    expect(w.paths.has(`${H}/agents/atlas-work/claude-config/.credentials.json`)).toBe(true)
+    expect(w.provisioned).toEqual(['ada-work'])
+    expect(w.state().bound.w).toBe('ada-work')
+    expect(w.paths.has(`${H}/agents/ada-work/claude-config/.credentials.json`)).toBe(true)
     // undo takes all of it back, the split too
     await w.service().undo()
-    expect(w.state().bound.w).toBe('atlas')
+    expect(w.state().bound.w).toBe('ada')
     expect(w.paths.has(`${H}/logins/work/claude-config/.credentials.json`)).toBe(true)
   })
 
@@ -360,12 +360,12 @@ describe('a space held for an answer', () => {
 
 describe('the Claude memory files', () => {
   it('become notes once, by title, and stay on disk', async () => {
-    const w = world({ agents: [agent('atlas')], spaces: [space('m', 'atlas', { main: true })], sessions: [] })
-    w.memoryFiles.add(`${H}/agents/atlas/claude-config/projects/-work-eml/memory/MEMORY.md`)
-    w.memoryFiles.add(`${H}/agents/atlas/claude-config/projects/-elsewhere/memory/x.md`)
+    const w = world({ agents: [agent('ada')], spaces: [space('m', 'ada', { main: true })], sessions: [] })
+    w.memoryFiles.add(`${H}/agents/ada/claude-config/projects/-work-eml/memory/MEMORY.md`)
+    w.memoryFiles.add(`${H}/agents/ada/claude-config/projects/-elsewhere/memory/x.md`)
     const report = await w.service().atStart()
     expect(report.memoryNotes).toBe(1)
-    expect(report.unmatched).toEqual([`${H}/agents/atlas/claude-config/projects/-elsewhere/memory/x.md`])
+    expect(report.unmatched).toEqual([`${H}/agents/ada/claude-config/projects/-elsewhere/memory/x.md`])
     expect([...w.notes.values()].map((n) => n.title)).toEqual(['Claude memory: -work-eml/MEMORY.md'])
     // a second import (its journal line lost) writes nothing new and removes nothing
     w.stored[0].journal = w.stored[0].journal.filter((l) => !('memory' in l))

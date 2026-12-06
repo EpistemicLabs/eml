@@ -21,12 +21,12 @@ describe('the migration on disk', () => {
     fs.mkdirSync(from, { mode: 0o700 })
     write(path.join(from, '.credentials.json'), '{"secret":1}')
     const before = fs.statSync(from)
-    const to = path.join(root, 'agents', 'atlas', 'claude-config')
+    const to = path.join(root, 'agents', 'ada', 'claude-config')
     diskMigrationFiles().rename(from, to)
     const after = fs.statSync(to)
     expect(after.ino).toBe(before.ino)
     expect(after.mode & 0o777).toBe(0o700)
-    expect(fs.statSync(path.join(root, 'agents', 'atlas')).mode & 0o777).toBe(0o700)
+    expect(fs.statSync(path.join(root, 'agents', 'ada')).mode & 0o777).toBe(0o700)
     expect(fs.existsSync(path.join(to, '.credentials.json'))).toBe(true)
     expect(fs.existsSync(from)).toBe(false)
   })
@@ -64,29 +64,29 @@ describe('the migration on disk', () => {
     fs.mkdirSync(path.join(root, 'agents', 'juno', 'claude-config'), { recursive: true })
     const files = diskMigrationFiles({ deviceOf: (file) => (file.startsWith(path.join(root, 'agents')) ? 2 : 1) })
     const problems = files.preflight([
-      { op: 'rename', agent: 'atlas', from, to: path.join(root, 'agents', 'atlas', 'claude-config') },
+      { op: 'rename', agent: 'ada', from, to: path.join(root, 'agents', 'ada', 'claude-config') },
       { op: 'rename', agent: 'juno', from, to: path.join(root, 'agents', 'juno', 'claude-config') },
     ])
     expect(problems.some((p) => p.includes('another disk'))).toBe(true)
     expect(problems.some((p) => p.includes('is there already'))).toBe(true)
     expect(fs.existsSync(from)).toBe(true)
-    expect(fs.existsSync(path.join(root, 'agents', 'atlas'))).toBe(false)
+    expect(fs.existsSync(path.join(root, 'agents', 'ada'))).toBe(false)
   })
 
   it("the preflight takes an agent's folder that holds only its temp folder, and refuses one that holds more", async () => {
     const { AGENTS_DIR } = await import('../src/paths.js')
-    fs.mkdirSync(path.join(AGENTS_DIR, 'atlas', 'tmp'), { recursive: true })
+    fs.mkdirSync(path.join(AGENTS_DIR, 'ada', 'tmp'), { recursive: true })
     fs.mkdirSync(path.join(AGENTS_DIR, 'juno', 'tmp'), { recursive: true })
     write(path.join(AGENTS_DIR, 'juno', 'notes.txt'))
     const files = diskMigrationFiles()
-    expect(files.preflight([{ op: 'runtime', agent: 'atlas' }])).toEqual([])
+    expect(files.preflight([{ op: 'runtime', agent: 'ada' }])).toEqual([])
     expect(files.preflight([{ op: 'runtime', agent: 'juno' }])).toEqual(['The folder of agent "juno" holds more than its temp folder; the migration renames into a free place only.'])
     expect(files.preflight([{ op: 'runtime', agent: 'nobody-yet' }])).toEqual([])
   })
 
   it('keeps the run: the snapshot, the plan, the journal; a line torn by a crash is no line', () => {
     const home = path.join(root, 'home')
-    write(path.join(home, 'config'), JSON.stringify({ token: 't', agent: 'atlas', agents: [{ id: 'atlas', token: 'a' }] }))
+    write(path.join(home, 'config'), JSON.stringify({ token: 't', agent: 'ada', agents: [{ id: 'ada', token: 'a' }] }))
     write(path.join(home, 'sessions.json'), JSON.stringify({ sessions: { s1: { loginId: 'work' }, s2: {} } }))
     const runs = diskMigrationRuns({
       root: path.join(home, 'backups', 'agent-runtime'), home, files: () => [path.join(home, 'config'), path.join(home, 'sessions.json'), path.join(home, 'nope')],
@@ -102,8 +102,8 @@ describe('the migration on disk', () => {
     expect(snapshot.sessionLogin('s1')).toBe('work')
     expect(snapshot.sessionLogin('s2')).toBeNull()
     expect(snapshot.sessionLogin('s3')).toBeUndefined()
-    expect(snapshot.spaceAgent('m')).toBe('atlas')
-    expect(snapshot.runtime('atlas')).toBe(false)
+    expect(snapshot.spaceAgent('m')).toBe('ada')
+    expect(snapshot.runtime('ada')).toBe(false)
   })
 
   it('finds the memory files of a Claude folder, and which sign-ins a folder set holds', () => {
