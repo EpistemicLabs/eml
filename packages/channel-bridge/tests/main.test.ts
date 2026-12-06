@@ -133,6 +133,26 @@ describe('main', () => {
     }
   })
 
+  it('runs a whatsapp account that is on in no space yet, unlinked, connecting nothing', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'channel-bridge-main-'))
+    try {
+      mkdirSync(join(root, 'job-tokens'))
+      writeFileSync(join(root, 'job-tokens', 'atlas'), 'space-token')
+      writeFileSync(join(root, 'accounts.json'), JSON.stringify([{ type: 'whatsapp', accountId: 'whatsapp-1', spaces: [] }]))
+      const port = await freePort()
+      const bridge = await main({ CHANNEL_BRIDGE_HOME: join(root, 'home'), CHANNEL_BRIDGE_PORT: String(port), COCKPIT_URL: 'http://127.0.0.1:1', COCKPIT_JOB_TOKENS_DIR: join(root, 'job-tokens'), CHANNEL_BRIDGE_ACCOUNTS_FILE: join(root, 'accounts.json') })
+      try {
+        const token = readFileSync(join(root, 'home', 'cockpit-token'), 'utf8')
+        const answer = await fetch(`http://127.0.0.1:${port}/v1/accounts`, { headers: { authorization: `Bearer ${token}` } })
+        expect(await answer.json()).toEqual({ kind: 'accounts', accounts: [{ accountId: 'whatsapp-1', channel: 'whatsapp', spaces: [], link: { state: 'unlinked' } }] })
+      } finally {
+        await bridge.stop()
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('refuses an accounts file it cannot read, naming the problem without its contents', async () => {
     const root = mkdtempSync(join(tmpdir(), 'channel-bridge-main-'))
     try {

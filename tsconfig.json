@@ -29,6 +29,9 @@
       "path": "plugins/slack/channel"
     },
     {
+      "path": "plugins/whatsapp/channel"
+    },
+    {
       "path": "packages/channel-bridge"
     }
   ]
