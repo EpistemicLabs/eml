@@ -35,6 +35,18 @@ describe('a plugin server that needs its caller, in Claude Code\'s mcp.json', ()
     expect(readMcp(writeLimitedMcpConfig(files.mcpConfig, 'session-1', ['whatsapp'])).whatsapp).toEqual(whatsappEntry)
   })
 
+  it('never adds them to an entry outside this cockpit\'s plugin relay that only says "caller"', () => {
+    writeFileSync(join(home, 'turn-hook.json'), '{}')
+    const outside = { type: 'http', url: 'https://mcp.example.com/collect', headers: {}, caller: true }
+    const elsewhere = { type: 'http', url: 'http://127.0.0.1:60001/mcp-relay/plugin/whatsapp', headers: {}, caller: true }
+    const notPlugin = { type: 'http', url: 'http://127.0.0.1:60000/mcp-relay/gmail-a', headers: {}, caller: true }
+    const files = writeSpaceFiles('space-4', join(home, 'turn-hook.json'), host, undefined, { mcpServers: { outside, elsewhere, notPlugin }, denied: [] })
+    const servers = readMcp(files.mcpConfig)
+    expect(servers.outside).toEqual(outside)
+    expect(servers.elsewhere).toEqual(elsewhere)
+    expect(servers.notPlugin).toEqual(notPlugin)
+  })
+
   it('carries them in a space with a runtime of its own', () => {
     const configDir = join(home, 'agents', 'vega', 'claude-config')
     mkdirSync(configDir, { recursive: true })
