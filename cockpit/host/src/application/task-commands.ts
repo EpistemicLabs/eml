@@ -351,6 +351,12 @@ export interface TaskCommandsDeps {
   openSessionOn?(taskId: string): string | null
   /** The task's delegation has an open request: a session beside it would use that up. True while it is not known. */
   requested?(taskId: string): boolean
+  /**
+   * What holds the task's requested start back so nothing starts its delegate (its parent not in progress, an answer it
+   * waits on first, no project, a dropped step), as the last board says; null when the runner or its schedule starts
+   * it. Null while it is not known.
+   */
+  startHold?(taskId: string): string | null
   /** The task has open steps, so a review asked of it is held back. */
   hasOpenSteps?(taskId: string): boolean
   /**
@@ -1057,13 +1063,16 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
         }
         if (told) current = save({ ...current, state: 'pending', continued: { sessionId: told, how: 'delivered' } })
         else {
-          // Its delegate is to start, and what keeps the runner from it are the asks this answers: they come off and it starts,
-          // with the words in the journal it reads. A second session would use the request up.
+          // Its delegate is to start: the asks this answers come off and it starts with the words, in its start brief
+          // (briefOf) and in the journal it reads. A second session would use the request up. Only when something
+          // other than these asks holds the start back is the message refused: nothing would carry it to the agent.
           const asked = deps.requested?.(current.taskId!) ?? false
-          if (asked && telling.waits.some((r) => open.some((w) => isWaitOf(w, r)))) {
+          const answers = telling.waits.some((r) => open.some((w) => isWaitOf(w, r)))
+          const hold = asked && !answers ? deps.startHold?.(current.taskId!) ?? null : null
+          if (hold) return refused('not_delivered', `${task.properties?.delegate ?? 'its agent'} is handed the task but cannot start yet: ${hold}`)
+          if (asked) {
             current = save({ ...current, state: 'pending', continued: { sessionId: null, how: 'started' } })
-          } else if (asked) return refused('not_delivered', `${task.properties?.delegate ?? 'its agent'} is handed the task and starts on its own; write once it has started`)
-          else {
+          } else {
             const prompt = `${telling.text}\n\nThis is task ${current.taskId} ("${nameOf(task)}"). Read it and its journal first (eml_get); no session was open on it. You work on it with its owner; it is not handed to you alone.`
             const started = await deps.startBeside?.(current.spaceId, current.taskId!, prompt) ?? { refusal: 'not_delivered' as const, message: 'no session can be started here' }
             if ('refusal' in started) return refused(started.refusal, started.message)
@@ -1416,9 +1425,20 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       return deps.store.commands().filter((c) => c.kind === 'hand_over' && c.state === 'applied' && c.taskId === taskId && c.carriedQuestion).at(-1)?.carriedQuestion
     },
 
-    /** What the delegate of a task handed over with an open question reads first. */
-    briefOf(taskId: string): string | undefined {
-      return deps.store.commands().filter((c) => c.kind === 'hand_over' && c.state === 'applied' && c.taskId === taskId && c.brief).at(-1)?.brief
+    /**
+     * What the delegate reads first when its request starts it: the open question its latest hand-over carried, and the
+     * owner's messages written while it waited to start (a tell that started no session) since the request
+     * (`requestedAt`), so a message written before the start reaches the agent in its prompt, not only in the journal.
+     */
+    briefOf(taskId: string, requestedAt?: string | null): string | undefined {
+      const commands = deps.store.commands().filter((c) => c.taskId === taskId)
+      const handOver = commands.filter((c) => c.kind === 'hand_over' && c.state === 'applied' && c.brief).at(-1)?.brief
+      const since = requestedAt ? Date.parse(requestedAt) : NaN
+      const told = Number.isFinite(since)
+        ? commands.filter((c) => c.kind === 'tell' && c.state === 'applied' && c.continued?.how === 'started' && !c.continued.sessionId && c.telling && Date.parse(c.createdAt) >= since).map((c) => c.telling!.text)
+        : []
+      const parts = [...(handOver ? [handOver] : []), ...told]
+      return parts.length ? parts.join('\n\n') : undefined
     },
 
     /** The owner is closing or approving the task, and can still undo it. */

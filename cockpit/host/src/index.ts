@@ -656,7 +656,7 @@ async function main() {
     working: (taskId, runs) => liveFactsOf(taskSessions(taskId), runs, null, Date.now()).working,
     held: runnerHeld,
     scheduleFacts: (taskId) => scheduleFacts(taskId),
-    brief: (taskId) => taskCommands?.briefOf(taskId),
+    brief: (taskId, requestedAt) => taskCommands?.briefOf(taskId, requestedAt),
     question: (taskId) => taskCommands?.questionOf(taskId),
     start: (space, step) => {
       const problem = ensureTaskProject(space, step.projectId)
@@ -1338,6 +1338,7 @@ async function main() {
     },
     openSessionOn,
     requested: (taskId) => taskBoard.requested(taskId),
+    startHold: (taskId) => taskBoard.startHold(taskId),
     hasOpenSteps: (taskId) => (taskBoard.stepsOf(taskId)?.open ?? 0) > 0,
     // End schedule: the task's record here ends with its schedule (application/end-task-record.ts).
     endRecord: (_spaceId, taskId) => endTaskRecord(jobStore, taskId, Date.now(), onGrantEnd),

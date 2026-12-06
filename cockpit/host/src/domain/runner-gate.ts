@@ -1,5 +1,7 @@
 import { ownerOf, runsHere, type OwnedTask } from './task-owner.js'
 import { requestOpen, type DelegationFields, type ScheduleFields } from './delegation.js'
+import { mostUrgent, waitsOf } from './task-waits.js'
+import { waitKind } from './task-turn.js'
 
 /**
  * Whether the runner (application/task-runner.ts) starts a delegated task now, and if not, why. The runner and the
@@ -63,6 +65,7 @@ export interface GateTask extends OwnedTask {
     delegation?: DelegationFields | null; schedule?: ScheduleFields | null
     display_title?: string
     waiting_on?: { who?: string; kind?: string; why?: string } | Record<string, string>
+    waits?: unknown
   }) | null
 }
 
@@ -112,7 +115,10 @@ export function runnerBlock(input: GateInput): RunnerBlock | null {
   const { task } = input
   const props = task.properties ?? {}
   if (!requestOpen(task, input.lastRunStartedAt ?? null)) return { kind: 'not_runner_work' }
-  const who = (props.waiting_on as { who?: string } | undefined)?.who
+  // A wait on someone outside does not hold an open request back: the agent is not waiting for an answer it needs to
+  // start, and the request is someone's explicit word to start it (Delegate now, eml_track_task start, a message in its
+  // chat). Any other wait (a question, a go, a do, a review) still does: its answer comes first.
+  const who = mostUrgent(waitsOf(props).filter((w) => waitKind(w) !== 'outside'))?.who
   if (who) return { kind: 'waiting', who }
   if (input.scheduled) return { kind: 'scheduled' }
   if (input.held) return { kind: 'held' }

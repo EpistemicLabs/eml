@@ -217,6 +217,18 @@ describe('task runner', () => {
     expect(started.map((s) => s.id)).toEqual(['owned', 'paused'])
   })
 
+  it('starts a task in progress handed over again while it waits on someone outside (Delegate now), with the words written meanwhile', async () => {
+    const delegation = { agent: 'sachi', checkpoint: 'after', requested_at: '2026-12-06T06:30:00.000Z' }
+    const briefs: Array<[string, string | null | undefined]> = []
+    const { started } = await run([
+      { id: 'outside', status: 'active', checkpoint: 'after', assignee_ids: ['lara'], delegate: 'sachi', delegation, waits: [{ id: 'waiting_on', who: 'lara', kind: 'outside', why: 'Final balances depend on the accountant' }] },
+      { id: 'asked', status: 'active', checkpoint: 'after', assignee_ids: ['lara'], delegate: 'sachi', delegation, waits: [{ id: 's1', who: 'lara', kind: 'question', why: 'Which year?' }] },
+    ], undefined, undefined, undefined, { brief: (id: string, at?: string | null) => { briefs.push([id, at]); return 'lara wrote: schedule next check' } } as never)
+    expect(started.map((s) => s.id)).toEqual(['outside'])
+    expect(started[0]).toMatchObject({ brief: 'lara wrote: schedule next check' })
+    expect(briefs).toEqual([['outside', '2026-12-06T06:30:00.000Z']])
+  })
+
   it('is held off a task whose schedule starts it now: a wake-up that is due and not fired yet, a run that waits to start', async () => {
     const now = Date.now()
     const passed = { at: new Date(now - 60_000).toISOString() }
