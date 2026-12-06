@@ -333,12 +333,15 @@ export function Composer({
   const open = useMemo(() => (waiting ? openQuestions(waiting.questions, reply.items, waiting.messageId) : []), [waiting, reply.items]);
   const focusInput = useCallback(() => input.current?.focus(), []);
 
-  // The session whose folder the uploads go to: what was attached in another one is not sent here.
-  const attachingFor = useRef(sessionId);
+  // What was attached belongs to the session it was attached in: a switch starts a new generation, and an upload of
+  // an earlier one is forgotten when it ends, also after a switch back to the same session.
+  const shownFor = useRef(sessionId);
+  const generation = useRef(0);
   useEffect(() => {
     setDraft(readDraft(sessionId));
-    if (attachingFor.current === sessionId) return;
-    attachingFor.current = sessionId;
+    if (shownFor.current === sessionId) return;
+    shownFor.current = sessionId;
+    generation.current += 1;
     previews.current.forEach((preview) => URL.revokeObjectURL(preview));
     previews.current.clear();
     setAttachments([]);
@@ -392,11 +395,12 @@ export function Composer({
     }));
   };
   const addImage = (id: number, file: File) => {
+    const started = generation.current;
     const preview = URL.createObjectURL(file);
     previews.current.add(preview);
     setAttachments((current) => [...current, { id, kind: 'image', preview, name: null }]);
     void uploadPastedImage(file, file.type).catch(() => null).then((path) => {
-      if (attachingFor.current !== sessionId) return;
+      if (generation.current !== started) return;
       const name = path?.split(/[\\/]/).pop() ?? null;
       if (!name) {
         setAttachProblem('The image could not be uploaded.');
@@ -407,9 +411,10 @@ export function Composer({
     });
   };
   const addFile = (id: number, file: File) => {
+    const started = generation.current;
     setAttachments((current) => [...current, { id, kind: 'file', name: file.name, size: file.size, uploadId: null }]);
     void uploadChatFile(sessionId, file).catch(() => null).then((stored) => {
-      if (attachingFor.current !== sessionId) return;
+      if (generation.current !== started) return;
       if (!stored) {
         setAttachProblem('The file could not be uploaded.');
         removeAttachment(id);

@@ -368,4 +368,22 @@ describe('attaching files', () => {
     await act(async () => { fail(null); });
     expect(screen.queryByRole('alert')).toBeNull();
   });
+
+  it('forgets an upload from before a switch away and back to the same session', async () => {
+    let failFile: (value: null) => void = () => {};
+    let failImage: (value: null) => void = () => {};
+    host.uploadChatFile.mockReturnValue(new Promise((resolve) => { failFile = resolve; }));
+    host.uploadPastedImage.mockReturnValue(new Promise((resolve) => { failImage = resolve; }));
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:preview'), revokeObjectURL: vi.fn() }));
+    const box = (sessionId: string) => (
+      <Composer sessionId={sessionId} running={false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}} onSend={() => true} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true} />
+    );
+    const { container, rerender } = render(box('s-a'));
+    await pick(container.querySelector('input[type=file]') as HTMLInputElement, xlsx(), sized('shot.png', 'image/png', 1024));
+    rerender(box('s-b'));
+    rerender(box('s-a'));
+    await act(async () => { failFile(null); failImage(null); });
+    expect(screen.queryByRole('alert')).toBeNull();
+    vi.unstubAllGlobals();
+  });
 });
