@@ -154,6 +154,7 @@ describe('the chat routes', () => {
 describe('the thread routes with a chat account', () => {
   it('unlink a chat by its own id, and leave its messages out of a task\'s answers', async () => {
     await call('POST', '/v1/chats/link', { space: 'atlas', taskId: 'task-1', sessionId: 's', channel: 'whatsapp', chat: CHAT, adopt: 'quiet' })
+    expect((await call('GET', '/v1/tasks/task-1/threads')).body.threads).toMatchObject([{ accountId: 'wa-1', channelId: CHAT, channel: 'whatsapp', address: '+491701234567' }])
     await arrive('1764480001.A1')
     expect((await call('POST', '/v1/tasks/task-1/answers/read', {})).body).toEqual({ kind: 'answers', answers: [] })
     expect((await call('POST', '/v1/tasks/task-1/threads/unlink', { accountId: 'wa-1', channelId: CHAT, threadTs: '' })).body).toEqual({ kind: 'unlinked' })

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { isChatAccount } from '@engramprotocol/channel-bridge-sdk'
+import type { ThreadAccount } from '@engramprotocol/channel-bridge-sdk'
 import type { ThreadLink } from '../domain/thread'
 import type { StoredAnswer } from '../ports/thread-store'
 import { linkThread } from '../application/link-thread'
@@ -20,12 +21,24 @@ type Refused = { kind: 'refused'; reason: string; retryable: false }
 type ThreadRouteResult =
   | Refused
   | LinkThreadResult
-  | { kind: 'threads'; threads: (ThreadLink & { waiting: number })[] }
+  | { kind: 'threads'; threads: ListedThread[] }
   | { kind: 'unlinked' }
   | { kind: 'confirmed' }
   | { kind: 'answers'; answers: StoredAnswer[] }
 
 const refused = (reason: string): Refused => ({ kind: 'refused', reason, retryable: false })
+
+/**
+ * A task's linked conversation as the cockpit lists it: the channel it is on and, for a chat, the number it is with,
+ * so the task can name it. Both are null for an account the bridge no longer has.
+ */
+type ListedThread = ThreadLink & { waiting: number; channel: ThreadAccount['channel'] | null; address: string | null }
+
+function listed(link: ThreadLink, waiting: number, accounts: readonly ThreadAccount[]): ListedThread {
+  const account = accounts.find((candidate) => candidate.accountId === link.accountId)
+  const address = account && isChatAccount(account) ? account.addressOf({ channelId: link.channelId, threadTs: link.threadTs }) : null
+  return { ...link, waiting, channel: account?.channel ?? null, address }
+}
 
 /** The cockpit's side of the threads: link one, read a task's answers, list and unlink. */
 export async function handleThreadRoute(deps: ThreadRouteDeps, log: Log, method: string, path: string, body: unknown): Promise<ThreadRouteResult> {
@@ -41,7 +54,7 @@ export async function handleThreadRoute(deps: ThreadRouteDeps, log: Log, method:
   const taskId = decodeURIComponent(route[1])
   switch (`${method} ${route[2]}`) {
     case 'GET threads':
-      return { kind: 'threads', threads: await Promise.all((await deps.threads.linksOfTask(taskId)).map(async (link) => ({ ...link, waiting: await deps.threads.waiting(link) }))) }
+      return { kind: 'threads', threads: await Promise.all((await deps.threads.linksOfTask(taskId)).map(async (link) => listed(link, await deps.threads.waiting(link), deps.threadAccounts))) }
     case 'POST threads/unlink': {
       const parsed = unlinkSchema.safeParse(body)
       if (!parsed.success) return refused('invalid_request')

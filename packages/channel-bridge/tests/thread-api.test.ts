@@ -22,6 +22,7 @@ const message = (ts: string): ThreadMessage => ({ thread, ts, sender: { kind: 'm
 
 /** A channel under the test's control: connect and push by hand. */
 class ScriptedThreads implements ThreadAccount {
+  readonly channel = 'slack' as const
   listener!: ThreadListener
   missed: ThreadMessage[] = []
   broken = false
@@ -93,7 +94,7 @@ describe('the thread routes', () => {
 
   it('links a thread and lists it at its task', async () => {
     expect(await call('/v1/threads/link', linkBody)).toEqual({ status: 200, body: { kind: 'linked' } })
-    expect((await call('/v1/tasks/task-1/threads')).body.threads).toMatchObject([{ ...thread, taskId: 'task-1' }])
+    expect((await call('/v1/tasks/task-1/threads')).body.threads).toMatchObject([{ ...thread, taskId: 'task-1', channel: 'slack', address: null }])
   })
 
   it.each([{ ts: 'x' }, { url: 'javascript:alert(1)' }, { channelId: '../x' }, { threadTs: '' }, { taskId: '' }])('refuses a link with %j', async (over) => {
