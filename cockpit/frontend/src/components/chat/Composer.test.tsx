@@ -272,7 +272,8 @@ describe('attaching files', () => {
   };
   const uploaded = { id: '0f8fad5b-d9cb-469f-a165-70867728950e', name: 'Budget 2026.xlsx', size: 2.4 * MB };
 
-  afterEach(() => { host.uploadChatFile.mockReset(); host.uploadPastedImage.mockReset(); aborts.length = 0; });
+  // Unmounted first: a box that goes away calls off its uploads, which must not count for the next test.
+  afterEach(() => { cleanup(); host.uploadChatFile.mockReset(); host.uploadPastedImage.mockReset(); aborts.length = 0; });
 
   it('takes any type: the picker names none', () => {
     expect(render_().hasAttribute('accept')).toBe(false);
@@ -454,5 +455,15 @@ describe('attaching files', () => {
     await pick(render_(), xlsx());
     fireEvent.click(screen.getByRole('button', { name: 'Remove file' }));
     expect(aborts).toEqual([]);
+  });
+
+  it('calls off every upload under way when the box goes away', async () => {
+    host.uploadChatFile.mockImplementation(() => uploading(new Promise(() => {})));
+    const { container, unmount } = render(
+      <Composer sessionId="s-gone" running={false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}} onSend={() => true} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true} />,
+    );
+    await pick(container.querySelector('input[type=file]') as HTMLInputElement, xlsx(), sized('b.pdf', 'application/pdf', 2048));
+    unmount();
+    expect(aborts).toEqual(['aborted', 'aborted']);
   });
 });

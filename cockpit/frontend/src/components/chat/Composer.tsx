@@ -361,7 +361,14 @@ export function Composer({
   }, [sessionId]);
   useEffect(() => {
     const open = previews.current;
-    return () => { open.forEach((preview) => URL.revokeObjectURL(preview)); open.clear(); };
+    const running = uploads.current;
+    return () => {
+      open.forEach((preview) => URL.revokeObjectURL(preview));
+      open.clear();
+      // Nobody is left to wait for an upload under way.
+      running.forEach((abort) => abort());
+      running.clear();
+    };
   }, []);
   // A command goes to the agent as it is: nothing goes along, and a collected reply waits for the next message.
   const along = (draft.trim() || items.length > 0) && !COMMAND.test(draft) ? note : null;
