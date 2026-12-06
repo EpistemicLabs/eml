@@ -163,6 +163,19 @@ export interface SpaceHost {
 export interface SpaceServers {
   mcpServers: Record<string, unknown>
   outsideOn: OutsideOn[]
+  /** While the space's outside servers are not carried over yet: its sessions load every one but these (application/space-plugins.ts). */
+  pendingOff?: string[]
+}
+
+/**
+ * Which MCP servers a space's sessions load, as settings.json says it: the allowlist, never left out (that would allow
+ * every server); while the space's outside servers are not carried over yet, no allowlist and those switched off
+ * denied by name, so what loads there stays as it is until its on list is written.
+ */
+function mcpServerRules(host: SpaceHost, mcpServers: Record<string, unknown>, servers: SpaceServers): Record<string, unknown> {
+  if (servers.pendingOff) return servers.pendingOff.length > 0 ? { deniedMcpServers: servers.pendingOff.map((serverName) => ({ serverName })) } : {}
+  // Its problems (an outside server whose address is unknown) reach the log through the space's plugin files (space-plugins.ts).
+  return { allowedMcpServers: allowlistFor({ brainUrl: host.mcpUrl, pluginServers: mcpServers, outsideOn: servers.outsideOn }).entries }
 }
 
 /**
@@ -201,9 +214,7 @@ export function writeSpaceFiles(
     settings,
     JSON.stringify({
       skipDangerousModePermissionPrompt: true,
-      // The only MCP servers its sessions load; never left out (that would allow every server). Its problems (an
-      // outside server whose address is unknown) reach the log through the space's plugin files (space-plugins.ts).
-      allowedMcpServers: allowlistFor({ brainUrl: host.mcpUrl, pluginServers: mcpServers, outsideOn: servers.outsideOn }).entries,
+      ...mcpServerRules(host, mcpServers, servers),
       hooks: {
         SessionStart: [eml('session-start'), eml('project-block'), entry(taskHookCommand(), TASK_HOOK_OPTIONS)],
         UserPromptSubmit: [turn, eml('user-prompt-submit', ['--no-cwd-nudge'])],
@@ -268,10 +279,12 @@ export function limitMcpServers(
  */
 export function writeLimitedSettings(spaceSettings: string, sessionId: string, extra: Record<string, unknown>): string {
   const settings = JSON.parse(fs.readFileSync(spaceSettings, 'utf8')) as Record<string, unknown>
-  const allowed = Array.isArray(settings.allowedMcpServers) ? (settings.allowedMcpServers as McpAllowEntry[]) : []
   const file = path.join(path.dirname(spaceSettings), `settings-${sessionId}.json`)
-  const entries = uniqueEntries([...allowed, ...Object.entries(extra).map(([name, config]) => entryOf(name, config))])
-  fs.writeFileSync(file, JSON.stringify({ ...settings, allowedMcpServers: entries }, null, 2), { mode: 0o600 })
+  // A space without an allowlist (its outside servers not carried over yet) loads every server: the extra ones too.
+  const allowed = Array.isArray(settings.allowedMcpServers)
+    ? { allowedMcpServers: uniqueEntries([...(settings.allowedMcpServers as McpAllowEntry[]), ...Object.entries(extra).map(([name, config]) => entryOf(name, config))]) }
+    : {}
+  fs.writeFileSync(file, JSON.stringify({ ...settings, ...allowed }, null, 2), { mode: 0o600 })
   fs.chmodSync(file, 0o600)
   return file
 }
@@ -354,7 +367,8 @@ export function writeRuntimeFiles(
   const record = runtime.record
   if (!configDir || record === null || !fs.existsSync(configDir)) return
   try {
-    const servers = plugins ?? { mcpServers: record.version === 1 ? allowedMcpServers(record.mcpServers, readAgentMcpDefinitions(runtime.id)) : {}, outsideOn: [] }
+    // Its sessions loaded no outside server before the on lists: the allowlist holds while its space is carried over.
+    const { pendingOff: _pending, ...servers } = plugins ?? { mcpServers: record.version === 1 ? allowedMcpServers(record.mcpServers, readAgentMcpDefinitions(runtime.id)) : {}, outsideOn: [] }
     const missing = syncAgentSkills(record.skills, configDir)
     if (missing.length > 0) throw new Error(`the listed skills ${missing.join(', ')} are not in its folder (run eml-cockpit agent sync-skills)`)
     seedClaudeJson(configDir)

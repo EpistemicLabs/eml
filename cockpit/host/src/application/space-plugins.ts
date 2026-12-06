@@ -8,6 +8,8 @@ import {
   mcpServersFor,
   needsCockpitSignIn,
   outsideOnFor,
+  outsidePendingOff,
+  OUTSIDE_STEP,
   setOutsideServer,
   setPlugin,
   type Connection,
@@ -25,6 +27,11 @@ export interface SpacePluginFiles {
   mcpServers: Record<string, McpServerConfig>
   /** The claude.ai connectors and Claude Code plugin servers its sessions may load (domain/mcp-allowlist.ts). */
   outsideOn: OutsideOn[]
+  /**
+   * Present while the space's outside servers are not carried over yet (domain/space-plugins.ts outsidePendingOff):
+   * its sessions load every outside server but these, without an allowlist.
+   */
+  pendingOff?: string[]
   /** Plugins and outside servers left out, and why. */
   problems: string[]
 }
@@ -37,8 +44,6 @@ export interface PluginSnapshot {
 }
 
 const CARRY_STEP = 'carry:switches'
-/** The step that switched on in each space the outside servers that loaded there before the on lists (carryOutsideOn). */
-const OUTSIDE_STEP = 'carry:outside-on'
 
 /** The outside servers Claude Code knows in a space's Claude folder now; null when it could not be asked. */
 export type OutsideKnown = (space: ImportSpace) => Promise<OutsideOn[] | null>
@@ -109,25 +114,22 @@ export class SpacePluginService {
   }
 
   /**
-   * Once per home: each space switches on the outside servers that load in it today (domain/space-plugins.ts
-   * carryOutsideOn). When Claude Code can't be asked for a space that needs its list, nothing is carried and the
-   * step waits for the next start: carried from an empty list, the servers on today would disappear for good.
-   * A space on its agent's own runtime needs no list: it gets none. Returns whether the step is done.
+   * Once per space: it switches on the outside servers that load in it today (domain/space-plugins.ts
+   * carryOutsideOn). A space whose servers Claude Code can't tell now stays pending (outsidePendingOff) and is
+   * carried at a later call: carried from an empty list, the servers on today would disappear for good. A space on
+   * its agent's own runtime needs no list: it gets none. The carried spaces' files are written again. Returns
+   * whether every space is carried.
    */
   async carryOutside(spaces: ImportSpace[], outside: OutsideKnown): Promise<boolean> {
     const before = await this.store.spaces()
     if (before.done.includes(OUTSIDE_STEP)) return true
+    const asked = spaces.filter((space) => !space.ownRuntime && outsidePendingOff(space.id, before) !== null)
+    const answers = await Promise.all(asked.map((space) => outside(space)))
     const known: Record<string, OutsideOn[]> = {}
-    for (const space of spaces) {
-      if (space.ownRuntime || before.spaces[space.id]?.on) continue
-      const servers = await outside(space)
-      if (servers === null) return false
-      known[space.id] = servers
-    }
-    await this.store.updateSpaces((state) => (state.done.includes(OUTSIDE_STEP)
-      ? state
-      : { ...carryOutsideOn(state, spaces, known), done: [...state.done, OUTSIDE_STEP] }))
-    return true
+    asked.forEach((space, at) => { const servers = answers[at]; if (servers) known[space.id] = servers })
+    const after = await this.store.updateSpaces((state) => carryOutsideOn(state, spaces, known))
+    await this.refreshAll()
+    return after.done.includes(OUTSIDE_STEP)
   }
 
   async snapshot(): Promise<PluginSnapshot> {
@@ -138,7 +140,8 @@ export class SpacePluginService {
       filesFor: (spaceId) => {
         const { servers, problems } = mcpServersFor(spaceId, state, manifests, connections, this.vars, this.sharedKey)
         const outsideOn = outsideOnFor(spaceId, state)
-        return { mcpServers: servers, outsideOn, problems: [...problems, ...outsideAllowlist(outsideOn).problems] }
+        const pendingOff = outsidePendingOff(spaceId, state)
+        return { mcpServers: servers, outsideOn, ...(pendingOff ? { pendingOff } : {}), problems: [...problems, ...outsideAllowlist(outsideOn).problems] }
       },
     }
   }

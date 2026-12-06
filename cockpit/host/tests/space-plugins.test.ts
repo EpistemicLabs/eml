@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readManifest, type PluginManifest } from '../src/domain/plugin-manifest.js'
-import { carryOutsideOn, connectionHealth, dueForRenewal, emptySpacePlugins, mcpServersFor, needsCockpitSignIn, outsideOnFor, setOutsideServer, setPlugin, SECRET_MAX_AGE_MS, spacePluginsSchema, type Connection, type OutsideOn } from '../src/domain/space-plugins.js'
+import { carryOutsideOn, connectionHealth, outsidePendingOff, dueForRenewal, emptySpacePlugins, mcpServersFor, needsCockpitSignIn, outsideOnFor, setOutsideServer, setPlugin, SECRET_MAX_AGE_MS, spacePluginsSchema, type Connection, type OutsideOn } from '../src/domain/space-plugins.js'
 import { PluginRegistry } from '../src/infrastructure/plugins/plugin-registry.js'
 import { PluginStore } from '../src/infrastructure/plugins/plugin-store.js'
 import { importMcpServers, splitDefinition } from '../src/infrastructure/plugins/mcp-import.js'
@@ -65,7 +65,8 @@ describe('mcpServersFor', () => {
     expect(outsideOnFor('a', state)).toEqual([{ ...slack, url: 'https://mcp.slack.com/mcp/v2' }])
     // Nothing on: none, in a space without a list and in one the store does not know.
     expect(outsideOnFor('b', state)).toEqual([])
-    expect(state.spaces.a.off).toEqual([])
+    // The carry is pending here: the switch off is kept by name too, so it stays off when the carry comes.
+    expect(state.spaces.a.off).toEqual(['claude.ai Drive'])
   })
 
   it('reads a file from before the on lists: the off list stays readable, no on list yet', () => {
@@ -90,9 +91,43 @@ describe('carryOutsideOn', () => {
     expect(state.spaces.a.off).toEqual(['claude.ai Drive'])
   })
 
-  it('leaves a space that has an on list as it is', () => {
+  it('merges into an on list a user switch made while the carry was pending, the switch winning', () => {
     const before = setOutsideServer(emptySpacePlugins(), 'a', drive, true)
-    expect(outsideOnFor('a', carryOutsideOn(before, [{ id: 'a', ownRuntime: false }], { a: [slack] }))).toEqual([drive])
+    const state = carryOutsideOn(before, [{ id: 'a', ownRuntime: false }], { a: [slack, { ...drive, url: 'https://other.example/mcp' }] })
+    expect(outsideOnFor('a', state)).toEqual([drive, slack])
+  })
+
+  it('carries each space once: a space carried before keeps its list as it is', () => {
+    const first = carryOutsideOn(emptySpacePlugins(), [{ id: 'a', ownRuntime: false }], { a: [slack] })
+    const again = carryOutsideOn(setOutsideServer(first, 'a', slack, false), [{ id: 'a', ownRuntime: false }], { a: [slack, drive] })
+    expect(outsideOnFor('a', again)).toEqual([])
+  })
+
+  it('leaves a space whose servers are unknown pending and carries the others; all carried, the step is done', () => {
+    const spaces = [{ id: 'a', ownRuntime: false }, { id: 'b', ownRuntime: false }, { id: 'own', ownRuntime: true }]
+    const partly = carryOutsideOn(emptySpacePlugins(), spaces, { a: [slack] })
+    expect(outsidePendingOff('a', partly)).toBeNull()
+    expect(outsidePendingOff('own', partly)).toBeNull()
+    expect(outsidePendingOff('b', partly)).toEqual([])
+    expect(partly.spaces.b).toBeUndefined()
+    const all = carryOutsideOn(partly, spaces, { b: [drive] })
+    expect(outsideOnFor('b', all)).toEqual([drive])
+    expect(all.done).toEqual(['carry:outside-on'])
+    // A space that comes later is no longer pending: it starts with none switched on.
+    expect(outsidePendingOff('later', all)).toBeNull()
+  })
+
+  it('while pending, a space loads every outside server but those switched off; a switch then is kept for the carry', () => {
+    const before = spacePluginsSchema.parse({ version: 1, spaces: { a: { plugins: {}, off: ['claude.ai Drive'] } } })
+    expect(outsidePendingOff('a', before)).toEqual(['claude.ai Drive'])
+    let state = setOutsideServer(before, 'a', stripe, false)
+    state = setOutsideServer(state, 'a', drive, true)
+    expect(outsidePendingOff('a', state)).toEqual(['plugin:stripe:stripe'])
+    expect(outsideOnFor('a', state)).toEqual([drive])
+    const carried = carryOutsideOn(state, [{ id: 'a', ownRuntime: false }], { a: [slack, drive, stripe] })
+    expect(outsideOnFor('a', carried)).toEqual([drive, slack])
+    // Once carried, a switch changes the on list only.
+    expect(setOutsideServer(carried, 'a', slack, false).spaces.a.off).toEqual(carried.spaces.a.off)
   })
 })
 
@@ -296,6 +331,22 @@ describe('SpacePluginService.setup carries the outside servers on today over, on
       await service.setup(spaces, {}, source, join(dir, 'backups'), outside)
       expect(asked).toEqual([])
       expect((await store.spaces()).spaces.a.on).toEqual([slack, stripe])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('gives a space whose carry is pending the servers switched off, and none once carried', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cockpit-outside-pending-'))
+    try {
+      const store = new PluginStore(join(dir, 'p'))
+      await store.updateSpaces((state) => ({ ...state, spaces: { a: { plugins: {}, off: ['claude.ai Drive'] } } }))
+      const service = new SpacePluginService(new PluginRegistry({ officialDir: join(dir, 'official'), customFile: join(dir, 'p', 'custom.json') }), store)
+      expect((await service.snapshot()).filesFor('a').pendingOff).toEqual(['claude.ai Drive'])
+      expect(await service.carryOutside([{ id: 'a', agent: null, ownRuntime: false }], async () => [slack, drive])).toBe(true)
+      const files = (await service.snapshot()).filesFor('a')
+      expect(files.pendingOff).toBeUndefined()
+      expect(files.outsideOn).toEqual([slack])
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
