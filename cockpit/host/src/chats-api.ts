@@ -1,4 +1,5 @@
 import type * as http from 'node:http'
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { ChatTools } from './application/chat-tools.js'
 
@@ -26,6 +27,14 @@ export interface ChatsApiDeps {
   newSendId(): string
 }
 
+/**
+ * The bridge's key of a send: the session and its send id together, so a send id one session made up or reused is no
+ * other session's. The send id itself is opaque and taken as given.
+ */
+export function bridgeKey(sessionId: string, sendId: string): string {
+  return createHash('sha256').update(JSON.stringify([sessionId, sendId])).digest('hex')
+}
+
 const session = z.string().min(1).max(200)
 const chat = z.string().min(1).max(200)
 const schemas = {
@@ -48,7 +57,10 @@ export async function handleChatsApi(req: http.IncomingMessage, res: http.Server
   if (tool === 'send') {
     const parsed = schemas.send.safeParse(body)
     if (!parsed.success) invalid(parsed.error)
-    else json(res, 200, await deps.tools.send(parsed.data.fromSession, { to: parsed.data.to, text: parsed.data.text, idempotencyKey: parsed.data.send_id ?? deps.newSendId() }))
+    else {
+      const sendId = parsed.data.send_id ?? deps.newSendId()
+      json(res, 200, await deps.tools.send(parsed.data.fromSession, { to: parsed.data.to, text: parsed.data.text, sendId, idempotencyKey: bridgeKey(parsed.data.fromSession, sendId) }))
+    }
   } else if (tool === 'read') {
     const parsed = schemas.read.safeParse(body)
     if (!parsed.success) invalid(parsed.error)

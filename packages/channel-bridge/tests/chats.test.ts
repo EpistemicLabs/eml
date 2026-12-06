@@ -13,7 +13,7 @@ import { describeAnswers, routeAnswer } from '../src/domain/thread'
 import { receiveAnswer } from '../src/application/receive-answer'
 import { dispatchAnswers } from '../src/application/dispatch-answers'
 import { linkChat } from '../src/application/link-chat'
-import { sendChatMessage } from '../src/application/send-chat-message'
+import { fingerprintOf, sendChatMessage } from '../src/application/send-chat-message'
 import { readChat } from '../src/application/read-chat'
 import { findContact } from '../src/application/find-contact'
 import { sweepMedia } from '../src/application/sweep-media'
@@ -304,7 +304,7 @@ describe('sending', () => {
   })
 
   it('counts a send left half way (the bridge stopped during it) as one whose outcome is not known', async () => {
-    expect(await chats.reserve('wa-1', 'k-9', '2026-11-30T09:50:00.000Z')).toEqual({ kind: 'reserved' })
+    expect(await chats.reserve('wa-1', 'k-9', fingerprintOf({ to: '+491701234567', text: 'Hello' }), '2026-11-30T09:50:00.000Z')).toEqual({ kind: 'reserved' })
     expect(await send({ idempotencyKey: 'k-9' })).toEqual({ kind: 'failed', reason: 'outcome_unknown', retryable: false })
     expect(wa.sent).toEqual([])
   })
@@ -323,8 +323,17 @@ describe('sending', () => {
     expect(db.prepare('SELECT outcome FROM chat_sends').all()).toEqual([{ outcome: JSON.stringify({ kind: 'failed', reason: 'not_connected', retryable: true }) }])
     wa.failWith = null
     at('2026-11-30T10:05:00.000Z')
-    expect(await send({ idempotencyKey: 'k-5' })).toMatchObject({ kind: 'sent' })
+    expect(await send({ idempotencyKey: 'k-5', text: 'Hi' })).toMatchObject({ kind: 'sent' })
     expect(wa.sent).toHaveLength(1)
+  })
+
+  it('refuses a key used for another message: a corrected text or number is no retry of the first', async () => {
+    expect(await send()).toMatchObject({ kind: 'sent' })
+    expect(await send({ text: 'Hello, corrected' })).toEqual({ kind: 'failed', reason: 'send_id_mismatch', retryable: false })
+    expect(await send({ to: '+491709999999' })).toEqual({ kind: 'failed', reason: 'send_id_mismatch', retryable: false })
+    expect(wa.sent).toHaveLength(1)
+    expect(await threads.linkOf('wa-1', { channelId: 'chat-491709999999', threadTs: '' })).toBeNull()
+    expect(await send()).toMatchObject({ kind: 'sent' })
   })
 
   it('forgets its keys after a day', async () => {

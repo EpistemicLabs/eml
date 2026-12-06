@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { ChatTools, type ChatToolsDeps } from '../src/application/chat-tools.js'
-import { handleChatsApi } from '../src/chats-api.js'
+import { bridgeKey, handleChatsApi } from '../src/chats-api.js'
 
 const CHAT = '491701234567@s.whatsapp.net'
 const calls: string[] = []
@@ -39,7 +39,7 @@ beforeEach(() => { calls.length = 0; bridgeAnswer = 'ok' })
 
 describe('the WhatsApp tools of a session', () => {
   it('send from a task: sent, linked, its replies wake the task', async () => {
-    const answer = await new ChatTools(deps()).send('s-task', { to: '+491701234567', text: 'Hi', idempotencyKey: 'k-1' })
+    const answer = await new ChatTools(deps()).send('s-task', { to: '+491701234567', text: 'Hi', sendId: 'k-1', idempotencyKey: 'k-1' })
     expect(answer.isError).toBe(false)
     expect(answer.text).toContain('Sent to +491701234567')
     expect(answer.text).toContain('wake this task')
@@ -47,40 +47,47 @@ describe('the WhatsApp tools of a session', () => {
   })
 
   it('send without a task: sent, nothing linked, and it says so', async () => {
-    const answer = await new ChatTools(deps()).send('s-free', { to: '+491701234567', text: 'Hi', idempotencyKey: 'k-1' })
+    const answer = await new ChatTools(deps()).send('s-free', { to: '+491701234567', text: 'Hi', sendId: 'k-1', idempotencyKey: 'k-1' })
     expect(answer.text).toContain('works on no task')
     expect(calls).toEqual(['send atlas null s-free k-1'])
   })
 
   it('says why it could not send, and when the bridge is off', async () => {
     bridgeAnswer = 'refused'
-    expect(await new ChatTools(deps()).send('s-task', { to: '+4930', text: 'Hi', idempotencyKey: 'k-1' })).toEqual({ isError: true, text: expect.stringContaining('not on WhatsApp') })
+    expect(await new ChatTools(deps()).send('s-task', { to: '+4930', text: 'Hi', sendId: 'k-1', idempotencyKey: 'k-1' })).toEqual({ isError: true, text: expect.stringContaining('not on WhatsApp') })
     bridgeAnswer = 'off'
-    expect(await new ChatTools(deps()).send('s-task', { to: '+4930', text: 'Hi', idempotencyKey: 'k-2' })).toEqual({ isError: true, text: expect.stringContaining('try again') })
+    expect(await new ChatTools(deps()).send('s-task', { to: '+4930', text: 'Hi', sendId: 'k-2', idempotencyKey: 'k-2' })).toEqual({ isError: true, text: expect.stringContaining('try again') })
   })
 
   it('tells to look in the chat before sending again when it is not known whether a send arrived', async () => {
     const tools = new ChatTools({ ...deps(), bridge: { ...deps().bridge, send: async () => ({ kind: 'failed', reason: 'outcome_unknown', retryable: false }) } })
-    const answer = await tools.send('s-task', { to: '+4917', text: 'Hi', idempotencyKey: 'k' })
+    const answer = await tools.send('s-task', { to: '+4917', text: 'Hi', sendId: 'k', idempotencyKey: 'k' })
     expect(answer.isError).toBe(true)
     expect(answer.text).toContain('whatsapp_read_chat')
     expect(answer.text).toMatch(/not there, send it again without send_id/)
     const busy = new ChatTools({ ...deps(), bridge: { ...deps().bridge, send: async () => ({ kind: 'failed', reason: 'in_progress', retryable: true }) } })
-    expect((await busy.send('s-task', { to: '+4917', text: 'Hi', idempotencyKey: 'k' })).text).toMatch(/being sent/)
+    expect((await busy.send('s-task', { to: '+4917', text: 'Hi', sendId: 'k', idempotencyKey: 'k' })).text).toMatch(/being sent/)
+  })
+
+  it('says a send id that belongs to another message, and to send the new one without it', async () => {
+    const tools = new ChatTools({ ...deps(), bridge: { ...deps().bridge, send: async () => ({ kind: 'failed', reason: 'send_id_mismatch', retryable: false }) } })
+    const answer = await tools.send('s-task', { to: '+4917', text: 'Hi, corrected', sendId: 'k', idempotencyKey: 'k' })
+    expect(answer).toEqual({ isError: true, text: 'This send_id belongs to a different message: nothing was sent. Send the new message without send_id.' })
   })
 
   it('gives the send id with every result that is unclear or may be retried, and with no other', async () => {
     const answerWith = async (result: Awaited<ReturnType<ChatToolsDeps['bridge']['send']>>) =>
-      (await new ChatTools({ ...deps(), bridge: { ...deps().bridge, send: async () => result } }).send('s-task', { to: '+4917', text: 'Hi', idempotencyKey: 'id-7' })).text
+      (await new ChatTools({ ...deps(), bridge: { ...deps().bridge, send: async () => result } }).send('s-task', { to: '+4917', text: 'Hi', sendId: 'id-7', idempotencyKey: 'key-of-id-7' })).text
     for (const unclear of [{ kind: 'off' as const }, { kind: 'failed' as const, reason: 'in_progress', retryable: true }, { kind: 'failed' as const, reason: 'outcome_unknown', retryable: false }, { kind: 'failed' as const, reason: 'unreachable', retryable: true }]) {
       expect(await answerWith(unclear)).toContain('send_id: id-7')
+      expect(await answerWith(unclear)).not.toContain('key-of-id-7')
     }
     expect(await answerWith({ kind: 'failed', reason: 'not_on_channel', retryable: false })).not.toContain('send_id')
     expect(await answerWith({ kind: 'sent', accountId: 'wa', chatId: 'c', address: '+4917', ts: '1' })).not.toContain('send_id')
   })
 
   it('refuses a session it does not know, or one of a shared space, before asking the bridge', async () => {
-    expect((await new ChatTools(deps()).send('s-x', { to: '+4917', text: 'Hi', idempotencyKey: 'k' })).isError).toBe(true)
+    expect((await new ChatTools(deps()).send('s-x', { to: '+4917', text: 'Hi', sendId: 'k', idempotencyKey: 'k' })).isError).toBe(true)
     expect((await new ChatTools(deps()).read('s-shared', { chat: null, limit: 30 })).text).toContain('shared space')
     expect(calls).toEqual([])
   })
@@ -186,13 +193,16 @@ describe('a send through the tool route, against a bridge that sends once per ke
   it('sends a second identical message as a message of its own', async () => {
     await send({ text: 'Thanks!' })
     await send({ text: 'Thanks!' })
-    expect(sentKeys).toEqual(['id-1', 'id-2'])
+    expect(sentKeys).toEqual([bridgeKey('s-task', 'id-1'), bridgeKey('s-task', 'id-2')])
   })
 
-  it('sends once when the same send id comes twice, kept as it was given', async () => {
-    await send({ text: 'Hi', send_id: ' given ' })
-    await send({ text: 'Hi', send_id: ' given ' })
-    expect(sentKeys).toEqual([' given '])
+  it('sends once when the same send id comes twice from one session, and keeps another session\'s send id apart', async () => {
+    await send({ text: 'Hi', send_id: 'retry' })
+    await send({ text: 'Hi', send_id: 'retry' })
+    expect(sentKeys).toEqual([bridgeKey('s-task', 'retry')])
+    await send({ text: 'Hi', send_id: 'retry', fromSession: 's-free' })
+    expect(sentKeys).toEqual([bridgeKey('s-task', 'retry'), bridgeKey('s-free', 'retry')])
+    expect(bridgeKey('s-task', ' retry ')).not.toBe(bridgeKey('s-task', 'retry'))
   })
 
   it('a timeout, then the retry with the send id the answer named: no second send', async () => {
@@ -202,6 +212,6 @@ describe('a send through the tool route, against a bridge that sends once per ke
     const sendId = /send_id: (\S+)/.exec(first.text)?.[1]
     expect(sendId).toBe('id-1')
     expect(await send({ text: 'Hi', send_id: sendId })).toMatchObject({ isError: false })
-    expect(sentKeys).toEqual(['id-1'])
+    expect(sentKeys).toEqual([bridgeKey('s-task', 'id-1')])
   })
 })

@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import type { ChatAccount, ChatSendFailure, ChatSendOutcome, ThreadAccount } from '@engramprotocol/channel-bridge-sdk'
 import type { ChatStore } from '../ports/chat-store'
 import type { Clock } from '../ports/clock'
@@ -23,10 +24,10 @@ export interface SendChatMessageRequest {
   idempotencyKey: string
 }
 
-/** `in_progress`: another call with the same key is sending it now. */
+/** `in_progress`: another call with the same key is sending it now; `send_id_mismatch`: the key was used for another message. */
 export type SendChatMessageResult =
   | { kind: 'sent'; accountId: string; chatId: string; address: string; ts: string }
-  | { kind: 'failed'; reason: ChatSendFailure | 'in_progress'; retryable: boolean }
+  | { kind: 'failed'; reason: ChatSendFailure | 'in_progress' | 'send_id_mismatch'; retryable: boolean }
   | ChatAccountRefusal
 
 /**
@@ -37,8 +38,10 @@ export type SendChatMessageResult =
 export async function sendChatMessage(deps: SendChatMessageDeps, request: SendChatMessageRequest): Promise<SendChatMessageResult> {
   const account = chatAccountIn(deps.threadAccounts, request.space, request.channel)
   if (isRefusal(account)) return account
-  const reservation = await deps.chats.reserve(account.accountId, request.idempotencyKey, deps.clock.now())
+  const reservation = await deps.chats.reserve(account.accountId, request.idempotencyKey, fingerprintOf(request), deps.clock.now())
   if (reservation.kind === 'in_progress') return { kind: 'failed', reason: 'in_progress', retryable: true }
+  // A retry is the same message; another one under the key is refused, never answered with the first one's outcome.
+  if (reservation.kind === 'mismatch') return { kind: 'failed', reason: 'send_id_mismatch', retryable: false }
   const outcome = reservation.kind === 'known' ? reservation.outcome : await sendSettled(deps, account, request)
   if (outcome.kind === 'failed') return outcome
   if (request.taskId !== null) {
@@ -48,6 +51,11 @@ export async function sendChatMessage(deps: SendChatMessageDeps, request: SendCh
     await deps.threads.saveAnswer({ ...link, endedAt: null }, { thread: outcome.thread, ts: outcome.ts, sender: { kind: 'self', name: 'you' }, text: request.text }, 'context', now)
   }
   return { kind: 'sent', accountId: account.accountId, chatId: outcome.thread.channelId, address: outcome.address, ts: outcome.ts }
+}
+
+/** What makes a send this message: its recipient and its text, as given. */
+export function fingerprintOf(request: Pick<SendChatMessageRequest, 'to' | 'text'>): string {
+  return createHash('sha256').update(JSON.stringify([request.to, request.text])).digest('hex')
 }
 
 const UNKNOWN: ChatSendOutcome = { kind: 'failed', reason: 'outcome_unknown', retryable: false }

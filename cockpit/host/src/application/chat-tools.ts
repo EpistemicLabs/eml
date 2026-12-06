@@ -28,6 +28,7 @@ const REASONS: Readonly<Record<string, string>> = {
   logged_out: 'The WhatsApp link was ended from the phone. Your user links it again in Settings › Plugins › WhatsApp.',
   unreachable: 'WhatsApp could not be reached, and nothing went out; retry in a minute with the send id below.',
   outcome_unknown: 'WhatsApp failed while taking the message, so it may have arrived. Check with whatsapp_read_chat: if the message is not there, send it again without send_id; if it is, it arrived.',
+  send_id_mismatch: 'This send_id belongs to a different message: nothing was sent. Send the new message without send_id.',
   in_progress: 'This message is being sent right now by an earlier call; look with whatsapp_read_chat in a moment, or retry with the send id below.',
   not_allowed: 'That chat belongs to a task of another space; it cannot be read from here.',
   chat_needed: 'This task holds more than one chat, or none: name the chat (a number or a chat id).',
@@ -43,14 +44,15 @@ const refusal = (answer: BridgeRefusal | BridgeOff): ToolAnswer =>
 export class ChatTools {
   constructor(private readonly deps: ChatToolsDeps) {}
 
-  async send(sessionId: string, input: { to: string; text: string; idempotencyKey: string }): Promise<ToolAnswer> {
+  /** `sendId`: what the agent retries with; `idempotencyKey`: the bridge's key made of it. */
+  async send(sessionId: string, input: { to: string; text: string; sendId: string; idempotencyKey: string }): Promise<ToolAnswer> {
     const caller = this.caller(sessionId)
     if ('isError' in caller) return caller
-    const answer = await this.deps.bridge.send({ space: caller.space, taskId: caller.taskId, sessionId, ...input })
-    if (answer.kind === 'off') return { isError: true, text: `${SEND_OFF}\nsend_id: ${input.idempotencyKey}` }
+    const answer = await this.deps.bridge.send({ space: caller.space, taskId: caller.taskId, sessionId, to: input.to, text: input.text, idempotencyKey: input.idempotencyKey })
+    if (answer.kind === 'off') return { isError: true, text: `${SEND_OFF}\nsend_id: ${input.sendId}` }
     if (answer.kind !== 'sent') {
       const told = refusal(answer)
-      return UNCLEAR.has(answer.reason) ? { ...told, text: `${told.text}\nsend_id: ${input.idempotencyKey}` } : told
+      return UNCLEAR.has(answer.reason) ? { ...told, text: `${told.text}\nsend_id: ${input.sendId}` } : told
     }
     const linked = caller.taskId
       ? 'The chat is linked to this task: the contact\'s replies wake this task, and you read them with whatsapp_read_chat.'
