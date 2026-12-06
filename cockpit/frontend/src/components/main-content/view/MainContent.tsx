@@ -6,7 +6,7 @@
 // on first use: it brings the code editor), shell → ShellPluginPane; a plugin switched off in
 // Settings › EML Plugins shows the brain instead. Trimmed: ChatInterface,
 // sub-panes (files / source control / editor), todos, TaskMaster, palette
-// ops, UI preferences, mobile menu, loading state.
+// ops, UI preferences, mobile menu, loading state. On a phone a session's chat is the shared PhoneChat with its own header.
 import { useCompactLayout } from '@/hooks/useCompactLayout';
 import type { LLMProvider } from '@/types/app';
 import React, { Suspense, lazy, useEffect, useState } from 'react';
@@ -21,9 +21,14 @@ import { FilePane } from '../../media/FilePane';
 import { useSwitchBlocked } from '../../chat/chat-store';
 import { LimitsBadge } from '../../chat/LimitsBadge';
 import type { MainContentProps } from '../types/types';
-import { addPaneNextTo, closeTerminalFallback, useActiveDeskId, newCliSessionId, openTerminalFallback, usePane, type PaneView } from '@/stores/usePaneStore';
+import { addPaneNextTo, closeTerminalFallback, useActiveDesk, useActiveDeskId, newCliSessionId, openTerminalFallback, usePane, type PaneView } from '@/stores/usePaneStore';
 import { queueChatStart } from '@/components/chat/chat-start';
 import { cn } from '@/lib/utils';
+import { canClosePane, closePane } from '@/lib/pane-close';
+import { Menu as MenuIcon } from 'lucide-react';
+import { Menu, type MenuItem, PHONE_ICON, PhoneIconButton } from '@/shared/view/ui';
+import { PhoneChat } from '@/components/chat/PhoneChat';
+import { usePhoneNav } from '@/components/app/phone-nav';
 import { toggleTasksCard, useTasksCardShown } from '@/stores/useTasksCardStore';
 import { PLUGIN_DEFS, useViewEnabled } from '@/lib/pane-views';
 import { useTerminalFallback } from '@/lib/terminal-fallback';
@@ -105,8 +110,36 @@ function MainContent({
   // hover zone is the whole corner, not only the icons. Touch has no hover: a
   // tap there would hit an invisible control, so it stays active-only.
   const compact = useCompactLayout();
+  const { openDrawer } = usePhoneNav();
+  const canClose = canClosePane(pane, useActiveDesk()?.panes.length ?? 0);
   const toolbarReveal = !isActive &&
     'opacity-0 transition-opacity duration-(--duration-fast) hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:hidden';
+
+  // A phone (mockup v4): a session's chat is the shared phone chat, ☰ for the sidebar where the Inbox has ‹ back, and the
+  // pane's actions (× among them, as Close pane) in its ⋯ menu.
+  if (compact && paneView === 'chat' && sessionId && !inFallback) {
+    const paneActions: MenuItem[] = [
+      ...(fallbackActions ? [{ label: fallbackActions.label, onSelect: fallbackActions.run }] : []),
+      { label: 'Close pane', disabled: !canClose, destructive: true, onSelect: () => closePane(paneId) },
+    ];
+    return (
+      <PhoneChat
+        leading={<PhoneIconButton label="Open the sidebar" onClick={openDrawer}><MenuIcon aria-hidden className="size-5" strokeWidth={1.6} /></PhoneIconButton>}
+        name={(selectedSession?.summary as string | undefined) || paneLabel || 'Session'}
+        subtitle={selectedSession?.taskId ? undefined : 'no task'}
+        taskId={selectedSession?.taskId as string | null | undefined}
+        sessionId={sessionId}
+        menu={<Menu label="Pane actions" items={paneActions} className={PHONE_ICON} />}
+      >
+        <ErrorBoundary showDetails>
+          {selectedProject ? (
+            <SessionChat paneId={paneId} projectId={selectedProject.projectId} sessionId={sessionId} session={selectedSession} isActive={isActive}
+              title={(selectedSession?.summary as string | undefined) || paneLabel || null} />
+          ) : <MainContentStateView mode="empty" paneId={paneId} />}
+        </ErrorBoundary>
+      </PhoneChat>
+    );
+  }
 
   // A file pinned from the media viewer: the file alone, the toolbar without view switch.
   if (paneView === 'file') {

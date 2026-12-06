@@ -6,6 +6,7 @@
 // list as an Inbox item does. Grey: agents working need nothing. Who, where and what kind sit in a row's tooltip.
 // A session waiting for a command it started is a Running row too.
 import type { ReactNode } from 'react';
+import { ChevronUp } from 'lucide-react';
 
 import { StateIcon } from '@/components/task-tree/StateIcon';
 import { agentName, type BoardTask, repeats, repeatsText, taskName, when } from '@/lib/task-board';
@@ -16,15 +17,15 @@ import { AgentTile, FOCUS } from '@/shared/view/ui';
 import { BAND } from './parts';
 
 /** A one-line run row: the tile or state icon | the task | where or when, as wide as its text. */
-const ROW = cn('grid h-(--size-v2-run-row) w-full shrink-0 grid-cols-(--grid-inbox-run) items-center gap-2 px-3.5 text-left text-ui hover:bg-muted/40 aria-[current=true]:bg-muted/60', FOCUS);
+const ROW = cn('grid h-(--size-v2-run-row) max-md:h-(--target-touch) w-full shrink-0 grid-cols-(--grid-inbox-run) items-center gap-2 px-3.5 text-left text-ui hover:bg-muted/40 aria-[current=true]:bg-muted/60', FOCUS);
 const TITLE = 'min-w-0 truncate text-foreground';
 const AFTER = 'whitespace-nowrap text-(--color-v2-faint) tabular-nums';
 
 /** A pinned band under the Inbox list: the name, then what the section adds (a count, a link). */
-function Band({ name, children }: { name: string; children?: ReactNode }) {
+function Band({ name, id, children }: { name: string; id?: string; children?: ReactNode }) {
   return (
-    <header className={cn(BAND, 'h-(--size-v2-band) shrink-0 px-3.5')}>
-      <h2 className="m-0 text-ui font-semibold">{name}</h2>
+    <header className={cn(BAND, 'h-(--size-v2-band) max-md:h-(--target-touch) shrink-0 px-3.5')}>
+      <h2 id={id} className="m-0 text-ui font-semibold">{name}</h2>
       {children}
     </header>
   );
@@ -35,15 +36,17 @@ const kindLabel = (row: WorkingRow) => (row.kind === 'member' ? `on ${row.member
 /** The space a Running row works in: its task's, else where the session sits. */
 const spaceOf = (row: WorkingRow) => row.task?.spaceName || row.where;
 
-export function Running({ rows, current, onOpen }: {
+export function Running({ rows, current, onOpen, headingId }: {
   rows: WorkingRow[];
+  /** The band's heading id, for a sheet it names. */
+  headingId?: string;
   /** The row open next to the list. */
   current: string | null;
   onOpen: (row: WorkingRow) => void;
 }) {
   return (
     <aside aria-label="Running" className="-mt-px flex max-h-(--size-inbox-running) shrink-0 flex-col">
-      <Band name="Running">
+      <Band name="Running" id={headingId}>
         <span className="font-normal tabular-nums text-(--color-v2-faint)">{rows.length}</span>
       </Band>
       <div className="min-h-0 overflow-y-auto">
@@ -104,5 +107,24 @@ export function NextRuns({ tasks, now, current, onOpen, onAllSchedules }: {
           </button>
         ))}
     </aside>
+  );
+}
+
+/**
+ * The phone Inbox's pinned Running bar (decision phone-inbox-layout, mockup v4): Running and Next runs folded into one
+ * bar at the bottom, "Running 3" over the next run, which opens both in a bottom sheet. Grey as their bands: nothing to do.
+ */
+export function RunningBar({ rows, next, now, onOpen }: { rows: WorkingRow[]; next: BoardTask | undefined; now: number; onOpen: () => void }) {
+  const line = next ? `Next ${[when(next.nextRunAt, now), taskName(next), next.delegate ? agentName(next.delegate) : ''].filter(Boolean).join(' · ')}` : 'Nothing scheduled';
+  return (
+    <button type="button" aria-haspopup="dialog" onClick={onOpen} aria-label={`Running ${rows.length}. ${line}. Show running and next runs`}
+      className={cn('flex min-h-(--size-phone-bar) w-full items-center gap-2.5 border-t border-border bg-(--color-v2-band) py-1 pr-1 pl-3.5 text-left text-ui', FOCUS)}>
+      <StateIcon kind={rows.length > 0 ? 'working' : 'planned'} className={cn('mx-1', rows.length > 0 && 'animate-(--animate-v2-pulse)')} />
+      <span className="flex min-w-0 flex-1 flex-col leading-4">
+        <b className="font-semibold">{rows.length > 0 ? `Running ${rows.length}` : 'No agent is working'}</b>
+        <span className="truncate text-(--color-v2-faint)">{line}</span>
+      </span>
+      <span aria-hidden className="grid size-(--target-touch) shrink-0 place-items-center text-muted-foreground"><ChevronUp className="size-4" strokeWidth={1.8} /></span>
+    </button>
   );
 }

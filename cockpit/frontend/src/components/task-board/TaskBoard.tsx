@@ -25,7 +25,7 @@ import { setTaskFilter, useTaskFilter } from '@/stores/useTaskFilterStore';
 import { clearTaskPanelRequest, getTaskView, setTaskView, taskPanelRequestTask, useTaskPanelRequest, useTaskView, type TaskView } from '@/stores/useTaskViewStore';
 import { useTurnStore } from '@/stores/useTurnStateStore';
 import { useCompactLayout, useSideBySide } from '@/hooks/useCompactLayout';
-import { BUTTON, FOCUS } from '@/shared/view/ui';
+import { BUTTON, FOCUS, PhoneLayer } from '@/shared/view/ui';
 
 import type { BarAction } from './ActionBar';
 import { firstOpenable, InboxView, inboxRows, isCurrent, seenKey, type UnreadProps } from './InboxView';
@@ -457,9 +457,10 @@ export function TaskBoard() {
       onReopen={async (t, reason) => answered(await reopenTask(t, reason), 'Reopened: active again, nothing started. Hand it over when an agent should go on.')}
       onContinue={continueFrom}
       onClose={closePanel}
+      phone={compact && view === 'inbox'}
     />
   ) : sessionOnly ? (
-    <SessionPanel key={sessionOnly} session={sessions?.find((s) => s.id === sessionOnly)} board={board} spaces={spaces} desk={deskActions} onClose={closePanel} />
+    <SessionPanel key={sessionOnly} session={sessions?.find((s) => s.id === sessionOnly)} board={board} spaces={spaces} desk={deskActions} onClose={closePanel} phone={compact && view === 'inbox'} />
   ) : null;
   const dialogTask = dialog ? byId.get(dialog.taskId) : undefined;
   const spaceAgents = (t: BoardTask) => {
@@ -534,17 +535,16 @@ export function TaskBoard() {
       onAllSchedules={() => setTaskView('routines')}
     />
   );
-  // The Inbox is the window list · task · chat, flat like the Tasks window; × leaves the middle empty. On a phone the
-  // list fills the screen and a tapped item opens over it full screen, × back to the list.
+  // The Inbox is the window list · task · chat, flat like the Tasks window; × leaves the middle empty. On a phone
+  // (mockup v4) the list fills the screen and a tapped item opens over it full screen, "‹ Inbox" back to the list,
+  // which stays mounted under it so it keeps its scroll. The sidebar's drawer switches the views.
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background">
       {compact ? (
-        panel ? <section aria-labelledby={TASK_TITLE_ID} className="flex min-h-0 min-w-0 flex-1 flex-col">{panel}</section> : (
-          <div className="flex min-h-0 flex-1 flex-col gap-3 pt-3">
-            <div className="px-4"><ControlBar board={board} unread={unreadSessions.length} view={view} onView={setTaskView} /></div>
-            {list}
-          </div>
-        )
+        <div className="relative flex min-h-0 flex-1">
+          <PhoneLayer shown={!panel}>{list}</PhoneLayer>
+          {panel && <PhoneLayer shown>{panel}</PhoneLayer>}
+        </div>
       ) : (
         <div className="flex min-h-0 flex-1">
           {list}

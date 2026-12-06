@@ -24,9 +24,11 @@ export interface TaskBoardPage {
   inboxPick: number | null;
   /** The Done panel of Mine or Team is open (decision 7a67113b). */
   done: boolean;
+  /** On a phone: the open task shows its chat full screen, not the task (mockup v4). A new open item starts at the task. */
+  chat: boolean;
 }
 
-const INITIAL: TaskBoardPage = { open: null, folds: { unread: null, backlog: false }, inboxPick: null, done: false };
+const INITIAL: TaskBoardPage = { open: null, folds: { unread: null, backlog: false }, inboxPick: null, done: false, chat: false };
 
 let state: TaskBoardPage = INITIAL;
 const listeners = new Set<() => void>();
@@ -42,7 +44,11 @@ function update(next: TaskBoardPage): void {
 }
 
 export function setOpenItem(item: OpenItem | null, view: TaskView): void {
-  update({ ...state, open: item ? { item, view } : null });
+  update({ ...state, open: item ? { item, view } : null, chat: false });
+}
+
+export function setOpenChat(on: boolean): void {
+  if (state.chat !== on) update({ ...state, chat: on });
 }
 
 export function setFold(name: FoldName, open: boolean): void {

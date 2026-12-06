@@ -955,7 +955,7 @@ export function ChatPane({
     >
       <StickToBottom className="relative min-h-0 flex-1 overflow-hidden" resize="smooth" initial="instant">
         <StickToBottom.Content>
-          <div onClick={editCommentAt} style={compact ? { paddingTop: 'calc(env(safe-area-inset-top) + var(--pad-chat-compact-top))', paddingBottom: 'calc(var(--composer-offset) + var(--spacing) * 3)' } : undefined}>
+          <div onClick={editCommentAt} style={compact ? { paddingTop: 'calc(var(--spacing) * 3)', paddingBottom: 'calc(var(--composer-offset) + var(--spacing) * 3)' } : undefined}>
           <ReplyContext.Provider value={replyContext}>
           <Messages sessionId={sessionId} items={chat.items} waiting={waiting} onJumpBack={jumpBack} owner={board?.viewer || null} agent={agent} agents={chat.agents} agentTools={chat.agentTools} opened={opened} onToggle={toggle} onAnswer={answer} onStopAgent={hasFeature(chat, 'stopAgent') ? stopAgent : null} onSplit={openSplit} marks={marks} renderMark={renderMark} offers={offers} onOffer={openOffer} onKeep={keepOffer} sorts={sorts} onSort={openSort} onLater={sortLater} renderCreated={renderCreated} />
           </ReplyContext.Provider>

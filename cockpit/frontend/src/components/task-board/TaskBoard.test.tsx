@@ -777,18 +777,51 @@ describe('the Unread fold', () => {
     expect((await screen.findByRole('button', { name: /^Unread answers/ })).textContent).toBe('Unread answers2');
   });
 
-  it('on a phone the Inbox tab shows the grey dot, not a number, for unread answers', async () => {
+  it('on a phone the Tasks tabs\' Inbox tab shows the grey dot, not a number, for unread answers', async () => {
     const media = (query: string) => ({ matches: !query.includes('pointer'), media: query, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} });
     vi.stubGlobal('matchMedia', media);
     window.matchMedia = media as never;
     try {
       live.sessions = [answer('s2', 3)];
       withBoard({ inbox: [], counts: { needsYou: 0, inbox: 0 } });
-      setTaskView('inbox');
+      setTaskView('mine');
       mount();
       const tab = await screen.findByRole('tab', { name: /Inbox/ });
       expect(within(tab).getByRole('img', { name: '1 unread answer, nothing to do' })).toBeTruthy();
       expect(tab.textContent).toBe('Inbox');
+    } finally {
+      delete (window as { matchMedia?: unknown }).matchMedia;
+    }
+  });
+
+  it('on a phone (mockup v4): a row opens full screen; Answer in chat shows the chat with the cursor in it; ‹ back to the task, ‹ Inbox back to the list', async () => {
+    const media = (query: string) => ({ matches: !query.includes('pointer'), media: query, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} });
+    vi.stubGlobal('matchMedia', media);
+    window.matchMedia = media as never;
+    try {
+      setTaskView('inbox');
+      mount();
+      // The list: its own header row with ☰ and the count, the Running bar pinned under it, no Tasks tabs.
+      expect(await screen.findByRole('button', { name: 'Open the sidebar' })).toBeTruthy();
+      expect(screen.queryByRole('tablist', { name: 'Views' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /Show running and next runs$/ }));
+      const sheet = await screen.findByRole('dialog', { name: 'Running' });
+      expect(within(sheet).getByRole('complementary', { name: 'Next runs' })).toBeTruthy();
+      fireEvent.keyDown(document, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Running' })).toBeNull());
+      fireEvent.click(screen.getByText('Acme cancellation rescue'));
+      // The task, full screen over the list: ‹ Inbox, the question's one filled button, the chat bar at the bottom.
+      const back = await screen.findByRole('button', { name: 'Inbox' });
+      expect(screen.queryByRole('button', { name: 'Open the sidebar' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Open the chat with Atlas' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Answer in chat' }));
+      const chat = document.getElementById('task-board-chat')!;
+      expect(chat.closest('[inert]')).toBeNull();
+      expect(chat.contains(document.activeElement) && document.activeElement?.tagName).toBe('TEXTAREA');
+      fireEvent.click(screen.getByRole('button', { name: 'Back to the task' }));
+      expect(chat.closest('[inert]')).toBeTruthy();
+      fireEvent.click(back);
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Open the sidebar' })).toBeTruthy());
     } finally {
       delete (window as { matchMedia?: unknown }).matchMedia;
     }

@@ -1,4 +1,4 @@
-// The buttons of an open task, in its activity box: at most one filled, beside it You decide, Got it and Later, and
+// The buttons of an open task, in its activity box: at most one filled (on a phone a question's is Answer in chat), beside it You decide, Got it and Later, and
 // one line that says what the main one does (the activity box shows that line as its Next step instead: showEffect). What a task offers comes from panelBar (lib/task-board.ts).
 import { useRef, useState } from 'react';
 
@@ -11,8 +11,10 @@ import { PickTime } from './PickTime';
 /** What the viewer chose. `until`: 'open' or an instant (ISO). */
 export type BarAction = { kind: MainAction | 'decide' | 'got_it' } | { kind: 'later'; until: string };
 
-export function ActionBar({ bar, now, busy, onAct, showEffect = true }: {
+export function ActionBar({ bar, now, busy, onAct, onAnswer, showEffect = true }: {
   bar: PanelBar;
+  /** On a phone, a question: "Answer in chat" leads as the filled button where the task offers no main one. */
+  onAnswer?: () => void;
   /** Says what the main button does under the buttons; false where the caller shows bar.effect itself. */
   showEffect?: boolean;
   now: number;
@@ -29,11 +31,13 @@ export function ActionBar({ bar, now, busy, onAct, showEffect = true }: {
     await onAct(action);
   };
   const later = (until: string) => void act({ kind: 'later', until });
-  const buttons = bar.main || bar.decide || bar.gotIt || bar.later;
+  const answer = !bar.main ? onAnswer : undefined;
+  const buttons = bar.main || bar.decide || bar.gotIt || bar.later || answer;
   return (
     <div role="group" aria-label="What to do" className="flex flex-col gap-2">
       {buttons && (
         <div className="flex flex-wrap gap-2">
+          {answer && <button type="button" className={cn(PRIMARY, 'w-full justify-center')} onClick={answer}>Answer in chat</button>}
           {bar.main && <button type="button" className={PRIMARY} disabled={busy} onClick={() => void act({ kind: bar.main! })}>{bar.label}</button>}
           {bar.decide && <button type="button" className={BUTTON} disabled={busy} onClick={() => void act({ kind: 'decide' })}>You decide</button>}
           {bar.gotIt && <button type="button" className={BUTTON} disabled={busy} onClick={() => void act({ kind: 'got_it' })}>Got it</button>}
