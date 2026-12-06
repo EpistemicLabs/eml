@@ -16,7 +16,8 @@ type Settings = {
   enabled: boolean; graceHours: number; trashDays: number; dataDays: number; budgetGb: number; sessionWarnGb: number; confirmDeletes: boolean;
 };
 type KeepReason = 'task_unknown' | 'child_open' | 'in_use' | 'in_use_unknown' | 'unsaved' | 'unsaved_unknown';
-type Kept = { sessionId: string | null; title: string | null; taskId: string | null; bytes: number | null; reason: KeepReason; detail: string | null };
+// A folder no session owns is named by its folder; a session's by the session.
+type Kept = { sessionId: string | null; folder?: string | null; title: string | null; taskId: string | null; bytes: number | null; reason: KeepReason; detail: string | null };
 type TrashRow = {
   id: string; sessionId: string | null; title: string | null; bytes: number; movedAt: string; purgeAt: string; looksLikeData: boolean; kept: boolean; awaiting: boolean;
 };
@@ -48,6 +49,10 @@ const DATA_DAYS = [1, 3, 7];
 const BUDGET = [1, 2, 3, 5, 10, 20];
 const WARN = [0, 0.5, 1, 2, 5];
 
+/** Where a kept folder is moved to the trash on the user's word: by its session, else by its folder; null: neither known. */
+const moveRoute = (folder: Kept): string | null => (folder.sessionId
+  ? `${API}/sessions/${encodeURIComponent(folder.sessionId)}/trash`
+  : folder.folder ? `${API}/folders/${encodeURIComponent(folder.folder)}/trash` : null);
 const days = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`;
 const graceLabel = (hours: number) => (hours % 24 === 0 ? days(hours / 24) : `${hours} hours`);
 const warnLabel = (gb: number) => (gb === 0 ? 'No notice' : `Notice at ${gb} GB`);
@@ -194,20 +199,23 @@ export default function TempFilesSection({ onCloseSettings }: { onCloseSettings?
             <h4 className="text-ui font-semibold text-(--color-v2-faint)">Kept folders · {kept.length}</h4>
             <div className="mt-0.5 text-ui leading-4.5 text-(--color-v2-faint)">Their work is done, but the cleanup keeps them. The reason says why.</div>
             <ItemList label="Kept folders">
-              {kept.map((folder, index) => (
-                <Item
-                  key={folder.sessionId ?? `folder-${index}`}
-                  name={name(folder.title, folder.sessionId)}
-                  why={[folder.bytes === null ? 'size not known' : formatSize(folder.bytes), folder.reason === 'unsaved' ? folder.detail ?? KEPT_WHY.unsaved : KEPT_WHY[folder.reason]]}
-                >
-                  {folder.sessionId && (
-                    <Button variant="ghost" size="sm" onClick={() => openSession(folder.sessionId!)}>{folder.taskId ? 'Open task' : 'Open session'}</Button>
-                  )}
-                  {folder.reason === 'unsaved' && folder.sessionId && (
-                    <Button variant="outline" size="sm" disabled={busy} onClick={() => void act(`${API}/sessions/${encodeURIComponent(folder.sessionId!)}/trash`, {})}>Move to trash anyway</Button>
-                  )}
-                </Item>
-              ))}
+              {kept.map((folder, index) => {
+                const route = folder.reason === 'unsaved' ? moveRoute(folder) : null;
+                return (
+                  <Item
+                    key={folder.sessionId ?? folder.folder ?? `folder-${index}`}
+                    name={name(folder.title, folder.sessionId)}
+                    why={[folder.bytes === null ? 'size not known' : formatSize(folder.bytes), folder.reason === 'unsaved' ? folder.detail ?? KEPT_WHY.unsaved : KEPT_WHY[folder.reason]]}
+                  >
+                    {folder.sessionId && (
+                      <Button variant="ghost" size="sm" onClick={() => openSession(folder.sessionId!)}>{folder.taskId ? 'Open task' : 'Open session'}</Button>
+                    )}
+                    {route && (
+                      <Button variant="outline" size="sm" disabled={busy} onClick={() => void act(route, {})}>Move to trash anyway</Button>
+                    )}
+                  </Item>
+                );
+              })}
             </ItemList>
           </div>
         )}

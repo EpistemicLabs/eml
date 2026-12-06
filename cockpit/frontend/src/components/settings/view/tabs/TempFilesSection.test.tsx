@@ -103,6 +103,19 @@ describe('Settings › Preferences › Temporary files', () => {
     ]);
   });
 
+  it('offers a folder no session owns that holds unsaved work the move to the trash, by its folder name', async () => {
+    const orphans = [
+      { sessionId: null, folder: '0123456789ab', title: null, taskId: null, bytes: 9 * MB, reason: 'unsaved', detail: '1 stash' },
+      { sessionId: null, folder: '0123456789ac', title: null, taskId: null, bytes: 8 * MB, reason: 'in_use', detail: null },
+    ];
+    serve((call) => (call.method === 'GET' ? { ...busy(), kept: orphans } : {}));
+    render(<TempFilesSection />);
+    const rows = within(await screen.findByRole('list', { name: 'Kept folders' })).getAllByRole('listitem');
+    expect(rows.map((row) => within(row).queryAllByRole('button').map((b) => b.textContent))).toEqual([['Move to trash anyway'], []]);
+    fireEvent.click(within(rows[0]).getByRole('button', { name: 'Move to trash anyway' }));
+    await waitFor(() => expect(posts()).toEqual([['POST', '/api/agent-temp/folders/0123456789ab/trash', {}]]));
+  });
+
   it('says what went wrong when a restore finds the folder back', async () => {
     serve((call) => (call.url.endsWith('/restore')
       ? new Response(JSON.stringify({ error: { code: 'TARGET_EXISTS', message: 'the session has a folder again: restoring would overwrite it' } }), { status: 409 })
