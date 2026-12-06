@@ -94,10 +94,10 @@ const pluginVars: Record<string, string> = {
 /** The MCP servers the cockpit runs once for every session (a stdio part with `shared`, e.g. Gmail). */
 export const sharedMcp = new SharedMcpHost({
   keyFile: path.join(PLUGINS_HOME, 'shared-mcp.key'),
-  launch: async (connection) => {
-    const part = (await pluginRegistry.get(connection.plugin))?.parts.mcp
+  launch: async (target) => {
+    const part = (await pluginRegistry.get(target.plugin))?.parts.mcp
     if (part?.transport !== 'stdio' || !part.shared) return null
-    const { missing, ...launch } = stdioLaunch(part, connection, pluginVars)
+    const { missing, ...launch } = stdioLaunch(part, target.connection, pluginVars)
     return missing.length > 0 ? null : launch
   },
   log: (line) => console.log(line),

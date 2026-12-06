@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SharedMcpHost, type SharedLaunch } from '../src/infrastructure/plugins/shared-mcp.js'
+import { SharedMcpHost, connectionTarget, type SharedLaunch, type SharedTarget } from '../src/infrastructure/plugins/shared-mcp.js'
 import { McpRelay } from '../src/infrastructure/plugins/mcp-relay.js'
 import { McpOAuth } from '../src/infrastructure/plugins/mcp-oauth.js'
 import { emptySpacePlugins, mcpServersFor, setPlugin, type Connection } from '../src/domain/space-plugins.js'
@@ -42,11 +42,12 @@ beforeAll(() => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 afterEach(() => { for (const host of hosts.splice(0)) host.stopAll() })
 
-const mailbox = (id: string, address: string): Connection => ({ id, plugin: 'gmail', label: id, values: { address, credentialsFile: '/creds.json' } })
+const signIn = (id: string, address: string): Connection => ({ id, plugin: 'gmail', label: id, values: { address, credentialsFile: '/creds.json' } })
+const mailbox = (id: string, address: string): SharedTarget => connectionTarget(signIn(id, address))
 const newHost = (keyFile = join(dir, 'shared.key')) => {
   const host = new SharedMcpHost({
     keyFile,
-    launch: async (c): Promise<SharedLaunch | null> => (c.plugin === 'gmail' ? { command: process.execPath, args: [script], env: { MAILBOX: c.values.address } } : null),
+    launch: async (t): Promise<SharedLaunch | null> => (t.plugin === 'gmail' && t.connection ? { command: process.execPath, args: [script], env: { MAILBOX: t.connection.values.address } } : null),
   })
   hosts.push(host)
   return host
@@ -90,7 +91,7 @@ describe('SharedMcpHost', () => {
   })
 
   it('has nothing for a sign-in of a plugin without a shared part', async () => {
-    expect(await newHost().endpoint({ id: 'qonto-a', plugin: 'qonto', label: 'q', values: {} })).toBeNull()
+    expect(await newHost().endpoint(connectionTarget({ id: 'qonto-a', plugin: 'qonto', label: 'q', values: {} }))).toBeNull()
   })
 })
 
@@ -98,10 +99,10 @@ describe('McpRelay with a shared server', () => {
   let relayServer: Server
   let relay: string
   let host: SharedMcpHost
-  const connections = [mailbox('gmail-a', 'me@work.example')]
+  const connections = [signIn('gmail-a', 'me@work.example')]
 
   beforeAll(async () => {
-    host = new SharedMcpHost({ keyFile: join(dir, 'relay.key'), launch: async (c) => ({ command: process.execPath, args: [script], env: { MAILBOX: c.values.address } }) })
+    host = new SharedMcpHost({ keyFile: join(dir, 'relay.key'), launch: async (t) => ({ command: process.execPath, args: [script], env: { MAILBOX: t.connection?.values.address ?? '' } }) })
     const instance = new McpRelay({
       connections: async () => connections,
       update: async () => undefined,
@@ -148,7 +149,7 @@ describe('mcpServersFor with a shared part', () => {
   })()
   const vars = { NODE: '/bin/node', COCKPIT_DIST: '/dist', RELAY: 'http://127.0.0.1:4317/mcp-relay' }
   const state = setPlugin(emptySpacePlugins(), 'main', 'gmail', { connections: ['gmail-a', 'gmail-b'] })
-  const connections = [mailbox('gmail-a', 'me@work.example'), { ...mailbox('gmail-b', 'invoice@work.example'), slug: 'invoice' }]
+  const connections = [signIn('gmail-a', 'me@work.example'), { ...signIn('gmail-b', 'invoice@work.example'), slug: 'invoice' }]
 
   it('points every mailbox at the relay under its own name, so the tool names stay', () => {
     expect(mcpServersFor('main', state, [gmail], connections, vars, (id) => `key-${id}`)).toEqual({

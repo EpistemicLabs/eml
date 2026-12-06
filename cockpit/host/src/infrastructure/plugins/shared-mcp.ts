@@ -9,18 +9,31 @@ import type { Connection } from '../../domain/space-plugins.js'
 const LISTENING = /^EML_MCP_LISTENING (\d+)\s*$/
 const START_MS = 20_000
 
-/** How a shared part's process starts for one sign-in (domain/space-plugins.ts stdioLaunch). */
+/** How a shared part's process starts for one target (domain/space-plugins.ts stdioLaunch). */
 export interface SharedLaunch {
   command: string
   args: string[]
   env: Record<string, string>
 }
 
+/**
+ * What one shared process serves: a sign-in of a plugin (`id` is the connection's id). The relay key, the running
+ * process and its restarts are keyed by `id`.
+ */
+export interface SharedTarget {
+  id: string
+  plugin: string
+  connection: Connection | null
+}
+
+/** A sign-in as the target of its shared server. */
+export const connectionTarget = (connection: Connection): SharedTarget => ({ id: connection.id, plugin: connection.plugin, connection })
+
 export interface SharedMcpDeps {
   /** Owner-only file with the secret the relay keys derive from; written on first use. */
   keyFile: string
-  /** How the sign-in's server starts, or null when its plugin has no shared part (or lacks a secret). */
-  launch(connection: Connection): Promise<SharedLaunch | null>
+  /** How the target's server starts, or null when its plugin has no shared part (or lacks a secret). */
+  launch(target: SharedTarget): Promise<SharedLaunch | null>
   spawn?: typeof spawnProcess
   log?: (line: string) => void
   startMs?: number
@@ -53,37 +66,37 @@ export class SharedMcpHost {
     process.once('exit', () => this.stopAll())
   }
 
-  /** The key a session presents to the relay for this sign-in. */
-  keyFor(connectionId: string): string {
-    return createHmac('sha256', this.loadSecret()).update(`shared-mcp:${connectionId}`).digest('base64url')
+  /** The key a session presents to the relay for this target (by its id). */
+  keyFor(targetId: string): string {
+    return createHmac('sha256', this.loadSecret()).update(`shared-mcp:${targetId}`).digest('base64url')
   }
 
-  /** Whether a sign-in's plugin runs a shared server. */
-  async isShared(connection: Connection): Promise<boolean> {
-    return (await this.deps.launch(connection)) !== null
+  /** Whether a target's plugin runs a shared server. */
+  async isShared(target: SharedTarget): Promise<boolean> {
+    return (await this.deps.launch(target)) !== null
   }
 
-  /** Where the sign-in's server listens, started if it isn't; null when the sign-in has none. */
-  async endpoint(connection: Connection): Promise<SharedEndpoint | null> {
-    const launch = await this.deps.launch(connection)
+  /** Where the target's server listens, started if it isn't; null when the target has none. */
+  async endpoint(target: SharedTarget): Promise<SharedEndpoint | null> {
+    const launch = await this.deps.launch(target)
     if (!launch) return null
     const fingerprint = JSON.stringify(launch)
-    const current = this.running.get(connection.id)
+    const current = this.running.get(target.id)
     if (current && current.fingerprint === fingerprint && current.child.exitCode === null && current.child.signalCode === null) return current.ready
-    if (current) this.stop(connection.id)
-    const started = this.start(connection.id, launch, fingerprint)
-    this.running.set(connection.id, started)
+    if (current) this.stop(target.id)
+    const started = this.start(target.id, launch, fingerprint)
+    this.running.set(target.id, started)
     return started.ready
   }
 
-  /** Ends a sign-in's server that stopped answering; the next request starts a new one. */
-  discard(connectionId: string): void {
-    this.stop(connectionId)
+  /** Ends a target's server that stopped answering; the next request starts a new one. */
+  discard(targetId: string): void {
+    this.stop(targetId)
   }
 
-  /** Ends the servers of sign-ins no longer among these (removed, or their plugin gone). */
-  retain(connectionIds: Iterable<string>): void {
-    const keep = new Set(connectionIds)
+  /** Ends the servers of targets no longer among these (removed, or their plugin gone). */
+  retain(targetIds: Iterable<string>): void {
+    const keep = new Set(targetIds)
     for (const id of [...this.running.keys()]) if (!keep.has(id)) this.stop(id)
   }
 

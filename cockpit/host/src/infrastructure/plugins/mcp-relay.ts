@@ -4,7 +4,7 @@ import { Readable } from 'node:stream'
 import type { ConfigValue, McpPart } from '../../domain/plugin-manifest.js'
 import { dueForRenewal, type Connection } from '../../domain/space-plugins.js'
 import { oauthValuesOf, type McpOAuth, type OAuthValues } from './mcp-oauth.js'
-import type { SharedMcpHost } from './shared-mcp.js'
+import { connectionTarget, type SharedMcpHost } from './shared-mcp.js'
 
 /** Where a space's sessions reach a signed-in server: <cockpit>/mcp-relay/<connection id>. */
 export const RELAY_PATH = '/mcp-relay'
@@ -57,7 +57,7 @@ export class McpRelay {
     }
     if (!id || !this.deps.isLocal(req)) return refuse(403, 'The relay serves sessions on this machine only')
     const connection = (await this.deps.connections()).find((c) => c.id === id)
-    const shared = connection && this.deps.shared && (await this.deps.shared.isShared(connection)) ? this.deps.shared : null
+    const shared = connection && this.deps.shared && (await this.deps.shared.isShared(connectionTarget(connection))) ? this.deps.shared : null
     const given = Buffer.from(String(req.headers[RELAY_KEY_HEADER] ?? ''))
     const key = Buffer.from(connection ? (shared ? shared.keyFor(connection.id) : (connection.values.relayKey ?? '')) : '')
     if (!connection || key.length === 0 || given.length !== key.length || !timingSafeEqual(given, key)) return refuse(403, 'Unknown sign-in or wrong key')
@@ -103,7 +103,7 @@ export class McpRelay {
     const controller = new AbortController()
     res.on('close', () => controller.abort())
     const attempt = async () => {
-      const endpoint = await shared.endpoint(connection)
+      const endpoint = await shared.endpoint(connectionTarget(connection))
       if (!endpoint) throw new Error('the sign-in has no shared server')
       return this.forward(req, endpoint.url, endpoint.token, body, controller.signal)
     }
