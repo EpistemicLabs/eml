@@ -1,5 +1,5 @@
 // Settings › Preferences: the user's personal setup, one group per area
-// (Appearance, Time, Projects, Sessions, Notifications). A change is saved at once; "Saved" shows next to the
+// (Appearance, Time, Projects, Sessions, Temporary files, Notifications). A change is saved at once; "Saved" shows next to the
 // control that changed, or what went wrong with what to do.
 import { Check } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -13,6 +13,7 @@ import SettingsSection from '../SettingsSection';
 import SettingsSegmented from '../SettingsSegmented';
 import NotificationsSection from './NotificationsSection';
 import SessionLimitsRows from './SessionLimitsRows';
+import TempFilesSection from './TempFilesSection';
 import TimeZoneSection from './TimeZoneSection';
 
 type PreferencesTabProps = {
@@ -22,6 +23,8 @@ type PreferencesTabProps = {
   onGreetOnStartChange: (value: boolean) => void;
   saveStatus?: SaveStatus;
   onThemeSaved?: () => void;
+  /** Close Settings: opening a session from a group leaves them. */
+  onCloseSettings?: () => void;
 };
 
 const THEMES: ReadonlyArray<{ value: ThemeMode; label: string }> = [
@@ -39,6 +42,7 @@ export default function PreferencesTab({
   onGreetOnStartChange,
   saveStatus = null,
   onThemeSaved,
+  onCloseSettings,
 }: PreferencesTabProps) {
   const { themeMode, setThemeMode } = useTheme();
   // Off while the cockpit is light only (LIGHT_ONLY).
@@ -108,6 +112,8 @@ export default function PreferencesTab({
           <SessionLimitsRows />
         </SettingsCard>
       </SettingsSection>
+
+      <TempFilesSection onCloseSettings={onCloseSettings} />
 
       <NotificationsSection />
     </>

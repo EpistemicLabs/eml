@@ -148,6 +148,7 @@ function Settings({ isOpen, onClose, initialTab }: SettingsProps) {
                     onGreetOnStartChange={setGreetOnStart}
                     saveStatus={saveStatus}
                     onThemeSaved={() => noteSaved('theme')}
+                    onCloseSettings={onClose}
                   />
                 )}
 
