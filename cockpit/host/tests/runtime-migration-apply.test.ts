@@ -1,0 +1,376 @@
+import { describe, it, expect } from 'vitest'
+import {
+  createRuntimeMigration,
+  MigrationError,
+  type JournalLine,
+  type MemoryPorts,
+  type MigrationEffects,
+  type MigrationRun,
+  type MigrationRuns,
+  type RunFile,
+} from '../src/application/runtime-migration.js'
+import type { AgentRecordV1 } from '../src/domain/agent-runtime.js'
+import type { HomeAgent, HomeLogin, HomeSession, HomeSpace, MigrationHome, MemoryNote } from '../src/domain/runtime-migration.js'
+
+// The runtime migration as use cases (application/runtime-migration.ts) on an in-memory home: the order it applies
+// in, a restart after any journal line, the undo, the answers for a held space, the memory notes.
+
+const H = '/h'
+const dirsOf = (base: string) => ({ claude: `${base}/claude-config`, codex: `${base}/codex-config`, qwen: `${base}/qwen-config` })
+const homeLogin: HomeLogin = { id: 'home', label: 'My login', configDirs: dirsOf(H), signedIn: ['claude'] }
+const workLogin: HomeLogin = { id: 'work', label: 'Work', configDirs: dirsOf(`${H}/logins/work`), signedIn: ['claude'] }
+const v1 = (id: string): AgentRecordV1 => ({ version: 1, agentId: id, login: null, mcpServers: ['gmail'], skills: ['x'], chrome: true, tempDir: `${H}/agents/${id}/tmp`, harnesses: { claude: { configDir: `${H}/agents/${id}/claude-config` } } })
+
+class Crash extends Error {}
+
+/** A home in memory: folders and the files in them, records, the config's marks and logins, the ledger. */
+function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Array<HomeSession & { file?: string }>; logins?: HomeLogin[] }) {
+  const paths = new Set<string>()
+  const logins = shape.logins ?? [homeLogin]
+  for (const login of logins) for (const dir of Object.values(login.configDirs)) paths.add(dir)
+  for (const login of logins) paths.add(`${login.configDirs.claude}/.credentials.json`)
+  for (const a of shape.agents) if (a.record) paths.add(a.record.harnesses.claude!.configDir)
+  const records = new Map<string, string | null>(shape.agents.map((a) => [a.id, a.record ? JSON.stringify(a.record) : null]))
+  const runtime = new Map(shape.agents.map((a) => [a.id, a.runtime]))
+  const bound = new Map(shape.spaces.map((s) => [s.id, s.agent]))
+  const book = new Set(logins.map((l) => l.id))
+  const ledger = new Map(shape.sessions.map((s) => [s.sessionId, { ...s }]))
+  for (const s of shape.sessions) if (s.file) paths.add(s.file)
+  const calls: string[] = []
+  const provisioned: string[] = []
+  let crossDevice = false
+  let failRenameOf: string | null = null
+
+  const under = (dir: string) => [...paths].filter((p) => p === dir || p.startsWith(`${dir}/`))
+  const moveTree = (from: string, to: string) => {
+    for (const p of under(from)) { paths.delete(p); paths.add(to + p.slice(from.length)) }
+  }
+  const effects: MigrationEffects = {
+    preflight: (ops) => (crossDevice ? ops.filter((o) => o.op === 'rename').map((o) => `${(o as { from: string }).from} is on another disk than ${H}/agents.`) : []),
+    exists: (p) => paths.has(p),
+    mkdir: (dir) => { calls.push(`mkdir ${dir}`); paths.add(dir) },
+    rename: (from, to) => {
+      if (failRenameOf === from) throw new Error('EBUSY')
+      calls.push(`rename ${from} -> ${to}`)
+      moveTree(from, to)
+    },
+    copyConfig: (provider, from, to) => { calls.push(`copy ${provider} ${from} -> ${to}`) },
+    moveAside: (dir) => { calls.push(`aside ${dir}`); moveTree(dir, `/backup${dir}`) },
+    transcripts: {
+      find: (session, configDir) => under(configDir).filter((p) => p.endsWith(`/${session.providerSessionId ?? session.sessionId}.jsonl`)),
+      move: (file, fromDir, toDir) => {
+        const target = toDir + file.slice(fromDir.length)
+        if (paths.has(target)) return false
+        calls.push(`move ${file} -> ${target}`)
+        paths.delete(file)
+        paths.add(target)
+        return true
+      },
+    },
+    writeRecord: (record) => { calls.push(`record ${record.agentId}`); records.set(record.agentId, JSON.stringify(record)) },
+    restoreRecord: (id, raw) => { records.set(id, raw) },
+    addLogin: async (id) => { calls.push(`login ${id}`); book.add(id); paths.add(`${H}/logins/${id}`) },
+    removeLogin: async (id) => { book.delete(id); moveTree(`${H}/logins/${id}`, `/backup/logins/${id}`) },
+    setRuntime: async (id, on) => { calls.push(`runtime ${id} ${on}`); runtime.set(id, on) },
+    provision: async (agent) => { if (!runtime.has(agent.id)) { provisioned.push(agent.id); runtime.set(agent.id, true) } },
+    forget: async (id) => { runtime.delete(id) },
+    bind: async (space, agent) => { calls.push(`bind ${space} ${agent}`); bound.set(space, agent) },
+    ledger: {
+      sessions: () => [...ledger.values()],
+      setLogin: (id, loginId) => { const s = ledger.get(id); if (s) s.loginId = loginId },
+    },
+  }
+
+  // The run folders: plan, journal and the snapshot, in memory; `crashAfter` dies right after that many lines.
+  const stored: MigrationRun[] = []
+  let crashAfter = Infinity
+  let lines = 0
+  const runs: MigrationRuns = {
+    latest: () => {
+      const run = stored.at(-1)
+      return run ? { ...run, file: JSON.parse(JSON.stringify(run.file)) as RunFile, journal: [...run.journal] } : null
+    },
+    create: (file) => {
+      const snapshot = { records: new Map(records), runtime: new Map(runtime), bound: new Map(bound), ledger: new Map([...ledger].map(([k, v]) => [k, v.loginId])) }
+      const run: MigrationRun & { snap?: typeof snapshot } = { dir: `/runs/${file.stamp}`, file, journal: [] }
+      snapshots.set(run.dir, snapshot)
+      stored.push(run)
+      return { ...run, journal: [] }
+    },
+    write: (run) => { stored[stored.findIndex((r) => r.dir === run.dir)].file = JSON.parse(JSON.stringify(run.file)) as RunFile },
+    append: (run, line: JournalLine) => {
+      run.journal.push(line)
+      stored.find((r) => r.dir === run.dir)!.journal.push(line)
+      lines += 1
+      if (lines >= crashAfter) { crashAfter = Infinity; throw new Crash('the host died') }
+    },
+    snapshot: (run) => {
+      const snap = snapshots.get(run.dir)!
+      return {
+        record: (id) => snap.records.get(id) ?? null,
+        sessionLogin: (id) => (snap.ledger.has(id) ? snap.ledger.get(id) ?? null : undefined),
+        runtime: (id) => snap.runtime.get(id) === true,
+        spaceAgent: (id) => snap.bound.get(id) ?? null,
+      }
+    },
+  }
+  const snapshots = new Map<string, { records: Map<string, string | null>; runtime: Map<string, boolean>; bound: Map<string, string | null>; ledger: Map<string, string | null> }>()
+
+  const notes = new Map<string, MemoryNote>()
+  const memoryFiles = new Set<string>()
+  const memory: MemoryPorts = {
+    projects: (dir) => {
+      const files = [...memoryFiles].filter((f) => f.startsWith(`${dir}/projects/`))
+      const names = [...new Set(files.map((f) => f.slice(`${dir}/projects/`.length).split('/')[0]))]
+      return names.map((name) => ({ name, files: files.filter((f) => f.startsWith(`${dir}/projects/${name}/`)), transcripts: [] }))
+    },
+    folders: () => [{ space: 'm', folder: '/work/eml', scope: 'project.p1' }],
+    write: async (note) => {
+      if ([...notes.values()].some((n) => n.space === note.space && n.title === note.title)) return false
+      notes.set(`${note.space}:${note.title}`, note)
+      return true
+    },
+  }
+
+  const home = async (): Promise<MigrationHome> => ({
+    os: 'linux',
+    agentsDir: `${H}/agents`,
+    logins: logins.filter((l) => book.has(l.id)),
+    defaultLogin: 'home',
+    agents: shape.agents.filter((a) => runtime.has(a.id)).map((a) => {
+      const raw = records.get(a.id)
+      return { ...a, runtime: runtime.get(a.id) === true, record: raw ? JSON.parse(raw) : null }
+    }),
+    spaces: shape.spaces.map((s) => ({ ...s, agent: bound.get(s.id) ?? null })),
+    sessions: [...ledger.values()],
+    chrome: true,
+    existing: [...paths].filter((p) => !p.includes('.jsonl') && !p.endsWith('.json')),
+    taken: [],
+    held: [],
+    decisions: {},
+  })
+  let sessionsRunning = false
+  const service = () => createRuntimeMigration({
+    runs, effects, home, memory, appVersion: '0.27.0', now: () => new Date('2026-12-06T10:00:00.000Z'), running: () => sessionsRunning, log: () => {},
+  })
+  const state = () => ({
+    paths: [...paths].filter((p) => !p.startsWith('/backup')).sort(),
+    records: Object.fromEntries(records),
+    runtime: Object.fromEntries(runtime),
+    bound: Object.fromEntries(bound),
+    book: [...book].sort(),
+    ledger: Object.fromEntries([...ledger].map(([k, v]) => [k, v.loginId])),
+  })
+  return {
+    service, state, calls, paths, ledger, memoryFiles, notes, provisioned, runs, stored,
+    crossDevice: () => { crossDevice = true },
+    failRename: (from: string) => { failRenameOf = from },
+    crashAfter: (n: number) => { crashAfter = n; lines = 0 },
+    running: (on: boolean) => { sessionsRunning = on },
+  }
+}
+
+const agent = (id: string, extra: Partial<HomeAgent> = {}): HomeAgent => ({ id, name: id[0].toUpperCase() + id.slice(1), runtime: false, record: null, ...extra })
+const space = (id: string, agentId: string | null, extra: Partial<HomeSpace> = {}): HomeSpace => ({ id, name: id.toUpperCase(), main: false, agent: agentId, login: null, ...extra })
+const chat = (sessionId: string, spaceId: string | null, file?: string, extra: Partial<HomeSession> = {}): HomeSession & { file?: string } =>
+  ({ sessionId, spaceId, provider: 'claude', providerSessionId: sessionId, loginId: null, ...(file ? { file } : {}), ...extra })
+
+/** A, B and C at once: atlas and juno share the home login, sachi has a v1 record. */
+const mixed = () => world({
+  agents: [agent('atlas'), agent('juno'), agent('sachi', { runtime: true, record: v1('sachi') })],
+  spaces: [space('m', 'atlas', { main: true }), space('life', 'juno'), space('s', 'sachi')],
+  sessions: [chat('a1', null, `${H}/claude-config/projects/-x/a1.jsonl`), chat('j1', 'life', `${H}/claude-config/projects/-y/j1.jsonl`, { loginId: 'home' })],
+})
+
+describe('applying the runtime migration', () => {
+  it('applies in order: folders and copies, chats out of the login, renames, records, logins, config marks', async () => {
+    const w = mixed()
+    const report = await w.service().atStart()
+    expect(report.state).toBe('applied')
+    expect(report.agents.map((a) => [a.id, a.kind, a.signInNeeded])).toEqual([['atlas', 'B', []], ['juno', 'B', ['claude']], ['sachi', 'C', []]])
+    const first = (prefix: string) => w.calls.findIndex((c) => c.startsWith(prefix))
+    const last = (prefix: string) => w.calls.map((c) => c.startsWith(prefix)).lastIndexOf(true)
+    expect(last('mkdir /h/agents/juno')).toBeLessThan(first('move'))
+    expect(last('move')).toBeLessThan(first('rename'))
+    expect(last('rename')).toBeLessThan(first('record'))
+    expect(last('record')).toBeLessThan(first('runtime'))
+    // juno's chat moved into its own folder before atlas took the login's; atlas's chat went with the rename.
+    expect(w.paths.has(`${H}/agents/juno/claude-config/projects/-y/j1.jsonl`)).toBe(true)
+    expect(w.paths.has(`${H}/agents/atlas/claude-config/projects/-x/a1.jsonl`)).toBe(true)
+    // The sign-in went with the rename, and only there; the login has fresh, empty folders.
+    expect(w.paths.has(`${H}/agents/atlas/claude-config/.credentials.json`)).toBe(true)
+    expect(w.paths.has(`${H}/agents/juno/claude-config/.credentials.json`)).toBe(false)
+    expect(w.paths.has(`${H}/claude-config`)).toBe(true)
+    expect(w.state().runtime).toEqual({ atlas: true, juno: true, sachi: true })
+    expect(w.state().ledger).toEqual({ a1: null, j1: null })
+    expect(w.state().book).toEqual(['home', 'sachi'])
+    expect(JSON.parse(w.state().records.sachi!)).toMatchObject({ version: 2, login: 'sachi' })
+  })
+
+  it('a restart after any journal line resumes without repeating a rename', async () => {
+    // every line up to `applied` (the memory line after it is written again at the next start)
+    const total = await (async () => { const w = mixed(); await w.service().atStart(); return w.stored[0].journal.findIndex((l) => 'applied' in l) + 1 })()
+    for (let n = 1; n <= total; n++) {
+      const w = mixed()
+      w.crashAfter(n)
+      await expect(w.service().atStart(), `crash after line ${n}`).rejects.toBeInstanceOf(Crash)
+      const report = await w.service().atStart()
+      expect(report.state).toBe('applied')
+      const renames = w.calls.filter((c) => c.startsWith('rename'))
+      expect(new Set(renames).size).toBe(renames.length)
+      expect(w.stored).toHaveLength(1)
+    }
+  })
+
+  it('a rename done before the restart cut off its journal line is not done again', async () => {
+    const w = mixed()
+    // the first rename is the 10th op of this plan; die right after the line before it, then do the rename by hand
+    const plan = (await w.service().dryRun())
+    expect(plan.state).toBe('planned')
+    w.crashAfter(1)
+    await expect(w.service().atStart()).rejects.toBeInstanceOf(Crash)
+    const run = w.stored[0]
+    const renameAt = run.file.plan.ops.findIndex((o) => o.op === 'rename')
+    run.journal.splice(1)
+    for (let i = 1; i < renameAt; i++) run.journal.push({ step: i, at: 'x' })
+    const op = run.file.plan.ops[renameAt] as { from: string; to: string }
+    for (const p of [...w.paths].filter((p) => p === op.from || p.startsWith(`${op.from}/`))) { w.paths.delete(p); w.paths.add(op.to + p.slice(op.from.length)) }
+    expect((await w.service().atStart()).state).toBe('applied')
+    expect(w.calls.filter((c) => c.startsWith(`rename ${op.from} `))).toEqual([])
+  })
+
+  it('a cross-device rename fails the preflight before any change', async () => {
+    const w = mixed()
+    const before = w.state()
+    w.crossDevice()
+    const report = await w.service().atStart()
+    expect(report.state).toBe('failed')
+    expect(report.problems[0]).toContain('another disk')
+    expect(w.calls).toEqual([])
+    expect(w.state()).toEqual(before)
+    expect(w.stored).toEqual([])
+  })
+
+  it('an op that fails takes the run back', async () => {
+    const w = mixed()
+    const before = w.state()
+    w.failRename(`${H}/codex-config`)
+    const report = await w.service().atStart()
+    expect(report.state).toBe('failed')
+    expect(report.problems[0]).toContain('EBUSY')
+    expect(w.state()).toEqual(before)
+  })
+
+  it('a fresh home plans nothing and writes no run', async () => {
+    const fresh = { version: 2 as const, agentId: 'atlas', login: 'home', skills: 'all' as const, chrome: true, tempDir: `${H}/agents/atlas/tmp`, harnesses: { claude: { configDir: `${H}/agents/atlas/claude-config` } } }
+    const w = world({ agents: [agent('atlas', { runtime: true, record: fresh })], spaces: [space('m', 'atlas', { main: true })], sessions: [] })
+    expect((await w.service().atStart()).state).toBe('none')
+    expect(w.stored).toEqual([])
+    expect(w.calls).toEqual([])
+  })
+})
+
+describe('undoing the runtime migration', () => {
+  for (const [name, make] of [
+    ['A', () => world({ agents: [agent('atlas')], spaces: [space('m', 'atlas', { main: true })], sessions: [chat('a1', null, `${H}/claude-config/projects/-x/a1.jsonl`, { loginId: 'home' })] })],
+    ['B', mixed],
+    ['C', () => world({ agents: [agent('sachi', { runtime: true, record: v1('sachi') })], spaces: [space('m', 'sachi', { main: true })], sessions: [] })],
+  ] as const) {
+    it(`puts a kind ${name} home back exactly as it was`, async () => {
+      const w = make()
+      const before = w.state()
+      await w.service().atStart()
+      expect(w.state()).not.toEqual(before)
+      const report = await w.service().undo()
+      expect(report.state).toBe('undone')
+      expect(w.state()).toEqual(before)
+      // and an undone home stays as it is at the next start
+      expect((await w.service().atStart()).state).toBe('undone')
+      expect(w.state()).toEqual(before)
+    })
+  }
+
+  it('keeps the chats started after the migration and lists them', async () => {
+    const w = mixed()
+    await w.service().atStart()
+    // juno started a chat in its own folder, atlas one in its renamed folder
+    w.ledger.set('j2', { ...chat('j2', 'life'), loginId: null })
+    w.paths.add(`${H}/agents/juno/claude-config/projects/-y/j2.jsonl`)
+    w.ledger.set('a2', { ...chat('a2', null), loginId: null })
+    w.paths.add(`${H}/agents/atlas/claude-config/projects/-x/a2.jsonl`)
+    const report = await w.service().undo()
+    expect(report.problems.join(' ')).toContain('a2')
+    expect(report.problems.join(' ')).toContain('j2')
+    expect(w.paths.has(`${H}/claude-config/projects/-y/j2.jsonl`)).toBe(true)
+    expect(w.paths.has(`${H}/claude-config/projects/-x/a2.jsonl`)).toBe(true)
+    expect(w.ledger.get('j2')?.loginId).toBe('home')
+  })
+
+  it('is refused while sessions run, and when nothing was applied', async () => {
+    const w = mixed()
+    await expect(w.service().undo()).rejects.toMatchObject({ code: 'NOTHING_TO_UNDO' })
+    await w.service().atStart()
+    w.running(true)
+    await expect(w.service().undo()).rejects.toBeInstanceOf(MigrationError)
+    await expect(w.service().undo()).rejects.toMatchObject({ code: 'SESSIONS_RUNNING' })
+  })
+})
+
+describe('a space held for an answer', () => {
+  const heldHome = () => world({
+    logins: [homeLogin, workLogin],
+    agents: [agent('atlas')],
+    spaces: [space('m', 'atlas', { main: true }), space('w', 'atlas', { login: 'work', name: 'Work' })],
+    sessions: [chat('w1', 'w', `${H}/logins/work/claude-config/projects/-z/w1.jsonl`, { loginId: 'work' })],
+  })
+
+  it('waits, then merge moves its chats into the agent', async () => {
+    const w = heldHome()
+    const report = await w.service().atStart()
+    expect(report.state).toBe('held')
+    expect(report.held).toEqual([{ space: 'w', spaceName: 'Work', logins: ['home', 'work'] }])
+    expect(w.paths.has(`${H}/logins/work/claude-config/projects/-z/w1.jsonl`)).toBe(true)
+    const merged = await w.service().decide('w', 'merge')
+    expect(merged.state).toBe('applied')
+    expect(w.paths.has(`${H}/agents/atlas/claude-config/projects/-z/w1.jsonl`)).toBe(true)
+    expect(w.ledger.get('w1')?.loginId).toBeNull()
+  })
+
+  it('split gives the space an agent of its own that takes the login\'s folders', async () => {
+    const w = heldHome()
+    await w.service().atStart()
+    const split = await w.service().decide('w', 'split')
+    expect(split.state).toBe('applied')
+    expect(w.provisioned).toEqual(['atlas-work'])
+    expect(w.state().bound.w).toBe('atlas-work')
+    expect(w.paths.has(`${H}/agents/atlas-work/claude-config/.credentials.json`)).toBe(true)
+    // undo takes all of it back, the split too
+    await w.service().undo()
+    expect(w.state().bound.w).toBe('atlas')
+    expect(w.paths.has(`${H}/logins/work/claude-config/.credentials.json`)).toBe(true)
+  })
+
+  it('refuses an answer for a space that does not wait, and a choice that is none', async () => {
+    const w = heldHome()
+    await w.service().atStart()
+    await expect(w.service().decide('m', 'merge')).rejects.toMatchObject({ code: 'NOT_HELD' })
+    await expect(w.service().decide('w', 'both')).rejects.toMatchObject({ code: 'INVALID_CHOICE' })
+  })
+})
+
+describe('the Claude memory files', () => {
+  it('become notes once, by title, and stay on disk', async () => {
+    const w = world({ agents: [agent('atlas')], spaces: [space('m', 'atlas', { main: true })], sessions: [] })
+    w.memoryFiles.add(`${H}/agents/atlas/claude-config/projects/-work-eml/memory/MEMORY.md`)
+    w.memoryFiles.add(`${H}/agents/atlas/claude-config/projects/-elsewhere/memory/x.md`)
+    const report = await w.service().atStart()
+    expect(report.memoryNotes).toBe(1)
+    expect(report.unmatched).toEqual([`${H}/agents/atlas/claude-config/projects/-elsewhere/memory/x.md`])
+    expect([...w.notes.values()].map((n) => n.title)).toEqual(['Claude memory: -work-eml/MEMORY.md'])
+    // a second import (its journal line lost) writes nothing new and removes nothing
+    w.stored[0].journal = w.stored[0].journal.filter((l) => !('memory' in l))
+    await w.service().atStart()
+    expect(w.notes.size).toBe(1)
+    expect(w.memoryFiles.size).toBe(2)
+  })
+})
