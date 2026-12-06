@@ -26,6 +26,8 @@ export interface ChatFileRef {
 }
 
 const DIR_MODE = 0o700
+// How long the files of a session nobody knows are kept: a new chat is in the ledger only once its message is sent.
+const UNKNOWN_KEPT_MS = 24 * 60 * 60 * 1000
 const FILE_MODE = 0o600
 // Where a file is written until it is complete.
 const PART = '.part'
@@ -116,8 +118,8 @@ export class ChatFileStore {
     }
   }
 
-  /** At boot: the folders of sessions `known` does not know go (a new chat whose message was never sent). */
-  sweep(known: (sessionId: string) => boolean): void {
+  /** At boot: the folders of sessions `known` does not know go once they are a day old (a new chat whose message was never sent). */
+  sweep(known: (sessionId: string) => boolean, now = Date.now()): void {
     let folders: string[]
     try {
       folders = fs.readdirSync(this.root)
@@ -131,7 +133,15 @@ export class ChatFileStore {
       } catch {
         continue
       }
-      if (!known(sessionId)) this.remove(sessionId)
+      if (!known(sessionId) && this.olderThan(folder, now - UNKNOWN_KEPT_MS)) this.remove(sessionId)
+    }
+  }
+
+  private olderThan(folder: string, at: number): boolean {
+    try {
+      return fs.statSync(path.join(this.root, folder)).mtimeMs < at
+    } catch {
+      return false
     }
   }
 

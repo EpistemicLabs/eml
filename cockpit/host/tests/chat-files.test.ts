@@ -1,6 +1,6 @@
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -160,10 +160,22 @@ describe('the files attached to chat messages', () => {
     mkdirSync(join(root, encodeURIComponent('drop:2')), { recursive: true })
     store.remove('s3')
     expect(existsSync(join(root, 's3'))).toBe(false)
+    const dayAgo = new Date(Date.now() - 25 * 60 * 60 * 1000)
+    for (const folder of ['drop', encodeURIComponent('drop:2')]) utimesSync(join(root, folder), dayAgo, dayAgo)
     store.sweep((sessionId) => sessionId !== 'drop' && sessionId !== 'drop:2')
     expect(existsSync(join(root, 'keep'))).toBe(true)
     expect(existsSync(join(root, 'drop'))).toBe(false)
     expect(existsSync(join(root, encodeURIComponent('drop:2')))).toBe(false)
+  })
+
+  it('keeps at boot the files of a chat nobody knows yet for a day: a new chat\'s message may still be unsent', async () => {
+    await post('unsent', 'draft.pdf', 'x')
+    store.sweep(() => false)
+    expect(existsSync(join(root, 'unsent'))).toBe(true)
+    const dayAgo = new Date(Date.now() - 25 * 60 * 60 * 1000)
+    utimesSync(join(root, 'unsent'), dayAgo, dayAgo)
+    store.sweep(() => false)
+    expect(existsSync(join(root, 'unsent'))).toBe(false)
   })
 
   it('sweeps nothing when no file was ever attached', () => {
