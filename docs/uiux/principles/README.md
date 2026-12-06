@@ -34,8 +34,16 @@ see at a glance what needs them, without being pulled at by everything else.
 2. Go through every rule in `ux.md`, then `ui.md`. Each rule has a **Check** question; answer it
    for the design. A rule that does not apply is skipped, not stretched.
 3. Look at the real thing, not only the code: the empty state, one case with long data (long titles,
-   a three-digit count), the narrow (phone) width, and keyboard-only use.
+   a three-digit count), the phone width (390 px) against every *On a phone* line, and keyboard-only
+   use.
 4. Name each failed rule by its id (e.g. "UX6", "UI10") with the fix.
+
+**One set for every width.** The rules hold on a desktop and on a phone alike: a phone must let
+people do the same things, by other means. Where a phone (narrower than 768 px, touch instead of a
+mouse, no hover, a keyboard that covers part of the screen) changes how a rule is met, the rule has
+an *On a phone* line under its Check. There is no separate phone set. A new phone point goes into
+the rule it refines as an *On a phone* line, or becomes a new rule if no rule fits; a choice for one
+screen stays a design decision.
 
 **Precedence.** The accessibility floors (UI20) beat everything. Then these principles. Then the
 patterns the neighbouring screens already use. Then general platform guidance.
@@ -65,5 +73,10 @@ Sources: [Apple HIG design principles](https://developer.apple.com/design/human-
 [WCAG 2.2](https://www.w3.org/TR/WCAG22/) · [Laws of UX](https://lawsofux.com/) ·
 [Guidelines for Human-AI Interaction](https://www.microsoft.com/en-us/research/project/guidelines-for-human-ai-interaction/) ·
 [Material Design 3](https://m3.material.io/).
+Phone and desktop: [Apple HIG buttons, hit regions and platform considerations](https://developer.apple.com/design/human-interface-guidelines/buttons) ·
+[Android window size classes](https://developer.android.com/develop/adaptive-apps/guides/use-window-size-classes) ·
+[NN/g mobile UX](https://www.nngroup.com/articles/mobile-ux/) ·
+[NN/g touch target size](https://www.nngroup.com/articles/touch-target-size/) ·
+[W3C mobile accessibility mapping](https://www.w3.org/TR/mobile-accessibility-mapping/).
 
 Review these documents about once a year, and whenever Apple or WCAG publishes a new version.

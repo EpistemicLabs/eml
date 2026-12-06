@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 // The blocks of an agent's message as the reply sees them: every paragraph can be commented on or explained from its
 // margin, a question takes Yes, No, Comment or You decide (by button or by key), and the answer stays under it.
+/// <reference types="node" />
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
@@ -47,12 +50,14 @@ function Chat({ sessionId, markdown = MESSAGE, questions = QUESTIONS, canCollect
   const [touched, setTouched] = useState<string | null>(null);
   return (
     <ReplyContext.Provider value={{ sessionId, draft, canCollect, touched, setTouched, explain, onAnswered }}>
-      <div data-chat-item="m1">
-        <ReplyMessageContext.Provider value="m1">
-          <Streamdown mode="static" components={replyComponents} rehypePlugins={[...(safe ? replyRehypePlugins : []), rehypeReplyBlocks(questions && asked(questions))]}>
-            {markdown}
-          </Streamdown>
-        </ReplyMessageContext.Provider>
+      <div className="chat-pane">
+        <div data-chat-item="m1">
+          <ReplyMessageContext.Provider value="m1">
+            <Streamdown mode="static" components={replyComponents} rehypePlugins={[...(safe ? replyRehypePlugins : []), rehypeReplyBlocks(questions && asked(questions))]}>
+              {markdown}
+            </Streamdown>
+          </ReplyMessageContext.Provider>
+        </div>
       </div>
     </ReplyContext.Provider>
   );
@@ -369,9 +374,10 @@ describe('the margin of a paragraph', () => {
     setup();
     // The icons stand in a column taller than a one-line paragraph, beside the block under it.
     const icons = screen.getAllByRole('button', { name: 'Explain this paragraph' })[0].parentElement!;
-    const classes = icons.className.split(' ');
-    expect(classes).toContain('pointer-events-none');
-    expect(classes).toEqual(expect.arrayContaining(['group-hover/block:pointer-events-auto', 'group-focus-within/block:pointer-events-auto']));
+    expect(icons.className.split(' ')).toContain('pointer-events-none');
+    const shown = cssRules().filter((rule) => rule.selector.endsWith('> [data-reply-margin]'));
+    expect(shown.length).toBeGreaterThan(0);
+    for (const rule of shown) expect(rule.body).toMatch(/pointer-events:\s*auto/);
   });
 
   it('comments on the whole paragraph: the comment shows under it with Edit and Remove', () => {
@@ -416,5 +422,69 @@ describe('the margin of a paragraph', () => {
     render(<Streamdown mode="static" components={replyComponents} rehypePlugins={[...replyRehypePlugins, rehypeReplyBlocks(asked(QUESTIONS))]}>{MESSAGE}</Streamdown>);
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.getByText('The build is green.').tagName).toBe('P');
+  });
+});
+
+/** The rules of index.css, one selector each, with their bodies; the ones inside an at-rule too. */
+function cssRules(): Array<{ selector: string; body: string }> {
+  const css = readFileSync(join(import.meta.dirname, '..', '..', 'index.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({ selector: match[1].trim(), body: match[2] }));
+}
+
+/** The pointer on an element: it and every element around it are hovered, as :hover holds them. */
+function hover(element: Element | null) {
+  document.querySelectorAll('[data-test-hover]').forEach((hovered) => hovered.removeAttribute('data-test-hover'));
+  for (let at = element; at; at = at.parentElement) at.setAttribute('data-test-hover', '');
+}
+
+/** The elements index.css shows a state on (a rule whose body sets the property), with :hover read as hover() set it. */
+function styled(property: RegExp, selectorPart: string): Element[] {
+  const selectors = cssRules().filter((rule) => rule.selector.includes(selectorPart) && property.test(rule.body)).map((rule) => rule.selector.replaceAll(':hover', '[data-test-hover]'));
+  expect(selectors.length).toBeGreaterThan(0);
+  return [...new Set(selectors.flatMap((selector) => [...document.querySelectorAll(selector)]))];
+}
+
+describe('the margin of a block nested in a list item', () => {
+  const NESTED = ['1. Prepare the release', '   - Write the notes', '   - Tag the commit', '2. Ship it'].join('\n');
+  const block = (text: string) => screen.getByText(text).closest('[data-reply-part]')!;
+  const margin = (text: string) => block(text).querySelector(':scope > [data-reply-margin]')!;
+  const shownMargins = () => styled(/opacity:\s*1/, '[data-reply-margin]');
+
+  it('shows only the icons of the innermost block under the pointer', () => {
+    setup({ markdown: NESTED, questions: [] });
+    hover(screen.getByText('Write the notes'));
+    expect(shownMargins()).toEqual([margin('Write the notes')]);
+    hover(screen.getByText('Prepare the release'));
+    expect(shownMargins()).toEqual([margin('Prepare the release')]);
+  });
+
+  it('shows only the icons of the innermost block holding the focus', () => {
+    setup({ markdown: NESTED, questions: [] });
+    within(margin('Tag the commit') as HTMLElement).getByRole('button', { name: 'Comment on this paragraph' }).focus();
+    expect(shownMargins()).toEqual([margin('Tag the commit')]);
+  });
+
+  it('bands only the innermost block under the pointer', () => {
+    setup({ markdown: NESTED, questions: [] });
+    hover(screen.getByText('Write the notes'));
+    expect(styled(/background-color:\s*var\(--color-v2-band\)/, '[data-reply-part')).toEqual([block('Write the notes')]);
+  });
+
+  it('places a nested block\'s icons in the message\'s margin: it knows its distance from the message\'s start', () => {
+    const left = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return { left: this.hasAttribute('data-chat-item') ? 100 : this.closest('ul') ? 148 : 124 } as DOMRect;
+    });
+    try {
+      setup({ markdown: NESTED, questions: [] });
+      expect((block('Write the notes') as HTMLElement).style.getPropertyValue('--reply-inset')).toBe('48px');
+      expect((block('Prepare the release') as HTMLElement).style.getPropertyValue('--reply-inset')).toBe('24px');
+    } finally {
+      left.mockRestore();
+    }
+    const placed = cssRules().find((rule) => rule.selector.endsWith('[data-reply-margin]') && /right:/.test(rule.body));
+    expect(placed?.body).toMatch(/right:\s*calc\(100% \+ var\(--reply-inset\)\)/);
+    // The block's hover area reaches across to the margin, so the pointer on its way to the icons never leaves it.
+    const reach = cssRules().find((rule) => rule.selector.endsWith('[data-reply-part]::before'));
+    expect(reach?.body).toMatch(/width:\s*calc\(var\(--reply-inset\) \+ var\(--pad-chat-margin\)\)/);
   });
 });
