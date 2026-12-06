@@ -308,6 +308,15 @@ describe('a plugin that needs its caller', () => {
     expect(mcpServersFor('b', state, [whatsapp], [], vars, (id) => `key-${id}`).servers).toEqual({})
   })
 
+  it('is left out when another plugin already serves its server name in the space', () => {
+    const other = manifest({ id: 'chat-app', name: 'Chat app', tier: 'custom', parts: { mcp: { transport: 'stdio', serverName: 'whatsapp', command: 'chat-mcp' } } })
+    const both = setPlugin(state, 'a', 'chat-app', { connections: [] })
+    expect(mcpServersFor('a', both, [other, whatsapp], [], vars, (id) => `key-${id}`)).toEqual({
+      servers: { whatsapp: { type: 'stdio', command: 'chat-mcp', args: [], env: {} } },
+      problems: ['WhatsApp: left out, chat-app serves whatsapp here'],
+    })
+  })
+
   it('is left out, never run per session, where the cockpit has no relay', () => {
     const { RELAY: _relay, ...noRelay } = vars
     const without = { servers: {}, problems: ['WhatsApp: left out, it needs the cockpit\'s relay'] }
