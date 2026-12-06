@@ -45,6 +45,8 @@ export interface TempStore {
   restore(id: string): Promise<'restored' | 'not_found' | 'target_exists'>
   setKept(id: string, kept: boolean): Promise<TrashItem | null>
   remove(id: string, remove: (dir: string) => Promise<void>): Promise<'deleted' | 'not_found'>
+  /** When the folder is not there, put back its newest trash item; that item, or null. Synchronous, like a session's start. */
+  restoreNewestSync(folder: string): TrashItem | null
 }
 
 export interface TempCleanupDeps {
@@ -115,6 +117,11 @@ export interface TempCleanup {
   setKept(id: string, kept: boolean): Promise<TrashItem | null>
   approve(ids: readonly string[]): Promise<Record<string, ApproveOutcome>>
   moveAnyway(sessionId: string): Promise<MoveAnyway>
+  /**
+   * At a session's start (application/session-temp.ts): when its folder is not there, put back the newest one of it
+   * from the trash. Synchronous; throws when the folder could not be put back.
+   */
+  restoreAtStart(sessionId: string, folder: string): void
 }
 
 /** Kept although the session is done with it: what the Settings list shows. */
@@ -409,6 +416,14 @@ export function createTempCleanup(deps: TempCleanupDeps): TempCleanup {
         outcomes[id] = item ? await remove(item, 'user') : 'not_found'
       }
       return outcomes
+    },
+
+    restoreAtStart(sessionId, folder) {
+      const item = deps.store.restoreNewestSync(folder)
+      if (!item) return
+      measured?.sizes.set(folder, item.bytes)
+      deps.log.line(`temp: folder of ${sessionId} restored from the trash (${item.id})`)
+      void op({ op: 'restore', id: item.id, sessionId, bytes: item.bytes, reason: item.reason, by: 'resume' })
     },
 
     async moveAnyway(sessionId) {

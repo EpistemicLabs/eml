@@ -61,6 +61,14 @@ class FakeStore implements TempStore {
     this.trash.set(id, next)
     return next
   }
+  restoreNewestSync(folder: string) {
+    if (this.folderScans.has(folder)) return null
+    const newest = [...this.trash.values()].filter((item) => item.folder === folder).sort((a, b) => b.movedAt - a.movedAt)[0]
+    if (!newest) return null
+    this.trash.delete(newest.id)
+    this.folderScans.set(folder, scan({ bytes: newest.bytes }))
+    return newest
+  }
   async remove(id: string, remove: (dir: string) => Promise<void>) {
     if (!this.trash.has(id)) return 'not_found' as const
     await remove(`/cache/eml-cockpit/1234abcd/trash/${id}`)
@@ -358,6 +366,22 @@ describe('TempCleanup: the user\'s actions', () => {
     h.store.trash.set('a-2', trashed('a-2'))
     expect(await h.cleanup.restore('a-2')).toBe('target_exists')
     expect(await h.cleanup.restore('zz-1')).toBe('not_found')
+  })
+
+  it('puts a session\'s newest folder back from the trash when it starts again, logged as the resume\'s', async () => {
+    const h = harness()
+    h.store.trash.set('f1-1', trashed('f1-1', { folder: 'f1', movedAt: T0 - 2 * DAY, sessionId: 's1' }))
+    h.store.trash.set('f1-2', trashed('f1-2', { folder: 'f1', movedAt: T0 - DAY, sessionId: 's1', bytes: 20 }))
+    h.at(T0 + HOUR)
+    h.cleanup.restoreAtStart('s1', 'f1')
+    await Promise.resolve()
+    expect(h.store.folderScans.has('f1')).toBe(true)
+    expect([...h.store.trash.keys()]).toEqual(['f1-1'])
+    expect(h.ops).toEqual([{ at: new Date(T0 + HOUR).toISOString(), op: 'restore', id: 'f1-2', sessionId: 's1', bytes: 20, reason: 'orphan', by: 'resume' }])
+    expect(h.lines).toEqual(['temp: folder of s1 restored from the trash (f1-2)'])
+    h.cleanup.restoreAtStart('s1', 'f1')
+    await Promise.resolve()
+    expect(h.ops).toHaveLength(1)
   })
 
   it('keeps an item and stops keeping it', async () => {

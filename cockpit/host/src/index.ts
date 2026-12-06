@@ -403,18 +403,27 @@ async function main() {
   // The folders and the temp cleanup's trash beside them, and its log (application/temp-cleanup.ts).
   const tempStore = new TempFolderStore(sessionTempRoot)
   const tempLog = (entry: TempLogEntry) => appendTempLog(AGENT_TEMP_LOG_FILE, entry)
+  // The cleanup of the sessions' own temp folders (application/temp-cleanup.ts). Made here, as a session's start may
+  // take its folder back from the trash; what it asks of the sessions, the brains and the notifier is wired below and
+  // first used by its timers and routes, once the host is up.
+  const tempCleanup = createTempCleanup({
+    settings: () => readAgentTempSettings(),
+    ledger: { get: (sessionId) => ledger.get(sessionId), list: () => ledger.list() },
+    isRunning: (sessionId) => sessionRuns(sessionId),
+    taskStatus: (spaceId, taskId) => taskStatus(spaceId ? spaces.get(spaceId) : spaces.resolve(null), taskId),
+    store: tempStore,
+    os: platform.tempCleanup,
+    unsaved: (folder, scan) => unsavedWork(path.join(sessionTempRoot, folder), scan.gitDirs, scan.keptFiles),
+    notify: (input) => notifier.notify(input),
+    log: { op: tempLog, line: log },
+    now: () => Date.now(),
+  })
   const sessionTemp = createSessionTemp({
     entry: (sessionId) => ledger.get(sessionId),
     enabled: () => readAgentTempSettings().enabled,
     root: sessionTempRoot,
     makeFolder: (dir, mode) => { fs.mkdirSync(dir, { recursive: true, mode }) },
-    restore: (sessionId, folder) => {
-      const item = tempStore.restoreNewestSync(folder)
-      if (!item) return
-      log(`temp: folder of ${sessionId} restored from the trash (${item.id})`)
-      void tempLog({ at: new Date().toISOString(), op: 'restore', id: item.id, sessionId, bytes: item.bytes, reason: item.reason, by: 'resume' })
-        .catch((err: Error) => log(`temp: log not written: ${err.message}`))
-    },
+    restore: (sessionId, folder) => tempCleanup.restoreAtStart(sessionId, folder),
     log,
   })
   log(`temp: new sessions keep their temp files in ${sessionTempRoot}${readAgentTempSettings().enabled ? '' : ' (switched off)'}`)
@@ -1166,20 +1175,8 @@ async function main() {
     },
     onGrant, onGrantEnd,
   })
-  // The cleanup of the sessions' own temp folders (application/temp-cleanup.ts): a tick soon after the start, then
-  // every TEMP_TICK_MS; the running sessions' folders are measured every TEMP_WATCH_MS for the size notice.
-  const tempCleanup = createTempCleanup({
-    settings: () => readAgentTempSettings(),
-    ledger: { get: (sessionId) => ledger.get(sessionId), list: () => ledger.list() },
-    isRunning: sessionRuns,
-    taskStatus: (spaceId, taskId) => taskStatus(spaceId ? spaces.get(spaceId) : spaces.resolve(null), taskId),
-    store: tempStore,
-    os: platform.tempCleanup,
-    unsaved: (folder, scan) => unsavedWork(path.join(sessionTempRoot, folder), scan.gitDirs, scan.keptFiles),
-    notify: (input) => notifier.notify(input),
-    log: { op: tempLog, line: log },
-    now: () => Date.now(),
-  })
+  // Its first tick soon after the start, then every TEMP_TICK_MS; the running sessions' folders are measured every
+  // TEMP_WATCH_MS for the size notice.
   const tempTick = () => { void tempCleanup.tick().catch((err: Error) => log(`temp: cleanup failed: ${err.message}`)) }
   setTimeout(tempTick, TEMP_FIRST_TICK_MS).unref()
   setInterval(tempTick, TEMP_TICK_MS).unref()
