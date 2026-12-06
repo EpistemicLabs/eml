@@ -442,6 +442,28 @@ describe('the task board', () => {
     await waitFor(() => expect(document.getElementById('task-board-title')?.textContent).toContain('Kit v4 rollout'));
   });
 
+  it('opens a new contact beside the list, its row marked; Ignore closes it and reads the board again', async () => {
+    const REF = 'whatsapp-1:491701234567@s.whatsapp.net';
+    const contact = { key: `contact:${REF}@x`, kind: 'contact', space: 'main', title: '+491701234567', text: '1 new message on WhatsApp', since: iso(1), contact: { ref: REF, count: 1 } };
+    let boards = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/v1/tasks/board') { boards += 1; return new Response(JSON.stringify({ ...board(), inbox: [contact, ...board().inbox], counts: { needsYou: 2, inbox: 2 } }), { status: 200 }); }
+      if (url.startsWith(`/api/v1/contacts/${encodeURIComponent(REF)}?`)) return new Response(JSON.stringify({ ref: REF, address: '+491701234567', name: 'Kim', earlierTaskId: null, handled: false, messages: [{ id: 'm1', from: 'contact', text: 'Hello', receivedAt: iso(1), files: [] }] }), { status: 200 });
+      if (init?.method === 'POST' && url.endsWith('/ignore')) return new Response(JSON.stringify({ ignored: 1 }), { status: 200 });
+      return new Response('{}', { status: 404 });
+    }));
+    setTaskView('inbox');
+    mount();
+    const row = (await screen.findByText('Create a task, add it to one or ignore it')).closest('button')!;
+    fireEvent.click(row);
+    expect(await screen.findByRole('heading', { name: '+491701234567' })).toBeTruthy();
+    expect(row.getAttribute('aria-current')).toBe('true');
+    const before = boards;
+    fireEvent.click(await screen.findByRole('button', { name: 'Ignore' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'New contact' })).toBeNull());
+    await waitFor(() => expect(boards).toBeGreaterThan(before));
+  });
+
   it('counts a session shown in the task panel as seen, as on its desk', async () => {
     live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'acme', lastActivity: iso(1) }];
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
