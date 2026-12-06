@@ -229,7 +229,7 @@ describe('a space\'s runtime', () => {
     rmSync(join(LOGINS_DIR, 'work'), { recursive: true, force: true })
     writeRecord(v2())
     mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
-    writeFileSync(generated(configDir), '{}')
+    writeFileSync(generated('claude', configDir), '{}')
     const runtime = openSpaceRuntime(AGENT, generated)
     expect(runtime.problem('claude')).toBe(stop('its login "work" is gone; pick another one in Settings › Agents'))
     mkdirSync(join(LOGINS_DIR, 'work'), { recursive: true })
