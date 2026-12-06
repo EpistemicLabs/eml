@@ -61,7 +61,7 @@ export class PushNotifier implements Notifier {
     const now = this.deps.now()
     const result = { sent: 0, gone: 0, failed: 0, refused: 0 }
     if (input.sessionId && now - (this.seen.get(input.sessionId) ?? -Infinity) < WATCHING_MS) return result
-    const repeat = `${input.sessionId ?? input.jobId ?? ''}:${input.kind}`
+    const repeat = `${input.sessionId ?? input.jobId ?? input.key ?? ''}:${input.kind}`
     if (now - (this.told.get(repeat) ?? -Infinity) < REPEAT_MS) return result
     this.told.set(repeat, now)
     for (const [key, at] of this.told) if (now - at >= REPEAT_MS) this.told.delete(key)

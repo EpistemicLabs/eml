@@ -23,38 +23,80 @@ describe('a session\'s own temp folder (domain)', () => {
     expect(folderName('')).toBeNull()
   })
 
+  const DEFAULTS = { enabled: true, graceHours: 24, trashDays: 7, dataDays: 3, budgetGb: 3, sessionWarnGb: 1, confirmDeletes: true }
+
   it('reads the settings with a default for everything missing or invalid, and ignores keys it does not know', () => {
-    expect(DEFAULT_TEMP_SETTINGS).toEqual({ enabled: true })
-    expect(parseTempSettings(undefined)).toEqual({ enabled: true })
-    expect(parseTempSettings(null)).toEqual({ enabled: true })
-    expect(parseTempSettings([])).toEqual({ enabled: true })
-    expect(parseTempSettings('off')).toEqual({ enabled: true })
-    expect(parseTempSettings({ enabled: 'no' })).toEqual({ enabled: true })
-    expect(parseTempSettings({ enabled: false })).toEqual({ enabled: false })
-    expect(parseTempSettings({ enabled: false, budgetGb: 4 })).toEqual({ enabled: false })
+    expect(DEFAULT_TEMP_SETTINGS).toEqual(DEFAULTS)
+    expect(parseTempSettings(undefined)).toEqual(DEFAULTS)
+    expect(parseTempSettings(null)).toEqual(DEFAULTS)
+    expect(parseTempSettings([])).toEqual(DEFAULTS)
+    expect(parseTempSettings('off')).toEqual(DEFAULTS)
+    expect(parseTempSettings({ enabled: 'no' })).toEqual(DEFAULTS)
+    expect(parseTempSettings({ enabled: false })).toEqual({ ...DEFAULTS, enabled: false })
+    expect(parseTempSettings({ enabled: false, other: 4 })).toEqual({ ...DEFAULTS, enabled: false })
+    expect(parseTempSettings({ graceHours: 48, trashDays: 14, dataDays: 5, budgetGb: 0.5, sessionWarnGb: 0, confirmDeletes: false }))
+      .toEqual({ enabled: true, graceHours: 48, trashDays: 14, dataDays: 5, budgetGb: 0.5, sessionWarnGb: 0, confirmDeletes: false })
   })
 
-  it('patches a known key of the right type and refuses anything else', () => {
-    expect(patchTempSettings({ enabled: true }, { enabled: false })).toEqual({ enabled: false })
-    expect(patchTempSettings({ enabled: false }, {})).toEqual({ enabled: false })
-    expect(patchTempSettings({ enabled: true }, { enabled: 'false' })).toBe('enabled must be true or false')
-    expect(patchTempSettings({ enabled: true }, { budgetGb: 4 })).toBe('unknown setting budgetGb')
-    expect(patchTempSettings({ enabled: true }, { enabled: false, other: 1 })).toBe('unknown setting other')
+  it('reads a value out of its bounds, or of the wrong type, as the default', () => {
+    for (const [key, values] of [
+      ['graceHours', [0, 721, 1.5, '24', Number.NaN]],
+      ['trashDays', [0, 91, 2.5]],
+      ['dataDays', [0, 91]],
+      ['budgetGb', [0.4, 1025, -1, Number.POSITIVE_INFINITY]],
+      ['sessionWarnGb', [-0.1, 1025]],
+      ['confirmDeletes', ['yes', 1]],
+    ] as const) {
+      for (const value of values) expect(parseTempSettings({ [key]: value }), `${key} ${String(value)}`).toEqual(DEFAULTS)
+    }
+    expect(parseTempSettings({ graceHours: 1, trashDays: 90, budgetGb: 1024, sessionWarnGb: 1024 }))
+      .toEqual({ ...DEFAULTS, graceHours: 1, trashDays: 90, budgetGb: 1024, sessionWarnGb: 1024 })
+  })
+
+  it('never keeps data files longer than the rest: a stored dataDays above trashDays reads as trashDays', () => {
+    expect(parseTempSettings({ trashDays: 2, dataDays: 5 })).toEqual({ ...DEFAULTS, trashDays: 2, dataDays: 2 })
+    expect(parseTempSettings({ trashDays: 2 })).toEqual({ ...DEFAULTS, trashDays: 2, dataDays: 2 })
+  })
+
+  it('patches a known key of the right type within its bounds and refuses anything else', () => {
+    expect(patchTempSettings(DEFAULTS, { enabled: false })).toEqual({ ...DEFAULTS, enabled: false })
+    expect(patchTempSettings(DEFAULTS, {})).toEqual(DEFAULTS)
+    expect(patchTempSettings(DEFAULTS, { graceHours: 72, budgetGb: 10, sessionWarnGb: 0, confirmDeletes: false }))
+      .toEqual({ ...DEFAULTS, graceHours: 72, budgetGb: 10, sessionWarnGb: 0, confirmDeletes: false })
+    expect(patchTempSettings(DEFAULTS, { enabled: 'false' })).toBe('enabled must be true or false')
+    expect(patchTempSettings(DEFAULTS, { graceHours: 0 })).toBe('graceHours must be a whole number from 1 to 720')
+    expect(patchTempSettings(DEFAULTS, { trashDays: 91 })).toBe('trashDays must be a whole number from 1 to 90')
+    expect(patchTempSettings(DEFAULTS, { budgetGb: 0.25 })).toBe('budgetGb must be a number from 0.5 to 1024')
+    expect(patchTempSettings(DEFAULTS, { sessionWarnGb: -1 })).toBe('sessionWarnGb must be a number from 0 to 1024')
+    expect(patchTempSettings(DEFAULTS, { budget: 4 })).toBe('unknown setting budget')
+    expect(patchTempSettings(DEFAULTS, { enabled: false, other: 1 })).toBe('unknown setting other')
+  })
+
+  it('refuses a patch that would keep data files in the trash longer than the rest', () => {
+    expect(patchTempSettings(DEFAULTS, { dataDays: 8 })).toBe('dataDays must not be above trashDays')
+    expect(patchTempSettings(DEFAULTS, { trashDays: 2 })).toBe('dataDays must not be above trashDays')
+    expect(patchTempSettings(DEFAULTS, { trashDays: 2, dataDays: 2 })).toEqual({ ...DEFAULTS, trashDays: 2, dataDays: 2 })
+    expect(patchTempSettings(DEFAULTS, { dataDays: 7 })).toEqual({ ...DEFAULTS, dataDays: 7 })
   })
 })
 
 describe('a session\'s own temp folder (application)', () => {
-  const harness = (entries: Record<string, { ownTemp?: true }>, opts: { enabled?: boolean } = {}) => {
+  const harness = (entries: Record<string, { ownTemp?: true }>, opts: { enabled?: boolean; restoreFails?: boolean } = {}) => {
     const made: Array<{ dir: string; mode: number }> = []
     const logged: string[] = []
+    const steps: string[] = []
     const deps: SessionTempDeps = {
       entry: (sessionId) => entries[sessionId],
       enabled: () => opts.enabled ?? true,
       root: ROOT,
-      makeFolder: (dir, mode) => { made.push({ dir, mode }) },
+      makeFolder: (dir, mode) => { made.push({ dir, mode }); steps.push(`make ${dir}`) },
+      restore: (sessionId, folder) => {
+        steps.push(`restore ${sessionId} ${folder}`)
+        if (opts.restoreFails) throw new Error('EXDEV')
+      },
       log: (line) => { logged.push(line) },
     }
-    return { temp: createSessionTemp(deps), made, logged }
+    return { temp: createSessionTemp(deps), made, logged, steps }
   }
 
   it('leaves a session that started without its own folder on the system temp, and touches no folder', () => {
@@ -68,6 +110,20 @@ describe('a session\'s own temp folder (application)', () => {
     const dir = join(ROOT, folderName(UUID)!)
     expect(temp.envFor(UUID)).toEqual(sessionTempEnv(dir))
     expect(made).toEqual([{ dir, mode: 0o700 }])
+  })
+
+  it('first puts back the folder from the trash, when the cleanup moved it there, then makes sure it is there', () => {
+    const { temp, steps } = harness({ [UUID]: { ownTemp: true } })
+    const name = folderName(UUID)!
+    temp.envFor(UUID)
+    expect(steps).toEqual([`restore ${UUID} ${name}`, `make ${join(ROOT, name)}`])
+  })
+
+  it('starts with a new folder when the one in the trash cannot be put back, and says so in the log', () => {
+    const { temp, steps, logged } = harness({ [UUID]: { ownTemp: true } }, { restoreFails: true })
+    expect(temp.envFor(UUID)).toEqual(sessionTempEnv(join(ROOT, folderName(UUID)!)))
+    expect(steps.at(-1)).toBe(`make ${join(ROOT, folderName(UUID)!)}`)
+    expect(logged).toEqual([`temp: folder of ${UUID} not restored from the trash (EXDEV); it starts with a new one`])
   })
 
   it('decides a session the ledger has not recorded yet (its first start) by the switch', () => {
@@ -91,6 +147,7 @@ describe('a session\'s own temp folder (application)', () => {
     const temp = createSessionTemp({
       entry: () => ({ ownTemp: true }), enabled: () => true, root: ROOT,
       makeFolder: () => { if (fail) throw new Error('EACCES: permission denied') },
+      restore: () => {},
       log: (line) => { logged.push(line) },
     })
     expect(temp.envFor('s1')).toEqual({})

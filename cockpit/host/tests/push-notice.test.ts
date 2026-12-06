@@ -54,6 +54,13 @@ describe('pushMessage', () => {
     expect(message.notification.body.endsWith('…')).toBe(true)
   })
 
+  it('names a storage notice as such: one about a session opens it, the others the cockpit', () => {
+    expect(pushMessage({ ...input, kind: 'storage', title: 'Push plan', body: 'Its temporary files take 1.2 GB' }, 'https://cockpit.example').notification)
+      .toMatchObject({ title: 'Storage · Push plan (eml)', navigate: 'https://cockpit.example/?session=s%201' })
+    expect(pushMessage({ ...input, kind: 'storage', sessionId: null, title: 'Temporary files', project: undefined }, 'https://cockpit.example').notification)
+      .toMatchObject({ title: 'Storage · Temporary files', tag: 'cockpit', navigate: 'https://cockpit.example/' })
+  })
+
   it('opens the cockpit for a job notice without a session', () => {
     const message = pushMessage({ ...input, kind: 'paused', sessionId: null, jobId: 'j1', title: 'Daily brief', project: undefined }, 'https://cockpit.example')
     expect(message.notification).toMatchObject({ title: 'Schedule paused · Daily brief', tag: 'job:j1', navigate: 'https://cockpit.example/' })

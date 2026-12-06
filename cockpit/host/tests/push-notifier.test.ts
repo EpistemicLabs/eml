@@ -44,6 +44,16 @@ describe('PushNotifier', () => {
     expect(sent).toHaveLength(2)
   })
 
+  it('keeps two notices of one kind about different things apart, by their key, also at the push service', async () => {
+    const { notifier, sent } = setup()
+    await notifier.deliver(input({ kind: 'storage', sessionId: null, key: 'storage:space', body: 'Temporary files take 4 GB' }))
+    await notifier.deliver(input({ kind: 'storage', sessionId: null, key: 'storage:waiting', body: '1 folder waits for your OK to be deleted' }))
+    await notifier.deliver(input({ kind: 'storage', sessionId: null, key: 'storage:waiting', body: 'said again' }))
+    expect(sent.filter((entry) => entry.device === 'phone').map((entry) => (entry.message as { notification: { body: string } }).notification.body))
+      .toEqual(['Temporary files take 4 GB', '1 folder waits for your OK to be deleted'])
+    expect(new Set(sent.map((entry) => entry.topic)).size).toBe(2)
+  })
+
   it('tells the same thing about the same session once within two minutes', async () => {
     const { notifier, sent, tick } = setup()
     await notifier.deliver(input())

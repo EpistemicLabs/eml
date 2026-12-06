@@ -26,6 +26,8 @@ export const win32: Platform = {
   ],
   // %TEMP%, which Storage Sense and Disk Cleanup clean.
   sessionTempRoot: (home) => sessionTempRootIn(os.tmpdir(), home),
+  // The OS cleans its temp space; the cockpit only reports what the folders take.
+  tempCleanup: null,
   // Windows programs don't read LANG.
   fallbackLang: null,
   // Windows Terminal's default; PowerShell 5 ships with every Windows 10 and later.

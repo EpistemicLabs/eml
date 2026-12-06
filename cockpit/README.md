@@ -771,12 +771,20 @@ the app's `CLAUDE_CONFIG_DIR`, pre-seeded with onboarding/theme and per-project 
 `waiting-starts.json` and `waiting-messages.json` = what waits for a place (set aside when the cockpit was down for more than a day); `config` = the
 brain tokens (the spaces' and the agents'), the human's handle and the spaces' agent bindings, chmod
 600; `eml/spaces/<id>/config` = the host's hook routes + the space's MCP token for the session hooks,
-rewritten each boot; `agent-temp.json` = whether new sessions get a temp folder of their own, chmod 600).
+rewritten each boot; `agent-temp.json` = whether new sessions get a temp folder of their own and how the cleanup treats
+those folders, chmod 600; `agent-temp-log.jsonl` = what the cleanup moved, restored and deleted, ids and sizes only, chmod 600).
 Outside the home, a session started while that switch is on (the default) keeps its temp files (`TMPDIR`, `TMP`, `TEMP`,
 `CLAUDE_CODE_TMPDIR`) in `eml-cockpit/<8 hex of the home path's sha256>/s/<12 hex of the session id's sha256>/`
 (owner-only; short, so the unix sockets tools make there fit) for its whole life: on Linux under `$XDG_CACHE_HOME` or `~/.cache`, on macOS and Windows inside the system's temp space
-(`$TMPDIR`, `%TEMP%`), which the OS cleans. The cockpit itself does not remove them. A session started before, or while
+(`$TMPDIR`, `%TEMP%`), which the OS cleans. A session started before, or while
 the switch was off, keeps the temp it had (the system's, or its agent runtime's own).
+On Linux the cockpit cleans those folders itself (`application/temp-cleanup.ts`, every 30 minutes): a folder goes to
+`eml-cockpit/<home key>/trash/` beside them (one rename, same disk) once its session has been put away for a day (Settings ›
+Preferences › Temporary files), its task is closed or it was a scheduled run, no session it started is open, no process of
+the user's has it open (`/proc`), and it holds nothing that exists nowhere else (git changes, stashes or commits not on a
+remote, `*.bundle`/`*.patch`/`*.diff` files); anything it cannot tell keeps the folder. The trash keeps a folder 7 days
+(3 when it holds files that look like data) and, while "Ask before deleting" is on, deletes nothing without the user's OK;
+a session that starts again gets its folder back. On macOS and Windows the cockpit only reports what the folders take.
 Each brain file also holds its op log: every write since brain schema 21, in order and hash-chained, and
 a snapshot of the brain as it was when the log began (once, roughly a quarter of the brain's size). The log
 is never rewritten — a secret that lands in a brain stays in its history, so rotate the secret.

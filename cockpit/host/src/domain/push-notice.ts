@@ -56,7 +56,7 @@ export function sessionNotice(facts: SessionFacts): { input: NotificationInput; 
 }
 
 const WORD: Record<NotificationKind, string> = {
-  question: 'Needs you', failed: 'Needs you', review: 'Check this', done: 'New result', missed: 'Missed run', paused: 'Schedule paused',
+  question: 'Needs you', failed: 'Needs you', review: 'Check this', done: 'New result', missed: 'Missed run', paused: 'Schedule paused', storage: 'Storage',
 }
 
 /** iOS shows about four lines on the lock screen; a push message also has to stay well under 4 KB. */
@@ -70,7 +70,7 @@ export function pushMessage(input: NotificationInput, origin: string): { web_pus
   const name = input.title.trim() || (input.sessionId ? 'Session' : 'Task')
   const title = `${WORD[input.kind]} · ${name}${input.project ? ` (${input.project})` : ''}`
   const body = input.body.length > BODY_LIMIT ? `${input.body.slice(0, BODY_LIMIT - 1)}…` : input.body
-  const tag = input.sessionId ? `session:${input.sessionId}` : input.jobId ? `job:${input.jobId}` : 'cockpit'
+  const tag = input.sessionId ? `session:${input.sessionId}` : input.jobId ? `job:${input.jobId}` : input.key ?? 'cockpit'
   const navigate = `${origin}/${input.sessionId ? `?session=${encodeURIComponent(input.sessionId)}` : ''}`
   return { web_push: 8030, notification: { title, body, tag, navigate } }
 }
