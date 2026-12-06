@@ -77,6 +77,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     removeLogin: async (id) => { book.delete(id); moveTree(`${H}/logins/${id}`, `/backup/logins/${id}`) },
     setRuntime: async (id, on) => { calls.push(`runtime ${id} ${on}`); runtime.set(id, on) },
     provision: async (agent) => {
+      if (provisionGate) await provisionGate
       if (failProvision) throw new Error('control.db locked')
       if (!runtime.has(agent.id)) { provisioned.push(agent.id); runtime.set(agent.id, true) }
     },
@@ -134,6 +135,10 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
 
   const notes = new Map<string, MemoryNote>()
   const failNotes = new Set<string>()
+  const written: string[] = []
+  let noteGate: Promise<void> | null = null
+  let provisionGate: Promise<void> | null = null
+  const gate = (): [Promise<void>, () => void] => { let open = () => {}; const p = new Promise<void>((resolve) => { open = resolve }); return [p, open] }
   const memoryFiles = new Set<string>()
   const memory: MemoryPorts = {
     projects: (dir) => {
@@ -143,6 +148,8 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     },
     folders: async () => [{ space: 'm', folder: '/work/eml', scope: 'project.p1' }],
     write: async (note) => {
+      written.push(note.title)
+      if (noteGate) await noteGate
       if (failNotes.has(note.title)) throw new Error('brain timed out')
       if ([...notes.values()].some((n) => n.space === note.space && n.title === note.title)) return false
       notes.set(`${note.space}:${note.title}`, note)
@@ -188,9 +195,13 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     running: (on: boolean) => { sessionsRunning = on },
     runningIn: (spaceId: string) => { runningIn.add(spaceId) },
     failProvision: () => { failProvision = true },
-    failForget: () => { failForget = true },
+    failForget: (on = true) => { failForget = on },
+    written,
+    holdNotes: () => { const [p, open] = gate(); noteGate = p; return () => { noteGate = null; open() } },
+    holdProvision: () => { const [p, open] = gate(); provisionGate = p; return () => { provisionGate = null; open() } },
     crashWhen: (when: (run: MigrationRun, line: JournalLine) => boolean) => { crashWhen = when },
     summary: () => summary,
+    setSummary: (next: MigrationSummary) => { summary = next },
     bind: (spaceId: string, agentId: string | null) => { bound.set(spaceId, agentId) },
   }
 }
@@ -616,14 +627,41 @@ describe('an interrupted or failed run', () => {
     expect(w.service().rollbackState()).toBe('unfinished')
   })
 
-  it('reads a journal from before the marks: an undone run stays undone, an applied one in force', async () => {
+  it('a run with lines but no marks is unknown: no start applies anything, and the report says what to do', async () => {
     const w = mixed()
     await w.service().atStart()
-    await w.service().undo()
     const run = w.stored[0]
-    run.journal = [...run.journal.filter((line) => !('mark' in line)), { undone: 'x', kept: [] } as unknown as JournalLine]
-    expect((await w.service().atStart()).state).toBe('undone')
+    run.journal = run.journal.filter((line) => !('mark' in line))
+    const report = await w.service().atStart()
+    expect(report.problems.join(' ')).toContain('eml-cockpit migrate-runtimes --undo')
     expect(w.stored).toHaveLength(1)
+    expect(w.summary()).toMatchObject({ inProgress: true })
+    expect(w.service().rollbackState()).toBe('unfinished')
+    // the undo takes it back by its journaled ops
+    expect((await w.service().undo()).state).toBe('undone')
+    expect(w.state().runtime).toEqual({ ada: false, juno: false, bo: true })
+  })
+
+  it('a crash after an undo was marked done, before the summary, keeps the user\'s undo', async () => {
+    const w = heldHome()
+    await w.service().atStart()
+    w.crashWhen((_run, line) => 'mark' in line && line.mark === 'undone')
+    await expect(w.service().undo()).rejects.toBeInstanceOf(Crash)
+    expect((await w.service().atStart()).state).toBe('undone')
+    expect((await w.service().atStart()).state).toBe('undone')
+    expect(w.summary()).toEqual({ state: 'undone', inProgress: false, userUndone: true })
+    expect(w.stored).toHaveLength(1)
+  })
+
+  it('a crash after a run was marked applied, before the summary, is not in progress after the next start', async () => {
+    const w = heldHome()
+    w.crashWhen((_run, line) => 'mark' in line && line.mark === 'applied')
+    await expect(w.service().atStart()).rejects.toBeInstanceOf(Crash)
+    // A real crash writes nothing after the mark: the summary is as the mark before left it.
+    w.setSummary({ state: 'none', inProgress: true, userUndone: false })
+    await w.service().atStart()
+    expect(w.summary()).toEqual({ state: 'held', inProgress: false, userUndone: false })
+    expect(w.service().rollbackState()).toBe('applied')
   })
 
   it('keeps a summary of the state for the way back and the installer', async () => {
