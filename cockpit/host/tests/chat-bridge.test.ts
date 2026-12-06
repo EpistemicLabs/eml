@@ -2470,6 +2470,15 @@ describe('ChatBridge', () => {
     expect(ws.frames).toContainEqual({ type: 'error', message: 'That file is gone. Attach it again.' })
   })
 
+  it('names the message it refused, by the id its view shows it under', async () => {
+    const { bridge, runtimes } = setup()
+    const ws = connect(bridge)
+    await flush()
+    ws.client({ type: 'send', id: 'sent-1', text: 'look', files: [randomUUID()] })
+    expect(runtimes[0].sent).toEqual([])
+    expect(ws.frames).toContainEqual({ type: 'error', message: 'That file is gone. Attach it again.', refused: 'sent-1' })
+  })
+
   it('takes at most 10 files with one message', async () => {
     const { bridge, runtimes, chatFiles } = setup()
     const ws = connect(bridge)

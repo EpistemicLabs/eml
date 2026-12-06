@@ -62,7 +62,7 @@ import { toolLabel } from './domain/tool-label.js'
  *   host   → { type:'event', seq, event }
  *   host   → { type:'tool_servers', servers, error }  (a snapshot, not part of the event log)
  *   host   → { type:'tool_server_sign_in', name, url, takesCode? }  (to the client that asked for the sign-in)
- *   host   → { type:'error', message }
+ *   host   → { type:'error', message, refused? }    (`refused`: the id of a send it did not take; its view takes the message back)
  *
  * Attach handshake as for the terminal: POST /api/chat mints a one-time nonce, the
  * WS upgrade presents it (+ same-origin); the session identity travels in `init`.
@@ -707,7 +707,9 @@ export class ChatBridge {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         this.log(`error: ${message}`)
-        send(ws, { type: 'error', message })
+        // A refused message: its view shows it under this id and takes it back.
+        const refused = data.type === 'send' && SAFE_ID.test(text(data.id)) ? { refused: text(data.id) } : {}
+        send(ws, { type: 'error', message, ...refused })
       }
     })
 
