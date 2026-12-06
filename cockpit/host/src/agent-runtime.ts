@@ -1,7 +1,5 @@
-import type { AgentRecord } from './domain/agent-runtime.js'
-import type { ProviderId, SessionAgentRuntime } from './domain/agent-provider.js'
-import type { FolderSet } from './domain/folder-set.js'
-import type { SessionLogin } from './domain/login.js'
+import type { AgentRecord, HomeSpaceRuntime } from './domain/agent-runtime.js'
+import type { SessionAgentRuntime } from './domain/agent-provider.js'
 import { isPresent } from './infrastructure/agent-folders.js'
 import { agentMcpFile, readAgentRuntime } from './infrastructure/agent-records.js'
 
@@ -19,6 +17,9 @@ import { agentMcpFile, readAgentRuntime } from './infrastructure/agent-records.j
  */
 export type SpaceRuntime = OwnSpaceRuntime | HomeSpaceRuntime
 
+// The home runtime is pure (no files of its own), so it lives with the record's rules.
+export { homeSpaceRuntime, type HomeSpaceRuntime } from './domain/agent-runtime.js'
+
 /** The bound agent's own runtime. */
 export interface OwnSpaceRuntime extends SessionAgentRuntime {
   kind: 'own'
@@ -26,12 +27,6 @@ export interface OwnSpaceRuntime extends SessionAgentRuntime {
   record: AgentRecord | null
 }
 
-/** A space whose agent has no runtime of its own: its login's folders. */
-export interface HomeSpaceRuntime extends FolderSet {
-  kind: 'home'
-  /** Why a session can't start on the space's login now (the one it names is gone); null when it can. */
-  problem(provider: ProviderId): string | null
-}
 
 const stop = (agentId: string, why: string) => `Agent "${agentId}": ${why}. The session did not start; it never falls back to the shared config.`
 
@@ -69,16 +64,4 @@ export function openSpaceRuntime(agentId: string, mcpConfig: (configDir: string)
     },
   }
   return runtime
-}
-
-/**
- * The runtime of a space whose agent has none of its own: the folders and the problem of the login the space runs
- * on now, read from `space` on every call, so a login given to the space later is the one its sessions use.
- */
-export function homeSpaceRuntime(space: { login: SessionLogin; loginProblem: string | null }): HomeSpaceRuntime {
-  return {
-    kind: 'home',
-    get configDirs() { return space.login.configDirs },
-    problem: () => space.loginProblem,
-  }
 }

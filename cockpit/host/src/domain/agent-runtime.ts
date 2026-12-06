@@ -1,5 +1,6 @@
 import * as path from 'node:path'
 import { PROVIDER_IDS, type ProviderId } from './agent-provider.js'
+import type { FolderSet } from './folder-set.js'
 import { isLoginId } from './login.js'
 
 /**
@@ -77,7 +78,8 @@ const isSkills = (value: unknown): value is 'all' | string[] => value === 'all' 
 
 /** The record of an agent out of its parsed agent.json (`file` names it in the problem), or what is wrong with it. */
 export function parseAgentRecord(raw: unknown, agentId: string, file: string): { record: AgentRecord } | { problem: string } {
-  const parsed = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { problem: `${file} is not a record` }
+  const parsed = raw as Record<string, unknown>
   if (parsed.version !== undefined && parsed.version !== 2) return { problem: `${file}: unknown version ${JSON.stringify(parsed.version)}` }
   if (parsed.agentId !== agentId) return { problem: `${file} names another agent` }
   const v2 = parsed.version === 2
@@ -145,4 +147,23 @@ export function allowedMcpServers(allowed: string[], definitions: Record<string,
     servers[name] = definitions[name]
   }
   return servers
+}
+
+/** A space whose agent has no runtime of its own: its login's folders (agent-runtime.ts SpaceRuntime, kind 'home'). */
+export interface HomeSpaceRuntime extends FolderSet {
+  kind: 'home'
+  /** Why a session can't start on the space's login now (the one it names is gone); null when it can. */
+  problem(provider: ProviderId): string | null
+}
+
+/**
+ * The runtime of a space whose agent has none of its own: the folders and the problem of the login the space runs
+ * on now, read from `space` on every call, so a login given to the space later is the one its sessions use.
+ */
+export function homeSpaceRuntime(space: { login: FolderSet; loginProblem: string | null }): HomeSpaceRuntime {
+  return {
+    kind: 'home',
+    get configDirs() { return space.login.configDirs },
+    problem: () => space.loginProblem,
+  }
 }

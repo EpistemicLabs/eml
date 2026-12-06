@@ -47,6 +47,9 @@ describe('the agent record', () => {
   it.each<[string, unknown, string]>([
     ['a record that is not JSON', '{', `${recordFile} cannot be read as JSON`],
     ['a record of another agent', { ...valid(), agentId: 'juno' }, `${recordFile} names another agent`],
+    ['a record that is null', null, `${recordFile} is not a record`],
+    ['a record that is a list', [], `${recordFile} is not a record`],
+    ['a record that is a JSON string', '"x"', `${recordFile} is not a record`],
     ['mcpServers that are not names', { ...valid(), mcpServers: ['alpha', ''] }, `${recordFile}: mcpServers must be a list of names`],
     ['skills that are not a list', { ...valid(), skills: 'mine' }, `${recordFile}: skills must be a list of names`],
     ['skills "all" in a v1 record', { ...valid(), skills: 'all' }, `${recordFile}: skills must be a list of names`],
@@ -61,6 +64,19 @@ describe('the agent record', () => {
 
   it('says when the record is missing', () => {
     expect(() => readAgentRuntime(AGENT)).toThrow(new Error(`${recordFile} is missing`))
+  })
+
+  it('makes an existing record and MCP file owner-only when it writes them', () => {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(recordFile, '{}', { mode: 0o644 })
+    writeFileSync(mcpFile, '{}', { mode: 0o644 })
+    writeAgentRuntime(v2())
+    writeAgentMcpDefinitions(AGENT, {})
+    // Windows has no owner-only mode bits.
+    if (process.platform !== 'win32') {
+      expect(statSync(recordFile).mode & 0o777).toBe(0o600)
+      expect(statSync(mcpFile).mode & 0o777).toBe(0o600)
+    }
   })
 
   it('writes the record owner-only, making its folder', () => {
