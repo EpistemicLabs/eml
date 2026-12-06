@@ -137,7 +137,7 @@ export interface MigrationEffects {
 export interface MemoryPorts {
   /** The projects of a Claude folder with files under projects/<p>/memory/. */
   projects(claudeDir: string): MemoryProject[]
-  folders(): SpaceFolder[]
+  folders(): Promise<SpaceFolder[]>
   /**
    * Writes the note unless the space's brain has one of that title; true when it wrote it. The file stays. null where
    * no brain server runs (the CLI): the next start writes them.
@@ -376,7 +376,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     const main = home.spaces.find((s) => s.main)?.id ?? ''
     for (const run of chain().filter((r) => runState(r) !== 'undoing' && !memoryOf(r))) {
       const dirs = [...new Set(run.file.plan.agents.flatMap((a) => (a.claude.after ? [a.claude.after] : [])))]
-      const { notes, unmatched } = matchMemoryFiles(dirs.flatMap((dir) => deps.memory!.projects(dir)), deps.memory.folders(), home.sessions, main)
+      const { notes, unmatched } = matchMemoryFiles(dirs.flatMap((dir) => deps.memory!.projects(dir)), await deps.memory.folders(), home.sessions, main)
       const done = new Set(run.journal.flatMap((line) => ('note' in line ? [`${line.note.space}\n${line.note.title}`] : [])))
       let failed = 0
       for (const note of notes) {
@@ -490,7 +490,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       const refused = plan.problems.length === 0 ? effects.preflight(plan.ops) : []
       const home = await deps.home()
       const projects = deps.memory ? plan.agents.flatMap((a) => (a.claude.before ? deps.memory!.projects(a.claude.before) : [])) : []
-      const memory = deps.memory ? matchMemoryFiles(projects, deps.memory.folders(), home.sessions, home.spaces.find((s) => s.main)?.id ?? '') : null
+      const memory = deps.memory ? matchMemoryFiles(projects, await deps.memory.folders(), home.sessions, home.spaces.find((s) => s.main)?.id ?? '') : null
       const empty = plan.ops.length === 0 && plan.held.length === 0
       const named: MigrationStateName = plan.problems.length > 0 || refused.length > 0 ? 'failed' : empty ? (now ? report().state : 'none') : 'planned'
       return migrationReport({ state: named, plan, problems: refused, ...(memory ? { memory: { notes: memory.notes.length, unmatched: memory.unmatched } } : {}) })

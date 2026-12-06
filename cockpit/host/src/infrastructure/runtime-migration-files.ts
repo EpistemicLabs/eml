@@ -345,3 +345,35 @@ export function signedInIn(configDirs: Record<ProviderId, string>, os: string): 
   if (fs.existsSync(path.join(configDirs.qwen, 'oauth_creds.json'))) out.push('qwen')
   return out
 }
+
+/** The paths of a folder's entries; none when it is not there. */
+export function folderEntries(dir: string): string[] {
+  try { return fs.readdirSync(dir).map((name) => path.join(dir, name)) } catch { return [] }
+}
+
+/** Those of `paths` that are there now. */
+export function presentPaths(paths: string[]): string[] {
+  return [...new Set(paths)].filter((p) => fs.existsSync(p))
+}
+
+/**
+ * The files a run's snapshot keeps: the cockpit config, the session ledger, the plugins' spaces.json, every agent's
+ * agent.json, and the .claude.json of each login's and each agent's Claude folder.
+ */
+export function snapshotFileList(input: { configFile: string; ledgerFile: string; pluginsFile: string; agentsDir: string; loginClaudeDirs: string[] }): string[] {
+  const agents = folderEntries(input.agentsDir)
+  return [
+    input.configFile,
+    input.ledgerFile,
+    input.pluginsFile,
+    ...agents.map((dir) => agentRuntimeFile(path.basename(dir))),
+    ...[...input.loginClaudeDirs, ...agents.map((dir) => path.join(dir, 'claude-config'))].map((dir) => path.join(dir, '.claude.json')),
+  ]
+}
+
+/** A login's folders out of the way (logins/<id>/ aside), and the logins folder when nothing else is in it. */
+export function setLoginFoldersAside(loginsDir: string, id: string, aside: (dir: string) => void): void {
+  const dir = path.join(loginsDir, id)
+  if (fs.existsSync(dir)) aside(dir)
+  if (fs.existsSync(loginsDir) && fs.readdirSync(loginsDir).length === 0) fs.rmdirSync(loginsDir)
+}

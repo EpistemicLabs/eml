@@ -1,17 +1,17 @@
-import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { createRuntimeMigration, type MemoryPorts, type MigrationEffects, type RuntimeMigration } from './application/runtime-migration.js'
-import { PROVIDER_IDS, type ProviderId } from './domain/agent-provider.js'
+import { PROVIDER_IDS } from './domain/agent-provider.js'
 import type { AgentRecord } from './domain/agent-runtime.js'
 import { HOME_LOGIN_ID } from './domain/login.js'
 import type { HomeSession, MigrationHome } from './domain/runtime-migration.js'
 import { brainForLocalToken, readBrainInfo } from './brain-info.js'
 import { readCockpitConfig, updateCockpitConfig, type CockpitConfig } from './config.js'
 import { platform } from './infrastructure/platform/index.js'
-import { agentRuntimeFile, readAgentRuntime } from './infrastructure/agent-records.js'
+import { readAgentRuntime } from './infrastructure/agent-records.js'
 import { diskLoginFolders } from './infrastructure/login-folders.js'
 import { chromeByDefault } from './infrastructure/providers/claude/chrome-default.js'
-import { diskMigrationFiles, diskMigrationRuns, memoryProjects, registryFolders, signedInIn } from './infrastructure/runtime-migration-files.js'
+import { brainMemoryNotes } from './infrastructure/brain-memory-notes.js'
+import { diskMigrationFiles, diskMigrationRuns, folderEntries, memoryProjects, presentPaths, registryFolders, setLoginFoldersAside, signedInIn, snapshotFileList } from './infrastructure/runtime-migration-files.js'
 import { bookOf, configLoginRepository } from './login-book.js'
 import { AGENTS_DIR, BACKUPS_DIR, COCKPIT_HOME, CONFIG_DIR, CONFIG_FILE, LOGINS_DIR, PLUGINS_HOME, loginConfigDirs } from './paths.js'
 import { MAIN_REGISTRY_FILE } from './project-registry.js'
@@ -23,14 +23,13 @@ import { ownVersion } from './app-update.js'
  * The agent runtime migration (application/runtime-migration.ts) on this home: the home read from the cockpit config,
  * control.db, the records and the session ledger; its runs under backups/agent-runtime/; the config, the login book
  * and the ledger changed through their own writers; the Claude memory files written as notes into the spaces' brains
- * over the brain server (only where one runs: the host, not the CLI).
+ * over the brain server (only where one runs: the host, not the CLI). It only wires: the files are
+ * infrastructure/runtime-migration-files.ts, the brain client infrastructure/brain-memory-notes.ts.
  */
 
 export const RUNTIME_MIGRATION_DIR = path.join(BACKUPS_DIR, 'agent-runtime')
 const LEDGER_FILE = path.join(COCKPIT_HOME, 'sessions.json')
 const SPACE_PLUGINS_FILE = path.join(PLUGINS_HOME, 'spaces.json')
-/** How long one request to the brain server for a memory note may take. */
-const BRAIN_TIMEOUT_MS = 15_000
 
 export interface HostMigrationDeps {
   ledger: Pick<SessionLedger, 'list' | 'setLoginId'>
@@ -38,10 +37,6 @@ export interface HostMigrationDeps {
   running: (spaceId?: string) => boolean
   /** The brain server the spaces' brains live on; absent (the CLI): the next start writes the memory notes. */
   brainUrl?: string
-}
-
-const entries = (dir: string): string[] => {
-  try { return fs.readdirSync(dir).map((name) => path.join(dir, name)) } catch { return [] }
 }
 
 /** The spaces of the config with their ids from control.db, main first. */
@@ -75,10 +70,10 @@ export async function readMigrationHome(ledger: HostMigrationDeps['ledger']): Pr
     try { record = readAgentRuntime(a.id) } catch { /* none, or one that can't be read */ }
     return { id: a.id, name: nameOf(a.token, a.id), runtime: a.runtime === true, record }
   })
-  const existing = [
+  const existing = presentPaths([
     ...logins.flatMap((l) => Object.values(l.configDirs)),
-    ...agents.flatMap((a) => [...PROVIDER_IDS.map((p) => path.join(AGENTS_DIR, a.id, `${p}-config`)), ...entries(path.join(AGENTS_DIR, a.id))]),
-  ].filter((p) => fs.existsSync(p))
+    ...agents.flatMap((a) => [...PROVIDER_IDS.map((p) => path.join(AGENTS_DIR, a.id, `${p}-config`)), ...folderEntries(path.join(AGENTS_DIR, a.id))]),
+  ])
   return {
     os: platform.os,
     agentsDir: AGENTS_DIR,
@@ -88,56 +83,20 @@ export async function readMigrationHome(ledger: HostMigrationDeps['ledger']): Pr
     spaces: spacesOf(config).map(({ token: _token, ...space }) => space),
     sessions: sessionsOf(ledger),
     chrome: chromeByDefault(CONFIG_DIR),
-    existing: [...new Set(existing)],
+    existing,
     taken: [...agents.map((a) => a.id), ...(config?.handle ? [config.handle] : [])],
     held: [],
     decisions: {},
   }
 }
 
-/** The files a run's snapshot keeps. */
-function snapshotFiles(): string[] {
-  const claudeDirs = [
-    ...loginDirsOfBook().map((dirs) => dirs.claude),
-    ...entries(AGENTS_DIR).map((dir) => path.join(dir, 'claude-config')),
-  ]
-  return [
-    CONFIG_FILE,
-    ...entries(AGENTS_DIR).map((dir) => agentRuntimeFile(path.basename(dir))),
-    SPACE_PLUGINS_FILE,
-    LEDGER_FILE,
-    ...claudeDirs.map((dir) => path.join(dir, '.claude.json')),
-  ]
-}
-
-function loginDirsOfBook(): Array<Record<ProviderId, string>> {
-  return [loginConfigDirs(HOME_LOGIN_ID), ...entries(LOGINS_DIR).map((dir) => loginConfigDirs(path.basename(dir)))]
-}
-
-/** A note per memory file in its space's brain, once by title, over the brain server. */
-function brainMemory(brainUrl: string | undefined): MemoryPorts {
-  const tokenOf = async (space: string) => spacesOf(await readCockpitConfig()).find((s) => s.id === space)?.token ?? null
-  const registries = () => {
-    const config = (() => { try { return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) as CockpitConfig } catch { return null } })()
-    return spacesOf(config).map((s) => ({ space: s.id, file: s.main ? MAIN_REGISTRY_FILE : path.join(COCKPIT_HOME, 'spaces', s.id, 'projects.json') }))
-  }
+/** The Claude memory files and where their notes go: the spaces' project folders, their brains over the brain server. */
+function memoryPorts(brainUrl: string | undefined): MemoryPorts {
+  const spaces = async () => spacesOf(await readCockpitConfig())
   return {
     projects: memoryProjects,
-    folders: () => registryFolders(registries()),
-    write: brainUrl ? async (note) => {
-      const token = await tokenOf(note.space)
-      if (!token) throw new Error(`space ${note.space} has no token`)
-      const headers = { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' }
-      // Once by title: an engram's origin is one of core's own, so the title is what tells these notes apart.
-      const query = new URLSearchParams({ type: 'note', title: note.title, limit: '1' })
-      const listed = await fetch(`${brainUrl}/list?${query}`, { headers, signal: AbortSignal.timeout(BRAIN_TIMEOUT_MS) })
-      if (!listed.ok) throw new Error(`brain /list → ${listed.status}`)
-      if (((await listed.json()) as { engrams?: unknown[] }).engrams?.length) return false
-      const content = fs.readFileSync(note.file, 'utf8').trim() || '(empty)'
-      const made = await fetch(`${brainUrl}/engram/note`, { method: 'POST', headers, body: JSON.stringify({ scope: note.scope, title: note.title, content }), signal: AbortSignal.timeout(BRAIN_TIMEOUT_MS) })
-      if (made.status !== 201) throw new Error(`brain /engram/note → ${made.status} ${(await made.text()).slice(0, 300)}`)
-      return true
-    } : null,
+    folders: async () => registryFolders((await spaces()).map((s) => ({ space: s.id, file: s.main ? MAIN_REGISTRY_FILE : path.join(COCKPIT_HOME, 'spaces', s.id, 'projects.json') }))),
+    write: brainUrl ? brainMemoryNotes({ brainUrl, tokenOf: async (space) => (await spaces()).find((s) => s.id === space)?.token ?? null }) : null,
   }
 }
 
@@ -146,7 +105,13 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
   const runs = diskMigrationRuns({
     root: RUNTIME_MIGRATION_DIR,
     home: COCKPIT_HOME,
-    files: snapshotFiles,
+    files: () => snapshotFileList({
+      configFile: CONFIG_FILE,
+      ledgerFile: LEDGER_FILE,
+      pluginsFile: SPACE_PLUGINS_FILE,
+      agentsDir: AGENTS_DIR,
+      loginClaudeDirs: [HOME_LOGIN_ID, ...folderEntries(LOGINS_DIR).map((dir) => path.basename(dir))].map((id) => loginConfigDirs(id).claude),
+    }),
     configFile: CONFIG_FILE,
     ledgerFile: LEDGER_FILE,
     spaceIdOf: (token) => brainForLocalToken(token)?.id ?? null,
@@ -159,10 +124,7 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
     },
     async removeLogin(id, run) {
       await configLoginRepository.update((book) => ({ ...book, added: book.added.filter((l) => l.id !== id) }))
-      const dir = path.join(LOGINS_DIR, id)
-      if (fs.existsSync(dir)) files.moveAside(dir, run)
-      // The logins folder the login made, when nothing else is in it.
-      if (fs.existsSync(LOGINS_DIR) && fs.readdirSync(LOGINS_DIR).length === 0) fs.rmdirSync(LOGINS_DIR)
+      setLoginFoldersAside(LOGINS_DIR, id, (dir) => files.moveAside(dir, run))
     },
     async setRuntime(agentId, on) {
       await updateCockpitConfig((config) => config && {
@@ -201,7 +163,7 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
     runs,
     effects,
     home: () => readMigrationHome(deps.ledger),
-    memory: brainMemory(deps.brainUrl),
+    memory: memoryPorts(deps.brainUrl),
     appVersion: ownVersion(),
     now: () => new Date(),
     running: deps.running,

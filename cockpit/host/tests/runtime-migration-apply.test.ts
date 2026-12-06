@@ -131,7 +131,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
       const names = [...new Set(files.map((f) => f.slice(`${dir}/projects/`.length).split('/')[0]))]
       return names.map((name) => ({ name, files: files.filter((f) => f.startsWith(`${dir}/projects/${name}/`)), transcripts: [] }))
     },
-    folders: () => [{ space: 'm', folder: '/work/eml', scope: 'project.p1' }],
+    folders: async () => [{ space: 'm', folder: '/work/eml', scope: 'project.p1' }],
     write: async (note) => {
       if (failNotes.has(note.title)) throw new Error('brain timed out')
       if ([...notes.values()].some((n) => n.space === note.space && n.title === note.title)) return false
