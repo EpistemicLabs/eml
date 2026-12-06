@@ -4,7 +4,7 @@ import { Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, us
 import { Streamdown } from 'streamdown';
 import { StickToBottom, useStickToBottomContext } from 'use-stick-to-bottom';
 import {
-  AlertCircle, ArrowDown, Brain, ChevronRight, Copy, Image as ImageIcon, Loader2,
+  AlertCircle, ArrowDown, Brain, ChevronRight, Copy, File as FileIcon, Image as ImageIcon, Loader2,
 } from 'lucide-react';
 
 import SessionStatusBar from '@/components/main-content/view/subcomponents/SessionStatusBar';
@@ -21,7 +21,8 @@ import { activatePane, getDeskOfPane, openInPane, paneHoldingSession, removePane
 import { useSpaces } from '@/stores/useSpaceStore';
 
 import { AgentCard } from './AgentCard';
-import { latestUserMessageId, wasAtBottom, editDiff, foldSummary, groupItems, keysToReveal, outputPreview, type DiffLine, latestToolId, statusLine, type AgentTask, type AgentTool, type FoldedItem, type ChatItem, type SortProposal, type SplitOffer, createdTaskName, keepItHereMessage, SORT_LATER_MESSAGE, isPaneCommand, hasFeature, type Question, type RequestOutcome } from './chat-state';
+import type { SentFile } from './attachments';
+import { latestUserMessageId, wasAtBottom, editDiff, foldSummary, groupItems, keysToReveal, outputPreview, type DiffLine, latestToolId, statusLine, type AgentTask, type AgentTool, type FoldedItem, type ChatItem, type SortProposal, type SplitOffer, createdTaskName, keepItHereMessage, SORT_LATER_MESSAGE, isPaneCommand, hasFeature, type ChatFile, type Question, type RequestOutcome } from './chat-state';
 import { useChatSession } from './chat-store';
 import { Composer, EffortPicker, ModelPicker } from './Composer';
 import { TARGET, TOOL_ICONS } from './tool-icons';
@@ -44,7 +45,9 @@ import { commentAt, locatePassage, paintComments, selectionAnchor } from './repl
 import { replyRehypePlugins } from './reply-markdown';
 import { waitingMessage, type Waiting } from './reply-questions';
 import { SentReply, type SentPassage } from './SentReply';
-import { FileChips, openChatFile, resolvedRefs, useChatFiles } from '@/components/media/FileChips';
+import { FILE_CHIP, FILE_CHIP_NAME, FILE_CHIP_SIZE, FILE_CHIP_TYPE, FileChips, openChatFile, resolvedRefs, useChatFiles } from '@/components/media/FileChips';
+import { formatSize, typeLabel } from '@/components/media/file-refs';
+import { fileUrl } from '@/components/media/files';
 import { FILE_REF_ATTR, rehypeFileRefs } from '@/components/media/inline-refs';
 import { turnEndLine, type AskedQuestion, type TurnEndCall } from './turn-end-line';
 import { useChatShortcuts } from './useChatShortcuts';
@@ -512,6 +515,34 @@ export function replyChange(before: ReplyItem[], after: ReplyItem[]): string | n
 /** The newest item's id: where a split from the end of the chat is marked. */
 const latestItemId = (items: ChatItem[]): string | null => items.at(-1)?.id ?? null;
 
+/** The files attached to a message, under it: one that is there opens from the host, one that is gone says so. */
+function SentFiles({ files }: { files: ChatFile[] }) {
+  return (
+    <ul aria-label="Attached files" className="flex max-w-(--size-chat-bubble) flex-wrap justify-end gap-1.5">
+      {files.map((file, index) => {
+        const parts = (
+          <>
+            <span className={FILE_CHIP_TYPE}>{typeLabel(file.name) || <FileIcon aria-hidden className="size-3.5" strokeWidth={1.8} />}</span>
+            <span className={FILE_CHIP_NAME}>{file.name}</span>
+            <span className={FILE_CHIP_SIZE}>{file.size === null ? 'gone' : formatSize(file.size)}</span>
+          </>
+        );
+        return (
+          <li key={file.path ?? `${index}-${file.name}`} className="flex min-w-0">
+            {file.path && file.size !== null ? (
+              <a href={fileUrl(file.path)} target="_blank" rel="noreferrer" title={file.path} className={cn(FILE_CHIP, 'transition-colors duration-(--duration-fast) hover:border-border-strong', FOCUS)}>
+                {parts}
+              </a>
+            ) : (
+              <span title={file.size === null ? 'This file is gone' : file.name} className={FILE_CHIP}>{parts}</span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 const Messages = memo(function Messages({
   sessionId, items, waiting, onJumpBack, owner, agent, agents, agentTools, opened, onToggle: toggle, onAnswer, onStopAgent, onSplit, marks, renderMark, offers, onOffer, onKeep, sorts, onSort, onLater, renderCreated,
 }: {
@@ -612,6 +643,7 @@ const Messages = memo(function Messages({
                     )))}
                   </div>
                 )}
+                {item.files && item.files.length > 0 && <SentFiles files={item.files} />}
                 {item.text && <SentReply text={item.text} onJump={(passage) => onJumpBack(item.id, passage)} />}
                 <OwnMessageComments messageId={item.id} />
                 {item.queued && <span className="text-muted-foreground">queued</span>}
@@ -786,11 +818,12 @@ export function ChatPane({
 
   // A collected reply that went out: the message box clears it next, which says nothing more.
   const replySent = useRef(false);
-  const onSend = useCallback((text: string, images: string[]) => {
-    if (text.trim() === '/mcp' && images.length === 0) { setServersOpen(true); return true; }
-    if (isPaneCommand(text, 'split') && images.length === 0) { setSplitFrom({}); return true; }
-    if (text.trim() === '/restart' && images.length === 0) { restart(); return true; }
-    const sent = send(text, images);
+  const onSend = useCallback((text: string, images: string[], files: SentFile[]) => {
+    const alone = images.length === 0 && files.length === 0;
+    if (text.trim() === '/mcp' && alone) { setServersOpen(true); return true; }
+    if (isPaneCommand(text, 'split') && alone) { setSplitFrom({}); return true; }
+    if (text.trim() === '/restart' && alone) { restart(); return true; }
+    const sent = send(text, images, files);
     if (sent) pinWhenSentArrives.current = true;
     replySent.current = sent && parseReply(text) !== null;
     if (replySent.current) setAnnounced(running ? 'Reply queued.' : 'Reply sent.');
@@ -839,7 +872,7 @@ export function ChatPane({
     canCollect,
     touched,
     setTouched,
-    explain: (text) => { onSend(explainMessage(text), []); },
+    explain: (text) => { onSend(explainMessage(text), [], []); },
     onAnswered: focusComposer,
   }), [sessionId, reply, canCollect, touched, onSend, focusComposer]);
   const untouch = (event: React.PointerEvent) => {
@@ -976,7 +1009,7 @@ export function ChatPane({
       </StickToBottom>
       <ExplainSelection
         root={rootRef}
-        onSend={(text) => onSend(text, [])}
+        onSend={(text) => onSend(text, [], [])}
         hidden={!!splitFrom || !!sortOpen || searching || serversOpen}
         onComment={canCollect ? commentOnSelection : undefined}
       />

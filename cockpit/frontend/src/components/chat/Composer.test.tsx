@@ -4,10 +4,17 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
+const host = vi.hoisted(() => ({
+  uploadChatFile: vi.fn<(sessionId: string, file: File) => Promise<{ id: string; name: string; size: number } | null>>(),
+  uploadPastedImage: vi.fn<(blob: Blob, type: string) => Promise<string | null>>(),
+}));
+vi.mock('@/components/shell/utils/hostChannel', async (importActual) => ({ ...(await importActual<object>()), ...host }));
+
 import { COMMAND, BackgroundChip, commandMenuNote, Composer } from './Composer';
 import { EMPTY_CHAT, reduceChat, type ChatEvent, type ChatState } from './chat-state';
 import { dispatchReply, readReply, type ReplyItem } from './reply-draft';
 import { formatReply } from './reply-format';
+import type { SentFile } from './attachments';
 
 const fold = (events: ChatEvent[]): ChatState => events.reduce((state, event, index) => reduceChat(state, event, index + 1), EMPTY_CHAT);
 
@@ -116,7 +123,7 @@ describe('a collected reply', () => {
   const answerFirst = (sessionId: string) => act(() => {
     dispatchReply(sessionId, { type: 'answer', messageId: 'm1', block: 1, quote: 'Ship the report today?', question: 1, kind: 'yes' });
   });
-  const composer = (sessionId: string, props: { onSend?: (text: string, images: string[]) => boolean; onDraft?: (holds: boolean) => void; onJump?: (item: ReplyItem) => void; running?: boolean; note?: string } = {}) => (
+  const composer = (sessionId: string, props: { onSend?: (text: string, images: string[], files: SentFile[]) => boolean; onDraft?: (holds: boolean) => void; onJump?: (item: ReplyItem) => void; running?: boolean; note?: string } = {}) => (
     <Composer
       sessionId={sessionId} running={props.running ?? false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}}
       onSend={props.onSend ?? (() => true)} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true}
@@ -169,7 +176,7 @@ describe('a collected reply', () => {
 
   it('sends with an empty box, as one formatted message, then empties the reply', () => {
     const sessionId = freshSession();
-    const onSend = vi.fn((_text: string, _images: string[]) => true);
+    const onSend = vi.fn((_text: string, _images: string[], _files: SentFile[]) => true);
     render(composer(sessionId, { onSend }));
     answerFirst(sessionId);
     const send = screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement;
@@ -179,6 +186,7 @@ describe('a collected reply', () => {
     expect(onSend).toHaveBeenCalledWith(
       formatReply([{ question: 1, quote: 'Ship the report today?', kind: 'yes', text: '' }], [{ n: 2, text: 'Delete the old drafts?' }], ''),
       [],
+      [],
     );
     expect(screen.queryByText(/in your reply/)).toBeNull();
     expect(readReply(sessionId).items).toEqual([]);
@@ -186,7 +194,7 @@ describe('a collected reply', () => {
 
   it('sends the items in the conversation\'s order with the note under them on Enter', () => {
     const sessionId = freshSession();
-    const onSend = vi.fn((_text: string, _images: string[]) => true);
+    const onSend = vi.fn((_text: string, _images: string[], _files: SentFile[]) => true);
     render(composer(sessionId, { onSend }));
     act(() => {
       dispatchReply(sessionId, { type: 'answer', messageId: 'm1', block: 2, quote: 'Delete the old drafts?', question: 2, kind: 'no' });
@@ -218,14 +226,14 @@ describe('a collected reply', () => {
 
   it('sends a command as it is and keeps the reply for later', () => {
     const sessionId = freshSession();
-    const onSend = vi.fn((_text: string, _images: string[]) => true);
+    const onSend = vi.fn((_text: string, _images: string[], _files: SentFile[]) => true);
     render(composer(sessionId, { onSend }));
     answerFirst(sessionId);
     const box = screen.getByLabelText('Message');
     fireEvent.change(box, { target: { value: '/compact' } });
     fireEvent.keyDown(box, { key: 'Escape' });
     fireEvent.keyDown(box, { key: 'Enter' });
-    expect(onSend).toHaveBeenCalledWith('/compact', []);
+    expect(onSend).toHaveBeenCalledWith('/compact', [], []);
     expect(readReply(sessionId).items).toHaveLength(1);
   });
 
@@ -238,5 +246,97 @@ describe('a collected reply', () => {
     expect(told).toHaveBeenLastCalledWith(true);
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(told).toHaveBeenLastCalledWith(false);
+  });
+});
+
+describe('attaching files', () => {
+  const MB = 1024 * 1024;
+  const sized = (name: string, type: string, size: number) => {
+    const file = new File(['x'], name, { type });
+    Object.defineProperty(file, 'size', { value: size });
+    return file;
+  };
+  const xlsx = () => sized('Budget 2026.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 2.4 * MB);
+  const render_ = (onSend: (text: string, images: string[], files: SentFile[]) => boolean = () => true) => {
+    const { container } = render(
+      <Composer sessionId="s-files" running={false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}} onSend={onSend} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true} />,
+    );
+    return container.querySelector('input[type=file]') as HTMLInputElement;
+  };
+  const pick = async (picker: HTMLInputElement, ...files: File[]) => {
+    await act(async () => { fireEvent.change(picker, { target: { files } }); });
+  };
+  const uploaded = { id: '0f8fad5b-d9cb-469f-a165-70867728950e', name: 'Budget 2026.xlsx', size: 2.4 * MB };
+
+  afterEach(() => { host.uploadChatFile.mockReset(); host.uploadPastedImage.mockReset(); });
+
+  it('takes any type: the picker names none', () => {
+    expect(render_().hasAttribute('accept')).toBe(false);
+    expect(screen.getByRole('button', { name: 'Attach a file' })).toBeTruthy();
+  });
+
+  it('shows a spreadsheet as a chip with its name and size, and uploads it to the session', async () => {
+    host.uploadChatFile.mockResolvedValue(uploaded);
+    await pick(render_(), xlsx());
+    expect(host.uploadChatFile).toHaveBeenCalledWith('s-files', expect.objectContaining({ name: 'Budget 2026.xlsx' }));
+    expect(screen.getByText('Budget 2026.xlsx')).toBeTruthy();
+    expect(screen.getByText('2.4 MB')).toBeTruthy();
+  });
+
+  it('cannot send while a file uploads, and sends its upload id once it is there', async () => {
+    let done: (value: typeof uploaded) => void = () => {};
+    host.uploadChatFile.mockReturnValue(new Promise((resolve) => { done = resolve; }));
+    const onSend = vi.fn((_text: string, _images: string[], _files: SentFile[]) => true);
+    await pick(render_(onSend), xlsx());
+    const send = screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    expect(screen.getByRole('status', { name: 'Uploading Budget 2026.xlsx' })).toBeTruthy();
+    await act(async () => { done(uploaded); });
+    expect(send.disabled).toBe(false);
+    fireEvent.click(send);
+    expect(onSend).toHaveBeenCalledWith('', [], [uploaded]);
+    expect(screen.queryByText('Budget 2026.xlsx')).toBeNull();
+  });
+
+  it('drops a file its remove button takes away', async () => {
+    host.uploadChatFile.mockResolvedValue(uploaded);
+    await pick(render_(), xlsx());
+    fireEvent.click(screen.getByRole('button', { name: 'Remove file' }));
+    expect(screen.queryByText('Budget 2026.xlsx')).toBeNull();
+  });
+
+  it('says so when a file could not be uploaded, and drops it', async () => {
+    host.uploadChatFile.mockResolvedValue(null);
+    await pick(render_(), xlsx());
+    expect(screen.getByRole('alert').textContent).toBe('The file could not be uploaded.');
+    expect(screen.queryByText('Budget 2026.xlsx')).toBeNull();
+  });
+
+  it('refuses a file over 50 MB before uploading it', async () => {
+    await pick(render_(), sized('video.mp4', 'video/mp4', 51 * MB));
+    expect(screen.getByRole('alert').textContent).toBe('A file can be at most 50 MB.');
+    expect(host.uploadChatFile).not.toHaveBeenCalled();
+  });
+
+  it('attaches a pasted file that is no image', async () => {
+    host.uploadChatFile.mockResolvedValue({ id: uploaded.id, name: 'notes.pdf', size: 2048 });
+    render_();
+    const pdf = sized('notes.pdf', 'application/pdf', 2048);
+    await act(async () => { fireEvent.paste(screen.getByLabelText('Message'), { clipboardData: { files: [pdf], getData: () => '' } }); });
+    expect(host.uploadChatFile).toHaveBeenCalledWith('s-files', pdf);
+    expect(screen.getByText('notes.pdf')).toBeTruthy();
+  });
+
+  it('still shows an image as a thumbnail and sends it as an image', async () => {
+    const createObjectURL = vi.fn(() => 'blob:preview');
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() }));
+    host.uploadPastedImage.mockResolvedValue('/home/u/.eml-cockpit/paste-images/11111111-1111-1111-1111-111111111111.png');
+    const onSend = vi.fn((_text: string, _images: string[], _files: SentFile[]) => true);
+    await pick(render_(onSend), sized('shot.png', 'image/png', 1 * MB));
+    expect((screen.getByAltText('To send') as HTMLImageElement).src).toBe('blob:preview');
+    expect(host.uploadChatFile).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(onSend).toHaveBeenCalledWith('', ['11111111-1111-1111-1111-111111111111.png'], []);
+    vi.unstubAllGlobals();
   });
 });

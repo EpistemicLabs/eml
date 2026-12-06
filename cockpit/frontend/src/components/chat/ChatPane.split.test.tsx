@@ -28,7 +28,7 @@ vi.mock('./useChatSocket', () => {
   return { useChatSocket: () => ({ start: noop, send: () => true, interrupt: noop, answer: noop, setMode: () => true, setModel: () => true, setEffort: noop, stopAgent: noop, reconnect: noop, takeOver: noop, restart: noop, askToolServers: noop, changeToolServer: noop, finishToolServerSignIn: noop, presence: presence }) };
 });
 vi.mock('./Composer', () => ({
-  Composer: ({ onSend, note }: { onSend: (text: string, images: string[]) => boolean; note: string | null }) => <><button type="button" onClick={() => onSend('/split', [])}>Split command</button><span data-testid="note">{note}</span></>,
+  Composer: ({ onSend, note }: { onSend: (text: string, images: string[], files: never[]) => boolean; note: string | null }) => <><button type="button" onClick={() => onSend('/split', [], [])}>Split command</button><span data-testid="note">{note}</span></>,
   ModelPicker: () => null,
   EffortPicker: () => null,
 }));

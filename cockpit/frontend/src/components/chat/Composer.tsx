@@ -2,16 +2,19 @@
 // background, one container. The model picker sits in the status bar below it,
 // and on a phone, where there is no status bar, behind the context chip.
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowUp, Brain, Check, ChevronDown, Cpu, Gauge, Loader2, Paperclip, Shield, Square, Terminal, Users, Workflow, X } from 'lucide-react';
+import { ArrowUp, Brain, Check, ChevronDown, Cpu, File as FileIcon, Gauge, Loader2, Paperclip, Shield, Square, Terminal, Users, Workflow, X } from 'lucide-react';
 
 import { contextWindow, formatAge, formatTokens, modelLabel } from '@/components/main-content/view/subcomponents/SessionStatusBar';
-import { uploadPastedImage } from '@/components/shell/utils/hostChannel';
+import { FILE_CHIP, FILE_CHIP_NAME, FILE_CHIP_SIZE, FILE_CHIP_TYPE } from '@/components/media/FileChips';
+import { formatSize, typeLabel } from '@/components/media/file-refs';
+import { uploadChatFile, uploadPastedImage } from '@/components/shell/utils/hostChannel';
 import { IS_MAC, MOD, modHeld } from '@/components/top-bar/shortcuts';
 import { useCompactLayout } from '@/hooks/useCompactLayout';
 import { cn } from '@/lib/utils';
 import { FOCUS, POPOVER } from '@/shared/view/ui';
 import type { ProjectSession } from '@/types/app';
 
+import { attachmentKind, type SentFile } from './attachments';
 import { backgroundLabel, currentModelOption, effortChoice, hasFeature, matchCommands, nextCycleMode, sentMessages, withPaneCommands, stepHistory, workflowDetail, type ChatState, type CommandInfo } from './chat-state';
 import { readDraft, writeDraft } from './chat-store';
 import { pasteTextDirectly } from './pasteText';
@@ -267,16 +270,11 @@ function CommandMenu({
   );
 }
 
-const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
-// What the model takes per image; the host refuses more as well.
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-
-interface Attachment {
-  id: number;
-  preview: string;
-  /** The stored file's name; null while it uploads. */
-  name: string | null;
-}
+type Attachment =
+  /** An image the message carries: `name` is the stored image's, null while it uploads. */
+  | { id: number; kind: 'image'; preview: string; name: string | null }
+  /** Any other file, in the session's folder: `uploadId` null while it uploads. */
+  | { id: number; kind: 'file'; name: string; size: number; uploadId: string | null };
 
 const NO_MESSAGES: string[] = [];
 
@@ -299,7 +297,7 @@ export function Composer({
   chat: ChatState;
   /** The user reaches for the input: a read-only session gets its process now. An input focused on its own says nothing. */
   onUse: () => void;
-  onSend: (text: string, images: string[]) => boolean;
+  onSend: (text: string, images: string[], files: SentFile[]) => boolean;
   onStop: () => void;
   onSetMode: (mode: string) => boolean;
   onStopAgent: (taskId: string) => void;
@@ -377,33 +375,52 @@ export function Composer({
   const removeAttachment = (id: number) => {
     setAttachments((current) => current.filter((attachment) => {
       if (attachment.id !== id) return true;
-      URL.revokeObjectURL(attachment.preview);
-      previews.current.delete(attachment.preview);
+      if (attachment.kind === 'image') {
+        URL.revokeObjectURL(attachment.preview);
+        previews.current.delete(attachment.preview);
+      }
       return false;
     }));
+  };
+  const addImage = (id: number, file: File) => {
+    const preview = URL.createObjectURL(file);
+    previews.current.add(preview);
+    setAttachments((current) => [...current, { id, kind: 'image', preview, name: null }]);
+    void uploadPastedImage(file, file.type).catch(() => null).then((path) => {
+      const name = path?.split(/[\\/]/).pop() ?? null;
+      if (!name) {
+        setAttachProblem('The image could not be uploaded.');
+        removeAttachment(id);
+        return;
+      }
+      setAttachments((current) => current.map((attachment) => (attachment.id === id && attachment.kind === 'image' ? { ...attachment, name } : attachment)));
+    });
+  };
+  const addFile = (id: number, file: File) => {
+    setAttachments((current) => [...current, { id, kind: 'file', name: file.name, size: file.size, uploadId: null }]);
+    void uploadChatFile(sessionId, file).catch(() => null).then((stored) => {
+      if (!stored) {
+        setAttachProblem('The file could not be uploaded.');
+        removeAttachment(id);
+        return;
+      }
+      setAttachments((current) => current.map((attachment) => (
+        attachment.id === id && attachment.kind === 'file' ? { ...attachment, name: stored.name, size: stored.size, uploadId: stored.id } : attachment
+      )));
+    });
   };
   const addFiles = (files: File[]) => {
     setAttachProblem(null);
     for (const file of files) {
-      if (!IMAGE_TYPES.includes(file.type)) { setAttachProblem('Only PNG, JPEG, GIF and WebP images can be attached.'); continue; }
-      if (file.size > MAX_IMAGE_BYTES) { setAttachProblem('An image can be at most 5 MB.'); continue; }
+      const kind = attachmentKind(file);
+      if (kind.kind === 'refused') { setAttachProblem(kind.problem); continue; }
       const id = nextAttachment.current;
       nextAttachment.current += 1;
-      const preview = URL.createObjectURL(file);
-      previews.current.add(preview);
-      setAttachments((current) => [...current, { id, preview, name: null }]);
-      void uploadPastedImage(file, file.type).catch(() => null).then((path) => {
-        const name = path?.split(/[\\/]/).pop() ?? null;
-        if (!name) {
-          setAttachProblem('The image could not be uploaded.');
-          removeAttachment(id);
-          return;
-        }
-        setAttachments((current) => current.map((attachment) => (attachment.id === id ? { ...attachment, name } : attachment)));
-      });
+      if (kind.kind === 'image') addImage(id, file);
+      else addFile(id, file);
     }
   };
-  const uploading = attachments.some((attachment) => attachment.name === null);
+  const uploading = attachments.some((attachment) => (attachment.kind === 'image' ? attachment.name === null : attachment.uploadId === null));
   // A collected reply goes with any message but a command, so with an empty box too.
   const repliesWith = (text: string) => items.length > 0 && !COMMAND.test(text);
   const canSend = (text: string) => !uploading && (!!text.trim() || attachments.length > 0 || repliesWith(text));
@@ -412,7 +429,9 @@ export function Composer({
     const message = replying
       ? formatReply(items.map(({ question, quote, kind, text: answer }) => ({ question, quote, kind, text: answer })), open, text.trim())
       : text;
-    if (!canSend(text) || !onSend(message, attachments.flatMap((attachment) => (attachment.name ? [attachment.name] : [])))) return;
+    const images = attachments.flatMap((attachment) => (attachment.kind === 'image' && attachment.name ? [attachment.name] : []));
+    const files = attachments.flatMap((attachment) => (attachment.kind === 'file' && attachment.uploadId ? [{ id: attachment.uploadId, name: attachment.name, size: attachment.size }] : []));
+    if (!canSend(text) || !onSend(message, images, files)) return;
     if (replying) dispatchReply(sessionId, { type: 'clear' });
     change('');
     attachments.forEach((attachment) => removeAttachment(attachment.id));
@@ -491,10 +510,21 @@ export function Composer({
           <div className="flex flex-wrap gap-2 px-3 pt-2.5">
             {attachments.map((attachment) => (
               <div key={attachment.id} className="relative">
-                <img src={attachment.preview} alt="To send" className={cn('h-16 rounded-md border border-border', attachment.name === null && 'opacity-50')} />
+                {attachment.kind === 'image' ? (
+                  <img src={attachment.preview} alt="To send" className={cn('h-16 rounded-md border border-border', attachment.name === null && 'opacity-50')} />
+                ) : (
+                  <div title={attachment.name} className={FILE_CHIP}>
+                    <span className={FILE_CHIP_TYPE}>{typeLabel(attachment.name) || <FileIcon aria-hidden className="size-3.5" strokeWidth={1.8} />}</span>
+                    <span className={FILE_CHIP_NAME}>{attachment.name}</span>
+                    <span className={FILE_CHIP_SIZE}>{formatSize(attachment.size)}</span>
+                    {attachment.uploadId === null && (
+                      <Loader2 role="status" aria-label={`Uploading ${attachment.name}`} className="size-3.5 flex-shrink-0 animate-spin text-muted-foreground" strokeWidth={1.8} />
+                    )}
+                  </div>
+                )}
                 <button
                   type="button"
-                  aria-label="Remove image"
+                  aria-label={attachment.kind === 'image' ? 'Remove image' : 'Remove file'}
                   onClick={() => removeAttachment(attachment.id)}
                   // The ::after brings the tap area to the minimum target around the small mark.
                   className={cn("absolute -top-1.5 -right-1.5 rounded-full border border-border bg-card p-0.5 text-muted-foreground after:absolute after:-inset-1 after:content-[''] hover:text-foreground", FOCUS)}
@@ -520,7 +550,7 @@ export function Composer({
           }}
           onKeyDown={onKeyDown}
           onPaste={(event) => {
-            const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith('image/'));
+            const files = Array.from(event.clipboardData.files);
             if (files.length === 0) { pasteTextDirectly(event); return; }
             event.preventDefault();
             addFiles(files);
@@ -531,7 +561,6 @@ export function Composer({
           <input
             ref={filePicker}
             type="file"
-            accept={IMAGE_TYPES.join(',')}
             multiple
             hidden
             onChange={(event) => {
@@ -541,8 +570,8 @@ export function Composer({
           />
           <button
             type="button"
-            aria-label="Attach an image"
-            title="Attach an image (or paste or drop one)"
+            aria-label="Attach a file"
+            title="Attach a file (or paste or drop one)"
             onClick={() => filePicker.current?.click()}
             className={cn('flex items-center rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-muted', FOCUS, TARGET)}
           >
