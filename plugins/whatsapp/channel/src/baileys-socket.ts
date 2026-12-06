@@ -4,12 +4,13 @@ import { isLinked } from './whatsapp-auth-state'
 import type { WhatsAppAuth, WhatsAppCreds, WhatsAppKeys } from './whatsapp-auth-state'
 import type { CloseReason, RawMessage, SocketState, WhatsAppSocket } from './whatsapp-socket'
 
-type Baileys = typeof import('baileys', { with: { 'resolution-mode': 'import' } })
+/** What the channel uses of WhatsApp's library. */
+export type Baileys = Pick<typeof import('baileys', { with: { 'resolution-mode': 'import' } }), 'default' | 'initAuthCreds' | 'fetchLatestBaileysVersion' | 'Browsers' | 'downloadMediaMessage' | 'proto'>
 type Logger = NonNullable<SocketConfig['logger']>
 
 /** WhatsApp's library is loaded the first time a connection opens: a bridge without a WhatsApp account never loads it. */
 let library: Promise<Baileys> | null = null
-const load = (): Promise<Baileys> => (library ??= import('baileys'))
+const loadLibrary = (): Promise<Baileys> => (library ??= import('baileys'))
 
 /** The library logs nothing: what it would log carries numbers and message details. */
 const SILENT: Logger = { level: 'silent', child: () => SILENT, trace: () => undefined, debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined }
@@ -52,6 +53,10 @@ export function closeReasonOf(status: number | undefined, linked: boolean): Clos
  */
 export class BaileysSocket implements WhatsAppSocket {
   private socket: WASocket | null = null
+
+  /** `load`: the library, WhatsApp's own unless a test hands a fake of it. */
+  constructor(private readonly load: () => Promise<Baileys> = loadLibrary) {}
+
   private generation = 0
   private readonly states: ((state: SocketState) => void)[] = []
   private readonly qrs: ((qr: string) => void)[] = []
@@ -59,7 +64,7 @@ export class BaileysSocket implements WhatsAppSocket {
   private readonly originals = new WeakMap<RawMessage, WAMessage>()
 
   async open(auth: WhatsAppAuth): Promise<void> {
-    const baileys = await load()
+    const baileys = await this.load()
     this.close()
     const generation = this.generation
     const live = () => generation === this.generation
@@ -151,7 +156,7 @@ export class BaileysSocket implements WhatsAppSocket {
   async downloadImage(raw: RawMessage): Promise<Uint8Array> {
     const original = this.originals.get(raw)
     if (!original) throw new Error('the message is not from this connection')
-    const baileys = await load()
+    const baileys = await this.load()
     return new Uint8Array(await baileys.downloadMediaMessage(original, 'buffer', {}))
   }
 
@@ -174,7 +179,7 @@ export class BaileysSocket implements WhatsAppSocket {
 }
 
 /** The signal keys on the account state, one write per transaction of the library. */
-function signalKeys(auth: WhatsAppAuth, baileys: Baileys): SignalKeyStore {
+export function signalKeys(auth: WhatsAppAuth, baileys: Pick<Baileys, 'proto'>): SignalKeyStore {
   return {
     get: async <T extends keyof SignalDataTypeMap>(type: T, ids: string[]) => {
       const found = await auth.keys.get(type, ids)
@@ -192,7 +197,7 @@ function signalKeys(auth: WhatsAppAuth, baileys: Baileys): SignalKeyStore {
 }
 
 /** The fields the channel reads, the content as a plain object with plain numbers. */
-function toRaw(message: WAMessage, baileys: Baileys): RawMessage {
+export function toRaw(message: WAMessage, baileys: Pick<Baileys, 'proto'>): RawMessage {
   const { key } = message
   return {
     key: { id: key.id, remoteJid: key.remoteJid, remoteJidAlt: key.remoteJidAlt, fromMe: key.fromMe, participant: key.participant },
@@ -202,7 +207,7 @@ function toRaw(message: WAMessage, baileys: Baileys): RawMessage {
   }
 }
 
-function numberOf(value: unknown): number | null {
+export function numberOf(value: unknown): number | null {
   if (typeof value === 'number') return value
   if (value && typeof value === 'object' && 'toNumber' in value && typeof value.toNumber === 'function') {
     const converted: unknown = value.toNumber()
@@ -212,7 +217,7 @@ function numberOf(value: unknown): number | null {
 }
 
 /** The status code of a close: the library's error carries it as `output.statusCode`. */
-function statusOf(error: unknown): number | undefined {
+export function statusOf(error: unknown): number | undefined {
   if (!error || typeof error !== 'object' || !('output' in error)) return undefined
   const output: unknown = error.output
   if (!output || typeof output !== 'object' || !('statusCode' in output)) return undefined
