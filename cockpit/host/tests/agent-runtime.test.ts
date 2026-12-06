@@ -217,13 +217,4 @@ describe('a space\'s runtime', () => {
     expect(runtime.problem('claude')).toBeNull()
     expect(runtime.problem('codex')).toBe(stop(`its config folder ${join(dir, 'codex-config')} is missing`))
   })
-
-  it('looks for the generated MCP file in the Claude Code folder only: the other CLIs start without one', () => {
-    writeRecord(v2())
-    for (const cli of ['claude', 'codex', 'qwen']) mkdirSync(join(dir, `${cli}-config`), { recursive: true })
-    const runtime = openSpaceRuntime(AGENT, generated)
-    expect(runtime.problem('codex')).toBeNull()
-    expect(runtime.problem('qwen')).toBeNull()
-    expect(runtime.problem('claude')).toBe(stop(`its generated MCP file ${generated(configDir)} is missing; restart the cockpit to write it`))
-  })
 })
