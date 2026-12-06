@@ -77,7 +77,7 @@ const harness = (opts: {
   os?: TempCleanupOs | null
   inUse?: string[] | null
   unsaved?: Record<string, Unsaved | null>
-  removeFails?: boolean
+  removeFails?: boolean | Error
   notifyFails?: boolean
 } = {}) => {
   const store = new FakeStore()
@@ -89,6 +89,7 @@ const harness = (opts: {
   const os: TempCleanupOs = {
     inUse: async () => (opts.inUse === null ? null : new Set(opts.inUse ?? [])),
     remove: async (dir) => {
+      if (opts.removeFails instanceof Error) throw opts.removeFails
       if (opts.removeFails) throw new Error('rm failed')
       removed.push(dir)
     },
@@ -238,6 +239,14 @@ describe('TempCleanup.tick', () => {
     await failing.cleanup.tick()
     expect(failing.store.trash.has('x-1')).toBe(true)
     expect(failing.ops).toEqual([{ at: new Date(T0).toISOString(), op: 'delete_failed', id: 'x-1', sessionId: 's', bytes: 10, reason: 'no_task', by: 'cleanup' }])
+  })
+
+  it('logs what went wrong by its code, never with the file it names', async () => {
+    const denied = Object.assign(new Error("EACCES: permission denied, unlink '/cache/eml-cockpit/1234abcd/trash/x-1/folder/customers.csv'"), { code: 'EACCES' })
+    const h = harness({ settings: { confirmDeletes: false }, removeFails: denied })
+    h.store.trash.set('x-1', { id: 'x-1', sessionId: 's', folder: 'x', movedAt: T0 - 8 * DAY, bytes: 10, looksLikeData: false, kept: false, reason: 'no_task' })
+    await h.cleanup.tick()
+    expect(h.lines).toEqual(['temp: x-1 not deleted: EACCES'])
   })
 
   it('makes room with the oldest trash when the folders take too much, logged as the budget\'s', async () => {

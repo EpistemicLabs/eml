@@ -126,7 +126,11 @@ const GENERAL_TITLE = 'Temporary files'
 const iso = (ms: number) => new Date(ms).toISOString()
 const gb = (bytes: number) => `${(bytes / GB).toFixed(1)} GB`
 const titleOf = (entry: TempLedgerEntry | undefined) => entry?.title ?? entry?.agentTitle ?? null
-const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err))
+/** An error for the log: its code where it has one (a file system error's message names the file), else its message. */
+const errorText = (err: unknown) => {
+  const code = (err as NodeJS.ErrnoException | null)?.code
+  return typeof code === 'string' ? code : err instanceof Error ? err.message : String(err)
+}
 
 interface Owner { sessionId: string; entry: TempLedgerEntry }
 interface Judged { verdict: Verdict; facts: FolderFacts }

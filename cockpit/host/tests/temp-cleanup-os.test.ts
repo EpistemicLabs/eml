@@ -83,7 +83,9 @@ describe.runIf(process.platform === 'linux')('Platform.tempCleanup on Linux', ()
     writeFileSync(join(item, 'locked', 'x'), 'x')
     chmodSync(join(item, 'locked'), 0o500)
     try {
-      await expect(cleanup.remove(item)).rejects.toThrow()
+      const failed = await cleanup.remove(item).then(() => null, (err: Error) => err)
+      expect(failed?.message).toBe('rm exited with 1')
+      expect(failed?.message).not.toContain(item)
       expect(existsSync(join(item, 'locked', 'x'))).toBe(true)
     } finally {
       chmodSync(join(item, 'locked'), 0o700)

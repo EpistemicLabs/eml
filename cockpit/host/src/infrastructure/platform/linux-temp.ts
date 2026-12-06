@@ -68,9 +68,10 @@ function rmRemove(rm: string) {
       reject(new Error('remove needs an absolute path'))
       return
     }
-    execFile(rm, ['-rf', '--one-file-system', '--', dir], { timeout: 10 * 60_000 }, (err, _stdout, stderr) => {
-      if (err) reject(new Error(`rm failed: ${String(stderr).trim().split('\n')[0] || err.message}`))
-      else resolve()
+    // What rm says names the files it could not remove: only how it ended is passed on.
+    execFile(rm, ['-rf', '--one-file-system', '--', dir], { timeout: 10 * 60_000 }, (err) => {
+      if (!err) resolve()
+      else reject(new Error(typeof err.code === 'number' ? `rm exited with ${err.code}` : `rm ended with ${err.signal ?? 'an error'}`))
     })
   })
 }
