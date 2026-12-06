@@ -194,7 +194,8 @@ export function memberHandles(set: MemberSet, keyFor: (epoch: number) => Uint8Ar
     if (key) {
       try {
         text = unpadHandle(openBox(h.box.ct, h.box.nonce, canonicalJson({ brain: set.brain, op_id: h.op_id, member: h.member }), key, 'the handle does not open'))
-      } catch {
+      } catch (err) {
+        if (!(err instanceof ProtocolError)) throw err
         text = null
       }
     }
