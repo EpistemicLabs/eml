@@ -463,7 +463,7 @@ export interface QwenChatHost {
 }
 
 /** The CLI's arguments for a session in the chat. */
-export function cliArgs(request: Pick<SessionRuntimeStart, 'sessionId' | 'resume' | 'conversationId' | 'model'> & { launch?: Pick<SessionRuntimeStart['launch'], 'args'> }, mode: PermissionMode, sandbox: string[]): string[] {
+export function cliArgs(request: Pick<SessionRuntimeStart, 'sessionId' | 'resume' | 'conversationId' | 'model'> & Partial<Pick<SessionRuntimeStart, 'attachmentsDir'>> & { launch?: Pick<SessionRuntimeStart['launch'], 'args'> }, mode: PermissionMode, sandbox: string[]): string[] {
   return [
     qwenRuntime.bin,
     '--input-format', 'stream-json', '--output-format', 'stream-json', '--channel=SDK',
@@ -472,6 +472,9 @@ export function cliArgs(request: Pick<SessionRuntimeStart, 'sessionId' | 'resume
     ...serverArgsOf(request.launch?.args ?? []),
     '--approval-mode', mode,
     ...sandbox,
+    // The attached files: a folder of its workspace, where its read tools read without asking. After the sandbox's
+    // folders, which take the sandbox's few writable slots first.
+    ...(request.attachmentsDir ? ['--include-directories', request.attachmentsDir] : []),
     ...(request.model ? ['--model', request.model] : []),
     ...(request.resume ? ['--resume', request.conversationId ?? request.sessionId] : ['--session-id', request.sessionId]),
   ]
