@@ -368,7 +368,7 @@ export function writeRuntimeFiles(
   const record = runtime.record
   if (!configDir || record === null || !fs.existsSync(configDir)) return
   try {
-    // Its sessions loaded no outside server before the on lists: the allowlist holds while its space is carried over.
+    // An own runtime's sessions load only what its space switched on: the allowlist holds while the space waits for its carry.
     const { pendingOff: _pending, ...servers } = plugins ?? { mcpServers: record.version === 1 ? allowedMcpServers(record.mcpServers, readAgentMcpDefinitions(runtime.id)) : {}, outsideOn: [] }
     const missing = syncAgentSkills(record.skills, configDir)
     if (missing.length > 0) throw new Error(`the listed skills ${missing.join(', ')} are not in its folder (run eml-cockpit agent sync-skills)`)
