@@ -63,6 +63,17 @@ describe('the whatsapp tools', () => {
     expect(received).toEqual([{ path: '/api/v1/chats/send', token: 'spawn-token', body: { to: '+4917000000', text: 'Hello', fromSession: 's-1' } }])
   })
 
+  it('pass a send id on only when the agent retries with one, and say when to', async () => {
+    const client = await connect()
+    await client.callTool({ name: 'whatsapp_send_message', arguments: { to: '+4917000000', text: 'Hello', send_id: 'id-1' } })
+    expect(received[0]?.body).toEqual({ to: '+4917000000', text: 'Hello', send_id: 'id-1', fromSession: 's-1' })
+    const { tools } = await client.listTools()
+    const send = tools.find((tool) => tool.name === 'whatsapp_send_message')
+    expect(send?.description).toMatch(/send_id/)
+    expect(JSON.stringify(send?.inputSchema)).toMatch(/only when you retry/)
+    expect(JSON.stringify(send?.inputSchema)).toMatch(/A new message never carries one/)
+  })
+
   it('pass a refusal on as an error with the cockpit\'s reason', async () => {
     answer = { status: 200, body: { text: 'That number is not on WhatsApp.', isError: true } }
     const result = await (await connect()).callTool({ name: 'whatsapp_link_chat', arguments: { chat: '+4930' } })

@@ -12,6 +12,10 @@ export interface ChatToolsDeps {
 }
 
 const OFF = 'The cockpit cannot reach WhatsApp now (the channel bridge does not answer); try again in a minute.'
+const SEND_OFF = 'The cockpit got no answer from WhatsApp, so it is not known whether the message went out: try again in a minute with the send id below, and it is sent at most once.'
+
+/** Results of a send that are unclear or may be retried: the agent retries that send with its id, never a new one. */
+const UNCLEAR: ReadonlySet<string> = new Set(['in_progress', 'outcome_unknown', 'unreachable'])
 
 /** What a refusal of the bridge means to the agent, and what it can do about it. */
 const REASONS: Readonly<Record<string, string>> = {
@@ -22,9 +26,9 @@ const REASONS: Readonly<Record<string, string>> = {
   invalid_chat: 'That is no phone number or chat id: give a number in international form, e.g. +4917012345678.',
   not_connected: 'WhatsApp is not connected right now; try again in a minute.',
   logged_out: 'The WhatsApp link was ended from the phone. Your user links it again in Settings › Plugins › WhatsApp.',
-  unreachable: 'WhatsApp could not be reached, and nothing went out; try again in a minute.',
-  outcome_unknown: 'WhatsApp failed while taking the message, so it may have arrived. Look with whatsapp_read_chat before you send it again: sent again, it could arrive twice.',
-  in_progress: 'This message is being sent right now by an earlier call; look with whatsapp_read_chat in a moment.',
+  unreachable: 'WhatsApp could not be reached, and nothing went out; retry in a minute with the send id below.',
+  outcome_unknown: 'WhatsApp failed while taking the message, so it may have arrived. Check with whatsapp_read_chat: if the message is not there, send it again without send_id; if it is, it arrived.',
+  in_progress: 'This message is being sent right now by an earlier call; look with whatsapp_read_chat in a moment, or retry with the send id below.',
   not_allowed: 'That chat belongs to a task of another space; it cannot be read from here.',
   chat_needed: 'This task holds more than one chat, or none: name the chat (a number or a chat id).',
 }
@@ -43,7 +47,11 @@ export class ChatTools {
     const caller = this.caller(sessionId)
     if ('isError' in caller) return caller
     const answer = await this.deps.bridge.send({ space: caller.space, taskId: caller.taskId, sessionId, ...input })
-    if (answer.kind !== 'sent') return refusal(answer)
+    if (answer.kind === 'off') return { isError: true, text: `${SEND_OFF}\nsend_id: ${input.idempotencyKey}` }
+    if (answer.kind !== 'sent') {
+      const told = refusal(answer)
+      return UNCLEAR.has(answer.reason) ? { ...told, text: `${told.text}\nsend_id: ${input.idempotencyKey}` } : told
+    }
     const linked = caller.taskId
       ? 'The chat is linked to this task: the contact\'s replies wake this task, and you read them with whatsapp_read_chat.'
       : 'This session works on no task, so the chat is linked to none: replies wait in the Inbox for your user.'

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { ChatTools, type ChatToolsDeps } from '../src/application/chat-tools.js'
-import { handleChatsApi, sendKey } from '../src/chats-api.js'
+import { handleChatsApi } from '../src/chats-api.js'
 
 const CHAT = '491701234567@s.whatsapp.net'
 const calls: string[] = []
@@ -64,9 +64,19 @@ describe('the WhatsApp tools of a session', () => {
     const answer = await tools.send('s-task', { to: '+4917', text: 'Hi', idempotencyKey: 'k' })
     expect(answer.isError).toBe(true)
     expect(answer.text).toContain('whatsapp_read_chat')
-    expect(answer.text).toMatch(/before you send it again/)
+    expect(answer.text).toMatch(/not there, send it again without send_id/)
     const busy = new ChatTools({ ...deps(), bridge: { ...deps().bridge, send: async () => ({ kind: 'failed', reason: 'in_progress', retryable: true }) } })
     expect((await busy.send('s-task', { to: '+4917', text: 'Hi', idempotencyKey: 'k' })).text).toMatch(/being sent/)
+  })
+
+  it('gives the send id with every result that is unclear or may be retried, and with no other', async () => {
+    const answerWith = async (result: Awaited<ReturnType<ChatToolsDeps['bridge']['send']>>) =>
+      (await new ChatTools({ ...deps(), bridge: { ...deps().bridge, send: async () => result } }).send('s-task', { to: '+4917', text: 'Hi', idempotencyKey: 'id-7' })).text
+    for (const unclear of [{ kind: 'off' as const }, { kind: 'failed' as const, reason: 'in_progress', retryable: true }, { kind: 'failed' as const, reason: 'outcome_unknown', retryable: false }, { kind: 'failed' as const, reason: 'unreachable', retryable: true }]) {
+      expect(await answerWith(unclear)).toContain('send_id: id-7')
+    }
+    expect(await answerWith({ kind: 'failed', reason: 'not_on_channel', retryable: false })).not.toContain('send_id')
+    expect(await answerWith({ kind: 'sent', accountId: 'wa', chatId: 'c', address: '+4917', ts: '1' })).not.toContain('send_id')
   })
 
   it('refuses a session it does not know, or one of a shared space, before asking the bridge', async () => {
@@ -108,7 +118,7 @@ describe('the WhatsApp tool routes', () => {
     const json = (res: http.ServerResponse, status: number, payload: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(payload)) }
     const readJson = (req: http.IncomingMessage) => new Promise<Record<string, unknown>>((resolve) => { let body = ''; req.on('data', (c) => { body += c }); req.on('end', () => resolve(body ? JSON.parse(body) : {})) })
     server = http.createServer((req, res) => {
-      void handleChatsApi(req, res, { tools: new ChatTools(deps()), spawnToken: 'spawn', now: () => Date.parse('2026-12-06T10:00:00Z') }, new URL(req.url ?? '/', 'http://x').pathname, req.method ?? 'GET', json, readJson).then((handled) => { if (!handled) json(res, 404, {}) })
+      void handleChatsApi(req, res, { tools: new ChatTools(deps()), spawnToken: 'spawn', newSendId: () => 'id-fixed' }, new URL(req.url ?? '/', 'http://x').pathname, req.method ?? 'GET', json, readJson).then((handled) => { if (!handled) json(res, 404, {}) })
     })
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -122,21 +132,6 @@ describe('the WhatsApp tool routes', () => {
   it('need the spawn token', async () => {
     for (const tool of ['send', 'read', 'contacts', 'link']) expect((await post(`/api/v1/chats/${tool}`, { fromSession: 's-task' }, 'wrong')).status).toBe(403)
     expect(calls).toEqual([])
-  })
-
-  it('give the same send, retried by the agent, the same key, and another send another one', async () => {
-    const keys = async (body: Record<string, unknown>) => {
-      calls.length = 0
-      await post('/api/v1/chats/send', body)
-      return calls[0]?.split(' ')[4]
-    }
-    const one = await keys({ fromSession: 's-task', to: '+491701234567', text: 'Hi' })
-    expect(one).toMatch(/^[0-9a-f]{32,}$/)
-    expect(await keys({ fromSession: 's-task', to: ' +491701234567 ', text: 'Hi' })).toBe(one)
-    expect(await keys({ fromSession: 's-task', to: '+491701234567', text: 'Hi again' })).not.toBe(one)
-    expect(await keys({ fromSession: 's-free', to: '+491701234567', text: 'Hi' })).not.toBe(one)
-    expect(sendKey('s-task', '+491701234567', 'Hi', Date.parse('2026-12-06T10:00:00Z'))).toBe(sendKey('s-task', '+491701234567', 'Hi', Date.parse('2026-12-06T10:09:00Z')))
-    expect(sendKey('s-task', '+491701234567', 'Hi', Date.parse('2026-12-06T10:00:00Z'))).not.toBe(sendKey('s-task', '+491701234567', 'Hi', Date.parse('2026-12-06T10:11:00Z')))
   })
 
   it('answer with the tool\'s text, and refuse a body that does not fit', async () => {
@@ -153,5 +148,60 @@ describe('the routes a session reaches without the page', () => {
     for (const tool of ['send', 'read', 'contacts', 'link']) expect(isTokenEndpoint(`/api/v1/chats/${tool}`)).toBe(true)
     expect(isTokenEndpoint('/api/v1/chats/unlinked')).toBe(false)
     expect(isTokenEndpoint('/api/v1/contacts/x/start')).toBe(false)
+  })
+})
+
+describe('a send through the tool route, against a bridge that sends once per key', () => {
+  let server: http.Server
+  let base: string
+  let sentKeys: string[]
+  let timeOutOnce: boolean
+  let ids: number
+  beforeEach(async () => {
+    sentKeys = []
+    timeOutOnce = false
+    ids = 0
+    const json = (res: http.ServerResponse, status: number, payload: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(payload)) }
+    const readJson = (req: http.IncomingMessage) => new Promise<Record<string, unknown>>((resolve) => { let body = ''; req.on('data', (c) => { body += c }); req.on('end', () => resolve(body ? JSON.parse(body) : {})) })
+    const tools = new ChatTools({
+      ...deps(),
+      bridge: {
+        ...deps().bridge,
+        send: async (request) => {
+          if (!sentKeys.includes(request.idempotencyKey)) sentKeys.push(request.idempotencyKey)
+          if (timeOutOnce) { timeOutOnce = false; return { kind: 'off' } }
+          return { kind: 'sent', accountId: 'wa-1', chatId: CHAT, address: '+491701234567', ts: '1' }
+        },
+      },
+    })
+    server = http.createServer((req, res) => {
+      void handleChatsApi(req, res, { tools, spawnToken: 'spawn', newSendId: () => `id-${++ids}` }, new URL(req.url ?? '/', 'http://x').pathname, req.method ?? 'GET', json, readJson)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  })
+  afterEach(() => { server.close() })
+  const send = async (body: Record<string, unknown>) => (await (await fetch(`${base}/api/v1/chats/send`, { method: 'POST', headers: { 'x-cockpit-token': 'spawn' }, body: JSON.stringify({ fromSession: 's-task', to: '+491701234567', ...body }) })).json()) as { text: string; isError: boolean }
+
+  it('sends a second identical message as a message of its own', async () => {
+    await send({ text: 'Thanks!' })
+    await send({ text: 'Thanks!' })
+    expect(sentKeys).toEqual(['id-1', 'id-2'])
+  })
+
+  it('sends once when the same send id comes twice, kept as it was given', async () => {
+    await send({ text: 'Hi', send_id: ' given ' })
+    await send({ text: 'Hi', send_id: ' given ' })
+    expect(sentKeys).toEqual([' given '])
+  })
+
+  it('a timeout, then the retry with the send id the answer named: no second send', async () => {
+    timeOutOnce = true
+    const first = await send({ text: 'Hi' })
+    expect(first.isError).toBe(true)
+    const sendId = /send_id: (\S+)/.exec(first.text)?.[1]
+    expect(sendId).toBe('id-1')
+    expect(await send({ text: 'Hi', send_id: sendId })).toMatchObject({ isError: false })
+    expect(sentKeys).toEqual(['id-1'])
   })
 })
