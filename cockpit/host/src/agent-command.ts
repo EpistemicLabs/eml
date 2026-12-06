@@ -4,7 +4,7 @@ import * as net from 'node:net'
 import * as path from 'node:path'
 import { readCockpitConfig, updateCockpitConfig, type CockpitConfig } from './config.js'
 import { homeHuman, provisionAgent, type Core as ProvisionCore } from './provision.js'
-import { AGENT_ID, BRAIN_MCP_SERVER, allowedMcpServers, type AgentRuntime } from './domain/agent-runtime.js'
+import { AGENT_ID, BRAIN_MCP_SERVER, allowedMcpServers, type AgentRecord, type AgentRecordV1 } from './domain/agent-runtime.js'
 import { agentDir } from './infrastructure/agent-folders.js'
 import { agentMcpFile, agentRuntimeFile, readAgentRuntime, writeAgentRuntime } from './infrastructure/agent-records.js'
 import { copyAgentSkills, agentLoginStatus } from './infrastructure/providers/claude/isolation.js'
@@ -132,10 +132,14 @@ async function createAgent(argv: string[], core: Core & ProvisionCore): Promise<
   fs.mkdirSync(tempDir, { recursive: true, mode: 0o700 })
   fs.writeFileSync(agentMcpFile(opts.agentId), JSON.stringify({ mcpServers: definitions }, null, 2) + '\n', { mode: 0o600 })
   copyAgentSkills(opts.skills, opts.skillsFrom, configDir)
-  const record: AgentRuntime = {
+  // A v1 record: its MCP allowlist has no place in a v2 record, whose tools are the space's plugins.
+  const record: AgentRecordV1 = {
+    version: 1,
     agentId: opts.agentId,
+    login: null,
     mcpServers: opts.mcp,
     skills: opts.skills,
+    chrome: false,
     tempDir,
     harnesses: { claude: { configDir } },
   }
@@ -160,14 +164,18 @@ function boundSpaces(config: CockpitConfig | null, agentId: string): string[] {
   ]
 }
 
-function statusLines(record: AgentRuntime, spaces: string[]): string[] {
+function statusLines(record: AgentRecord, spaces: string[]): string[] {
   const configDir = record.harnesses.claude?.configDir
   const lines = [
     `agent ${record.agentId}`,
     `  spaces: ${spaces.join(', ') || '(none)'}`,
-    `  MCP allowlist: ${record.mcpServers.join(', ') || '(only the brain)'}`,
-    `  MCP file: ${fs.existsSync(agentMcpFile(record.agentId)) ? 'present' : 'MISSING'}`,
-    `  skill list: ${record.skills.join(', ') || '(only the managed ones)'}`,
+    ...(record.version === 1
+      ? [
+          `  MCP allowlist: ${record.mcpServers.join(', ') || '(only the brain)'}`,
+          `  MCP file: ${fs.existsSync(agentMcpFile(record.agentId)) ? 'present' : 'MISSING'}`,
+        ]
+      : [`  login: ${record.login}`, '  MCP: the plugins on in each of its spaces']),
+    `  skill list: ${record.skills === 'all' ? 'all' : record.skills.join(', ') || '(only the managed ones)'}`,
   ]
   if (!configDir) return [...lines, '  config folder: none for Claude Code']
   lines.push(`  config folder: ${configDir}${fs.existsSync(configDir) ? '' : ' (MISSING)'}`)
@@ -202,14 +210,16 @@ function syncSkills(argv: string[]): void {
   const agentId = argv[0]
   if (!agentId) throw new Error('agent sync-skills <id> [--skills-from <folder>]')
   const record = readAgentRuntime(agentId)
+  if (record.skills === 'all') throw new Error(`agent sync-skills: ${agentId} takes every skill; it has no list to copy`)
+  const skills = record.skills
   const configDir = record.harnesses.claude?.configDir
   if (!configDir || !fs.existsSync(configDir)) throw new Error(`agent sync-skills: the config folder of ${agentId} is missing`)
   const from = flag(argv, 'skills-from') ?? path.join(CONFIG_DIR, 'skills')
-  for (const skill of record.skills) {
+  for (const skill of skills) {
     if (!fs.existsSync(path.join(from, skill, 'SKILL.md'))) throw new Error(`agent sync-skills: no skill "${skill}" in ${from}`)
   }
-  copyAgentSkills(record.skills, from, configDir)
-  say(`agent ${agentId}: ${record.skills.length} skills copied. The next cockpit start removes what is not on the list.`)
+  copyAgentSkills(skills, from, configDir)
+  say(`agent ${agentId}: ${skills.length} skills copied. The next cockpit start removes what is not on the list.`)
 }
 
 /** Whether a host answers on this cockpit's port: its running brain clients hold the token in memory. */

@@ -44,6 +44,9 @@ describe('agent create', () => {
     expect(config?.spaces?.map((s) => [s.name, s.agent])).toEqual([['Life', 'kira'], ['Work', 'juno']])
     const record = JSON.parse(readFileSync(join(home, 'agents', 'kira', 'agent.json'), 'utf8'))
     expect(record).not.toHaveProperty('brainId')
+    // A v1 record, as before versions: its MCP allowlist has no place in a v2 record.
+    const kira = join(home, 'agents', 'kira')
+    expect(record).toEqual({ agentId: 'kira', mcpServers: [], skills: [], tempDir: join(kira, 'tmp'), harnesses: { claude: { configDir: join(kira, 'claude-config') } } })
   })
 
   it('an id the home has keeps its one brain and gains the runtime, with no rebind line', async () => {
@@ -60,6 +63,18 @@ describe('agent create', () => {
     const text = await said(() => run(['agent', 'status', 'juno']))()
     expect(text).toContain('  spaces: Main, Work')
     expect(text).not.toContain('  brain:')
+  })
+
+  it('status and sync-skills of a v2 record: its login, its tools from the plugins, skills "all" with no list to copy', async () => {
+    const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
+    const { writeAgentRuntime } = await import('../src/infrastructure/agent-records.js')
+    writeAgentRuntime(newAgentRecord({ agentId: 'nova', login: 'work', folder: join(home, 'agents', 'nova'), skills: 'all' }))
+    const text = await said(() => run(['agent', 'status', 'nova']))()
+    expect(text).toContain('  login: work\n')
+    expect(text).toContain('  MCP: the plugins on in each of its spaces\n')
+    expect(text).toContain('  skill list: all\n')
+    expect(text).not.toContain('MCP file')
+    await expect(run(['agent', 'sync-skills', 'nova'])).rejects.toThrow('agent sync-skills: nova takes every skill; it has no list to copy')
   })
 
   it('refuses an id whose folder exists, and leaves the config alone', async () => {

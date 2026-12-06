@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { parseAgentMcpDefinitions, parseAgentRecord, type AgentRuntime } from '../domain/agent-runtime.js'
+import { agentRecordFile, parseAgentMcpDefinitions, parseAgentRecord, type AgentRecord } from '../domain/agent-runtime.js'
 import { agentDir, makeAgentDir } from './agent-folders.js'
 
 /**
@@ -11,8 +11,8 @@ import { agentDir, makeAgentDir } from './agent-folders.js'
 export const agentRuntimeFile = (agentId: string) => path.join(agentDir(agentId), 'agent.json')
 export const agentMcpFile = (agentId: string) => path.join(agentDir(agentId), 'mcp-servers.json')
 
-/** The record of an agent; throws with what is wrong (the pane shows it). */
-export function readAgentRuntime(agentId: string): AgentRuntime {
+/** The record of an agent, of either version; throws with what is wrong (the pane shows it). */
+export function readAgentRuntime(agentId: string): AgentRecord {
   const file = agentRuntimeFile(agentId)
   let raw: unknown
   try {
@@ -25,9 +25,10 @@ export function readAgentRuntime(agentId: string): AgentRuntime {
   return parsed.record
 }
 
-export function writeAgentRuntime(record: AgentRuntime): void {
+/** Write the record in its own version's shape (domain agentRecordFile), owner-only. */
+export function writeAgentRuntime(record: AgentRecord): void {
   makeAgentDir(record.agentId)
-  fs.writeFileSync(agentRuntimeFile(record.agentId), JSON.stringify(record, null, 2) + '\n', { mode: 0o600 })
+  fs.writeFileSync(agentRuntimeFile(record.agentId), JSON.stringify(agentRecordFile(record), null, 2) + '\n', { mode: 0o600 })
 }
 
 /** The definitions of an agent's MCP file, by name; throws when the file is missing or broken. Values are never part of a message. */

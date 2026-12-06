@@ -16,7 +16,7 @@ import type { AgentProvider, SessionRef, TurnState } from './domain/agent-provid
 import { ledgerShowsWork, type SessionLedger } from './session-ledger.js'
 import { brainIdFromProjectId } from './project-registry.js'
 import { sessionAddress } from './session-address.js'
-import { launchProblem, resumeRefusal, sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
+import { launchProblem, ownRuntimeOf, resumeRefusal, sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
 import { greetingFor } from './session-greeting.js'
 import type { ProjectEntry } from './project-registry.js'
 import type { SpawnRequest } from './spawn-queue.js'
@@ -471,7 +471,7 @@ export class PtyBridge {
   // ── Spawn ────────────────────────────────────────────────────────────
   /** What a provider needs to find this session's conversation: the ledger's ids and its space's runtime. */
   sessionRef(sessionId: string, projectPath: string | null): SessionRef {
-    return this.ledger.ref(sessionId, projectPath, this.ctx.spaces.resolve(this.ledger.get(sessionId)?.spaceId).runtime)
+    return this.ledger.ref(sessionId, projectPath, ownRuntimeOf(this.ctx.spaces.resolve(this.ledger.get(sessionId)?.spaceId)))
   }
 
   /** Whether the session's provider has a stored conversation for it — only after the first turn. */

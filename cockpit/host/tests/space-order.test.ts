@@ -5,17 +5,17 @@ import type { Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openAccountGate } from './helpers/account-gate.js'
+import { withRuntime } from './helpers/space-runtime.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-space-order-test-'))
 process.env.EML_COCKPIT_HOME = home
 
-const fakeSpace = (id: string, main = false) => ({
+const fakeSpace = (id: string, main = false) => withRuntime({
   id,
   name: id,
   main,
   agent: null,
-  runtime: null,
   login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } },
   loginProblem: null,
   ledgerKey: main ? null : id,

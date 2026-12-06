@@ -1,15 +1,21 @@
 import * as path from 'node:path'
-import type { ProviderId } from './agent-provider.js'
+import { PROVIDER_IDS, type ProviderId } from './agent-provider.js'
+import { isLoginId } from './login.js'
 
 /**
- * An agent's own runtime: its config folder per agent CLI, its login (kept in
- * that folder by the CLI itself), its MCP allowlist and its skill list. `agent`
- * always means the agent (identity, agent brain, agents.ts); this is where its
- * sessions run. An agent without one runs on the home's runtime as always.
+ * An agent's own runtime: its config folder per agent CLI, the login it signs
+ * in with, its skills and its own temp folder. `agent` always means the agent
+ * (identity, agent brain, agents.ts); this is where its sessions run. An agent
+ * without one runs on its space's login as always (agent-runtime.ts, kind 'home').
  *
  *   <home>/agents/<agent id>/agent.json        the record, free of any one agent CLI's format
- *   <home>/agents/<agent id>/mcp-servers.json  definitions of the allowed MCP servers (chmod 600)
- *   <folder the record names>                  generated files and the CLI's own login
+ *   <home>/agents/<agent id>/mcp-servers.json  a v1 record's definitions of its allowed MCP servers (chmod 600)
+ *   <folder the record names>                  generated files and the CLI's own state
+ *
+ * Two versions are read. A v1 record (no version) names its MCP allowlist and no
+ * login: the CLIs keep its sign-in in its own folders. A v2 record names the
+ * login profile it runs on; its tools are the allowlist of each space in the
+ * plugin store, not part of the record. Only v2 is made new (newAgentRecord).
  *
  * The config folder's path is stored in the record and never derived, so moving
  * it is a one-line change. That an agent has a runtime is the `runtime` of its
@@ -26,20 +32,40 @@ import type { ProviderId } from './agent-provider.js'
  * infrastructure/agent-records.ts; a space's runtime is agent-runtime.ts.
  */
 
-/** agent.json. */
-export interface AgentRuntime {
+/** What a record of either version holds. */
+interface AgentRecordBase {
   agentId: string
-  /** The MCP servers its sessions get next to the brain. */
+  /** Its own temp folder. */
+  tempDir: string
+  /** What each agent CLI this agent runs with keeps per agent; a CLI not named here cannot run this agent. */
+  harnesses: Partial<Record<ProviderId, { configDir: string }>>
+  /** Browser control (Claude in Chrome). It reaches every site the browser is signed in to. */
+  chrome: boolean
+}
+
+/**
+ * agent.json from before version 2 (it names no version), as read: its config folders hold its own sign-in, so it
+ * names no login; chrome is on only when the file sets it.
+ */
+export interface AgentRecordV1 extends AgentRecordBase {
+  version: 1
+  login: null
+  /** The MCP servers its sessions get next to the brain; the boot import (plugins/mcp-import.ts) makes them plugins. */
   mcpServers: string[]
   /** The skills its sessions get next to the cockpit's managed ones. */
   skills: string[]
-  /** Its own temp folder. */
-  tempDir: string
-  /** What each agent CLI this agent runs with keeps per agent. */
-  harnesses: Partial<Record<ProviderId, { configDir: string }>>
-  /** Browser control (Claude in Chrome): off unless set. It reaches every site the browser is signed in to. */
-  chrome?: boolean
 }
+
+/** agent.json version 2: the login it signs in with, and its skills. Its tools are the space's plugins, not listed here. */
+export interface AgentRecordV2 extends AgentRecordBase {
+  version: 2
+  /** The login profile (domain/login.ts) whose subscription it runs on. */
+  login: string
+  /** Every skill, or these next to the cockpit's managed ones. */
+  skills: 'all' | string[]
+}
+
+export type AgentRecord = AgentRecordV1 | AgentRecordV2
 
 /** Also the agent's name in the brain (scope agent.<id>). */
 export const AGENT_ID = /^[a-z0-9][a-z0-9-]{0,62}$/
@@ -47,21 +73,60 @@ export const AGENT_ID = /^[a-z0-9][a-z0-9-]{0,62}$/
 export const BRAIN_MCP_SERVER = 'eml_brain'
 
 const isStringList = (value: unknown): value is string[] => Array.isArray(value) && value.every((v) => typeof v === 'string' && v.length > 0)
+const isSkills = (value: unknown): value is 'all' | string[] => value === 'all' || isStringList(value)
 
 /** The record of an agent out of its parsed agent.json (`file` names it in the problem), or what is wrong with it. */
-export function parseAgentRecord(raw: unknown, agentId: string, file: string): { record: AgentRuntime } | { problem: string } {
-  const parsed = raw as Partial<AgentRuntime>
+export function parseAgentRecord(raw: unknown, agentId: string, file: string): { record: AgentRecord } | { problem: string } {
+  const parsed = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  if (parsed.version !== undefined && parsed.version !== 2) return { problem: `${file}: unknown version ${JSON.stringify(parsed.version)}` }
   if (parsed.agentId !== agentId) return { problem: `${file} names another agent` }
-  if (!isStringList(parsed.mcpServers)) return { problem: `${file}: mcpServers must be a list of names` }
-  if (!isStringList(parsed.skills)) return { problem: `${file}: skills must be a list of names` }
+  const v2 = parsed.version === 2
+  if (!v2 && !isStringList(parsed.mcpServers)) return { problem: `${file}: mcpServers must be a list of names` }
+  if (v2 && !isLoginId(parsed.login)) return { problem: `${file}: login must be a login's id` }
+  if (v2 ? !isSkills(parsed.skills) : !isStringList(parsed.skills)) return { problem: v2 ? `${file}: skills must be "all" or a list of names` : `${file}: skills must be a list of names` }
   if (typeof parsed.tempDir !== 'string' || !path.isAbsolute(parsed.tempDir)) return { problem: `${file}: tempDir must be an absolute path` }
   const harnesses = parsed.harnesses
   if (!harnesses || typeof harnesses !== 'object') return { problem: `${file} names no config folder` }
-  if (parsed.chrome !== undefined && typeof parsed.chrome !== 'boolean') return { problem: `${file}: chrome must be true or false` }
-  for (const harness of Object.values(harnesses)) {
+  if ((v2 || parsed.chrome !== undefined) && typeof parsed.chrome !== 'boolean') return { problem: `${file}: chrome must be true or false` }
+  for (const harness of Object.values(harnesses) as Array<{ configDir?: unknown } | undefined>) {
     if (typeof harness?.configDir !== 'string' || !path.isAbsolute(harness.configDir)) return { problem: `${file}: configDir must be an absolute path` }
   }
-  return { record: parsed as AgentRuntime }
+  const named = harnesses as Partial<Record<string, { configDir: string }>>
+  const base = {
+    agentId,
+    tempDir: parsed.tempDir,
+    harnesses: Object.fromEntries(PROVIDER_IDS.flatMap((id) => { const h = named[id]; return h ? [[id, { configDir: h.configDir }]] : [] })),
+    chrome: parsed.chrome === true,
+  }
+  return v2
+    ? { record: { version: 2, ...base, login: parsed.login as string, skills: parsed.skills as AgentRecordV2['skills'] } }
+    : { record: { version: 1, ...base, login: null, mcpServers: parsed.mcpServers as string[], skills: parsed.skills as string[] } }
+}
+
+/** agent.json as it is written: a v2 record as it is, a v1 record in the shape it had before versions. */
+export function agentRecordFile(record: AgentRecord): Record<string, unknown> {
+  if (record.version === 2) return { version: 2, agentId: record.agentId, login: record.login, skills: record.skills, chrome: record.chrome, tempDir: record.tempDir, harnesses: record.harnesses }
+  return { agentId: record.agentId, mcpServers: record.mcpServers, skills: record.skills, tempDir: record.tempDir, harnesses: record.harnesses, ...(record.chrome ? { chrome: true } : {}) }
+}
+
+/**
+ * A v2 record for a new agent whose own folder is `folder`: a config folder per agent CLI and a temp folder in it.
+ * Chrome is on for a new agent unless it is asked off. Throws with what is wrong.
+ */
+export function newAgentRecord(input: { agentId: string; login: string; folder: string; skills: 'all' | string[]; chrome?: boolean }): AgentRecordV2 {
+  if (!AGENT_ID.test(input.agentId)) throw new Error(`agent id "${input.agentId}" is not valid`)
+  if (!isLoginId(input.login)) throw new Error(`login "${input.login}" is not a login's id`)
+  if (!path.isAbsolute(input.folder)) throw new Error('the agent\'s folder must be an absolute path')
+  if (!isSkills(input.skills)) throw new Error('skills must be "all" or a list of names')
+  return {
+    version: 2,
+    agentId: input.agentId,
+    login: input.login,
+    skills: input.skills,
+    chrome: input.chrome ?? true,
+    tempDir: path.join(input.folder, 'tmp'),
+    harnesses: Object.fromEntries(PROVIDER_IDS.map((id) => [id, { configDir: path.join(input.folder, `${id}-config`) }])),
+  }
 }
 
 /** The definitions out of an agent's parsed MCP file (`file` names it in the problem), by name. Values are never part of a message. */

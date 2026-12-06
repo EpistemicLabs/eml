@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { WebSocket } from 'ws'
+import { withRuntime } from './helpers/space-runtime.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-pty-session-temp-test-'))
@@ -44,12 +45,12 @@ const start = (opts: { launchEnv: Record<string, string>; sessionTemp?: SpawnCon
     trustProject: () => {},
     launch: () => ({ bin: process.execPath, args: ['-e', PRINT_ENV], env: opts.launchEnv }),
   }
-  const space = {
-    id: 'main', ledgerKey: null, runtime: null, login, loginProblem: null,
+  const space = withRuntime({
+    id: 'main', ledgerKey: null, login, loginProblem: null,
     files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' },
     registry: { get: () => ({ projectId: 'p1', path: home }) },
     projects: { cached: () => [] },
-  }
+  })
   const ledger = {
     has: () => false,
     get: () => undefined,

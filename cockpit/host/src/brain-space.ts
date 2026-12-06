@@ -5,7 +5,7 @@ import { BrainProjectsClient } from './brain-projects.js'
 import { NotesWatcher } from './notes-api.js'
 import { ProjectRegistry, MAIN_REGISTRY_FILE } from './project-registry.js'
 import { removeSpaceFiles, runtimeMcpConfigPath, writeRuntimeFiles, writeSpaceFiles, type SpaceFiles } from './infrastructure/providers/claude/isolation.js'
-import { openSpaceRuntime, type SpaceRuntime } from './agent-runtime.js'
+import { homeSpaceRuntime, openSpaceRuntime, type OwnSpaceRuntime, type SpaceRuntime } from './agent-runtime.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
 import type { ProviderId, SessionSpace } from './domain/agent-provider.js'
 import { HOME_LOGIN_ID, resolveSpaceLogin, resumeProblem, type SessionLogin } from './domain/login.js'
@@ -47,8 +47,8 @@ export interface BrainSpace {
   shared: boolean | null
   /** What tells it apart in this cockpit. */
   color: SpaceColor
-  /** The runtime of the bound agent (agent-runtime.ts); null = the home's. */
-  runtime: SpaceRuntime | null
+  /** The runtime its sessions run in (agent-runtime.ts): the bound agent's own ('own'), else its login's ('home'). */
+  runtime: SpaceRuntime
   /** The login its sessions run on (domain/login.ts); a runtime of its own wins over it. */
   login: SessionLogin
   /** Why its sessions can't start on its login (the one it names is gone); null when they can. */
@@ -84,9 +84,18 @@ export interface UpgradeState {
   needs?: 'handle'
 }
 
-/** The space as a session gets it. Both ways of running a session start from this, so a runtime cannot be left behind on one. */
+/** The bound agent's own runtime, or null when the space runs on its login's ('home'). */
+export function ownRuntimeOf(space: Pick<BrainSpace, 'runtime'>): OwnSpaceRuntime | null {
+  return space.runtime.kind === 'own' ? space.runtime : null
+}
+
+/**
+ * The space as a session gets it. Both ways of running a session start from this, so a runtime cannot be left behind
+ * on one. Only an agent's own runtime goes with it: a space on its login's runtime runs on the login, as always.
+ */
 export function sessionSpaceOf(space: BrainSpace): SessionSpace {
-  return { id: space.id, mcpToken: space.mcpToken, login: space.login, files: space.files, ...(space.runtime ? { runtime: space.runtime } : {}) }
+  const own = ownRuntimeOf(space)
+  return { id: space.id, mcpToken: space.mcpToken, login: space.login, files: space.files, ...(own ? { runtime: own } : {}) }
 }
 
 /**
@@ -100,15 +109,15 @@ export function spaceLoginOf(named: string | undefined, logins: SessionLogin[], 
   return { login: loginById(named ?? defaultId), loginProblem: resolved.problem }
 }
 
-/** Why a session of this provider can't start in the space now: its own runtime's problem, else its login's; null when it can. */
+/** Why a session of this provider can't start in the space now: its runtime's problem (an own one's, else its login's); null when it can. */
 export function launchProblem(space: BrainSpace, provider: ProviderId): string | null {
-  return space.runtime ? space.runtime.problem(provider) : space.loginProblem ?? null
+  return space.runtime.problem(provider)
 }
 
 /** Why a session the ledger knows may not resume in the space now (it started on another login); null when it may. */
 export function resumeRefusal(space: BrainSpace, entry: { loginId?: string } | undefined): string | null {
   // A runtime of its own keeps its folders whatever login the space names.
-  if (!entry || space.runtime) return null
+  if (!entry || space.runtime.kind === 'own') return null
   return resumeProblem(entry.loginId ?? null, space.login.id)
 }
 
@@ -140,7 +149,7 @@ export function sessionAgentName(space: BrainSpace): string | null {
   return space.agent ? space.agent.charAt(0).toUpperCase() + space.agent.slice(1) : null
 }
 
-export const spaceView = (space: BrainSpace): SpaceView => ({ id: space.id, name: space.name, main: space.main, agent: space.agent, agentName: sessionAgentName(space), ownRuntime: space.runtime !== null, login: space.runtime ? null : { id: space.login.id, label: space.login.label }, upgrade: space.upgrade, shared: space.shared, color: space.color })
+export const spaceView = (space: BrainSpace): SpaceView => ({ id: space.id, name: space.name, main: space.main, agent: space.agent, agentName: sessionAgentName(space), ownRuntime: space.runtime.kind === 'own', login: space.runtime.kind === 'own' ? null : { id: space.login.id, label: space.login.label }, upgrade: space.upgrade, shared: space.shared, color: space.color })
 
 export interface OpenSpaceOptions {
   id: string
@@ -175,26 +184,26 @@ const spaceStateDir = (spaceId: string) => path.join(COCKPIT_HOME, 'spaces', spa
 export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
   const mcpToken = randomBytes(32).toString('hex')
   const host = { mcpUrl: opts.mcpUrl, hooksUrl: opts.hooksUrl, mcpToken }
-  const runtime = opts.agent && opts.ownRuntime
+  const own = opts.agent && opts.ownRuntime
     ? openSpaceRuntime(opts.agent, (configDir) => runtimeMcpConfigPath(configDir, opts.id))
     : null
   const write = (plugins: SpacePluginFiles | undefined): SpaceFiles => {
-    if (runtime) {
-      writeRuntimeFiles(runtime, opts.id, opts.turnHookConfig, host, plugins?.mcpServers)
-      const dir = path.dirname(runtimeMcpConfigPath(runtime.configDirs.claude ?? '', opts.id))
+    if (own) {
+      writeRuntimeFiles(own, opts.id, opts.turnHookConfig, host, plugins?.mcpServers)
+      const dir = path.dirname(runtimeMcpConfigPath(own.configDirs.claude ?? '', opts.id))
       return { mcpConfig: path.join(dir, 'mcp.json'), settings: path.join(dir, 'settings.json'), emlConfig: path.join(spaceEmlDir(opts.id), 'config') }
     }
     return writeSpaceFiles(opts.id, opts.turnHookConfig, host, undefined, plugins)
   }
   // A copy of the session files left from before the runtime has no reader anymore.
-  if (runtime) fs.rmSync(spaceConfigDir(opts.id), { recursive: true, force: true })
+  if (own) fs.rmSync(spaceConfigDir(opts.id), { recursive: true, force: true })
   const files = write(opts.plugins)
   // The main space keeps the pre-spaces locations (projects.json, workspaces/)
   // so an existing home carries on unchanged; other spaces live under spaces/<id>/.
   const registry = opts.main
     ? new ProjectRegistry(MAIN_REGISTRY_FILE, COCKPIT_FOLDERS_DIR)
     : new ProjectRegistry(path.join(spaceStateDir(opts.id), 'projects.json'), path.join(COCKPIT_FOLDERS_DIR, opts.id))
-  return {
+  const space: BrainSpace = {
     id: opts.id,
     name: opts.name,
     agent: opts.agent,
@@ -202,7 +211,8 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
     main: opts.main,
     shared: opts.shared ?? null,
     color: opts.color ?? DEFAULT_SPACE_COLOR,
-    runtime,
+    // An agent without a runtime of its own runs on the space's login, read from the space as it is now.
+    runtime: own ?? homeSpaceRuntime({ get login() { return space.login }, get loginProblem() { return space.loginProblem } }),
     login: opts.login?.login ?? loginById(HOME_LOGIN_ID),
     loginProblem: opts.login?.loginProblem ?? null,
     ledgerKey: opts.main ? null : opts.id,
@@ -215,6 +225,7 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
     notes: new NotesWatcher({ loopbackUrl: opts.url, brainToken: opts.token }),
     rewriteFiles: (plugins) => { write(plugins) },
   }
+  return space
 }
 
 export class BrainSpaces {
@@ -316,7 +327,7 @@ export class BrainSpaces {
     })
     this.byId.delete(space.id)
     this.order = this.order.filter((id) => id !== space.id)
-    removeSpaceFiles(space.id, space.runtime?.configDirs.claude)
+    removeSpaceFiles(space.id, ownRuntimeOf(space)?.configDirs.claude)
     fs.rmSync(spaceStateDir(space.id), { recursive: true, force: true })
   }
 
@@ -385,7 +396,7 @@ export function brainSpaceLogins(spacesNow: () => BrainSpaces): LoginSpaces {
     async list() {
       const spaces = spacesNow()
       const config = await readCockpitConfig()
-      return spaces.list().map((space) => ({ id: space.id, name: space.name, named: namedLogin(config, space), ownRuntime: space.runtime !== null }))
+      return spaces.list().map((space) => ({ id: space.id, name: space.name, named: namedLogin(config, space), ownRuntime: space.runtime.kind === 'own' }))
     },
     async assign(spaceId, login) {
       const space = spacesNow().get(spaceId)

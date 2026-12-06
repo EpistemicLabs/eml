@@ -5,6 +5,7 @@ import type { Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openAccountGate } from './helpers/account-gate.js'
+import { withRuntime } from './helpers/space-runtime.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-sessions-all-test-'))
@@ -15,12 +16,11 @@ const OTHER = 'other-brain-id'
 const PLAIN = 'plain-brain-id'
 const SECRET = 'eml_testprefix_testsecret'
 
-const fakeSpace = (id: string, name: string, fields: { main?: boolean; agentId?: string; projectPath: string }) => ({
+const fakeSpace = (id: string, name: string, fields: { main?: boolean; agentId?: string; projectPath: string }) => withRuntime({
   id,
   name,
   main: fields.main ?? false,
   agent: fields.agentId ?? null,
-  runtime: null,
   login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } },
   loginProblem: null,
   ledgerKey: fields.main ? null : id,

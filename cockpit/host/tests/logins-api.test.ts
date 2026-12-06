@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import type { SessionLogin } from '../src/domain/login.js'
 import type { LoginTarget } from '../src/domain/agent-provider.js'
 import { openAccountGate } from './helpers/account-gate.js'
+import { withRuntime } from './helpers/space-runtime.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-logins-api-test-'))
@@ -27,11 +28,11 @@ vi.mock('../src/brain-info.js', async (importOriginal) => ({
 const ORIGIN = 'http://cockpit.test'
 const homeLogin: SessionLogin = { id: 'home', label: 'My login', configDirs: { claude: '/h/claude', codex: '/h/codex', qwen: '/h/qwen' } }
 
-const fakeSpace = (id: string, opts: { main?: boolean; runtime?: unknown } = {}) => ({
+const fakeSpace = (id: string, opts: { main?: boolean; runtime?: object } = {}) => withRuntime({
   id, name: id, main: opts.main ?? false, agent: opts.main ? 'agent-1' : null, upgrade: null, shared: false, color: 'slate', token: `token-${id}`,
-  ledgerKey: opts.main ? null : id, url: 'http://127.0.0.1:1', runtime: opts.runtime ?? null, login: homeLogin, loginProblem: null,
+  ledgerKey: opts.main ? null : id, url: 'http://127.0.0.1:1', login: homeLogin, loginProblem: null,
   files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' },
-})
+}, opts.runtime)
 
 describe('the logins API', () => {
   let server: Server

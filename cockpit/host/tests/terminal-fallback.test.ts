@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { WebSocket } from 'ws'
+import { withRuntime } from './helpers/space-runtime.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-terminal-fallback-test-'))
@@ -99,12 +100,12 @@ describe('the PTY bridge and logins', () => {
       launch: (req: { sessionId: string }) => { launches.push(req.sessionId); throw new Error('no spawn in this test') },
       auth: { invalidate: () => {} },
     }
-    const space = {
-      id: 'main', ledgerKey: null, runtime: null, login: homeLogin, loginProblem: opts.loginProblem ?? null,
+    const space = withRuntime({
+      id: 'main', ledgerKey: null, login: homeLogin, loginProblem: opts.loginProblem ?? null,
       files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' },
       registry: { get: () => ({ projectId: 'p1', path: home }) },
       projects: { cached: () => [] },
-    }
+    })
     const entry = opts.loginId === undefined ? undefined : { provider: 'claude', spaceId: null, loginId: opts.loginId, runtime: 'terminal' }
     const ledger = {
       has: (id: string) => id === 'session-1' && entry !== undefined,

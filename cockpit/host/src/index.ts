@@ -50,7 +50,7 @@ import { getFreePort } from './ports.js'
 import { TurnTracker, type TurnEvent } from './turn-state.js'
 import { TimeTracker } from './time-tracking.js'
 import { brainForLocalToken } from './brain-info.js'
-import { BrainSpaces, brainSpaceLogins, openBrainSpace, sessionSpaceOf, spaceLoginOf, type BrainSpace } from './brain-space.js'
+import { BrainSpaces, brainSpaceLogins, openBrainSpace, ownRuntimeOf, sessionSpaceOf, spaceLoginOf, type BrainSpace } from './brain-space.js'
 import { createLogins } from './application/logins.js'
 import { diskLoginFolders } from './infrastructure/login-folders.js'
 import { configLoginRepository } from './login-book.js'
@@ -358,7 +358,8 @@ async function main() {
       agents: runtimeAgents.map((id) => {
         let allowed: string[] = []
         let definitions: Record<string, unknown> | null = null
-        try { allowed = readAgentRuntime(id).mcpServers } catch { /* the runtime reports its own problem */ }
+        // A v2 record lists none: its tools are the space's plugins already.
+        try { const record = readAgentRuntime(id); allowed = record.version === 1 ? record.mcpServers : [] } catch { /* the runtime reports its own problem */ }
         try { definitions = readAgentMcpDefinitions(id) } catch { /* likewise */ }
         return { id, allowed, definitions }
       }),
@@ -407,15 +408,16 @@ async function main() {
       url: server.baseUrl, token: extra.token, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, mcpUrl, hooksUrl, ownRuntime: agents.expectsRuntime(extra.agent),
       plugins: pluginFiles(extraRow.id),
     }))
-    const runtime = spaces.get(extraRow.id)?.runtime
+    const added = spaces.get(extraRow.id)
+    const runtime = added ? ownRuntimeOf(added) : null
     const problem = runtime?.problem('claude')
     if (runtime) log(`space ${extra.name ?? extraRow.name}: runtime of ${runtime.id}${problem ? ` — ${problem}` : ''}`)
   }
-  for (const space of spaces.list()) if (space.loginProblem && !space.runtime) log(`space ${space.name}: ${space.loginProblem}`)
+  for (const space of spaces.list()) if (space.loginProblem && space.runtime.kind === 'home') log(`space ${space.name}: ${space.loginProblem}`)
   // A new session records the login its space runs on: it resumes on that one only (domain/login.ts resumeProblem).
   ledger.loginAt = (spaceId) => {
     const space = spaces.resolve(spaceId)
-    return space.runtime ? null : space.login.id
+    return space.runtime.kind === 'own' ? null : space.login.id
   }
   // A new session keeps its temp files in a folder of its own while the switch is on, for its whole life
   // (domain/session-temp.ts); the switch is read at its first spawn.
@@ -1521,7 +1523,7 @@ async function main() {
     const space = spaces.resolve(entry.spaceId)
     const projectPath = space.registry.get(entry.projectId)?.path
     if (!projectPath) return null
-    return provider.chatRuntime.history(ledger.ref(sessionId, projectPath, space.runtime)).then((events) => cockpitMessages.mark(sessionId, events), () => null)
+    return provider.chatRuntime.history(ledger.ref(sessionId, projectPath, ownRuntimeOf(space))).then((events) => cockpitMessages.mark(sessionId, events), () => null)
   }
   const splitBrief = createSplitBrief({
     transcript: earlierConversation,

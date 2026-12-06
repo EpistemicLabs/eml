@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGENTS_DIR } from '../src/paths.js'
 import { openSpaceRuntime } from '../src/agent-runtime.js'
-import { allowedMcpServers, type AgentRuntime } from '../src/domain/agent-runtime.js'
+import { allowedMcpServers, newAgentRecord, type AgentRecordV1, type AgentRecordV2 } from '../src/domain/agent-runtime.js'
 import { readAgentMcpDefinitions, readAgentRuntime, writeAgentRuntime } from '../src/infrastructure/agent-records.js'
 
 // An agent's runtime record (agent.json), its MCP file and the problems a space with it reports, word for word:
@@ -14,7 +14,13 @@ const dir = join(AGENTS_DIR, AGENT)
 const recordFile = join(dir, 'agent.json')
 const mcpFile = join(dir, 'mcp-servers.json')
 const configDir = join(dir, 'claude-config')
-const valid = (): AgentRuntime => ({ agentId: AGENT, mcpServers: ['alpha'], skills: ['mine'], tempDir: join(dir, 'tmp'), harnesses: { claude: { configDir } } })
+// A v1 record as it is on disk today (no version), and as the cockpit reads it.
+const valid = () => ({ agentId: AGENT, mcpServers: ['alpha'], skills: ['mine'], tempDir: join(dir, 'tmp'), harnesses: { claude: { configDir } } })
+const validRead = (chrome = false): AgentRecordV1 => ({ version: 1, ...valid(), login: null, chrome })
+const v2 = (): AgentRecordV2 => ({
+  version: 2, agentId: AGENT, login: 'work', skills: 'all', chrome: true, tempDir: join(dir, 'tmp'),
+  harnesses: { claude: { configDir }, codex: { configDir: join(dir, 'codex-config') }, qwen: { configDir: join(dir, 'qwen-config') } },
+})
 const writeRecord = (record: unknown) => {
   mkdirSync(dir, { recursive: true })
   writeFileSync(recordFile, typeof record === 'string' ? record : JSON.stringify(record))
@@ -24,9 +30,18 @@ const stop = (why: string) => `Agent "${AGENT}": ${why}. The session did not sta
 beforeEach(() => rmSync(AGENTS_DIR, { recursive: true, force: true }))
 
 describe('the agent record', () => {
-  it('reads a valid record as it is', () => {
+  it('reads a v1 record as today: its lists, its folders, chrome only when set, its own folders holding its sign-in', () => {
+    writeRecord(valid())
+    expect(readAgentRuntime(AGENT)).toEqual(validRead())
     writeRecord({ ...valid(), chrome: true })
-    expect(readAgentRuntime(AGENT)).toEqual({ ...valid(), chrome: true })
+    expect(readAgentRuntime(AGENT)).toEqual(validRead(true))
+    writeRecord({ ...valid(), chrome: false })
+    expect(readAgentRuntime(AGENT)).toEqual(validRead())
+  })
+
+  it('reads only the CLIs a v1 record names, and ignores what it does not know', () => {
+    writeRecord({ ...valid(), brainId: 'old', harnesses: { claude: { configDir }, other: { configDir: '/x' } } })
+    expect(readAgentRuntime(AGENT)).toEqual(validRead())
   })
 
   it.each<[string, unknown, string]>([
@@ -34,6 +49,7 @@ describe('the agent record', () => {
     ['a record of another agent', { ...valid(), agentId: 'juno' }, `${recordFile} names another agent`],
     ['mcpServers that are not names', { ...valid(), mcpServers: ['alpha', ''] }, `${recordFile}: mcpServers must be a list of names`],
     ['skills that are not a list', { ...valid(), skills: 'mine' }, `${recordFile}: skills must be a list of names`],
+    ['skills "all" in a v1 record', { ...valid(), skills: 'all' }, `${recordFile}: skills must be a list of names`],
     ['a relative tempDir', { ...valid(), tempDir: 'tmp' }, `${recordFile}: tempDir must be an absolute path`],
     ['no harnesses', { ...valid(), harnesses: undefined }, `${recordFile} names no config folder`],
     ['a chrome that is not a switch', { ...valid(), chrome: 'yes' }, `${recordFile}: chrome must be true or false`],
@@ -48,10 +64,70 @@ describe('the agent record', () => {
   })
 
   it('writes the record owner-only, making its folder', () => {
-    writeAgentRuntime(valid())
-    expect(readAgentRuntime(AGENT)).toEqual(valid())
+    writeAgentRuntime(v2())
+    expect(readAgentRuntime(AGENT)).toEqual(v2())
     expect(statSync(recordFile).mode & 0o777).toBe(0o600)
     expect(statSync(dir).mode & 0o777).toBe(0o700)
+  })
+
+  it('round-trips a v2 record, with skills as "all" or a list', () => {
+    writeAgentRuntime(v2())
+    expect(JSON.parse(readFileSync(recordFile, 'utf8'))).toEqual(v2())
+    const listed: AgentRecordV2 = { ...v2(), skills: ['mine'], chrome: false, login: 'home', harnesses: { claude: { configDir } } }
+    writeAgentRuntime(listed)
+    expect(readAgentRuntime(AGENT)).toEqual(listed)
+  })
+
+  it('writes a v1 record back in its own shape, as agent create makes it', () => {
+    writeAgentRuntime(validRead())
+    expect(JSON.parse(readFileSync(recordFile, 'utf8'))).toEqual(valid())
+    expect(readAgentRuntime(AGENT)).toEqual(validRead())
+    writeAgentRuntime(validRead(true))
+    expect(JSON.parse(readFileSync(recordFile, 'utf8'))).toEqual({ ...valid(), chrome: true })
+  })
+
+  it.each<[string, unknown, string]>([
+    ['an unknown version', { ...v2(), version: 3 }, `${recordFile}: unknown version 3`],
+    ['a version 1 that is written out', { ...v2(), version: 1 }, `${recordFile}: unknown version 1`],
+    ['a version that is not a number', { ...v2(), version: '2' }, `${recordFile}: unknown version "2"`],
+    ['a v2 record of another agent', { ...v2(), agentId: 'juno' }, `${recordFile} names another agent`],
+    ['skills that are neither "all" nor a list', { ...v2(), skills: 'some' }, `${recordFile}: skills must be "all" or a list of names`],
+    ['skills with an empty name', { ...v2(), skills: ['mine', ''] }, `${recordFile}: skills must be "all" or a list of names`],
+    ['no skills', { ...v2(), skills: undefined }, `${recordFile}: skills must be "all" or a list of names`],
+    ['no login', { ...v2(), login: undefined }, `${recordFile}: login must be a login's id`],
+    ['a login that is a path', { ...v2(), login: '../work' }, `${recordFile}: login must be a login's id`],
+    ['a login in capitals', { ...v2(), login: 'Work' }, `${recordFile}: login must be a login's id`],
+    ['no chrome switch', { ...v2(), chrome: undefined }, `${recordFile}: chrome must be true or false`],
+    ['a relative tempDir', { ...v2(), tempDir: 'tmp' }, `${recordFile}: tempDir must be an absolute path`],
+    ['no harnesses', { ...v2(), harnesses: undefined }, `${recordFile} names no config folder`],
+    ['a relative configDir', { ...v2(), harnesses: { codex: { configDir: 'codex-config' } } }, `${recordFile}: configDir must be an absolute path`],
+  ])('refuses a v2 record with %s', (_name, record, message) => {
+    writeRecord(record)
+    expect(() => readAgentRuntime(AGENT)).toThrow(new Error(message))
+  })
+})
+
+describe('a new agent record', () => {
+  it('names a config folder per agent CLI and a temp folder inside the agent\'s folder, chrome on', () => {
+    expect(newAgentRecord({ agentId: AGENT, login: 'work', folder: dir, skills: 'all' })).toEqual(v2())
+  })
+
+  it('takes a skill list and chrome off', () => {
+    expect(newAgentRecord({ agentId: AGENT, login: 'home', folder: dir, skills: ['mine'], chrome: false })).toMatchObject({ login: 'home', skills: ['mine'], chrome: false })
+  })
+
+  it('reads back as it was written', () => {
+    writeAgentRuntime(newAgentRecord({ agentId: AGENT, login: 'work', folder: dir, skills: ['mine'] }))
+    expect(readAgentRuntime(AGENT)).toEqual({ ...v2(), skills: ['mine'] })
+  })
+
+  it.each<[string, Parameters<typeof newAgentRecord>[0], string]>([
+    ['an agent id that is not one', { agentId: 'Kira', login: 'work', folder: dir, skills: 'all' }, 'agent id "Kira" is not valid'],
+    ['a login that is not a login\'s id', { agentId: AGENT, login: '../work', folder: dir, skills: 'all' }, 'login "../work" is not a login\'s id'],
+    ['a relative folder', { agentId: AGENT, login: 'work', folder: 'agents/kira', skills: 'all' }, 'the agent\'s folder must be an absolute path'],
+    ['a skill without a name', { agentId: AGENT, login: 'work', folder: dir, skills: [''] }, 'skills must be "all" or a list of names'],
+  ])('refuses %s', (_name, input, message) => {
+    expect(() => newAgentRecord(input)).toThrow(new Error(message))
   })
 })
 
@@ -88,7 +164,7 @@ describe('a space\'s runtime', () => {
     writeFileSync(mcpFile, JSON.stringify({ mcpServers: {} }))
     writeFileSync(generated(configDir), '{}')
     const runtime = openSpaceRuntime(AGENT, generated)
-    expect(runtime).toMatchObject({ id: AGENT, record: { ...valid(), chrome: true }, configDirs: { claude: configDir }, tempDir: join(dir, 'tmp'), chrome: true })
+    expect(runtime).toMatchObject({ kind: 'own', id: AGENT, record: validRead(true), configDirs: { claude: configDir }, tempDir: join(dir, 'tmp'), chrome: true })
     expect(runtime.problem('claude')).toBeNull()
     expect(existsSync(join(dir, 'tmp'))).toBe(false)
   })
@@ -107,7 +183,7 @@ describe('a space\'s runtime', () => {
 
   it('without a readable record: no folders, and the record\'s problem for every CLI', () => {
     const runtime = openSpaceRuntime(AGENT, generated)
-    expect(runtime).toMatchObject({ record: null, configDirs: {}, tempDir: '', chrome: false })
+    expect(runtime).toMatchObject({ kind: 'own', record: null, configDirs: {}, tempDir: '', chrome: false })
     expect(runtime.problem('claude')).toBe(stop(`${recordFile} is missing`))
     expect(runtime.problem('qwen')).toBe(stop(`${recordFile} is missing`))
   })
@@ -117,5 +193,15 @@ describe('a space\'s runtime', () => {
     const runtime = openSpaceRuntime(AGENT, generated)
     runtime.setProblem('the listed skills mine are not in its folder')
     expect(runtime.problem('claude')).toBe(stop('the listed skills mine are not in its folder'))
+  })
+
+  it('opens a v2 record with a folder per CLI it names; its tools are the space\'s plugins, so it needs no MCP file', () => {
+    writeRecord(v2())
+    mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
+    writeFileSync(generated(configDir), '{}')
+    const runtime = openSpaceRuntime(AGENT, generated)
+    expect(runtime).toMatchObject({ kind: 'own', record: v2(), configDirs: { claude: configDir, codex: join(dir, 'codex-config'), qwen: join(dir, 'qwen-config') }, chrome: true })
+    expect(runtime.problem('claude')).toBeNull()
+    expect(runtime.problem('codex')).toBe(stop(`its config folder ${join(dir, 'codex-config')} is missing`))
   })
 })

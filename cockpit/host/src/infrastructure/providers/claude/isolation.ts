@@ -5,7 +5,7 @@ import { currentVersion } from './runtime.js'
 import { readClaudeJson, writeClaudeJson } from './chrome-default.js'
 import { claudeThemeMigrated, markClaudeThemeMigrated } from './login.js'
 import { HOOK_TOKEN_HEADER } from '../../../domain/agent-provider.js'
-import type { SpaceRuntime } from '../../../agent-runtime.js'
+import type { OwnSpaceRuntime } from '../../../agent-runtime.js'
 import { allowedMcpServers } from '../../../domain/agent-runtime.js'
 import { readAgentMcpDefinitions } from '../../agent-records.js'
 import type { McpServerConfig } from '../../../domain/space-plugins.js'
@@ -280,11 +280,16 @@ export function copyAgentSkills(skills: string[], fromDir: string, configDir: st
 /**
  * Hold an agent's skills to its list plus the cockpit's managed ones: whatever
  * else is there goes, a link included, the managed ones are refreshed. Returns
- * the listed skills that are not there.
+ * the listed skills that are not there. An agent with 'all' keeps every skill in
+ * its folder; only the managed ones are refreshed.
  */
-export function syncAgentSkills(allowed: string[], configDir: string): string[] {
+export function syncAgentSkills(allowed: 'all' | string[], configDir: string): string[] {
   const skillsDir = path.join(configDir, 'skills')
   fs.mkdirSync(skillsDir, { recursive: true })
+  if (allowed === 'all') {
+    installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], configDir)
+    return []
+  }
   const managed = [MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR].flatMap((dir) => {
     try {
       return fs.readdirSync(dir).filter((name) => fs.existsSync(path.join(dir, name, 'SKILL.md')))
@@ -308,18 +313,19 @@ export function syncAgentSkills(allowed: string[], configDir: string): string[] 
  * problem nothing is written and the problem goes to the agent.
  */
 export function writeRuntimeFiles(
-  runtime: SpaceRuntime,
+  runtime: OwnSpaceRuntime,
   spaceId: string,
   turnHookConfig: string,
   host: SpaceHost,
-  /** The space's plugin servers (space-plugins.ts); without them, the agent.json list. */
+  /** The space's plugin servers (space-plugins.ts); without them, a v1 agent.json's list (a v2 record lists none). */
   pluginServers?: Record<string, unknown>,
 ): void {
   const configDir = runtime.configDirs.claude
-  if (!configDir || runtime.record === null || !fs.existsSync(configDir)) return
+  const record = runtime.record
+  if (!configDir || record === null || !fs.existsSync(configDir)) return
   try {
-    const mcpServers = pluginServers ?? allowedMcpServers(runtime.record.mcpServers, readAgentMcpDefinitions(runtime.id))
-    const missing = syncAgentSkills(runtime.record.skills, configDir)
+    const mcpServers = pluginServers ?? (record.version === 1 ? allowedMcpServers(record.mcpServers, readAgentMcpDefinitions(runtime.id)) : {})
+    const missing = syncAgentSkills(record.skills, configDir)
     if (missing.length > 0) throw new Error(`the listed skills ${missing.join(', ')} are not in its folder (run eml-cockpit agent sync-skills)`)
     seedClaudeJson(configDir)
     const hookConfig = path.join(configDir, 'turn-hook.json')

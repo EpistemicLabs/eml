@@ -19,6 +19,7 @@ import type { ImageInput, PermissionAnswer, RunningCommand, RuntimeEvent, Sessio
 import { claudeStartOptions, type ClaudeStartOptions } from '../src/infrastructure/providers/claude/sdk-runtime.js'
 import { createCodexChatRuntimes } from '../src/infrastructure/providers/codex/chat-runtime.js'
 import { FakeAppServer, fakeSpawn } from './helpers/fake-app-server.js'
+import { withRuntime } from './helpers/space-runtime.js'
 
 /**
  * The bridge against a harness that has nothing to do with Claude: no message ids,
@@ -115,13 +116,13 @@ function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRunti
     trustProject: () => {},
     launch: () => ({ bin: 'x', args: [], env: { PROVIDER_VAR: '1', CLAUDE_CODE_OAUTH_TOKEN: 'fake-setup-token', ...opts.launchEnv } }),
   }
-  const space = {
+  const space = withRuntime({
     id: 'main', url: 'u', token: 't', ledgerKey: null, agent: opts.agent ?? null,
-    login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } }, loginProblem: null,
+    login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } }, loginProblem: null as string | null,
     files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' },
     registry: { get: () => ({ projectId: 'p1', path: '/work' }) },
     projects: { cached: () => [] },
-  }
+  })
   const turns: Array<[string, string] | [string, string, number]> = []
   const helpers: number[] = []
   const workflows: WorkflowWait[][] = []

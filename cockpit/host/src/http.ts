@@ -275,7 +275,7 @@ async function loginTarget(deps: HostDeps, url: URL, space: BrainSpace): Promise
 
 /** Whether an agent is offered, and may start, in a space (domain/login.ts offeredOn): signed in on its login, or its own runtime. */
 async function offeredIn(space: BrainSpace, provider: AgentProvider): Promise<boolean> {
-  return offeredOn(space, await provider.auth.signedIn(space.login).catch(() => false))
+  return offeredOn(sessionSpaceOf(space), await provider.auth.signedIn(space.login).catch(() => false))
 }
 
 const NO_SUCH_LOGIN = { error: { code: 'NO_SUCH_LOGIN', message: 'There is no such login.' } }
@@ -361,7 +361,7 @@ async function handleSessionActions(req: http.IncomingMessage, res: http.ServerR
     const space = deps.spaces.resolve(typeof body.spaceId === 'string' ? body.spaceId : null)
     const agent = provider ?? deps.providers.default()
     // A space whose login is gone starts nothing until the user picks one; an agent's own runtime keeps its folders.
-    if (!space.runtime && space.loginProblem) {
+    if (space.runtime.kind === 'home' && space.loginProblem) {
       json(res, 409, { error: { code: 'LOGIN_GONE', message: space.loginProblem } })
       return true
     }
@@ -577,7 +577,7 @@ function pluginsDeps(deps: HostDeps, space: BrainSpace): PluginsApiDeps {
     endShell: (id) => deps.bridge.endShell(id),
     endShells: () => deps.bridge.endShells(),
     spaceIds: () => deps.spaces.list().map((s) => s.id),
-    get outside() { return outsideServersOf(space) },
+    get outside() { return outsideServersOf(sessionSpaceOf(space)) },
     time: deps.time,
     sessionName: (sessionId) => {
       const entry = deps.bridge.ledger.get(sessionId)
@@ -968,7 +968,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       const result = await createSpace(deps, typeof body.name === 'string' ? body.name : '')
       if ('error' in result) { json(res, 400, { error: result.error }); return true }
       // A space whose agent has a runtime of its own keeps that runtime's sign-ins and takes no login.
-      if (login && !result.space.runtime) await deps.logins.assignSpace(result.space.id, login.id)
+      if (login && result.space.runtime.kind === 'home') await deps.logins.assignSpace(result.space.id, login.id)
       json(res, 201, { space: spaceView(result.space) })
     } catch (err) {
       json(res, 500, { error: { code: 'SPACE_CREATE_FAILED', message: (err as Error).message } })

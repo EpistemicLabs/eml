@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import './setup-home.js'
 import { ChatFileError, ChatFileStore } from '../src/chat-files.js'
 import { MAX_FILE_BYTES } from '../src/domain/chat-attachments.js'
+import { withRuntime } from './helpers/space-runtime.js'
 
 const posix = process.platform !== 'win32'
 
@@ -230,13 +231,13 @@ describe('POST /api/sessions/<id>/files', () => {
     // As index.ts wires it: a session's files go with it.
     ledger.onRemoved = (sessionId) => chatFiles.remove(sessionId)
     ledger.recordSpawn('known', null, 'p1', 'claude')
-    const space = {
-      id: 'main-brain', name: 'Main', main: true, agent: null, runtime: null, ledgerKey: null,
+    const space = withRuntime({
+      id: 'main-brain', name: 'Main', main: true, agent: null, ledgerKey: null,
       login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } }, loginProblem: null,
       url: 'http://127.0.0.1:1', token: 'eml_testprefix_testsecret',
       registry: { get: (projectId: string) => ({ projectId, path: `/main/${projectId}` }) },
       notes: { subscribe: () => () => {} },
-    }
+    })
     const deps = {
       accountGate: openAccountGate,
       spaces: new BrainSpaces(space as never),

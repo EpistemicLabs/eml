@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EmlApiError } from '@engramprotocol/mcp-server'
 import { openAccountGate } from './helpers/account-gate.js'
+import { withRuntime } from './helpers/space-runtime.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-session-rename-task-test-'))
@@ -13,12 +14,11 @@ process.env.EML_COCKPIT_HOME = home
 
 const MAIN = 'main-brain-id'
 
-const fakeSpace = {
+const fakeSpace = withRuntime({
   id: MAIN,
   name: 'Main',
   main: true,
   agent: 'atlas',
-  runtime: null,
   login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } },
   loginProblem: null,
   ledgerKey: null,
@@ -26,7 +26,7 @@ const fakeSpace = {
   token: 'eml_testprefix_testsecret',
   registry: { get: (projectId: string) => ({ projectId, path: `/main/${projectId}` }) },
   notes: { subscribe: () => () => {} },
-}
+})
 
 /** A session with a task is called by its task; renaming it renames the task (application/session-task.ts renamed). */
 describe('a session called by its task', () => {

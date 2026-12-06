@@ -9,7 +9,7 @@ import type { FeedbackDraft, FeedbackOutcome } from './domain/session-tools.js'
 import type { SessionHandoff } from './application/session-handoff.js'
 import type { SessionTemp } from './application/session-temp.js'
 import type { ProviderRegistry } from './infrastructure/providers/registry.js'
-import { launchProblem, resumeRefusal, sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
+import { launchProblem, ownRuntimeOf, resumeRefusal, sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
 import type { ProjectEntry } from './project-registry.js'
 import type { SessionLedger } from './session-ledger.js'
 import { brainIdFromProjectId } from './project-registry.js'
@@ -846,7 +846,7 @@ export class ChatBridge {
 
     opts.onSwitch()
     const fromTerminal = this.ctx.ledger.get(sessionId)?.runtime === 'terminal'
-    const resume = this.ctx.ledger.has(sessionId) && provider.canResume(this.ctx.ledger.ref(sessionId, null, space.runtime))
+    const resume = this.ctx.ledger.has(sessionId) && provider.canResume(this.ctx.ledger.ref(sessionId, null, ownRuntimeOf(space)))
     // Started on another login than its space runs on now: its conversation shows, it does not go on.
     const refused = resumeRefusal(space, this.ctx.ledger.get(sessionId))
     const entry: ChatEntry = {
@@ -967,7 +967,7 @@ export class ChatBridge {
     if (!provider) throw new Error('This session\'s agent is gone')
     const refused = resumeRefusal(space, this.ctx.ledger.get(sessionId))
     if (refused) throw new Error(refused)
-    this.startEntry(entry, provider, space, this.ctx.ledger.get(sessionId)?.paneId ?? null, known && provider.canResume(this.ctx.ledger.ref(sessionId, null, space.runtime)))
+    this.startEntry(entry, provider, space, this.ctx.ledger.get(sessionId)?.paneId ?? null, known && provider.canResume(this.ctx.ledger.ref(sessionId, null, ownRuntimeOf(space))))
   }
 
   /**
@@ -1053,7 +1053,7 @@ export class ChatBridge {
       }
       this.entries.set(sessionId, entry)
       this.ctx.events.reset(sessionId)
-      const resume = provider.canResume(this.ctx.ledger.ref(sessionId, null, space.runtime))
+      const resume = provider.canResume(this.ctx.ledger.ref(sessionId, null, ownRuntimeOf(space)))
       if (resume) {
         for (const event of await this.earlier(entry, provider, space)) this.emit(entry, event)
       }
@@ -1076,7 +1076,7 @@ export class ChatBridge {
 
   /** The session's earlier conversation, as its provider stored it. */
   private async earlier(entry: ChatEntry, provider: AgentProvider, space: BrainSpace): Promise<RuntimeEvent[]> {
-    const events = await this.runtimeOf(provider).history(this.ctx.ledger.ref(entry.sessionId, entry.projectPath, space.runtime))
+    const events = await this.runtimeOf(provider).history(this.ctx.ledger.ref(entry.sessionId, entry.projectPath, ownRuntimeOf(space)))
     const marked = this.ctx.cockpitMessages.mark(entry.sessionId, events)
     return this.withFiles(entry.sessionId, this.ctx.stepsRead.insert(entry.sessionId, marked))
   }

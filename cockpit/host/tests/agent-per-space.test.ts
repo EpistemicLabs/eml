@@ -2,8 +2,9 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { AgentProvider, SessionSpace } from '../src/domain/agent-provider.js'
+import type { AgentProvider, SessionAgentRuntime, SessionSpace } from '../src/domain/agent-provider.js'
 import type { SessionLogin } from '../src/domain/login.js'
+import type { BrainSpace } from '../src/brain-space.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-agent-test-'))
@@ -29,6 +30,7 @@ describe('a space with its own agent', () => {
   let provider: AgentProvider
   let mods: {
     openBrainSpace: typeof import('../src/brain-space.js')['openBrainSpace']
+    space: typeof import('../src/brain-space.js')
     isolation: typeof import('../src/infrastructure/providers/claude/isolation.js')
     turnHookConfig: string
     readSummary: typeof import('../src/infrastructure/providers/claude/session-summary.js')['transcriptPathFor']
@@ -36,30 +38,30 @@ describe('a space with its own agent', () => {
     sharedConfigDir: string
     homeLogin: SessionLogin
   }
-  const open = (agent?: string, opts: { id?: string; ownRuntime?: boolean } = {}) => mods.openBrainSpace({
+  const open = (agent?: string, opts: { id?: string; ownRuntime?: boolean; login?: Pick<BrainSpace, 'login' | 'loginProblem'> } = {}) => mods.openBrainSpace({
     id: opts.id ?? SPACE, name: 'Test', agent: agent ?? null, upgrade: null, main: false, url: 'http://127.0.0.1:60000', token: TOKEN, turnHookConfig: mods.turnHookConfig,
-    mcpUrl: 'http://127.0.0.1:60001/mcp', hooksUrl: 'http://127.0.0.1:60001/hooks', ownRuntime: opts.ownRuntime ?? !!agent,
+    mcpUrl: 'http://127.0.0.1:60001/mcp', hooksUrl: 'http://127.0.0.1:60001/hooks', ownRuntime: opts.ownRuntime ?? !!agent, ...(opts.login ? { login: opts.login } : {}),
   })
-  const sessionSpace = (space: ReturnType<typeof open>): SessionSpace => ({ id: space.id, mcpToken: space.mcpToken, login: mods.homeLogin, files: space.files, runtime: space.runtime })
+  const sessionSpace = (space: BrainSpace): SessionSpace => mods.space.sessionSpaceOf(space)
   const launchReq = (space: SessionSpace) => ({ sessionId: 'abc-1', address: 'eml-abc1', space, providerSessionId: null, resume: false, initialPrompt: null, unattended: false })
 
   beforeAll(async () => {
     const { createClaudeProvider } = await import('../src/infrastructure/providers/claude/index.js')
     const isolation = await import('../src/infrastructure/providers/claude/isolation.js')
-    const { openBrainSpace } = await import('../src/brain-space.js')
+    const space = await import('../src/brain-space.js')
     const paths = await import('../src/paths.js')
     const summary = await import('../src/infrastructure/providers/claude/session-summary.js')
     const config = await import('../src/config.js')
     const homeLogin: SessionLogin = { id: 'home', label: 'Home', configDirs: paths.loginConfigDirs('home') }
     provider = createClaudeProvider()
     provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', writableDirs: [] }, [homeLogin])
-    mods = { openBrainSpace, isolation, turnHookConfig: paths.CLAUDE_TURN_HOOK_CONFIG, readSummary: summary.transcriptPathFor, readCockpitConfig: config.readCockpitConfig, sharedConfigDir: paths.CONFIG_DIR, homeLogin }
+    mods = { openBrainSpace: space.openBrainSpace, space, isolation, turnHookConfig: paths.CLAUDE_TURN_HOOK_CONFIG, readSummary: summary.transcriptPathFor, readCockpitConfig: config.readCockpitConfig, sharedConfigDir: paths.CONFIG_DIR, homeLogin }
   })
   afterAll(() => rmSync(home, { recursive: true, force: true }))
 
   it('a space without an agent keeps today\'s arguments, environment and files exactly', () => {
     const space = open()
-    expect(space.runtime).toBeNull()
+    expect(space.runtime.kind).toBe('home')
     expect(space.files.mcpConfig).toBe(join(mods.sharedConfigDir, 'spaces', SPACE, 'mcp.json'))
     const launch = provider.launch(launchReq(sessionSpace(space)))
     expect(launch.args).toEqual([
@@ -114,7 +116,7 @@ describe('a space with its own agent', () => {
   it('an agent with no runtime expected runs on the home\'s: its binding says nothing about folders', () => {
     const space = open('motti', { ownRuntime: false })
     expect(space.agent).toBe('motti')
-    expect(space.runtime).toBeNull()
+    expect(space.runtime.kind).toBe('home')
     expect(provider.launch(launchReq(sessionSpace(space))).env.CLAUDE_CONFIG_DIR).toBe(mods.sharedConfigDir)
   })
 
@@ -151,7 +153,7 @@ describe('a space with its own agent', () => {
   it('resume, trust, summary and transcripts use the agent\'s folder', () => {
     writeAgent()
     const space = open(AGENT)
-    const ref = { sessionId: 'sess-a', providerSessionId: null, projectPath: '/work/p', greeted: null, login: mods.homeLogin, runtime: space.runtime }
+    const ref = { sessionId: 'sess-a', providerSessionId: null, projectPath: '/work/p', greeted: null, login: mods.homeLogin, runtime: mods.space.ownRuntimeOf(space) }
     expect(provider.canResume(ref)).toBe(false)
     const transcript = mods.readSummary('/work/p', 'sess-a', configDir)
     mkdirSync(join(transcript, '..'), { recursive: true })
@@ -186,6 +188,20 @@ describe('a space with its own agent', () => {
     for (const name of left) expect(lstatSync(join(skills, name)).isSymbolicLink()).toBe(false)
     rmSync(outside, { recursive: true, force: true })
     rmSync(skills, { recursive: true, force: true })
+  })
+
+  it('a v2 record with every skill keeps what its folder has, and needs no MCP file of its own', () => {
+    rmSync(agentRoot, { recursive: true, force: true })
+    mkdirSync(join(configDir, 'skills', 'stray'), { recursive: true })
+    writeFileSync(join(configDir, 'skills', 'stray', 'SKILL.md'), 'stray')
+    writeFileSync(join(agentRoot, 'agent.json'), JSON.stringify({ version: 2, agentId: AGENT, login: 'home', skills: 'all', chrome: false, tempDir: join(agentRoot, 'tmp'), harnesses: { claude: { configDir } } }))
+    const space = open(AGENT)
+    expect(space.runtime.problem('claude')).toBeNull()
+    const left = readdirSync(join(configDir, 'skills'))
+    expect(left).toContain('stray')
+    expect(left).toContain('consolidate')
+    expect(Object.keys(JSON.parse(readFileSync(mcpFile, 'utf8')).mcpServers)).toEqual(['eml_brain'])
+    rmSync(agentRoot, { recursive: true, force: true })
   })
 
   it('copyAgentSkills copies a link\'s target, not the link', () => {
@@ -264,5 +280,108 @@ describe('a space with its own agent', () => {
     writeFileSync(join(home, 'config'), JSON.stringify({ token: TOKEN, spaces: [{ token: 'eml_other', name: 'Test', agent: AGENT }, { token: 'eml_plain' }] }))
     const config = await mods.readCockpitConfig()
     expect(config?.spaces).toEqual([{ token: 'eml_other', name: 'Test', agent: AGENT }, { token: 'eml_plain' }])
+  })
+})
+
+describe('a space whose agent has no record of its own (not migrated) behaves as before', () => {
+  let provider: AgentProvider
+  let space: typeof import('../src/brain-space.js')
+  let turnHookConfig: string
+  let homeLogin: SessionLogin
+  let workLogin: SessionLogin
+  const WORK_SPACE = 'bbbbbbbb-0000-4bb3-a3b4-d5261f93e165'
+  const open = (agent: string | null, login?: Pick<BrainSpace, 'login' | 'loginProblem'>, ownRuntime = false) => space.openBrainSpace({
+    id: login ? WORK_SPACE : SPACE, name: 'Test', agent, upgrade: null, main: false, url: 'http://127.0.0.1:60000', token: TOKEN, turnHookConfig,
+    mcpUrl: 'http://127.0.0.1:60001/mcp', hooksUrl: 'http://127.0.0.1:60001/hooks', ownRuntime, ...(login ? { login } : {}),
+  })
+  const launchReq = (session: SessionSpace) => ({ sessionId: 'abc-1', address: 'eml-abc1', space: session, providerSessionId: null, resume: false, initialPrompt: null, unattended: false })
+  const before = (s: BrainSpace, ownRuntime: SessionAgentRuntime | null = null): SessionSpace =>
+    ({ id: s.id, mcpToken: s.mcpToken, login: s.login, files: s.files, ...(ownRuntime ? { runtime: ownRuntime } : {}) })
+
+  beforeAll(async () => {
+    const { createClaudeProvider } = await import('../src/infrastructure/providers/claude/index.js')
+    space = await import('../src/brain-space.js')
+    const paths = await import('../src/paths.js')
+    homeLogin = paths.loginById('home', 'Home')
+    workLogin = paths.loginById('work', 'Work')
+    for (const dir of Object.values(workLogin.configDirs)) mkdirSync(dir, { recursive: true })
+    turnHookConfig = paths.CLAUDE_TURN_HOOK_CONFIG
+    provider = createClaudeProvider()
+    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', writableDirs: [] }, [homeLogin, workLogin])
+  })
+
+  it.each<[string, string | null]>([['without an agent', null], ['with an agent that has no runtime', 'motti']])('on the home login, %s: the home login\'s folders, no problem, the same launch', (_name, agent) => {
+    const s = open(agent)
+    expect(s.runtime.kind).toBe('home')
+    expect(s.runtime.configDirs).toEqual(homeLogin.configDirs)
+    expect(space.ownRuntimeOf(s)).toBeNull()
+    for (const cli of ['claude', 'codex', 'qwen'] as const) {
+      expect(space.launchProblem(s, cli)).toBeNull()
+      expect(s.runtime.problem(cli)).toBeNull()
+    }
+    expect(space.sessionSpaceOf(s)).toEqual(before(s))
+    expect(space.sessionSpaceOf(s)).not.toHaveProperty('runtime')
+    expect(provider.launch(launchReq(space.sessionSpaceOf(s)))).toEqual(provider.launch(launchReq(before(s))))
+    expect(space.spaceView(s)).toMatchObject({ ownRuntime: false, login: { id: 'home', label: s.login.label } })
+  })
+
+  it('on an added login: that login\'s folders and the same launch, non-strict and in its folder', () => {
+    const s = open(null, space.spaceLoginOf('work', [homeLogin, workLogin], 'home'))
+    expect(s.runtime).toMatchObject({ kind: 'home', configDirs: workLogin.configDirs })
+    expect(space.launchProblem(s, 'claude')).toBeNull()
+    const launch = provider.launch(launchReq(space.sessionSpaceOf(s)))
+    expect(launch).toEqual(provider.launch(launchReq(before(s))))
+    expect(launch.env.CLAUDE_CONFIG_DIR).toBe(workLogin.configDirs.claude)
+    expect(launch.args).not.toContain('--strict-mcp-config')
+    expect(launch.env).not.toHaveProperty('ENABLE_CLAUDEAI_MCP_SERVERS')
+    expect(space.spaceView(s).login).toEqual({ id: 'work', label: 'Work' })
+  })
+
+  it('follows the login the space is given: its folders are the login\'s of now', () => {
+    const s = open(null)
+    s.login = workLogin
+    expect(s.runtime.configDirs).toEqual(workLogin.configDirs)
+  })
+
+  it('on a login that is gone: the login\'s problem for every CLI, as before', () => {
+    const s = open(null, space.spaceLoginOf('gone', [homeLogin], 'home'))
+    const problem = 'This space\'s login "gone" is gone; pick one in Settings › Spaces.'
+    expect(s.loginProblem).toBe(problem)
+    for (const cli of ['claude', 'codex', 'qwen'] as const) {
+      expect(space.launchProblem(s, cli)).toBe(problem)
+      expect(s.runtime.problem(cli)).toBe(problem)
+    }
+    s.loginProblem = null
+    expect(space.launchProblem(s, 'claude')).toBeNull()
+  })
+
+  it('resumes only on the login a session started on, as before', () => {
+    const s = open(null)
+    expect(space.resumeRefusal(s, undefined)).toBeNull()
+    expect(space.resumeRefusal(s, {})).toBeNull()
+    expect(space.resumeRefusal(s, { loginId: 'home' })).toBeNull()
+    expect(space.resumeRefusal(s, { loginId: 'work' })).toMatch(/another login/)
+  })
+
+  it('a space with a v1 runtime keeps it: its own folders, its problems, the same launch, any login resumes', () => {
+    const agentRoot = join(home, 'agents', AGENT)
+    const configDir = join(agentRoot, 'claude-config')
+    mkdirSync(configDir, { recursive: true })
+    writeFileSync(join(agentRoot, 'mcp-servers.json'), JSON.stringify({ mcpServers: { alpha: { command: 'a' } } }))
+    writeFileSync(join(agentRoot, 'agent.json'), JSON.stringify({ agentId: AGENT, mcpServers: ['alpha'], skills: [], tempDir: join(agentRoot, 'tmp'), harnesses: { claude: { configDir } } }))
+    const s = open(AGENT, space.spaceLoginOf('work', [homeLogin, workLogin], 'home'), true)
+    const own = space.ownRuntimeOf(s)
+    expect(s.runtime.kind).toBe('own')
+    expect(own).toBe(s.runtime)
+    expect(s.runtime.configDirs).toEqual({ claude: configDir })
+    expect(space.launchProblem(s, 'claude')).toBeNull()
+    expect(space.launchProblem(s, 'codex')).toMatch(/no config folder for codex/)
+    expect(space.sessionSpaceOf(s)).toEqual(before(s, own))
+    const launch = provider.launch(launchReq(space.sessionSpaceOf(s)))
+    expect(launch).toEqual(provider.launch(launchReq(before(s, own))))
+    expect(launch.args).toContain('--strict-mcp-config')
+    expect(launch.env.CLAUDE_CONFIG_DIR).toBe(configDir)
+    expect(space.resumeRefusal(s, { loginId: 'home' })).toBeNull()
+    expect(space.spaceView(s)).toMatchObject({ ownRuntime: true, login: null })
   })
 })
