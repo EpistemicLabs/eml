@@ -431,6 +431,20 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
       writeQwenPluginServers({})
       expect(names(novaHome)).toEqual(['cockpit', 'eml_brain'])
     })
+
+    it('gives a login\'s home the servers of an agent whose own folder it is, so the launch can start them', async () => {
+      const { writeQwenPluginServers } = await import('../src/infrastructure/providers/qwen/index.js')
+      const stdio = (command: string) => ({ type: 'stdio' as const, command, args: [], env: {} })
+      const workHome = WORK.configDirs.qwen as string
+      const luz = { ...ownRuntime('luz', []), configDirs: { qwen: workHome } }
+      provider.prepareRuntime?.(luz)
+      writeQwenPluginServers({ 'space-1': { lookup: stdio('lookup-mcp') }, 'space-luz': { tickets: stdio('tickets-mcp') } }, { 'space-luz': luz })
+      const names = (qwenHome: string) => Object.keys(ownSettings(qwenHome).mcpServers).sort()
+      expect(names(workHome)).toEqual(expect.arrayContaining(['lookup', 'tickets']))
+      expect(names(qwenHome)).not.toContain('tickets')
+      expect(launchIn({ ...space, id: 'space-luz', runtime: luz }).args).toEqual(expect.arrayContaining(['--allowed-mcp-server-names', 'eml_brain', 'cockpit', 'tickets']))
+      writeQwenPluginServers({})
+    })
   })
 
   it('maps hooks to turn signals', () => {
