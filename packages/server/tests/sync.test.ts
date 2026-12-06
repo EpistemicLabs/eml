@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { inviteLink, inviteNotice, joinAccept, newInvite, openJoin, openRecord, ready, type Invite } from '@engramprotocol/protocol'
 import { EML, CommandError, CURRENT_BRAIN_SCHEMA_VERSION, initDatabase } from '@engramprotocol/core'
 import { validNote } from '../../core/tests/fixtures'
@@ -20,7 +20,8 @@ import { BRAIN, Team, cert, person } from './team'
 let relay: FakeRelay | null = null
 let sync: Sync | null = null
 
-beforeAll(async () => { await ready() })
+// libsodium is loaded before collection, so a describe body may build keys too.
+await ready()
 afterEach(async () => {
   sync?.close()
   await relay?.stop()

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -10,7 +10,8 @@ import { BRAIN, OTHER } from './team'
 // shared brain, owner-only and whole; a file that cannot be used says why
 // with a fixed reason and never with what it holds.
 
-beforeAll(async () => { await ready() })
+// libsodium is loaded before collection, so a describe body may build keys too.
+await ready()
 
 describe('the team file', () => {
   let dir: string
