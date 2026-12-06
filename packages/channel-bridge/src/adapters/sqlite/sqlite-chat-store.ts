@@ -18,7 +18,13 @@ export class SqliteChatStore implements ChatStore {
         .run(accountId, idempotencyKey, at)
       if (taken.changes > 0) return { kind: 'reserved' }
       const row = this.db.prepare('SELECT outcome, at FROM chat_sends WHERE account_id = ? AND idempotency_key = ?').get(accountId, idempotencyKey) as { outcome: string | null; at: string }
-      if (row.outcome !== null) return { kind: 'known', outcome: parseChatSendOutcome(row.outcome) }
+      if (row.outcome !== null) {
+        const outcome = parseChatSendOutcome(row.outcome)
+        if (outcome.kind === 'sent' || !outcome.retryable) return { kind: 'known', outcome }
+        // A kept failure before anything went out (its key could not be freed): the key is taken again.
+        this.db.prepare('UPDATE chat_sends SET outcome = NULL, at = ? WHERE account_id = ? AND idempotency_key = ?').run(at, accountId, idempotencyKey)
+        return { kind: 'reserved' }
+      }
       if (Date.parse(at) - Date.parse(row.at) < SENDING_MS) return { kind: 'in_progress' }
       this.db.prepare('UPDATE chat_sends SET outcome = ? WHERE account_id = ? AND idempotency_key = ?').run(JSON.stringify(UNKNOWN), accountId, idempotencyKey)
       return { kind: 'known', outcome: UNKNOWN }

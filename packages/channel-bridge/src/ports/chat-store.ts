@@ -7,7 +7,7 @@ export type SendReservation = { kind: 'reserved' } | { kind: 'known'; outcome: C
 export interface ChatStore {
   /**
    * Takes the key before the send, so two calls with it cannot both send. A key taken long ago and never settled (the
-   * bridge stopped during the send) is a send whose outcome is not known.
+   * bridge stopped during the send) is a send whose outcome is not known; a kept failure that may pass is taken again.
    */
   reserve(accountId: string, idempotencyKey: string, at: string): Promise<SendReservation>
   /** Keeps what came of the send under its key. */

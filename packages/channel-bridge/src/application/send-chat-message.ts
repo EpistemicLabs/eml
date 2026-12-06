@@ -1,4 +1,4 @@
-import type { ChatSendFailure, ThreadAccount } from '@engramprotocol/channel-bridge-sdk'
+import type { ChatAccount, ChatSendFailure, ChatSendOutcome, ThreadAccount } from '@engramprotocol/channel-bridge-sdk'
 import type { ChatStore } from '../ports/chat-store'
 import type { Clock } from '../ports/clock'
 import type { ThreadStore } from '../ports/thread-store'
@@ -39,12 +39,7 @@ export async function sendChatMessage(deps: SendChatMessageDeps, request: SendCh
   if (isRefusal(account)) return account
   const reservation = await deps.chats.reserve(account.accountId, request.idempotencyKey, deps.clock.now())
   if (reservation.kind === 'in_progress') return { kind: 'failed', reason: 'in_progress', retryable: true }
-  const outcome = reservation.kind === 'known' ? reservation.outcome : await account.send(request.to, request.text)
-  if (reservation.kind === 'reserved') {
-    // A failure before anything went out may pass: its key is free again. Anything else is kept.
-    if (outcome.kind === 'failed' && outcome.retryable) await deps.chats.release(account.accountId, request.idempotencyKey)
-    else await deps.chats.settle(account.accountId, request.idempotencyKey, outcome)
-  }
+  const outcome = reservation.kind === 'known' ? reservation.outcome : await sendSettled(deps, account, request)
   if (outcome.kind === 'failed') return outcome
   if (request.taskId !== null) {
     const now = deps.clock.now()
@@ -53,4 +48,27 @@ export async function sendChatMessage(deps: SendChatMessageDeps, request: SendCh
     await deps.threads.saveAnswer({ ...link, endedAt: null }, { thread: outcome.thread, ts: outcome.ts, sender: { kind: 'self', name: 'you' }, text: request.text }, 'context', now)
   }
   return { kind: 'sent', accountId: account.accountId, chatId: outcome.thread.channelId, address: outcome.address, ts: outcome.ts }
+}
+
+const UNKNOWN: ChatSendOutcome = { kind: 'failed', reason: 'outcome_unknown', retryable: false }
+
+/**
+ * Sends under a reserved key and settles the key on every path. A failure before anything went out frees the key; when
+ * it cannot be freed, that failure is kept, so a retry sends (the store takes a kept retryable failure again) and it
+ * never turns into an unknown outcome. A channel that threw may have sent: that outcome is not known.
+ */
+async function sendSettled(deps: SendChatMessageDeps, account: ChatAccount, request: SendChatMessageRequest): Promise<ChatSendOutcome> {
+  let outcome: ChatSendOutcome
+  try {
+    outcome = await account.send(request.to, request.text)
+  } catch {
+    outcome = UNKNOWN
+  }
+  const kept = outcome
+  if (kept.kind === 'failed' && kept.retryable) {
+    await deps.chats.release(account.accountId, request.idempotencyKey).catch(() => deps.chats.settle(account.accountId, request.idempotencyKey, kept))
+  } else {
+    await deps.chats.settle(account.accountId, request.idempotencyKey, kept)
+  }
+  return kept
 }

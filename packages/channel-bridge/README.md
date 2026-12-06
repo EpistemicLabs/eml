@@ -56,7 +56,8 @@ A chat account (WhatsApp, `plugins/whatsapp/channel`) is a `ChatAccount`: each c
   account's own messages there are dropped. An account on in no space keeps nothing.
 - The bridge sends for it (`POST /v1/chats/send`), once per idempotency key (kept 24 hours): the key is taken before
   the send, so a second call with it answers `in_progress` (retryable); a send that failed after the text went out
-  is `outcome_unknown` (not retryable, kept under the key), one that failed before is `unreachable` and frees the key. Sent for a task, the chat
+  is `outcome_unknown` (not retryable, kept under the key), one that failed before is `unreachable` and frees the key
+  (where the key cannot be freed, that failure is kept and the next try with the key sends). Sent for a task, the chat
   is linked to that task quietly and the text kept as the task's own message; without a task nothing is linked.
 - A session reads a chat with `POST /v1/chats/read`: allowed when the chat is linked in its space, or held by no open
   task where the account is on; the task's own messages among them count as read. `thread_read` leaves chats out.

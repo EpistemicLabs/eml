@@ -294,6 +294,24 @@ describe('sending', () => {
     expect(wa.sent).toEqual([])
   })
 
+  it('keeps a send whose channel threw as one whose outcome is not known, never a key left half way', async () => {
+    wa.send = async () => { throw new Error('socket gone') }
+    expect(await send()).toEqual({ kind: 'failed', reason: 'outcome_unknown', retryable: false })
+    expect(db.prepare('SELECT outcome FROM chat_sends').all()).toEqual([{ outcome: JSON.stringify({ kind: 'failed', reason: 'outcome_unknown', retryable: false }) }])
+  })
+
+  it('keeps a send that provably did not go out as that, when its key cannot be freed, and sends it on a retry', async () => {
+    const stuck = Object.assign(Object.create(chats) as SqliteChatStore, { release: async () => { throw new Error('db busy') } })
+    wa.failWith = { kind: 'failed', reason: 'not_connected', retryable: true }
+    expect(await sendChatMessage({ ...deps(), chats: stuck }, { space: 'atlas', taskId: null, sessionId: 's', channel: 'whatsapp', to: '+491701234567', text: 'Hi', idempotencyKey: 'k-5' }))
+      .toEqual({ kind: 'failed', reason: 'not_connected', retryable: true })
+    expect(db.prepare('SELECT outcome FROM chat_sends').all()).toEqual([{ outcome: JSON.stringify({ kind: 'failed', reason: 'not_connected', retryable: true }) }])
+    wa.failWith = null
+    at('2026-11-30T10:05:00.000Z')
+    expect(await send({ idempotencyKey: 'k-5' })).toMatchObject({ kind: 'sent' })
+    expect(wa.sent).toHaveLength(1)
+  })
+
   it('forgets its keys after a day', async () => {
     await send()
     expect(await chats.forgetBefore('2026-11-30T09:00:00.000Z')).toBe(0)
