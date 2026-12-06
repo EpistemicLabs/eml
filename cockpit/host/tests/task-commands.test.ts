@@ -1668,12 +1668,13 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
   const talking = (tasks: Parameters<typeof world>[0], open: string[], problem: Problem | null = null) => {
     const w = world(tasks)
     const told: Array<[string, string]> = [], started: Array<{ taskId: string; prompt: string; id: string }> = []
-    const state = { problem, busy: [] as string[], requested: false, steps: false }
+    const state = { problem, busy: [] as string[], requested: false, steps: false, hold: null as string | null }
     w.deps.sessionOpen = (id) => open.includes(id)
     w.deps.openSessionOn = () => open[0] ?? null
     w.deps.say = async (id, text) => { if (state.busy.includes(id)) return 'busy'; told.push([id, text]); return 'delivered' }
     w.deps.startBeside = async (_space, taskId, prompt) => { if (state.problem) return state.problem; const id = `new-${started.length}`; started.push({ taskId, prompt, id }); return { sessionId: id } }
     w.deps.requested = () => state.requested
+    w.deps.startHold = () => state.hold
     w.deps.hasOpenSteps = () => state.steps
     return { ...w, told, started, state, tell: (how: 'decide' | 'again' | 'message', more: Record<string, unknown>) => w.commands.submit({ opId: 'op-t', kind: 'tell', spaceId: 'main', taskId: 't', tell: how, ...more }) }
   }
@@ -1721,14 +1722,40 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     expect(w.started).toHaveLength(1)
   })
 
-  it('an open session that cannot take it now is never doubled, and a task whose agent is to start on its own neither', async () => {
+  it('an open session that cannot take it now is never doubled, and a message on a task whose agent is to start goes to that start, not a second session', async () => {
     const w = talking([owned('t', { waits: [QUESTION] }, 'active')], ['s2'])
     w.state.busy = ['s2']
     expect(await w.tell('decide', { waitId: 's2' })).toMatchObject({ ok: false, refusal: 'not_delivered' })
     const next = talking([owned('t', { delegate: 'atlas' })], [])
     next.state.requested = true
-    expect(await next.tell('message', { message: 'Hi' })).toMatchObject({ ok: false, refusal: 'not_delivered' })
-    expect([...w.started, ...next.started, ...w.posts, ...next.posts]).toEqual([])
+    expect(await next.tell('message', { message: 'Hi' })).toMatchObject({ ok: true, command: { state: 'applied', continued: { sessionId: null, how: 'started' } } })
+    expect([...w.started, ...next.started, ...w.posts]).toEqual([])
+    expect(next.posts.map((p) => p.body.text)).toEqual(['lara wrote: Hi'])
+  })
+
+  it('a message on a handed-over task that waits on someone outside goes to its delegate\'s start: the journal and the start brief carry it', async () => {
+    const OUTSIDE = { id: 'waiting_on', who: 'lara', kind: 'outside', why: 'Final balances depend on the accountant', since: '2026-11-24T08:00:00.000Z' }
+    const w = talking([owned('t', { delegate: 'sachi', checkpoint: 'after', waits: [OUTSIDE], delegation: { agent: 'sachi', checkpoint: 'after', requested_at: '2026-11-19T09:00:00.000Z' } }, 'active')], [])
+    w.state.requested = true
+    expect(await w.tell('message', { message: 'schedule next check' })).toMatchObject({ ok: true, command: { state: 'applied', continued: { sessionId: null, how: 'started' } } })
+    // No second session beside the request: the runner starts the delegate.
+    expect(w.started).toEqual([])
+    // The outside wait is not the owner's to answer: it stays, and the words are in the journal.
+    expect(w.byId.get('t')!.properties.waits).toEqual([OUTSIDE])
+    expect(w.posts.map((p) => p.body.text)).toEqual(['lara wrote: schedule next check'])
+    // The runner's start prompt reads the message until a run started after it; also before its request, which Delegate
+    // now writes only once its undo window is over.
+    expect(w.commands.briefOf('t', null)).toContain('schedule next check')
+    expect(w.commands.briefOf('t', '2026-11-19T09:00:00.000Z')).toContain('schedule next check')
+    expect(w.commands.briefOf('t', '2099-01-01T00:00:00.000Z')).toBeUndefined()
+  })
+
+  it('a message on a handed-over task whose start something else holds back is refused with the reason, and nothing changes', async () => {
+    const w = talking([owned('t', { delegate: 'sachi', checkpoint: 'after' }, 'active')], [])
+    w.state.requested = true
+    w.state.hold = 'its parent task is not in progress'
+    expect(await w.tell('message', { message: 'Hi' })).toMatchObject({ ok: false, refusal: 'not_delivered', message: expect.stringContaining('its parent task is not in progress') })
+    expect([...w.started, ...w.posts]).toEqual([])
   })
 
   it('a tell the cockpit stopped before saying is never said later: the asks stay, and the same click says it', async () => {

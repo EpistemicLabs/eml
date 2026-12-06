@@ -25,7 +25,7 @@ import type { SignInGap } from '../domain/sign-in-gate.js'
  *   - as a step (a sub-task), its parent task is active (a parked plan does
  *     not run); a standalone task with a checkpoint needs no parent;
  *   - every task in its depends_on is resolved;
- *   - nobody is waited on (waiting_on), its hand-over can no longer be undone,
+ *   - nobody is waited on, except someone outside (domain/runner-gate.ts), its hand-over can no longer be undone,
  *     and its schedule has no run coming up that will start it;
  *   - no session works on it already (a worker someone started on it);
  *   - in a shared space, this cockpit's member owns it (domain/task-owner.ts):
@@ -69,7 +69,7 @@ export interface TaskRunnerDeps {
    */
   scheduleFacts?(taskId: string): ScheduleFacts
   /** What the delegate reads first, e.g. an open question carried over in the hand-over. */
-  brief?(taskId: string): string | undefined
+  brief?(taskId: string, lastRunStartedAt?: string | null): string | undefined
   /** The open question the hand-over carried, for a continued session's own brief. */
   question?(taskId: string): string | undefined
   /** Start a session on the step; an error text when it cannot. */
@@ -251,7 +251,7 @@ export function createTaskRunner(deps: TaskRunnerDeps): TaskRunner {
       }
       const brainProject = step.scope.slice('project.'.length)
       const title = step.title ?? step.id
-      const brief = deps.brief?.(step.id)
+      const brief = deps.brief?.(step.id, lastStarts.get(step.id) ?? null)
       const question = deps.question?.(step.id)
       const runnerStep: RunnerStep = { id: step.id, title, content: step.content, projectId: projectIdForBrain(brainProject), checkpoint: step.properties!.checkpoint!, ...(brief ? { brief } : {}), ...(question ? { question } : {}), ...(step.properties?.provider ? { provider: step.properties.provider } : {}) }
       // The task's own session carries on with the start prompt; one that does not take it falls back to a new session.

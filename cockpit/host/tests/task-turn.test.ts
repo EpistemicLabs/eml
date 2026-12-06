@@ -27,6 +27,8 @@ describe('whose turn a task is', () => {
     ['someone outside has to answer and a job checks back', { delegate: 'atlas', checkpoint: 'before', waitingOn: { who: 'lara', kind: 'outside', why: 'Waiting for the supplier' } }, { nextRunAt: '2026-11-26T02:00:00Z', schedule: { crons: ['0 2 * * *'] } }, { turn: 'agent_scheduled', group: 'routine' }],
     ['a customer has to answer and a mission checks back', { delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'kim@acme', kind: 'outside' } }, { nextRunAt: '2026-11-26T02:00:00Z', schedule: { at: '2026-11-26T02:00:00Z', by_session: 's1' } }, { turn: 'agent_scheduled', group: 'mission' }],
     ['someone outside has to answer, delegated, nothing checks back', { delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'lara', kind: 'outside' } }, {}, { turn: 'waiting_on_others' }],
+    ['someone outside has to answer, handed over to start: the runner starts it', { delegate: 'atlas', checkpoint: 'after', requested: true, waitingOn: { who: 'lara', kind: 'outside' } }, {}, { turn: 'agent_scheduled', group: 'runner' }],
+    ['someone outside has to answer, handed over, its parent parked', { delegate: 'atlas', checkpoint: 'after', requested: true, parentActive: false, waitingOn: { who: 'lara', kind: 'outside' } }, {}, { turn: 'waiting_on_others' }],
     ['a member has to answer and a job checks back', { delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'dominik', kind: 'question' } }, { nextRunAt: '2026-11-26T02:00:00Z' }, { turn: 'waiting_on_others' }],
     ['a job starts the delegate at a time', { delegate: 'atlas', checkpoint: 'after' }, { nextRunAt: '2026-11-20T09:00:00Z' }, { turn: 'agent_scheduled', group: 'at_time' }],
     ['the runner will start it', { delegate: 'atlas', checkpoint: 'after', status: 'planned', requested: true }, {}, { turn: 'agent_scheduled', group: 'runner' }],
@@ -127,6 +129,8 @@ describe('coverage: does anything move an important task without the owner', () 
   it('never asks the owner to answer when someone outside has the next move', () => {
     expect(cover({ waitingOn: { who: 'lara', kind: 'outside' } })).toEqual({ ok: false, group: 'nofollow' })
     expect(cover({ delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'lara', kind: 'outside' } })).toEqual({ ok: false, group: 'nofollow' })
+    // Handed over to start: the runner moves it.
+    expect(cover({ delegate: 'atlas', checkpoint: 'after', requested: true, waitingOn: { who: 'lara', kind: 'outside' } })).toEqual({ ok: true, how: 'runner' })
   })
 
   it('names what has to happen when nothing will', () => {

@@ -1043,6 +1043,15 @@ export function createTaskBoard(deps: TaskBoardDeps) {
       return task ? task.requested === true : true
     },
 
+    /**
+     * What holds the task's requested start back, as the last board says (domain/task-turn.ts): null when its delegate
+     * is next in line (the runner or its schedule starts it) or the board does not say; else why nothing starts it.
+     */
+    startHold(taskId: string): string | null {
+      const task = current?.tasks.find((t) => t.id === taskId)
+      return task ? startHoldOf(task) : null
+    },
+
     /** The last board holds steps of the task; false: it does not say. */
     hasSteps(taskId: string): boolean {
       return Boolean(current?.tasks.some((t) => t.parentId === taskId) || current?.closed.some((t) => t.parentId === taskId))
@@ -1188,3 +1197,19 @@ function signature(board: Board): string {
 }
 
 export type TaskBoard = ReturnType<typeof createTaskBoard>
+
+/**
+ * Why nothing starts a task's requested delegate (TaskBoard.startHold), or null when it is next in line or not requested.
+ * The runner's own reason comes first (domain/runner-gate.ts): it holds also where the turn names another wait.
+ */
+export function startHoldOf(task: Pick<BoardTask, 'requested' | 'turn' | 'group' | 'reason' | 'waitingOn' | 'runner'>): string | null {
+  if (!task.requested || !task.turn) return null
+  if (task.turn === 'parked') return 'it is parked'
+  const block = task.runner
+  if (block?.kind === 'parent' || task.group === 'parent') return 'its parent task is not in progress'
+  if (block?.kind === 'no_project' || task.reason === 'no_project') return 'it is in no project'
+  if (task.reason === 'step_dropped') return 'a step it depends on was dropped'
+  if (task.turn === 'agent_scheduled' || task.turn === 'agent_working') return null
+  if (task.waitingOn?.who) return `it waits on ${task.waitingOn.who} first`
+  return 'nothing starts it now'
+}
