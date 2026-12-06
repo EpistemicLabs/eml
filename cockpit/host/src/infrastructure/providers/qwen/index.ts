@@ -20,7 +20,7 @@ import { qwenRuntime } from './runtime.js'
 import { readChatSummary } from './session-summary.js'
 import { qwenEndpointSet, qwenSandboxed, qwenSettings, readQwenApiKey, readQwenSettings } from './settings.js'
 import { envHeaders, qwenPluginEntries, qwenServerArgs } from './plugin-servers.js'
-import { QWEN_ENV } from './env.js'
+import { qwenEnv } from './env.js'
 import type { McpServerConfig } from '../../../domain/space-plugins.js'
 
 /**
@@ -129,21 +129,20 @@ let pluginServerNames: Record<string, string[]> = {}
  * Writes the spaces' plugin servers into the settings.json of the Qwen homes; a session starts only its own space's
  * (plugin-servers.ts, --allowed-mcp-server-names). A login's home gets the servers of every space on a login: such a
  * space may move to another login at any time. An agent's own home gets its own spaces' only (`runtimes`: the runtime
- * of each space that has one), never another agent's. Called at boot once the spaces are open and after every change
+ * of each space that has one), never another agent's; an agent's own folder that is a login's home gets both. Called at boot once the spaces are open and after every change
  * of a space's plugins.
  */
 export function writeQwenPluginServers(bySpace: Record<string, Record<string, McpServerConfig>>, runtimes: Record<string, FolderSet> = {}): void {
   pluginServers = bySpace
   ownRuntimes = runtimes
-  for (const qwenHome of qwenHomes) writeHomeServers(qwenHome, null)
-  for (const qwenHome of ownHomes) writeHomeServers(qwenHome, qwenHome)
+  for (const qwenHome of new Set([...qwenHomes, ...ownHomes])) writeHomeServers(qwenHome)
   pluginServerNames = qwenPluginEntries(bySpace).names
 }
 
-/** The plugin servers one home holds (shared.ts spacesOfHome): a login's (`ownHome` null) or an agent's own. */
-function writeHomeServers(qwenHome: string, ownHome: string | null): void {
+/** The plugin servers one home holds (shared.ts spacesOfHome): a login's, an agent's own, or both. */
+function writeHomeServers(qwenHome: string): void {
   const { servers, names } = qwenPluginEntries(pluginServers)
-  const held = new Set(spacesOfHome(Object.keys(pluginServers), ownRuntimes, 'qwen', ownHome).flatMap((spaceId) => names[spaceId] ?? []))
+  const held = new Set(spacesOfHome(Object.keys(pluginServers), ownRuntimes, 'qwen', qwenHome, qwenHomes.has(qwenHome)).flatMap((spaceId) => names[spaceId] ?? []))
   writePluginEntries(qwenHome, Object.fromEntries(Object.entries(servers).filter(([name]) => held.has(name))))
 }
 
@@ -266,18 +265,19 @@ class QwenProvider implements AgentProvider {
     qwenHomes.add(qwenHome)
     this.prepareHome(qwenHome, this.context)
     // The spaces' plugin servers, as every other login's home has them.
-    writeHomeServers(qwenHome, null)
+    writeHomeServers(qwenHome)
   }
 
   /** An agent's own Qwen folder, when its record names one and it is there; nothing is created for a missing one. */
   prepareRuntime(runtime: SessionAgentRuntime): void {
     if (!this.context) throw new Error('Qwen Code is not prepared yet.')
     const qwenHome = runtime.configDirs.qwen
-    // A login's folder is no agent's own: it keeps every login space's servers.
-    if (!qwenHome || !fs.existsSync(qwenHome) || qwenHomes.has(qwenHome)) return
+    if (!qwenHome || !fs.existsSync(qwenHome)) return
+    // A login's folder is prepared as such already; it holds the agent's spaces' servers beside the login spaces'.
+    if (qwenHomes.has(qwenHome)) return writeHomeServers(qwenHome)
     ownHomes.add(qwenHome)
     this.prepareHome(qwenHome, this.context)
-    writeHomeServers(qwenHome, qwenHome)
+    writeHomeServers(qwenHome)
   }
 
   private prepareHome(qwenHome: string, ctx: IsolationContext): void {
@@ -382,7 +382,7 @@ class QwenProvider implements AgentProvider {
       bin: process.execPath,
       args,
       // Every stdio server it starts inherits its environment: only what env.ts names.
-      envOnly: QWEN_ENV,
+      envOnly: qwenEnv(),
       env: {
         QWEN_HOME: qwenHome,
         // The session's space: Qwen Code sends its MCP token as a header to the

@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { HOOK_LIST_AGENTS_JS, HOOK_MCP_CLI_JS, HOOK_NODE, HOOK_SEND_MESSAGE_JS, HOOK_TASK_JS, HOOK_TURN_JS } from '../../paths.js'
+import { makeTempDir } from '../agent-folders.js'
 import type { PlatformOs } from '../../domain/platform.js'
 import type { ProviderCapabilities, ProviderId, SessionSpace } from '../../domain/agent-provider.js'
 import type { FolderSet } from '../../domain/folder-set.js'
@@ -288,25 +289,25 @@ export function chatCapabilities(label: string): ProviderCapabilities {
 }
 
 /**
- * A session's temp variables, pointed at its agent's temp folder (SessionSpace.tempDir), made owner-only when it is
- * not there; none for a space without an agent. The session's own folder (application/session-temp.ts) wins over it.
+ * A session's temp variables, pointed at its agent's temp folder (SessionSpace.tempDir), made owner-only (one there
+ * already too); none for a space without an agent. The session's own folder (application/session-temp.ts) wins over it.
  */
 export function agentTempEnv(space: Pick<SessionSpace, 'tempDir'>): Record<string, string> {
   const dir = space.tempDir
   if (!dir) return {}
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  makeTempDir(dir)
   return { TMPDIR: dir, TMP: dir, TEMP: dir }
 }
 
 /**
- * The spaces whose plugin servers one home of an agent CLI holds. An agent's own home (`ownHome`, its folder for the
- * CLI) holds its own spaces' only, never another agent's. A login's home (`ownHome` null) holds those of every space
- * that runs on a login, since such a space may move to another login at any time; none of an agent's own.
+ * The spaces whose plugin servers one home of an agent CLI holds: those whose own runtime's folder for the CLI it is,
+ * never another agent's. A login's home (`loginHome`) also holds those of every space that runs on a login, since
+ * such a space may move to another login at any time; an agent's own folder that is a login's home gets both.
  * `ownRuntimes`: the runtime of each space that has one of its own.
  */
-export function spacesOfHome(spaceIds: string[], ownRuntimes: Record<string, FolderSet>, provider: ProviderId, ownHome: string | null): string[] {
+export function spacesOfHome(spaceIds: string[], ownRuntimes: Record<string, FolderSet>, provider: ProviderId, home: string, loginHome: boolean): string[] {
   return spaceIds.filter((spaceId) => {
     const own = ownRuntimes[spaceId]
-    return ownHome === null ? !own : own?.configDirs[provider] === ownHome
+    return own ? own.configDirs[provider] === home : loginHome
   })
 }

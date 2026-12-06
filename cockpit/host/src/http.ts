@@ -605,6 +605,10 @@ function pluginsDeps(deps: HostDeps, space: BrainSpace): PluginsApiDeps {
     endShells: () => deps.bridge.endShells(),
     spaceIds: () => deps.spaces.list().map((s) => s.id),
     get outside() { return outsideServersOf(sessionSpaceOf(space)) },
+    outsideIn: (spaceId) => {
+      const target = deps.spaces.get(spaceId)
+      return target ? outsideServersOf(sessionSpaceOf(target)) : null
+    },
     time: deps.time,
     sessionName: (sessionId) => {
       const entry = deps.bridge.ledger.get(sessionId)

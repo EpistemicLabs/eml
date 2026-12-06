@@ -19,7 +19,8 @@ export const QWEN_OWN_SERVERS = ['eml_brain', COCKPIT_MCP_SERVER] as const
  * A remote server reached through the cockpit's relay carries only the relay key, never the sign-in. A server that
  * needs its caller also gets the session's MCP token and id, which Qwen Code expands from the session's env.
  * A stdio server inherits Qwen Code's whole environment: its entry blanks every variable of the session and of Qwen
- * Code's own (env.ts QWEN_SESSION_ENV) that it does not set itself, so it gets the system's and its own only.
+ * Code's own (env.ts QWEN_SESSION_ENV, the heap cap among them) that it does not set itself, so it gets the system's
+ * and its own only (env.ts blankedSessionEnv says why blanked, not left out).
  */
 export function qwenPluginEntries(bySpace: Record<string, Record<string, McpServerConfig>>): {
   servers: Record<string, QwenServerEntry>

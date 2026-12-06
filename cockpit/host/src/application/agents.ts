@@ -32,7 +32,7 @@ export class AgentError extends Error {
 export interface AgentRecords {
   /** The agent's own folder: its record, its config folders, its temp folder. */
   folderOf(agentId: string): string
-  /** Whether the agent has a folder or record on disk. */
+  /** Whether the agent's folder is taken: there with more in it than the temp folder a session may have made. */
   exists(agentId: string): boolean
   /** Throws with what is wrong (missing, unreadable, invalid). */
   read(agentId: string): AgentRecord

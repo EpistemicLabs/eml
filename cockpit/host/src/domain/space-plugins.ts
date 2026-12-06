@@ -15,11 +15,14 @@ import { secretsOf, serverNameOf, type ConfigValue, type McpPart, type PluginMan
 
 export const PART_KINDS = ['pane', 'mcp', 'channel'] as const
 
-/** A claude.ai connector or Claude Code plugin server switched on in a space. */
+/**
+ * A server of Claude Code's own config switched on in a space: a claude.ai connector, a Claude Code plugin's server,
+ * or one added with `claude mcp add` (`claude-server`: user scope, or local scope for a project).
+ */
 const outsideOnSchema = z.object({
-  /** As Claude Code names it ("claude.ai Slack", "plugin:stripe:stripe"). */
+  /** As Claude Code names it ("claude.ai Slack", "plugin:stripe:stripe", "github"). */
   name: z.string().min(1),
-  kind: z.enum(['connector', 'claude-plugin']),
+  kind: z.enum(['connector', 'claude-plugin', 'claude-server']),
   /** Its address, which Claude Code matches an http or sse server by; unknown when it was never read. */
   url: z.string().optional(),
   /** A stdio server, matched by its name. */
@@ -45,9 +48,12 @@ export const spacePluginsSchema = z.object({
   spaces: z.record(z.string(), z.object({
     /** pluginId → the sign-ins it uses here. */
     plugins: z.record(z.string(), pluginInSpaceSchema).default({}),
-    /** Before the on lists: the claude.ai connectors and Claude Code plugin servers switched off here, by name. Read once, by carryOutsideOn. */
+    /**
+     * The outside servers switched off here, by name, while the space's carry is pending (outsidePendingOff): its
+     * sessions load every one but these, and carryOutsideOn leaves them off. Once carried, the on list alone counts.
+     */
     off: z.array(z.string()).default([]),
-    /** The claude.ai connectors and Claude Code plugin servers switched on here; absent until carryOutsideOn or a switch wrote it. */
+    /** The outside servers switched on here; absent until carryOutsideOn or a switch wrote it. */
     on: z.array(outsideOnSchema).optional(),
   })).default({}),
   /** pluginId → its parts switched off for the whole cockpit. */
@@ -177,17 +183,42 @@ export function outsideOnFor(spaceId: string, state: SpacePlugins): OutsideOn[] 
   return state.spaces[spaceId]?.on ?? []
 }
 
-/** Switch a claude.ai connector or Claude Code plugin server on (with what the cockpit knows of it now) or off in a space. */
-export function setOutsideServer(state: SpacePlugins, spaceId: string, server: OutsideOn, on: boolean): SpacePlugins {
-  const space = state.spaces[spaceId] ?? { plugins: {}, off: [] }
-  const others = (space.on ?? []).filter((known) => known.name !== server.name)
-  return { ...state, spaces: { ...state.spaces, [spaceId]: { ...space, on: on ? [...others, server] : others } } }
+/** The one-time step that switches on in each space the outside servers that load there today (carryOutsideOn). */
+export const OUTSIDE_STEP = 'carry:outside-on'
+/** The step done for one space, while others still wait for theirs. */
+const outsideStepOf = (spaceId: string) => `${OUTSIDE_STEP}:${spaceId}`
+
+/** Whether a space's outside servers are carried over: its own step or the whole step is done. */
+function outsideCarried(state: SpacePlugins, spaceId: string): boolean {
+  return state.done.includes(OUTSIDE_STEP) || state.done.includes(outsideStepOf(spaceId))
 }
 
 /**
- * Once per home: every space without an on list switches on the outside servers that load in it today, so none
- * disappears: each one known now (`known`, by space) that its off list does not name. A space on its agent's own
- * runtime gets none: its sessions loaded none. A space that has a list keeps it. Pure: returns the new state.
+ * The outside servers a space's sessions must not load while its carry is pending: the names switched off there.
+ * Such a space loads every other one, as it does without an on list; null once carried, when its on list counts.
+ */
+export function outsidePendingOff(spaceId: string, state: SpacePlugins): string[] | null {
+  return outsideCarried(state, spaceId) ? null : state.spaces[spaceId]?.off ?? []
+}
+
+/**
+ * Switch a claude.ai connector or Claude Code plugin server on (with what the cockpit knows of it now) or off in a
+ * space. While the space's carry is pending, the off list follows the switch too, so the sessions and the carry keep it.
+ */
+export function setOutsideServer(state: SpacePlugins, spaceId: string, server: OutsideOn, on: boolean): SpacePlugins {
+  const space = state.spaces[spaceId] ?? { plugins: {}, off: [] }
+  const others = (space.on ?? []).filter((known) => known.name !== server.name)
+  const offOthers = space.off.filter((name) => name !== server.name)
+  const off = outsideCarried(state, spaceId) ? space.off : on ? offOthers : [...offOthers, server.name]
+  return { ...state, spaces: { ...state.spaces, [spaceId]: { ...space, on: on ? [...others, server] : others, off } } }
+}
+
+/**
+ * Once per space: it switches on the outside servers that load in it today, so none disappears: each one known now
+ * (`known`, by space) that its off list does not name, beside those a switch put on its list meanwhile (a switch wins
+ * over the same name). A space on its agent's own runtime gets none: its sessions loaded none. A space whose servers
+ * are not known (absent from `known`) stays pending. Once every given space is carried, the step is done for the
+ * home. Pure: returns the new state.
  */
 export function carryOutsideOn(
   state: SpacePlugins,
@@ -196,12 +227,41 @@ export function carryOutsideOn(
 ): SpacePlugins {
   let next = state
   for (const { id, ownRuntime } of spaces) {
+    if (outsideCarried(next, id)) continue
+    const found = known[id]
+    if (!ownRuntime && !found) continue
     const space = next.spaces[id] ?? { plugins: {}, off: [] }
-    if (space.on) continue
-    const on = ownRuntime ? [] : (known[id] ?? []).filter((server) => !space.off.includes(server.name))
-    next = { ...next, spaces: { ...next.spaces, [id]: { ...space, on } } }
+    const switched = space.on ?? []
+    const carried = ownRuntime ? [] : (found ?? []).filter((server) => !space.off.includes(server.name) && !switched.some((on) => on.name === server.name))
+    next = { ...next, spaces: { ...next.spaces, [id]: { ...space, on: [...switched, ...carried] } }, done: [...next.done, outsideStepOf(id)] }
   }
-  return next
+  if (!spaces.every(({ id }) => outsideCarried(next, id))) return next
+  return { ...next, done: [...next.done.filter((step) => !step.startsWith(`${OUTSIDE_STEP}:`)), OUTSIDE_STEP] }
+}
+
+/**
+ * The servers a Claude folder's .claude.json keeps per project (local scope, `local`: project path → its servers)
+ * that load in one space on that folder: a project's go to the spaces on the folder that work in it (`projectsOf`:
+ * space → its project paths), a project no space there works in to every space on the folder (`onFolder`).
+ */
+export function localServersOf(
+  spaceId: string,
+  local: Record<string, OutsideOn[]>,
+  projectsOf: Record<string, string[]>,
+  onFolder: string[],
+): OutsideOn[] {
+  if (!onFolder.includes(spaceId)) return []
+  return Object.entries(local).flatMap(([projectPath, servers]) => {
+    const working = onFolder.filter((id) => projectsOf[id]?.includes(projectPath))
+    return working.length === 0 || working.includes(spaceId) ? servers : []
+  })
+}
+
+/** A new space: nothing of the outside servers switched on, carried as it is (a server stays off until switched on there). Pure. */
+export function newSpaceOutside(state: SpacePlugins, spaceId: string): SpacePlugins {
+  if (outsideCarried(state, spaceId)) return state
+  const space = state.spaces[spaceId] ?? { plugins: {}, off: [] }
+  return { ...state, spaces: { ...state.spaces, [spaceId]: { ...space, on: space.on ?? [] } }, done: [...state.done, outsideStepOf(spaceId)] }
 }
 
 /**

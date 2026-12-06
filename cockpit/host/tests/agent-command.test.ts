@@ -1,5 +1,5 @@
 import { describe, it, expect, afterAll, beforeAll, vi } from 'vitest'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { createRequire } from 'node:module'
@@ -78,6 +78,24 @@ describe('agent create', () => {
     await expect(run(['agent', 'create', 'Zed', '--login', 'gone'], core)).rejects.toThrow(/no such login/)
     expect(JSON.stringify(await read())).toBe(before)
     expect(existsSync(join(home, 'agents', 'zed'))).toBe(false)
+  })
+
+  it('takes a folder that holds only the temp folder a session made for the agent, and keeps that folder', async () => {
+    const orla = join(home, 'agents', 'orla')
+    mkdirSync(join(orla, 'tmp'), { recursive: true, mode: 0o755 })
+    writeFileSync(join(orla, 'tmp', 'scratch.txt'), 'a session\'s temp file')
+    const text = await said(() => run(['agent', 'create', 'Orla', '--login', 'home'], core))()
+    expect(text).toContain('agent orla: created with its own folders')
+    expect(readFileSync(join(orla, 'tmp', 'scratch.txt'), 'utf8')).toBe('a session\'s temp file')
+    if (process.platform !== 'win32') expect(statSync(join(orla, 'tmp')).mode & 0o777).toBe(0o700)
+  })
+
+  it('refuses a folder that holds anything beside that temp folder', async () => {
+    const pia = join(home, 'agents', 'pia')
+    mkdirSync(join(pia, 'tmp'), { recursive: true })
+    writeFileSync(join(pia, 'notes.txt'), 'something of the user\'s')
+    await expect(run(['agent', 'create', 'Pia', '--login', 'home'], core)).rejects.toThrow(/already an agent or a person named "pia"/)
+    expect(readFileSync(join(pia, 'notes.txt'), 'utf8')).toBe('something of the user\'s')
   })
 
   it('creates through the running cockpit instead of stopping it: the agent opens live, the space moves there', async () => {

@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readManifest, type PluginManifest } from '../src/domain/plugin-manifest.js'
-import { carryOutsideOn, connectionHealth, dueForRenewal, emptySpacePlugins, mcpServersFor, needsCockpitSignIn, outsideOnFor, setOutsideServer, setPlugin, SECRET_MAX_AGE_MS, spacePluginsSchema, type Connection, type OutsideOn } from '../src/domain/space-plugins.js'
+import { carryOutsideOn, connectionHealth, localServersOf, outsidePendingOff, dueForRenewal, emptySpacePlugins, mcpServersFor, needsCockpitSignIn, outsideOnFor, setOutsideServer, setPlugin, SECRET_MAX_AGE_MS, spacePluginsSchema, type Connection, type OutsideOn } from '../src/domain/space-plugins.js'
 import { PluginRegistry } from '../src/infrastructure/plugins/plugin-registry.js'
 import { PluginStore } from '../src/infrastructure/plugins/plugin-store.js'
 import { importMcpServers, splitDefinition } from '../src/infrastructure/plugins/mcp-import.js'
-import { asOutsideOn, OutsideServers, outsideServersPerSpace, parseMcpList, readOutsideSignIns } from '../src/infrastructure/plugins/outside-servers.js'
+import { asOutsideOn, isCockpitOwn, OutsideServers, outsideServersPerSpace, parseMcpList, readLocalServers, readOutsideSignIns } from '../src/infrastructure/plugins/outside-servers.js'
 import { codexPluginArgs, codexPluginTables } from '../src/infrastructure/providers/codex/plugin-servers.js'
 import { qwenPluginEntries } from '../src/infrastructure/providers/qwen/plugin-servers.js'
 import { SpacePluginService } from '../src/application/space-plugins.js'
@@ -65,7 +65,8 @@ describe('mcpServersFor', () => {
     expect(outsideOnFor('a', state)).toEqual([{ ...slack, url: 'https://mcp.slack.com/mcp/v2' }])
     // Nothing on: none, in a space without a list and in one the store does not know.
     expect(outsideOnFor('b', state)).toEqual([])
-    expect(state.spaces.a.off).toEqual([])
+    // The carry is pending here: the switch off is kept by name too, so it stays off when the carry comes.
+    expect(state.spaces.a.off).toEqual(['claude.ai Drive'])
   })
 
   it('reads a file from before the on lists: the off list stays readable, no on list yet', () => {
@@ -90,9 +91,58 @@ describe('carryOutsideOn', () => {
     expect(state.spaces.a.off).toEqual(['claude.ai Drive'])
   })
 
-  it('leaves a space that has an on list as it is', () => {
+  it('merges into an on list a user switch made while the carry was pending, the switch winning', () => {
     const before = setOutsideServer(emptySpacePlugins(), 'a', drive, true)
-    expect(outsideOnFor('a', carryOutsideOn(before, [{ id: 'a', ownRuntime: false }], { a: [slack] }))).toEqual([drive])
+    const state = carryOutsideOn(before, [{ id: 'a', ownRuntime: false }], { a: [slack, { ...drive, url: 'https://other.example/mcp' }] })
+    expect(outsideOnFor('a', state)).toEqual([drive, slack])
+  })
+
+  it('carries each space once: a space carried before keeps its list as it is', () => {
+    const first = carryOutsideOn(emptySpacePlugins(), [{ id: 'a', ownRuntime: false }], { a: [slack] })
+    const again = carryOutsideOn(setOutsideServer(first, 'a', slack, false), [{ id: 'a', ownRuntime: false }], { a: [slack, drive] })
+    expect(outsideOnFor('a', again)).toEqual([])
+  })
+
+  it('leaves a space whose servers are unknown pending and carries the others; all carried, the step is done', () => {
+    const spaces = [{ id: 'a', ownRuntime: false }, { id: 'b', ownRuntime: false }, { id: 'own', ownRuntime: true }]
+    const partly = carryOutsideOn(emptySpacePlugins(), spaces, { a: [slack] })
+    expect(outsidePendingOff('a', partly)).toBeNull()
+    expect(outsidePendingOff('own', partly)).toBeNull()
+    expect(outsidePendingOff('b', partly)).toEqual([])
+    expect(partly.spaces.b).toBeUndefined()
+    const all = carryOutsideOn(partly, spaces, { b: [drive] })
+    expect(outsideOnFor('b', all)).toEqual([drive])
+    expect(all.done).toEqual(['carry:outside-on'])
+    // A space that comes later is no longer pending: it starts with none switched on.
+    expect(outsidePendingOff('later', all)).toBeNull()
+  })
+
+  it('while pending, a space loads every outside server but those switched off; a switch then is kept for the carry', () => {
+    const before = spacePluginsSchema.parse({ version: 1, spaces: { a: { plugins: {}, off: ['claude.ai Drive'] } } })
+    expect(outsidePendingOff('a', before)).toEqual(['claude.ai Drive'])
+    let state = setOutsideServer(before, 'a', stripe, false)
+    state = setOutsideServer(state, 'a', drive, true)
+    expect(outsidePendingOff('a', state)).toEqual(['plugin:stripe:stripe'])
+    expect(outsideOnFor('a', state)).toEqual([drive])
+    const carried = carryOutsideOn(state, [{ id: 'a', ownRuntime: false }], { a: [slack, drive, stripe] })
+    expect(outsideOnFor('a', carried)).toEqual([drive, slack])
+    // Once carried, a switch changes the on list only.
+    expect(setOutsideServer(carried, 'a', slack, false).spaces.a.off).toEqual(carried.spaces.a.off)
+  })
+})
+
+describe('localServersOf', () => {
+  const db = { name: 'db', kind: 'claude-server' as const, stdio: true as const }
+  const docs = { name: 'docs', kind: 'claude-server' as const, url: 'https://docs.example/mcp' }
+
+  it('gives a project\'s servers to the spaces on the folder that work there, else to every space on the folder', () => {
+    const local = { '/work/app': [db], '/work/unknown': [docs] }
+    const projects = { a: ['/work/app'], b: ['/work/other'], c: ['/work/app'] }
+    const onFolder = ['a', 'b']
+    expect(localServersOf('a', local, projects, onFolder)).toEqual([db, docs])
+    expect(localServersOf('b', local, projects, onFolder)).toEqual([docs])
+    // A space on another folder works there too, but this folder's servers are not its.
+    expect(localServersOf('c', local, projects, onFolder)).toEqual([])
   })
 })
 
@@ -264,7 +314,7 @@ describe('SpacePluginService.setup', () => {
   })
 })
 
-describe('SpacePluginService.setup carries the outside servers on today over, once', () => {
+describe('SpacePluginService carries the outside servers on today over, once per space', () => {
   const slack = { name: 'claude.ai Slack', kind: 'connector' as const, url: 'https://mcp.slack.com/mcp' }
   const drive = { name: 'claude.ai Drive', kind: 'connector' as const, url: 'https://drivemcp.googleapis.com/mcp/v1' }
   const stripe = { name: 'plugin:stripe:stripe', kind: 'claude-plugin' as const, url: 'https://mcp.stripe.com' }
@@ -281,11 +331,12 @@ describe('SpacePluginService.setup carries the outside servers on today over, on
       let known: OutsideOn[] | null = null
       const asked: string[] = []
       const outside = async (space: { id: string }) => { asked.push(space.id); return known }
-      // Claude Code could not be asked: nothing is carried, and the step waits for the next start.
-      await service.setup(spaces, {}, source, join(dir, 'backups'), outside)
+      await service.setup(spaces, {}, source, join(dir, 'backups'))
+      // Claude Code could not be asked: nothing is carried, and the step waits for a later try.
+      expect(await service.carryOutside(spaces, outside)).toBe(false)
       expect((await store.spaces()).spaces.a.on).toBeUndefined()
       known = [slack, drive, stripe]
-      await service.setup(spaces, {}, source, join(dir, 'backups'), outside)
+      expect(await service.carryOutside(spaces, outside)).toBe(true)
       const state = await store.spaces()
       expect(state.spaces.a.on).toEqual([slack, stripe])
       expect(state.spaces.b.on).toEqual([])
@@ -293,9 +344,62 @@ describe('SpacePluginService.setup carries the outside servers on today over, on
       // Once only: a server that appears later stays off.
       known = [slack, drive, stripe, { name: 'claude.ai New', kind: 'connector' as const, url: 'https://new.example/mcp' }]
       asked.length = 0
-      await service.setup(spaces, {}, source, join(dir, 'backups'), outside)
+      expect(await service.carryOutside(spaces, outside)).toBe(true)
       expect(asked).toEqual([])
       expect((await store.spaces()).spaces.a.on).toEqual([slack, stripe])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('asks for every pending space at once, not one after the other, and never at setup', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cockpit-outside-parallel-'))
+    try {
+      const store = new PluginStore(join(dir, 'p'))
+      const service = new SpacePluginService(new PluginRegistry({ officialDir: join(dir, 'official'), customFile: join(dir, 'p', 'custom.json') }), store)
+      const spaces = [{ id: 'a', agent: null, ownRuntime: false }, { id: 'b', agent: null, ownRuntime: false }]
+      await service.setup(spaces, {}, { claudeJson: join(dir, 'missing.json'), agents: [] }, join(dir, 'backups'))
+      expect((await store.spaces()).done).not.toContain('carry:outside-on')
+      const asked: string[] = []
+      let answer: (servers: OutsideOn[] | null) => void = () => {}
+      const gate = new Promise<OutsideOn[] | null>((resolve) => { answer = resolve })
+      const carrying = service.carryOutside(spaces, (space) => { asked.push(space.id); return gate })
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      expect(asked).toEqual(['a', 'b'])
+      answer([slack])
+      expect(await carrying).toBe(true)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('starts a new space with no outside server, whether or not the carry is done', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cockpit-outside-new-space-'))
+    try {
+      const store = new PluginStore(join(dir, 'p'))
+      const service = new SpacePluginService(new PluginRegistry({ officialDir: join(dir, 'official'), customFile: join(dir, 'p', 'custom.json') }), store)
+      await service.adoptSpace('new', 'main')
+      const files = (await service.snapshot()).filesFor('new')
+      expect(files.pendingOff).toBeUndefined()
+      expect(files.outsideOn).toEqual([])
+      expect(await service.carryOutside([{ id: 'new', agent: null, ownRuntime: false }], async () => [slack])).toBe(true)
+      expect((await service.snapshot()).filesFor('new').outsideOn).toEqual([])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('gives a space whose carry is pending the servers switched off, and none once carried', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cockpit-outside-pending-'))
+    try {
+      const store = new PluginStore(join(dir, 'p'))
+      await store.updateSpaces((state) => ({ ...state, spaces: { a: { plugins: {}, off: ['claude.ai Drive'] } } }))
+      const service = new SpacePluginService(new PluginRegistry({ officialDir: join(dir, 'official'), customFile: join(dir, 'p', 'custom.json') }), store)
+      expect((await service.snapshot()).filesFor('a').pendingOff).toEqual(['claude.ai Drive'])
+      expect(await service.carryOutside([{ id: 'a', agent: null, ownRuntime: false }], async () => [slack, drive])).toBe(true)
+      const files = (await service.snapshot()).filesFor('a')
+      expect(files.pendingOff).toBeUndefined()
+      expect(files.outsideOn).toEqual([slack])
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -317,7 +421,11 @@ describe('SpacePluginService.setup carries the outside servers on today over, on
 describe('outside servers and Codex', () => {
   it('reads the connector and Claude Code plugin names from claude mcp list', () => {
     const out = 'Checking MCP server health…\n\nclaude.ai Slack: https://mcp.slack.example/mcp - ✔ Connected\nplugin:stripe:stripe: https://mcp.stripe.example (HTTP) - ! Needs authentication\nlocal: npx x - ✔ Connected\n'
-    expect(parseMcpList(out)).toEqual([{ name: 'claude.ai Slack', kind: 'connector', url: 'https://mcp.slack.example/mcp' }, { name: 'plugin:stripe:stripe', kind: 'claude-plugin', url: 'https://mcp.stripe.example' }])
+    expect(parseMcpList(out)).toEqual([
+      { name: 'claude.ai Slack', kind: 'connector', url: 'https://mcp.slack.example/mcp' },
+      { name: 'plugin:stripe:stripe', kind: 'claude-plugin', url: 'https://mcp.stripe.example' },
+      { name: 'local', kind: 'claude-server', command: 'npx x' },
+    ])
   })
 
   it('reads each server\'s address or command from the lines Claude Code 2.1 prints', () => {
@@ -340,13 +448,71 @@ describe('outside servers and Codex', () => {
       { name: 'plugin:stripe:stripe', kind: 'claude-plugin', url: 'https://mcp.stripe.com' },
       { name: 'plugin:fmt:fmt', kind: 'claude-plugin', command: 'node /opt/fmt - x/server.js --port 1' },
       { name: 'plugin:dead:dead', kind: 'claude-plugin', command: 'npx dead-mcp' },
+      { name: 'mystdio', kind: 'claude-server', command: 'node -e 1' },
+      { name: 'myhttp', kind: 'claude-server', url: 'https://example.invalid/mcp' },
     ])
+  })
+
+  it('reads the servers a folder\'s .claude.json keeps per project (claude mcp add, local scope)', () => {
+    const configDir = mkdtempSync(join(tmpdir(), 'cockpit-outside-local-'))
+    try {
+      expect(readLocalServers(configDir)).toEqual({})
+      writeFileSync(join(configDir, '.claude.json'), JSON.stringify({
+        mcpServers: { user: { command: 'user-mcp' } },
+        projects: {
+          '/work/app': { mcpServers: { db: { command: 'db-mcp', env: { KEY: 'placeholder' } }, docs: { type: 'http', url: 'https://docs.example/mcp' } } },
+          '/work/empty': { allowedTools: [] },
+          '/work/odd': { mcpServers: { broken: { type: 'stdio' } } },
+        },
+      }))
+      expect(readLocalServers(configDir)).toEqual({
+        '/work/app': [{ name: 'db', kind: 'claude-server', command: 'db-mcp' }, { name: 'docs', kind: 'claude-server', url: 'https://docs.example/mcp' }],
+      })
+    } finally {
+      rmSync(configDir, { recursive: true, force: true })
+    }
+  })
+
+  it('knows the cockpit\'s own servers apart: the brain, its session tools and its relay', () => {
+    const origin = 'http://127.0.0.1:4317'
+    expect(isCockpitOwn({ name: 'eml_brain', kind: 'claude-server', url: 'http://127.0.0.1:9999/mcp' }, origin)).toBe(true)
+    expect(isCockpitOwn({ name: 'cockpit', kind: 'claude-server', command: 'x' }, origin)).toBe(true)
+    expect(isCockpitOwn({ name: 'whatsapp', kind: 'claude-server', url: 'http://127.0.0.1:4317/mcp-relay/plugin/whatsapp' }, origin)).toBe(true)
+    expect(isCockpitOwn({ name: 'claude.ai Slack', kind: 'connector', url: 'https://mcp.slack.com/mcp' }, origin)).toBe(false)
+    expect(isCockpitOwn({ name: 'other', kind: 'claude-server', url: 'http://127.0.0.1:5000/mcp' }, origin)).toBe(false)
   })
 
   it('switches an outside server on with its address, a stdio one by its name', () => {
     expect(asOutsideOn({ name: 'claude.ai Slack', kind: 'connector', url: 'https://mcp.slack.com/mcp' })).toEqual({ name: 'claude.ai Slack', kind: 'connector', url: 'https://mcp.slack.com/mcp' })
     expect(asOutsideOn({ name: 'plugin:fmt:fmt', kind: 'claude-plugin', command: 'node fmt.js' })).toEqual({ name: 'plugin:fmt:fmt', kind: 'claude-plugin', stdio: true })
     expect(asOutsideOn({ name: 'claude.ai X', kind: 'connector' })).toEqual({ name: 'claude.ai X', kind: 'connector' })
+  })
+
+  it('asks Claude Code once per folder, in that folder, and keeps an empty answer too', async () => {
+    const configDir = mkdtempSync(join(tmpdir(), 'cockpit-outside-folder-'))
+    try {
+      // Run as `<node> mcp list` in the folder: node runs the folder's file `mcp`, which counts the calls and prints nothing.
+      writeFileSync(join(configDir, 'mcp'), "require('fs').appendFileSync('calls', process.env.CLAUDE_CONFIG_DIR + '\\n')")
+      const servers = new OutsideServers({ bin: process.execPath, configDir })
+      expect(await Promise.all([servers.known(), servers.known()])).toEqual([[], []])
+      expect(await servers.known()).toEqual([])
+      expect(readFileSync(join(configDir, 'calls'), 'utf8').trim().split('\n')).toEqual([configDir])
+    } finally {
+      rmSync(configDir, { recursive: true, force: true })
+    }
+  })
+
+  it('gives up on a Claude Code that does not answer in time: unknown, asked again next time', async () => {
+    const configDir = mkdtempSync(join(tmpdir(), 'cockpit-outside-slow-'))
+    try {
+      writeFileSync(join(configDir, 'mcp'), 'setTimeout(() => {}, 10_000)')
+      const servers = new OutsideServers({ bin: process.execPath, configDir, timeoutMs: 200 })
+      const started = Date.now()
+      expect(await servers.known()).toBeNull()
+      expect(Date.now() - started).toBeLessThan(5_000)
+    } finally {
+      rmSync(configDir, { recursive: true, force: true })
+    }
   })
 
   it('tells a list Claude Code could not give apart from an empty one', async () => {

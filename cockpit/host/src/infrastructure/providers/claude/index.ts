@@ -6,6 +6,7 @@ import type {
 import { HOME_LOGIN_ID, type SessionLogin } from '../../../domain/login.js'
 import { folderFor, type FolderSet } from '../../../domain/folder-set.js'
 import { loginById } from '../../../paths.js'
+import { makeTempDir } from '../../agent-folders.js'
 import { chromeByDefault } from './chrome-default.js'
 import { targetFolder } from './folders.js'
 import { invalidateAccountCache, loginAccountOf, readClaudeAccount, readPermissionMode, sessionToken } from './login.js'
@@ -45,7 +46,7 @@ const transcriptId = (session: SessionRef) => session.providerSessionId ?? sessi
  */
 function sessionTempDir(space: SessionSpace, runtime: SessionAgentRuntime | null): string {
   const dir = runtime?.tempDir || space.tempDir || path.join(path.dirname(space.files.settings), 'tmp')
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  makeTempDir(dir)
   return dir
 }
 

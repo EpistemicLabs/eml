@@ -132,21 +132,20 @@ let pluginServerNames: Record<string, string[]> = {}
  * Writes the spaces' plugin servers into the config.toml of the Codex homes, each off until a session of its space
  * switches it on (plugin-servers.ts). A login's home gets the servers of every space on a login: such a space may move
  * to another login at any time, and the names a session switches on are then the same in each. An agent's own home
- * gets its own spaces' only (`runtimes`: the runtime of each space that has one), never another agent's.
- * Called at boot once the spaces are open and after every change of a space's plugins.
+ * gets its own spaces' only (`runtimes`: the runtime of each space that has one), never another agent's; an agent's
+ * own folder that is a login's home gets both. Called at boot once the spaces are open and after every change of a space's plugins.
  */
 export function writeCodexPluginServers(bySpace: Record<string, Record<string, McpServerConfig>>, runtimes: Record<string, FolderSet> = {}): void {
   pluginServers = bySpace
   ownRuntimes = runtimes
-  for (const codexHome of codexHomes) writeHomeServers(codexHome, null)
-  for (const codexHome of ownHomes) writeHomeServers(codexHome, codexHome)
+  for (const codexHome of new Set([...codexHomes, ...ownHomes])) writeHomeServers(codexHome)
   pluginServerNames = codexPluginTables(bySpace).names
 }
 
-/** The plugin servers one home holds (shared.ts spacesOfHome): a login's (`ownHome` null) or an agent's own. */
-function writeHomeServers(codexHome: string, ownHome: string | null): void {
+/** The plugin servers one home holds (shared.ts spacesOfHome): a login's, an agent's own, or both. */
+function writeHomeServers(codexHome: string): void {
   const { tables, names } = codexPluginTables(pluginServers)
-  const held = new Set(spacesOfHome(Object.keys(pluginServers), ownRuntimes, 'codex', ownHome).flatMap((spaceId) => names[spaceId] ?? []))
+  const held = new Set(spacesOfHome(Object.keys(pluginServers), ownRuntimes, 'codex', codexHome, codexHomes.has(codexHome)).flatMap((spaceId) => names[spaceId] ?? []))
   writePluginTables(codexHome, tables.filter((table) => held.has(table.header.slice('mcp_servers.'.length))))
 }
 
@@ -285,18 +284,19 @@ class CodexProvider implements AgentProvider {
     codexHomes.add(codexHome)
     this.prepareHome(codexHome, this.context)
     // The spaces' plugin servers, as every other login's home has them.
-    writeHomeServers(codexHome, null)
+    writeHomeServers(codexHome)
   }
 
   /** An agent's own Codex folder, when its record names one and it is there; nothing is created for a missing one. */
   prepareRuntime(runtime: SessionAgentRuntime): void {
     if (!this.context) throw new Error('Codex is not prepared yet.')
     const codexHome = runtime.configDirs.codex
-    // A login's folder is no agent's own: it keeps every login space's servers.
-    if (!codexHome || !fs.existsSync(codexHome) || codexHomes.has(codexHome)) return
+    if (!codexHome || !fs.existsSync(codexHome)) return
+    // A login's folder is prepared as such already; it holds the agent's spaces' servers beside the login spaces'.
+    if (codexHomes.has(codexHome)) return writeHomeServers(codexHome)
     ownHomes.add(codexHome)
     this.prepareHome(codexHome, this.context)
-    writeHomeServers(codexHome, codexHome)
+    writeHomeServers(codexHome)
   }
 
   private prepareHome(codexHome: string, ctx: IsolationContext): void {

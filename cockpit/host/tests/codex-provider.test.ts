@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { sessionMessaging, type AgentProvider, type SessionSpace } from '../src/domain/agent-provider.js'
@@ -437,6 +437,9 @@ describe('Codex provider', () => {
       if (process.platform !== 'win32') expect(statSync(nova.tempDir).mode & 0o777).toBe(0o700)
       // A space whose agent runs on its login ('home'): the login's Codex home, the agent's temp folder in the cockpit's home.
       const motti = join(home, 'agents', 'motti', 'tmp')
+      // There already and open to others: it becomes owner-only.
+      mkdirSync(motti, { recursive: true })
+      chmodSync(motti, 0o755)
       const onLogin = launch({ ...space, tempDir: motti })
       expect(onLogin.env.CODEX_HOME).toBe(codexHome)
       expect(onLogin.env.TMPDIR).toBe(motti)
@@ -471,6 +474,20 @@ describe('Codex provider', () => {
       expect(ownConfig(kai.configDirs.codex as string)).not.toContain('[mcp_servers.notes]')
       writeCodexPluginServers({})
       expect(ownConfig(novaHome)).not.toContain('[mcp_servers.notes]')
+    })
+
+    it('gives a login\'s home the servers of an agent whose own folder it is, so the launch can switch them on', async () => {
+      const { writeCodexPluginServers } = await import('../src/infrastructure/providers/codex/index.js')
+      const stdio = (command: string) => ({ type: 'stdio' as const, command, args: [], env: {} })
+      const luz = { ...ownRuntime('luz', []), configDirs: { codex: workHome } }
+      provider.prepareRuntime?.(luz)
+      writeCodexPluginServers({ 'space-1': { lookup: stdio('lookup-mcp') }, 'space-luz': { tickets: stdio('tickets-mcp') } }, { 'space-luz': luz })
+      const work = readFileSync(join(workHome, 'config.toml'), 'utf8')
+      expect(work).toContain('[mcp_servers.tickets]')
+      expect(work).toContain('[mcp_servers.lookup]')
+      expect(config()).not.toContain('[mcp_servers.tickets]')
+      expect(launch({ ...space, id: 'space-luz', runtime: luz }).args).toEqual(expect.arrayContaining(['--config', 'mcp_servers.tickets.enabled=true']))
+      writeCodexPluginServers({})
     })
   })
 })

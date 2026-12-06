@@ -1,3 +1,6 @@
+import type { Platform } from '../../../domain/platform.js'
+import { platform } from '../../platform/index.js'
+
 /**
  * The environment a Qwen Code process starts with, in a terminal and in the chat alike (LaunchSpec.envOnly; the host
  * narrows what it builds to it, domain/agent-provider.ts confineEnv). Qwen Code hands its whole environment to every
@@ -36,7 +39,6 @@ export const QWEN_SYSTEM_ENV: Readonly<Record<string, string>> = {
   COLORTERM: 'the same: true colour',
   FORCE_COLOR: 'the same: colour without asking the terminal',
   COLORFGBG: 'the same: a dark or light background',
-  NODE_OPTIONS: 'the heap cap the cockpit sets for a session (session-limits.ts)',
 }
 
 /**
@@ -63,12 +65,26 @@ export const QWEN_SESSION_ENV: Readonly<Record<string, string>> = {
   COCKPIT_DIAGNOSE_JS: 'the diagnostics CLI (skill report-issue)',
   EML_HOOK_CONFIG: 'the space\'s EML hook config, which the EML hooks read (shared.ts EML_HOOK_CONFIG_ENV)',
   EML_PROJECT_SCOPE: 'the session\'s project, whose notes and project block the EML hooks show',
+  NODE_OPTIONS: 'the heap cap the cockpit sets for the session\'s Qwen Code (session-limits.ts), not for the servers it starts',
 }
 
-/** Every name a Qwen Code process may get. */
+/** Every name a Qwen Code process may get on every system. */
 export const QWEN_ENV: readonly string[] = [...Object.keys(QWEN_SYSTEM_ENV), ...Object.keys(QWEN_SESSION_ENV)]
 
-/** What a stdio server's entry sets so that it inherits nothing of the session from Qwen Code. */
+/**
+ * Every name a Qwen Code process may get here: QWEN_ENV and what the platform hands every session of the system's
+ * (Platform.sessionEnvKeys: on Windows SystemRoot, without which node fails at crypto and DNS, the user's folders,
+ * the shell, temp). A stdio server it starts keeps these too: they hold nothing of the session.
+ */
+export function qwenEnv(os: Pick<Platform, 'sessionEnvKeys'> = platform): readonly string[] {
+  return [...new Set([...QWEN_ENV, ...os.sessionEnvKeys])]
+}
+
+/**
+ * What a stdio server's entry sets so that it inherits nothing of the session from Qwen Code. Each name is set to ''
+ * rather than left out: Qwen Code (0.29) starts a stdio server with its own environment, less its internal tokens,
+ * overlaid by the entry's env, so a name the entry leaves out is inherited with the session's value.
+ */
 export function blankedSessionEnv(): Record<string, string> {
   return Object.fromEntries(Object.keys(QWEN_SESSION_ENV).map((name) => [name, '']))
 }

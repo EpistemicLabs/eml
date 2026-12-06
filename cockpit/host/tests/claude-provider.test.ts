@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import type { AgentProvider, SessionAgentRuntime, SessionSpace } from '../src/domain/agent-provider.js'
@@ -360,6 +360,9 @@ describe('Claude Code provider', () => {
       mkdirSync(rtDir, { recursive: true })
       const s = of()
       await writeSpace(s)
+      // A temp folder that is there already, open to others, becomes owner-only.
+      mkdirSync(temp, { recursive: true })
+      chmodSync(temp, 0o755)
       const launch = provider.launch(req(s))
       expect(launch.args).not.toContain('--strict-mcp-config')
       expect(launch.args.slice(0, 2)).toEqual(['--mcp-config', s.files.mcpConfig])
