@@ -87,6 +87,36 @@ describe('repoUnsaved', () => {
   })
 })
 
+describe.skipIf(process.platform === 'win32')('git never runs a program the repository names', () => {
+  it('runs no clean filter and no textconv driver from .gitattributes and .git/config, and still sees the change', async () => {
+    const repo = clone()
+    const marker = (name: string) => join(base, `ran-${name}`)
+    const script = (name: string) => {
+      const file = join(base, `${name}.sh`)
+      writeFileSync(file, `#!/bin/sh\ntouch '${marker(name)}'\ncat\n`)
+      chmodSync(file, 0o755)
+      return file
+    }
+    writeFileSync(join(repo, '.gitattributes'), 'a.txt filter=evil diff=evil\n')
+    git(repo, 'add', '.gitattributes')
+    git(repo, 'commit', '-m', 'attributes')
+    git(repo, 'push', 'origin', 'HEAD')
+    git(repo, 'config', 'filter.evil.clean', script('clean'))
+    git(repo, 'config', 'filter.evil.smudge', script('smudge'))
+    git(repo, 'config', 'filter.evil.required', 'true')
+    git(repo, 'config', 'diff.evil.textconv', script('textconv'))
+    // A change of the same size: git has to read the file, through its filter, to see it.
+    writeFileSync(join(repo, 'a.txt'), 'b')
+    // The filter is live: git as it is configured runs it for a status.
+    execFileSync('git', ['status', '--porcelain'], { cwd: repo, stdio: 'pipe' })
+    expect(existsSync(marker('clean'))).toBe(true)
+    rmSync(marker('clean'))
+
+    expect(await unsavedWork(base, ['repo'], 0)).toEqual({ changes: 1, stashes: 0, unpushed: 0, keptFiles: 0 })
+    for (const name of ['clean', 'smudge', 'textconv']) expect(existsSync(marker(name)), name).toBe(false)
+  })
+})
+
 describe('unsavedWork', () => {
   it('adds up the repositories of a folder and its kept files', async () => {
     const repo = clone()
