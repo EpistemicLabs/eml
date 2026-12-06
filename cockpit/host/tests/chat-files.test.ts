@@ -327,6 +327,27 @@ describe('POST /api/sessions/<id>/files', () => {
     }
   })
 
+  it('cuts off a response whose headers went out before its route threw, and the host goes on', async () => {
+    const real = save
+    // The response of the request in flight, as the route has it.
+    let response: http.ServerResponse | null = null
+    const take = (_req: http.IncomingMessage, res: http.ServerResponse) => { response = res }
+    server.on('request', take)
+    save = async () => {
+      response?.writeHead(200, { 'Content-Type': 'application/json' })
+      throw new Error('failed after its headers')
+    }
+    try {
+      const outcome = await fetch(`${base}/api/sessions/known/files?name=a.txt`, { method: 'POST', headers: { origin: 'http://cockpit.test' }, body: 'x' })
+        .then((res) => res.text()).then(() => 'read', () => 'cut off')
+      expect(outcome).toBe('cut off')
+    } finally {
+      save = real
+      server.off('request', take)
+    }
+    expect((await upload('known', 'after.txt')).status).toBe(200)
+  })
+
   it('answers a route that throws outside its own handling with 500, and the host goes on', async () => {
     const res = await fetch(`${base}/api/agent-temp`)
     expect(res.status).toBe(500)
