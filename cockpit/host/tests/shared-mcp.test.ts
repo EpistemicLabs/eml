@@ -23,7 +23,7 @@ const server = http.createServer((req, res) => {
   req.on('data', (c) => { body += c })
   req.on('end', () => {
     res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 's-' + process.pid })
-    res.end(JSON.stringify({ pid: process.pid, mailbox: process.env.MAILBOX, body }))
+    res.end(JSON.stringify({ pid: process.pid, mailbox: process.env.MAILBOX, body, cockpitEnv: Object.keys(process.env).filter((name) => name.startsWith('COCKPIT_')), path: Boolean(process.env.PATH) }))
   })
 })
 server.listen(0, '127.0.0.1', () => process.stdout.write('EML_MCP_LISTENING ' + server.address().port + '\\n'))
@@ -88,6 +88,22 @@ describe('SharedMcpHost', () => {
     expect(again.pid).not.toBe(changed.pid)
     host.retain([])
     expect(host.count()).toBe(0)
+  })
+
+  it('starts a server without any COCKPIT_ variable of the host\'s environment, keeping the rest', async () => {
+    const saved = { session: process.env.COCKPIT_SESSION_ID, token: process.env.COCKPIT_SPAWN_TOKEN }
+    process.env.COCKPIT_SESSION_ID = 'placeholder-session'
+    process.env.COCKPIT_SPAWN_TOKEN = 'placeholder-token'
+    try {
+      const answer = await ask((await newHost().endpoint(mailbox('gmail-env', 'me@work.example')))!) as unknown as { cockpitEnv: string[]; path: boolean }
+      expect(answer.cockpitEnv).toEqual([])
+      expect(answer.path).toBe(true)
+    } finally {
+      for (const [name, value] of [['COCKPIT_SESSION_ID', saved.session], ['COCKPIT_SPAWN_TOKEN', saved.token]] as const) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    }
   })
 
   it('has nothing for a sign-in of a plugin without a shared part', async () => {

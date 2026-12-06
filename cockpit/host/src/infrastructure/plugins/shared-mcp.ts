@@ -36,6 +36,14 @@ export const connectionTarget = (connection: Connection): SharedTarget => ({ id:
 /** The variables a plugin's shared process gets from the cockpit, beside its manifest's. */
 export const PLUGIN_ENV = { cockpitUrl: 'EML_COCKPIT_URL', pluginKey: 'EML_PLUGIN_KEY', publicKey: 'EML_CALLER_PUBLIC_KEY' } as const
 
+/**
+ * The host's environment as a shared process gets it: without any COCKPIT_ variable. A host started from inside a
+ * cockpit session (a dev cockpit) carries that session's; one process serves every session, so it holds none.
+ */
+function hostEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('COCKPIT_')))
+}
+
 export interface SharedLaunchDeps {
   manifest(pluginId: string): Promise<PluginManifest | null>
   /** What a manifest's ${NAME} placeholders stand for. */
@@ -155,7 +163,7 @@ export class SharedMcpHost {
   private start(id: string, launch: SharedLaunch, fingerprint: string): Running {
     const token = randomBytes(24).toString('base64url')
     const child = (this.deps.spawn ?? spawnProcess)(launch.command, launch.args, {
-      env: { ...process.env, ...launch.env, EML_MCP_HTTP_KEY: token },
+      env: { ...hostEnv(), ...launch.env, EML_MCP_HTTP_KEY: token },
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     const log = this.deps.log ?? (() => undefined)
