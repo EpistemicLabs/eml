@@ -273,7 +273,7 @@ type Attachment =
   /** An image the message carries: `name` is the stored image's, null while it uploads. */
   | { id: number; kind: 'image'; preview: string; name: string | null }
   /** Any other file, in the session's folder: `uploadId` null while it uploads. */
-  | { id: number; kind: 'file'; name: string; size: number; uploadId: string | null };
+  | { id: number; kind: 'file'; name: string; size: number; uploadId: string | null; progress: number };
 
 const NO_MESSAGES: string[] = [];
 
@@ -341,6 +341,12 @@ export function Composer({
   const generation = useRef(0);
   // The attachments in the box now, by id: an upload that ends for one taken out says nothing.
   const inBox = useRef(new Set<number>());
+  // How to call off each upload under way, by attachment id.
+  const uploads = useRef(new Map<number, () => void>());
+  const callOff = (id: number) => {
+    uploads.current.get(id)?.();
+    uploads.current.delete(id);
+  };
   useEffect(() => {
     setDraft(readDraft(sessionId));
     if (shownFor.current === sessionId) return;
@@ -350,6 +356,7 @@ export function Composer({
     previews.current.clear();
     setAttachments([]);
     inBox.current.clear();
+    for (const id of [...uploads.current.keys()]) callOff(id);
     setAttachProblem(null);
   }, [sessionId]);
   useEffect(() => {
@@ -400,6 +407,7 @@ export function Composer({
   };
   const removeAttachment = (id: number) => {
     inBox.current.delete(id);
+    callOff(id);
     setAttachments((current) => current.filter((attachment) => {
       if (attachment.id !== id) return true;
       if (attachment.kind === 'image') {
@@ -430,10 +438,15 @@ export function Composer({
   const addFile = (id: number, file: File) => {
     const started = generation.current;
     inBox.current.add(id);
-    setAttachments((current) => [...current, { id, kind: 'file', name: file.name, size: file.size, uploadId: null }]);
-    void uploadChatFile(sessionId, file).then((upload) => {
-      // Taken out of the box meanwhile, or the box changed session: nobody waits for this upload any more.
-      if (generation.current !== started || !inBox.current.has(id)) return;
+    setAttachments((current) => [...current, { id, kind: 'file', name: file.name, size: file.size, uploadId: null, progress: 0 }]);
+    const upload = uploadChatFile(sessionId, file, (progress) => {
+      setAttachments((current) => current.map((attachment) => (attachment.id === id && attachment.kind === 'file' ? { ...attachment, progress } : attachment)));
+    });
+    uploads.current.set(id, upload.abort);
+    void upload.done.then((upload) => {
+      uploads.current.delete(id);
+      // Called off, taken out of the box meanwhile, or the box changed session: nobody waits for this upload any more.
+      if (!upload || generation.current !== started || !inBox.current.has(id)) return;
       if (!upload.ok) {
         setAttachProblem(upload.problem);
         removeAttachment(id);
@@ -552,7 +565,16 @@ export function Composer({
                   <div title={attachment.name} className={FILE_CHIP}>
                     <FileChipParts name={attachment.name} size={attachment.size} />
                     {attachment.uploadId === null && (
-                      <Loader2 role="status" aria-label={`Uploading ${attachment.name}`} className="size-3.5 flex-shrink-0 animate-spin text-muted-foreground" strokeWidth={1.8} />
+                      <span
+                        role="progressbar"
+                        aria-label={`Uploading ${attachment.name}`}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={Math.floor(attachment.progress * 100)}
+                        className="whitespace-nowrap text-muted-foreground tabular-nums"
+                      >
+                        {Math.floor(attachment.progress * 100)}%
+                      </span>
                     )}
                   </div>
                 )}

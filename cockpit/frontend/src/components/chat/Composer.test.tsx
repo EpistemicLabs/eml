@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 const host = vi.hoisted(() => ({
-  uploadChatFile: vi.fn<(sessionId: string, file: File) => Promise<{ ok: true; file: { id: string; name: string; size: number } } | { ok: false; problem: string }>>(),
+  uploadChatFile: vi.fn<(sessionId: string, file: File, onProgress?: (fraction: number) => void) => { done: Promise<ChatFileUpload | null>; abort: () => void }>(),
   uploadPastedImage: vi.fn<(blob: Blob, type: string) => Promise<string | null>>(),
 }));
 vi.mock('@/components/shell/utils/hostChannel', async (importActual) => ({ ...(await importActual<object>()), ...host }));
@@ -15,6 +15,7 @@ import { EMPTY_CHAT, reduceChat, type ChatEvent, type ChatState } from './chat-s
 import { dispatchReply, readReply, type ReplyItem } from './reply-draft';
 import { formatReply } from './reply-format';
 import type { SentFile } from './attachments';
+import type { ChatFileUpload } from '@/components/shell/utils/hostChannel';
 
 const fold = (events: ChatEvent[]): ChatState => events.reduce((state, event, index) => reduceChat(state, event, index + 1), EMPTY_CHAT);
 
@@ -250,6 +251,9 @@ describe('a collected reply', () => {
 });
 
 describe('attaching files', () => {
+  const aborts: string[] = [];
+  /** An upload as the host channel gives it: its outcome, and a way to call it off. */
+  const uploading = (done: Promise<ChatFileUpload | null>) => ({ done, abort: () => { aborts.push('aborted'); } });
   const MB = 1024 * 1024;
   const sized = (name: string, type: string, size: number) => {
     const file = new File(['x'], name, { type });
@@ -268,7 +272,7 @@ describe('attaching files', () => {
   };
   const uploaded = { id: '0f8fad5b-d9cb-469f-a165-70867728950e', name: 'Budget 2026.xlsx', size: 2.4 * MB };
 
-  afterEach(() => { host.uploadChatFile.mockReset(); host.uploadPastedImage.mockReset(); });
+  afterEach(() => { host.uploadChatFile.mockReset(); host.uploadPastedImage.mockReset(); aborts.length = 0; });
 
   it('takes any type: the picker names none', () => {
     expect(render_().hasAttribute('accept')).toBe(false);
@@ -276,21 +280,21 @@ describe('attaching files', () => {
   });
 
   it('shows a spreadsheet as a chip with its name and size, and uploads it to the session', async () => {
-    host.uploadChatFile.mockResolvedValue({ ok: true, file: uploaded });
+    host.uploadChatFile.mockReturnValue(uploading(Promise.resolve({ ok: true, file: uploaded })));
     await pick(render_(), xlsx());
-    expect(host.uploadChatFile).toHaveBeenCalledWith('s-files', expect.objectContaining({ name: 'Budget 2026.xlsx' }));
+    expect(host.uploadChatFile).toHaveBeenCalledWith('s-files', expect.objectContaining({ name: 'Budget 2026.xlsx' }), expect.any(Function));
     expect(screen.getByText('Budget 2026.xlsx')).toBeTruthy();
     expect(screen.getByText('2.4 MB')).toBeTruthy();
   });
 
   it('cannot send while a file uploads, and sends its upload id once it is there', async () => {
     let done: (value: { ok: true; file: typeof uploaded }) => void = () => {};
-    host.uploadChatFile.mockReturnValue(new Promise((resolve) => { done = resolve; }));
+    host.uploadChatFile.mockReturnValue(uploading(new Promise((resolve) => { done = resolve; })));
     const onSend = vi.fn((_text: string, _images: string[], _files: SentFile[]) => true);
     await pick(render_(onSend), xlsx());
     const send = screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement;
     expect(send.disabled).toBe(true);
-    expect(screen.getByRole('status', { name: 'Uploading Budget 2026.xlsx' })).toBeTruthy();
+    expect(screen.getByRole('progressbar', { name: 'Uploading Budget 2026.xlsx' })).toBeTruthy();
     await act(async () => { done({ ok: true, file: uploaded }); });
     expect(send.disabled).toBe(false);
     fireEvent.click(send);
@@ -299,14 +303,14 @@ describe('attaching files', () => {
   });
 
   it('drops a file its remove button takes away', async () => {
-    host.uploadChatFile.mockResolvedValue({ ok: true, file: uploaded });
+    host.uploadChatFile.mockReturnValue(uploading(Promise.resolve({ ok: true, file: uploaded })));
     await pick(render_(), xlsx());
     fireEvent.click(screen.getByRole('button', { name: 'Remove file' }));
     expect(screen.queryByText('Budget 2026.xlsx')).toBeNull();
   });
 
   it('says why a file could not be uploaded, in the host\'s words, and drops it', async () => {
-    host.uploadChatFile.mockResolvedValue({ ok: false, problem: 'Session not found' });
+    host.uploadChatFile.mockReturnValue(uploading(Promise.resolve({ ok: false, problem: 'Session not found' })));
     await pick(render_(), xlsx());
     expect(screen.getByRole('alert').textContent).toBe('Session not found');
     expect(screen.queryByText('Budget 2026.xlsx')).toBeNull();
@@ -319,11 +323,11 @@ describe('attaching files', () => {
   });
 
   it('attaches a pasted file that is no image', async () => {
-    host.uploadChatFile.mockResolvedValue({ ok: true, file: { id: uploaded.id, name: 'notes.pdf', size: 2048 } });
+    host.uploadChatFile.mockReturnValue(uploading(Promise.resolve({ ok: true, file: { id: uploaded.id, name: 'notes.pdf', size: 2048 } })));
     render_();
     const pdf = sized('notes.pdf', 'application/pdf', 2048);
     await act(async () => { fireEvent.paste(screen.getByLabelText('Message'), { clipboardData: { files: [pdf], getData: () => '' } }); });
-    expect(host.uploadChatFile).toHaveBeenCalledWith('s-files', pdf);
+    expect(host.uploadChatFile).toHaveBeenCalledWith('s-files', pdf, expect.any(Function));
     expect(screen.getByText('notes.pdf')).toBeTruthy();
   });
 
@@ -341,7 +345,7 @@ describe('attaching files', () => {
   });
 
   it('drops what was attached when the box changes to another session: the files belong to the one before', async () => {
-    host.uploadChatFile.mockResolvedValue({ ok: true, file: uploaded });
+    host.uploadChatFile.mockReturnValue(uploading(Promise.resolve({ ok: true, file: uploaded })));
     const onSend = vi.fn((_text: string, _images: string[], _files: SentFile[]) => true);
     const box = (sessionId: string) => (
       <Composer sessionId={sessionId} running={false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}} onSend={onSend} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true} />
@@ -358,7 +362,7 @@ describe('attaching files', () => {
 
   it('forgets an upload of the session before that ends after the switch', async () => {
     let fail: (value: { ok: false; problem: string }) => void = () => {};
-    host.uploadChatFile.mockReturnValue(new Promise((resolve) => { fail = resolve; }));
+    host.uploadChatFile.mockReturnValue(uploading(new Promise((resolve) => { fail = resolve; })));
     const box = (sessionId: string) => (
       <Composer sessionId={sessionId} running={false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}} onSend={() => true} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true} />
     );
@@ -372,7 +376,7 @@ describe('attaching files', () => {
   it('forgets an upload from before a switch away and back to the same session', async () => {
     let failFile: (value: { ok: false; problem: string }) => void = () => {};
     let failImage: (value: null) => void = () => {};
-    host.uploadChatFile.mockReturnValue(new Promise((resolve) => { failFile = resolve; }));
+    host.uploadChatFile.mockReturnValue(uploading(new Promise((resolve) => { failFile = resolve; })));
     host.uploadPastedImage.mockReturnValue(new Promise((resolve) => { failImage = resolve; }));
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:preview'), revokeObjectURL: vi.fn() }));
     const box = (sessionId: string) => (
@@ -390,7 +394,7 @@ describe('attaching files', () => {
   it('says nothing of a failed upload whose file was taken out of the box meanwhile', async () => {
     let failFile: (value: { ok: false; problem: string }) => void = () => {};
     let failImage: (value: null) => void = () => {};
-    host.uploadChatFile.mockReturnValue(new Promise((resolve) => { failFile = resolve; }));
+    host.uploadChatFile.mockReturnValue(uploading(new Promise((resolve) => { failFile = resolve; })));
     host.uploadPastedImage.mockReturnValue(new Promise((resolve) => { failImage = resolve; }));
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:preview'), revokeObjectURL: vi.fn() }));
     await pick(render_(), xlsx(), sized('shot.png', 'image/png', 1024));
@@ -415,5 +419,40 @@ describe('attaching files', () => {
     fireEvent.change(input, { target: { value: 'newer words' } });
     rerender(box({ id: 'sent-2', text: 'older words' }));
     expect(input.value).toBe('newer words');
+  });
+
+  it('shows how far a file has gone up, for the eye and for a screen reader', async () => {
+    let progress: (fraction: number) => void = () => {};
+    host.uploadChatFile.mockImplementation((_sessionId, _file, onProgress) => {
+      progress = onProgress ?? progress;
+      return uploading(new Promise(() => {}));
+    });
+    await pick(render_(), xlsx());
+    const bar = screen.getByRole('progressbar', { name: 'Uploading Budget 2026.xlsx' });
+    expect([bar.getAttribute('aria-valuemin'), bar.getAttribute('aria-valuemax'), bar.getAttribute('aria-valuenow')]).toEqual(['0', '100', '0']);
+    act(() => { progress(0.374); });
+    expect(bar.getAttribute('aria-valuenow')).toBe('37');
+    expect(bar.textContent).toBe('37%');
+  });
+
+  it('calls an upload off when its chip is removed, or the box changes session', async () => {
+    host.uploadChatFile.mockImplementation(() => uploading(new Promise(() => {})));
+    const box = (sessionId: string) => (
+      <Composer sessionId={sessionId} running={false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}} onSend={() => true} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true} />
+    );
+    const { container, rerender } = render(box('s-off'));
+    await pick(container.querySelector('input[type=file]') as HTMLInputElement, xlsx());
+    fireEvent.click(screen.getByRole('button', { name: 'Remove file' }));
+    expect(aborts).toEqual(['aborted']);
+    await pick(container.querySelector('input[type=file]') as HTMLInputElement, xlsx());
+    rerender(box('s-other'));
+    expect(aborts).toEqual(['aborted', 'aborted']);
+  });
+
+  it('does not call off an upload that is done', async () => {
+    host.uploadChatFile.mockReturnValue(uploading(Promise.resolve({ ok: true, file: uploaded })));
+    await pick(render_(), xlsx());
+    fireEvent.click(screen.getByRole('button', { name: 'Remove file' }));
+    expect(aborts).toEqual([]);
   });
 });

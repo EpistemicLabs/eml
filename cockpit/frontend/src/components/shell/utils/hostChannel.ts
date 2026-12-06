@@ -104,7 +104,13 @@ export type ChatFileUpload =
 const UPLOAD_FAILED: ChatFileUpload = { ok: false, problem: 'The file could not be uploaded.' };
 
 /** What the host answered to an upload: the stored file, its refusal, or the generic failure for an answer it cannot read. */
-function uploadAnswer(ok: boolean, body: unknown): ChatFileUpload {
+function uploadAnswer(ok: boolean, text: string): ChatFileUpload {
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return UPLOAD_FAILED;
+  }
   if (!body || typeof body !== 'object') return UPLOAD_FAILED;
   if (!ok) {
     const message = (body as { error?: { message?: unknown } }).error?.message;
@@ -114,18 +120,28 @@ function uploadAnswer(ok: boolean, body: unknown): ChatFileUpload {
   return typeof id === 'string' && typeof name === 'string' && typeof size === 'number' ? { ok: true, file: { id, name, size } } : UPLOAD_FAILED;
 }
 
-/** Uploads a file attached to a chat message to the session's folder. Never rejects: a network failure is a refusal too. */
-export async function uploadChatFile(sessionId: string, file: File): Promise<ChatFileUpload> {
-  try {
-    const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/files?name=${encodeURIComponent(file.name)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/octet-stream' },
-      body: file,
-    });
-    return uploadAnswer(res.ok, await res.json());
-  } catch {
-    return UPLOAD_FAILED;
-  }
+/** An upload under way: what comes of it (null: it was called off), and the way to call it off. */
+export interface ChatFileUploading {
+  done: Promise<ChatFileUpload | null>;
+  abort: () => void;
+}
+
+/**
+ * Uploads a file attached to a chat message to the session's folder. A request of the browser's own, not fetch: only
+ * it tells how far the bytes have gone (`onProgress`, 0 to 1). `done` never rejects: a network failure is a refusal too.
+ */
+export function uploadChatFile(sessionId: string, file: File, onProgress?: (fraction: number) => void): ChatFileUploading {
+  const request = new XMLHttpRequest();
+  const done = new Promise<ChatFileUpload | null>((resolve) => {
+    request.upload.onprogress = (event) => { if (event.lengthComputable && event.total > 0) onProgress?.(event.loaded / event.total); };
+    request.onload = () => resolve(uploadAnswer(request.status >= 200 && request.status < 300, request.responseText));
+    request.onerror = () => resolve(UPLOAD_FAILED);
+    request.onabort = () => resolve(null);
+  });
+  request.open('POST', `/api/sessions/${encodeURIComponent(sessionId)}/files?name=${encodeURIComponent(file.name)}`);
+  request.setRequestHeader('Content-Type', 'application/octet-stream');
+  request.send(file);
+  return { done, abort: () => request.abort() };
 }
 
 /** Uploads a pasted image; resolves to its path on the host or null on failure. */
