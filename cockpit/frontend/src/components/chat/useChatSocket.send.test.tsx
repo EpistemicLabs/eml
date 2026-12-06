@@ -103,6 +103,17 @@ it('asks for images again too, and for nothing when the refused message had none
   expect(hook.result.current.snapshot.problem).toBe('Closing.');
 });
 
+it('does not ask for the files twice when the host refused the message for a gone file', async () => {
+  const hook = renderHook(() => ({ socket: useChatSocket('p', 'proj', 's-refused-gone'), snapshot: useChatSession('s-refused-gone') }));
+  await settle();
+  act(() => { Socket.all[0].onopen?.(); Socket.all[0].host({ type: 'joined' }); });
+  act(() => { hook.result.current.socket.send('see', [], [report]); });
+  const [frame] = Socket.all[0].sends();
+  act(() => { Socket.all[0].host({ type: 'error', message: 'That file is gone. Attach it again.', refused: frame.id, code: 'FILE_GONE' }); });
+  expect(hook.result.current.snapshot.problem).toBe('That file is gone. Attach it again.');
+  expect(hook.result.current.snapshot.refused).toEqual([{ id: frame.id, text: 'see' }]);
+});
+
 it('gives the messages still waiting back to their own chat, in order, when the view changes session', async () => {
   const { result, rerender } = renderHook(({ sessionId }) => ({ socket: useChatSocket('p', 'proj', sessionId) }), { initialProps: { sessionId: 's-back-a' } });
   await settle();

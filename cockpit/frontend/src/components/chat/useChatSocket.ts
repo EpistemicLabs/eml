@@ -115,7 +115,7 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
       };
       socket.onmessage = (message) => {
         if (disposed || typeof message.data !== 'string') return;
-        const frame = JSON.parse(message.data) as { type: string; state?: 'working' | 'waiting'; seq?: number; event?: ChatEvent; epoch?: number; reason?: string; message?: string; servers?: ToolServer[]; error?: string | null; name?: string; url?: string; takesCode?: boolean; refused?: string } & Partial<SessionLimits>;
+        const frame = JSON.parse(message.data) as { type: string; state?: 'working' | 'waiting'; seq?: number; event?: ChatEvent; epoch?: number; reason?: string; message?: string; servers?: ToolServer[]; error?: string | null; name?: string; url?: string; takesCode?: boolean; refused?: string; code?: string } & Partial<SessionLimits>;
         if (frame.type === 'joined') {
           joinedRef.current = true;
           clearChatStart(sessionId);
@@ -146,7 +146,9 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
         else if (frame.type === 'tool_server_sign_in' && frame.name && frame.url) setToolServerSignIn(sessionId, frame.name, { url: frame.url, takesCode: frame.takesCode === true });
         else if (frame.type === 'limits') setLimits(sessionId, { deniedTools: frame.deniedTools ?? [], mcpServers: frame.mcpServers ?? null, job: frame.job ?? null, liftable: frame.liftable === true });
         else if (frame.type === 'error') {
-          const again = frame.refused && attachedSends.current.delete(frame.refused) ? ' Attach the files again.' : '';
+          // A refusal for a gone file asks for it in its own words already.
+          const attached = !!frame.refused && attachedSends.current.delete(frame.refused);
+          const again = attached && frame.code !== 'FILE_GONE' ? ' Attach the files again.' : '';
           if (frame.refused) refuseSentMessage(sessionId, frame.refused);
           setProblem(sessionId, `${frame.message ?? 'Something went wrong'}${again}`);
         }
