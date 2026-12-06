@@ -46,21 +46,24 @@ async function receiveChatMessage(deps: ReceiveAnswerDeps, account: Receiving, m
     const routing = routeAnswer(message.sender.kind, link)
     if (routing === null) return 'not_linked'
     const saved = await deps.threads.saveAnswer(link, message, routing, deps.clock.now())
-    if (saved && routing !== 'inbox') await attachFiles(deps, account.accountId, message)
+    if (routing !== 'inbox') await attachFiles(deps, account.accountId, message, saved)
     return saved ? routing : 'duplicate'
   }
   if (message.sender.kind !== 'contact') return 'not_linked'
   const saved = await deps.threads.saveUnlinked(account.accountId, message, deps.clock.now())
-  if (saved) await attachFiles(deps, account.accountId, message)
+  await attachFiles(deps, account.accountId, message, saved)
   return saved ? 'unlinked' : 'duplicate'
 }
 
 /**
- * The message's files, written once it is stored: a try that fails writes none, and a message brought again finds it
- * stored and writes none either. Files that could not all be kept are removed again.
+ * The message's files, written once it is stored: a try that fails writes none, and a message brought again writes
+ * them only when its stored row holds none (an earlier try stored it and failed to keep them). Files that could not all
+ * be kept are removed again.
  */
-async function attachFiles(deps: ReceiveAnswerDeps, accountId: string, message: ThreadMessage): Promise<void> {
+async function attachFiles(deps: ReceiveAnswerDeps, accountId: string, message: ThreadMessage, stored: boolean): Promise<void> {
   if (!message.files?.length) return
+  // Brought again: its files go on only when an earlier try stored the message and lost them.
+  if (!stored && (await deps.threads.fileCount(accountId, message.thread, message.ts)) !== 0) return
   const saved: NewFile[] = []
   try {
     for (const file of message.files) saved.push(await deps.media.save(accountId, file))

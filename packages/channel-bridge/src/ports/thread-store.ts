@@ -94,6 +94,8 @@ export interface ThreadStore {
   saveUnlinked(accountId: string, message: ThreadMessage, receivedAt: string): Promise<boolean>
   /** The files of a stored message (by account, thread and message id), written after it was stored. */
   attachFiles(accountId: string, thread: ThreadRef, ts: string, files: readonly NewFile[]): Promise<void>
+  /** How many files a stored message holds; null when it is not stored. */
+  fileCount(accountId: string, thread: ThreadRef, ts: string): Promise<number | null>
   /** One entry per chat of these accounts with messages no task holds and no person ignored, newest first. */
   unlinkedChats(accountIds: readonly string[]): Promise<UnlinkedChat[]>
   /** A person ignored these messages of the chat, the ones they were shown; of them, those no task holds count. How many. */

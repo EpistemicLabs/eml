@@ -492,4 +492,16 @@ describe('a message that could not be stored', () => {
     expect(await receiveAnswer(deps(), wa, fromContact('1764480001.A1', 'x', 'contact', { files }))).toBe('unlinked')
     expect(await media.list(new Date(Date.now() + 60_000).toISOString())).toHaveLength(1)
   })
+
+  it('attaches an image on the next try when it could not be written after its message was stored', async () => {
+    const files = [{ kind: 'image' as const, mimeType: 'image/png', data: new Uint8Array([9]) }]
+    let fail = true
+    const flaky = { ...deps(), media: Object.assign(Object.create(media) as FsMediaFiles, { save: async (...args: Parameters<FsMediaFiles['save']>) => { if (fail) { fail = false; throw new Error('disk full') } return media.save(...args) } }) }
+    await expect(receiveAnswer(flaky, wa, fromContact('1764480001.A1', 'photo', 'contact', { files }))).rejects.toThrow()
+    expect(await receiveAnswer(flaky, wa, fromContact('1764480001.A1', 'photo', 'contact', { files }))).toBe('duplicate')
+    const read = await readChat(deps(), { space: 'atlas', taskId: null, channel: 'whatsapp', chat: CHAT, limit: 30 })
+    expect(read.kind === 'messages' ? read.messages[0]?.files : []).toHaveLength(1)
+    expect(await receiveAnswer(flaky, wa, fromContact('1764480001.A1', 'photo', 'contact', { files }))).toBe('duplicate')
+    expect(await media.list(new Date(Date.now() + 60_000).toISOString())).toHaveLength(1)
+  })
 })

@@ -96,6 +96,12 @@ export class SqliteThreadStore implements ThreadStore {
     })()
   }
 
+  async fileCount(accountId: string, thread: ThreadRef, ts: string): Promise<number | null> {
+    const row = this.db.prepare('SELECT m.id, (SELECT COUNT(*) FROM thread_message_files f WHERE f.message_id = m.id) AS n FROM thread_messages m WHERE m.account_id = ? AND m.channel_id = ? AND m.ts = ?')
+      .get(accountId, thread.channelId, ts) as { id: string; n: number } | undefined
+    return row ? row.n : null
+  }
+
   async attachFiles(accountId: string, thread: ThreadRef, ts: string, files: readonly NewFile[]): Promise<void> {
     const row = this.db.prepare('SELECT id FROM thread_messages WHERE account_id = ? AND channel_id = ? AND ts = ?').get(accountId, thread.channelId, ts) as { id: string } | undefined
     if (!row) throw new Error('the message is not stored')
