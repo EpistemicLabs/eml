@@ -5,6 +5,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 
 import { openLinkedSession } from '@/components/app/usePushLinks';
+import { formatSize } from '@/components/media/file-refs';
 import { Button, Select, Switch } from '@/shared/view/ui';
 
 import SettingsRow from '../SettingsRow';
@@ -29,9 +30,7 @@ type Answer = {
 
 const API = '/api/agent-temp';
 const DAY = 24 * 60 * 60 * 1000;
-const KB = 1024;
-const MB = KB * 1024;
-const GB = MB * 1024;
+const GB = 1024 ** 3;
 
 /** Why a folder whose work is done stays, in the user's words. */
 const KEPT_WHY: Record<KeepReason, string> = {
@@ -55,13 +54,7 @@ const warnLabel = (gb: number) => (gb === 0 ? 'No notice' : `Notice at ${gb} GB`
 // A value set outside these lists still shows as itself.
 const withValue = (options: number[], value: number) => (options.includes(value) ? options : [...options, value].sort((a, b) => a - b));
 
-/** A size as people read it: KB below a megabyte, whole MB below a gigabyte, GB with at most one decimal. */
-export function formatBytes(bytes: number): string {
-  if (bytes < MB) return `${Math.max(1, Math.round(bytes / KB))} KB`;
-  if (bytes < GB) return `${Math.round(bytes / MB)} MB`;
-  return `${Number((bytes / GB).toFixed(1))} GB`;
-}
-const budgetText = (bytes: number) => (bytes % GB === 0 ? `${bytes / GB} GB` : formatBytes(bytes));
+const budgetText = (bytes: number) => (bytes % GB === 0 ? `${bytes / GB} GB` : formatSize(bytes));
 const percent = (part: number, whole: number) => `${Math.min(100, whole > 0 ? (part / whole) * 100 : 0)}%`;
 
 const NO_ANSWER = 'The cockpit host did not answer. Try again.';
@@ -180,7 +173,7 @@ export default function TempFilesSection({ onCloseSettings }: { onCloseSettings?
                 <Item
                   key={item.id}
                   name={name(item.title, item.sessionId)}
-                  why={[formatBytes(item.bytes), item.looksLikeData ? 'holds data files' : null, `in the trash ${inTrashFor(item)}`]}
+                  why={[formatSize(item.bytes), item.looksLikeData ? 'holds data files' : null, `in the trash ${inTrashFor(item)}`]}
                 >
                   <Button variant="outline" size="sm" disabled={busy} onClick={() => void act(`${API}/trash/${encodeURIComponent(item.id)}/restore`, {})}>Restore</Button>
                   <Button variant="outline" size="sm" disabled={busy} onClick={() => void act(`${API}/purge`, { ids: [item.id] })}>Delete</Button>
@@ -199,7 +192,7 @@ export default function TempFilesSection({ onCloseSettings }: { onCloseSettings?
                 <Item
                   key={folder.sessionId ?? `folder-${index}`}
                   name={name(folder.title, folder.sessionId)}
-                  why={[folder.bytes === null ? 'size not known' : formatBytes(folder.bytes), folder.reason === 'unsaved' ? folder.detail ?? KEPT_WHY.unsaved : KEPT_WHY[folder.reason]]}
+                  why={[folder.bytes === null ? 'size not known' : formatSize(folder.bytes), folder.reason === 'unsaved' ? folder.detail ?? KEPT_WHY.unsaved : KEPT_WHY[folder.reason]]}
                 >
                   {folder.sessionId && (
                     <Button variant="ghost" size="sm" onClick={() => openSession(folder.sessionId!)}>{folder.taskId ? 'Open task' : 'Open session'}</Button>
@@ -221,7 +214,7 @@ export default function TempFilesSection({ onCloseSettings }: { onCloseSettings?
                 <Item
                   key={item.id}
                   name={name(item.title, item.sessionId)}
-                  why={[formatBytes(item.bytes), item.looksLikeData && !item.kept ? 'holds data files' : null, item.kept ? 'kept by you' : goesIn(item)]}
+                  why={[formatSize(item.bytes), item.looksLikeData && !item.kept ? 'holds data files' : null, item.kept ? 'kept by you' : goesIn(item)]}
                 >
                   <Button variant="outline" size="sm" disabled={busy} onClick={() => void act(`${API}/trash/${encodeURIComponent(item.id)}/keep`, { kept: !item.kept })}>
                     {item.kept ? 'Stop keeping' : 'Keep'}
@@ -273,16 +266,16 @@ export default function TempFilesSection({ onCloseSettings }: { onCloseSettings?
 function Usage({ usage }: { usage: Answer['usage'] }) {
   const sessions = usage.sessionsBytes;
   const used = (sessions ?? 0) + usage.trashBytes;
-  const sessionsText = sessions === null ? 'not all could be measured' : formatBytes(sessions);
+  const sessionsText = sessions === null ? 'not all could be measured' : formatSize(sessions);
   return (
     <div className="grid gap-1.5 py-2.5">
       <div className="flex flex-wrap justify-between gap-2">
         <span className="text-body font-medium text-foreground">Space used</span>
-        <span className="text-body tabular-nums text-foreground">{sessions === null ? 'at least ' : ''}{formatBytes(used)} of {budgetText(usage.budgetBytes)}</span>
+        <span className="text-body tabular-nums text-foreground">{sessions === null ? 'at least ' : ''}{formatSize(used)} of {budgetText(usage.budgetBytes)}</span>
       </div>
       <div
         role="img"
-        aria-label={`${sessions === null ? 'Session folders not all measured' : `${formatBytes(sessions)} in session folders`}, ${formatBytes(usage.trashBytes)} in the trash, of ${budgetText(usage.budgetBytes)}`}
+        aria-label={`${sessions === null ? 'Session folders not all measured' : `${formatSize(sessions)} in session folders`}, ${formatSize(usage.trashBytes)} in the trash, of ${budgetText(usage.budgetBytes)}`}
         className="flex h-1.5 overflow-hidden rounded-full bg-muted"
       >
         <span className="h-full bg-foreground" style={{ width: percent(sessions ?? 0, usage.budgetBytes) }} />
@@ -290,8 +283,8 @@ function Usage({ usage }: { usage: Answer['usage'] }) {
       </div>
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-ui tabular-nums text-muted-foreground">
         <Legend tone="bg-foreground">Sessions {sessionsText}</Legend>
-        <Legend tone="bg-border-strong">Trash {formatBytes(usage.trashBytes)}</Legend>
-        {usage.freeBytes !== null && <Legend tone="bg-muted">Free on disk {formatBytes(usage.freeBytes)}</Legend>}
+        <Legend tone="bg-border-strong">Trash {formatSize(usage.trashBytes)}</Legend>
+        {usage.freeBytes !== null && <Legend tone="bg-muted">Free on disk {formatSize(usage.freeBytes)}</Legend>}
       </div>
     </div>
   );
