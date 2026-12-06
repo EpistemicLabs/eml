@@ -28,7 +28,7 @@ let base: string
 const shells = new Set(['sh-1'])
 
 // The bridge's side of linking a WhatsApp number, as the tests set it.
-type LinkAnswer = { kind: 'link'; status: { state: 'linking'; qr?: string } } | { kind: 'off' }
+type LinkAnswer = { kind: 'link'; status: { state: 'linking'; qr?: string } } | { kind: 'off' } | { kind: 'refused'; reason: string; retryable: boolean }
 let linkAnswer: LinkAnswer = { kind: 'link', status: { state: 'linking', qr: '2@qr' } }
 const linkCalls: string[] = []
 let linkedAccount = ''
@@ -680,6 +680,32 @@ describe('linking a WhatsApp number', () => {
     expect((await post(id, 'start', { method: 'qr' })).status).toBe(503)
     linkAnswer = { kind: 'link', status: { state: 'linking', qr: '2@qr' } }
     expect(linkCalls).toEqual([`start ${id} qr -`])
+  })
+
+  it('says the bridge is starting with a sign-in it does not know yet, and passes another refusal on with its code', async () => {
+    const id = await create()
+    linkAnswer = { kind: 'refused', reason: 'unknown_account', retryable: false }
+    expect(await post(id, 'start', { method: 'qr' })).toMatchObject({ status: 503 })
+    expect(await (await call(id, 'status')).json()).toMatchObject({ error: { code: 'BRIDGE_STARTING' } })
+    linkAnswer = { kind: 'refused', reason: 'invalid_request', retryable: false }
+    const refused = await post(id, 'start', { method: 'qr' })
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    linkAnswer = { kind: 'link', status: { state: 'linking', qr: '2@qr' } }
+  })
+
+  it('reads a phone number written with spaces, brackets and dashes', async () => {
+    const id = await create()
+    linkCalls.length = 0
+    expect((await post(id, 'start', { method: 'code', phoneNumber: '+49 (170) 123-45678' })).status).toBe(200)
+    expect(linkCalls).toEqual([`start ${id} code +4917012345678`])
+  })
+
+  it('links no sign-in of another kind', async () => {
+    const created = await (await fetch(`${base}/api/plugins/connections`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plugin: 'gmail', label: 'Mail', values: { address: 'me@work.example' } }) })).json()
+    linkCalls.length = 0
+    expect((await post(created.connection.id, 'start', { method: 'qr' })).status).toBe(404)
+    expect(linkCalls).toEqual([])
   })
 
   it('ends the link on WhatsApp when the sign-in is removed', async () => {

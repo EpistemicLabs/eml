@@ -110,6 +110,33 @@ describe('a new contact for the page', () => {
   })
 })
 
+describe('what a contact refuses', () => {
+  it('a chat of another account, for its messages and its files', async () => {
+    deps.chats.read = async () => ({ kind: 'messages', accountId: 'whatsapp-2', chatId: CHAT, address: '+491701234567', messages })
+    expect((await get(path('?spaceId=atlas'))).status).toBe(404)
+    expect((await get(path('/files/f1?spaceId=atlas'))).status).toBe(404)
+  })
+
+  it('a file that is no image', async () => {
+    deps.chats.file = async () => ({ mimeType: 'application/pdf', data: Buffer.from('x') })
+    expect((await get(path('/files/f1?spaceId=atlas'))).status).toBe(404)
+  })
+
+  it('a session that did not start, and a task whose brain does not answer', async () => {
+    deps.start = async () => ({ error: 'No such project in this space' })
+    expect(await post(path('/start'), { spaceId: 'atlas', projectId: 'nope' })).toMatchObject({ status: 409, body: { error: { code: 'NOT_STARTED', message: 'No such project in this space' } } })
+    deps.task = async () => 'unavailable'
+    expect(await post(path('/add'), { spaceId: 'atlas', taskId: 'task-1' })).toMatchObject({ status: 503, body: { error: { code: 'BRAIN_UNAVAILABLE' } } })
+  })
+
+  it.each([['unknown_chat', 404], ['no_account', 404], ['several_accounts', 409], ['not_allowed', 409]] as const)('passes the bridge\'s %s on as %s, for a link and an Ignore', async (reason, status) => {
+    deps.chats.link = async () => ({ kind: 'refused', reason, retryable: false })
+    deps.chats.ignore = async () => ({ kind: 'refused', reason, retryable: false })
+    expect(await post(path('/add'), { spaceId: 'atlas', taskId: 'task-1' })).toMatchObject({ status, body: { error: { code: reason.toUpperCase() } } })
+    expect(await post(path('/ignore'), { spaceId: 'atlas', messageIds: ['m1'] })).toMatchObject({ status, body: { error: { code: reason.toUpperCase() } } })
+  })
+})
+
 describe('who may read a contact', () => {
   it('only the cockpit page: its reads are guarded like writes', async () => {
     const { isOriginRead } = await import('../src/http.js')
