@@ -51,7 +51,7 @@ export function askParts(text: string): string[] {
   return text.replace(/^Review:\s*/, '').split(' · ').map((p) => p.trim()).filter(Boolean);
 }
 
-export function ActivityBox({ task, viewer, now, ask, bar, busy, onAct, parkedAt, lines, closedPart, commandNote, tasks = [], onOpenTask }: {
+export function ActivityBox({ task, viewer, now, ask, bar, busy, onAct, parkedAt, lines, closedPart, commandNote, tasks = [], onOpenTask, onAnswer }: {
   task: BoardTask;
   /** The board's tasks: a wait's why that names one shows it as a link. */
   tasks?: readonly BoardTask[];
@@ -72,6 +72,8 @@ export function ActivityBox({ task, viewer, now, ask, bar, busy, onAct, parkedAt
   closedPart?: ReactNode;
   /** A command its session started still runs. */
   commandNote: string | null;
+  /** On a phone: opens the chat with the cursor in its reply box, offered on a question. */
+  onAnswer?: () => void;
 }) {
   const closed = Boolean(closedPart);
   const asked = !closed && ask && !ask.parked && bar !== null ? ask : null;
@@ -117,7 +119,9 @@ export function ActivityBox({ task, viewer, now, ask, bar, busy, onAct, parkedAt
     next = [closed ? null : nextLine(task, nowPoint.look), buttons?.effect].filter(Boolean).join(' ') || null;
   }
   const icon: StateIconKind = tone === 'quiet' ? stateIconOf(task) : tone;
-  const hasButtons = buttons && (buttons.main || buttons.decide || buttons.gotIt || buttons.later);
+  // On a phone a question gets Answer in chat as its one filled button (decision phone-inbox-layout).
+  const answer = asked?.item.kind === 'question' ? onAnswer : undefined;
+  const hasButtons = buttons && (buttons.main || buttons.decide || buttons.gotIt || buttons.later || answer);
 
   return (
     <section aria-label="Activity" data-tone={tone} className={cn('rounded-lg p-3 text-body', GROUND[tone])}>
@@ -133,7 +137,7 @@ export function ActivityBox({ task, viewer, now, ask, bar, busy, onAct, parkedAt
             {text}
             {lines}
             {commandNote && <p className="m-0 text-ui text-muted-foreground">{commandNote}</p>}
-            {hasButtons && <ActionBar key={`bar-${task.id}-${ask ? askKey(ask.item) : ''}`} bar={buttons!} now={now} busy={busy} onAct={onAct} showEffect={false} />}
+            {hasButtons && <ActionBar key={`bar-${task.id}-${ask ? askKey(ask.item) : ''}`} bar={buttons!} now={now} busy={busy} onAct={onAct} onAnswer={answer} showEffect={false} />}
             {closedPart}
           </div>
         </Point>

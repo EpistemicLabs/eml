@@ -90,11 +90,13 @@
 
   --ease-emphasized: cubic-bezier(.2, .7, .2, 1);
   --animate-sheet-in: sheet-in var(--duration-base) var(--ease-emphasized);
+  --animate-sheet-up: sheet-up var(--duration-base) var(--ease-emphasized);
   --animate-fade-in: fade-in var(--duration-base) var(--ease-out);
   --animate-arrive: arrive var(--duration-highlight) var(--ease-out);
   --animate-flash: flash var(--duration-highlight) var(--ease-out);
   --animate-live: live var(--duration-pulse) var(--ease-out) var(--pulse-iterations);
   @keyframes sheet-in { from { transform: translateX(100%); } to { transform: none; } }
+  @keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
   @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
   @keyframes flash {
     from { background-color: color-mix(in srgb, var(--color-foreground) var(--mix-flash), transparent); }
@@ -238,8 +240,6 @@ html.dark {
   --focus-offset: 2px;
   /* A hairline: dividers, rims and the inset edge of a tinted surface. */
   --width-hairline: 1px;
-  /* How far a scroll edge fades under the phone's status bar. */
-  --size-edge-fade: 28px;
   /* A dialog sits in the middle of the viewport; the open animation ends on this same transform. */
   --transform-center: translate(-50%, -50%);
   /* The command palette's result list: about eight rows before it scrolls. */
@@ -305,7 +305,6 @@ html.dark {
   --composer-gap: 6px;
   --composer-height-initial: 96px;
   --pad-composer-bottom: 5px;
-  --pad-chat-compact-top: 60px;
   /* Room at the chat column's start for the margin icons beside a message's paragraphs (ReplyBlocks). */
   --pad-chat-margin: calc(var(--target-min) + var(--spacing));
   --size-chat-menu-max: 80vw;
@@ -424,12 +423,14 @@ html.dark {
   /* area: app shell */
   /* The gap above the top bar, under the status bar on a phone. */
   --pad-shell-top: 6px;
-  /* The phone's floating buttons: their row sits this far below the status bar, and a chat fades out
-     under a band this tall. */
-  --size-phone-edge: 56px;
   /* How far in from the screen's edge the phone's floating buttons reach (their inset plus their size):
      the top banner keeps clear of them. */
   --inset-phone-nav: calc(var(--spacing) * 2 + var(--target-touch));
+  /* A phone screen's pinned bottom bar (the Inbox's Running bar, a task's Chat bar): two lines of text. */
+  --size-phone-bar: 52px;
+  /* The grab handle on top of a bottom sheet. */
+  --size-sheet-grab-w: 36px;
+  --size-sheet-grab-h: 4px;
   /* The space menu: wide enough for a space's name and its marks. */
   --size-menu: 12rem;
 }
@@ -778,7 +779,6 @@ body {
 
 
 /* Scroll edges fade without blur: a gradient costs almost nothing. */
-.glass-edge-top { background: linear-gradient(to bottom, var(--color-background) 0, color-mix(in srgb, var(--color-background) 96%, transparent) env(safe-area-inset-top), color-mix(in srgb, var(--color-background) 55%, transparent) calc(env(safe-area-inset-top) + var(--size-edge-fade)), transparent 100%); }
 .glass-edge-bottom { background: linear-gradient(to top, color-mix(in srgb, var(--color-background) 92%, transparent) 0, color-mix(in srgb, var(--color-background) 60%, transparent) 45%, transparent 100%); }
 /* Readable secondary text in the chat, phone only: a step closer to the text colour than muted. */
 .chat-pane {

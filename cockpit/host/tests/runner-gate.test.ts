@@ -34,6 +34,15 @@ describe('the runner gate', () => {
     expect(gate({ busy: true })).toEqual({ kind: 'busy' })
   })
 
+  it('does not hold an open request back for a wait on someone outside; any other wait still does', () => {
+    const outside = { id: 'waiting_on', who: 'lara', kind: 'outside', why: 'Waits on the accountant' }
+    expect(gate({ task: { ...ready({ waits: [outside] }), status: 'active' } })).toBeNull()
+    expect(gate({ task: ready({ waiting_on: { who: 'kim@acme', kind: 'outside' } }) })).toBeNull()
+    expect(gate({ task: ready({ waits: [outside, { id: 's1', who: 'lara', kind: 'question', why: 'Which year?' }] }) })).toEqual({ kind: 'waiting', who: 'lara' })
+    // The request is still the trigger: an outside wait alone starts nothing.
+    expect(gate({ task: ready({ waits: [outside] }), lastRunStartedAt: '2026-11-24T10:00:01.000Z' })).toEqual({ kind: 'not_runner_work' })
+  })
+
   it('names a parent that is not active, or that the brain could not give', () => {
     expect(gate({ parent: { id: 'plan', task: t('plan', 'planned') } })).toEqual({ kind: 'parent', parentId: 'plan', status: 'planned' })
     expect(gate({ parent: { id: 'plan', task: null } })).toEqual({ kind: 'parent', parentId: 'plan', status: null })

@@ -6,12 +6,15 @@
 // desk pane. The ⋯ menu has the rest: Hand over…, Close as done, Not needed. Answering, asking for changes and going
 // on are writing in the chat; without a session the message box starts one. When someone looks again is edited in
 // Details (NextLook), the owner by Take it. A closed task keeps its chat: writing there reopens it or starts a
-// follow-up, and Reopen still reopens without a message.
+// follow-up, and Reopen still reopens without a message. On a phone (mockup v4) the task and its chat are two full
+// screens: the task with "‹ Inbox" and a Chat bar at its bottom, the chat (PhoneChat, as on a desk) with "‹" back.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Check, ChevronDown, Flag } from 'lucide-react';
 
 import { CloseTool, DeskTool } from '@/components/ui/pane-tools';
 import { SessionChat } from '@/components/ui/session-chat';
+import { ChatBar, PhoneChat } from '@/components/chat/PhoneChat';
 import type { AllSession } from '@/components/sidebar/allSessions';
 import { sessionDisplayName } from '@/components/sidebar/utils';
 import { useEngramPanel } from '@/lib/engram-panel';
@@ -20,7 +23,9 @@ import { useEngram } from '@/lib/queries';
 import { agentName, askKey, ownAgent, type Board, type BoardTask, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, type HandOverMode, hasOpenSteps, type InboxItem, type Telling, repeats, type ScheduleAction, readable, taskName, useBound, when, parkedUntil } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { commandsNote } from '@/lib/working-now';
-import { AgentTile, FIELD, FOCUS, LABEL, LINK, Menu, type MenuItem, PRIMARY } from '@/shared/view/ui';
+import { answerLine, answerTime } from '@/lib/unread-answers';
+import { AgentTile, FIELD, FOCUS, LABEL, LINK, Menu, type MenuItem, PHONE_ICON, PhoneBack, PhoneHeader, PhoneLayer, PhoneScreen, PRIMARY } from '@/shared/view/ui';
+import { setOpenChat, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 import { paneSpaceKey, type SpaceInfo } from '@/stores/useSpaceStore';
 import { markSeen, useTurnStore } from '@/stores/useTurnStateStore';
 
@@ -61,8 +66,17 @@ export function focusReply(): void {
   document.querySelector<HTMLTextAreaElement>(`#${CHAT_ID} textarea`)?.focus();
 }
 
+/**
+ * On a phone the chat is a screen of its own over the task: show it, then put the cursor in its reply box. It is mounted
+ * already, so both happen in the same tap and iOS raises the keyboard.
+ */
+export function showReply(): void {
+  flushSync(() => setOpenChat(true));
+  focusReply();
+}
 
-export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, spaces, sessionId, ask: openedAsk, openedAt, acting = false, onClose, onOpenTask, onHandOver, onBar, onTell, onTake, onAddStep, desk, onCloseDone, onDrop, onEndSchedule, onSchedule, onReopen, onContinue }: {
+
+export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, spaces, sessionId, ask: openedAsk, openedAt, acting = false, phone = false, onClose, onOpenTask, onHandOver, onBar, onTell, onTake, onAddStep, desk, onCloseDone, onDrop, onEndSchedule, onSchedule, onReopen, onContinue }: {
   task: BoardTask;
   board: Board;
   now: number;
@@ -76,6 +90,8 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   openedAt?: unknown;
   /** An action on it is under way: nothing else is clickable until the board shows its effect. */
   acting?: boolean;
+  /** A phone: the task and its chat are two full screens (mockup v4), not two columns. */
+  phone?: boolean;
   /** The Inbox row it was opened from (its wait's id). */
   ask?: string;
   /** Closes the task: the × in the chat's toolbar, as on a desk pane. */
@@ -106,6 +122,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   onContinue: (task: BoardTask, text: string, how: ContinueHow, restore: () => void) => Promise<boolean>;
 }) {
   const [reason, setReason] = useState('');
+  const chatOpen = useTaskBoardPage().chat;
   const { hrefFor, go } = useEngramPanel();
   const spaceKey = (id: string) => { const space = spaces.find((s) => s.id === id); return space ? paneSpaceKey(space) : null; };
   const engram = useEngram(task.id);
@@ -258,54 +275,112 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   const shownSession = current ? (earlierShown ? `earlier · ${when(earlierShown.startedAt, now)}` : sessionLabel(current.id)) : remote.length > 0 ? 'on another cockpit' : 'no session';
   // The task's header: its mission only, also for a step (Dominik 2026-12-03); the parent is in Related.
   const mission = projectNameOf(board, task) || task.spaceName;
+  const missionNav = (
+    <nav aria-label="Mission" className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden whitespace-nowrap text-ui text-muted-foreground">
+      <Flag aria-hidden className="size-3 shrink-0" />
+      <span className="min-w-0 truncate">{mission}</span>
+    </nav>
+  );
+  const taskMenu = menu.length > 0 && (
+    <Menu label="More task actions" items={menu} className={cn(phone && PHONE_ICON)}
+      footer={menuNote ? <p className="px-2 pt-1 pb-1.5 text-caption text-muted-foreground">{menuNote}</p> : undefined} />
+  );
+  // On a phone the question's one filled button opens the chat with the cursor in its reply box.
+  const answerInChat = phone && !elsewhere ? showReply : undefined;
+  const taskBody = (
+    <>
+      <h2 id={TASK_TITLE_ID} tabIndex={-1} data-autofocus className={cn('m-0 text-title font-semibold tracking-title text-balance break-words', FOCUS)}>{taskName(task)}</h2>
+      <div aria-label="Owner and delegate" className="-mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-ui text-muted-foreground">
+        <span className="flex flex-wrap items-baseline gap-x-1.5">
+          Owner{' '}
+          {task.owner
+            ? <b className="font-medium text-foreground">{task.owner === board.viewer ? 'You' : task.owner}</b>
+            : <>nobody{!closed && <button type="button" className={LINK} onClick={() => onTake(task)}>Take it</button>}</>}
+        </span>
+        <span className="flex flex-wrap items-center gap-x-1.5">
+          {task.delegate ? <>Delegate <b className="font-medium text-foreground">{agentName(task.delegate)}</b></> : 'Not delegated'}
+          {/* Alpha's Delegate row said it; a grey box's now line says it already. */}
+          {task.group === 'mission' && ask && !ask.parked && <span>· until the goal is reached</span>}
+        </span>
+      </div>
+      <ActivityBox task={closed ? { ...task, closedAt: task.closedAt ?? closedEntry?.closedAt ?? null, outcome: task.outcome ?? closedEntry?.outcome } : task}
+        viewer={board.viewer} now={now} ask={closed ? null : ask} bar={bar} busy={acting} onAct={(action) => onBar(task, action, ask?.item ?? null)}
+        parkedAt={parkedUntil(task, board.snoozed)} commandNote={closed ? null : commandNote} closedPart={reopen || undefined}
+        tasks={board.tasks} onOpenTask={onOpenTask} onAnswer={answerInChat}
+        lines={<>
+          {otherChat && <p className="m-0 text-ui text-muted-foreground">Another session asks this: <button type="button" className={LINK} onClick={() => setPick(askSession!)}>open its chat</button>.</p>}
+          {bar && news && (
+            <button type="button" onClick={() => openStep(news.taskId)}
+              className={cn('min-h-(--target-min) -mx-1 max-w-full self-start rounded px-1 py-0.5 text-left text-ui font-medium break-words text-you-ink underline underline-offset-2 max-md:min-h-(--target-touch)', FOCUS)}>
+              A step has news since this {ask?.item.kind === 'do' ? 'ask' : 'question'} · {readable(news.name)} · <span className="tabular-nums">{when(news.at, now)}</span>
+            </button>
+          )}
+        </>} />
+      {/* The tree it is in; a closed ancestor isn't on the board, so its engram opens. Its key differs from the
+          journal's: siblings sharing a key make React leave copies of the block behind. */}
+      <TaskRelated key={`related-${task.id}`} task={task} board={board} onOpen={(r) => (r.task ? onOpenTask(r.task) : go(r.id))} />
+      <TaskFolds key={`folds-${task.id}`} task={task} engram={engram.data} projectName={project?.name} now={now} relationHref={hrefFor} broughtBack={broughtBack || null}
+        nextLook={!closed && onSchedule ? <NextLook key={`look-${task.id}`} mine={!task.owner || task.owner === board.viewer} cannotClose={cannotClose || acting} task={task} viewer={board.viewer} now={now} onAct={(a) => onSchedule(task, a)} onEndSchedule={() => onEndSchedule(task)} canSet={Boolean(task.delegate) || spaceAgents.length > 0} /> : null}
+        schedule={!closed && onSchedule ? <ScheduleSection task={task} now={now} onAct={onSchedule} onAddTime={(t) => onHandOver(t, 'schedule')} /> : null} />
+    </>
+  );
+  const deskTool = current && <DeskTool onDesk={onDesk} onOpen={() => desk.open(current)} onBack={() => desk.back(current.id)} />;
+  const chatBody = current ? (
+    <SessionChat key={current.id} paneId={TASK_BOARD_PANE_ID} projectId={current.__projectId ?? null} sessionId={current.id} session={current} spaceId={spaceKey(current.spaceId)} placeholder={hint} {...(closed ? { composer: composer || <ClosedNote task={task} pending={Boolean(task.pending)} /> } : {})} />
+  ) : (
+    <>
+    <div aria-label="No session" className="m-4 mb-auto flex flex-col gap-2 rounded-lg bg-(--color-v2-band) p-3 text-ui text-muted-foreground">
+      <b className="text-body font-semibold text-foreground">{sessionEnded ? 'This session has ended' : closed ? 'No session on this task.' : remote.length > 0 ? 'Its session runs on another cockpit.' : 'No session on this task.'}</b>
+      {sessionEnded ? `Its question is still open. Answer below: ${agentName(task.delegate ?? ownSpaceAgent)} starts a new session with the task's journal and your answer.`
+        : closed ? (goOn?.primary === 'reopen' ? 'Write below to reopen it: a session starts with your message.' : null)
+          : remote.length > 0 ? 'Only the member it runs for can write in it.'
+            : `Write below: ${agentName(task.delegate ?? ownSpaceAgent)} starts with your message${ask ? ', what it asks' : ''} and the journal.`}
+    </div>
+    {composer}
+    {!closed && remote.length === 0 && (sessionsLoaded || task.sessionIds.length === 0) && <MessageBox key={`message-${task.id}`} taskId={task.id} placeholder={hint} onSend={(message, opId) => onTell(task, { how: 'message', message }, opId)} />}
+    </>
+  );
+
+  if (phone) {
+    // A phone (mockup v4): the task full screen, "‹ Inbox" back, and the chat bar pinned under it; the chat is a screen
+    // of its own over the task, "‹" back to it. Both stay mounted.
+    const partnerName = agentName(partner);
+    const answeredAt = current ? answerTime(current) : null;
+    const chatLine = current
+      ? [partnerWorks ? 'Working' : answeredAt ? `Turn ended ${when(answeredAt, now)}` : null, current.lastReply ? answerLine(current) : null].filter(Boolean).join(' · ') || shownSession
+      : remote.length > 0 ? 'Its session runs on another cockpit' : 'No session yet · write to start one';
+    return (
+      <div className="relative flex min-h-0 flex-1">
+        <PhoneLayer shown={!chatOpen}>
+          <PhoneScreen label="Task"
+            header={<PhoneHeader leading={<PhoneBack label="Inbox" onClick={onClose} />} trailing={taskMenu}>{missionNav}</PhoneHeader>}
+            footer={<ChatBar agent={partnerName} working={partnerWorks} line={chatLine} onOpen={() => setOpenChat(true)} />}>
+            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">{taskBody}</div>
+          </PhoneScreen>
+        </PhoneLayer>
+        <PhoneLayer shown={chatOpen}>
+          <PhoneChat id={CHAT_ID} leading={<PhoneBack ariaLabel="Back to the task" onClick={() => setOpenChat(false)} />}
+            agent={partnerName} working={partnerWorks} name={partnerName} subtitle={`agent · ${shownSession}`}
+            taskId={task.id} sessionId={current?.id ?? null} desk={deskTool}
+            menu={switcher && <Menu label="Sessions on this task" items={sessionItems} className={PHONE_ICON}
+              header={<p className="px-2 pt-1 pb-0.5 text-caption font-semibold text-(--color-v2-faint)">Sessions on this task</p>} />}>
+            {chatBody}
+          </PhoneChat>
+        </PhoneLayer>
+      </div>
+    );
+  }
+
   return (
     <>
       <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto bg-card lg:grid-cols-(--grid-task) lg:overflow-hidden">
         <section aria-label="Task" className="flex min-w-0 flex-col border-b border-border lg:min-h-0 lg:border-b-0 lg:border-r">
           <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pl-4 pr-2">
-            <nav aria-label="Mission" className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden whitespace-nowrap text-ui text-muted-foreground">
-              <Flag aria-hidden className="size-3 shrink-0" />
-              <span className="min-w-0 truncate">{mission}</span>
-            </nav>
-            {menu.length > 0 && (
-              <Menu label="More task actions" items={menu}
-                footer={menuNote ? <p className="px-2 pt-1 pb-1.5 text-caption text-muted-foreground">{menuNote}</p> : undefined} />
-            )}
+            {missionNav}
+            {taskMenu}
           </div>
           <div className="flex flex-col gap-3 p-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
-            <h2 id={TASK_TITLE_ID} tabIndex={-1} data-autofocus className={cn('m-0 text-title font-semibold tracking-title text-balance break-words', FOCUS)}>{taskName(task)}</h2>
-            <div aria-label="Owner and delegate" className="-mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-ui text-muted-foreground">
-              <span className="flex flex-wrap items-baseline gap-x-1.5">
-                Owner{' '}
-                {task.owner
-                  ? <b className="font-medium text-foreground">{task.owner === board.viewer ? 'You' : task.owner}</b>
-                  : <>nobody{!closed && <button type="button" className={LINK} onClick={() => onTake(task)}>Take it</button>}</>}
-              </span>
-              <span className="flex flex-wrap items-center gap-x-1.5">
-                {task.delegate ? <>Delegate <b className="font-medium text-foreground">{agentName(task.delegate)}</b></> : 'Not delegated'}
-                {/* Alpha's Delegate row said it; a grey box's now line says it already. */}
-                {task.group === 'mission' && ask && !ask.parked && <span>· until the goal is reached</span>}
-              </span>
-            </div>
-            <ActivityBox task={closed ? { ...task, closedAt: task.closedAt ?? closedEntry?.closedAt ?? null, outcome: task.outcome ?? closedEntry?.outcome } : task}
-              viewer={board.viewer} now={now} ask={closed ? null : ask} bar={bar} busy={acting} onAct={(action) => onBar(task, action, ask?.item ?? null)}
-              parkedAt={parkedUntil(task, board.snoozed)} commandNote={closed ? null : commandNote} closedPart={reopen || undefined}
-              tasks={board.tasks} onOpenTask={onOpenTask}
-              lines={<>
-                {otherChat && <p className="m-0 text-ui text-muted-foreground">Another session asks this: <button type="button" className={LINK} onClick={() => setPick(askSession!)}>open its chat</button>.</p>}
-                {bar && news && (
-                  <button type="button" onClick={() => openStep(news.taskId)}
-                    className={cn('min-h-(--target-min) -mx-1 max-w-full self-start rounded px-1 py-0.5 text-left text-ui font-medium break-words text-you-ink underline underline-offset-2 max-md:min-h-(--target-touch)', FOCUS)}>
-                    A step has news since this {ask?.item.kind === 'do' ? 'ask' : 'question'} · {readable(news.name)} · <span className="tabular-nums">{when(news.at, now)}</span>
-                  </button>
-                )}
-              </>} />
-            {/* The tree it is in; a closed ancestor isn't on the board, so its engram opens. Its key differs from the
-                journal's: siblings sharing a key make React leave copies of the block behind. */}
-            <TaskRelated key={`related-${task.id}`} task={task} board={board} onOpen={(r) => (r.task ? onOpenTask(r.task) : go(r.id))} />
-            <TaskFolds key={`folds-${task.id}`} task={task} engram={engram.data} projectName={project?.name} now={now} relationHref={hrefFor} broughtBack={broughtBack || null}
-              nextLook={!closed && onSchedule ? <NextLook key={`look-${task.id}`} mine={!task.owner || task.owner === board.viewer} cannotClose={cannotClose || acting} task={task} viewer={board.viewer} now={now} onAct={(a) => onSchedule(task, a)} onEndSchedule={() => onEndSchedule(task)} canSet={Boolean(task.delegate) || spaceAgents.length > 0} /> : null}
-              schedule={!closed && onSchedule ? <ScheduleSection task={task} now={now} onAct={onSchedule} onAddTime={(t) => onHandOver(t, 'schedule')} /> : null} />
+            {taskBody}
           </div>
         </section>
 
@@ -324,25 +399,11 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
             )}
             <span className="flex-1" />
             <span className="flex shrink-0 items-center gap-0.5">
-              {current && <DeskTool onDesk={onDesk} onOpen={() => desk.open(current)} onBack={() => desk.back(current.id)} />}
+              {deskTool}
               <CloseTool label="Close" onClick={onClose} />
             </span>
           </div>
-          {current ? (
-            <SessionChat key={current.id} paneId={TASK_BOARD_PANE_ID} projectId={current.__projectId ?? null} sessionId={current.id} session={current} spaceId={spaceKey(current.spaceId)} placeholder={hint} {...(closed ? { composer: composer || <ClosedNote task={task} pending={Boolean(task.pending)} /> } : {})} />
-          ) : (
-            <>
-            <div aria-label="No session" className="m-4 mb-auto flex flex-col gap-2 rounded-lg bg-(--color-v2-band) p-3 text-ui text-muted-foreground">
-              <b className="text-body font-semibold text-foreground">{sessionEnded ? 'This session has ended' : closed ? 'No session on this task.' : remote.length > 0 ? 'Its session runs on another cockpit.' : 'No session on this task.'}</b>
-              {sessionEnded ? `Its question is still open. Answer below: ${agentName(task.delegate ?? ownSpaceAgent)} starts a new session with the task's journal and your answer.`
-                : closed ? (goOn?.primary === 'reopen' ? 'Write below to reopen it: a session starts with your message.' : null)
-                  : remote.length > 0 ? 'Only the member it runs for can write in it.'
-                    : `Write below: ${agentName(task.delegate ?? ownSpaceAgent)} starts with your message${ask ? ', what it asks' : ''} and the journal.`}
-            </div>
-            {composer}
-            {!closed && remote.length === 0 && (sessionsLoaded || task.sessionIds.length === 0) && <MessageBox key={`message-${task.id}`} taskId={task.id} placeholder={hint} onSend={(message, opId) => onTell(task, { how: 'message', message }, opId)} />}
-            </>
-          )}
+          {chatBody}
         </section>
       </div>
     </>

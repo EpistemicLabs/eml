@@ -6,7 +6,7 @@ beforeEach(() => resetTaskBoardPage());
 
 describe('the task board page store', () => {
   it('starts with nothing open, Unread left to the Inbox, the Backlog folded and no Inbox pick answered, Done closed', () => {
-    expect(getTaskBoardPage()).toEqual({ open: null, folds: { unread: null, backlog: false }, inboxPick: null, done: false });
+    expect(getTaskBoardPage()).toEqual({ open: null, folds: { unread: null, backlog: false }, inboxPick: null, done: false, chat: false });
   });
 
   it('keeps each fold as it was set', () => {

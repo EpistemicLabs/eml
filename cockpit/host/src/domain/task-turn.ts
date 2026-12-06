@@ -143,7 +143,12 @@ export function turnOf(task: TaskFacts, live: LiveFacts, viewer: string, now: nu
   // Nothing on it waits on the viewer, and every open step is covered: it waits on its steps.
   if (openSteps && task.steps!.covered) return { turn: 'agent_scheduled', group: 'steps' }
   // Someone outside has the next move: a job of its delegate checks back on it, or it waits.
-  if (kind === 'outside') return task.delegate && live.nextRunAt ? { turn: 'agent_scheduled', group: scheduledGroup(live) } : { turn: 'waiting_on_others' }
+  if (kind === 'outside') {
+    if (task.delegate && live.nextRunAt) return { turn: 'agent_scheduled', group: scheduledGroup(live) }
+    // Handed over to start (an open request): an outside wait does not hold the runner back (domain/runner-gate.ts).
+    if (task.delegate && task.checkpoint && task.requested && task.parentActive !== false) return runnerTurn(task.runner ?? null)
+    return { turn: 'waiting_on_others' }
+  }
   if (wait && wait.who) return { turn: 'waiting_on_others' }
   if (task.delegate) {
     if (live.nextRunAt) return { turn: 'agent_scheduled', group: scheduledGroup(live) }
@@ -225,6 +230,8 @@ export function coverageOf(task: TaskFacts, live: LiveFacts, viewer: string, now
   if (t?.group === 'parent') return { ok: false, group: 'blocked', reason: 'parent' }
   if (stepsWaiting > 0 && task.status !== 'active') return { ok: false, group: 'blocked', reason: 'steps_wait', steps: stepsWaiting }
   const othersMove = Boolean(task.waitingOn?.who) && !isViewersMove(task.waitingOn, viewer)
+  // Waits on someone outside but its delegate is next in line to start: the runner moves it.
+  if (!live.nextRunAt && othersMove && task.delegate && task.requested && t?.turn === 'agent_scheduled') return { ok: true, how: 'runner' }
   if (live.nextRunAt) return othersMove ? { ok: true, how: 'checks_back', at: live.nextRunAt } : { ok: true, how: 'at_time', at: live.nextRunAt }
   if (othersMove) return { ok: false, group: 'nofollow' }
   if (task.delegate) {

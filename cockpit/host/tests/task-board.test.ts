@@ -556,8 +556,8 @@ describe('the task board', () => {
     // v0.23: a question blocks the agent and ranks above a review
     expect(model.tasks.find((t) => t.id === 'two')).toMatchObject({ turn: 'needs_you', group: 'asked', waitingOn: { kind: 'question', session_id: 's1' } })
     expect(model.inbox.map((i) => [i.kind, i.sessionId]).sort()).toEqual([['question', 's1'], ['review', 's2']])
-    // The pending hand-over takes the owner's question off; the customer's wait stays.
-    expect(model.tasks.find((t) => t.id === 'asked-and-handed')).toMatchObject({ turn: 'waiting_on_others', waitingOn: { who: 'kim' } })
+    // The pending hand-over takes the owner's question off; the customer's wait stays, and does not hold the start back.
+    expect(model.tasks.find((t) => t.id === 'asked-and-handed')).toMatchObject({ turn: 'agent_scheduled', waitingOn: { who: 'kim' } })
   })
 
   it('keeps a main task whose open steps are all covered out of Needs you and the Inbox, with its review held back', async () => {
@@ -1370,5 +1370,20 @@ describe('live updates', () => {
   it('lists closed tasks without origins on a brain server that refuses with_origin', async () => {
     const { board } = setup({ main: [{ id: 'done', status: 'resolved' }], oldBrain: true })
     expect(await board.closed('main', 'acme', 20)).toMatchObject({ ok: true, page: { tasks: [{ id: 'done' }] } })
+  })
+})
+
+describe('what holds a requested start back (startHoldOf)', () => {
+  it('says nothing while the delegate is next in line, and names what else holds it', async () => {
+    const { startHoldOf } = await import('../src/application/task-board.js')
+    expect(startHoldOf({ requested: true, turn: 'agent_scheduled', group: 'runner' })).toBeNull()
+    expect(startHoldOf({ requested: true, turn: 'agent_scheduled', group: 'blocked' })).toBeNull()
+    expect(startHoldOf({ turn: 'needs_you', group: 'parent' })).toBeNull()
+    expect(startHoldOf({ requested: true, turn: 'needs_you', group: 'parent' })).toBe('its parent task is not in progress')
+    expect(startHoldOf({ requested: true, turn: 'needs_you', group: 'nobody', reason: 'no_project' })).toBe('it is in no project')
+    expect(startHoldOf({ requested: true, turn: 'waiting_on_others', waitingOn: { who: 'dominik', kind: 'question' } })).toBe('it waits on dominik first')
+    expect(startHoldOf({ requested: true, turn: 'parked' })).toBe('it is parked')
+    // Waits on someone outside under a parent that is not in progress: the parent holds it, not the outside wait.
+    expect(startHoldOf({ requested: true, turn: 'waiting_on_others', waitingOn: { who: 'kim@acme', kind: 'outside' }, runner: { kind: 'parent', parentId: 'plan', status: 'planned' } })).toBe('its parent task is not in progress')
   })
 })
