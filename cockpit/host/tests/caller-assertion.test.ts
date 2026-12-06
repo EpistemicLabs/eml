@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { CALLER_TTL_S, CallerSigner, verifyCaller } from '../src/infrastructure/plugins/caller-assertion.js'
+import { CALLER_TTL_S, verifyCaller } from '@engramprotocol/mcp-server'
+import { CallerSigner } from '../src/infrastructure/plugins/caller-assertion.js'
 
 // The signed caller assertion the relay gives a plugin server that needs its caller (caller-assertion.ts): the
 // plugin verifies it with the cockpit's public key, and the cockpit verifies it again when the plugin calls back.

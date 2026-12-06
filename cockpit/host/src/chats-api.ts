@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { ChatTools } from './application/chat-tools.js'
 import { hostRoutesOf, PLUGIN_KEY_HEADER } from './domain/plugin-grants.js'
-import { CALLER_HEADER, type CallerClaims } from './infrastructure/plugins/caller-assertion.js'
+import { CALLER_HEADER, type CallerClaims } from '@engramprotocol/mcp-server'
 
 /**
  * The WhatsApp tools of a session, called by the whatsapp plugin's own process (plugins/whatsapp/mcp) with its

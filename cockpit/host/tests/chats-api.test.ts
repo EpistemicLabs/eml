@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { bridgeKey, handleChatsApi, type ChatsApiDeps } from '../src/chats-api.js'
-import { CallerSigner, verifyCaller, type CallerClaims } from '../src/infrastructure/plugins/caller-assertion.js'
+import { verifyCaller, type CallerClaims } from '@engramprotocol/mcp-server'
+import { CallerSigner } from '../src/infrastructure/plugins/caller-assertion.js'
 import { PluginKeys } from '../src/infrastructure/plugins/plugin-keys.js'
 
 // The WhatsApp tool routes (chats-api.ts): the whatsapp plugin's own process calls them with its plugin key and the

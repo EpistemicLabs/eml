@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { CALLER_HEADER } from './caller'
+import { CALLER_HEADER } from '@engramprotocol/mcp-server'
 
 /** How the tools reach the cockpit: its address and this plugin's key, both from the cockpit at start. */
 export interface HostSettings {

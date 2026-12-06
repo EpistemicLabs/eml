@@ -1,9 +1,11 @@
 import { timingSafeEqual } from 'crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'http'
 import type { AddressInfo } from 'net'
-import { McpHttpEndpoint, type McpHttpServer } from '@engramprotocol/mcp-server'
-import { CALLER_HEADER, verifyCaller } from './caller'
+import { CALLER_HEADER, McpHttpEndpoint, verifyCaller, type McpHttpServer } from '@engramprotocol/mcp-server'
 import type { HostSettings } from './host-client'
+
+/** This plugin's id: the audience a caller assertion must be made for. */
+export const PLUGIN_ID = 'whatsapp'
 
 /** The line the server writes to stdout once it listens; the cockpit reads its port from it. */
 export const LISTENING_PREFIX = 'EML_MCP_LISTENING '
@@ -69,7 +71,7 @@ export async function serveShared(options: SharedHttpOptions): Promise<SharedHtt
     const given = Buffer.from(String(req.headers.authorization ?? '').replace(/^Bearer /, ''))
     if (given.length !== key.length || !timingSafeEqual(given, key)) return fail(res, 401, 'Wrong key')
     const header = req.headers[CALLER_HEADER]
-    const caller = verifyCaller(Array.isArray(header) ? header[0] : header, options.publicKey)
+    const caller = verifyCaller(Array.isArray(header) ? header[0] : header, options.publicKey, PLUGIN_ID)
     // 409, not 403: the answer reaches the session's agent CLI through the relay, and Claude Code skips a server
     // that answered 401 or 403 in every session after.
     if (!caller) return fail(res, 409, 'No valid caller: the cockpit names the calling session')

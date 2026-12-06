@@ -4,8 +4,7 @@ import { createWhatsAppServer } from './server'
 
 export { HostClient, type HostSettings, type ToolText } from './host-client'
 export { createWhatsAppServer } from './server'
-export { LISTENING_PREFIX, serveShared, sharedSettingsFrom, type SharedHttpOptions, type SharedHttpServer, type SharedSettings } from './http'
-export { verifyCaller, type Caller } from './caller'
+export { LISTENING_PREFIX, PLUGIN_ID, serveShared, sharedSettingsFrom, type SharedHttpOptions, type SharedHttpServer, type SharedSettings } from './http'
 
 /**
  * The one server the cockpit runs for every session (a shared mcp part that needs its caller): HTTP on the loopback

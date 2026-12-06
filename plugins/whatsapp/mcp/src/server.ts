@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { CALLER_HEADER } from './caller'
+import { CALLER_HEADER } from '@engramprotocol/mcp-server'
 import type { HostClient, ToolText } from './host-client'
 
 const result = (answer: ToolText) => ({ content: [{ type: 'text' as const, text: answer.text }], ...(answer.isError ? { isError: true } : {}) })
