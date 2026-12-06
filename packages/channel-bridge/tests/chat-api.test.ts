@@ -4,6 +4,7 @@ import type { AddressInfo } from 'net'
 import { mkdtempSync, rmSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
+import type { ThreadAccount } from '@engramprotocol/channel-bridge-sdk'
 import { openBridgeDatabase } from '../src/adapters/sqlite/bridge-database'
 import { SqliteThreadStore } from '../src/adapters/sqlite/sqlite-thread-store'
 import { SqliteChatStore } from '../src/adapters/sqlite/sqlite-chat-store'
@@ -22,6 +23,7 @@ let db: ReturnType<typeof openBridgeDatabase>
 let threads: SqliteThreadStore
 let media: FsMediaFiles
 let wa: ScriptedChat
+let accounts: ThreadAccount[]
 let api: Server
 let base: string
 let logged: string[]
@@ -42,7 +44,8 @@ beforeEach(async () => {
   media = new FsMediaFiles(join(dir, 'media'))
   wa = new ScriptedChat('wa-1', ['atlas', 'borealis'])
   logged = []
-  const deps = { threads, chats: new SqliteChatStore(db), media, threadAccounts: [wa], clock }
+  accounts = [wa]
+  const deps = { threads, chats: new SqliteChatStore(db), media, threadAccounts: accounts, clock }
   api = createBridgeApi(deps as unknown as BridgeApiDeps, { toolToken: 'tool', cockpitToken: 'cockpit', log: (event, fields) => { logged.push(JSON.stringify({ event, ...fields })) } })
   await new Promise<void>((resolve) => api.listen(0, '127.0.0.1', resolve))
   base = `http://127.0.0.1:${(api.address() as AddressInfo).port}`
@@ -76,6 +79,22 @@ describe('the chat routes', () => {
       chats: [{ accountId: 'wa-1', channel: 'whatsapp', chatId: CHAT, address: '+491701234567', name: 'Kim', count: 1, firstAt: clock.now(), lastAt: clock.now(), lastTs: '1764480001.A1', spaces: ['atlas', 'borealis'], earlierTaskId: null }],
     })
     expect(JSON.stringify(listed.body)).not.toContain('SECRET')
+  })
+
+  it('lists no chat of an account that is on in no space, and none of a thread account', async () => {
+    const idle = new ScriptedChat('wa-idle', [])
+    accounts.push(idle, { channel: 'slack', accountId: 'slack-1', spaces: ['atlas'], listen: () => ({ stop: () => undefined }), readThread: async () => ({ kind: 'read', messages: [] }) })
+    await receiveAnswer({ threads, clock, media }, { ...idle, spaces: ['atlas'], keepsUnlinked: true }, { thread: chat, ts: '1764480001.I1', sender: { kind: 'contact', name: 'Kim' }, text: 'x' })
+    await arrive('1764480002.A1')
+    const listed = (await call('GET', '/v1/chats/unlinked')).body as { chats: { accountId: string }[] }
+    expect(listed.chats.map((one) => one.accountId)).toEqual(['wa-1'])
+  })
+
+  it('lists an account that is being linked without a code to link with', async () => {
+    await wa.link.start('qr')
+    expect((await call('GET', '/v1/accounts')).body).toEqual({ kind: 'accounts', accounts: [{ accountId: 'wa-1', channel: 'whatsapp', spaces: ['atlas', 'borealis'], link: { state: 'linking' } }] })
+    await wa.link.start('code')
+    expect(JSON.stringify((await call('GET', '/v1/accounts')).body)).not.toContain('ABCD')
   })
 
   it('links a chat from the Inbox and ignores one, idempotently', async () => {
