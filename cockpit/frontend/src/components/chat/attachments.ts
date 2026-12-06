@@ -1,8 +1,8 @@
-// What a file attached to a chat message is sent as. An image the model takes goes inside the message, as before;
+// What a file attached to a chat message is sent as. An image the model takes goes inside the message;
 // any other file, and an image too large or of a type the model does not take, is uploaded to the session's folder
 // on the host and goes by its path (host domain/chat-attachments.ts). The host refuses the same limits.
 
-export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 // What the model takes per image; the host refuses more as well.
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
