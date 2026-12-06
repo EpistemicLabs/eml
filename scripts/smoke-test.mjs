@@ -176,11 +176,15 @@ try {
   }
 
   step('hooks, as the CLIs run them')
-  const spaces = join(home, 'claude-config', 'spaces')
+  // The first agent runs in a runtime of its own: its space's session files are in its own folders.
+  const agentHome = join(home, 'agents', 'smoke-agent')
+  const spaces = join(agentHome, 'claude-config', 'spaces')
   const [space] = readdirSync(spaces)
   const claudeHooks = JSON.parse(readFileSync(join(spaces, space, 'settings.json'), 'utf8')).hooks
   await checkHooks('claude', claudeHooks, {})
-  const codexHooks = JSON.parse(readFileSync(join(home, 'codex-config', 'hooks.json'), 'utf8')).hooks
+  // Codex's hooks in the agent's own Codex folder where the cockpit wrote them there, else in the home login's.
+  const agentCodexHooks = join(agentHome, 'codex-config', 'hooks.json')
+  const codexHooks = JSON.parse(readFileSync(existsSync(agentCodexHooks) ? agentCodexHooks : join(home, 'codex-config', 'hooks.json'), 'utf8')).hooks
   await checkHooks('codex', codexHooks, { EML_HOOK_CONFIG: join(home, 'eml', 'spaces', space, 'config') })
 
   step('diagnostics, as a session runs them')
