@@ -12,6 +12,8 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   test: {
     pool: 'forks',
+    // One temp root per run that goes with it (scripts/vitest-temp-root.ts).
+    globalSetup: ['scripts/vitest-temp-root.ts'],
     // The migration tests run the real forward-migration pipeline on brain
     // files; on Windows CI runners one test takes 10-15s. vitest 4 fails a
     // synchronous test that overruns, vitest 1 did not.
