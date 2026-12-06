@@ -384,6 +384,9 @@ importers:
 
   plugins/whatsapp/mcp:
     dependencies:
+      '@engramprotocol/mcp-server':
+        specifier: workspace:*
+        version: link:../../../packages/mcp-server
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@4.6.7)

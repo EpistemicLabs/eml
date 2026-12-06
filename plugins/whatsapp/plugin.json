@@ -7,6 +7,8 @@
   "parts": {
     "mcp": {
       "transport": "stdio",
+      "shared": true,
+      "caller": true,
       "command": "${NODE}",
       "args": [
         "${COCKPIT_DIST}/whatsapp-mcp.cjs"
