@@ -4,6 +4,9 @@ import * as path from 'node:path'
 import { CORE_INDEX, DATA_DIR } from './paths.js'
 import { readCockpitConfig, updateCockpitConfig, writeCockpitConfig, type CockpitConfig } from './config.js'
 import { readBrainInfo } from './brain-info.js'
+import { newAgentRecord } from './domain/agent-runtime.js'
+import { HOME_LOGIN_ID } from './domain/login.js'
+import { diskAgentRecords } from './infrastructure/agent-records.js'
 
 /**
  * Load or provision the home's brains.
@@ -159,13 +162,20 @@ export function revokeBrainToken(tokenId: string, core: Core = bundledCore()): v
 /**
  * A new agent of this home: its brain, named after the agent id and seeded
  * with the default persona, rules and the human's profile, and its host-only
- * token. Added to the cockpit config when the home has one; the first-run
- * setup writes the whole config itself (provisionBrain).
+ * token. Added to the cockpit config when the home has one, marked `runtime`
+ * when it runs in a runtime of its own (application/agents.ts makes its record
+ * first); the first-run setup writes the whole config itself (provisionBrain).
  */
-export async function provisionAgent(agent: AgentNames, human: Human, core: Core = bundledCore()): Promise<{ brainId: string; token: string }> {
+export async function provisionAgent(agent: AgentNames, human: Human, core: Core = bundledCore(), opts: { runtime?: true } = {}): Promise<{ brainId: string; token: string }> {
   const res = provisionOne({ agent, human, name: agent.id, identity: true }, core)
-  await updateCockpitConfig((current) => current && { ...current, agents: [...(current.agents ?? []), { id: agent.id, token: res.token }] })
+  const entry = { id: agent.id, token: res.token, ...(opts.runtime ? { runtime: true as const } : {}) }
+  await updateCockpitConfig((current) => current && { ...current, agents: [...(current.agents ?? []), entry] })
   return res
+}
+
+/** An agent's entry out of the cockpit config again (a new agent taken back); its brain stays in control.db. */
+export async function forgetAgent(agentId: string): Promise<void> {
+  await updateCockpitConfig((current) => current && { ...current, agents: (current.agents ?? []).filter((a) => a.id !== agentId) })
 }
 
 /**
@@ -185,22 +195,25 @@ export async function provisionSpace(name: string, agent: AgentNames, human: Hum
 }
 
 /**
- * First run (setup.ts): the first agent's brain and the main space, then the
- * config naming the human, the agent and both tokens. The two names become the
- * ids — the agent's brain name and scope, the human's handle — fixed from here on.
+ * First run (setup.ts): the first agent's brain and the main space, the
+ * agent's runtime (its v2 record on the home login and its own folders, one per
+ * agent CLI, which keep its sign-in), then the config naming the human, the
+ * agent, its runtime and both tokens. The two names become the ids — the
+ * agent's brain name and scope, the human's handle — fixed from here on.
  */
 export async function provisionBrain(identity: BrainIdentity, core: Core = bundledCore()): Promise<ProvisionedBrain> {
   const human: Human = { handle: identity.userId, name: identity.userName }
   const agent: AgentNames = { id: identity.agentId, name: identity.agentName }
   const agentBrain = await provisionAgent(agent, human, core)
   const main = provisionOne({ agent, human, name: 'Main', identity: false }, core)
+  diskAgentRecords.create(newAgentRecord({ agentId: agent.id, login: HOME_LOGIN_ID, folder: diskAgentRecords.folderOf(agent.id), skills: 'all' }))
   await writeCockpitConfig({
     token: main.token,
     onboarding: 'pending',
     handle: human.handle,
     name: human.name,
     agent: agent.id,
-    agents: [{ id: agent.id, token: agentBrain.token }],
+    agents: [{ id: agent.id, token: agentBrain.token, runtime: true }],
   })
   return { token: main.token, brainId: main.brainId, reused: false, onboarding: 'pending' }
 }

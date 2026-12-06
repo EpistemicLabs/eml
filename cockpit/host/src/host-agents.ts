@@ -1,0 +1,127 @@
+import { createRequire } from 'node:module'
+import type { AgentBrains } from './agents.js'
+import type { BrainSpaces } from './brain-space.js'
+import { createAgents, recordLogins, type AgentBrainStore, type Agents, type AgentSpaces, type LiveAgents, type SpaceSessionsDeps } from './application/agents.js'
+import type { LoginAgents, Logins } from './application/logins.js'
+import type { SpacePluginFiles } from './application/space-plugins.js'
+import type { AgentProvider } from './domain/agent-provider.js'
+import type { AgentRecord } from './domain/agent-runtime.js'
+import { readBrainInfo } from './brain-info.js'
+import { readCockpitConfig } from './config.js'
+import { diskAgentRecords } from './infrastructure/agent-records.js'
+import { diskTranscripts } from './infrastructure/session-transcripts.js'
+import { CORE_INDEX, loginById } from './paths.js'
+import { bundledCore, forgetAgent, homeHuman, provisionAgent, type Core } from './provision.js'
+import type { SessionLedger } from './session-ledger.js'
+
+/**
+ * The agents' use cases (application/agents.ts) on the running cockpit: the records and folders on disk, the brains
+ * in control.db and the cockpit config, the agents and spaces open in this process, the session ledger and the
+ * agent CLIs' transcript files. Made in two parts, since the logins need the agents' logins before the use cases
+ * need the logins: hostAgentPorts first, then hostAgents with the logins.
+ */
+
+const require = createRequire(import.meta.url)
+
+export interface HostAgentsDeps {
+  agents: AgentBrains
+  /** Asked on each call: the spaces open after the logins. */
+  spaces: () => BrainSpaces
+  providers: () => AgentProvider[]
+  ledger: Pick<SessionLedger, 'list' | 'setLoginId'>
+  /** Whether a session runs now (terminal or chat). */
+  isRunning: (sessionId: string) => boolean
+  /** What a space's session files get from its plugins now. */
+  plugins: (spaceId: string) => Promise<SpacePluginFiles | undefined>
+  /** The brain server an agent brain lives on. */
+  brainUrl: string
+  core?: Core
+}
+
+export interface HostAgentPorts {
+  brains: AgentBrainStore
+  live: LiveAgents
+  loginAgents: LoginAgents
+}
+
+/** The agent's name as its brain knows it, else its id. */
+const nameOf = (agents: AgentBrains, id: string): string => {
+  const agent = agents.get(id)
+  if (!agent) return id
+  try {
+    return readBrainInfo(agent.token).agents.find((a) => a.id === id)?.name ?? id
+  } catch {
+    return id
+  }
+}
+
+export function hostAgentPorts(deps: HostAgentsDeps): HostAgentPorts {
+  const brains: AgentBrainStore = {
+    async taken() {
+      const config = await readCockpitConfig()
+      return [...(config?.agents ?? []).map((a) => a.id), ...(config?.handle ? [config.handle] : [])]
+    },
+    async provision(agent) {
+      const human = homeHuman(await readCockpitConfig())
+      if (!human) throw new Error('This cockpit does not know its human yet; the agent upgrade sets it.')
+      return provisionAgent(agent, human, deps.core ?? bundledCore(), { runtime: true })
+    },
+    forget: forgetAgent,
+    list: () => deps.agents.list().map((agent) => ({ id: agent.id, name: nameOf(deps.agents, agent.id), ownRuntime: deps.agents.expectsRuntime(agent.id) })),
+  }
+  const live: LiveAgents = {
+    open(agentId, brain, record) {
+      deps.agents.add({ id: agentId, brainId: brain.brainId, url: deps.brainUrl, token: brain.token, runtime: true })
+      for (const provider of deps.providers()) provider.prepareFolderSet({ configDirs: ownDirs(record) })
+    },
+    async reopen(agentId) {
+      for (const space of deps.spaces().list()) {
+        if (space.agent === agentId) deps.spaces().rebindSpace(space, agentId, deps.agents.expectsRuntime(agentId), await deps.plugins(space.id))
+      }
+    },
+    async signedIn(record) {
+      const login = loginById(record.version === 2 ? record.login : 'home')
+      const folders = { ...login, configDirs: { ...login.configDirs, ...ownDirs(record) } }
+      const answers = await Promise.all(deps.providers()
+        .filter((provider) => record.harnesses[provider.id])
+        .map(async (provider) => [provider.id, await provider.auth.signedIn(folders).catch(() => false)] as const))
+      return Object.fromEntries(answers)
+    },
+  }
+  return { brains, live, loginAgents: recordLogins({ records: diskAgentRecords, brains, live }) }
+}
+
+const ownDirs = (record: AgentRecord) => Object.fromEntries(Object.entries(record.harnesses).map(([id, h]) => [id, h.configDir]))
+
+export function hostAgents(deps: HostAgentsDeps, ports: HostAgentPorts, logins: Pick<Logins, 'catalog' | 'assignAgent'>): Agents {
+  const spaces: AgentSpaces = {
+    get(spaceId) {
+      const space = deps.spaces().get(spaceId)
+      return space && { id: space.id, name: space.name, agent: space.agent, ledgerKey: space.ledgerKey, loginId: space.login.id }
+    },
+    running(spaceId) {
+      const space = deps.spaces().get(spaceId)
+      return !!space && deps.ledger.list(undefined, space.ledgerKey).some((s) => deps.isRunning(s.sessionId))
+    },
+    async bind(spaceId, agentId) {
+      const space = deps.spaces().get(spaceId)
+      if (!space) throw new Error('no such space')
+      await deps.spaces().bindAgent(space, agentId, deps.agents.expectsRuntime(agentId), await deps.plugins(spaceId))
+    },
+  }
+  const sessions: SpaceSessionsDeps = {
+    sessions: (ledgerKey) => deps.ledger.list(undefined, ledgerKey).map((s) => ({ sessionId: s.sessionId, provider: s.provider, providerSessionId: s.providerSessionId, loginId: s.loginId ?? null })),
+    setLogin: (sessionId, loginId) => deps.ledger.setLoginId(sessionId, loginId),
+    transcripts: diskTranscripts,
+  }
+  return createAgents({
+    records: diskAgentRecords,
+    brains: ports.brains,
+    live: ports.live,
+    spaces,
+    sessions,
+    logins,
+    loginFolders: (id) => loginById(id),
+    slugify: (require(CORE_INDEX) as { slugifyIdentityName: (name: string) => string }).slugifyIdentityName,
+  })
+}

@@ -50,7 +50,7 @@ import { getFreePort } from './ports.js'
 import { TurnTracker, type TurnEvent } from './turn-state.js'
 import { TimeTracker } from './time-tracking.js'
 import { brainForLocalToken } from './brain-info.js'
-import { BrainSpaces, brainSpaceLogins, openBrainSpace, ownRuntimeOf, sessionSpaceOf, spaceLoginOf, type BrainSpace } from './brain-space.js'
+import { BrainSpaces, brainSpaceLogins, openBrainSpace, ownRuntimeOf, sessionSpaceOf, signInLoginOf, spaceLoginOf, type BrainSpace } from './brain-space.js'
 import { createLogins } from './application/logins.js'
 import { diskLoginFolders } from './infrastructure/login-folders.js'
 import { configLoginRepository } from './login-book.js'
@@ -83,6 +83,7 @@ import { createNextStepCheck } from './application/next-step.js'
 import { createSessionKind } from './application/session-kind.js'
 import { createCycles } from './application/cycles.js'
 import { loadAgentBrains } from './agents.js'
+import { hostAgentPorts, hostAgents, type HostAgentPorts, type HostAgentsDeps } from './host-agents.js'
 import { upgradeAtStart } from './agent-upgrade.js'
 import { runUpgradeAgentsCommand } from './agent-upgrade-cli.js'
 import { WAITING_STARTS_FILE, BACKUPS_DIR, CHANNEL_BRIDGE_ACCOUNTS_FILE, CHAT_MODELS_FILE, CONFIG_DIR, DATA_DIR, JOBS_MIGRATION_REPORT_FILE, PLUGINS_HOME } from './paths.js'
@@ -296,6 +297,12 @@ async function main() {
   // The home's logins (application/logins.ts): the home login on the home's own folders and the ones the user
   // added. The spaces they are picked by open below.
   let openSpaces: BrainSpaces | null = null
+  // The agents' side of the logins (application/agents.ts recordLogins), made once the agent brains are loaded (4).
+  let agentPorts: HostAgentPorts | null = null
+  const portsOfAgents = (): HostAgentPorts => {
+    if (!agentPorts) throw new Error('the agents are not loaded yet')
+    return agentPorts
+  }
   const logins = createLogins({
     repository: configLoginRepository,
     folders: diskLoginFolders,
@@ -303,6 +310,7 @@ async function main() {
       if (!openSpaces) throw new Error('the spaces are not open yet')
       return openSpaces
     }),
+    agents: { list: () => portsOfAgents().loginAgents.list(), assign: (agentId, login) => portsOfAgents().loginAgents.assign(agentId, login) },
     providers: () => providers.all(),
   })
   const loginCatalog = await logins.catalog()
@@ -344,6 +352,21 @@ async function main() {
   // session files. A space without a bound agent (a home from before agent
   // brains, until the agent upgrade) gets no brain in its sessions.
   const agents = loadAgentBrains(config, server.baseUrl, log)
+  // The agents' use cases on this cockpit (host-agents.ts): a new agent opens live, a space moves with its chats.
+  const hostAgentDeps: HostAgentsDeps = {
+    agents,
+    spaces: () => {
+      if (!openSpaces) throw new Error('the spaces are not open yet')
+      return openSpaces
+    },
+    providers: () => providers.all(),
+    ledger,
+    isRunning: (sessionId) => sessionRuns(sessionId),
+    plugins: async (spaceId) => (await spacePlugins.snapshot()).filesFor(spaceId),
+    brainUrl: server.baseUrl,
+  }
+  agentPorts = hostAgentPorts(hostAgentDeps)
+  const agentAdmin = hostAgents(hostAgentDeps, agentPorts, logins)
   const row = brainForLocalToken(config?.token ?? brain.token)
   // The plugins per space (application/space-plugins.ts): once per home the cockpit-wide switches
   // carry over and the MCP servers configured outside the plugins are imported; then every space
@@ -417,6 +440,15 @@ async function main() {
     if (runtime) log(`space ${extra.name ?? extraRow.name}: runtime of ${runtime.id}${problem ? ` — ${problem}` : ''}`)
   }
   for (const space of spaces.list()) if (space.loginProblem && space.runtime.kind === 'home') log(`space ${space.name}: ${space.loginProblem}`)
+  // A space opened on another agent's runtime (application/agents.ts): each agent CLI writes its files into the
+  // runtime's folders, as into a login's added after the boot.
+  spaces.onRebind((space) => {
+    const own = ownRuntimeOf(space)
+    if (!own) return
+    for (const provider of providers.all()) {
+      try { provider.prepareFolderSet(own) } catch (err) { log(`space ${space.name}: ${provider.label} files of ${own.id} not written — ${(err as Error).message}`) }
+    }
+  })
   // A new session records the login its space runs on: it resumes on that one only (domain/login.ts resumeProblem).
   ledger.loginAt = (spaceId) => {
     const space = spaces.resolve(spaceId)
@@ -1300,7 +1332,7 @@ async function main() {
   turns.on('turn', (event: TurnEvent) => { void time.turn(event) })
 
   // Brain hygiene: the open space's banner offers a session (brain-hygiene.ts).
-  const hygiene = new BrainHygiene({ spawns, log, isReady: () => providers.default().auth.signedIn(main.login) })
+  const hygiene = new BrainHygiene({ spawns, log, isReady: () => providers.default().auth.signedIn(signInLoginOf(main)) })
 
   // Synced run records: one per session on a task, written when something happens in it (application/run-records.ts).
   runRecords = createRunRecords({
@@ -1683,7 +1715,7 @@ async function main() {
 
   const hostDeps: HostDeps =
     { accountGate, spaces, bridge, chat, chatFiles, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable,
-      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
+      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, agentAdmin, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
       taskLease: taskLease.spawn, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),
@@ -1772,7 +1804,7 @@ async function main() {
   log(`host: v${ABOUT.version}`)
 
   if (brain.onboarding === 'pending') {
-    startOnboarding({ projects: main.registry, spawns, isClaudeReady: () => providers.get('claude')?.auth.signedIn(main.login) ?? Promise.resolve(false) })
+    startOnboarding({ projects: main.registry, spawns, isClaudeReady: () => providers.get('claude')?.auth.signedIn(signInLoginOf(main)) ?? Promise.resolve(false) })
     log('first run: getting-started session opens once Claude Code is signed in')
   }
 

@@ -79,7 +79,7 @@ describe('the logins API', () => {
     spaces.add(fakeSpace('agent', { runtime: { configDirs: { claude: '/agent' }, problem: () => null } }) as never)
     const providers = [provider('claude'), provider('codex')]
     const registry = { all: () => providers, get: (id: string) => providers.find((p) => p.id === id), default: () => providers[0], forSession: () => providers[0] }
-    const logins = createLogins({ repository: (await import('../src/login-book.js')).configLoginRepository, folders: (await import('../src/infrastructure/login-folders.js')).diskLoginFolders, spaces: brainSpaceLogins(() => spaces), providers: () => providers as never })
+    const logins = createLogins({ repository: (await import('../src/login-book.js')).configLoginRepository, folders: (await import('../src/infrastructure/login-folders.js')).diskLoginFolders, spaces: brainSpaceLogins(() => spaces), agents: { list: async () => [], assign: async () => {} }, providers: () => providers as never })
     const deps = {
       spaces,
       logins,
@@ -120,7 +120,7 @@ describe('the logins API', () => {
     expect(body).toEqual({
       defaultId: 'home',
       logins: [{
-        id: 'home', label: 'My login', home: true, default: true, spaces: ['main', 'shop'], removalProblem: "The home login can't be removed.",
+        id: 'home', label: 'My login', home: true, default: true, spaces: ['main', 'shop'], agents: [], removalProblem: "The home login can't be removed.",
         providers: { claude: { signedIn: true, account: { email: null, plan: 'pro' } }, codex: { signedIn: false, account: null } },
       }],
     })
@@ -197,6 +197,25 @@ describe('the logins API', () => {
     expect(signInTargets[1].login.id).toBe('work')
     expect((await call('POST', '/api/providers/codex/sign-in?login=gone')).status).toBe(400)
     expect((await call('GET', '/api/providers/codex/sign-in/attempt-1?login=gone')).status).toBe(200)
+  })
+
+  it('starts a sign-in into the folders of the agent ?agent= names, on the login its record names', async () => {
+    const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
+    const { diskAgentRecords } = await import('../src/infrastructure/agent-records.js')
+    diskAgentRecords.create(newAgentRecord({ agentId: 'kira', login: 'work', folder: join(home, 'agents', 'kira'), skills: 'all' }))
+    ownRuntimeNext = true
+    try {
+      signInTargets.length = 0
+      expect((await call('POST', '/api/providers/claude/sign-in?agent=kira')).status).toBe(200)
+      expect(signInTargets[0].login.id).toBe('work')
+      expect(signInTargets[0].runtime?.configDirs.claude).toBe(join(home, 'agents', 'kira', 'claude-config'))
+      expect(signInTargets[0].runtime?.problem('claude')).toBeNull()
+      ownRuntimeNext = false
+      const refused = await call('POST', '/api/providers/claude/sign-in?agent=kira')
+      expect([refused.status, refused.body?.error.code]).toEqual([400, 'NO_SUCH_AGENT'])
+    } finally {
+      ownRuntimeNext = false
+    }
   })
 
   it('offers a new chat only the agents signed in on the login of the space', async () => {
