@@ -100,7 +100,8 @@ describe('McpHttpEndpoint', () => {
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     })
-    expect(res.status).toBe(403)
+    // 409, never 403: Claude Code keeps a 403 as "needs authentication" and skips the server in every later session.
+    expect(res.status).toBe(409)
     await client.close()
   })
 
@@ -168,6 +169,17 @@ describe('McpHttpEndpoint with the embedder\'s own server', () => {
     await b.client.close()
   })
 
+  it('closes the MCP sessions no request reached for the idle time, and keeps the others', async () => {
+    const before = own.size
+    const { client } = await connectOwn('space-a', 'session-idle')
+    expect(own.size).toBe(before + 1)
+    await own.closeIdle(60_000, Date.now())
+    expect(own.size).toBe(before + 1)
+    await own.closeIdle(60_000, Date.now() + 61_000)
+    expect(own.size).toBe(0)
+    await client.close().catch(() => undefined)
+  })
+
   it('binds the MCP session to its caller and closes the sessions of one agent session', async () => {
     const before = own.size
     const { client, transport } = await connectOwn('space-a', 'session-x')
@@ -181,7 +193,7 @@ describe('McpHttpEndpoint with the embedder\'s own server', () => {
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     })
-    expect(res.status).toBe(403)
+    expect(res.status).toBe(409)
     expect(own.size).toBe(before + 2)
     await own.close('session-x')
     expect(own.size).toBe(before + 1)

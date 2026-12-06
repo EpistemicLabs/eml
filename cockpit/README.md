@@ -572,11 +572,37 @@ Inbox in each space where the plugin is on (`domain/inbox.ts` `contactItems`), p
 "WhatsApp" and a count; a link the phone ended marks its sign-in to link again. The page opens a contact beside the
 list (`ContactPanel.tsx`, `/api/v1/contacts/*`, page only): Create task starts a session of the space's agent with the
 cockpit's brief (`application/contact-brief.ts`), Add to task links the chat to an open task and wakes it, Ignore hides it
-until the next message. A session's tools (`dist/whatsapp-mcp.cjs`) call `/api/v1/chats/*` with the spawn token; the host
-acts in the session's space and for its task (`application/chat-tools.ts`). Codex gets `COCKPIT_URL`,
-`COCKPIT_SPAWN_TOKEN` and `COCKPIT_SESSION_ID` passed on to plugin stdio servers by name (`env_vars`), which Claude Code
-and Qwen Code pass on anyway. A wake for a chat comes as `POST /v1/tasks/<id>/wake` with `channel: 'whatsapp'`, and
-without `sessionId` when a person added the chat to the task.
+until the next message. A session's tools (`dist/whatsapp-mcp.cjs`) run in one process for every session, a plugin
+that needs its caller (below): they call `/api/v1/chats/*` with the plugin's key and the caller assertion of the tool
+call they serve, and the host acts for that session, in its space and for its task (`chats-api.ts`,
+`application/chat-tools.ts`). The process holds no session variable, so it works alike for Claude, Codex and Qwen, in a
+space with a runtime of its own too. A wake for a chat comes as `POST /v1/tasks/<id>/wake` with `channel: 'whatsapp'`,
+and without `sessionId` when a person added the chat to the task.
+
+**A plugin that needs its caller.** An MCP server of an official plugin that acts for the session calling it declares
+`caller` on its stdio part, with `shared` and without secrets (`domain/plugin-manifest.ts`; anything else is refused). The cockpit runs one
+process for the plugin (`infrastructure/plugins/shared-mcp.ts`) and writes into each space's session files an entry for
+`<relay>/plugin/<id>` with the plugin's relay key and the session's MCP token and id: Claude Code's `mcp.json` with the
+space's token and `${COCKPIT_SESSION_ID}`, Codex with `env_http_headers`, Qwen Code with `${ENV}` headers. No
+session variable reaches any plugin server. On every request the relay (`infrastructure/plugins/mcp-relay.ts`,
+`plugin-caller.ts`) checks the relay key, then that the call comes from this machine with a space's MCP token and a
+session the ledger knows in that space, and that the plugin is on there; a refusal of a local caller answers 409, so
+Claude Code does not skip the server afterwards. It passes the process a caller assertion (`x-eml-caller`) and nothing
+the session sent about itself.
+
+- **The shared mode's contract.** The process gets `EML_MCP_HTTP_KEY` (the bearer key on every request) and
+  `EML_CALLER_PUBLIC_KEY`, serves Streamable HTTP on `127.0.0.1`, writes `EML_MCP_LISTENING <port>` to stdout once it
+  listens and ends when its stdin closes. Without its settings it does not start.
+- **The assertion** (`infrastructure/plugins/caller-assertion.ts`) is a JWT signed with a per-boot Ed25519 key whose
+  private half stays in the host: header `{"alg":"EdDSA","typ":"JWT"}`, claims `sub` (the session), `space`, `task` (left
+  out when the session works on none), `aud` (the plugin's id), `iat`, `exp` (60 seconds later) and `jti`. The plugin
+  verifies the signature with `EML_CALLER_PUBLIC_KEY` (base64url SPKI DER), that `aud` is its own id and that `exp` has
+  not passed, and refuses every request without a valid one. It binds an MCP session to the caller that opened it.
+- **Calling the cockpit back.** Only a plugin the host grants routes (`domain/plugin-grants.ts`, never the manifest:
+  whatsapp → `/api/v1/chats/*`) also gets `EML_COCKPIT_URL` and `EML_PLUGIN_KEY` (per boot). It calls with
+  `x-eml-plugin-key` and the assertion of the request it serves in `x-eml-caller`, never one kept from before; the
+  cockpit verifies the assertion again for that plugin and checks the session in the ledger. The key alone, or an
+  assertion for another plugin, opens nothing.
 
 **Per space** (`host/src/application/space-plugins.ts`, `<home>/plugins/spaces.json`): a plugin is on
 or off in each space, all or nothing; a part can be switched off for every space. A plugin with a

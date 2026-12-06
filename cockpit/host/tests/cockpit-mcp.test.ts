@@ -261,7 +261,8 @@ describe('the tools a terminal session gets', () => {
 
     // Another session with the first one's MCP session id: the session is bound to its caller.
     const stolen = await post({ ...as('term-2'), 'mcp-session-id': one.transport.sessionId! }, { jsonrpc: '2.0', id: 9, method: 'tools/list' })
-    expect(stolen.status).toBe(403)
+    // 409, never 403: Claude Code would skip the server in every later session (brain-mcp.ts mcpStatus).
+    expect(stolen.status).toBe(409)
     await one.client.close()
     await two.client.close()
   })

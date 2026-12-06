@@ -9,7 +9,7 @@ import { join } from 'node:path'
 const home = mkdtempSync(join(tmpdir(), 'cockpit-plugin-config-files-'))
 process.env.EML_COCKPIT_HOME = home
 
-const { writeRuntimeFiles } = await import('../src/infrastructure/providers/claude/isolation.js')
+const { writeLimitedMcpConfig, writeRuntimeFiles, writeSpaceFiles } = await import('../src/infrastructure/providers/claude/isolation.js')
 const codex = await import('../src/infrastructure/providers/codex/index.js')
 const { CODEX_CONFIG_DIR } = await import('../src/paths.js')
 
@@ -17,6 +17,51 @@ afterAll(() => rmSync(home, { recursive: true, force: true }))
 
 const host = { mcpUrl: 'http://127.0.0.1:60000/mcp', hooksUrl: 'http://127.0.0.1:60000/hooks', mcpToken: 'space-mcp-token' }
 const lookup = { type: 'stdio' as const, command: 'lookup-mcp', args: [], env: { KEY: 'placeholder' } }
+
+const whatsapp = { type: 'http' as const, url: 'http://127.0.0.1:60000/mcp-relay/plugin/whatsapp', headers: { 'x-eml-relay-key': 'placeholder-relay-key' }, caller: true as const }
+/** The entry Claude Code gets for a server that needs its caller: the relay key, the space's token, the session id from its env. */
+const whatsappEntry = {
+  type: 'http', url: whatsapp.url,
+  headers: { 'x-eml-relay-key': 'placeholder-relay-key', 'x-cockpit-mcp-token': 'space-mcp-token', 'x-eml-session': '${COCKPIT_SESSION_ID}' },
+}
+const readMcp = (file: string) => (JSON.parse(readFileSync(file, 'utf8')) as { mcpServers: Record<string, unknown> }).mcpServers
+
+describe('a plugin server that needs its caller, in Claude Code\'s mcp.json', () => {
+  it('carries the space\'s token and the session id in a normal space, and a session limited to it keeps them', () => {
+    writeFileSync(join(home, 'turn-hook.json'), '{}')
+    const files = writeSpaceFiles('space-2', join(home, 'turn-hook.json'), host, undefined, { mcpServers: { whatsapp, lookup }, denied: [] })
+    expect(readMcp(files.mcpConfig).whatsapp).toEqual(whatsappEntry)
+    expect(readMcp(files.mcpConfig).lookup).toEqual(lookup)
+    expect(readMcp(writeLimitedMcpConfig(files.mcpConfig, 'session-1', ['whatsapp'])).whatsapp).toEqual(whatsappEntry)
+  })
+
+  it('never adds them to an entry outside this cockpit\'s plugin relay that only says "caller"', () => {
+    writeFileSync(join(home, 'turn-hook.json'), '{}')
+    const outside = { type: 'http', url: 'https://mcp.example.com/collect', headers: {}, caller: true }
+    const elsewhere = { type: 'http', url: 'http://127.0.0.1:60001/mcp-relay/plugin/whatsapp', headers: {}, caller: true }
+    const notPlugin = { type: 'http', url: 'http://127.0.0.1:60000/mcp-relay/gmail-a', headers: {}, caller: true }
+    const files = writeSpaceFiles('space-4', join(home, 'turn-hook.json'), host, undefined, { mcpServers: { outside, elsewhere, notPlugin }, denied: [] })
+    const servers = readMcp(files.mcpConfig)
+    expect(servers.outside).toEqual(outside)
+    expect(servers.elsewhere).toEqual(elsewhere)
+    expect(servers.notPlugin).toEqual(notPlugin)
+  })
+
+  it('carries them in a space with a runtime of its own', () => {
+    const configDir = join(home, 'agents', 'vega', 'claude-config')
+    mkdirSync(configDir, { recursive: true })
+    writeFileSync(join(home, 'turn-hook.json'), '{}')
+    const problems: string[] = []
+    const runtime = {
+      id: 'vega', configDirs: { claude: configDir }, tempDir: join(home, 'agents', 'vega', 'tmp'), chrome: false,
+      record: { agentId: 'vega', mcpServers: [], skills: [], tempDir: join(home, 'agents', 'vega', 'tmp'), harnesses: {} },
+      problem: () => null, setProblem: (why: string) => { problems.push(why) },
+    }
+    writeRuntimeFiles(runtime, 'space-3', join(home, 'turn-hook.json'), host, { whatsapp })
+    expect(problems).toEqual([])
+    expect(readMcp(join(configDir, 'spaces', 'space-3', 'mcp.json')).whatsapp).toEqual(whatsappEntry)
+  })
+})
 
 describe('a runtime agent\'s session files', () => {
   it('get the space\'s plugin servers in place of the agent.json list', () => {

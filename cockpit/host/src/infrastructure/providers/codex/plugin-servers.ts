@@ -1,13 +1,6 @@
 import type { McpServerConfig } from '../../../domain/space-plugins.js'
-import { COCKPIT_MCP_SERVER } from '../shared.js'
+import { COCKPIT_MCP_SERVER, MCP_ENV_HEADERS } from '../shared.js'
 import { tomlString, type TomlTable } from './toml.js'
-
-/**
- * How a plugin's stdio server reaches the cockpit for its session (a plugin's MCP part that calls the host, e.g.
- * whatsapp). Codex starts a stdio server with a short list of its own variables only; these it passes on by name, as
- * Claude Code and Qwen Code pass on the session's whole environment.
- */
-const SESSION_ENV = ['COCKPIT_URL', 'COCKPIT_SPAWN_TOKEN', 'COCKPIT_SESSION_ID'] as const
 
 /**
  * The spaces' plugin servers (application/space-plugins.ts) for Codex. A Codex home (one per login) serves every
@@ -15,7 +8,8 @@ const SESSION_ENV = ['COCKPIT_URL', 'COCKPIT_SPAWN_TOKEN', 'COCKPIT_SESSION_ID']
  * session switches on its own space's with `--config mcp_servers.<name>.enabled=true`: no value
  * ever goes on a command line. A server name that two spaces fill differently (another connection)
  * gets a second entry, `<name>_2`, and so does one named like a server of the cockpit's own (codex/index.ts
- * prepare). Codex has no SSE transport: such a server is left out.
+ * prepare). Codex has no SSE transport: such a server is left out. A server that needs its caller gets the session's
+ * MCP token and id as headers from the session's env (env_http_headers); no session variable reaches a stdio server.
  */
 export function codexPluginTables(bySpace: Record<string, Record<string, McpServerConfig>>): { tables: TomlTable[]; names: Record<string, string[]> } {
   const entries = new Map<string, { name: string; config: McpServerConfig }>()
@@ -45,12 +39,12 @@ export function codexPluginTables(bySpace: Record<string, Record<string, McpServ
           `command = ${tomlString(config.command)}`,
           `args = [${config.args.map(tomlString).join(', ')}]`,
           ...(Object.keys(config.env).length ? [`env = ${inline(config.env)}`] : []),
-          `env_vars = [${SESSION_ENV.map(tomlString).join(', ')}]`,
           'enabled = false',
         ]
       : [
           `url = ${tomlString(config.url)}`,
           ...(Object.keys(config.headers).length ? [`http_headers = ${inline(config.headers)}`] : []),
+          ...(config.caller ? [`env_http_headers = ${inline(MCP_ENV_HEADERS)}`] : []),
           'enabled = false',
         ],
   }))

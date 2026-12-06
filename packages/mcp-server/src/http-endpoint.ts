@@ -15,7 +15,9 @@ import type { Provenance } from './provenance'
  * session it is (`sessionId`), both checked by the embedder. An MCP session
  * is created on `initialize` for that caller and bound to it: a later request
  * on the same mcp-session-id from another caller is refused, so neither the
- * brain nor the provenance can change mid-session.
+ * brain nor the provenance can change mid-session. That refusal is 409, never 403:
+ * Claude Code keeps a 401 or 403 from a server as "needs authentication" and
+ * skips that server in every session it starts afterwards.
  *
  * An embedder with tools of its own serves them the same way: `createServer`
  * in place of `open` builds the MCP server of a new session, and the binding
@@ -56,6 +58,8 @@ interface Session {
   caller: McpHttpCaller
   server: McpHttpServer
   transport: StreamableHTTPServerTransport
+  /** When a request last reached it (epoch ms). */
+  used: number
 }
 
 /** Requests above this size are refused; a tool call is a few kilobytes. */
@@ -86,8 +90,9 @@ export class McpHttpEndpoint {
       // 404 tells the client to start a new MCP session (spec: session management).
       if (!session) return rpcError(res, 404, -32001, 'Session not found')
       if (session.caller.owner !== caller.owner || session.caller.sessionId !== caller.sessionId) {
-        return rpcError(res, 403, -32003, 'This MCP session belongs to another caller')
+        return rpcError(res, 409, -32003, 'This MCP session belongs to another caller')
       }
+      session.used = Date.now()
       await session.transport.handleRequest(req, res, body)
       return
     }
@@ -98,7 +103,7 @@ export class McpHttpEndpoint {
     const server = this.serverFor(caller)
     const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
-      onsessioninitialized: (id) => { this.sessions.set(id, { caller, server, transport }) },
+      onsessioninitialized: (id) => { this.sessions.set(id, { caller, server, transport, used: Date.now() }) },
     })
     transport.onclose = () => {
       if (transport.sessionId) this.sessions.delete(transport.sessionId)
@@ -111,6 +116,12 @@ export class McpHttpEndpoint {
     if ('createServer' in this.opts) return this.opts.createServer(caller)
     const { client, provenance } = this.opts.open(caller)
     return createEmlMcpServer({ client, provenance, clientName: this.opts.clientName, serverVersion: this.opts.serverVersion })
+  }
+
+  /** Close the MCP sessions no request reached for `idleMs`; their clients start new ones. */
+  async closeIdle(idleMs: number, now: number = Date.now()): Promise<void> {
+    const idle = [...this.sessions.values()].filter((s) => now - s.used > idleMs)
+    await Promise.all(idle.map((s) => s.transport.close().catch(() => undefined)))
   }
 
   /** Close the MCP sessions of one agent session (it ended), or of every session. */

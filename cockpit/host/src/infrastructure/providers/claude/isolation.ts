@@ -6,8 +6,11 @@ import { readClaudeJson, writeClaudeJson } from './chrome-default.js'
 import { claudeThemeMigrated, markClaudeThemeMigrated } from './login.js'
 import { HOOK_TOKEN_HEADER } from '../../../domain/agent-provider.js'
 import { readAgentMcpDefinitions, allowedMcpServers, type SpaceRuntime } from '../../../agent-runtime.js'
+import type { McpServerConfig } from '../../../domain/space-plugins.js'
+import { RELAY_PATH } from '../../plugins/mcp-relay.js'
+import { pluginIdSchema } from '../../../domain/plugin-manifest.js'
 import {
-  EML_HOOK_OPTIONS, LEGACY_CURL_CONFIG, LIST_AGENTS_HOOK_OPTIONS, SEND_MESSAGE_HOOK_OPTIONS, TASK_HOOK_OPTIONS, TURN_HOOK_OPTIONS, brainMcpServer, claudeHook, emlHookCommand, ensureHookNode,
+  EML_HOOK_OPTIONS, LEGACY_CURL_CONFIG, LIST_AGENTS_HOOK_OPTIONS, SEND_MESSAGE_HOOK_OPTIONS, TASK_HOOK_OPTIONS, TURN_HOOK_OPTIONS, brainMcpServer, callerHeaders, claudeHook, emlHookCommand, ensureHookNode,
   installManagedSkills, listAgentsHookCommand, quote, sendMessageHookCommand, taskHookCommand, turnHookCommand, writeEmlHookConfig, writeTurnHookConfig, type HookCommand,
 } from '../shared.js'
 import { platform } from '../../platform/index.js'
@@ -169,7 +172,7 @@ export function writeSpaceFiles(
   writeEmlHookConfig(emlConfig, host.hooksUrl, host.mcpToken)
   fs.writeFileSync(
     mcpConfig,
-    JSON.stringify({ mcpServers: { ...(runtime?.mcpServers ?? plugins?.mcpServers), eml_brain: brainMcpServer(host.mcpUrl, host.mcpToken) } }),
+    JSON.stringify({ mcpServers: { ...withCaller(runtime?.mcpServers ?? plugins?.mcpServers ?? {}, host), eml_brain: brainMcpServer(host.mcpUrl, host.mcpToken) } }),
     { mode: 0o600 },
   )
   fs.chmodSync(mcpConfig, 0o600)
@@ -207,6 +210,25 @@ export function writeSpaceFiles(
   fs.chmodSync(settings, 0o600)
   return { mcpConfig, settings, emlConfig }
 }
+
+/**
+ * The space's servers as Claude Code takes them: a server that needs its caller (domain/space-plugins.ts
+ * McpServerConfig `caller`) gets the space's MCP token and the session id as headers, and the flag goes. Only an
+ * entry for this cockpit's plugin relay (<cockpit>/mcp-relay/plugin/<id>, the cockpit being where its brain endpoint
+ * is): an entry from elsewhere, an agent's own MCP file among them, never gets them by saying `caller`.
+ */
+function withCaller(servers: Record<string, unknown>, host: SpaceHost): Record<string, unknown> {
+  // Without a brain endpoint address there is no relay to tell apart: no entry gets the headers.
+  const relay = URL.canParse(host.mcpUrl) ? `${new URL(host.mcpUrl).origin}${RELAY_PATH}/plugin/` : null
+  return Object.fromEntries(Object.entries(servers).map(([name, config]) => {
+    if (!relay || !isCallerEntry(config) || !config.url.startsWith(relay) || !pluginIdSchema.safeParse(config.url.slice(relay.length)).success) return [name, config]
+    const { caller: _caller, ...entry } = config
+    return [name, { ...entry, headers: { ...entry.headers, ...callerHeaders(host.mcpToken) } }]
+  }))
+}
+
+const isCallerEntry = (config: unknown): config is Extract<McpServerConfig, { caller?: true }> =>
+  typeof config === 'object' && config !== null && (config as { caller?: unknown }).caller === true && typeof (config as { url?: unknown }).url === 'string'
 
 /** A space that leaves the cockpit (a shared space removed, brain-space.ts) takes its session files with it, also those in its agent's runtime folder. */
 export function removeSpaceFiles(spaceId: string, runtimeConfigDir?: string): void {

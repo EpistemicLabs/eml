@@ -164,10 +164,16 @@ export function setOutsideServer(state: SpacePlugins, spaceId: string, serverNam
   return { ...state, spaces: { ...state.spaces, [spaceId]: { ...space, off } } }
 }
 
-/** An MCP server as Claude Code's mcp.json writes it. */
+/**
+ * An MCP server as Claude Code's mcp.json writes it. `caller`: the server needs the calling session, so each agent
+ * CLI's writer adds the session's MCP token and id as headers (providers/shared.ts callerHeaders) and drops the flag.
+ */
 export type McpServerConfig =
   | { type: 'stdio'; command: string; args: string[]; env: Record<string, string> }
-  | { type: 'http' | 'sse'; url: string; headers: Record<string, string> }
+  | { type: 'http' | 'sse'; url: string; headers: Record<string, string>; caller?: true }
+
+/** The relay path of a plugin's one shared process (a part with `caller`): <RELAY>/plugin/<id>, its key keyed the same. */
+export const pluginTargetId = (pluginId: string): string => `plugin/${pluginId}`
 
 export interface ResolvedServers {
   /** Server name → config, for the space's mcp.json. */
@@ -187,8 +193,11 @@ export function mcpServersFor(
   connections: Connection[],
   /** Placeholders a manifest may use in its command and arguments (${NODE}, ${COCKPIT_DIST}). */
   vars: Record<string, string> = {},
-  /** The relay key of a shared server's sign-in (infrastructure/plugins/shared-mcp.ts); without it, shared parts run per session. */
-  sharedKey?: (connectionId: string) => string,
+  /**
+   * The relay key of a shared server's target (infrastructure/plugins/shared-mcp.ts): a sign-in's id, or pluginTargetId;
+   * without it, shared parts run per session and parts that need their caller stay out.
+   */
+  sharedKey?: (targetId: string) => string,
 ): ResolvedServers {
   const servers: Record<string, McpServerConfig> = {}
   /** Which plugin a server name belongs to: an official plugin, listed first, keeps its names. */
@@ -221,6 +230,22 @@ export function mcpServersFor(
         servers[name] = { type: 'http', url: `${vars.RELAY}/${connection.id}`, headers: { 'x-eml-relay-key': connection.values.relayKey } }
         owner.set(name, manifest.id)
       }
+      continue
+    }
+    // A server that needs its caller: the one process of the plugin, reached through the relay, which checks the
+    // session and tells the server who it is. Without the relay it stays out: run per session it would get no caller.
+    if (part.transport === 'stdio' && part.caller) {
+      if (!vars.RELAY || !sharedKey) {
+        problems.push(`${manifest.name}: left out, it needs the cockpit's relay`)
+        continue
+      }
+      if (owner.has(base) && owner.get(base) !== manifest.id) {
+        problems.push(`${manifest.name}: left out, ${owner.get(base)} serves ${base} here`)
+        continue
+      }
+      const target = pluginTargetId(manifest.id)
+      servers[base] = { type: 'http', url: `${vars.RELAY}/${target}`, headers: { 'x-eml-relay-key': sharedKey(target) }, caller: true }
+      owner.set(base, manifest.id)
       continue
     }
     // A server without secrets runs once; one with secrets once per sign-in the space picked.

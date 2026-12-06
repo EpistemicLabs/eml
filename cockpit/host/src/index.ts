@@ -19,7 +19,8 @@ import { readDefaultProvider } from './provider-settings.js'
 import { readTerminalFallback } from './terminal-fallback.js'
 import { ReportedModels } from './reported-models.js'
 import { PtyBridge } from './pty-bridge.js'
-import { mcpRelay, onSignInRefused, pluginRegistry, pluginStates, pluginStore, spacePlugins } from './plugins-api.js'
+import { chatCaller, pluginCaller } from './plugin-caller.js'
+import { callerSigner, mcpRelay, onSignInRefused, pluginKeys, pluginRegistry, pluginStates, pluginStore, spacePlugins } from './plugins-api.js'
 import { importBridgeAccounts, ownsBridgeAccounts, writeBridgeAccounts } from './infrastructure/plugins/bridge-accounts.js'
 import { bridgeAccountsFor } from './domain/space-plugins.js'
 import { readAgentMcpDefinitions, readAgentRuntime } from './agent-runtime.js'
@@ -164,7 +165,8 @@ import { createSplitSession } from './application/split-session.js'
 import { createSplitBrief } from './application/split-brief.js'
 import { createSortSession } from './application/sort-session.js'
 import { claudeOneShot } from './infrastructure/providers/claude/one-shot.js'
-import { HttpClient } from '@engramprotocol/mcp-server'
+import { HttpClient, verifyCaller } from '@engramprotocol/mcp-server'
+import { SeenAssertions } from './chats-api.js'
 import { createTaskBoard } from './application/task-board.js'
 import { createRunRecords, type RunRecords } from './application/run-records.js'
 import { formatInZone, zoneLabel } from './domain/schedule.js'
@@ -1633,16 +1635,13 @@ async function main() {
     serverVersion: ABOUT.version,
   })
 
-  // A session's WhatsApp tools (chats-api.ts): in the session's space, for its task; never in a shared space.
+  // A plugin server that needs its caller hears who calls from the relay, which checks the session first (plugin-caller.ts).
+  mcpRelay.onCaller(pluginCaller({ spaces, ledger }))
+  // A session's WhatsApp tools (chats-api.ts): for the session a verified caller assertion names, in its space and for
+  // its task; the ledger must still put the session there; never in a shared space.
   const chatTools = new ChatTools({
     bridge: chatClient,
-    callerOf: (sessionId) => {
-      const entry = ledger.get(sessionId)
-      const space = entry ? (entry.spaceId ? spaces.get(entry.spaceId) : spaces.main) : null
-      if (!entry || !space) return 'unknown'
-      if (space.shared !== false) return 'shared'
-      return { space: space.id, taskId: linkTarget(entry, spaces)?.taskId ?? null }
-    },
+    callerOf: chatCaller({ spaces, ledger }),
   })
   // A new contact for the page (contacts-api.ts): see it, start a session for it, add it to a task, or ignore it.
   const contactsApi: ContactsApiDeps = {
@@ -1675,7 +1674,7 @@ async function main() {
       channelBridge: bridgeFiles(),
       contacts: contactsApi,
       deviceLinks,
-      chats: { tools: chatTools, spawnToken, newSendId: () => randomUUID() },
+      chats: { tools: chatTools, pluginOf: (key) => pluginKeys.pluginOf(key), callerOf: (assertion, pluginId) => verifyCaller(assertion, callerSigner.publicKey, pluginId), seen: new SeenAssertions(), newSendId: () => randomUUID() },
       replyTexts: async (sessionId) => {
         const events = await earlierConversation(sessionId)
         return events ? events.flatMap((event) => (event.kind === 'text' ? [event.text] : [])) : null

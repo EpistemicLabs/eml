@@ -98,6 +98,9 @@ export function sessionClient(space: BrainSpace, agent: AgentBrain, provenance?:
   })
 }
 
+/** Why sessionCaller refused, as a code a caller can branch on. */
+export type CallerRefusal = Refusal & { code: 'NOT_LOCAL' | 'BAD_TOKEN' | 'UNKNOWN_SESSION' | 'OTHER_SPACE' }
+
 type Caller = { space: BrainSpace; agent: AgentBrain; sessionId: string | null } | Refusal
 
 /**
@@ -110,14 +113,14 @@ type Caller = { space: BrainSpace; agent: AgentBrain; sessionId: string | null }
 export function sessionCaller(
   deps: { spaces: Pick<BrainSpaces, 'byMcpToken'>; ledger: Pick<SessionLedger, 'get'> }, req: http.IncomingMessage, mcpToken: string | undefined, sessionId: string | undefined | null,
   endpoint = 'The brain MCP endpoint',
-): { space: BrainSpace; sessionId: string | null } | Refusal {
-  if (!isLocalRequest(req)) return { refused: `${endpoint} is local only`, status: 403 }
+): { space: BrainSpace; sessionId: string | null } | CallerRefusal {
+  if (!isLocalRequest(req)) return { refused: `${endpoint} is local only`, status: 403, code: 'NOT_LOCAL' }
   const space = deps.spaces.byMcpToken(mcpToken)
-  if (!space) return { refused: 'Bad MCP token', status: 403 }
+  if (!space) return { refused: 'Bad MCP token', status: 403, code: 'BAD_TOKEN' }
   if (sessionId !== null) {
     const entry = sessionId ? deps.ledger.get(sessionId) : undefined
-    if (!sessionId || !entry) return { refused: 'Unknown session', status: 403 }
-    if ((entry.spaceId ?? null) !== space.ledgerKey) return { refused: 'The session belongs to another space', status: 403 }
+    if (!sessionId || !entry) return { refused: 'Unknown session', status: 403, code: 'UNKNOWN_SESSION' }
+    if ((entry.spaceId ?? null) !== space.ledgerKey) return { refused: 'The session belongs to another space', status: 403, code: 'OTHER_SPACE' }
   }
   return { space, sessionId: sessionId ?? null }
 }

@@ -8,6 +8,7 @@ export { HttpClient, EmlApiError, type EmlApi } from './http-client'
 export { RoutedClient, type RoutedClientOptions } from './routed-client'
 export { Provenance } from './provenance'
 export { McpHttpEndpoint, type McpHttpCaller, type McpHttpEndpointOptions, type McpHttpServer } from './http-endpoint'
+export { CALLER_HEADER, CALLER_JWT_HEADER, CALLER_TTL_S, verifyCaller, type CallerClaims, type VerifiedCaller } from './caller-assertion'
 
 /**
  * MCP server setup (v0.9-PROPOSAL §6).
