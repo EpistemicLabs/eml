@@ -386,4 +386,18 @@ describe('attaching files', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     vi.unstubAllGlobals();
   });
+
+  it('says nothing of a failed upload whose file was taken out of the box meanwhile', async () => {
+    let failFile: (value: null) => void = () => {};
+    let failImage: (value: null) => void = () => {};
+    host.uploadChatFile.mockReturnValue(new Promise((resolve) => { failFile = resolve; }));
+    host.uploadPastedImage.mockReturnValue(new Promise((resolve) => { failImage = resolve; }));
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:preview'), revokeObjectURL: vi.fn() }));
+    await pick(render_(), xlsx(), sized('shot.png', 'image/png', 1024));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove file' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove image' }));
+    await act(async () => { failFile(null); failImage(null); });
+    expect(screen.queryByRole('alert')).toBeNull();
+    vi.unstubAllGlobals();
+  });
 });

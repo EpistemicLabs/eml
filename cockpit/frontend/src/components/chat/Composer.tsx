@@ -337,6 +337,8 @@ export function Composer({
   // an earlier one is forgotten when it ends, also after a switch back to the same session.
   const shownFor = useRef(sessionId);
   const generation = useRef(0);
+  // The attachments in the box now, by id: an upload that ends for one taken out says nothing.
+  const inBox = useRef(new Set<number>());
   useEffect(() => {
     setDraft(readDraft(sessionId));
     if (shownFor.current === sessionId) return;
@@ -345,6 +347,7 @@ export function Composer({
     previews.current.forEach((preview) => URL.revokeObjectURL(preview));
     previews.current.clear();
     setAttachments([]);
+    inBox.current.clear();
     setAttachProblem(null);
   }, [sessionId]);
   useEffect(() => {
@@ -385,6 +388,7 @@ export function Composer({
     setDraft(next === null ? draftBeforeRecall.current : sent[next]);
   };
   const removeAttachment = (id: number) => {
+    inBox.current.delete(id);
     setAttachments((current) => current.filter((attachment) => {
       if (attachment.id !== id) return true;
       if (attachment.kind === 'image') {
@@ -398,9 +402,11 @@ export function Composer({
     const started = generation.current;
     const preview = URL.createObjectURL(file);
     previews.current.add(preview);
+    inBox.current.add(id);
     setAttachments((current) => [...current, { id, kind: 'image', preview, name: null }]);
     void uploadPastedImage(file, file.type).catch(() => null).then((path) => {
-      if (generation.current !== started) return;
+      // Taken out of the box meanwhile, or the box changed session: nobody waits for this upload any more.
+      if (generation.current !== started || !inBox.current.has(id)) return;
       const name = path?.split(/[\\/]/).pop() ?? null;
       if (!name) {
         setAttachProblem('The image could not be uploaded.');
@@ -412,9 +418,11 @@ export function Composer({
   };
   const addFile = (id: number, file: File) => {
     const started = generation.current;
+    inBox.current.add(id);
     setAttachments((current) => [...current, { id, kind: 'file', name: file.name, size: file.size, uploadId: null }]);
     void uploadChatFile(sessionId, file).catch(() => null).then((stored) => {
-      if (generation.current !== started) return;
+      // Taken out of the box meanwhile, or the box changed session: nobody waits for this upload any more.
+      if (generation.current !== started || !inBox.current.has(id)) return;
       if (!stored) {
         setAttachProblem('The file could not be uploaded.');
         removeAttachment(id);
