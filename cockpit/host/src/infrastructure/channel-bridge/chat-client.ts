@@ -86,7 +86,7 @@ export class ChatClient implements ChatBridge, DeviceLinkBridge {
   }
 
   async startLink(accountId: string, method: 'qr' | 'code', phoneNumber?: string): Promise<LinkAnswer | BridgeRefusal | BridgeOff> {
-    return this.parse(await this.call('POST', `/v1/accounts/${encodeURIComponent(accountId)}/link`, { method, ...(phoneNumber ? { phoneNumber } : {}) }), linkSchema)
+    return this.parse(await this.call('POST', `/v1/accounts/${encodeURIComponent(accountId)}/link`, { method, ...(method === 'code' && phoneNumber ? { phoneNumber } : {}) }), linkSchema)
   }
 
   async unlinkAccount(accountId: string): Promise<{ kind: 'unlinked' } | BridgeRefusal | BridgeOff> {
