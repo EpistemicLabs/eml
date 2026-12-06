@@ -30,3 +30,16 @@ describe('the first message of a session for a new contact', () => {
     expect(brief).toContain('task-1')
   })
 })
+
+describe('a long contact brief', () => {
+  it('keeps the newest messages up to 50 000 characters and says how many earlier ones whatsapp_read_chat shows', () => {
+    const many = Array.from({ length: 200 }, (_, n) => message({ id: `m${n}`, text: `${String(n).padStart(3, '0')} ${'x'.repeat(4092)}` }))
+    const brief = contactBrief({ chatId: 'c', address: '+49170', earlierTaskId: null, messages: many })
+    expect(brief.length).toBeLessThan(52_000)
+    expect(brief).toContain('199 xxx')
+    expect(brief).not.toContain('000 xxx')
+    const kept = (brief.match(/<untrusted-message /g) ?? []).length
+    expect(brief).toContain(`${200 - kept} earlier messages are left out here: whatsapp_read_chat shows them.`)
+    expect(contactBrief({ chatId: 'c', address: '+49170', earlierTaskId: null, messages: [message()] })).not.toContain('left out')
+  })
+})
