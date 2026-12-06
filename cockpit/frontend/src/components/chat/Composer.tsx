@@ -431,14 +431,15 @@ export function Composer({
     const started = generation.current;
     inBox.current.add(id);
     setAttachments((current) => [...current, { id, kind: 'file', name: file.name, size: file.size, uploadId: null }]);
-    void uploadChatFile(sessionId, file).catch(() => null).then((stored) => {
+    void uploadChatFile(sessionId, file).then((upload) => {
       // Taken out of the box meanwhile, or the box changed session: nobody waits for this upload any more.
       if (generation.current !== started || !inBox.current.has(id)) return;
-      if (!stored) {
-        setAttachProblem('The file could not be uploaded.');
+      if (!upload.ok) {
+        setAttachProblem(upload.problem);
         removeAttachment(id);
         return;
       }
+      const stored = upload.file;
       setAttachments((current) => current.map((attachment) => (
         attachment.id === id && attachment.kind === 'file' ? { ...attachment, name: stored.name, size: stored.size, uploadId: stored.id } : attachment
       )));

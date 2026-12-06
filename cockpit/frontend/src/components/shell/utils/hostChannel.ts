@@ -96,18 +96,36 @@ export function parseTextFrame(raw: string): HostMessage {
   return { kind: 'ignored' };
 }
 
-/** Uploads a file attached to a chat message to the session's folder; resolves to its upload id, stored name and size, or null on failure. */
-export async function uploadChatFile(sessionId: string, file: File): Promise<{ id: string; name: string; size: number } | null> {
-  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/files?name=${encodeURIComponent(file.name)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/octet-stream' },
-    body: file,
-  });
-  if (!res.ok) return null;
-  const body: unknown = await res.json();
-  if (!body || typeof body !== 'object') return null;
+/** A file uploaded for a chat message: its upload id, stored name and size; or why it was not, in the host's words where it said. */
+export type ChatFileUpload =
+  | { ok: true; file: { id: string; name: string; size: number } }
+  | { ok: false; problem: string };
+
+const UPLOAD_FAILED: ChatFileUpload = { ok: false, problem: 'The file could not be uploaded.' };
+
+/** What the host answered to an upload: the stored file, its refusal, or the generic failure for an answer it cannot read. */
+function uploadAnswer(ok: boolean, body: unknown): ChatFileUpload {
+  if (!body || typeof body !== 'object') return UPLOAD_FAILED;
+  if (!ok) {
+    const message = (body as { error?: { message?: unknown } }).error?.message;
+    return typeof message === 'string' && message ? { ok: false, problem: message } : UPLOAD_FAILED;
+  }
   const { id, name, size } = body as { id?: unknown; name?: unknown; size?: unknown };
-  return typeof id === 'string' && typeof name === 'string' && typeof size === 'number' ? { id, name, size } : null;
+  return typeof id === 'string' && typeof name === 'string' && typeof size === 'number' ? { ok: true, file: { id, name, size } } : UPLOAD_FAILED;
+}
+
+/** Uploads a file attached to a chat message to the session's folder. Never rejects: a network failure is a refusal too. */
+export async function uploadChatFile(sessionId: string, file: File): Promise<ChatFileUpload> {
+  try {
+    const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/files?name=${encodeURIComponent(file.name)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: file,
+    });
+    return uploadAnswer(res.ok, await res.json());
+  } catch {
+    return UPLOAD_FAILED;
+  }
 }
 
 /** Uploads a pasted image; resolves to its path on the host or null on failure. */

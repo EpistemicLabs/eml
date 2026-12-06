@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 const host = vi.hoisted(() => ({
-  uploadChatFile: vi.fn<(sessionId: string, file: File) => Promise<{ id: string; name: string; size: number } | null>>(),
+  uploadChatFile: vi.fn<(sessionId: string, file: File) => Promise<{ ok: true; file: { id: string; name: string; size: number } } | { ok: false; problem: string }>>(),
   uploadPastedImage: vi.fn<(blob: Blob, type: string) => Promise<string | null>>(),
 }));
 vi.mock('@/components/shell/utils/hostChannel', async (importActual) => ({ ...(await importActual<object>()), ...host }));
@@ -276,7 +276,7 @@ describe('attaching files', () => {
   });
 
   it('shows a spreadsheet as a chip with its name and size, and uploads it to the session', async () => {
-    host.uploadChatFile.mockResolvedValue(uploaded);
+    host.uploadChatFile.mockResolvedValue({ ok: true, file: uploaded });
     await pick(render_(), xlsx());
     expect(host.uploadChatFile).toHaveBeenCalledWith('s-files', expect.objectContaining({ name: 'Budget 2026.xlsx' }));
     expect(screen.getByText('Budget 2026.xlsx')).toBeTruthy();
@@ -284,14 +284,14 @@ describe('attaching files', () => {
   });
 
   it('cannot send while a file uploads, and sends its upload id once it is there', async () => {
-    let done: (value: typeof uploaded) => void = () => {};
+    let done: (value: { ok: true; file: typeof uploaded }) => void = () => {};
     host.uploadChatFile.mockReturnValue(new Promise((resolve) => { done = resolve; }));
     const onSend = vi.fn((_text: string, _images: string[], _files: SentFile[]) => true);
     await pick(render_(onSend), xlsx());
     const send = screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement;
     expect(send.disabled).toBe(true);
     expect(screen.getByRole('status', { name: 'Uploading Budget 2026.xlsx' })).toBeTruthy();
-    await act(async () => { done(uploaded); });
+    await act(async () => { done({ ok: true, file: uploaded }); });
     expect(send.disabled).toBe(false);
     fireEvent.click(send);
     expect(onSend).toHaveBeenCalledWith('', [], [uploaded]);
@@ -299,16 +299,16 @@ describe('attaching files', () => {
   });
 
   it('drops a file its remove button takes away', async () => {
-    host.uploadChatFile.mockResolvedValue(uploaded);
+    host.uploadChatFile.mockResolvedValue({ ok: true, file: uploaded });
     await pick(render_(), xlsx());
     fireEvent.click(screen.getByRole('button', { name: 'Remove file' }));
     expect(screen.queryByText('Budget 2026.xlsx')).toBeNull();
   });
 
-  it('says so when a file could not be uploaded, and drops it', async () => {
-    host.uploadChatFile.mockResolvedValue(null);
+  it('says why a file could not be uploaded, in the host\'s words, and drops it', async () => {
+    host.uploadChatFile.mockResolvedValue({ ok: false, problem: 'Session not found' });
     await pick(render_(), xlsx());
-    expect(screen.getByRole('alert').textContent).toBe('The file could not be uploaded.');
+    expect(screen.getByRole('alert').textContent).toBe('Session not found');
     expect(screen.queryByText('Budget 2026.xlsx')).toBeNull();
   });
 
@@ -319,7 +319,7 @@ describe('attaching files', () => {
   });
 
   it('attaches a pasted file that is no image', async () => {
-    host.uploadChatFile.mockResolvedValue({ id: uploaded.id, name: 'notes.pdf', size: 2048 });
+    host.uploadChatFile.mockResolvedValue({ ok: true, file: { id: uploaded.id, name: 'notes.pdf', size: 2048 } });
     render_();
     const pdf = sized('notes.pdf', 'application/pdf', 2048);
     await act(async () => { fireEvent.paste(screen.getByLabelText('Message'), { clipboardData: { files: [pdf], getData: () => '' } }); });
@@ -341,7 +341,7 @@ describe('attaching files', () => {
   });
 
   it('drops what was attached when the box changes to another session: the files belong to the one before', async () => {
-    host.uploadChatFile.mockResolvedValue(uploaded);
+    host.uploadChatFile.mockResolvedValue({ ok: true, file: uploaded });
     const onSend = vi.fn((_text: string, _images: string[], _files: SentFile[]) => true);
     const box = (sessionId: string) => (
       <Composer sessionId={sessionId} running={false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}} onSend={onSend} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true} />
@@ -357,7 +357,7 @@ describe('attaching files', () => {
   });
 
   it('forgets an upload of the session before that ends after the switch', async () => {
-    let fail: (value: null) => void = () => {};
+    let fail: (value: { ok: false; problem: string }) => void = () => {};
     host.uploadChatFile.mockReturnValue(new Promise((resolve) => { fail = resolve; }));
     const box = (sessionId: string) => (
       <Composer sessionId={sessionId} running={false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}} onSend={() => true} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true} />
@@ -365,12 +365,12 @@ describe('attaching files', () => {
     const { container, rerender } = render(box('s-before'));
     await pick(container.querySelector('input[type=file]') as HTMLInputElement, xlsx());
     rerender(box('s-after'));
-    await act(async () => { fail(null); });
+    await act(async () => { fail({ ok: false, problem: 'Session not found' }); });
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('forgets an upload from before a switch away and back to the same session', async () => {
-    let failFile: (value: null) => void = () => {};
+    let failFile: (value: { ok: false; problem: string }) => void = () => {};
     let failImage: (value: null) => void = () => {};
     host.uploadChatFile.mockReturnValue(new Promise((resolve) => { failFile = resolve; }));
     host.uploadPastedImage.mockReturnValue(new Promise((resolve) => { failImage = resolve; }));
@@ -382,13 +382,13 @@ describe('attaching files', () => {
     await pick(container.querySelector('input[type=file]') as HTMLInputElement, xlsx(), sized('shot.png', 'image/png', 1024));
     rerender(box('s-b'));
     rerender(box('s-a'));
-    await act(async () => { failFile(null); failImage(null); });
+    await act(async () => { failFile({ ok: false, problem: 'Session not found' }); failImage(null); });
     expect(screen.queryByRole('alert')).toBeNull();
     vi.unstubAllGlobals();
   });
 
   it('says nothing of a failed upload whose file was taken out of the box meanwhile', async () => {
-    let failFile: (value: null) => void = () => {};
+    let failFile: (value: { ok: false; problem: string }) => void = () => {};
     let failImage: (value: null) => void = () => {};
     host.uploadChatFile.mockReturnValue(new Promise((resolve) => { failFile = resolve; }));
     host.uploadPastedImage.mockReturnValue(new Promise((resolve) => { failImage = resolve; }));
@@ -396,7 +396,7 @@ describe('attaching files', () => {
     await pick(render_(), xlsx(), sized('shot.png', 'image/png', 1024));
     fireEvent.click(screen.getByRole('button', { name: 'Remove file' }));
     fireEvent.click(screen.getByRole('button', { name: 'Remove image' }));
-    await act(async () => { failFile(null); failImage(null); });
+    await act(async () => { failFile({ ok: false, problem: 'Session not found' }); failImage(null); });
     expect(screen.queryByRole('alert')).toBeNull();
     vi.unstubAllGlobals();
   });
