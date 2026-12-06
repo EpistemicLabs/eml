@@ -54,13 +54,21 @@ export interface NextRunsProps {
 export const inboxRows = (inbox: InboxItem[], spaceId: string | null): InboxItem[] =>
   spaceId ? inbox.filter((i) => i.space === spaceId) : inbox;
 
-/** The first row that opens: its task is on the board. Null when none does. */
+/** The first row that opens: its task is on the board, or a new contact, which has none. Null when none does. */
 export const firstOpenable = (rows: InboxItem[], hasTask: (taskId: string) => boolean): InboxItem | null =>
-  rows.find((i) => !!i.taskId && hasTask(i.taskId)) ?? null;
+  rows.find((i) => (!!i.taskId && hasTask(i.taskId)) || !!i.contact) ?? null;
 
-/** The row is the one open: by its ask, so two waits of one task do not both light up; by its task when no ask was given. */
-export const isCurrent = (item: InboxItem, openTaskId: string | null, openAsk: string | null) =>
-  !!openTaskId && item.taskId === openTaskId && (openAsk ? askKey(item) === openAsk : true);
+/** The contact open next to the list: its chat in the space it was opened in. */
+export interface OpenContact { ref: string; space: string }
+
+/**
+ * The row is the one open: by its ask, so two waits of one task do not both light up; by its task when no ask was given;
+ * a new contact by its chat and space.
+ */
+export const isCurrent = (item: InboxItem, openTaskId: string | null, openAsk: string | null, openContact: OpenContact | null = null) =>
+  item.contact
+    ? !!openContact && item.contact.ref === openContact.ref && item.space === openContact.space
+    : !!openTaskId && item.taskId === openTaskId && (openAsk ? askKey(item) === openAsk : true);
 
 /** What marks an item as seen: its ask in its space, at its time, so a new ask on the same task is new again. */
 export const seenKey = (item: InboxItem) => `${item.space}/${askKey(item)}@${item.since}`;
@@ -68,7 +76,7 @@ export const seenKey = (item: InboxItem) => `${item.space}/${askKey(item)}@${ite
 /** A row's key: two waits of one task without a time share the item's key. */
 export const rowKey = (item: InboxItem) => `${item.key}:${item.waitId ?? ''}`;
 
-export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTaskId, openAsk, openSessionId, seen, unread, running, next, onAllSchedules, onOpen }: {
+export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTaskId, openAsk, openContact = null, openSessionId, seen, unread, running, next, onAllSchedules, onOpen }: {
   board: Board;
   /** The items of the picked space, newest first (inboxRows). */
   rows: InboxItem[];
@@ -79,6 +87,8 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
   compact: boolean;
   openTaskId: string | null;
   openAsk: string | null;
+  /** The new contact open next to the list. */
+  openContact?: OpenContact | null;
   /** The session open on its own (an unread answer without its task). */
   openSessionId: string | null;
   /** The items that were open once (seenKey): the others carry data-new (nothing shows for it for now). */
@@ -102,7 +112,7 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
       )}
       {rows.length > 0 && (
         <div className="flex flex-col p-1.5">
-          {rows.map((item) => <InboxRow key={rowKey(item)} item={item} now={now} current={isCurrent(item, openTaskId, openAsk)} fresh={!seen.has(seenKey(item))} onOpen={onOpen} />)}
+          {rows.map((item) => <InboxRow key={rowKey(item)} item={item} now={now} current={isCurrent(item, openTaskId, openAsk, openContact)} fresh={!seen.has(seenKey(item))} onOpen={onOpen} />)}
         </div>
       )}
     </>

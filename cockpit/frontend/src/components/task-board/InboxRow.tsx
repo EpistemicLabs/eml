@@ -12,6 +12,7 @@ const KIND: Record<InboxItem['kind'], { glyph: string; tone: KindTone; need: str
   review: { glyph: '✓', tone: 'neutral', need: 'Check the result and close it' },
   stopped: { glyph: '!', tone: 'stopped', need: 'Look at why the agent stopped' },
   stalled: { glyph: '!', tone: 'stopped', need: 'Restart, hand over or close the step' },
+  contact: { glyph: '+', tone: 'neutral', need: 'Create a task, add it to one or ignore it' },
 };
 /** A kind this build does not know (a newer host) reads as a question: it is the viewer's turn either way. */
 export const kindOf = (item: InboxItem) => KIND[item.kind] ?? KIND.question;
@@ -29,7 +30,7 @@ const SIGN: Record<KindTone, string> = {
   stopped: 'bg-(--color-v2-stopped-tint) text-stopped-ink',
 };
 
-/** The small square at the start of a row with the kind's glyph (? → ✓ !), over both of the row's lines. */
+/** The small square at the start of a row with the kind's glyph (? → ✓ ! +), over both of the row's lines. */
 function Sign({ glyph, tone }: { glyph: string; tone: KindTone }) {
   return (
     <span aria-hidden data-tone={tone} className={cn('row-span-2 grid size-5 place-items-center self-start rounded-md text-caption font-semibold', SIGN[tone])}>

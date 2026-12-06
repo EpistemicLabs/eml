@@ -8,6 +8,8 @@ import { formatWhen } from '@/lib/time-zone';
 import { cn } from '@/lib/utils';
 import { Input } from '@/shared/view/ui';
 
+import { linkWords } from './DeviceLink';
+
 export const TIER_LABEL: Record<PluginTier, string> = { official: 'Official', custom: 'Custom MCP', community: 'Community', dev: 'Local dev' };
 
 export const PART_LABEL: Record<PluginPart, string> = { pane: 'Pane', mcp: 'Tools (MCP)', channel: 'Channel' };
@@ -94,6 +96,12 @@ export function signInNote(plugin: PluginView, connection: ConnectionView, space
   const used = connection.usedAt ? ` · last used ${ageOf(connection.usedAt)}` : '';
   const spaces = connection.spaces ?? null;
   const inSpaces = spaces === null ? '' : spaces.length > 0 ? ` · in ${spaces.map(spaceNames).join(', ')}` : '';
+  // A number linked as a device of the phone: how far its link is; no key, no token.
+  if (plugin.auth?.kind === 'device-link') {
+    const linked = connection.link?.state === 'connected' || connection.link?.state === 'connecting';
+    if (spaces !== null && spaces.length === 0) return { text: `${linkWords(connection.link)} · no space uses it yet: switch it on for a space below`, tone: 'act' };
+    return { text: `${linkWords(connection.link)}${inSpaces}`, tone: linked ? 'quiet' : 'act' };
+  }
   if (connection.health === 'refused' || connection.signInNeeded) {
     return { text: 'The server refused to renew this sign-in: sign in again. Sessions using it get no answer until then.', tone: 'act' };
   }

@@ -232,8 +232,9 @@ export interface InboxItem {
    * `stopped`: an agent failed or went silent, and only the viewer can get it going again. `do`: a step the viewer
    * takes themselves ("Your move"): an agent asked for it, or a reminder they set fired. `stalled`: a step of one of
    * the viewer's main tasks that nothing moves (taskId is the step, parentId its main task); it clears when it moves.
+   * `contact`: messages on WhatsApp from a number no open task holds; it has no task (contact names the chat).
    */
-  kind: 'question' | 'review' | 'stopped' | 'do' | 'stalled';
+  kind: 'question' | 'review' | 'stopped' | 'do' | 'stalled' | 'contact';
   space: string;
   title: string;
   text: string;
@@ -253,6 +254,8 @@ export interface InboxItem {
   parentId?: string;
   /** A step below the task has news since it asked: shown, and in nobody's way. */
   news?: { taskId: string; name: string; text: string; at: string };
+  /** A new contact: the chat (`<accountId>:<chatId>`), how many messages wait, and the task that held it before. */
+  contact?: { ref: string; count: number; earlierTaskId?: string };
 }
 
 /** A closed ancestor of a task with a session, which the board's lists leave out (host Board.lineage). */

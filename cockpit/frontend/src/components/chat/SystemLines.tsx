@@ -21,6 +21,10 @@ export function systemLabel({ origin, text }: Pick<SystemMessage, 'origin' | 'te
     const answers = Number(/(\d+) new answers?/.exec(text)?.[1] ?? 0);
     return answers > 0 ? `Slack · ${count(answers, 'new answer')} in a thread` : 'Slack · new answers in a thread';
   }
+  if (origin.kind === 'whatsapp') {
+    const messages = Number(/(\d+) new messages?/.exec(text)?.[1] ?? 0);
+    return messages > 0 ? `WhatsApp · ${count(messages, 'new message')} in a chat` : 'WhatsApp · new messages in a chat';
+  }
   // A hand-back that starts the goal check (host domain/hand-back.ts GOAL); any other is a step's update.
   if (origin.kind === 'hand_back' && text.includes('No step of your task is open any more')) return 'All steps done';
   return LABELS[origin.kind] ?? 'Message from the cockpit';

@@ -22,6 +22,8 @@ const ASKS: Record<InboxItem['kind'], string> = {
   do: 'Your move',
   stopped: 'Stopped',
   stalled: 'A step is stalled',
+  // A contact has no task, so no task's box shows it.
+  contact: 'A new contact on WhatsApp',
 };
 
 /** Whose move the box shows: the viewer's, something stopped, or nobody's in particular. */
