@@ -32,6 +32,9 @@
       "path": "plugins/whatsapp/channel"
     },
     {
+      "path": "plugins/whatsapp/mcp"
+    },
+    {
       "path": "packages/channel-bridge"
     }
   ]

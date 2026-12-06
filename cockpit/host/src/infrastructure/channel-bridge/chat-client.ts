@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { BridgeApiDeps } from '../../channel-bridge-api.js'
 import type { ContactEntry } from '../../domain/inbox.js'
-import type { ChatMessageView } from '../../application/contact-brief.js'
+import type { BridgeOff, BridgeRefusal, ChatBridge, ChatContacts, ChatIgnored, ChatLinked, ChatRead, ChatSent } from '../../application/chat-bridge.js'
 
 const TIMEOUT_MS = 30_000
 
@@ -20,25 +20,23 @@ const readSchema = z.object({ kind: z.literal('messages'), accountId: z.string()
 const refusedSchema = z.object({ kind: z.enum(['refused', 'failed', 'unavailable']), reason: z.string(), retryable: z.boolean().default(false) })
 const linkedSchema = z.object({ kind: z.literal('linked'), accountId: z.string(), chatId: z.string() })
 const ignoredSchema = z.object({ kind: z.literal('ignored'), count: z.number() })
+const sentSchema = z.object({ kind: z.literal('sent'), accountId: z.string(), chatId: z.string(), address: z.string(), ts: z.string() })
+const contactsSchema = z.object({
+  kind: z.literal('contacts'),
+  contacts: z.array(z.object({ chatId: z.string(), address: z.string().nullable(), name: z.string(), lastAt: z.string() })),
+  lookup: z.union([
+    z.object({ kind: z.literal('found'), chatId: z.string(), address: z.string() }),
+    z.object({ kind: z.literal('not_on_channel') }),
+    z.object({ kind: z.literal('unavailable'), reason: z.string(), retryable: z.boolean() }),
+  ]).nullable(),
+})
 
-/** The bridge does not run or did not answer: try again later. */
-export type BridgeOff = { kind: 'off' }
-/** The bridge said no, with a reason the caller can act on. */
-export type BridgeRefusal = z.infer<typeof refusedSchema>
-
-export interface ChatRead {
-  kind: 'messages'
-  accountId: string
-  chatId: string
-  address: string | null
-  messages: ChatMessageView[]
-}
 
 /**
  * The cockpit's calls to the bridge's chat routes, with the token only the host holds. Ids and outcomes may be
  * logged by a caller; a message or a number never.
  */
-export class ChatClient {
+export class ChatClient implements ChatBridge {
   constructor(private readonly bridge: BridgeApiDeps) {}
 
   /** The chats no task holds; null while the bridge does not run or cannot be read. */
@@ -52,12 +50,20 @@ export class ChatClient {
     return this.parse(await this.call('POST', '/v1/chats/read', { ...request, channel: 'whatsapp' }), readSchema)
   }
 
-  async link(request: { space: string; taskId: string; sessionId: string; chat: string; adopt: 'wake' | 'quiet' }): Promise<z.infer<typeof linkedSchema> | BridgeRefusal | BridgeOff> {
+  async link(request: { space: string; taskId: string; sessionId: string; chat: string; adopt: 'wake' | 'quiet' }): Promise<ChatLinked | BridgeRefusal | BridgeOff> {
     return this.parse(await this.call('POST', '/v1/chats/link', { ...request, channel: 'whatsapp' }), linkedSchema)
   }
 
-  async ignore(request: { accountId: string; chatId: string; upToTs: string }): Promise<z.infer<typeof ignoredSchema> | BridgeRefusal | BridgeOff> {
+  async ignore(request: { accountId: string; chatId: string; upToTs: string }): Promise<ChatIgnored | BridgeRefusal | BridgeOff> {
     return this.parse(await this.call('POST', '/v1/chats/ignore', request), ignoredSchema)
+  }
+
+  async send(request: { space: string; taskId: string | null; sessionId: string; to: string; text: string; idempotencyKey: string }): Promise<ChatSent | BridgeRefusal | BridgeOff> {
+    return this.parse(await this.call('POST', '/v1/chats/send', { ...request, channel: 'whatsapp' }), sentSchema)
+  }
+
+  async contacts(request: { space: string; query: string }): Promise<ChatContacts | BridgeRefusal | BridgeOff> {
+    return this.parse(await this.call('POST', '/v1/chats/contacts', { ...request, channel: 'whatsapp' }), contactsSchema)
   }
 
   /** A stored file's bytes; null when there is none or the bridge cannot say. */

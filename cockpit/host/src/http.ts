@@ -11,6 +11,7 @@ import { handleTasksApi, type TasksApiDeps } from './tasks-api.js'
 import { handlePushApi, type PushApiDeps } from './push-api.js'
 import { handleBridgeApi, type BridgeApiDeps } from './channel-bridge-api.js'
 import { handleContactsApi, type ContactsApiDeps } from './contacts-api.js'
+import { handleChatsApi, type ChatsApiDeps } from './chats-api.js'
 import { handleJobContract, type JobContractDeps } from './job-contract-api.js'
 import type { StartWorker } from './application/start-worker.js'
 import { renameRefusal, type SessionTask } from './application/session-task.js'
@@ -185,6 +186,8 @@ export interface HostDeps {
   channelBridge?: BridgeApiDeps
   /** The Inbox's new contacts for the page (contacts-api.ts); absent, /api/v1/contacts is not served. */
   contacts?: ContactsApiDeps
+  /** A session's WhatsApp tools (chats-api.ts); absent, /api/v1/chats is not served. */
+  chats?: ChatsApiDeps
   /** The agent's reply texts in a session's transcript, for the files ⌘K finds (files-api.ts); absent, none are found. */
   replyTexts?: (sessionId: string) => Promise<string[] | null>
 }
@@ -854,6 +857,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
   // Whether new sessions keep their temp files in a folder of their own, and where (agent-temp-api.ts).
   if (await handleAgentTempApi(req, res, deps.agentTemp, url.pathname, method, json, readJson)) return true
   if (deps.contacts && await handleContactsApi(req, res, deps.contacts, url, method, json, readJson)) return true
+  if (deps.chats && await handleChatsApi(req, res, deps.chats, url.pathname, method, json, readJson)) return true
   if (deps.jobs && await handleJobsApi(req, res, deps.jobs, url.pathname, method, json, readJson)) return true
   if (deps.tasks && await handleTasksApi(req, res, deps.tasks, url.pathname, method, json, readJson)) return true
   if (deps.push && await handlePushApi(req, res, deps.push, url, method, json, readJson)) return true
@@ -1672,13 +1676,13 @@ export function serveStatic(req: http.IncomingMessage, res: http.ServerResponse)
 
 /**
  * The write routes a session reaches with its own per-boot token instead of
- * the page's Origin: /api/hook, /api/jobs (a session scheduling),
+ * the page's Origin: /api/hook, /api/jobs (a session scheduling), /api/v1/chats/* (a session's WhatsApp tools),
  * /api/session-task, /api/session-title/<id>, /api/sessions/<target>/message. Every
  * other write — a project's move into a shared space among them — needs the
  * cockpit page's Origin.
  */
 export function isTokenEndpoint(url: string): boolean {
-  return /^\/api\/(hook|jobs|session-task|session-title\/[0-9a-f-]{36}|sessions\/[a-zA-Z0-9_.:-]+\/message)(\?|$)/.test(url)
+  return /^\/api\/(hook|jobs|session-task|session-title\/[0-9a-f-]{36}|sessions\/[a-zA-Z0-9_.:-]+\/message|v1\/chats\/(send|read|contacts|link))(\?|$)/.test(url)
 }
 
 /**

@@ -1,7 +1,7 @@
 import type * as http from 'node:http'
 import { contactBrief } from './application/contact-brief.js'
 import { parseContactRef, type ContactEntry } from './domain/inbox.js'
-import type { ChatClient } from './infrastructure/channel-bridge/chat-client.js'
+import type { ChatBridge } from './application/chat-bridge.js'
 
 /**
  * A new contact of the Inbox for the page (domain/inbox.ts contactItems): a chat no task holds. Page only: reads and
@@ -24,7 +24,7 @@ type ReadJson = (req: http.IncomingMessage) => Promise<Record<string, unknown>>
 export type TaskState = 'open' | 'closed' | 'unknown' | 'unavailable'
 
 export interface ContactsApiDeps {
-  chats: Pick<ChatClient, 'read' | 'link' | 'ignore' | 'file'>
+  chats: Pick<ChatBridge, 'read' | 'link' | 'ignore' | 'file'>
   /** The Inbox's entry for the contact; null when no task-less chat of that ref waits (handled). */
   entry(ref: string): ContactEntry | null
   /** A space of this cockpit that takes chats: known and not shared. */

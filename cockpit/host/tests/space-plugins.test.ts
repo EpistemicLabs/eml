@@ -260,6 +260,12 @@ describe('outside servers and Codex', () => {
     expect(names).toEqual({ one: ['qonto'], two: ['qonto_2'] })
     expect(codexPluginArgs(names.two)).toEqual(['--config', 'mcp_servers.qonto_2.enabled=true'])
   })
+
+  it('passes a stdio server the session\'s way to the cockpit, which Codex holds back from it by default', () => {
+    const { tables } = codexPluginTables({ one: { whatsapp: { type: 'stdio', command: 'node', args: ['whatsapp-mcp.cjs'], env: {} }, web: { type: 'http', url: 'https://x.example', headers: {} } } })
+    expect(tables.find((t) => t.header === 'mcp_servers.whatsapp')?.lines).toContain('env_vars = ["COCKPIT_URL", "COCKPIT_SPAWN_TOKEN", "COCKPIT_SESSION_ID"]')
+    expect(tables.find((t) => t.header === 'mcp_servers.web')?.lines.some((line) => line.startsWith('env_vars'))).toBe(false)
+  })
 })
 
 describe('the channel bridge accounts', () => {

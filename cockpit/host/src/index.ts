@@ -141,6 +141,7 @@ import { ThreadClient } from './infrastructure/channel-bridge/thread-client.js'
 import { ChatClient } from './infrastructure/channel-bridge/chat-client.js'
 import { ContactInbox } from './application/contact-inbox.js'
 import type { ContactsApiDeps } from './contacts-api.js'
+import { ChatTools } from './application/chat-tools.js'
 import { bridgeFiles, renameBridgeJob } from './channel-bridge-api.js'
 import { createClaudeProvider } from './infrastructure/providers/claude/index.js'
 import type { Notifier } from './notifications.js'
@@ -1585,6 +1586,17 @@ async function main() {
     serverVersion: ABOUT.version,
   })
 
+  // A session's WhatsApp tools (chats-api.ts): in the session's space, for its task; never in a shared space.
+  const chatTools = new ChatTools({
+    bridge: chatClient,
+    callerOf: (sessionId) => {
+      const entry = ledger.get(sessionId)
+      const space = entry ? (entry.spaceId ? spaces.get(entry.spaceId) : spaces.main) : null
+      if (!entry || !space) return 'unknown'
+      if (space.shared !== false) return 'shared'
+      return { space: space.id, taskId: linkTarget(entry, spaces)?.taskId ?? null }
+    },
+  })
   // A new contact for the page (contacts-api.ts): see it, start a session for it, add it to a task, or ignore it.
   const contactsApi: ContactsApiDeps = {
     chats: chatClient,
@@ -1615,6 +1627,7 @@ async function main() {
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),
       contacts: contactsApi,
+      chats: { tools: chatTools, spawnToken },
       replyTexts: async (sessionId) => {
         const events = await earlierConversation(sessionId)
         return events ? events.flatMap((event) => (event.kind === 'text' ? [event.text] : [])) : null
