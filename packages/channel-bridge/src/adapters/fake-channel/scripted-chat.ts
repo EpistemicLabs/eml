@@ -39,7 +39,7 @@ export class ScriptedChat implements ChatAccount {
 
   chatOf(to: string): ThreadRef | null {
     if (/^chat-\d{6,15}$/.test(to)) return { channelId: to, threadTs: '' }
-    const digits = to.replace(/^\+/, '')
+    const digits = to.replace(/[\s()./-]/g, '').replace(/^\+/, '')
     return /^\d{6,15}$/.test(digits) ? { channelId: `chat-${digits}`, threadTs: '' } : null
   }
 

@@ -2,6 +2,8 @@ import { isChatAccount } from '@engramprotocol/channel-bridge-sdk'
 import type { ThreadAccount } from '@engramprotocol/channel-bridge-sdk'
 import type { Clock } from '../ports/clock'
 import type { ThreadStore } from '../ports/thread-store'
+import { isRefusal, oneAccountIn } from './chat-account'
+import type { AccountRefusal } from './chat-account'
 
 export interface LinkThreadDeps {
   threads: ThreadStore
@@ -20,17 +22,15 @@ export interface LinkThreadRequest {
   url: string | null
 }
 
-export type LinkThreadResult = { kind: 'linked' } | { kind: 'refused'; reason: 'no_account' | 'several_accounts'; retryable: false }
+export type LinkThreadResult = { kind: 'linked' } | AccountRefusal
 
 /**
  * An agent wrote in a thread for a task. The space needs exactly one account of a channel with threads: of several,
  * which one it was sent with is not known. A chat account links its chats itself (link-chat).
  */
 export async function linkThread(deps: LinkThreadDeps, request: LinkThreadRequest): Promise<LinkThreadResult> {
-  const accounts = deps.threadAccounts.filter((account) => !isChatAccount(account) && account.spaces.includes(request.space))
-  const [account] = accounts
-  if (!account) return { kind: 'refused', reason: 'no_account', retryable: false }
-  if (accounts.length > 1) return { kind: 'refused', reason: 'several_accounts', retryable: false }
+  const account = oneAccountIn(deps.threadAccounts, request.space, (candidate): candidate is ThreadAccount => !isChatAccount(candidate))
+  if (isRefusal(account)) return account
   const { ts, ...thread } = request
   await deps.threads.link({ ...thread, accountId: account.accountId, lastSeenTs: ts, linkedAt: deps.clock.now() }, 'quiet')
   return { kind: 'linked' }

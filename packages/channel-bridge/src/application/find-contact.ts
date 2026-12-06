@@ -33,15 +33,16 @@ const MAX_CONTACTS = 20
 export async function findContact(deps: FindContactDeps, request: FindContactRequest): Promise<FindContactResult> {
   const account = chatAccountIn(deps.threadAccounts, request.space, request.channel)
   if (isRefusal(account)) return account
+  // A number or a chat id, as the channel reads it; else a name.
+  const thread = account.chatOf(request.query)
+  const address = thread ? account.addressOf(thread) : null
   const query = request.query.trim().toLowerCase()
-  const digits = request.query.replace(/[\s()./-]/g, '').replace(/^\+/, '')
-  const number = /^\d{6,15}$/.test(digits) ? digits : null
   const contacts = (await deps.threads.knownChats(account.accountId))
     .map((chat) => ({ chatId: chat.thread.channelId, address: account.addressOf(chat.thread), name: chat.name, lastAt: chat.lastAt }))
-    .filter((chat) => (number !== null ? (chat.address ?? '').includes(number) : query !== '' && chat.name.toLowerCase().includes(query)))
+    .filter((chat) => (thread !== null ? chat.chatId === thread.channelId || (address !== null && chat.address === address) : query !== '' && chat.name.toLowerCase().includes(query)))
     .slice(0, MAX_CONTACTS)
-  if (number === null) return { kind: 'contacts', contacts, lookup: null }
-  const found = await account.lookup(number)
+  if (address === null) return { kind: 'contacts', contacts, lookup: null }
+  const found = await account.lookup(address)
   const lookup: ContactLookup = found.kind === 'found' ? { kind: 'found', chatId: found.thread.channelId, address: found.address } : found
   return { kind: 'contacts', contacts, lookup }
 }

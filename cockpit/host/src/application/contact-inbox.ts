@@ -57,10 +57,10 @@ export class ContactInbox {
   }
 
   /** Reads every 30 seconds; `alongside` runs in the same round (the device links). */
-  start(alongside: () => Promise<void> = async () => undefined, everyMs: number = EVERY_MS): { stop(): void } {
+  start(alongside: () => Promise<void>): { stop(): void } {
     const round = () => { void this.poll().then(alongside).catch(() => this.deps.log('[contacts] the bridge\'s chats could not be read')) }
     round()
-    const timer = setInterval(round, everyMs)
+    const timer = setInterval(round, EVERY_MS)
     timer.unref()
     return { stop: () => clearInterval(timer) }
   }
