@@ -11,6 +11,7 @@ import { join } from 'node:path'
 const home = mkdtempSync(join(tmpdir(), 'cockpit-agent-temp-api-test-'))
 process.env.EML_COCKPIT_HOME = home
 const ROOT = join(home, 'cache', 'sessions')
+const DEFAULTS = { enabled: true, graceHours: 24, trashDays: 7, dataDays: 3, budgetGb: 3, sessionWarnGb: 1, confirmDeletes: true }
 
 let host: http.Server
 let base: string
@@ -46,36 +47,37 @@ describe('agent temp API', () => {
   it('shows the settings, on by default, and where the folders live', async () => {
     const res = await fetch(`${base}/api/agent-temp`)
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ settings: { enabled: true }, root: ROOT })
+    expect(await res.json()).toEqual({ settings: DEFAULTS, root: ROOT })
     expect(existsSync(join(home, 'agent-temp.json'))).toBe(false)
   })
 
   it('switches it off, owner-only in agent-temp.json, and reads it back on the next request', async () => {
     const res = await patch({ enabled: false })
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ settings: { enabled: false }, root: ROOT })
+    expect(await res.json()).toEqual({ settings: { ...DEFAULTS, enabled: false }, root: ROOT })
     const file = join(home, 'agent-temp.json')
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ enabled: false })
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ...DEFAULTS, enabled: false })
     if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
-    expect(await (await fetch(`${base}/api/agent-temp`)).json()).toEqual({ settings: { enabled: false }, root: ROOT })
+    expect(await (await fetch(`${base}/api/agent-temp`)).json()).toEqual({ settings: { ...DEFAULTS, enabled: false }, root: ROOT })
   })
 
   it('refuses an unknown key, a wrong type or no object with INVALID_INPUT, and changes nothing', async () => {
     for (const [body, message] of [
       [{ enabled: 'yes' }, 'enabled must be true or false'],
-      [{ budgetGb: 4 }, 'unknown setting budgetGb'],
+      [{ budget: 4 }, 'unknown setting budget'],
+      [{ dataDays: 9 }, 'dataDays must not be above trashDays'],
       [[true], 'expected an object'],
     ] as const) {
       const res = await patch(body)
       expect(res.status).toBe(400)
       expect(await res.json()).toEqual({ error: { code: 'INVALID_INPUT', message } })
     }
-    expect(JSON.parse(readFileSync(join(home, 'agent-temp.json'), 'utf8'))).toEqual({ enabled: false })
+    expect(JSON.parse(readFileSync(join(home, 'agent-temp.json'), 'utf8'))).toEqual({ ...DEFAULTS, enabled: false })
   })
 
   it('reads a damaged file as the default', async () => {
     writeFileSync(join(home, 'agent-temp.json'), '{ not json')
-    expect(await (await fetch(`${base}/api/agent-temp`)).json()).toEqual({ settings: { enabled: true }, root: ROOT })
+    expect(await (await fetch(`${base}/api/agent-temp`)).json()).toEqual({ settings: DEFAULTS, root: ROOT })
   })
 
   it('answers only its own route', async () => {
