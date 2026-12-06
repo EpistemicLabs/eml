@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readManifest, type PluginManifest } from '../src/domain/plugin-manifest.js'
-import { connectionHealth, deniedFor, dueForRenewal, emptySpacePlugins, mcpServersFor, needsCockpitSignIn, setOutsideServer, setPlugin, SECRET_MAX_AGE_MS, type Connection } from '../src/domain/space-plugins.js'
+import { carryOutsideOn, connectionHealth, dueForRenewal, emptySpacePlugins, mcpServersFor, needsCockpitSignIn, outsideOnFor, setOutsideServer, setPlugin, SECRET_MAX_AGE_MS, spacePluginsSchema, type Connection, type OutsideOn } from '../src/domain/space-plugins.js'
 import { PluginRegistry } from '../src/infrastructure/plugins/plugin-registry.js'
 import { PluginStore } from '../src/infrastructure/plugins/plugin-store.js'
 import { importMcpServers, splitDefinition } from '../src/infrastructure/plugins/mcp-import.js'
-import { OutsideServers, outsideServersPerSpace, parseMcpList, readOutsideSignIns } from '../src/infrastructure/plugins/outside-servers.js'
+import { asOutsideOn, OutsideServers, outsideServersPerSpace, parseMcpList, readOutsideSignIns } from '../src/infrastructure/plugins/outside-servers.js'
 import { codexPluginArgs, codexPluginTables } from '../src/infrastructure/providers/codex/plugin-servers.js'
 import { qwenPluginEntries } from '../src/infrastructure/providers/qwen/plugin-servers.js'
 import { SpacePluginService } from '../src/application/space-plugins.js'
@@ -55,12 +55,44 @@ describe('mcpServersFor', () => {
     expect(mcpServersFor('a', state, [mail], connections)).toEqual({ servers: { mail: { type: 'stdio', command: 'mail-mcp', args: [], env: { KEY: 'placeholder-key', TOKEN: '' } } }, problems: [] })
   })
 
-  it('lists the outside servers switched off in a space', () => {
-    let state = setOutsideServer(emptySpacePlugins(), 'a', 'claude.ai Slack', false)
-    state = setOutsideServer(state, 'a', 'claude.ai Drive', false)
-    state = setOutsideServer(state, 'a', 'claude.ai Drive', true)
-    expect(deniedFor('a', state)).toEqual(['claude.ai Slack'])
-    expect(deniedFor('b', state)).toEqual([])
+  it('switches outside servers on in a space, additive, by name with their address', () => {
+    const slack = { name: 'claude.ai Slack', kind: 'connector' as const, url: 'https://mcp.slack.com/mcp' }
+    const drive = { name: 'claude.ai Drive', kind: 'connector' as const, url: 'https://drivemcp.googleapis.com/mcp/v1' }
+    let state = setOutsideServer(emptySpacePlugins(), 'a', slack, true)
+    state = setOutsideServer(state, 'a', drive, true)
+    state = setOutsideServer(state, 'a', { ...slack, url: 'https://mcp.slack.com/mcp/v2' }, true)
+    state = setOutsideServer(state, 'a', drive, false)
+    expect(outsideOnFor('a', state)).toEqual([{ ...slack, url: 'https://mcp.slack.com/mcp/v2' }])
+    // Nothing on: none, in a space without a list and in one the store does not know.
+    expect(outsideOnFor('b', state)).toEqual([])
+    expect(state.spaces.a.off).toEqual([])
+  })
+
+  it('reads a file from before the on lists: the off list stays readable, no on list yet', () => {
+    const old = spacePluginsSchema.parse({ version: 1, spaces: { a: { plugins: {}, off: ['claude.ai Slack'] } } })
+    expect(old.spaces.a.off).toEqual(['claude.ai Slack'])
+    expect(old.spaces.a.on).toBeUndefined()
+    expect(outsideOnFor('a', old)).toEqual([])
+  })
+})
+
+describe('carryOutsideOn', () => {
+  const slack = { name: 'claude.ai Slack', kind: 'connector' as const, url: 'https://mcp.slack.com/mcp' }
+  const drive = { name: 'claude.ai Drive', kind: 'connector' as const, url: 'https://drivemcp.googleapis.com/mcp/v1' }
+  const stripe = { name: 'plugin:stripe:stripe', kind: 'claude-plugin' as const, url: 'https://mcp.stripe.com' }
+
+  it('switches on what loads today: every known server not in the space\'s off list; an own runtime none', () => {
+    const before = spacePluginsSchema.parse({ version: 1, spaces: { a: { plugins: {}, off: ['claude.ai Drive'] } } })
+    const state = carryOutsideOn(before, [{ id: 'a', ownRuntime: false }, { id: 'b', ownRuntime: false }, { id: 'own', ownRuntime: true }], { a: [slack, drive, stripe], b: [slack], own: [slack] })
+    expect(outsideOnFor('a', state)).toEqual([slack, stripe])
+    expect(outsideOnFor('b', state)).toEqual([slack])
+    expect(state.spaces.own.on).toEqual([])
+    expect(state.spaces.a.off).toEqual(['claude.ai Drive'])
+  })
+
+  it('leaves a space that has an on list as it is', () => {
+    const before = setOutsideServer(emptySpacePlugins(), 'a', drive, true)
+    expect(outsideOnFor('a', carryOutsideOn(before, [{ id: 'a', ownRuntime: false }], { a: [slack] }))).toEqual([drive])
   })
 })
 
@@ -232,10 +264,95 @@ describe('SpacePluginService.setup', () => {
   })
 })
 
+describe('SpacePluginService.setup carries the outside servers on today over, once', () => {
+  const slack = { name: 'claude.ai Slack', kind: 'connector' as const, url: 'https://mcp.slack.com/mcp' }
+  const drive = { name: 'claude.ai Drive', kind: 'connector' as const, url: 'https://drivemcp.googleapis.com/mcp/v1' }
+  const stripe = { name: 'plugin:stripe:stripe', kind: 'claude-plugin' as const, url: 'https://mcp.stripe.com' }
+
+  it('respects the off lists, gives an own runtime none, and leaves servers that appear later off', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cockpit-outside-carry-'))
+    try {
+      const registry = new PluginRegistry({ officialDir: join(dir, 'official'), customFile: join(dir, 'p', 'custom.json') })
+      const store = new PluginStore(join(dir, 'p'))
+      await store.updateSpaces((state) => ({ ...state, spaces: { a: { plugins: {}, off: ['claude.ai Drive'] } } }))
+      const service = new SpacePluginService(registry, store)
+      const spaces = [{ id: 'a', agent: null, ownRuntime: false }, { id: 'b', agent: 'kira', ownRuntime: true }]
+      const source = { claudeJson: join(dir, 'missing.json'), agents: [] }
+      let known: OutsideOn[] | null = null
+      const asked: string[] = []
+      const outside = async (space: { id: string }) => { asked.push(space.id); return known }
+      // Claude Code could not be asked: nothing is carried, and the step waits for the next start.
+      await service.setup(spaces, {}, source, join(dir, 'backups'), outside)
+      expect((await store.spaces()).spaces.a.on).toBeUndefined()
+      known = [slack, drive, stripe]
+      await service.setup(spaces, {}, source, join(dir, 'backups'), outside)
+      const state = await store.spaces()
+      expect(state.spaces.a.on).toEqual([slack, stripe])
+      expect(state.spaces.b.on).toEqual([])
+      expect((await service.snapshot()).filesFor('a').outsideOn).toEqual([slack, stripe])
+      // Once only: a server that appears later stays off.
+      known = [slack, drive, stripe, { name: 'claude.ai New', kind: 'connector' as const, url: 'https://new.example/mcp' }]
+      asked.length = 0
+      await service.setup(spaces, {}, source, join(dir, 'backups'), outside)
+      expect(asked).toEqual([])
+      expect((await store.spaces()).spaces.a.on).toEqual([slack, stripe])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reports an outside server on without a known address among the space\'s problems', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cockpit-outside-problem-'))
+    try {
+      const store = new PluginStore(join(dir, 'p'))
+      const service = new SpacePluginService(new PluginRegistry({ officialDir: join(dir, 'official'), customFile: join(dir, 'p', 'custom.json') }), store)
+      await service.setOutside('a', { name: 'claude.ai Drive', kind: 'connector' }, true)
+      expect((await service.snapshot()).filesFor('a').problems).toEqual(['claude.ai Drive: left out, the cockpit does not know its address; switch it off and on again in Settings › Plugins'])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('outside servers and Codex', () => {
   it('reads the connector and Claude Code plugin names from claude mcp list', () => {
     const out = 'Checking MCP server health…\n\nclaude.ai Slack: https://mcp.slack.example/mcp - ✔ Connected\nplugin:stripe:stripe: https://mcp.stripe.example (HTTP) - ! Needs authentication\nlocal: npx x - ✔ Connected\n'
-    expect(parseMcpList(out)).toEqual([{ name: 'claude.ai Slack', kind: 'connector' }, { name: 'plugin:stripe:stripe', kind: 'claude-plugin' }])
+    expect(parseMcpList(out)).toEqual([{ name: 'claude.ai Slack', kind: 'connector', url: 'https://mcp.slack.example/mcp' }, { name: 'plugin:stripe:stripe', kind: 'claude-plugin', url: 'https://mcp.stripe.example' }])
+  })
+
+  it('reads each server\'s address or command from the lines Claude Code 2.1 prints', () => {
+    const out = [
+      'Checking MCP server health…',
+      '',
+      'claude.ai Slack: https://mcp.slack.com/mcp - ✔ Connected',
+      'claude.ai Google Drive: https://drivemcp.googleapis.com/mcp/v1 - ! Needs authentication',
+      'claude.ai Old: https://old.example/sse (SSE) - ✘ Failed to connect — SSE error: getaddrinfo ENOTFOUND old.example',
+      'plugin:stripe:stripe: https://mcp.stripe.com (HTTP) - ! Needs authentication',
+      'plugin:fmt:fmt: node /opt/fmt - x/server.js --port 1 - ✔ Connected',
+      'plugin:dead:dead: npx dead-mcp - ✘ Failed to connect — CONNECTION_CLOSED: Connection closed',
+      'mystdio: node -e 1 - ✘ Failed to connect — CONNECTION_CLOSED: Connection closed',
+      'myhttp: https://example.invalid/mcp (HTTP) - ✘ Failed to connect',
+    ].join('\n')
+    expect(parseMcpList(out)).toEqual([
+      { name: 'claude.ai Slack', kind: 'connector', url: 'https://mcp.slack.com/mcp' },
+      { name: 'claude.ai Google Drive', kind: 'connector', url: 'https://drivemcp.googleapis.com/mcp/v1' },
+      { name: 'claude.ai Old', kind: 'connector', url: 'https://old.example/sse' },
+      { name: 'plugin:stripe:stripe', kind: 'claude-plugin', url: 'https://mcp.stripe.com' },
+      { name: 'plugin:fmt:fmt', kind: 'claude-plugin', command: 'node /opt/fmt - x/server.js --port 1' },
+      { name: 'plugin:dead:dead', kind: 'claude-plugin', command: 'npx dead-mcp' },
+    ])
+  })
+
+  it('switches an outside server on with its address, a stdio one by its name', () => {
+    expect(asOutsideOn({ name: 'claude.ai Slack', kind: 'connector', url: 'https://mcp.slack.com/mcp' })).toEqual({ name: 'claude.ai Slack', kind: 'connector', url: 'https://mcp.slack.com/mcp' })
+    expect(asOutsideOn({ name: 'plugin:fmt:fmt', kind: 'claude-plugin', command: 'node fmt.js' })).toEqual({ name: 'plugin:fmt:fmt', kind: 'claude-plugin', stdio: true })
+    expect(asOutsideOn({ name: 'claude.ai X', kind: 'connector' })).toEqual({ name: 'claude.ai X', kind: 'connector' })
+  })
+
+  it('tells a list Claude Code could not give apart from an empty one', async () => {
+    const failing = new OutsideServers({ bin: join(tmpdir(), 'no-such-claude-binary'), configDir: tmpdir() })
+    expect(await failing.known()).toBeNull()
+    expect(await failing.list()).toEqual([])
   })
 
   it('reads them per space from the Claude folder its sessions run in: its login\'s, else its own runtime\'s', () => {

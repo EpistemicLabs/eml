@@ -59,7 +59,7 @@ describe('a space with its own agent', () => {
   })
   afterAll(() => rmSync(home, { recursive: true, force: true }))
 
-  it('a space without an agent keeps today\'s arguments, environment and files exactly', () => {
+  it('a space without an agent: the shared folder, the brain alone in its files and its allowlist, the env switches', () => {
     const space = open()
     expect(space.runtime.kind).toBe('home')
     expect(space.files.mcpConfig).toBe(join(mods.sharedConfigDir, 'spaces', SPACE, 'mcp.json'))
@@ -73,8 +73,10 @@ describe('a space with its own agent', () => {
       '--session-id', 'abc-1',
     ])
     expect(Object.keys(launch.env).sort()).toEqual([
-      'CLAUDE_CODE_NO_FLICKER', 'CLAUDE_CONFIG_DIR', 'COCKPIT_SESSION_ADDRESS', 'DISABLE_AUTOUPDATER', 'PATH',
+      'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_MCP_ALLOWLIST_ENV', 'CLAUDE_CODE_NO_FLICKER', 'CLAUDE_CODE_TMPDIR', 'CLAUDE_CONFIG_DIR',
+      'COCKPIT_SESSION_ADDRESS', 'DISABLE_AUTOUPDATER', 'PATH', 'TMPDIR',
     ])
+    expect(JSON.parse(readFileSync(space.files.settings, 'utf8')).allowedMcpServers).toEqual([{ serverUrl: 'http://127.0.0.1:60001/mcp' }])
     expect(launch.env.CLAUDE_CONFIG_DIR).toBe(mods.sharedConfigDir)
     const mcp = JSON.parse(readFileSync(space.files.mcpConfig, 'utf8'))
     expect(Object.keys(mcp.mcpServers)).toEqual(['eml_brain'])
@@ -82,14 +84,17 @@ describe('a space with its own agent', () => {
     expect(readFileSync(space.files.emlConfig, 'utf8')).not.toContain('EML_AGENT')
   })
 
-  it('runs in the agent\'s folder, strict on MCP, connectors off, with its own temp folder', () => {
+  it('runs in the agent\'s folder, held to its space\'s allowlist, with its own temp folder', () => {
     writeAgent()
     const space = open(AGENT)
     expect(space.runtime?.problem('claude')).toBeNull()
     const launch = provider.launch(launchReq(sessionSpace(space)))
-    expect(launch.args.slice(0, 3)).toEqual(['--mcp-config', mcpFile, '--strict-mcp-config'])
+    expect(launch.args.slice(0, 2)).toEqual(['--mcp-config', mcpFile])
+    expect(launch.args).not.toContain('--strict-mcp-config')
     expect(launch.env.CLAUDE_CONFIG_DIR).toBe(configDir)
-    expect(launch.env.ENABLE_CLAUDEAI_MCP_SERVERS).toBe('false')
+    expect(launch.env).not.toHaveProperty('ENABLE_CLAUDEAI_MCP_SERVERS')
+    // The brain and the allowed servers, nothing else: no connector is on in this space.
+    expect(JSON.parse(readFileSync(space.files.settings, 'utf8')).allowedMcpServers).toEqual([{ serverUrl: 'http://127.0.0.1:60001/mcp' }, { serverName: 'alpha' }])
     expect(launch.env.CLAUDE_CODE_TMPDIR).toBe(join(agentRoot, 'tmp'))
     expect(launch.env.TMPDIR).toBe(join(agentRoot, 'tmp'))
     expect(existsSync(join(agentRoot, 'tmp'))).toBe(true)
@@ -190,17 +195,24 @@ describe('a space with its own agent', () => {
     rmSync(skills, { recursive: true, force: true })
   })
 
-  it('a v2 record with every skill keeps what its folder has, and needs no MCP file of its own', () => {
+  it('a v2 record with skills "all" keeps the skills its folder has but no link, and needs no MCP file of its own', () => {
     rmSync(agentRoot, { recursive: true, force: true })
     mkdirSync(join(configDir, 'skills', 'stray'), { recursive: true })
     writeFileSync(join(configDir, 'skills', 'stray', 'SKILL.md'), 'stray')
+    const outside = mkdtempSync(join(tmpdir(), 'cockpit-skill-'))
+    writeFileSync(join(outside, 'SKILL.md'), 'linked')
+    symlinkSync(outside, join(configDir, 'skills', 'linked'))
     writeFileSync(join(agentRoot, 'agent.json'), JSON.stringify({ version: 2, agentId: AGENT, login: 'home', skills: 'all', chrome: false, tempDir: join(agentRoot, 'tmp'), harnesses: { claude: { configDir } } }))
     const space = open(AGENT)
     expect(space.runtime.problem('claude')).toBeNull()
     const left = readdirSync(join(configDir, 'skills'))
     expect(left).toContain('stray')
     expect(left).toContain('consolidate')
+    // Real files only: a link would let another agent's skill change this one's.
+    expect(left).not.toContain('linked')
+    for (const name of left) expect(lstatSync(join(configDir, 'skills', name)).isSymbolicLink()).toBe(false)
     expect(Object.keys(JSON.parse(readFileSync(mcpFile, 'utf8')).mcpServers)).toEqual(['eml_brain'])
+    rmSync(outside, { recursive: true, force: true })
     rmSync(agentRoot, { recursive: true, force: true })
   })
 
@@ -366,7 +378,7 @@ describe('a space whose agent has no record of its own (not migrated) behaves as
     expect(space.resumeRefusal(s, { loginId: 'work' })).toMatch(/another login/)
   })
 
-  it('a space with a v1 runtime keeps it: its own folders, its problems, the same launch, any login resumes', () => {
+  it('a space with a v1 runtime keeps it: its own folders, its problems, the same launch as every space, any login resumes', () => {
     const agentRoot = join(home, 'agents', AGENT)
     const configDir = join(agentRoot, 'claude-config')
     mkdirSync(configDir, { recursive: true })
@@ -382,7 +394,7 @@ describe('a space whose agent has no record of its own (not migrated) behaves as
     expect(space.sessionSpaceOf(s)).toEqual(before(s, own))
     const launch = provider.launch(launchReq(space.sessionSpaceOf(s)))
     expect(launch).toEqual(provider.launch(launchReq(before(s, own))))
-    expect(launch.args).toContain('--strict-mcp-config')
+    expect(launch.args).not.toContain('--strict-mcp-config')
     expect(launch.env.CLAUDE_CONFIG_DIR).toBe(configDir)
     expect(space.resumeRefusal(s, { loginId: 'home' })).toBeNull()
     expect(space.spaceView(s)).toMatchObject({ ownRuntime: true, login: null })

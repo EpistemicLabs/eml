@@ -205,11 +205,11 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
     : null
   const write = (plugins: SpacePluginFiles | undefined): SpaceFiles => {
     if (own) {
-      writeRuntimeFiles(own, opts.id, opts.turnHookConfig, host, plugins?.mcpServers)
+      writeRuntimeFiles(own, opts.id, opts.turnHookConfig, host, plugins)
       const dir = path.dirname(runtimeMcpConfigPath(own.configDirs.claude ?? '', opts.id))
       return { mcpConfig: path.join(dir, 'mcp.json'), settings: path.join(dir, 'settings.json'), emlConfig: path.join(spaceEmlDir(opts.id), 'config') }
     }
-    return writeSpaceFiles(opts.id, opts.turnHookConfig, host, undefined, plugins)
+    return writeSpaceFiles(opts.id, opts.turnHookConfig, host, plugins)
   }
   // A copy of the session files left from before the runtime has no reader anymore.
   if (own) fs.rmSync(spaceConfigDir(opts.id), { recursive: true, force: true })

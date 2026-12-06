@@ -108,6 +108,7 @@ describe('Claude Code provider', () => {
   it('gives a limited session browser control only when it was lent for now', () => {
     mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
     writeFileSync(space.files.mcpConfig, JSON.stringify({ mcpServers: { eml_brain: { type: 'http', url: 'http://127.0.0.1:60000/mcp' } } }))
+    writeFileSync(space.files.settings, JSON.stringify({ allowedMcpServers: [{ serverUrl: 'http://127.0.0.1:60000/mcp' }] }))
     const limited = { sessionId: 'job-1', address: 'eml-job1', space, providerSessionId: null, resume: false, initialPrompt: null, unattended: true,
       toolProfile: { deniedTools: ['Bash'], mcpServers: [] } }
     const without = provider.launch(limited)
@@ -330,6 +331,75 @@ describe('Claude Code provider', () => {
       const atHome = await runtimes.history({ ...ref, login: homeLogin })
       expect(atHome.some((e) => e.kind === 'user_message')).toBe(false)
       expect(process.env.CLAUDE_CONFIG_DIR).toBe(before)
+    })
+  })
+
+  describe('one launch model for every space', () => {
+    const rtRoot = join(home, 'agents', 'vega')
+    const rtDir = join(rtRoot, 'claude-config')
+    const own: SessionAgentRuntime = { id: 'vega', configDirs: { claude: rtDir }, tempDir: join(rtRoot, 'tmp'), chrome: false, problem: () => null, setProblem: () => {} }
+    const ownSpace: SessionSpace = {
+      ...space, runtime: own,
+      files: { mcpConfig: join(rtDir, 'spaces', 'space-1', 'mcp.json'), settings: join(rtDir, 'spaces', 'space-1', 'settings.json'), emlConfig: space.files.emlConfig },
+    }
+    const req = (s: SessionSpace, extra: Record<string, unknown> = {}) => ({ sessionId: 'model-1', address: 'eml-model1', space: s, providerSessionId: null, resume: false, initialPrompt: null, unattended: false, ...extra })
+    const homeTemp = join(configDir, 'spaces', 'space-1', 'tmp')
+    const writeSpace = async (s: SessionSpace) => {
+      mkdirSync(dirname(s.files.mcpConfig), { recursive: true })
+      writeFileSync(s.files.mcpConfig, JSON.stringify({ mcpServers: { eml_brain: { type: 'http', url: 'http://127.0.0.1:60001/mcp', headers: {} }, lookup: { type: 'stdio', command: 'lookup-mcp', args: [], env: {} } } }))
+      writeFileSync(s.files.settings, JSON.stringify({ allowedMcpServers: [{ serverUrl: 'http://127.0.0.1:60001/mcp' }, { serverName: 'lookup' }], hooks: {} }))
+    }
+
+    it.each<[string, () => SessionSpace, string]>([
+      ['a home space without an agent', () => space, homeTemp],
+      ['a home space with an agent', () => ({ ...space, tempDir: join(home, 'agents', 'motti', 'tmp') }), join(home, 'agents', 'motti', 'tmp')],
+      ['a space on another login', () => ({ ...space, login: workLogin }), homeTemp],
+      ['a space with its agent\'s own runtime', () => ownSpace, join(rtRoot, 'tmp')],
+    ])('%s: not strict, connectors not switched off wholesale, the env switches and its own temp folder', async (_name, of, temp) => {
+      const { claudeStartOptions } = await import('../src/infrastructure/providers/claude/sdk-runtime.js')
+      mkdirSync(rtDir, { recursive: true })
+      const s = of()
+      await writeSpace(s)
+      const launch = provider.launch(req(s))
+      expect(launch.args).not.toContain('--strict-mcp-config')
+      expect(launch.args.slice(0, 2)).toEqual(['--mcp-config', s.files.mcpConfig])
+      expect(launch.args[launch.args.indexOf('--settings') + 1]).toBe(s.files.settings)
+      expect(launch.env).not.toHaveProperty('ENABLE_CLAUDEAI_MCP_SERVERS')
+      expect(launch.env).toMatchObject({ CLAUDE_CODE_MCP_ALLOWLIST_ENV: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_TMPDIR: temp, TMPDIR: temp })
+      expect(existsSync(temp)).toBe(true)
+      if (process.platform !== 'win32') expect(statSync(temp).mode & 0o777).toBe(0o700)
+      // The chat runs the same: same files, not strict, the launch's env.
+      const chat = claudeStartOptions({ env: launch.env, launch, space: s })
+      expect(chat).toMatchObject({ strictMcp: false, files: { mcpConfig: s.files.mcpConfig, settings: s.files.settings } })
+      expect(chat.env).toMatchObject({ CLAUDE_CODE_MCP_ALLOWLIST_ENV: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_TMPDIR: temp, TMPDIR: temp })
+    })
+
+    it('an own runtime takes browser control from its record, a home space from its login\'s default', () => {
+      mkdirSync(rtDir, { recursive: true })
+      expect(provider.launch(req(ownSpace)).args).not.toContain('--chrome')
+      expect(provider.launch(req({ ...ownSpace, runtime: { ...own, chrome: true } })).args).toContain('--chrome')
+      expect(provider.launch(req({ ...ownSpace, runtime: { ...own, chrome: true } })).chrome).toBe(true)
+      expect(provider.launch(req(space)).args).toContain('--chrome')
+    })
+
+    it('a tool-profile session stays strict, connectors off, with the same switches, and its settings allow its extra servers', async () => {
+      const { claudeStartOptions } = await import('../src/infrastructure/providers/claude/sdk-runtime.js')
+      await writeSpace(space)
+      const bridge = { type: 'stdio' as const, command: 'node', args: ['bridge.cjs'], env: {} }
+      const launch = provider.launch(req(space, { sessionId: 'job-9', unattended: true, toolProfile: { deniedTools: [], mcpServers: [] }, extraMcpServers: { channel_bridge: bridge } }))
+      expect(launch.args).toContain('--strict-mcp-config')
+      expect(launch.env).toMatchObject({ ENABLE_CLAUDEAI_MCP_SERVERS: 'false', CLAUDE_CODE_MCP_ALLOWLIST_ENV: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', TMPDIR: homeTemp })
+      const mcpConfig = launch.args[launch.args.indexOf('--mcp-config') + 1]
+      const settings = launch.args[launch.args.indexOf('--settings') + 1]
+      expect(Object.keys(JSON.parse(readFileSync(mcpConfig, 'utf8')).mcpServers).sort()).toEqual(['channel_bridge', 'eml_brain'])
+      expect(settings).toBe(join(configDir, 'spaces', 'space-1', 'settings-job-9.json'))
+      const written = JSON.parse(readFileSync(settings, 'utf8')) as { allowedMcpServers: unknown[]; hooks: unknown }
+      expect(written.allowedMcpServers).toEqual([{ serverUrl: 'http://127.0.0.1:60001/mcp' }, { serverName: 'lookup' }, { serverName: 'channel_bridge' }])
+      expect(written.hooks).toEqual({})
+      if (process.platform !== 'win32') expect(statSync(settings).mode & 0o777).toBe(0o600)
+      expect(launch.limits).toEqual({ mcpConfig, deniedTools: [] })
+      expect(launch.settings).toBe(settings)
+      expect(claudeStartOptions({ env: launch.env, launch, space })).toMatchObject({ strictMcp: true, files: { mcpConfig, settings } })
     })
   })
 

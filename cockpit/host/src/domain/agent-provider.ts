@@ -125,6 +125,8 @@ export interface LaunchSpec {
   env: Record<string, string>
   /** It gets browser control (Claude in Chrome), for a runtime that doesn't use `args`. */
   chrome?: boolean
+  /** The settings file it starts with, for a runtime that doesn't use `args` (a limited session's own copy); absent: its space's. */
+  settings?: string
   /** The session's limits from its tool profile, for a runtime that doesn't use `args`. */
   limits?: { mcpConfig: string | null; deniedTools: string[] }
   /**

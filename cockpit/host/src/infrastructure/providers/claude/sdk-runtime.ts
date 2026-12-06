@@ -116,7 +116,7 @@ export interface ClaudeStartOptions {
   env: Record<string, string>
   /** The session's brain space, as the CLI takes it: its own MCP file when its tool profile limits the servers. */
   files: { mcpConfig: string; settings: string }
-  /** Exactly the servers of `files.mcpConfig`, nothing else the CLI knows of: a space with a runtime of its own, or a limited session. */
+  /** Exactly the servers of `files.mcpConfig`, no connector: a limited session only; every other is held to its settings' allowlist. */
   strictMcp: boolean
   /** Browser control (Claude in Chrome): index.ts launch decides, for a chat as for a terminal. */
   chrome: boolean
@@ -130,8 +130,9 @@ export function claudeStartOptions({ env, launch, space }: Pick<SessionRuntimeSt
   // terminal: the CLI under the SDK reads it from its own environment, this session's only.
   return {
     env,
-    files: { mcpConfig: launch.limits?.mcpConfig ?? space.files.mcpConfig, settings: space.files.settings },
-    strictMcp: !!space.runtime || !!launch.limits?.mcpConfig,
+    // The same files and limits as the terminal's arguments (index.ts launch).
+    files: { mcpConfig: launch.limits?.mcpConfig ?? space.files.mcpConfig, settings: launch.settings ?? space.files.settings },
+    strictMcp: !!launch.limits?.mcpConfig,
     chrome: launch.chrome === true,
     deniedTools: launch.limits?.deniedTools ?? [],
   }

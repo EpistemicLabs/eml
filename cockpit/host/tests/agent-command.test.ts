@@ -74,7 +74,7 @@ describe('agent create', () => {
     expect(text).toContain('  MCP: the plugins on in each of its spaces\n')
     expect(text).toContain('  skill list: all\n')
     expect(text).not.toContain('MCP file')
-    await expect(run(['agent', 'sync-skills', 'nova'])).rejects.toThrow('agent sync-skills: nova takes every skill; it has no list to copy')
+    await expect(run(['agent', 'sync-skills', 'nova'])).rejects.toThrow('agent sync-skills: nova keeps the skills its folder has; it has no list to copy')
   })
 
   it('refuses an id whose folder exists, and leaves the config alone', async () => {

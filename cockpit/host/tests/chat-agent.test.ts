@@ -82,7 +82,7 @@ const flush = async () => { for (let i = 0; i < 5; i += 1) await new Promise((re
 
 // A start request's launch and space, as the bridge passes them on. `limited`: the session has an MCP file of its own.
 const plainLaunch: LaunchSpec = { bin: 'claude', args: [], env: {} }
-const limitedLaunch: LaunchSpec = { ...plainLaunch, limits: { mcpConfig: '/m', deniedTools: [] } }
+const limitedLaunch: LaunchSpec = { ...plainLaunch, settings: '/limited-settings', limits: { mcpConfig: '/m', deniedTools: [] } }
 const plainSpace: SessionSpace = { id: 'space', mcpToken: 't', files: { mcpConfig: '/m', settings: '/s', emlConfig: '/e' } }
 
 describe('the chat view in a space with its own agent', () => {
@@ -158,15 +158,16 @@ describe('the chat view in a space with its own agent', () => {
   })
   afterAll(() => rmSync(home, { recursive: true, force: true }))
 
-  it('runs in the agent\'s folder with its own MCP file, strict, with its temp folder', async () => {
+  it('runs in the agent\'s folder with its own MCP file, held to the allowlist rather than strict, with its temp folder', async () => {
     connect(SPACE, 'chat-a')
     await flush()
     const start = starts.find((s) => s.sessionId === 'chat-a')
     expect(start?.env.CLAUDE_CONFIG_DIR).toBe(configDir)
     expect(start?.env.CLAUDE_CODE_TMPDIR).toBe(join(agentRoot, 'tmp'))
-    expect(start?.env.ENABLE_CLAUDEAI_MCP_SERVERS).toBe('false')
+    expect(start?.env).not.toHaveProperty('ENABLE_CLAUDEAI_MCP_SERVERS')
+    expect(start?.env).toMatchObject({ CLAUDE_CODE_MCP_ALLOWLIST_ENV: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' })
     expect(start?.env).not.toHaveProperty('CLAUDE_CODE_OAUTH_TOKEN')
-    expect(start?.strictMcp).toBe(true)
+    expect(start?.strictMcp).toBe(false)
     expect(start?.files.mcpConfig.startsWith(configDir)).toBe(true)
     expect(JSON.parse(readFileSync(join(configDir, '.claude.json'), 'utf8')).projects['/work'].hasTrustDialogAccepted).toBe(true)
   })
@@ -182,13 +183,14 @@ describe('the chat view in a space with its own agent', () => {
     expect(histories).toContainEqual(['chat-b', AGENT])
   })
 
-  it('a space without an agent keeps the shared folder and no strict MCP', async () => {
+  it('a space without an agent keeps the shared folder, no strict MCP, and a temp folder beside its session files', async () => {
     connect(PLAIN, 'chat-plain')
     await flush()
     const start = starts.find((s) => s.sessionId === 'chat-plain')
     expect(start?.env.CLAUDE_CONFIG_DIR).toBe(join(home, 'claude-config'))
     expect(start?.strictMcp).toBe(false)
-    expect(start?.env).not.toHaveProperty('CLAUDE_CODE_TMPDIR')
+    expect(start?.env).toMatchObject({ CLAUDE_CODE_MCP_ALLOWLIST_ENV: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' })
+    expect(start?.env.CLAUDE_CODE_TMPDIR).toBe(join(home, 'claude-config', 'spaces', PLAIN, 'tmp'))
   })
 
   it('refuses when the agent\'s folder is missing, and creates nothing', async () => {
@@ -210,6 +212,8 @@ describe('the chat view in a space with its own agent', () => {
     factory.start({ ...start, launch: limitedLaunch })
     factory.start(start)
     const args = sdk.options.slice(-2).map((o) => o.extraArgs as Record<string, unknown>)
+    // A limited session's own settings carry its allowlist; every other session its space's.
+    expect(sdk.options.slice(-2).map((o) => o.settings)).toEqual(['/limited-settings', '/s'])
     expect(args[0]).toHaveProperty('strict-mcp-config', null)
     expect(args[0]['mcp-config']).toBe('/m')
     expect(args[1]).not.toHaveProperty('strict-mcp-config')

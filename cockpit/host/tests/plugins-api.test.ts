@@ -73,7 +73,7 @@ beforeAll(async () => {
     ownPorts: () => new Map([[6000, 'EML brain server']]),
     endShell: (id: string) => shells.delete(id),
     spaceIds: () => ['main', 'other'],
-    outside: { list: async () => [{ name: 'claude.ai Slack', kind: 'connector' as const }] },
+    outside: { list: async () => [{ name: 'claude.ai Slack', kind: 'connector' as const, url: 'https://mcp.slack.com/mcp' }] },
     time: new TimeTracker(() => ({ spaceId: null, projectId: 'p1', taskId: null }), async () => true, join(home, 'time')),
     sessionName: (id: string) => (id === 's1' ? 'Dev server session' : null),
     timeNames: async ({ projects }: { projects: Array<{ spaceId: string | null; projectId: string | null }> }) => ({
@@ -328,14 +328,13 @@ describe('plugins per space', () => {
     for (const id of [earlier, gone]) await fetch(`${base}/api/plugins/connections/${id}`, { method: 'DELETE' })
   })
 
-  it('switches a claude.ai connector off in one space', async () => {
-    const res = await fetch(`${base}/api/plugins/outside`, {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ space: 'other', server: 'claude.ai Slack', enabled: false }),
-    })
-    expect((await res.json()).servers).toEqual([{ name: 'claude.ai Slack', kind: 'connector', off: ['other'], signIn: 'unknown' }])
-    await fetch(`${base}/api/plugins/outside`, {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ space: 'other', server: 'claude.ai Slack', enabled: true }),
-    })
+  it('switches a claude.ai connector on in one space with its address, and off again; a space without it has it off', async () => {
+    const patch = (enabled: boolean) => fetch(`${base}/api/plugins/outside`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ space: 'other', server: 'claude.ai Slack', enabled }),
+    }).then((res) => res.json())
+    expect((await patch(true)).servers).toEqual([{ name: 'claude.ai Slack', kind: 'connector', on: ['other'], off: ['main'], signIn: 'unknown' }])
+    expect((await pluginsModule.pluginStore.spaces()).spaces.other.on).toEqual([{ name: 'claude.ai Slack', kind: 'connector', url: 'https://mcp.slack.com/mcp' }])
+    expect((await patch(false)).servers).toEqual([{ name: 'claude.ai Slack', kind: 'connector', on: [], off: ['main', 'other'], signIn: 'unknown' }])
   })
 })
 
