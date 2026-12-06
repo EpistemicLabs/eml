@@ -207,9 +207,10 @@ describe('TempFolderStore', () => {
     expect(s.restoreNewestSync('c3')).toBeNull()
   })
 
-  it('reports the free space of the disk the folders are on', async () => {
+  it('reports the free space of the disk the folders are on, or will be on before the first one is made', async () => {
     session('a1')
     expect(await store().free()).toBeGreaterThan(0)
+    expect(await new TempFolderStore(join(base, 'not', 'yet', 's')).free()).toBeGreaterThan(0)
   })
 })
 

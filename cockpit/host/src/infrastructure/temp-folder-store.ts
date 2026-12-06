@@ -83,13 +83,15 @@ export class TempFolderStore {
     return scanFolder(path.join(this.root, checked('folder', folder)))
   }
 
-  /** Free bytes on the disk the folders are on; null when it cannot be told. */
+  /** Free bytes on the disk the folders are on (the nearest folder above them that exists); null when it cannot be told. */
   async free(): Promise<number | null> {
-    try {
-      const stats = await fs.promises.statfs(path.dirname(this.root))
-      return stats.bavail * stats.bsize
-    } catch {
-      return null
+    for (let dir = path.dirname(this.root); ; dir = path.dirname(dir)) {
+      try {
+        const stats = await fs.promises.statfs(dir)
+        return stats.bavail * stats.bsize
+      } catch (err) {
+        if (!missing(err) || path.dirname(dir) === dir) return null
+      }
     }
   }
 
