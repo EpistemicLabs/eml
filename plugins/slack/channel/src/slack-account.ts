@@ -42,6 +42,7 @@ type Sender = ThreadMessage['sender']
 
 /** A Slack workspace as one user sees it: answers are pushed over Socket Mode, missed ones are read per thread. */
 export class SlackAccount implements ThreadAccount {
+  readonly channel = 'slack'
   readonly accountId: string
   readonly spaces: readonly string[]
   private readonly api: SlackApi

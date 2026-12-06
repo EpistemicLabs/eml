@@ -260,6 +260,12 @@ describe('outside servers and Codex', () => {
     expect(names).toEqual({ one: ['qonto'], two: ['qonto_2'] })
     expect(codexPluginArgs(names.two)).toEqual(['--config', 'mcp_servers.qonto_2.enabled=true'])
   })
+
+  it('passes a stdio server the session\'s way to the cockpit, which Codex holds back from it by default', () => {
+    const { tables } = codexPluginTables({ one: { whatsapp: { type: 'stdio', command: 'node', args: ['whatsapp-mcp.cjs'], env: {} }, web: { type: 'http', url: 'https://x.example', headers: {} } } })
+    expect(tables.find((t) => t.header === 'mcp_servers.whatsapp')?.lines).toContain('env_vars = ["COCKPIT_URL", "COCKPIT_SPAWN_TOKEN", "COCKPIT_SESSION_ID"]')
+    expect(tables.find((t) => t.header === 'mcp_servers.web')?.lines.some((line) => line.startsWith('env_vars'))).toBe(false)
+  })
 })
 
 describe('the channel bridge accounts', () => {
@@ -286,6 +292,17 @@ describe('the channel bridge accounts', () => {
     expect(bridgeAccountsFor(state, [gmail], [{ ...work, parts: ['mcp' as const] }], ['main']).accounts).toEqual([])
     const mcpOnly = setPlugin(emptySpacePlugins(), 'eml', 'gmail', { connections: ['work-mail'] })
     expect(bridgeAccountsFor(mcpOnly, [gmail], [{ ...work, parts: ['mcp' as const] }], []).problems).toEqual([])
+  })
+
+  it('makes an account of a device-link sign-in also before a space picked it, so it can be linked', async () => {
+    const { bridgeAccountsFor } = await import('../src/domain/space-plugins.js')
+    const read = readManifest({ id: 'whatsapp', name: 'WhatsApp', tier: 'official', parts: { channel: { adapter: 'whatsapp' } }, auth: { kind: 'device-link' } }, 'official')
+    if (!read.ok) throw new Error(read.reason)
+    const phone = { id: 'whatsapp-1', plugin: 'whatsapp', label: 'Shop phone', values: {} }
+    expect(bridgeAccountsFor(emptySpacePlugins(), [read.manifest, gmail], [phone, work], ['main']).accounts).toEqual([{ type: 'whatsapp', accountId: 'whatsapp-1', spaces: [] }])
+    const on = setPlugin(emptySpacePlugins(), 'main', 'whatsapp', { connections: ['whatsapp-1'] })
+    expect(bridgeAccountsFor(on, [read.manifest], [phone], ['main']).accounts).toEqual([{ type: 'whatsapp', accountId: 'whatsapp-1', spaces: ['main'] }])
+    expect(bridgeAccountsFor({ ...on, partsOff: { whatsapp: ['channel'] } }, [read.manifest], [phone], ['main']).accounts).toEqual([])
   })
 
   it('turns the accounts file of an older cockpit into connections once, keeping each account id', async () => {

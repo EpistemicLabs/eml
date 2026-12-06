@@ -12,6 +12,7 @@ const fixture = JSON.parse(readFileSync(join(__dirname, 'fixtures', 'job-contrac
   space: string
   routes: { request: { path: string }; response: unknown[] }
   wake: { request: { path: string; body: Record<string, unknown> }; responses: Record<string, unknown> }
+  taskWake: { request: { path: string; body: Record<string, unknown> }; responses: Record<string, unknown> }
 }
 const token = 'space-token'
 let answer: unknown = fixture.wake.responses.delivered
@@ -52,6 +53,20 @@ describe('cockpit job contract v1', () => {
       expect(result).toBe(outcome)
       expect(received.path).toBe(fixture.wake.request.path)
       expect(Object.keys(received.body ?? {}).every((key) => key in fixture.wake.request.body)).toBe(true)
+    }
+  })
+
+  it('wakes a task without a session the way the contract shows, naming the channel, and reads each example outcome', async () => {
+    const taskId = fixture.taskWake.request.path.split('/')[3] ?? ''
+    for (const [outcome, body] of Object.entries(fixture.taskWake.responses)) {
+      answer = body
+      const result = await client.wakeTask({
+        taskId, space: fixture.space, sessionId: '', channel: 'whatsapp',
+        text: String(fixture.taskWake.request.body.text), idempotencyKey: String(fixture.taskWake.request.body.idempotencyKey),
+      })
+      expect(result).toBe(outcome)
+      expect(received.path).toBe(fixture.taskWake.request.path)
+      expect(received.body).toEqual(fixture.taskWake.request.body)
     }
   })
 })

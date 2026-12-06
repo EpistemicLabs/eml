@@ -97,7 +97,13 @@ describe('job contract v1', () => {
     it('wakes a task that has no record, in the token\'s own space', async () => {
       const id = '11111111-2222-4333-8444-555555555555'
       expect(await post(`/v1/tasks/${id}/wake`, wake, token(OTHER))).toEqual({ status: 200, body: { outcome: 'closed' } })
-      expect(answerWakes).toEqual([{ space: OTHER, taskId: id, sessionId: 's-1', text: 'one answer', key: 'k-1' }])
+      expect(answerWakes).toEqual([{ space: OTHER, taskId: id, sessionId: 's-1', channel: 'slack', text: 'one answer', key: 'k-1' }])
+    })
+    it('takes a wake without a session, naming its channel, as the fixture shows', async () => {
+      const id = fixture.taskWake.request.path.split('/')[3] as string
+      expect(await post(fixture.taskWake.request.path, fixture.taskWake.request.body, token(SPACE))).toEqual({ status: 200, body: fixture.taskWake.responses.closed })
+      expect(answerWakes).toEqual([{ space: SPACE, taskId: id, sessionId: null, channel: 'whatsapp', text: fixture.taskWake.request.body.text, key: fixture.taskWake.request.body.idempotencyKey }])
+      expect((await post(fixture.taskWake.request.path, { ...fixture.taskWake.request.body, channel: 'pager' }, token(SPACE))).status).toBe(400)
     })
     it('needs a space token, a text and a key', async () => {
       expect((await post(`/v1/tasks/${JOB_ID}/wake`, wake, null)).status).toBe(401)

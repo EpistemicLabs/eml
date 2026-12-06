@@ -80,9 +80,11 @@ export type ChannelPart = z.infer<typeof channelPartSchema>
 export const pluginAuthSchema = z.strictObject({
   /**
    * How the user signs in; a connection of this kind serves every space. mcp-oauth: the cockpit signs
-   * in to the remote MCP server itself and sessions reach it through its relay.
+   * in to the remote MCP server itself and sessions reach it through its relay. device-link: the
+   * channel bridge links the account as a device of the user's phone (a QR code or a pairing code in
+   * Settings); the connection holds no secret, the bridge keeps the device's keys.
    */
-  kind: z.enum(['google-oauth', 'token', 'mcp-oauth']),
+  kind: z.enum(['google-oauth', 'token', 'mcp-oauth', 'device-link']),
   /** What the sign-in must allow, as the provider names it. */
   scopes: z.array(z.string()).default([]),
 })

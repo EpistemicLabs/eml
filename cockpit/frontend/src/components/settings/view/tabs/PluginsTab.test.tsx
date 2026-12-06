@@ -189,6 +189,41 @@ describe('Settings › Plugins', () => {
     expect((await screen.findByRole('switch', { name: 'claude.ai Slack in Other' })).getAttribute('aria-checked')).toBe('false');
   });
 
+  it('links a WhatsApp number on its page: each number\'s link, a way to link it, and adding another number', async () => {
+    const before = vi.mocked(fetch).getMockImplementation();
+    const whatsapp = plugin({ id: 'whatsapp', name: 'WhatsApp', parts: ['mcp', 'channel'], channel: 'whatsapp', mcp: { transport: 'stdio', target: 'whatsapp-mcp.cjs', settings: [] }, auth: { kind: 'device-link', scopes: [] }, spaces: { 'main-id': [] } });
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/plugins/connections' && (init?.method ?? 'GET') === 'GET') {
+        return new Response(JSON.stringify({ connections: [{ id: 'whatsapp-1', plugin: 'whatsapp', label: 'Shop phone', secrets: [], slug: null, address: null, spaces: ['main-id'], link: { state: 'logged_out' }, signInNeeded: true }] }));
+      }
+      if (url.startsWith('/api/plugins?') || url === '/api/plugins') return new Response(JSON.stringify({ plugins: [...PLUGINS, whatsapp] }));
+      return before!(input, init);
+    });
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: /WhatsApp/ }));
+    expect(await screen.findByText('Ended on the phone: link it again · in Main')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Link again with a QR code' })).toBeTruthy();
+    expect(screen.getByText(/WhatsApp's terms do not allow/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add another number' })).toBeTruthy();
+    expect(screen.getByText(/shows as a new contact in the Inbox of each of the 1 space where/)).toBeTruthy();
+  });
+
+  it('says a number may still be linked on the phone when its channel went off without unlinking it', async () => {
+    const before = vi.mocked(fetch).getMockImplementation();
+    const whatsapp = plugin({ id: 'whatsapp', name: 'WhatsApp', parts: ['mcp', 'channel'], channel: 'whatsapp', mcp: { transport: 'stdio', target: 'whatsapp-mcp.cjs', settings: [] }, auth: { kind: 'device-link', scopes: [] }, spaces: {} });
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/plugins/parts') return new Response(JSON.stringify({ plugins: [...PLUGINS, whatsapp], note: 'Shop phone may still be linked on the phone: remove it there in WhatsApp › Settings › Linked devices.' }));
+      if (url.startsWith('/api/plugins?') || url === '/api/plugins') return new Response(JSON.stringify({ plugins: [...PLUGINS, whatsapp] }));
+      return before!(input, init);
+    });
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: /WhatsApp/ }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'WhatsApp Channel' }));
+    expect(await screen.findByText(/Shop phone may still be linked on the phone/)).toBeTruthy();
+  });
+
   it('splits a command line at spaces outside quotes', () => {
     expect(splitCommand('npx -y "@vendor/mcp server" --flag')).toEqual(['npx', '-y', '@vendor/mcp server', '--flag']);
   });

@@ -21,6 +21,7 @@ import { platform } from './infrastructure/platform/index.js'
 import { handleRepositoryApi } from './plugins-repository.js'
 import { isLocalRequest, readRemoteAccess } from './remote-access.js'
 import type { Place, TimeTracker } from './time-tracking.js'
+import type { DeviceLinks, LinkView } from './application/device-links.js'
 
 /** Names by space id ('' for the main space), by projectKey and by task id; null when unknown. */
 export interface TimeNames {
@@ -42,13 +43,18 @@ export interface TimeNames {
  *
  *   GET    /api/plugins?space=                  → { plugins: [PluginView] }, enabled for that space
  *   PATCH  /api/plugins  { id, enabled, space?, connections? } → in one space (with the sign-ins it uses), or every open one
- *   PATCH  /api/plugins/parts  { id, part, enabled } → a part off or on for every space
+ *   PATCH  /api/plugins/parts  { id, part, enabled } → a part off or on for every space; `note` when a linked number
+ *          could not be unlinked as its channel went off
  *   DELETE /api/plugins/import-notice           → the user has seen the notice about the imported servers
  *   GET    /api/plugins/outside                 → { servers: [{ name, kind, off: [space] }] }
  *   PATCH  /api/plugins/outside  { space, server, enabled } → a connector off or on in a space
  *   GET    /api/plugins/connections             → { connections: [{ id, plugin, label, secrets }] }
  *   POST   /api/plugins/connections  { plugin, label, values } → { connection }
  *   DELETE /api/plugins/connections/<id>        → { removed }
+ *   POST   /api/v1/plugins/device-link/<id>/start  { method: 'qr' | 'code', phoneNumber? } → { status }
+ *   GET    /api/v1/plugins/device-link/<id>/status → { status }: how far linking the sign-in as a device of the phone is
+ *   POST   /api/v1/plugins/device-link/<id>/unlink → { unlinked }: the link ends, the bridge deletes its keys
+ *          (these three on the cockpit's machine only; 503 while the bridge does not run or starts with the sign-in)
  *   GET|PUT /api/plugins/google/client  { client } → { configured }: the user's own Google OAuth client
  *   POST   /api/plugins/google/sign-in  { plugin } → { url }: Google's consent page
  *   POST   /api/plugins/google/sign-in/finish  { plugin, redirect, slug? } → { connection }
@@ -216,7 +222,7 @@ function mcpTarget(mcp: McpPart): string {
  * A sign-in as the page sees it: never a value, but what it can do now (connectionHealth), when its
  * token runs out, when it was saved, renewed and last used, and the spaces that use it.
  */
-export function connectionView(connection: Connection, state: SpacePlugins, now: number, manifest: PluginManifest | null) {
+export function connectionView(connection: Connection, state: SpacePlugins, now: number, manifest: PluginManifest | null, link: LinkView | null = null) {
   const part = manifest?.parts.mcp
   const staticSecret = !!part && part.transport !== 'stdio' && secretsOf(part).length > 0
   const { values, ...rest } = connection
@@ -235,6 +241,8 @@ export function connectionView(connection: Connection, state: SpacePlugins, now:
     renewedAt: rest.renewedAt ?? null,
     usedAt: rest.usedAt ?? null,
     keyRotatedAt: rest.keyRotatedAt ?? null,
+    /** A device-link sign-in's link as the bridge last told it; null for another sign-in or before the bridge said. */
+    link,
     spaces: Object.entries(state.spaces).filter(([, space]) => space.plugins[connection.plugin]?.connections.includes(connection.id)).map(([id]) => id),
   }
 }
@@ -305,6 +313,8 @@ export interface PluginsApiDeps {
   timeNames?: (refs: { projects: Place[]; tasks: Array<{ spaceId: string | null; taskId: string }> }) => Promise<TimeNames>
   git?: Git
   home?: string
+  /** Linking a device-link sign-in through the channel bridge (application/device-links.ts). */
+  deviceLinks?: Pick<DeviceLinks, 'status' | 'start' | 'unlink' | 'known'>
 }
 
 export interface PortSession {
@@ -388,8 +398,20 @@ export async function handlePluginsApi(
     if (typeof body.id !== 'string' || !(await registry.get(body.id)) || !(PART_KINDS as readonly unknown[]).includes(body.part) || typeof body.enabled !== 'boolean') {
       return badRequest('id is a plugin, part one of pane, mcp, channel, enabled a boolean')
     }
+    // A linked device's channel off: its link ends on WhatsApp first, so the phone does not keep listing it. The numbers
+    // are unlinked side by side, so the switch waits for the bridge once; one that could not be unlinked is named.
+    let stillLinked: string[] = []
+    if (body.part === 'channel' && !body.enabled && deps.deviceLinks && (await registry.get(body.id))?.auth?.kind === 'device-link') {
+      const links = deps.deviceLinks
+      const numbers = (await service.connections()).filter((c) => c.plugin === body.id)
+      const unlinked = await Promise.all(numbers.map((c) => links.unlink(c.accountId ?? c.id).then((answer) => answer.kind === 'unlinked', () => false)))
+      stillLinked = numbers.filter((_c, at) => !unlinked[at]).map((c) => c.label || c.id)
+    }
     await service.setPart(body.id, body.part as 'pane' | 'mcp' | 'channel', body.enabled)
-    json(res, 200, { plugins: await pluginViews(ctx, null) })
+    const note = stillLinked.length > 0
+      ? `${stillLinked.join(', ')} may still be linked on the phone: the cockpit could not reach WhatsApp to end the link. Remove it there in WhatsApp › Settings › Linked devices.`
+      : undefined
+    json(res, 200, { plugins: await pluginViews(ctx, null), ...(note ? { note } : {}) })
     return true
   }
   if (pathname === '/api/plugins/outside') {
@@ -547,6 +569,8 @@ export async function handlePluginsApi(
     }
     return false
   }
+  const linking = /^\/api\/v1\/plugins\/device-link\/([a-z0-9][a-z0-9-]{0,62})\/(start|status|unlink)$/.exec(pathname)
+  if (linking?.[1] && linking[2]) return deviceLink(req, res, deps, ctx, linking[1], linking[2], method, json, readJson)
   if (pathname === '/api/plugins/connections' || pathname.startsWith('/api/plugins/connections/')) {
     // Sign-ins and secrets: set up by the user here or through remote access (remote.json lets
     // only the user's own tailnet logins in); their values are never sent back.
@@ -554,7 +578,13 @@ export async function handlePluginsApi(
       const state = await ctx.store.spaces()
       const now = Date.now()
       const manifests = await registry.list()
-      json(res, 200, { connections: (await service.connections()).map((connection) => connectionView(connection, state, now, manifests.find((m) => m.id === connection.plugin) ?? null)) })
+      json(res, 200, {
+        connections: (await service.connections()).map((connection) => {
+          const manifest = manifests.find((m) => m.id === connection.plugin) ?? null
+          const link = manifest?.auth?.kind === 'device-link' ? deps.deviceLinks?.known(connection.accountId ?? connection.id) ?? null : null
+          return connectionView(connection, state, now, manifest, link)
+        }),
+      })
       return true
     }
     const rotating = /^\/api\/plugins\/connections\/([a-z0-9][a-z0-9-]{0,62})\/rotate-key$/.exec(pathname)?.[1]
@@ -579,6 +609,8 @@ export async function handlePluginsApi(
     const connectionId = /^\/api\/plugins\/connections\/([a-z0-9][a-z0-9-]{0,62})$/.exec(pathname)?.[1]
     if (connectionId && method === 'DELETE') {
       const gone = (await service.connections()).find((c) => c.id === connectionId)
+      // A linked device ends its link on WhatsApp too; the bridge deletes its keys at its next start in any case.
+      if (gone && deps.deviceLinks && (await registry.get(gone.plugin))?.auth?.kind === 'device-link') await deps.deviceLinks.unlink(gone.accountId ?? gone.id)
       const removed = await service.removeConnection(connectionId)
       // An OAuth sign-in's grant ends at its server too, where the server offers that (RFC 7009).
       const granted = gone ? oauthValuesOf(gone.values) : null
@@ -817,4 +849,42 @@ export function parseWorktrees(output: string): Array<Pick<Worktree, 'path' | 'b
     // git writes / on every OS; the system's own form matches the folders the hooks report.
     return [{ path: path.resolve(wtPath), branch: branch ? branch.replace(/^refs\/heads\//, '') : null, head: field('HEAD') ?? '' }]
   })
+}
+
+/** Linking a device-link sign-in (WhatsApp) as a device of the user's phone: on this machine only, through the bridge. */
+async function deviceLink(req: http.IncomingMessage, res: http.ServerResponse, deps: PluginsApiDeps, ctx: PluginsContext, connectionId: string, action: string, method: string, json: Json, readJson: ReadJson): Promise<boolean> {
+  if ((action === 'status') !== (method === 'GET') || (method !== 'GET' && method !== 'POST')) return false
+  if (!isLocalRequest(req)) {
+    json(res, 403, { error: { code: 'FORBIDDEN', message: 'A WhatsApp number is linked on the cockpit\'s machine only' } })
+    return true
+  }
+  const connection = (await ctx.service.connections()).find((c) => c.id === connectionId)
+  const manifest = connection ? await ctx.registry.get(connection.plugin) : null
+  if (!connection || manifest?.auth?.kind !== 'device-link' || !deps.deviceLinks) {
+    notFound(json, res, 'No sign-in to link under this id')
+    return true
+  }
+  const accountId = connection.accountId ?? connection.id
+  let answer: Awaited<ReturnType<DeviceLinks['status']>> | Awaited<ReturnType<DeviceLinks['unlink']>>
+  if (action === 'start') {
+    const body = await readJson(req)
+    const how = body.method
+    const digits = typeof body.phoneNumber === 'string' ? body.phoneNumber.replace(/[\s()./-]/g, '') : ''
+    const phoneNumber = /^\+?\d{6,15}$/.test(digits) ? digits : undefined
+    if ((how !== 'qr' && how !== 'code') || (how === 'code' && !phoneNumber)) {
+      json(res, 400, { error: { code: 'INVALID_INPUT', message: 'method is qr, or code with the phone number in international form' } })
+      return true
+    }
+    answer = await deps.deviceLinks.start(accountId, how, phoneNumber)
+  } else if (action === 'status') {
+    answer = await deps.deviceLinks.status(accountId)
+  } else {
+    answer = await deps.deviceLinks.unlink(accountId)
+  }
+  if (answer.kind === 'link') json(res, 200, { status: answer.status })
+  else if (answer.kind === 'unlinked') json(res, 200, { unlinked: true })
+  else if (answer.kind === 'off') json(res, 503, { error: { code: 'BRIDGE_OFF', message: 'The channel bridge does not run now; try again in a moment', retryable: true } })
+  else if (answer.reason === 'unknown_account') json(res, 503, { error: { code: 'BRIDGE_STARTING', message: 'The channel bridge starts with this sign-in; try again in a moment', retryable: true } })
+  else json(res, 409, { error: { code: answer.reason.toUpperCase(), message: `The channel bridge said: ${answer.reason}`, retryable: answer.retryable } })
+  return true
 }

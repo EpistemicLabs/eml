@@ -1,5 +1,6 @@
 import type { z } from 'zod'
 import type { ChannelAccount } from './account'
+import type { AccountState } from './account-state'
 
 /** What the bridge knows about an account before its adapter creates it. */
 export interface AdapterContext {
@@ -7,6 +8,8 @@ export interface AdapterContext {
   readonly accountId: string
   /** The agent spaces where its plugin is on: its messages are routed among their jobs. */
   readonly spaces: readonly string[]
+  /** What the account keeps between starts (a chat channel's keys), owner-only in the bridge's database. */
+  readonly state: AccountState
 }
 
 /**

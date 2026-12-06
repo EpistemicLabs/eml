@@ -19,7 +19,7 @@ import { readDefaultProvider } from './provider-settings.js'
 import { readTerminalFallback } from './terminal-fallback.js'
 import { ReportedModels } from './reported-models.js'
 import { PtyBridge } from './pty-bridge.js'
-import { mcpRelay, onSignInRefused, pluginStates, pluginStore, spacePlugins } from './plugins-api.js'
+import { mcpRelay, onSignInRefused, pluginRegistry, pluginStates, pluginStore, spacePlugins } from './plugins-api.js'
 import { importBridgeAccounts, ownsBridgeAccounts, writeBridgeAccounts } from './infrastructure/plugins/bridge-accounts.js'
 import { bridgeAccountsFor } from './domain/space-plugins.js'
 import { readAgentMcpDefinitions, readAgentRuntime } from './agent-runtime.js'
@@ -144,6 +144,11 @@ import { ReadThread } from './application/read-thread.js'
 import { answerSession, answerSessions, closedTasks, heldForAnswer, linkTarget } from './application/answer-session.js'
 import { wakeForAnswer, type AnswerWake } from './application/wake-for-answer.js'
 import { ThreadClient } from './infrastructure/channel-bridge/thread-client.js'
+import { ChatClient } from './infrastructure/channel-bridge/chat-client.js'
+import { ContactInbox } from './application/contact-inbox.js'
+import type { ContactsApiDeps } from './contacts-api.js'
+import { ChatTools } from './application/chat-tools.js'
+import { DeviceLinks } from './application/device-links.js'
 import { bridgeFiles, renameBridgeJob } from './channel-bridge-api.js'
 import { createClaudeProvider } from './infrastructure/providers/claude/index.js'
 import type { Notifier } from './notifications.js'
@@ -1300,8 +1305,17 @@ async function main() {
   setTimeout(() => { void runRecords.sync() }, RUN_FIRST_SYNC_MS).unref?.()
   runRecords.every(RUN_SYNC_MS)
 
+  // New contacts: chats of a chat channel no task holds (application/contact-inbox.ts), read from the bridge.
+  const chatClient = new ChatClient(bridgeFiles())
+  const contactInbox = new ContactInbox({
+    unlinked: () => chatClient.unlinked(),
+    notify: (input) => notifier.notify(input),
+    changed: () => { void taskBoard.refresh().catch(() => {}) },
+    log,
+  })
   // The task board (application/task-board.ts) and its commands with Undo (application/task-commands.ts).
   const taskBoard = createTaskBoard({
+    contacts: (spaceIds) => contactInbox.items(spaceIds),
     unrouted: unroutedTurns,
     askedAt: (sessionId) => askedAt(ledger.get(sessionId)?.attention ?? null),
     spaces: () => spaces.list(),
@@ -1328,6 +1342,17 @@ async function main() {
       return answer.seq
     },
   })
+  // The links of the device-link sign-ins (WhatsApp), read in the same round: a link the phone ended asks to link again.
+  const deviceLinks = new DeviceLinks({
+    bridge: chatClient,
+    connections: async () => {
+      const manifests = await pluginRegistry.list()
+      return (await pluginStore.connections()).filter((c) => manifests.find((m) => m.id === c.plugin)?.auth?.kind === 'device-link')
+    },
+    setSignInNeeded: async (id, needed) => { await pluginStore.updateConnections((all) => all.map((c) => (c.id === id ? { ...c, signInNeeded: needed } : c))) },
+    log,
+  })
+  const contactPolling = contactInbox.start(() => deviceLinks.poll())
   const lineView = new LineView({
     list: () => line.list(),
     room: () => ({ reason: line.reason(), running: running() + line.given(), cap: cap() }),
@@ -1539,7 +1564,7 @@ async function main() {
   })
 
   const brainMcp = createBrainMcpHandler({ spaces, agents, ledger, providers, serverVersion: ABOUT.version })
-  // Answers in threads an agent wrote in (application/wake-for-answer.ts). A shared space has no bridge token, so it gets none.
+  // Answers in threads an agent wrote in, and messages in chats of a task (application/wake-for-answer.ts). A shared space has no bridge token, so it gets none.
   const localTask = async (spaceId: string, taskId: string): Promise<RunnerTask | null> => {
     const space = spaces.get(spaceId)
     const brain = space ? taskBrain(space) : null
@@ -1547,7 +1572,7 @@ async function main() {
     return taskById<RunnerTask>(brain, taskId)
   }
   const answerProject = (task: RunnerTask, wake: AnswerWake): string | null =>
-    runProjectOf(jobStore.get(task.id) ?? newRecord({ id: task.id, spaceId: null }, new Date().toISOString()), task) ?? ledger.get(wake.sessionId)?.projectId ?? null
+    runProjectOf(jobStore.get(task.id) ?? newRecord({ id: task.id, spaceId: null }, new Date().toISOString()), task) ?? (wake.sessionId ? ledger.get(wake.sessionId)?.projectId : null) ?? null
   const cannotStartForAnswer = (spaceId: string, task: RunnerTask, wake: AnswerWake): string | null => {
     const space = spaces.get(spaceId)
     const projectId = answerProject(task, wake)
@@ -1560,7 +1585,7 @@ async function main() {
     if (!space || !projectId) return cannotStartForAnswer(spaceId, task, wake)
     // Started here and now, with nothing awaited in between: one session on a task, and a wake counts only once it runs.
     if (spawns.pendingFor(task.id)) return 'a session is starting on it already'
-    return startWorker.start(answerSession({ id: randomUUID(), at: new Date().toISOString(), task, text: wake.text, projectId, spaceId: space.main ? null : space.id, record: jobStore.get(task.id), sender: ledger.get(wake.sessionId) }))
+    return startWorker.start(answerSession({ id: randomUUID(), at: new Date().toISOString(), task, text: wake.text, channel: wake.channel, projectId, spaceId: space.main ? null : space.id, record: jobStore.get(task.id), sender: wake.sessionId ? ledger.get(wake.sessionId) : undefined }))
   }
   const answersBusy = new Set<string>()
   const waitingAnswers = new WaitingAnswers({
@@ -1570,7 +1595,7 @@ async function main() {
       isOpen: isOpenTask,
       held: (task) => heldForAnswer(task, jobStore.get(task.id), (record) => jobRunner.held(record)),
       sessionsOf: (taskId) => answerSessions(sessionsOnTask(ledger.list(), taskId, () => false), jobStore.get(taskId)),
-      deliver: (sessionId, text) => deliver({ target: sessionId, text, origin: 'slack', from: null, caller: 'session', keepAsk: true }),
+      deliver: (sessionId, text, channel) => deliver({ target: sessionId, text, origin: channel, from: null, caller: 'session', keepAsk: true }),
       running: sessionRuns,
       place,
       starting: (taskId) => spawns.pendingFor(taskId) !== null || spawns.list().some((request) => request.taskId === taskId),
@@ -1608,12 +1633,49 @@ async function main() {
     serverVersion: ABOUT.version,
   })
 
+  // A session's WhatsApp tools (chats-api.ts): in the session's space, for its task; never in a shared space.
+  const chatTools = new ChatTools({
+    bridge: chatClient,
+    callerOf: (sessionId) => {
+      const entry = ledger.get(sessionId)
+      const space = entry ? (entry.spaceId ? spaces.get(entry.spaceId) : spaces.main) : null
+      if (!entry || !space) return 'unknown'
+      if (space.shared !== false) return 'shared'
+      return { space: space.id, taskId: linkTarget(entry, spaces)?.taskId ?? null }
+    },
+  })
+  // A new contact for the page (contacts-api.ts): see it, start a session for it, add it to a task, or ignore it.
+  const contactsApi: ContactsApiDeps = {
+    chats: chatClient,
+    entry: (ref) => contactInbox.entry(ref),
+    localSpace: (spaceId) => spaces.get(spaceId)?.shared === false,
+    task: async (spaceId, taskId) => {
+      try {
+        const task = await localTask(spaceId, taskId)
+        return !task ? 'unknown' : isOpenTask({ status: task.status ?? '' }) ? 'open' : 'closed'
+      } catch {
+        return 'unavailable'
+      }
+    },
+    start: async (spaceId, input, prompt) => {
+      const space = spaces.get(spaceId)
+      const projectId = space ? await resolveProject(space, input) : null
+      if (!space || !projectId) return { error: 'No such project in this space' }
+      const request = spawns.add({ projectId, prompt, promptBy: 'whatsapp', title: 'WhatsApp contact', fromSessionId: null, open: true, ...(space.main ? {} : { spaceId: space.id }) })
+      return { sessionId: request.id }
+    },
+    changed: () => { void contactInbox.poll() },
+  }
+
   const hostDeps: HostDeps =
     { accountGate, spaces, bridge, chat, chatFiles, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable,
       agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
       taskLease: taskLease.spawn, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),
+      contacts: contactsApi,
+      deviceLinks,
+      chats: { tools: chatTools, spawnToken, newSendId: () => randomUUID() },
       replyTexts: async (sessionId) => {
         const events = await earlierConversation(sessionId)
         return events ? events.flatMap((event) => (event.kind === 'text' ? [event.text] : [])) : null
@@ -1708,6 +1770,7 @@ async function main() {
       workers.stop()
       line.stop()
       jobRunner.stop()
+      contactPolling.stop()
       channelBridge?.stop()
       try { bridge.dispose() } catch { /* best-effort */ }
       try { host.close() } catch { /* best-effort */ }

@@ -27,6 +27,13 @@ let base: string
 // The Shell plugin's running terminals, as the bridge would hold them.
 const shells = new Set(['sh-1'])
 
+// The bridge's side of linking a WhatsApp number, as the tests set it.
+type LinkAnswer = { kind: 'link'; status: { state: 'linking'; qr?: string } } | { kind: 'off' } | { kind: 'refused'; reason: string; retryable: boolean }
+let linkAnswer: LinkAnswer = { kind: 'link', status: { state: 'linking', qr: '2@qr' } }
+const linkCalls: string[] = []
+let linkedAccount = ''
+let unlinkWait = 0
+
 const listen = (server: http.Server) =>
   new Promise<number>((resolve) => server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port)))
 
@@ -76,6 +83,12 @@ beforeAll(async () => {
     }),
     // The user's home folder: the temp folder the repo lies in.
     home: dirname(repo),
+    deviceLinks: {
+      status: async (accountId: string) => { linkCalls.push(`status ${accountId}`); return linkAnswer },
+      start: async (accountId: string, method: 'qr' | 'code', phoneNumber?: string) => { linkCalls.push(`start ${accountId} ${method} ${phoneNumber ?? '-'}`); return linkAnswer },
+      unlink: async (accountId: string) => { linkCalls.push(`unlink ${accountId}`); if (unlinkWait > 0) await new Promise((resolve) => setTimeout(resolve, unlinkWait)); return linkAnswer.kind === 'link' ? { kind: 'unlinked' as const } : linkAnswer },
+      known: (accountId: string) => (accountId === linkedAccount ? { state: 'logged_out' as const } : null),
+    },
   }
   host = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -106,7 +119,7 @@ describe('plugin switches', () => {
     const res = await fetch(`${base}/api/plugins`)
     const { plugins } = await res.json()
     expect(Object.fromEntries(plugins.map((p: { id: string; enabled: boolean }) => [p.id, p.enabled]))).toEqual({
-      brain: true, note: true, worktrees: true, repository: false, shell: false, time: false, gmail: false, slack: false,
+      brain: true, note: true, worktrees: true, repository: false, shell: false, time: false, gmail: false, slack: false, whatsapp: false,
     })
   })
 
@@ -114,12 +127,13 @@ describe('plugin switches', () => {
     const { plugins } = await (await fetch(`${base}/api/plugins`)).json()
     expect(plugins.find((p: { id: string }) => p.id === 'note')).toMatchObject({ name: 'Note', tier: 'official', parts: ['pane'], pane: 'note', channel: null, mcp: null })
     expect(plugins.find((p: { id: string }) => p.id === 'gmail')).toMatchObject({ tier: 'official', parts: ['mcp', 'channel'], pane: null, channel: 'gmail', auth: { kind: 'google-oauth' }, mcp: { transport: 'stdio', target: 'gmail-mcp.cjs' } })
+    expect(plugins.find((p: { id: string }) => p.id === 'whatsapp')).toMatchObject({ tier: 'official', parts: ['mcp', 'channel'], channel: 'whatsapp', auth: { kind: 'device-link' }, mcp: { transport: 'stdio', target: 'whatsapp-mcp.cjs' } })
   })
 
   // Switches every plugin on for the tests below.
   it('keeps what the user chose over the default', async () => {
     await patch({ id: 'brain', enabled: false })
-    for (const id of ['note', 'worktrees', 'repository', 'shell', 'time', 'gmail', 'slack']) await patch({ id, enabled: true })
+    for (const id of ['note', 'worktrees', 'repository', 'shell', 'time', 'gmail', 'slack', 'whatsapp']) await patch({ id, enabled: true })
     const res = await patch({ id: 'brain', enabled: true })
     expect((await res.json()).plugins.every((p: { enabled: boolean }) => p.enabled)).toBe(true)
   })
@@ -634,5 +648,115 @@ describe('OAuth sign-ins to a remote MCP server', () => {
     const after = (await (await fetch(`${base}/api/plugins/connections`)).json()).connections.find((c: { id: string }) => c.id === signedIn.id)
     expect(after.keyRotatedAt).toMatch(/^\d{4}-/)
     await fetch(`${base}/api/plugins/custom/pay`, { method: 'DELETE' })
+  })
+})
+
+describe('linking a WhatsApp number', () => {
+  const create = async () => {
+    const created = await (await fetch(`${base}/api/plugins/connections`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plugin: 'whatsapp', label: 'Shop phone', values: {} }) })).json()
+    return created.connection.id as string
+  }
+  const call = (id: string, action: string, init: RequestInit = {}) => fetch(`${base}/api/v1/plugins/device-link/${id}/${action}`, init)
+  const post = (id: string, action: string, body: unknown, headers: Record<string, string> = {}) =>
+    call(id, action, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) })
+
+  it('starts a link, says how far it is, and unlinks, through the bridge', async () => {
+    const id = await create()
+    linkCalls.length = 0
+    expect(await (await post(id, 'start', { method: 'qr' })).json()).toEqual({ status: { state: 'linking', qr: '2@qr' } })
+    expect(await (await call(id, 'status')).json()).toEqual({ status: { state: 'linking', qr: '2@qr' } })
+    expect((await post(id, 'start', { method: 'code' })).status).toBe(400)
+    expect((await post(id, 'start', { method: 'code', phoneNumber: '+4917012345678' })).status).toBe(200)
+    expect(await (await post(id, 'unlink', {})).json()).toEqual({ unlinked: true })
+    expect(linkCalls).toEqual([`start ${id} qr -`, `status ${id}`, `start ${id} code +4917012345678`, `unlink ${id}`])
+  })
+
+  it('is done on the cockpit\'s machine only, for a device-link sign-in only, and says when the bridge is off', async () => {
+    const id = await create()
+    linkCalls.length = 0
+    expect((await post(id, 'start', { method: 'qr' }, { 'tailscale-user-login': 'someone@example.com' })).status).toBe(403)
+    expect((await call(id, 'status', { headers: { 'tailscale-user-login': 'someone@example.com' } })).status).toBe(403)
+    expect((await post('no-such-sign-in', 'start', { method: 'qr' })).status).toBe(404)
+    linkAnswer = { kind: 'off' }
+    expect((await post(id, 'start', { method: 'qr' })).status).toBe(503)
+    linkAnswer = { kind: 'link', status: { state: 'linking', qr: '2@qr' } }
+    expect(linkCalls).toEqual([`start ${id} qr -`])
+  })
+
+  it('says the bridge is starting with a sign-in it does not know yet, and passes another refusal on with its code', async () => {
+    const id = await create()
+    linkAnswer = { kind: 'refused', reason: 'unknown_account', retryable: false }
+    expect(await post(id, 'start', { method: 'qr' })).toMatchObject({ status: 503 })
+    expect(await (await call(id, 'status')).json()).toMatchObject({ error: { code: 'BRIDGE_STARTING' } })
+    linkAnswer = { kind: 'refused', reason: 'invalid_request', retryable: false }
+    const refused = await post(id, 'start', { method: 'qr' })
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+    linkAnswer = { kind: 'link', status: { state: 'linking', qr: '2@qr' } }
+  })
+
+  it('reads a phone number written with spaces, brackets and dashes', async () => {
+    const id = await create()
+    linkCalls.length = 0
+    expect((await post(id, 'start', { method: 'code', phoneNumber: '+49 (170) 123-45678' })).status).toBe(200)
+    expect(linkCalls).toEqual([`start ${id} code +4917012345678`])
+  })
+
+  it('links no sign-in of another kind', async () => {
+    const created = await (await fetch(`${base}/api/plugins/connections`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plugin: 'gmail', label: 'Mail', values: { address: 'me@work.example' } }) })).json()
+    linkCalls.length = 0
+    expect((await post(created.connection.id, 'start', { method: 'qr' })).status).toBe(404)
+    expect(linkCalls).toEqual([])
+  })
+
+  it('ends the link on WhatsApp when the sign-in is removed', async () => {
+    const id = await create()
+    linkCalls.length = 0
+    expect((await fetch(`${base}/api/plugins/connections/${id}`, { method: 'DELETE' })).status).toBe(200)
+    expect(linkCalls).toEqual([`unlink ${id}`])
+  })
+
+  it('ends every number\'s link on WhatsApp before the channel part goes off, and none when it goes on', async () => {
+    const id = await create()
+    linkCalls.length = 0
+    const part = (enabled: boolean) => fetch(`${base}/api/plugins/parts`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'whatsapp', part: 'channel', enabled }) })
+    expect((await part(false)).status).toBe(200)
+    expect(linkCalls).toContain(`unlink ${id}`)
+    expect(linkCalls.every((call) => call.startsWith('unlink '))).toBe(true)
+    linkCalls.length = 0
+    await part(true)
+    await fetch(`${base}/api/plugins/parts`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'whatsapp', part: 'mcp', enabled: false }) })
+    await fetch(`${base}/api/plugins/parts`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'whatsapp', part: 'mcp', enabled: true }) })
+    expect(linkCalls).toEqual([])
+  })
+
+  it('switches the channel off also when a number could not be unlinked, saying where to remove it on the phone', async () => {
+    await create()
+    await create()
+    linkAnswer = { kind: 'off' }
+    unlinkWait = 300
+    const started = Date.now()
+    const answer = await fetch(`${base}/api/plugins/parts`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'whatsapp', part: 'channel', enabled: false }) })
+    // The numbers are unlinked side by side: one wait for the bridge, not one per number.
+    expect(Date.now() - started).toBeLessThan(550)
+    unlinkWait = 0
+    linkAnswer = { kind: 'link', status: { state: 'linking', qr: '2@qr' } }
+    expect(answer.status).toBe(200)
+    const body = await answer.json()
+    expect(body.plugins.find((p: { id: string }) => p.id === 'whatsapp').partsOff).toContain('channel')
+    expect(body.note).toMatch(/may still be linked on the phone/)
+    expect(body.note).toMatch(/Linked devices/)
+    await fetch(`${base}/api/plugins/parts`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'whatsapp', part: 'channel', enabled: true }) })
+    const fine = await (await fetch(`${base}/api/plugins/parts`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'whatsapp', part: 'channel', enabled: false }) })).json()
+    expect(fine.note).toBeUndefined()
+    await fetch(`${base}/api/plugins/parts`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'whatsapp', part: 'channel', enabled: true }) })
+  })
+
+  it('shows a sign-in\'s link as the bridge last told it', async () => {
+    const id = await create()
+    linkedAccount = id
+    const { connections } = await (await fetch(`${base}/api/plugins/connections`)).json()
+    expect(connections.find((c: { id: string }) => c.id === id)).toMatchObject({ plugin: 'whatsapp', link: { state: 'logged_out' } })
+    expect(connections.find((c: { plugin: string }) => c.plugin !== 'whatsapp')?.link ?? null).toBeNull()
   })
 })

@@ -48,6 +48,8 @@ describe('the list\'s helpers', () => {
     expect(kindOf(item({ kind: 'review' }))).toEqual({ glyph: '✓', tone: 'neutral', need: 'Check the result and close it' });
     expect(kindOf(item({ kind: 'stopped' }))).toEqual({ glyph: '!', tone: 'stopped', need: 'Look at why the agent stopped' });
     expect(kindOf(item({ kind: 'stalled' }))).toEqual({ glyph: '!', tone: 'stopped', need: 'Restart, hand over or close the step' });
+    expect(kindOf(item({ kind: 'contact' }))).toEqual({ glyph: '+', tone: 'neutral', need: 'Create a task, add it to one or ignore it' });
+    expect(needOf(item({ kind: 'contact', text: '2 new messages on WhatsApp' }))).toBe('Create a task, add it to one or ignore it');
     expect(kindOf(item({ kind: 'later' as never }))).toEqual(kindOf(item({ kind: 'question' })));
     expect(needOf(item({ kind: 'question', text: 'Which warehouse?' }))).toBe('Which warehouse?');
     expect(needOf(item({ kind: 'later' as never, text: 'Take over the rollout' }))).toBe('Take over the rollout');
@@ -65,6 +67,19 @@ describe('the list\'s helpers', () => {
     const items = [item({ key: 'gone', taskId: 'gone' }), item({ key: 'none', taskId: undefined }), item({ key: 'here' })];
     expect(firstOpenable(items, (id) => id === 'offer')?.key).toBe('here');
     expect(firstOpenable([item({ taskId: 'gone' })], () => false)).toBeNull();
+  });
+
+  it('opens a new contact, which has no task, as an item of its own', () => {
+    const contact = item({ key: 'contact:wa:491@s.whatsapp.net@x', kind: 'contact', taskId: undefined, sessionId: undefined, waitId: undefined, contact: { ref: 'wa:491@s.whatsapp.net', count: 2 } })
+    expect(firstOpenable([item({ taskId: 'gone' }), contact], () => false)?.key).toBe(contact.key);
+  });
+
+  it('marks an open contact by its chat and space, and no task row with it', () => {
+    const contact = item({ kind: 'contact', taskId: undefined, contact: { ref: 'wa:491@s.whatsapp.net', count: 2 } });
+    expect(isCurrent(contact, null, null, { ref: 'wa:491@s.whatsapp.net', space: 'main' })).toBe(true);
+    expect(isCurrent(contact, null, null, { ref: 'wa:491@s.whatsapp.net', space: 'ebisu' })).toBe(false);
+    expect(isCurrent(contact, null, null)).toBe(false);
+    expect(isCurrent(item(), null, null, { ref: 'wa:491@s.whatsapp.net', space: 'main' })).toBe(false);
   });
 
   it('marks the open row by its ask, so two waits of one task do not both light up; by its task without an ask', () => {
@@ -169,6 +184,16 @@ describe('the list column', () => {
     expect(seenKey(old)).not.toBe(seenKey({ ...old, since: at(19, 10) }));
   });
 
+  it('shows a new contact as a row like any other, its number as the title, and marks it while it is open', () => {
+    const contact = item({ key: 'contact:wa:491@s.whatsapp.net@x', kind: 'contact', title: '+491701234567', text: '2 new messages on WhatsApp', taskId: undefined, sessionId: undefined, waitId: undefined, contact: { ref: 'wa:491@s.whatsapp.net', count: 2 } });
+    const { onOpen } = show(board([contact]), { openContact: { ref: 'wa:491@s.whatsapp.net', space: 'main' } });
+    const opened = row('+491701234567');
+    expect(opened.getAttribute('aria-current')).toBe('true');
+    expect(within(opened).getByText('Create a task, add it to one or ignore it')).toBeTruthy();
+    fireEvent.click(opened);
+    expect(onOpen).toHaveBeenCalledWith(contact);
+  });
+
   it('marks the open row', () => {
     show(board([item({ text: 'First', waitId: 'w1' }), item({ key: 'b', text: 'Second', waitId: 'w2' })]), { openTaskId: 'offer', openAsk: 'w2' });
     expect(row('Second').getAttribute('aria-current')).toBe('true');
@@ -187,7 +212,7 @@ describe('the list column', () => {
   it('says Nothing waits for you when empty, with the unread answers counted', () => {
     show(board([]));
     expect(screen.getByText('Nothing waits for you')).toBeTruthy();
-    expect(screen.getByText('New questions, reviews and stopped agents show up here. Below: what runs now and what runs next.')).toBeTruthy();
+    expect(screen.getByText('New questions, reviews, stopped agents and new WhatsApp contacts show up here. Below: what runs now and what runs next.')).toBeTruthy();
     expect(screen.queryByText(/answered since you last looked/)).toBeNull();
     cleanup();
     const session = { id: 's9', name: 'Morning digest', spaceId: 'main' } as unknown as AllSession;

@@ -8,9 +8,10 @@
 //   dist/read-worker.cjs  the brain server's read worker (server read-pool.ts looks for it next to server.cjs) — esbuild, CJS
 //   dist/core.cjs     core (provisioning)       — esbuild, CJS, better-sqlite3 external
 //   dist/core-log.cjs core's op-log tools (move, verify) for the agent upgrade — esbuild, CJS
-//   dist/channel-bridge.cjs      channel bridge process  — esbuild, CJS, better-sqlite3 external
+//   dist/channel-bridge.cjs      channel bridge process  — esbuild, CJS, better-sqlite3 and baileys external
 //   dist/channel-bridge-mcp.cjs  a job's bridge tools    — esbuild, CJS
 //   dist/gmail-mcp.cjs           the gmail plugin's MCP part — esbuild, CJS
+//   dist/whatsapp-mcp.cjs        the whatsapp plugin's MCP part — esbuild, CJS
 //   ui/               frontend build            — copied from ../frontend/dist
 //   migrations/       brain + control SQL       — copied from packages/core/migrations
 //   plugins/<id>/plugin.json  official plugins' manifests — copied from the repo's plugins/
@@ -36,6 +37,7 @@ const core = pkgRoot('@engramprotocol/core')
 const frontend = pkgRoot('@engramprotocol/cockpit-frontend')
 const channelBridge = pkgRoot('@engramprotocol/channel-bridge')
 const gmailMcp = pkgRoot('@engramprotocol/plugin-gmail-mcp')
+const whatsappMcp = pkgRoot('@engramprotocol/plugin-whatsapp-mcp')
 
 for (const p of ['dist', 'ui', 'migrations', 'plugins', 'contracts', 'THIRD_PARTY_LICENSES.md']) rmSync(path.join(HOST, p), { recursive: true, force: true })
 
@@ -59,9 +61,12 @@ const bundles = [
     },
     outfile: path.join(HOST, 'dist', 'core-log.cjs'),
   }),
-  await build({ ...common, entryPoints: [path.join(channelBridge, 'dist', 'entrypoints', 'main.js')], outfile: path.join(HOST, 'dist', 'channel-bridge.cjs') }),
+  // baileys (the whatsapp plugin's channel) is an ES module that finds its files by its own address: bundled, it cannot;
+  // it is a dependency of this package and loaded from node_modules at run time.
+  await build({ ...common, external: [...common.external, 'baileys'], entryPoints: [path.join(channelBridge, 'dist', 'entrypoints', 'main.js')], outfile: path.join(HOST, 'dist', 'channel-bridge.cjs') }),
   await build({ ...common, entryPoints: [path.join(channelBridge, 'dist', 'entrypoints', 'mcp-server.js')], outfile: path.join(HOST, 'dist', 'channel-bridge-mcp.cjs') }),
   await build({ ...common, entryPoints: [path.join(gmailMcp, 'dist', 'main.js')], outfile: path.join(HOST, 'dist', 'gmail-mcp.cjs') }),
+  await build({ ...common, entryPoints: [path.join(whatsappMcp, 'dist', 'main.js')], outfile: path.join(HOST, 'dist', 'whatsapp-mcp.cjs') }),
 ]
 // esbuild metafile inputs are relative to the working directory.
 const bundledFiles = bundles.flatMap((result) => Object.keys(result.metafile.inputs).map((input) => path.resolve(input)))

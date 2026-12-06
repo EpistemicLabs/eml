@@ -12,7 +12,7 @@ export interface AnswerWakeDeps<Task> {
   /** The task's sessions here that may get outside text and are not put away, newest first. */
   sessionsOf(taskId: string): string[]
   /** Its question to the user stays open: an answer from a colleague is none of the user's. */
-  deliver(sessionId: string, text: string): Promise<DeliveryOutcome>
+  deliver(sessionId: string, text: string, channel: AnswerChannel): Promise<DeliveryOutcome>
   running(sessionId: string): boolean
   /** A place for a session that does not run, or null: the answer waits (application/waiting-answers.ts). */
   place(): Place | null
@@ -29,16 +29,22 @@ export interface AnswerWakeDeps<Task> {
   log(line: string): void
 }
 
+/** Where an answer came from: a Slack thread, or a WhatsApp chat. */
+export const ANSWER_CHANNELS = ['slack', 'whatsapp'] as const
+export type AnswerChannel = (typeof ANSWER_CHANNELS)[number]
+
 export interface AnswerWake {
   space: string
   taskId: string
-  sessionId: string
+  /** The session that wrote last for the task; null when none did (a person added the chat to it). */
+  sessionId: string | null
+  channel: AnswerChannel
   text: string
   key: string
 }
 
 /**
- * Someone answered in a thread of the task: the session that wrote there gets it, else another session of the task,
+ * Someone answered in a thread or a chat of the task: the session that wrote there gets it, else another session of the task,
  * newest first, else a new one starts. A busy session is waited for, so that two never work on the same answer.
  * The key is remembered once a session has the text, so the same wake again wakes nobody.
  */
@@ -64,13 +70,14 @@ async function handOver<Task>(deps: AnswerWakeDeps<Task>, wake: AnswerWake): Pro
   if (!deps.isOpen(task)) return 'closed'
   if (deps.held(task)) return 'retry'
   const own = deps.sessionsOf(wake.taskId)
-  const order = own.includes(wake.sessionId) ? [wake.sessionId, ...own.filter((id) => id !== wake.sessionId)] : own
+  const first = wake.sessionId
+  const order = first !== null && own.includes(first) ? [first, ...own.filter((id) => id !== first)] : own
   for (const sessionId of order) {
     const place = deps.running(sessionId) ? null : deps.place()
     if (!place && !deps.running(sessionId)) return 'retry'
     let outcome: DeliveryOutcome = 'busy'
     try {
-      outcome = await deps.deliver(sessionId, wake.text)
+      outcome = await deps.deliver(sessionId, wake.text, wake.channel)
     } finally {
       place?.done(outcome === 'resumed')
     }

@@ -65,4 +65,9 @@ describe('pushMessage', () => {
     const message = pushMessage({ ...input, kind: 'paused', sessionId: null, jobId: 'j1', title: 'Daily brief', project: undefined }, 'https://cockpit.example')
     expect(message.notification).toMatchObject({ title: 'Schedule paused · Daily brief', tag: 'job:j1', navigate: 'https://cockpit.example/' })
   })
+
+  it('tells of a new contact without a name or a text: WhatsApp, how many, the Inbox', () => {
+    const message = pushMessage({ kind: 'contact', title: 'WhatsApp', body: '2 new messages from a number no task holds', jobId: null, sessionId: null, spaceId: 'atlas', key: 'contact:whatsapp-1:4917@s.whatsapp.net' }, 'https://cockpit.example')
+    expect(message.notification).toEqual({ title: 'WhatsApp', body: '2 new messages from a number no task holds', tag: 'contact:whatsapp-1:4917@s.whatsapp.net', navigate: 'https://cockpit.example/' })
+  })
 })

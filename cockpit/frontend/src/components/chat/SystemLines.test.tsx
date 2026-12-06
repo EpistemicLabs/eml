@@ -36,6 +36,11 @@ describe('what the cockpit wrote into a chat', () => {
     expect(systemLabel({ origin: { kind: 'later-kind', at }, text: '' })).toBe('Message from the cockpit');
   });
 
+  it('names WhatsApp and how many messages came, never who sent them', () => {
+    expect(systemLabel({ origin: { kind: 'whatsapp', at }, text: '[From the cockpit] 2 new messages in a WhatsApp chat of this task.' })).toBe('WhatsApp · 2 new messages in a chat')
+    expect(systemLabel({ origin: { kind: 'whatsapp', at }, text: 'Someone wrote in a WhatsApp chat of this task' })).toBe('WhatsApp · new messages in a chat')
+  });
+
   it('folds three in a row, opens them again, and for a search hit', () => {
     const { items } = chat(message('a', 'notice'), message('b', 'schedule'), message('c', 'reminder'));
     const [group] = groupItems(items);

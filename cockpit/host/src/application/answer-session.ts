@@ -6,6 +6,7 @@ import { scheduleOf } from '../domain/task-schedule.js'
 import type { SpawnRequest } from '../domain/spawn-request.js'
 import type { ToolProfile } from '../domain/tool-profile.js'
 import type { RunnerTask } from './job-runner.js'
+import type { AnswerChannel } from './wake-for-answer.js'
 import { stepPrompt } from './task-runner.js'
 
 /** A session of the task as far as it decides who may get an answer. */
@@ -21,7 +22,7 @@ export function answerSessions(sessions: readonly AnswerSession[], record: Pick<
 
 /**
  * The session that takes an answer when none of the task's does. It may use no more than the one that wrote in the
- * thread and no more than the task's record allows, and it prepares without acting unless the task was handed over
+ * thread or chat and no more than the task's record allows, and it prepares without acting unless the task was handed over
  * with another checkpoint: an answer from a colleague is no order to act.
  */
 export function answerSession(input: {
@@ -29,6 +30,7 @@ export function answerSession(input: {
   at: string
   task: RunnerTask
   text: string
+  channel: AnswerChannel
   projectId: string
   /** Null: the main space. */
   spaceId: string | null
@@ -40,10 +42,11 @@ export function answerSession(input: {
   const provider = record?.provider ?? sender?.provider ?? null
   const toolProfile = narrowedProfile(record?.toolProfile ?? null, sender?.toolProfile ?? null, undefined)
   if (toolProfile === 'invalid') throw new Error('the tool limits of the session an answer starts cannot be read')
-  const prompt = stepPrompt({ id: task.id, title: name, content: task.content ?? '', startedBy: 'Someone answered in a Slack thread of this task: the cockpit' }, delegationOf(task)?.checkpoint ?? 'before')
+  const startedBy = input.channel === 'whatsapp' ? 'Someone wrote in a WhatsApp chat of this task: the cockpit' : 'Someone answered in a Slack thread of this task: the cockpit'
+  const prompt = stepPrompt({ id: task.id, title: name, content: task.content ?? '', startedBy }, delegationOf(task)?.checkpoint ?? 'before')
   return {
     id: input.id, createdAt: input.at, projectId: input.projectId, prompt: `${prompt}\n\n${input.text}`, title: name.slice(0, 60),
-    promptBy: 'slack', fromSessionId: null, origin: 'job', taskId: task.id,
+    promptBy: input.channel, fromSessionId: null, origin: 'job', taskId: task.id,
     ...(record?.limited === true ? { jobId: record.id } : {}),
     ...(provider ? { provider } : {}),
     ...(toolProfile ? { toolProfile } : {}),

@@ -7,7 +7,8 @@
  * the sessions' own state (Needs you, Check this), so there is no feed here.
  */
 
-export type NotificationKind = 'review' | 'question' | 'failed' | 'done' | 'missed' | 'paused' | 'storage'
+/** contact: messages from a number no task holds (a WhatsApp chat). */
+export type NotificationKind = 'review' | 'question' | 'failed' | 'done' | 'missed' | 'paused' | 'storage' | 'contact'
 
 export interface NotificationInput {
   kind: NotificationKind

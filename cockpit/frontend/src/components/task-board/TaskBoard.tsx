@@ -35,6 +35,7 @@ import { KeepDialog } from './KeepDialog';
 import { DonePanel, NowBoard, TaskWindowList } from './NowBoard';
 import { RoutinesView } from './RoutinesView';
 import { SessionPanel } from './SessionPanel';
+import { ContactPanel } from './ContactPanel';
 import { TaskColumnSkeleton } from './TaskColumnSkeleton';
 import { TASKS_TABS, TasksFilters } from './TasksPageHeader';
 import { UnreadDot } from './parts';
@@ -133,8 +134,12 @@ export function TaskBoard() {
     setOpen({ taskId: t.id, ...(sessionId ? { sessionId } : {}), ...(ask ? { ask } : {}) });
   }, [spaces]);
 
-  /** An Inbox item opens its task on the item's session and ask. */
+  /** An Inbox item opens its task on the item's session and ask; a new contact opens on its own, with no task. */
   const openItem = useCallback((item: InboxItem, focus = true) => {
+    if (item.contact) {
+      setOpen({ contact: { ref: item.contact.ref, space: item.space } });
+      return;
+    }
     const t = item.taskId ? byId.get(item.taskId) : undefined;
     if (!t) return;
     openTask(t, item.sessionId, askKey(item));
@@ -164,7 +169,7 @@ export function TaskBoard() {
     const first = firstOpenable(rows, (id) => byId.has(id));
     if (!picked) {
       const current = openItemIn(getTaskBoardPage(), 'inbox');
-      if ((current?.taskId && rows.some((r) => r.taskId === current.taskId)) || !first) return;
+      if ((current?.taskId && rows.some((r) => r.taskId === current.taskId)) || (current?.contact && rows.some((r) => isCurrent(r, null, null, current.contact ?? null))) || !first) return;
     }
     if (first) openItem(first, false);
     else setOpen(null);
@@ -173,11 +178,12 @@ export function TaskBoard() {
   // What was open in the Inbox, by a click or by itself, is seen: its stripe goes. Items that left are forgotten.
   const seen = useInboxSeen();
   const openAsk = open?.ask ?? null;
+  const openContact = open?.contact ?? null;
   useEffect(() => {
-    if (view !== 'inbox' || !openTaskId) return;
-    const shown = rows.filter((r) => isCurrent(r, openTaskId, openAsk));
+    if (view !== 'inbox' || (!openTaskId && !openContact)) return;
+    const shown = rows.filter((r) => isCurrent(r, openTaskId ?? null, openAsk, openContact));
     if (shown.length) markInboxSeen(shown.map(seenKey));
-  }, [view, rows, openTaskId, openAsk]);
+  }, [view, rows, openTaskId, openAsk, openContact]);
   useEffect(() => {
     if (board) keepInboxSeen(new Set([...board.inbox, ...board.snoozed].map(seenKey)));
   }, [board]);
@@ -461,6 +467,9 @@ export function TaskBoard() {
     />
   ) : sessionOnly ? (
     <SessionPanel key={sessionOnly} session={sessions?.find((s) => s.id === sessionOnly)} board={board} spaces={spaces} desk={deskActions} onClose={closePanel} phone={compact && view === 'inbox'} />
+  ) : openContact ? (
+    <ContactPanel key={`${openContact.space}/${openContact.ref}`} contactRef={openContact.ref} spaceId={openContact.space} board={board} now={now} phone={compact && view === 'inbox'} onClose={closePanel}
+      onDone={(text) => { say(text); closePanel(); void refetch(); }} />
   ) : null;
   const dialogTask = dialog ? byId.get(dialog.taskId) : undefined;
   const spaceAgents = (t: BoardTask) => {
@@ -526,6 +535,7 @@ export function TaskBoard() {
       compact={compact}
       openTaskId={task?.id ?? null}
       openAsk={open?.ask ?? null}
+      openContact={openContact}
       openSessionId={panel ? (open?.sessionId ?? null) : null}
       seen={seen}
       unread={unread}
@@ -568,7 +578,7 @@ function ControlBar({ board, unread, view, onView }: { board: Board; unread: num
           <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => onView(v)}
             className={cn('flex min-h-(--target-comfortable) items-center gap-2 rounded-lg px-3 text-heading font-medium text-muted-foreground aria-selected:bg-card aria-selected:text-foreground aria-selected:shadow-raised', FOCUS)}>
             {label}
-            {v === 'inbox' && board.counts.inbox > 0 && <span title={`${board.counts.inbox} waiting for you: questions, results to review, agents that stopped`} className="rounded-full bg-muted-foreground/12 px-1.5 text-caption tabular-nums text-foreground">{board.counts.inbox}</span>}
+            {v === 'inbox' && board.counts.inbox > 0 && <span title={`${board.counts.inbox} waiting for you: questions, results to review, agents that stopped, new contacts`} className="rounded-full bg-muted-foreground/12 px-1.5 text-caption tabular-nums text-foreground">{board.counts.inbox}</span>}
             {v === 'inbox' && unread > 0 && <UnreadDot count={unread} />}
           </button>
         ))}

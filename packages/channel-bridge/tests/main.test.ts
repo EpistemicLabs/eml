@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { mkdtempSync, rmSync, statSync, mkdirSync, writeFileSync, readFileSync } from 'fs'
+import { existsSync, mkdtempSync, rmSync, statSync, mkdirSync, writeFileSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { createServer } from 'net'
@@ -88,6 +88,67 @@ describe('main', () => {
       await forgetThreads(join(root, 'no-home'))
     } finally {
       process.stdout.write = write
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps the database owner-only, runs an account on in no space, and forgets what gone accounts kept', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'channel-bridge-main-'))
+    try {
+      mkdirSync(join(root, 'job-tokens'))
+      writeFileSync(join(root, 'job-tokens', 'atlas'), 'space-token')
+      const home = join(root, 'home')
+      const slack = { type: 'slack', accountId: 'slack-1', spaces: [], userToken: 'xoxp-1', appToken: 'xapp-1' }
+      const start = async (accounts: object[]) => {
+        writeFileSync(join(root, 'accounts.json'), JSON.stringify(accounts))
+        const bridge = await main({ CHANNEL_BRIDGE_HOME: home, CHANNEL_BRIDGE_PORT: String(await freePort()), COCKPIT_URL: 'http://127.0.0.1:1', COCKPIT_JOB_TOKENS_DIR: join(root, 'job-tokens'), CHANNEL_BRIDGE_ACCOUNTS_FILE: join(root, 'accounts.json') })
+        await bridge.stop()
+      }
+      const keep = (accountId: string) => {
+        const db = openBridgeDatabase(join(home, 'bridge.db'))
+        db.prepare('INSERT INTO account_state (account_id, key, value) VALUES (?, ?, ?)').run(accountId, 'creds', Buffer.from('k'))
+        db.close()
+        mkdirSync(join(home, 'media', accountId), { recursive: true })
+        writeFileSync(join(home, 'media', accountId, 'a.jpg'), 'x')
+      }
+      const kept = () => {
+        const db = openBridgeDatabase(join(home, 'bridge.db'))
+        const ids = (db.prepare('SELECT account_id FROM account_state ORDER BY account_id').all() as { account_id: string }[]).map((row) => row.account_id)
+        db.close()
+        return ids
+      }
+      await start([slack])
+      if (process.platform !== 'win32') expect(statSync(join(home, 'bridge.db')).mode & 0o777).toBe(0o600)
+      keep('slack-1')
+      keep('gone')
+      await start([slack])
+      expect(kept()).toEqual(['slack-1'])
+      expect(existsSync(join(home, 'media', 'gone'))).toBe(false)
+      expect(existsSync(join(home, 'media', 'slack-1', 'a.jpg'))).toBe(true)
+      await forgetThreads(home)
+      expect(kept()).toEqual([])
+      expect(existsSync(join(home, 'media', 'slack-1'))).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('runs a whatsapp account that is on in no space yet, unlinked, connecting nothing', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'channel-bridge-main-'))
+    try {
+      mkdirSync(join(root, 'job-tokens'))
+      writeFileSync(join(root, 'job-tokens', 'atlas'), 'space-token')
+      writeFileSync(join(root, 'accounts.json'), JSON.stringify([{ type: 'whatsapp', accountId: 'whatsapp-1', spaces: [] }]))
+      const port = await freePort()
+      const bridge = await main({ CHANNEL_BRIDGE_HOME: join(root, 'home'), CHANNEL_BRIDGE_PORT: String(port), COCKPIT_URL: 'http://127.0.0.1:1', COCKPIT_JOB_TOKENS_DIR: join(root, 'job-tokens'), CHANNEL_BRIDGE_ACCOUNTS_FILE: join(root, 'accounts.json') })
+      try {
+        const token = readFileSync(join(root, 'home', 'cockpit-token'), 'utf8')
+        const answer = await fetch(`http://127.0.0.1:${port}/v1/accounts`, { headers: { authorization: `Bearer ${token}` } })
+        expect(await answer.json()).toEqual({ kind: 'accounts', accounts: [{ accountId: 'whatsapp-1', channel: 'whatsapp', spaces: [], link: { state: 'unlinked' } }] })
+      } finally {
+        await bridge.stop()
+      }
+    } finally {
       rmSync(root, { recursive: true, force: true })
     }
   })

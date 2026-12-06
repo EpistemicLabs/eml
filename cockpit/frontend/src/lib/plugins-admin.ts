@@ -15,7 +15,7 @@ export interface PluginView {
   pane: string | null;
   channel: string | null;
   mcp: { transport: 'stdio' | 'http' | 'sse'; target: string; settings: Array<{ name: string; secret: boolean }> } | null;
-  auth: { kind: 'google-oauth' | 'token' | 'mcp-oauth'; scopes: string[] } | null;
+  auth: { kind: 'google-oauth' | 'token' | 'mcp-oauth' | 'device-link'; scopes: string[] } | null;
   /** On in any space. */
   enabled: boolean;
   /** Space id → the sign-ins it uses there, for every space it is on in. */
@@ -55,6 +55,19 @@ export interface ConnectionView {
   keyRotatedAt?: string | null;
   /** The spaces that use it. */
   spaces?: string[];
+  /** A device-link sign-in's link (WhatsApp) as the bridge last told it; null before it did, or for another sign-in. */
+  link?: { state: LinkState; phone?: string } | null;
+}
+
+/** How far linking a number as a device of the phone is (host: application/device-links.ts). */
+export type LinkState = 'unlinked' | 'linking' | 'connecting' | 'connected' | 'logged_out' | 'replaced';
+
+/** A link attempt as the bridge tells it: a QR code or a pairing code while linking, the number once linked. */
+export interface LinkStatus {
+  state: LinkState;
+  qr?: string;
+  pairingCode?: string;
+  phone?: string;
 }
 
 export interface OutsideServerView {
@@ -105,7 +118,7 @@ export function useOutsideServers() {
 }
 
 /** Every change invalidates the admin lists and the panes' own answer (pane-views.ts). */
-function useChange<A>(run: (args: A) => Promise<unknown>) {
+function useChange<A, R = unknown>(run: (args: A) => Promise<R>) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: run,
@@ -172,9 +185,10 @@ export function useFinishMcpOAuth() {
   return useChange((redirect: string) => request<{ connection: { id: string; label: string } }>('/api/plugins/oauth/finish', send('POST', { redirect })).then((b) => b.connection));
 }
 
+/** A part on or off for every space; `note`: a linked number its channel could not unlink as it went off. */
 export function useSetPart() {
   return useChange(({ id, part, enabled }: { id: string; part: PluginPart; enabled: boolean }) =>
-    request('/api/plugins/parts', send('PATCH', { id, part, enabled })));
+    request<{ note?: string }>('/api/plugins/parts', send('PATCH', { id, part, enabled })));
 }
 
 export function useSetOutside() {
@@ -234,4 +248,43 @@ export function useAddCustomMcp() {
 /** A plugin id from a name: lower case, digits and dashes, starting with a letter. */
 export function idFromName(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+/, '').replace(/-+$/, '').slice(0, 40);
+}
+
+// ── Linking a number as a device of the phone (host: plugins-api.ts device-link routes) ──
+
+/** Thrown when the bridge does not answer yet (it starts with a new sign-in): asking again in a moment helps. */
+export class BridgeNotReady extends Error {}
+
+async function linkRequest<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init && { ...init, headers: { 'Content-Type': 'application/json', ...init.headers } });
+  const body = await res.json().catch(() => null);
+  if (res.status === 503) throw new BridgeNotReady(body?.error?.message ?? 'The channel bridge does not answer yet');
+  if (!res.ok) throw new Error(body?.error?.message ?? `Request failed (${res.status})`);
+  return body as T;
+}
+
+/** How far the link of a sign-in is, read again every two seconds while `watching`. */
+export function useDeviceLinkStatus(connectionId: string, watching: boolean) {
+  return useQuery({
+    queryKey: [...adminKey, 'device-link', connectionId],
+    queryFn: () => linkRequest<{ status: LinkStatus }>(`/api/v1/plugins/device-link/${encodeURIComponent(connectionId)}/status`).then((b) => b.status),
+    enabled: watching,
+    refetchInterval: watching ? 2_000 : false,
+    retry: false,
+  });
+}
+
+/** Starts linking: a QR code to scan, or a pairing code for the phone number. */
+export function useStartDeviceLink() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ connectionId, method, phoneNumber }: { connectionId: string; method: 'qr' | 'code'; phoneNumber?: string }) =>
+      linkRequest<{ status: LinkStatus }>(`/api/v1/plugins/device-link/${encodeURIComponent(connectionId)}/start`, send('POST', { method, ...(phoneNumber ? { phoneNumber } : {}) })).then((b) => b.status),
+    onSuccess: (status, { connectionId }) => { qc.setQueryData([...adminKey, 'device-link', connectionId], status); },
+  });
+}
+
+/** Ends the link on WhatsApp; the bridge deletes the device's keys. */
+export function useUnlinkDevice() {
+  return useChange((connectionId: string) => linkRequest(`/api/v1/plugins/device-link/${encodeURIComponent(connectionId)}/unlink`, send('POST', {})));
 }

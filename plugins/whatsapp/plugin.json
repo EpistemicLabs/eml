@@ -1,0 +1,22 @@
+{
+  "id": "whatsapp",
+  "name": "WhatsApp",
+  "description": "A WhatsApp number linked as a device of your phone: a message in a chat a task holds wakes that task, one from a number no task holds shows in the Inbox as a new contact, and sessions send, read and find chats. Unofficial: WhatsApp's terms do not allow it, so use a number you can afford to lose.",
+  "tier": "official",
+  "defaultEnabled": false,
+  "parts": {
+    "mcp": {
+      "transport": "stdio",
+      "command": "${NODE}",
+      "args": [
+        "${COCKPIT_DIST}/whatsapp-mcp.cjs"
+      ]
+    },
+    "channel": {
+      "adapter": "whatsapp"
+    }
+  },
+  "auth": {
+    "kind": "device-link"
+  }
+}

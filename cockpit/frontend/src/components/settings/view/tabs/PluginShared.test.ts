@@ -32,4 +32,13 @@ describe('signInNote', () => {
     const key = signInNote({ ...plugin, auth: null }, { ...base, oauth: false, health: 'old', savedAt: null }, names);
     expect(key).toEqual({ text: expect.stringContaining('Key of unknown age: replace it'), tone: 'act' });
   });
+
+  it('says how far a WhatsApp number\'s link is, and asks to act when it is not linked or no space uses it', () => {
+    const whatsapp: PluginView = { ...plugin, id: 'whatsapp', name: 'WhatsApp', tier: 'official', parts: ['mcp', 'channel'], channel: 'whatsapp', mcp: { transport: 'stdio', target: 'whatsapp-mcp.cjs', settings: [] }, auth: { kind: 'device-link', scopes: [] } };
+    const phone: ConnectionView = { id: 'whatsapp-1', plugin: 'whatsapp', label: 'Shop', secrets: [], slug: null, address: null, spaces: ['atlas'] };
+    expect(signInNote(whatsapp, { ...phone, link: { state: 'connected', phone: '+4917000000' } }, names)).toEqual({ text: 'Linked as +4917000000 · in Atlas', tone: 'quiet' });
+    expect(signInNote(whatsapp, { ...phone, link: { state: 'logged_out' }, signInNeeded: true }, names)).toEqual({ text: 'Ended on the phone: link it again · in Atlas', tone: 'act' });
+    expect(signInNote(whatsapp, { ...phone, link: null }, names)).toEqual({ text: 'Not linked · in Atlas', tone: 'act' });
+    expect(signInNote(whatsapp, { ...phone, spaces: [], link: { state: 'connected', phone: '+4917000000' } }, names)).toEqual({ text: 'Linked as +4917000000 · no space uses it yet: switch it on for a space below', tone: 'act' });
+  });
 });

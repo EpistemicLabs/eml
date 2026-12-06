@@ -2,6 +2,7 @@ import type * as http from 'node:http'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { CHANNEL_BRIDGE_HOME } from './paths.js'
+import { requestBridge } from './infrastructure/channel-bridge/bridge-request.js'
 
 /**
  * The page's way to a job's drafts and a task's threads in the channel bridge: a few routes, passed through with the
@@ -24,6 +25,8 @@ const ROUTES: { method: string; pattern: RegExp; to: (id: string, action?: strin
 ]
 const MAX_BODY = 200_000
 
+// A pass-through of the page's request and the bridge's answer as they are (status and body), so it keeps its own fetch
+// rather than requestBridge, which reads the answer as JSON.
 export async function handleBridgeApi(req: http.IncomingMessage, res: http.ServerResponse, deps: BridgeApiDeps): Promise<void> {
   const pathname = (req.url ?? '').split('?')[0] ?? ''
   const route = ROUTES.find((entry) => entry.method === req.method && entry.pattern.test(pathname))
@@ -59,19 +62,9 @@ export async function handleBridgeApi(req: http.IncomingMessage, res: http.Serve
  * is no error for the caller: it asks again later. `failed`: it answered and did not rename.
  */
 export async function renameBridgeJob(deps: BridgeApiDeps, from: string, to: string): Promise<'renamed' | 'off' | 'failed'> {
-  const url = deps.url()
-  const token = deps.cockpitToken()
-  if (!url || !token) return 'off'
-  let upstream: Response
-  try {
-    upstream = await fetch(`${url}/v1/jobs/${encodeURIComponent(from)}/rename`, {
-      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ to }),
-      signal: AbortSignal.timeout(30_000),
-    })
-  } catch {
-    return 'off'
-  }
-  return upstream.ok ? 'renamed' : 'failed'
+  const answer = await requestBridge(deps, 'POST', `/v1/jobs/${encodeURIComponent(from)}/rename`, { to })
+  if (!answer) return 'off'
+  return answer.status >= 200 && answer.status < 300 ? 'renamed' : 'failed'
 }
 
 /** The bridge's address and the cockpit's token, as the bridge wrote them into its folder. */

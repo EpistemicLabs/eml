@@ -6,9 +6,13 @@ import { useSyncExternalStore } from 'react';
 
 import type { TaskView } from './useTaskViewStore';
 
-/** A task (with the session to show, if one was picked), or a session that has no task. */
+/** A task (with the session to show, if one was picked), a session that has no task, or a new contact of the Inbox. */
 /** `ask`: the Inbox row it was opened from (its wait's id), so the panel reads that ask among several. */
-export type OpenItem = { taskId: string; sessionId?: string; ask?: string } | { taskId?: undefined; sessionId: string; ask?: undefined };
+/** `contact`: a WhatsApp chat no task holds, in the space it was opened in. */
+export type OpenItem =
+  | { taskId: string; sessionId?: string; ask?: string; contact?: undefined }
+  | { taskId?: undefined; sessionId: string; ask?: undefined; contact?: undefined }
+  | { taskId?: undefined; sessionId?: undefined; ask?: undefined; contact: { ref: string; space: string } };
 
 export type FoldName = 'unread' | 'backlog';
 

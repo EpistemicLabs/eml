@@ -125,6 +125,19 @@ describe('wakeForAnswer', () => {
     expect(await none.wake()).toBe('delivered')
     expect(none.started).toEqual(['one answer'])
   })
+  it('without a session that wrote, goes to the task\'s newest session, telling where it came from', async () => {
+    const channels: string[] = []
+    const sent: string[] = []
+    const deps: AnswerWakeDeps<{ open: boolean }> = {
+      task: async () => ({ open: true }), isOpen: (task) => task.open, held: () => false, sessionsOf: () => ['s-new', 's-sender'],
+      deliver: async (id, _text, channel) => { sent.push(id); channels.push(channel); return 'resumed' },
+      running: () => false, place: () => ({ done: () => {} }), starting: () => false, cannotStart: () => null, busy: new Set<string>(), start: () => null,
+      seen: () => false, remember: () => {}, log: () => {},
+    }
+    expect(await wakeForAnswer(deps, { space: 'atlas', taskId: 'task-1', sessionId: null, channel: 'whatsapp', text: 'one message', key: 'k-1' })).toBe('delivered')
+    expect(sent).toEqual(['s-new'])
+    expect(channels).toEqual(['whatsapp'])
+  })
   it('does not hand it to a session that moved to another task', async () => {
     const { sent, wake } = world({ sessionsOf: () => ['s-new'] })
     await wake()
@@ -307,13 +320,20 @@ describe('thread_read', () => {
 
 describe('the session an answer starts', () => {
   const task = { id: 'task-1', title: 'ask', display_title: 'Ask', content: 'Ask Kim.', status: 'active', scope: 'project.p', properties: {} } as never
-  const base = { id: 's-9', at: '2026-11-30T10:00:00.000Z', task, text: 'one answer', projectId: 'p', spaceId: null, record: undefined, sender: undefined }
+  const base = { id: 's-9', at: '2026-11-30T10:00:00.000Z', task, text: 'one answer', channel: 'slack' as const, projectId: 'p', spaceId: null, record: undefined, sender: undefined }
   const limits = { deniedTools: ['Bash'], mcpServers: null }
 
   it('prepares without acting when the task was never handed over', () => {
     expect(answerSession(base).prompt).toContain('Checkpoint before')
     expect(answerSession(base).prompt).toContain('one answer')
     expect(answerSession(base).promptBy).toBe('slack')
+    expect(answerSession(base).prompt).toContain('Slack thread')
+  })
+  it('says a WhatsApp chat brought it, when one did', () => {
+    const whatsapp = answerSession({ ...base, channel: 'whatsapp' })
+    expect(whatsapp.promptBy).toBe('whatsapp')
+    expect(whatsapp.prompt).toContain('WhatsApp chat')
+    expect(whatsapp.prompt).not.toContain('Slack')
   })
   it('keeps the limits and the provider of the session that wrote, together with the record\'s', () => {
     expect(answerSession({ ...base, sender: { provider: 'codex', toolProfile: limits } })).toMatchObject({ provider: 'codex', toolProfile: limits })

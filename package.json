@@ -25,7 +25,9 @@
       "node-pty"
     ],
     "ignoredBuiltDependencies": [
-      "better-sqlite3"
+      "baileys",
+      "better-sqlite3",
+      "protobufjs"
     ]
   },
   "repository": {

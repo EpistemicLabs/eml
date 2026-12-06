@@ -101,6 +101,32 @@ CREATE TABLE IF NOT EXISTS thread_messages (
 );
 CREATE INDEX IF NOT EXISTS thread_messages_task ON thread_messages (task_id, confirmed);
 CREATE INDEX IF NOT EXISTS thread_messages_wake ON thread_messages (wake);
+
+CREATE TABLE IF NOT EXISTS thread_message_files (
+  id TEXT PRIMARY KEY,
+  message_id TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  path TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  bytes INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS thread_message_files_message ON thread_message_files (message_id);
+
+CREATE TABLE IF NOT EXISTS chat_sends (
+  account_id TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  outcome TEXT,
+  at TEXT NOT NULL,
+  PRIMARY KEY (account_id, idempotency_key)
+);
+
+CREATE TABLE IF NOT EXISTS account_state (
+  account_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value BLOB NOT NULL,
+  PRIMARY KEY (account_id, key)
+);
 `
 
 /** Opens the bridge's own database; the bridge is its only reader and writer. */

@@ -65,7 +65,7 @@ describe('PluginRegistry', () => {
   it('reads every official plugin the repository ships', async () => {
     const lines: string[] = []
     const registry = new PluginRegistry({ officialDir: OFFICIAL_PLUGINS_DIR, customFile: join(dir, 'custom.json'), log: (line) => lines.push(line) })
-    expect((await registry.list()).map((m) => m.id).sort()).toEqual(['brain', 'gmail', 'note', 'repository', 'shell', 'slack', 'time', 'worktrees'])
+    expect((await registry.list()).map((m) => m.id).sort()).toEqual(['brain', 'gmail', 'note', 'repository', 'shell', 'slack', 'time', 'whatsapp', 'worktrees'])
     expect(lines).toEqual([])
   })
 })

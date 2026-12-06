@@ -22,7 +22,7 @@ let outcome: TaskWakeOutcome
 let closed: string[] | null = []
 const slack = { accountId: 'slack', spaces: ['atlas'] }
 const COLLECT = { collectMs: 120_000 }
-const deps = () => ({ threads, clock, tasks: { closedTasks: async (_space: string, ids: string[]) => closed && ids.filter((id) => closed?.includes(id)), wakeTask: async (r: TaskWakeRequest) => { wakes.push(r); return outcome } } })
+const deps = () => ({ threads, clock, threadAccounts: [], tasks: { closedTasks: async (_space: string, ids: string[]) => closed && ids.filter((id) => closed?.includes(id)), wakeTask: async (r: TaskWakeRequest) => { wakes.push(r); return outcome } } })
 
 beforeEach(() => {
   db = openBridgeDatabase(':memory:')

@@ -21,6 +21,7 @@ import SettingsPanel, { SettingsPanelLine } from '../SettingsPanel';
 import SettingsSection from '../SettingsSection';
 import SettingsSign from '../SettingsSign';
 import { useSettingsSubPage } from '../SettingsSubPage';
+import { DeviceLink } from './DeviceLink';
 import { GoogleSignIn, GoogleSignInAgain } from './GoogleSignIn';
 import { McpOAuthSignIn, McpOAuthSignInAgain, PasteAddress, useRefreshOnReturn } from './McpOAuthSignIn';
 import { PART_LABEL, PluginIcon, SlugField, TIER_LABEL, needsSignIn, signInNote, signsInWithOAuth, trustNote } from './PluginShared';
@@ -34,7 +35,9 @@ const SLACK_FIELDS = ['userToken', 'appToken'];
 const partNote = (plugin: PluginView, part: PluginView['parts'][number]) => ({
   pane: 'UI in a pane, next to the sessions',
   mcp: plugin.channel ? 'Tools for your own sessions (a task woken by messages sends through the bridge)' : 'Tools the agent can call',
-  channel: plugin.channel === 'slack' ? 'An answer in a thread an agent wrote in wakes that thread\'s task' : 'Incoming messages wake the matching task; replies leave through the bridge outbox',
+  channel: plugin.channel === 'slack' ? 'An answer in a thread an agent wrote in wakes that thread\'s task'
+    : plugin.channel === 'whatsapp' ? 'A message in a chat a task holds wakes that task; one from a number no task holds is a new contact in the Inbox'
+      : 'Incoming messages wake the matching task; replies leave through the bridge outbox',
 }[part]);
 
 export default function PluginDetail({ plugin, spaces, connections, onBack }: {
@@ -57,6 +60,8 @@ export default function PluginDetail({ plugin, spaces, connections, onBack }: {
   const own = connections.filter((c) => c.plugin === plugin.id);
   const onIn = Object.keys(plugin.spaces).length;
   const google = plugin.auth?.kind === 'google-oauth';
+  /** A number linked as a device of the phone (WhatsApp): each sign-in is linked here, not signed in. */
+  const device = plugin.auth?.kind === 'device-link';
   const oauth = signsInWithOAuth(plugin);
   useRefreshOnReturn();
   // Its own page: "‹ EML Plugins" and its name with its icon head it; the tier and what it is under the name.
@@ -91,6 +96,7 @@ export default function PluginDetail({ plugin, spaces, connections, onBack }: {
             </SettingsPanelLine>
           ))}
           {setPart.isError && <p role="alert" className="py-2.5 text-ui text-stopped-ink">{setPart.error.message}</p>}
+          {setPart.data?.note && <p role="status" className={cn('py-2.5 text-ui leading-4.5', HUE.warn.ink)}>{setPart.data.note}</p>}
         </SettingsPanel>
 
         <SettingsPanel title="Sign-ins">
@@ -103,7 +109,7 @@ export default function PluginDetail({ plugin, spaces, connections, onBack }: {
             <div key={connection.id}>
               <SettingsPanelLine
                 label={connection.signInNeeded || connection.health === 'refused'
-                  ? <span className="flex items-center gap-2"><SettingsSign tone="stopped" label="Sign in again">!</SettingsSign>{connection.label}</span>
+                  ? <span className="flex items-center gap-2"><SettingsSign tone="stopped" label={device ? 'Link again' : 'Sign in again'}>!</SettingsSign>{connection.label}</span>
                   : connection.label}
                 note={note.text}
                 noteClassName={note.tone === 'act' ? (connection.signInNeeded || connection.health === 'refused' ? 'text-stopped-ink' : HUE.warn.ink) : undefined}
@@ -121,6 +127,7 @@ export default function PluginDetail({ plugin, spaces, connections, onBack }: {
                   <Button variant="outline" size="sm" onClick={() => setRotateFor(null)}>Cancel</Button>
                 </SettingsPanelLine>
               )}
+              {device && <DeviceLink connection={connection} />}
               {google && againFor === connection.id && <GoogleSignInAgain plugin={plugin} connection={connection} onClose={() => setAgainFor(null)} />}
               {oauth && againFor === connection.id && <div className="pb-2.5"><PasteAddress onDone={() => setAgainFor(null)} /></div>}
             </div>
@@ -131,7 +138,7 @@ export default function PluginDetail({ plugin, spaces, connections, onBack }: {
             <div className="flex flex-col items-start gap-3 py-2.5">
               {google && <GoogleSignIn plugin={plugin} another={own.length > 0} />}
               {oauth && <McpOAuthSignIn plugin={plugin} another={own.length > 0} />}
-              {needsSignIn(plugin) && !google && !oauth && <AddSignIn plugin={plugin} another={own.length > 0} />}
+              {needsSignIn(plugin) && !google && !oauth && <AddSignIn plugin={plugin} another={own.length > 0} device={device} />}
               {google && <AddSignIn plugin={plugin} another={own.length > 0} manual />}
             </div>
           )}
@@ -168,7 +175,9 @@ export default function PluginDetail({ plugin, spaces, connections, onBack }: {
         {setPlugin.isError && <p role="alert" className="py-2.5 text-ui text-stopped-ink">{setPlugin.error.message}</p>}
         {plugin.channel && (
           <p className="pt-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
-            Incoming messages are routed across all {onIn} space{onIn === 1 ? '' : 's'} where this plugin is on: thread owner first, then exact address, then verified domain. Unmatched or ambiguous ones show in the inbox of each of those spaces.
+            {plugin.channel === 'whatsapp'
+              ? `A message in a chat a task holds wakes that task. One from a number no task holds shows as a new contact in the Inbox of each of the ${onIn} space${onIn === 1 ? '' : 's'} where this plugin is on.`
+              : `Incoming messages are routed across all ${onIn} space${onIn === 1 ? '' : 's'} where this plugin is on: thread owner first, then exact address, then verified domain. Unmatched or ambiguous ones show in the inbox of each of those spaces.`}
           </p>
         )}
       </SettingsSection>
@@ -194,7 +203,7 @@ export default function PluginDetail({ plugin, spaces, connections, onBack }: {
 }
 
 /** A new sign-in: the values the plugin's settings name (a custom server's secrets, a Gmail mailbox's files). */
-function AddSignIn({ plugin, another, manual = false }: { plugin: PluginView; another: boolean; manual?: boolean }) {
+function AddSignIn({ plugin, another, manual = false, device = false }: { plugin: PluginView; another: boolean; manual?: boolean; device?: boolean }) {
   const add = useAddConnection();
   const gmail = plugin.channel === 'gmail';
   const names = gmail ? GMAIL_FIELDS : plugin.channel === 'slack' ? SLACK_FIELDS : (plugin.mcp?.settings.filter((s) => s.secret).map((s) => s.name) ?? []);
@@ -208,7 +217,7 @@ function AddSignIn({ plugin, another, manual = false }: { plugin: PluginView; an
     }
     return (
       <Button variant="outline" size="sm" onClick={() => setOpenForm(true)}>
-        {another ? 'Add another sign-in' : 'Add a sign-in'}
+        {device ? (another ? 'Add another number' : 'Add a number') : another ? 'Add another sign-in' : 'Add a sign-in'}
       </Button>
     );
   }
@@ -223,9 +232,9 @@ function AddSignIn({ plugin, another, manual = false }: { plugin: PluginView; an
     >
       <label className="block text-body">
         <span className="text-muted-foreground">Name it</span>
-        <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={gmail ? 'Work mailbox' : 'Workspace'} className="mt-1" />
+        <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={gmail ? 'Work mailbox' : device ? 'Shop phone' : 'Workspace'} className="mt-1" />
       </label>
-      {plugin.mcp && <SlugField plugin={plugin} value={slug} onChange={setSlug} />}
+      {plugin.mcp && !device && <SlugField plugin={plugin} value={slug} onChange={setSlug} />}
       {names.map((name) => (
         <label key={name} className="block text-body">
           <span className="font-code text-ui text-muted-foreground">{name}</span>
@@ -240,7 +249,7 @@ function AddSignIn({ plugin, another, manual = false }: { plugin: PluginView; an
       ))}
       {gmail && <p className="text-ui text-muted-foreground">The mailbox's address, an OAuth Desktop app client file and the token file of an existing sign-in; the bridge only reads the files.</p>}
       <div className="flex gap-2">
-        <Button type="submit" size="sm" disabled={!complete || add.isPending}>Save sign-in</Button>
+        <Button type="submit" size="sm" disabled={!complete || add.isPending}>{device ? 'Add number' : 'Save sign-in'}</Button>
         <Button variant="outline" size="sm" onClick={() => setOpenForm(false)}>Cancel</Button>
       </div>
       {add.isError && <p className="text-ui text-stopped-ink">{add.error.message}</p>}

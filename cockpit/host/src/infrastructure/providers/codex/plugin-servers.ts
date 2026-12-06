@@ -3,6 +3,13 @@ import { COCKPIT_MCP_SERVER } from '../shared.js'
 import { tomlString, type TomlTable } from './toml.js'
 
 /**
+ * How a plugin's stdio server reaches the cockpit for its session (a plugin's MCP part that calls the host, e.g.
+ * whatsapp). Codex starts a stdio server with a short list of its own variables only; these it passes on by name, as
+ * Claude Code and Qwen Code pass on the session's whole environment.
+ */
+const SESSION_ENV = ['COCKPIT_URL', 'COCKPIT_SPAWN_TOKEN', 'COCKPIT_SESSION_ID'] as const
+
+/**
  * The spaces' plugin servers (application/space-plugins.ts) for Codex. A Codex home (one per login) serves every
  * space, so each server is written once into config.toml, switched off (`enabled = false`), and a
  * session switches on its own space's with `--config mcp_servers.<name>.enabled=true`: no value
@@ -38,6 +45,7 @@ export function codexPluginTables(bySpace: Record<string, Record<string, McpServ
           `command = ${tomlString(config.command)}`,
           `args = [${config.args.map(tomlString).join(', ')}]`,
           ...(Object.keys(config.env).length ? [`env = ${inline(config.env)}`] : []),
+          `env_vars = [${SESSION_ENV.map(tomlString).join(', ')}]`,
           'enabled = false',
         ]
       : [

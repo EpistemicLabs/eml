@@ -12,11 +12,13 @@ import { editOutboxDraft } from '../application/edit-outbox-draft'
 import { renameJob } from '../application/rename-job'
 import { handleThreadRoute } from './thread-routes'
 import type { ThreadRouteDeps } from './thread-routes'
+import { handleChatRoute } from './chat-routes'
+import type { ChatRouteDeps } from './chat-routes'
 import type { RenameJobDeps } from '../application/rename-job'
 import type { RequestSendDeps } from '../application/request-send'
 import type { ApproveDraftDeps } from '../application/approve-outbox-draft'
 
-export type BridgeApiDeps = RequestSendDeps & ApproveDraftDeps & RenameJobDeps & ThreadRouteDeps
+export type BridgeApiDeps = RequestSendDeps & ApproveDraftDeps & RenameJobDeps & ThreadRouteDeps & ChatRouteDeps
 
 export type Log = (event: string, fields: Record<string, string | number | boolean>) => void
 
@@ -62,6 +64,18 @@ async function handle(deps: BridgeApiDeps, options: BridgeApiOptions, req: Incom
     if (!authorized(req, options.cockpitToken)) return send(res, 401, { kind: 'refused', reason: 'unauthorized', retryable: false })
     const body = req.method === 'POST' ? await readBody(req) : {}
     const result = body === null ? ({ kind: 'refused', reason: 'invalid_request', retryable: false } as const) : await handleThreadRoute(deps, options.log, req.method ?? '', path, body)
+    return send(res, result.kind === 'refused' && result.reason === 'invalid_request' ? 400 : statusOf(result), result)
+  }
+
+  if (/^\/v1\/(chats|accounts)(\/|$)/.test(path)) {
+    if (!authorized(req, options.cockpitToken)) return send(res, 401, { kind: 'refused', reason: 'unauthorized', retryable: false })
+    const body = req.method === 'POST' ? await readBody(req) : {}
+    const result = body === null ? ({ kind: 'refused', reason: 'invalid_request', retryable: false } as const) : await handleChatRoute(deps, options.log, req.method ?? '', path, body)
+    if (result.kind === 'file') {
+      res.writeHead(200, { 'content-type': result.mimeType, 'x-content-type-options': 'nosniff' })
+      res.end(Buffer.from(result.data))
+      return
+    }
     return send(res, result.kind === 'refused' && result.reason === 'invalid_request' ? 400 : statusOf(result), result)
   }
 
