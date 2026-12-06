@@ -42,7 +42,24 @@ jobs:
           if [[ "$HEAD_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then node scripts/check-release-notes.mjs "${HEAD_REF#v}"; fi
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: pnpm test
+      # The tests write only below os.tmpdir(), here an empty folder of their own, and each
+      # run removes its temp root again (scripts/vitest-temp-root.ts). A test that leaves
+      # files behind, or writes to a hard-coded /tmp path, fails the job.
+      - name: pnpm test (and no temp files left)
+        run: |
+          mkdir "$RUNNER_TEMP/eml-tests"
+          export TMPDIR="$RUNNER_TEMP/eml-tests"
+          tmp_before=$(ls -A /tmp | wc -l)
+          pnpm test
+          # pnpm keeps its compile cache there (node-compile-cache); everything else is the tests'.
+          left=$(ls -A "$TMPDIR" | grep -vx node-compile-cache || true)
+          if [ -n "$left" ]; then
+            echo "::error::The tests left files in their temp folder:"; echo "$left"; exit 1
+          fi
+          tmp_after=$(ls -A /tmp | wc -l)
+          if [ "$tmp_after" -gt "$tmp_before" ]; then
+            echo "::error::The tests wrote $((tmp_after - tmp_before)) new entries into /tmp:"; ls -At /tmp | head -n 20; exit 1
+          fi
       # Release benchmark, stage 1: what the agent reads must not get worse than
       # the last release's checked-in result (packages/bench/README.md).
       - run: node packages/bench/dist/cli.js check --eml .
