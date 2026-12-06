@@ -9,12 +9,10 @@ import { agentMcpFile, readAgentRuntime } from './infrastructure/agent-records.j
  * The runtime every space's sessions run in. Its kind says which:
  *
  *   'own'   the bound agent's own runtime (domain/agent-runtime.ts): its record, read at boot, and the files it
- *           names, looked at before every launch. Its sessions run in its folders, strict on MCP, whatever login
- *           the space names.
- *   'home'  an agent without a record of its own (every agent until the migration gives it one): the space's
- *           login folders, with the login's problem. Its sessions run as a space without a runtime always did, so it
- *           is never handed to a provider as a runtime (brain-space.ts sessionSpaceOf); only its temp folder is the
- *           agent's (infrastructure/agent-folders.ts agentTempDir).
+ *           names, looked at before every launch. Its sessions run in its folders, whatever login the space names.
+ *   'home'  an agent without a record of its own: the space's login folders, with the login's problem. It is never
+ *           handed to a provider as a runtime (brain-space.ts sessionSpaceOf), so its sessions run in the login's
+ *           folders; only its temp folder is the agent's (infrastructure/agent-folders.ts agentTempDir).
  *
  * The record and its files on disk are infrastructure/agent-records.ts and infrastructure/agent-folders.ts.
  */
