@@ -137,6 +137,19 @@ describe('the Qwen Code chat runtime', () => {
     expect(cliArgs({ ...request, attachmentsDir: null }, 'default', [])).not.toContain('--include-directories')
   })
 
+  it('leaves out a folder whose path holds a comma, which Qwen Code would split, and says so once in the log', async () => {
+    const lines: string[] = []
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => { lines.push(String(chunk)); return true })
+    try {
+      const { runtime, cli, sessionId } = started({ attachmentsDir: '/home/a,b/chat-files/s' })
+      expect(cli().spawned.args).not.toContain('--include-directories')
+      expect(lines.filter((line) => line.includes('attached files'))).toEqual([`[qwen] the attached files of ${sessionId} are read with permission: their folder's path holds a comma\n`])
+      await runtime.close()
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('says what can be chosen once Qwen Code is up: its modes, the model set in the settings, the context', async () => {
     const { runtime, events } = started()
     await flush()
