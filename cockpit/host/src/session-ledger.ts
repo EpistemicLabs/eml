@@ -66,6 +66,12 @@ export interface LedgerEntry {
    * Absent = the home login (an entry from before logins), or a space whose agent has a runtime of its own.
    */
   loginId?: string
+  /**
+   * It keeps its temp files in a folder of its own (domain/session-temp.ts), decided at its first spawn (ownTemp) for
+   * its whole life. Absent: the system temp (an entry from before, or started while the switch was off). The folder is
+   * never stored: it follows from the platform's root and the session id.
+   */
+  ownTemp?: true
   /** How the session last ran: in a terminal, or through the chat view. The conversation is the same either way. */
   runtime: SessionRuntimeKind
   /** The permission mode and model chosen in the chat view; a resume starts with them. */
@@ -164,6 +170,7 @@ function load(): LedgerFile {
           spaceId: typeof entry.spaceId === 'string' && entry.spaceId ? entry.spaceId : null,
           // Only a login's id: the ledger's loginId becomes a folder path (paths.ts loginConfigDirs).
           ...(isLoginId(entry.loginId) ? { loginId: entry.loginId } : {}),
+          ...(entry.ownTemp === true ? { ownTemp: true as const } : {}),
           // keepRunning (Remote Control, gone) is dropped from older entries.
           runtime: entry.runtime === 'sdk' ? 'sdk' : 'terminal',
           chatMode: typeof entry.chatMode === 'string' && entry.chatMode ? entry.chatMode : null,
@@ -209,6 +216,8 @@ export class SessionLedger {
   private expectedOwn = new Set<string>()
   /** The login a new session of this space (its ledger key) starts on; null for one whose agent has its own runtime. */
   loginAt: (spaceId: string | null) => string | null = () => null
+  /** Whether a new session keeps its temp files in a folder of its own (agent-temp.json); asked at its first spawn only. */
+  ownTemp: () => boolean = () => false
 
   has(sessionId: string): boolean {
     return sessionId in this.data.sessions
@@ -231,8 +240,8 @@ export class SessionLedger {
 
   /**
    * Record a spawn (new or resumed) for `sessionId` bound to `paneId` in
-   * `projectId` of `spaceId` (null = main). `provider`, `greeted` and the
-   * login of the space (loginAt) apply to a session's first spawn only.
+   * `projectId` of `spaceId` (null = main). `provider`, `greeted`, the
+   * login of the space (loginAt) and its own temp folder (ownTemp) apply to a session's first spawn only.
    */
   recordSpawn(
     sessionId: string,
@@ -264,6 +273,7 @@ export class SessionLedger {
       ...(prev?.leadOf ? { leadOf: prev.leadOf } : {}),
       spaceId: spaceId ?? prev?.spaceId ?? null,
       ...loginIdOf(prev ? prev.loginId : this.loginAt(spaceId)),
+      ...((prev ? prev.ownTemp : this.ownTemp()) ? { ownTemp: true as const } : {}),
       // A new session runs in the chat; the terminal fallback records 'terminal' itself (pty-bridge.ts).
       runtime: prev?.runtime ?? 'sdk',
       chatMode: prev?.chatMode ?? null,
