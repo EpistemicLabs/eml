@@ -909,7 +909,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
   if (await handleSpawnApi(req, res, { workers: deps.workers, place: deps.place, outsideToken: deps.outsideToken, deliver: deps.deliver, spawns: deps.spawns, spawnToken: deps.spawnToken, spaces: deps.spaces, ledger: deps.bridge.ledger, sessionNamed: deps.sessionNamed, ...deps.taskLease }, url.pathname, method, json, readJson)) return true
   // The home's agents and the agent upgrade's leftovers (agents-api.ts).
   if (await handleAgentsApi(req, res, { agents: deps.agents, spaces: deps.spaces, admin: deps.agentAdmin }, url.pathname, method, json, readJson)) return true
-  if (deps.runtimeMigration && deps.afterRuntimeMigration && await handleRuntimeMigrationApi(req, res, { migration: deps.runtimeMigration, afterChange: deps.afterRuntimeMigration }, url.pathname, method, json, readJson)) return true
+  if (deps.runtimeMigration && deps.afterRuntimeMigration && await handleRuntimeMigrationApi(req, res, { migration: deps.runtimeMigration, afterChange: deps.afterRuntimeMigration, log: (line) => process.stderr.write(`[api] ${line}\n`) }, url.pathname, method, json, readJson)) return true
   // Whether new sessions keep their temp files in a folder of their own, and where (agent-temp-api.ts).
   if (await handleAgentTempApi(req, res, deps.agentTemp, url.pathname, method, json, readJson)) return true
   if (deps.contacts && await handleContactsApi(req, res, deps.contacts, url, method, json, readJson)) return true
