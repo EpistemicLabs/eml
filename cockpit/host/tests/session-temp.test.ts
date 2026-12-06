@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { join } from 'node:path'
-import { DEFAULT_TEMP_SETTINGS, folderName, parseTempSettings, patchTempSettings, sessionTempEnv } from '../src/domain/session-temp.js'
+import { DEFAULT_TEMP_SETTINGS, folderName, isFolderName, parseTempSettings, patchTempSettings, sessionTempEnv } from '../src/domain/session-temp.js'
 import { createSessionTemp, type SessionTempDeps } from '../src/application/session-temp.js'
 
 const UUID = '3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f'
@@ -21,6 +21,11 @@ describe('a session\'s own temp folder (domain)', () => {
     expect(folderName('s1')).not.toBe(name)
     for (const odd of ['..', '/', 'a/b', '../etc', 'a'.repeat(500)]) expect(folderName(odd)).toMatch(/^[0-9a-f]{12}$/)
     expect(folderName('')).toBeNull()
+  })
+
+  it('tells a folder name from anything else: 12 lowercase hex characters', () => {
+    expect(isFolderName(folderName(UUID)!)).toBe(true)
+    for (const odd of ['', '..', 'abc', '0123456789AB', '0123456789abc', '0123456789a/', 'g123456789ab']) expect(isFolderName(odd), odd).toBe(false)
   })
 
   const DEFAULTS = { enabled: true, graceHours: 24, trashDays: 7, dataDays: 3, budgetGb: 3, sessionWarnGb: 1, confirmDeletes: true }

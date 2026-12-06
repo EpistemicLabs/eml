@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { TempCleanup, TempReport } from '../src/application/temp-cleanup.js'
+import type { MoveAnyway, TempCleanup, TempReport } from '../src/application/temp-cleanup.js'
 import type { TrashItem } from '../src/domain/temp-cleanup.js'
 
 // The agent temp settings (agent-temp-api.ts, infrastructure/agent-temp-settings.ts): whether new sessions get a
@@ -36,6 +36,16 @@ const cleanup: TempCleanup = {
   },
   moveAnyway: async (sessionId) => { calls.push(['move', sessionId]); return sessionId === 's1' ? { moved: ITEM } : sessionId === 's3' ? { refused: 'in_use' } : sessionId === 's4' ? { refused: 'other_volume' } : sessionId === 's5' ? { refused: 'not_a_folder' } : { refused: 'not_found' } },
   restoreAtStart: () => {},
+  moveFolderAnyway: async (folder) => {
+    calls.push(['moveFolder', folder])
+    const answers: Record<string, MoveAnyway> = {
+      '0123456789ab': { moved: { ...ITEM, sessionId: null, folder: '0123456789ab', reason: 'orphan' } },
+      '0123456789ac': { refused: 'owned' },
+      '0123456789ad': { refused: 'in_use' },
+      '0123456789ae': { refused: 'other_volume' },
+    }
+    return answers[folder] ?? { refused: 'not_found' }
+  },
 }
 
 let host: http.Server
@@ -146,6 +156,26 @@ describe('agent temp API', () => {
     const notFolder = await post('/api/agent-temp/sessions/s5/trash')
     expect(notFolder.status).toBe(422)
     expect(await notFolder.json()).toEqual({ error: { code: 'NOT_A_FOLDER', message: 'the session\'s temp folder is not a real folder: nothing was moved' } })
+  })
+
+  it('moves a folder no session owns that is kept for unsaved work, by its name, with the session route\'s answers', async () => {
+    expect(await (await post('/api/agent-temp/folders/0123456789ab/trash')).json()).toEqual({ item: { ...ITEM, sessionId: null, folder: '0123456789ab', reason: 'orphan' } })
+    const owned = await post('/api/agent-temp/folders/0123456789ac/trash')
+    expect(owned.status).toBe(409)
+    expect(await owned.json()).toEqual({ error: { code: 'FOLDER_OWNED', message: 'a session owns this folder: move it through its session' } })
+    const kept = await post('/api/agent-temp/folders/0123456789ad/trash')
+    expect(kept.status).toBe(409)
+    expect(await kept.json()).toEqual({ error: { code: 'NOT_UNSAVED', message: 'only a folder kept for unsaved work can be moved to the trash by hand', reason: 'in_use' } })
+    expect((await post('/api/agent-temp/folders/0123456789ae/trash')).status).toBe(409)
+    expect((await post('/api/agent-temp/folders/0123456789ff/trash')).status).toBe(404)
+  })
+
+  it('refuses a folder name that is not one, and touches nothing', async () => {
+    calls.length = 0
+    for (const route of ['/api/agent-temp/folders/..%2Fs/trash', '/api/agent-temp/folders/0123456789AB/trash', '/api/agent-temp/folders/abc/trash']) {
+      expect((await post(route)).status, route).toBe(400)
+    }
+    expect(calls).toEqual([])
   })
 
   it('refuses an id that is not one safe path segment, and touches nothing', async () => {

@@ -24,6 +24,11 @@ export function folderName(sessionId: string): string | null {
   return sessionId ? createHash('sha256').update(sessionId).digest('hex').slice(0, 12) : null
 }
 
+/** Whether a name is a session's folder name as folderName makes it: 12 lowercase hex characters. */
+export function isFolderName(name: string): boolean {
+  return /^[0-9a-f]{12}$/.test(name)
+}
+
 /**
  * agent-temp.json: whether new sessions get a temp folder of their own, and how the cleanup treats those folders
  * (domain/temp-cleanup.ts).

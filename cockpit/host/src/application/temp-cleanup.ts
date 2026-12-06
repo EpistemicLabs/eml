@@ -78,6 +78,8 @@ export interface TempCleanupDeps {
 /** A folder whose work is done that the cleanup keeps anyway, and why. */
 export interface KeptFolder {
   sessionId: string | null
+  /** Its folder name when no session owns it (the session's otherwise names it); null for a session's folder. */
+  folder: string | null
   title: string | null
   taskId: string | null
   bytes: number | null
@@ -113,7 +115,8 @@ export type MoveRefusal = 'not_a_folder' | 'other_volume'
 /** broken: the item has no folder (a crash during its move left only its item.json). */
 export type RestoreOutcome = 'restored' | 'not_found' | 'target_exists' | 'broken'
 export type ApproveOutcome = 'deleted' | 'not_found' | 'failed'
-export type MoveAnyway = { moved: TrashItem } | { refused: KeepReason | TrashReason | MoveRefusal | 'not_found' }
+/** owned: a session owns the folder, so it is moved by that session (moveAnyway). */
+export type MoveAnyway = { moved: TrashItem } | { refused: KeepReason | TrashReason | MoveRefusal | 'not_found' | 'owned' }
 
 export interface TempCleanup {
   tick(): Promise<void>
@@ -124,6 +127,8 @@ export interface TempCleanup {
   /** Delete exactly these items; 'unsupported': this system deletes nothing (no Platform.tempCleanup), none was touched. */
   approve(ids: readonly string[]): Promise<Record<string, ApproveOutcome> | 'unsupported'>
   moveAnyway(sessionId: string): Promise<MoveAnyway>
+  /** The same for a folder no session owns, by its name. */
+  moveFolderAnyway(folder: string): Promise<MoveAnyway>
   /**
    * At a session's start (application/session-temp.ts): when its folder is not there, put back the newest one of it
    * from the trash. Synchronous; throws when the folder could not be put back.
@@ -298,6 +303,30 @@ export function createTempCleanup(deps: TempCleanupDeps): TempCleanup {
     awaitingCount = count
   }
 
+  /**
+   * On the user's word: move a folder kept for unsaved work, and for nothing else, to the trash, as the cleanup would.
+   * A retry whose first answer got lost finds the folder in the trash already, and answers that item.
+   */
+  const moveKeptForUnsaved = async (folder: string, owner: Owner | null): Promise<MoveAnyway> => {
+    let scan: FolderScan
+    try {
+      scan = await deps.store.scan(folder)
+    } catch {
+      const sessionId = owner?.sessionId ?? null
+      const trashed = (await deps.store.items()).filter((item) => item.sessionId === sessionId && item.folder === folder).sort((a, b) => b.movedAt - a.movedAt)[0]
+      return trashed ? { moved: trashed } : { refused: 'not_found' }
+    }
+    const settings = deps.settings()
+    const now = deps.now()
+    const inUse = deps.os ? await deps.os.inUse(deps.store.root) : null
+    const { verdict, facts } = await judge(folder, scan, owner, inUse, openSessions(), settings, now)
+    if (verdict.action === 'trash' || verdict.reason !== 'unsaved') return { refused: verdict.reason }
+    const otherwise = judgeFolder({ ...facts, unsaved: NOTHING_UNSAVED }, settings, now)
+    if (otherwise.action !== 'trash') return { refused: otherwise.reason }
+    const moved = await move(folder, owner, scan, otherwise.reason, 'user')
+    return typeof moved === 'string' ? { refused: moved } : { moved }
+  }
+
   return {
     async tick() {
       if (ticking) return
@@ -391,7 +420,7 @@ export function createTempCleanup(deps: TempCleanupDeps): TempCleanup {
         },
         kept: [...kept.entries()]
           .map(([folder, k]): KeptFolder => ({
-            sessionId: k.owner?.sessionId ?? null, title: titleOf(k.owner?.entry), taskId: k.owner?.entry.taskId ?? null,
+            sessionId: k.owner?.sessionId ?? null, folder: k.owner ? null : folder, title: titleOf(k.owner?.entry), taskId: k.owner?.entry.taskId ?? null,
             bytes: sizes?.get(folder) ?? null, reason: k.reason, detail: k.detail,
           }))
           .sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0)),
@@ -442,24 +471,12 @@ export function createTempCleanup(deps: TempCleanupDeps): TempCleanup {
       const entry = deps.ledger.get(sessionId)
       const folder = entry ? folderName(sessionId) : null
       if (!entry || !folder) return { refused: 'not_found' }
-      let scan: FolderScan
-      try {
-        scan = await deps.store.scan(folder)
-      } catch {
-        // A retry whose first answer got lost: the folder is in the trash already, so it is moved.
-        const trashed = (await deps.store.items()).filter((item) => item.sessionId === sessionId && item.folder === folder).sort((a, b) => b.movedAt - a.movedAt)[0]
-        return trashed ? { moved: trashed } : { refused: 'not_found' }
-      }
-      const settings = deps.settings()
-      const now = deps.now()
-      const inUse = deps.os ? await deps.os.inUse(deps.store.root) : null
-      const owner = { sessionId, entry }
-      const { verdict, facts } = await judge(folder, scan, owner, inUse, openSessions(), settings, now)
-      if (verdict.action === 'trash' || verdict.reason !== 'unsaved') return { refused: verdict.reason }
-      const otherwise = judgeFolder({ ...facts, unsaved: NOTHING_UNSAVED }, settings, now)
-      if (otherwise.action !== 'trash') return { refused: otherwise.reason }
-      const moved = await move(folder, owner, scan, otherwise.reason, 'user')
-      return typeof moved === 'string' ? { refused: moved } : { moved }
+      return moveKeptForUnsaved(folder, { sessionId, entry })
+    },
+
+    async moveFolderAnyway(folder) {
+      if (owners().has(folder)) return { refused: 'owned' }
+      return moveKeptForUnsaved(folder, null)
     },
   }
 }
