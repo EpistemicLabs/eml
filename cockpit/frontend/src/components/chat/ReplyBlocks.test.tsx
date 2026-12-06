@@ -73,7 +73,7 @@ const question = (n: number) => screen.getByLabelText(new RegExp(`^Question ${n}
 const sign = (n: number) => question(n).querySelector('[data-reply-sign]') as HTMLElement;
 
 describe('a question in the waiting message', () => {
-  it('shows the waits-for-you sign, takes focus and offers the four answers', () => {
+  it('shows the waits-for-you sign, takes focus and offers the five answers', () => {
     setup();
     const first = question(1);
     expect(first.getAttribute('aria-label')).toBe('Question 1, needs your answer');
@@ -82,7 +82,7 @@ describe('a question in the waiting message', () => {
     expect(sign(1).textContent).toBe('1');
     for (const part of WAITS_SIGN.split(' ')) expect(sign(1).className).toContain(part);
     const buttons = within(first).getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent);
-    expect(buttons).toEqual(expect.arrayContaining(['Yes', 'No', 'Comment', 'You decide']));
+    expect(buttons).toEqual(expect.arrayContaining(['Yes', 'No', 'Comment', 'You decide', 'Ignore']));
   });
 
   it('answers by button: the answer shows under it with Undo, the sign turns grey', () => {
@@ -111,6 +111,20 @@ describe('a question in the waiting message', () => {
     const box = screen.getByRole('textbox', { name: 'Your comment' });
     expect(document.activeElement).toBe(box);
     expect(screen.getByText('On “Keep the old flag?”')).toBeTruthy();
+  });
+
+  it('Ignore drops the question by button or key I, quiet like You decide, and Undo brings it back', () => {
+    setup();
+    const ignore = within(question(1)).getByRole('button', { name: 'Ignore' });
+    expect(ignore.className).toBe(within(question(1)).getByRole('button', { name: 'You decide' }).className);
+    expect(ignore.className).not.toBe(within(question(1)).getByRole('button', { name: 'No' }).className);
+    expect(ignore.querySelector('kbd')?.textContent).toBe('I');
+    fireEvent.click(ignore);
+    expect(question(1).getAttribute('aria-label')).toBe('Question 1, answered: Ignore');
+    fireEvent.click(within(question(1)).getByRole('button', { name: 'Undo' }));
+    expect(question(1).getAttribute('aria-label')).toBe('Question 1, needs your answer');
+    fireEvent.keyDown(question(2), { key: 'i' });
+    expect(question(2).getAttribute('aria-label')).toBe('Question 2, answered: Ignore');
   });
 
   it('ignores the keys with a modifier held or when a control inside has focus', () => {
@@ -160,11 +174,11 @@ describe('a question in the waiting message', () => {
     expect(item.className).not.toContain('[&>p]:inline');
   });
 
-  it('offers the agent\'s answer options in place of Yes and No; Comment and You decide stay', () => {
+  it('offers the agent\'s answer options in place of Yes and No; Comment, You decide and Ignore stay', () => {
     setup({ questions: [{ text: 'Should I deploy to staging?', options: ['Now', 'After the review'] }, 'Keep the old flag?'] });
     const answers = (n: number) => within(within(question(n)).getByRole('toolbar')).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
-    expect(answers(1)).toEqual(['Now', 'After the review', 'Comment', 'You decide']);
-    expect(answers(2)).toEqual(['Yes', 'No', 'Comment', 'You decide']);
+    expect(answers(1)).toEqual(['Now', 'After the review', 'Comment', 'You decide', 'Ignore']);
+    expect(answers(2)).toEqual(['Yes', 'No', 'Comment', 'You decide', 'Ignore']);
     // An option is a card button like Yes and No, its key its number.
     const now = within(question(1)).getByRole('button', { name: 'Now' });
     expect(now.className).toBe(within(question(2)).getByRole('button', { name: 'Yes' }).className);
@@ -225,11 +239,11 @@ describe('the keyboard on a question', () => {
     expect(focused()).toBe('No');
     expect(tabbable(question(1))).toEqual(['NoN']);
     fireEvent.keyDown(document.activeElement!, { key: 'End' });
-    expect(focused()).toBe('You decide');
+    expect(focused()).toBe('Ignore');
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
     expect(focused()).toBe('Yes');
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
-    expect(focused()).toBe('You decide');
+    expect(focused()).toBe('Ignore');
     fireEvent.keyDown(document.activeElement!, { key: 'Home' });
     expect(focused()).toBe('Yes');
     // The keys of the question itself stay with the question.

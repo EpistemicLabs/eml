@@ -1,12 +1,12 @@
 // The blocks of an agent's message as parts of a reply. Every block (data-reply-block, stamped by rehypeReplyBlocks)
 // carries two icons in its margin, Comment on it and Explain it; a question (data-reply-question) also carries its
-// number sign and the answers Yes, No (or the agent's own answer options in their place), Comment and You decide, by
+// number sign and the answers Yes, No (or the agent's own answer options in their place), Comment, You decide and Ignore, by
 // button or by key while it has focus. What the reply holds for a block shows under it: the answer with Undo, a
 // comment with Edit and Remove, the open comment box.
 // The block's element stays the paragraph or list item Streamdown renders; its text moves into a span that keeps the
 // data attributes, so a quote is found in the text alone and the controls around it stay valid inside a <p>.
 import { createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { Bot, Check, CircleDot, CircleX, HelpCircle, MessageSquare, type LucideIcon } from 'lucide-react';
+import { Bot, Check, CircleDot, CircleX, EyeOff, HelpCircle, MessageSquare, type LucideIcon } from 'lucide-react';
 import { defaultComponents, type ExtraProps } from 'streamdown';
 
 import { MOD } from '@/components/top-bar/shortcuts';
@@ -47,9 +47,9 @@ export const ReplyMessageContext = createContext<string | null>(null);
 export const blockKey = (messageId: string, block: number) => `${messageId}/${block}`;
 
 /** How a fixed answer reads in the chat, short: the agent receives the full sentence (reply-format ANSWER_TEXT). */
-export const ANSWER_WORD: Record<Exclude<AnswerKind, 'option' | 'comment'>, string> = { yes: 'Yes', no: 'No', decide: 'You decide' };
+export const ANSWER_WORD: Record<Exclude<AnswerKind, 'option' | 'comment'>, string> = { yes: 'Yes', no: 'No', decide: 'You decide', ignore: 'Ignore' };
 /** One icon per kind of answer, wherever an answer shows. You decide is Bot: Split already means "Split from here" in the chat. */
-export const ANSWER_ICON: Record<AnswerKind, LucideIcon> = { yes: Check, no: CircleX, decide: Bot, option: CircleDot, comment: MessageSquare };
+export const ANSWER_ICON: Record<AnswerKind, LucideIcon> = { yes: Check, no: CircleX, decide: Bot, ignore: EyeOff, option: CircleDot, comment: MessageSquare };
 
 /** How an answer reads in the chat: the fixed answer's word, the option's label, or the comment. */
 export const answerWord = (line: Pick<ReplyLine, 'kind' | 'text'>): string =>
@@ -59,14 +59,14 @@ export const answerWord = (line: Pick<ReplyLine, 'kind' | 'text'>): string =>
 interface Answer { kind: AnswerKind; label: string; key: string }
 
 /**
- * The answers a question offers, in order: the agent's options, numbered 1 to 4, else Yes and No; then Comment and
- * You decide.
+ * The answers a question offers, in order: the agent's options, numbered 1 to 4, else Yes and No; then Comment,
+ * You decide and Ignore. The last two are quiet: they hand the question back rather than answer it.
  */
 function answersOf(options: string[]): Answer[] {
   const given: Answer[] = options.length > 0
     ? options.map((label, index) => ({ kind: 'option', label, key: String(index + 1) }))
     : [{ kind: 'yes', label: ANSWER_WORD.yes, key: 'y' }, { kind: 'no', label: ANSWER_WORD.no, key: 'n' }];
-  return [...given, { kind: 'comment', label: 'Comment', key: 'c' }, { kind: 'decide', label: ANSWER_WORD.decide, key: 'd' }];
+  return [...given, { kind: 'comment', label: 'Comment', key: 'c' }, { kind: 'decide', label: ANSWER_WORD.decide, key: 'd' }, { kind: 'ignore', label: ANSWER_WORD.ignore, key: 'i' }];
 }
 
 /**
@@ -82,6 +82,8 @@ export const OPEN_ATTR = 'data-reply-open';
 const COMMENT_ATTR = 'data-reply-comment';
 
 const ACTION = cn(CARD_BUTTON, 'gap-1.5 text-ui');
+/** The answers shown quieter than the rest. */
+const QUIET: ReadonlySet<AnswerKind> = new Set<AnswerKind>(['decide', 'ignore']);
 const GHOST_ACTION = cn(buttonVariants({ variant: 'ghost' }), 'max-md:min-h-(--target-touch) gap-1.5 text-ui');
 /** A keyboard hint: quiet, and not shown where there is no keyboard. */
 export const KEY_HINT = 'font-sans text-caption text-(--color-v2-faint) max-md:hidden pointer-coarse:hidden';
@@ -224,7 +226,7 @@ function QuestionActions({ question, answers, onAnswer }: { question: number; an
             aria-label={label}
             onFocus={() => setCurrent(index)}
             onClick={() => onAnswer(answer)}
-            className={kind === 'decide' ? GHOST_ACTION : ACTION}
+            className={QUIET.has(kind) ? GHOST_ACTION : ACTION}
           >
             {Icon && <Icon aria-hidden className={ICON} />}
             {label}

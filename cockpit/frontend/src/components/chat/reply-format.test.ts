@@ -49,6 +49,13 @@ describe('formatReply', () => {
     expect(text).toBe(`Replying to your message:\n\nQuestion 3:\n   > Pick a name?\n   ${ANSWER_TEXT.decide}`);
   });
 
+  it('writes the fixed sentence for "Ignore": drop it and never ask again, unlike No', () => {
+    const text = formatReply([{ question: 2, quote: 'Rename the repo?', kind: 'ignore', text: '' }], [], '');
+    expect(text).toBe(`Replying to your message:\n\nQuestion 2:\n   > Rename the repo?\n   ${ANSWER_TEXT.ignore}`);
+    expect(ANSWER_TEXT.ignore).toMatch(/don't ask it again/);
+    expect(ANSWER_TEXT.ignore).not.toBe(ANSWER_TEXT.no);
+  });
+
   it('answers a question with a comment under its own number', () => {
     const text = formatReply([comment('Ship it?', 'Only after the review.', 5)], [], '');
     expect(text).toBe('Replying to your message:\n\nQuestion 5:\n   > Ship it?\n   Only after the review.');
@@ -83,6 +90,7 @@ describe('parseReply', () => {
       yes(1, 'Should the report go out today?'),
       { question: 2, quote: 'Delete the old drafts?', kind: 'no', text: '' },
       { question: 4, quote: 'Pick a name?', kind: 'decide', text: '' },
+      { question: 5, quote: 'Rename the repo?', kind: 'ignore', text: '' },
       comment('The import runs every hour.', 'Every day is enough.\nOr every week.'),
       comment('Ship it?', 'After the review.', 6),
     ];

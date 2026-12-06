@@ -145,7 +145,7 @@ describe('a reply to the agent\'s questions', () => {
     for (const n of [1, 2, 3]) {
       expect(question(n).getAttribute('aria-label')).toBe(`Question ${n}, needs your answer`);
       expect(within(question(n)).getByText(String(n))).toBeTruthy();
-      expect(within(question(n)).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Comment on this paragraph', 'Explain this paragraph', 'Yes', 'No', 'Comment', 'You decide']);
+      expect(within(question(n)).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Comment on this paragraph', 'Explain this paragraph', 'Yes', 'No', 'Comment', 'You decide', 'Ignore']);
     }
 
     answer(1, 'Yes');
@@ -231,8 +231,8 @@ describe('a reply to the agent\'s questions', () => {
   it('a question the agent gave options for offers them; the one picked is sent as its option', async () => {
     const socket = await openPane(turn('idle', [QUESTIONS[0], { text: QUESTIONS[1], options: ['Keep it', 'Switch to the new one'] }, QUESTIONS[2]]));
     const answers = (n: number) => within(within(question(n)).getByRole('toolbar')).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
-    expect(answers(2)).toEqual(['Keep it', 'Switch to the new one', 'Comment', 'You decide']);
-    expect(answers(1)).toEqual(['Yes', 'No', 'Comment', 'You decide']);
+    expect(answers(2)).toEqual(['Keep it', 'Switch to the new one', 'Comment', 'You decide', 'Ignore']);
+    expect(answers(1)).toEqual(['Yes', 'No', 'Comment', 'You decide', 'Ignore']);
 
     answer(2, 'Switch to the new one');
     expect(said()).toBe('Question 2: Switch to the new one. 2 questions open.');

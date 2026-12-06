@@ -2,10 +2,10 @@
 // replays only that text, so the chat's bubble parses the same shape. No DOM in this module, so it is unit-tested as it is.
 
 /**
- * How a passage was answered: one of the three fixed answers to a question, one of the answer options the agent gave
+ * How a passage was answered: one of the four fixed answers to a question, one of the answer options the agent gave
  * for it, or the user's own words.
  */
-export type AnswerKind = 'yes' | 'no' | 'decide' | 'option' | 'comment';
+export type AnswerKind = 'yes' | 'no' | 'decide' | 'ignore' | 'option' | 'comment';
 
 /**
  * One collected answer: the question's number (null for a comment on any passage), the passage, and the answer; its
@@ -23,11 +23,13 @@ export const QUOTE_MAX = 600;
 /** How much of an unanswered question the reply repeats. */
 export const OPEN_PREVIEW = 48;
 
-/** What the three fixed answers say to the agent; part of the wire format (see HEADER). */
+/** What the four fixed answers say to the agent; part of the wire format (see HEADER). */
 export const ANSWER_TEXT: Record<Exclude<AnswerKind, 'option' | 'comment'>, string> = {
   yes: 'Yes',
   no: "No: don't do it.",
   decide: 'You decide: go with what you think is best.',
+  // Not No: No answers the question; Ignore takes it off the table, also for later turns and sessions on the task.
+  ignore: "Ignore: drop this question. Don't do it and don't ask it again.",
 };
 
 // The wire format: HEADER, ITEM, OPEN_LEAD, OPTION_LEAD and ANSWER_TEXT are fixed English, never reworded or localised. A sent
