@@ -55,14 +55,12 @@ describe('the whatsapp tools', () => {
     expect(described.whatsapp_send_message).toMatch(/cannot be taken back/)
   })
 
-  it('send through the cockpit as the session, once per call, and pass its answer on', async () => {
+  it('send through the cockpit as the session, words only: the cockpit makes the send\'s key, so a retry is the same send', async () => {
     const client = await connect()
     const result = await client.callTool({ name: 'whatsapp_send_message', arguments: { to: '+4917000000', text: 'Hello' } })
     expect(text(result)).toBe('Sent to +4917000000.')
     expect(result.isError).toBeFalsy()
-    expect(received).toEqual([{ path: '/api/v1/chats/send', token: 'spawn-token', body: { to: '+4917000000', text: 'Hello', idempotencyKey: expect.any(String), fromSession: 's-1' } }])
-    await client.callTool({ name: 'whatsapp_send_message', arguments: { to: '+4917000000', text: 'Hello' } })
-    expect(received[1]?.body.idempotencyKey).not.toBe(received[0]?.body.idempotencyKey)
+    expect(received).toEqual([{ path: '/api/v1/chats/send', token: 'spawn-token', body: { to: '+4917000000', text: 'Hello', fromSession: 's-1' } }])
   })
 
   it('pass a refusal on as an error with the cockpit\'s reason', async () => {

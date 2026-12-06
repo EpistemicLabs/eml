@@ -1,4 +1,3 @@
-import { randomUUID } from 'crypto'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { HostClient, ToolText } from './host-client'
@@ -19,7 +18,7 @@ export function createWhatsAppServer(host: HostClient): McpServer {
       to: z.string().min(1).max(200).describe('A phone number in international form (+4917012345678) or a chat id from whatsapp_find_contact.'),
       text: z.string().min(1).max(4096).describe('Plain text; line breaks are kept.'),
     },
-  }, async (args) => result(await host.call('send', { ...args, idempotencyKey: randomUUID() })))
+  }, async (args) => result(await host.call('send', args)))
 
   server.registerTool('whatsapp_read_chat', {
     title: 'Read a WhatsApp chat',

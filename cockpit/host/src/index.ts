@@ -1639,7 +1639,7 @@ async function main() {
       channelBridge: bridgeFiles(),
       contacts: contactsApi,
       deviceLinks,
-      chats: { tools: chatTools, spawnToken },
+      chats: { tools: chatTools, spawnToken, now: () => Date.now() },
       replyTexts: async (sessionId) => {
         const events = await earlierConversation(sessionId)
         return events ? events.flatMap((event) => (event.kind === 'text' ? [event.text] : [])) : null

@@ -22,7 +22,9 @@ const REASONS: Readonly<Record<string, string>> = {
   invalid_chat: 'That is no phone number or chat id: give a number in international form, e.g. +4917012345678.',
   not_connected: 'WhatsApp is not connected right now; try again in a minute.',
   logged_out: 'The WhatsApp link was ended from the phone. Your user links it again in Settings › Plugins › WhatsApp.',
-  unreachable: 'WhatsApp did not take the message; try again in a minute.',
+  unreachable: 'WhatsApp could not be reached, and nothing went out; try again in a minute.',
+  outcome_unknown: 'WhatsApp failed while taking the message, so it may have arrived. Look with whatsapp_read_chat before you send it again: sent again, it could arrive twice.',
+  in_progress: 'This message is being sent right now by an earlier call; look with whatsapp_read_chat in a moment.',
   not_allowed: 'That chat belongs to a task of another space; it cannot be read from here.',
   chat_needed: 'This task holds more than one chat, or none: name the chat (a number or a chat id).',
 }

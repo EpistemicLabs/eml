@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { ChatTools, type ChatToolsDeps } from '../src/application/chat-tools.js'
-import { handleChatsApi } from '../src/chats-api.js'
+import { handleChatsApi, sendKey } from '../src/chats-api.js'
 
 const CHAT = '491701234567@s.whatsapp.net'
 const calls: string[] = []
@@ -59,6 +59,16 @@ describe('the WhatsApp tools of a session', () => {
     expect(await new ChatTools(deps()).send('s-task', { to: '+4930', text: 'Hi', idempotencyKey: 'k-2' })).toEqual({ isError: true, text: expect.stringContaining('try again') })
   })
 
+  it('tells to look in the chat before sending again when it is not known whether a send arrived', async () => {
+    const tools = new ChatTools({ ...deps(), bridge: { ...deps().bridge, send: async () => ({ kind: 'failed', reason: 'outcome_unknown', retryable: false }) } })
+    const answer = await tools.send('s-task', { to: '+4917', text: 'Hi', idempotencyKey: 'k' })
+    expect(answer.isError).toBe(true)
+    expect(answer.text).toContain('whatsapp_read_chat')
+    expect(answer.text).toMatch(/before you send it again/)
+    const busy = new ChatTools({ ...deps(), bridge: { ...deps().bridge, send: async () => ({ kind: 'failed', reason: 'in_progress', retryable: true }) } })
+    expect((await busy.send('s-task', { to: '+4917', text: 'Hi', idempotencyKey: 'k' })).text).toMatch(/being sent/)
+  })
+
   it('refuses a session it does not know, or one of a shared space, before asking the bridge', async () => {
     expect((await new ChatTools(deps()).send('s-x', { to: '+4917', text: 'Hi', idempotencyKey: 'k' })).isError).toBe(true)
     expect((await new ChatTools(deps()).read('s-shared', { chat: null, limit: 30 })).text).toContain('shared space')
@@ -98,7 +108,7 @@ describe('the WhatsApp tool routes', () => {
     const json = (res: http.ServerResponse, status: number, payload: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(payload)) }
     const readJson = (req: http.IncomingMessage) => new Promise<Record<string, unknown>>((resolve) => { let body = ''; req.on('data', (c) => { body += c }); req.on('end', () => resolve(body ? JSON.parse(body) : {})) })
     server = http.createServer((req, res) => {
-      void handleChatsApi(req, res, { tools: new ChatTools(deps()), spawnToken: 'spawn' }, new URL(req.url ?? '/', 'http://x').pathname, req.method ?? 'GET', json, readJson).then((handled) => { if (!handled) json(res, 404, {}) })
+      void handleChatsApi(req, res, { tools: new ChatTools(deps()), spawnToken: 'spawn', now: () => Date.parse('2026-12-06T10:00:00Z') }, new URL(req.url ?? '/', 'http://x').pathname, req.method ?? 'GET', json, readJson).then((handled) => { if (!handled) json(res, 404, {}) })
     })
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -114,9 +124,24 @@ describe('the WhatsApp tool routes', () => {
     expect(calls).toEqual([])
   })
 
+  it('give the same send, retried by the agent, the same key, and another send another one', async () => {
+    const keys = async (body: Record<string, unknown>) => {
+      calls.length = 0
+      await post('/api/v1/chats/send', body)
+      return calls[0]?.split(' ')[4]
+    }
+    const one = await keys({ fromSession: 's-task', to: '+491701234567', text: 'Hi' })
+    expect(one).toMatch(/^[0-9a-f]{32,}$/)
+    expect(await keys({ fromSession: 's-task', to: ' +491701234567 ', text: 'Hi' })).toBe(one)
+    expect(await keys({ fromSession: 's-task', to: '+491701234567', text: 'Hi again' })).not.toBe(one)
+    expect(await keys({ fromSession: 's-free', to: '+491701234567', text: 'Hi' })).not.toBe(one)
+    expect(sendKey('s-task', '+491701234567', 'Hi', Date.parse('2026-12-06T10:00:00Z'))).toBe(sendKey('s-task', '+491701234567', 'Hi', Date.parse('2026-12-06T10:09:00Z')))
+    expect(sendKey('s-task', '+491701234567', 'Hi', Date.parse('2026-12-06T10:00:00Z'))).not.toBe(sendKey('s-task', '+491701234567', 'Hi', Date.parse('2026-12-06T10:11:00Z')))
+  })
+
   it('answer with the tool\'s text, and refuse a body that does not fit', async () => {
-    expect(await post('/api/v1/chats/send', { fromSession: 's-task', to: '+491701234567', text: 'Hi', idempotencyKey: 'k-1' })).toMatchObject({ status: 200, body: { isError: false } })
-    expect((await post('/api/v1/chats/send', { fromSession: 's-task', to: '+491701234567', text: '', idempotencyKey: 'k-1' })).status).toBe(400)
+    expect(await post('/api/v1/chats/send', { fromSession: 's-task', to: '+491701234567', text: 'Hi' })).toMatchObject({ status: 200, body: { isError: false } })
+    expect((await post('/api/v1/chats/send', { fromSession: 's-task', to: '+491701234567', text: '' })).status).toBe(400)
     expect((await post('/api/v1/chats/read', { fromSession: 's-task', limit: 500 })).status).toBe(400)
     expect(await post('/api/v1/chats/link', { fromSession: 's-unknown', chat: '+4917' })).toMatchObject({ status: 200, body: { isError: true } })
   })
