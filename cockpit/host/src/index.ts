@@ -222,10 +222,8 @@ async function main() {
   const stepsRead = new StepsReadStore(undefined, log)
   const chatFiles = new ChatFileStore(undefined, log)
   ledger.onRemoved = (sessionId) => { cockpitMessages.remove(sessionId); stepsRead.remove(sessionId); chatFiles.remove(sessionId) }
-  // The files of a session the ledger does not know: a new chat whose message was never sent. Not against a
-  // ledger that could not read its file: every session would look unknown.
-  if (ledger.intact) chatFiles.sweep((sessionId) => ledger.has(sessionId))
-  else log('[chat] the session ledger could not be read: attached files are kept')
+  // The files of chats that never sent them, a day after they were uploaded; a sent one goes with its session.
+  chatFiles.sweep()
   // A channel job's session gets the bridge's tools and its limits at every launch (channel-job-launch.ts).
   const channelJobOf = (sessionId: string) => {
     const entry = ledger.get(sessionId)

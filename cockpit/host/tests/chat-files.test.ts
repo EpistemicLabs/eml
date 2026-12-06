@@ -154,32 +154,45 @@ describe('the files attached to chat messages', () => {
     expect(existsSync(root)).toBe(true)
   })
 
-  it('removes a session\'s folder with the session, and at boot the folders of sessions nobody knows', async () => {
-    await post('keep', 'k.txt', 'k')
-    await post('drop', 'd.txt', 'd')
-    mkdirSync(join(root, encodeURIComponent('drop:2')), { recursive: true })
+  it('removes a session\'s folder with the session', async () => {
+    await post('s3', 'c.txt', 'c')
     store.remove('s3')
     expect(existsSync(join(root, 's3'))).toBe(false)
-    const dayAgo = new Date(Date.now() - 25 * 60 * 60 * 1000)
-    for (const folder of ['drop', encodeURIComponent('drop:2')]) utimesSync(join(root, folder), dayAgo, dayAgo)
-    store.sweep((sessionId) => sessionId !== 'drop' && sessionId !== 'drop:2')
-    expect(existsSync(join(root, 'keep'))).toBe(true)
-    expect(existsSync(join(root, 'drop'))).toBe(false)
-    expect(existsSync(join(root, encodeURIComponent('drop:2')))).toBe(false)
   })
 
-  it('keeps at boot the files of a chat nobody knows yet for a day: a new chat\'s message may still be unsent', async () => {
-    await post('unsent', 'draft.pdf', 'x')
-    store.sweep(() => false)
-    expect(existsSync(join(root, 'unsent'))).toBe(true)
-    const dayAgo = new Date(Date.now() - 25 * 60 * 60 * 1000)
-    utimesSync(join(root, 'unsent'), dayAgo, dayAgo)
-    store.sweep(() => false)
-    expect(existsSync(join(root, 'unsent'))).toBe(false)
+  const age = (folder: string, hours: number) => {
+    const then = new Date(Date.now() - hours * 60 * 60 * 1000)
+    utimesSync(join(root, folder), then, then)
+  }
+
+  it('keeps at boot the folder of a session that sent its files, however old, whatever the ledger knows', async () => {
+    const stored = await (await post('sent', 'a.pdf', 'x')).json() as { id: string }
+    store.markSent('sent')
+    if (posix) expect(statSync(join(root, 'sent', '.sent')).mode & 0o777).toBe(0o600)
+    age('sent', 48)
+    store.sweep()
+    expect(existsSync(join(root, 'sent', stored.id, 'a.pdf'))).toBe(true)
+  })
+
+  it('removes at boot the folder of a chat that never sent its files once it is a day old, and keeps a younger one', async () => {
+    await post('unsent-old', 'draft.pdf', 'x')
+    await post('unsent-new', 'draft.pdf', 'x')
+    age('unsent-old', 25)
+    age('unsent-new', 23)
+    store.sweep()
+    expect(existsSync(join(root, 'unsent-old'))).toBe(false)
+    expect(existsSync(join(root, 'unsent-new'))).toBe(true)
+  })
+
+  it('never takes the mark for a file', async () => {
+    await post('marked', 'a.pdf', 'x')
+    store.markSent('marked')
+    expect(() => store.resolve('marked', '.sent')).toThrow('That file is gone. Attach it again.')
+    expect(readdirSync(join(root, 'marked')).filter((entry) => entry !== '.sent')).toHaveLength(1)
   })
 
   it('sweeps nothing when no file was ever attached', () => {
-    expect(() => new ChatFileStore(join(root, 'never')).sweep(() => false)).not.toThrow()
+    expect(() => new ChatFileStore(join(root, 'never')).sweep()).not.toThrow()
   })
 })
 

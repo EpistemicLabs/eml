@@ -248,7 +248,7 @@ export interface ChatContext {
   /** Which messages the cockpit wrote: theirs show as system lines, also when the chat is read back. */
   cockpitMessages: CockpitMessageStore
   /** The files attached to the session's messages (chat-files.ts): the agent reads them in its own folder. */
-  chatFiles: Pick<ChatFileStore, 'resolve' | 'describe' | 'sessionDir' | 'ensureDir'>
+  chatFiles: Pick<ChatFileStore, 'resolve' | 'describe' | 'sessionDir' | 'ensureDir' | 'markSent'>
   /** Report a session's turn state where hooks can't: a permission card brings no Notification hook. */
   onTurn: (sessionId: string, state: Exclude<TurnState, 'idle'>, settleMs?: number) => void
   /**
@@ -1505,6 +1505,7 @@ export class ChatBridge {
     // First: an image that can't be read must not leave half a message behind.
     const images = imageNames.map(readPastedImage)
     const files = fileIds.map((fileId) => this.ctx.chatFiles.resolve(entry.sessionId, fileId))
+    if (files.length > 0) this.ctx.chatFiles.markSent(entry.sessionId)
     entry.keepAsk = opts.keepAsk === true
     entry.aboutStop = reminder || opts.aboutStop === true
     this.ensureStarted(entry)

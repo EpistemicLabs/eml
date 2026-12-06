@@ -2410,6 +2410,16 @@ describe('ChatBridge', () => {
     expect(ws.events()).toContainEqual(expect.objectContaining({ kind: 'user_message', text: 'Sum this up', files: [{ name: 'Q1 report.xlsx', size: 5, path: file.path }] }))
   })
 
+  it('marks the session\'s folder as sent once a message took its files, so the boot sweep leaves it', async () => {
+    const { bridge, chatFiles } = setup()
+    const ws = connect(bridge)
+    await flush()
+    const file = attached(chatFiles, 's1', 'a.pdf')
+    expect(existsSync(join(chatFiles.sessionDir('s1'), '.sent'))).toBe(false)
+    ws.client({ type: 'send', text: 'look', files: [file.id] })
+    expect(existsSync(join(chatFiles.sessionDir('s1'), '.sent'))).toBe(true)
+  })
+
   it('sends files without any text', async () => {
     const { bridge, runtimes, chatFiles } = setup()
     const ws = connect(bridge)

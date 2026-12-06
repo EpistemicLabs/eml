@@ -144,8 +144,7 @@ const isEntry = (v: unknown): v is LedgerEntry =>
   typeof (v as LedgerEntry).createdAt === 'string' &&
   typeof (v as LedgerEntry).lastAttached === 'string'
 
-/** The file as it is read; `intact` false: it was there and could not be read, so it holds sessions this one does not. */
-function load(): { file: LedgerFile; intact: boolean } {
+function load(): LedgerFile {
   try {
     const parsed = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8')) as Partial<LedgerFile>
     const sessions: Record<string, LedgerEntry> = {}
@@ -200,19 +199,16 @@ function load(): { file: LedgerFile; intact: boolean } {
         }
       }
     }
-    return { file: { version: 1, sessions }, intact: true }
-  } catch (err) {
-    return { file: { version: 1, sessions: {} }, intact: (err as NodeJS.ErrnoException).code === 'ENOENT' }
+    return { version: 1, sessions }
+  } catch {
+    return { version: 1, sessions: {} }
   }
 }
 
 const loginIdOf = (loginId: string | null | undefined): { loginId?: string } => (loginId ? { loginId } : {})
 
 export class SessionLedger {
-  private readonly loaded = load()
-  private data: LedgerFile = this.loaded.file
-  /** It read its file, or there was none: what is kept for sessions may be cleaned up against it. */
-  readonly intact = this.loaded.intact
+  private data: LedgerFile = load()
   /** Who asked for a worker that has no entry yet: its first spawn takes it. */
   private expectedParents = new Map<string, string>()
   private expectedTaskParents = new Map<string, string>()

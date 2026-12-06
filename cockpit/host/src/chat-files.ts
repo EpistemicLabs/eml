@@ -9,7 +9,8 @@ import { CHAT_FILES_DIR } from './paths.js'
  * Files of any type attached to chat messages (POST /api/sessions/<id>/files). The body is the raw file, no
  * multipart, streamed to disk: <home>/chat-files/<session id>/<upload id>/<its sanitized name>, owner-only. The
  * message names the file by its upload id; the agent gets its absolute path (domain/chat-attachments.ts). The folder
- * goes with the session (the ledger's remove), and at boot a folder whose session nobody knows goes too.
+ * goes with the session (the ledger's remove). A session that sent files marks its folder (SENT_MARK); a folder
+ * without the mark is a chat that never sent what it uploaded, and goes at the next boot once it is a day old.
  */
 
 export class ChatFileError extends Error {
@@ -19,8 +20,10 @@ export class ChatFileError extends Error {
 }
 
 const DIR_MODE = 0o700
-// How long the files of a session nobody knows are kept: a new chat is in the ledger only once its message is sent.
-const UNKNOWN_KEPT_MS = 24 * 60 * 60 * 1000
+// How long the files of a chat that never sent them are kept: its message may still be on its way.
+const UNSENT_KEPT_MS = 24 * 60 * 60 * 1000
+// In a session's folder once a message took its files: only the session's removal takes the folder then.
+const SENT_MARK = '.sent'
 const FILE_MODE = 0o600
 // Where a file is written until it is complete.
 const PART = '.part'
@@ -111,8 +114,20 @@ export class ChatFileStore {
     }
   }
 
-  /** At boot: the folders of sessions `known` does not know go once they are a day old (a new chat whose message was never sent). */
-  sweep(known: (sessionId: string) => boolean, now = Date.now()): void {
+  /** A message took files of this session: its folder stays until the session goes. */
+  markSent(sessionId: string): void {
+    try {
+      fs.writeFileSync(path.join(this.folderOf(sessionId), SENT_MARK), '', { mode: FILE_MODE })
+    } catch (err) {
+      this.log(`[chat] the files of ${sessionId} could not be marked as sent: ${(err as { code?: unknown }).code ?? 'unknown error'}`)
+    }
+  }
+
+  /**
+   * At boot: the folders of chats that never sent the files they uploaded go once they are a day old. Cleaning up a
+   * chat that never sent happens at the next boot; a folder with the sent mark goes only with its session.
+   */
+  sweep(now = Date.now()): void {
     let folders: string[]
     try {
       folders = fs.readdirSync(this.root)
@@ -126,7 +141,7 @@ export class ChatFileStore {
       } catch {
         continue
       }
-      if (!known(sessionId) && this.olderThan(folder, now - UNKNOWN_KEPT_MS)) this.remove(sessionId)
+      if (!fs.existsSync(path.join(this.root, folder, SENT_MARK)) && this.olderThan(folder, now - UNSENT_KEPT_MS)) this.remove(sessionId)
     }
   }
 
