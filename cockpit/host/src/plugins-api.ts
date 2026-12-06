@@ -323,6 +323,11 @@ export interface PluginsApiDeps {
   spaceIds?: () => string[]
   /** The claude.ai connectors and Claude Code plugin servers a space can switch on. */
   outside?: { list(): Promise<OutsideServer[]>; signIns?(): Promise<Record<string, OutsideSignIn>> }
+  /**
+   * The outside servers of the Claude folder a given space's sessions run in: what `claude mcp list` reports there and
+   * the local-scope servers of its projects; null for no such space.
+   */
+  outsideIn?(spaceId: string): { list(): Promise<OutsideServer[]>; local(): Record<string, OutsideServer[]> } | null
   /** The pane project's folder in the request's space; null: no such project or no folder. */
   projectFolder: (projectId: string) => string | null
   /** The cockpit sessions' running agent processes, pid → session. */
@@ -449,9 +454,21 @@ export async function handlePluginsApi(
       const body = await readJson(req)
       if (typeof body.space !== 'string' || typeof body.server !== 'string' || typeof body.enabled !== 'boolean') return badRequest('space, server and enabled are needed')
       const name = body.server
-      // Switched on with the address Claude Code reports for it now: the space's allowlist names it by that.
-      const found = known.find((s) => s.name === name)
-      await service.setOutside(body.space, found ? asOutsideOn(found) : { name, kind: kindOf(name) }, body.enabled)
+      if (body.enabled) {
+        // Switched on with the address (or, a stdio one, the name) Claude Code reports for it in that space's folder:
+        // the space's allowlist names it by that. Without one there is nothing to name it by.
+        const folder = deps.outsideIn?.(body.space)
+        const listed = folder ? [...await folder.list(), ...Object.values(folder.local()).flat()] : []
+        const found = listed.find((s) => s.name === name)
+        const server = found ? asOutsideOn(found) : null
+        if (!server?.url && !server?.stdio) {
+          json(res, 422, { error: { code: 'SERVER_UNKNOWN', message: `Claude Code reports no address for ${name} in this space's Claude folder; check it with \`claude mcp list\` there.` } })
+          return true
+        }
+        await service.setOutside(body.space, server, true)
+      } else {
+        await service.setOutside(body.space, { name, kind: kindOf(name) }, false)
+      }
     } else if (method !== 'GET') return false
     const state = await ctx.store.spaces()
     const signIns = (await deps.outside?.signIns?.()) ?? {}
