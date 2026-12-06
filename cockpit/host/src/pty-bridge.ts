@@ -12,7 +12,7 @@ import { ensurePtyHelperExecutable } from './pty-helper.js'
 import { platform } from './infrastructure/platform/index.js'
 import type { Platform } from './domain/platform.js'
 import type { ProviderRegistry } from './infrastructure/providers/registry.js'
-import type { AgentProvider, SessionRef, TurnState } from './domain/agent-provider.js'
+import { confineEnv, type AgentProvider, type SessionRef, type TurnState } from './domain/agent-provider.js'
 import { ledgerShowsWork, type SessionLedger } from './session-ledger.js'
 import { brainIdFromProjectId } from './project-registry.js'
 import { sessionAddress } from './session-address.js'
@@ -541,7 +541,8 @@ export class PtyBridge {
       cols,
       rows,
       cwd,
-      env: {
+      // Only the names the launch allows, when it names them (LaunchSpec.envOnly: Qwen Code).
+      env: confineEnv({
         ...baseAgentEnv(),
         TERM: 'xterm-256color',
         COLORTERM: 'truecolor',
@@ -555,7 +556,7 @@ export class PtyBridge {
         ...(this.ctx.sessionLimits && this.ctx.memory?.unavailable === null ? heapCapEnv(this.ctx.sessionLimits(), { ...baseAgentEnv(), ...launch.env, ...this.ctx.sessionEnv, ...tempEnv }.NODE_OPTIONS) : {}),
         COCKPIT_SESSION_ID: sessionId,
         ...(brainId ? { EML_PROJECT_SCOPE: `project.${brainId}` } : {}),
-      },
+      }, launch),
     })
     const { memory, sessionLimits } = this.ctx
     if (memory && sessionLimits) memory.place(sessionId, proc.pid, sessionLimits())

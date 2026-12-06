@@ -76,7 +76,7 @@ describe('the logins API', () => {
     await config.writeCockpitConfig({ token: 'token-main', spaces: [{ token: 'token-shop' }, { token: 'token-agent' }] })
     spaces = new BrainSpaces(fakeSpace('main', { main: true }) as never)
     spaces.add(fakeSpace('shop') as never)
-    spaces.add(fakeSpace('agent', { runtime: { configDirs: { claude: '/agent' }, problem: () => null } }) as never)
+    spaces.add(fakeSpace('agent', { runtime: { configDirs: { claude: '/agent', codex: '/agent-codex' }, problem: () => null } }) as never)
     const providers = [provider('claude'), provider('codex')]
     const registry = { all: () => providers, get: (id: string) => providers.find((p) => p.id === id), default: () => providers[0], forSession: () => providers[0] }
     const logins = createLogins({ repository: (await import('../src/login-book.js')).configLoginRepository, folders: (await import('../src/infrastructure/login-folders.js')).diskLoginFolders, spaces: brainSpaceLogins(() => spaces), providers: () => providers as never })
@@ -205,6 +205,24 @@ describe('the logins API', () => {
     expect(await offered('shop')).toEqual(['codex'])
     // An agent's own runtime keeps its sign-ins apart from the logins.
     expect(await offered('agent')).toEqual(['claude', 'codex'])
+  })
+
+  it('offers an agent with a runtime of its own only the CLIs its record has a folder for, and says why not the others', async () => {
+    const runtime = spaces.get('agent')!.runtime as unknown as { configDirs: Record<string, string>; problem: (cli: string) => string | null }
+    const kept = { configDirs: runtime.configDirs, problem: runtime.problem }
+    const why = 'Agent "agent-1": it has no config folder for codex. The session did not start; it never falls back to the shared config.'
+    runtime.configDirs = { claude: '/agent' }
+    runtime.problem = (cli) => (cli === 'codex' ? why : null)
+    try {
+      const offered = ((await call('GET', '/api/providers/models', undefined, 'agent')).body?.providers as Array<{ id: string }>).map((p) => p.id)
+      expect(offered).toEqual(['claude'])
+      started.length = 0
+      expect(await call('POST', '/api/sessions/start', { prompt: 'go', projectId: 'p1', provider: 'codex', spaceId: 'agent' }))
+        .toEqual({ status: 409, body: { error: { code: 'NOT_OFFERED', message: why } } })
+      expect(started).toEqual([])
+    } finally {
+      Object.assign(runtime, kept)
+    }
   })
 
   const start = (body: Record<string, unknown>) => call('POST', '/api/sessions/start', { prompt: 'go', projectId: 'p1', ...body })

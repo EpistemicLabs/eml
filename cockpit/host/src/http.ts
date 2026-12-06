@@ -27,7 +27,7 @@ import type { LineRoom, LineRow } from './domain/waiting-line.js'
 import { CONFIG_DIR, FRONTEND_DIST, HOST_ROOT, COCKPIT_FOLDERS_DIR } from './paths.js'
 import type { PtyBridge } from './pty-bridge.js'
 import { SAFE_MODEL, type ChatBridge } from './chat-bridge.js'
-import { spaceView, openBrainSpace, spaceLoginOf, type BrainSpace, type BrainSpaces, sessionSpaceOf } from './brain-space.js'
+import { spaceView, openBrainSpace, ownRuntimeOf, spaceLoginOf, type BrainSpace, type BrainSpaces, sessionSpaceOf } from './brain-space.js'
 import { isSpaceColor } from './domain/space-color.js'
 import { homeHuman, provisionSpace, type AgentNames, type Human } from './provision.js'
 import { cancelInvite, confirmInvite, createInvite, createTeamSpace, joinTeamSpace, brainOfInviteLink, nameOfInviteLink, removeLocalSpace, removeTeamSpace, spacesBehindRelay, teamSnapshot } from './team-space.js'
@@ -273,9 +273,18 @@ async function loginTarget(deps: HostDeps, url: URL, space: BrainSpace): Promise
   return login ? { login } : null
 }
 
-/** Whether an agent is offered, and may start, in a space (domain/login.ts offeredOn): signed in on its login, or its own runtime. */
-async function offeredIn(space: BrainSpace, provider: AgentProvider): Promise<boolean> {
-  return offeredOn(sessionSpaceOf(space), await provider.auth.signedIn(space.login).catch(() => false))
+/**
+ * Why an agent is not offered, and may not start, in a space; null when it is (domain/login.ts offeredOn): signed in
+ * on the space's login, or, for an agent with a runtime of its own, a folder of its own for that CLI, without which
+ * its runtime's problem says why.
+ */
+async function notOfferedIn(space: BrainSpace, provider: AgentProvider): Promise<{ code: string; message: string } | null> {
+  const own = ownRuntimeOf(space)
+  if (own && !own.configDirs[provider.id]) {
+    return { code: 'NOT_OFFERED', message: own.problem(provider.id) ?? `This agent has no ${provider.label} folder of its own.` }
+  }
+  if (offeredOn(sessionSpaceOf(space), await provider.auth.signedIn(space.login).catch(() => false))) return null
+  return { code: 'NOT_SIGNED_IN', message: `${provider.label} is not signed in on ${space.login.label}. Sign in under Settings › Models › Logins.` }
 }
 
 const NO_SUCH_LOGIN = { error: { code: 'NO_SUCH_LOGIN', message: 'There is no such login.' } }
@@ -365,9 +374,10 @@ async function handleSessionActions(req: http.IncomingMessage, res: http.ServerR
       json(res, 409, { error: { code: 'LOGIN_GONE', message: space.loginProblem } })
       return true
     }
-    // Never on another login's sign-in (domain/login.ts offeredOn).
-    if (!(await offeredIn(space, agent))) {
-      json(res, 409, { error: { code: 'NOT_SIGNED_IN', message: `${agent.label} is not signed in on ${space.login.label}. Sign in under Settings › Models › Logins.` } })
+    // Never on another login's sign-in, nor with a CLI its agent's own runtime has no folder for (notOfferedIn).
+    const notOffered = await notOfferedIn(space, agent)
+    if (notOffered) {
+      json(res, 409, { error: notOffered })
       return true
     }
     const model = typeof body.model === 'string' && SAFE_MODEL.test(body.model) ? body.model : null
@@ -1295,8 +1305,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     // The launchers' agent picker: the models each chat-capable agent offers a new chat (application/chat-models.ts).
     // Only the agents offered in the space (domain/login.ts offeredOn).
     if (resource === 'providers' && id === 'models' && !parts[3] && method === 'GET') {
-      const isOffered = await Promise.all(deps.providers.all().map((p) => offeredIn(space, p)))
-      const offered = deps.providers.all().filter((_, i) => isOffered[i])
+      const refusals = await Promise.all(deps.providers.all().map((p) => notOfferedIn(space, p)))
+      const offered = deps.providers.all().filter((_, i) => refusals[i] === null)
       json(res, 200, { providers: await chatModels({ providers: offered, reported: (provider) => deps.reportedModels?.read(provider) ?? [] }) })
       return true
     }

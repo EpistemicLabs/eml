@@ -32,18 +32,21 @@ afterEach(() => { for (const b of bridges.splice(0)) b.dispose() })
 afterAll(() => rmSync(home, { recursive: true, force: true }))
 
 const VARS = ['TMPDIR', 'TMP', 'TEMP', 'CLAUDE_CODE_TMPDIR', 'NODE_OPTIONS']
-// The agent's process as the terminal starts it: prints the variables it got, one a line.
-const PRINT_ENV = `for (const k of ${JSON.stringify(VARS)}) console.log(k + '=[' + (process.env[k] ?? '-') + ']'); setTimeout(() => {}, 10000)`
+// The agent's process as the terminal starts it: prints the variables it got, one a line, and the names of all of them.
+const PRINT_ENV = `for (const k of ${JSON.stringify(VARS)}) console.log(k + '=[' + (process.env[k] ?? '-') + ']'); console.log('NAMES=[' + Object.keys(process.env).join(',') + ']'); setTimeout(() => {}, 10000)`
 
-/** A new terminal session whose agent is node printing its temp variables; `launchEnv` is what its provider's launch sets. */
-const start = (opts: { launchEnv: Record<string, string>; sessionTemp?: SpawnContext['sessionTemp'] }) => {
+/**
+ * A new terminal session whose agent is node printing its temp variables; `launchEnv` is what its provider's launch
+ * sets, `envOnly` the names it allows, `sessionEnv` what the host adds to every session.
+ */
+const start = (opts: { launchEnv: Record<string, string>; sessionTemp?: SpawnContext['sessionTemp']; envOnly?: readonly string[]; sessionEnv?: Record<string, string> }) => {
   const login = { id: 'home', label: 'My login', configDirs: { claude: '/h/claude', codex: '/h/codex', qwen: '/h/qwen' } }
   const provider = {
     id: 'claude', label: 'Claude Code',
     runtime: { problem: () => null, problemHint: '' },
     canResume: () => false,
     trustProject: () => {},
-    launch: () => ({ bin: process.execPath, args: ['-e', PRINT_ENV], env: opts.launchEnv }),
+    launch: () => ({ bin: process.execPath, args: ['-e', PRINT_ENV], env: opts.launchEnv, ...(opts.envOnly ? { envOnly: opts.envOnly } : {}) }),
   }
   const space = withRuntime({
     id: 'main', ledgerKey: null, login, loginProblem: null,
@@ -65,7 +68,7 @@ const start = (opts: { launchEnv: Record<string, string>; sessionTemp?: SpawnCon
     ledger,
     providers: { get: () => provider, forSession: () => provider, default: () => provider },
     spaces: { get: () => space, main: space, resolve: () => space, movedAway: () => null },
-    sessionEnv: { COCKPIT_URL: 'http://host' },
+    sessionEnv: opts.sessionEnv ?? { COCKPIT_URL: 'http://host' },
     ...(opts.sessionTemp ? { sessionTemp: opts.sessionTemp } : {}),
   }
   const bridge = new PtyBridge(ctx as unknown as SpawnContext)
@@ -96,5 +99,31 @@ describe('the PTY bridge and a session\'s own temp folder', () => {
     await until(() => printed(ws, 'NODE_OPTIONS') !== null)
     expect(printed(ws, 'TMPDIR')).toBe('/runtime/tmp')
     expect(printed(ws, 'CLAUDE_CODE_TMPDIR')).toBe('/runtime/tmp')
+  })
+})
+
+describe('the PTY bridge and a launch that names the environment it allows', () => {
+  it('starts Qwen Code with only the names its launch allows: nothing of the host, nothing else the session gets', async () => {
+    const { QWEN_ENV } = await import('../src/infrastructure/providers/qwen/env.js')
+    process.env.RANDOM_PARENT_VAR = 'parent'
+    process.env.OPENAI_API_KEY_FAKE = 'parent-key'
+    try {
+      const ws = start({
+        launchEnv: { QWEN_HOME: '/agents/nova/qwen-config', OPENAI_API_KEY: 'endpoint-key', OPENAI_API_KEY_FAKE: 'launch-key', TMPDIR: '/agents/nova/tmp' },
+        sessionEnv: { COCKPIT_URL: 'http://host', COCKPIT_SPAWN_TOKEN: 'spawn-token', RANDOM_PARENT_VAR: 'session' },
+        envOnly: QWEN_ENV,
+      })
+      await until(() => printed(ws, 'NAMES') !== null)
+      const names = (printed(ws, 'NAMES') ?? '').split(',')
+      // PWD is the terminal's own: node-pty sets it to the session's folder.
+      for (const name of names.filter((n) => n !== 'PWD')) expect(QWEN_ENV).toContain(name)
+      expect(names).toEqual(expect.arrayContaining(['QWEN_HOME', 'OPENAI_API_KEY', 'COCKPIT_URL', 'COCKPIT_SPAWN_TOKEN', 'COCKPIT_SESSION_ID', 'PATH', 'TMPDIR']))
+      expect(names).not.toContain('RANDOM_PARENT_VAR')
+      expect(names).not.toContain('OPENAI_API_KEY_FAKE')
+      expect(printed(ws, 'TMPDIR')).toBe('/agents/nova/tmp')
+    } finally {
+      delete process.env.RANDOM_PARENT_VAR
+      delete process.env.OPENAI_API_KEY_FAKE
+    }
   })
 })

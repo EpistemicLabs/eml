@@ -12,8 +12,9 @@ import { agentMcpFile, readAgentRuntime } from './infrastructure/agent-records.j
  *           names, looked at before every launch. Its sessions run in its folders, strict on MCP, whatever login
  *           the space names.
  *   'home'  an agent without a record of its own (every agent until the migration gives it one): the space's
- *           login folders, with the login's problem. Its sessions run exactly as a space without a runtime always
- *           did, so it is never handed to a provider as a runtime (brain-space.ts sessionSpaceOf).
+ *           login folders, with the login's problem. Its sessions run as a space without a runtime always did, so it
+ *           is never handed to a provider as a runtime (brain-space.ts sessionSpaceOf); only its temp folder is the
+ *           agent's (infrastructure/agent-folders.ts agentTempDir).
  *
  * The record and its files on disk are infrastructure/agent-records.ts and infrastructure/agent-folders.ts.
  */
@@ -40,8 +41,10 @@ const stop = (agentId: string, why: string) => `Agent "${agentId}": ${why}. The 
  * stays missing and the space's sessions say so. `bootProblem` is what the boot
  * found (a broken record, a skill or definition missing); the folder and the MCP
  * files are looked at again before every launch, since they can go at any time.
+ * `generated` names the file the cockpit writes into a CLI's folder with the MCP servers its sessions get
+ * (Claude Code: the space's mcp.json; Codex: config.toml; Qwen Code: settings.json).
  */
-export function openSpaceRuntime(agentId: string, mcpConfig: (configDir: string) => string): OwnSpaceRuntime {
+export function openSpaceRuntime(agentId: string, generated: (provider: ProviderId, configDir: string) => string): OwnSpaceRuntime {
   let record: AgentRecord | null = null
   let bootProblem: string | null = null
   try {
@@ -64,7 +67,8 @@ export function openSpaceRuntime(agentId: string, mcpConfig: (configDir: string)
       if (!isPresent(configDir)) return stop(agentId, `its config folder ${configDir} is missing`)
       // Only a v1 record keeps MCP definitions of its own; a v2 record's tools are the space's plugins.
       if (record?.version === 1 && !isPresent(agentMcpFile(agentId))) return stop(agentId, `its MCP file ${agentMcpFile(agentId)} is missing`)
-      if (!isPresent(mcpConfig(configDir))) return stop(agentId, `its generated MCP file ${mcpConfig(configDir)} is missing; restart the cockpit to write it`)
+      const file = generated(provider, configDir)
+      if (!isPresent(file)) return stop(agentId, `its generated MCP file ${file} is missing; restart the cockpit to write it`)
       return null
     },
   }

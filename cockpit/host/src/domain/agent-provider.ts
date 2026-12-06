@@ -62,6 +62,11 @@ export interface SessionSpace {
   login: SessionLogin
   /** The bound agent's runtime (agent-runtime.ts); absent = the folders of its login. */
   runtime?: SessionAgentRuntime | null
+  /**
+   * The bound agent's temp folder, for a provider that points its sessions at it: its own runtime's, else the one
+   * under the home's folder of the agent (brain-space.ts sessionSpaceOf); absent for a space without an agent.
+   */
+  tempDir?: string
   files: {
     /** The brain MCP server for this space, as Claude Code's --mcp-config takes it. */
     mcpConfig: string
@@ -122,6 +127,18 @@ export interface LaunchSpec {
   chrome?: boolean
   /** The session's limits from its tool profile, for a runtime that doesn't use `args`. */
   limits?: { mcpConfig: string | null; deniedTools: string[] }
+  /**
+   * The only variables the session's process may get, for a CLI that hands its whole environment on (Qwen Code to its
+   * stdio MCP servers): whatever else the host adds is left out (confineEnv). Absent: all of it.
+   */
+  envOnly?: readonly string[]
+}
+
+/** The environment a session's process starts with: `env` as the host built it, narrowed to the launch's envOnly. */
+export function confineEnv(env: Record<string, string>, launch: Pick<LaunchSpec, 'envOnly'>): Record<string, string> {
+  const only = launch.envOnly
+  if (!only) return env
+  return Object.fromEntries(Object.entries(env).filter(([name]) => only.includes(name)))
 }
 
 export interface SessionRef {
@@ -334,6 +351,13 @@ export interface AgentProvider {
   prepare(ctx: IsolationContext, folderSets: FolderSet[]): void
   /** The same for a folder set added after the boot (a new login), into its folder; after prepare. */
   prepareFolderSet(folderSet: FolderSet): void
+  /**
+   * The same into an agent's own runtime: its folder for this provider, when its record names one and it is there
+   * (a missing folder stays missing; the runtime's problem says so), with the plugin servers of that agent's spaces
+   * only. After prepare, for each space's runtime as it opens. Absent: the provider writes a runtime's files per space
+   * itself (Claude Code, brain-space.ts writeRuntimeFiles).
+   */
+  prepareRuntime?(runtime: SessionAgentRuntime): void
   /** Let sessions open this folder without the provider's trust prompt. Idempotent. */
   trustProject(projectPath: string, space?: SessionSpace): void
   /**

@@ -83,7 +83,8 @@ describe('plugin servers for Qwen Code', () => {
     })
     expect(servers).toEqual({
       mixpanel: { httpUrl: relay.url, headers: relay.headers },
-      health: { command: 'health-mcp', args: ['--x'] },
+      // The session's variables blanked: Qwen Code hands its own environment to a stdio server (qwen/env.ts).
+      health: { command: 'health-mcp', args: ['--x'], env: expect.objectContaining({ COCKPIT_MCP_TOKEN: '', COCKPIT_SPAWN_TOKEN: '', OPENAI_API_KEY: '' }) },
       cockpit_2: { url: 'https://example.com/sse' },
       mixpanel_2: { httpUrl: 'http://127.0.0.1:4317/mcp-relay/mp2', headers: relay.headers },
     })

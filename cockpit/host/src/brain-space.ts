@@ -6,6 +6,9 @@ import { NotesWatcher } from './notes-api.js'
 import { ProjectRegistry, MAIN_REGISTRY_FILE } from './project-registry.js'
 import { removeSpaceFiles, runtimeMcpConfigPath, writeRuntimeFiles, writeSpaceFiles, type SpaceFiles } from './infrastructure/providers/claude/isolation.js'
 import { homeSpaceRuntime, openSpaceRuntime, type OwnSpaceRuntime, type SpaceRuntime } from './agent-runtime.js'
+import { agentTempDir } from './infrastructure/agent-folders.js'
+import { codexConfigFile } from './infrastructure/providers/codex/index.js'
+import { qwenSettingsFile } from './infrastructure/providers/qwen/index.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
 import type { ProviderId, SessionSpace } from './domain/agent-provider.js'
 import { HOME_LOGIN_ID, resolveSpaceLogin, resumeProblem, type SessionLogin } from './domain/login.js'
@@ -92,10 +95,23 @@ export function ownRuntimeOf(space: Pick<BrainSpace, 'runtime'>): OwnSpaceRuntim
 /**
  * The space as a session gets it. Both ways of running a session start from this, so a runtime cannot be left behind
  * on one. Only an agent's own runtime goes with it: a space on its login's runtime runs on the login, as always.
+ * Its agent's temp folder goes with either: an own runtime's, else the one under the home's folder of the agent.
  */
 export function sessionSpaceOf(space: BrainSpace): SessionSpace {
   const own = ownRuntimeOf(space)
-  return { id: space.id, mcpToken: space.mcpToken, login: space.login, files: space.files, ...(own ? { runtime: own } : {}) }
+  const tempDir = own ? own.tempDir : space.agent ? agentTempDir(space.agent) : null
+  return { id: space.id, mcpToken: space.mcpToken, login: space.login, files: space.files, ...(own ? { runtime: own } : {}), ...(tempDir ? { tempDir } : {}) }
+}
+
+/** The file the cockpit writes into a CLI's folder of an agent's own runtime with the MCP servers its sessions get. */
+function generatedFile(spaceId: string) {
+  return (provider: ProviderId, configDir: string): string => {
+    switch (provider) {
+      case 'claude': return runtimeMcpConfigPath(configDir, spaceId)
+      case 'codex': return codexConfigFile(configDir)
+      case 'qwen': return qwenSettingsFile(configDir)
+    }
+  }
 }
 
 /**
@@ -185,7 +201,7 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
   const mcpToken = randomBytes(32).toString('hex')
   const host = { mcpUrl: opts.mcpUrl, hooksUrl: opts.hooksUrl, mcpToken }
   const own = opts.agent && opts.ownRuntime
-    ? openSpaceRuntime(opts.agent, (configDir) => runtimeMcpConfigPath(configDir, opts.id))
+    ? openSpaceRuntime(opts.agent, generatedFile(opts.id))
     : null
   const write = (plugins: SpacePluginFiles | undefined): SpaceFiles => {
     if (own) {
