@@ -90,7 +90,7 @@ class FakeSocket extends EventEmitter {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve))
 
-function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered'] } = {}) {
+function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; launchEnv?: Record<string, string> } = {}) {
   const runtimes: FakeRuntime[] = []
   const factory: SessionRuntimeFactory = {
     workerMode: 'auto',
@@ -111,7 +111,7 @@ function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRunti
     runtime: { problem: () => null, problemHint: '' },
     canResume: () => opts.transcript === true,
     trustProject: () => {},
-    launch: () => ({ bin: 'x', args: [], env: { PROVIDER_VAR: '1', CLAUDE_CODE_OAUTH_TOKEN: 'fake-setup-token' } }),
+    launch: () => ({ bin: 'x', args: [], env: { PROVIDER_VAR: '1', CLAUDE_CODE_OAUTH_TOKEN: 'fake-setup-token', ...opts.launchEnv } }),
   }
   const space = {
     id: 'main', url: 'u', token: 't', ledgerKey: null, agent: opts.agent ?? null,
@@ -172,6 +172,7 @@ function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRunti
     stepsRead: opts.stepsRead ?? { add: () => {}, insert: (_id, events) => events },
     presence: opts.presence,
     answered: opts.answered,
+    sessionTemp: opts.sessionTemp,
     onSessionEvent: opts.onSessionEvent,
     readThread: async (id: string) => ({ text: `Answers of ${id}.`, isError: false }),
     // A fixed moment, so the times in these calls stay ahead of it.
@@ -1907,6 +1908,26 @@ describe('ChatBridge', () => {
     // Token mode (Settings › Models): the launch carries it, and the CLI under the SDK signs in with it.
     expect(start.env.CLAUDE_CODE_OAUTH_TOKEN).toBe('fake-setup-token')
     expect(ledgerEntries.get('s1')?.runtime).toBe('sdk')
+  })
+
+  it('points a session\'s temp variables at its own folder, over what the launch and the host set', async () => {
+    const asked: string[] = []
+    const own = { TMPDIR: '/own/s1', TMP: '/own/s1', TEMP: '/own/s1', CLAUDE_CODE_TMPDIR: '/own/s1' }
+    const { bridge, runtimes } = setup({
+      launchEnv: { TMPDIR: '/runtime/tmp', CLAUDE_CODE_TMPDIR: '/runtime/tmp' },
+      sessionTemp: { envFor: (id) => { asked.push(id); return own } },
+    })
+    connect(bridge)
+    await flush()
+    expect(runtimes[0].start.env).toMatchObject({ ...own, PROVIDER_VAR: '1', COCKPIT_SESSION_ID: 's1' })
+    expect(asked).toEqual(['s1'])
+  })
+
+  it('without its own folder a session keeps the temp its launch and the host give it', async () => {
+    const { bridge, runtimes } = setup({ launchEnv: { TMPDIR: '/runtime/tmp', CLAUDE_CODE_TMPDIR: '/runtime/tmp' }, sessionTemp: { envFor: () => ({}) } })
+    connect(bridge)
+    await flush()
+    expect(runtimes[0].start.env).toMatchObject({ TMPDIR: '/runtime/tmp', CLAUDE_CODE_TMPDIR: '/runtime/tmp' })
   })
 
   it('leaves the host\'s own environment out', async () => {

@@ -7,6 +7,7 @@ import type {
 import { COMMAND } from './domain/session-runtime.js'
 import type { FeedbackDraft, FeedbackOutcome } from './domain/session-tools.js'
 import type { SessionHandoff } from './application/session-handoff.js'
+import type { SessionTemp } from './application/session-temp.js'
 import type { ProviderRegistry } from './infrastructure/providers/registry.js'
 import { launchProblem, resumeRefusal, sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
 import type { ProjectEntry } from './project-registry.js'
@@ -238,6 +239,8 @@ export interface ChatContext {
   providers: ProviderRegistry
   spaces: BrainSpaces
   sessionEnv: Record<string, string>
+  /** A session's own temp folder, as its process starts (application/session-temp.ts); absent: the system temp. */
+  sessionTemp?: SessionTemp
   events: EventStore
   /** Which messages the cockpit wrote: theirs show as system lines, also when the chat is read back. */
   cockpitMessages: CockpitMessageStore
@@ -1062,6 +1065,8 @@ export class ChatBridge {
       ...baseAgentEnv(),
       ...launch.env,
       ...this.ctx.sessionEnv,
+      // Its own temp folder wins over the system's and over a runtime's (application/session-temp.ts).
+      ...this.ctx.sessionTemp?.envFor(sessionId),
     }
     const env = {
       ...merged,
