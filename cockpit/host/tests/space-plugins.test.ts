@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readManifest, type PluginManifest } from '../src/domain/plugin-manifest.js'
-import { carryOutsideOn, connectionHealth, outsidePendingOff, dueForRenewal, emptySpacePlugins, mcpServersFor, needsCockpitSignIn, outsideOnFor, setOutsideServer, setPlugin, SECRET_MAX_AGE_MS, spacePluginsSchema, type Connection, type OutsideOn } from '../src/domain/space-plugins.js'
+import { carryOutsideOn, connectionHealth, localServersOf, outsidePendingOff, dueForRenewal, emptySpacePlugins, mcpServersFor, needsCockpitSignIn, outsideOnFor, setOutsideServer, setPlugin, SECRET_MAX_AGE_MS, spacePluginsSchema, type Connection, type OutsideOn } from '../src/domain/space-plugins.js'
 import { PluginRegistry } from '../src/infrastructure/plugins/plugin-registry.js'
 import { PluginStore } from '../src/infrastructure/plugins/plugin-store.js'
 import { importMcpServers, splitDefinition } from '../src/infrastructure/plugins/mcp-import.js'
-import { asOutsideOn, OutsideServers, outsideServersPerSpace, parseMcpList, readOutsideSignIns } from '../src/infrastructure/plugins/outside-servers.js'
+import { asOutsideOn, isCockpitOwn, OutsideServers, outsideServersPerSpace, parseMcpList, readLocalServers, readOutsideSignIns } from '../src/infrastructure/plugins/outside-servers.js'
 import { codexPluginArgs, codexPluginTables } from '../src/infrastructure/providers/codex/plugin-servers.js'
 import { qwenPluginEntries } from '../src/infrastructure/providers/qwen/plugin-servers.js'
 import { SpacePluginService } from '../src/application/space-plugins.js'
@@ -128,6 +128,21 @@ describe('carryOutsideOn', () => {
     expect(outsideOnFor('a', carried)).toEqual([drive, slack])
     // Once carried, a switch changes the on list only.
     expect(setOutsideServer(carried, 'a', slack, false).spaces.a.off).toEqual(carried.spaces.a.off)
+  })
+})
+
+describe('localServersOf', () => {
+  const db = { name: 'db', kind: 'claude-server' as const, stdio: true as const }
+  const docs = { name: 'docs', kind: 'claude-server' as const, url: 'https://docs.example/mcp' }
+
+  it('gives a project\'s servers to the spaces on the folder that work there, else to every space on the folder', () => {
+    const local = { '/work/app': [db], '/work/unknown': [docs] }
+    const projects = { a: ['/work/app'], b: ['/work/other'], c: ['/work/app'] }
+    const onFolder = ['a', 'b']
+    expect(localServersOf('a', local, projects, onFolder)).toEqual([db, docs])
+    expect(localServersOf('b', local, projects, onFolder)).toEqual([docs])
+    // A space on another folder works there too, but this folder's servers are not its.
+    expect(localServersOf('c', local, projects, onFolder)).toEqual([])
   })
 })
 
@@ -406,7 +421,11 @@ describe('SpacePluginService carries the outside servers on today over, once per
 describe('outside servers and Codex', () => {
   it('reads the connector and Claude Code plugin names from claude mcp list', () => {
     const out = 'Checking MCP server health…\n\nclaude.ai Slack: https://mcp.slack.example/mcp - ✔ Connected\nplugin:stripe:stripe: https://mcp.stripe.example (HTTP) - ! Needs authentication\nlocal: npx x - ✔ Connected\n'
-    expect(parseMcpList(out)).toEqual([{ name: 'claude.ai Slack', kind: 'connector', url: 'https://mcp.slack.example/mcp' }, { name: 'plugin:stripe:stripe', kind: 'claude-plugin', url: 'https://mcp.stripe.example' }])
+    expect(parseMcpList(out)).toEqual([
+      { name: 'claude.ai Slack', kind: 'connector', url: 'https://mcp.slack.example/mcp' },
+      { name: 'plugin:stripe:stripe', kind: 'claude-plugin', url: 'https://mcp.stripe.example' },
+      { name: 'local', kind: 'claude-server', command: 'npx x' },
+    ])
   })
 
   it('reads each server\'s address or command from the lines Claude Code 2.1 prints', () => {
@@ -429,7 +448,38 @@ describe('outside servers and Codex', () => {
       { name: 'plugin:stripe:stripe', kind: 'claude-plugin', url: 'https://mcp.stripe.com' },
       { name: 'plugin:fmt:fmt', kind: 'claude-plugin', command: 'node /opt/fmt - x/server.js --port 1' },
       { name: 'plugin:dead:dead', kind: 'claude-plugin', command: 'npx dead-mcp' },
+      { name: 'mystdio', kind: 'claude-server', command: 'node -e 1' },
+      { name: 'myhttp', kind: 'claude-server', url: 'https://example.invalid/mcp' },
     ])
+  })
+
+  it('reads the servers a folder\'s .claude.json keeps per project (claude mcp add, local scope)', () => {
+    const configDir = mkdtempSync(join(tmpdir(), 'cockpit-outside-local-'))
+    try {
+      expect(readLocalServers(configDir)).toEqual({})
+      writeFileSync(join(configDir, '.claude.json'), JSON.stringify({
+        mcpServers: { user: { command: 'user-mcp' } },
+        projects: {
+          '/work/app': { mcpServers: { db: { command: 'db-mcp', env: { KEY: 'placeholder' } }, docs: { type: 'http', url: 'https://docs.example/mcp' } } },
+          '/work/empty': { allowedTools: [] },
+          '/work/odd': { mcpServers: { broken: { type: 'stdio' } } },
+        },
+      }))
+      expect(readLocalServers(configDir)).toEqual({
+        '/work/app': [{ name: 'db', kind: 'claude-server', command: 'db-mcp' }, { name: 'docs', kind: 'claude-server', url: 'https://docs.example/mcp' }],
+      })
+    } finally {
+      rmSync(configDir, { recursive: true, force: true })
+    }
+  })
+
+  it('knows the cockpit\'s own servers apart: the brain, its session tools and its relay', () => {
+    const origin = 'http://127.0.0.1:4317'
+    expect(isCockpitOwn({ name: 'eml_brain', kind: 'claude-server', url: 'http://127.0.0.1:9999/mcp' }, origin)).toBe(true)
+    expect(isCockpitOwn({ name: 'cockpit', kind: 'claude-server', command: 'x' }, origin)).toBe(true)
+    expect(isCockpitOwn({ name: 'whatsapp', kind: 'claude-server', url: 'http://127.0.0.1:4317/mcp-relay/plugin/whatsapp' }, origin)).toBe(true)
+    expect(isCockpitOwn({ name: 'claude.ai Slack', kind: 'connector', url: 'https://mcp.slack.com/mcp' }, origin)).toBe(false)
+    expect(isCockpitOwn({ name: 'other', kind: 'claude-server', url: 'http://127.0.0.1:5000/mcp' }, origin)).toBe(false)
   })
 
   it('switches an outside server on with its address, a stdio one by its name', () => {

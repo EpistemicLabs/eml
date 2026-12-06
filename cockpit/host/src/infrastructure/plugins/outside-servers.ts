@@ -1,15 +1,17 @@
 import { execFile } from 'node:child_process'
+import * as fsSync from 'node:fs'
 import { promises as fs } from 'node:fs'
 import * as path from 'node:path'
 import type { SessionSpace } from '../../domain/agent-provider.js'
 import { folderFor } from '../../domain/folder-set.js'
 import type { OutsideOn } from '../../domain/space-plugins.js'
+import { COCKPIT_MCP_SERVER } from '../providers/shared.js'
 
-/** A server that loads in the cockpit's Claude config without being a cockpit plugin. */
+/** A server that loads in a Claude config folder without being a cockpit plugin. */
 export interface OutsideServer {
-  /** As Claude Code names it, the name a space switches it on by ("claude.ai Slack", "plugin:x:y"). */
+  /** As Claude Code names it, the name a space switches it on by ("claude.ai Slack", "plugin:x:y", "github"). */
   name: string
-  kind: 'connector' | 'claude-plugin'
+  kind: OutsideOn['kind']
   /** An http or sse server's address: what a space's allowlist names it by. */
   url?: string
   /** A stdio server's command line, as Claude Code prints it. */
@@ -18,21 +20,59 @@ export interface OutsideServer {
 
 /**
  * One line of `claude mcp list`: `<name>: <address or command>[ (HTTP|SSE)] - <status>`, the status starting with
- * its mark (✓ ✔ ✘ ✗ ! ⚠). Only claude.ai connectors and Claude Code plugins' servers count.
+ * its mark (✓ ✔ ✘ ✗ ! ⚠). A Claude Code plugin's server has colons in its name; no other has.
  */
-const LINE = /^(claude\.ai [^:]+|plugin:[^:\s]+:[^:\s]+): (.+?)(?: \((?:HTTP|SSE)\))? - [✓✔✘✗!⚠]/u
+const LINE = /^(plugin:[^:\s]+:[^:\s]+|[^:]+): (.+?)(?: \((?:HTTP|SSE)\))? - [✓✔✘✗!⚠]/u
 
-/** The lines of `claude mcp list` naming a claude.ai connector or a Claude Code plugin's server, with its address or command. */
+const kindOf = (name: string): OutsideServer['kind'] => (name.startsWith('plugin:') ? 'claude-plugin' : name.startsWith('claude.ai ') ? 'connector' : 'claude-server')
+
+/** The servers `claude mcp list` names, each with its address or command: connectors, plugins' servers, `claude mcp add` ones. */
 export function parseMcpList(output: string): OutsideServer[] {
   const servers = output.split('\n').flatMap((line): OutsideServer[] => {
     const match = LINE.exec(line.trim())
     if (!match) return []
     const name = match[1].trim()
     const target = match[2].trim()
-    const kind = name.startsWith('plugin:') ? 'claude-plugin' : 'connector'
+    const kind = kindOf(name)
     return [/^https?:\/\//.test(target) ? { name, kind, url: target } : { name, kind, command: target }]
   })
   return [...new Map(servers.map((server) => [server.name, server])).values()]
+}
+
+/**
+ * The servers a Claude folder's .claude.json keeps per project (`claude mcp add` in local scope), by project path:
+ * an http or sse one with its address, a stdio one with its command only (never its arguments or env, which may
+ * hold a secret). A definition it can't read is left out.
+ */
+export function readLocalServers(configDir: string): Record<string, OutsideServer[]> {
+  let config: unknown
+  try { config = JSON.parse(fsSync.readFileSync(path.join(configDir, '.claude.json'), 'utf8')) } catch { return {} }
+  const projects = asObject(asObject(config)?.projects)
+  if (!projects) return {}
+  return Object.fromEntries(Object.entries(projects).flatMap(([projectPath, project]) => {
+    const servers = Object.entries(asObject(asObject(project)?.mcpServers) ?? {}).flatMap(([name, raw]): OutsideServer[] => {
+      const definition = asObject(raw)
+      if (typeof definition?.url === 'string') return [{ name, kind: 'claude-server', url: definition.url }]
+      if (typeof definition?.command === 'string') return [{ name, kind: 'claude-server', command: definition.command }]
+      return []
+    })
+    return servers.length > 0 ? [[projectPath, servers]] : []
+  }))
+}
+
+const asObject = (value: unknown): Record<string, unknown> | null => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null)
+
+/** The cockpit's own servers' names: each space's mcp.json has them already. */
+const COCKPIT_OWN_NAMES = ['eml_brain', COCKPIT_MCP_SERVER]
+
+/**
+ * Whether a server is the cockpit's own, which no space carries as an outside server: the brain, its session tools,
+ * or anything at the host's address (`hostOrigin`: its brain endpoint, its plugins' relay).
+ */
+export function isCockpitOwn(server: OutsideServer, hostOrigin: string): boolean {
+  if (COCKPIT_OWN_NAMES.includes(server.name)) return true
+  if (!server.url || !URL.canParse(server.url)) return false
+  return new URL(server.url).origin === hostOrigin
 }
 
 /** What a space keeps of an outside server it switches on: its address, or that it is a stdio one. */
@@ -100,6 +140,11 @@ export class OutsideServers {
   /** Claude Code's own sign-in state per server name, read fresh each time (two small files). */
   signIns(): Promise<Record<string, OutsideSignIn>> {
     return readOutsideSignIns(this.options.configDir)
+  }
+
+  /** The servers its .claude.json keeps per project (readLocalServers), read fresh each time. */
+  local(): Record<string, OutsideServer[]> {
+    return readLocalServers(this.options.configDir)
   }
 
   list(): Promise<OutsideServer[]> {

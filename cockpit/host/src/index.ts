@@ -22,7 +22,7 @@ import { PtyBridge } from './pty-bridge.js'
 import { chatCaller, pluginCaller } from './plugin-caller.js'
 import { callerSigner, mcpRelay, onSignInRefused, pluginKeys, pluginRegistry, pluginStates, pluginStore, spacePlugins } from './plugins-api.js'
 import { importBridgeAccounts, ownsBridgeAccounts, writeBridgeAccounts } from './infrastructure/plugins/bridge-accounts.js'
-import { bridgeAccountsFor } from './domain/space-plugins.js'
+import { bridgeAccountsFor, localServersOf } from './domain/space-plugins.js'
 import { readAgentMcpDefinitions, readAgentRuntime } from './infrastructure/agent-records.js'
 import { writeCodexPluginServers } from './infrastructure/providers/codex/index.js'
 import { writeQwenPluginServers } from './infrastructure/providers/qwen/index.js'
@@ -154,7 +154,7 @@ import { DeviceLinks } from './application/device-links.js'
 import { bridgeFiles, renameBridgeJob } from './channel-bridge-api.js'
 import { createClaudeProvider } from './infrastructure/providers/claude/index.js'
 import { CLAUDE_BIN } from './infrastructure/providers/claude/runtime.js'
-import { asOutsideOn, OutsideServers, outsideServersPerSpace } from './infrastructure/plugins/outside-servers.js'
+import { asOutsideOn, isCockpitOwn, OutsideServers, outsideServersPerSpace, type OutsideServer } from './infrastructure/plugins/outside-servers.js'
 import type { Notifier } from './notifications.js'
 import { PushStore } from './push-store.js'
 import { PushNotifier, notifySessions } from './application/push-notifier.js'
@@ -515,15 +515,29 @@ async function main() {
     channelsChanged()
     return true
   })
-  // Once per space, apart from the boot: the claude.ai connectors and Claude Code plugin servers its sessions load
-  // today are switched on there (application/space-plugins.ts carryOutside). `claude mcp list` is asked once per
-  // Claude folder, the folders side by side; a space whose folder gave no answer keeps loading what it loads today
-  // and is carried at a later try.
+  // Once per space, apart from the boot: the servers of Claude Code's own config its sessions load today are
+  // switched on there (application/space-plugins.ts carryOutside): what `claude mcp list` reports for its login's
+  // Claude folder (claude.ai connectors, Claude Code plugins' servers, `claude mcp add` ones in user scope) and the
+  // folder's local-scope servers of the projects it works in (domain/space-plugins.ts localServersOf), never the
+  // cockpit's own. `claude mcp list` is asked once per Claude folder, the folders side by side; a space whose folder
+  // gave no answer keeps loading what it loads today and is carried at a later try.
   const outsideOfFolder = outsideServersPerSpace(CONFIG_DIR, (configDir) => new OutsideServers({ bin: CLAUDE_BIN, configDir }))
+  const hostOrigin = new URL(mcpUrl).origin
   const outsideKnown = async (known: { id: string }) => {
     const space = spaces.get(known.id)
-    const servers = space ? await outsideOfFolder({ login: space.login }).known() : null
-    return servers?.map(asOutsideOn) ?? null
+    if (!space) return null
+    const folder = outsideOfFolder({ login: space.login })
+    const listed = await folder.known()
+    if (!listed) return null
+    const onFolder = spaces.list().filter((other) => other.runtime.kind !== 'own' && outsideOfFolder({ login: other.login }) === folder).map((other) => other.id)
+    const projectsOf = Object.fromEntries(onFolder.map((id) => [id, spaces.get(id)?.registry.list().flatMap((project) => (project.path ? [project.path] : [])) ?? []]))
+    const outside = (servers: OutsideServer[]) => servers.filter((server) => !isCockpitOwn(server, hostOrigin)).map(asOutsideOn)
+    const local = localServersOf(space.id, Object.fromEntries(Object.entries(folder.local()).map(([project, servers]) => [project, outside(servers)])), projectsOf, onFolder)
+    const seen = new Set<string>()
+    return [...outside(listed), ...local].filter((server) => {
+      const key = `${server.name}\n${server.url ?? ''}`
+      return !seen.has(key) && seen.add(key)
+    })
   }
   const carryOutside = (): void => {
     const open = spaces.list().map((space) => ({ id: space.id, agent: space.agent, ownRuntime: space.runtime.kind === 'own' }))

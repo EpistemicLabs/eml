@@ -15,11 +15,14 @@ import { secretsOf, serverNameOf, type ConfigValue, type McpPart, type PluginMan
 
 export const PART_KINDS = ['pane', 'mcp', 'channel'] as const
 
-/** A claude.ai connector or Claude Code plugin server switched on in a space. */
+/**
+ * A server of Claude Code's own config switched on in a space: a claude.ai connector, a Claude Code plugin's server,
+ * or one added with `claude mcp add` (`claude-server`: user scope, or local scope for a project).
+ */
 const outsideOnSchema = z.object({
-  /** As Claude Code names it ("claude.ai Slack", "plugin:stripe:stripe"). */
+  /** As Claude Code names it ("claude.ai Slack", "plugin:stripe:stripe", "github"). */
   name: z.string().min(1),
-  kind: z.enum(['connector', 'claude-plugin']),
+  kind: z.enum(['connector', 'claude-plugin', 'claude-server']),
   /** Its address, which Claude Code matches an http or sse server by; unknown when it was never read. */
   url: z.string().optional(),
   /** A stdio server, matched by its name. */
@@ -234,6 +237,24 @@ export function carryOutsideOn(
   }
   if (!spaces.every(({ id }) => outsideCarried(next, id))) return next
   return { ...next, done: [...next.done.filter((step) => !step.startsWith(`${OUTSIDE_STEP}:`)), OUTSIDE_STEP] }
+}
+
+/**
+ * The servers a Claude folder's .claude.json keeps per project (local scope, `local`: project path → its servers)
+ * that load in one space on that folder: a project's go to the spaces on the folder that work in it (`projectsOf`:
+ * space → its project paths), a project no space there works in to every space on the folder (`onFolder`).
+ */
+export function localServersOf(
+  spaceId: string,
+  local: Record<string, OutsideOn[]>,
+  projectsOf: Record<string, string[]>,
+  onFolder: string[],
+): OutsideOn[] {
+  if (!onFolder.includes(spaceId)) return []
+  return Object.entries(local).flatMap(([projectPath, servers]) => {
+    const working = onFolder.filter((id) => projectsOf[id]?.includes(projectPath))
+    return working.length === 0 || working.includes(spaceId) ? servers : []
+  })
 }
 
 /** A new space: nothing of the outside servers switched on, carried as it is (a server stays off until switched on there). Pure. */
