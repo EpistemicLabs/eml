@@ -1,6 +1,6 @@
 // The folds under an opened task's tree (decision 9b4e0a24, phase 1): alpha's existing parts in six folds, all closed,
 // each header its title, a count where there is one and, right-aligned, a hint of what is inside: Goal & description,
-// Details, Context, Decisions & notes, Slack, Journal (its newest entry's time).
+// Details, Context, Decisions & notes, linked chats (Slack, WhatsApp), Journal (its newest entry's time).
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ChevronRight } from 'lucide-react';
@@ -112,7 +112,7 @@ export function TaskFolds({ task, engram, projectName, now, nextLook, schedule, 
         </Fold>
       )}
       {engram ? <DecisionsFold engram={engram} broughtBack={broughtBack} relationHref={relationHref} /> : broughtBack && <Fold title="Decisions & notes">{broughtBack}</Fold>}
-      <TaskThreads key={`threads-${task.id}`} taskId={task.id} frame={(list, count) => <Fold title="Slack" count={count}>{list}</Fold>} />
+      <TaskThreads key={`threads-${task.id}`} taskId={task.id} frame={(list, count, title) => <Fold title={title} count={count}>{list}</Fold>} />
       {engram && (
         <Fold title="Journal" count={journal.length} hint={newest ? `newest ${when(newest, now)}` : undefined}>
           <TaskJournal key={`journal-${task.id}`} engram={engram} relationHref={relationHref} bare />
