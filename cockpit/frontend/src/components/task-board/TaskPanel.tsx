@@ -66,6 +66,15 @@ export function focusReply(): void {
   document.querySelector<HTMLTextAreaElement>(`#${CHAT_ID} textarea`)?.focus();
 }
 
+/**
+ * On a phone the chat is a screen of its own over the task: show it, then put the cursor in its reply box. It is mounted
+ * already, so both happen in the same tap and iOS raises the keyboard.
+ */
+export function showReply(): void {
+  flushSync(() => setOpenChat(true));
+  focusReply();
+}
+
 
 export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, spaces, sessionId, ask: openedAsk, openedAt, acting = false, phone = false, onClose, onOpenTask, onHandOver, onBar, onTell, onTake, onAddStep, desk, onCloseDone, onDrop, onEndSchedule, onSchedule, onReopen, onContinue }: {
   task: BoardTask;
@@ -276,9 +285,8 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
     <Menu label="More task actions" items={menu} className={cn(phone && PHONE_ICON)}
       footer={menuNote ? <p className="px-2 pt-1 pb-1.5 text-caption text-muted-foreground">{menuNote}</p> : undefined} />
   );
-  // On a phone the question's one filled button opens the chat with the cursor in its reply box. The chat is mounted
-  // already: showing it and focusing in the same tap lets iOS raise the keyboard.
-  const answerInChat = phone && !elsewhere ? () => { flushSync(() => setOpenChat(true)); focusReply(); } : undefined;
+  // On a phone the question's one filled button opens the chat with the cursor in its reply box.
+  const answerInChat = phone && !elsewhere ? showReply : undefined;
   const taskBody = (
     <>
       <h2 id={TASK_TITLE_ID} tabIndex={-1} data-autofocus className={cn('m-0 text-title font-semibold tracking-title text-balance break-words', FOCUS)}>{taskName(task)}</h2>

@@ -38,7 +38,7 @@ import { SessionPanel } from './SessionPanel';
 import { TaskColumnSkeleton } from './TaskColumnSkeleton';
 import { TASKS_TABS, TasksFilters } from './TasksPageHeader';
 import { UnreadDot } from './parts';
-import { focusReply, TaskPanel, TASK_TITLE_ID } from './TaskPanel';
+import { focusReply, showReply, TaskPanel, TASK_TITLE_ID } from './TaskPanel';
 
 type View = TaskView;
 const VIEWS: Array<[View, string]> = [['inbox', 'Inbox'], ...TASKS_TABS];
@@ -479,7 +479,7 @@ export function TaskBoard() {
           desks={desks.filter((d) => d.spaceId === (spaces.find((s) => s.id === dialogTask.spaceId) ? paneSpaceKey(spaces.find((s) => s.id === dialogTask.spaceId)!) : null)).map((d) => ({ id: d.id, name: d.name }))}
           now={now}
           onClose={() => setDialog(null)}
-          onAnswerFirst={() => { setDialog(null); window.requestAnimationFrame(focusReply); }}
+          onAnswerFirst={() => { setDialog(null); if (compact && view === 'inbox') showReply(); else window.requestAnimationFrame(focusReply); }}
           onSubmit={(input, desk) => void submitHandOver(dialogTask, input, desk)}
         />
       )}

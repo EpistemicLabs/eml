@@ -18,14 +18,13 @@ const PHONE_TOP = '[.peer:empty~*_&]:pt-[env(safe-area-inset-top)]';
 /** Whether something in the screen is scrolled: the header draws its divider then. */
 const Scrolled = React.createContext(false);
 
-export function PhoneScreen({ header, footer, children, label, id, className }: {
+export function PhoneScreen({ header, footer, children, label, id }: {
   header: React.ReactNode;
   /** Pinned under the content, above the home indicator. */
   footer?: React.ReactNode;
   children: React.ReactNode;
   label: string;
   id?: string;
-  className?: string;
 }) {
   const [scrolled, setScrolled] = React.useState(false);
   // Scroll events don't bubble, but they pass the screen while capturing: whichever scroller moved last decides.
@@ -34,7 +33,8 @@ export function PhoneScreen({ header, footer, children, label, id, className }: 
     if (target instanceof HTMLElement) setScrolled(target.scrollTop > 0);
   };
   return (
-    <section aria-label={label} id={id} className={cn('flex min-h-0 min-w-0 flex-1 flex-col bg-card', PHONE_TOP, className)}>
+    // Full height in a block parent too (a desk's pane), not only as a flex child.
+    <section aria-label={label} id={id} className={cn('flex h-full min-h-0 min-w-0 flex-1 flex-col bg-card', PHONE_TOP)}>
       <Scrolled.Provider value={scrolled}>{header}</Scrolled.Provider>
       <div className="relative flex min-h-0 flex-1 flex-col" onScrollCapture={onScroll}>{children}</div>
       {footer && <div className="shrink-0" style={{ paddingBottom: 'var(--bottom-inset, 0px)' }}>{footer}</div>}
@@ -44,7 +44,7 @@ export function PhoneScreen({ header, footer, children, label, id, className }: 
 
 /** The screen's one top row: what leads (☰ or ‹ back), the title, and up to two tools at the end. */
 export function PhoneHeader({ leading, children, trailing }: {
-  leading?: React.ReactNode;
+  leading: React.ReactNode;
   children: React.ReactNode;
   trailing?: React.ReactNode;
 }) {
@@ -53,7 +53,7 @@ export function PhoneHeader({ leading, children, trailing }: {
     <header data-scrolled={scrolled || undefined}
       className={cn('flex h-(--target-touch) shrink-0 items-center gap-1 border-b px-1 transition-colors duration-(--duration-fast)', scrolled ? 'border-border' : 'border-transparent')}>
       {leading}
-      <div className={cn('flex min-w-0 flex-1 items-center gap-2', !leading && 'pl-3')}>{children}</div>
+      <div className="flex min-w-0 flex-1 items-center gap-2">{children}</div>
       {trailing && <span className="flex shrink-0 items-center">{trailing}</span>}
     </header>
   );
@@ -81,7 +81,8 @@ export function PhoneIconButton({ label, onClick, children }: { label: string; o
  */
 export function PhoneLayer({ shown, children }: { shown: boolean; children: React.ReactNode }) {
   return (
-    <div aria-hidden={!shown || undefined} inert={!shown} className="absolute inset-0 flex min-h-0 min-w-0 flex-col" style={{ visibility: shown ? 'visible' : 'hidden' }}>
+    <div aria-hidden={!shown || undefined} inert={!shown} className="absolute inset-0 flex min-h-0 min-w-0 flex-col" // Inherit, not visible: an explicit visible would show through a hidden ancestor (as PaneGrid's panes).
+      style={{ visibility: shown ? 'inherit' : 'hidden' }}>
       {children}
     </div>
   );

@@ -25,10 +25,9 @@ import { addPaneNextTo, closeTerminalFallback, useActiveDesk, useActiveDeskId, n
 import { queueChatStart } from '@/components/chat/chat-start';
 import { cn } from '@/lib/utils';
 import { canClosePane, closePane } from '@/lib/pane-close';
-import { Menu as MenuIcon } from 'lucide-react';
-import { Menu, type MenuItem, PHONE_ICON, PhoneIconButton } from '@/shared/view/ui';
+import { Menu, type MenuItem, PHONE_ICON } from '@/shared/view/ui';
 import { PhoneChat } from '@/components/chat/PhoneChat';
-import { usePhoneNav } from '@/components/app/phone-nav';
+import { PhoneMenuButton } from '@/components/app/phone-nav';
 import { toggleTasksCard, useTasksCardShown } from '@/stores/useTasksCardStore';
 import { PLUGIN_DEFS, useViewEnabled } from '@/lib/pane-views';
 import { useTerminalFallback } from '@/lib/terminal-fallback';
@@ -110,7 +109,6 @@ function MainContent({
   // hover zone is the whole corner, not only the icons. Touch has no hover: a
   // tap there would hit an invisible control, so it stays active-only.
   const compact = useCompactLayout();
-  const { openDrawer } = usePhoneNav();
   const canClose = canClosePane(pane, useActiveDesk()?.panes.length ?? 0);
   const toolbarReveal = !isActive &&
     'opacity-0 transition-opacity duration-(--duration-fast) hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:hidden';
@@ -124,7 +122,7 @@ function MainContent({
     ];
     return (
       <PhoneChat
-        leading={<PhoneIconButton label="Open the sidebar" onClick={openDrawer}><MenuIcon aria-hidden className="size-5" strokeWidth={1.6} /></PhoneIconButton>}
+        leading={<PhoneMenuButton />}
         name={(selectedSession?.summary as string | undefined) || paneLabel || 'Session'}
         subtitle={selectedSession?.taskId ? undefined : 'no task'}
         taskId={selectedSession?.taskId as string | null | undefined}

@@ -9,7 +9,7 @@ afterEach(cleanup);
 describe('the phone screen', () => {
   it('draws the header\'s divider only once content scrolls under it', () => {
     render(
-      <PhoneScreen label="Inbox list" header={<PhoneHeader><h1>Inbox</h1></PhoneHeader>}>
+      <PhoneScreen label="Inbox list" header={<PhoneHeader leading={<PhoneBack label="Back" onClick={() => {}} />}><h1>Inbox</h1></PhoneHeader>}>
         <div data-testid="scroller" style={{ overflowY: 'auto' }}>rows</div>
       </PhoneScreen>,
     );

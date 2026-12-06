@@ -820,8 +820,37 @@ describe('the Unread fold', () => {
       expect(chat.contains(document.activeElement) && document.activeElement?.tagName).toBe('TEXTAREA');
       fireEvent.click(screen.getByRole('button', { name: 'Back to the task' }));
       expect(chat.closest('[inert]')).toBeTruthy();
+      // Hand over… › Answer first goes to the chat the same way.
+      fireEvent.click(screen.getByRole('button', { name: 'More task actions' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Answer first' }));
+      expect(chat.closest('[inert]')).toBeNull();
+      expect(chat.contains(document.activeElement) && document.activeElement?.tagName).toBe('TEXTAREA');
+      fireEvent.click(screen.getByRole('button', { name: 'Back to the task' }));
       fireEvent.click(back);
       await waitFor(() => expect(screen.getByRole('button', { name: 'Open the sidebar' })).toBeTruthy());
+    } finally {
+      delete (window as { matchMedia?: unknown }).matchMedia;
+    }
+  });
+
+  it('on a phone an unread answer opens as the shared phone chat, ‹ Inbox back to the list where the fold is last', async () => {
+    const media = (query: string) => ({ matches: !query.includes('pointer'), media: query, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} });
+    vi.stubGlobal('matchMedia', media);
+    window.matchMedia = media as never;
+    try {
+      live.sessions = [answer('s2', 3)];
+      withBoard({});
+      setTaskView('inbox');
+      mount();
+      fireEvent.click(await screen.findByRole('button', { name: /^Unread answers/, expanded: false }));
+      fireEvent.click(await screen.findByText('Answer of s2'));
+      expect((await screen.findByTestId('session-chat')).textContent).toBe('s2');
+      const chat = screen.getByRole('region', { name: 'Session' });
+      expect(within(chat).getByText('Session s2')).toBeTruthy();
+      fireEvent.click(within(chat).getByRole('button', { name: 'Inbox' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Open the sidebar' })).toBeTruthy());
+      expect(screen.queryByTestId('session-chat')).toBeNull();
     } finally {
       delete (window as { matchMedia?: unknown }).matchMedia;
     }

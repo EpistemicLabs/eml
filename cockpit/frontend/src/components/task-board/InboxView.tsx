@@ -10,13 +10,12 @@
 // mockup v4) the column fills the screen under the phone header (☰, Inbox and its count, the space filter), Unread
 // answers is the last fold of the list's scroll, and Running and Next runs fold into one pinned bar that opens a sheet.
 import { useState } from 'react';
-import { Menu as MenuIcon } from 'lucide-react';
 
-import { usePhoneNav } from '@/components/app/phone-nav';
+import { PhoneMenuButton } from '@/components/app/phone-nav';
 import type { AllSession } from '@/components/sidebar/allSessions';
 import { askKey, type Board, type BoardTask, type InboxItem } from '@/lib/task-board';
 import type { WorkingRow } from '@/lib/working-now';
-import { PhoneHeader, PhoneIconButton, PhoneScreen } from '@/shared/view/ui';
+import { PhoneHeader, PhoneScreen } from '@/shared/view/ui';
 import { Sheet } from '@/shared/view/ui/Sheet';
 import { CloseTool } from '@/components/ui/pane-tools';
 import { SpaceFilter } from './FilterBar';
@@ -91,7 +90,6 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
   onAllSchedules?: () => void;
   onOpen: (item: InboxItem) => void;
 }) {
-  const { openDrawer } = usePhoneNav();
   const [sheet, setSheet] = useState(false);
   const items = (
     <>
@@ -115,7 +113,7 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
     return (
       <PhoneScreen label="Inbox list"
         header={(
-          <PhoneHeader leading={<PhoneIconButton label="Open the sidebar" onClick={openDrawer}><MenuIcon aria-hidden className="size-5" strokeWidth={1.6} /></PhoneIconButton>}
+          <PhoneHeader leading={<PhoneMenuButton />}
             trailing={<SpaceFilter spaceId={spaceId} spaces={board.spaces} onChange={onSpace} />}>
             <h1 className="m-0 text-body font-semibold">Inbox</h1>
             {rows.length > 0 && <span className="tabular-nums text-(--color-v2-faint)">{rows.length}</span>}
