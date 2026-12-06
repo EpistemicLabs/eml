@@ -91,7 +91,7 @@ export function ownRuntimeOf(space: Pick<BrainSpace, 'runtime'>): OwnSpaceRuntim
 
 /**
  * The space as a session gets it. Both ways of running a session start from this, so a runtime cannot be left behind
- * on one. Only an agent's own runtime goes with it: a space on its login's runtime runs on the login, as always.
+ * on one. Only an agent's own runtime goes with it: a space on its login's runtime runs on that login.
  */
 export function sessionSpaceOf(space: BrainSpace): SessionSpace {
   const own = ownRuntimeOf(space)

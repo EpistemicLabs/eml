@@ -11,9 +11,9 @@ import { agentMcpFile, readAgentRuntime } from './infrastructure/agent-records.j
  *   'own'   the bound agent's own runtime (domain/agent-runtime.ts): its record, read at boot, and the files it
  *           names, looked at before every launch. Its sessions run in its folders, strict on MCP, whatever login
  *           the space names.
- *   'home'  an agent without a record of its own (every agent until the migration gives it one): the space's
- *           login folders, with the login's problem. Its sessions run exactly as a space without a runtime always
- *           did, so it is never handed to a provider as a runtime (brain-space.ts sessionSpaceOf).
+ *   'home'  an agent without a record of its own: the space's login folders, with the login's problem. Its
+ *           sessions run on that login's folders, so it is never handed to a provider as a runtime
+ *           (brain-space.ts sessionSpaceOf).
  *
  * The record and its files on disk are infrastructure/agent-records.ts and infrastructure/agent-folders.ts.
  */
@@ -64,7 +64,8 @@ export function openSpaceRuntime(agentId: string, mcpConfig: (configDir: string)
       if (!isPresent(configDir)) return stop(agentId, `its config folder ${configDir} is missing`)
       // Only a v1 record keeps MCP definitions of its own; a v2 record's tools are the space's plugins.
       if (record?.version === 1 && !isPresent(agentMcpFile(agentId))) return stop(agentId, `its MCP file ${agentMcpFile(agentId)} is missing`)
-      if (!isPresent(mcpConfig(configDir))) return stop(agentId, `its generated MCP file ${mcpConfig(configDir)} is missing; restart the cockpit to write it`)
+      // Only Claude Code's sessions start from a generated MCP file (providers/claude/isolation.ts writeRuntimeFiles).
+      if (provider === 'claude' && !isPresent(mcpConfig(configDir))) return stop(agentId, `its generated MCP file ${mcpConfig(configDir)} is missing; restart the cockpit to write it`)
       return null
     },
   }
