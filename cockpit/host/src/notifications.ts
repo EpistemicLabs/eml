@@ -1,12 +1,13 @@
 /**
  * How the cockpit tells its user something when they are not looking: a job's
- * run that needs them, a run that failed, a job that paused itself. Everything
+ * run that needs them, a run that failed, a job that paused itself, temporary files
+ * that take too much space or wait for the user's OK to be deleted. Everything
  * that tells goes through a Notifier; web push to the phone becomes its
  * implementation. Inside the cockpit the review section shows the same through
  * the sessions' own state (Needs you, Check this), so there is no feed here.
  */
 
-export type NotificationKind = 'review' | 'question' | 'failed' | 'done' | 'missed' | 'paused'
+export type NotificationKind = 'review' | 'question' | 'failed' | 'done' | 'missed' | 'paused' | 'storage'
 
 export interface NotificationInput {
   kind: NotificationKind
