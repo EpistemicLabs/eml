@@ -59,7 +59,7 @@ const ROLES: readonly string[] = ['owner', 'member']
 
 /** Seals `handle` for a membership record of `brain`: the record's op_id and the member it names are bound to it. */
 export function sealHandle(handle: string, at: { brain: string, op_id: string, member: string }, key: BrainKey): Box {
-  return sealHandleWith(sodium.randombytes_buf(NONCE_BYTES), handle, at, key)
+  return sealHandleWith(sodium().randombytes_buf(NONCE_BYTES), handle, at, key)
 }
 
 /** sealHandle with a given nonce — for the test vectors. */
@@ -245,7 +245,7 @@ function newDeviceCert(set: MemberSet, value: unknown, member: unknown): DeviceC
 /** `handle` as the 64 bytes that are sealed: its length, the text, zeros. */
 export function padHandle(handle: string): Uint8Array {
   checkHandle(handle)
-  const text = sodium.from_string(handle)
+  const text = sodium().from_string(handle)
   const padded = new Uint8Array(HANDLE_BYTES)
   padded[0] = text.length
   padded.set(text, 1)

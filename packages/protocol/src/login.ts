@@ -44,7 +44,7 @@ export function loginChallenge(relay: string, brain: string, now: string): Login
   if (!relay) throw new ProtocolError('the relay host is empty')
   if (!UUID.test(brain)) throw new ProtocolError('the brain is not a lowercase UUID')
   if (!ISO_MS.test(now)) throw new ProtocolError('now is ISO-8601 UTC with milliseconds')
-  return { v: PROTOCOL_VERSION, relay, brain, nonce: toBase64url(sodium.randombytes_buf(LOGIN_NONCE_BYTES)), issued_at: now }
+  return { v: PROTOCOL_VERSION, relay, brain, nonce: toBase64url(sodium().randombytes_buf(LOGIN_NONCE_BYTES)), issued_at: now }
 }
 
 /**

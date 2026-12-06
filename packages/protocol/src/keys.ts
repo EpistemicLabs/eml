@@ -39,24 +39,24 @@ const SEED_BYTES = KEY_BYTES
 
 /** A new Ed25519 key pair — a member's identity key or a device's signing key. */
 export function newSigningKey(): KeyPair {
-  return signingKeyFromSeed(sodium.randombytes_buf(SEED_BYTES))
+  return signingKeyFromSeed(sodium().randombytes_buf(SEED_BYTES))
 }
 
 /** The Ed25519 key pair of `seed` (RFC 8032: the seed is the private key). */
 export function signingKeyFromSeed(seed: Uint8Array): KeyPair {
   if (seed.length !== SEED_BYTES) throw new ProtocolError(`a seed is ${SEED_BYTES} bytes`)
-  return { publicKey: toBase64url(sodium.crypto_sign_seed_keypair(seed).publicKey), seed }
+  return { publicKey: toBase64url(sodium().crypto_sign_seed_keypair(seed).publicKey), seed }
 }
 
 /** A new X25519 key pair — a device's encryption key. */
 export function newEncryptionKey(): KeyPair {
-  return encryptionKeyFromSeed(sodium.randombytes_buf(SEED_BYTES))
+  return encryptionKeyFromSeed(sodium().randombytes_buf(SEED_BYTES))
 }
 
 /** The X25519 key pair of `seed` (libsodium crypto_box_seed_keypair: the private key is the first half of SHA-512(seed)). */
 export function encryptionKeyFromSeed(seed: Uint8Array): KeyPair {
   if (seed.length !== SEED_BYTES) throw new ProtocolError(`a seed is ${SEED_BYTES} bytes`)
-  return { publicKey: toBase64url(sodium.crypto_box_seed_keypair(seed).publicKey), seed }
+  return { publicKey: toBase64url(sodium().crypto_box_seed_keypair(seed).publicKey), seed }
 }
 
 /** A new device: its signing and its encryption key. */
@@ -66,14 +66,14 @@ export function newDeviceKeys(): DeviceKeys {
 
 /** Ed25519 over `domain` + `text` (UTF-8), base64url. Every signature in the protocol names what it signs in its domain. */
 export function signText(key: KeyPair, domain: string, text: string): string {
-  return toBase64url(sodium.crypto_sign_detached(sodium.from_string(domain + text), sodium.crypto_sign_seed_keypair(key.seed).privateKey))
+  return toBase64url(sodium().crypto_sign_detached(sodium().from_string(domain + text), sodium().crypto_sign_seed_keypair(key.seed).privateKey))
 }
 
 /** True when `sig` is `publicKey`'s Ed25519 signature over `domain` + `text`; throws on a malformed key or signature. */
 export function verifyText(publicKey: string, domain: string, text: string, sig: string): boolean {
-  return sodium.crypto_sign_verify_detached(
+  return sodium().crypto_sign_verify_detached(
     fromBase64url(sig, SIG_BYTES, 'the signature'),
-    sodium.from_string(domain + text),
+    sodium().from_string(domain + text),
     fromBase64url(publicKey, KEY_BYTES, 'the public key'),
   )
 }
