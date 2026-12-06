@@ -215,6 +215,14 @@ function indexOfItem(items: ChatItem[], type: ChatItem['type'], id: string): num
   return -1;
 }
 
+/** The chat without a message the host refused, and that message's text; null when no such message shows. */
+export function withoutRefused(state: ChatState, id: string): { state: ChatState; text: string } | null {
+  const index = indexOfItem(state.items, 'user', id);
+  if (index < 0) return null;
+  const item = state.items[index] as Extract<ChatItem, { type: 'user' }>;
+  return { state: { ...state, items: [...state.items.slice(0, index), ...state.items.slice(index + 1)] }, text: item.text };
+}
+
 /** A read has its message's id, so its line has one of its own. */
 const stepsReadId = (messageId: string): string => `steps:${messageId}`;
 

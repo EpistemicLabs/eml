@@ -75,3 +75,15 @@ it('keeps a waiting message in its own chat when the view changes to another ses
   act(() => { b.host({ type: 'joined' }); });
   expect(b.sends()).toEqual([]);
 });
+
+it('takes a message the host refused back out of the chat, and keeps its text to put back into the box', async () => {
+  const hook = renderHook(() => ({ socket: useChatSocket('p', 'proj', 's-refused'), snapshot: useChatSession('s-refused') }));
+  await settle();
+  act(() => { Socket.all[0].onopen?.(); Socket.all[0].host({ type: 'joined' }); });
+  act(() => { hook.result.current.socket.send('keep me', [], [report]); });
+  const [frame] = Socket.all[0].sends();
+  act(() => { Socket.all[0].host({ type: 'error', message: 'That file is gone. Attach it again.', refused: frame.id }); });
+  expect(hook.result.current.snapshot.chat.items).toEqual([]);
+  expect(hook.result.current.snapshot.refused).toEqual({ id: frame.id, text: 'keep me' });
+  expect(hook.result.current.snapshot.problem).toBe('That file is gone. Attach it again.');
+});

@@ -285,7 +285,7 @@ export const COMMAND = /^\/[\w:-]+(\s|$)/;
 
 export function Composer({
   sessionId, running, status, chat, onUse, onSend, onStop, onSetMode, onStopAgent, session, onSetModel, onDraft, note, placeholder,
-  waiting = null, messageOrder = NO_MESSAGES, onJump, onToQuestions,
+  waiting = null, messageOrder = NO_MESSAGES, onJump, onToQuestions, refused = null,
 }: {
   sessionId: string;
   running: boolean;
@@ -314,6 +314,8 @@ export function Composer({
   onJump?: (item: ReplyItem) => void;
   /** Focus the waiting message's first open question; false when there is none to focus. */
   onToQuestions?: () => boolean;
+  /** The message the host refused last: its text comes back into the box while the box is empty. */
+  refused?: { id: string; text: string } | null;
 }) {
   const compact = useCompactLayout();
   const [draft, setDraft] = useState(() => readDraft(sessionId));
@@ -380,6 +382,15 @@ export function Composer({
     setDismissed(false);
     setRecalled(null);
   };
+  // A refused message comes back once, and only into an empty box: words written since stay.
+  const restored = useRef<string | null>(null);
+  useEffect(() => {
+    if (!refused || restored.current === refused.id) return;
+    restored.current = refused.id;
+    if (draft.trim()) return;
+    setDraft(refused.text);
+    writeDraft(sessionId, refused.text);
+  }, [refused, draft, sessionId]);
   const recall = (step: -1 | 1) => {
     const sent = sentMessages(chat.items);
     const next = stepHistory(sent.length, recalled, step);

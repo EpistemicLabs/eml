@@ -691,7 +691,7 @@ export function ChatPane({
   /** What its input says while it is empty and no turn runs. */
   placeholder?: string;
 }) {
-  const { chat, connection, switching, problem, terminalBusy, toolServers, toolServersError, toolServerSignIns } = useChatSession(sessionId);
+  const { chat, connection, switching, problem, terminalBusy, toolServers, toolServersError, toolServerSignIns, refused } = useChatSession(sessionId);
   const { start, send, interrupt, answer, setMode, setModel, setEffort, stopAgent, reconnect, takeOver, restart, askToolServers, changeToolServer, finishToolServerSignIn, presence } = useChatSocket(paneId, projectId, sessionId, whenIdle, spaceId);
   const pinRef = useRef<(() => void) | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -1092,6 +1092,7 @@ export function ChatPane({
         ) : (
         <Composer
           placeholder={placeholder}
+          refused={refused}
           sessionId={sessionId}
           running={running}
           status={status}

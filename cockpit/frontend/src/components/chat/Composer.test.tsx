@@ -400,4 +400,20 @@ describe('attaching files', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     vi.unstubAllGlobals();
   });
+
+  it('puts a refused message\'s text back into an empty box, once, and leaves a box that holds text', () => {
+    const box = (refused: { id: string; text: string } | null) => (
+      <Composer sessionId="s-refused-box" running={false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}} onSend={() => true} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true} refused={refused} />
+    );
+    const { rerender } = render(box(null));
+    const input = screen.getByLabelText('Message') as HTMLTextAreaElement;
+    rerender(box({ id: 'sent-1', text: 'keep me' }));
+    expect(input.value).toBe('keep me');
+    fireEvent.change(input, { target: { value: '' } });
+    rerender(box({ id: 'sent-1', text: 'keep me' }));
+    expect(input.value).toBe('');
+    fireEvent.change(input, { target: { value: 'newer words' } });
+    rerender(box({ id: 'sent-2', text: 'older words' }));
+    expect(input.value).toBe('newer words');
+  });
 });

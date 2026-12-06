@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from 'react';
 
 import type { SentFile } from './attachments';
-import { EMPTY_CHAT, reduceChat, type ChatEvent, type ChatState, type ToolServer, type ToolServerSignIn } from './chat-state';
+import { EMPTY_CHAT, reduceChat, withoutRefused, type ChatEvent, type ChatState, type ToolServer, type ToolServerSignIn } from './chat-state';
 
 export type Connection = 'connecting' | 'open' | 'closed' | 'superseded';
 
@@ -23,6 +23,8 @@ export interface ChatSnapshot {
   toolServerSignIns: Record<string, ToolServerSignIn>;
   /** What the session may not use, as the host last said; null until it did. */
   limits: SessionLimits | null;
+  /** The message the host refused last, taken back out of the chat: its text goes back into an empty box. */
+  refused: { id: string; text: string } | null;
 }
 
 /** A session's limits: tools it may not use, MCP servers it is held to, and whether the user can lift them here. */
@@ -43,7 +45,7 @@ interface SessionStore {
   listeners: Set<() => void>;
 }
 
-const INITIAL: ChatSnapshot = { chat: EMPTY_CHAT, connection: 'connecting', switching: null, problem: null, terminalBusy: null, toolServers: null, toolServersError: null, toolServerSignIns: {}, limits: null };
+const INITIAL: ChatSnapshot = { chat: EMPTY_CHAT, connection: 'connecting', switching: null, problem: null, terminalBusy: null, toolServers: null, toolServersError: null, toolServerSignIns: {}, limits: null, refused: null };
 // requestAnimationFrame stops in a hidden tab; the events must still arrive.
 const HIDDEN_FLUSH_MS = 250;
 
@@ -104,6 +106,14 @@ export function showSentMessage(sessionId: string, id: string, text: string, fil
   let chat = reduceChat(store.snapshot.chat, { kind: 'user_message', id, text, queued: store.snapshot.chat.activity !== 'idle', ...shown }, store.seq);
   if (chat.process !== 'ready') chat = reduceChat(chat, { kind: 'process', state: 'starting' }, store.seq);
   publish(store, { chat });
+}
+
+/** The host refused a message shown as sent: it leaves the chat, and its text is kept for the box. */
+export function refuseSentMessage(sessionId: string, id: string): void {
+  const store = storeOf(sessionId);
+  flush(store);
+  const taken = withoutRefused(store.snapshot.chat, id);
+  if (taken) publish(store, { chat: taken.state, refused: { id, text: taken.text } });
 }
 
 export function setConnection(sessionId: string, connection: Connection): void {
