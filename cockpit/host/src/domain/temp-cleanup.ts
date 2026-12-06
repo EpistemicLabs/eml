@@ -149,7 +149,8 @@ export interface TrashItem {
   looksLikeData: boolean
   /** The user said keep: it is never deleted on its own. */
   kept: boolean
-  reason: TrashReason
+  /** Why it went to the trash; null: a reason this version does not know (a newer one wrote it). */
+  reason: TrashReason | null
 }
 
 /** When a trash item's time is up. */

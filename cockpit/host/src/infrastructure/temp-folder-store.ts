@@ -35,16 +35,24 @@ const missing = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOEN
 
 const REASONS: ReadonlySet<string> = new Set<TrashReason>(['task_closed', 'no_task', 'run_done', 'orphan'])
 
-/** item.json as stored; null when it is not a whole item of this id. */
+/**
+ * item.json as stored, read tolerantly: its id, folder, movedAt and bytes make an item; anything else that is there
+ * must have its type, and what is missing reads as its default. A reason this version does not know reads as null, so
+ * an item a newer version wrote is still listed, counted and purged. Null when it is not an item of this id.
+ */
 function itemOf(stored: unknown, id: string): TrashItem | null {
   if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return null
   const o = stored as Record<string, unknown>
   if (o.id !== id || typeof o.folder !== 'string' || !validSegment(o.folder) || typeof o.movedAt !== 'number' || typeof o.bytes !== 'number') return null
-  if (typeof o.looksLikeData !== 'boolean' || typeof o.kept !== 'boolean' || typeof o.reason !== 'string' || !REASONS.has(o.reason)) return null
-  if (o.sessionId !== null && typeof o.sessionId !== 'string') return null
+  const sessionId = o.sessionId ?? null
+  const looksLikeData = o.looksLikeData ?? false
+  const kept = o.kept ?? false
+  const reason = o.reason ?? null
+  if ((sessionId !== null && typeof sessionId !== 'string') || typeof looksLikeData !== 'boolean' || typeof kept !== 'boolean') return null
+  if (reason !== null && typeof reason !== 'string') return null
   return {
-    id, sessionId: o.sessionId, folder: o.folder, movedAt: o.movedAt, bytes: o.bytes, looksLikeData: o.looksLikeData, kept: o.kept,
-    reason: o.reason as TrashReason,
+    id, sessionId, folder: o.folder, movedAt: o.movedAt, bytes: o.bytes, looksLikeData, kept,
+    reason: reason !== null && REASONS.has(reason) ? reason as TrashReason : null,
   }
 }
 
@@ -107,7 +115,7 @@ export class TempFolderStore {
     const item: TrashItem = { id, folder, movedAt, kept: false, ...meta }
     await fs.promises.mkdir(itemDir, { mode: MODE })
     try {
-      await this.write(item)
+      await this.write(id, item)
       await fs.promises.rename(source, path.join(itemDir, FOLDER))
     } catch (err) {
       await fs.promises.rm(path.join(itemDir, ITEM_FILE), { force: true })
@@ -152,13 +160,19 @@ export class TempFolderStore {
     return 'restored'
   }
 
-  /** Keep an item, or stop keeping it; null: no such item. */
+  /** Keep an item, or stop keeping it; null: no such item. What item.json holds that this version does not know stays. */
   async setKept(id: string, kept: boolean): Promise<TrashItem | null> {
-    const item = await this.item(id)
+    const file = path.join(this.trashRoot, checked('id', id), ITEM_FILE)
+    let stored: unknown
+    try {
+      stored = JSON.parse(await fs.promises.readFile(file, 'utf8'))
+    } catch {
+      return null
+    }
+    const item = itemOf(stored, id)
     if (!item) return null
-    const next = { ...item, kept }
-    await this.write(next)
-    return next
+    await this.write(id, { ...(stored as Record<string, unknown>), kept })
+    return { ...item, kept }
   }
 
   /** Delete an item for good with `remove`, after the guards (assertRemovable). */
@@ -210,8 +224,8 @@ export class TempFolderStore {
   }
 
   /** item.json, written whole: a new file renamed over the old one. */
-  private async write(item: TrashItem): Promise<void> {
-    const file = path.join(this.trashRoot, item.id, ITEM_FILE)
+  private async write(id: string, item: object): Promise<void> {
+    const file = path.join(this.trashRoot, id, ITEM_FILE)
     const next = `${file}.next`
     await fs.promises.writeFile(next, `${JSON.stringify(item, null, 2)}\n`, { mode: 0o600 })
     await fs.promises.rename(next, file)

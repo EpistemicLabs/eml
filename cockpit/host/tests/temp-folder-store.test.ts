@@ -132,6 +132,24 @@ describe('TempFolderStore', () => {
     expect(await s.restore(item.id)).toBe('not_found')
   })
 
+  it('reads an item a newer version wrote, with a reason it does not know, and keeps what it does not know when it writes', async () => {
+    const s = store()
+    const write = (id: string, item: object) => {
+      folder('trash', id, 'folder')
+      writeFileSync(join(base, 'trash', id, 'item.json'), JSON.stringify(item))
+    }
+    const newer = { id: 'a1-1', sessionId: 's1', folder: 'a1', movedAt: 1, bytes: 10, looksLikeData: false, kept: false, reason: 'some_new_reason', extra: 1 }
+    write('a1-1', newer)
+    write('b2-1', { ...newer, id: 'b2-1', folder: 'b2', bytes: 'ten' })
+    write('c3-1', { id: 'c3-1', folder: 'c3', movedAt: 1, bytes: 10 })
+    expect((await s.items()).sort((a, b) => a.id.localeCompare(b.id))).toEqual([
+      { id: 'a1-1', sessionId: 's1', folder: 'a1', movedAt: 1, bytes: 10, looksLikeData: false, kept: false, reason: null },
+      { id: 'c3-1', sessionId: null, folder: 'c3', movedAt: 1, bytes: 10, looksLikeData: false, kept: false, reason: null },
+    ])
+    expect(await s.setKept('a1-1', true)).toMatchObject({ kept: true, reason: null })
+    expect(JSON.parse(readFileSync(join(base, 'trash', 'a1-1', 'item.json'), 'utf8'))).toEqual({ ...newer, kept: true })
+  })
+
   it('does not restore over a folder that exists again', async () => {
     session('a1')
     const s = store()
