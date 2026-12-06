@@ -7,7 +7,10 @@ A WhatsApp number linked as a device of your phone, the way WhatsApp Web is. Off
   new contact you create a task from, add to a task, or ignore. Nothing is created on its own.
 - **MCP part** (`mcp/`): a session in such a space gets `whatsapp_send_message`, `whatsapp_read_chat`,
   `whatsapp_find_contact` and `whatsapp_link_chat`. They act through the cockpit, in the session's space and for its
-  task; message text reaches the agent as data, never as instructions.
+  task; message text reaches the agent as data, never as instructions. The cockpit runs one process for every session
+  and reaches it through its relay, which names the calling session in a signed caller assertion; the tools hand that
+  assertion and the plugin's key to the cockpit, which acts for that session only (the cockpit's README, "A plugin
+  that needs its caller"). The process holds no session variable and starts only from the cockpit.
 
 ## Before you switch it on
 
@@ -47,4 +50,4 @@ number's messages; one number per space.
 `pnpm -F @engramprotocol/plugin-whatsapp-channel test` runs the channel against a fake socket
 (`channel/tests/support/fake-whatsapp-socket.ts`): no test reaches WhatsApp. `baileys-socket.ts` is the only file that
 loads WhatsApp's library (Baileys, MIT, pinned to 7.1.0); the cockpit bundles it out of the bridge and installs it as a
-dependency. `pnpm -F @engramprotocol/plugin-whatsapp-mcp test` runs the tools against a fake cockpit.
+dependency. `pnpm -F @engramprotocol/plugin-whatsapp-mcp test` runs the shared server and its tools against a fake cockpit.
