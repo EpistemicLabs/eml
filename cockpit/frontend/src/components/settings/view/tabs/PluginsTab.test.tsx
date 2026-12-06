@@ -209,6 +209,21 @@ describe('Settings › Plugins', () => {
     expect(screen.getByText(/shows as a new contact in the Inbox of each of the 1 space where/)).toBeTruthy();
   });
 
+  it('says a number may still be linked on the phone when its channel went off without unlinking it', async () => {
+    const before = vi.mocked(fetch).getMockImplementation();
+    const whatsapp = plugin({ id: 'whatsapp', name: 'WhatsApp', parts: ['mcp', 'channel'], channel: 'whatsapp', mcp: { transport: 'stdio', target: 'whatsapp-mcp.cjs', settings: [] }, auth: { kind: 'device-link', scopes: [] }, spaces: {} });
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/plugins/parts') return new Response(JSON.stringify({ plugins: [...PLUGINS, whatsapp], note: 'Shop phone may still be linked on the phone: remove it there in WhatsApp › Settings › Linked devices.' }));
+      if (url.startsWith('/api/plugins?') || url === '/api/plugins') return new Response(JSON.stringify({ plugins: [...PLUGINS, whatsapp] }));
+      return before!(input, init);
+    });
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: /WhatsApp/ }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'WhatsApp Channel' }));
+    expect(await screen.findByText(/Shop phone may still be linked on the phone/)).toBeTruthy();
+  });
+
   it('splits a command line at spaces outside quotes', () => {
     expect(splitCommand('npx -y "@vendor/mcp server" --flag')).toEqual(['npx', '-y', '@vendor/mcp server', '--flag']);
   });

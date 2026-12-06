@@ -118,7 +118,7 @@ export function useOutsideServers() {
 }
 
 /** Every change invalidates the admin lists and the panes' own answer (pane-views.ts). */
-function useChange<A>(run: (args: A) => Promise<unknown>) {
+function useChange<A, R = unknown>(run: (args: A) => Promise<R>) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: run,
@@ -185,9 +185,10 @@ export function useFinishMcpOAuth() {
   return useChange((redirect: string) => request<{ connection: { id: string; label: string } }>('/api/plugins/oauth/finish', send('POST', { redirect })).then((b) => b.connection));
 }
 
+/** A part on or off for every space; `note`: a linked number its channel could not unlink as it went off. */
 export function useSetPart() {
   return useChange(({ id, part, enabled }: { id: string; part: PluginPart; enabled: boolean }) =>
-    request('/api/plugins/parts', send('PATCH', { id, part, enabled })));
+    request<{ note?: string }>('/api/plugins/parts', send('PATCH', { id, part, enabled })));
 }
 
 export function useSetOutside() {

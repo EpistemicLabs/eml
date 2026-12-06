@@ -96,6 +96,7 @@ export default function PluginDetail({ plugin, spaces, connections, onBack }: {
             </SettingsPanelLine>
           ))}
           {setPart.isError && <p role="alert" className="py-2.5 text-ui text-stopped-ink">{setPart.error.message}</p>}
+          {setPart.data?.note && <p role="status" className={cn('py-2.5 text-ui leading-4.5', HUE.warn.ink)}>{setPart.data.note}</p>}
         </SettingsPanel>
 
         <SettingsPanel title="Sign-ins">

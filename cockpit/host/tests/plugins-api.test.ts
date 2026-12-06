@@ -32,6 +32,7 @@ type LinkAnswer = { kind: 'link'; status: { state: 'linking'; qr?: string } } | 
 let linkAnswer: LinkAnswer = { kind: 'link', status: { state: 'linking', qr: '2@qr' } }
 const linkCalls: string[] = []
 let linkedAccount = ''
+let unlinkWait = 0
 
 const listen = (server: http.Server) =>
   new Promise<number>((resolve) => server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port)))
@@ -85,7 +86,7 @@ beforeAll(async () => {
     deviceLinks: {
       status: async (accountId: string) => { linkCalls.push(`status ${accountId}`); return linkAnswer },
       start: async (accountId: string, method: 'qr' | 'code', phoneNumber?: string) => { linkCalls.push(`start ${accountId} ${method} ${phoneNumber ?? '-'}`); return linkAnswer },
-      unlink: async (accountId: string) => { linkCalls.push(`unlink ${accountId}`); return linkAnswer.kind === 'off' ? linkAnswer : { kind: 'unlinked' as const } },
+      unlink: async (accountId: string) => { linkCalls.push(`unlink ${accountId}`); if (unlinkWait > 0) await new Promise((resolve) => setTimeout(resolve, unlinkWait)); return linkAnswer.kind === 'link' ? { kind: 'unlinked' as const } : linkAnswer },
       known: (accountId: string) => (accountId === linkedAccount ? { state: 'logged_out' as const } : null),
     },
   }
@@ -727,6 +728,28 @@ describe('linking a WhatsApp number', () => {
     await fetch(`${base}/api/plugins/parts`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'whatsapp', part: 'mcp', enabled: false }) })
     await fetch(`${base}/api/plugins/parts`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'whatsapp', part: 'mcp', enabled: true }) })
     expect(linkCalls).toEqual([])
+  })
+
+  it('switches the channel off also when a number could not be unlinked, saying where to remove it on the phone', async () => {
+    await create()
+    await create()
+    linkAnswer = { kind: 'off' }
+    unlinkWait = 300
+    const started = Date.now()
+    const answer = await fetch(`${base}/api/plugins/parts`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'whatsapp', part: 'channel', enabled: false }) })
+    // The numbers are unlinked side by side: one wait for the bridge, not one per number.
+    expect(Date.now() - started).toBeLessThan(550)
+    unlinkWait = 0
+    linkAnswer = { kind: 'link', status: { state: 'linking', qr: '2@qr' } }
+    expect(answer.status).toBe(200)
+    const body = await answer.json()
+    expect(body.plugins.find((p: { id: string }) => p.id === 'whatsapp').partsOff).toContain('channel')
+    expect(body.note).toMatch(/may still be linked on the phone/)
+    expect(body.note).toMatch(/Linked devices/)
+    await fetch(`${base}/api/plugins/parts`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'whatsapp', part: 'channel', enabled: true }) })
+    const fine = await (await fetch(`${base}/api/plugins/parts`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'whatsapp', part: 'channel', enabled: false }) })).json()
+    expect(fine.note).toBeUndefined()
+    await fetch(`${base}/api/plugins/parts`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'whatsapp', part: 'channel', enabled: true }) })
   })
 
   it('shows a sign-in\'s link as the bridge last told it', async () => {

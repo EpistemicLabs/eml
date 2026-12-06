@@ -43,7 +43,8 @@ export interface TimeNames {
  *
  *   GET    /api/plugins?space=                  → { plugins: [PluginView] }, enabled for that space
  *   PATCH  /api/plugins  { id, enabled, space?, connections? } → in one space (with the sign-ins it uses), or every open one
- *   PATCH  /api/plugins/parts  { id, part, enabled } → a part off or on for every space
+ *   PATCH  /api/plugins/parts  { id, part, enabled } → a part off or on for every space; `note` when a linked number
+ *          could not be unlinked as its channel went off
  *   DELETE /api/plugins/import-notice           → the user has seen the notice about the imported servers
  *   GET    /api/plugins/outside                 → { servers: [{ name, kind, off: [space] }] }
  *   PATCH  /api/plugins/outside  { space, server, enabled } → a connector off or on in a space
@@ -397,12 +398,20 @@ export async function handlePluginsApi(
     if (typeof body.id !== 'string' || !(await registry.get(body.id)) || !(PART_KINDS as readonly unknown[]).includes(body.part) || typeof body.enabled !== 'boolean') {
       return badRequest('id is a plugin, part one of pane, mcp, channel, enabled a boolean')
     }
-    // A linked device's channel off: its link ends on WhatsApp first, so the phone does not keep listing it.
+    // A linked device's channel off: its link ends on WhatsApp first, so the phone does not keep listing it. The numbers
+    // are unlinked side by side, so the switch waits for the bridge once; one that could not be unlinked is named.
+    let stillLinked: string[] = []
     if (body.part === 'channel' && !body.enabled && deps.deviceLinks && (await registry.get(body.id))?.auth?.kind === 'device-link') {
-      for (const connection of (await service.connections()).filter((c) => c.plugin === body.id)) await deps.deviceLinks.unlink(connection.accountId ?? connection.id)
+      const links = deps.deviceLinks
+      const numbers = (await service.connections()).filter((c) => c.plugin === body.id)
+      const unlinked = await Promise.all(numbers.map((c) => links.unlink(c.accountId ?? c.id).then((answer) => answer.kind === 'unlinked', () => false)))
+      stillLinked = numbers.filter((_c, at) => !unlinked[at]).map((c) => c.label || c.id)
     }
     await service.setPart(body.id, body.part as 'pane' | 'mcp' | 'channel', body.enabled)
-    json(res, 200, { plugins: await pluginViews(ctx, null) })
+    const note = stillLinked.length > 0
+      ? `${stillLinked.join(', ')} may still be linked on the phone: the cockpit could not reach WhatsApp to end the link. Remove it there in WhatsApp › Settings › Linked devices.`
+      : undefined
+    json(res, 200, { plugins: await pluginViews(ctx, null), ...(note ? { note } : {}) })
     return true
   }
   if (pathname === '/api/plugins/outside') {
