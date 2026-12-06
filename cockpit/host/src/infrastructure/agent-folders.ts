@@ -22,6 +22,20 @@ export function makeAgentDir(agentId: string): void {
   fs.mkdirSync(agentDir(agentId), { recursive: true, mode: 0o700 })
 }
 
+/**
+ * Whether an agent's folder is taken: there with anything in it but its temp folder. A session of an agent without a
+ * record makes that temp folder (agentTempDir); a new agent with the id takes the folder and keeps it.
+ */
+export function agentDirTaken(agentId: string): boolean {
+  let entries: fs.Dirent[]
+  try {
+    entries = fs.readdirSync(agentDir(agentId), { withFileTypes: true })
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== 'ENOENT'
+  }
+  return !entries.every((entry) => entry.name === path.basename(agentTempDir(agentId)) && entry.isDirectory())
+}
+
 /** Whether a folder or file is there now; asked again before every launch, since it can go at any time. */
 export function isPresent(file: string): boolean {
   return fs.existsSync(file)
