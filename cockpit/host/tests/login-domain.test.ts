@@ -7,6 +7,7 @@ const work = login('work')
 
 describe('logins', () => {
   it('a runtime of its own wins over the login, and names no folder for a CLI it does not run with', () => {
+    expect(folderFor({ login: home }, 'claude')).toBe('/home/claude')
     expect(folderFor({ login: work }, 'codex')).toBe('/work/codex')
     expect(folderFor({ login: work, runtime: null }, 'claude')).toBe('/work/claude')
     expect(folderFor({ login: work, runtime: { configDirs: { claude: '/agent/claude' } } }, 'claude')).toBe('/agent/claude')
