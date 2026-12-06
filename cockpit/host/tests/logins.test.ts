@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { createLogins, LoginError, type LoginBook, type LoginSpace, type Logins } from '../src/application/logins.js'
+import { createLogins, LoginError, type LoginAgent, type LoginBook, type LoginSpace, type Logins } from '../src/application/logins.js'
 import { HOME_LOGIN_ID, type SessionLogin } from '../src/domain/login.js'
 import type { AgentProvider } from '../src/domain/agent-provider.js'
 
@@ -11,6 +11,11 @@ function fakes() {
     { id: 'shop', name: 'Shop', named: null, ownRuntime: false },
     { id: 'agent', name: 'Agent', named: null, ownRuntime: true },
   ]
+  const agents: LoginAgent[] = [
+    { id: 'juno', name: 'Juno', login: HOME_LOGIN_ID },
+    { id: 'old', name: 'Old', login: null },
+  ]
+  const agentAssigned: Array<[string, string]> = []
   const assigned: Array<[string, string]> = []
   const relabelled: string[] = []
   const prepared: string[] = []
@@ -44,9 +49,17 @@ function fakes() {
       },
       relabel: (login) => { relabelled.push(`${login.id}:${login.label}`) },
     },
+    agents: {
+      list: async () => agents.map((a) => ({ ...a })),
+      assign: async (agentId, login) => {
+        agentAssigned.push([agentId, login.id])
+        const agent = agents.find((a) => a.id === agentId)
+        if (agent) agent.login = login.id
+      },
+    },
     providers: () => [provider('claude'), provider('codex')],
   })
-  return { logins, book: () => book, folders, spaces, assigned, relabelled, prepared, invalidated, signedIn }
+  return { logins, book: () => book, folders, spaces, agents, agentAssigned, assigned, relabelled, prepared, invalidated, signedIn }
 }
 
 const code = async (run: Promise<unknown>) => {
@@ -66,7 +79,7 @@ describe('the logins of a home', () => {
     const { logins: list, defaultId } = await logins.list()
     expect(defaultId).toBe(HOME_LOGIN_ID)
     expect(list).toEqual([{
-      id: HOME_LOGIN_ID, label: 'My login', home: true, default: true, spaces: ['main', 'shop'], removalProblem: "The home login can't be removed.",
+      id: HOME_LOGIN_ID, label: 'My login', home: true, default: true, spaces: ['main', 'shop'], agents: ['juno'], removalProblem: "The home login can't be removed.",
       providers: { claude: { signedIn: false, account: null }, codex: { signedIn: false, account: null } },
     }])
   })
@@ -79,7 +92,7 @@ describe('the logins of a home', () => {
 
   it('creates a login: an id from its name, its folders, the isolated config of every provider, then the book', async () => {
     const made = await logins.create('  Work ')
-    expect(made).toMatchObject({ id: 'work', label: 'Work', home: false, default: false, spaces: [] })
+    expect(made).toMatchObject({ id: 'work', label: 'Work', home: false, default: false, spaces: [], agents: [] })
     expect(f.folders.has('work')).toBe(true)
     expect(f.prepared).toEqual(['claude:work', 'codex:work'])
     expect(f.book().added).toEqual([{ id: 'work', label: 'Work' }])
@@ -99,6 +112,7 @@ describe('the logins of a home', () => {
       repository: { read: async () => f.book(), update: async () => { throw new Error('unreachable') } },
       folders: { configDirs: () => ({ claude: '', codex: '', qwen: '' }), create: (id) => { f.folders.add(id) }, remove: (id) => { f.folders.delete(id) } },
       spaces: { list: async () => [], assign: async () => {}, relabel: () => {} },
+      agents: { list: async () => [], assign: async () => {} },
       providers: () => [{ id: 'claude', prepareFolderSet: () => { throw new Error('disk full') } } as unknown as AgentProvider],
     })
     await expect(broken.create('Work')).rejects.toThrow('disk full')
@@ -152,5 +166,26 @@ describe('the logins of a home', () => {
     expect(await code(logins.assignSpace('agent', 'work'))).toBe('OWN_RUNTIME')
     expect(await code(logins.assignSpace('shop', 'gone'))).toBe('NO_SUCH_LOGIN')
     expect(await code(logins.assignSpace('gone', 'work'))).toBe('NO_SUCH_SPACE')
+  })
+
+  it('gives an agent a login: the subscription its own folders sign in to; never to an agent without a runtime of its own', async () => {
+    await logins.create('Work')
+    expect((await logins.assignAgent('juno', 'work')).id).toBe('work')
+    expect(f.agentAssigned).toEqual([['juno', 'work']])
+    expect((await logins.list()).logins.find((l) => l.id === 'work')?.agents).toEqual(['juno'])
+    expect(await code(logins.assignAgent('juno', 'gone'))).toBe('NO_SUCH_LOGIN')
+    expect(await code(logins.assignAgent('ghost', 'work'))).toBe('NO_SUCH_AGENT')
+    expect(await code(logins.assignAgent('old', 'work'))).toBe('NO_OWN_RUNTIME')
+    expect(f.agentAssigned).toHaveLength(1)
+  })
+
+  it('refuses to remove a login an agent runs on, and says so in the view', async () => {
+    await logins.create('Work')
+    await logins.assignAgent('juno', 'work')
+    expect(await code(logins.remove('work'))).toBe('LOGIN_IN_USE')
+    expect((await logins.list()).logins.find((l) => l.id === 'work')?.removalProblem).toMatch(/agent Juno/)
+    await logins.assignAgent('juno', HOME_LOGIN_ID)
+    await logins.remove('work')
+    expect(f.book().added).toEqual([])
   })
 })

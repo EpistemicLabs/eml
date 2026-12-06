@@ -1,12 +1,14 @@
 import { describe, it, expect, afterAll, beforeAll, vi } from 'vitest'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-// `eml-cockpit agent create` on a home with agent brains: a new id gets its
-// brain and takes the space over, an id the home has keeps its brain and gains
-// the runtime, a home from before agent brains leaves the brain to the upgrade.
+// `eml-cockpit agent create` through the agents' use case (application/agents.ts): a new agent with its own
+// runtime and brain, the space it names moved to it, its --mcp servers plugins of that space; through the running
+// cockpit when one answers, without stopping it.
 
 const home = mkdtempSync(join(tmpdir(), 'cockpit-agent-command-test-'))
 process.env.EML_COCKPIT_HOME = home
@@ -35,33 +37,88 @@ describe('agent create', () => {
     await provisionSpace('Work', { id: 'juno', name: 'Juno' }, { handle: 'alex', name: 'Alex Doe' }, core)
   })
 
-  it('a new id gets its agent brain and the space, the old agent keeps its brain', async () => {
-    const text = await said(() => run(['agent', 'create', 'kira', '--space', 'Life'], core))()
-    expect(text).toContain('agent kira: created and bound to space Life (0 MCP servers + the brain, 0 skills + the managed ones)')
-    expect(text).toContain('space Life was bound to juno; it now runs as kira. juno keeps its brain.')
+  it('makes a new agent with its own runtime, its brain and the space, with no cockpit running', async () => {
+    const text = await said(() => run(['agent', 'create', 'Kira', '--login', 'home', '--space', 'Life'], core))()
+    expect(text).toContain('agent kira: created with its own folders for claude, codex, qwen on login home')
+    expect(text).toContain('space Life: was bound to juno, now runs as kira')
     const config = await read()
-    expect(config?.agents?.map((a) => [a.id, a.runtime])).toEqual([['juno', undefined], ['kira', true]])
+    expect(config?.agents?.map((a) => [a.id, a.runtime])).toEqual([['juno', true], ['kira', true]])
     expect(config?.spaces?.map((s) => [s.name, s.agent])).toEqual([['Life', 'kira'], ['Work', 'juno']])
-    const record = JSON.parse(readFileSync(join(home, 'agents', 'kira', 'agent.json'), 'utf8'))
-    expect(record).not.toHaveProperty('brainId')
-    // A v1 record, as before versions: its MCP allowlist has no place in a v2 record.
     const kira = join(home, 'agents', 'kira')
-    expect(record).toEqual({ agentId: 'kira', mcpServers: [], skills: [], tempDir: join(kira, 'tmp'), harnesses: { claude: { configDir: join(kira, 'claude-config') } } })
+    expect(JSON.parse(readFileSync(join(kira, 'agent.json'), 'utf8'))).toEqual({
+      version: 2, agentId: 'kira', login: 'home', skills: 'all', chrome: true, tempDir: join(kira, 'tmp'),
+      harnesses: { claude: { configDir: join(kira, 'claude-config') }, codex: { configDir: join(kira, 'codex-config') }, qwen: { configDir: join(kira, 'qwen-config') } },
+    })
+    for (const folder of ['claude-config', 'codex-config', 'qwen-config', 'tmp']) expect(existsSync(join(kira, folder))).toBe(true)
   })
 
-  it('an id the home has keeps its one brain and gains the runtime, with no rebind line', async () => {
-    const before = (await read())?.agents?.find((a) => a.id === 'juno')?.token
-    const text = await said(() => run(['agent', 'create', 'juno', '--space', 'Work'], core))()
-    expect(text).toContain('agent juno: created and bound to space Work')
-    expect(text).not.toContain('was bound to')
-    const config = await read()
-    expect(config?.agents).toHaveLength(2)
-    expect(config?.agents?.find((a) => a.id === 'juno')).toMatchObject({ token: before, runtime: true })
+  it('makes its --mcp servers plugins of the space, never part of the record', async () => {
+    const from = join(home, 'servers.json')
+    writeFileSync(from, JSON.stringify({ mcpServers: { alpha: { command: 'alpha-mcp', env: { KEY: 'value' } }, beta: { command: 'beta-mcp' } } }))
+    const text = await said(() => run(['agent', 'create', 'Nova', '--space', 'Work', '--mcp', 'alpha', '--mcp-from', from], core))()
+    expect(text).toContain('space Work: 1 MCP server became a plugin switched on here: alpha')
+    const nova = join(home, 'agents', 'nova')
+    expect(JSON.parse(readFileSync(join(nova, 'agent.json'), 'utf8'))).not.toHaveProperty('mcpServers')
+    expect(existsSync(join(nova, 'mcp-servers.json'))).toBe(false)
+    const spaces = JSON.parse(readFileSync(join(home, 'plugins', 'spaces.json'), 'utf8')) as { spaces: Record<string, { plugins?: Record<string, unknown> }> }
+    const work = (await read())?.spaces?.find((s) => s.name === 'Work')
+    expect(work?.agent).toBe('nova')
+    const on = Object.entries(spaces.spaces).filter(([, state]) => state.plugins && 'alpha' in state.plugins).map(([id]) => id)
+    expect(on).toHaveLength(1)
+    const custom = readFileSync(join(home, 'plugins', 'custom.json'), 'utf8')
+    expect(custom).toContain('alpha-mcp')
+    expect(custom).not.toContain('beta-mcp')
+    expect(custom).not.toContain('value')
+  })
+
+  it('refuses a name the home has, --mcp without a space, and leaves the config alone', async () => {
+    const before = JSON.stringify(await read())
+    await expect(run(['agent', 'create', 'Juno'], core)).rejects.toThrow(/already an agent or a person named "juno"/)
+    await expect(run(['agent', 'create', 'Zed', '--mcp', 'alpha', '--mcp-from', join(home, 'servers.json')], core)).rejects.toThrow(/--mcp needs --space/)
+    await expect(run(['agent', 'create', 'Zed', '--login', 'gone'], core)).rejects.toThrow(/no such login/)
+    expect(JSON.stringify(await read())).toBe(before)
+    expect(existsSync(join(home, 'agents', 'zed'))).toBe(false)
+  })
+
+  it('creates through the running cockpit instead of stopping it: the agent opens live, the space moves there', async () => {
+    const seen: Array<{ method: string; url: string; origin?: string; body: unknown }> = []
+    const server = http.createServer((req, res) => {
+      let raw = ''
+      req.on('data', (c) => { raw += c })
+      req.on('end', () => {
+        seen.push({ method: req.method ?? '', url: req.url ?? '', origin: req.headers.origin, body: raw ? JSON.parse(raw) : null })
+        const reply = (status: number, body: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)) }
+        if (req.url === '/api/spaces' && req.method === 'GET') reply(200, { spaces: [{ id: 'brain-main', name: 'Main' }, { id: 'brain-life', name: 'Life' }] })
+        else if (req.url === '/api/agents' && req.method === 'POST') reply(201, { agent: { id: 'luna', name: 'Luna' } })
+        else if (req.url === '/api/spaces/brain-life' && req.method === 'PATCH') reply(200, { space: { id: 'brain-life', agent: 'luna' } })
+        else reply(404, { error: { code: 'NOT_FOUND', message: 'no' } })
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = (server.address() as AddressInfo).port
+    const before = process.env.COCKPIT_PORT
+    process.env.COCKPIT_PORT = String(port)
+    try {
+      const text = await said(() => run(['agent', 'create', 'Luna', '--login', 'work', '--space', 'Life'], core))()
+      expect(text).toContain('agent luna: created in the running cockpit')
+      expect(text).toContain('space Life: now runs as luna')
+    } finally {
+      process.env.COCKPIT_PORT = before
+      await new Promise((resolve) => server.close(resolve))
+    }
+    expect(seen.map((r) => [r.method, r.url, r.body])).toEqual([
+      ['GET', '/api/spaces', null],
+      ['POST', '/api/agents', { name: 'Luna', login: 'work' }],
+      ['PATCH', '/api/spaces/brain-life', { agent: 'luna' }],
+    ])
+    expect(seen.every((r) => r.origin === `http://127.0.0.1:${port}`)).toBe(true)
+    // The cockpit made the agent: nothing of it was written here.
+    expect(existsSync(join(home, 'agents', 'luna'))).toBe(false)
   })
 
   it('status names the spaces that bind the agent', async () => {
     const text = await said(() => run(['agent', 'status', 'juno']))()
-    expect(text).toContain('  spaces: Main, Work')
+    expect(text).toContain('  spaces: Main\n')
     expect(text).not.toContain('  brain:')
   })
 
@@ -75,12 +132,5 @@ describe('agent create', () => {
     expect(text).toContain('  skill list: all\n')
     expect(text).not.toContain('MCP file')
     await expect(run(['agent', 'sync-skills', 'nova'])).rejects.toThrow('agent sync-skills: nova keeps the skills its folder has; it has no list to copy')
-  })
-
-  it('refuses an id whose folder exists, and leaves the config alone', async () => {
-    const before = JSON.stringify(await read())
-    await expect(run(['agent', 'create', 'kira', '--space', 'Work'], core)).rejects.toThrow(/already exists/)
-    expect(JSON.stringify(await read())).toBe(before)
-    expect(existsSync(join(home, 'agents', 'kira'))).toBe(true)
   })
 })

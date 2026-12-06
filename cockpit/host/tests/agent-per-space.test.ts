@@ -400,3 +400,46 @@ describe('a space whose agent has no record of its own (not migrated) behaves as
     expect(space.spaceView(s)).toMatchObject({ ownRuntime: true, login: null })
   })
 })
+
+describe('a space moved to another agent, and an agent\'s own login', () => {
+  const MOVED = 'cccccccc-0000-4bb3-a3b4-d5261f93e165'
+  const NEW_AGENT = 'nova'
+  const novaRoot = join(home, 'agents', NEW_AGENT)
+
+  it('rebinds the space in the config and opens it on the agent\'s runtime, its files there; back on the login, they go', async () => {
+    const space = await import('../src/brain-space.js')
+    const paths = await import('../src/paths.js')
+    const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
+    const { diskAgentRecords } = await import('../src/infrastructure/agent-records.js')
+    const config = await import('../src/config.js')
+    diskAgentRecords.create(newAgentRecord({ agentId: NEW_AGENT, login: 'work', folder: novaRoot, skills: 'all' }))
+    mkdirSync(join(home, 'logins', 'work'), { recursive: true })
+    await config.writeCockpitConfig({ token: 'eml_main', spaces: [{ token: 'eml_moved', name: 'Moved', agent: 'motti' }] })
+    const s = space.openBrainSpace({
+      id: MOVED, name: 'Moved', agent: 'motti', upgrade: null, main: false, url: 'http://127.0.0.1:60000', token: 'eml_moved', turnHookConfig: paths.CLAUDE_TURN_HOOK_CONFIG,
+      mcpUrl: 'http://127.0.0.1:60001/mcp', hooksUrl: 'http://127.0.0.1:60001/hooks', ownRuntime: false,
+    })
+    const spaces = new space.BrainSpaces(s)
+    const rebound: string[] = []
+    spaces.onRebind((x) => rebound.push(x.id))
+    expect(existsSync(join(paths.spaceConfigDir(MOVED), 'mcp.json'))).toBe(true)
+
+    await spaces.bindAgent(s, NEW_AGENT, true)
+    expect((await config.readCockpitConfig())?.spaces?.[0].agent).toBe(NEW_AGENT)
+    expect(s.agent).toBe(NEW_AGENT)
+    expect(s.runtime.kind).toBe('own')
+    expect(s.files.mcpConfig).toBe(join(novaRoot, 'claude-config', 'spaces', MOVED, 'mcp.json'))
+    expect(existsSync(s.files.mcpConfig)).toBe(true)
+    expect(existsSync(paths.spaceConfigDir(MOVED))).toBe(false)
+    expect(rebound).toEqual([MOVED])
+    // One subscription per agent: its sessions run on the login its record names, not the space's.
+    expect(space.sessionSpaceOf(s).login.id).toBe('work')
+    expect(space.signInLoginOf(s)).toMatchObject({ id: 'work', configDirs: { claude: join(novaRoot, 'claude-config'), codex: join(novaRoot, 'codex-config'), qwen: join(novaRoot, 'qwen-config') } })
+
+    await spaces.bindAgent(s, 'motti', false)
+    expect(s.runtime.kind).toBe('home')
+    expect(space.sessionSpaceOf(s).login.id).toBe('home')
+    expect(existsSync(join(novaRoot, 'claude-config', 'spaces', MOVED))).toBe(false)
+    expect(existsSync(join(paths.spaceConfigDir(MOVED), 'mcp.json'))).toBe(true)
+  })
+})

@@ -77,6 +77,11 @@ export interface BrainSpace {
   notes: NotesWatcher
   /** Writes its session files again with what the plugins now give it, keeping this boot's MCP token. */
   rewriteFiles?: (plugins: SpacePluginFiles) => void
+  /**
+   * Opens it on the runtime of `agent` (its own, or the space's login) and writes its session files there: the space
+   * moved to that agent, or the agent's record changed. Running sessions keep what they started with.
+   */
+  rebind?: (agent: string, ownRuntime: boolean, plugins?: SpacePluginFiles) => void
 }
 
 /** The agent upgrade's word on a space it could not bind: the reason, where its report is, and what it waits for. */
@@ -100,7 +105,7 @@ export function ownRuntimeOf(space: Pick<BrainSpace, 'runtime'>): OwnSpaceRuntim
 export function sessionSpaceOf(space: BrainSpace): SessionSpace {
   const own = ownRuntimeOf(space)
   const tempDir = own ? own.tempDir : space.agent ? agentTempDir(space.agent) : null
-  return { id: space.id, mcpToken: space.mcpToken, login: space.login, files: space.files, ...(own ? { runtime: own } : {}), ...(tempDir ? { tempDir } : {}) }
+  return { id: space.id, mcpToken: space.mcpToken, login: agentLoginOf(space), files: space.files, ...(own ? { runtime: own } : {}), ...(tempDir ? { tempDir } : {}) }
 }
 
 /** The file the cockpit writes into a CLI's folder of an agent's own runtime with the MCP servers its sessions get. */
@@ -115,6 +120,16 @@ function generatedFile(spaceId: string) {
 }
 
 /**
+ * The login a space's sessions run on (one subscription per agent): the one its agent's v2 record names, else the
+ * space's own (an agent without a runtime of its own, or with a v1 record, which names none).
+ */
+export function agentLoginOf(space: Pick<BrainSpace, 'login' | 'runtime'>): SessionLogin {
+  const record = ownRuntimeOf(space)?.record
+  if (record?.version !== 2 || record.login === space.login.id) return space.login
+  return loginById(record.login)
+}
+
+/**
  * The login of a space that names `named` (undefined: the default). A login
  * that is gone leaves the space on its name with the reason, so its sessions
  * stop instead of running on another account.
@@ -123,6 +138,19 @@ export function spaceLoginOf(named: string | undefined, logins: SessionLogin[], 
   const resolved = resolveSpaceLogin(named, logins, defaultId)
   if ('login' in resolved) return { login: resolved.login, loginProblem: null }
   return { login: loginById(named ?? defaultId), loginProblem: resolved.problem }
+}
+
+/**
+ * The login a space's sign-ins are read in: its login, with its agent's own folders in place of the login's (an own
+ * runtime keeps its sign-in there) and, for a v2 record, the login the record names (the subscription, and the
+ * endpoint Qwen Code keeps per login). A CLI the runtime has no folder for reads the login's; it cannot start there
+ * anyway (the runtime's problem says so).
+ */
+export function signInLoginOf(space: Pick<BrainSpace, 'login' | 'runtime'>): SessionLogin {
+  const own = ownRuntimeOf(space)
+  if (!own) return space.login
+  const login = agentLoginOf(space)
+  return { ...login, configDirs: { ...login.configDirs, ...own.configDirs } }
 }
 
 /** Why a session of this provider can't start in the space now: its runtime's problem (an own one's, else its login's); null when it can. */
@@ -200,9 +228,11 @@ const spaceStateDir = (spaceId: string) => path.join(COCKPIT_HOME, 'spaces', spa
 export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
   const mcpToken = randomBytes(32).toString('hex')
   const host = { mcpUrl: opts.mcpUrl, hooksUrl: opts.hooksUrl, mcpToken }
-  const own = opts.agent && opts.ownRuntime
-    ? openSpaceRuntime(opts.agent, generatedFile(opts.id))
-    : null
+  const openOwn = (agent: string | null, ownRuntime: boolean | undefined) => (agent && ownRuntime
+    ? openSpaceRuntime(agent, generatedFile(opts.id))
+    : null)
+  // Bound anew when the space moves to another agent (rebind).
+  let own = openOwn(opts.agent, opts.ownRuntime)
   const write = (plugins: SpacePluginFiles | undefined): SpaceFiles => {
     if (own) {
       writeRuntimeFiles(own, opts.id, opts.turnHookConfig, host, plugins)
@@ -219,6 +249,7 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
   const registry = opts.main
     ? new ProjectRegistry(MAIN_REGISTRY_FILE, COCKPIT_FOLDERS_DIR)
     : new ProjectRegistry(path.join(spaceStateDir(opts.id), 'projects.json'), path.join(COCKPIT_FOLDERS_DIR, opts.id))
+  const homeRuntime = (): SpaceRuntime => homeSpaceRuntime({ get login() { return space.login }, get loginProblem() { return space.loginProblem } })
   const space: BrainSpace = {
     id: opts.id,
     name: opts.name,
@@ -228,7 +259,7 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
     shared: opts.shared ?? null,
     color: opts.color ?? DEFAULT_SPACE_COLOR,
     // An agent without a runtime of its own runs on the space's login, read from the space as it is now.
-    runtime: own ?? homeSpaceRuntime({ get login() { return space.login }, get loginProblem() { return space.loginProblem } }),
+    runtime: own ?? homeRuntime(),
     login: opts.login?.login ?? loginById(HOME_LOGIN_ID),
     loginProblem: opts.login?.loginProblem ?? null,
     ledgerKey: opts.main ? null : opts.id,
@@ -240,6 +271,16 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
     registry,
     notes: new NotesWatcher({ loopbackUrl: opts.url, brainToken: opts.token }),
     rewriteFiles: (plugins) => { write(plugins) },
+    rebind: (agent, ownRuntime, plugins) => {
+      const before = own
+      own = openOwn(agent, ownRuntime)
+      // The files of the runtime it leaves have no reader anymore; nor has a copy from before any runtime.
+      if (before) removeSpaceFiles(opts.id, before.configDirs.claude)
+      else if (own) fs.rmSync(spaceConfigDir(opts.id), { recursive: true, force: true })
+      space.agent = agent
+      space.runtime = own ?? homeRuntime()
+      space.files = write(plugins)
+    },
   }
   return space
 }
@@ -247,6 +288,7 @@ export function openBrainSpace(opts: OpenSpaceOptions): BrainSpace {
 export class BrainSpaces {
   private readonly byId = new Map<string, BrainSpace>()
   private readonly addListeners = new Set<(space: BrainSpace) => void>()
+  private readonly rebindListeners = new Set<(space: BrainSpace) => void>()
   /** The header order the user gave the spaces (cockpit config spaceOrder). */
   private order: string[]
 
@@ -376,6 +418,38 @@ export class BrainSpaces {
     })
     space.login = login
     space.loginProblem = null
+  }
+
+  /**
+   * Bind a space to an agent in the cockpit config and open it on that agent's runtime, with its session files
+   * written there (`plugins`: what its plugins give it now). Its chats are moved by the caller (application/agents.ts).
+   */
+  async bindAgent(space: BrainSpace, agent: string, ownRuntime: boolean, plugins?: SpacePluginFiles): Promise<void> {
+    await updateCockpitConfig((config) => {
+      if (!config) throw new Error('no cockpit config')
+      return space.main
+        ? { ...config, agent }
+        : { ...config, spaces: (config.spaces ?? []).map((s) => (s.token === space.token ? { ...s, agent } : s)) }
+    })
+    this.rebindSpace(space, agent, ownRuntime, plugins)
+    // Bound now: the agent upgrade's word on why it was not is over.
+    space.upgrade = null
+  }
+
+  /**
+   * Open a space on the runtime of `agent` again (application/agents.ts: it moved there, or the agent's record
+   * changed) and tell the listeners, which prepare the runtime's folders as for a space added.
+   */
+  rebindSpace(space: BrainSpace, agent: string, ownRuntime: boolean, plugins?: SpacePluginFiles): void {
+    if (space.rebind) space.rebind(agent, ownRuntime, plugins)
+    else space.agent = agent
+    for (const listener of this.rebindListeners) listener(space)
+  }
+
+  /** Called with every space opened on another runtime after now. Returns the detach. */
+  onRebind(listener: (space: BrainSpace) => void): () => void {
+    this.rebindListeners.add(listener)
+    return () => { this.rebindListeners.delete(listener) }
   }
 
   /** Rename a space (display name only; the brain keeps its name) and persist it in the cockpit config. */

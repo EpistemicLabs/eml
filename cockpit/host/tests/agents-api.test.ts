@@ -17,6 +17,9 @@ let host: http.Server
 let base: string
 const seen: Array<{ method: string; url: string; auth?: string }> = []
 const revealed: string[] = []
+const calls: unknown[][] = []
+let admin: Record<string, unknown>
+let agents: InstanceType<typeof import('../src/agents.js')['AgentBrains']>
 
 const listen = (server: http.Server) =>
   new Promise<number>((resolve) => server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port)))
@@ -35,7 +38,32 @@ beforeAll(async () => {
     res.end(JSON.stringify({ count: 1, engrams: [{ id: 'p1', type: 'profile', scope: 'agent.juno' }] }))
   })
   const brainUrl = `http://127.0.0.1:${await listen(brain)}`
-  const agents = new AgentBrains([{ id: 'juno', brainId: 'brain-juno', url: brainUrl, token: 'brain-token-juno' }])
+  agents = new AgentBrains([{ id: 'juno', brainId: 'brain-juno', url: brainUrl, token: 'brain-token-juno' }])
+  const { AgentError } = await import('../src/application/agents.js')
+  const { LoginError } = await import('../src/application/logins.js')
+  // The agents' use cases (application/agents.ts) as stand-ins: what each route asks them, and their refusals.
+  admin = {
+    details: async (id: string) => (id === 'juno'
+      ? { ownRuntime: true, login: 'home', chrome: true, skills: 'all', signedIn: { claude: true, codex: false, qwen: false }, problem: null }
+      : { ownRuntime: true, login: 'work', chrome: true, skills: 'all', signedIn: { claude: false }, problem: null }),
+    createAgent: async (input: { name: unknown; login: unknown }) => {
+      calls.push(['create', input])
+      if (input.name === '') throw new AgentError('INVALID_NAME', 'An agent\'s name has 1–60 characters.')
+      if (input.name === 'Juno') throw new AgentError('AGENT_EXISTS', 'There is already an agent or a person named "juno".')
+      if (input.login === 'gone') throw new AgentError('NO_SUCH_LOGIN', 'There is no such login.')
+      agents.add({ id: 'kira', brainId: 'brain-kira', url: brainUrl, token: 'brain-token-kira', runtime: true })
+      return { id: 'kira', name: 'Kira' }
+    },
+    setAgentLogin: async (id: string, login: string) => {
+      calls.push(['login', id, login])
+      if (login === 'gone') throw new LoginError('NO_SUCH_LOGIN', 'There is no such login.')
+      if (id === 'old') throw new LoginError('NO_OWN_RUNTIME', 'no runtime')
+    },
+    setAgentSwitches: async (id: string, switches: Record<string, unknown>) => {
+      calls.push(['switches', id, switches])
+      if (switches.chrome === 'yes') throw new AgentError('INVALID_INPUT', 'chrome must be true or false.')
+    },
+  }
   const main = { id: 'brain-main', name: 'Main', main: true, agent: 'juno', upgrade: null }
   const life = { id: 'brain-life', name: 'Life', main: false, agent: null, upgrade: { reason: 'the brain needs intervention first (status needs_intervention)', report: '/tmp/reports/x' } }
   const spaces = {
@@ -50,7 +78,7 @@ beforeAll(async () => {
       for await (const c of r) raw += c
       return raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
     }
-    void handleAgentsApi(req, res, { agents, spaces, info, reveal } as never, url.pathname, req.method ?? 'GET', json, readJson)
+    void handleAgentsApi(req, res, { agents, spaces, info, reveal, admin } as never, url.pathname, req.method ?? 'GET', json, readJson)
       .then((handled) => { if (!handled) json(res, 404, { error: 'no route' }) })
   })
   base = `http://127.0.0.1:${await listen(host)}`
@@ -66,7 +94,41 @@ describe('agents API', () => {
   it('lists the agents with their names and the spaces they work in', async () => {
     const res = await fetch(`${base}/api/agents`)
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ handle: null, name: null, agents: [{ id: 'juno', name: 'Juno', brainId: 'brain-juno', spaces: [{ id: 'brain-main', name: 'Main' }] }] })
+    expect(await res.json()).toEqual({ handle: null, name: null, agents: [{
+      id: 'juno', name: 'Juno', brainId: 'brain-juno', spaces: [{ id: 'brain-main', name: 'Main' }],
+      ownRuntime: true, login: 'home', chrome: true, skills: 'all', signedIn: { claude: true, codex: false, qwen: false }, problem: null,
+    }] })
+  })
+
+  const send = (method: string, path: string, body: unknown) =>
+    fetch(`${base}${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  const errorOf = async (res: Response) => [res.status, ((await res.json()) as { error: { code: string } }).error.code]
+
+  it('creates an agent with its name and login (201), and says why it cannot', async () => {
+    expect(await errorOf(await send('POST', '/api/agents', { name: '', login: 'home' }))).toEqual([400, 'INVALID_NAME'])
+    expect(await errorOf(await send('POST', '/api/agents', { name: 'Juno', login: 'home' }))).toEqual([409, 'AGENT_EXISTS'])
+    expect(await errorOf(await send('POST', '/api/agents', { name: 'Kira', login: 'gone' }))).toEqual([400, 'NO_SUCH_LOGIN'])
+    const made = await send('POST', '/api/agents', { name: 'Kira', login: 'work' })
+    expect(made.status).toBe(201)
+    expect(await made.json()).toEqual({ agent: {
+      id: 'kira', name: 'Kira', brainId: 'brain-kira', spaces: [],
+      ownRuntime: true, login: 'work', chrome: true, skills: 'all', signedIn: { claude: false }, problem: null,
+    } })
+    expect(calls.filter((c) => c[0] === 'create').at(-1)).toEqual(['create', { name: 'Kira', login: 'work' }])
+  })
+
+  it('changes an agent\'s login and switches, and says why it cannot', async () => {
+    const res = await send('PATCH', '/api/agents/juno', { login: 'work', chrome: false, skills: ['mine'] })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ agent: { id: 'juno', login: 'home' } })
+    expect(calls.slice(-2)).toEqual([['login', 'juno', 'work'], ['switches', 'juno', { chrome: false, skills: ['mine'] }]])
+    expect(await errorOf(await send('PATCH', '/api/agents/ghost', { chrome: true }))).toEqual([404, 'NO_SUCH_AGENT'])
+    expect(await errorOf(await send('PATCH', '/api/agents/juno', {}))).toEqual([400, 'INVALID_INPUT'])
+    expect(await errorOf(await send('PATCH', '/api/agents/juno', { login: 42 }))).toEqual([400, 'INVALID_INPUT'])
+    expect(await errorOf(await send('PATCH', '/api/agents/juno', { login: 'gone' }))).toEqual([400, 'NO_SUCH_LOGIN'])
+    expect(await errorOf(await send('PATCH', '/api/agents/juno', { chrome: 'yes' }))).toEqual([400, 'INVALID_INPUT'])
+    agents.add({ id: 'old', brainId: 'brain-old', url: 'http://127.0.0.1:1', token: 't-old' })
+    expect(await errorOf(await send('PATCH', '/api/agents/old', { login: 'work' }))).toEqual([409, 'NO_OWN_RUNTIME'])
   })
 
   it('reads an agent brain on the host\'s token, GET only, and knows no other agent', async () => {

@@ -26,3 +26,19 @@ export function makeAgentDir(agentId: string): void {
 export function isPresent(file: string): boolean {
   return fs.existsSync(file)
 }
+
+/** Make the folders a new agent's record names (its config folder per agent CLI and its temp folder), owner-only. */
+export function makeAgentFolders(record: { agentId: string; tempDir: string; harnesses: Partial<Record<string, { configDir: string }>> }): void {
+  makeAgentDir(record.agentId)
+  fs.chmodSync(agentDir(record.agentId), 0o700)
+  const folders = [...Object.values(record.harnesses).flatMap((h) => (h ? [h.configDir] : [])), record.tempDir]
+  for (const folder of folders) {
+    fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
+    fs.chmodSync(folder, 0o700)
+  }
+}
+
+/** Remove an agent's own folder with everything in it (a new agent taken back). */
+export function removeAgentDir(agentId: string): void {
+  fs.rmSync(agentDir(agentId), { recursive: true, force: true })
+}

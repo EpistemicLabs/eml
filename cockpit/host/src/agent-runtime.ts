@@ -1,15 +1,17 @@
-import type { AgentRecord } from './domain/agent-runtime.js'
-import type { ProviderId, SessionAgentRuntime } from './domain/agent-provider.js'
-import type { FolderSet } from './domain/folder-set.js'
-import type { SessionLogin } from './domain/login.js'
+import type { AgentRecord, HomeSpaceRuntime } from './domain/agent-runtime.js'
+import type { LoginTarget, ProviderId, SessionAgentRuntime } from './domain/agent-provider.js'
+import { HOME_LOGIN_ID } from './domain/login.js'
 import { isPresent } from './infrastructure/agent-folders.js'
+import { isLoginPresent } from './infrastructure/login-folders.js'
+import { loginById } from './paths.js'
 import { agentMcpFile, readAgentRuntime } from './infrastructure/agent-records.js'
 
 /**
  * The runtime every space's sessions run in. Its kind says which:
  *
  *   'own'   the bound agent's own runtime (domain/agent-runtime.ts): its record, read at boot, and the files it
- *           names, looked at before every launch. Its sessions run in its folders, whatever login the space names.
+ *           names, looked at before every launch. Its sessions run in its folders, whatever login the space names; a
+ *           v2 record's own login must be there.
  *   'home'  an agent without a record of its own: the space's login folders, with the login's problem. It is never
  *           handed to a provider as a runtime (brain-space.ts sessionSpaceOf), so its sessions run in the login's
  *           folders; only its temp folder is the agent's (infrastructure/agent-folders.ts agentTempDir).
@@ -18,18 +20,14 @@ import { agentMcpFile, readAgentRuntime } from './infrastructure/agent-records.j
  */
 export type SpaceRuntime = OwnSpaceRuntime | HomeSpaceRuntime
 
+// The home runtime is pure (no files of its own), so it lives with the record's rules.
+export { homeSpaceRuntime, type HomeSpaceRuntime } from './domain/agent-runtime.js'
+
 /** The bound agent's own runtime. */
 export interface OwnSpaceRuntime extends SessionAgentRuntime {
   kind: 'own'
   /** The record, or null when it could not be read (then `problem` says why for every CLI). */
   record: AgentRecord | null
-}
-
-/** A space whose agent has no runtime of its own: its login's folders. */
-export interface HomeSpaceRuntime extends FolderSet {
-  kind: 'home'
-  /** Why a session can't start on the space's login now (the one it names is gone); null when it can. */
-  problem(provider: ProviderId): string | null
 }
 
 const stop = (agentId: string, why: string) => `Agent "${agentId}": ${why}. The session did not start; it never falls back to the shared config.`
@@ -60,6 +58,8 @@ export function openSpaceRuntime(agentId: string, generated: (provider: Provider
     setProblem(why) { bootProblem = why },
     problem(provider) {
       if (bootProblem) return stop(agentId, bootProblem)
+      // A v2 record runs on the subscription its login names: with the login gone, it would run on an account nobody picked.
+      if (record?.version === 2 && !isLoginPresent(record.login)) return stop(agentId, `its login "${record.login}" is gone; pick another one in Settings › Agents`)
       const configDir = record?.harnesses[provider]?.configDir
       if (!configDir) return stop(agentId, `it has no config folder for ${provider}`)
       if (!isPresent(configDir)) return stop(agentId, `its config folder ${configDir} is missing`)
@@ -74,13 +74,32 @@ export function openSpaceRuntime(agentId: string, generated: (provider: Provider
 }
 
 /**
- * The runtime of a space whose agent has none of its own: the folders and the problem of the login the space runs
- * on now, read from `space` on every call, so a login given to the space later is the one its sessions use.
+ * An agent's runtime as the target of a sign-in from Settings › Agents, outside any of its spaces: its record's
+ * folders, on the login its record names (the subscription; Qwen Code's endpoint is kept per login). Unlike a space's
+ * runtime it needs no generated MCP file, only its record and the CLI's folder.
  */
-export function homeSpaceRuntime(space: { login: SessionLogin; loginProblem: string | null }): HomeSpaceRuntime {
-  return {
-    kind: 'home',
-    get configDirs() { return space.login.configDirs },
-    problem: () => space.loginProblem,
+export function agentSignInTarget(agentId: string): LoginTarget {
+  let record: AgentRecord | null = null
+  let problem: string | null = null
+  try {
+    record = readAgentRuntime(agentId)
+  } catch (err) {
+    problem = (err as Error).message
   }
+  const configDirs = record ? Object.fromEntries(Object.entries(record.harnesses).map(([id, h]) => [id, h.configDir])) : {}
+  const runtime: SessionAgentRuntime = {
+    id: agentId,
+    configDirs,
+    tempDir: record?.tempDir ?? '',
+    chrome: record?.chrome ?? false,
+    setProblem(why) { problem = why },
+    problem(provider) {
+      if (problem) return stop(agentId, problem)
+      const configDir = configDirs[provider]
+      if (!configDir) return stop(agentId, `it has no config folder for ${provider}`)
+      if (!isPresent(configDir)) return stop(agentId, `its config folder ${configDir} is missing`)
+      return null
+    },
+  }
+  return { login: loginById(record?.version === 2 ? record.login : HOME_LOGIN_ID), runtime }
 }
