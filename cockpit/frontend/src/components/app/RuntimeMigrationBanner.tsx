@@ -3,7 +3,8 @@
 // a way into it in Settings › Agents), the memory notes imported and the problems, with the full report one click
 // away; dismissed once, it stays away. Held: per space whose agent ran on two logins, the choice between merging
 // (the other login's chats continue on the agent's subscription) and splitting (a second agent keeps them); it stays
-// until chosen. Failed: why. Undone: that it was, and that it won't run again by itself. Undo lives in Settings ›
+// until chosen. Not finished (planned, with problems): the host's words why. Failed: why. Undone: that it was, and
+// that it won't run again by itself. Undo lives in Settings ›
 // Agents. A refusal (a choice or an undo) shows the host's message.
 import { useState } from 'react';
 import { Boxes, KeyRound } from 'lucide-react';
@@ -21,6 +22,7 @@ export default function RuntimeMigrationBanner() {
   if (data.state === 'applied') return <Applied migration={data} />;
   if (data.state === 'held' && data.held.length > 0) return <Held held={data.held} />;
   if (data.state === 'failed') return <Failed migration={data} />;
+  if (data.state === 'planned' && data.problems.length > 0) return <NotDone migration={data} />;
   if (data.state === 'undone') {
     return (
       <Banner tone="success" icon={Boxes} dismissKey={`runtime-migration:undone:${data.at ?? ''}`}>
@@ -132,6 +134,15 @@ function Held({ held }: { held: HeldSpace[] }) {
       )}
     >
       The move to own environments waits for your choice.
+    </Banner>
+  );
+}
+
+/** Not done, with the host's words why: it waits for something, or a run was cut off and the next start goes on. */
+function NotDone({ migration }: { migration: RuntimeMigration }) {
+  return (
+    <Banner tone="info" icon={Boxes} below={<div className="pl-6.5"><Problems problems={migration.problems} /></div>}>
+      The move to own environments has not finished.
     </Banner>
   );
 }

@@ -150,6 +150,19 @@ describe('RuntimeMigrationBanner', () => {
     expect(screen.queryByText(/was undone/)).toBeNull();
   });
 
+  it('says what the move waits for when it is not done, with the host\'s words', async () => {
+    answer = { ...NONE, state: 'planned', problems: ['A run was cut off; the next start finishes it.'] };
+    await show();
+    expect(await screen.findByText('The move to own environments has not finished.')).toBeTruthy();
+    expect(screen.getByText('A run was cut off; the next start finishes it.')).toBeTruthy();
+  });
+
+  it('shows nothing for a plan without problems', async () => {
+    answer = { ...NONE, state: 'planned' };
+    await show();
+    expect(screen.queryByText('The move to own environments has not finished.')).toBeNull();
+  });
+
   it('says why the move failed', async () => {
     answer = { ...NONE, state: 'failed', at: '2026-12-06T10:00:00.000Z', problems: ['The folder agents/juno exists already.'] };
     await show();

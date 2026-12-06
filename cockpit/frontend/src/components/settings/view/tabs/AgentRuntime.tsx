@@ -173,7 +173,8 @@ export function UndoMigration({ onUndone }: { onUndone: () => Promise<void> }) {
   const undo = useUndoMigration();
   const [asking, setAsking] = useState(false);
 
-  if (!data || (data.state !== 'applied' && data.state !== 'held' && !undo.isSuccess)) return null;
+  // A failed undo stays on screen with the host's words, whatever the migration reads as now.
+  if (!data || (data.state !== 'applied' && data.state !== 'held' && !undo.isSuccess && !undo.isError)) return null;
 
   return (
     <SettingsSection title="Own environments">

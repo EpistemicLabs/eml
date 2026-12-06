@@ -30,6 +30,7 @@ let migration: Record<string, unknown>;
 let patchAnswer: { status: number; body: unknown } | null;
 let undoRefusal: unknown;
 let undoProblems: string[];
+let migrationAfterUndo: typeof migration | null;
 
 beforeEach(async () => {
   calls = [];
@@ -38,6 +39,7 @@ beforeEach(async () => {
   patchAnswer = null;
   undoRefusal = null;
   undoProblems = [];
+  migrationAfterUndo = null;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
@@ -46,6 +48,7 @@ beforeEach(async () => {
     if (url.startsWith('/api/logins')) return Response.json({ logins: [LOGIN('home', 'Home'), LOGIN('work', 'Work')], defaultId: 'home' });
     if (url.includes('/brain/')) return Response.json({ count: 0, engrams: [] });
     if (url === '/api/runtime-migration/undo') {
+      if (migrationAfterUndo) migration = migrationAfterUndo;
       return undoRefusal ? Response.json(undoRefusal, { status: 409 }) : Response.json({ state: 'undone', problems: undoProblems });
     }
     if (url.startsWith('/api/runtime-migration')) return Response.json(migration);
@@ -179,6 +182,18 @@ describe('Settings › Agents › Undo the move', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Undo the move' }));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Undo' })); });
     expect(await screen.findByText('Chats started since the migration are kept: c1, c2.')).toBeTruthy();
+  });
+
+  it('keeps the message of a failed undo while the migration now reads as unfinished', async () => {
+    migration = { ...migration, state: 'applied', at: '2026-12-06T10:00:00.000Z' };
+    undoRefusal = { error: { code: 'MIGRATION_ERROR', message: 'The undo stopped: disk gone.' } };
+    migrationAfterUndo = { ...migration, state: 'planned', problems: ['A run was cut off; the next start finishes it.'] };
+    await renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo the move' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Undo' })); });
+    expect(await screen.findByText('The undo stopped: disk gone.')).toBeTruthy();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(screen.getByText('The undo stopped: disk gone.')).toBeTruthy();
   });
 
   it('shows the host\'s message when it refuses the undo', async () => {
