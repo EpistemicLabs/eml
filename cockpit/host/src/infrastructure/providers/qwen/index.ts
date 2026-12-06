@@ -1,7 +1,8 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type {
-  AgentProvider, AgentRuntime, Capability, IsolationContext, LaunchRequest, LaunchSpec, ProviderCapabilities, SessionRef, SessionSpace, SessionSummary, TurnSignal,
+  AgentProvider, AgentRuntime, Capability, IsolationContext, LaunchRequest, LaunchSpec, ProviderCapabilities, SessionAgentRuntime, SessionRef, SessionSpace, SessionSummary,
+  TurnSignal,
 } from '../../../domain/agent-provider.js'
 import { type LoginAccount, type SessionLogin } from '../../../domain/login.js'
 import { folderFor, type FolderSet } from '../../../domain/folder-set.js'
@@ -9,8 +10,8 @@ import type { ModelOption, SessionRuntimeFactory, SessionRuntimeKind } from '../
 import { COCKPIT_SKILLS_DIR, MCP_SKILLS_DIR, QWEN_CONFIG_DIR } from '../../../paths.js'
 import {
   COCKPIT_MCP_SERVER, EML_HOOK_CONFIG_ENV, EML_HOOK_OPTIONS, MCP_TOKEN_ENV, TASK_HOOK_OPTIONS, TURN_HOOK_OPTIONS,
-  emlHookCommand, ensureHookNode, chatCapabilities, installManagedSkills, noMessageInTerminal, shellLine, taskHookCommand, turnHookCommand, writeTurnHookConfig,
-  type HookCommand,
+  agentTempEnv, emlHookCommand, ensureHookNode, chatCapabilities, installManagedSkills, noMessageInTerminal, shellLine, spacesOfHome, taskHookCommand, turnHookCommand,
+  writeTurnHookConfig, type HookCommand,
 } from '../shared.js'
 import { asAgentRuntime } from '../managed-runtime.js'
 import { createQwenChatRuntimes } from './chat-runtime.js'
@@ -19,6 +20,7 @@ import { qwenRuntime } from './runtime.js'
 import { readChatSummary } from './session-summary.js'
 import { qwenEndpointSet, qwenSandboxed, qwenSettings, readQwenApiKey, readQwenSettings } from './settings.js'
 import { envHeaders, qwenPluginEntries, qwenServerArgs } from './plugin-servers.js'
+import { QWEN_ENV } from './env.js'
 import type { McpServerConfig } from '../../../domain/space-plugins.js'
 
 /**
@@ -31,10 +33,12 @@ import type { McpServerConfig } from '../../../domain/space-plugins.js'
  * Code's own state live there, fully separate from the user's ~/.qwen.
  * Sessions run in the user's real projects (cwd = project path), with the Qwen
  * home and endpoint of their space's login; a session's conversation stays in
- * the home of the login it started on.
+ * the home of the login it started on. A space whose agent has a runtime of its
+ * own (agent-runtime.ts) runs in that agent's Qwen folder instead, the one its
+ * record names (prepareRuntime); without one the agent runs no Qwen Code.
  *
  * Every Qwen home gets the same files below, and one Qwen home serves every
- * brain space on its login, so nothing written here names a brain. A session gets its space through its environment: the space's
+ * brain space on its login (or of its agent), so nothing written here names a brain. A session gets its space through its environment: the space's
  * per-boot MCP token (COCKPIT_MCP_TOKEN) and its session id, which Qwen Code
  * puts into the headers to the host's MCP endpoints (settings.json
  * expands ${VAR} from the session's env), and EML_HOOK_CONFIG, the path of the
@@ -42,7 +46,9 @@ import type { McpServerConfig } from '../../../domain/space-plugins.js'
  *
  * Files written here, into each login's Qwen home:
  *   - settings.json: telemetry, Qwen Code's own update check, prompt
- *     suggestions and its own auto-memory off (the brain is the memory);
+ *     suggestions and its own memory off (the brain is the memory): the managed
+ *     auto-memory and its dream, the skills it would write itself, and its memory
+ *     tools (save_memory writes QWEN.md);
  *     Qwen Code's own scrolling viewport, which survives a pane resize; the
  *     brain MCP server (eml_brain) and the cockpit's own session tools
  *     (cockpit, the host's endpoint for terminal sessions) trusted and their
@@ -56,6 +62,10 @@ import type { McpServerConfig } from '../../../domain/space-plugins.js'
  * key is then readable by the model's shell commands; a keyless local
  * endpoint has no such exposure.
  *
+ * Environment: Qwen Code hands its whole environment to every stdio MCP server
+ * it starts, so the process gets only the names env.ts lists (launch envOnly),
+ * and a stdio server's entry blanks those of the session (plugin-servers.ts).
+ *
  * A session runs in the chat through Qwen Code's SDK
  * (chat-runtime.ts), workers too, and can be sent a message
  * there. With Settings › Advanced › Terminal fallback on, the user can open one in a
@@ -68,10 +78,15 @@ import type { McpServerConfig } from '../../../domain/space-plugins.js'
  * qwen-linux-unattended-classifier-only).
  */
 
-const settingsJson = (qwenHome: string) => path.join(qwenHome, 'settings.json')
+/** settings.json of a Qwen home: what the cockpit writes there, the MCP servers included. */
+export const qwenSettingsFile = (qwenHome: string) => path.join(qwenHome, 'settings.json')
+const settingsJson = qwenSettingsFile
 const turnHookConfig = (qwenHome: string) => path.join(qwenHome, 'turn-hook.json')
 /** Which entries of settings.json are plugin servers, so the next write replaces exactly those. */
 const pluginServersFile = (qwenHome: string) => path.join(qwenHome, 'plugin-servers.json')
+
+/** Qwen Code's own memory tools: save_memory writes QWEN.md, the others its managed memory. Never in a session. */
+const MEMORY_TOOLS = ['save_memory', 'manage_memory', 'search_memory']
 
 /** Qwen Code's sandbox-exec profile has five slots for extra writable folders (INCLUDE_DIR_0..4). */
 const MAX_INCLUDE_DIRS = 5
@@ -99,24 +114,37 @@ function merge(base: Json, patch: Json): Json {
   return out
 }
 
-/** The Qwen homes of every folder set known this boot (prepare, prepareFolderSet); the home login's always. */
+/** The Qwen homes of every login known this boot (prepare, prepareFolderSet); the home login's always. */
 const qwenHomes = new Set<string>([QWEN_CONFIG_DIR])
-/** The spaces' plugin servers as last written, for a login added after that. */
+/** The Qwen homes of the agents' own runtimes written this boot (prepareRuntime). */
+const ownHomes = new Set<string>()
+/** The spaces' plugin servers as last written, for a home written after that. */
 let pluginServers: Record<string, Record<string, McpServerConfig>> = {}
+/** The runtime of each space that has one of its own, as last written. */
+let ownRuntimes: Record<string, FolderSet> = {}
 /** The plugin servers each settings.json holds now, by space (writeQwenPluginServers). */
 let pluginServerNames: Record<string, string[]> = {}
 
 /**
- * Writes the spaces' plugin servers into the settings.json of every login's Qwen home; a session starts only its
- * own space's (plugin-servers.ts, --allowed-mcp-server-names). Every home gets every space's servers: a space may
- * move to another login at any time. Called at boot once the spaces are open and after every change of a space's
- * plugins.
+ * Writes the spaces' plugin servers into the settings.json of the Qwen homes; a session starts only its own space's
+ * (plugin-servers.ts, --allowed-mcp-server-names). A login's home gets the servers of every space on a login: such a
+ * space may move to another login at any time. An agent's own home gets its own spaces' only (`runtimes`: the runtime
+ * of each space that has one), never another agent's. Called at boot once the spaces are open and after every change
+ * of a space's plugins.
  */
-export function writeQwenPluginServers(bySpace: Record<string, Record<string, McpServerConfig>>): void {
+export function writeQwenPluginServers(bySpace: Record<string, Record<string, McpServerConfig>>, runtimes: Record<string, FolderSet> = {}): void {
   pluginServers = bySpace
-  const { servers, names } = qwenPluginEntries(bySpace)
-  for (const qwenHome of qwenHomes) writePluginEntries(qwenHome, servers)
-  pluginServerNames = names
+  ownRuntimes = runtimes
+  for (const qwenHome of qwenHomes) writeHomeServers(qwenHome, null)
+  for (const qwenHome of ownHomes) writeHomeServers(qwenHome, qwenHome)
+  pluginServerNames = qwenPluginEntries(bySpace).names
+}
+
+/** The plugin servers one home holds (shared.ts spacesOfHome): a login's (`ownHome` null) or an agent's own. */
+function writeHomeServers(qwenHome: string, ownHome: string | null): void {
+  const { servers, names } = qwenPluginEntries(pluginServers)
+  const held = new Set(spacesOfHome(Object.keys(pluginServers), ownRuntimes, 'qwen', ownHome).flatMap((spaceId) => names[spaceId] ?? []))
+  writePluginEntries(qwenHome, Object.fromEntries(Object.entries(servers).filter(([name]) => held.has(name))))
 }
 
 function writePluginEntries(qwenHome: string, servers: Json): void {
@@ -224,7 +252,9 @@ class QwenProvider implements AgentProvider {
     ensureHookNode()
     for (const set of folderSets) {
       const qwenHome = set.configDirs.qwen
-      if (qwenHome) this.prepareHome(qwenHome, ctx)
+      if (!qwenHome) continue
+      qwenHomes.add(qwenHome)
+      this.prepareHome(qwenHome, ctx)
     }
     this.writableDirs = ctx.writableDirs
   }
@@ -233,13 +263,24 @@ class QwenProvider implements AgentProvider {
     if (!this.context) throw new Error('Qwen Code is not prepared yet.')
     const qwenHome = folderSet.configDirs.qwen
     if (!qwenHome) return
+    qwenHomes.add(qwenHome)
     this.prepareHome(qwenHome, this.context)
-    // The spaces' plugin servers, as every other home has them.
-    writePluginEntries(qwenHome, qwenPluginEntries(pluginServers).servers)
+    // The spaces' plugin servers, as every other login's home has them.
+    writeHomeServers(qwenHome, null)
+  }
+
+  /** An agent's own Qwen folder, when its record names one and it is there; nothing is created for a missing one. */
+  prepareRuntime(runtime: SessionAgentRuntime): void {
+    if (!this.context) throw new Error('Qwen Code is not prepared yet.')
+    const qwenHome = runtime.configDirs.qwen
+    // A login's folder is no agent's own: it keeps every login space's servers.
+    if (!qwenHome || !fs.existsSync(qwenHome) || qwenHomes.has(qwenHome)) return
+    ownHomes.add(qwenHome)
+    this.prepareHome(qwenHome, this.context)
+    writeHomeServers(qwenHome, qwenHome)
   }
 
   private prepareHome(qwenHome: string, ctx: IsolationContext): void {
-    qwenHomes.add(qwenHome)
     fs.mkdirSync(qwenHome, { recursive: true, mode: 0o700 })
     fs.chmodSync(qwenHome, 0o700)
     installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], qwenHome)
@@ -253,7 +294,10 @@ class QwenProvider implements AgentProvider {
     const eml = (hook: Parameters<typeof emlHookCommand>[0], flags: string[] = []) =>
       entry(emlHookCommand(hook, undefined, false, flags), EML_HOOK_OPTIONS)
 
-    const settings = merge(readSettings(qwenHome), {
+    const current = readSettings(qwenHome)
+    const tools = current.tools && typeof current.tools === 'object' ? current.tools as Json : {}
+    const excluded = Array.isArray(tools.exclude) ? tools.exclude.filter((name): name is string => typeof name === 'string') : []
+    const settings = merge(current, {
       privacy: { usageStatisticsEnabled: false },
       telemetry: { enabled: false },
       // The cockpit updates its own Qwen Code (runtime.ts).
@@ -265,10 +309,14 @@ class QwenProvider implements AgentProvider {
       // still selects in the pane. A prompt suggestion is taken by Enter — a
       // message sent into the pane would submit it.
       ui: { useTerminalBuffer: true, mouseTracking: true, enablePromptSuggestions: false },
-      // The brain is the memory.
-      memory: { enableManagedAutoMemory: false, enableManagedAutoDream: false },
-      // MCP tools up front, not behind tool_search: the boot names the brain tools.
-      tools: { toolSearch: { enabled: false } },
+      // The brain is the memory: none of Qwen Code's own, nor skills it would write from a session.
+      memory: { enableManagedAutoMemory: false, enableManagedAutoDream: false, enableAutoSkill: false },
+      tools: {
+        // MCP tools up front, not behind tool_search: the boot names the brain tools.
+        toolSearch: { enabled: false },
+        // Its memory tools out, next to what the user excluded.
+        exclude: [...excluded, ...MEMORY_TOOLS.filter((name) => !excluded.includes(name))],
+      },
     })
     const mcpServers = settings.mcpServers && typeof settings.mcpServers === 'object' ? settings.mcpServers as Json : {}
     // One of the host's MCP endpoints: the session's space and session id from the session's env (launch), trusted.
@@ -333,6 +381,8 @@ class QwenProvider implements AgentProvider {
       // The host's node: the bundle needs node 22, and a session's PATH may have none.
       bin: process.execPath,
       args,
+      // Every stdio server it starts inherits its environment: only what env.ts names.
+      envOnly: QWEN_ENV,
       env: {
         QWEN_HOME: qwenHome,
         // The session's space: Qwen Code sends its MCP token as a header to the
@@ -342,6 +392,8 @@ class QwenProvider implements AgentProvider {
         OPENAI_BASE_URL: settings.baseUrl,
         OPENAI_MODEL: settings.model,
         ...(apiKey ? { OPENAI_API_KEY: apiKey } : {}),
+        // Its agent's temp folder.
+        ...agentTempEnv(req.space),
       },
     }
   }

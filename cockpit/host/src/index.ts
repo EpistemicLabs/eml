@@ -417,6 +417,17 @@ async function main() {
     if (runtime) log(`space ${extra.name ?? extraRow.name}: runtime of ${runtime.id}${problem ? ` — ${problem}` : ''}`)
   }
   for (const space of spaces.list()) if (space.loginProblem && space.runtime.kind === 'home') log(`space ${space.name}: ${space.loginProblem}`)
+  // An agent's own runtime gets each CLI's shared files in its own folder for that CLI, as a login's folder got them in
+  // (3): Codex's config.toml and hooks, Qwen Code's settings.json (Claude Code's are written per space above).
+  const prepareRuntime = (space: BrainSpace) => {
+    const own = ownRuntimeOf(space)
+    if (!own) return
+    for (const provider of providers.all()) {
+      try { provider.prepareRuntime?.(own) } catch (err) { log(`space ${space.name}: ${provider.label} files of ${own.id} not written — ${(err as Error).message}`) }
+    }
+  }
+  for (const space of spaces.list()) prepareRuntime(space)
+  spaces.onAdd(prepareRuntime)
   // A new session records the login its space runs on: it resumes on that one only (domain/login.ts resumeProblem).
   ledger.loginAt = (spaceId) => {
     const space = spaces.resolve(spaceId)
@@ -453,14 +464,15 @@ async function main() {
     log,
   })
   log(`temp: new sessions keep their temp files in ${sessionTempRoot}${readAgentTempSettings().enabled ? '' : ' (switched off)'}`)
-  // Codex reads one config for every space: each space's plugin servers are written there, off,
-  // and its sessions switch on their own (codex/plugin-servers.ts).
-  // Qwen Code likewise, in its settings.json (qwen/plugin-servers.ts).
+  // Codex reads one config for every space of a login (or of an agent with its own runtime): each space's plugin
+  // servers are written there, off, and its sessions switch on their own (codex/plugin-servers.ts).
+  // Qwen Code likewise, in its settings.json (qwen/plugin-servers.ts). An agent's own folder holds its spaces' only.
   const writeCodexServers = async () => {
     const snapshot = await spacePlugins.snapshot()
     const bySpace = Object.fromEntries(spaces.list().map((space) => [space.id, snapshot.filesFor(space.id).mcpServers]))
-    writeCodexPluginServers(bySpace)
-    writeQwenPluginServers(bySpace)
+    const runtimes = Object.fromEntries(spaces.list().flatMap((space) => { const own = ownRuntimeOf(space); return own ? [[space.id, own]] : [] }))
+    writeCodexPluginServers(bySpace, runtimes)
+    writeQwenPluginServers(bySpace, runtimes)
   }
   await writeCodexServers().catch((err: Error) => log(`plugins: Codex and Qwen config — ${err.message}`))
   // Set once the channel bridge runs: a switch may change its accounts.

@@ -52,7 +52,8 @@ const hiddenText = (words: string) => text(`<cockpit-context>\n${words}\n</cockp
 describe('the Codex chat runtime, a start', () => {
   it('runs one app-server in the session\'s folder, with the session\'s environment and nothing else', async () => {
     const { runtime, server, spawned } = start()
-    expect(server.spawned).toEqual({ bin: codexRuntime.bin, args: ['app-server'], cwd: '/work', env: ENV })
+    // Codex's own memories stay off: the brain is the memory.
+    expect(server.spawned).toEqual({ bin: codexRuntime.bin, args: ['app-server', '--config', 'features.memories=false'], cwd: '/work', env: ENV })
     expect(spawned).toEqual([4242])
     await runtime.close()
   })

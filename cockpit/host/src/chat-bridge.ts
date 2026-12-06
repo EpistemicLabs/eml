@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { WebSocket, type RawData } from 'ws'
-import { sessionMessaging, type AgentProvider, type ProviderId, type TurnState } from './domain/agent-provider.js'
+import { confineEnv, sessionMessaging, type AgentProvider, type ProviderId, type TurnState } from './domain/agent-provider.js'
 import type {
   EventStore, ModelOption, PermissionAnswer, RunningCommand, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, WorkflowWait,
 } from './domain/session-runtime.js'
@@ -1115,7 +1115,8 @@ export class ChatBridge {
       // Its own temp folder wins over the system's and over a runtime's (application/session-temp.ts).
       ...this.ctx.sessionTemp?.envFor(sessionId),
     }
-    const env = {
+    // Only the names the launch allows, when it names them (LaunchSpec.envOnly: Qwen Code).
+    const env = confineEnv({
       ...merged,
       ...(this.ctx.limits && this.ctx.memory?.unavailable === null ? heapCapEnv(this.ctx.limits().session, merged.NODE_OPTIONS) : {}),
       COCKPIT_SESSION_ID: sessionId,
@@ -1123,7 +1124,7 @@ export class ChatBridge {
       // Claude Code's launch sets it too; a Codex session has it only here, in the chat.
       ...(sessionMessaging(provider, { runtime: 'sdk' }).supported ? { COCKPIT_SESSION_ADDRESS: address } : {}),
       ...(brainId ? { EML_PROJECT_SCOPE: `project.${brainId}` } : {}),
-    }
+    }, launch)
     const stored = this.ctx.ledger.get(sessionId)
     entry.ownTurns = runtimes.reportsTurns === true
     entry.forgetsUnseen = runtimes.forgetsUnseen === true

@@ -169,13 +169,14 @@ describe('the MCP file', () => {
 })
 
 describe('a space\'s runtime', () => {
-  const generated = (folder: string) => join(folder, 'spaces', 'space-1', 'mcp.json')
+  // What the cockpit writes for each CLI and the runtime looks for before a launch: Claude Code's per space, the others' per folder.
+  const generated = (provider: string, folder: string) => provider === 'claude' ? join(folder, 'spaces', 'space-1', 'mcp.json') : join(folder, `${provider}.generated`)
 
   it('opens with the record\'s folders and reports nothing when every file is there', () => {
     writeRecord({ ...valid(), chrome: true })
     mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
     writeFileSync(mcpFile, JSON.stringify({ mcpServers: {} }))
-    writeFileSync(generated(configDir), '{}')
+    writeFileSync(generated('claude', configDir), '{}')
     const runtime = openSpaceRuntime(AGENT, generated)
     expect(runtime).toMatchObject({ kind: 'own', id: AGENT, record: validRead(true), configDirs: { claude: configDir }, tempDir: join(dir, 'tmp'), chrome: true })
     expect(runtime.problem('claude')).toBeNull()
@@ -191,7 +192,7 @@ describe('a space\'s runtime', () => {
     mkdirSync(configDir, { recursive: true })
     expect(runtime.problem('claude')).toBe(stop(`its MCP file ${mcpFile} is missing`))
     writeFileSync(mcpFile, JSON.stringify({ mcpServers: {} }))
-    expect(runtime.problem('claude')).toBe(stop(`its generated MCP file ${generated(configDir)} is missing; restart the cockpit to write it`))
+    expect(runtime.problem('claude')).toBe(stop(`its generated MCP file ${generated('claude', configDir)} is missing; restart the cockpit to write it`))
   })
 
   it('without a readable record: no folders, and the record\'s problem for every CLI', () => {
@@ -211,10 +212,22 @@ describe('a space\'s runtime', () => {
   it('opens a v2 record with a folder per CLI it names; its tools are the space\'s plugins, so it needs no MCP file', () => {
     writeRecord(v2())
     mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
-    writeFileSync(generated(configDir), '{}')
+    writeFileSync(generated('claude', configDir), '{}')
     const runtime = openSpaceRuntime(AGENT, generated)
     expect(runtime).toMatchObject({ kind: 'own', record: v2(), configDirs: { claude: configDir, codex: join(dir, 'codex-config'), qwen: join(dir, 'qwen-config') }, chrome: true })
     expect(runtime.problem('claude')).toBeNull()
     expect(runtime.problem('codex')).toBe(stop(`its config folder ${join(dir, 'codex-config')} is missing`))
+  })
+
+  it('runs Codex and Qwen Code in the folders a v2 record names, once the cockpit wrote their files there', () => {
+    writeRecord(v2())
+    const runtime = openSpaceRuntime(AGENT, generated)
+    for (const cli of ['codex', 'qwen'] as const) {
+      const folder = join(dir, `${cli}-config`)
+      mkdirSync(folder, { recursive: true })
+      expect(runtime.problem(cli)).toBe(stop(`its generated MCP file ${generated(cli, folder)} is missing; restart the cockpit to write it`))
+      writeFileSync(generated(cli, folder), '')
+      expect(runtime.problem(cli)).toBeNull()
+    }
   })
 })

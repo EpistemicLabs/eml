@@ -295,8 +295,11 @@ describe('a space whose agent has no record of its own (not migrated) behaves as
     mcpUrl: 'http://127.0.0.1:60001/mcp', hooksUrl: 'http://127.0.0.1:60001/hooks', ownRuntime, ...(login ? { login } : {}),
   })
   const launchReq = (session: SessionSpace) => ({ sessionId: 'abc-1', address: 'eml-abc1', space: session, providerSessionId: null, resume: false, initialPrompt: null, unattended: false })
-  const before = (s: BrainSpace, ownRuntime: SessionAgentRuntime | null = null): SessionSpace =>
-    ({ id: s.id, mcpToken: s.mcpToken, login: s.login, files: s.files, ...(ownRuntime ? { runtime: ownRuntime } : {}) })
+  // The space as sessions got it before runtimes, and the temp folder of its agent: its own runtime's, else one under the home.
+  const before = (s: BrainSpace, ownRuntime: SessionAgentRuntime | null = null): SessionSpace => ({
+    id: s.id, mcpToken: s.mcpToken, login: s.login, files: s.files, ...(ownRuntime ? { runtime: ownRuntime } : {}),
+    ...(ownRuntime ? { tempDir: ownRuntime.tempDir } : s.agent ? { tempDir: join(home, 'agents', s.agent, 'tmp') } : {}),
+  })
 
   beforeAll(async () => {
     const { createClaudeProvider } = await import('../src/infrastructure/providers/claude/index.js')

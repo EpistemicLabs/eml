@@ -95,6 +95,12 @@ export type SpawnAppServer = (options: AppServerSpawn) => AppServerProcess
 /** `codex app-server` speaks over its stdio by default. */
 const APP_SERVER_ARGS = ['app-server']
 
+/**
+ * Codex's own memories off (features.memories: it would keep notes of past sessions in its home and load them into
+ * the next), in every session, terminal (index.ts launch) and chat alike: the brain is the memory.
+ */
+export const MEMORIES_OFF = ['--config', 'features.memories=false']
+
 const spawnAppServer: SpawnAppServer = ({ bin, args, cwd, env }) => spawn(bin, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
 
 /** What the runtime reads from the provider around it (index.ts). */
@@ -182,7 +188,7 @@ class CodexChatRuntime implements SessionRuntime {
     this.model = request.model
     this.effort = request.effort ?? (settings.reasoningEffort === DEFAULT_EFFORT ? null : settings.reasoningEffort)
     try {
-      this.client = new AppServerClient(() => spawnProcess({ bin: codexRuntime.bin, args: APP_SERVER_ARGS, cwd: request.cwd, env: request.env }))
+      this.client = new AppServerClient(() => spawnProcess({ bin: codexRuntime.bin, args: [...APP_SERVER_ARGS, ...MEMORIES_OFF], cwd: request.cwd, env: request.env }))
     } catch (error) {
       this.emit({ kind: 'error', message: error instanceof Error ? error.message : String(error) })
       this.reportExit(false)
