@@ -25,7 +25,7 @@ beforeEach(() => {
   fs.mkdirSync(`${H}/agents/ada/tmp`, { recursive: true })
 })
 
-function migration(options: { failRecord?: boolean } = {}) {
+function migration(options: { failRecord?: boolean; failMoveOf?: string } = {}) {
   const ledger: HomeSession[] = [{ sessionId: 's1', spaceId: null, provider: 'claude', providerSessionId: 'p1', loginId: null }]
   const files = diskMigrationFiles()
   const effects: MigrationEffects = {
@@ -33,6 +33,13 @@ function migration(options: { failRecord?: boolean } = {}) {
     writeRecord: (record) => {
       if (options.failRecord) throw new Error('disk full')
       files.writeRecord(record)
+    },
+    transcripts: {
+      find: files.transcripts.find,
+      move: (file, from, to) => {
+        if (options.failMoveOf && file.endsWith(options.failMoveOf)) throw new Error('EIO')
+        return files.transcripts.move(file, from, to)
+      },
     },
     // The config's part is not what this test is about.
     preflight: (ops) => files.preflight(ops.filter((o) => o.op !== 'runtime')),
@@ -69,5 +76,15 @@ describe('the runtime migration on real folders', () => {
     expect(failed.state).toBe('failed')
     expect(tree(H)).toEqual(before)
     expect((await migration().atStart()).state).toBe('applied')
+  })
+
+  it('a move that fails half-way is taken back too, with the folders it made', async () => {
+    // the chat has a transcript and a folder of its own, in a project folder the target does not have
+    fs.renameSync(`${H}/home/claude/projects/-x`, `${H}/home/claude/projects/-y`)
+    write(`${H}/home/claude/projects/-y/p1/subagent.jsonl`)
+    const before = tree(H)
+    const failed = await migration({ failMoveOf: '/p1' }).atStart()
+    expect(failed.state).toBe('failed')
+    expect(tree(H)).toEqual(before)
   })
 })

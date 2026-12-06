@@ -94,7 +94,7 @@ export interface DiskEffectsOptions {
 }
 
 /** The file part of the effects: folders, copies, renames and records. */
-export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<MigrationEffects, 'preflight' | 'exists' | 'mkdir' | 'rename' | 'copyConfig' | 'moveAside' | 'transcripts' | 'writeRecord' | 'restoreRecord'> {
+export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<MigrationEffects, 'preflight' | 'exists' | 'mkdir' | 'rename' | 'copyConfig' | 'moveAside' | 'removeEmpty' | 'transcripts' | 'writeRecord' | 'restoreRecord'> {
   const deviceOf = options.deviceOf ?? ((file: string) => fs.statSync(file).dev)
   return {
     preflight(ops: MigrationOp[]) {
@@ -154,6 +154,12 @@ export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<Migra
       fs.mkdirSync(path.dirname(target), { recursive: true, mode: OWNER_ONLY })
       const free = fs.existsSync(target) ? `${target}-${Date.now()}` : target
       fs.renameSync(dir, free)
+    },
+    removeEmpty(dir, stop) {
+      const within = (d: string) => { const rel = path.relative(stop, d); return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel) }
+      for (let at = dir; within(at); at = path.dirname(at)) {
+        try { fs.rmdirSync(at) } catch { return }
+      }
     },
     transcripts: diskTranscripts,
     writeRecord(record) {

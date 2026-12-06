@@ -1,3 +1,4 @@
+import * as path from 'node:path'
 import type { ProviderId } from '../domain/agent-provider.js'
 import type { AgentRecordV2 } from '../domain/agent-runtime.js'
 import {
@@ -103,6 +104,8 @@ export interface MigrationEffects {
   copyConfig(provider: ProviderId, from: string, to: string): void
   /** Out of the way into the run's folder, never deleted. */
   moveAside(dir: string, run: MigrationRun): void
+  /** Removes `dir` and the folders above it while they are empty, up to `stop` (kept): what a move made and took back. */
+  removeEmpty(dir: string, stop: string): void
   transcripts: SessionTranscripts
   writeRecord(record: AgentRecordV2): void
   /** agent.json back as the snapshot had it; null: removed. */
@@ -237,7 +240,10 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       case 'mkdir': if (effects.exists(op.dir) && !holdsChats(op.dir)) effects.moveAside(op.dir, run); return
       case 'copy-config': return
       case 'move-session':
-        for (const file of effects.transcripts.find(sessionOf(op), op.to)) effects.transcripts.move(file, op.to, op.from)
+        for (const file of effects.transcripts.find(sessionOf(op), op.to)) {
+          effects.transcripts.move(file, op.to, op.from)
+          effects.removeEmpty(path.dirname(file), op.to)
+        }
         return
       case 'rename':
         if (effects.exists(op.to) && !effects.exists(op.from)) effects.rename(op.to, op.from)
@@ -319,7 +325,8 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       } catch (err) {
         const reason = `${describe(op)}: ${(err as Error).message}`
         deps.log(`runtime migration: ${reason} — taking the run back`)
-        await takeBack(run)
+        // The failing op may have run in part (a chat's first file moved): it is taken back with the rest.
+        await takeBack(run, i)
         runs.append(run, { failed: reason, at: at() })
         return
       }

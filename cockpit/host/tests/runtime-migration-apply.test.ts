@@ -55,6 +55,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
       moveTree(from, to)
     },
     copyConfig: (provider, from, to) => { calls.push(`copy ${provider} ${from} -> ${to}`) },
+    removeEmpty: () => {},
     moveAside: (dir) => { calls.push(`aside ${dir}`); moveTree(dir, `/backup${dir}`) },
     transcripts: {
       find: (session, configDir) => under(configDir).filter((p) => p.endsWith(`/${session.providerSessionId ?? session.sessionId}.jsonl`)),
