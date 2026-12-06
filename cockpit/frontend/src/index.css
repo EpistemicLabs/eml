@@ -112,8 +112,9 @@
   --container-dialog: 32rem;
   /* A dialog with a table (sorting a session's topics): room for four columns. */
   --container-dialog-wide: 48rem;
-  /* The settings window: wide enough for a table of plugins across several spaces. */
-  --container-settings: 72rem;
+  /* The settings window: the section list plus one readable column (lines under ~90 characters); a wide plugins
+     table scrolls inside its own box. */
+  --container-settings: 60rem;
   --container-sheet: 75rem;
   /* The media viewer: the slide-over with the file's chat beside it, that chat's least width, a file
      chip's widest, the CSV filter field and the least height of an image's stage. */
