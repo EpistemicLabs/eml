@@ -2,6 +2,7 @@
 // the connection, and the events waiting for the next animation frame.
 import { useSyncExternalStore } from 'react';
 
+import type { SentFile } from './attachments';
 import { EMPTY_CHAT, reduceChat, type ChatEvent, type ChatState, type ToolServer, type ToolServerSignIn } from './chat-state';
 
 export type Connection = 'connecting' | 'open' | 'closed' | 'superseded';
@@ -95,10 +96,12 @@ export function resetChat(sessionId: string, epoch: number): void {
 }
 
 /** A message goes on screen when it is sent; the host's copy under the same id takes its place. */
-export function showSentMessage(sessionId: string, id: string, text: string): void {
+export function showSentMessage(sessionId: string, id: string, text: string, files: SentFile[] = []): void {
   const store = storeOf(sessionId);
   flush(store);
-  let chat = reduceChat(store.snapshot.chat, { kind: 'user_message', id, text, queued: store.snapshot.chat.activity !== 'idle' }, store.seq);
+  // Where a file is, the host's copy brings.
+  const shown = files.length > 0 ? { files: files.map(({ name, size }) => ({ name, size, path: null })) } : {};
+  let chat = reduceChat(store.snapshot.chat, { kind: 'user_message', id, text, queued: store.snapshot.chat.activity !== 'idle', ...shown }, store.seq);
   if (chat.process !== 'ready') chat = reduceChat(chat, { kind: 'process', state: 'starting' }, store.seq);
   publish(store, { chat });
 }

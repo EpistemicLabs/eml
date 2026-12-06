@@ -96,6 +96,20 @@ export function parseTextFrame(raw: string): HostMessage {
   return { kind: 'ignored' };
 }
 
+/** Uploads a file attached to a chat message to the session's folder; resolves to its upload id, stored name and size, or null on failure. */
+export async function uploadChatFile(sessionId: string, file: File): Promise<{ id: string; name: string; size: number } | null> {
+  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/files?name=${encodeURIComponent(file.name)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: file,
+  });
+  if (!res.ok) return null;
+  const body: unknown = await res.json();
+  if (!body || typeof body !== 'object') return null;
+  const { id, name, size } = body as { id?: unknown; name?: unknown; size?: unknown };
+  return typeof id === 'string' && typeof name === 'string' && typeof size === 'number' ? { id, name, size } : null;
+}
+
 /** Uploads a pasted image; resolves to its path on the host or null on failure. */
 export async function uploadPastedImage(blob: Blob, mimeType: string): Promise<string | null> {
   const res = await fetch('/api/paste-image', {

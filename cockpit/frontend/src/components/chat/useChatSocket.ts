@@ -5,6 +5,7 @@ import { readSettings } from '@/components/settings/utils/settingsStorage';
 import { chatInitFrame, clearChatStart, peekChatStart } from './chat-start';
 
 import { receiveEvent, resetChat, resumePoint, setConnection, setProblem, setSwitching, setLimits, setTerminalBusy, setToolServerSignIn, setToolServers, showSentMessage, type SessionLimits } from './chat-store';
+import type { SentFile } from './attachments';
 import type { ChatEvent, ToolServer } from './chat-state';
 
 // Reasons the host closes with on purpose: the session went elsewhere, so
@@ -169,10 +170,10 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
   }, [sessionId, sendFrame]);
 
   return {
-    send: useCallback((text: string, images: string[] = []) => {
+    send: useCallback((text: string, images: string[] = [], files: SentFile[] = []) => {
       const id = `sent-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-      showSentMessage(sessionId, id, text);
-      const frame = { type: 'send', id, text, ...(images.length > 0 ? { images } : {}) };
+      showSentMessage(sessionId, id, text, files);
+      const frame = { type: 'send', id, text, ...(images.length > 0 ? { images } : {}), ...(files.length > 0 ? { files: files.map((file) => file.id) } : {}) };
       if (!joinedRef.current || !sendFrame(frame)) waitingRef.current.push(frame);
       return true;
     }, [sendFrame, sessionId]),

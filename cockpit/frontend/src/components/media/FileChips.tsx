@@ -42,6 +42,12 @@ export function useChatFiles(texts: string[], sessionId: string | null): ChatFil
   }, [data, refs]);
 }
 
+/** A file chip's parts, for every chip of a file: a reply's, one attached to a message. */
+export const FILE_CHIP = 'inline-flex max-w-(--size-file-chip) min-h-(--target-comfortable) items-center gap-2 rounded-lg border border-border bg-card py-1 pr-2.5 pl-1.5 text-left text-ui';
+export const FILE_CHIP_TYPE = 'grid min-w-8 place-items-center rounded-sm bg-muted px-1 py-0.5 font-code text-caption uppercase';
+export const FILE_CHIP_NAME = 'min-w-0 truncate font-medium text-foreground';
+export const FILE_CHIP_SIZE = 'whitespace-nowrap text-muted-foreground';
+
 export function FileChip({ file, onOpen, className }: { file: FileInfo; onOpen: () => void; className?: string }) {
   return (
     <button
@@ -49,15 +55,15 @@ export function FileChip({ file, onOpen, className }: { file: FileInfo; onOpen: 
       onClick={onOpen}
       title={file.path}
       className={cn(
-        'inline-flex max-w-(--size-file-chip) min-h-(--target-comfortable) items-center gap-2 rounded-lg border border-border bg-card py-1 pr-2.5 pl-1.5 text-left text-ui',
+        FILE_CHIP,
         'transition-colors duration-(--duration-fast) hover:border-border-strong',
         FOCUS,
         className,
       )}
     >
-      <span className="grid min-w-8 place-items-center rounded-sm bg-muted px-1 py-0.5 font-code text-caption uppercase">{typeLabel(file.path)}</span>
-      <span className="min-w-0 truncate font-medium text-foreground">{file.name}</span>
-      <span className="whitespace-nowrap text-muted-foreground">{formatSize(file.size)}</span>
+      <span className={FILE_CHIP_TYPE}>{typeLabel(file.path)}</span>
+      <span className={FILE_CHIP_NAME}>{file.name}</span>
+      <span className={FILE_CHIP_SIZE}>{formatSize(file.size)}</span>
     </button>
   );
 }
