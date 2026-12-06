@@ -165,23 +165,36 @@ describe('the files attached to chat messages', () => {
     utimesSync(join(root, folder), then, then)
   }
 
-  it('keeps at boot the folder of a session that sent its files, however old, whatever the ledger knows', async () => {
+  const nobody = () => false
+
+  it('keeps at boot the folder of a session that sent its files, however old, also one the ledger does not know', async () => {
     const stored = await (await post('sent', 'a.pdf', 'x')).json() as { id: string }
     store.markSent('sent')
     if (posix) expect(statSync(join(root, 'sent', '.sent')).mode & 0o777).toBe(0o600)
     age('sent', 48)
-    store.sweep()
+    store.sweep(nobody)
     expect(existsSync(join(root, 'sent', stored.id, 'a.pdf'))).toBe(true)
   })
 
-  it('removes at boot the folder of a chat that never sent its files once it is a day old, and keeps a younger one', async () => {
-    await post('unsent-old', 'draft.pdf', 'x')
+  it('keeps at boot the unmarked folder of a session the ledger knows, however old: its files may wait in a message box', async () => {
+    await post('known-unsent', 'draft.pdf', 'x')
+    age('known-unsent', 48)
+    store.sweep((sessionId) => sessionId === 'known-unsent')
+    expect(existsSync(join(root, 'known-unsent'))).toBe(true)
+  })
+
+  it('keeps at boot the unmarked folder of an unknown chat for a day', async () => {
     await post('unsent-new', 'draft.pdf', 'x')
-    age('unsent-old', 25)
     age('unsent-new', 23)
-    store.sweep()
-    expect(existsSync(join(root, 'unsent-old'))).toBe(false)
+    store.sweep(nobody)
     expect(existsSync(join(root, 'unsent-new'))).toBe(true)
+  })
+
+  it('removes at boot only an unmarked folder of a chat the ledger does not know, a day old', async () => {
+    await post('unsent-old', 'draft.pdf', 'x')
+    age('unsent-old', 25)
+    store.sweep(nobody)
+    expect(existsSync(join(root, 'unsent-old'))).toBe(false)
   })
 
   it('never takes the mark for a file', async () => {
@@ -192,7 +205,7 @@ describe('the files attached to chat messages', () => {
   })
 
   it('sweeps nothing when no file was ever attached', () => {
-    expect(() => new ChatFileStore(join(root, 'never')).sweep()).not.toThrow()
+    expect(() => new ChatFileStore(join(root, 'never')).sweep(() => false)).not.toThrow()
   })
 })
 

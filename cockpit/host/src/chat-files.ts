@@ -9,8 +9,8 @@ import { CHAT_FILES_DIR } from './paths.js'
  * Files of any type attached to chat messages (POST /api/sessions/<id>/files). The body is the raw file, no
  * multipart, streamed to disk: <home>/chat-files/<session id>/<upload id>/<its sanitized name>, owner-only. The
  * message names the file by its upload id; the agent gets its absolute path (domain/chat-attachments.ts). The folder
- * goes with the session (the ledger's remove). A session that sent files marks its folder (SENT_MARK); a folder
- * without the mark is a chat that never sent what it uploaded, and goes at the next boot once it is a day old.
+ * goes with the session (the ledger's remove). A session that sent files marks its folder (SENT_MARK). At boot a
+ * folder goes only when it has no mark, its session is not in the ledger and it is a day old: a chat that never sent.
  */
 
 export class ChatFileError extends Error {
@@ -124,10 +124,11 @@ export class ChatFileStore {
   }
 
   /**
-   * At boot: the folders of chats that never sent the files they uploaded go once they are a day old. Cleaning up a
-   * chat that never sent happens at the next boot; a folder with the sent mark goes only with its session.
+   * At boot: a folder goes when nothing keeps it: no sent mark, a session `known` does not know, and a day old. Cleaning
+   * up a chat that never sent happens at the next boot; a known or marked folder goes only with its session.
+   * Accepted: a marked folder of a session that left the ledger other than by its removal stays on disk.
    */
-  sweep(now = Date.now()): void {
+  sweep(known: (sessionId: string) => boolean, now = Date.now()): void {
     let folders: string[]
     try {
       folders = fs.readdirSync(this.root)
@@ -141,7 +142,8 @@ export class ChatFileStore {
       } catch {
         continue
       }
-      if (!fs.existsSync(path.join(this.root, folder, SENT_MARK)) && this.olderThan(folder, now - UNSENT_KEPT_MS)) this.remove(sessionId)
+      const kept = fs.existsSync(path.join(this.root, folder, SENT_MARK)) || known(sessionId) || !this.olderThan(folder, now - UNSENT_KEPT_MS)
+      if (!kept) this.remove(sessionId)
     }
   }
 
