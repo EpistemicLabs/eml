@@ -173,7 +173,7 @@ describe('TempCleanup.tick', () => {
     h.store.folderScans.set(F('a'), scan())
     await h.cleanup.tick()
     expect(h.store.trash.size).toBe(0)
-    expect((await h.cleanup.report()).kept).toEqual([{ sessionId: 'a', title: null, taskId: 't1', bytes: 1000, reason: 'task_unknown', detail: null }])
+    expect((await h.cleanup.report()).kept).toEqual([{ sessionId: 'a', folder: null, title: null, taskId: 't1', bytes: 1000, reason: 'task_unknown', detail: null }])
   })
 
   it('keeps a folder while a session it started is open, a program uses it, or it holds unsaved work', async () => {
@@ -422,6 +422,35 @@ describe('TempCleanup: the user\'s actions', () => {
     expect(await h.cleanup.moveAnyway('work')).toEqual(first)
     expect(h.ops.filter((o) => o.op === 'trash')).toHaveLength(1)
     expect(await h.cleanup.moveAnyway('nobody')).toEqual({ refused: 'not_found' })
+  })
+
+  it('lists the folder name of a kept folder no session owns, and none for a session\'s', async () => {
+    const h = harness({ sessions: { work: entry() }, unsaved: { [F('work')]: { ...NOTHING, changes: 1 }, orphan0aaa01: { ...NOTHING, stashes: 1 } } })
+    h.store.folderScans.set(F('work'), scan())
+    h.store.folderScans.set('orphan0aaa01', scan())
+    await h.cleanup.tick()
+    expect((await h.cleanup.report()).kept.map((k) => [k.sessionId, k.folder])).toEqual([['work', null], [null, 'orphan0aaa01']])
+  })
+
+  it('moves a folder no session owns that is kept for unsaved work on the user\'s word, and nothing else', async () => {
+    const h = harness({
+      sessions: { work: entry() },
+      inUse: ['orphan0use01'],
+      unsaved: { orphan0aaa01: { ...NOTHING, changes: 1 }, orphan0unk01: null, [F('work')]: { ...NOTHING, changes: 1 } },
+    })
+    for (const name of ['orphan0aaa01', 'orphan0use01', 'orphan0unk01', F('work')]) h.store.folderScans.set(name, scan())
+    h.store.folderScans.set('orphan0new01', scan({ lastChange: T0 }))
+    expect(await h.cleanup.moveFolderAnyway(F('work'))).toEqual({ refused: 'owned' })
+    expect(await h.cleanup.moveFolderAnyway('orphan0use01')).toEqual({ refused: 'in_use' })
+    expect(await h.cleanup.moveFolderAnyway('orphan0unk01')).toEqual({ refused: 'unsaved_unknown' })
+    expect(await h.cleanup.moveFolderAnyway('orphan0new01')).toEqual({ refused: 'orphan_fresh' })
+    expect(await h.cleanup.moveFolderAnyway('orphan0none')).toEqual({ refused: 'not_found' })
+    const first = await h.cleanup.moveFolderAnyway('orphan0aaa01')
+    expect(first).toEqual({ moved: expect.objectContaining({ sessionId: null, folder: 'orphan0aaa01', reason: 'orphan' }) })
+    expect(h.ops.map((o) => [o.op, o.sessionId, o.reason, o.by])).toEqual([['trash', null, 'orphan', 'user']])
+    // Sent again after its answer got lost: the item it already made.
+    expect(await h.cleanup.moveFolderAnyway('orphan0aaa01')).toEqual(first)
+    expect(h.ops).toHaveLength(1)
   })
 
   it('keeps an item and stops keeping it', async () => {

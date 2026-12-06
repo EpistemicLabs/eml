@@ -1,6 +1,6 @@
 import type * as http from 'node:http'
-import type { TempCleanup } from './application/temp-cleanup.js'
-import type { TempSettings } from './domain/session-temp.js'
+import type { MoveAnyway, TempCleanup } from './application/temp-cleanup.js'
+import { isFolderName, type TempSettings } from './domain/session-temp.js'
 import { validSegment } from './infrastructure/temp-folder-store.js'
 
 /**
@@ -21,6 +21,8 @@ import { validSegment } from './infrastructure/temp-folder-store.js'
  *                           the user's word; 409 NOT_UNSAVED with the reason it is kept otherwise; 409 OTHER_VOLUME
  *                           when the trash is on another disk; 422 NOT_A_FOLDER when the folder is a link or a file;
  *                           404 NOT_FOUND
+ *   POST  /api/agent-temp/folders/<folder>/trash    → the same for a folder no session owns, by its 12-hex name; 409
+ *                           FOLDER_OWNED when a session owns it (move it through that session)
  *
  * A restore or a move-anyway sent again answers the state already reached: restored when the item is gone and its
  * folder is back, the item when the session's folder is in the trash already.
@@ -43,6 +45,7 @@ export interface AgentTempApiDeps {
 const BASE = '/api/agent-temp'
 const TRASH_ACTION = /^\/api\/agent-temp\/trash\/([^/]+)\/(restore|keep)$/
 const SESSION_TRASH = /^\/api\/agent-temp\/sessions\/([^/]+)\/trash$/
+const FOLDER_TRASH = /^\/api\/agent-temp\/folders\/([^/]+)\/trash$/
 const SESSION_ID = /^[A-Za-z0-9_.:-]{1,128}$/
 /** The most items one purge may name. */
 const PURGE_MAX = 1000
@@ -130,13 +133,29 @@ export async function handleAgentTempApi(
       invalid(json, res, 'invalid session id')
       return true
     }
-    const result = await deps.cleanup.moveAnyway(sessionId)
-    if ('moved' in result) json(res, 200, { item: result.moved })
-    else if (result.refused === 'not_found') notFound(json, res, 'this session has no temp folder')
-    else if (result.refused === 'other_volume') json(res, 409, { error: { code: 'OTHER_VOLUME', message: 'the trash is on another disk than the folder: nothing was moved' } })
-    else if (result.refused === 'not_a_folder') json(res, 422, { error: { code: 'NOT_A_FOLDER', message: 'the session\'s temp folder is not a real folder: nothing was moved' } })
-    else json(res, 409, { error: { code: 'NOT_UNSAVED', message: 'only a folder kept for unsaved work can be moved to the trash by hand', reason: result.refused } })
+    answerMove(res, json, await deps.cleanup.moveAnyway(sessionId), { missing: 'this session has no temp folder', folder: 'the session\'s temp folder' })
+    return true
+  }
+
+  const folder = FOLDER_TRASH.exec(pathname)
+  if (folder) {
+    const name = decoded(folder[1])
+    if (name === null || !isFolderName(name)) {
+      invalid(json, res, 'invalid folder name')
+      return true
+    }
+    answerMove(res, json, await deps.cleanup.moveFolderAnyway(name), { missing: 'no such temp folder', folder: 'the temp folder' })
     return true
   }
   return false
+}
+
+/** A move-anyway's outcome as an answer; `words` name what is missing and the folder in the refusals. */
+function answerMove(res: http.ServerResponse, json: Json, result: MoveAnyway, words: { missing: string; folder: string }): void {
+  if ('moved' in result) json(res, 200, { item: result.moved })
+  else if (result.refused === 'not_found') notFound(json, res, words.missing)
+  else if (result.refused === 'owned') json(res, 409, { error: { code: 'FOLDER_OWNED', message: 'a session owns this folder: move it through its session' } })
+  else if (result.refused === 'other_volume') json(res, 409, { error: { code: 'OTHER_VOLUME', message: 'the trash is on another disk than the folder: nothing was moved' } })
+  else if (result.refused === 'not_a_folder') json(res, 422, { error: { code: 'NOT_A_FOLDER', message: `${words.folder} is not a real folder: nothing was moved` } })
+  else json(res, 409, { error: { code: 'NOT_UNSAVED', message: 'only a folder kept for unsaved work can be moved to the trash by hand', reason: result.refused } })
 }

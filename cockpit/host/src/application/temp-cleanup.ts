@@ -78,6 +78,8 @@ export interface TempCleanupDeps {
 /** A folder whose work is done that the cleanup keeps anyway, and why. */
 export interface KeptFolder {
   sessionId: string | null
+  /** Its folder name when no session owns it (the session's otherwise names it); null for a session's folder. */
+  folder: string | null
   title: string | null
   taskId: string | null
   bytes: number | null
@@ -113,7 +115,8 @@ export type MoveRefusal = 'not_a_folder' | 'other_volume'
 /** broken: the item has no folder (a crash during its move left only its item.json). */
 export type RestoreOutcome = 'restored' | 'not_found' | 'target_exists' | 'broken'
 export type ApproveOutcome = 'deleted' | 'not_found' | 'failed'
-export type MoveAnyway = { moved: TrashItem } | { refused: KeepReason | TrashReason | MoveRefusal | 'not_found' }
+/** owned: a session owns the folder, so it is moved by that session (moveAnyway). */
+export type MoveAnyway = { moved: TrashItem } | { refused: KeepReason | TrashReason | MoveRefusal | 'not_found' | 'owned' }
 
 export interface TempCleanup {
   tick(): Promise<void>
@@ -124,6 +127,8 @@ export interface TempCleanup {
   /** Delete exactly these items; 'unsupported': this system deletes nothing (no Platform.tempCleanup), none was touched. */
   approve(ids: readonly string[]): Promise<Record<string, ApproveOutcome> | 'unsupported'>
   moveAnyway(sessionId: string): Promise<MoveAnyway>
+  /** The same for a folder no session owns, by its name. */
+  moveFolderAnyway(folder: string): Promise<MoveAnyway>
   /**
    * At a session's start (application/session-temp.ts): when its folder is not there, put back the newest one of it
    * from the trash. Synchronous; throws when the folder could not be put back.
@@ -415,7 +420,7 @@ export function createTempCleanup(deps: TempCleanupDeps): TempCleanup {
         },
         kept: [...kept.entries()]
           .map(([folder, k]): KeptFolder => ({
-            sessionId: k.owner?.sessionId ?? null, title: titleOf(k.owner?.entry), taskId: k.owner?.entry.taskId ?? null,
+            sessionId: k.owner?.sessionId ?? null, folder: k.owner ? null : folder, title: titleOf(k.owner?.entry), taskId: k.owner?.entry.taskId ?? null,
             bytes: sizes?.get(folder) ?? null, reason: k.reason, detail: k.detail,
           }))
           .sort((a, b) => (b.bytes ?? 0) - (a.bytes ?? 0)),
@@ -467,6 +472,11 @@ export function createTempCleanup(deps: TempCleanupDeps): TempCleanup {
       const folder = entry ? folderName(sessionId) : null
       if (!entry || !folder) return { refused: 'not_found' }
       return moveKeptForUnsaved(folder, { sessionId, entry })
+    },
+
+    async moveFolderAnyway(folder) {
+      if (owners().has(folder)) return { refused: 'owned' }
+      return moveKeptForUnsaved(folder, null)
     },
   }
 }
