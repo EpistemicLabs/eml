@@ -1,10 +1,9 @@
 import { z } from 'zod'
 import type { BridgeApiDeps } from '../../channel-bridge-api.js'
+import { requestBridge, requestBridgeBytes } from './bridge-request.js'
 import type { ContactEntry } from '../../domain/inbox.js'
 import type { BridgeOff, BridgeRefusal, ChatBridge, ChatContacts, ChatIgnored, ChatLinked, ChatRead, ChatSent } from '../../application/chat-bridge.js'
 import type { DeviceLinkBridge, LinkAnswer, LinkView } from '../../application/device-links.js'
-
-const TIMEOUT_MS = 30_000
 
 const fileSchema = z.object({ id: z.string(), path: z.string(), mimeType: z.string(), bytes: z.number() })
 const messageSchema = z.object({
@@ -96,19 +95,11 @@ export class ChatClient implements ChatBridge, DeviceLinkBridge {
 
   /** A stored file's bytes; null when there is none or the bridge cannot say. */
   async file(fileId: string): Promise<{ mimeType: string; data: Buffer } | null> {
-    const base = this.bridge.url()
-    const token = this.bridge.cockpitToken()
-    if (!base || !token) return null
-    try {
-      const response = await fetch(`${base}/v1/chats/files/${encodeURIComponent(fileId)}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(TIMEOUT_MS) })
-      if (!response.ok) return null
-      return { mimeType: response.headers.get('content-type') ?? 'application/octet-stream', data: Buffer.from(await response.arrayBuffer()) }
-    } catch {
-      return null
-    }
+    const answer = await requestBridgeBytes(this.bridge, `/v1/chats/files/${encodeURIComponent(fileId)}`)
+    return answer && answer.status === 200 ? { mimeType: answer.contentType, data: answer.data } : null
   }
 
-  protected parse<T>(answer: { body: unknown } | null, schema: z.ZodType<T>): T | BridgeRefusal | BridgeOff {
+  private parse<T>(answer: { body: unknown } | null, schema: z.ZodType<T>): T | BridgeRefusal | BridgeOff {
     if (answer === null) return { kind: 'off' }
     const ok = schema.safeParse(answer.body)
     if (ok.success) return ok.data
@@ -116,20 +107,7 @@ export class ChatClient implements ChatBridge, DeviceLinkBridge {
     return refused.success ? refused.data : { kind: 'off' }
   }
 
-  protected async call(method: 'GET' | 'POST', path: string, body?: Record<string, unknown>): Promise<{ status: number; body: unknown } | null> {
-    const base = this.bridge.url()
-    const token = this.bridge.cockpitToken()
-    if (!base || !token) return null
-    try {
-      const response = await fetch(`${base}${path}`, {
-        method,
-        headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      })
-      return { status: response.status, body: await response.json().catch(() => null) }
-    } catch {
-      return null
-    }
+  private call(method: 'GET' | 'POST', path: string, body?: Record<string, unknown>): Promise<{ status: number; body: unknown } | null> {
+    return requestBridge(this.bridge, method, path, body)
   }
 }

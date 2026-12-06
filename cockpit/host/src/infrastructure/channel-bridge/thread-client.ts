@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { BridgeApiDeps } from '../../channel-bridge-api.js'
 import type { SentMessage, ThreadAnswer } from '../../domain/sent-thread.js'
+import { requestBridge } from './bridge-request.js'
 
 const confirmedSchema = z.object({ kind: z.literal('confirmed') })
 const linkSchema = z.discriminatedUnion('kind', [
@@ -38,15 +39,9 @@ export class ThreadClient {
   }
 
   private async post(path: string, body: Record<string, unknown>): Promise<unknown> {
-    const url = this.bridge.url()
-    const token = this.bridge.cockpitToken()
-    if (!url || !token) throw new Error('the channel bridge does not run')
-    const response = await fetch(`${url}${path}`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    })
-    return response.json().catch(() => null)
+    // Its callers report what went wrong as an error: a bridge that is off is one.
+    const answer = await requestBridge(this.bridge, 'POST', path, body, TIMEOUT_MS)
+    if (!answer) throw new Error('the channel bridge does not run or does not answer')
+    return answer.body
   }
 }
