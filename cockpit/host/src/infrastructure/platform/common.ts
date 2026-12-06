@@ -21,14 +21,13 @@ export const detached = (cmd: string, args: string[]) => {
 }
 
 /**
- * The session temp root of the cockpit home `home` below `base`: eml-cockpit/<home key>/sessions. The key is the home
- * folder's name without its dot and a hash of its full path, so two homes (a dev cockpit beside the real one) never
- * share a folder.
+ * The session temp root of the cockpit home `home` below `base`: eml-cockpit/<home key>/s. The key is the first 8 hex
+ * characters of the sha256 of the home's full path, so two homes (a dev cockpit beside the real one) never share a
+ * folder. Short on purpose, like the session folders in it (domain/session-temp.ts folderName).
  */
 export function sessionTempRootIn(base: string, home: string): string {
-  const absolute = path.resolve(home)
-  const key = `${path.basename(absolute).replace(/^\./, '')}-${createHash('sha256').update(absolute).digest('hex').slice(0, 8)}`
-  return path.join(base, 'eml-cockpit', key, 'sessions')
+  const key = createHash('sha256').update(path.resolve(home)).digest('hex').slice(0, 8)
+  return path.join(base, 'eml-cockpit', key, 's')
 }
 
 export const posixBase: Pick<Platform, 'exe' | 'sessionEnvKeys' | 'switchDirLink' | 'linksFiles' | 'minimalEnv' | 'tarBin' | 'npm' | 'toolDirs' | 'listeningPorts' | 'userShell'> = {

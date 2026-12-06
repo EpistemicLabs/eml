@@ -4,7 +4,7 @@ import { DEFAULT_TEMP_SETTINGS, folderName, parseTempSettings, patchTempSettings
 import { createSessionTemp, type SessionTempDeps } from '../src/application/session-temp.js'
 
 const UUID = '3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f'
-const ROOT = join('/cache', 'eml-cockpit', 'home-1234abcd', 'sessions')
+const ROOT = join('/cache', 'eml-cockpit', '1234abcd', 's')
 
 describe('a session\'s own temp folder (domain)', () => {
   it('points every temp variable the agent CLIs and their tools read at the folder', () => {
@@ -13,13 +13,14 @@ describe('a session\'s own temp folder (domain)', () => {
     })
   })
 
-  it('names the folder after the session id only when that id is safe as one path segment', () => {
-    expect(folderName(UUID)).toBe(UUID)
-    expect(folderName('s1')).toBe('s1')
-    expect(folderName('a'.repeat(64))).toBe('a'.repeat(64))
-    for (const unsafe of ['..', '.', '', '/', 'a/b', 'a\\b', '../etc', 'a'.repeat(65), 'with space', 's1\n']) {
-      expect(folderName(unsafe)).toBeNull()
-    }
+  it('names the folder by a short hash of the session id: one safe path segment for any id, the same for the same id', () => {
+    const name = folderName(UUID)
+    expect(name).toMatch(/^[0-9a-f]{12}$/)
+    expect(folderName(UUID)).toBe(name)
+    expect(folderName('s1')).toMatch(/^[0-9a-f]{12}$/)
+    expect(folderName('s1')).not.toBe(name)
+    for (const odd of ['..', '/', 'a/b', '../etc', 'a'.repeat(500)]) expect(folderName(odd)).toMatch(/^[0-9a-f]{12}$/)
+    expect(folderName('')).toBeNull()
   })
 
   it('reads the settings with a default for everything missing or invalid, and ignores keys it does not know', () => {
@@ -64,24 +65,24 @@ describe('a session\'s own temp folder (application)', () => {
 
   it('makes the folder of a session that has one, owner-only, and points its temp variables there', () => {
     const { temp, made } = harness({ [UUID]: { ownTemp: true } })
-    const dir = join(ROOT, UUID)
+    const dir = join(ROOT, folderName(UUID)!)
     expect(temp.envFor(UUID)).toEqual(sessionTempEnv(dir))
     expect(made).toEqual([{ dir, mode: 0o700 }])
   })
 
   it('decides a session the ledger has not recorded yet (its first start) by the switch', () => {
     const on = harness({})
-    expect(on.temp.envFor(UUID)).toEqual(sessionTempEnv(join(ROOT, UUID)))
+    expect(on.temp.envFor(UUID)).toEqual(sessionTempEnv(join(ROOT, folderName(UUID)!)))
     const off = harness({}, { enabled: false })
     expect(off.temp.envFor(UUID)).toEqual({})
     expect(off.made).toEqual([])
   })
 
-  it('never makes a folder from an id that is no safe path segment, and says so in the log', () => {
-    const { temp, made, logged } = harness({ '../x': { ownTemp: true } })
-    expect(temp.envFor('../x')).toEqual({})
+  it('never makes a folder for an empty session id, and says so in the log', () => {
+    const { temp, made, logged } = harness({ '': { ownTemp: true } })
+    expect(temp.envFor('')).toEqual({})
     expect(made).toEqual([])
-    expect(logged).toEqual(['temp: session id is no folder name; the session uses the system temp'])
+    expect(logged).toEqual(['temp: empty session id; the session uses the system temp'])
   })
 
   it('leaves a session on the system temp when its folder cannot be made, and tries again at its next start', () => {
@@ -95,6 +96,6 @@ describe('a session\'s own temp folder (application)', () => {
     expect(temp.envFor('s1')).toEqual({})
     expect(logged).toEqual(['temp: folder of s1 not made (EACCES: permission denied); the session uses the system temp'])
     fail = false
-    expect(temp.envFor('s1')).toEqual(sessionTempEnv(join(ROOT, 's1')))
+    expect(temp.envFor('s1')).toEqual(sessionTempEnv(join(ROOT, folderName('s1')!)))
   })
 })

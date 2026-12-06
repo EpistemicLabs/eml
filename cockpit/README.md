@@ -773,8 +773,8 @@ brain tokens (the spaces' and the agents'), the human's handle and the spaces' a
 600; `eml/spaces/<id>/config` = the host's hook routes + the space's MCP token for the session hooks,
 rewritten each boot; `agent-temp.json` = whether new sessions get a temp folder of their own, chmod 600).
 Outside the home, a session started while that switch is on (the default) keeps its temp files (`TMPDIR`, `TMP`, `TEMP`,
-`CLAUDE_CODE_TMPDIR`) in `eml-cockpit/<home name>-<hash of the home path>/sessions/<session id>/` (owner-only) for its
-whole life: on Linux under `$XDG_CACHE_HOME` or `~/.cache`, on macOS and Windows inside the system's temp space
+`CLAUDE_CODE_TMPDIR`) in `eml-cockpit/<8 hex of the home path's sha256>/s/<12 hex of the session id's sha256>/`
+(owner-only; short, so the unix sockets tools make there fit) for its whole life: on Linux under `$XDG_CACHE_HOME` or `~/.cache`, on macOS and Windows inside the system's temp space
 (`$TMPDIR`, `%TEMP%`), which the OS cleans. The cockpit itself does not remove them. A session started before, or while
 the switch was off, keeps the temp it had (the system's, or its agent runtime's own).
 Each brain file also holds its op log: every write since brain schema 21, in order and hash-chained, and

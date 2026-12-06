@@ -35,7 +35,7 @@ export function createSessionTemp(deps: SessionTempDeps): SessionTemp {
       if (!(entry ? entry.ownTemp === true : deps.enabled())) return {}
       const name = folderName(sessionId)
       if (!name) {
-        deps.log('temp: session id is no folder name; the session uses the system temp')
+        deps.log('temp: empty session id; the session uses the system temp')
         return {}
       }
       const dir = path.join(deps.root, name)

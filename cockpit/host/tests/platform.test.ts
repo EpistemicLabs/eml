@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { homedir, tmpdir } from 'node:os'
 import { join, relative, resolve, sep } from 'node:path'
 import { platform, platformFor } from '../src/infrastructure/platform/index.js'
+import { folderName } from '../src/domain/session-temp.js'
 
 const SRC = join(__dirname, '..', 'src')
 const files = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
@@ -58,23 +59,23 @@ describe('platform', () => {
   describe('where the sessions keep their own temp folders', () => {
     afterEach(() => { vi.unstubAllEnvs() })
     const home = resolve(tmpdir(), '.eml-cockpit')
-    const key = `eml-cockpit-${createHash('sha256').update(home).digest('hex').slice(0, 8)}`
+    const key = createHash('sha256').update(home).digest('hex').slice(0, 8)
 
     it('Linux: under the user\'s cache folder, XDG_CACHE_HOME when it is absolute', () => {
       vi.stubEnv('XDG_CACHE_HOME', join(tmpdir(), 'xdg-cache'))
-      expect(platformFor('linux').sessionTempRoot(home)).toBe(join(tmpdir(), 'xdg-cache', 'eml-cockpit', key, 'sessions'))
+      expect(platformFor('linux').sessionTempRoot(home)).toBe(join(tmpdir(), 'xdg-cache', 'eml-cockpit', key, 's'))
     })
 
     it('Linux: ~/.cache when XDG_CACHE_HOME is unset, empty or relative', () => {
       for (const value of [undefined, '', 'relative/cache']) {
         vi.stubEnv('XDG_CACHE_HOME', value)
-        expect(platformFor('linux').sessionTempRoot(home)).toBe(join(homedir(), '.cache', 'eml-cockpit', key, 'sessions'))
+        expect(platformFor('linux').sessionTempRoot(home)).toBe(join(homedir(), '.cache', 'eml-cockpit', key, 's'))
       }
     })
 
     it('macOS and Windows: inside the system\'s own temp space, which the OS cleans', () => {
       for (const os of ['darwin', 'win32']) {
-        expect(platformFor(os).sessionTempRoot(home)).toBe(join(tmpdir(), 'eml-cockpit', key, 'sessions'))
+        expect(platformFor(os).sessionTempRoot(home)).toBe(join(tmpdir(), 'eml-cockpit', key, 's'))
       }
     })
 
@@ -83,7 +84,13 @@ describe('platform', () => {
       const dev = platformFor('darwin').sessionTempRoot(resolve(tmpdir(), '.eml-cockpit-dev'))
       const elsewhere = platformFor('darwin').sessionTempRoot(resolve(tmpdir(), 'other', '.eml-cockpit'))
       expect(new Set([real, dev, elsewhere]).size).toBe(3)
-      expect(relative(join(tmpdir(), 'eml-cockpit'), dev)).toMatch(/^eml-cockpit-dev-[0-9a-f]{8}[\\/]sessions$/)
+      expect(relative(join(tmpdir(), 'eml-cockpit'), dev)).toMatch(/^[0-9a-f]{8}[\\/]s$/)
+    })
+
+    it('keeps a session\'s folder short: room for the sockets tools make in it (104 bytes on macOS, 108 on Linux)', () => {
+      vi.stubEnv('XDG_CACHE_HOME', '/home/alexander/.cache')
+      const folder = join(platformFor('linux').sessionTempRoot('/home/alexander/.eml-cockpit'), folderName('3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f')!)
+      expect(folder.length).toBeLessThan(60)
     })
   })
 })

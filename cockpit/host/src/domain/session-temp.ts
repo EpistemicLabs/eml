@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto'
+
 /**
  * A session's own temp folder. The agent CLIs and every tool they run put their scratch files where the temp
  * variables point; left to the system temp, they pile up there, and on a Linux whose /tmp is a small RAM disk they
  * fill it. A session started while the switch is on gets a folder of its own under the platform's root
- * (Platform.sessionTempRoot), named after its session id, for its whole life. One started before, or while the
+ * (Platform.sessionTempRoot), named after its session id (folderName), for its whole life. One started before, or while the
  * switch was off, keeps the system temp: what it holds there stays where it is.
  *
  * Domain layer: the rules only. Where the folders live is the platform's, making them is the application's.
@@ -13,11 +15,13 @@ export function sessionTempEnv(dir: string): Record<string, string> {
   return { TMPDIR: dir, TMP: dir, TEMP: dir, CLAUDE_CODE_TMPDIR: dir }
 }
 
-const FOLDER_NAME = /^[A-Za-z0-9-]{1,64}$/
-
-/** The folder name of a session: its id, when that is one safe path segment; null otherwise (no '..', no separator). */
+/**
+ * The folder name of a session: the first 12 hex characters of the sha256 of its id. One safe path segment for any id,
+ * the same for the same id, so a folder maps back to its session through the ledger's ids. Short on purpose: tools put
+ * unix sockets in their temp folder, whose paths may not exceed 104 bytes (macOS) or 108 (Linux). Null for an empty id.
+ */
 export function folderName(sessionId: string): string | null {
-  return FOLDER_NAME.test(sessionId) ? sessionId : null
+  return sessionId ? createHash('sha256').update(sessionId).digest('hex').slice(0, 12) : null
 }
 
 /** agent-temp.json: whether new sessions get a temp folder of their own. */
