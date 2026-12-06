@@ -54,7 +54,7 @@ export interface TimeNames {
  *   POST   /api/v1/plugins/device-link/<id>/start  { method: 'qr' | 'code', phoneNumber? } → { status }
  *   GET    /api/v1/plugins/device-link/<id>/status → { status }: how far linking the sign-in as a device of the phone is
  *   POST   /api/v1/plugins/device-link/<id>/unlink → { unlinked }: the link ends, the bridge deletes its keys
- *          (these three on the cockpit's machine only; 503 while the bridge does not run or starts with the sign-in)
+ *          (these three here or through remote access; 503 while the bridge does not run or starts with the sign-in)
  *   GET|PUT /api/plugins/google/client  { client } → { configured }: the user's own Google OAuth client
  *   POST   /api/plugins/google/sign-in  { plugin } → { url }: Google's consent page
  *   POST   /api/plugins/google/sign-in/finish  { plugin, redirect, slug? } → { connection }
@@ -851,13 +851,12 @@ export function parseWorktrees(output: string): Array<Pick<Worktree, 'path' | 'b
   })
 }
 
-/** Linking a device-link sign-in (WhatsApp) as a device of the user's phone: on this machine only, through the bridge. */
+/**
+ * Linking a device-link sign-in (WhatsApp) as a device of the user's phone, through the bridge: here or through remote
+ * access like the other sign-ins (remote.json lets only the user's own tailnet logins in).
+ */
 async function deviceLink(req: http.IncomingMessage, res: http.ServerResponse, deps: PluginsApiDeps, ctx: PluginsContext, connectionId: string, action: string, method: string, json: Json, readJson: ReadJson): Promise<boolean> {
   if ((action === 'status') !== (method === 'GET') || (method !== 'GET' && method !== 'POST')) return false
-  if (!isLocalRequest(req)) {
-    json(res, 403, { error: { code: 'FORBIDDEN', message: 'A WhatsApp number is linked on the cockpit\'s machine only' } })
-    return true
-  }
   const connection = (await ctx.service.connections()).find((c) => c.id === connectionId)
   const manifest = connection ? await ctx.registry.get(connection.plugin) : null
   if (!connection || manifest?.auth?.kind !== 'device-link' || !deps.deviceLinks) {

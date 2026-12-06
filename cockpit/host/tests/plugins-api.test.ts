@@ -671,11 +671,13 @@ describe('linking a WhatsApp number', () => {
     expect(linkCalls).toEqual([`start ${id} qr -`, `status ${id}`, `start ${id} code +4917012345678`, `unlink ${id}`])
   })
 
-  it('is done on the cockpit\'s machine only, for a device-link sign-in only, and says when the bridge is off', async () => {
+  it('is done here or through remote access, like the other sign-ins, for a device-link sign-in only, and says when the bridge is off', async () => {
     const id = await create()
     linkCalls.length = 0
-    expect((await post(id, 'start', { method: 'qr' }, { 'tailscale-user-login': 'someone@example.com' })).status).toBe(403)
-    expect((await call(id, 'status', { headers: { 'tailscale-user-login': 'someone@example.com' } })).status).toBe(403)
+    const remote = { 'x-forwarded-for': '100.64.0.2' }
+    expect((await post(id, 'start', { method: 'qr' }, remote)).status).toBe(200)
+    expect((await call(id, 'status', { headers: remote })).status).toBe(200)
+    linkCalls.length = 0
     expect((await post('no-such-sign-in', 'start', { method: 'qr' })).status).toBe(404)
     linkAnswer = { kind: 'off' }
     expect((await post(id, 'start', { method: 'qr' })).status).toBe(503)
