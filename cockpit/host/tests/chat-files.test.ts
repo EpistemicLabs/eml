@@ -1,0 +1,172 @@
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import './setup-home.js'
+import { ChatFileError, ChatFileStore } from '../src/chat-files.js'
+import { MAX_FILE_BYTES } from '../src/domain/chat-attachments.js'
+
+const posix = process.platform !== 'win32'
+
+describe('the files attached to chat messages', () => {
+  let root: string
+  let store: ChatFileStore
+  let server: http.Server
+  let base: string
+  // The last upload's outcome on the host, also for a request whose client went away.
+  let settled: Promise<unknown> = Promise.resolve()
+
+  beforeAll(async () => {
+    root = join(realpathSync(mkdtempSync(join(tmpdir(), 'chat-files-'))), 'chat-files')
+    store = new ChatFileStore(root)
+    server = http.createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      const reply = (status: number, payload: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(payload)) }
+      const upload = store.save(decodeURIComponent(url.pathname.slice(1)), url.searchParams.get('name') ?? '', req)
+      settled = upload.catch(() => null)
+      upload.then((stored) => reply(200, stored), (error: unknown) => {
+        if (error instanceof ChatFileError) reply(error.status, { error: { code: error.code, message: error.message } })
+        else reply(500, { error: { code: 'INTERNAL', message: String(error) } })
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  })
+
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(resolve))
+  })
+
+  const post = (sessionId: string, name: string, body: Buffer | string) =>
+    fetch(`${base}/${encodeURIComponent(sessionId)}?name=${encodeURIComponent(name)}`, { method: 'POST', body })
+  const uploads = (sessionId: string) => (existsSync(join(root, sessionId)) ? readdirSync(join(root, sessionId)) : [])
+
+  it('saves a file under <session>/<upload id>/<its name>, owner-only', async () => {
+    const res = await post('s1', 'Q1 report.xlsx', 'cells')
+    expect(res.status).toBe(200)
+    const stored = await res.json() as { id: string; name: string; size: number }
+    expect(stored).toEqual({ id: expect.stringMatching(/^[0-9a-f-]{36}$/), name: 'Q1 report.xlsx', size: 5 })
+    const file = join(root, 's1', stored.id, 'Q1 report.xlsx')
+    expect(readFileSync(file, 'utf8')).toBe('cells')
+    expect(readdirSync(join(root, 's1', stored.id))).toEqual(['Q1 report.xlsx'])
+    if (posix) {
+      expect(statSync(join(root, 's1')).mode & 0o777).toBe(0o700)
+      expect(statSync(join(root, 's1', stored.id)).mode & 0o777).toBe(0o700)
+      expect(statSync(file).mode & 0o777).toBe(0o600)
+    }
+  })
+
+  it('keeps a name that tries to leave its folder inside the upload folder', async () => {
+    const res = await post('s1', '../../../escape.txt', 'x')
+    const stored = await res.json() as { id: string; name: string }
+    expect(stored.name).toBe('escape.txt')
+    expect(existsSync(join(root, 's1', stored.id, 'escape.txt'))).toBe(true)
+    expect(existsSync(join(root, 'escape.txt'))).toBe(false)
+  })
+
+  it('refuses a body announced over 50 MB with 413, and keeps nothing', async () => {
+    const before = uploads('big')
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = http.request(`${base}/big?name=huge.bin`, { method: 'POST', headers: { 'content-length': String(MAX_FILE_BYTES + 1) } }, (res) => {
+        res.resume()
+        resolve(res.statusCode ?? 0)
+        req.destroy()
+      })
+      req.on('error', reject)
+      req.write(Buffer.alloc(1024))
+    })
+    expect(status).toBe(413)
+    await settled
+    expect(uploads('big')).toEqual(before)
+  })
+
+  it('refuses a streamed body that grows over 50 MB with a clean 413, and removes what it had written', async () => {
+    const chunk = Buffer.alloc(1024 * 1024, 1)
+    const answer = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const req = http.request(`${base}/chunked?name=huge.bin`, { method: 'POST' }, (res) => {
+        let body = ''
+        res.on('data', (part: Buffer) => { body += part.toString() })
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body }))
+      })
+      req.on('error', reject)
+      let sent = 0
+      const more = () => {
+        while (sent <= MAX_FILE_BYTES) {
+          sent += chunk.length
+          if (!req.write(chunk)) { req.once('drain', more); return }
+        }
+        req.end()
+      }
+      more()
+    })
+    expect(answer.status).toBe(413)
+    expect(JSON.parse(answer.body)).toEqual({ error: { code: 'FILE_TOO_LARGE', message: 'A file can be at most 50 MB.' } })
+    expect(uploads('chunked')).toEqual([])
+  })
+
+  it('refuses an empty body with 400', async () => {
+    const res = await post('empty', 'nothing.txt', '')
+    expect(res.status).toBe(400)
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('INVALID_INPUT')
+    expect(uploads('empty')).toEqual([])
+  })
+
+  it('leaves nothing behind when the client goes away mid-upload', async () => {
+    await new Promise<void>((resolve) => {
+      const req = http.request(`${base}/gone?name=half.bin`, { method: 'POST' })
+      req.on('error', () => resolve())
+      req.write(Buffer.alloc(256 * 1024), () => setTimeout(() => { req.destroy(); resolve() }, 50))
+    })
+    await settled
+    expect(uploads('gone')).toEqual([])
+  })
+
+  it('finds a stored file by its upload id, only in its own session', async () => {
+    const mine = await (await post('s1', 'a.pdf', '%PDF')).json() as { id: string }
+    const theirs = await (await post('s2', 'b.pdf', '%PDF')).json() as { id: string }
+    expect(store.resolve('s1', mine.id)).toEqual({ name: 'a.pdf', size: 4, path: join(root, 's1', mine.id, 'a.pdf') })
+    for (const id of ['7c9e6679-7425-40de-944b-e07fc1f90ae7', '../s2', `${theirs.id}/..`, theirs.id]) {
+      expect(() => store.resolve('s1', id)).toThrow('That file is gone. Attach it again.')
+    }
+  })
+
+  it('describes a file that was deleted as gone: no size', async () => {
+    const stored = await (await post('s3', 'c.txt', 'abc')).json() as { id: string }
+    const file = join(root, 's3', stored.id, 'c.txt')
+    expect(store.describe(file)).toEqual({ name: 'c.txt', size: 3, path: file })
+    rmSync(file)
+    expect(store.describe(file)).toEqual({ name: 'c.txt', size: null, path: file })
+  })
+
+  it('makes a session\'s folder on demand and names it by the session id', () => {
+    const dir = store.ensureDir('s:new')
+    expect(dir).toBe(join(root, encodeURIComponent('s:new')))
+    expect(store.sessionDir('s:new')).toBe(dir)
+    if (posix) expect(statSync(dir).mode & 0o777).toBe(0o700)
+  })
+
+  it('never takes a session id that would name the folder above', () => {
+    expect(() => store.ensureDir('..')).toThrow(ChatFileError)
+    store.remove('..')
+    store.remove('.')
+    expect(existsSync(root)).toBe(true)
+  })
+
+  it('removes a session\'s folder with the session, and at boot the folders of sessions nobody knows', async () => {
+    await post('keep', 'k.txt', 'k')
+    await post('drop', 'd.txt', 'd')
+    mkdirSync(join(root, encodeURIComponent('drop:2')), { recursive: true })
+    store.remove('s3')
+    expect(existsSync(join(root, 's3'))).toBe(false)
+    store.sweep((sessionId) => sessionId !== 'drop' && sessionId !== 'drop:2')
+    expect(existsSync(join(root, 'keep'))).toBe(true)
+    expect(existsSync(join(root, 'drop'))).toBe(false)
+    expect(existsSync(join(root, encodeURIComponent('drop:2')))).toBe(false)
+  })
+
+  it('sweeps nothing when no file was ever attached', () => {
+    expect(() => new ChatFileStore(join(root, 'never')).sweep(() => false)).not.toThrow()
+  })
+})
