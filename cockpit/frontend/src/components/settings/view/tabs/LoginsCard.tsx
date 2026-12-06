@@ -1,30 +1,46 @@
 // Settings › Models › Logins: the subscriptions this cockpit keeps, one sign-in
-// per agent CLI each. With one login it only says who is signed in and offers
-// another; with several, each can be renamed, made the default for new spaces
-// or removed once no space uses it.
+// per agent CLI each (or through the own folders of the agents on it), and the agents that run on it. With one login it only
+// says who is signed in and offers another; with several, each can be renamed,
+// made the default for new spaces or removed once no space or agent uses it.
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
 
 import type { AgentProviderInfo } from '@/lib/providers';
 import { accountLine, useCreateLogin, useLogins, useRemoveLogin, useRenameLogin, useSetDefaultLogin, type LoginInfo } from '@/lib/logins';
+import { namesInWords } from '@/lib/runtime-migration';
 import { cn } from '@/lib/utils';
 import { Button } from '@/shared/view/ui';
 import { SETTINGS_INPUT_CLASS } from '../../constants/constants';
 import SettingsCard from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
+import { agentName, useAgents, type AgentInfo } from '../../hooks/useAgents';
 
-function AccountLines({ login, providers }: { login: LoginInfo; providers: AgentProviderInfo[] }) {
+/**
+ * A login's sign-in for one CLI: its own account, else the agents on it whose own folders hold the sign-in (an agent
+ * with its own environment signs in there; its login's folders stay empty).
+ */
+function signInLine(login: LoginInfo, cli: string, agents: AgentInfo[]): string {
+  const state = login.providers[cli as keyof LoginInfo['providers']];
+  if (state?.signedIn) return accountLine(state);
+  const through = agents.filter((a) => a.ownRuntime && (login.agents ?? []).includes(a.id) && a.signedIn?.[cli] === true).map((a) => a.name);
+  return through.length > 0 ? `signed in through ${namesInWords(through)}` : accountLine(state);
+}
+
+function AccountLines({ login, providers, agents }: { login: LoginInfo; providers: AgentProviderInfo[]; agents: AgentInfo[] }) {
+  const users = (login.agents ?? []).map((id) => agentName(agents, id) ?? id);
   return (
     <ul className="mt-px text-ui leading-4.5 font-normal text-(--color-v2-faint)">
       {providers.filter((provider) => provider.id in login.providers).map((provider) => (
-        <li key={provider.id}>{provider.label}: {accountLine(login.providers[provider.id])}</li>
+        <li key={provider.id}>{provider.label}: {signInLine(login, provider.id, agents)}</li>
       ))}
+      {users.length > 0 && <li>Used by {namesInWords(users)}</li>}
     </ul>
   );
 }
 
 export default function LoginsCard({ providers }: { providers: AgentProviderInfo[] }) {
   const { data } = useLogins();
+  const { agents } = useAgents();
   const create = useCreateLogin();
   const rename = useRenameLogin();
   const setDefault = useSetDefaultLogin();
@@ -101,7 +117,7 @@ export default function LoginsCard({ providers }: { providers: AgentProviderInfo
                 {login.label}
                 {several && login.default && <span className="text-ui font-normal text-(--color-v2-faint)"><span aria-hidden>· </span>Default</span>}
               </span>
-              <AccountLines login={login} providers={providers} />
+              <AccountLines login={login} providers={providers} agents={agents} />
             </>
           }
         >
@@ -110,7 +126,7 @@ export default function LoginsCard({ providers }: { providers: AgentProviderInfo
       ))}
       <SettingsRow
         label="Another subscription"
-        description="A work account, for example. New spaces use the default login."
+        description="A work account, for example. New agents and spaces start on the default login."
       >
         {adding ? (
           <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); add(); }}>
