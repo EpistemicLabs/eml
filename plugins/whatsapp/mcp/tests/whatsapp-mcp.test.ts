@@ -4,6 +4,7 @@ import { createServer, type Server } from 'http'
 import type { AddressInfo } from 'net'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { HostClient } from '../src/host-client'
 import { serveShared, sharedSettingsFrom, type SharedHttpServer } from '../src/http'
 import { createWhatsAppServer } from '../src/server'
@@ -129,6 +130,21 @@ describe('the whatsapp tools', () => {
     } finally {
       await offline.close()
     }
+  })
+})
+
+describe('a tool call that names no caller', () => {
+  it('is refused as an error and never reaches the cockpit', async () => {
+    // Not over HTTP: the request carries no x-eml-caller at all.
+    const server = createWhatsAppServer(new HostClient({ url: base, pluginKey: PLUGIN_KEY }))
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+    await server.connect(serverSide)
+    const client = new Client({ name: 'test', version: '0' })
+    await client.connect(clientSide)
+    const result = await client.callTool({ name: 'whatsapp_find_contact', arguments: { query: 'Kim' } })
+    expect(result).toMatchObject({ isError: true })
+    expect(text(result)).toContain('did not say which session calls')
+    expect(received).toEqual([])
   })
 })
 
