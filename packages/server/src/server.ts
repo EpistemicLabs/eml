@@ -1161,6 +1161,9 @@ ready().then(() => {
     if (BUILD_CHECK.self_test.ok) console.log(buildCheckLine())
     else console.error(buildCheckLine())
   })
+}, (err: unknown) => {
+  console.error(`Error: libsodium did not load, and the API does not start without it: ${err instanceof Error ? err.message : String(err)}`)
+  process.exit(1)
 })
 
 // Graceful shutdown — close pool + control DB; per-request EML.fromConnection
