@@ -2476,7 +2476,7 @@ describe('ChatBridge', () => {
     await flush()
     ws.client({ type: 'send', id: 'sent-1', text: 'look', files: [randomUUID()] })
     expect(runtimes[0].sent).toEqual([])
-    expect(ws.frames).toContainEqual({ type: 'error', message: 'That file is gone. Attach it again.', refused: 'sent-1' })
+    expect(ws.frames).toContainEqual({ type: 'error', message: 'That file is gone. Attach it again.', refused: 'sent-1', code: 'FILE_GONE' })
   })
 
   it('names no message as refused when it failed after the chat already shows it', async () => {
@@ -2497,6 +2497,7 @@ describe('ChatBridge', () => {
     ;(bridge as unknown as { ctx: ChatContext }).ctx.terminalRuns = () => true
     ws.client({ type: 'send', id: 'sent-3', text: 'look' })
     expect(ws.frames).toContainEqual(expect.objectContaining({ type: 'error', refused: 'sent-3' }))
+    expect(ws.frames.find((frame) => frame.refused === 'sent-3')).not.toHaveProperty('code')
   })
 
   it('takes at most 10 files with one message', async () => {

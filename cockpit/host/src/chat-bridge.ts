@@ -16,7 +16,7 @@ import { brainIdFromProjectId } from './project-registry.js'
 import { baseAgentEnv, type SessionState } from './pty-bridge.js'
 import { sessionAddress } from './session-address.js'
 import { readPastedImage } from './paste-images.js'
-import type { ChatFileStore } from './chat-files.js'
+import { ChatFileError, type ChatFileStore } from './chat-files.js'
 import { splitAttachmentLines, withAttachmentLines } from './domain/chat-attachments.js'
 import { promptOrigin, unattended, type SpawnRequest } from './domain/spawn-request.js'
 import { chatSessionShouldStop, IDLE_MS, sessionToStopForRoom } from './domain/session-lifecycle.js'
@@ -62,7 +62,7 @@ import { toolLabel } from './domain/tool-label.js'
  *   host   → { type:'event', seq, event }
  *   host   → { type:'tool_servers', servers, error }  (a snapshot, not part of the event log)
  *   host   → { type:'tool_server_sign_in', name, url, takesCode? }  (to the client that asked for the sign-in)
- *   host   → { type:'error', message, refused? }    (`refused`: the id of a send it did not take; its view takes the message back)
+ *   host   → { type:'error', message, refused?, code? }  (`refused`: the id of a send it did not take; its view takes the message back. `code` FILE_GONE: an attached file is gone)
  *
  * Attach handshake as for the terminal: POST /api/chat mints a one-time nonce, the
  * WS upgrade presents it (+ same-origin); the session identity travels in `init`.
@@ -424,14 +424,18 @@ function parseImageNames(value: unknown): string[] {
   return value.filter((name): name is string => typeof name === 'string').slice(0, MAX_IMAGES)
 }
 
-/** A message the session did not take: it failed before the chat showed it. */
-class SendRefused extends Error {}
+/** A message the session did not take: it failed before the chat showed it. `fileGone`: an attached file is not there. */
+class SendRefused extends Error {
+  constructor(message: string, readonly fileGone: boolean) {
+    super(message)
+  }
+}
 
 function refusing<T>(step: () => T): T {
   try {
     return step()
   } catch (error) {
-    throw new SendRefused(error instanceof Error ? error.message : String(error))
+    throw new SendRefused(error instanceof Error ? error.message : String(error), error instanceof ChatFileError)
   }
 }
 
@@ -719,7 +723,10 @@ export class ChatBridge {
         const message = error instanceof Error ? error.message : String(error)
         this.log(`error: ${message}`)
         // A refused message: its view shows it under this id and takes it back.
-        const refused = error instanceof SendRefused && SAFE_ID.test(text(data.id)) ? { refused: text(data.id) } : {}
+        // `FILE_GONE`: the message says already that its file has to be attached again.
+        const refused = error instanceof SendRefused && SAFE_ID.test(text(data.id))
+          ? { refused: text(data.id), ...(error.fileGone ? { code: 'FILE_GONE' } : {}) }
+          : {}
         send(ws, { type: 'error', message, ...refused })
       }
     })
