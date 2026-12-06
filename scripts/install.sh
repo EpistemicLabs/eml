@@ -26,30 +26,20 @@
 # it lets an email without an account sign up).
 
 # Everything runs inside main, so a download cut off halfway through runs nothing.
-# Whether the agent runtime migration changed this home (backups/agent-runtime/<run>/journal.jsonl): a run applied, or
-# cut off, and not undone since. A version without the runtime model must not run on such a home.
+# Whether the agent runtime migration changed this home: what its summary says (backups/agent-runtime/state.json,
+# written by the cockpit after every step): applied, held, or a run or an undo in progress. Runs without a summary
+# count as in progress. A version without the runtime model must not run on such a home.
 runtime_migration_applied() {
-  node -e '
-    const fs = require("fs"), path = require("path")
-    const root = path.join(process.argv[1], "backups", "agent-runtime")
-    let names = []
-    try { names = fs.readdirSync(root).sort() } catch {}
-    let changed = false
-    for (const name of names) {
-      let lines = []
-      try { lines = fs.readFileSync(path.join(root, name, "journal.jsonl"), "utf8").split("\n").filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)] } catch { return [] } }) } catch { continue }
-      let state = null
-      for (const line of lines) {
-        if ("step" in line || "undo" in line) state = "busy"
-        if ("applied" in line) state = "applied"
-        if ("failed" in line) state = "failed"
-        if ("undone" in line) state = "undone"
-      }
-      if (state === "applied" || state === "busy") changed = true
-      if (state === "undone") changed = false
-    }
-    process.exit(changed ? 0 : 1)
-  ' "$1"
+  local root="$1/backups/agent-runtime"
+  if [[ -f "$root/state.json" ]]; then
+    node -e '
+      let s = {}
+      try { s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")) } catch {}
+      process.exit(s.inProgress !== false || s.state === "applied" || s.state === "held" ? 0 : 1)
+    ' "$root/state.json"
+    return
+  fi
+  compgen -G "$root/*/plan.json" >/dev/null
 }
 
 main() {

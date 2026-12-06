@@ -54,21 +54,31 @@ describe('the rollback guard of the runtime migration', () => {
 describe("the installer's check", () => {
   const script = resolve(__dirname, '../../../scripts/install.sh')
   const applied = (dir: string): string => execFileSync('bash', ['-c', `source <(sed -n '/^runtime_migration_applied()/,/^}/p' "$0"); runtime_migration_applied "$1" && echo yes || echo no`, script, dir], { encoding: 'utf8' }).trim()
-  const run = (dir: string, name: string, lines: unknown[]) => {
-    mkdirSync(join(dir, 'backups', 'agent-runtime', name), { recursive: true })
-    writeFileSync(join(dir, 'backups', 'agent-runtime', name, 'journal.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
+  const root = (dir: string) => join(dir, 'backups', 'agent-runtime')
+  const summary = (dir: string, state: Record<string, unknown>) => {
+    mkdirSync(root(dir), { recursive: true })
+    writeFileSync(join(root(dir), 'state.json'), JSON.stringify(state))
   }
 
-  it('knows a home the migration changed from one it left as it was', () => {
+  it("reads the migration's summary: applied, held or in progress is a changed home", () => {
     const dir = mkdtempSync(join(tmpdir(), 'install-check-'))
     expect(applied(dir)).toBe('no')
-    run(dir, '20261206T100000Z', [{ step: 0 }, { applied: 'x' }])
+    summary(dir, { state: 'applied', inProgress: false, userUndone: false })
     expect(applied(dir)).toBe('yes')
-    run(dir, '20261206T110000Z', [{ step: 0 }, { failed: 'x' }])
+    summary(dir, { state: 'held', inProgress: false, userUndone: false })
     expect(applied(dir)).toBe('yes')
-    run(dir, '20261206T120000Z', [{ undone: 'x', kept: [] }])
+    summary(dir, { state: 'undone', inProgress: true, userUndone: true })
+    expect(applied(dir)).toBe('yes')
+    summary(dir, { state: 'undone', inProgress: false, userUndone: true })
     expect(applied(dir)).toBe('no')
-    run(dir, '20261206T130000Z', [{ step: 0 }])
+    summary(dir, { state: 'failed', inProgress: false, userUndone: false })
+    expect(applied(dir)).toBe('no')
+  })
+
+  it('takes a run without a summary as in progress', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'install-check-'))
+    mkdirSync(join(root(dir), '20261206T100000Z'), { recursive: true })
+    writeFileSync(join(root(dir), '20261206T100000Z', 'plan.json'), '{}')
     expect(applied(dir)).toBe('yes')
   })
 })
