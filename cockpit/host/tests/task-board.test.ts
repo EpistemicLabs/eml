@@ -1383,5 +1383,7 @@ describe('what holds a requested start back (startHoldOf)', () => {
     expect(startHoldOf({ requested: true, turn: 'needs_you', group: 'nobody', reason: 'no_project' })).toBe('it is in no project')
     expect(startHoldOf({ requested: true, turn: 'waiting_on_others', waitingOn: { who: 'dominik', kind: 'question' } })).toBe('it waits on dominik first')
     expect(startHoldOf({ requested: true, turn: 'parked' })).toBe('it is parked')
+    // Waits on someone outside under a parent that is not in progress: the parent holds it, not the outside wait.
+    expect(startHoldOf({ requested: true, turn: 'waiting_on_others', waitingOn: { who: 'kim@acme', kind: 'outside' }, runner: { kind: 'parent', parentId: 'plan', status: 'planned' } })).toBe('its parent task is not in progress')
   })
 })

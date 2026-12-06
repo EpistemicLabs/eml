@@ -656,7 +656,7 @@ async function main() {
     working: (taskId, runs) => liveFactsOf(taskSessions(taskId), runs, null, Date.now()).working,
     held: runnerHeld,
     scheduleFacts: (taskId) => scheduleFacts(taskId),
-    brief: (taskId, requestedAt) => taskCommands?.briefOf(taskId, requestedAt),
+    brief: (taskId, lastRunStartedAt) => taskCommands?.briefOf(taskId, lastRunStartedAt),
     question: (taskId) => taskCommands?.questionOf(taskId),
     start: (space, step) => {
       const problem = ensureTaskProject(space, step.projectId)

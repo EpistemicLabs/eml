@@ -1198,13 +1198,18 @@ function signature(board: Board): string {
 
 export type TaskBoard = ReturnType<typeof createTaskBoard>
 
-/** Why nothing starts a task's requested delegate (TaskBoard.startHold), or null when it is next in line or not requested. */
-export function startHoldOf(task: Pick<BoardTask, 'requested' | 'turn' | 'group' | 'reason' | 'waitingOn'>): string | null {
-  if (!task.requested || !task.turn || task.turn === 'agent_scheduled' || task.turn === 'agent_working') return null
+/**
+ * Why nothing starts a task's requested delegate (TaskBoard.startHold), or null when it is next in line or not requested.
+ * The runner's own reason comes first (domain/runner-gate.ts): it holds also where the turn names another wait.
+ */
+export function startHoldOf(task: Pick<BoardTask, 'requested' | 'turn' | 'group' | 'reason' | 'waitingOn' | 'runner'>): string | null {
+  if (!task.requested || !task.turn) return null
   if (task.turn === 'parked') return 'it is parked'
-  if (task.group === 'parent') return 'its parent task is not in progress'
-  if (task.reason === 'no_project') return 'it is in no project'
+  const block = task.runner
+  if (block?.kind === 'parent' || task.group === 'parent') return 'its parent task is not in progress'
+  if (block?.kind === 'no_project' || task.reason === 'no_project') return 'it is in no project'
   if (task.reason === 'step_dropped') return 'a step it depends on was dropped'
+  if (task.turn === 'agent_scheduled' || task.turn === 'agent_working') return null
   if (task.waitingOn?.who) return `it waits on ${task.waitingOn.who} first`
   return 'nothing starts it now'
 }

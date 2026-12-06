@@ -1427,16 +1427,16 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
 
     /**
      * What the delegate reads first when its request starts it: the open question its latest hand-over carried, and the
-     * owner's messages written while it waited to start (a tell that started no session) since the request
-     * (`requestedAt`), so a message written before the start reaches the agent in its prompt, not only in the journal.
+     * owner's messages written while it waited to start (a tell that started no session) since its newest run started
+     * (`lastRunStartedAt`, null: it never ran), so a message written before the start reaches the agent in its prompt,
+     * not only in the journal. A message may come before the request it waits for: Delegate now writes its request
+     * only once its undo window is over.
      */
-    briefOf(taskId: string, requestedAt?: string | null): string | undefined {
+    briefOf(taskId: string, lastRunStartedAt?: string | null): string | undefined {
       const commands = deps.store.commands().filter((c) => c.taskId === taskId)
       const handOver = commands.filter((c) => c.kind === 'hand_over' && c.state === 'applied' && c.brief).at(-1)?.brief
-      const since = requestedAt ? Date.parse(requestedAt) : NaN
-      const told = Number.isFinite(since)
-        ? commands.filter((c) => c.kind === 'tell' && c.state === 'applied' && c.continued?.how === 'started' && !c.continued.sessionId && c.telling && Date.parse(c.createdAt) >= since).map((c) => c.telling!.text)
-        : []
+      const since = lastRunStartedAt ? Date.parse(lastRunStartedAt) : -Infinity
+      const told = commands.filter((c) => c.kind === 'tell' && c.state === 'applied' && c.continued?.how === 'started' && !c.continued.sessionId && c.telling && Date.parse(c.createdAt) > since).map((c) => c.telling!.text)
       const parts = [...(handOver ? [handOver] : []), ...told]
       return parts.length ? parts.join('\n\n') : undefined
     },

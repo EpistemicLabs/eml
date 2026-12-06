@@ -1722,7 +1722,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     expect(w.started).toHaveLength(1)
   })
 
-  it('an open session that cannot take it now is never doubled, and a task whose agent is to start on its own neither', async () => {
+  it('an open session that cannot take it now is never doubled, and a message on a task whose agent is to start goes to that start, not a second session', async () => {
     const w = talking([owned('t', { waits: [QUESTION] }, 'active')], ['s2'])
     w.state.busy = ['s2']
     expect(await w.tell('decide', { waitId: 's2' })).toMatchObject({ ok: false, refusal: 'not_delivered' })
@@ -1743,7 +1743,9 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     // The outside wait is not the owner's to answer: it stays, and the words are in the journal.
     expect(w.byId.get('t')!.properties.waits).toEqual([OUTSIDE])
     expect(w.posts.map((p) => p.body.text)).toEqual(['lara wrote: schedule next check'])
-    // The runner's start prompt reads the message for the open request, and not for a later one.
+    // The runner's start prompt reads the message until a run started after it; also before its request, which Delegate
+    // now writes only once its undo window is over.
+    expect(w.commands.briefOf('t', null)).toContain('schedule next check')
     expect(w.commands.briefOf('t', '2026-11-19T09:00:00.000Z')).toContain('schedule next check')
     expect(w.commands.briefOf('t', '2099-01-01T00:00:00.000Z')).toBeUndefined()
   })

@@ -116,8 +116,8 @@ export function runnerBlock(input: GateInput): RunnerBlock | null {
   const props = task.properties ?? {}
   if (!requestOpen(task, input.lastRunStartedAt ?? null)) return { kind: 'not_runner_work' }
   // A wait on someone outside does not hold an open request back: the agent is not waiting for an answer it needs to
-  // start, and the request is someone's explicit word to start it (Delegate now, eml_track_task start, a message in its
-  // chat). Any other wait (a question, a go, a do, a review) still does: its answer comes first.
+  // start, and the request is someone's explicit word to start it (Delegate now, eml_track_task start, a task created
+  // with a delegate and a checkpoint). Any other wait (a question, a go, a do, a review) still does: its answer comes first.
   const who = mostUrgent(waitsOf(props).filter((w) => waitKind(w) !== 'outside'))?.who
   if (who) return { kind: 'waiting', who }
   if (input.scheduled) return { kind: 'scheduled' }

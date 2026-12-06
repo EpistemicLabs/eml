@@ -226,7 +226,8 @@ describe('task runner', () => {
     ], undefined, undefined, undefined, { brief: (id: string, at?: string | null) => { briefs.push([id, at]); return 'lara wrote: schedule next check' } } as never)
     expect(started.map((s) => s.id)).toEqual(['outside'])
     expect(started[0]).toMatchObject({ brief: 'lara wrote: schedule next check' })
-    expect(briefs).toEqual([['outside', '2026-12-06T06:30:00.000Z']])
+    // The brief is asked with the newest run's start (none here): messages since then reach the start prompt.
+    expect(briefs).toEqual([['outside', null]])
   })
 
   it('is held off a task whose schedule starts it now: a wake-up that is due and not fired yet, a run that waits to start', async () => {
