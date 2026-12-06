@@ -749,6 +749,13 @@ body {
 /* With a mouse the margin icons sit left of a paragraph: the column's start makes room for them. On a touch
    screen they stand under the paragraph, so the column keeps its padding. */
 @media (pointer: fine) { .chat-pane .chat-column { padding-inline-start: var(--pad-chat-margin); } }
+/* Only the innermost block under the pointer, or holding the focus, shows its icons and its band: a block nested in a
+   list item is one of its own, and the pointer on it is no hover of the item around it. A question takes no band. */
+@media (hover: hover) {
+  .chat-pane [data-reply-part]:hover:not(:has([data-reply-part]:hover)) > [data-reply-margin] { opacity: 1; pointer-events: auto; }
+  .chat-pane [data-reply-part="block"]:hover:not(:has([data-reply-part]:hover)) { background-color: var(--color-v2-band); }
+}
+.chat-pane [data-reply-part]:focus-within:not(:has([data-reply-part]:focus-within)) > [data-reply-margin] { opacity: 1; pointer-events: auto; }
 /* A passage a jump led to flashes once; with reduced motion, which stops every animation, it is marked for as long
    (ChatPane FLASH_MS). */
 .chat-pane [data-reply-flash] { animation: var(--animate-flash); border-radius: calc(var(--spacing) * .5); }

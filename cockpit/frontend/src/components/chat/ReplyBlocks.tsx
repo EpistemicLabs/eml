@@ -59,8 +59,13 @@ const ANSWERS: Array<{ kind: AnswerKind; key: string }> = [
 ];
 const LABEL: Record<AnswerKind, string> = { ...ANSWER_WORD, comment: 'Comment' };
 
-/** Every block's own element: a tap outside all of them hides the margin icons a tap showed. */
+/**
+ * Every block's own element, "question" or "block": a tap outside all of them hides the margin icons a tap showed.
+ * index.css shows the icons and the band of the innermost one under the pointer or holding the focus.
+ */
 export const PART_ATTR = 'data-reply-part';
+/** A block's margin icons, a direct child of its element. */
+const MARGIN_ATTR = 'data-reply-margin';
 /** The focusable element of a question no answer is collected for yet. */
 export const OPEN_ATTR = 'data-reply-open';
 /** The margin's comment button, where focus returns on a block that takes none itself. */
@@ -137,14 +142,15 @@ function MarginIcons({ shown, tabbable, onComment, onExplain }: {
 }) {
   const icon = cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }), 'pointer-coarse:size-(--target-touch)');
   return (
-    // In the margin, against the block's edge with no gap, so the pointer on its way there never leaves the block.
+    // In the margin, against the block's edge with no gap, so the pointer on its way there never leaves the block;
+    // shown by index.css (data-reply-margin).
     // Hidden, they take no pointer: the column is taller than a one-line block, and the hidden icons of the block
     // under it would cover its own. On a touch screen, shown by a tap on the block, they stand in a row under its
     // text, covering none of it; under any other block they take no room.
     <span
+      {...{ [MARGIN_ATTR]: '' }}
       className={cn(
         'pointer-events-none absolute top-0 right-full z-(--z-raised) flex flex-col gap-0.5 pe-1 opacity-0 transition-opacity duration-(--duration-fast)',
-        'group-hover/block:pointer-events-auto group-hover/block:opacity-100 group-focus-within/block:pointer-events-auto group-focus-within/block:opacity-100',
         'pointer-coarse:static pointer-coarse:hidden pointer-coarse:flex-row pointer-coarse:justify-end pointer-coarse:gap-1 pointer-coarse:pe-0',
         shown && 'pointer-events-auto opacity-100 pointer-coarse:flex',
       )}
@@ -389,15 +395,15 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
   const margin = <MarginIcons shown={reply.touched === key} tabbable={!isQuestion} onComment={() => startEdit(passage)} onExplain={() => reply.explain(text)} />;
   const className = cn(
     elementProps.className as string | undefined,
-    'group/block relative rounded-md',
-    isQuestion ? cn('flex list-none flex-col gap-2 py-1', FOCUS) : 'hover:bg-(--color-v2-band)',
+    'relative rounded-md',
+    isQuestion && cn('flex list-none flex-col gap-2 py-1', FOCUS),
   );
   return (
     <Element
       {...elementProps}
       ref={(element: HTMLElement | null) => { ref.current = element; }}
       className={className}
-      {...{ [PART_ATTR]: '' }}
+      {...{ [PART_ATTR]: isQuestion ? 'question' : 'block' }}
       {...(isQuestion ? { role: Element === 'p' ? 'group' : undefined, tabIndex: 0, 'aria-label': label, 'aria-describedby': textId, onKeyDown, ...(open ? { [OPEN_ATTR]: '' } : {}) } : {})}
       onClick={onClick}
     >
