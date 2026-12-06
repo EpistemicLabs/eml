@@ -61,3 +61,17 @@ it('shows a waiting message with its files again when the host starts the view o
   act(() => { Socket.all[0].host({ type: 'joined' }); });
   expect(Socket.all[0].sends()).toEqual([{ type: 'send', id: expect.any(String), text: 'later', files: [report.id] }]);
 });
+
+it('keeps a waiting message in its own chat when the view changes to another session', async () => {
+  const { result, rerender } = renderHook(({ sessionId }) => ({ socket: useChatSocket('p', 'proj', sessionId), chat: useChatSession(sessionId).chat }), { initialProps: { sessionId: 's-wait-a' } });
+  await settle();
+  act(() => { Socket.all[0].onopen?.(); });
+  act(() => { result.current.socket.send('for A', [], [report]); });
+  rerender({ sessionId: 's-wait-b' });
+  await settle();
+  const b = Socket.all.at(-1)!;
+  act(() => { b.onopen?.(); b.host({ type: 'reset', epoch: 1 }); });
+  expect(result.current.chat.items).toEqual([]);
+  act(() => { b.host({ type: 'joined' }); });
+  expect(b.sends()).toEqual([]);
+});

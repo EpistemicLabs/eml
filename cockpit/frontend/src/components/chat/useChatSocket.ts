@@ -58,6 +58,14 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
   const waitingFiles = useRef(new Map<string, SentFile[]>());
   // Bumped by "Reconnect": starts the effect over.
   const [attempt, setAttempt] = useState(0);
+  // What waits belongs to the session it was written in: another session's view never sends it.
+  const waitingFor = useRef(sessionId);
+  useEffect(() => {
+    if (waitingFor.current === sessionId) return;
+    waitingFor.current = sessionId;
+    waitingRef.current = [];
+    waitingFiles.current.clear();
+  }, [sessionId]);
 
   useEffect(() => {
     // Set on cleanup, so StrictMode's double effect leaves one socket: every async
