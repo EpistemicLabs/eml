@@ -762,3 +762,15 @@ describe('linking a WhatsApp number', () => {
     expect(connections.find((c: { plugin: string }) => c.plugin !== 'whatsapp')?.link ?? null).toBeNull()
   })
 })
+
+describe('the shared servers that keep running when a sign-in or a plugin goes', () => {
+  it('keep the one process of a plugin that needs its caller', async () => {
+    const { sharedTargets } = await import('../src/plugins-api.js')
+    const registry = { list: async () => [
+      { id: 'whatsapp', name: 'WhatsApp', description: '', tier: 'official' as const, defaultEnabled: false, parts: { mcp: { transport: 'stdio' as const, shared: true, caller: true, command: 'node', args: [], env: {} } } },
+      { id: 'gmail', name: 'Gmail', description: '', tier: 'official' as const, defaultEnabled: false, parts: { mcp: { transport: 'stdio' as const, shared: true, command: 'node', args: [], env: {} } } },
+    ] }
+    const service = { connections: async (): Promise<import('../src/domain/space-plugins.js').Connection[]> => [{ id: 'gmail-a', plugin: 'gmail', label: 'a', values: {} }] }
+    expect(await sharedTargets({ registry, service })).toEqual(['gmail-a', 'plugin/whatsapp'])
+  })
+})

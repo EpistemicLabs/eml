@@ -2,11 +2,15 @@ import { timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import type { ConfigValue, McpPart } from '../../domain/plugin-manifest.js'
-import { dueForRenewal, type Connection } from '../../domain/space-plugins.js'
+import { dueForRenewal, pluginTargetId, type Connection } from '../../domain/space-plugins.js'
+import { CALLER_HEADER, type CallerClaims, type CallerSigner } from './caller-assertion.js'
 import { oauthValuesOf, type McpOAuth, type OAuthValues } from './mcp-oauth.js'
-import { connectionTarget, type SharedMcpHost } from './shared-mcp.js'
+import { connectionTarget, type SharedMcpHost, type SharedTarget } from './shared-mcp.js'
 
-/** Where a space's sessions reach a signed-in server: <cockpit>/mcp-relay/<connection id>. */
+/**
+ * Where a space's sessions reach a signed-in server: <cockpit>/mcp-relay/<connection id>; the one process of a
+ * plugin that needs its caller: <cockpit>/mcp-relay/plugin/<plugin id>.
+ */
 export const RELAY_PATH = '/mcp-relay'
 export const RELAY_KEY_HEADER = 'x-eml-relay-key'
 
@@ -18,6 +22,12 @@ const EARLY_MS = 60_000
 const USED_EVERY_MS = 5 * 60_000
 
 type Renewal = OAuthValues | 'refused' | 'unreachable'
+
+/**
+ * Who calls through the relay, checked on every request to a plugin that needs its caller (plugin-caller.ts): the
+ * session, its space and task, or why not and the status to answer with.
+ */
+export type RelayCaller = (req: IncomingMessage) => CallerClaims | { refused: string; status: number }
 
 export interface RelayDeps {
   connections(): Promise<Connection[]>
@@ -32,6 +42,12 @@ export interface RelayDeps {
   isLocal(req: IncomingMessage): boolean
   /** The servers the cockpit runs once for every session (a stdio part with `shared`). */
   shared?: Pick<SharedMcpHost, 'keyFor' | 'isShared' | 'endpoint' | 'discard'>
+  /** A plugin's stdio mcp part, or null when it has none: one with `caller` is served at /mcp-relay/plugin/<id>. */
+  part?: (pluginId: string) => Promise<Extract<McpPart, { transport: 'stdio' }> | null>
+  /** Whether the plugin and its mcp part are on in a space. */
+  pluginOn?: (spaceId: string, pluginId: string) => Promise<boolean>
+  /** Signs the caller assertion a plugin that needs its caller gets (caller-assertion.ts). */
+  signer?: Pick<CallerSigner, 'mint'>
   log?: (line: string) => void
 }
 
@@ -46,22 +62,31 @@ export interface RelayDeps {
 export class McpRelay {
   /** One renewal per connection at a time; requests in between wait for it. */
   private readonly renewing = new Map<string, Promise<Renewal>>()
+  /** Who calls; set once the spaces and the ledger are (index.ts). Until then a plugin that needs its caller is refused. */
+  private caller: RelayCaller | null = null
 
   constructor(private readonly deps: RelayDeps) {}
 
+  onCaller(caller: RelayCaller): void {
+    this.caller = caller
+  }
+
   async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const id = /^\/mcp-relay\/([a-z0-9][a-z0-9-]{0,62})(?:\?.*)?$/.exec(req.url ?? '')?.[1]
+    const pluginId = /^\/mcp-relay\/plugin\/([a-z][a-z0-9-]{0,39})(?:\?.*)?$/.exec(req.url ?? '')?.[1]
     const refuse = (status: number, message: string) => {
       res.writeHead(status, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ error: { code: status === 404 ? 'NOT_FOUND' : 'FORBIDDEN', message } }))
+      res.end(JSON.stringify({ error: { code: status === 404 ? 'NOT_FOUND' : status === 503 ? 'UNAVAILABLE' : 'FORBIDDEN', message } }))
     }
-    if (!id || !this.deps.isLocal(req)) return refuse(403, 'The relay serves sessions on this machine only')
+    const local = this.deps.isLocal(req)
+    if (pluginId && local) return this.handleCaller(req, res, pluginId, refuse)
+    if (!id || !local) return refuse(403, 'The relay serves sessions on this machine only')
     const connection = (await this.deps.connections()).find((c) => c.id === id)
     const shared = connection && this.deps.shared && (await this.deps.shared.isShared(connectionTarget(connection))) ? this.deps.shared : null
     const given = Buffer.from(String(req.headers[RELAY_KEY_HEADER] ?? ''))
     const key = Buffer.from(connection ? (shared ? shared.keyFor(connection.id) : (connection.values.relayKey ?? '')) : '')
     if (!connection || key.length === 0 || given.length !== key.length || !timingSafeEqual(given, key)) return refuse(403, 'Unknown sign-in or wrong key')
-    if (shared) return this.handleShared(req, res, connection, shared, refuse)
+    if (shared) return this.handleShared(req, res, connectionTarget(connection), shared, refuse)
     this.markUsed(connection)
     const part = await this.deps.server(connection.plugin)
     let values = oauthValuesOf(connection.values)
@@ -91,30 +116,51 @@ export class McpRelay {
     pipeResponse(response, res)
   }
 
+  /**
+   * The one process of a plugin that needs its caller: the relay key first, then the calling session (a session the
+   * ledger knows in the space whose MCP token it sends, plugin-caller.ts), then the plugin on in that space. The
+   * process gets a caller assertion signed for this request and nothing the session said about itself. A refusal of
+   * a local caller is 409, never 401 or 403: Claude Code would skip the server in every session after (brain-mcp.ts mcpStatus).
+   */
+  private async handleCaller(req: IncomingMessage, res: ServerResponse, pluginId: string, refuse: (status: number, message: string) => void): Promise<void> {
+    const { shared, part, pluginOn, signer } = this.deps
+    const target: SharedTarget = { id: pluginTargetId(pluginId), plugin: pluginId, connection: null }
+    const declared = shared && part ? (await part(pluginId))?.caller === true && (await shared.isShared(target)) : false
+    const given = Buffer.from(String(req.headers[RELAY_KEY_HEADER] ?? ''))
+    const key = Buffer.from(declared && shared ? shared.keyFor(target.id) : '')
+    if (!shared || key.length === 0 || given.length !== key.length || !timingSafeEqual(given, key)) return refuse(403, 'Unknown plugin or wrong key')
+    if (!this.caller || !pluginOn || !signer) return refuse(503, 'The cockpit cannot check who calls yet; try again in a moment')
+    const who = this.caller(req)
+    if ('refused' in who) return refuse(who.status, who.refused)
+    if (!(await pluginOn(who.space, pluginId))) return refuse(409, 'The plugin is not on in this session\'s space')
+    return this.handleShared(req, res, target, shared, refuse, { [CALLER_HEADER]: signer.mint(who, pluginId) })
+  }
+
   /** A shared server: started when it isn't running, and once more when it ended in between. */
   private async handleShared(
     req: IncomingMessage,
     res: ServerResponse,
-    connection: Connection,
+    target: SharedTarget,
     shared: NonNullable<RelayDeps['shared']>,
     refuse: (status: number, message: string) => void,
+    extra: Record<string, string> = {},
   ): Promise<void> {
     const body = await readBody(req)
     const controller = new AbortController()
     res.on('close', () => controller.abort())
     const attempt = async () => {
-      const endpoint = await shared.endpoint(connectionTarget(connection))
-      if (!endpoint) throw new Error('the sign-in has no shared server')
-      return this.forward(req, endpoint.url, endpoint.token, body, controller.signal)
+      const endpoint = await shared.endpoint(target)
+      if (!endpoint) throw new Error('the target has no shared server')
+      return this.forward(req, endpoint.url, endpoint.token, body, controller.signal, extra)
     }
     // A server that does not answer is replaced once; a call it got never reaches the new one (its
     // session id is unknown there), so nothing runs twice.
     const response = await attempt().catch(() => {
       if (controller.signal.aborted) throw new Error('the session went away')
-      shared.discard(connection.id)
+      shared.discard(target.id)
       return attempt()
     }).catch((err: Error) => {
-      this.deps.log?.(`[plugins] the shared server of ${connection.id} cannot be reached: ${err.message}`)
+      this.deps.log?.(`[plugins] the shared server of ${target.id} cannot be reached: ${err.message}`)
       return null
     })
     if (!response) {

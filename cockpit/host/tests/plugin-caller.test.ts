@@ -1,0 +1,195 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { createServer, type IncomingMessage, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { SharedMcpHost, type SharedLaunch } from '../src/infrastructure/plugins/shared-mcp.js'
+import { McpRelay, type RelayCaller } from '../src/infrastructure/plugins/mcp-relay.js'
+import { McpOAuth } from '../src/infrastructure/plugins/mcp-oauth.js'
+import { CallerSigner, verifyCaller, type CallerClaims } from '../src/infrastructure/plugins/caller-assertion.js'
+import { pluginCaller } from '../src/plugin-caller.js'
+import type { Connection } from '../src/domain/space-plugins.js'
+import type { BrainSpace } from '../src/brain-space.js'
+
+// A plugin server that needs its caller (a stdio part with `shared` and `caller`): the relay checks the calling
+// session, gives the plugin's one process a signed caller assertion for it, and never lets a session say who it is
+// itself. The server is a small fake that echoes what reached it; every id and key is a placeholder.
+
+const FAKE = `
+const http = require('http')
+const key = process.env.EML_MCP_HTTP_KEY
+let served = 0
+const server = http.createServer((req, res) => {
+  if (req.headers.authorization !== 'Bearer ' + key) { res.writeHead(401); return res.end() }
+  served++
+  req.resume().on('end', () => {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ pid: process.pid, served, caller: req.headers['x-eml-caller'] ?? null }))
+  })
+})
+server.listen(0, '127.0.0.1', () => process.stdout.write('EML_MCP_LISTENING ' + server.address().port + '\\n'))
+process.stdin.on('end', () => process.exit(0)).resume()
+`
+
+type Echo = { pid: number; served: number; caller: string | null }
+
+let dir: string
+let script: string
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), 'plugin-caller-test-'))
+  script = join(dir, 'fake-server.cjs')
+  writeFileSync(script, FAKE)
+})
+afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+describe('the relay to a plugin that needs its caller', () => {
+  let relayServer: Server
+  let relay: string
+  let host: SharedMcpHost
+  let instance: McpRelay
+  const signer = new CallerSigner()
+  const launched: string[] = []
+  const onIn: Record<string, string[]> = { 'space-1': ['whatsapp', 'gmail'], 'space-2': [] }
+  const sessions: Record<string, CallerClaims> = {
+    'session-1': { sessionId: 'session-1', space: 'space-1', taskId: 'task-1' },
+    'session-2': { sessionId: 'session-2', space: 'space-1', taskId: null },
+    'session-3': { sessionId: 'session-3', space: 'space-2', taskId: null },
+  }
+  /** As index.ts resolves it (plugin-caller.ts): here the session header alone names a known session. */
+  const resolver: RelayCaller = (req) => sessions[String(req.headers['x-eml-session'])] ?? { refused: 'Unknown session', status: 409 }
+  const connections: Connection[] = [{ id: 'gmail-a', plugin: 'gmail', label: 'a', values: { address: 'me@work.example' } }]
+
+  beforeAll(async () => {
+    host = new SharedMcpHost({
+      keyFile: join(dir, 'relay.key'),
+      launch: async (target): Promise<SharedLaunch | null> => {
+        if (target.plugin !== 'whatsapp' && target.plugin !== 'gmail') return null
+        launched.push(target.id)
+        return { command: process.execPath, args: [script], env: {} }
+      },
+    })
+    instance = new McpRelay({
+      connections: async () => connections,
+      update: async () => undefined,
+      server: async () => null,
+      part: async (pluginId) => (pluginId === 'whatsapp'
+        ? { transport: 'stdio', shared: true, caller: true, command: 'node', args: [], env: {} }
+        : pluginId === 'gmail' ? { transport: 'stdio', shared: true, command: 'node', args: [], env: {} } : null),
+      pluginOn: async (spaceId, pluginId) => onIn[spaceId]?.includes(pluginId) ?? false,
+      signer,
+      oauth: new McpOAuth(),
+      isLocal: (req) => req.headers['x-forwarded-for'] === undefined,
+      shared: host,
+    })
+    relayServer = createServer((req, res) => { void instance.handle(req, res) })
+    await new Promise<void>((resolve) => relayServer.listen(0, '127.0.0.1', resolve))
+    relay = `http://127.0.0.1:${(relayServer.address() as AddressInfo).port}`
+  })
+  afterAll(() => { relayServer.close(); host.stopAll() })
+
+  const call = (headers: Record<string, string>, path = '/mcp-relay/plugin/whatsapp') =>
+    fetch(`${relay}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: '{"jsonrpc":"2.0"}' })
+  const as = (session: string, extra: Record<string, string> = {}) => call({ 'x-eml-relay-key': host.keyFor('plugin/whatsapp'), 'x-eml-session': session, ...extra })
+  const echo = async (res: Response) => (await res.json()) as Echo
+
+  it('hands the plugin a signed assertion of the session, its space and task, for this plugin', async () => {
+    instance.onCaller(resolver)
+    const res = await as('session-1')
+    expect(res.status).toBe(200)
+    const { caller } = await echo(res)
+    expect(verifyCaller(caller ?? undefined, signer.publicKey, 'whatsapp')).toEqual(sessions['session-1'])
+    const noTask = await echo(await as('session-2'))
+    expect(verifyCaller(noTask.caller ?? undefined, signer.publicKey, 'whatsapp')).toEqual({ ...sessions['session-2'], taskId: null })
+  })
+
+  it('refuses a session it does not know, and the plugin never hears of it', async () => {
+    instance.onCaller(resolver)
+    const before = await echo(await as('session-1'))
+    const refused = await as('session-9')
+    expect(refused.status).toBe(409)
+    expect(JSON.stringify(await refused.json())).toContain('Unknown session')
+    expect((await echo(await as('session-1'))).served).toBe(before.served + 1)
+  })
+
+  it('never passes on an x-eml-caller the session sent itself', async () => {
+    instance.onCaller(resolver)
+    const forged = new CallerSigner().mint({ sessionId: 'session-3', space: 'space-2', taskId: null }, 'whatsapp')
+    const { caller } = await echo(await as('session-1', { 'x-eml-caller': forged }))
+    expect(caller).not.toBe(forged)
+    expect(verifyCaller(caller ?? undefined, signer.publicKey, 'whatsapp')?.sessionId).toBe('session-1')
+  })
+
+  it('refuses a session of a space the plugin is not on in', async () => {
+    instance.onCaller(resolver)
+    const res = await as('session-3')
+    expect(res.status).toBe(409)
+    expect(JSON.stringify(await res.json())).toContain('not on in this session\'s space')
+  })
+
+  it('refuses a wrong key, a request from elsewhere, and everyone while no one checks the callers', async () => {
+    instance.onCaller(resolver)
+    expect((await call({ 'x-eml-relay-key': 'wrong', 'x-eml-session': 'session-1' })).status).toBe(403)
+    expect((await call({ 'x-eml-relay-key': host.keyFor('gmail-a'), 'x-eml-session': 'session-1' })).status).toBe(403)
+    expect((await as('session-1', { 'x-forwarded-for': '203.0.113.9' })).status).toBe(403)
+    expect((await call({ 'x-eml-relay-key': host.keyFor('plugin/gmail'), 'x-eml-session': 'session-1' }, '/mcp-relay/plugin/gmail')).status).toBe(403)
+    const unchecked = new McpRelay({
+      connections: async () => [], update: async () => undefined, server: async () => null, oauth: new McpOAuth(), isLocal: () => true,
+      shared: host, signer, part: async () => ({ transport: 'stdio', shared: true, caller: true, command: 'node', args: [], env: {} }), pluginOn: async () => true,
+    })
+    const server = createServer((req, res) => { void unchecked.handle(req, res) })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp-relay/plugin/whatsapp`, { method: 'POST', headers: { 'x-eml-relay-key': host.keyFor('plugin/whatsapp'), 'x-eml-session': 'session-1' }, body: '{}' })
+    server.close()
+    expect(res.status).toBe(503)
+  })
+
+  it('gives a plugin that does not need its caller no assertion, and serves it as before', async () => {
+    instance.onCaller(resolver)
+    const res = await call({ 'x-eml-relay-key': host.keyFor('gmail-a'), 'x-eml-caller': 'forged' }, '/mcp-relay/gmail-a')
+    expect(res.status).toBe(200)
+    expect((await echo(res)).caller).toBeNull()
+  })
+
+  it('runs one process for every session, and starts it once more after it ended', async () => {
+    instance.onCaller(resolver)
+    const [one, two] = await Promise.all([echo(await as('session-1')), echo(await as('session-2'))])
+    expect(one.pid).toBe(two.pid)
+    expect(launched.filter((id) => id === 'plugin/whatsapp').length).toBeGreaterThan(0)
+    process.kill(one.pid, 'SIGKILL')
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const again = await echo(await as('session-1'))
+    expect(again.pid).not.toBe(one.pid)
+    expect((await echo(await as('session-2'))).pid).toBe(again.pid)
+  })
+})
+
+describe('who calls through the relay (plugin-caller.ts)', () => {
+  const space = (id: string, ledgerKey: string | null, mcpToken: string, shared = false) => ({ id, name: id, ledgerKey, mcpToken, shared }) as unknown as BrainSpace
+  const main = space('brain-main', null, 'a'.repeat(64))
+  const other = space('brain-other', 'brain-other', 'b'.repeat(64))
+  const entries: Record<string, { spaceId: string | null; taskId: string | null }> = {
+    's-main': { spaceId: null, taskId: 'task-1' },
+    's-free': { spaceId: null, taskId: null },
+    's-other': { spaceId: 'brain-other', taskId: null },
+  }
+  const resolve = pluginCaller({
+    spaces: { main, get: (id) => [main, other].find((s) => s.id === id), byMcpToken: (token) => [main, other].find((s) => s.mcpToken === token) ?? null },
+    ledger: { get: (id) => entries[id] as never },
+  })
+  const req = (headers: Record<string, string>) => ({ headers: { host: '127.0.0.1:4317', ...headers } }) as unknown as IncomingMessage
+
+  it('is a session the ledger knows in the space whose token it sends, with its task', () => {
+    expect(resolve(req({ 'x-cockpit-mcp-token': 'a'.repeat(64), 'x-eml-session': 's-main' }))).toEqual({ sessionId: 's-main', space: 'brain-main', taskId: 'task-1' })
+    expect(resolve(req({ 'x-cockpit-mcp-token': 'a'.repeat(64), 'x-eml-session': 's-free' }))).toEqual({ sessionId: 's-free', space: 'brain-main', taskId: null })
+  })
+
+  it('refuses an unknown session, one of another space, a wrong or missing token (409 for a local caller), and a caller from elsewhere (403)', () => {
+    expect(resolve(req({ 'x-cockpit-mcp-token': 'a'.repeat(64), 'x-eml-session': 's-gone' }))).toEqual({ refused: 'Unknown session', status: 409 })
+    expect(resolve(req({ 'x-cockpit-mcp-token': 'a'.repeat(64), 'x-eml-session': 's-other' }))).toEqual({ refused: 'The session belongs to another space', status: 409 })
+    expect(resolve(req({ 'x-cockpit-mcp-token': 'c'.repeat(64), 'x-eml-session': 's-main' }))).toEqual({ refused: 'Bad MCP token', status: 409 })
+    expect(resolve(req({ 'x-eml-session': 's-main' }))).toEqual({ refused: 'Bad MCP token', status: 409 })
+    expect(resolve(req({ 'x-cockpit-mcp-token': 'a'.repeat(64) }))).toEqual({ refused: 'Unknown session', status: 409 })
+    expect(resolve(req({ 'x-cockpit-mcp-token': 'a'.repeat(64), 'x-eml-session': 's-main', 'x-forwarded-for': '203.0.113.9' }))).toEqual({ refused: 'The plugin relay is local only', status: 403 })
+  })
+})

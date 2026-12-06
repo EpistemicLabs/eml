@@ -11,9 +11,10 @@ import { GoogleSignIn } from './infrastructure/plugins/google-sign-in.js'
 import { McpOAuth, oauthValuesOf } from './infrastructure/plugins/mcp-oauth.js'
 import { McpRelay, RELAY_PATH, stringValues } from './infrastructure/plugins/mcp-relay.js'
 import { SharedMcpHost } from './infrastructure/plugins/shared-mcp.js'
+import { CallerSigner } from './infrastructure/plugins/caller-assertion.js'
 import type { OutsideServer, OutsideSignIn } from './infrastructure/plugins/outside-servers.js'
 import { SpacePluginService } from './application/space-plugins.js'
-import { connectionHealth, connectionSchema, needsCockpitSignIn, PART_KINDS, spacesOf, stdioLaunch, type Connection, type SpacePlugins } from './domain/space-plugins.js'
+import { connectionHealth, connectionSchema, isOn, needsCockpitSignIn, PART_KINDS, partOn, pluginTargetId, spacesOf, stdioLaunch, type Connection, type SpacePlugins } from './domain/space-plugins.js'
 import { CUSTOM_PLUGINS_FILE, HOST_ROOT, OFFICIAL_PLUGINS_DIR, PLUGINS_HOME } from './paths.js'
 import { redactSecrets } from './diagnostics/redact.js'
 import type { ListeningPort } from './domain/platform.js'
@@ -103,6 +104,9 @@ export const sharedMcp = new SharedMcpHost({
   log: (line) => console.log(line),
 })
 
+/** Signs who calls a plugin that needs its caller; made per boot, its private key stays in this process. */
+export const callerSigner = new CallerSigner()
+
 export const spacePlugins = new SpacePluginService(pluginRegistry, pluginStore, pluginVars, (id) => sharedMcp.keyFor(id))
 
 /** OAuth sign-ins to remote MCP servers; the tokens live in the connections. */
@@ -119,6 +123,15 @@ export const mcpRelay = new McpRelay({
   oauth: mcpOAuth,
   isLocal: isLocalRequest,
   shared: sharedMcp,
+  part: async (pluginId) => {
+    const part = (await pluginRegistry.get(pluginId))?.parts.mcp
+    return part?.transport === 'stdio' ? part : null
+  },
+  pluginOn: async (spaceId, pluginId) => {
+    const state = await pluginStore.spaces()
+    return isOn(state, spaceId, pluginId) && partOn(state, pluginId, 'mcp')
+  },
+  signer: callerSigner,
   onRefused: (connection) => signInRefused(connection),
   log: (line) => console.log(line),
 })
@@ -143,6 +156,12 @@ export interface PluginsContext {
   shared?: Pick<SharedMcpHost, 'retain'>
 }
 const defaultContext: PluginsContext = { registry: pluginRegistry, service: spacePlugins, store: pluginStore, google: googleSignIn, oauth: mcpOAuth, shared: sharedMcp }
+
+/** The shared servers that may keep running: one per sign-in, and one per plugin that needs its caller. */
+export async function sharedTargets(ctx: { registry: Pick<PluginRegistry, 'list'>; service: Pick<SpacePluginService, 'connections'> }): Promise<string[]> {
+  const callers = (await ctx.registry.list()).flatMap((m) => (m.parts.mcp?.transport === 'stdio' && m.parts.mcp.caller ? [pluginTargetId(m.id)] : []))
+  return [...(await ctx.service.connections()).map((c) => c.id), ...callers]
+}
 
 /** What an OAuth sign-in started from the page becomes once its callback comes: a new sign-in or one signed in again. */
 const oauthStarted = new Map<string, { plugin: string; label: string; slug?: string; connection?: string }>()
@@ -617,7 +636,7 @@ export async function handlePluginsApi(
       // Not awaited: a slow revocation endpoint must not hold up the page; the sign-in is gone here already.
       const revoked = !!(removed && granted?.revocationEndpoint && ctx.oauth)
       if (revoked && granted && ctx.oauth) void ctx.oauth.revoke(granted).then((ok) => { if (!ok) console.log(`[plugins] revoking the removed sign-in ${connectionId} at its server failed`) })
-      if (removed) ctx.shared?.retain((await service.connections()).map((c) => c.id))
+      if (removed) ctx.shared?.retain(await sharedTargets(ctx))
       // A token file the cockpit wrote for the sign-in goes with it; one another program keeps stays.
       const tokenFile = gone?.values.tokenFile
       if (removed && tokenFile && ctx.google && path.dirname(path.resolve(tokenFile)) === path.resolve(path.dirname(ctx.google.clientFile))) {
@@ -654,7 +673,7 @@ export async function handlePluginsApi(
       const removed = await registry.removeCustom(customId)
       if (removed) {
         await service.forget(customId)
-        ctx.shared?.retain((await service.connections()).map((c) => c.id))
+        ctx.shared?.retain(await sharedTargets(ctx))
       }
       json(res, removed ? 200 : 404, removed ? { removed: true } : { error: { code: 'NOT_FOUND', message: 'No custom plugin with this id' } })
       return true

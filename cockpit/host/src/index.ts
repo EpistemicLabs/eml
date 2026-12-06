@@ -19,6 +19,7 @@ import { readDefaultProvider } from './provider-settings.js'
 import { readTerminalFallback } from './terminal-fallback.js'
 import { ReportedModels } from './reported-models.js'
 import { PtyBridge } from './pty-bridge.js'
+import { pluginCaller } from './plugin-caller.js'
 import { mcpRelay, onSignInRefused, pluginRegistry, pluginStates, pluginStore, spacePlugins } from './plugins-api.js'
 import { importBridgeAccounts, ownsBridgeAccounts, writeBridgeAccounts } from './infrastructure/plugins/bridge-accounts.js'
 import { bridgeAccountsFor } from './domain/space-plugins.js'
@@ -1633,6 +1634,8 @@ async function main() {
     serverVersion: ABOUT.version,
   })
 
+  // A plugin server that needs its caller hears who calls from the relay, which checks the session first (plugin-caller.ts).
+  mcpRelay.onCaller(pluginCaller({ spaces, ledger }))
   // A session's WhatsApp tools (chats-api.ts): in the session's space, for its task; never in a shared space.
   const chatTools = new ChatTools({
     bridge: chatClient,
