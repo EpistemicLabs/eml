@@ -1112,7 +1112,7 @@ export class ChatBridge {
       sessionId, resume, conversationId: providerSessionId, mode: stored?.chatMode ?? null, model: stored?.chatModel ?? null, effort: stored?.chatEffort ?? null,
       cwd: projectPath, env, address,
       // Made before it starts: the agent reads the files attached to its messages there without asking.
-      attachmentsDir: this.ctx.chatFiles.ensureDir(sessionId),
+      attachmentsDir: this.attachmentsDir(sessionId),
       // The provider decides what the session is limited to and whether it gets a browser; its runtime reads it from these.
       launch, space: sessionSpace,
       worker: this.reporting(entry),
@@ -1126,6 +1126,16 @@ export class ChatBridge {
     })
     // Over the cap: a session someone opens starts anyway, and the quietest one at rest makes room.
     if (makeRoom && this.ctx.overCap?.()) this.stopOneForRoom(sessionId)
+  }
+
+  /** The session's folder of attached files; null when it cannot be made, and the session starts without it. */
+  private attachmentsDir(sessionId: string): string | null {
+    try {
+      return this.ctx.chatFiles.ensureDir(sessionId)
+    } catch (err) {
+      this.log(`the attached files of ${sessionId} have no folder (${(err as { code?: unknown }).code ?? 'unknown error'}); the agent starts without it`)
+      return null
+    }
   }
 
   private placeInCeiling(entry: ChatEntry, pid: number): void {

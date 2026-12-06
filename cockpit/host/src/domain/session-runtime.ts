@@ -300,8 +300,8 @@ export interface SessionRuntimeStart {
   env: Record<string, string>
   /** The session's address for cross-session messaging. */
   address: string
-  /** The folder of the files attached to its messages (chat-files.ts); it exists. The agent reads them without asking. */
-  attachmentsDir: string
+  /** The folder of the files attached to its messages (chat-files.ts); it exists. The agent reads them without asking. Null: it could not be made. */
+  attachmentsDir: string | null
   /**
    * What the provider's launch() made of this session. A runtime reads from it what its agent CLI takes
    * beside `env`: the session's limits from its tool profile, browser control.

@@ -617,7 +617,7 @@ class ClaudeSdkRuntime implements SessionRuntime {
       options: {
         cwd: request.cwd,
         // The files attached to its messages: read without a card in every mode, as files in its own folder are.
-        additionalDirectories: [request.attachmentsDir],
+        ...(request.attachmentsDir ? { additionalDirectories: [request.attachmentsDir] } : {}),
         // Artifact is off by default in the SDK. A value already set wins, so 0 turns it off.
         env: { CLAUDE_CODE_ARTIFACT: '1', ...start.env },
         pathToClaudeCodeExecutable: CLAUDE_BIN,

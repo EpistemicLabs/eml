@@ -31,6 +31,7 @@ describe('a Claude Code session in the chat', () => {
   it('reads the files attached to its messages without a card: their folder, and no other, is one of its own', () => {
     expect(start({}).additionalDirectories).toEqual(['/home/chat-files/s1'])
     expect(start({ attachmentsDir: '/home/chat-files/s2' }).additionalDirectories).toEqual(['/home/chat-files/s2'])
+    expect(start({ attachmentsDir: null })).not.toHaveProperty('additionalDirectories')
   })
 
   it.each([false, true])('reads the tree of its task without a card, and says when it could not (%s)', async (isError) => {

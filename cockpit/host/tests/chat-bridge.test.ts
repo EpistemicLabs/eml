@@ -2482,6 +2482,20 @@ describe('ChatBridge', () => {
     expect(existsSync(runtimes[0].start.attachmentsDir)).toBe(true)
   })
 
+  it('starts the agent without the folder when it cannot be made, and says why in the log only', async () => {
+    const { bridge, runtimes, chatFiles } = setup()
+    const logged: string[] = []
+    ;(bridge as unknown as { log: (line: string) => void }).log = (line) => logged.push(line)
+    chatFiles.ensureDir = () => { throw Object.assign(new Error('EACCES: permission denied, mkdir \'/home/u/secret\''), { code: 'EACCES' }) }
+    const ws = connect(bridge)
+    await flush()
+    expect(runtimes).toHaveLength(1)
+    expect(runtimes[0].start.attachmentsDir).toBeNull()
+    expect(logged).toContainEqual('the attached files of s1 have no folder (EACCES); the agent starts without it')
+    expect(logged.join('\n')).not.toContain('/home/u')
+    expect(ws.frames.filter((frame) => frame.type === 'error')).toEqual([])
+  })
+
   it('still finds the message a prompt with attached files is', async () => {
     const { bridge, runtimes, chatFiles } = setup()
     const ws = connect(bridge)
