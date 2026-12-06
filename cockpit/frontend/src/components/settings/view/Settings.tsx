@@ -1,15 +1,16 @@
-// A window (90vh, max-w-settings) with the sections in a sidebar beside the open one; on a phone a
-// full-screen sheet that shows the sections first and opens one with a back button (a navigation
-// stack). Header with title, "saved" flash and close. The kit's Dialog closes it on Escape or a click
-// beside it and keeps the focus inside while it is open.
-// Trimmed: provider login modal, web-push wiring, the tabs the cockpit
-// has no substrate for (Data renders a placeholder until it does).
-import { useEffect, useState } from 'react';
+// A solid window (90vh, max-w-settings): on the left the sections on the sidebar's ground under "Settings", on the
+// right the open one with its title and one-line blurb, the close × at the top right; the right side scrolls, the
+// nav stays. A page inside a section (a space, a plugin) puts "‹ Spaces" above its own title. On a phone a
+// full-screen sheet: the list of sections first, a section with "‹ Settings" and its name in a top row whose divider
+// shows once content scrolls under it (a navigation stack). The kit's Dialog closes it on Escape or a click beside it
+// and keeps the focus inside while it is open.
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, X } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
-import { Button, Dialog, DialogContent, DialogTitle } from '@/shared/view/ui';
+import { Dialog, DialogContent, FOCUS } from '@/shared/view/ui';
 import SettingsSidebar from './SettingsSidebar';
+import { SettingsSubPageProvider, type SettingsSubPage } from './SettingsSubPage';
 import PreferencesTab from './tabs/PreferencesTab';
 import AboutTab from './tabs/AboutTab';
 import AccountTab from './tabs/AccountTab';
@@ -18,17 +19,29 @@ import ModelsTab from './tabs/ModelsTab';
 import DataTab from './tabs/DataTab';
 import AdvancedTab from './tabs/AdvancedTab';
 import PluginsTab from './tabs/PluginsTab';
-import SettingsHeading from './SettingsHeading';
 import SpacesTab from './tabs/SpacesTab';
 import { useSettingsController } from '../hooks/useSettingsController';
 import { SETTINGS_MAIN_TABS } from '../constants/constants';
 import type { SettingsProps } from '../types/types';
+
+/**
+ * On a phone every field takes 16px text (smaller makes iOS zoom the page) and every button and field a full touch
+ * target, whichever tab draws it.
+ */
+const PHONE_TARGETS = cn(
+  'max-md:[&_input:not([type=checkbox]):not([type=radio])]:min-h-(--target-touch) max-md:[&_input:not([type=checkbox]):not([type=radio])]:text-(length:--text-field-touch)',
+  'max-md:[&_select]:min-h-(--target-touch) max-md:[&_select]:text-(length:--text-field-touch) max-md:[&_textarea]:text-(length:--text-field-touch)',
+  'max-md:[&_button:not([role=switch])]:min-h-(--target-touch)',
+);
+
+const BACK = cn('inline-flex min-h-(--target-min) items-center gap-0.5 rounded-md text-body font-medium text-muted-foreground hover:text-foreground', FOCUS);
 
 function Settings({ isOpen, onClose, initialTab }: SettingsProps) {
   const {
     activeTab,
     setActiveTab,
     saveStatus,
+    noteSaved,
     projectSortOrder,
     setProjectSortOrder,
     greetOnStart,
@@ -38,12 +51,25 @@ function Settings({ isOpen, onClose, initialTab }: SettingsProps) {
   const [showSection, setShowSection] = useState(initialTab !== undefined);
   useEffect(() => { if (isOpen) setShowSection(initialTab !== undefined); }, [isOpen, initialTab]);
   const openSection = (tab: typeof activeTab) => { setActiveTab(tab); setShowSection(true); };
+  // A page open inside the section (a space, a plugin), as its tab reports it.
+  const [subPage, setSubPage] = useState<SettingsSubPage | null>(null);
+  const reportSubPage = useCallback((page: SettingsSubPage | null) => setSubPage(page), []);
+  // The phone's top row shows its divider only once content scrolls under it; a new section or page starts at the top.
+  const pane = useRef<HTMLDivElement>(null);
+  const [scrolled, setScrolled] = useState(false);
+  const pageKey = `${activeTab}/${subPage?.key ?? ''}`;
+  useEffect(() => {
+    if (pane.current) pane.current.scrollTop = 0;
+    setScrolled(false);
+  }, [pageKey]);
 
   if (!isOpen) {
     return null;
   }
 
   const activeMeta = SETTINGS_MAIN_TABS.find((tab) => tab.id === activeTab) ?? SETTINGS_MAIN_TABS[0];
+  const title = subPage?.title ?? activeMeta.label;
+  const blurb = subPage ? subPage.blurb : activeMeta.blurb;
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -51,77 +77,91 @@ function Settings({ isOpen, onClose, initialTab }: SettingsProps) {
         aria-labelledby="settings-title"
         data-phone-view={showSection ? 'section' : 'list'}
         className={cn(
-          'flex h-(--size-settings) max-w-settings flex-col overflow-hidden',
+          // Solid, not glass (over the kit's glass-thick): a window to work in, not a control floating over the page.
+          'flex h-(--size-settings) max-w-settings overflow-hidden rounded-2xl border-border! bg-card! shadow-modal! backdrop-filter-none!',
           // Phone: a full-screen sheet clear of the notch and the home indicator.
           'max-md:top-0 max-md:left-0 max-md:h-full max-md:max-w-none max-md:transform-none max-md:animate-fade-in max-md:rounded-none max-md:border-0',
           'max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]',
         )}
       >
-        {/* Header */}
-        <div className="flex flex-shrink-0 items-center justify-between gap-2 border-b border-border px-5 py-3 max-md:px-2">
+        <SettingsSidebar activeTab={activeTab} onChange={openSection} onClose={onClose} className={cn(showSection && 'max-md:hidden')} />
+
+        <section aria-label={title} className={cn('relative flex min-w-0 flex-1 flex-col', !showSection && 'max-md:hidden')}>
+          {/* Phone: back to the list (or out of the page), the section's or the page's name centred. */}
           {showSection && (
-            <Button variant="ghost" size="icon" className="md:hidden" onClick={() => setShowSection(false)} aria-label="Back to all settings">
-              <ChevronLeft aria-hidden />
-            </Button>
-          )}
-          <DialogTitle id="settings-title" className="not-sr-only min-w-0 flex-1 truncate text-title font-semibold text-foreground">
-            <span className={cn(showSection && 'max-md:hidden')}>Settings</span>
-            {showSection && <span className="md:hidden">{activeMeta.label}</span>}
-          </DialogTitle>
-          <div className="flex items-center gap-2">
-            {saveStatus === 'success' && (
-              <span className="text-ui text-muted-foreground">Settings saved</span>
-            )}
-            {saveStatus === 'error' && (
-              <span className="text-ui text-stopped-ink">Failed to save settings</span>
-            )}
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={onClose}
-              aria-label="Close settings"
-            >
-              <X aria-hidden />
-            </Button>
-          </div>
-        </div>
-
-        {/* Body: sidebar + content */}
-        <div className="flex min-h-0 flex-1">
-          <SettingsSidebar activeTab={activeTab} onChange={openSection} className={cn(showSection && 'max-md:hidden')} />
-
-          <main className={cn('flex-1 overflow-y-auto', !showSection && 'max-md:hidden')}>
-            <div key={activeTab} className="animate-fade-in space-y-8 p-6 max-md:p-4">
-              {/* On a phone the bar above already names the section. */}
-              {activeTab !== 'spaces' && activeTab !== 'agents' && activeTab !== 'about' && activeTab !== 'plugins' && <div className="max-md:hidden"><SettingsHeading tab={activeMeta} /></div>}
-
-              {activeTab === 'account' && <AccountTab />}
-
-              {activeTab === 'agents' && <AgentTab tab={activeMeta} />}
-
-              {activeTab === 'models' && <ModelsTab onCloseSettings={onClose} />}
-
-              {activeTab === 'spaces' && <SpacesTab tab={activeMeta} />}
-
-              {activeTab === 'preferences' && (
-                <PreferencesTab
-                  projectSortOrder={projectSortOrder}
-                  onProjectSortOrderChange={setProjectSortOrder}
-                  greetOnStart={greetOnStart}
-                  onGreetOnStartChange={setGreetOnStart}
-                />
-              )}
-
-              {activeTab === 'about' && <AboutTab />}
-
-              {activeTab === 'data' && <DataTab tab={activeMeta} />}
-
-              {activeTab === 'advanced' && <AdvancedTab />}
-
-              {activeTab === 'plugins' && <PluginsTab tab={activeMeta} />}
+            <div className={cn('grid h-(--target-touch) flex-shrink-0 grid-cols-3 items-center border-b px-2 md:hidden', scrolled ? 'border-border' : 'border-transparent')}>
+              <button
+                type="button"
+                // The screen just opened takes the focus, so a reader starts here (hidden on a desktop, where it does nothing).
+                autoFocus
+                onClick={() => (subPage ? subPage.onBack() : setShowSection(false))}
+                aria-label={subPage ? `Back to ${subPage.back}` : 'Back to all settings'}
+                className={cn(BACK, 'min-h-(--target-touch) min-w-0 justify-self-start pr-2')}
+              >
+                <ChevronLeft aria-hidden className="size-5 flex-shrink-0" />
+                <span className="truncate">{subPage ? subPage.back : 'Settings'}</span>
+              </button>
+              <span className="truncate text-center text-body font-semibold text-foreground">{title}</span>
             </div>
-          </main>
-        </div>
+          )}
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close settings"
+            className={cn('absolute top-3 right-3 z-(--z-sticky) grid size-(--target-comfortable) place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground max-md:hidden', FOCUS)}
+          >
+            <X aria-hidden className="size-4" />
+          </button>
+
+          <div ref={pane} onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 0)} className="min-h-0 flex-1 overflow-y-auto">
+            <header className="max-w-measure px-7 pt-4 pb-1 max-md:px-4 max-md:pt-3 md:pr-14">
+              {subPage && (
+                <button type="button" onClick={subPage.onBack} className={cn(BACK, '-ml-1 mb-0.5 max-md:hidden')}>
+                  <ChevronLeft aria-hidden className="size-4" />
+                  {subPage.back}
+                </button>
+              )}
+              {/* On a phone the top row names the section; a page's own title still heads it. */}
+              <h2 className={cn('flex min-w-0 items-center gap-2 text-title font-semibold text-foreground', !subPage && 'max-md:sr-only')}>
+                {subPage?.lead}
+                <span className="min-w-0 break-words">{title}</span>
+              </h2>
+              {blurb && <p className="mt-0.5 text-body text-muted-foreground">{blurb}</p>}
+            </header>
+
+            <SettingsSubPageProvider value={reportSubPage}>
+              <div key={activeTab} className={cn('flex max-w-measure animate-fade-in flex-col gap-7 px-7 pt-3 pb-8 has-[[data-wide]]:max-w-none max-md:px-4 max-md:pb-6', PHONE_TARGETS)}>
+                {activeTab === 'account' && <AccountTab />}
+
+                {activeTab === 'agents' && <AgentTab />}
+
+                {activeTab === 'models' && <ModelsTab onCloseSettings={onClose} />}
+
+                {activeTab === 'spaces' && <SpacesTab />}
+
+                {activeTab === 'preferences' && (
+                  <PreferencesTab
+                    projectSortOrder={projectSortOrder}
+                    onProjectSortOrderChange={setProjectSortOrder}
+                    greetOnStart={greetOnStart}
+                    onGreetOnStartChange={setGreetOnStart}
+                    saveStatus={saveStatus}
+                    onThemeSaved={() => noteSaved('theme')}
+                  />
+                )}
+
+                {activeTab === 'about' && <AboutTab />}
+
+                {activeTab === 'data' && <DataTab />}
+
+                {activeTab === 'advanced' && <AdvancedTab />}
+
+                {activeTab === 'plugins' && <PluginsTab />}
+              </div>
+            </SettingsSubPageProvider>
+          </div>
+        </section>
       </DialogContent>
     </Dialog>
   );

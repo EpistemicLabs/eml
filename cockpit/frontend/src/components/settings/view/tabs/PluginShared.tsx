@@ -6,7 +6,7 @@ import type { ConnectionView, PluginPart, PluginTier, PluginView } from '@/lib/p
 import { ageOf } from '@/lib/time';
 import { formatWhen } from '@/lib/time-zone';
 import { cn } from '@/lib/utils';
-import { Chip, Input } from '@/shared/view/ui';
+import { Input } from '@/shared/view/ui';
 
 export const TIER_LABEL: Record<PluginTier, string> = { official: 'Official', custom: 'Custom MCP', community: 'Community', dev: 'Local dev' };
 
@@ -20,25 +20,30 @@ export function pluginIcon(plugin: PluginView): LucideIcon {
   return plugin.mcp ? Plug : Puzzle;
 }
 
-export function PluginIcon({ plugin, large }: { plugin: PluginView; large?: boolean }) {
+/** The plugin's icon on a muted tile; `small` beside a title. */
+export function PluginIcon({ plugin, small }: { plugin: PluginView; small?: boolean }) {
   const Icon = pluginIcon(plugin);
   return (
-    <span className={cn('grid shrink-0 place-items-center rounded-lg bg-muted text-foreground', large ? 'size-11' : 'size-8')}>
-      <Icon className={large ? 'size-5' : 'size-4'} aria-hidden="true" />
+    <span aria-hidden className={cn('grid shrink-0 place-items-center rounded-lg bg-muted text-foreground', small ? 'size-6' : 'size-8')}>
+      <Icon className="size-4" aria-hidden="true" />
     </span>
   );
 }
 
-export function TierChip({ tier }: { tier: PluginTier }) {
-  return <Chip className={cn('py-0.5', tier === 'community' && 'border border-dashed border-border-strong bg-transparent', tier === 'official' && 'text-foreground')}>{tier === 'official' ? `✓ ${TIER_LABEL[tier]}` : TIER_LABEL[tier]}</Chip>;
+/** A part in a word, as a plugin's line says it. */
+export const PART_WORD: Record<PluginPart, string> = { pane: 'pane', mcp: 'tools', channel: 'channel' };
+
+/** The plugin's parts in words; one switched off says so: "tools, channel (off)". */
+export function partsInWords(plugin: PluginView): string {
+  return plugin.parts.map((part) => (plugin.partsOff.includes(part) ? `${PART_WORD[part]} (off)` : PART_WORD[part])).join(', ');
 }
 
-export function PartChips({ plugin }: { plugin: PluginView }) {
-  return (
-    <>
-      {plugin.parts.map((part) => <Chip key={part} className={cn('py-0.5 font-code', plugin.partsOff.includes(part) ? 'line-through' : 'text-foreground')}>{part}</Chip>)}
-    </>
-  );
+/** Where a plugin is on: the spaces by name, "On in N spaces" past two, or "Off everywhere". */
+export function onInWords(plugin: PluginView, spaceNames: (id: string) => string): string {
+  const on = Object.keys(plugin.spaces);
+  if (on.length === 0) return 'Off everywhere';
+  if (on.length > 2) return `On in ${on.length} spaces`;
+  return `On in ${on.map(spaceNames).join(' and ')}`;
 }
 
 /** What a tier may do, in the words the detail page uses (decision cockpit-plugin-isolation). */

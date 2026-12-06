@@ -1,27 +1,29 @@
 import type { ReactNode } from 'react';
 
 import { cn } from '@/lib/utils';
-import { LABEL } from '@/shared/view/ui';
 
-/** A bordered panel with a small heading. */
-export default function SettingsPanel({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
+/** A group on the plugin page: its heading, then its lines between hairlines, flat like every settings group. */
+export default function SettingsPanel({ title, description, children, className }: { title: string; description?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={cn('flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-card px-4 py-3', className)}>
-      <h4 className={LABEL}>{title}</h4>
-      {children}
+    <section className={cn('flex min-w-0 flex-col', className)}>
+      <div className="mb-1.5">
+        <h3 className="text-ui font-semibold text-(--color-v2-faint)">{title}</h3>
+        {description && <p className="mt-0.5 text-ui leading-4.5 text-(--color-v2-faint)">{description}</p>}
+      </div>
+      <div className="flex flex-col border-t border-border *:border-b *:border-border">{children}</div>
     </section>
   );
 }
 
-/** A line in a panel: a label with a note under it, and controls on the right. */
-export function SettingsPanelLine({ label, note, children, noteClassName }: { label: ReactNode; note?: ReactNode; children?: ReactNode; noteClassName?: string }) {
+/** A line in a panel: a label with a note under it, and controls on the right (under it on a phone, unless `inline`). */
+export function SettingsPanelLine({ label, note, children, noteClassName, inline }: { label: ReactNode; note?: ReactNode; children?: ReactNode; noteClassName?: string; inline?: boolean }) {
   return (
-    <div className="flex items-center gap-3 border-t border-border py-2 first-of-type:border-t-0">
+    <div className={cn('flex items-center gap-x-5 gap-y-2 py-2.5', !inline && 'max-md:flex-col max-md:items-stretch')}>
       <div className="min-w-0 flex-1">
-        <div className="text-body text-foreground">{label}</div>
-        {note && <div className={cn('text-ui text-muted-foreground', noteClassName)}>{note}</div>}
+        <div className="text-body font-medium text-foreground">{label}</div>
+        {note && <div className={cn('mt-px text-ui leading-4.5 text-(--color-v2-faint)', noteClassName)}>{note}</div>}
       </div>
-      {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
+      {children && <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>}
     </div>
   );
 }

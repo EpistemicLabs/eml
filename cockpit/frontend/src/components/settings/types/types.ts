@@ -12,7 +12,9 @@ export type SettingsMainTab =
   | 'about';
 
 export type ProjectSortOrder = 'name' | 'date';
-export type SaveStatus = 'success' | 'error' | null;
+/** The Preferences settings that show "Saved" next to themselves. */
+export type SavedSetting = 'theme' | 'projectSortOrder' | 'greetOnStart';
+export type SaveStatus = { key: SavedSetting; status: 'success' | 'error' } | null;
 
 export type SettingsProps = {
   isOpen: boolean;

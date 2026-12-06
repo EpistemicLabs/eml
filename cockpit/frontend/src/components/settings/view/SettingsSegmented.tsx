@@ -1,5 +1,5 @@
-// A pill-shaped segmented control for a few mutually exclusive options
-// (Settings › Models: default provider, provider switch, Codex permissions).
+// A pill-shaped segmented control for a value you set, one of a few (theme, the CLI new sessions start with,
+// permissions, reasoning effort, update channel, how a custom MCP runs). Views you switch between are SettingsTabs.
 import type { ReactNode } from 'react';
 
 import { cn } from '@/lib/utils';
@@ -17,7 +17,7 @@ type SettingsSegmentedProps<T extends string> = {
 
 export default function SettingsSegmented<T extends string>({ value, options, onChange, ariaLabel, disabled }: SettingsSegmentedProps<T>) {
   return (
-    <div role="radiogroup" aria-label={ariaLabel} className={cn(TRACK, 'inline-flex bg-muted')}>
+    <div role="radiogroup" aria-label={ariaLabel} className={cn(TRACK, 'inline-flex max-w-full flex-wrap bg-muted')}>
       {options.map((option) => (
         <button
           key={option.value}

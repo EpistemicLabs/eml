@@ -64,7 +64,7 @@ export function McpOAuthSignIn({ plugin, another }: { plugin: PluginView; anothe
   const [slug, setSlug] = useState('');
   const { open, start, paste, done } = useOpenConsent();
   return (
-    <div className="flex flex-col gap-2 border-t border-border pt-2 first:border-t-0 first:pt-0">
+    <div className="flex flex-col gap-2">
       <p className="text-ui text-muted-foreground">
         {another ? 'Another account of this server' : 'Sign in to this server'}: its sign-in page opens in a new tab. The cockpit keeps the sign-in and renews it, so sessions never need to sign in themselves.
       </p>

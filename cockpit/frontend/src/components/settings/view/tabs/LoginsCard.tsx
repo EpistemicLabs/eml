@@ -8,14 +8,14 @@ import { Plus } from 'lucide-react';
 import type { AgentProviderInfo } from '@/lib/providers';
 import { accountLine, useCreateLogin, useLogins, useRemoveLogin, useRenameLogin, useSetDefaultLogin, type LoginInfo } from '@/lib/logins';
 import { cn } from '@/lib/utils';
-import { Button, Chip } from '@/shared/view/ui';
+import { Button } from '@/shared/view/ui';
 import { SETTINGS_INPUT_CLASS } from '../../constants/constants';
 import SettingsCard from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
 
 function AccountLines({ login, providers }: { login: LoginInfo; providers: AgentProviderInfo[] }) {
   return (
-    <ul className="mt-0.5 font-normal text-muted-foreground">
+    <ul className="mt-px text-ui leading-4.5 font-normal text-(--color-v2-faint)">
       {providers.filter((provider) => provider.id in login.providers).map((provider) => (
         <li key={provider.id}>{provider.label}: {accountLine(login.providers[provider.id])}</li>
       ))}
@@ -84,7 +84,6 @@ export default function LoginsCard({ providers }: { providers: AgentProviderInfo
         >
           Remove
         </Button>
-        {reason && <span id={reasonId} className="sr-only">{reason}</span>}
       </div>
     );
   };
@@ -94,11 +93,13 @@ export default function LoginsCard({ providers }: { providers: AgentProviderInfo
       {data.logins.map((login) => (
         <SettingsRow
           key={login.id}
+          // Why Remove is off, said where it can be read without hovering.
+          description={several && login.removalProblem ? <span id={`login-remove-reason-${login.id}`}>{login.removalProblem}</span> : undefined}
           label={
             <>
-              <span className="flex items-center gap-2">
+              <span className="flex flex-wrap items-baseline gap-1">
                 {login.label}
-                {several && login.default && <Chip className="py-0.5">Default</Chip>}
+                {several && login.default && <span className="text-ui font-normal text-(--color-v2-faint)"><span aria-hidden>· </span>Default</span>}
               </span>
               <AccountLines login={login} providers={providers} />
             </>
@@ -133,7 +134,7 @@ export default function LoginsCard({ providers }: { providers: AgentProviderInfo
           </Button>
         )}
       </SettingsRow>
-      {failed && <p className="px-4 pb-4 text-body text-stopped-ink">{failed}</p>}
+      {failed && <p role="alert" className="py-2.5 text-ui leading-4.5 text-stopped-ink">{failed}</p>}
     </SettingsCard>
   );
 }

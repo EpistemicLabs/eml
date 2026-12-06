@@ -70,21 +70,19 @@ export default function CodexSettings({ codex, login }: { codex: AgentProviderIn
   }
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-7">
       <SettingsSection title="Sign-in" description="The sign-in belongs to this cockpit only — a Codex you already use on this computer is not touched.">
         <SettingsCard divided>
           <SettingsRow
             label="Codex sign-in"
             description={codex.signedIn ? 'Signed in.' : 'Not signed in yet. Sign in with your ChatGPT account: the cockpit shows a code to enter on OpenAI’s sign-in page.'}
-          >
-            {null}
-          </SettingsRow>
+          />
           {!codex.signedIn && (
-            <div className="px-4 py-4">
+            <div className="py-2.5">
               <AgentSignIn provider="codex" label="Sign in with ChatGPT" login={login} onDone={() => {}} />
             </div>
           )}
-          <div className="px-4 py-3 text-body text-muted-foreground">
+          <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
             The first Codex session asks once whether to trust the cockpit’s hooks — choose “Trust all”; they report the
             session’s state to the cockpit and load your brain.
           </div>
@@ -106,6 +104,7 @@ export default function CodexSettings({ codex, login }: { codex: AgentProviderIn
             />
           </SettingsRow>
           <SettingsRow
+            inline
             label="Network in the sandbox"
             description={
               !sandboxed
@@ -122,10 +121,10 @@ export default function CodexSettings({ codex, login }: { codex: AgentProviderIn
               disabled={setSettings.isPending || !sandboxed}
             />
           </SettingsRow>
-          <div className="px-4 py-3 text-body text-muted-foreground">
+          <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
             Worker sessions opened by another session always run in Auto — nobody is watching them.
           </div>
-          {setSettings.isError && <p className="px-4 pb-4 text-body text-stopped-ink">{setSettings.error.message}</p>}
+          {setSettings.isError && <p className="py-2.5 text-ui leading-4.5 text-stopped-ink">{setSettings.error.message}</p>}
         </SettingsCard>
       </SettingsSection>
 

@@ -6,8 +6,13 @@ import { useState } from 'react';
 
 import { idFromName, useAddCustomMcp } from '@/lib/plugins-admin';
 import { cn } from '@/lib/utils';
-import { Button, Chip, FOCUS, HUE, Input, Select } from '@/shared/view/ui';
+import { Button, HUE, Input } from '@/shared/view/ui';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
+
+import SettingsCard from '../SettingsCard';
+import SettingsRow from '../SettingsRow';
+import SettingsSection from '../SettingsSection';
+import SettingsSegmented from '../SettingsSegmented';
 
 type Row = { name: string; value: string; secret: boolean };
 
@@ -23,13 +28,13 @@ export default function AddCustomMcp({ spaces, onAdded }: { spaces: SpaceInfo[];
   const [form, setForm] = useState(false);
   if (form) return <CustomForm spaces={spaces} onAdded={onAdded} onCancel={() => setForm(false)} />;
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
-      <div className="min-w-0">
-        <b className="text-body text-foreground">Add custom MCP</b>
-        <p className="text-ui text-muted-foreground">Any MCP server, by command or URL. It becomes a plugin with an mcp part.</p>
-      </div>
-      <Button size="sm" onClick={() => setForm(true)}>Add custom MCP…</Button>
-    </div>
+    <SettingsSection title="Add custom MCP">
+      <SettingsCard>
+        <SettingsRow label="Custom MCP server" description="Any MCP server, by command or URL. It becomes a plugin with an mcp part.">
+          <Button variant="outline" size="sm" onClick={() => setForm(true)}>Add custom MCP…</Button>
+        </SettingsRow>
+      </SettingsCard>
+    </SettingsSection>
   );
 }
 
@@ -50,11 +55,11 @@ function CustomForm({ spaces, onAdded, onCancel }: { spaces: SpaceInfo[]; onAdde
   const setRow = (index: number, change: Partial<Row>) => setRows(rows.map((r, i) => (i === index ? { ...r, ...change } : r)));
 
   return (
-    <div className="space-y-4">
-      <Button variant="outline" size="sm" aria-label="Back to Add plugin" onClick={onCancel}><ChevronLeft aria-hidden="true" /> Add plugin</Button>
-      <h3 className="text-title font-semibold text-foreground">Add custom MCP</h3>
-      <p className={cn('rounded-lg border px-3 py-2 text-body text-foreground', HUE.warn.edge, HUE.warn.tint)}>
-        <b className={HUE.warn.ink}>Runs with your user rights.</b> The server starts as its own process on the cockpit's machine and can do what your user can. It only gets the values you enter here. From another device it can be added once remote access lets the shell in too (eml-cockpit remote shell on).
+    <div className="flex flex-col gap-4">
+      <Button variant="ghost" size="sm" className="-ml-2 self-start" aria-label="Back to Add plugin" onClick={onCancel}><ChevronLeft aria-hidden="true" /> Add plugin</Button>
+      <h3 className="text-body font-semibold text-foreground">Add custom MCP</h3>
+      <p className="rounded-lg bg-(--color-v2-band) px-3 py-2.5 text-body text-foreground">
+        <b className={cn('font-semibold', HUE.warn.ink)}>Runs with your user rights.</b> The server starts as its own process on the cockpit's machine and can do what your user can. It only gets the values you enter here. From another device it can be added once remote access lets the shell in too (eml-cockpit remote shell on).
       </p>
       <form
         className="grid gap-3"
@@ -68,30 +73,32 @@ function CustomForm({ spaces, onAdded, onCancel }: { spaces: SpaceInfo[]; onAdde
         }}
       >
         <label className="flex flex-col gap-1 text-body">
-          <span className="text-ui font-semibold text-muted-foreground">Name</span>
+          <span className="text-ui font-semibold text-(--color-v2-faint)">Name</span>
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Pipedrive" autoComplete="off" />
           {id && <span className="font-code text-ui text-muted-foreground">its tools: mcp__{id}__…</span>}
         </label>
+        <div className="flex flex-col items-start gap-1 text-body">
+          <span className="text-ui font-semibold text-(--color-v2-faint)">How it runs</span>
+          <SettingsSegmented
+            value={transport}
+            options={[{ value: 'stdio', label: 'Command (stdio)' }, { value: 'http', label: 'URL (HTTP)' }]}
+            onChange={setTransport}
+            ariaLabel="How it runs"
+          />
+        </div>
         <label className="flex flex-col gap-1 text-body">
-          <span className="text-ui font-semibold text-muted-foreground">How it runs</span>
-          <Select value={transport} onChange={(e) => setTransport(e.target.value as 'stdio' | 'http')}>
-            <option value="stdio">Command (stdio)</option>
-            <option value="http">URL (HTTP)</option>
-          </Select>
-        </label>
-        <label className="flex flex-col gap-1 text-body">
-          <span className="text-ui font-semibold text-muted-foreground">Command or URL</span>
+          <span className="text-ui font-semibold text-(--color-v2-faint)">Command or URL</span>
           <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder={transport === 'stdio' ? 'npx -y @vendor/mcp-server' : 'https://mcp.example.com/mcp'} autoComplete="off" className="font-code" />
         </label>
         <div className="flex flex-col gap-1.5 text-body">
-          <span className="text-ui font-semibold text-muted-foreground">{transport === 'stdio' ? 'Environment and secrets' : 'Headers and secrets'}</span>
+          <span className="text-ui font-semibold text-(--color-v2-faint)">{transport === 'stdio' ? 'Environment and secrets' : 'Headers and secrets'}</span>
           {rows.map((row, index) => (
             <div key={index} className="flex flex-wrap items-center gap-1.5">
               <Input aria-label="Variable name" value={row.name} onChange={(e) => setRow(index, { name: e.target.value })} placeholder={transport === 'stdio' ? 'API_KEY' : 'Authorization'} className={cn('w-40', ROW_FIELD)} />
               <Input aria-label={row.secret ? 'Secret value' : 'Value'} type={row.secret ? 'password' : 'text'} autoComplete="off" value={row.value} onChange={(e) => setRow(index, { value: e.target.value })} className={cn('w-auto min-w-0 flex-1', ROW_FIELD)} />
-              <button type="button" aria-pressed={row.secret} onClick={() => setRow(index, { secret: !row.secret })} className={cn('rounded-full', FOCUS)} title="Switch between secret and plain">
-                <Chip className={cn('min-h-(--target-min)', row.secret && 'text-foreground')}>{row.secret ? 'secret' : 'plain'}</Chip>
-              </button>
+              <Button variant="ghost" size="sm" aria-pressed={row.secret} onClick={() => setRow(index, { secret: !row.secret })} title="Switch between secret and plain" className="aria-pressed:text-foreground">
+                {row.secret ? 'Secret' : 'Plain'}
+              </Button>
               <Button variant="ghost" size="icon-sm" aria-label="Remove this value" onClick={() => setRows(rows.filter((_, i) => i !== index))}>
                 <Trash2 aria-hidden="true" />
               </Button>
@@ -103,10 +110,10 @@ function CustomForm({ spaces, onAdded, onCancel }: { spaces: SpaceInfo[]; onAdde
           <span className="text-ui text-muted-foreground">Secrets are stored once, readable by the owner only, and never shown again.</span>
         </div>
         <fieldset className="flex flex-col gap-1.5 text-body">
-          <legend className="mb-1 text-ui font-semibold text-muted-foreground">Switch on in</legend>
-          <div className="flex flex-wrap gap-1.5">
+          <legend className="mb-1 text-ui font-semibold text-(--color-v2-faint)">Switch on in</legend>
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
             {spaces.map((space) => (
-              <label key={space.id} className="flex min-h-(--target-min) cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3 text-foreground hover:bg-muted">
+              <label key={space.id} className="flex min-h-(--target-min) cursor-pointer items-center gap-2 text-foreground max-md:min-h-(--target-touch)">
                 <input type="checkbox" className="accent-foreground" checked={chosen.includes(space.id)} onChange={(e) => setChosen(e.target.checked ? [...chosen, space.id] : chosen.filter((s) => s !== space.id))} />
                 {space.name}
               </label>
@@ -117,7 +124,7 @@ function CustomForm({ spaces, onAdded, onCancel }: { spaces: SpaceInfo[]; onAdde
           <Button type="submit" disabled={!complete} loading={add.isPending}>Add plugin</Button>
           <Button variant="outline" onClick={onCancel}>Cancel</Button>
         </div>
-        {add.isError && <p className="text-body text-stopped-ink">{add.error.message}</p>}
+        {add.isError && <p role="alert" className="text-ui leading-4.5 text-stopped-ink">{add.error.message}</p>}
       </form>
     </div>
   );

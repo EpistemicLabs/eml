@@ -13,9 +13,9 @@ import { useActiveSpace } from '@/stores/useSpaceStore';
 import type { LLMProvider } from '@/types/app';
 import SettingsCard from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
-import SettingsPicker from '../SettingsPicker';
 import SettingsSection from '../SettingsSection';
 import SettingsSegmented from '../SettingsSegmented';
+import SettingsTabs from '../SettingsTabs';
 import { SETTINGS_INPUT_CLASS } from '../../constants/constants';
 import ClaudeSettings from './ClaudeSettings';
 import CodexSettings from './CodexSettings';
@@ -47,7 +47,9 @@ export default function ModelsTab({ onCloseSettings }: { onCloseSettings?: () =>
   }, [shown, defaultProvider]);
 
   if (!providers || !defaultProvider) {
-    return <p className="text-body text-muted-foreground">{isError ? 'The cockpit host is not reachable.' : 'Checking…'}</p>;
+    return isError
+      ? <p role="alert" className="text-ui leading-4.5 text-stopped-ink">The cockpit host is not reachable. Check that the cockpit is running, then reopen Settings.</p>
+      : <p className="text-ui text-(--color-v2-faint)">Checking…</p>;
   }
 
   const shownId = shown ?? defaultProvider.id;
@@ -61,18 +63,16 @@ export default function ModelsTab({ onCloseSettings }: { onCloseSettings?: () =>
   const qwen = current?.id === 'qwen' ? current : null;
 
   return (
-    <div className="space-y-8">
+    <>
       {loginList && (
-        <SettingsSection title={logins.length > 1 ? 'Logins' : 'Login'}>
+        <SettingsSection title={logins.length > 1 ? 'Logins' : 'Login'} description="One subscription per agent CLI each.">
           <LoginsCard providers={providers} />
         </SettingsSection>
       )}
 
-      <SettingsSection title="Default for new sessions">
+      <SettingsSection title="New sessions">
         <SettingsCard divided>
-          <SettingsRow
-            label="New sessions start with"
-          >
+          <SettingsRow label="Start with" description="A running session keeps the CLI it was started with.">
             <SettingsSegmented
               value={defaultProvider.id}
               options={providers.map((provider) => ({ value: provider.id, label: providerLabel(provider), disabled: !provider.version }))}
@@ -81,35 +81,33 @@ export default function ModelsTab({ onCloseSettings }: { onCloseSettings?: () =>
               disabled={setDefault.isPending}
             />
           </SettingsRow>
-          {setDefault.isError && <p className="px-4 pb-4 text-body text-stopped-ink">{setDefault.error.message}</p>}
+          {setDefault.isError && <p role="alert" className="py-2.5 text-ui leading-4.5 text-stopped-ink">{setDefault.error.message}</p>}
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="Settings">
+      <SettingsSection title="Per CLI">
         {shownLogin && (
-          <SettingsCard>
-            <SettingsRow label="Login" description="The login these sign-ins and settings are for.">
+          <SettingsCard className="mb-3">
+            <SettingsRow label="Login" description="The login these sign-ins and settings are for." inline>
               <Select aria-label="Login" value={shownLogin.id} onChange={(e) => setPickedLogin(e.target.value)} className={SETTINGS_INPUT_CLASS}>
                 {logins.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
               </Select>
             </SettingsRow>
           </SettingsCard>
         )}
-        <div>
-          <SettingsPicker
-            items={providers.map((provider) => ({ id: provider.id, label: providerLabel(provider) }))}
-            value={shownId}
-            onChange={(id) => setShown(id as LLMProvider)}
-            ariaLabel="Provider settings"
-          />
-          <div className="space-y-8 rounded-xl rounded-tl-none border border-border bg-card p-4">
-            {!current && <p className="text-body text-muted-foreground">Checking…</p>}
-            {claude && <ClaudeSettings key={login ?? ''} claude={claude} login={login} />}
-            {codex && <CodexSettings key={login ?? ''} codex={codex} login={login} />}
-            {qwen && <QwenSettings key={login ?? ''} qwen={qwen} login={login} />}
-          </div>
+        <SettingsTabs
+          items={providers.map((provider) => ({ id: provider.id, label: providerLabel(provider) }))}
+          value={shownId}
+          onChange={(id) => setShown(id)}
+          ariaLabel="Provider settings"
+        />
+        <div className="flex flex-col gap-7 pt-5">
+          {!current && <p className="text-ui text-(--color-v2-faint)">Checking…</p>}
+          {claude && <ClaudeSettings key={login ?? ''} claude={claude} login={login} />}
+          {codex && <CodexSettings key={login ?? ''} codex={codex} login={login} />}
+          {qwen && <QwenSettings key={login ?? ''} qwen={qwen} login={login} />}
         </div>
       </SettingsSection>
-    </div>
+    </>
   );
 }

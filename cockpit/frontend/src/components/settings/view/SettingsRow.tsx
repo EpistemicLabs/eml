@@ -4,22 +4,35 @@ import { cn } from '@/lib/utils';
 
 type SettingsRowProps = {
   label: ReactNode;
-  description?: string;
-  children: ReactNode;
+  description?: ReactNode;
+  children?: ReactNode;
   className?: string;
+  /**
+   * The control is short (a switch, a value, one small button): it stays on the right on a phone too. Without it a
+   * phone puts the control under the label, where a segmented control or a field with buttons has room.
+   */
+  inline?: boolean;
 };
 
-export default function SettingsRow({ label, description, children, className }: SettingsRowProps) {
+/** A row: the label (medium) with a faint description under it, the control on the right. */
+export default function SettingsRow({ label, description, children, className, inline }: SettingsRowProps) {
   return (
-    // A narrow row (a phone) puts the control under the label instead of squeezing the label.
-    <div className={cn('flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-4', className)}>
-      <div className="min-w-0 grow basis-(--size-settings-label)">
+    <div
+      className={cn(
+        'flex items-center gap-x-5 gap-y-2 py-2.5',
+        !inline && 'max-md:flex-col max-md:items-stretch',
+        className,
+      )}
+    >
+      <div className="min-w-0 flex-1">
         <div className="text-body font-medium text-foreground">{label}</div>
-        {description && (
-          <div className="mt-0.5 text-body text-muted-foreground">{description}</div>
-        )}
+        {description && <div className="mt-px text-ui leading-4.5 text-(--color-v2-faint)">{description}</div>}
       </div>
-      <div className="max-w-full flex-shrink-0">{children}</div>
+      {children != null && children !== false && (
+        <div className={cn('flex max-w-full flex-shrink-0 flex-wrap items-center justify-end gap-2', !inline && 'max-md:justify-start')}>
+          {children}
+        </div>
+      )}
     </div>
   );
 }

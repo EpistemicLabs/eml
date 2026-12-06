@@ -48,30 +48,37 @@ export default function AboutTab() {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Logo + name */}
+    <div className="flex flex-col gap-7">
+      {/* Logo, name and the version running */}
       <div className="flex items-center gap-3">
-        <div className="flex size-10 flex-shrink-0 items-center justify-center rounded-xl bg-foreground shadow-card">
+        <div className="flex size-10 flex-shrink-0 items-center justify-center rounded-xl bg-foreground">
           <Brain aria-hidden className="size-5 text-background" />
         </div>
-        <span className="text-title font-semibold text-foreground">EML Cockpit</span>
+        <div className="min-w-0">
+          <div className="text-title font-semibold text-foreground">EML Cockpit</div>
+          <div className="text-ui text-(--color-v2-faint)">{info ? `v${info.version}${info.runMode === 'dev' ? ' (dev)' : ''}` : failed ? 'Version unknown' : '…'}</div>
+        </div>
       </div>
+
+      <SettingsSection title="Updates">
+        <UpdatesCard />
+      </SettingsSection>
 
       <SettingsSection
         title="Versions"
         description="Paste these into a bug report."
       >
         <SettingsCard divided>
-          {versions.length === 0 && <div className="px-4 py-4 text-body text-muted-foreground">{failed ? 'unknown' : '…'}</div>}
+          {versions.length === 0 && <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">{failed ? 'unknown' : '…'}</div>}
           {versions.map(([name, value]) => (
-            <SettingsRow key={name} label={name}>
+            <SettingsRow key={name} label={name} inline>
               <Mono>{value}</Mono>
             </SettingsRow>
           ))}
           {versions.length > 0 && (
-            <div className="flex justify-end px-4 py-3">
+            <div className="flex justify-end py-2.5">
               <Button variant="outline" size="sm" onClick={() => void copyVersions()}>
-                {copied ? 'Copied' : 'Copy'}
+                {copied ? 'Copied' : 'Copy versions'}
               </Button>
             </div>
           )}
@@ -80,20 +87,14 @@ export default function AboutTab() {
 
       <SettingsSection title="License">
         <SettingsCard>
-          <div className="space-y-2 px-4 py-4 text-body text-muted-foreground">
-            <p>EML Cockpit is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0-only).</p>
-            <p>Copyright © 2026 Dominik Tilman and Lasse Lung.</p>
-            <p>
-              <a href="https://github.com/EpistemicLabs/eml/blob/main/LICENSE" target="_blank" rel="noreferrer" className="text-foreground underline underline-offset-2 hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-(--focus-offset) focus-visible:outline-ring">
-                Read the license
-              </a>
-            </p>
-          </div>
+          <p className="py-2.5 text-ui leading-4.5 text-muted-foreground">
+            EML Cockpit is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0-only).
+            {' '}Copyright © 2026 Dominik Tilman and Lasse Lung.
+            {' '}<a href="https://github.com/EpistemicLabs/eml/blob/main/LICENSE" target="_blank" rel="noreferrer" className="text-foreground underline underline-offset-2 hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-(--focus-offset) focus-visible:outline-ring">
+              Read the license
+            </a>
+          </p>
         </SettingsCard>
-      </SettingsSection>
-
-      <SettingsSection title="Updates">
-        <UpdatesCard />
       </SettingsSection>
     </div>
   );
@@ -133,14 +134,14 @@ function UpdatesCard() {
   if (!status) {
     return (
       <SettingsCard>
-        <div className="px-4 py-4 text-body text-muted-foreground">…</div>
+        <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">…</div>
       </SettingsCard>
     );
   }
   if (!status.managed) {
     return (
       <SettingsCard>
-        <div className="px-4 py-4 text-body text-muted-foreground">
+        <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
           This cockpit runs from source (development) — update it with git. Installed cockpits update here.
         </div>
       </SettingsCard>
@@ -191,12 +192,12 @@ function UpdatesCard() {
         </SettingsRow>
       )}
       {(error || status.error || status.lastResult?.outcome === 'failed') && (
-        <div className="px-4 py-3 text-ui text-stopped-ink">
+        <div role="alert" className="py-2.5 text-ui leading-4.5 text-stopped-ink">
           {error ?? status.error ?? `Last update failed: ${status.lastResult?.error ?? 'unknown error'}`}
         </div>
       )}
       {(phase === 'installing' || phase === 'restarting') && (
-        <div className="px-4 py-3 text-ui text-muted-foreground">
+        <div role="status" className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
           {phase === 'installing' ? 'Installing…' : 'Restarting — the page reloads when the cockpit is back.'}
         </div>
       )}
