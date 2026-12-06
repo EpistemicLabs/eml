@@ -5,6 +5,13 @@
  * Pure text work; whether a file exists is the caller's question.
  */
 
+/** A file attached to a message, as the chat shows it; `size` null: it is gone. */
+export interface AttachedFile {
+  name: string
+  size: number | null
+  path: string
+}
+
 /** The most a file may hold. */
 export const MAX_FILE_BYTES = 50 * 1024 * 1024
 

@@ -2,7 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type * as http from 'node:http'
-import { MAX_FILE_BYTES, sanitizeFileName, UPLOAD_ID } from './domain/chat-attachments.js'
+import { MAX_FILE_BYTES, sanitizeFileName, UPLOAD_ID, type AttachedFile } from './domain/chat-attachments.js'
 import { CHAT_FILES_DIR } from './paths.js'
 
 /**
@@ -16,13 +16,6 @@ export class ChatFileError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
     super(message)
   }
-}
-
-/** A file as a message shows it; `size` null: it is gone. */
-export interface ChatFileRef {
-  name: string
-  size: number | null
-  path: string
 }
 
 const DIR_MODE = 0o700
@@ -77,7 +70,7 @@ export class ChatFileStore {
   }
 
   /** A stored file of this session by its upload id; anything else is gone. */
-  resolve(sessionId: string, id: string): ChatFileRef {
+  resolve(sessionId: string, id: string): AttachedFile {
     if (!UPLOAD_ID.test(id)) throw gone()
     const dir = path.join(this.sessionDir(sessionId), id)
     let names: string[]
@@ -93,7 +86,7 @@ export class ChatFileStore {
   }
 
   /** A file a message names, as it is now. */
-  describe(file: string): ChatFileRef {
+  describe(file: string): AttachedFile {
     const name = path.basename(file)
     try {
       const stat = fs.statSync(file)

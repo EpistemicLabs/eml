@@ -1,3 +1,4 @@
+import type { AttachedFile } from './chat-attachments.js'
 import type { CockpitMark } from './message-origin.js'
 import type { WorkerStatus } from './session-attention.js'
 import type { CheckFix, CheckTime, DerivedTurn, EndTurn, Missing } from './turn-end.js'
@@ -193,7 +194,7 @@ export type RuntimeEvent =
    * `replaces`: the id its client showed it under, which the host did not take. `files`: the files attached to it,
    * which the text the agent got names by path (domain/chat-attachments.ts); `size` null for one that is gone.
    */
-  | { kind: 'user_message'; id: string; text: string; queued: boolean; images?: Array<{ url: string | null }>; files?: Array<{ name: string; size: number | null; path: string }>; origin?: CockpitMark; replaces?: string }
+  | { kind: 'user_message'; id: string; text: string; queued: boolean; images?: Array<{ url: string | null }>; files?: AttachedFile[]; origin?: CockpitMark; replaces?: string }
   /** Streamed text of a block; a later `text` with the same blockId replaces it. */
   | { kind: 'text_delta'; blockId: string; delta: string }
   | { kind: 'text'; blockId: string; text: string }
