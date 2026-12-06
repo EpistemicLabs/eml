@@ -72,7 +72,7 @@ export function isClearCall(call: string): boolean {
 
 /** Seals a brain write: signed by `device`, encrypted with `key`. Returns the record and what the author logs. */
 export function sealOp(envelope: TeamOp, device: KeyPair, key: BrainKey): { record: SealedRecord } & OpenedOp {
-  return sealOpWith(sodium.randombytes_buf(NONCE_BYTES), envelope, device, key)
+  return sealOpWith(sodium().randombytes_buf(NONCE_BYTES), envelope, device, key)
 }
 
 /** sealOp with a given nonce — for the test vectors; a nonce is never used twice under one key. */
@@ -83,7 +83,7 @@ export function sealOpWith(nonce: Uint8Array, envelope: TeamOp, device: KeyPair,
   if (key.key.length !== KEY_BYTES) throw new ProtocolError(`a brain key is ${KEY_BYTES} bytes`)
   const { payload, sig } = signed(envelope, device)
   const header = { v: PROTOCOL_VERSION, kind: 'op' as const, brain: envelope.team.brain, op_id: envelope.op_id, epoch: key.epoch, nonce: toBase64url(nonce) }
-  const body = sodium.from_string(payload)
+  const body = sodium().from_string(payload)
   const plaintext = new Uint8Array(SIG_BYTES + body.length)
   plaintext.set(fromBase64url(sig, SIG_BYTES, 'the signature'))
   plaintext.set(body, SIG_BYTES)

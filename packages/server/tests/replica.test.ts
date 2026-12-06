@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import type Database from 'better-sqlite3'
 import { newBrainKey, newDeviceKeys, ready, wrapKey } from '@engramprotocol/protocol'
 import { EML, CURRENT_BRAIN_SCHEMA_VERSION } from '@engramprotocol/core'
@@ -30,7 +30,8 @@ const titles = (db: Database.Database): string[] =>
   (db.prepare(`SELECT title FROM engrams WHERE title LIKE 't-%' ORDER BY title`).all() as Array<{ title: string }>).map(r => r.title)
 const entries = (db: Database.Database) => db.prepare('SELECT seq, op_id, rejected FROM op_log ORDER BY seq').all() as Array<{ seq: number, op_id: string | null, rejected: string | null }>
 
-beforeAll(async () => { await ready() })
+// libsodium is loaded before collection, so a describe body may build keys too.
+await ready()
 
 describe('the replica', () => {
   it('replays a log from its genesis: the genesis, members, a rotation and their writes', () => {

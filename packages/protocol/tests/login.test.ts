@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { verify } from 'crypto'
 import { readFileSync } from 'fs'
 import { join } from 'path'
@@ -20,7 +20,8 @@ const T1 = '2026-10-26T08:00:01.000Z'
 const ED25519_SPKI = Buffer.from('302a300506032b6570032100', 'hex')
 const issued = (c: LoginChallenge, used = false) => ({ ...c, used })
 
-beforeAll(() => ready())
+// libsodium is loaded before collection, so a describe body may build keys too.
+await ready()
 
 describe('the vector', () => {
   it('reproduces the response, node:crypto checks its signature, the relay logs the root device in', () => {

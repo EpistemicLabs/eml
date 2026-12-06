@@ -31,13 +31,13 @@ const WRAP_DOMAIN = 'eml-wrapped-key-v1\n'
 
 /** A new random brain key for `epoch`. */
 export function newBrainKey(epoch: number): BrainKey {
-  return { epoch, key: sodium.randombytes_buf(KEY_BYTES) }
+  return { epoch, key: sodium().randombytes_buf(KEY_BYTES) }
 }
 
 /** The id the log names a key by: BLAKE2b-256 keyed with the key over "eml-brain-key-id-v1". */
 export function keyId(key: Uint8Array): string {
   if (key.length !== KEY_BYTES) throw new ProtocolError(`a brain key is ${KEY_BYTES} bytes`)
-  return toBase64url(sodium.crypto_generichash(KEY_BYTES, sodium.from_string(KEY_ID_DOMAIN), key))
+  return toBase64url(sodium().crypto_generichash(KEY_BYTES, sodium().from_string(KEY_ID_DOMAIN), key))
 }
 
 /**
@@ -46,7 +46,7 @@ export function keyId(key: Uint8Array): string {
  * current key sealed under the next one.
  */
 export function rotateKey(set: MemberSet, current: BrainKey): { next: BrainKey, args: { epoch: number, key_id: string, prev: Box } } {
-  return rotateKeyWith(sodium.randombytes_buf(KEY_BYTES), sodium.randombytes_buf(NONCE_BYTES), set, current)
+  return rotateKeyWith(sodium().randombytes_buf(KEY_BYTES), sodium().randombytes_buf(NONCE_BYTES), set, current)
 }
 
 /** rotateKey with a given key and nonce — for the test vectors. */
@@ -83,7 +83,7 @@ export function wrapKey(set: MemberSet, key: BrainKey, recipient: string, wrappe
   if (!member) throw new ProtocolError('the recipient is not a current device of a member')
   if (key.key.length !== KEY_BYTES) throw new ProtocolError(`a brain key is ${KEY_BYTES} bytes`)
   const enc = fromBase64url(set.members[member].devices[recipient].device_enc, KEY_BYTES, 'the recipient\'s encryption key')
-  const body = { v: PROTOCOL_VERSION, brain: set.brain, epoch: key.epoch, recipient, sealed: toBase64url(sodium.crypto_box_seal(key.key, enc)), wrapper: wrapper.publicKey }
+  const body = { v: PROTOCOL_VERSION, brain: set.brain, epoch: key.epoch, recipient, sealed: toBase64url(sodium().crypto_box_seal(key.key, enc)), wrapper: wrapper.publicKey }
   return { ...body, sig: signText(wrapper, WRAP_DOMAIN, canonicalJson(body)) }
 }
 
@@ -127,10 +127,11 @@ export function unwrapKey(set: MemberSet, record: unknown, device: DeviceKeys): 
 function open(set: MemberSet, r: WrappedKey, device: DeviceKeys): BrainKey {
   if (r.recipient !== device.sign.publicKey) throw new ProtocolError('the wrapped key is for another device')
   if (r.epoch > set.epoch) throw new ProtocolError(`the brain has no epoch ${r.epoch}`)
-  const own = sodium.crypto_box_seed_keypair(device.enc.seed)
+  const lib = sodium()
+  const own = lib.crypto_box_seed_keypair(device.enc.seed)
   let key: Uint8Array
   try {
-    key = sodium.crypto_box_seal_open(fromBase64url(r.sealed, SEAL_BYTES, 'sealed'), own.publicKey, own.privateKey)
+    key = lib.crypto_box_seal_open(fromBase64url(r.sealed, SEAL_BYTES, 'sealed'), own.publicKey, own.privateKey)
   } catch (err) {
     if (err instanceof ProtocolError) throw err
     throw new ProtocolError('the wrapped key does not open with this device\'s key')

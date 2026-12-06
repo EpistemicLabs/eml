@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { createHmac, createPrivateKey, createPublicKey, verify } from 'crypto'
 import { readFileSync } from 'fs'
 import { join } from 'path'
@@ -35,7 +35,8 @@ const nodePublicKey = (seed: Buffer): string =>
   createPublicKey(createPrivateKey({ key: Buffer.concat([hex('302e020100300506032b657004220420'), seed]), format: 'der', type: 'pkcs8' }))
     .export({ format: 'der', type: 'spki' }).subarray(12).toString('base64url')
 
-beforeAll(() => ready())
+// libsodium is loaded before collection: describe bodies build keys.
+await ready()
 
 describe('the vectors', () => {
   it('the link: https, the relay, version 1, the brain, the invite id, the secret in the fragment', () => {

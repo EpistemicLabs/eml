@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import sodium from 'libsodium-wrappers'
@@ -15,7 +15,8 @@ import { BRAIN, K, ZERO, addMember, cert, clear, envelope, found, keyFor, nodeOp
 
 const V = JSON.parse(readFileSync(join(__dirname, '..', 'vectors', 'membership.json'), 'utf-8'))
 
-beforeAll(() => ready())
+// libsodium is loaded before collection, so a describe body may build keys too.
+await ready()
 
 describe('the vector', () => {
   it('reproduces the handle box; it opens with the epoch-0 key and the canonical {brain, op_id, member}', () => {
