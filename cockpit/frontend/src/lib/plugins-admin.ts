@@ -266,7 +266,7 @@ async function linkRequest<T>(url: string, init?: RequestInit): Promise<T> {
 export function useDeviceLinkStatus(connectionId: string, watching: boolean) {
   return useQuery({
     queryKey: [...adminKey, 'device-link', connectionId],
-    queryFn: () => linkRequest<{ status: LinkStatus }>(`/api/plugins/device-link/${encodeURIComponent(connectionId)}/status`).then((b) => b.status),
+    queryFn: () => linkRequest<{ status: LinkStatus }>(`/api/v1/plugins/device-link/${encodeURIComponent(connectionId)}/status`).then((b) => b.status),
     enabled: watching,
     refetchInterval: watching ? 2_000 : false,
     retry: false,
@@ -278,12 +278,12 @@ export function useStartDeviceLink() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ connectionId, method, phoneNumber }: { connectionId: string; method: 'qr' | 'code'; phoneNumber?: string }) =>
-      linkRequest<{ status: LinkStatus }>(`/api/plugins/device-link/${encodeURIComponent(connectionId)}/start`, send('POST', { method, ...(phoneNumber ? { phoneNumber } : {}) })).then((b) => b.status),
+      linkRequest<{ status: LinkStatus }>(`/api/v1/plugins/device-link/${encodeURIComponent(connectionId)}/start`, send('POST', { method, ...(phoneNumber ? { phoneNumber } : {}) })).then((b) => b.status),
     onSuccess: (status, { connectionId }) => { qc.setQueryData([...adminKey, 'device-link', connectionId], status); },
   });
 }
 
 /** Ends the link on WhatsApp; the bridge deletes the device's keys. */
 export function useUnlinkDevice() {
-  return useChange((connectionId: string) => linkRequest(`/api/plugins/device-link/${encodeURIComponent(connectionId)}/unlink`, send('POST', {})));
+  return useChange((connectionId: string) => linkRequest(`/api/v1/plugins/device-link/${encodeURIComponent(connectionId)}/unlink`, send('POST', {})));
 }

@@ -63,6 +63,7 @@ describe('linking a number', () => {
     expect((image as HTMLImageElement).src.startsWith('data:image/svg+xml')).toBe(true);
     expect(screen.getByText(/Linked devices/)).toBeTruthy();
     expect(started).toEqual([{ method: 'qr' }]);
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url)).every((url) => url.startsWith('/api/v1/plugins/device-link/whatsapp-1/'))).toBe(true);
   });
 
   it('gives a pairing code for a phone number', async () => {

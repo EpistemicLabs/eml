@@ -655,7 +655,7 @@ describe('linking a WhatsApp number', () => {
     const created = await (await fetch(`${base}/api/plugins/connections`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plugin: 'whatsapp', label: 'Shop phone', values: {} }) })).json()
     return created.connection.id as string
   }
-  const call = (id: string, action: string, init: RequestInit = {}) => fetch(`${base}/api/plugins/device-link/${id}/${action}`, init)
+  const call = (id: string, action: string, init: RequestInit = {}) => fetch(`${base}/api/v1/plugins/device-link/${id}/${action}`, init)
   const post = (id: string, action: string, body: unknown, headers: Record<string, string> = {}) =>
     call(id, action, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) })
 

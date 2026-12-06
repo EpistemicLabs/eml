@@ -50,9 +50,9 @@ export interface TimeNames {
  *   GET    /api/plugins/connections             → { connections: [{ id, plugin, label, secrets }] }
  *   POST   /api/plugins/connections  { plugin, label, values } → { connection }
  *   DELETE /api/plugins/connections/<id>        → { removed }
- *   POST   /api/plugins/device-link/<id>/start  { method: 'qr' | 'code', phoneNumber? } → { status }
- *   GET    /api/plugins/device-link/<id>/status → { status }: how far linking the sign-in as a device of the phone is
- *   POST   /api/plugins/device-link/<id>/unlink → { unlinked }: the link ends, the bridge deletes its keys
+ *   POST   /api/v1/plugins/device-link/<id>/start  { method: 'qr' | 'code', phoneNumber? } → { status }
+ *   GET    /api/v1/plugins/device-link/<id>/status → { status }: how far linking the sign-in as a device of the phone is
+ *   POST   /api/v1/plugins/device-link/<id>/unlink → { unlinked }: the link ends, the bridge deletes its keys
  *          (these three on the cockpit's machine only; 503 while the bridge does not run or starts with the sign-in)
  *   GET|PUT /api/plugins/google/client  { client } → { configured }: the user's own Google OAuth client
  *   POST   /api/plugins/google/sign-in  { plugin } → { url }: Google's consent page
@@ -560,7 +560,7 @@ export async function handlePluginsApi(
     }
     return false
   }
-  const linking = /^\/api\/plugins\/device-link\/([a-z0-9][a-z0-9-]{0,62})\/(start|status|unlink)$/.exec(pathname)
+  const linking = /^\/api\/v1\/plugins\/device-link\/([a-z0-9][a-z0-9-]{0,62})\/(start|status|unlink)$/.exec(pathname)
   if (linking?.[1] && linking[2]) return deviceLink(req, res, deps, ctx, linking[1], linking[2], method, json, readJson)
   if (pathname === '/api/plugins/connections' || pathname.startsWith('/api/plugins/connections/')) {
     // Sign-ins and secrets: set up by the user here or through remote access (remote.json lets

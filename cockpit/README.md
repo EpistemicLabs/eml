@@ -565,7 +565,7 @@ server names, so the gmail plugin's servers replace imported servers of the same
 
 **WhatsApp** (`plugins/whatsapp/`, see its README for the terms-of-service warning) links a number as a device of
 the user's phone: a sign-in of kind `device-link` holds no secret, the bridge keeps the device's keys. It is linked in
-its plugin page with a QR code or a pairing code on this machine only (`/api/plugins/device-link/<id>/*`, `DeviceLink.tsx`),
+its plugin page with a QR code or a pairing code on this machine only (`/api/v1/plugins/device-link/<id>/*`, `DeviceLink.tsx`),
 which goes to the bridge (`/v1/accounts/<id>/link`). The host reads the bridge every 30 seconds
 (`application/contact-inbox.ts`, `application/device-links.ts`): a chat no task holds becomes a new-contact item of the
 Inbox in each space where the plugin is on (`domain/inbox.ts` `contactItems`), pushed once per new message as
