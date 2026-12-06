@@ -346,6 +346,17 @@ describe('undoing the runtime migration', () => {
     expect((await w.service().atStart()).state).toBe('undone')
   })
 
+  it('applies again by hand after an undo by the user', async () => {
+    const w = mixed()
+    await w.service().atStart()
+    await w.service().undo()
+    expect((await w.service().atStart()).state).toBe('undone')
+    const again = await w.service().apply()
+    expect(again.state).toBe('applied')
+    expect(w.state().runtime).toEqual({ ada: true, juno: true, bo: true })
+    expect(w.stored).toHaveLength(2)
+  })
+
   it('a run cut off is unfinished for the way back', async () => {
     const w = mixed()
     w.crashAfter(2)
@@ -474,6 +485,16 @@ describe('the Claude memory files', () => {
     await w.service().importMemory()
     expect(w.notes.size).toBe(1)
     expect(w.memoryFiles.size).toBe(2)
+  })
+
+  it('a dry run counts them where they are before the migration, and writes none', async () => {
+    const w = world({ agents: [agent('ada')], spaces: [space('m', 'ada', { main: true })], sessions: [] })
+    w.memoryFiles.add(`${H}/claude-config/projects/-work-eml/memory/MEMORY.md`)
+    w.memoryFiles.add(`${H}/claude-config/projects/-elsewhere/memory/x.md`)
+    const report = await w.service().dryRun()
+    expect(report).toMatchObject({ state: 'planned', memoryNotes: 1, unmatched: [`${H}/claude-config/projects/-elsewhere/memory/x.md`] })
+    expect(w.notes.size).toBe(0)
+    expect(w.stored).toEqual([])
   })
 
   it('a note that fails stops no other, and is tried again at the next import', async () => {

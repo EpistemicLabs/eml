@@ -176,8 +176,6 @@ export interface RuntimeMigration {
   held(): HeldSpace[]
   /** The agents the applied run migrated. */
   migrated(): PlannedAgent[]
-  /** Whether the latest run is applied (held spaces or not). */
-  applied(): boolean
 }
 
 const stepsOf = (run: MigrationRun) => new Set(run.journal.flatMap((l) => ('step' in l ? [l.step] : [])))
@@ -542,7 +540,6 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
 
     held: () => current()?.file.plan.held ?? [],
     migrated: () => chain().filter((run) => runState(run) !== 'undoing').flatMap((run) => run.file.plan.agents),
-    applied: () => current() !== null,
   }
 }
 

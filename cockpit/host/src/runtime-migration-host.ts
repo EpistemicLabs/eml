@@ -3,7 +3,8 @@ import { createRuntimeMigration, type MemoryPorts, type MigrationEffects, type R
 import { PROVIDER_IDS } from './domain/agent-provider.js'
 import type { AgentRecord } from './domain/agent-runtime.js'
 import { HOME_LOGIN_ID } from './domain/login.js'
-import type { HomeSession, MigrationHome } from './domain/runtime-migration.js'
+import type { HeldSpace, HomeSession, MigrationHome } from './domain/runtime-migration.js'
+import { ownRuntimeOf, type BrainSpace } from './brain-space.js'
 import { brainForLocalToken, readBrainInfo } from './brain-info.js'
 import { readCockpitConfig, updateCockpitConfig, type CockpitConfig } from './config.js'
 import { platform } from './infrastructure/platform/index.js'
@@ -169,4 +170,11 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
     running: deps.running,
     log: deps.log,
   })
+}
+
+/** A space the migration holds runs no session on its agent's runtime until the user answers split or merge. */
+export function holdSpace(space: Pick<BrainSpace, 'id' | 'runtime'>, held: HeldSpace[]): void {
+  const waits = held.find((h) => h.space === space.id)
+  const own = ownRuntimeOf(space)
+  if (waits && own) own.setProblem(`space "${waits.spaceName}" runs on login "${waits.logins[1]}", its agent on "${waits.logins[0]}"; split it into an agent of its own or merge it into its agent in Settings › Agents first`)
 }

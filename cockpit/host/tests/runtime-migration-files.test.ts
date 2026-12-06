@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { diskMigrationFiles, diskMigrationRuns, memoryProjects, signedInIn } from '../src/infrastructure/runtime-migration-files.js'
+import { diskMigrationFiles, diskMigrationRuns, memoryProjects, setLoginFoldersAside, signedInIn, snapshotFileList } from '../src/infrastructure/runtime-migration-files.js'
 
 // The runtime migration on disk (infrastructure/runtime-migration-files.ts): a rename keeps the folder as it is, a
 // copy never carries a sign-in, the preflight refuses another disk, the journal survives a torn line.
@@ -82,6 +82,28 @@ describe('the migration on disk', () => {
     expect(files.preflight([{ op: 'runtime', agent: 'ada' }])).toEqual([])
     expect(files.preflight([{ op: 'runtime', agent: 'juno' }])).toEqual(['The folder of agent "juno" holds more than its temp folder; the migration renames into a free place only.'])
     expect(files.preflight([{ op: 'runtime', agent: 'nobody-yet' }])).toEqual([])
+  })
+
+  it("sets a login's folders aside, and the logins folder with them when it holds nothing else", () => {
+    const logins = path.join(root, 'logins')
+    fs.mkdirSync(path.join(logins, 'bo', 'claude-config'), { recursive: true })
+    fs.mkdirSync(path.join(logins, 'work'), { recursive: true })
+    const aside: string[] = []
+    const move = (dir: string) => { aside.push(dir); fs.renameSync(dir, path.join(root, `aside-${path.basename(dir)}`)) }
+    setLoginFoldersAside(logins, 'bo', move)
+    expect(fs.existsSync(logins)).toBe(true)
+    setLoginFoldersAside(logins, 'work', move)
+    expect(fs.existsSync(logins)).toBe(false)
+    expect(aside).toEqual([path.join(logins, 'bo'), path.join(logins, 'work')])
+  })
+
+  it("lists the snapshot's files: the config, the ledger, the plugins, each record and each .claude.json", () => {
+    fs.mkdirSync(path.join(root, 'agents', 'ada'), { recursive: true })
+    const files = snapshotFileList({ configFile: '/h/config', ledgerFile: '/h/sessions.json', pluginsFile: '/h/plugins/spaces.json', agentsDir: path.join(root, 'agents'), loginClaudeDirs: ['/h/claude-config'] })
+    expect(files).toContain('/h/config')
+    expect(files).toContain('/h/claude-config/.claude.json')
+    expect(files).toContain(path.join(root, 'agents', 'ada', 'claude-config', '.claude.json'))
+    expect(files.some((f) => f.endsWith(path.join('ada', 'agent.json')))).toBe(true)
   })
 
   it('keeps the run: the snapshot, the plan, the journal; a line torn by a crash is no line', () => {
