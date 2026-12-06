@@ -56,15 +56,20 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
   const waitingRef = useRef<Array<Record<string, unknown>>>([]);
   // The files a waiting message shows with, by its id: its frame names them by upload id only.
   const waitingFiles = useRef(new Map<string, SentFile[]>());
+  // The messages sent with images or files: a refusal of one asks for them again.
+  const attachedSends = useRef(new Set<string>());
   // Bumped by "Reconnect": starts the effect over.
   const [attempt, setAttempt] = useState(0);
   // What waits belongs to the session it was written in: another session's view never sends it.
   const waitingFor = useRef(sessionId);
   useEffect(() => {
     if (waitingFor.current === sessionId) return;
+    // What never went out goes back to its own chat's box, as a refused message does.
+    for (const waiting of waitingRef.current) if (waiting.type === 'send') refuseSentMessage(waitingFor.current, waiting.id as string);
     waitingFor.current = sessionId;
     waitingRef.current = [];
     waitingFiles.current.clear();
+    attachedSends.current.clear();
   }, [sessionId]);
 
   useEffect(() => {
@@ -141,8 +146,9 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
         else if (frame.type === 'tool_server_sign_in' && frame.name && frame.url) setToolServerSignIn(sessionId, frame.name, { url: frame.url, takesCode: frame.takesCode === true });
         else if (frame.type === 'limits') setLimits(sessionId, { deniedTools: frame.deniedTools ?? [], mcpServers: frame.mcpServers ?? null, job: frame.job ?? null, liftable: frame.liftable === true });
         else if (frame.type === 'error') {
+          const again = frame.refused && attachedSends.current.delete(frame.refused) ? ' Attach the files again.' : '';
           if (frame.refused) refuseSentMessage(sessionId, frame.refused);
-          setProblem(sessionId, frame.message ?? 'Something went wrong');
+          setProblem(sessionId, `${frame.message ?? 'Something went wrong'}${again}`);
         }
       };
       socket.onclose = (event) => {
@@ -191,6 +197,7 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
     send: useCallback((text: string, images: string[] = [], files: SentFile[] = []) => {
       const id = `sent-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       showSentMessage(sessionId, id, text, files);
+      if (images.length > 0 || files.length > 0) attachedSends.current.add(id);
       const frame = { type: 'send', id, text, ...(images.length > 0 ? { images } : {}), ...(files.length > 0 ? { files: files.map((file) => file.id) } : {}) };
       if (!joinedRef.current || !sendFrame(frame)) {
         waitingRef.current.push(frame);

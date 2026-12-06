@@ -7,7 +7,7 @@ import { act, renderHook } from '@testing-library/react';
 vi.mock('@/stores/usePaneStore', () => ({ getDeskOfPane: () => undefined, chatProviderOfPane: () => null, getPane: () => undefined }));
 vi.mock('@/components/settings/utils/settingsStorage', () => ({ readSettings: () => ({ greetOnStart: false }) }));
 
-import { useChatSession } from './chat-store';
+import { takeRefused, useChatSession } from './chat-store';
 import { useChatSocket } from './useChatSocket';
 
 class Socket {
@@ -76,14 +76,39 @@ it('keeps a waiting message in its own chat when the view changes to another ses
   expect(b.sends()).toEqual([]);
 });
 
-it('takes a message the host refused back out of the chat, and keeps its text to put back into the box', async () => {
+it('takes a message the host refused back out of the chat, keeps its text for the box, and asks for its files again', async () => {
   const hook = renderHook(() => ({ socket: useChatSocket('p', 'proj', 's-refused'), snapshot: useChatSession('s-refused') }));
   await settle();
   act(() => { Socket.all[0].onopen?.(); Socket.all[0].host({ type: 'joined' }); });
   act(() => { hook.result.current.socket.send('keep me', [], [report]); });
   const [frame] = Socket.all[0].sends();
-  act(() => { Socket.all[0].host({ type: 'error', message: 'That file is gone. Attach it again.', refused: frame.id }); });
+  act(() => { Socket.all[0].host({ type: 'error', message: 'The session would not start.', refused: frame.id }); });
   expect(hook.result.current.snapshot.chat.items).toEqual([]);
-  expect(hook.result.current.snapshot.refused).toEqual({ id: frame.id, text: 'keep me' });
-  expect(hook.result.current.snapshot.problem).toBe('That file is gone. Attach it again.');
+  expect(hook.result.current.snapshot.refused).toEqual([{ id: frame.id, text: 'keep me' }]);
+  expect(hook.result.current.snapshot.problem).toBe('The session would not start. Attach the files again.');
+  expect(takeRefused('s-refused')).toEqual([{ id: frame.id, text: 'keep me' }]);
+  expect(takeRefused('s-refused')).toEqual([]);
+});
+
+it('asks for images again too, and for nothing when the refused message had none', async () => {
+  const hook = renderHook(() => ({ socket: useChatSocket('p', 'proj', 's-refused-2'), snapshot: useChatSession('s-refused-2') }));
+  await settle();
+  act(() => { Socket.all[0].onopen?.(); Socket.all[0].host({ type: 'joined' }); });
+  act(() => { hook.result.current.socket.send('with a picture', ['11111111-1111-1111-1111-111111111111.png']); });
+  act(() => { hook.result.current.socket.send('just words'); });
+  const [pictured, plain] = Socket.all[0].sends();
+  act(() => { Socket.all[0].host({ type: 'error', message: 'Closing.', refused: pictured.id }); });
+  expect(hook.result.current.snapshot.problem).toBe('Closing. Attach the files again.');
+  act(() => { Socket.all[0].host({ type: 'error', message: 'Closing.', refused: plain.id }); });
+  expect(hook.result.current.snapshot.problem).toBe('Closing.');
+});
+
+it('gives the messages still waiting back to their own chat, in order, when the view changes session', async () => {
+  const { result, rerender } = renderHook(({ sessionId }) => ({ socket: useChatSocket('p', 'proj', sessionId) }), { initialProps: { sessionId: 's-back-a' } });
+  await settle();
+  act(() => { Socket.all[0].onopen?.(); });
+  act(() => { result.current.socket.send('first'); result.current.socket.send('second', [], [report]); });
+  rerender({ sessionId: 's-back-b' });
+  expect(takeRefused('s-back-a').map((refusal) => refusal.text)).toEqual(['first', 'second']);
+  expect(takeRefused('s-back-b')).toEqual([]);
 });
