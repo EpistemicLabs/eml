@@ -27,7 +27,7 @@ beforeEach(async () => {
   listed = entry
   deps = {
     chats: {
-      read: async (request) => { calls.push(`read ${request.space} ${request.chat} ${request.taskId}`); return bridgeOff ? { kind: 'off' } : { kind: 'messages', accountId: 'whatsapp-1', chatId: CHAT, address: '+491701234567', messages } },
+      read: async (request) => { calls.push(`read ${request.space} ${request.chat} ${request.taskId} ${request.waiting === true ? 'waiting' : 'all'} ${request.limit}`); return bridgeOff ? { kind: 'off' } : { kind: 'messages', accountId: 'whatsapp-1', chatId: CHAT, address: '+491701234567', messages } },
       link: async (request) => { calls.push(`link ${request.space} ${request.taskId} ${request.adopt} ${request.sessionId || '-'}`); return { kind: 'linked', accountId: 'whatsapp-1', chatId: CHAT } },
       ignore: async (request) => { calls.push(`ignore ${request.accountId} ${request.chatId} ${request.messageIds.join(',')}`); return { kind: 'ignored', count: 2 } },
       file: async (fileId) => (fileId === 'f1' ? { mimeType: 'image/jpeg', data: Buffer.from([1, 2, 3]) } : null),
@@ -64,7 +64,7 @@ describe('a new contact for the page', () => {
         { id: 'm2', from: 'contact', text: 'photo', receivedAt: '2026-12-06T10:00:00.000Z', files: [{ id: 'f1', mimeType: 'image/jpeg', bytes: 3 }] },
       ],
     })
-    expect(calls).toEqual([`read atlas ${CHAT} null`])
+    expect(calls).toEqual([`read atlas ${CHAT} null waiting 200`])
   })
 
   it('says when it is handled already, when the bridge is off, and refuses a space it does not serve', async () => {
@@ -107,6 +107,8 @@ describe('a new contact for the page', () => {
     expect(calls).toContain(`ignore whatsapp-1 ${CHAT} m1,m2`)
     expect((await post(path('/ignore'), { spaceId: 'atlas' })).status).toBe(400)
     expect((await post(path('/ignore'), { spaceId: 'atlas', messageIds: [] })).status).toBe(400)
+    expect((await post(path('/ignore'), { spaceId: 'atlas', messageIds: Array.from({ length: 200 }, (_, n) => `m${n}`) })).status).toBe(200)
+    expect((await post(path('/ignore'), { spaceId: 'atlas', messageIds: Array.from({ length: 201 }, (_, n) => `m${n}`) })).status).toBe(400)
   })
 })
 

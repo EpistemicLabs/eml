@@ -135,6 +135,21 @@ describe('a message in a chat no task holds', () => {
     expect((await threads.unlinkedChats(['wa-1']))[0]).toMatchObject({ count: 1, lastTs: '1764480003.A3' })
   })
 
+  it.each([[35, 0], [250, 50]])('Ignore of the %s waiting messages a person was shown leaves %s, and a second clears them', async (count, left) => {
+    for (let n = 0; n < count; n++) await receiveAnswer(deps(), wa, fromContact(`${1764480000 + n}.W${n}`))
+    const waiting = async () => {
+      const read = await readChat(deps(), { space: 'atlas', taskId: null, channel: 'whatsapp', chat: CHAT, limit: 200, waiting: true })
+      return read.kind === 'messages' ? read.messages : []
+    }
+    const shown = await waiting()
+    expect(shown).toHaveLength(Math.min(count, 200))
+    expect(shown[0]?.ts).toBe('1764480000.W0')
+    await threads.ignore('wa-1', chat, shown.map((m) => m.id))
+    expect((await threads.unlinkedChats(['wa-1']))[0]?.count ?? 0).toBe(left)
+    await threads.ignore('wa-1', chat, (await waiting()).map((m) => m.id))
+    expect(await threads.unlinkedChats(['wa-1'])).toEqual([])
+  })
+
   it('Ignore takes no message a task holds', async () => {
     await link()
     await receiveAnswer(deps(), wa, fromContact('1764480001.A1'))

@@ -100,6 +100,8 @@ export interface ThreadStore {
   ignore(accountId: string, thread: ThreadRef, messageIds: readonly string[]): Promise<number>
   /** The last messages of a chat a task of the space holds or no task holds, oldest first, with their files. */
   chatMessages(accountId: string, thread: ThreadRef, space: string, limit: number): Promise<ChatMessage[]>
+  /** The chat's messages no task holds and no person ignored yet, oldest first, at most `limit`, with their files. */
+  waitingMessages(accountId: string, thread: ThreadRef, limit: number): Promise<ChatMessage[]>
   /** The chats of an account the bridge holds messages of, newest first. */
   knownChats(accountId: string): Promise<KnownChat[]>
   /** These answers' task closed before they woke it: no task holds them any more, and a person sees them again. */

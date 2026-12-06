@@ -133,7 +133,7 @@ until it is renewed.
 | `POST /v1/chats/ignore` `{ accountId, chatId, messageIds }` | cockpit | a person ignored the chat's waiting messages they were shown; `ignored` with how many; one that came after brings the entry back |
 | `GET /v1/chats/files/<fileId>` | cockpit | the file's bytes |
 | `POST /v1/chats/send` `{ space, taskId, sessionId, channel, to, text, idempotencyKey }` | cockpit | `sent`, `failed` (`not_on_channel`, `invalid_recipient`, `not_connected`, `logged_out`, `unreachable`, `outcome_unknown`, `in_progress`) or `refused` |
-| `POST /v1/chats/read` `{ space, taskId, channel, chat, limit }` | cockpit | the chat's last messages with their files; `refused` (`not_allowed`, `chat_needed`, `invalid_chat`) |
+| `POST /v1/chats/read` `{ space, taskId, channel, chat, limit, waiting? }` | cockpit | the chat's last messages with their files, or with `waiting` those no task holds that wait for a person, oldest first; `refused` (`not_allowed`, `chat_needed`, `invalid_chat`) |
 | `POST /v1/chats/contacts` `{ space, channel, query }` | cockpit | the stored chats whose name or number matches, and for a number whether it is on the channel |
 | `GET /v1/accounts` | cockpit | the thread and chat accounts, with a chat account's link state |
 | `POST /v1/accounts/<id>/link` `{ method, phoneNumber? }`, `GET /v1/accounts/<id>/link` | cockpit | starts linking a chat account (QR code or pairing code) and tells how far it is |

@@ -21,7 +21,7 @@ const linkSchema = z.object({ space: id, taskId: id, sessionId: z.string().max(2
 /** The messages a person was shown: what arrived after stays and brings the entry back. */
 const ignoreSchema = z.object({ accountId: id, chatId: chat, messageIds: z.array(id).min(1).max(200) })
 const sendSchema = z.object({ space: id, taskId: id.nullable(), sessionId: id, channel, to: chat, text: z.string().min(1).max(4096), idempotencyKey: id })
-const readSchema = z.object({ space: id, taskId: id.nullable(), channel, chat: chat.nullable().default(null), limit: z.number().int().min(1).max(200).default(30) })
+const readSchema = z.object({ space: id, taskId: id.nullable(), channel, chat: chat.nullable().default(null), limit: z.number().int().min(1).max(200).default(30), waiting: z.boolean().default(false) })
 const contactsSchema = z.object({ space: id, channel, query: z.string().min(1).max(200) })
 const startLinkSchema = z.object({ method: z.enum(['qr', 'code']), phoneNumber: z.string().regex(/^\+?\d{6,15}$/).optional() })
 

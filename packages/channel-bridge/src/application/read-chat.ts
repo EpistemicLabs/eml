@@ -16,6 +16,8 @@ export interface ReadChatRequest {
   /** A number or a chat id; null for the one chat of the task. */
   chat: string | null
   limit: number
+  /** Only the messages no task holds that wait for a person (the Inbox's contact), oldest first. */
+  waiting?: boolean
 }
 
 export type ReadChatResult =
@@ -42,7 +44,9 @@ export async function readChat(deps: ReadChatDeps, request: ReadChatRequest): Pr
   }
   const link = await deps.threads.linkOf(account.accountId, thread)
   if (link && link.endedAt === null && link.space !== request.space) return { kind: 'refused', reason: 'not_allowed', retryable: false }
-  const messages = await deps.threads.chatMessages(account.accountId, thread, request.space, request.limit)
+  const messages = request.waiting === true
+    ? await deps.threads.waitingMessages(account.accountId, thread, request.limit)
+    : await deps.threads.chatMessages(account.accountId, thread, request.space, request.limit)
   const own = request.taskId === null ? [] : messages.filter((message) => message.taskId === request.taskId).map((message) => message.id)
   if (request.taskId !== null && own.length > 0) await deps.threads.confirm(request.taskId, own)
   const address = account.addressOf(thread)

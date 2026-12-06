@@ -55,7 +55,7 @@ export class ChatClient implements ChatBridge, DeviceLinkBridge {
     return read?.success ? read.data.chats.map(({ name: _name, ...entry }) => entry) : null
   }
 
-  async read(request: { space: string; taskId: string | null; chat: string | null; limit: number }): Promise<ChatRead | BridgeRefusal | BridgeOff> {
+  async read(request: { space: string; taskId: string | null; chat: string | null; limit: number; waiting?: boolean }): Promise<ChatRead | BridgeRefusal | BridgeOff> {
     return this.parse(await this.call('POST', '/v1/chats/read', { ...request, channel: 'whatsapp' }), readSchema)
   }
 

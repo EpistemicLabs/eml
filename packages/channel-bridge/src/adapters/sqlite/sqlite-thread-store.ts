@@ -130,8 +130,19 @@ export class SqliteThreadStore implements ThreadStore {
     const rows = (this.db
       .prepare("SELECT * FROM thread_messages WHERE account_id = ? AND channel_id = ? AND thread_ts = ? AND routing != 'inbox' AND (task_id = '' OR space = ?) ORDER BY ts DESC LIMIT ?")
       .all(accountId, thread.channelId, thread.threadTs, space, limit) as MessageRow[]).reverse()
+    return this.withFiles(rows)
+  }
+
+  private withFiles(rows: MessageRow[]): ChatMessage[] {
     const files = this.db.prepare('SELECT * FROM thread_message_files WHERE message_id = ? ORDER BY position')
     return rows.map((row) => ({ ...toAnswer(row), taskId: row.task_id === NO_TASK ? null : row.task_id, files: (files.all(row.id) as FileRow[]).map(toFile) }))
+  }
+
+  async waitingMessages(accountId: string, thread: ThreadRef, limit: number): Promise<ChatMessage[]> {
+    const rows = this.db
+      .prepare("SELECT * FROM thread_messages WHERE account_id = ? AND channel_id = ? AND thread_ts = ? AND task_id = '' AND confirmed = 0 ORDER BY ts ASC, rowid ASC LIMIT ?")
+      .all(accountId, thread.channelId, thread.threadTs, limit) as MessageRow[]
+    return this.withFiles(rows)
   }
 
   async knownChats(accountId: string): Promise<KnownChat[]> {

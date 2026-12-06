@@ -20,7 +20,8 @@ export interface ChatContacts {
 export interface ChatBridge {
   /** The chats no task holds; null while the bridge does not run or cannot be read. */
   unlinked(): Promise<ContactEntry[] | null>
-  read(request: { space: string; taskId: string | null; chat: string | null; limit: number }): Promise<ChatRead | BridgeRefusal | BridgeOff>
+  /** `waiting`: only the messages no task holds that wait for a person, oldest first. */
+  read(request: { space: string; taskId: string | null; chat: string | null; limit: number; waiting?: boolean }): Promise<ChatRead | BridgeRefusal | BridgeOff>
   link(request: { space: string; taskId: string; sessionId: string; chat: string; adopt: 'wake' | 'quiet' }): Promise<ChatLinked | BridgeRefusal | BridgeOff>
   /** A person ignored the messages they were shown (their ids); what came after stays. */
   ignore(request: { accountId: string; chatId: string; messageIds: readonly string[] }): Promise<ChatIgnored | BridgeRefusal | BridgeOff>

@@ -8,7 +8,8 @@ import type { ChatBridge } from './application/chat-bridge.js'
  * writes need the page's own origin (http.ts isOriginRead).
  *
  *   GET  /api/v1/contacts/<ref>?spaceId=          → { ref, address, name, earlierTaskId, handled, messages }
- *        the number, the name the sender gave themselves, the last messages oldest first (text as written, files by
+ *        the number, the name the sender gave themselves, the messages that wait for a person oldest first (at most
+ *        200, text as written, files by
  *        id), and whether the contact was handled meanwhile; 503 while the bridge is off
  *   GET  /api/v1/contacts/<ref>/files/<fileId>?spaceId=  → an image of one of those messages
  *   POST /api/v1/contacts/<ref>/start  { spaceId, projectId }  → { sessionId }: a session of the space's agent with
@@ -37,8 +38,8 @@ export interface ContactsApiDeps {
   changed(): void
 }
 
-/** How many messages the panel and the brief show. */
-const SHOWN = 30
+/** How many of a contact's waiting messages the panel and the brief show, oldest first; Ignore takes as many. */
+const SHOWN = 200
 const MAX_ID = 200
 
 const error = (json: Json, res: http.ServerResponse, status: number, code: string, message: string) => json(res, status, { error: { code, message } })
@@ -69,7 +70,8 @@ export async function handleContactsApi(
   }
   const entry = deps.entry(ref)
   const waiting = entry !== null && entry.spaces.includes(spaceId)
-  const read = () => deps.chats.read({ space: spaceId, taskId: null, chat: chat.chatId, limit: SHOWN })
+  // What waits for a person: the messages no task holds that nobody ignored, oldest first.
+  const read = () => deps.chats.read({ space: spaceId, taskId: null, chat: chat.chatId, limit: SHOWN, waiting: true })
 
   if (method === 'GET' && action === '') {
     const answer = await read()
@@ -87,7 +89,8 @@ export async function handleContactsApi(
   }
   if (method === 'GET' && route[3]) {
     const fileId = safeDecode(route[3])
-    const answer = await deps.chats.read({ space: spaceId, taskId: null, chat: chat.chatId, limit: 200 })
+    // Only an image of a message the panel shows.
+    const answer = await read()
     const ofChat = answer.kind === 'messages' && answer.accountId === chat.accountId && answer.messages.some((message) => message.files.some((file) => file.id === fileId))
     const file = ofChat && fileId ? await deps.chats.file(fileId) : null
     if (!file || !file.mimeType.startsWith('image/')) {
