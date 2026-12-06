@@ -307,7 +307,26 @@ async function main() {
   })
   const loginCatalog = await logins.catalog()
 
-  // Each agent CLI writes the files its sessions share across spaces into
+  // The boot runs in this order: (1) the agent upgrade, (2) the agent runtime
+  // migration, (3) each agent CLI prepares its folders, (4) the spaces open.
+  // Each step finds the home as the one before left it.
+
+  // (1) The agent upgrade. A home from before agent brains gets them now
+  // (agent-upgrade.ts): a dry run on copies, the real run only when every
+  // check passed, the config last. When it cannot (no handle to tell, a check
+  // failed), the spaces stay unbound and carry the reason for the banner and
+  // the boot refusal.
+  // The config as the file has it after the upgrade, whatever its outcome, and why a space stayed unbound.
+  const { config, upgrade, states: upgradeStates } = await upgradeAtStart({
+    dataDir: DATA_DIR, backupsDir: BACKUPS_DIR, readConfig: readCockpitConfig, writeConfig: (next) => writeCockpitConfig(next), log,
+  })
+  const upgradeStateOf = (brainId: string, bound: string | null | undefined): UpgradeState | null => (bound ? null : upgrade ?? upgradeStates.get(brainId) ?? null)
+
+  // (2) The agent runtime migration: where the agents' runtimes on disk are
+  // brought up to the current record before any agent CLI writes into their
+  // folders. No runtime needs it yet, so the step does nothing.
+
+  // (3) Each agent CLI writes the files its sessions share across spaces into
   // every login's folder (for Claude Code: the turn-hook config, the skills,
   // .claude.json; for Codex: config.toml and hooks.json). A space's own files
   // follow below.
@@ -316,20 +335,11 @@ async function main() {
   }
   log('isolation files written (CLAUDE_CONFIG_DIR, CODEX_HOME, QWEN_HOME)')
 
-  // The agent brains (agents.ts) and the brain spaces (brain-space.ts): the
+  // (4) The agent brains (agents.ts) and the brain spaces (brain-space.ts): the
   // local brain this home was provisioned with (main) plus the further local
   // brains of the config, each bound to one agent. Each space writes its own
   // session files. A space without a bound agent (a home from before agent
   // brains, until the agent upgrade) gets no brain in its sessions.
-  // A home from before agent brains gets them now (agent-upgrade.ts): a dry
-  // run on copies, the real run only when every check passed, the config last.
-  // When it cannot (no handle to tell, a check failed), the spaces stay
-  // unbound and carry the reason for the banner and the boot refusal.
-  // The config as the file has it after the upgrade, whatever its outcome, and why a space stayed unbound.
-  const { config, upgrade, states: upgradeStates } = await upgradeAtStart({
-    dataDir: DATA_DIR, backupsDir: BACKUPS_DIR, readConfig: readCockpitConfig, writeConfig: (next) => writeCockpitConfig(next), log,
-  })
-  const upgradeStateOf = (brainId: string, bound: string | null | undefined): UpgradeState | null => (bound ? null : upgrade ?? upgradeStates.get(brainId) ?? null)
   const agents = loadAgentBrains(config, server.baseUrl, log)
   const row = brainForLocalToken(config?.token ?? brain.token)
   // The plugins per space (application/space-plugins.ts): once per home the cockpit-wide switches
