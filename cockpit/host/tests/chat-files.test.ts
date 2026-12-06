@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import './setup-home.js'
 import { ChatFileError, ChatFileStore } from '../src/chat-files.js'
 import { MAX_FILE_BYTES } from '../src/domain/chat-attachments.js'
@@ -340,24 +340,46 @@ describe('POST /api/sessions/<id>/files', () => {
     }
   })
 
-  it('cuts off a response whose headers went out before its route threw, and the host goes on', async () => {
+  /** An upload whose route answers as `answer` does with the response in flight, then throws; what the client got and the log. */
+  const failingAfter = async (answer: (res: http.ServerResponse) => void) => {
     const real = save
-    // The response of the request in flight, as the route has it.
     let response: http.ServerResponse | null = null
     const take = (_req: http.IncomingMessage, res: http.ServerResponse) => { response = res }
+    const lines: string[] = []
+    const write = process.stderr.write.bind(process.stderr)
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array, ...rest: unknown[]) => {
+      if (String(chunk).startsWith('[api]')) { lines.push(String(chunk)); return true }
+      return (write as (...args: unknown[]) => boolean)(chunk, ...rest)
+    })
     server.on('request', take)
     save = async () => {
-      response?.writeHead(200, { 'Content-Type': 'application/json' })
-      throw new Error('failed after its headers')
+      if (response) answer(response)
+      throw new Error('failed after its answer began')
     }
     try {
       const outcome = await fetch(`${base}/api/sessions/known/files?name=a.txt`, { method: 'POST', headers: { origin: 'http://cockpit.test' }, body: 'x' })
-        .then((res) => res.text()).then(() => 'read', () => 'cut off')
-      expect(outcome).toBe('cut off')
+        .then((res) => res.text()).then((text) => text, () => 'cut off')
+      // The log line may follow the answer by a tick.
+      await new Promise((resolve) => setImmediate(resolve))
+      return { outcome, lines }
     } finally {
       save = real
       server.off('request', take)
+      vi.restoreAllMocks()
     }
+  }
+
+  it('cuts off a response whose headers went out before its route threw, logs why, and the host goes on', async () => {
+    const { outcome, lines } = await failingAfter((res) => res.writeHead(200, { 'Content-Type': 'application/json' }))
+    expect(outcome).toBe('cut off')
+    expect(lines).toEqual(['[api] a request failed after its answer began, so it was cut off: failed after its answer began\n'])
+    expect((await upload('known', 'after.txt')).status).toBe(200)
+  })
+
+  it('leaves a response that was complete before its route threw, and only logs it', async () => {
+    const { outcome, lines } = await failingAfter((res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"done":true}') })
+    expect(outcome).toBe('{"done":true}')
+    expect(lines).toEqual(['[api] a request failed after its answer was sent: failed after its answer began\n'])
     expect((await upload('known', 'after.txt')).status).toBe(200)
   })
 

@@ -215,8 +215,18 @@ function json(res: http.ServerResponse, status: number, payload: unknown): void 
 }
 
 function fail(res: http.ServerResponse, err: unknown): void {
+  const message = err instanceof Error ? err.message : String(err)
+  // The answer is out: nothing to change about it.
+  if (res.writableEnded) {
+    process.stderr.write(`[api] a request failed after its answer was sent: ${message}\n`)
+    return
+  }
   // The route had begun its answer: it can only be cut off.
-  if (res.headersSent) { res.destroy(); return }
+  if (res.headersSent) {
+    process.stderr.write(`[api] a request failed after its answer began, so it was cut off: ${message}\n`)
+    res.destroy()
+    return
+  }
   if (err instanceof ProjectPathError) {
     const status = err.code === 'NOT_FOUND' ? 404 : err.code === 'FOLDER_TAKEN' ? 409 : 400
     json(res, status, { error: { code: err.code, message: err.message } })
