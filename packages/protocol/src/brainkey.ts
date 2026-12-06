@@ -127,10 +127,11 @@ export function unwrapKey(set: MemberSet, record: unknown, device: DeviceKeys): 
 function open(set: MemberSet, r: WrappedKey, device: DeviceKeys): BrainKey {
   if (r.recipient !== device.sign.publicKey) throw new ProtocolError('the wrapped key is for another device')
   if (r.epoch > set.epoch) throw new ProtocolError(`the brain has no epoch ${r.epoch}`)
-  const own = sodium().crypto_box_seed_keypair(device.enc.seed)
+  const lib = sodium()
+  const own = lib.crypto_box_seed_keypair(device.enc.seed)
   let key: Uint8Array
   try {
-    key = sodium().crypto_box_seal_open(fromBase64url(r.sealed, SEAL_BYTES, 'sealed'), own.publicKey, own.privateKey)
+    key = lib.crypto_box_seal_open(fromBase64url(r.sealed, SEAL_BYTES, 'sealed'), own.publicKey, own.privateKey)
   } catch (err) {
     if (err instanceof ProtocolError) throw err
     throw new ProtocolError('the wrapped key does not open with this device\'s key')

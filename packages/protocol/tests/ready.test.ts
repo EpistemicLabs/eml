@@ -1,24 +1,33 @@
 import { describe, it, expect, vi } from 'vitest'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { ProtocolError, applyMembership, memberHandles, newSigningKey, parseInviteLink, ready, signingKeyFromSeed, verifyDeviceCert } from '../src'
+import { applyMembership, memberHandles, newSigningKey, parseInviteLink, ready, signingKeyFromSeed, verifyDeviceCert } from '../src'
 import { K, addMember, found, keyFor, person, sha } from './helpers'
 
 // libsodium loads asynchronously: a call that needs it before ready() has
 // resolved throws one clear error, never a ProtocolError a caller would take
 // for a bad input. The one test file that does not await ready() at top level:
-// each file gets its own modules, so here the library starts unloaded.
+// the checks before ready() run on a fresh import, whose library is unloaded.
 
 const I = JSON.parse(readFileSync(join(__dirname, '..', 'vectors', 'invite.json'), 'utf-8'))
 
-const calls: Array<[string, () => unknown]> = [
-  ['newSigningKey', () => newSigningKey()],
-  ['signingKeyFromSeed', () => signingKeyFromSeed(sha('identity'))],
-  ['verifyDeviceCert', () => verifyDeviceCert(K.device_cert.cert)],
-  ['parseInviteLink', () => parseInviteLink(I.invite.link)],
+type Protocol = typeof import('../src')
+
+const calls = (p: Protocol): Array<[string, () => unknown]> => [
+  ['newSigningKey', () => p.newSigningKey()],
+  ['signingKeyFromSeed', () => p.signingKeyFromSeed(sha('identity'))],
+  ['verifyDeviceCert', () => p.verifyDeviceCert(K.device_cert.cert)],
+  ['parseInviteLink', () => p.parseInviteLink(I.invite.link)],
 ]
 
-function notReady(name: string, call: () => unknown): void {
+/** The package as a new import: its own libsodium flag, not loaded until its ready() resolves. */
+async function fresh(): Promise<Protocol> {
+  vi.resetModules()
+  return import('../src')
+}
+
+/** `call` on the fresh import `p` throws the not-ready error, not `p`'s ProtocolError. */
+function notReady(p: Protocol, name: string, call: () => unknown): void {
   let error: unknown
   try {
     call()
@@ -26,13 +35,14 @@ function notReady(name: string, call: () => unknown): void {
     error = err
   }
   expect(error, name).toBeInstanceOf(Error)
-  expect(error, name).not.toBeInstanceOf(ProtocolError)
+  expect(error, name).not.toBeInstanceOf(p.ProtocolError)
   expect((error as Error).message, name).toMatch(/await ready\(\)/)
 }
 
 describe('libsodium before and after ready()', () => {
-  it('before ready(), a call that needs libsodium says to await ready()', () => {
-    for (const [name, call] of calls) notReady(name, call)
+  it('before ready(), a call that needs libsodium says to await ready()', async () => {
+    const p = await fresh()
+    for (const [name, call] of calls(p)) notReady(p, name, call)
   })
 
   it('after ready(), the same calls succeed', async () => {
@@ -50,8 +60,7 @@ describe('libsodium before and after ready()', () => {
     const { set, keys } = found(ada)
     const two = applyMembership(set, addMember(set, keys, ada, bo))
     expect(memberHandles(two, keyFor(keys))[bo.identity.publicKey]).toBe('bo')
-    vi.resetModules()
-    const fresh = await import('../src')
-    notReady('memberHandles', () => fresh.memberHandles(two, keyFor(keys)))
+    const p = await fresh()
+    notReady(p, 'memberHandles', () => p.memberHandles(two, keyFor(keys)))
   })
 })
