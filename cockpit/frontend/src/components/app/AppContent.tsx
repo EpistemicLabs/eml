@@ -48,7 +48,8 @@ import { PaneGridLayout } from './PaneGrid';
 import { ShortcutSheet } from '../top-bar/ShortcutSheet';
 import { useCockpitShortcuts } from '../top-bar/useCockpitShortcuts';
 import { setLauncherProjects } from '../session-launcher/launcher-projects';
-import CompactNavBar from './CompactNavBar';
+import CompactNavBar, { usePhoneOwnHeader } from './CompactNavBar';
+import { PhoneNavContext } from './phone-nav';
 import { SPACE_CHANGED_EVENT } from '@/stores/useSpaceStore';
 import { useQueryClient } from '@tanstack/react-query';
 import UpdateBanner from './UpdateBanner';
@@ -84,6 +85,8 @@ function AppContentInner() {
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const openDrawer = useCallback(() => setDrawerOpen(true), []);
   useDrawerSwipe(compact, drawerOpen, openDrawer, closeDrawer);
+  const ownHeader = usePhoneOwnHeader();
+  const phoneNav = useMemo(() => ({ openDrawer }), [openDrawer]);
   const keyboardOpen = useSoftKeyboardOpen();
   const {
     projects,
@@ -323,6 +326,7 @@ function AppContentInner() {
   useDocumentTitle(activePaneCtx.project?.displayName, unseenTotal);
 
   return (
+    <PhoneNavContext.Provider value={phoneNav}>
     <div
       data-app-root
       className="fixed inset-x-0 top-0 flex flex-col bg-background"
@@ -358,7 +362,7 @@ function AppContentInner() {
         {/* Over the panes, in this order: update (available → installing → outcome), a space without
             an agent (the agent upgrade), a shared brain that is not live, brain hygiene, folders not in a brain project. */}
         {/* On a phone the top banner sits between the floating menu and close buttons. */}
-        <div className={cn('peer', compact && 'pt-[env(safe-area-inset-top)] empty:hidden [&>:first-child]:mx-[calc(var(--inset-phone-nav)+--spacing(1))]')}>
+        <div className={cn('peer', compact && 'pt-[env(safe-area-inset-top)] empty:hidden', compact && !ownHeader && '[&>:first-child]:mx-[calc(var(--inset-phone-nav)+--spacing(1))]')}>
           <UpdateBanner />
           <AgentUpgradeBanner />
           <TeamBanner />
@@ -366,6 +370,7 @@ function AppContentInner() {
           <LinkFoldersBanner projects={projects} onChanged={handleSidebarRefresh} onRemoved={handleProjectDelete} />
         </div>
         {compact && <CompactNavBar onOpenMenu={openDrawer} />}
+        {/* The Inbox and a session's chat have their own header row: it sits under the status bar itself (PhoneScreen). */}
         <div className="relative min-h-0 min-w-0 flex-1">
           {/* The brain dashboard overlays the grid box when the Brain tab is
               active; the desks below stay mounted (hidden) so terminals
@@ -380,7 +385,7 @@ function AppContentInner() {
           )}
           {/* With no banner above, the task views start below the phone's floating buttons, as a pane does. */}
           {topView === 'tasks' && (
-            <div className={cn('absolute inset-0 flex min-h-0 min-w-0 flex-col bg-background', compact && '[.peer:empty~*_&]:pt-[calc(env(safe-area-inset-top)+var(--pad-pane-compact-top))]')}>
+            <div className={cn('absolute inset-0 flex min-h-0 min-w-0 flex-col bg-background', compact && !ownHeader && '[.peer:empty~*_&]:pt-[calc(env(safe-area-inset-top)+var(--pad-pane-compact-top))]')}>
               {!compact && <TasksPageHeader />}
               <div className="relative flex min-h-0 flex-1 flex-col">
                 <TaskBoard />
@@ -461,6 +466,7 @@ function AppContentInner() {
         }}
       />
     </div>
+    </PhoneNavContext.Provider>
   );
 }
 

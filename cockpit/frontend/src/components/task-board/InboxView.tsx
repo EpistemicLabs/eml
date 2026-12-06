@@ -6,15 +6,24 @@
 // Whether an item was ever open is kept (useInboxSeenStore, data-new on the row) and shows nothing.
 // Under the list, out of its scroll: Unread answers (folded), then Running and Next runs, one line per row. A row has
 // no buttons: it opens its task next to the list, whose panel has them. An item clears itself when its session is
-// answered, the result reviewed, the step marked done or the task closed. On a phone the column fills the width.
+// answered, the result reviewed, the step marked done or the task closed. On a phone (decision phone-inbox-layout,
+// mockup v4) the column fills the screen under the phone header (☰, Inbox and its count, the space filter), Unread
+// answers is the last fold of the list's scroll, and Running and Next runs fold into one pinned bar that opens a sheet.
+import { useState } from 'react';
+
+import { PhoneMenuButton } from '@/components/app/phone-nav';
 import type { AllSession } from '@/components/sidebar/allSessions';
 import { askKey, type Board, type BoardTask, type InboxItem } from '@/lib/task-board';
-import { cn } from '@/lib/utils';
 import type { WorkingRow } from '@/lib/working-now';
+import { PhoneHeader, PhoneScreen } from '@/shared/view/ui';
+import { Sheet } from '@/shared/view/ui/Sheet';
+import { CloseTool } from '@/components/ui/pane-tools';
 import { SpaceFilter } from './FilterBar';
 import { InboxRow } from './InboxRow';
 import { UnreadFold } from './UnreadFold';
-import { NextRuns, Running } from './WorkingNow';
+import { NextRuns, Running, RunningBar } from './WorkingNow';
+
+const RUNNING_SHEET_TITLE = 'inbox-running-sheet';
 
 /** The Unread fold's sessions and what the page does with them. */
 export interface UnreadProps {
@@ -81,31 +90,61 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
   onAllSchedules?: () => void;
   onOpen: (item: InboxItem) => void;
 }) {
+  const [sheet, setSheet] = useState(false);
+  const items = (
+    <>
+      {rows.length === 0 && (
+        <div className="flex flex-col items-start gap-1.5 px-5 py-7 text-ui text-muted-foreground">
+          <b className="text-body font-semibold text-foreground">Nothing waits for you</b>
+          <p className="m-0">New questions, reviews and stopped agents show up here. Below: what runs now and what runs next.</p>
+          {unread.sessions.length > 0 && <p className="m-0">{`${unread.sessions.length} session${unread.sessions.length === 1 ? '' : 's'} answered since you last looked.`}</p>}
+        </div>
+      )}
+      {rows.length > 0 && (
+        <div className="flex flex-col p-1.5">
+          {rows.map((item) => <InboxRow key={rowKey(item)} item={item} now={now} current={isCurrent(item, openTaskId, openAsk)} fresh={!seen.has(seenKey(item))} onOpen={onOpen} />)}
+        </div>
+      )}
+    </>
+  );
+  if (compact) {
+    // A row in the sheet opens its task over the list: the sheet goes first.
+    const fromSheet = <T,>(open: (x: T) => void) => (x: T) => { setSheet(false); open(x); };
+    return (
+      <PhoneScreen label="Inbox list"
+        header={(
+          <PhoneHeader leading={<PhoneMenuButton />}
+            trailing={<SpaceFilter spaceId={spaceId} spaces={board.spaces} onChange={onSpace} />}>
+            <h1 className="m-0 text-body font-semibold">Inbox</h1>
+            {rows.length > 0 && <span className="tabular-nums text-(--color-v2-faint)">{rows.length}</span>}
+          </PhoneHeader>
+        )}
+        footer={<RunningBar rows={running.rows} next={next.tasks[0]} now={now} onOpen={() => setSheet(true)} />}>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {items}
+          <UnreadFold {...unread} now={now} openSessionId={openSessionId} />
+        </div>
+        <Sheet side="bottom" open={sheet} onClose={() => setSheet(false)} labelledBy={RUNNING_SHEET_TITLE}>
+          <div className="flex shrink-0 justify-end px-1"><CloseTool label="Close" onClick={() => setSheet(false)} /></div>
+          <div className="min-h-0 overflow-y-auto pb-2">
+            <Running {...running} headingId={RUNNING_SHEET_TITLE} onOpen={fromSheet(running.onOpen)} />
+            <NextRuns {...next} now={now} onOpen={fromSheet(next.onOpen)} onAllSchedules={onAllSchedules && (() => { setSheet(false); onAllSchedules(); })} />
+          </div>
+        </Sheet>
+      </PhoneScreen>
+    );
+  }
   return (
-    <nav aria-label="Inbox list" className={cn('flex min-h-0 shrink-0 flex-col bg-card', compact ? 'w-full flex-1' : 'w-(--container-window-list) border-r border-border')}>
+    <nav aria-label="Inbox list" className="flex min-h-0 w-(--container-window-list) shrink-0 flex-col border-r border-border bg-card">
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-2 pl-3">
         <h1 className="m-0 text-body font-semibold">Inbox</h1>
         <span className="flex-1" />
         <SpaceFilter spaceId={spaceId} spaces={board.spaces} onChange={onSpace} />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {rows.length === 0 && (
-          <div className="flex flex-col items-start gap-1.5 px-5 py-7 text-ui text-muted-foreground">
-            <b className="text-body font-semibold text-foreground">Nothing waits for you</b>
-            <p className="m-0">New questions, reviews and stopped agents show up here. Below: what runs now and what runs next.</p>
-            {unread.sessions.length > 0 && <p className="m-0">{`${unread.sessions.length} session${unread.sessions.length === 1 ? '' : 's'} answered since you last looked.`}</p>}
-          </div>
-        )}
-        {rows.length > 0 && (
-          <div className="flex flex-col p-1.5">
-            {rows.map((item) => <InboxRow key={rowKey(item)} item={item} now={now} current={isCurrent(item, openTaskId, openAsk)} fresh={!seen.has(seenKey(item))} onOpen={onOpen} />)}
-          </div>
-        )}
-      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">{items}</div>
       <UnreadFold {...unread} now={now} openSessionId={openSessionId} />
       <Running {...running} />
       <NextRuns {...next} now={now} onAllSchedules={onAllSchedules} />
     </nav>
   );
 }
-

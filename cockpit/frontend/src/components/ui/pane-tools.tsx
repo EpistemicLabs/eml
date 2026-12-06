@@ -1,5 +1,6 @@
 // The small icon buttons at the right of a chat header, one style on a desk pane and in a task window
-// (mockups ChatHeaderVariants, ChatHeaderDesk): close, and moving a session onto a desk and back.
+// (mockups ChatHeaderVariants, ChatHeaderDesk) and in the phone's chat header (full touch targets there): close, and
+// moving a session onto a desk and back.
 import { SquareArrowDownLeft, SquareArrowOutUpRight, X } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
@@ -7,7 +8,7 @@ import { buttonVariants } from '@/shared/view/ui';
 import Tooltip from '@/shared/view/ui/Tooltip';
 
 /** One header tool: a ghost icon button, set close to its neighbours (gap-0.5). */
-export const TOOL = cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }), 'size-(--size-tab) rounded-(--radius-tab)');
+export const TOOL = cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }), 'size-(--size-tab) rounded-(--radius-tab) max-md:size-(--target-touch)');
 /** For a Menu's button, whose own size has to give way first. */
 export const MENU_TOOL = 'size-(--size-tab) rounded-(--radius-tab)';
 

@@ -3,7 +3,7 @@
 // agent works on alone, only in the task's own session (the one Take over takes over), and Delegate on one that is
 // with its owner (only with a name and a goal). Delegate lets the agent carry on in the task's own session when it can,
 // else it starts a new one; the confirmation says which. Both can be undone for a few seconds.
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import { ChevronDown, Sparkle } from 'lucide-react';
 
@@ -35,13 +35,10 @@ export function modeAction(task: BoardTask, agents: string[], sessionId: string 
   };
 }
 
-/**
- * `withAgent` (a desk pane, whose title is the task): who works on it goes before the chip, and the pane's width decides
- * how much shows (mockup ChatHeaderDesk): wide "✦ Atlas  with you ⌄", medium "✦ with you ⌄", narrow "✦ ⌄". The task
- * window names the agent itself (its tile and name) and shows the chip alone, in the faint grey and saying what the
- * partner is: "agent · works alone ⌄".
- */
-export function ModeChip({ taskId, sessionId, withAgent = false }: { taskId: string | null | undefined; sessionId: string | null; withAgent?: boolean }) {
+/** What a chat header needs of the task's mode: who the chat is with, the mode in words, and the menu that switches it. */
+export type ModeMenu = { partner: string; mode: string; items: MenuItem[]; toast: ReactNode };
+
+export function useModeMenu(taskId: string | null | undefined, sessionId: string | null): ModeMenu | null {
   const { data: board, refetch } = useTaskBoard();
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const task = taskId ? board?.tasks.find((t) => t.id === taskId) : undefined;
@@ -61,9 +58,52 @@ export function ModeChip({ taskId, sessionId, withAgent = false }: { taskId: str
       });
     },
   }] : [];
-  const mode = modeWords(task);
-  // Who the chat is with: the agent of this session's run, else the task's delegate, else this home's agent in the space.
-  const partner = agentName(task.runs?.find((r) => r.id === sessionId)?.agent ?? task.delegate ?? own);
+  return {
+    // Who the chat is with: the agent of this session's run, else the task's delegate, else this home's agent in the space.
+    partner: agentName(task.runs?.find((r) => r.id === sessionId)?.agent ?? task.delegate ?? own),
+    mode: modeWords(task),
+    items,
+    // Only while it has something to say: the task window has its own message line already.
+    toast: toast && <Toast message={toast} onDone={(id) => setToast((t) => (t?.id === id ? null : t))} />,
+  };
+}
+
+/**
+ * The phone chat header's middle (mockup v4): the name over "agent · <mode> ⌄", both one button that opens the mode
+ * menu. Without an open task (a session of its own, a closed task) the name stands over `subtitle`, not clickable.
+ */
+export function ModeTitle({ menu, name, subtitle }: { menu: ModeMenu | null; name: string; subtitle?: string }) {
+  const lines = (sub: ReactNode) => (
+    <span className="flex min-w-0 flex-col text-left leading-4">
+      <b className="truncate text-body font-semibold text-foreground">{menu?.partner ?? name}</b>
+      {sub && <span className="flex min-w-0 items-center gap-0.5 text-ui text-(--color-v2-faint)">{sub}</span>}
+    </span>
+  );
+  if (!menu) return lines(subtitle && <span className="truncate">{subtitle}</span>);
+  const sub = <><span className="truncate">{`agent · ${menu.mode}`}</span>{menu.items.length > 0 && <ChevronDown aria-hidden className="size-3 shrink-0" />}</>;
+  return (
+    <>
+      {menu.items.length > 0 ? (
+        <Menu label={`${menu.partner}, agent, ${menu.mode}. Change the mode`} items={menu.items} align="start"
+          className="flex size-auto h-(--target-touch) w-auto min-w-0 items-center justify-start rounded-lg px-1 hover:bg-muted">
+          {lines(sub)}
+        </Menu>
+      ) : <span className="min-w-0 px-1">{lines(sub)}</span>}
+      {menu.toast}
+    </>
+  );
+}
+
+/**
+ * `withAgent` (a desk pane, whose title is the task): who works on it goes before the chip, and the pane's width decides
+ * how much shows (mockup ChatHeaderDesk): wide "✦ Atlas  with you ⌄", medium "✦ with you ⌄", narrow "✦ ⌄". The task
+ * window names the agent itself (its tile and name) and shows the chip alone, in the faint grey and saying what the
+ * partner is: "agent · works alone ⌄".
+ */
+export function ModeChip({ taskId, sessionId, withAgent = false }: { taskId: string | null | undefined; sessionId: string | null; withAgent?: boolean }) {
+  const menu = useModeMenu(taskId, sessionId);
+  if (!menu) return null;
+  const { partner, mode, items } = menu;
   const chip = (
     <>
       {withAgent && <Sparkle aria-hidden className="size-3 shrink-0 @xl/pane:hidden" />}
@@ -91,8 +131,7 @@ export function ModeChip({ taskId, sessionId, withAgent = false }: { taskId: str
           <span title={`${partner} · ${mode}`} className={cn(CHIP, 'min-h-(--target-min)', withAgent && 'text-muted-foreground')}>{chip}</span>
         )}
       </span>
-      {/* Only while it has something to say: the task window has its own message line already. */}
-      {toast && <Toast message={toast} onDone={(id) => setToast((t) => (t?.id === id ? null : t))} />}
+      {menu.toast}
     </>
   );
 }
