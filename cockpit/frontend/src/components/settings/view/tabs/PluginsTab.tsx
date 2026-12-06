@@ -158,19 +158,18 @@ function Installed({ plugins, filtered, onShowAll, spaces, connections, onOpen }
 const CONNECTOR_SIGN_IN = (server: OutsideServerView) =>
   `Not signed in: its tools fail in every space where it is on. Sign in with /mcp in a session${server.kind === 'connector' ? ' or in claude.ai\'s connector settings' : ''}, or switch it off.`;
 
-/** The plugins per space, and under them the claude.ai connectors: a table on a desktop, one space at a time on a phone. */
+/** The plugins per space, and under them the connectors and Claude Code servers: a table on a desktop, one space at a time on a phone. */
 function SpacesView({ plugins, spaces, connections, onOpen }: { plugins: PluginView[]; spaces: SpaceInfo[]; connections: ConnectionView[]; onOpen: (id: string) => void }) {
   const compact = useCompactLayout();
   const servers = useOutsideServers();
-  const setOutside = useSetOutside();
   return (
     <div className="flex flex-col gap-3" data-wide={compact ? undefined : true}>
       {compact
         ? <SpacesPicked plugins={plugins} spaces={spaces} connections={connections} servers={servers.data} serversPending={servers.isPending} onOpen={onOpen} />
         : <SpacesTable plugins={plugins} spaces={spaces} connections={connections} servers={servers.data} serversPending={servers.isPending} onOpen={onOpen} />}
-      {(setOutside.isError || servers.isError) && <p role="alert" className="text-ui leading-4.5 text-stopped-ink">{(setOutside.error ?? servers.error)?.message}</p>}
+      {servers.isError && <p role="alert" className="text-ui leading-4.5 text-stopped-ink">{servers.error.message}</p>}
       <p className="max-w-measure text-ui leading-4.5 text-(--color-v2-faint)">
-        A plugin is all or nothing per space: switched on, a space gets every part that is on for the plugin. From this table the cockpit writes each space's MCP config, its channel accounts and its visible panes; a running session keeps what it started with. Where you have several sign-ins for a plugin, the space picks one. The connectors load around the plugins in every space that shares the cockpit's Claude login; a space whose agent has its own runtime gets none.
+        A plugin is all or nothing per space: switched on, a space gets every part that is on for the plugin. From this table the cockpit writes each space's MCP config, its channel accounts and its visible panes; a running session keeps what it started with. Where you have several sign-ins for a plugin, the space picks one. The claude.ai connectors and the servers Claude Code brings (its plugins' and those added to it) are switched per space the same way; a new one stays off until you switch it on.
         {spaces.some((s) => s.shared) && ' A channel takes no messages in a shared space yet.'}
       </p>
     </div>
@@ -186,22 +185,32 @@ type SpacesViewProps = {
   onOpen: (id: string) => void;
 };
 
-/** A connector's switch in one space; a space on its agent's own runtime gets none. */
+/**
+ * A connector's switch in one space: on where the host lists it on (an older host lists only where it is off). Why
+ * it could not be switched (the server's address not found in that space's folder) shows at the switch.
+ */
 function ConnectorSwitch({ server, space }: { server: OutsideServerView; space: SpaceInfo }) {
   const setOutside = useSetOutside();
-  if (space.ownRuntime) return <span className="text-ui text-(--color-v2-faint)" title="An agent with its own runtime gets no connectors">–</span>;
   return (
-    <Switch
-      checked={!server.off.includes(space.id)}
-      disabled={setOutside.isPending}
-      onChange={(enabled) => setOutside.mutate({ space: space.id, server: server.name, enabled })}
-      ariaLabel={`${server.name} in ${space.name}`}
-    />
+    <div className="flex flex-col items-start gap-1.5 max-md:items-end">
+      <Switch
+        checked={server.on ? server.on.includes(space.id) : !server.off.includes(space.id)}
+        disabled={setOutside.isPending}
+        onChange={(enabled) => setOutside.mutate({ space: space.id, server: server.name, enabled })}
+        ariaLabel={`${server.name} in ${space.name}`}
+      />
+      {setOutside.isError && <span role="alert" className="text-ui text-stopped-ink">{setOutside.error.message}</span>}
+    </div>
   );
 }
 
 const connectorName = (server: OutsideServerView) => server.name.replace(/^claude\.ai /, '');
-const connectorKind = (server: OutsideServerView) => (server.kind === 'connector' ? 'claude.ai connector' : 'Claude Code plugin');
+const KIND_LABEL: Record<OutsideServerView['kind'], string> = {
+  connector: 'claude.ai connector',
+  'claude-plugin': 'Claude Code plugin',
+  'claude-server': 'Added to Claude Code',
+};
+const connectorKind = (server: OutsideServerView) => KIND_LABEL[server.kind] ?? KIND_LABEL['claude-plugin'];
 
 function SpacesTable({ plugins, spaces, connections, servers, serversPending, onOpen }: SpacesViewProps) {
   const cell = 'border-b border-border py-2 pr-2.5 text-left align-middle';
@@ -219,7 +228,7 @@ function SpacesTable({ plugins, spaces, connections, servers, serversPending, on
                   <span aria-hidden className="size-2 flex-shrink-0 rounded-full" style={{ backgroundColor: spaceTone(space) }} />
                   {space.name}
                 </span>
-                <span className="block font-normal">{space.agentName ?? space.agent ?? 'No agent'}{space.shared ? ' · shared' : ''}{space.ownRuntime ? ' · own runtime' : ''}</span>
+                <span className="block font-normal">{space.agentName ?? space.agent ?? 'No agent'}{space.shared ? ' · shared' : ''}{space.ownRuntime ? ' · own environment' : ''}</span>
               </th>
             ))}
           </tr>
@@ -238,7 +247,7 @@ function SpacesTable({ plugins, spaces, connections, servers, serversPending, on
           ))}
           <tr>
             <th scope="colgroup" colSpan={spaces.length + 1} className="border-b border-border bg-(--color-v2-band) px-2 py-1.5 text-left text-ui font-semibold text-(--color-v2-faint)">
-              claude.ai connectors
+              Connectors and Claude Code servers
               {serversPending && <span className="ml-2 font-normal">asking Claude Code…</span>}
             </th>
           </tr>
@@ -293,7 +302,7 @@ function SpacesPicked({ plugins, spaces, connections, servers, serversPending, o
           ))}
         </SettingsCard>
       </SettingsSection>
-      <SettingsSection title={<>claude.ai connectors{serversPending && <span className="font-normal">asking Claude Code…</span>}</>}>
+      <SettingsSection title={<>Connectors and Claude Code servers{serversPending && <span className="font-normal">asking Claude Code…</span>}</>}>
         <SettingsCard divided>
           {servers?.map((server) => (
             <SettingsRow
