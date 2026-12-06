@@ -424,6 +424,17 @@ function parseImageNames(value: unknown): string[] {
   return value.filter((name): name is string => typeof name === 'string').slice(0, MAX_IMAGES)
 }
 
+/** A message the session did not take: it failed before the chat showed it. */
+class SendRefused extends Error {}
+
+function refusing<T>(step: () => T): T {
+  try {
+    return step()
+  } catch (error) {
+    throw new SendRefused(error instanceof Error ? error.message : String(error))
+  }
+}
+
 function parseFileIds(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   return value.filter((id): id is string => typeof id === 'string').slice(0, MAX_FILES)
@@ -708,7 +719,7 @@ export class ChatBridge {
         const message = error instanceof Error ? error.message : String(error)
         this.log(`error: ${message}`)
         // A refused message: its view shows it under this id and takes it back.
-        const refused = data.type === 'send' && SAFE_ID.test(text(data.id)) ? { refused: text(data.id) } : {}
+        const refused = error instanceof SendRefused && SAFE_ID.test(text(data.id)) ? { refused: text(data.id) } : {}
         send(ws, { type: 'error', message, ...refused })
       }
     })
@@ -1503,13 +1514,18 @@ export class ChatBridge {
     if (!message.trim() && imageNames.length === 0 && fileIds.length === 0) return
     // Someone wrote to it: an idle stop it was about to make is off.
     entry.stopAfterTurn = false
-    if (entry.closing) throw new Error('This session is closing. Send that again in a moment.')
-    // First: an image that can't be read must not leave half a message behind.
-    const images = imageNames.map(readPastedImage)
-    const files = fileIds.map((fileId) => this.ctx.chatFiles.resolve(entry.sessionId, fileId))
+    // First: an image that can't be read must not leave half a message behind. Until the chat shows it, a failure
+    // refuses the message: its view takes it back.
+    const { images, files } = refusing(() => {
+      if (entry.closing) throw new Error('This session is closing. Send that again in a moment.')
+      return {
+        images: imageNames.map(readPastedImage),
+        files: fileIds.map((fileId) => this.ctx.chatFiles.resolve(entry.sessionId, fileId)),
+      }
+    })
     entry.keepAsk = opts.keepAsk === true
     entry.aboutStop = reminder || opts.aboutStop === true
-    this.ensureStarted(entry)
+    refusing(() => this.ensureStarted(entry))
     // A client's id the cockpit used for a message of its own would make the user's text look like one.
     const taken = this.ctx.cockpitMessages.taken(entry.sessionId, clientId)
     const id = SAFE_ID.test(clientId) && !taken ? clientId : randomUUID()

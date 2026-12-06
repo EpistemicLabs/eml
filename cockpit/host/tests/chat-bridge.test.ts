@@ -2479,6 +2479,26 @@ describe('ChatBridge', () => {
     expect(ws.frames).toContainEqual({ type: 'error', message: 'That file is gone. Attach it again.', refused: 'sent-1' })
   })
 
+  it('names no message as refused when it failed after the chat already shows it', async () => {
+    const { bridge, runtimes } = setup()
+    const ws = connect(bridge)
+    await flush()
+    runtimes[0].onSend = () => { throw new Error('the agent went away') }
+    ws.client({ type: 'send', id: 'sent-2', text: 'look' })
+    expect(ws.events()).toContainEqual(expect.objectContaining({ kind: 'user_message', id: 'sent-2' }))
+    expect(ws.frames).toContainEqual({ type: 'error', message: 'the agent went away' })
+  })
+
+  it('names a message refused before it showed: the session would not start', async () => {
+    const { bridge, runtimes } = setup()
+    const ws = connect(bridge)
+    await flush()
+    runtimes[0].emit({ kind: 'runtime_exit', expected: false })
+    ;(bridge as unknown as { ctx: ChatContext }).ctx.terminalRuns = () => true
+    ws.client({ type: 'send', id: 'sent-3', text: 'look' })
+    expect(ws.frames).toContainEqual(expect.objectContaining({ type: 'error', refused: 'sent-3' }))
+  })
+
   it('takes at most 10 files with one message', async () => {
     const { bridge, runtimes, chatFiles } = setup()
     const ws = connect(bridge)
