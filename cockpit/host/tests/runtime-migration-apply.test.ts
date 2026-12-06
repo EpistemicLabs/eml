@@ -664,6 +664,27 @@ describe('an interrupted or failed run', () => {
     expect(w.service().rollbackState()).toBe('applied')
   })
 
+  it('an undo first finishes the take-back of an answer that failed, its partial op included', async () => {
+    const w = heldHome()
+    await w.service().atStart()
+    w.failProvision()
+    w.failForget()
+    await expect(w.service().decide('w', 'split')).rejects.toMatchObject({ code: 'MIGRATION_FAILED' })
+    expect(w.service().rollbackState()).toBe('unfinished')
+    w.failForget(false)
+    expect((await w.service().undo()).state).toBe('undone')
+    expect(w.state().runtime['ada-work']).toBeUndefined()
+    expect(w.state().bound.w).toBe('ada')
+    expect(w.paths.has(`${H}/logins/work/claude-config/projects/-z/w1.jsonl`)).toBe(true)
+    expect(w.paths.has(`${H}/logins/work/claude-config/.credentials.json`)).toBe(true)
+    expect(w.service().rollbackState()).toBe('clean')
+    // the answer's run is finished as its own take-back, the op that failed included
+    const answer = w.stored[1]
+    const failing = answer.journal.find((line) => 'mark' in line && line.mark === 'failing') as { op: number }
+    expect(answer.journal.some((line) => 'undo' in line && line.undo === failing.op)).toBe(true)
+    expect(answer.journal.filter((line) => 'mark' in line).at(-1)).toMatchObject({ mark: 'failed' })
+  })
+
   it('keeps a summary of the state for the way back and the installer', async () => {
     const w = mixed()
     expect(w.service().rollbackState()).toBe('clean')

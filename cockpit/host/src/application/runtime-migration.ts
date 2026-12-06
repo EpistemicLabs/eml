@@ -620,6 +620,8 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     undo: (options = {}) => alone(async () => {
       if (chain().length === 0) throw new MigrationError('NOTHING_TO_UNDO', 'There is no applied migration to undo.')
       if (deps.running()) throw new MigrationError('SESSIONS_RUNNING', 'Sessions are running. Stop them first: the undo renames their folders.')
+      // An answer whose take-back failed is finished first, as a start would: alone, its partial op included.
+      await finishFailing()
       const kept = await undoChain(options.forRollback ? 'rollback' : 'user')
       unwritten = null
       return { ...report(), problems: kept.length > 0 ? [`Chats started since the migration are kept: ${kept.join(', ')}.`] : [] }
