@@ -345,12 +345,18 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
     .sort((a, b) => a.offset - b.offset);
   const editing = draft.editing?.messageId === messageId && draft.editing.block === block ? draft.editing : null;
   const passage: Passage = { messageId, block, offset: 0, quote: text, question };
-  // The block's distance from the message's start, however deep it sits in lists or quotes: its margin icons stand
-  // that much further out, in the message's margin (index.css --reply-inset).
+  // A list item's later paragraph lines up with the item's text, which starts past the list number on the first
+  // paragraph's first line (index.css --reply-item-indent). Then the block's distance from the message's start,
+  // however deep it sits in lists or quotes: its margin icons stand that much further out, in the message's margin
+  // (index.css --reply-inset).
   useLayoutEffect(() => {
     const element = ref.current;
     const message = element?.closest('[data-chat-item]');
     if (!element || !message) return;
+    const item = element.parentElement;
+    const first = item?.tagName === 'LI' ? item.querySelector(':scope > p') : null;
+    const line = first && first !== element ? first.getClientRects()[0] : undefined;
+    if (item && line) element.style.setProperty('--reply-item-indent', `${Math.max(0, line.left - item.getBoundingClientRect().left)}px`);
     const inset = Math.max(0, element.getBoundingClientRect().left - message.getBoundingClientRect().left);
     element.style.setProperty('--reply-inset', `${inset}px`);
   });

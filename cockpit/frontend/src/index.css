@@ -726,6 +726,9 @@ body {
 .chat-pane [data-streamdown="table-wrapper"], .chat-pane [data-streamdown="blockquote"] { margin-top: var(--gap-chat-block); margin-bottom: var(--gap-chat-block); }
 .chat-pane [data-streamdown="list-item"] { padding-top: 0; padding-bottom: 0; margin-top: var(--gap-chat-item); margin-bottom: var(--gap-chat-item); }
 .chat-pane p { margin-top: var(--gap-chat-block); margin-bottom: var(--gap-chat-block); }
+/* A list item's first paragraph stays beside its number (the markdown renderer's inline paragraph); each later one
+   starts on its own line with a paragraph's gap, under the item's text (--reply-item-indent, ReplyBlocks). */
+.chat-pane [data-streamdown="list-item"] > p ~ p { display: block; margin-inline-start: var(--reply-item-indent); }
 /* Prose stays at about 100 characters a line; code, tables and tools take the pane. */
 .chat-pane p, .chat-pane [data-streamdown^="heading-"], .chat-pane [data-streamdown="ordered-list"],
 .chat-pane [data-streamdown="unordered-list"], .chat-pane [data-streamdown="blockquote"] { max-width: var(--container-measure); }
