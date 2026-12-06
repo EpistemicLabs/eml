@@ -29,8 +29,6 @@ import { ownVersion } from './app-update.js'
 export const RUNTIME_MIGRATION_DIR = path.join(BACKUPS_DIR, 'agent-runtime')
 const LEDGER_FILE = path.join(COCKPIT_HOME, 'sessions.json')
 const SPACE_PLUGINS_FILE = path.join(PLUGINS_HOME, 'spaces.json')
-/** The origin of the notes made from Claude Code's memory files. */
-export const MEMORY_NOTE_ORIGIN = 'claude-memory'
 
 export interface HostMigrationDeps {
   ledger: Pick<SessionLedger, 'list' | 'setLoginId'>
@@ -115,7 +113,7 @@ function loginDirsOfBook(): Array<Record<ProviderId, string>> {
 }
 
 /** A note per memory file in its space's brain, once by title, over the brain server. */
-function brainMemory(brainUrl: string): MemoryPorts {
+function brainMemory(brainUrl: string | undefined): MemoryPorts {
   const tokenOf = async (space: string) => spacesOf(await readCockpitConfig()).find((s) => s.id === space)?.token ?? null
   const registries = () => {
     const config = (() => { try { return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) as CockpitConfig } catch { return null } })()
@@ -124,19 +122,20 @@ function brainMemory(brainUrl: string): MemoryPorts {
   return {
     projects: memoryProjects,
     folders: () => registryFolders(registries()),
-    async write(note) {
+    write: brainUrl ? async (note) => {
       const token = await tokenOf(note.space)
       if (!token) throw new Error(`space ${note.space} has no token`)
       const headers = { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' }
-      const query = new URLSearchParams({ type: 'note', title: note.title, origin: MEMORY_NOTE_ORIGIN, limit: '1' })
+      // Once by title: an engram's origin is one of core's own, so the title is what tells these notes apart.
+      const query = new URLSearchParams({ type: 'note', title: note.title, limit: '1' })
       const listed = await fetch(`${brainUrl}/list?${query}`, { headers })
       if (!listed.ok) throw new Error(`brain /list → ${listed.status}`)
       if (((await listed.json()) as { engrams?: unknown[] }).engrams?.length) return false
       const content = fs.readFileSync(note.file, 'utf8').trim() || '(empty)'
-      const made = await fetch(`${brainUrl}/engram/note`, { method: 'POST', headers, body: JSON.stringify({ scope: note.scope, title: note.title, content, origin: MEMORY_NOTE_ORIGIN }) })
-      if (made.status !== 201) throw new Error(`brain /engram/note → ${made.status}`)
+      const made = await fetch(`${brainUrl}/engram/note`, { method: 'POST', headers, body: JSON.stringify({ scope: note.scope, title: note.title, content }) })
+      if (made.status !== 201) throw new Error(`brain /engram/note → ${made.status} ${(await made.text()).slice(0, 300)}`)
       return true
-    },
+    } : null,
   }
 }
 
@@ -160,6 +159,8 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
       await configLoginRepository.update((book) => ({ ...book, added: book.added.filter((l) => l.id !== id) }))
       const dir = path.join(LOGINS_DIR, id)
       if (fs.existsSync(dir)) files.moveAside(dir, run)
+      // The logins folder the login made, when nothing else is in it.
+      if (fs.existsSync(LOGINS_DIR) && fs.readdirSync(LOGINS_DIR).length === 0) fs.rmdirSync(LOGINS_DIR)
     },
     async setRuntime(agentId, on) {
       await updateCockpitConfig((config) => config && {
@@ -198,7 +199,7 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
     runs,
     effects,
     home: () => readMigrationHome(deps.ledger),
-    memory: deps.brainUrl ? brainMemory(deps.brainUrl) : null,
+    memory: brainMemory(deps.brainUrl),
     appVersion: ownVersion(),
     now: () => new Date(),
     running: deps.running,

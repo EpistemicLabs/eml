@@ -4,6 +4,7 @@ import type { JournalLine, MigrationEffects, MigrationRun, MigrationRuns, Migrat
 import type { ProviderId } from '../domain/agent-provider.js'
 import { agentRecordFile } from '../domain/agent-runtime.js'
 import type { MemoryProject, MigrationOp, SpaceFolder } from '../domain/runtime-migration.js'
+import { agentDirTaken } from './agent-folders.js'
 import { agentRuntimeFile } from './agent-records.js'
 import { diskTranscripts } from './session-transcripts.js'
 
@@ -102,6 +103,13 @@ export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<Migra
         if (!fs.existsSync(from)) return
         const at = existingAncestor(path.dirname(to))
         if (deviceOf(from) !== deviceOf(at)) problems.push(`${from} is on another disk than ${at}; the migration renames, it never copies a folder across disks.`)
+      }
+      // An agent that gets its folders now (not a v1 record's, whose folder holds its sign-in) needs a free folder:
+      // nothing in it but the temp folder its sessions made before (agentDirTaken).
+      for (const op of ops) {
+        if ((op.op === 'runtime' || op.op === 'provision') && agentDirTaken(op.agent)) {
+          problems.push(`The folder of agent "${op.agent}" holds more than its temp folder; the migration renames into a free place only.`)
+        }
       }
       for (const op of ops) {
         if (op.op === 'rename') {

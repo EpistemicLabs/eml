@@ -344,7 +344,7 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
     })
   }
 
-  if (orphans.length > 0) notes.push(`${orphans.length === 1 ? 'One chat' : `${orphans.length} chats`} whose space is gone stay where they are, with the main agent: ${orphans.join(', ')}.`)
+  if (orphans.length > 0) notes.push(`${orphans.length === 1 ? 'One chat whose space is gone stays where it is' : `${orphans.length} chats whose space is gone stay where they are`}, with the main agent: ${orphans.join(', ')}.`)
   for (const h of held) notes.push(`Space "${h.spaceName}" runs on login "${labelOf(h.logins[1])}", its agent on "${labelOf(h.logins[0])}": split it into an agent of its own, or merge it into its agent.`)
   if (problems.length > 0) return { ...empty(), held: [] }
   return { agents, held, ops: BUCKETS.flatMap((b) => buckets.get(b)!), orphans, problems, waits, notes }

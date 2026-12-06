@@ -73,6 +73,17 @@ describe('the migration on disk', () => {
     expect(fs.existsSync(path.join(root, 'agents', 'atlas'))).toBe(false)
   })
 
+  it("the preflight takes an agent's folder that holds only its temp folder, and refuses one that holds more", async () => {
+    const { AGENTS_DIR } = await import('../src/paths.js')
+    fs.mkdirSync(path.join(AGENTS_DIR, 'atlas', 'tmp'), { recursive: true })
+    fs.mkdirSync(path.join(AGENTS_DIR, 'juno', 'tmp'), { recursive: true })
+    write(path.join(AGENTS_DIR, 'juno', 'notes.txt'))
+    const files = diskMigrationFiles()
+    expect(files.preflight([{ op: 'runtime', agent: 'atlas' }])).toEqual([])
+    expect(files.preflight([{ op: 'runtime', agent: 'juno' }])).toEqual(['The folder of agent "juno" holds more than its temp folder; the migration renames into a free place only.'])
+    expect(files.preflight([{ op: 'runtime', agent: 'nobody-yet' }])).toEqual([])
+  })
+
   it('keeps the run: the snapshot, the plan, the journal; a line torn by a crash is no line', () => {
     const home = path.join(root, 'home')
     write(path.join(home, 'config'), JSON.stringify({ token: 't', agent: 'atlas', agents: [{ id: 'atlas', token: 'a' }] }))

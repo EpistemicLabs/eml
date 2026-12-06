@@ -127,8 +127,11 @@ export interface MemoryPorts {
   /** The projects of a Claude folder with files under projects/<p>/memory/. */
   projects(claudeDir: string): MemoryProject[]
   folders(): SpaceFolder[]
-  /** Writes the note unless the space's brain has one of that title; true when it wrote it. The file stays. */
-  write(note: MemoryNote): Promise<boolean>
+  /**
+   * Writes the note unless the space's brain has one of that title; true when it wrote it. The file stays. null where
+   * no brain server runs (the CLI): the next start writes them.
+   */
+  write: ((note: MemoryNote) => Promise<boolean>) | null
 }
 
 export interface RuntimeMigrationDeps {
@@ -136,7 +139,6 @@ export interface RuntimeMigrationDeps {
   effects: MigrationEffects
   /** The home as it is now (held spaces and decisions are the service's). */
   home: () => Promise<MigrationHome>
-  /** null where no brain server runs (the CLI): the next start writes the notes. */
   memory: MemoryPorts | null
   appVersion: string
   now: () => Date
@@ -317,7 +319,8 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
   }
 
   async function importMemory(run: MigrationRun): Promise<void> {
-    if (!deps.memory || memoryOf(run)) return
+    const write = deps.memory?.write
+    if (!deps.memory || !write || memoryOf(run)) return
     const state = runState(run)
     if (state !== 'applied' && state !== 'held') return
     const home = await deps.home()
@@ -325,7 +328,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     const dirs = [...new Set(run.file.plan.agents.flatMap((a) => (a.claude.after ? [a.claude.after] : [])))]
     const projects = dirs.flatMap((dir) => deps.memory!.projects(dir))
     const { notes, unmatched } = matchMemoryFiles(projects, deps.memory.folders(), home.sessions, main)
-    for (const note of notes) await deps.memory.write(note)
+    for (const note of notes) await write(note)
     runs.append(run, { memory: { notes: notes.length, unmatched }, at: at() })
   }
 
