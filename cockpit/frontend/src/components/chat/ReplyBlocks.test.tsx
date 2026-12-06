@@ -488,3 +488,53 @@ describe('the margin of a block nested in a list item', () => {
     expect(reach?.body).toMatch(/width:\s*calc\(var\(--reply-inset\) \+ var\(--pad-chat-margin\)\)/);
   });
 });
+
+describe('a list item of two paragraphs', () => {
+  const LOOSE = ['1. Prepare the release', '', '   Everything that has to happen before the tag.', '', '2. Ship it'].join('\n');
+  const TIGHT = ['1. Prepare the release', '2. Ship it'].join('\n');
+  const block = (text: string) => screen.getByText(text).closest('[data-reply-part]')!;
+  const margin = (text: string) => block(text).querySelector(':scope > [data-reply-margin]')!;
+  /** The elements index.css makes blocks of inside a list item, past Streamdown's inline paragraphs. */
+  const ownLines = () => styled(/display:\s*block/, '[data-streamdown="list-item"]');
+
+  it('starts the second paragraph on its own line, the first stays beside the list number', () => {
+    setup({ markdown: LOOSE, questions: [] });
+    expect(block('Everything that has to happen before the tag.').tagName).toBe('P');
+    expect(ownLines()).toEqual([block('Everything that has to happen before the tag.')]);
+  });
+
+  it('leaves a tight list as it is', () => {
+    setup({ markdown: TIGHT, questions: [] });
+    expect(ownLines()).toEqual([]);
+  });
+
+  it('lines the second paragraph up with the item\'s text, past the list number', () => {
+    const rect = (left: number) => ({ left, top: 0, right: left, bottom: 0, width: 0, height: 0, x: left, y: 0, toJSON: () => ({}) }) as DOMRect;
+    const box = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return rect(this.tagName === 'LI' ? 100 : 0);
+    });
+    // The first paragraph's first line starts after the number; a line it wraps onto would start at the item's edge.
+    const lines = vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) {
+      const list = this.textContent?.startsWith('Prepare') ? [rect(115), rect(100)] : [];
+      return Object.assign(list, { item: (i: number) => list[i] ?? null }) as unknown as DOMRectList;
+    });
+    try {
+      setup({ markdown: LOOSE, questions: [] });
+      expect((block('Everything that has to happen before the tag.') as HTMLElement).style.getPropertyValue('--reply-item-indent')).toBe('15px');
+    } finally {
+      box.mockRestore();
+      lines.mockRestore();
+    }
+    const indent = cssRules().find((rule) => rule.selector.includes('[data-streamdown="list-item"]') && /display:\s*block/.test(rule.body));
+    expect(indent?.body).toMatch(/margin-inline-start:\s*var\(--reply-item-indent\)/);
+  });
+
+  it('gives each paragraph its own margin icons, shown only for the one under the pointer', () => {
+    setup({ markdown: LOOSE, questions: [] });
+    const shownMargins = () => styled(/opacity:\s*1/, '[data-reply-margin]');
+    hover(screen.getByText('Everything that has to happen before the tag.'));
+    expect(shownMargins()).toEqual([margin('Everything that has to happen before the tag.')]);
+    hover(screen.getByText('Prepare the release'));
+    expect(shownMargins()).toEqual([margin('Prepare the release')]);
+  });
+});
