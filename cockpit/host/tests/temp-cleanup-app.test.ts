@@ -400,14 +400,15 @@ describe('TempCleanup: the user\'s actions', () => {
     expect(await h.cleanup.approve(['a-1'])).toEqual({ 'a-1': 'not_found' })
   })
 
-  it('says a delete failed, and keeps the item', async () => {
+  it('says a delete failed (a retry may help), and that this system cannot delete at all, and keeps the item', async () => {
     const h = harness({ removeFails: true })
     h.store.trash.set('a-1', trashed('a-1'))
     expect(await h.cleanup.approve(['a-1'])).toEqual({ 'a-1': 'failed' })
     expect(h.store.trash.has('a-1')).toBe(true)
     const none = harness({ os: null })
     none.store.trash.set('a-1', trashed('a-1'))
-    expect(await none.cleanup.approve(['a-1'])).toEqual({ 'a-1': 'failed' })
+    expect(await none.cleanup.approve(['a-1'])).toBe('unsupported')
+    expect(none.store.trash.has('a-1')).toBe(true)
   })
 
   it('moves a folder kept for unsaved work to the trash on the user\'s word, and nothing kept for another reason', async () => {

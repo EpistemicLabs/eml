@@ -90,7 +90,13 @@ export default function TempFilesSection({ onCloseSettings }: { onCloseSettings?
       const refusal = await refusalOf(res);
       setProblem(refusal?.code === 'TARGET_EXISTS'
         ? 'Not restored: the session has a folder again. Move that one to the trash first, or keep both.'
-        : refusal?.message ?? NO_ANSWER);
+        : refusal?.code === 'CLEANUP_UNSUPPORTED'
+          ? 'Not deleted: this system cleans its temp space itself, and the cockpit deletes nothing here.'
+          : refusal?.message ?? NO_ANSWER);
+    } else {
+      const answer = await res.json().catch(() => null) as { results?: Record<string, string> } | null;
+      const failed = Object.values(answer?.results ?? {}).filter((outcome) => outcome === 'failed').length;
+      if (failed > 0) setProblem(`${failed} ${failed === 1 ? 'folder' : 'folders'} could not be deleted and ${failed === 1 ? 'stays' : 'stay'} in the trash. Try again later.`);
     }
     await read();
     setBusy(false);

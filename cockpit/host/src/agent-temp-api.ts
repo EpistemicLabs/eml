@@ -14,7 +14,9 @@ import { validSegment } from './infrastructure/temp-folder-store.js'
  *   POST  /api/agent-temp/trash/<id>/restore        → { outcome: 'restored' }; 404 NOT_FOUND; 409 TARGET_EXISTS when
  *                           the session has a folder again
  *   POST  /api/agent-temp/trash/<id>/keep { kept }  → { item }; 404 NOT_FOUND
- *   POST  /api/agent-temp/purge { ids }             → { results: { <id>: 'deleted' | 'not_found' | 'failed' } }
+ *   POST  /api/agent-temp/purge { ids }             → { results: { <id>: 'deleted' | 'not_found' | 'failed' } }: exactly
+ *                           those items; not_found: gone already; failed: it stays, a retry may help. 409
+ *                           CLEANUP_UNSUPPORTED when this system deletes nothing (the OS cleans its temp space): no retry helps
  *   POST  /api/agent-temp/sessions/<id>/trash       → { item }: a folder kept for unsaved work, moved to the trash on
  *                           the user's word; 409 NOT_UNSAVED with the reason it is kept otherwise; 404 NOT_FOUND
  *
@@ -110,7 +112,9 @@ export async function handleAgentTempApi(
       invalid(json, res, `ids must be a list of at most ${PURGE_MAX} trash item ids`)
       return true
     }
-    json(res, 200, { results: await deps.cleanup.approve(ids) })
+    const results = await deps.cleanup.approve(ids)
+    if (results === 'unsupported') json(res, 409, { error: { code: 'CLEANUP_UNSUPPORTED', message: 'this system cleans its temp space itself: the cockpit deletes nothing here' } })
+    else json(res, 200, { results })
     return true
   }
 

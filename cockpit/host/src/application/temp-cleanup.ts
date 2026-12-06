@@ -106,6 +106,7 @@ export interface TempReport {
   cleanup: { moves: boolean; why: 'os_unsupported' | 'disabled' | null }
 }
 
+/** deleted · not_found: no such item (deleted already) · failed: it stays; a retry may help. */
 export type ApproveOutcome = 'deleted' | 'not_found' | 'failed'
 export type MoveAnyway = { moved: TrashItem } | { refused: KeepReason | TrashReason | 'not_found' }
 
@@ -115,7 +116,8 @@ export interface TempCleanup {
   report(): Promise<TempReport>
   restore(id: string): Promise<'restored' | 'not_found' | 'target_exists'>
   setKept(id: string, kept: boolean): Promise<TrashItem | null>
-  approve(ids: readonly string[]): Promise<Record<string, ApproveOutcome>>
+  /** Delete exactly these items; 'unsupported': this system deletes nothing (no Platform.tempCleanup), none was touched. */
+  approve(ids: readonly string[]): Promise<Record<string, ApproveOutcome> | 'unsupported'>
   moveAnyway(sessionId: string): Promise<MoveAnyway>
   /**
    * At a session's start (application/session-temp.ts): when its folder is not there, put back the newest one of it
@@ -410,6 +412,7 @@ export function createTempCleanup(deps: TempCleanupDeps): TempCleanup {
     setKept: (id, keep) => deps.store.setKept(id, keep),
 
     async approve(ids) {
+      if (!deps.os) return 'unsupported'
       const outcomes: Record<string, ApproveOutcome> = {}
       for (const id of new Set(ids)) {
         const item = await deps.store.item(id)

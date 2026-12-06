@@ -30,7 +30,10 @@ const cleanup: TempCleanup = {
   report: async () => REPORT,
   restore: async (id) => { calls.push(['restore', id]); return id === 'abc-1' ? 'restored' : id === 'abc-2' ? 'target_exists' : 'not_found' },
   setKept: async (id, kept) => { calls.push(['keep', id, kept]); return id === 'abc-1' ? { ...ITEM, kept } : null },
-  approve: async (ids) => { calls.push(['approve', ids]); return Object.fromEntries(ids.map((id) => [id, id === 'abc-1' ? 'deleted' : 'not_found'])) },
+  approve: async (ids) => {
+    calls.push(['approve', ids])
+    return ids.includes('mac-1') ? 'unsupported' : Object.fromEntries(ids.map((id) => [id, id === 'abc-1' ? 'deleted' : id === 'abc-3' ? 'failed' : 'not_found']))
+  },
   moveAnyway: async (sessionId) => { calls.push(['move', sessionId]); return sessionId === 's1' ? { moved: ITEM } : sessionId === 's3' ? { refused: 'in_use' } : { refused: 'not_found' } },
 }
 
@@ -117,7 +120,10 @@ describe('agent temp API', () => {
   })
 
   it('deletes exactly the items named, each with its outcome', async () => {
-    expect(await (await post('/api/agent-temp/purge', { ids: ['abc-1', 'abc-9'] })).json()).toEqual({ results: { 'abc-1': 'deleted', 'abc-9': 'not_found' } })
+    expect(await (await post('/api/agent-temp/purge', { ids: ['abc-1', 'abc-9', 'abc-3'] })).json()).toEqual({ results: { 'abc-1': 'deleted', 'abc-9': 'not_found', 'abc-3': 'failed' } })
+    const unsupported = await post('/api/agent-temp/purge', { ids: ['mac-1'] })
+    expect(unsupported.status).toBe(409)
+    expect(await unsupported.json()).toEqual({ error: { code: 'CLEANUP_UNSUPPORTED', message: 'this system cleans its temp space itself: the cockpit deletes nothing here' } })
     for (const body of [{ ids: 'abc-1' }, { ids: [1] }, {}, { ids: ['../x'] }]) expect((await post('/api/agent-temp/purge', body)).status).toBe(400)
   })
 

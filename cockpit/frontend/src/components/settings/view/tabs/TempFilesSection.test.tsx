@@ -112,6 +112,20 @@ describe('Settings › Preferences › Temporary files', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Not restored: the session has a folder again. Move that one to the trash first, or keep both.');
   });
 
+  it('says when a folder could not be deleted, and when this system deletes nothing', async () => {
+    serve((call) => (call.url.endsWith('/purge') ? { results: { 'a-1': 'deleted', 'b-1': 'failed' } } : busy()));
+    render(<TempFilesSection />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete 2 folders' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('1 folder could not be deleted and stays in the trash. Try again later.');
+    cleanup();
+    serve((call) => (call.url.endsWith('/purge')
+      ? new Response(JSON.stringify({ error: { code: 'CLEANUP_UNSUPPORTED', message: 'x' } }), { status: 409 })
+      : busy()));
+    render(<TempFilesSection />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete 2 folders' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Not deleted: this system cleans its temp space itself, and the cockpit deletes nothing here.');
+  });
+
   it('shows no waiting block when deletes need no OK', async () => {
     serve(() => ({ ...busy(), settings: { ...SETTINGS, confirmDeletes: false } }));
     render(<TempFilesSection />);
