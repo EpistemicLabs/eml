@@ -1,5 +1,5 @@
-import { defineConfig } from 'vitest/config'
+import { defineConfig, mergeConfig } from 'vitest/config'
+import shared from '../../vitest.config.ts'
 
 // The tests run their relays on loopback (fake-relay.ts), which the server accepts only as a local relay.
-// One temp root per run that goes with it (scripts/vitest-temp-root.ts).
-export default defineConfig({ test: { env: { EML_LOCAL_RELAY: '1' }, globalSetup: ['../../scripts/vitest-temp-root.ts'] } })
+export default mergeConfig(shared, defineConfig({ test: { env: { EML_LOCAL_RELAY: '1' } } }))
