@@ -9,16 +9,15 @@
 // (rule over 200, profile over 400 characters) loads by title only — the boot
 // counts it as legacy (core boot.ts); this tab says so.
 import { useEffect, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
 
 import type { Engram, ListResponse } from '@/lib/types';
 import { cn } from '@/lib/utils';
-import { FOCUS } from '@/shared/view/ui';
+import { AgentTile, FOCUS } from '@/shared/view/ui';
 import { useActiveSpace } from '@/stores/useSpaceStore';
 import { useAgents, type AgentInfo } from '../../hooks/useAgents';
-import SettingsCard from '../SettingsCard';
-import SettingsHeading from '../SettingsHeading';
-import SettingsPicker from '../SettingsPicker';
-import type { SettingsMainTabMeta } from '../../constants/constants';
+import SettingsCard, { SettingsLoading } from '../SettingsCard';
+import SettingsTabs from '../SettingsTabs';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
 
@@ -69,7 +68,7 @@ function useAgentEngrams(agentId: string | null, handle: string | null): { data:
   return { data, failed };
 }
 
-export default function AgentTab({ tab: meta }: { tab: SettingsMainTabMeta }) {
+export default function AgentTab() {
   const space = useActiveSpace();
   const { agents, handle, loaded, failed: agentsFailed } = useAgents();
   const [pickedId, setPickedId] = useState<string | null>(null);
@@ -77,112 +76,117 @@ export default function AgentTab({ tab: meta }: { tab: SettingsMainTabMeta }) {
   const shownId = pickedId ?? space?.agent;
   const agent: AgentInfo | null = (shownId ? agents.find((a) => a.id === shownId) : undefined) ?? agents[0] ?? null;
   const { data, failed } = useAgentEngrams(agent?.id ?? null, handle);
-  const fallback = agentsFailed || failed ? 'unavailable' : '…';
   const name = agent?.name ?? 'your agent';
+  const problem = agentsFailed || failed
+    ? <p role="alert" className="py-2.5 text-ui leading-4.5 text-stopped-ink">The cockpit could not read {agent ? `${name}'s brain` : 'the agents'}. Check that the cockpit is running, then reopen Settings.</p>
+    : null;
 
   if (loaded && !agent) {
     return (
-      <div className="space-y-4">
-        <SettingsHeading tab={meta} />
-        <div className="text-body text-muted-foreground">
-          This cockpit has no agent yet. The space's banner says what the agent upgrade waits for.
-        </div>
-      </div>
+      <p className="text-ui leading-4.5 text-(--color-v2-faint)">
+        This cockpit has no agent yet. The space's banner says what the agent upgrade waits for.
+      </p>
     );
   }
 
+  /** A group's rows while they load, or why they could not. */
+  const pending = (rows: number) => problem ? <SettingsCard>{problem}</SettingsCard> : <SettingsLoading rows={rows} label={`Reading ${name}'s brain…`} />;
+
   return (
-    <div className="space-y-8">
-      {agents.length === 0 && <div className="text-body text-muted-foreground">{fallback}</div>}
-      <div className="space-y-4">
-        <SettingsHeading tab={meta} description="Each agent has its own brain with its persona, rules and learnings. To change any of this, ask your agent in a session." />
-        <div>
-          <SettingsPicker
-            items={agents.map((a) => ({ id: a.id, label: a.name }))}
-            value={agent?.id}
-            onChange={setPickedId}
-            ariaLabel="Agents"
-          />
-          {agent && (
-          <div className="space-y-8 rounded-xl rounded-tl-none border border-border bg-card p-4">
-            <SettingsSection title="Details">
-              <SettingsCard divided>
-                <SettingsRow label="Writes as" description="The agent stamped on every engram its sessions write">
-                  <span className="block font-code text-ui text-foreground">{agent.id}</span>
-                </SettingsRow>
-                <div className="px-4 py-4">
-                  <div className="text-body font-medium text-foreground">Works in the following spaces</div>
-                  {agent.spaces.length === 0 && <div className="mt-1 text-body text-muted-foreground">No space yet.</div>}
-                  <ul className="mt-1 space-y-0.5">
-                    {agent.spaces.map((s) => <li key={s.id} className="text-body text-muted-foreground">{s.name}</li>)}
+    <>
+      {agents.length === 0 ? (
+        problem ?? <SettingsLoading rows={2} label="Reading the agents…" />
+      ) : (
+        <SettingsTabs
+          items={agents.map((a) => ({ id: a.id, label: <><AgentTile name={a.name} />{a.name}</> }))}
+          value={agent?.id}
+          onChange={setPickedId}
+          ariaLabel="Agents"
+        />
+      )}
+      {agent && (
+        <>
+          <SettingsSection title="Details">
+            <SettingsCard divided>
+              <SettingsRow label="Writes as" description="The agent stamped on every engram its sessions write" inline>
+                <span className="block font-code text-ui text-foreground">{agent.id}</span>
+              </SettingsRow>
+              <SettingsRow label="Works in" description={agent.spaces.length === 0 ? 'No space yet.' : undefined} inline>
+                {agent.spaces.length > 0 && (
+                  <ul aria-label="Works in the following spaces" className="flex flex-wrap justify-end gap-x-1 text-body text-muted-foreground max-md:justify-start">
+                    {agent.spaces.map((s, i) => <li key={s.id}>{s.name}{i < agent.spaces.length - 1 && <span aria-hidden> ·</span>}</li>)}
                   </ul>
-                </div>
-              </SettingsCard>
-            </SettingsSection>
-
-            <SettingsSection title="Persona" description={`Who ${name} is. Loaded at the start of every session in the spaces it works in.`}>
-              <SettingsCard>
-                <div className="px-4 py-4 text-body leading-relaxed whitespace-pre-wrap text-foreground">
-                  {data ? data.persona?.content ?? 'No persona yet.' : <span className="text-muted-foreground">{fallback}</span>}
-                </div>
-                {data?.persona && data.persona.content.length > PROFILE_MAX_CHARS && (
-                  <div className="px-4 pb-4 text-ui text-muted-foreground">{legacyNote('profile', PROFILE_MAX_CHARS)}</div>
                 )}
-              </SettingsCard>
-            </SettingsSection>
+              </SettingsRow>
+            </SettingsCard>
+          </SettingsSection>
 
-            <SettingsSection
-              title="Always-on rules"
-              description={`How ${name} works with you. Loaded in every session.`}
-            >
-              <SettingsCard divided>
-                {!data && <div className="px-4 py-4 text-body text-muted-foreground">{fallback}</div>}
-                {data && data.rules.length === 0 && <div className="px-4 py-4 text-body text-muted-foreground">No always-on rules.</div>}
-                {data?.rules.map((rule) => <RuleRow key={rule.id} rule={rule} agentId={agent.id} />)}
-              </SettingsCard>
-            </SettingsSection>
-
-            <SettingsSection
-              title="Situational rules"
-              description={`Listed by title in every session; ${name} reads one in full when its trigger applies.`}
-            >
+          <SettingsSection title="Persona" description={`Who ${name} is. Loaded at the start of every session in the spaces it works in.`}>
+            {!data ? pending(3) : (
               <SettingsCard>
-                {!data && <div className="px-4 py-4 text-body text-muted-foreground">{fallback}</div>}
-                {data && data.situational.length === 0 && <div className="px-4 py-4 text-body text-muted-foreground">No situational rules.</div>}
-                {data && data.situational.length > 0 && (
+                <div className="py-2.5 text-body leading-relaxed whitespace-pre-wrap text-foreground">
+                  {data.persona?.content ?? <span className="text-ui text-(--color-v2-faint)">No persona yet.</span>}
+                  {data.persona && data.persona.content.length > PROFILE_MAX_CHARS && (
+                    <div className="mt-2 text-ui leading-4.5 whitespace-normal text-(--color-v2-faint)">{legacyNote('profile', PROFILE_MAX_CHARS)}</div>
+                  )}
+                </div>
+              </SettingsCard>
+            )}
+          </SettingsSection>
+
+          <SettingsSection
+            title={<>Always-on rules{data && data.rules.length > 0 && <span className="font-normal tabular-nums">{data.rules.length}</span>}</>}
+            description={`How ${name} works with you. Loaded in every session. Open one to read it.`}
+          >
+            {!data ? pending(4) : (
+              <SettingsCard divided>
+                {data.rules.length === 0 && <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">No always-on rules.</div>}
+                {data.rules.map((rule) => <RuleRow key={rule.id} rule={rule} agentId={agent.id} />)}
+              </SettingsCard>
+            )}
+          </SettingsSection>
+
+          <SettingsSection
+            title="Situational rules"
+            description={`Listed by title in every session; ${name} reads one in full when its trigger applies.`}
+          >
+            {!data ? pending(1) : (
+              <SettingsCard>
+                {data.situational.length === 0 && <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">No situational rules.</div>}
+                {data.situational.length > 0 && (
                   <details className="group/all">
-                    <summary className={cn('flex min-h-(--target-comfortable) cursor-pointer list-none items-center px-4 text-body font-medium text-foreground', FOCUS)}>
-                      <span className="mr-2 inline-block text-muted-foreground transition-transform duration-(--duration-fast) group-open/all:rotate-90">›</span>
+                    <summary className={cn('flex min-h-(--target-comfortable) cursor-pointer list-none items-center py-1 text-body font-medium text-foreground max-md:min-h-(--target-touch)', FOCUS)}>
+                      <ChevronRight aria-hidden className="mr-1.5 size-3.5 flex-shrink-0 text-(--color-v2-faint) transition-transform duration-(--duration-fast) group-open/all:rotate-90" />
                       {data.situational.length} situational {data.situational.length === 1 ? 'rule' : 'rules'}
                     </summary>
-                    <div className="divide-y divide-border border-t border-border">
+                    <div className="border-t border-border *:border-b *:border-border *:last:border-b-0">
                       {data.situational.map((rule) => <RuleRow key={rule.id} rule={rule} agentId={agent.id} />)}
                     </div>
                   </details>
                 )}
               </SettingsCard>
-            </SettingsSection>
+            )}
+          </SettingsSection>
 
-            <SettingsSection title="People" description={`What ${name} knows about the people it works with.`}>
+          <SettingsSection title="People" description={`What ${name} knows about the people it works with.`}>
+            {!data ? pending(2) : (
               <SettingsCard divided>
-                {!data && <div className="px-4 py-4 text-body text-muted-foreground">{fallback}</div>}
-                {data && data.people.length === 0 && <div className="px-4 py-4 text-body text-muted-foreground">Nothing yet — it learns from your sessions.</div>}
-                {data?.people.map((profile) => (
-                  <div key={profile.id} className="px-4 py-3">
-                    <div className="font-code text-ui text-muted-foreground">{profile.scope.slice('user.'.length)}</div>
+                {data.people.length === 0 && <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">Nothing yet — it learns from your sessions.</div>}
+                {data.people.map((profile) => (
+                  <div key={profile.id} className="py-2.5">
+                    <div className="font-code text-ui text-(--color-v2-faint)">{profile.scope.slice('user.'.length)}</div>
                     <div className="mt-1 text-body leading-relaxed whitespace-pre-wrap text-foreground">{profile.content}</div>
                     {profile.content.length > PROFILE_MAX_CHARS && (
-                      <div className="mt-2 text-ui text-muted-foreground">{legacyNote('profile', PROFILE_MAX_CHARS)}</div>
+                      <div className="mt-1 text-ui leading-4.5 text-(--color-v2-faint)">{legacyNote('profile', PROFILE_MAX_CHARS)}</div>
                     )}
                   </div>
                 ))}
               </SettingsCard>
-            </SettingsSection>
-          </div>
-          )}
-        </div>
-      </div>
-    </div>
+            )}
+          </SettingsSection>
+        </>
+      )}
+    </>
   );
 }
 
@@ -190,15 +194,17 @@ export default function AgentTab({ tab: meta }: { tab: SettingsMainTabMeta }) {
 function RuleRow({ rule, agentId }: { rule: Engram; agentId: string }) {
   const trigger = typeof rule.properties?.trigger === 'string' ? rule.properties.trigger : null;
   return (
-    <details className="group px-4 py-3">
-      <summary className={cn('min-h-(--target-min) cursor-pointer list-none text-body font-medium text-foreground', FOCUS)}>
-        <span className="mr-2 inline-block text-muted-foreground transition-transform duration-(--duration-fast) group-open:rotate-90">›</span>
-        {ruleLabel(rule, agentId)}
-        {trigger && <div className="mt-0.5 pl-4 text-ui font-normal text-muted-foreground">When: {trigger}</div>}
+    <details className="group py-1.5">
+      <summary className={cn('flex min-h-(--target-comfortable) cursor-pointer list-none flex-col justify-center text-body font-medium text-foreground max-md:min-h-(--target-touch)', FOCUS)}>
+        <span className="flex items-center">
+          <ChevronRight aria-hidden className="mr-1.5 size-3.5 flex-shrink-0 text-(--color-v2-faint) transition-transform duration-(--duration-fast) group-open:rotate-90" />
+          {ruleLabel(rule, agentId)}
+        </span>
+        {trigger && <span className="pl-5 text-ui leading-4.5 font-normal text-(--color-v2-faint)">When: {trigger}</span>}
       </summary>
-      <div className="mt-2 text-body leading-relaxed whitespace-pre-wrap text-muted-foreground">{rule.content}</div>
+      <div className="mt-1 pl-5 text-ui leading-4.5 whitespace-pre-wrap text-muted-foreground">{rule.content}</div>
       {rule.content.length > RULE_MAX_CHARS && (
-        <div className="mt-2 text-ui text-muted-foreground">{legacyNote('rule', RULE_MAX_CHARS)}</div>
+        <div className="mt-1 pl-5 text-ui leading-4.5 text-(--color-v2-faint)">{legacyNote('rule', RULE_MAX_CHARS)}</div>
       )}
     </details>
   );

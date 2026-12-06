@@ -1,6 +1,5 @@
 // Settings › Plugins › one plugin: its parts and the user's
 // sign-ins side by side, the spaces it is on in, and what its tier lets it do.
-import { ChevronLeft } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
 import {
@@ -13,14 +12,18 @@ import {
   type ConnectionView,
   type PluginView,
 } from '@/lib/plugins-admin';
+import { spaceTone } from '@/lib/space-color';
 import { cn } from '@/lib/utils';
-import { Button, HUE, Input, LABEL, Switch } from '@/shared/view/ui';
+import { Button, HUE, Input, Switch } from '@/shared/view/ui';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
 
 import SettingsPanel, { SettingsPanelLine } from '../SettingsPanel';
+import SettingsSection from '../SettingsSection';
+import SettingsSign from '../SettingsSign';
+import { useSettingsSubPage } from '../SettingsSubPage';
 import { GoogleSignIn, GoogleSignInAgain } from './GoogleSignIn';
 import { McpOAuthSignIn, McpOAuthSignInAgain, PasteAddress, useRefreshOnReturn } from './McpOAuthSignIn';
-import { PART_LABEL, PluginIcon, SlugField, TierChip, needsSignIn, signInNote, signsInWithOAuth, trustNote } from './PluginShared';
+import { PART_LABEL, PluginIcon, SlugField, TIER_LABEL, needsSignIn, signInNote, signsInWithOAuth, trustNote } from './PluginShared';
 import { SignInPicker } from './PluginSpaceCell';
 
 /** The values a gmail sign-in holds for the channel bridge (plugins/gmail/channel). */
@@ -56,29 +59,29 @@ export default function PluginDetail({ plugin, spaces, connections, onBack }: {
   const google = plugin.auth?.kind === 'google-oauth';
   const oauth = signsInWithOAuth(plugin);
   useRefreshOnReturn();
-  const cell = 'px-3 py-2 align-middle';
+  // Its own page: "‹ EML Plugins" and its name with its icon head it; the tier and what it is under the name.
+  useSettingsSubPage({
+    key: plugin.id,
+    title: plugin.name,
+    lead: <PluginIcon plugin={plugin} small />,
+    blurb: [TIER_LABEL[plugin.tier], plugin.description].filter(Boolean).join(' · '),
+    back: 'EML Plugins',
+    onBack,
+  });
+  const cell = 'border-b border-border py-2 pr-2.5 text-left align-middle';
+  const head = 'border-b border-border py-2 pr-2.5 text-left text-ui font-semibold text-(--color-v2-faint)';
 
   return (
-    <div className="space-y-4">
-      <Button variant="outline" size="sm" aria-label="Back to the plugins" onClick={onBack}><ChevronLeft aria-hidden="true" /> Plugins</Button>
-      <div className="flex flex-wrap items-center gap-3">
-        <PluginIcon plugin={plugin} large />
-        <div className="min-w-0">
-          <h3 className="text-title font-semibold text-foreground">{plugin.name}</h3>
-          {plugin.description && <p className="text-body text-muted-foreground">{plugin.description}</p>}
-          <div className="mt-1.5 flex gap-1"><TierChip tier={plugin.tier} /></div>
-        </div>
-      </div>
+    <>
       {plugin.tier === 'custom' && (
-        <p className={cn('rounded-lg border px-3 py-2 text-body text-foreground', HUE.warn.edge, HUE.warn.tint)}>
-          <b className={HUE.warn.ink}>Runs with your user rights.</b> A custom MCP server can do what your user account can do on this machine. Only add servers you trust.
+        <p className="rounded-lg bg-(--color-v2-band) px-3 py-2.5 text-body text-foreground">
+          <b className={cn('font-semibold', HUE.warn.ink)}>Runs with your user rights.</b> A custom MCP server can do what your user account can do on this machine. Only add servers you trust.
         </p>
       )}
 
-      <div className="grid grid-cols-(--grid-plugin-panels) items-start gap-3">
         <SettingsPanel title="Parts">
           {plugin.parts.map((part) => (
-            <SettingsPanelLine key={part} label={PART_LABEL[part]} note={part === 'mcp' && plugin.mcp ? `${partNote(plugin, part)} · ${plugin.mcp.target}` : partNote(plugin, part)}>
+            <SettingsPanelLine key={part} inline label={PART_LABEL[part]} note={part === 'mcp' && plugin.mcp ? `${partNote(plugin, part)} · ${plugin.mcp.target}` : partNote(plugin, part)}>
               <Switch
                 checked={!plugin.partsOff.includes(part)}
                 disabled={setPart.isPending || plugin.parts.length === 1}
@@ -87,19 +90,21 @@ export default function PluginDetail({ plugin, spaces, connections, onBack }: {
               />
             </SettingsPanelLine>
           ))}
-          {setPart.isError && <p className="text-ui text-stopped-ink">{setPart.error.message}</p>}
+          {setPart.isError && <p role="alert" className="py-2.5 text-ui text-stopped-ink">{setPart.error.message}</p>}
         </SettingsPanel>
 
         <SettingsPanel title="Sign-ins">
-          {!needsSignIn(plugin) && !oauth && <p className="text-body text-muted-foreground">This plugin needs no sign-in.</p>}
-          {oauth && !plugin.auth && <p className="text-body text-muted-foreground">Until you sign in here, each Claude config signs in to this server itself.</p>}
-          {needsSignIn(plugin) && own.length === 0 && <p className={cn('text-body', HUE.warn.ink)}>No sign-in yet: add one to use it in a space.</p>}
+          {!needsSignIn(plugin) && !oauth && <p className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">This plugin needs no sign-in.</p>}
+          {oauth && !plugin.auth && <p className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">Until you sign in here, each Claude config signs in to this server itself.</p>}
+          {needsSignIn(plugin) && own.length === 0 && <p className={cn('py-2.5 text-ui leading-4.5', HUE.warn.ink)}>No sign-in yet: add one to use it in a space.</p>}
           {own.map((connection) => {
             const note = signInNote(plugin, connection, spaceName);
             return (
-            <div key={connection.id} className="border-t border-border first-of-type:border-t-0">
+            <div key={connection.id}>
               <SettingsPanelLine
-                label={connection.label}
+                label={connection.signInNeeded || connection.health === 'refused'
+                  ? <span className="flex items-center gap-2"><SettingsSign tone="stopped" label="Sign in again">!</SettingsSign>{connection.label}</span>
+                  : connection.label}
                 note={note.text}
                 noteClassName={note.tone === 'act' ? (connection.signInNeeded || connection.health === 'refused' ? 'text-stopped-ink' : HUE.warn.ink) : undefined}
               >
@@ -117,32 +122,38 @@ export default function PluginDetail({ plugin, spaces, connections, onBack }: {
                 </SettingsPanelLine>
               )}
               {google && againFor === connection.id && <GoogleSignInAgain plugin={plugin} connection={connection} onClose={() => setAgainFor(null)} />}
-              {oauth && againFor === connection.id && <div className="pb-2"><PasteAddress onDone={() => setAgainFor(null)} /></div>}
+              {oauth && againFor === connection.id && <div className="pb-2.5"><PasteAddress onDone={() => setAgainFor(null)} /></div>}
             </div>
             );
           })}
-          {rotateKey.isError && <p className="text-ui text-stopped-ink">{rotateKey.error.message}</p>}
-          {google && <GoogleSignIn plugin={plugin} another={own.length > 0} />}
-          {oauth && <McpOAuthSignIn plugin={plugin} another={own.length > 0} />}
-          {needsSignIn(plugin) && !google && !oauth && <AddSignIn plugin={plugin} another={own.length > 0} />}
-          {google && <AddSignIn plugin={plugin} another={own.length > 0} manual />}
+          {rotateKey.isError && <p role="alert" className="py-2.5 text-ui text-stopped-ink">{rotateKey.error.message}</p>}
+          {(google || oauth || needsSignIn(plugin)) && (
+            <div className="flex flex-col items-start gap-3 py-2.5">
+              {google && <GoogleSignIn plugin={plugin} another={own.length > 0} />}
+              {oauth && <McpOAuthSignIn plugin={plugin} another={own.length > 0} />}
+              {needsSignIn(plugin) && !google && !oauth && <AddSignIn plugin={plugin} another={own.length > 0} />}
+              {google && <AddSignIn plugin={plugin} another={own.length > 0} manual />}
+            </div>
+          )}
         </SettingsPanel>
-      </div>
 
-      <SettingsPanel title="Spaces">
+      <SettingsSection title="Spaces" description="A space uses the sign-ins picked for it.">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-max text-body">
-            <thead className="bg-muted">
-              <tr className={cn('text-left', LABEL)}><th className={cell}>Space</th><th className={cell}>On</th><th className={cell}>Sign-in</th></tr>
+          <table className="w-full border-collapse text-body">
+            <thead>
+              <tr><th className={head}>Space</th><th className={head}>On</th><th className={head}>Sign-in</th></tr>
             </thead>
-            <tbody className="divide-y divide-border">
+            <tbody>
               {spaces.map((space) => {
                 const on = space.id in plugin.spaces;
                 return (
                   <tr key={space.id}>
                     <td className={cell}>
-                      {space.name}
-                      <span className="text-ui text-muted-foreground"> · {space.agentName ?? space.agent ?? 'no agent'}{space.shared ? ' · shared' : ''}</span>
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <span aria-hidden className="size-2 flex-shrink-0 rounded-full" style={{ backgroundColor: spaceTone(space) }} />
+                        {space.name}
+                      </span>
+                      <span className="block text-ui text-(--color-v2-faint)">{space.agentName ?? space.agent ?? 'no agent'}{space.shared ? ' · shared' : ''}</span>
                     </td>
                     <td className={cell}>
                       <Switch checked={on} disabled={setPlugin.isPending} onChange={(enabled) => setPlugin.mutate({ id: plugin.id, space: space.id, enabled })} ariaLabel={`${plugin.name} in ${space.name}`} />
@@ -154,16 +165,16 @@ export default function PluginDetail({ plugin, spaces, connections, onBack }: {
             </tbody>
           </table>
         </div>
-        {setPlugin.isError && <p className="text-ui text-stopped-ink">{setPlugin.error.message}</p>}
+        {setPlugin.isError && <p role="alert" className="py-2.5 text-ui text-stopped-ink">{setPlugin.error.message}</p>}
         {plugin.channel && (
-          <p className="text-ui text-muted-foreground">
+          <p className="pt-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
             Incoming messages are routed across all {onIn} space{onIn === 1 ? '' : 's'} where this plugin is on: thread owner first, then exact address, then verified domain. Unmatched or ambiguous ones show in the inbox of each of those spaces.
           </p>
         )}
-      </SettingsPanel>
+      </SettingsSection>
 
       <SettingsPanel title="Trust and permissions">
-        <p className="text-body text-muted-foreground">{trustNote(plugin.tier)}</p>
+        <p className="py-2.5 text-ui leading-4.5 text-muted-foreground">{trustNote(plugin.tier)}</p>
         {plugin.tier === 'custom' && (
           <SettingsPanelLine label="Remove plugin" note="Its sign-ins and secrets are deleted from this cockpit.">
             {confirmRemove ? (
@@ -176,9 +187,9 @@ export default function PluginDetail({ plugin, spaces, connections, onBack }: {
             )}
           </SettingsPanelLine>
         )}
-        {removeCustom.isError && <p className="text-ui text-stopped-ink">{removeCustom.error.message}</p>}
+        {removeCustom.isError && <p role="alert" className="py-2.5 text-ui text-stopped-ink">{removeCustom.error.message}</p>}
       </SettingsPanel>
-    </div>
+    </>
   );
 }
 
@@ -193,10 +204,10 @@ function AddSignIn({ plugin, another, manual = false }: { plugin: PluginView; an
   const [openForm, setOpenForm] = useState(false);
   if (!openForm) {
     if (manual) {
-      return <button type="button" className="self-start text-ui text-muted-foreground underline underline-offset-2 hover:text-foreground" onClick={() => setOpenForm(true)}>or use the files of an existing sign-in</button>;
+      return <button type="button" className="min-h-(--target-min) text-ui text-muted-foreground underline underline-offset-2 hover:text-foreground" onClick={() => setOpenForm(true)}>or use the files of an existing sign-in</button>;
     }
     return (
-      <Button variant="outline" size="sm" className="self-start" onClick={() => setOpenForm(true)}>
+      <Button variant="outline" size="sm" onClick={() => setOpenForm(true)}>
         {another ? 'Add another sign-in' : 'Add a sign-in'}
       </Button>
     );
@@ -204,7 +215,7 @@ function AddSignIn({ plugin, another, manual = false }: { plugin: PluginView; an
   const complete = label.trim() !== '' && names.every((name) => (values[name] ?? '') !== '');
   return (
     <form
-      className="space-y-3 border-t border-border pt-3"
+      className="w-full space-y-3"
       onSubmit={(event) => {
         event.preventDefault();
         add.mutate({ plugin: plugin.id, label: label.trim(), values, slug: slug || undefined }, { onSuccess: () => { setOpenForm(false); setLabel(''); setSlug(''); setValues({}); } });

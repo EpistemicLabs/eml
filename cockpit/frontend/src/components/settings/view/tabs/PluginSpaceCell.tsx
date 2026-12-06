@@ -60,7 +60,7 @@ export default function SpaceCell({ plugin, space, connections }: { plugin: Plug
   const setPlugin = useSetPlugin();
   const on = space.id in plugin.spaces;
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-col items-start gap-1.5 max-md:items-end">
       <Switch
         checked={on}
         disabled={setPlugin.isPending}

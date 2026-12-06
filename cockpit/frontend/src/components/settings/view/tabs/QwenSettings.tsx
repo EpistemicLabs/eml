@@ -70,7 +70,8 @@ function EndpointRows({ qwen, login }: { qwen: AgentProviderInfo; login?: string
 
   return (
     <form
-      className="contents"
+      // Its rows are the card's rows: each keeps its hairline.
+      className="contents *:border-b *:border-border"
       onSubmit={(event) => {
         event.preventDefault();
         if (changed && complete) save();
@@ -83,7 +84,7 @@ function EndpointRows({ qwen, login }: { qwen: AgentProviderInfo; login?: string
           placeholder="https://…"
           value={baseUrl}
           onChange={(event) => setBaseUrl(event.target.value)}
-          className="w-72 font-code text-ui"
+          className="w-72 font-code text-ui max-md:w-full"
         />
       </SettingsRow>
       <SettingsRow label="Model" description="The model id as the endpoint names it, e.g. qwen/qwen3.8-27b.">
@@ -92,7 +93,7 @@ function EndpointRows({ qwen, login }: { qwen: AgentProviderInfo; login?: string
           placeholder="model id"
           value={model}
           onChange={(event) => setModel(event.target.value)}
-          className="w-72 font-code text-ui"
+          className="w-72 font-code text-ui max-md:w-full"
         />
       </SettingsRow>
       <SettingsRow
@@ -111,7 +112,7 @@ function EndpointRows({ qwen, login }: { qwen: AgentProviderInfo; login?: string
             placeholder={keySet ? '••••••••' : 'key'}
             value={apiKey}
             onChange={(event) => setApiKey(event.target.value)}
-            className="w-52 font-code text-ui"
+            className="w-52 font-code text-ui max-md:w-auto max-md:flex-1"
           />
           {keySet && (
             <Button type="button" size="sm" variant="outline" disabled={setSettings.isPending} onClick={() => setSettings.mutate({ apiKey: '' })}>
@@ -120,8 +121,8 @@ function EndpointRows({ qwen, login }: { qwen: AgentProviderInfo; login?: string
           )}
         </div>
       </SettingsRow>
-      <div className="flex items-center justify-between gap-4 px-4 py-3">
-        <p className="text-body text-muted-foreground">
+      <div className="flex items-center justify-between gap-4 py-2.5">
+        <p className="text-ui leading-4.5 text-(--color-v2-faint)">
           {complete
             ? 'The key reaches each Qwen Code session in its environment, so commands the model runs there can read it. Use a key with a spending limit.'
             : 'Base URL and model are both needed before saving.'}
@@ -130,7 +131,7 @@ function EndpointRows({ qwen, login }: { qwen: AgentProviderInfo; login?: string
           Save
         </Button>
       </div>
-      {setSettings.isError && <p className="px-4 pb-4 text-body text-stopped-ink">{setSettings.error.message}</p>}
+      {setSettings.isError && <p className="py-2.5 text-ui leading-4.5 text-stopped-ink">{setSettings.error.message}</p>}
     </form>
   );
 }
@@ -153,7 +154,7 @@ export default function QwenSettings({ qwen, login }: { qwen: AgentProviderInfo;
   }
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-7">
       <SettingsSection
         title="Model endpoint"
         description={qwen.signedIn ? 'Sessions talk to this endpoint. Changes apply to sessions started from now on.' : 'Set the endpoint and model before the first session.'}
@@ -177,10 +178,10 @@ export default function QwenSettings({ qwen, login }: { qwen: AgentProviderInfo;
               disabled={setSettings.isPending}
             />
           </SettingsRow>
-          <div className="px-4 py-3 text-body text-muted-foreground">
+          <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
             Worker sessions opened by another session always run in Auto — nobody is watching them.
           </div>
-          {setSettings.isError && <p className="px-4 pb-4 text-body text-stopped-ink">{setSettings.error.message}</p>}
+          {setSettings.isError && <p className="py-2.5 text-ui leading-4.5 text-stopped-ink">{setSettings.error.message}</p>}
         </SettingsCard>
       </SettingsSection>
 

@@ -90,7 +90,7 @@ export function GoogleSignIn({ plugin, another }: { plugin: PluginView; another:
     return <Button variant="outline" size="sm" className="self-start" onClick={() => setOpen(true)}>{another ? 'Add another Google account' : 'Add a Google account'}</Button>;
   }
   return (
-    <div className="space-y-3 border-t border-border pt-3">
+    <div className="space-y-3">
       {client.data?.configured === false && <ClientStep fromSignIns={client.data.fromSignIns} />}
       {client.data?.configured === true && <ConsentSteps plugin={plugin} slugField={another} onDone={() => setOpen(false)} />}
       {client.isError && <p className="text-ui text-stopped-ink">{client.error.message}</p>}
@@ -103,7 +103,7 @@ export function GoogleSignIn({ plugin, another }: { plugin: PluginView; another:
 export function GoogleSignInAgain({ plugin, connection, onClose }: { plugin: PluginView; connection: ConnectionView; onClose: () => void }) {
   const client = useGoogleClient();
   return (
-    <div className="space-y-3 border-t border-border pt-3">
+    <div className="space-y-3">
       {client.data?.configured === false && <ClientStep fromSignIns={client.data.fromSignIns} />}
       {client.data?.configured === true && (
         <>

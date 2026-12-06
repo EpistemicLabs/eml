@@ -9,7 +9,7 @@ import { ChevronRight } from 'lucide-react';
 
 import type { AgentProviderInfo } from '@/lib/providers';
 import { cn } from '@/lib/utils';
-import { Button, Chip, FOCUS, Input, LABEL, Switch } from '@/shared/view/ui';
+import { Button, FOCUS, Input, Switch } from '@/shared/view/ui';
 import { api } from '@/utils/api';
 import AgentSignIn from '@/components/sign-in/AgentSignIn';
 import SettingsCard from '../SettingsCard';
@@ -96,7 +96,7 @@ export default function ClaudeSettings({ claude, login }: { claude: AgentProvide
   const showAdvanced = advancedOpen || tokenModeOn;
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-7">
       <SettingsSection
         title="Sign-in"
         description="Sessions run on your Claude subscription. The sign-in belongs to this cockpit only — your own Claude Code setup is not touched."
@@ -105,14 +105,15 @@ export default function ClaudeSettings({ claude, login }: { claude: AgentProvide
           <SettingsRow
             label={tokenMode ? 'Signed in via setup-token' : 'Claude Code login'}
             description={accountLabel(status)}
+            inline
           >
             <Button variant="ghost" size="sm" onClick={() => void load(true)} disabled={busy}>
               Refresh
             </Button>
           </SettingsRow>
           {!tokenMode && status?.account?.loggedIn !== true && (
-            <div className="space-y-3 px-4 py-4">
-              <p className="text-body text-muted-foreground">
+            <div className="space-y-3 py-2.5">
+              <p className="text-ui leading-4.5 text-(--color-v2-faint)">
                 {claude.version
                   ? status?.ownLogin
                     ? "Sign in to Claude for this space's agent: it keeps a login of its own."
@@ -122,7 +123,7 @@ export default function ClaudeSettings({ claude, login }: { claude: AgentProvide
               <AgentSignIn provider="claude" label="Sign in to Claude" login={login} disabled={busy || !claude.version} onDone={() => void load(true)} />
             </div>
           )}
-          {error && !showAdvanced && <p className="px-4 pb-4 text-body text-stopped-ink">{error}</p>}
+          {error && !showAdvanced && <p className="py-2.5 text-ui leading-4.5 text-stopped-ink">{error}</p>}
         </SettingsCard>
       </SettingsSection>
 
@@ -132,6 +133,7 @@ export default function ClaudeSettings({ claude, login }: { claude: AgentProvide
       >
         <SettingsCard divided>
           <SettingsRow
+            inline
             label="Ask before risky actions (auto mode)"
             description={
               bypass
@@ -146,11 +148,12 @@ export default function ClaudeSettings({ claude, login }: { claude: AgentProvide
               disabled={busy || status === null}
             />
           </SettingsRow>
-          <div className="px-4 py-3 text-body text-muted-foreground">
+          <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
             Worker sessions opened by another session always run in auto mode — nobody is watching them.
           </div>
           {status?.ownLogin !== true && (
             <SettingsRow
+              inline
               label="Claude in Chrome"
               description="Sessions, scheduled runs and workers included, can use your Chrome: every site it is signed in to on the connected browser."
             >
@@ -174,20 +177,21 @@ export default function ClaudeSettings({ claude, login }: { claude: AgentProvide
         </SettingsCard>
       </SettingsSection>
 
-      <div className="space-y-3">
+      <div className="flex flex-col gap-3">
         <button
           type="button"
           onClick={() => setAdvancedOpen((open) => !open)}
           disabled={tokenModeOn}
           aria-expanded={showAdvanced}
-          className={cn('flex min-h-(--target-min) items-center gap-1 hover:text-foreground disabled:hover:text-muted-foreground', LABEL, FOCUS)}
+          className={cn('flex min-h-(--target-comfortable) w-full items-center gap-2 border-y border-border text-left text-body font-medium text-foreground disabled:cursor-default', FOCUS)}
         >
-          <ChevronRight aria-hidden className={cn('size-3.5 transition-transform duration-(--duration-fast)', showAdvanced && 'rotate-90')} />
+          <ChevronRight aria-hidden className={cn('size-3.5 flex-shrink-0 text-(--color-v2-faint) transition-transform duration-(--duration-fast)', showAdvanced && 'rotate-90')} />
           Advanced: setup-token
+          <span className="ml-auto text-ui font-normal text-(--color-v2-faint) max-md:hidden">for runtimes without a browser</span>
         </button>
         {showAdvanced && (
           <>
-            <p className="text-body text-muted-foreground">
+            <p className="text-ui leading-4.5 text-(--color-v2-faint)">
               A long-lived token from <code className="font-code text-ui text-foreground">claude setup-token</code> for
               runtimes without a browser (servers, tests). Also billed to your subscription, but Claude Code then shows
               “Claude API” and its default model.
@@ -196,6 +200,7 @@ export default function ClaudeSettings({ claude, login }: { claude: AgentProvide
               <SettingsRow
                 label="Use the token for sessions"
                 description={tokenModeOn ? 'On — new sessions use the setup-token instead of the login.' : 'Off — new sessions use the Claude Code login.'}
+                inline
               >
                 <Switch
                   checked={tokenModeOn}
@@ -222,13 +227,13 @@ export default function ClaudeSettings({ claude, login }: { claude: AgentProvide
                     </Button>
                   </div>
                 ) : (
-                  <Chip className="py-0.5">none</Chip>
+                  <span className="text-body text-muted-foreground">None</span>
                 )}
               </SettingsRow>
 
               {showTokenForm && (
-                <div className="space-y-3 px-4 py-4">
-                  <p className="text-body text-muted-foreground">
+                <div className="space-y-3 py-2.5">
+                  <p className="text-ui leading-4.5 text-(--color-v2-faint)">
                     Run <code className="font-code text-ui text-foreground">claude setup-token</code> in a terminal, sign in,
                     and paste the token it prints (it starts with <code className="font-code text-ui text-foreground">sk-ant-oat</code>).
                   </p>
@@ -256,7 +261,7 @@ export default function ClaudeSettings({ claude, login }: { claude: AgentProvide
                   </form>
                 </div>
               )}
-              {error && <p className="px-4 pb-4 text-body text-stopped-ink">{error}</p>}
+              {error && <p className="py-2.5 text-ui leading-4.5 text-stopped-ink">{error}</p>}
             </SettingsCard>
           </>
         )}

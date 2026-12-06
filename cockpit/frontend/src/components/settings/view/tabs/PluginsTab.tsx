@@ -2,11 +2,14 @@
 // every plugin — the cockpit's views, services such as Gmail, the user's
 // custom MCP servers — switched on or off per space, all or nothing, with one
 // of the user's sign-ins where it needs one. Three tabs: Installed, Spaces (the
-// plugins and, below them, the claude.ai connectors per space) and Add plugin;
-// a plugin opens on its own page.
+// plugins and, below them, the claude.ai connectors per space: a table on a
+// desktop, one space at a time on a phone) and Add plugin; a plugin opens on
+// its own page.
 import { ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 
+import { useCompactLayout } from '@/hooks/useCompactLayout';
+import { spaceTone } from '@/lib/space-color';
 import {
   useConnections,
   useDismissImportNotice,
@@ -14,24 +17,28 @@ import {
   usePluginList,
   useSetOutside,
   type ConnectionView,
+  type OutsideServerView,
   type PluginView,
 } from '@/lib/plugins-admin';
 import { cn } from '@/lib/utils';
-import { Button, Chip, FOCUS, HUE, LABEL, Switch, TAB, TRACK } from '@/shared/view/ui';
+import { Button, FOCUS, HUE, Select, Switch } from '@/shared/view/ui';
 import { useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
 
-import type { SettingsMainTabMeta } from '../../constants/constants';
-import SettingsHeading from '../SettingsHeading';
+import SettingsCard from '../SettingsCard';
+import SettingsRow from '../SettingsRow';
+import SettingsSection from '../SettingsSection';
+import SettingsSign from '../SettingsSign';
+import SettingsTabs from '../SettingsTabs';
 import AddCustomMcp from './AddCustomMcp';
 import PluginDetail from './PluginDetail';
 import SpaceCell from './PluginSpaceCell';
-import { PartChips, PluginIcon, TierChip, needsSignIn } from './PluginShared';
+import { PluginIcon, TIER_LABEL, needsSignIn, onInWords, partsInWords } from './PluginShared';
 
 type View = 'installed' | 'spaces' | 'add';
 
-const TABS: Array<[View, string]> = [['installed', 'Installed'], ['spaces', 'Spaces'], ['add', 'Add plugin']];
+const TABS: Array<{ id: View; label: string }> = [{ id: 'installed', label: 'Installed' }, { id: 'spaces', label: 'Spaces' }, { id: 'add', label: 'Add plugin' }];
 
-export default function PluginsTab({ tab }: { tab: SettingsMainTabMeta }) {
+export default function PluginsTab() {
   const [view, setView] = useState<View>('installed');
   const [open, setOpen] = useState<string | null>(null);
   const [onlyImported, setOnlyImported] = useState(false);
@@ -44,24 +51,10 @@ export default function PluginsTab({ tab }: { tab: SettingsMainTabMeta }) {
   if (opened) return <PluginDetail plugin={opened} spaces={spaces} connections={connections.data ?? []} onBack={() => setOpen(null)} />;
 
   return (
-    <div className="space-y-4">
-      <SettingsHeading tab={tab}>
-        <div role="tablist" aria-label="Plugins" className={cn(TRACK, 'ml-auto bg-muted')}>
-          {TABS.map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={view === id}
-              onClick={() => { setView(id); setOnlyImported(false); }}
-              className={TAB}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </SettingsHeading>
-      {list.isError && <p className="text-body text-stopped-ink">{list.error.message}</p>}
+    <>
+      <SettingsTabs items={TABS} value={view} onChange={(id) => { setView(id); setOnlyImported(false); }} ariaLabel="Plugins" />
+      {list.isError && <p role="alert" className="text-ui leading-4.5 text-stopped-ink">{list.error.message} Check that the cockpit is running, then reopen Settings.</p>}
+      {list.isPending && <p className="text-ui text-(--color-v2-faint)">Reading the plugins…</p>}
       {view !== 'add' && list.data?.importNotice && (
         <ImportNotice count={list.data.importNotice.count} onReview={() => { setView('installed'); setOnlyImported(true); }} />
       )}
@@ -75,27 +68,36 @@ export default function PluginsTab({ tab }: { tab: SettingsMainTabMeta }) {
           onOpen={setOpen}
         />
       )}
-      {view === 'spaces' && list.data && <SpacesTable plugins={plugins} spaces={spaces} connections={connections.data ?? []} onOpen={setOpen} />}
+      {view === 'spaces' && list.data && <SpacesView plugins={plugins} spaces={spaces} connections={connections.data ?? []} onOpen={setOpen} />}
       {view === 'add' && <AddCustomMcp spaces={spaces} onAdded={(id) => { setView('installed'); setOpen(id); }} />}
-    </div>
+    </>
   );
 }
 
-/** Orange, a notice: it needs the user once — the servers from the Claude config became plugins. */
+/** A neutral band: it needs the user once — the servers from the Claude config became plugins. */
 function ImportNotice({ count, onReview }: { count: number; onReview: () => void }) {
   const dismiss = useDismissImportNotice();
   return (
-    <div role="status" className={cn('flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3 text-body', HUE.warn.edge, HUE.warn.tint)}>
+    <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg bg-(--color-v2-band) px-3 py-2.5 text-body">
       <span className="min-w-0 flex-1 text-foreground">
-        <b className={HUE.warn.ink}>{count} MCP server{count === 1 ? ' from your Claude config was' : 's from your Claude config were'} imported</b>
+        <b className="font-semibold">{count} MCP server{count === 1 ? ' from your Claude config was' : 's from your Claude config were'} imported</b>
         {' '}as custom MCP plugins; their space assignments were kept.
       </span>
       <span className="flex gap-2">
         <Button size="sm" variant="outline" onClick={onReview}>Review imported</Button>
-        <Button size="sm" variant="outline" onClick={() => dismiss.mutate()} disabled={dismiss.isPending}>Done</Button>
+        <Button size="sm" variant="ghost" onClick={() => dismiss.mutate()} disabled={dismiss.isPending}>Done</Button>
       </span>
     </div>
   );
+}
+
+/** A plugin's sign-ins in words on the right of its row: who needs signing in again, none yet, or which there are. */
+function SignInState({ plugin, own }: { plugin: PluginView; own: ConnectionView[] }) {
+  if (!needsSignIn(plugin)) return <>No sign-in needed</>;
+  if (own.length === 0) return <span className={HUE.warn.ink}>No sign-in yet</span>;
+  const again = own.filter((c) => c.signInNeeded);
+  if (again.length > 0) return <span className="text-stopped-ink">{again.map((c) => c.label).join(', ')}: sign in again</span>;
+  return <>{own.map((c) => c.label).join(', ')}</>;
 }
 
 function Installed({ plugins, filtered, onShowAll, spaces, connections, onOpen }: {
@@ -106,135 +108,206 @@ function Installed({ plugins, filtered, onShowAll, spaces, connections, onOpen }
   connections: ConnectionView[];
   onOpen: (id: string) => void;
 }) {
+  const spaceName = (id: string) => spaces.find((s) => s.id === id)?.name ?? id;
   return (
-    <div className="space-y-3">
+    <div className="flex flex-col gap-3">
       {filtered && (
-        <p className="text-body text-muted-foreground">
+        <p className="text-ui text-muted-foreground">
           Showing the imported custom MCP plugins ({plugins.length}).{' '}
-          <button type="button" onClick={onShowAll} className={cn('text-foreground underline underline-offset-2', FOCUS)}>Show all</button>
+          <button type="button" onClick={onShowAll} className={cn('min-h-(--target-min) text-foreground underline underline-offset-2', FOCUS)}>Show all</button>
         </p>
       )}
-      <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+      <SettingsCard divided>
+        {plugins.length === 0 && <p className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">No plugins. Add one under Add plugin.</p>}
         {plugins.map((plugin) => {
           const own = connections.filter((c) => c.plugin === plugin.id);
+          const renew = own.some((c) => c.signInNeeded);
           return (
-            <button
-              key={plugin.id}
-              type="button"
-              onClick={() => onOpen(plugin.id)}
-              className={cn('grid w-full grid-cols-(--grid-plugin-row) items-center gap-3 px-4 py-3 text-left hover:bg-muted', FOCUS)}
-            >
-              <PluginIcon plugin={plugin} />
-              <span className="flex min-w-0 flex-col gap-1">
-                <span className="text-body font-semibold text-foreground">{plugin.name}</span>
-                <span className="flex flex-wrap gap-1"><TierChip tier={plugin.tier} /><PartChips plugin={plugin} /></span>
-              </span>
-              <span className="min-w-0 text-ui text-muted-foreground">
-                {!needsSignIn(plugin) && 'No sign-in needed'}
-                {needsSignIn(plugin) && own.length === 0 && <span className={HUE.warn.ink}>No sign-in yet</span>}
-                {needsSignIn(plugin) && own.map((c) => (
-                  <span key={c.id} className="flex items-center gap-1.5">
-                    <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', c.signInNeeded ? 'bg-status-stopped' : 'bg-foreground')} />
-                    {c.label}
-                    {c.signInNeeded && <span className="text-stopped-ink">· sign in again</span>}
+            <div key={plugin.id}>
+              <button
+                type="button"
+                onClick={() => onOpen(plugin.id)}
+                className={cn('group grid w-full grid-cols-(--grid-plugin-row) items-center gap-x-3 gap-y-0.5 py-2.5 text-left max-md:grid-cols-(--grid-plugin-row-phone)', FOCUS)}
+              >
+                <PluginIcon plugin={plugin} />
+                <span className="flex min-w-0 flex-col">
+                  <span className="flex items-center gap-2 text-body font-medium text-foreground">
+                    <span className="truncate">{plugin.name}</span>
+                    {renew && <SettingsSign tone="stopped" label="A sign-in needs renewing">!</SettingsSign>}
                   </span>
-                ))}
-              </span>
-              <span className="flex min-w-0 flex-wrap gap-1">
-                {spaces.map((space) => (
-                  <Chip key={space.id} className={cn('rounded-md py-0.5', space.id in plugin.spaces ? 'bg-foreground text-background' : 'border border-border bg-transparent')}>
-                    {space.name}
-                  </Chip>
-                ))}
-              </span>
-              <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-            </button>
+                  <span className="text-ui leading-4.5 text-(--color-v2-faint)">
+                    {TIER_LABEL[plugin.tier]} · {partsInWords(plugin)} · {onInWords(plugin, spaceName)}
+                  </span>
+                </span>
+                <span className="min-w-0 text-right text-ui leading-4.5 text-muted-foreground max-md:col-start-2 max-md:row-start-2 max-md:text-left">
+                  <SignInState plugin={plugin} own={own} />
+                </span>
+                <ChevronRight className="size-4 shrink-0 text-(--color-v2-faint) group-hover:text-foreground max-md:col-start-3 max-md:row-start-1" aria-hidden="true" />
+              </button>
+            </div>
           );
         })}
-      </div>
-      <p className="text-ui text-muted-foreground">
+      </SettingsCard>
+      <p className="text-ui leading-4.5 text-(--color-v2-faint)">
         Each space starts its sessions with exactly the plugins switched on for it. Sending always goes through the channel bridge; a plugin's tools for a task woken by messages only read and look up.
       </p>
     </div>
   );
 }
 
-/** The plugins per space, and under them the claude.ai connectors: one table, one row each. */
-function SpacesTable({ plugins, spaces, connections, onOpen }: { plugins: PluginView[]; spaces: SpaceInfo[]; connections: ConnectionView[]; onOpen: (id: string) => void }) {
+const CONNECTOR_SIGN_IN = (server: OutsideServerView) =>
+  `Not signed in: its tools fail in every space where it is on. Sign in with /mcp in a session${server.kind === 'connector' ? ' or in claude.ai\'s connector settings' : ''}, or switch it off.`;
+
+/** The plugins per space, and under them the claude.ai connectors: a table on a desktop, one space at a time on a phone. */
+function SpacesView({ plugins, spaces, connections, onOpen }: { plugins: PluginView[]; spaces: SpaceInfo[]; connections: ConnectionView[]; onOpen: (id: string) => void }) {
+  const compact = useCompactLayout();
   const servers = useOutsideServers();
   const setOutside = useSetOutside();
-  const cell = 'px-3 py-2.5 align-middle';
   return (
-    <div className="space-y-3">
-      <div className="overflow-x-auto rounded-xl border border-border bg-card">
-        <table className="w-full min-w-max text-body">
-          <thead className="bg-muted">
-            <tr className={cn('text-left', LABEL)}>
-              <th className={cell}>Plugin</th>
-              {spaces.map((space) => (
-                <th key={space.id} className={cell}>
-                  {space.name}
-                  <span className="block font-normal tracking-normal normal-case">agent: {space.agentName ?? space.agent ?? 'none'}{space.shared ? ' · shared' : ''}</span>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {plugins.map((plugin) => (
-              <tr key={plugin.id}>
-                <th scope="row" className={cn(cell, 'text-left font-semibold')}>
-                  <button type="button" onClick={() => onOpen(plugin.id)} className={cn('inline-flex min-h-(--target-min) items-center text-left hover:underline', FOCUS)}>{plugin.name}</button>
-                  <span className="mt-1 flex gap-1"><PartChips plugin={plugin} /></span>
-                </th>
-                {spaces.map((space) => (
-                  <td key={space.id} className={cell}><SpaceCell plugin={plugin} space={space} connections={connections} /></td>
-                ))}
-              </tr>
-            ))}
-            <tr className="bg-muted">
-              <th scope="colgroup" colSpan={spaces.length + 1} className={cn(cell, 'text-left', LABEL)}>
-                claude.ai connectors
-                {servers.isPending && <span className="ml-2 font-normal tracking-normal normal-case">asking Claude Code…</span>}
-              </th>
-            </tr>
-            {servers.data?.map((server) => (
-              <tr key={server.name}>
-                <th scope="row" className={cn(cell, 'text-left font-semibold')}>
-                  {server.name.replace(/^claude\.ai /, '')}
-                  <span className="block text-ui font-normal text-muted-foreground">{server.kind === 'connector' ? 'claude.ai connector' : 'Claude Code plugin'}</span>
-                  {server.signIn === 'needs-sign-in' && (
-                    <span className={cn('block text-ui font-normal', HUE.warn.ink)}>
-                      Not signed in: its tools fail in every space where it is on. Sign in with /mcp in a session{server.kind === 'connector' ? ' or in claude.ai\'s connector settings' : ''}, or switch it off.
-                    </span>
-                  )}
-                </th>
-                {spaces.map((space) => (
-                  <td key={space.id} className={cell}>
-                    {space.ownRuntime ? (
-                      <span className="text-ui text-muted-foreground" title="An agent with its own runtime gets no connectors">–</span>
-                    ) : (
-                      <Switch
-                        checked={!server.off.includes(space.id)}
-                        disabled={setOutside.isPending}
-                        onChange={(enabled) => setOutside.mutate({ space: space.id, server: server.name, enabled })}
-                        ariaLabel={`${server.name} in ${space.name}`}
-                      />
-                    )}
-                  </td>
-                ))}
-              </tr>
-            ))}
-            {servers.data?.length === 0 && (
-              <tr><td colSpan={spaces.length + 1} className={cn(cell, 'text-ui text-muted-foreground')}>Claude Code names no connectors for the cockpit's login.</td></tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-      {(setOutside.isError || servers.isError) && <p className="text-body text-stopped-ink">{(setOutside.error ?? servers.error)?.message}</p>}
-      <p className="text-ui text-muted-foreground">
+    <div className="flex flex-col gap-3" data-wide={compact ? undefined : true}>
+      {compact
+        ? <SpacesPicked plugins={plugins} spaces={spaces} connections={connections} servers={servers.data} serversPending={servers.isPending} onOpen={onOpen} />
+        : <SpacesTable plugins={plugins} spaces={spaces} connections={connections} servers={servers.data} serversPending={servers.isPending} onOpen={onOpen} />}
+      {(setOutside.isError || servers.isError) && <p role="alert" className="text-ui leading-4.5 text-stopped-ink">{(setOutside.error ?? servers.error)?.message}</p>}
+      <p className="max-w-measure text-ui leading-4.5 text-(--color-v2-faint)">
         A plugin is all or nothing per space: switched on, a space gets every part that is on for the plugin. From this table the cockpit writes each space's MCP config, its channel accounts and its visible panes; a running session keeps what it started with. Where you have several sign-ins for a plugin, the space picks one. The connectors load around the plugins in every space that shares the cockpit's Claude login; a space whose agent has its own runtime gets none.
         {spaces.some((s) => s.shared) && ' A channel takes no messages in a shared space yet.'}
       </p>
     </div>
+  );
+}
+
+type SpacesViewProps = {
+  plugins: PluginView[];
+  spaces: SpaceInfo[];
+  connections: ConnectionView[];
+  servers: OutsideServerView[] | undefined;
+  serversPending: boolean;
+  onOpen: (id: string) => void;
+};
+
+/** A connector's switch in one space; a space on its agent's own runtime gets none. */
+function ConnectorSwitch({ server, space }: { server: OutsideServerView; space: SpaceInfo }) {
+  const setOutside = useSetOutside();
+  if (space.ownRuntime) return <span className="text-ui text-(--color-v2-faint)" title="An agent with its own runtime gets no connectors">–</span>;
+  return (
+    <Switch
+      checked={!server.off.includes(space.id)}
+      disabled={setOutside.isPending}
+      onChange={(enabled) => setOutside.mutate({ space: space.id, server: server.name, enabled })}
+      ariaLabel={`${server.name} in ${space.name}`}
+    />
+  );
+}
+
+const connectorName = (server: OutsideServerView) => server.name.replace(/^claude\.ai /, '');
+const connectorKind = (server: OutsideServerView) => (server.kind === 'connector' ? 'claude.ai connector' : 'Claude Code plugin');
+
+function SpacesTable({ plugins, spaces, connections, servers, serversPending, onOpen }: SpacesViewProps) {
+  const cell = 'border-b border-border py-2 pr-2.5 text-left align-middle';
+  const head = 'border-b border-border py-2 pr-2.5 text-left align-bottom text-ui font-semibold text-(--color-v2-faint)';
+  return (
+    <div className="overflow-x-auto">
+      {/* Every space gets a column of the same width; past a few spaces the table scrolls sideways. */}
+      <table className="w-full min-w-measure table-fixed border-collapse text-body">
+        <thead>
+          <tr>
+            <th className={cn(head, 'w-1/4')}>Plugin</th>
+            {spaces.map((space) => (
+              <th key={space.id} className={head}>
+                <span className="flex items-center gap-1.5 text-foreground">
+                  <span aria-hidden className="size-2 flex-shrink-0 rounded-full" style={{ backgroundColor: spaceTone(space) }} />
+                  {space.name}
+                </span>
+                <span className="block font-normal">{space.agentName ?? space.agent ?? 'No agent'}{space.shared ? ' · shared' : ''}{space.ownRuntime ? ' · own runtime' : ''}</span>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {plugins.map((plugin) => (
+            <tr key={plugin.id}>
+              <th scope="row" className={cn(cell, 'font-medium')}>
+                <button type="button" onClick={() => onOpen(plugin.id)} className={cn('inline-flex min-h-(--target-min) items-center text-left hover:underline', FOCUS)}>{plugin.name}</button>
+                <span className="block text-ui leading-4.5 font-normal text-(--color-v2-faint)">{partsInWords(plugin)}</span>
+              </th>
+              {spaces.map((space) => (
+                <td key={space.id} className={cell}><SpaceCell plugin={plugin} space={space} connections={connections} /></td>
+              ))}
+            </tr>
+          ))}
+          <tr>
+            <th scope="colgroup" colSpan={spaces.length + 1} className="border-b border-border bg-(--color-v2-band) px-2 py-1.5 text-left text-ui font-semibold text-(--color-v2-faint)">
+              claude.ai connectors
+              {serversPending && <span className="ml-2 font-normal">asking Claude Code…</span>}
+            </th>
+          </tr>
+          {servers?.map((server) => (
+            <tr key={server.name}>
+              <th scope="row" className={cn(cell, 'font-medium')}>
+                {connectorName(server)}
+                <span className="block text-ui leading-4.5 font-normal text-(--color-v2-faint)">{connectorKind(server)}</span>
+                {server.signIn === 'needs-sign-in' && (
+                  <span className={cn('block text-ui leading-4.5 font-normal', HUE.warn.ink)}>{CONNECTOR_SIGN_IN(server)}</span>
+                )}
+              </th>
+              {spaces.map((space) => (
+                <td key={space.id} className={cell}><ConnectorSwitch server={server} space={space} /></td>
+              ))}
+            </tr>
+          ))}
+          {servers?.length === 0 && (
+            <tr><td colSpan={spaces.length + 1} className={cn(cell, 'text-ui text-(--color-v2-faint)')}>Claude Code names no connectors for the cockpit's login.</td></tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** On a phone: one space, picked, with each plugin's switch and sign-in there, then the connectors. */
+function SpacesPicked({ plugins, spaces, connections, servers, serversPending, onOpen }: SpacesViewProps) {
+  const [picked, setPicked] = useState<string | null>(null);
+  const space = spaces.find((s) => s.id === picked) ?? spaces[0];
+  if (!space) return <p className="text-ui text-(--color-v2-faint)">No space yet.</p>;
+  return (
+    <>
+      <SettingsCard>
+        <SettingsRow label="Space" inline>
+          <Select aria-label="Space" value={space.id} onChange={(e) => setPicked(e.target.value)}>
+            {spaces.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </Select>
+        </SettingsRow>
+      </SettingsCard>
+      <SettingsSection title={`Plugins in ${space.name}`}>
+        <SettingsCard divided>
+          {plugins.map((plugin) => (
+            <SettingsRow
+              key={plugin.id}
+              label={<button type="button" onClick={() => onOpen(plugin.id)} className={cn('min-h-(--target-min) text-left', FOCUS)}>{plugin.name}</button>}
+              description={`${TIER_LABEL[plugin.tier]} · ${partsInWords(plugin)}`}
+              inline
+            >
+              <SpaceCell plugin={plugin} space={space} connections={connections} />
+            </SettingsRow>
+          ))}
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title={<>claude.ai connectors{serversPending && <span className="font-normal">asking Claude Code…</span>}</>}>
+        <SettingsCard divided>
+          {servers?.map((server) => (
+            <SettingsRow
+              key={server.name}
+              label={connectorName(server)}
+              description={server.signIn === 'needs-sign-in' ? <span className={HUE.warn.ink}>{CONNECTOR_SIGN_IN(server)}</span> : connectorKind(server)}
+              inline
+            >
+              <ConnectorSwitch server={server} space={space} />
+            </SettingsRow>
+          ))}
+          {servers?.length === 0 && <p className="py-2.5 text-ui text-(--color-v2-faint)">Claude Code names no connectors for the cockpit's login.</p>}
+        </SettingsCard>
+      </SettingsSection>
+    </>
   );
 }

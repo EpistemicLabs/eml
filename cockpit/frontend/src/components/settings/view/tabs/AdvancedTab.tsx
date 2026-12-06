@@ -8,12 +8,13 @@ import SettingsSection from '../SettingsSection';
 export default function AdvancedTab() {
   const fallback = useTerminalFallbackSwitch();
   return (
-    <div className="space-y-8">
+    <div className="flex flex-col gap-7">
       <SettingsSection title="Debugging">
         <SettingsCard divided>
           <SettingsRow
             label="Terminal fallback"
             description="Opens a session in the agent's own terminal, for debugging."
+            inline
           >
             <Switch
               checked={fallback.enabled === true}
@@ -23,7 +24,7 @@ export default function AdvancedTab() {
             />
           </SettingsRow>
           {(fallback.error || fallback.failed) && (
-            <p className="px-4 pb-4 text-body text-stopped-ink">{fallback.error?.message ?? 'The cockpit host did not say whether the terminal fallback is on.'}</p>
+            <p role="alert" className="py-2.5 text-ui leading-4.5 text-stopped-ink">{fallback.error?.message ?? 'The cockpit host did not say whether the terminal fallback is on. Reopen Settings to ask again.'}</p>
           )}
         </SettingsCard>
       </SettingsSection>

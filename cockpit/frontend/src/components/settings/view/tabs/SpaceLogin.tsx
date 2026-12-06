@@ -31,8 +31,9 @@ export function SpaceLoginRow({ space }: { space: SpaceInfo }) {
       <SettingsRow
         label="Login"
         description={`Sessions here use ${space.agentName ?? 'its agent'}'s own Claude login and tools, not the ones in Settings › Models.`}
+        inline
       >
-        <span className="text-body text-foreground">Own (agent runtime)</span>
+        <span className="text-body text-muted-foreground">Own (agent runtime)</span>
       </SettingsRow>
     );
   }
@@ -47,7 +48,7 @@ export function SpaceLoginRow({ space }: { space: SpaceInfo }) {
 
   return (
     <>
-      <SettingsRow label="Login" description={setLogin.isError ? setLogin.error.message : undefined}>
+      <SettingsRow label="Login" description={setLogin.isError ? <span role="alert" className="text-stopped-ink">{setLogin.error.message}</span> : undefined}>
         <LoginSelect
           logins={data.logins}
           value={target?.id ?? current.id}
@@ -57,10 +58,10 @@ export function SpaceLoginRow({ space }: { space: SpaceInfo }) {
         />
       </SettingsRow>
       {target && (
-        <div className="space-y-3 px-4 py-4">
-          <p className="text-body text-muted-foreground">Switch to {target.label}? {SWITCH_NOTE}</p>
+        <div className="space-y-3 py-2.5">
+          <p className="text-ui leading-4.5 text-muted-foreground">Switch to {target.label}? {SWITCH_NOTE}</p>
           <div className="flex items-center gap-2">
-            <Button size="sm" onClick={confirm} disabled={setLogin.isPending}>Switch</Button>
+            <Button variant="outline" size="sm" onClick={confirm} disabled={setLogin.isPending}>Switch</Button>
             <Button size="sm" variant="ghost" onClick={() => setPending(null)} disabled={setLogin.isPending}>Cancel</Button>
           </div>
         </div>

@@ -74,10 +74,11 @@ export default function NotificationsSection() {
         <SettingsRow
           label="Finished-session badges"
           description="Desk tabs, the window title and the sidebar mark sessions that finished while you were elsewhere"
+          inline
         >
           <span className="text-body text-muted-foreground">Always on</span>
         </SettingsRow>
-        <SettingsRow label="Notifications on this device" description={description}>
+        <SettingsRow label="Notifications on this device" description={description} inline>
           <div className="flex items-center gap-3">
             {enabled && (
               <button type="button" className={SETTINGS_BUTTON_CLASS} disabled={busy} onClick={() => void handleTest()}>

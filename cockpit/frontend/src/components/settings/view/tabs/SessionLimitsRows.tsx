@@ -87,18 +87,18 @@ export default function SessionLimitsRows() {
         {select('Sessions running at once', limits.maxRunning, RUNNING, runningLabel, 'maxRunning')}
       </SettingsRow>
       {line && line.waiting.length > 0 && (
-        <div className="px-4 pb-4">
+        <div className="py-2.5">
           <div role="status" className="text-body font-medium text-foreground">Waiting for a free place: {line.waiting.length}</div>
-          <div className="mt-0.5 text-body text-muted-foreground">
+          <div className="mt-px text-ui leading-4.5 text-(--color-v2-faint)">
             {roomText(line) ? `Nothing starts now: ${roomText(line)}. Longest waiting first.` : 'A place is free for the next one. Longest waiting first.'}
           </div>
-          <ol className="mt-2 list-decimal pl-6 text-body wrap-anywhere" aria-label="Waiting line">
+          <ol className="mt-2 list-decimal pl-5 text-ui leading-4.5 text-muted-foreground wrap-anywhere" aria-label="Waiting line">
             {line.waiting.slice(0, LINE_ROWS).map((row) => <li key={row.key}>{rowText(row)}</li>)}
           </ol>
-          {line.waiting.length > LINE_ROWS && <div className="mt-1 text-body text-muted-foreground">and {line.waiting.length - LINE_ROWS} more</div>}
+          {line.waiting.length > LINE_ROWS && <div className="mt-1 text-ui text-(--color-v2-faint)">and {line.waiting.length - LINE_ROWS} more</div>}
         </div>
       )}
-      {problem && <div role="alert" className="px-4 pb-3 text-body text-stopped-ink">{problem}</div>}
+      {problem && <div role="alert" className="py-2.5 text-ui leading-4.5 text-stopped-ink">{problem}</div>}
     </>
   );
 }

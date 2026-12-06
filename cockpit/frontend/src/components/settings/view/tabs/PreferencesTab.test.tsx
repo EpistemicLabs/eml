@@ -37,3 +37,36 @@ describe('Settings › Preferences › Appearance', () => {
     expect(localStorage.getItem('themeMode')).toBe('dark');
   });
 });
+
+describe('Settings › Preferences › saved', () => {
+  const renderTab = (props: Partial<Parameters<typeof PreferencesTab>[0]> = {}) => render(
+    <ThemeProvider>
+      <PreferencesTab projectSortOrder="name" onProjectSortOrderChange={() => {}} greetOnStart onGreetOnStartChange={() => {}} {...props} />
+    </ThemeProvider>,
+  );
+
+  it('says "Saved" next to the setting that changed, and only there', () => {
+    renderTab({ saveStatus: { key: 'projectSortOrder', status: 'success' } });
+    const saved = screen.getByRole('status');
+    expect(saved.textContent).toBe('Saved');
+    expect(saved.parentElement!.querySelector('select[aria-label="Project order"]')).toBeTruthy();
+  });
+
+  it('says what to do when a setting was not saved', () => {
+    renderTab({ saveStatus: { key: 'greetOnStart', status: 'error' } });
+    expect(screen.getAllByText(/Not saved: this browser did not store it\. Allow site data for the cockpit, then change it again\./).length).toBeGreaterThan(0);
+  });
+
+  it('reports a theme change so its "Saved" shows', () => {
+    const onThemeSaved = vi.fn();
+    renderTab({ onThemeSaved });
+    fireEvent.click(screen.getByRole('radio', { name: 'Light' }));
+    expect(onThemeSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it('orders projects under Projects › Project order', () => {
+    renderTab();
+    expect(screen.getByText('Project order')).toBeTruthy();
+    expect(screen.getByText('How projects are ordered in lists')).toBeTruthy();
+  });
+});

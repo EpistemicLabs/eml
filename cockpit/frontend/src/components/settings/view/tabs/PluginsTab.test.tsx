@@ -4,7 +4,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadSpaces } from '@/stores/useSpaceStore';
-import { SETTINGS_MAIN_TABS } from '../../constants/constants';
 import PluginsTab from './PluginsTab';
 import { splitCommand } from './AddCustomMcp';
 
@@ -57,8 +56,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const TAB = SETTINGS_MAIN_TABS.find((t) => t.id === 'plugins')!;
-const renderTab = () => render(<QueryClientProvider client={new QueryClient()}><PluginsTab tab={TAB} /></QueryClientProvider>);
+const renderTab = () => render(<QueryClientProvider client={new QueryClient()}><PluginsTab /></QueryClientProvider>);
 
 describe('Settings › Plugins', () => {
   it('lists each plugin with its tier and parts, and opens its page with sign-ins and spaces', async () => {
@@ -74,7 +72,7 @@ describe('Settings › Plugins', () => {
     const tab = { location: { href: '' }, close: vi.fn() };
     vi.stubGlobal('open', vi.fn(() => tab));
     renderTab();
-    expect(await screen.findByText('· sign in again')).toBeTruthy();
+    expect(await screen.findByText('Company A: sign in again')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Qonto/ }));
     expect(await screen.findByText(/refused to renew this sign-in/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }));
@@ -169,6 +167,26 @@ describe('Settings › Plugins', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add another Google account' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Work mailbox' }));
     await waitFor(() => expect(calls.find((c) => c.url === '/api/plugins/google/client' && c.method === 'PUT')?.body).toEqual({ fromConnection: 'work' }));
+  });
+
+  it('says each plugin in one line: tier, parts and where it is on', async () => {
+    renderTab();
+    expect(await screen.findByText('Official · pane · On in Main')).toBeTruthy();
+    expect(screen.getByText('Custom MCP · tools · Off everywhere')).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'A sign-in needs renewing' })).toBeTruthy();
+  });
+
+  it('on a phone shows one space at a time in the Spaces tab, picked from a list', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 767px)', addEventListener: () => {}, removeEventListener: () => {} }));
+    renderTab();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.getByRole('switch', { name: 'Note in Main' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('switch', { name: 'Note in Other' })).toBeNull();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Space' }), { target: { value: 'other-id' } });
+    fireEvent.click(screen.getByRole('switch', { name: 'Note in Other' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ id: 'note', space: 'other-id', enabled: true }));
+    expect((await screen.findByRole('switch', { name: 'claude.ai Slack in Other' })).getAttribute('aria-checked')).toBe('false');
   });
 
   it('splits a command line at spaces outside quotes', () => {

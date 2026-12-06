@@ -4,12 +4,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SPACE_HEADER } from '@/lib/space-header';
-import { SETTINGS_MAIN_TABS } from '../../constants/constants';
 import { getActiveSpaceId } from '@/stores/usePaneStore';
 import { getSpaces, loadSpaces } from '@/stores/useSpaceStore';
 import SpacesTab from './SpacesTab';
 
-// The list picks whose details show; the cockpit stays in the space it is in.
+// The list opens a space's page; the cockpit stays in the space it is in.
 
 const SPACES = [
   { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', agentName: 'Juno', color: 'coral', login: { id: 'home', label: 'Home' } },
@@ -38,7 +37,12 @@ function hostAnswers() {
 let fetchMock: ReturnType<typeof hostAnswers>;
 
 const renderTab = () =>
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SpacesTab tab={SETTINGS_MAIN_TABS[0]} /></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SpacesTab /></QueryClientProvider>);
+
+/** Opens a space's page from the list. */
+const openSpace = async (name: string) => {
+  fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${name}`) }));
+};
 
 beforeEach(async () => {
   logins = [LOGIN('home', 'Home')];
@@ -53,41 +57,48 @@ afterEach(() => {
 });
 
 describe('Settings › Spaces', () => {
-  it('has no way to switch the space from the list', async () => {
+  it('lists the spaces with where each stands, and has no way to switch the space from the list', async () => {
     renderTab();
-    await screen.findByText('/main-id.db');
+    expect(await screen.findByText('Main space · Juno')).toBeTruthy();
+    expect(screen.getByText('Main space · Nova')).toBeTruthy();
+    expect(screen.getByText('Juno')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Switch' })).toBeNull();
     expect(screen.queryByText('active')).toBeNull();
+    expect(screen.queryByText('/main-id.db')).toBeNull();
   });
 
-  it('shows the details of a picked space and leaves the open one alone', async () => {
+  it('opens a picked space on its own page and leaves the open one alone', async () => {
     const open = getActiveSpaceId();
     renderTab();
-    await screen.findByText('/main-id.db');
-    fireEvent.click(screen.getAllByRole('button', { name: 'Other' })[0]);
+    await openSpace('Other');
     await screen.findByText('/other-id.db');
-    expect(screen.getByText('Backups of Other')).toBeTruthy();
+    expect(screen.getByText('Backups')).toBeTruthy();
+    expect(screen.getByRole('radiogroup', { name: 'Colour of Other' })).toBeTruthy();
     expect(getActiveSpaceId()).toBe(open);
   });
 
-  it('picks a space from the list and from the tabs alike', async () => {
+  it('switches between local and shared spaces with tabs', async () => {
     renderTab();
-    await screen.findByText('/main-id.db');
-    const [row, tab] = screen.getAllByRole('button', { name: 'Other' });
-    fireEvent.click(tab);
-    await screen.findByText('/other-id.db');
-    expect(row.getAttribute('aria-pressed')).toBe('true');
-    expect(tab.getAttribute('aria-pressed')).toBe('true');
+    const local = await screen.findByRole('tab', { name: 'Local' });
+    expect(local.getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('tab', { name: 'Shared' }));
+    expect(screen.getByRole('tab', { name: 'Shared' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByText(/No shared space yet/)).toBeTruthy();
+    expect(screen.getByText('Join a shared space')).toBeTruthy();
   });
 
   it('deletes a further local space only with its name typed, and an agent\'s main space never', async () => {
     renderTab();
-    await screen.findByText('/main-id.db');
-    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    await openSpace('Main');
     await screen.findByText("This is Juno's main space. It cannot be deleted.");
-    fireEvent.click(screen.getAllByRole('button', { name: 'Nova home' })[0]);
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    cleanup();
+    renderTab();
+    await openSpace('Nova home');
     await screen.findByText("This is Nova's main space. It cannot be deleted.");
-    fireEvent.click(screen.getAllByRole('button', { name: 'Other' })[0]);
+    cleanup();
+    renderTab();
+    await openSpace('Other');
     await screen.findByText('/other-id.db');
     const remove = screen.getByRole('button', { name: 'Delete' }) as HTMLButtonElement;
     expect(remove.disabled).toBe(true);
@@ -95,14 +106,22 @@ describe('Settings › Spaces', () => {
     expect(remove.disabled).toBe(false);
   });
 
+  it('renames a space from its page', async () => {
+    renderTab();
+    await openSpace('Other');
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename' }));
+    fireEvent.change(screen.getByLabelText('Space name'), { target: { value: 'Elsewhere' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+    expect(fetchMock).toHaveBeenCalledWith('/api/spaces/other-id', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ name: 'Elsewhere' }) }));
+  });
+
   it('keeps what the host says about a space: its colour, its agent\'s name, its own runtime', async () => {
     expect(getSpaces()[0]).toMatchObject({ color: 'coral', agentName: 'Juno', ownRuntime: false, login: { id: 'home', label: 'Home' } });
   });
 
-  it('backs up the picked space', async () => {
+  it('backs up the opened space', async () => {
     renderTab();
-    await screen.findByText('/main-id.db');
-    fireEvent.click(screen.getAllByRole('button', { name: 'Other' })[0]);
+    await openSpace('Other');
     await screen.findByText('/other-id.db');
     fireEvent.click(screen.getByRole('button', { name: 'Back up now' }));
     await waitFor(() => {
@@ -117,6 +136,7 @@ describe('Settings › Spaces › Login', () => {
 
   it('with one login offers no login to pick', async () => {
     renderTab();
+    await openSpace('Main');
     await screen.findByText('/main-id.db');
     expect(screen.queryByRole('combobox', { name: 'Login' })).toBeNull();
     expect(screen.queryByRole('combobox', { name: 'Login for the new space' })).toBeNull();
@@ -125,6 +145,7 @@ describe('Settings › Spaces › Login', () => {
   it('switches a space\'s login only after saying what happens to its chats', async () => {
     twoLogins();
     renderTab();
+    await openSpace('Main');
     const picker = await screen.findByRole('combobox', { name: 'Login' }) as HTMLSelectElement;
     expect(picker.value).toBe('home');
     fireEvent.change(picker, { target: { value: 'work' } });
@@ -141,6 +162,7 @@ describe('Settings › Spaces › Login', () => {
     try {
       await loadSpaces();
       renderTab();
+      await openSpace('Main');
       await screen.findByText('Own (agent runtime)');
       expect(screen.queryByRole('combobox', { name: 'Login' })).toBeNull();
     } finally {
