@@ -8,6 +8,8 @@ import { tmpdir } from 'os'
 import type { ThreadAccount, ThreadListener, ThreadMessage } from '@engramprotocol/channel-bridge-sdk'
 import { openBridgeDatabase } from '../src/adapters/sqlite/bridge-database'
 import { SqliteThreadStore } from '../src/adapters/sqlite/sqlite-thread-store'
+import { SqliteChatStore } from '../src/adapters/sqlite/sqlite-chat-store'
+import { FsMediaFiles } from '../src/adapters/fs/media-files'
 import { CockpitHttpClient } from '../src/adapters/cockpit-http/cockpit-http-client'
 import { FixedClock } from '../src/adapters/memory/fixed-clock'
 import { createBridgeApi } from '../src/entrypoints/bridge-api'
@@ -44,7 +46,7 @@ let closedTasks: string[]
 const url = (server: Server) => `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 const up = (server: Server) => new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
 const log = (event: string, fields: Record<string, unknown>) => { logged.push(JSON.stringify({ event, ...fields })) }
-const deps = () => ({ threads, tasks, clock })
+const deps = () => ({ threads, tasks, clock, threadAccounts: accounts, chats: new SqliteChatStore(db), media: new FsMediaFiles(join(dir, 'media')) })
 const options = () => ({ accounts, collectMs: 120_000, log })
 const call = async (path: string, body?: unknown, token = 'cockpit') => {
   const response = await fetch(`${bridgeUrl}${path}`, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${token}` }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })

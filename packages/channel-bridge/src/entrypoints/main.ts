@@ -8,6 +8,8 @@ import { SqliteOutboxStore } from '../adapters/sqlite/sqlite-outbox-store'
 import { SqliteThreadStore } from '../adapters/sqlite/sqlite-thread-store'
 import { SqliteJobIds } from '../adapters/sqlite/sqlite-job-ids'
 import { SqliteAccountStateStore } from '../adapters/sqlite/sqlite-account-state'
+import { SqliteChatStore } from '../adapters/sqlite/sqlite-chat-store'
+import { FsMediaFiles } from '../adapters/fs/media-files'
 import type { AccountStateStore } from '../ports/account-state-store'
 import { CockpitHttpClient } from '../adapters/cockpit-http/cockpit-http-client'
 import { z } from 'zod'
@@ -39,8 +41,13 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<{ stop
   const spaces = spaceTokens(tokensDir)
   const listed = channelAccounts(accountsFile, spaces.map((entry) => entry.space), log)
   mkdirSync(home, { recursive: true, mode: 0o700 })
-  const db = openBridgeDatabase(join(home, 'bridge.db'))
-  const { mail: accounts, threads: threadAccounts, configured } = listed.create(new SqliteAccountStateStore(db))
+  const db = openOwnerOnlyDatabase(home)
+  const states = new SqliteAccountStateStore(db)
+  const media = new FsMediaFiles(join(home, 'media'))
+  const { mail: accounts, threads: threadAccounts, configured } = listed.create(states)
+  // What an account that is gone kept (a chat channel's keys, its files) goes with it.
+  await states.keepOnly(configured.map((entry) => entry.accountId))
+  await media.keepOnly(configured.map((entry) => entry.accountId))
   const cockpit = new CockpitHttpClient({ url: cockpitUrl, spaces })
   const channels: ChannelAccounts = {
     account: (id) => accounts.find((account) => account.accountId === id) ?? null,
@@ -52,6 +59,8 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<{ stop
     outbox: new SqliteOutboxStore(db),
     jobIds: new SqliteJobIds(db),
     threads: new SqliteThreadStore(db),
+    chats: new SqliteChatStore(db),
+    media,
     threadAccounts,
     tasks: cockpit,
     jobs: cockpit,
@@ -92,15 +101,27 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<{ stop
   }
 }
 
-/** No account is left, so the bridge does not start: its threads count as gone, and what is kept no longer goes. */
+/**
+ * No account is left, so the bridge does not start: its threads count as gone, and what is kept no longer goes. What
+ * the accounts kept (a chat channel's keys, its files) goes at once.
+ */
 export async function forgetThreads(home: string, now = new Date().toISOString()): Promise<void> {
-  const file = join(home, 'bridge.db')
-  if (!existsSync(file)) return
-  const db = openBridgeDatabase(file)
+  if (!existsSync(join(home, 'bridge.db'))) return
+  const db = openOwnerOnlyDatabase(home)
   const threads = new SqliteThreadStore(db)
   await threads.markPresent([], now)
   await threads.deleteBefore(new Date(Date.parse(now) - TEXT_KEPT_MS).toISOString())
+  await new SqliteAccountStateStore(db).keepOnly([])
+  await new FsMediaFiles(join(home, 'media')).keepOnly([])
   db.close()
+}
+
+/** The bridge's database, readable by its owner only: it holds messages and a chat channel's keys. */
+function openOwnerOnlyDatabase(home: string): ReturnType<typeof openBridgeDatabase> {
+  const file = join(home, 'bridge.db')
+  const db = openBridgeDatabase(file)
+  for (const path of [file, `${file}-wal`, `${file}-shm`]) if (existsSync(path)) chmodSync(path, 0o600)
+  return db
 }
 
 /**
@@ -113,7 +134,8 @@ const accountsSchema = z.array(
     type: z.string().min(1),
     accountId: z.string().min(1),
     space: z.string().min(1).optional(),
-    spaces: z.array(z.string().min(1)).min(1).optional(),
+    // A chat account is listed on in no space while it is being linked: it keeps nothing then.
+    spaces: z.array(z.string().min(1)).optional(),
   }).refine((entry) => (entry.space === undefined) !== (entry.spaces === undefined), 'an account names its spaces, or one space'),
 )
 

@@ -44,6 +44,26 @@ A link
 whose sign-in went, or whose space has the plugin off, counts as gone from the next start and is deleted 30 days later
 unless it is back by then. A space needs exactly one chat account to link threads.
 
+## Chats
+
+A chat account (WhatsApp, `plugins/whatsapp/channel`) is a `ChatAccount`: each chat is a thread of its own
+(`threadTs` is `''`). It differs from a thread channel in four ways:
+
+- A person's message in a chat no open task holds is kept, not dropped: it waits, once per chat, in the Inbox of every
+  space where the account is on (`GET /v1/chats/unlinked`), with how many messages there are and the task that held
+  the chat before, never the text. A person creates a task from it, adds it to a task (`POST /v1/chats/link` with
+  `adopt: 'wake'`, which wakes that task) or ignores it (`POST /v1/chats/ignore`, until the next message). The
+  account's own messages there are dropped. An account on in no space keeps nothing.
+- The bridge sends for it (`POST /v1/chats/send`), once per idempotency key (kept 24 hours). Sent for a task, the chat
+  is linked to that task quietly and the text kept as the task's own message; without a task nothing is linked.
+- A session reads a chat with `POST /v1/chats/read`: allowed when the chat is linked in its space, or held by no open
+  task where the account is on; the task's own messages among them count as read. `thread_read` leaves chats out.
+- When a task closes before its answers woke it, they go back to the Inbox, naming the task.
+
+An image of a chat is kept as a file of its own (`<CHANNEL_BRIDGE_HOME>/media/<accountId>/`, owner-only) and handed
+out by id; a file no message holds is removed. What an account kept (its keys in `account_state`, its files) goes
+when the account goes.
+
 A slack entry of the accounts file has `userToken` (read scopes only) and `appToken` (`connections:write`). Each cockpit
 needs a Slack app of its own: of several connections of one app, Slack sends each message to any one.
 
@@ -105,6 +125,16 @@ until it is renewed.
 | `POST /v1/tasks/<taskId>/threads/unlink` `{ accountId, channelId, threadTs }` | cockpit | takes the thread and its messages off the task |
 | `POST /v1/tasks/<taskId>/answers/read` | cockpit | the answers not confirmed yet |
 | `POST /v1/tasks/<taskId>/answers/confirm` `{ ids }` | cockpit | the task has read these |
+| `GET /v1/chats/unlinked` | cockpit | one entry per chat no task holds: account, chat, number, count, last message, the spaces it shows in, the earlier task |
+| `POST /v1/chats/link` `{ space, taskId, sessionId, channel, chat, adopt }` | cockpit | links a chat to a task; `linked` or `refused` (`no_account`, `several_accounts`, `invalid_chat`) |
+| `POST /v1/chats/ignore` `{ accountId, chatId, upToTs }` | cockpit | a person ignored the chat's waiting messages up to that one; `ignored` with how many |
+| `GET /v1/chats/files/<fileId>` | cockpit | the file's bytes |
+| `POST /v1/chats/send` `{ space, taskId, sessionId, channel, to, text, idempotencyKey }` | cockpit | `sent`, `failed` (`not_on_channel`, `invalid_recipient`, `not_connected`, `logged_out`, `unreachable`) or `refused` |
+| `POST /v1/chats/read` `{ space, taskId, channel, chat, limit }` | cockpit | the chat's last messages with their files; `refused` (`not_allowed`, `chat_needed`, `invalid_chat`) |
+| `POST /v1/chats/contacts` `{ space, channel, query }` | cockpit | the stored chats whose name or number matches, and for a number whether it is on the channel |
+| `GET /v1/accounts` | cockpit | the thread and chat accounts, with a chat account's link state |
+| `POST /v1/accounts/<id>/link` `{ method, phoneNumber? }`, `GET /v1/accounts/<id>/link` | cockpit | starts linking a chat account (QR code or pairing code) and tells how far it is |
+| `POST /v1/accounts/<id>/unlink` | cockpit | ends the account's link and deletes its keys |
 | `GET /health` | none | `{ ok: true }` once the bridge listens |
 | `GET /v1/jobs/<jobId>/drafts` | cockpit | the job's drafts waiting for a person, each with the message it answers |
 | `GET /v1/inbox?space=<space>` | cockpit | what no job took of the accounts on in that space, newest first: sender, subject, date and why, never the text |
@@ -140,7 +170,9 @@ unreadable answer or an unreachable cockpit retry it. For a task's wake every st
 The bridge's database holds incoming messages (sender, subject, text), outgoing drafts and sends,
 sync cursors and open wakes. Nothing of mail is deleted yet; how long messages and drafts are kept is
 still to be decided. Of threads it holds links and answers, deleted as *Threads* says; of someone an
-agent may not read, neither text nor name.
+agent may not read, neither text nor name. Of chats the same, and the messages no task holds, deleted 30 days after they
+came; the outcomes of sends for 24 hours; a chat account's keys until it is unlinked or gone. `bridge.db` is readable by
+its owner only.
 
 ## Rules the code holds
 

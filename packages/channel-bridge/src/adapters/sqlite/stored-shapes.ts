@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { SenderKind } from '@engramprotocol/channel-bridge-sdk'
+import type { ChatSendOutcome, SenderKind } from '@engramprotocol/channel-bridge-sdk'
 import type { Routing } from '../../domain/routing'
 import type { WakeEntry } from '../../domain/wake'
 import type { OutboxState } from '../../domain/outbox'
@@ -34,5 +34,11 @@ export function parseChannel(value: string): 'mail' {
   return z.literal('mail').parse(value)
 }
 
-const senderKindSchema = z.enum(['self', 'member', 'guest', 'external', 'bot', 'unknown'])
+const senderKindSchema = z.enum(['self', 'member', 'guest', 'external', 'bot', 'unknown', 'contact'])
 export const parseSenderKind = (value: string): SenderKind => senderKindSchema.parse(value)
+
+const chatSendOutcomeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('sent'), thread: z.object({ channelId: z.string(), threadTs: z.string() }), ts: z.string(), address: z.string() }),
+  z.object({ kind: z.literal('failed'), reason: z.enum(['not_on_channel', 'invalid_recipient', 'not_connected', 'logged_out', 'unreachable']), retryable: z.boolean() }),
+])
+export const parseChatSendOutcome = (json: string): ChatSendOutcome => chatSendOutcomeSchema.parse(JSON.parse(json))

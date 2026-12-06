@@ -35,4 +35,14 @@ export class SqliteAccountStateStore implements AccountStateStore {
       },
     }
   }
+
+  async keepOnly(accountIds: readonly string[]): Promise<void> {
+    const kept = new Set(accountIds)
+    const drop = this.db.prepare('DELETE FROM account_state WHERE account_id = ?')
+    this.db.transaction(() => {
+      for (const { account_id: accountId } of this.db.prepare('SELECT DISTINCT account_id FROM account_state').all() as { account_id: string }[]) {
+        if (!kept.has(accountId)) drop.run(accountId)
+      }
+    })()
+  }
 }

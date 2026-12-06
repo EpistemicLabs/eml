@@ -4,7 +4,15 @@ import { dispatchAnswers } from '../application/dispatch-answers'
 import type { DispatchAnswersDeps } from '../application/dispatch-answers'
 import { endClosedTasks } from '../application/end-closed-tasks'
 import { linkFor, receiveAnswer } from '../application/receive-answer'
+import type { ReceiveAnswerDeps } from '../application/receive-answer'
+import { sweepMedia } from '../application/sweep-media'
+import type { ChatStore } from '../ports/chat-store'
 import type { Log } from './bridge-api'
+
+export type ThreadLoopDeps = DispatchAnswersDeps & ReceiveAnswerDeps & { chats: ChatStore }
+
+/** How long the outcome of a chat send is kept, so a retry of it sends nothing twice. */
+const SEND_KEYS_KEPT_MS = 24 * 60 * 60_000
 
 /** How long text is kept once nothing needs it. */
 export const TEXT_KEPT_MS = 30 * 24 * 60 * 60_000
@@ -16,7 +24,7 @@ export interface ThreadLoopOptions {
 }
 
 /** Listens on every account: what was missed is fetched when a connection opens, and pushed messages come after it. */
-export function listenToThreads(deps: DispatchAnswersDeps, options: ThreadLoopOptions): { stop(): void } {
+export function listenToThreads(deps: ThreadLoopDeps, options: ThreadLoopOptions): { stop(): void } {
   const handles = options.accounts.map((account) =>
     account.listen({
       onConnected: async () => {
@@ -34,8 +42,11 @@ export function listenToThreads(deps: DispatchAnswersDeps, options: ThreadLoopOp
   return { stop: () => { for (const handle of handles) handle.stop() } }
 }
 
-/** One round: wake the tasks whose answers are due, end the links of closed tasks, and delete the text of links that ended long enough ago. */
-export async function runThreadTick(deps: DispatchAnswersDeps, options: ThreadLoopOptions): Promise<void> {
+/**
+ * One round: wake the tasks whose answers are due, end the links of closed tasks, delete the text of links that ended
+ * long enough ago and the files no message holds, and forget old send keys.
+ */
+export async function runThreadTick(deps: ThreadLoopDeps, options: ThreadLoopOptions): Promise<void> {
   try {
     const summary = await dispatchAnswers(deps, { collectMs: options.collectMs })
     if (summary.delivered + summary.retrying + summary.dead > 0) options.log('answers.dispatched', { ...summary })
@@ -43,6 +54,9 @@ export async function runThreadTick(deps: DispatchAnswersDeps, options: ThreadLo
     if (ended > 0) options.log('threads.ended', { count: ended })
     const deleted = await deps.threads.deleteBefore(new Date(Date.parse(deps.clock.now()) - TEXT_KEPT_MS).toISOString())
     if (deleted > 0) options.log('threads.deleted', { count: deleted })
+    const swept = await sweepMedia(deps)
+    if (swept > 0) options.log('media.deleted', { count: swept })
+    await deps.chats.forgetBefore(new Date(Date.parse(deps.clock.now()) - SEND_KEYS_KEPT_MS).toISOString())
   } catch {
     options.log('answers.failed', {})
   }

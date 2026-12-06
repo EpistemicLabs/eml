@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isChatAccount } from '@engramprotocol/channel-bridge-sdk'
 import type { ThreadLink } from '../domain/thread'
 import type { StoredAnswer } from '../ports/thread-store'
 import { linkThread } from '../application/link-thread'
@@ -11,7 +12,8 @@ const id = z.string().min(1).max(200)
 const channelId = z.string().regex(/^[A-Z0-9]{2,40}$/)
 const ts = z.string().regex(/^\d{10}\.\d{6}$/)
 const linkSchema = z.object({ space: id, taskId: id, sessionId: id, channelId, threadTs: ts, ts, url: z.string().regex(/^https:\/\//).max(500).nullable().default(null) })
-const unlinkSchema = z.object({ accountId: id, channelId, threadTs: ts })
+/** A thread to unlink is named as the bridge keeps it: a chat's id is the channel's own, and it has no thread. */
+const unlinkSchema = z.object({ accountId: id, channelId: id, threadTs: z.union([ts, z.literal('')]) })
 const confirmSchema = z.object({ ids: z.array(id).min(1).max(1_000) })
 
 type Refused = { kind: 'refused'; reason: string; retryable: false }
@@ -55,7 +57,8 @@ export async function handleThreadRoute(deps: ThreadRouteDeps, log: Log, method:
       return { kind: 'confirmed' }
     }
     case 'POST answers/read': {
-      const answers = await deps.threads.unread(taskId)
+      // A chat's messages are read with its own tool, which confirms them.
+      const answers = await deps.threads.unread(taskId, deps.threadAccounts.filter(isChatAccount).map((account) => account.accountId))
       log('thread.read', { taskId, count: answers.length })
       return { kind: 'answers', answers }
     }
