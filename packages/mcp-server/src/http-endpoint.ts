@@ -58,6 +58,8 @@ interface Session {
   caller: McpHttpCaller
   server: McpHttpServer
   transport: StreamableHTTPServerTransport
+  /** When a request last reached it (epoch ms). */
+  used: number
 }
 
 /** Requests above this size are refused; a tool call is a few kilobytes. */
@@ -90,6 +92,7 @@ export class McpHttpEndpoint {
       if (session.caller.owner !== caller.owner || session.caller.sessionId !== caller.sessionId) {
         return rpcError(res, 409, -32003, 'This MCP session belongs to another caller')
       }
+      session.used = Date.now()
       await session.transport.handleRequest(req, res, body)
       return
     }
@@ -100,7 +103,7 @@ export class McpHttpEndpoint {
     const server = this.serverFor(caller)
     const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
-      onsessioninitialized: (id) => { this.sessions.set(id, { caller, server, transport }) },
+      onsessioninitialized: (id) => { this.sessions.set(id, { caller, server, transport, used: Date.now() }) },
     })
     transport.onclose = () => {
       if (transport.sessionId) this.sessions.delete(transport.sessionId)
@@ -113,6 +116,12 @@ export class McpHttpEndpoint {
     if ('createServer' in this.opts) return this.opts.createServer(caller)
     const { client, provenance } = this.opts.open(caller)
     return createEmlMcpServer({ client, provenance, clientName: this.opts.clientName, serverVersion: this.opts.serverVersion })
+  }
+
+  /** Close the MCP sessions no request reached for `idleMs`; their clients start new ones. */
+  async closeIdle(idleMs: number, now: number = Date.now()): Promise<void> {
+    const idle = [...this.sessions.values()].filter((s) => now - s.used > idleMs)
+    await Promise.all(idle.map((s) => s.transport.close().catch(() => undefined)))
   }
 
   /** Close the MCP sessions of one agent session (it ended), or of every session. */

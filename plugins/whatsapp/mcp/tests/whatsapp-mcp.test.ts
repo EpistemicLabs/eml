@@ -161,6 +161,32 @@ describe('who reaches the server', () => {
   })
 })
 
+describe('an MCP session no one uses', () => {
+  it('is closed after the idle time, and its client starts a new one', async () => {
+    const idle = await serveShared({ key: KEY, publicKey, idleMs: 50, newServer: () => createWhatsAppServer(new HostClient({ url: base, pluginKey: PLUGIN_KEY })) })
+    try {
+      const url = `http://127.0.0.1:${idle.port}/mcp`
+      const opened = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${KEY}`, 'x-eml-caller': assertion({ sub: 's-1', space: 'atlas' }) },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } } }),
+      })
+      const sessionId = opened.headers.get('mcp-session-id') ?? ''
+      expect(idle.sessions()).toBe(1)
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      expect(idle.sessions()).toBe(0)
+      const later = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${KEY}`, 'mcp-session-id': sessionId, 'mcp-protocol-version': '2025-06-18', 'x-eml-caller': assertion({ sub: 's-1', space: 'atlas' }) },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+      })
+      expect(later.status).toBe(404)
+    } finally {
+      await idle.close()
+    }
+  })
+})
+
 describe('starting', () => {
   const env = { EML_MCP_HTTP_KEY: 'k', EML_COCKPIT_URL: 'http://x', EML_PLUGIN_KEY: 'p', EML_CALLER_PUBLIC_KEY: 'c' }
   it('refuses without what the cockpit gives its shared server, naming what is missing', () => {

@@ -169,6 +169,17 @@ describe('McpHttpEndpoint with the embedder\'s own server', () => {
     await b.client.close()
   })
 
+  it('closes the MCP sessions no request reached for the idle time, and keeps the others', async () => {
+    const before = own.size
+    const { client } = await connectOwn('space-a', 'session-idle')
+    expect(own.size).toBe(before + 1)
+    await own.closeIdle(60_000, Date.now())
+    expect(own.size).toBe(before + 1)
+    await own.closeIdle(60_000, Date.now() + 61_000)
+    expect(own.size).toBe(0)
+    await client.close().catch(() => undefined)
+  })
+
   it('binds the MCP session to its caller and closes the sessions of one agent session', async () => {
     const before = own.size
     const { client, transport } = await connectOwn('space-a', 'session-x')

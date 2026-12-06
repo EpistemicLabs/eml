@@ -15,6 +15,8 @@ export interface SharedSettings {
   host: HostSettings
 }
 
+const SWEEP_MS = 10 * 60_000
+
 const ENV = { key: 'EML_MCP_HTTP_KEY', url: 'EML_COCKPIT_URL', pluginKey: 'EML_PLUGIN_KEY', publicKey: 'EML_CALLER_PUBLIC_KEY' } as const
 
 /** The settings from the environment the cockpit starts the process with; without one of them it does not start. */
@@ -35,11 +37,15 @@ export interface SharedHttpOptions {
   publicKey: string
   /** The MCP server of a new MCP session; one per session that connects. */
   newServer: () => McpHttpServer
+  /** An MCP session no request reached this long is closed; its client starts a new one. */
+  idleMs?: number
   port?: number
 }
 
 export interface SharedHttpServer {
   port: number
+  /** The MCP sessions open now. */
+  sessions(): number
   close(): Promise<void>
 }
 
@@ -52,6 +58,7 @@ export interface SharedHttpServer {
 export async function serveShared(options: SharedHttpOptions): Promise<SharedHttpServer> {
   const key = Buffer.from(options.key)
   const endpoint = new McpHttpEndpoint({ createServer: () => options.newServer() })
+  const idleMs = options.idleMs ?? 24 * 60 * 60_000
 
   const fail = (res: ServerResponse, status: number, message: string) => {
     res.writeHead(status, { 'content-type': 'application/json' })
@@ -72,13 +79,18 @@ export async function serveShared(options: SharedHttpOptions): Promise<SharedHtt
   const server: Server = createServer((req, res) => {
     handle(req, res).catch((err: Error) => { if (!res.headersSent) fail(res, 500, err.message) })
   })
+  const sweep = setInterval(() => { void endpoint.closeIdle(idleMs) }, Math.min(SWEEP_MS, idleMs))
+  sweep.unref()
+
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
     server.listen(options.port ?? 0, '127.0.0.1', () => resolve())
   })
   return {
     port: (server.address() as AddressInfo).port,
+    sessions: () => endpoint.size,
     close: async () => {
+      clearInterval(sweep)
       await endpoint.close()
       await new Promise<void>((resolve) => server.close(() => resolve()))
     },
