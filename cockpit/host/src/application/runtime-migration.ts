@@ -63,7 +63,8 @@ export type JournalLine =
   | { applied: string }
   | { failed: string; at: string }
   | { undo: number; at: string }
-  | { undone: string; kept: string[] }
+  /** for: undone for going back to a version without the runtime model; the next start of one with it applies it again. */
+  | { undone: string; kept: string[]; for?: 'rollback' }
   | { memory: { notes: number; unmatched: string[] }; at: string }
   | { decision: { space: string; choice: HeldChoice }; at: string }
 
@@ -164,7 +165,10 @@ export interface RuntimeMigration {
   /** By hand: as at start, and again after an undo. */
   apply(): Promise<MigrationReport>
   decide(space: unknown, choice: unknown): Promise<MigrationReport>
-  undo(): Promise<MigrationReport>
+  /** forRollback: for going back to an older version; the next start applies the migration again. */
+  undo(options?: { forRollback?: boolean }): Promise<MigrationReport>
+  /** For the way back to an older version (app-update.ts beforeRollback). */
+  rollbackState(): 'clean' | 'applied' | 'unfinished'
   /** The spaces that wait for an answer. */
   held(): HeldSpace[]
   /** The agents the applied run migrated. */
@@ -428,14 +432,14 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
   }
 
   /** Take back every run in force, newest first; the chats in their folders are given back first. */
-  async function undoChain(): Promise<string[]> {
+  async function undoChain(forRollback = false): Promise<string[]> {
     const runsInForce = chain()
     if (runsInForce.length === 0) return []
     const ops = runsInForce.flatMap((run) => [...stepsOf(run)].filter((i) => !undoneOf(run).has(i)).map((i) => run.file.plan.ops[i]))
     const kept = rehome(ops, runs.snapshot(runsInForce[0]))
     for (const run of [...runsInForce].reverse()) {
       kept.push(...await takeBack(run))
-      runs.append(run, { undone: at(), kept: [...new Set(kept)] })
+      runs.append(run, { undone: at(), kept: [...new Set(kept)], ...(forRollback ? { for: 'rollback' as const } : {}) })
     }
     return [...new Set(kept)]
   }
@@ -447,7 +451,9 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       await undoChain()
       return report()
     }
-    if (latest && state === 'undone' && !again) return report()
+    // Undone by the user, it stays so; undone only for going back to an older version, this version applies it again.
+    const forRollback = latest?.journal.some((line) => 'undone' in line && line.for === 'rollback') === true
+    if (latest && state === 'undone' && !again && !forRollback) return report()
     // A run is written just before its first op: one with no outcome yet was cut off and goes on.
     if (latest && (state === 'applying' || state === 'planned')) await applyFrom(latest)
     const now = current()
@@ -503,14 +509,20 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       return report()
     }),
 
-    undo: () => alone(async () => {
+    undo: (options = {}) => alone(async () => {
       if (!current() && runState(runs.latest()) !== 'undoing') throw new MigrationError('NOTHING_TO_UNDO', 'There is no applied migration to undo.')
       if (deps.running()) throw new MigrationError('SESSIONS_RUNNING', 'Sessions are running. Stop them first: the undo renames their folders.')
-      const kept = await undoChain()
+      const kept = await undoChain(options.forRollback === true)
       if (kept.length > 0) deps.log(`runtime migration undone; chats started since are kept: ${kept.join(', ')}`)
       unwritten = null
       return { ...report(), problems: kept.length > 0 ? [`Chats started since the migration are kept: ${kept.join(', ')}.`] : [] }
     }),
+
+    rollbackState() {
+      const state = runState(runs.latest())
+      if (state === 'applying' || state === 'undoing' || (state === 'planned' && runs.latest() !== null)) return 'unfinished'
+      return current() ? 'applied' : 'clean'
+    },
 
     held: () => current()?.file.plan.held ?? [],
     migrated: () => chain().filter((run) => runState(run) !== 'undoing').flatMap((run) => run.file.plan.agents),

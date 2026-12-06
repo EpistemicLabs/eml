@@ -165,7 +165,7 @@ export interface HostDeps {
   /** The agents' use cases (application/agents.ts): a new agent, its login and switches, a space moved to another agent. */
   agentAdmin: Pick<Agents, 'details' | 'createAgent' | 'setAgentLogin' | 'setAgentSwitches' | 'moveSpaceToAgent'>
   /** The agent runtime migration (runtime-migration-api.ts) and how the running cockpit follows a change of it. */
-  runtimeMigration?: RuntimeMigrationApiDeps['migration'] & Pick<RuntimeMigration, 'applied'>
+  runtimeMigration?: RuntimeMigrationApiDeps['migration'] & Pick<RuntimeMigration, 'rollbackState'>
   afterRuntimeMigration?: RuntimeMigrationApiDeps['afterChange']
   /** The brain MCP endpoint and the hook routes (brain-mcp.ts), and their URLs, which a new space's session files name. */
   brainMcp: { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void>; handleHooks(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> }
@@ -1917,10 +1917,13 @@ function rollbackGuard(deps: Pick<HostDeps, 'runtimeMigration' | 'afterRuntimeMi
   const migration = deps.runtimeMigration
   if (!migration) return undefined
   return {
-    applied: () => migration.applied(),
+    state: () => migration.rollbackState(),
     async undo() {
-      await migration.undo()
-      await deps.afterRuntimeMigration?.('undone')
+      try {
+        await migration.undo({ forRollback: true })
+      } finally {
+        await deps.afterRuntimeMigration?.('undone')
+      }
     },
   }
 }

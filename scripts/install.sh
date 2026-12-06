@@ -26,6 +26,32 @@
 # it lets an email without an account sign up).
 
 # Everything runs inside main, so a download cut off halfway through runs nothing.
+# Whether the agent runtime migration changed this home (backups/agent-runtime/<run>/journal.jsonl): a run applied, or
+# cut off, and not undone since. A version without the runtime model must not run on such a home.
+runtime_migration_applied() {
+  node -e '
+    const fs = require("fs"), path = require("path")
+    const root = path.join(process.argv[1], "backups", "agent-runtime")
+    let names = []
+    try { names = fs.readdirSync(root).sort() } catch {}
+    let changed = false
+    for (const name of names) {
+      let lines = []
+      try { lines = fs.readFileSync(path.join(root, name, "journal.jsonl"), "utf8").split("\n").filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)] } catch { return [] } }) } catch { continue }
+      let state = null
+      for (const line of lines) {
+        if ("step" in line || "undo" in line) state = "busy"
+        if ("applied" in line) state = "applied"
+        if ("failed" in line) state = "failed"
+        if ("undone" in line) state = "undone"
+      }
+      if (state === "applied" || state === "busy") changed = true
+      if (state === "undone") changed = false
+    }
+    process.exit(changed ? 0 : 1)
+  ' "$1"
+}
+
 main() {
   set -euo pipefail
 
@@ -210,6 +236,9 @@ main() {
     (cd "$staging" && npm install --no-fund --no-audit --no-update-notifier --omit=dev --loglevel=error \
       "./tarballs/engramprotocol-mcp-server-$v.tgz" "./tarballs/eml-cockpit-$v.tgz") || fail "npm install failed (see the messages above)."
 
+    if [[ ! -e "$staging/node_modules/eml-cockpit/dist/domain/runtime-migration.js" ]] && runtime_migration_applied "$home_dir"; then
+      fail "v$v does not know the agents' own runtimes, and this home was moved onto them. Start the newer cockpit and undo that in Settings › Agents (or run: eml-cockpit migrate-runtimes --undo), then install v$v. Nothing was installed."
+    fi
     rm -rf "$app/versions/$v"
     mv "$staging" "$app/versions/$v"
     trap - EXIT

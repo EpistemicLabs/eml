@@ -455,7 +455,8 @@ export async function applyUpdate(version: unknown): Promise<{ restarting: boole
 
 /** The agent runtime migration as the way back sees it (application/runtime-migration.ts). */
 export interface MigrationRollbackGuard {
-  applied(): boolean
+  /** clean: nothing of it is in force; applied: it is; unfinished: a run or an undo was cut off. */
+  state(): 'clean' | 'applied' | 'unfinished'
   undo(): Promise<unknown>
 }
 
@@ -465,17 +466,23 @@ export function knowsAgentRuntimes(version: string): boolean {
 }
 
 /**
- * Before going back to v<previous>: once the runtime migration is applied, a version without the runtime model would
- * run the agents on login folders that are gone. The undo runs first, or the way back is refused with its reason.
+ * Before going back to v<previous>: a version without the runtime model would run the agents on login folders that
+ * are gone. It may run only on a home the migration left clean: an applied migration is undone first (for the way
+ * back: the next start of a version that knows the model applies it again), one cut off mid-run refuses.
  */
 export async function beforeRollback(previous: string, guard: MigrationRollbackGuard | undefined): Promise<void> {
-  if (knowsAgentRuntimes(previous) || (guard && !guard.applied())) return
-  if (!guard) throw new Error(`v${previous} does not know the agents' own runtimes; undo the runtime migration first.`)
+  if (knowsAgentRuntimes(previous)) return
+  const refusal = `v${previous} does not know the agents' own runtimes`
+  if (!guard) throw new Error(`${refusal}; undo the runtime migration first.`)
+  const state = guard.state()
+  if (state === 'clean') return
+  if (state === 'unfinished') throw new Error(`${refusal}, and the runtime migration is in the middle of a run; start the cockpit once so it finishes, then go back.`)
   try {
     await guard.undo()
   } catch (err) {
-    throw new Error(`v${previous} does not know the agents' own runtimes, and the runtime migration could not be undone: ${(err as Error).message}`)
+    throw new Error(`${refusal}, and the runtime migration could not be undone: ${(err as Error).message}`)
   }
+  if (guard.state() !== 'clean') throw new Error(`${refusal}, and the runtime migration could not be undone completely; start the cockpit once, then try again.`)
 }
 
 /** Switch back to the previous version (same schema minor only) and restart; the runtime migration is undone first where it must be. */

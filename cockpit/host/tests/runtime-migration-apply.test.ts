@@ -331,6 +331,26 @@ describe('undoing the runtime migration', () => {
     expect(report.problems.join(' ')).toContain('j3')
   })
 
+  it('an undo for going back to an older version is applied again at the next start; one by the user is not', async () => {
+    const w = mixed()
+    const service = w.service()
+    expect(service.rollbackState()).toBe('clean')
+    await service.atStart()
+    expect(service.rollbackState()).toBe('applied')
+    await service.undo({ forRollback: true })
+    expect(service.rollbackState()).toBe('clean')
+    expect((await w.service().atStart()).state).toBe('applied')
+    await w.service().undo()
+    expect((await w.service().atStart()).state).toBe('undone')
+  })
+
+  it('a run cut off is unfinished for the way back', async () => {
+    const w = mixed()
+    w.crashAfter(2)
+    await expect(w.service().atStart()).rejects.toBeInstanceOf(Crash)
+    expect(w.service().rollbackState()).toBe('unfinished')
+  })
+
   it('is refused while sessions run, and when nothing was applied', async () => {
     const w = mixed()
     await expect(w.service().undo()).rejects.toMatchObject({ code: 'NOTHING_TO_UNDO' })
