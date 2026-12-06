@@ -339,4 +339,33 @@ describe('attaching files', () => {
     expect(onSend).toHaveBeenCalledWith('', ['11111111-1111-1111-1111-111111111111.png'], []);
     vi.unstubAllGlobals();
   });
+
+  it('drops what was attached when the box changes to another session: the files belong to the one before', async () => {
+    host.uploadChatFile.mockResolvedValue(uploaded);
+    const onSend = vi.fn((_text: string, _images: string[], _files: SentFile[]) => true);
+    const box = (sessionId: string) => (
+      <Composer sessionId={sessionId} running={false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}} onSend={onSend} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true} />
+    );
+    const { container, rerender } = render(box('s-before'));
+    await pick(container.querySelector('input[type=file]') as HTMLInputElement, xlsx());
+    expect(screen.getByText('Budget 2026.xlsx')).toBeTruthy();
+    rerender(box('s-after'));
+    expect(screen.queryByText('Budget 2026.xlsx')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'hi' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(onSend).toHaveBeenCalledWith('hi', [], []);
+  });
+
+  it('forgets an upload of the session before that ends after the switch', async () => {
+    let fail: (value: null) => void = () => {};
+    host.uploadChatFile.mockReturnValue(new Promise((resolve) => { fail = resolve; }));
+    const box = (sessionId: string) => (
+      <Composer sessionId={sessionId} running={false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}} onSend={() => true} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true} />
+    );
+    const { container, rerender } = render(box('s-before'));
+    await pick(container.querySelector('input[type=file]') as HTMLInputElement, xlsx());
+    rerender(box('s-after'));
+    await act(async () => { fail(null); });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 });

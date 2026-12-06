@@ -334,7 +334,17 @@ export function Composer({
   const open = useMemo(() => (waiting ? openQuestions(waiting.questions, reply.items, waiting.messageId) : []), [waiting, reply.items]);
   const focusInput = useCallback(() => input.current?.focus(), []);
 
-  useEffect(() => { setDraft(readDraft(sessionId)); }, [sessionId]);
+  // The session whose folder the uploads go to: what was attached in another one is not sent here.
+  const attachingFor = useRef(sessionId);
+  useEffect(() => {
+    setDraft(readDraft(sessionId));
+    if (attachingFor.current === sessionId) return;
+    attachingFor.current = sessionId;
+    previews.current.forEach((preview) => URL.revokeObjectURL(preview));
+    previews.current.clear();
+    setAttachments([]);
+    setAttachProblem(null);
+  }, [sessionId]);
   useEffect(() => {
     const open = previews.current;
     return () => { open.forEach((preview) => URL.revokeObjectURL(preview)); open.clear(); };
@@ -387,6 +397,7 @@ export function Composer({
     previews.current.add(preview);
     setAttachments((current) => [...current, { id, kind: 'image', preview, name: null }]);
     void uploadPastedImage(file, file.type).catch(() => null).then((path) => {
+      if (attachingFor.current !== sessionId) return;
       const name = path?.split(/[\\/]/).pop() ?? null;
       if (!name) {
         setAttachProblem('The image could not be uploaded.');
@@ -399,6 +410,7 @@ export function Composer({
   const addFile = (id: number, file: File) => {
     setAttachments((current) => [...current, { id, kind: 'file', name: file.name, size: file.size, uploadId: null }]);
     void uploadChatFile(sessionId, file).catch(() => null).then((stored) => {
+      if (attachingFor.current !== sessionId) return;
       if (!stored) {
         setAttachProblem('The file could not be uploaded.');
         removeAttachment(id);
