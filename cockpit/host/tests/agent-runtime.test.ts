@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { AGENTS_DIR } from '../src/paths.js'
+import { AGENTS_DIR, LOGINS_DIR } from '../src/paths.js'
 import { openSpaceRuntime } from '../src/agent-runtime.js'
 import { allowedMcpServers, newAgentRecord, type AgentRecordV1, type AgentRecordV2 } from '../src/domain/agent-runtime.js'
 import { readAgentMcpDefinitions, readAgentRuntime, writeAgentMcpDefinitions, writeAgentRuntime } from '../src/infrastructure/agent-records.js'
@@ -224,7 +224,22 @@ describe('a space\'s runtime', () => {
     expect(runtime.problem('claude')).toBe(stop('the listed skills mine are not in its folder'))
   })
 
+  it('stops a v2 record\'s sessions while the login it names is gone; the home login is always there', () => {
+    rmSync(join(LOGINS_DIR, 'work'), { recursive: true, force: true })
+    writeRecord(v2())
+    mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
+    writeFileSync(generated(configDir), '{}')
+    const runtime = openSpaceRuntime(AGENT, generated)
+    expect(runtime.problem('claude')).toBe(stop('its login "work" is gone; pick another one in Settings › Agents'))
+    mkdirSync(join(LOGINS_DIR, 'work'), { recursive: true })
+    expect(runtime.problem('claude')).toBeNull()
+    writeRecord({ ...v2(), login: 'home' })
+    rmSync(join(LOGINS_DIR, 'work'), { recursive: true, force: true })
+    expect(openSpaceRuntime(AGENT, generated).problem('claude')).toBeNull()
+  })
+
   it('opens a v2 record with a folder per CLI it names; its tools are the space\'s plugins, so it needs no MCP file', () => {
+    mkdirSync(join(LOGINS_DIR, 'work'), { recursive: true })
     writeRecord(v2())
     mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
     writeFileSync(generated(configDir), '{}')

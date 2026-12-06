@@ -18,3 +18,8 @@ export const diskLoginFolders: LoginFolders = {
     fs.rmSync(path.join(LOGINS_DIR, id), { recursive: true, force: true })
   },
 }
+
+/** Whether a login is there: the home login always, another while its folders are (removing a login removes them). */
+export function isLoginPresent(id: string): boolean {
+  return id === HOME_LOGIN_ID || fs.existsSync(path.join(LOGINS_DIR, id))
+}

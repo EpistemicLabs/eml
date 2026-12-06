@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { HOME_LOGIN_ID, LOGIN_ID, LOGIN_LABEL_MAX, isLoginId, loginIdFor, offeredOn, removalProblem, resolveSpaceLogin, resumeProblem, spacesOn, spacesToPin, startedOn, validLoginLabel, type SessionLogin } from '../src/domain/login.js'
+import { HOME_LOGIN_ID, LOGIN_ID, LOGIN_LABEL_MAX, agentsOn, isLoginId, loginIdFor, offeredOn, removalProblem, resolveSpaceLogin, resumeProblem, spacesOn, spacesToPin, startedOn, validLoginLabel, type SessionLogin } from '../src/domain/login.js'
 import { folderFor, folderSetOf } from '../src/domain/folder-set.js'
 
 const login = (id: string): SessionLogin => ({ id, label: id, configDirs: { claude: `/${id}/claude`, codex: `/${id}/codex`, qwen: `/${id}/qwen` } })
@@ -51,10 +51,24 @@ describe('logins', () => {
     expect(removalProblem('work', HOME_LOGIN_ID, [])).toBeNull()
   })
 
+  it('refuses to remove a login an agent runs on, naming the agents', () => {
+    expect(removalProblem('work', HOME_LOGIN_ID, [], ['Juno', 'Kira'])).toEqual({ code: 'LOGIN_IN_USE', message: expect.stringMatching(/agents? Juno, Kira/) })
+    expect(removalProblem('work', HOME_LOGIN_ID, ['Shop'], ['Juno'])).toEqual({ code: 'LOGIN_IN_USE', message: expect.stringMatching(/Shop.*Juno/) })
+    expect(removalProblem('work', HOME_LOGIN_ID, [], [])).toBeNull()
+  })
+
+  it('counts on a login the agents whose record names it; an agent without a runtime of its own names none', () => {
+    const agents = [{ id: 'juno', login: 'work' }, { id: 'kira', login: HOME_LOGIN_ID }, { id: 'old', login: null }]
+    expect(agentsOn('work', agents).map((a) => a.id)).toEqual(['juno'])
+    expect(agentsOn(HOME_LOGIN_ID, agents).map((a) => a.id)).toEqual(['kira'])
+    expect(agentsOn('spare', agents)).toEqual([])
+  })
+
   const space = (id: string, named: string | null, ownRuntime = false) => ({ id, name: id, named, ownRuntime })
   const spaces = [space('a', 'work'), space('b', null), space('c', null, true), space('d', HOME_LOGIN_ID)]
 
   it('counts on a login the spaces naming it, and those naming none while it is the default, never an own runtime', () => {
+    expect(spacesOn('work', HOME_LOGIN_ID, [...spaces, space('e', 'work', true)]).map((s) => s.id)).toEqual(['a'])
     expect(spacesOn('work', HOME_LOGIN_ID, spaces).map((s) => s.id)).toEqual(['a'])
     expect(spacesOn(HOME_LOGIN_ID, HOME_LOGIN_ID, spaces).map((s) => s.id)).toEqual(['b', 'd'])
     expect(spacesOn('work', 'work', spaces).map((s) => s.id)).toEqual(['a', 'b'])

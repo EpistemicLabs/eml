@@ -1,9 +1,13 @@
-import type { ProviderId } from './agent-provider.js'
+import type { ProviderId, SessionSpace } from './agent-provider.js'
 import type { FolderSet } from './folder-set.js'
 
 /**
  * A login: one subscription per agent CLI, kept once in the cockpit and picked
- * by any number of spaces (decision cockpit-login-profiles). It is a folder set
+ * by any number of agents (decision cockpit-login-profiles; one subscription per
+ * agent across all its spaces). An agent with a runtime of its own names its login
+ * in its record and keeps that login's sign-in in its own folders; the login says
+ * which subscription it is. A space whose agent has no runtime of its own yet
+ * (until the migration gives it one) still names the login it runs on. It is a folder set
  * (domain/folder-set.ts), one config folder per agent CLI, each holding that CLI's own sign-in.
  * The home login uses the home's own config folders; it is the default until
  * the user makes another one the default, and it can't be removed.
@@ -50,7 +54,7 @@ export interface LoginAccount {
  * a space never falls back to another login's sign-in. An agent's own runtime keeps its sign-ins apart from the
  * logins, so it is always offered there.
  */
-export function offeredOn(space: { runtime?: unknown }, signedInOnLogin: boolean): boolean {
+export function offeredOn(space: Pick<SessionSpace, 'runtime'>, signedInOnLogin: boolean): boolean {
   return Boolean(space.runtime) || signedInOnLogin
 }
 
@@ -98,9 +102,25 @@ export interface LoginSpace {
   ownRuntime: boolean
 }
 
-/** The spaces that run on a login: those naming it, and those naming none while it is the default. */
+/**
+ * The spaces that run on a login: those naming it, and those naming none while it is the default. A space whose
+ * agent has a runtime of its own runs on its agent's login (agentsOn), whatever it names.
+ */
 export function spacesOn<S extends Pick<LoginSpace, 'named' | 'ownRuntime'>>(id: string, defaultId: string, spaces: S[]): S[] {
-  return spaces.filter((s) => s.named === id || (s.named === null && !s.ownRuntime && defaultId === id))
+  return spaces.filter((s) => !s.ownRuntime && (s.named === id || (s.named === null && defaultId === id)))
+}
+
+/** An agent as the logins see it. */
+export interface LoginAgent {
+  id: string
+  name: string
+  /** The login its record names; null for an agent without a runtime of its own (its spaces name theirs). */
+  login: string | null
+}
+
+/** The agents that run on a login: those whose record names it. */
+export function agentsOn<A extends Pick<LoginAgent, 'login'>>(id: string, agents: A[]): A[] {
+  return agents.filter((a) => a.login === id)
 }
 
 /**
@@ -115,11 +135,21 @@ export function spacesToPin<S extends Pick<LoginSpace, 'named' | 'ownRuntime'>>(
 
 export type RemovalProblemCode = 'HOME_LOGIN' | 'LOGIN_IS_DEFAULT' | 'LOGIN_IN_USE'
 
-/** Why a login can't be removed, or null when it can; `usedBySpaces` are the names of the spaces on it. */
-export function removalProblem(id: string, defaultId: string, usedBySpaces: string[]): { code: RemovalProblemCode; message: string } | null {
+/**
+ * Why a login can't be removed, or null when it can; `usedBySpaces` are the names of the spaces on it, `usedByAgents`
+ * the names of the agents on it.
+ */
+export function removalProblem(id: string, defaultId: string, usedBySpaces: string[], usedByAgents: string[] = []): { code: RemovalProblemCode; message: string } | null {
   if (id === HOME_LOGIN_ID) return { code: 'HOME_LOGIN', message: "The home login can't be removed." }
   if (id === defaultId) return { code: 'LOGIN_IS_DEFAULT', message: "The default login can't be removed; make another login the default first." }
-  if (usedBySpaces.length > 0) return { code: 'LOGIN_IN_USE', message: `The login is used by ${usedBySpaces.join(', ')}; give those spaces another login first.` }
+  if (usedBySpaces.length > 0 || usedByAgents.length > 0) {
+    const users = [
+      ...(usedBySpaces.length ? [usedBySpaces.join(', ')] : []),
+      ...(usedByAgents.length ? [`${usedByAgents.length === 1 ? 'agent' : 'agents'} ${usedByAgents.join(', ')}`] : []),
+    ]
+    const what = usedBySpaces.length && usedByAgents.length ? 'those spaces and agents' : usedByAgents.length ? (usedByAgents.length === 1 ? 'that agent' : 'those agents') : 'those spaces'
+    return { code: 'LOGIN_IN_USE', message: `The login is used by ${users.join(' and ')}; give ${what} another login first.` }
+  }
   return null
 }
 

@@ -1,6 +1,9 @@
 import type { AgentRecord, HomeSpaceRuntime } from './domain/agent-runtime.js'
-import type { SessionAgentRuntime } from './domain/agent-provider.js'
+import type { LoginTarget, SessionAgentRuntime } from './domain/agent-provider.js'
+import { HOME_LOGIN_ID } from './domain/login.js'
 import { isPresent } from './infrastructure/agent-folders.js'
+import { isLoginPresent } from './infrastructure/login-folders.js'
+import { loginById } from './paths.js'
 import { agentMcpFile, readAgentRuntime } from './infrastructure/agent-records.js'
 
 /**
@@ -8,7 +11,7 @@ import { agentMcpFile, readAgentRuntime } from './infrastructure/agent-records.j
  *
  *   'own'   the bound agent's own runtime (domain/agent-runtime.ts): its record, read at boot, and the files it
  *           names, looked at before every launch. Its sessions run in its folders, strict on MCP, whatever login
- *           the space names.
+ *           the space names; a v2 record's own login must be there.
  *   'home'  an agent without a record of its own (every agent until the migration gives it one): the space's
  *           login folders, with the login's problem. Its sessions run exactly as a space without a runtime always
  *           did, so it is never handed to a provider as a runtime (brain-space.ts sessionSpaceOf).
@@ -54,6 +57,8 @@ export function openSpaceRuntime(agentId: string, mcpConfig: (configDir: string)
     setProblem(why) { bootProblem = why },
     problem(provider) {
       if (bootProblem) return stop(agentId, bootProblem)
+      // A v2 record runs on the subscription its login names: with the login gone, it would run on an account nobody picked.
+      if (record?.version === 2 && !isLoginPresent(record.login)) return stop(agentId, `its login "${record.login}" is gone; pick another one in Settings › Agents`)
       const configDir = record?.harnesses[provider]?.configDir
       if (!configDir) return stop(agentId, `it has no config folder for ${provider}`)
       if (!isPresent(configDir)) return stop(agentId, `its config folder ${configDir} is missing`)
@@ -64,4 +69,35 @@ export function openSpaceRuntime(agentId: string, mcpConfig: (configDir: string)
     },
   }
   return runtime
+}
+
+/**
+ * An agent's runtime as the target of a sign-in from Settings › Agents, outside any of its spaces: its record's
+ * folders, on the login its record names (the subscription; Qwen Code's endpoint is kept per login). Unlike a space's
+ * runtime it needs no generated MCP file, only its record and the CLI's folder.
+ */
+export function agentSignInTarget(agentId: string): LoginTarget {
+  let record: AgentRecord | null = null
+  let problem: string | null = null
+  try {
+    record = readAgentRuntime(agentId)
+  } catch (err) {
+    problem = (err as Error).message
+  }
+  const configDirs = record ? Object.fromEntries(Object.entries(record.harnesses).map(([id, h]) => [id, h.configDir])) : {}
+  const runtime: SessionAgentRuntime = {
+    id: agentId,
+    configDirs,
+    tempDir: record?.tempDir ?? '',
+    chrome: record?.chrome ?? false,
+    setProblem(why) { problem = why },
+    problem(provider) {
+      if (problem) return stop(agentId, problem)
+      const configDir = configDirs[provider]
+      if (!configDir) return stop(agentId, `it has no config folder for ${provider}`)
+      if (!isPresent(configDir)) return stop(agentId, `its config folder ${configDir} is missing`)
+      return null
+    },
+  }
+  return { login: loginById(record?.version === 2 ? record.login : HOME_LOGIN_ID), runtime }
 }
