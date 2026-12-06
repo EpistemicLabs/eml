@@ -26,11 +26,17 @@ export interface CallerClaims {
   taskId: string | null
 }
 
+/** A verified assertion: its caller, its id and when it runs out (epoch ms), for a receiver that takes each once. */
+export interface VerifiedCaller extends CallerClaims {
+  jti: string
+  expiresAt: number
+}
+
 /**
  * The caller an assertion names, when the private half of `publicKey` (base64url SPKI DER) signed it, it is made for
  * `audience` and it has not run out; null otherwise (a missing, changed, foreign or expired one alike).
  */
-export function verifyCaller(token: string | undefined, publicKey: string, audience: string, now: number = Date.now()): CallerClaims | null {
+export function verifyCaller(token: string | undefined, publicKey: string, audience: string, now: number = Date.now()): VerifiedCaller | null {
   const parts = (token ?? '').split('.')
   if (parts.length !== 3 || parts[0] !== CALLER_JWT_HEADER) return null
   try {
@@ -38,11 +44,12 @@ export function verifyCaller(token: string | undefined, publicKey: string, audie
     if (!verify(null, Buffer.from(`${parts[0]}.${parts[1]}`), key, Buffer.from(parts[2], 'base64url'))) return null
     const claims: unknown = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'))
     if (typeof claims !== 'object' || claims === null) return null
-    const { sub, space, task, aud, exp } = claims as Record<string, unknown>
+    const { sub, space, task, aud, exp, jti } = claims as Record<string, unknown>
     if (aud !== audience || typeof exp !== 'number' || exp * 1000 <= now) return null
     if (typeof sub !== 'string' || !sub || typeof space !== 'string' || !space) return null
     if (task !== undefined && (typeof task !== 'string' || !task)) return null
-    return { sessionId: sub, space, taskId: task ?? null }
+    if (typeof jti !== 'string' || !jti) return null
+    return { sessionId: sub, space, taskId: task ?? null, jti, expiresAt: exp * 1000 }
   } catch {
     return null
   }

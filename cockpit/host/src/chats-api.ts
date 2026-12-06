@@ -3,13 +3,14 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { ChatTools } from './application/chat-tools.js'
 import { hostRoutesOf, PLUGIN_KEY_HEADER } from './domain/plugin-grants.js'
-import { CALLER_HEADER, type CallerClaims } from '@engramprotocol/mcp-server'
+import { CALLER_HEADER, type VerifiedCaller } from '@engramprotocol/mcp-server'
 
 /**
  * The WhatsApp tools of a session, called by the whatsapp plugin's own process (plugins/whatsapp/mcp) with its
  * plugin key (X-EML-Plugin-Key, a plugin the host grants these routes: domain/plugin-grants.ts) and the caller
  * assertion of the tool call it serves (X-EML-Caller, made for that plugin, not run out): the tools act for the
- * session, space and task the assertion names, and for no session a body names.
+ * session, space and task the assertion names, and for no session a body names. Each assertion is taken once: the
+ * same one again is refused (SeenAssertions).
  *
  *   POST /api/v1/chats/send      { to, text, send_id? }       → { text, isError }; a send id is minted per call and
  *                                given back with a result that is unclear or may be retried; the agent passes it
@@ -29,7 +30,9 @@ export interface ChatsApiDeps {
   /** The plugin a key belongs to (infrastructure/plugins/plugin-keys.ts), or null. */
   pluginOf(key: string | undefined): string | null
   /** Who an assertion for this plugin names, when it is valid (infrastructure/plugins/caller-assertion.ts verifyCaller). */
-  callerOf(assertion: string | undefined, pluginId: string): CallerClaims | null
+  callerOf(assertion: string | undefined, pluginId: string): VerifiedCaller | null
+  /** The assertions already taken. */
+  seen: Pick<SeenAssertions, 'take'>
   /** A new send id: the idempotency key of a send that names none. */
   newSendId(): string
 }
@@ -40,6 +43,26 @@ export interface ChatsApiDeps {
  */
 export function bridgeKey(sessionId: string, sendId: string): string {
   return createHash('sha256').update(JSON.stringify([sessionId, sendId])).digest('hex')
+}
+
+/**
+ * The ids (jti) of the assertions already taken, each kept until its assertion runs out: a plugin hands on the
+ * assertion of the one request it serves, so an assertion seen twice is a replay.
+ */
+export class SeenAssertions {
+  private readonly taken = new Map<string, number>()
+
+  get size(): number {
+    return this.taken.size
+  }
+
+  /** True the first time an assertion comes, false after; ones run out are forgotten first. */
+  take(jti: string, expiresAt: number, now: number = Date.now()): boolean {
+    for (const [id, until] of this.taken) if (until <= now) this.taken.delete(id)
+    if (this.taken.has(jti)) return false
+    this.taken.set(jti, expiresAt)
+    return true
+  }
 }
 
 const chat = z.string().min(1).max(200)
@@ -60,6 +83,10 @@ export async function handleChatsApi(req: http.IncomingMessage, res: http.Server
   const caller = pluginId && hostRoutesOf(pluginId) === 'chats' ? deps.callerOf(single(req.headers[CALLER_HEADER]), pluginId) : null
   if (!caller) {
     json(res, 403, { error: { code: 'FORBIDDEN', message: 'The plugin key or the caller assertion is missing, wrong or run out' } })
+    return true
+  }
+  if (!deps.seen.take(caller.jti, caller.expiresAt)) {
+    json(res, 403, { error: { code: 'REPLAYED', message: 'This caller assertion was used already: each one serves one call' } })
     return true
   }
   const body = await readJson(req)

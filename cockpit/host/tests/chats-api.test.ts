@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { bridgeKey, handleChatsApi, type ChatsApiDeps } from '../src/chats-api.js'
+import { SeenAssertions, bridgeKey, handleChatsApi, type ChatsApiDeps } from '../src/chats-api.js'
 import { verifyCaller, type CallerClaims } from '@engramprotocol/mcp-server'
 import { CallerSigner } from '../src/infrastructure/plugins/caller-assertion.js'
 import { PluginKeys } from '../src/infrastructure/plugins/plugin-keys.js'
@@ -48,6 +48,7 @@ beforeEach(async () => {
     pluginOf: (key) => keys.pluginOf(key),
     callerOf: (assertion, pluginId) => verifyCaller(assertion, signer.publicKey, pluginId),
     newSendId: () => `id-${++ids}`,
+    seen: new SeenAssertions(),
   }
   server = http.createServer((req, res) => {
     void handleChatsApi(req, res, deps, new URL(req.url ?? '/', 'http://x').pathname, req.method ?? 'GET', json, readJson).then((handled) => { if (!handled) json(res, 404, {}) })
@@ -87,6 +88,16 @@ describe('who may call the WhatsApp tool routes', () => {
     now += 61_000
     expect((await post('/api/v1/chats/contacts', { query: 'Kim' }, as(TASK, { 'x-eml-caller': expired }))).status).toBe(403)
     expect(calls).toEqual([])
+  })
+
+  it('take each assertion once: the same one again is refused', async () => {
+    const headers = as(TASK)
+    expect((await post('/api/v1/chats/contacts', { query: 'Kim' }, headers)).status).toBe(200)
+    const replayed = await post('/api/v1/chats/contacts', { query: 'Kim' }, headers)
+    expect(replayed.status).toBe(403)
+    expect(JSON.stringify(replayed.body)).toContain('used')
+    expect((await post('/api/v1/chats/contacts', { query: 'Kim' }, as(TASK))).status).toBe(200)
+    expect(calls).toEqual(['contacts s-task Kim', 'contacts s-task Kim'])
   })
 
   it('act for the assertion\'s session, whatever session a body names', async () => {
@@ -142,5 +153,16 @@ describe('a send through the tool route, against a bridge that sends once per ke
     expect(sendId).toBe('id-1')
     expect(await send({ text: 'Hi', send_id: sendId })).toMatchObject({ isError: false })
     expect(sentKeys).toEqual([bridgeKey('s-task', 'id-1')])
+  })
+})
+
+describe('the assertions already taken', () => {
+  it('are kept until they run out, then forgotten', () => {
+    const seen = new SeenAssertions()
+    expect(seen.take('jti-1', 1_000, 0)).toBe(true)
+    expect(seen.take('jti-1', 1_000, 500)).toBe(false)
+    expect(seen.size).toBe(1)
+    expect(seen.take('jti-2', 3_000, 2_000)).toBe(true)
+    expect(seen.size).toBe(1)
   })
 })

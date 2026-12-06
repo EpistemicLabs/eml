@@ -166,6 +166,7 @@ import { createSplitBrief } from './application/split-brief.js'
 import { createSortSession } from './application/sort-session.js'
 import { claudeOneShot } from './infrastructure/providers/claude/one-shot.js'
 import { HttpClient, verifyCaller } from '@engramprotocol/mcp-server'
+import { SeenAssertions } from './chats-api.js'
 import { createTaskBoard } from './application/task-board.js'
 import { createRunRecords, type RunRecords } from './application/run-records.js'
 import { formatInZone, zoneLabel } from './domain/schedule.js'
@@ -1673,7 +1674,7 @@ async function main() {
       channelBridge: bridgeFiles(),
       contacts: contactsApi,
       deviceLinks,
-      chats: { tools: chatTools, pluginOf: (key) => pluginKeys.pluginOf(key), callerOf: (assertion, pluginId) => verifyCaller(assertion, callerSigner.publicKey, pluginId), newSendId: () => randomUUID() },
+      chats: { tools: chatTools, pluginOf: (key) => pluginKeys.pluginOf(key), callerOf: (assertion, pluginId) => verifyCaller(assertion, callerSigner.publicKey, pluginId), seen: new SeenAssertions(), newSendId: () => randomUUID() },
       replyTexts: async (sessionId) => {
         const events = await earlierConversation(sessionId)
         return events ? events.flatMap((event) => (event.kind === 'text' ? [event.text] : [])) : null

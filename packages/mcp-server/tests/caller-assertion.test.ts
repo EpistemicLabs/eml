@@ -17,9 +17,9 @@ function token(claims: Record<string, unknown> = base, key: KeyObject = pair.pri
 describe('verifyCaller', () => {
   it('names the session, its space and task for the audience it was made for', () => {
     expect(CALLER_HEADER).toBe('x-eml-caller')
-    expect(verifyCaller(token(), publicKey, 'whatsapp', T0)).toEqual({ sessionId: 'session-1', space: 'space-1', taskId: 'task-1' })
+    expect(verifyCaller(token(), publicKey, 'whatsapp', T0)).toEqual({ sessionId: 'session-1', space: 'space-1', taskId: 'task-1', jti: 'jti-1', expiresAt: T0 + 60_000 })
     const { task: _task, ...noTask } = base
-    expect(verifyCaller(token(noTask), publicKey, 'whatsapp', T0)).toEqual({ sessionId: 'session-1', space: 'space-1', taskId: null })
+    expect(verifyCaller(token(noTask), publicKey, 'whatsapp', T0)).toMatchObject({ sessionId: 'session-1', space: 'space-1', taskId: null })
   })
 
   it('refuses another audience, an expired one, a changed one, another key\'s, an unsigned one and none', () => {
@@ -37,5 +37,7 @@ describe('verifyCaller', () => {
     expect(verifyCaller(token({ ...base, sub: '' }), publicKey, 'whatsapp', T0)).toBeNull()
     expect(verifyCaller(token({ ...base, space: 7 }), publicKey, 'whatsapp', T0)).toBeNull()
     expect(verifyCaller(token({ ...base, task: '' }), publicKey, 'whatsapp', T0)).toBeNull()
+    const { jti: _jti, ...noJti } = base
+    expect(verifyCaller(token(noJti), publicKey, 'whatsapp', T0)).toBeNull()
   })
 })

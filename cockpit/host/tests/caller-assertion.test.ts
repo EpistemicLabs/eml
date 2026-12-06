@@ -14,9 +14,9 @@ describe('the caller assertion', () => {
 
   it('verifies with the public key for the plugin it was made for, and says who calls', () => {
     const token = signer.mint(claims, 'whatsapp')
-    expect(verifyCaller(token, signer.publicKey, 'whatsapp', T0 + 1_000)).toEqual(claims)
+    expect(verifyCaller(token, signer.publicKey, 'whatsapp', T0 + 1_000)).toMatchObject({ ...claims, expiresAt: T0 + CALLER_TTL_S * 1000 })
     const noTask = signer.mint({ ...claims, taskId: null }, 'whatsapp')
-    expect(verifyCaller(noTask, signer.publicKey, 'whatsapp', T0)).toEqual({ ...claims, taskId: null })
+    expect(verifyCaller(noTask, signer.publicKey, 'whatsapp', T0)).toMatchObject({ ...claims, taskId: null })
     const payload = JSON.parse(Buffer.from(noTask.split('.')[1], 'base64url').toString('utf8')) as Record<string, unknown>
     expect(payload).not.toHaveProperty('task')
     expect(payload).toMatchObject({ sub: 'session-1', space: 'space-1', aud: 'whatsapp', iat: T0 / 1000, exp: T0 / 1000 + CALLER_TTL_S })

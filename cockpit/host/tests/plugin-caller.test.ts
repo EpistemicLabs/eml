@@ -101,9 +101,9 @@ describe('the relay to a plugin that needs its caller', () => {
     const res = await as('session-1')
     expect(res.status).toBe(200)
     const { caller } = await echo(res)
-    expect(verifyCaller(caller ?? undefined, signer.publicKey, 'whatsapp')).toEqual(sessions['session-1'])
+    expect(verifyCaller(caller ?? undefined, signer.publicKey, 'whatsapp')).toMatchObject(sessions['session-1'])
     const noTask = await echo(await as('session-2'))
-    expect(verifyCaller(noTask.caller ?? undefined, signer.publicKey, 'whatsapp')).toEqual({ ...sessions['session-2'], taskId: null })
+    expect(verifyCaller(noTask.caller ?? undefined, signer.publicKey, 'whatsapp')).toMatchObject({ ...sessions['session-2'], taskId: null })
   })
 
   it('refuses a session it does not know, and the plugin never hears of it', async () => {
