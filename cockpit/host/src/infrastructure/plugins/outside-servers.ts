@@ -3,23 +3,41 @@ import { promises as fs } from 'node:fs'
 import * as path from 'node:path'
 import type { SessionSpace } from '../../domain/agent-provider.js'
 import { folderFor } from '../../domain/folder-set.js'
+import type { OutsideOn } from '../../domain/space-plugins.js'
 
 /** A server that loads in the cockpit's Claude config without being a cockpit plugin. */
 export interface OutsideServer {
-  /** As Claude Code names it, the name a space switches it off by ("claude.ai Slack", "plugin:x:y"). */
+  /** As Claude Code names it, the name a space switches it on by ("claude.ai Slack", "plugin:x:y"). */
   name: string
   kind: 'connector' | 'claude-plugin'
+  /** An http or sse server's address: what a space's allowlist names it by. */
+  url?: string
+  /** A stdio server's command line, as Claude Code prints it. */
+  command?: string
 }
 
-/** The lines of `claude mcp list` naming a claude.ai connector or a Claude Code plugin's server. */
+/**
+ * One line of `claude mcp list`: `<name>: <address or command>[ (HTTP|SSE)] - <status>`, the status starting with
+ * its mark (✓ ✔ ✘ ✗ ! ⚠). Only claude.ai connectors and Claude Code plugins' servers count.
+ */
+const LINE = /^(claude\.ai [^:]+|plugin:[^:\s]+:[^:\s]+): (.+?)(?: \((?:HTTP|SSE)\))? - [✓✔✘✗!⚠]/u
+
+/** The lines of `claude mcp list` naming a claude.ai connector or a Claude Code plugin's server, with its address or command. */
 export function parseMcpList(output: string): OutsideServer[] {
   const servers = output.split('\n').flatMap((line): OutsideServer[] => {
-    const connector = /^(claude\.ai [^:]+):\s/.exec(line)
-    if (connector) return [{ name: connector[1].trim(), kind: 'connector' }]
-    const plugin = /^(plugin:[^:\s]+:[^:\s]+):\s/.exec(line)
-    return plugin ? [{ name: plugin[1], kind: 'claude-plugin' }] : []
+    const match = LINE.exec(line.trim())
+    if (!match) return []
+    const name = match[1].trim()
+    const target = match[2].trim()
+    const kind = name.startsWith('plugin:') ? 'claude-plugin' : 'connector'
+    return [/^https?:\/\//.test(target) ? { name, kind, url: target } : { name, kind, command: target }]
   })
   return [...new Map(servers.map((server) => [server.name, server])).values()]
+}
+
+/** What a space keeps of an outside server it switches on: its address, or that it is a stdio one. */
+export function asOutsideOn(server: OutsideServer): OutsideOn {
+  return { name: server.name, kind: server.kind, ...(server.url ? { url: server.url } : server.command ? { stdio: true as const } : {}) }
 }
 
 /** Whether Claude Code holds a sign-in for a server: from its own files, without asking the server. */
@@ -67,11 +85,12 @@ const TTL_MS = 10 * 60_000
 /**
  * The claude.ai connectors and Claude Code plugin servers of the cockpit's Claude config, asked of
  * `claude mcp list` (it checks each one, so it takes a while) and kept for ten minutes. Never a
- * secret: names only. An empty list when Claude Code can't be asked.
+ * secret: names, addresses and commands only (a command's arguments as Claude Code prints them).
+ * An empty list from `list` when Claude Code can't be asked; `known` tells that apart.
  */
 export class OutsideServers {
   private cached: { at: number; servers: OutsideServer[] } | null = null
-  private pending: Promise<OutsideServer[]> | null = null
+  private pending: Promise<OutsideServer[] | null> | null = null
 
   constructor(private readonly options: { bin: string; configDir: string; now?: () => number }) {}
 
@@ -81,17 +100,22 @@ export class OutsideServers {
   }
 
   list(): Promise<OutsideServer[]> {
+    return this.known().then((servers) => servers ?? [])
+  }
+
+  /** The list, or null when Claude Code could not be asked (missing, timed out): unknown, not empty. */
+  known(): Promise<OutsideServer[] | null> {
     const now = this.options.now?.() ?? Date.now()
     if (this.cached && now - this.cached.at < TTL_MS) return Promise.resolve(this.cached.servers)
-    this.pending ??= new Promise<OutsideServer[]>((resolve) => {
+    this.pending ??= new Promise<OutsideServer[] | null>((resolve) => {
       execFile(this.options.bin, ['mcp', 'list'], {
         timeout: 90_000,
         maxBuffer: 1024 * 1024,
         env: { ...process.env, CLAUDE_CONFIG_DIR: this.options.configDir },
-      }, (err, stdout) => resolve(err ? [] : parseMcpList(String(stdout))))
+      }, (err, stdout) => resolve(err ? null : parseMcpList(String(stdout))))
     }).then((servers) => {
       this.pending = null
-      if (servers.length > 0) this.cached = { at: this.options.now?.() ?? Date.now(), servers }
+      if (servers && servers.length > 0) this.cached = { at: this.options.now?.() ?? Date.now(), servers }
       return servers
     })
     return this.pending

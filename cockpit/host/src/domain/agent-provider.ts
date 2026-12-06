@@ -62,6 +62,11 @@ export interface SessionSpace {
   login: SessionLogin
   /** The bound agent's runtime (agent-runtime.ts); absent = the folders of its login. */
   runtime?: SessionAgentRuntime | null
+  /**
+   * The bound agent's temp folder, for a provider that points its sessions at it: its own runtime's, else the one
+   * under the home's folder of the agent (brain-space.ts sessionSpaceOf); absent for a space without an agent.
+   */
+  tempDir?: string
   files: {
     /** The brain MCP server for this space, as Claude Code's --mcp-config takes it. */
     mcpConfig: string
@@ -120,6 +125,8 @@ export interface LaunchSpec {
   env: Record<string, string>
   /** It gets browser control (Claude in Chrome), for a runtime that doesn't use `args`. */
   chrome?: boolean
+  /** The settings file it starts with, for a runtime that doesn't use `args` (a limited session's own copy); absent: its space's. */
+  settings?: string
   /** The session's limits from its tool profile, for a runtime that doesn't use `args`. */
   limits?: { mcpConfig: string | null; deniedTools: string[] }
 }

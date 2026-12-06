@@ -152,6 +152,8 @@ import { ChatTools } from './application/chat-tools.js'
 import { DeviceLinks } from './application/device-links.js'
 import { bridgeFiles, renameBridgeJob } from './channel-bridge-api.js'
 import { createClaudeProvider } from './infrastructure/providers/claude/index.js'
+import { CLAUDE_BIN } from './infrastructure/providers/claude/runtime.js'
+import { asOutsideOn, OutsideServers, outsideServersPerSpace } from './infrastructure/plugins/outside-servers.js'
 import type { Notifier } from './notifications.js'
 import { PushStore } from './push-store.js'
 import { PushNotifier, notifySessions } from './application/push-notifier.js'
@@ -346,14 +348,22 @@ async function main() {
   const agents = loadAgentBrains(config, server.baseUrl, log)
   const row = brainForLocalToken(config?.token ?? brain.token)
   // The plugins per space (application/space-plugins.ts): once per home the cockpit-wide switches
-  // carry over and the MCP servers configured outside the plugins are imported; then every space
+  // carry over, the claude.ai connectors and Claude Code plugin servers each space loads today are switched on
+  // there, and the MCP servers configured outside the plugins are imported; then every space
   // opens with the servers and the connector switches it has.
   const extraRows = (config?.spaces ?? []).flatMap((extra) => {
     const extraRow = brainForLocalToken(extra.token)
-    return extraRow ? [{ id: extraRow.id, agent: extra.agent ?? null }] : []
+    return extraRow ? [{ id: extraRow.id, agent: extra.agent ?? null, login: extra.login }] : []
   })
-  const importSpaces = [{ id: row?.id ?? 'main', agent: config?.agent ?? null }, ...extraRows]
+  const importSpaces = [{ id: row?.id ?? 'main', agent: config?.agent ?? null, login: config?.mainLogin }, ...extraRows]
     .map((space) => ({ ...space, ownRuntime: agents.expectsRuntime(space.agent) }))
+  // What `claude mcp list` reports in the Claude folder of a space's login (asked once per folder, at the first boot only).
+  const outsideOfFolder = outsideServersPerSpace(CONFIG_DIR, (configDir) => new OutsideServers({ bin: CLAUDE_BIN, configDir }))
+  const outsideKnown = async (space: { id: string }) => {
+    const named = importSpaces.find((known) => known.id === space.id)?.login
+    const servers = await outsideOfFolder({ login: spaceLoginOf(named, loginCatalog.logins, loginCatalog.defaultId).login }).known()
+    return servers?.map(asOutsideOn) ?? null
+  }
   const runtimeAgents = [...new Set(importSpaces.filter((space) => space.ownRuntime && space.agent).map((space) => space.agent as string))]
   try {
     const imported = await spacePlugins.setup(importSpaces, config?.plugins ?? {}, {
@@ -366,7 +376,7 @@ async function main() {
         try { definitions = readAgentMcpDefinitions(id) } catch { /* likewise */ }
         return { id, allowed, definitions }
       }),
-    }, path.join(PLUGINS_HOME, 'backups'))
+    }, path.join(PLUGINS_HOME, 'backups'), outsideKnown)
     const accounts = await importBridgeAccounts(CHANNEL_BRIDGE_ACCOUNTS_FILE, pluginStore, path.join(PLUGINS_HOME, 'backups'))
     if (accounts.imported.length > 0) log(`plugins: the channel bridge's accounts ${accounts.imported.join(', ')} became connections of their plugin`)
     if (accounts.problem) log(`plugins: ${accounts.problem}`)

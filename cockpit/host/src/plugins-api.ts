@@ -13,7 +13,7 @@ import { McpRelay, RELAY_PATH, stringValues } from './infrastructure/plugins/mcp
 import { SharedMcpHost, sharedLaunchOf } from './infrastructure/plugins/shared-mcp.js'
 import { PluginKeys } from './infrastructure/plugins/plugin-keys.js'
 import { CallerSigner } from './infrastructure/plugins/caller-assertion.js'
-import type { OutsideServer, OutsideSignIn } from './infrastructure/plugins/outside-servers.js'
+import { asOutsideOn, type OutsideServer, type OutsideSignIn } from './infrastructure/plugins/outside-servers.js'
 import { SpacePluginService } from './application/space-plugins.js'
 import { connectionHealth, connectionSchema, isOn, needsCockpitSignIn, PART_KINDS, partOn, pluginTargetId, spacesOf, type Connection, type SpacePlugins } from './domain/space-plugins.js'
 import { CUSTOM_PLUGINS_FILE, HOST_ROOT, OFFICIAL_PLUGINS_DIR, PLUGINS_HOME } from './paths.js'
@@ -48,8 +48,8 @@ export interface TimeNames {
  *   PATCH  /api/plugins/parts  { id, part, enabled } → a part off or on for every space; `note` when a linked number
  *          could not be unlinked as its channel went off
  *   DELETE /api/plugins/import-notice           → the user has seen the notice about the imported servers
- *   GET    /api/plugins/outside                 → { servers: [{ name, kind, off: [space] }] }
- *   PATCH  /api/plugins/outside  { space, server, enabled } → a connector off or on in a space
+ *   GET    /api/plugins/outside                 → { servers: [{ name, kind, on: [space], off: [space] }] }
+ *   PATCH  /api/plugins/outside  { space, server, enabled } → a connector on or off in a space
  *   GET    /api/plugins/connections             → { connections: [{ id, plugin, label, secrets }] }
  *   POST   /api/plugins/connections  { plugin, label, values } → { connection }
  *   DELETE /api/plugins/connections/<id>        → { removed }
@@ -321,7 +321,7 @@ export interface PluginsApiDeps {
   plugins?: PluginsContext
   /** The ids of the open spaces: a switch without a space applies to all of them. */
   spaceIds?: () => string[]
-  /** The claude.ai connectors and Claude Code plugin servers a space can switch off. */
+  /** The claude.ai connectors and Claude Code plugin servers a space can switch on. */
   outside?: { list(): Promise<OutsideServer[]>; signIns?(): Promise<Record<string, OutsideSignIn>> }
   /** The pane project's folder in the request's space; null: no such project or no folder. */
   projectFolder: (projectId: string) => string | null
@@ -442,23 +442,27 @@ export async function handlePluginsApi(
     return true
   }
   if (pathname === '/api/plugins/outside') {
-    // The claude.ai connectors and Claude Code plugin servers, and the spaces each is off in.
+    // The claude.ai connectors and Claude Code plugin servers, and the spaces each is on in; off in every other.
+    const known = await (deps.outside?.list() ?? Promise.resolve([]))
+    const kindOf = (name: string) => known.find((s) => s.name === name)?.kind ?? (name.startsWith('plugin:') ? 'claude-plugin' : 'connector')
     if (method === 'PATCH') {
       const body = await readJson(req)
       if (typeof body.space !== 'string' || typeof body.server !== 'string' || typeof body.enabled !== 'boolean') return badRequest('space, server and enabled are needed')
-      await service.setOutside(body.space, body.server, body.enabled)
+      const name = body.server
+      // Switched on with the address Claude Code reports for it now: the space's allowlist names it by that.
+      const found = known.find((s) => s.name === name)
+      await service.setOutside(body.space, found ? asOutsideOn(found) : { name, kind: kindOf(name) }, body.enabled)
     } else if (method !== 'GET') return false
     const state = await ctx.store.spaces()
-    const known = await (deps.outside?.list() ?? Promise.resolve([]))
     const signIns = (await deps.outside?.signIns?.()) ?? {}
-    const names = new Set([...known.map((s) => s.name), ...Object.values(state.spaces).flatMap((s) => s.off)])
+    const onIn = (name: string) => Object.entries(state.spaces).filter(([, s]) => s.on?.some((server) => server.name === name)).map(([id]) => id)
+    const spaceIds = deps.spaceIds?.() ?? Object.keys(state.spaces)
+    const names = new Set([...known.map((s) => s.name), ...Object.values(state.spaces).flatMap((s) => (s.on ?? []).map((server) => server.name))])
     json(res, 200, {
-      servers: [...names].sort().map((name) => ({
-        name,
-        kind: known.find((s) => s.name === name)?.kind ?? (name.startsWith('plugin:') ? 'claude-plugin' : 'connector'),
-        off: Object.entries(state.spaces).filter(([, s]) => s.off.includes(name)).map(([id]) => id),
-        signIn: signIns[name] ?? 'unknown',
-      })),
+      servers: [...names].sort().map((name) => {
+        const on = onIn(name)
+        return { name, kind: kindOf(name), on, off: spaceIds.filter((id) => !on.includes(id)), signIn: signIns[name] ?? 'unknown' }
+      }),
     })
     return true
   }

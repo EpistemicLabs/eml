@@ -7,12 +7,25 @@ import { secretsOf, serverNameOf, type ConfigValue, type McpPart, type PluginMan
  * plugin with a sign-in uses one or more of the user's connections in each space where it is on
  * (decision plugin-several-sign-ins-per-space: two mailboxes in one space).
  *
- * The claude.ai connectors and Claude Code's own plugin servers are not cockpit plugins: they load
- * in every space whose agent shares the cockpit's Claude config, unless switched off there by name
- * (written as deniedMcpServers into the space's settings.json).
+ * The claude.ai connectors and Claude Code's own plugin servers are not cockpit plugins: each space
+ * names those it switched on (`on`, with the address Claude Code matches them by), and its sessions load
+ * those and nothing else (domain/mcp-allowlist.ts, written as allowedMcpServers into its settings.json).
+ * One that appears later stays off until a space switches it on.
  */
 
 export const PART_KINDS = ['pane', 'mcp', 'channel'] as const
+
+/** A claude.ai connector or Claude Code plugin server switched on in a space. */
+const outsideOnSchema = z.object({
+  /** As Claude Code names it ("claude.ai Slack", "plugin:stripe:stripe"). */
+  name: z.string().min(1),
+  kind: z.enum(['connector', 'claude-plugin']),
+  /** Its address, which Claude Code matches an http or sse server by; unknown when it was never read. */
+  url: z.string().optional(),
+  /** A stdio server, matched by its name. */
+  stdio: z.literal(true).optional(),
+})
+export type OutsideOn = z.infer<typeof outsideOnSchema>
 
 /**
  * A plugin on in a space: the user's sign-ins it uses there (none for a plugin without one). A file
@@ -32,8 +45,10 @@ export const spacePluginsSchema = z.object({
   spaces: z.record(z.string(), z.object({
     /** pluginId → the sign-ins it uses here. */
     plugins: z.record(z.string(), pluginInSpaceSchema).default({}),
-    /** claude.ai connectors and Claude Code plugin servers switched off here, by server name. */
+    /** Before the on lists: the claude.ai connectors and Claude Code plugin servers switched off here, by name. Read once, by carryOutsideOn. */
     off: z.array(z.string()).default([]),
+    /** The claude.ai connectors and Claude Code plugin servers switched on here; absent until carryOutsideOn or a switch wrote it. */
+    on: z.array(outsideOnSchema).optional(),
   })).default({}),
   /** pluginId → its parts switched off for the whole cockpit. */
   partsOff: z.record(z.string(), z.array(z.enum(PART_KINDS))).default({}),
@@ -157,11 +172,36 @@ export function setPlugin(state: SpacePlugins, spaceId: string, pluginId: string
   return { ...state, spaces: { ...state.spaces, [spaceId]: { ...space, plugins } } }
 }
 
-/** Switch a claude.ai connector or Claude Code plugin server on or off in a space. */
-export function setOutsideServer(state: SpacePlugins, spaceId: string, serverName: string, on: boolean): SpacePlugins {
+/** The claude.ai connectors and Claude Code plugin servers on in a space; none in a space without a list. */
+export function outsideOnFor(spaceId: string, state: SpacePlugins): OutsideOn[] {
+  return state.spaces[spaceId]?.on ?? []
+}
+
+/** Switch a claude.ai connector or Claude Code plugin server on (with what the cockpit knows of it now) or off in a space. */
+export function setOutsideServer(state: SpacePlugins, spaceId: string, server: OutsideOn, on: boolean): SpacePlugins {
   const space = state.spaces[spaceId] ?? { plugins: {}, off: [] }
-  const off = on ? space.off.filter((name) => name !== serverName) : [...new Set([...space.off, serverName])]
-  return { ...state, spaces: { ...state.spaces, [spaceId]: { ...space, off } } }
+  const others = (space.on ?? []).filter((known) => known.name !== server.name)
+  return { ...state, spaces: { ...state.spaces, [spaceId]: { ...space, on: on ? [...others, server] : others } } }
+}
+
+/**
+ * Once per home: every space without an on list switches on the outside servers that load in it today, so none
+ * disappears: each one known now (`known`, by space) that its off list does not name. A space on its agent's own
+ * runtime gets none: its sessions loaded none. A space that has a list keeps it. Pure: returns the new state.
+ */
+export function carryOutsideOn(
+  state: SpacePlugins,
+  spaces: Array<{ id: string; ownRuntime: boolean }>,
+  known: Record<string, OutsideOn[]>,
+): SpacePlugins {
+  let next = state
+  for (const { id, ownRuntime } of spaces) {
+    const space = next.spaces[id] ?? { plugins: {}, off: [] }
+    if (space.on) continue
+    const on = ownRuntime ? [] : (known[id] ?? []).filter((server) => !space.off.includes(server.name))
+    next = { ...next, spaces: { ...next.spaces, [id]: { ...space, on } } }
+  }
+  return next
 }
 
 /**
@@ -316,11 +356,6 @@ export function stdioLaunch(
     return filled ?? ''
   }
   return { command: expand(part.command), args: part.args.map(fill), env: mapValues(part.env, fill), missing }
-}
-
-/** The claude.ai connectors and Claude Code plugin servers a space's sessions must not load. */
-export function deniedFor(spaceId: string, state: SpacePlugins): string[] {
-  return [...(state.spaces[spaceId]?.off ?? [])].sort()
 }
 
 function mapValues(record: Record<string, ConfigValue>, fill: (value: ConfigValue) => string): Record<string, string> {

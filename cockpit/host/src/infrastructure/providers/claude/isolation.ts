@@ -8,7 +8,8 @@ import { HOOK_TOKEN_HEADER } from '../../../domain/agent-provider.js'
 import type { OwnSpaceRuntime } from '../../../agent-runtime.js'
 import { allowedMcpServers } from '../../../domain/agent-runtime.js'
 import { readAgentMcpDefinitions } from '../../agent-records.js'
-import type { McpServerConfig } from '../../../domain/space-plugins.js'
+import type { McpServerConfig, OutsideOn } from '../../../domain/space-plugins.js'
+import { allowlistFor, entryOf, uniqueEntries, type McpAllowEntry } from '../../../domain/mcp-allowlist.js'
 import { RELAY_PATH } from '../../plugins/mcp-relay.js'
 import { pluginIdSchema } from '../../../domain/plugin-manifest.js'
 import {
@@ -24,8 +25,10 @@ import { platform } from '../../platform/index.js'
  * user's ~/.claude / ~/.claude.json. Sessions themselves run in the user's real
  * projects (cwd = project path), so a project's CLAUDE.md, .claude/settings.json
  * and .claude/settings.local.json load as intended. The brain MCP is injected via
- * --mcp-config; MCPs the user adds inside the cockpit (user scope in this dir's
- * .claude.json, claude.ai connectors, plugins, project .mcp.json) load alongside.
+ * --mcp-config; of the MCPs configured anywhere else (user scope in this dir's
+ * .claude.json, claude.ai connectors, Claude Code plugins) only those the space
+ * switched on load: settings.json names them in allowedMcpServers. A project's own
+ * .claude/settings.json may add its .mcp.json servers to that list.
  *
  * Every login (domain/login.ts) has a folder of its own like this one; the
  * home login's is CONFIG_DIR.
@@ -47,11 +50,14 @@ import { platform } from '../../platform/index.js'
  *     is seeded as `auto` — Claude Code then matches the pane's background,
  *     so it follows the cockpit's light/dark theme (see seededClaudeTheme).
  *
- * Per brain space, under spaces/<id>/ (writeSpaceFiles, called by brain-space.ts):
- *   - mcp.json (chmod 600): the brain MCP server (eml_brain), the host's MCP
- *     endpoint over HTTP with the space's per-boot MCP token (brain-mcp.ts);
- *     the brain token itself stays in the host.
- *   - settings.json (passed via --settings): skips the interactive "Bypass
+ * Per brain space, under spaces/<id>/ of its login's folder or its agent's own
+ * (writeSpaceFiles, called by brain-space.ts), the same for every kind of space:
+ *   - mcp.json (chmod 600): the space's plugin servers and the brain MCP server
+ *     (eml_brain), the host's MCP endpoint over HTTP with the space's per-boot MCP
+ *     token (brain-mcp.ts); the brain token itself stays in the host.
+ *   - settings.json (passed via --settings): allowedMcpServers, the only MCP servers
+ *     its sessions load (domain/mcp-allowlist.ts: the brain, mcp.json's servers, the
+ *     outside servers on in the space); skips the interactive "Bypass
  *     Permissions mode" acceptance dialog that --dangerously-skip-permissions
  *     otherwise shows on every TUI start; carries the session hooks — turn
  *     state to the host, and the EML hooks (boot, reminder, consolidate at stop) from the bundled
@@ -153,18 +159,25 @@ export interface SpaceHost {
   mcpToken: string
 }
 
+/** What a space's sessions may load beside the brain: its plugin servers (mcp.json) and the outside servers on in it. */
+export interface SpaceServers {
+  mcpServers: Record<string, unknown>
+  outsideOn: OutsideOn[]
+}
+
 /**
- * Write one space's mcp.json, settings.json and EML hook config. Called once
- * per space on every boot, after writeIsolationFiles (the shared files).
+ * Write one space's mcp.json, settings.json and EML hook config, the same for every kind of space: in the cockpit's
+ * Claude folder, or in `agentConfigDir`, its agent's own. Called once per space on every boot, after
+ * writeIsolationFiles (the shared files), and again when its plugins change.
  */
 export function writeSpaceFiles(
   spaceId: string,
   turnHookConfig: string,
   host: SpaceHost,
-  runtime?: { id: string; configDir: string; mcpServers: Record<string, unknown> },
-  plugins?: { mcpServers: Record<string, unknown>; denied: string[] },
+  servers: SpaceServers = { mcpServers: {}, outsideOn: [] },
+  agentConfigDir?: string,
 ): SpaceFiles {
-  const dir = runtime ? runtimeSpaceDir(runtime.configDir, spaceId) : spaceConfigDir(spaceId)
+  const dir = agentConfigDir ? runtimeSpaceDir(agentConfigDir, spaceId) : spaceConfigDir(spaceId)
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   fs.chmodSync(dir, 0o700)
   const mcpConfig = path.join(dir, 'mcp.json')
@@ -172,11 +185,8 @@ export function writeSpaceFiles(
   const emlConfig = path.join(spaceEmlDir(spaceId), 'config')
 
   writeEmlHookConfig(emlConfig, host.hooksUrl, host.mcpToken)
-  fs.writeFileSync(
-    mcpConfig,
-    JSON.stringify({ mcpServers: { ...withCaller(runtime?.mcpServers ?? plugins?.mcpServers ?? {}, host), eml_brain: brainMcpServer(host.mcpUrl, host.mcpToken) } }),
-    { mode: 0o600 },
-  )
+  const mcpServers = { ...withCaller(servers.mcpServers, host), eml_brain: brainMcpServer(host.mcpUrl, host.mcpToken) }
+  fs.writeFileSync(mcpConfig, JSON.stringify({ mcpServers }), { mode: 0o600 })
   fs.chmodSync(mcpConfig, 0o600)
   const entry = (cmd: HookCommand, options: Record<string, unknown>) => ({ hooks: [claudeHook(cmd, platform.os, options)] })
   const turn = entry(turnHookCommand(turnHookConfig), TURN_HOOK_OPTIONS)
@@ -191,8 +201,9 @@ export function writeSpaceFiles(
     settings,
     JSON.stringify({
       skipDangerousModePermissionPrompt: true,
-      // The claude.ai connectors and Claude Code plugin servers switched off in this space (space-plugins.ts).
-      ...(!runtime && plugins?.denied.length ? { deniedMcpServers: plugins.denied.map((serverName) => ({ serverName })) } : {}),
+      // The only MCP servers its sessions load; never left out (that would allow every server). Its problems (an
+      // outside server whose address is unknown) reach the log through the space's plugin files (space-plugins.ts).
+      allowedMcpServers: allowlistFor({ brainUrl: host.mcpUrl, pluginServers: mcpServers, outsideOn: servers.outsideOn }).entries,
       hooks: {
         SessionStart: [eml('session-start'), eml('project-block'), entry(taskHookCommand(), TASK_HOOK_OPTIONS)],
         UserPromptSubmit: [turn, eml('user-prompt-submit', ['--no-cwd-nudge'])],
@@ -249,6 +260,20 @@ export function limitMcpServers(
     Object.entries(config.mcpServers).filter(([name]) => allowed === null || name === 'eml_brain' || allowed.includes(name)),
   )
   return { mcpServers: { ...mcpServers, ...extra } }
+}
+
+/**
+ * The settings.json of a session given servers beside its space's (a channel job's bridge): its space's, with those
+ * allowed too, beside it. Owner-only, as the space's.
+ */
+export function writeLimitedSettings(spaceSettings: string, sessionId: string, extra: Record<string, unknown>): string {
+  const settings = JSON.parse(fs.readFileSync(spaceSettings, 'utf8')) as Record<string, unknown>
+  const allowed = Array.isArray(settings.allowedMcpServers) ? (settings.allowedMcpServers as McpAllowEntry[]) : []
+  const file = path.join(path.dirname(spaceSettings), `settings-${sessionId}.json`)
+  const entries = uniqueEntries([...allowed, ...Object.entries(extra).map(([name, config]) => entryOf(name, config))])
+  fs.writeFileSync(file, JSON.stringify({ ...settings, allowedMcpServers: entries }, null, 2), { mode: 0o600 })
+  fs.chmodSync(file, 0o600)
+  return file
 }
 
 /** The mcp.json of a session limited to `allowed`, beside its space's. Owner-only: it holds the same secrets. */
@@ -313,7 +338,7 @@ export function syncAgentSkills(allowed: 'all' | string[], configDir: string): s
 /**
  * What an agent's sessions start with, written once per boot: the first-run
  * state, the skills, its copy of the turn-hook config, and the space's session
- * files with exactly the allowed MCP servers plus the brain. Nothing here
+ * files (writeSpaceFiles, as for every space) in its own folder. Nothing here
  * creates the folder: a missing one is the agent's problem to report. On a
  * problem nothing is written and the problem goes to the agent.
  */
@@ -322,21 +347,21 @@ export function writeRuntimeFiles(
   spaceId: string,
   turnHookConfig: string,
   host: SpaceHost,
-  /** The space's plugin servers (space-plugins.ts); without them, a v1 agent.json's list (a v2 record lists none). */
-  pluginServers?: Record<string, unknown>,
+  /** The space's servers (space-plugins.ts); without them, a v1 agent.json's list (a v2 record lists none) and no outside server. */
+  plugins?: SpaceServers,
 ): void {
   const configDir = runtime.configDirs.claude
   const record = runtime.record
   if (!configDir || record === null || !fs.existsSync(configDir)) return
   try {
-    const mcpServers = pluginServers ?? (record.version === 1 ? allowedMcpServers(record.mcpServers, readAgentMcpDefinitions(runtime.id)) : {})
+    const servers = plugins ?? { mcpServers: record.version === 1 ? allowedMcpServers(record.mcpServers, readAgentMcpDefinitions(runtime.id)) : {}, outsideOn: [] }
     const missing = syncAgentSkills(record.skills, configDir)
     if (missing.length > 0) throw new Error(`the listed skills ${missing.join(', ')} are not in its folder (run eml-cockpit agent sync-skills)`)
     seedClaudeJson(configDir)
     const hookConfig = path.join(configDir, 'turn-hook.json')
     fs.copyFileSync(turnHookConfig, hookConfig)
     fs.chmodSync(hookConfig, 0o600)
-    writeSpaceFiles(spaceId, hookConfig, host, { id: runtime.id, configDir, mcpServers })
+    writeSpaceFiles(spaceId, hookConfig, host, servers, configDir)
     fs.mkdirSync(runtime.tempDir, { recursive: true, mode: 0o700 })
   } catch (err) {
     runtime.setProblem((err as Error).message)
