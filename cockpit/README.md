@@ -365,7 +365,7 @@ eml-cockpit agent sync-skills <id>     # copy the listed skills in again
   `jobs.json` that cannot be parsed is set aside as `jobs.json.unreadable-<UTC stamp>`, one of a version this cockpit does not know (a newer cockpit's, after a downgrade) as `jobs.json.unknown-version-<UTC stamp>`: neither is overwritten. A record made or changed in the last few minutes is left as it is by a pass that finds no
   schedule on its task (`domain/job.ts` `RECORD_GRACE_MS`).
 - **Channel bridge:** `packages/channel-bridge`, bundled as `dist/channel-bridge.cjs`, runs next to the host once
-  `<home>/channel-bridge/accounts.json` lists mailboxes; the host restarts it after a crash and stops it with itself
+  `<home>/channel-bridge/accounts.json` lists accounts (mailboxes, a Slack workspace, a WhatsApp number); the host restarts it after a crash and stops it with itself
   (`infrastructure/channel-bridge/`). A session started for a task that listens on a channel gets, at every launch, the bridge's tools `msg_read`, `msg_new` and
   `msg_reply` (`dist/channel-bridge-mcp.cjs`), no Bash and of its space's MCP servers only the brain
   (`application/channel-job-launch.ts`). Its drafts show on the session's review card, where the user edits, sends or
@@ -562,6 +562,21 @@ address the browser ended on pasted back — it needn't load, so this works over
 (`/api/plugins/google/*`). A space may use several Google accounts at once; each sign-in is its own
 MCP server (`gmail`, `gmail-<short name>`) and its own bridge account. An official plugin keeps its
 server names, so the gmail plugin's servers replace imported servers of the same name.
+
+**WhatsApp** (`plugins/whatsapp/`, see its README for the terms-of-service warning) links a number as a device of
+the user's phone: a sign-in of kind `device-link` holds no secret, the bridge keeps the device's keys. It is linked in
+its plugin page with a QR code or a pairing code on this machine only (`/api/plugins/device-link/<id>/*`, `DeviceLink.tsx`),
+which goes to the bridge (`/v1/accounts/<id>/link`). The host reads the bridge every 30 seconds
+(`application/contact-inbox.ts`, `application/device-links.ts`): a chat no task holds becomes a new-contact item of the
+Inbox in each space where the plugin is on (`domain/inbox.ts` `contactItems`), pushed once per new message as
+"WhatsApp" and a count; a link the phone ended marks its sign-in to link again. The page opens a contact beside the
+list (`ContactPanel.tsx`, `/api/v1/contacts/*`, page only): Create task starts a session of the space's agent with the
+cockpit's brief (`application/contact-brief.ts`), Add to task links the chat to an open task and wakes it, Ignore hides it
+until the next message. A session's tools (`dist/whatsapp-mcp.cjs`) call `/api/v1/chats/*` with the spawn token; the host
+acts in the session's space and for its task (`application/chat-tools.ts`). Codex gets `COCKPIT_URL`,
+`COCKPIT_SPAWN_TOKEN` and `COCKPIT_SESSION_ID` passed on to plugin stdio servers by name (`env_vars`), which Claude Code
+and Qwen Code pass on anyway. A wake for a chat comes as `POST /v1/tasks/<id>/wake` with `channel: 'whatsapp'`, and
+without `sessionId` when a person added the chat to the task.
 
 **Per space** (`host/src/application/space-plugins.ts`, `<home>/plugins/spaces.json`): a plugin is on
 or off in each space, all or nothing; a part can be switched off for every space. A plugin with a
@@ -764,7 +779,7 @@ the app's `CLAUDE_CONFIG_DIR`, pre-seeded with onboarding/theme and per-project 
 `codex/` and `codex-config/` = the cockpit's own Codex CLI and its `CODEX_HOME`, once Codex is set up;
 `logins/<id>/` = the config folders and Qwen key of each login added besides the home login (owner-only);
 `spawn-inbox/` = worker requests from sandboxed sessions, read and removed at once; `tasks/` = task-run files;
-`channel-bridge/` = the channel bridge's database, tokens, address and accounts file;
+`channel-bridge/` = the channel bridge's database (owner-only; also a WhatsApp device's keys), tokens, address, accounts file and `media/` (images of chats, owner-only);
 `bin/node` = a link to the host's node for the session hooks (their text names it and `app/current/…`, so it survives updates);
 `projects.json` = the project registry; `sessions.json` = the session ledger; `hand-backs.json` = the last steps' closes on their way to a main task (`.before-steps`: an older version's, kept 14 days);
 `steps-reads/` = the reads a chat shows, one owner-only file per session, removed with it;
