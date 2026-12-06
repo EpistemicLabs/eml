@@ -13,6 +13,8 @@ third. Key information sits at the top and the leading side.
 **UI2 · One primary action per view, shown by style, not size.** Secondary actions are quieter;
 tertiary ones are links or live in a menu.
 *Check:* count the filled or accent-coloured buttons in one view. More than one?
+*On a phone:* the primary action stays in view while the content scrolls (in a pinned bar or the
+header), not at the end of a long page.
 — Apple buttons, toolbars · Refactoring UI · Guideline
 
 **UI3 · Few levels make a clear hierarchy.** At most three text sizes per view. Two or three text
@@ -40,6 +42,9 @@ line up.
 Prose stays readable (about 45–90 characters per line); lists don't stretch further than their
 content needs.
 *Check:* at phone width, is anything missing or scrolling sideways? Are lines on a wide screen too long?
+*On a phone:* columns become screens with back navigation, not squeezed columns. Text fields use
+at least 16 px text (smaller makes iOS zoom the page). Content and controls stay clear of the
+notch and the home indicator (safe areas).
 — Apple layout · WCAG 1.4.10 reflow · Standard
 
 ## Consistency
@@ -90,6 +95,8 @@ itself ("12 waiting", not "Waiting: 12").
 "Hand over"). One capitalisation style per element type. Each kind of value (a time, a date, a
 duration) has one format everywhere.
 *Check:* read each button label alone. Are there two formats for the same kind of value?
+*On a phone:* a button in a header or toolbar may be an icon alone when the icon is a common one
+(back, close, more ⋯, send) and its accessible name is the verb. A state still needs its word (UI11).
 — Apple writing · Guideline
 
 ## Calm
@@ -123,4 +130,7 @@ reachable. A selected item stays marked while its detail is open.
 and focus rings at least 3:1; focus always visible; everything works by keyboard and with a drag
 alternative; targets at least 24×24 px; text survives 200 % zoom; status messages are announced.
 *Check:* measure the contrast from the tokens, tab through the screen, and zoom to 200 %.
-— WCAG 1.4.3, 1.4.11, 2.4.7, 2.1.1, 2.5.7, 2.5.8, 1.4.4, 4.1.3 · Standard
+*On a phone:* touch targets are at least 44×44 px (`--target-touch`); 24 px is the floor for a
+mouse, not a finger. The screen works in portrait and landscape.
+— WCAG 1.4.3, 1.4.11, 2.4.7, 2.1.1, 2.5.7, 2.5.8, 1.4.4, 4.1.3, 1.3.4 · Standard;
+44 px touch targets: Apple HIG, WCAG 2.5.5 (AAA) · Guideline
