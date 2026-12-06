@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
   DivergedError, ProtocolError, checkCheckpoint, checkpointArgs, clearOp, openRecord, ready, sealOp, type OpenedOp, type TeamOp,
 } from '../src'
@@ -11,7 +11,8 @@ import { BRAIN, envelope, found, keyFor, person } from './helpers'
 const HASH_A = 'a'.repeat(64)
 const HASH_B = 'b'.repeat(64)
 
-beforeAll(() => ready())
+// libsodium is loaded before collection, so a describe body may build keys too.
+await ready()
 
 /** ada's checkpoint, sealed and opened as a reader opens it; `args` overrides the stated ones. */
 function checkpoint(args?: unknown): { opened: OpenedOp, base_seq: number } {

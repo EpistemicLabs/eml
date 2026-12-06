@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { verify } from 'crypto'
 import { readFileSync } from 'fs'
 import { join } from 'path'
@@ -23,7 +23,8 @@ const hex = (s: string): Buffer => Buffer.from(s, 'hex')
 const b64 = (s: string): Buffer => Buffer.from(s, 'base64url')
 const ED25519_SPKI = hex('302a300506032b6570032100')
 
-beforeAll(() => ready())
+// libsodium is loaded before collection, so a describe body may build keys too.
+await ready()
 
 describe('the vectors', () => {
   const genesisSet = (): MemberSet => genesisMembers(openRecord(M.genesis.record, BRAIN, () => undefined))
