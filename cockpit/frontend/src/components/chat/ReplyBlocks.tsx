@@ -62,13 +62,14 @@ const LABEL: Record<AnswerKind, string> = { ...ANSWER_WORD, comment: 'Comment' }
 /** Every block's own element: a tap outside all of them hides the margin icons a tap showed. */
 export const PART_ATTR = 'data-reply-part';
 /** The focusable element of a question no answer is collected for yet. */
-const OPEN_ATTR = 'data-reply-open';
+export const OPEN_ATTR = 'data-reply-open';
 /** The margin's comment button, where focus returns on a block that takes none itself. */
 const COMMENT_ATTR = 'data-reply-comment';
 
 const ACTION = cn(CARD_BUTTON, 'gap-1.5 text-ui');
 const GHOST_ACTION = cn(buttonVariants({ variant: 'ghost' }), 'max-md:min-h-(--target-touch) gap-1.5 text-ui');
-const KEY_HINT = 'font-sans text-caption text-(--color-v2-faint) max-md:hidden pointer-coarse:hidden';
+/** A keyboard hint: quiet, and not shown where there is no keyboard. */
+export const KEY_HINT = 'font-sans text-caption text-(--color-v2-faint) max-md:hidden pointer-coarse:hidden';
 const ICON = 'size-3.5 shrink-0';
 
 const answerWord = (item: ReplyItem) => (item.kind === 'comment' ? item.text : ANSWER_WORD[item.kind]);

@@ -36,7 +36,7 @@ import { SortDialog } from './SortDialog';
 import { ChatSearch } from './ChatSearch';
 import { ExplainSelection } from './ExplainSelection';
 import { explainMessage } from './explain-selection';
-import { ANSWER_WORD, AnswerLine, CommentEditor, PART_ATTR, ReplyContext, ReplyMessageContext, replyComponents, type ReplyContextValue } from './ReplyBlocks';
+import { ANSWER_WORD, AnswerLine, CommentEditor, OPEN_ATTR, PART_ATTR, ReplyContext, ReplyMessageContext, replyComponents, type ReplyContextValue } from './ReplyBlocks';
 import { QUESTION_ATTR, rehypeReplyBlocks } from './reply-blocks';
 import { answeredMessage, dispatchReply, openQuestions, useReplyDraft, type ReplyItem } from './reply-draft';
 import { parseReply, type OpenQuestion } from './reply-format';
@@ -493,6 +493,8 @@ export const readsNote = (reads: number | undefined): string | null =>
 const FLASH_ATTR = 'data-reply-flash';
 /** How long the mark stays under reduced motion, which has no animation to end it: the flash's own --duration-highlight. */
 export const FLASH_MS = 2000;
+/** The reader asked for reduced motion, or the browser cannot say: a scroll then jumps instead of gliding. */
+const reducedMotion = (): boolean => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? true;
 
 /** What a change to the collected reply says to a screen reader: the answer added or changed, or a removal. */
 export function replyChange(before: ReplyItem[], after: ReplyItem[]): string | null {
@@ -867,7 +869,7 @@ export function ChatPane({
     if (!found) return;
     const { element } = found;
     unpinRef.current?.();
-    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? true;
+    const still = reducedMotion();
     element.scrollIntoView?.({ block: 'center', behavior: still ? 'auto' : 'smooth' });
     element.removeAttribute(FLASH_ATTR);
     // Read back so a second jump to the same passage starts the flash again.
@@ -881,6 +883,18 @@ export function ChatPane({
     const log = logOf();
     if (log) showPassage(locatePassage(log, item));
   }, [logOf, showPassage]);
+  // The user's step from the message box to the waiting message's first open question; the cockpit never takes it.
+  const focusQuestion = useCallback((): boolean => {
+    const log = logOf();
+    const first = waiting && log
+      ? log.querySelector<HTMLElement>(`[data-chat-item="${CSS.escape(waiting.messageId)}"] [${OPEN_ATTR}]`)
+      : null;
+    if (!first) return false;
+    unpinRef.current?.();
+    first.focus({ preventScroll: true });
+    first.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+    return true;
+  }, [waiting, logOf]);
   // A sent reply's quote is found in the messages before that reply.
   const jumpBack = useCallback((replyId: string, passage: SentPassage) => {
     const log = logOf();
@@ -1068,6 +1082,7 @@ export function ChatPane({
           waiting={asked}
           messageOrder={messageOrder}
           onJump={jumpToItem}
+          onToQuestions={focusQuestion}
         />
         )}
         {!compact && <SessionStatusBar

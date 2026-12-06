@@ -6,6 +6,7 @@ import { ArrowUp, Brain, Check, ChevronDown, Cpu, Gauge, Loader2, Paperclip, Shi
 
 import { contextWindow, formatAge, formatTokens, modelLabel } from '@/components/main-content/view/subcomponents/SessionStatusBar';
 import { uploadPastedImage } from '@/components/shell/utils/hostChannel';
+import { IS_MAC, MOD, modHeld } from '@/components/top-bar/shortcuts';
 import { useCompactLayout } from '@/hooks/useCompactLayout';
 import { cn } from '@/lib/utils';
 import { FOCUS, POPOVER } from '@/shared/view/ui';
@@ -14,6 +15,7 @@ import type { ProjectSession } from '@/types/app';
 import { backgroundLabel, currentModelOption, effortChoice, hasFeature, matchCommands, nextCycleMode, sentMessages, withPaneCommands, stepHistory, workflowDetail, type ChatState, type CommandInfo } from './chat-state';
 import { readDraft, writeDraft } from './chat-store';
 import { pasteTextDirectly } from './pasteText';
+import { KEY_HINT } from './ReplyBlocks';
 import { ReplyTray } from './ReplyTray';
 import { dispatchReply, openQuestions, orderedItems, useReplyDraft, type ReplyItem } from './reply-draft';
 import { formatReply, type OpenQuestion } from './reply-format';
@@ -278,12 +280,15 @@ interface Attachment {
 
 const NO_MESSAGES: string[] = [];
 
+/** The keys that leave the message box for the waiting message's open questions, as the keyboard names them. */
+export const QUESTION_KEYS_HINT = `${IS_MAC ? `${MOD}↑` : `${MOD}+↑`} or Esc to answer the questions`;
+
 /** A command as it is written (host domain/session-runtime.ts COMMAND). */
 export const COMMAND = /^\/[\w:-]+(\s|$)/;
 
 export function Composer({
   sessionId, running, status, chat, onUse, onSend, onStop, onSetMode, onStopAgent, session, onSetModel, onDraft, note, placeholder,
-  waiting = null, messageOrder = NO_MESSAGES, onJump,
+  waiting = null, messageOrder = NO_MESSAGES, onJump, onToQuestions,
 }: {
   sessionId: string;
   running: boolean;
@@ -310,6 +315,8 @@ export function Composer({
   messageOrder?: string[];
   /** A row of the reply's tray was picked: show its passage. */
   onJump?: (item: ReplyItem) => void;
+  /** Focus the waiting message's first open question; false when there is none to focus. */
+  onToQuestions?: () => boolean;
 }) {
   const compact = useCompactLayout();
   const [draft, setDraft] = useState(() => readDraft(sessionId));
@@ -439,6 +446,18 @@ export function Composer({
         return;
       }
     }
+    // Leaving the box for the open questions is a step the user takes: ⌘↑ (Ctrl+↑ off a Mac) whatever the box holds,
+    // Esc only in an empty box while no turn runs, so Esc still stops a running agent. Without an open question the
+    // modified ↑ does what it does natively.
+    const plain = !event.altKey && !event.shiftKey;
+    if (event.key === 'ArrowUp' && plain && modHeld(event)) {
+      if (open.length > 0 && onToQuestions?.()) event.preventDefault();
+      return;
+    }
+    if (event.key === 'Escape' && plain && !event.metaKey && !event.ctrlKey && !running && !draft && open.length > 0 && onToQuestions?.()) {
+      event.preventDefault();
+      return;
+    }
     if (compact) return;
     // As in a terminal, but never at the cost of moving around in a text being written.
     if (event.key === 'ArrowUp' && (recalled !== null || !draft)) { event.preventDefault(); recall(-1); return; }
@@ -448,6 +467,10 @@ export function Composer({
   };
 
   const noteId = useId();
+  const hintId = useId();
+  // The way to the questions is named while one is open: in the reply's head when it shows, else under the box.
+  const questionHint = onToQuestions && open.length > 0 ? QUESTION_KEYS_HINT : null;
+  const describedBy = [along ? noteId : null, questionHint ? hintId : null].filter(Boolean).join(' ') || undefined;
   // --size-tab (28 px) to see; on a phone the ::after keeps the tap area at --target-touch.
   const iconButton = cn("relative flex size-(--size-tab) flex-shrink-0 items-center justify-center rounded-full after:absolute after:-inset-2 after:content-[''] md:after:hidden", FOCUS);
   return (
@@ -463,7 +486,7 @@ export function Composer({
           addFiles(files);
         }}
       >
-        <ReplyTray sessionId={sessionId} items={items} open={open.length} folded={reply.folded} onJump={(item) => onJump?.(item)} onEmptied={focusInput} />
+        <ReplyTray sessionId={sessionId} items={items} open={open.length} hint={questionHint} hintId={hintId} folded={reply.folded} onJump={(item) => onJump?.(item)} onEmptied={focusInput} />
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-2 px-3 pt-2.5">
             {attachments.map((attachment) => (
@@ -486,7 +509,7 @@ export function Composer({
         <textarea
           ref={input}
           aria-label="Message"
-          aria-describedby={along ? noteId : undefined}
+          aria-describedby={describedBy}
           rows={1}
           value={draft}
           placeholder={items.length > 0 ? 'Add a note to your reply…' : running ? 'Queue a message…' : placeholder ? placeholder : agentCommands ? 'Message, or / for commands' : 'Message'}
@@ -562,6 +585,7 @@ export function Composer({
           )}
         </div>
         {along && <div id={noteId} className="px-3 pb-2 text-ui break-words text-muted-foreground">{along}</div>}
+        {questionHint && items.length === 0 && <div id={hintId} className={cn('px-3 pb-2', KEY_HINT)}>{questionHint}</div>}
       </div>
     </div>
   );
