@@ -155,8 +155,8 @@ describe('who reaches the server', () => {
       headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${KEY}`, 'mcp-session-id': sessionId, 'mcp-protocol-version': '2025-06-18', 'x-eml-caller': caller },
       body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
     })
-    expect((await list(assertion({ sub: 's-2', space: 'atlas' }))).status).toBe(403)
-    expect((await list(assertion({ sub: 's-1', space: 'other' }))).status).toBe(403)
+    expect((await list(assertion({ sub: 's-2', space: 'atlas' }))).status).toBe(409)
+    expect((await list(assertion({ sub: 's-1', space: 'other' }))).status).toBe(409)
     expect((await list(assertion({ sub: 's-1', space: 'atlas' }))).status).toBe(200)
   })
 })

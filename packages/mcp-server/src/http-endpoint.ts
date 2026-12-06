@@ -15,7 +15,9 @@ import type { Provenance } from './provenance'
  * session it is (`sessionId`), both checked by the embedder. An MCP session
  * is created on `initialize` for that caller and bound to it: a later request
  * on the same mcp-session-id from another caller is refused, so neither the
- * brain nor the provenance can change mid-session.
+ * brain nor the provenance can change mid-session. That refusal is 409, never 403:
+ * Claude Code keeps a 401 or 403 from a server as "needs authentication" and
+ * skips that server in every session it starts afterwards.
  *
  * An embedder with tools of its own serves them the same way: `createServer`
  * in place of `open` builds the MCP server of a new session, and the binding
@@ -86,7 +88,7 @@ export class McpHttpEndpoint {
       // 404 tells the client to start a new MCP session (spec: session management).
       if (!session) return rpcError(res, 404, -32001, 'Session not found')
       if (session.caller.owner !== caller.owner || session.caller.sessionId !== caller.sessionId) {
-        return rpcError(res, 403, -32003, 'This MCP session belongs to another caller')
+        return rpcError(res, 409, -32003, 'This MCP session belongs to another caller')
       }
       await session.transport.handleRequest(req, res, body)
       return

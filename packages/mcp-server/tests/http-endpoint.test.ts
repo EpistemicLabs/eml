@@ -100,7 +100,8 @@ describe('McpHttpEndpoint', () => {
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     })
-    expect(res.status).toBe(403)
+    // 409, never 403: Claude Code keeps a 403 as "needs authentication" and skips the server in every later session.
+    expect(res.status).toBe(409)
     await client.close()
   })
 
@@ -181,7 +182,7 @@ describe('McpHttpEndpoint with the embedder\'s own server', () => {
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     })
-    expect(res.status).toBe(403)
+    expect(res.status).toBe(409)
     expect(own.size).toBe(before + 2)
     await own.close('session-x')
     expect(own.size).toBe(before + 1)
