@@ -17,9 +17,9 @@ export type ChatRouteDeps = LinkChatDeps & SendChatMessageDeps & { media: MediaF
 const id = z.string().min(1).max(200)
 const channel = z.literal('whatsapp')
 const chat = z.string().min(1).max(200)
-const linkSchema = z.object({ space: id, taskId: id, sessionId: z.string().max(200), channel, chat, adopt: z.enum(['wake', 'quiet']) })
+const linkSchema = z.object({ space: id, taskId: id, sessionId: z.string().max(200), channel, chat, adopt: z.enum(['wake', 'quiet']), accountId: id.optional() })
 /** The messages a person was shown: what arrived after stays and brings the entry back. */
-const ignoreSchema = z.object({ accountId: id, chatId: chat, messageIds: z.array(id).min(1).max(200) })
+const ignoreSchema = z.object({ space: id, accountId: id, chatId: chat, messageIds: z.array(id).min(1).max(200) })
 const sendSchema = z.object({ space: id, taskId: id.nullable(), sessionId: id, channel, to: chat, text: z.string().min(1).max(4096), idempotencyKey: id })
 const readSchema = z.object({ space: id, taskId: id.nullable(), channel, chat: chat.nullable().default(null), limit: z.number().int().min(1).max(200).default(30), waiting: z.boolean().default(false) })
 const contactsSchema = z.object({ space: id, channel, query: z.string().min(1).max(200) })
@@ -89,6 +89,9 @@ export async function handleChatRoute(deps: ChatRouteDeps, log: Log, method: str
   if (route === 'POST /v1/chats/ignore') {
     const parsed = ignoreSchema.safeParse(body)
     if (!parsed.success) return refused('invalid_request')
+    // Only a chat of an account that is on in the space the person ignored it in.
+    const on = deps.threadAccounts.some((account) => account.accountId === parsed.data.accountId && isChatAccount(account) && account.spaces.includes(parsed.data.space))
+    if (!on) return refused('unknown_chat')
     const count = await deps.threads.ignore(parsed.data.accountId, { channelId: parsed.data.chatId, threadTs: '' }, parsed.data.messageIds)
     log('chat.ignore', { accountId: parsed.data.accountId, count })
     return { kind: 'ignored', count }

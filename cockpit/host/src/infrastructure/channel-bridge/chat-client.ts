@@ -59,11 +59,11 @@ export class ChatClient implements ChatBridge, DeviceLinkBridge {
     return this.parse(await this.call('POST', '/v1/chats/read', { ...request, channel: 'whatsapp' }), readSchema)
   }
 
-  async link(request: { space: string; taskId: string; sessionId: string; chat: string; adopt: 'wake' | 'quiet' }): Promise<ChatLinked | BridgeRefusal | BridgeOff> {
+  async link(request: { space: string; taskId: string; sessionId: string; chat: string; adopt: 'wake' | 'quiet'; accountId?: string }): Promise<ChatLinked | BridgeRefusal | BridgeOff> {
     return this.parse(await this.call('POST', '/v1/chats/link', { ...request, channel: 'whatsapp' }), linkedSchema)
   }
 
-  async ignore(request: { accountId: string; chatId: string; messageIds: readonly string[] }): Promise<ChatIgnored | BridgeRefusal | BridgeOff> {
+  async ignore(request: { space: string; accountId: string; chatId: string; messageIds: readonly string[] }): Promise<ChatIgnored | BridgeRefusal | BridgeOff> {
     return this.parse(await this.call('POST', '/v1/chats/ignore', { ...request, messageIds: [...request.messageIds] }), ignoredSchema)
   }
 

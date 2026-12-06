@@ -20,12 +20,14 @@ export interface LinkChatRequest {
   chat: string
   /** `wake` when a person adds the chat to a task (the Inbox), `quiet` when the task's own session links it. */
   adopt: Adopt
+  /** The account the chat belongs to, when the caller knows it (the Inbox): it must be the space's. */
+  accountId?: string
 }
 
 export type LinkChatResult =
   | { kind: 'linked'; accountId: string; chatId: string }
   | ChatAccountRefusal
-  | { kind: 'refused'; reason: 'invalid_chat'; retryable: false }
+  | { kind: 'refused'; reason: 'invalid_chat' | 'unknown_chat'; retryable: false }
 
 /**
  * Links a chat of the space's chat account to a task: the task that wrote last has the chat. Its messages no task
@@ -34,6 +36,7 @@ export type LinkChatResult =
 export async function linkChat(deps: LinkChatDeps, request: LinkChatRequest): Promise<LinkChatResult> {
   const account = chatAccountIn(deps.threadAccounts, request.space, request.channel)
   if (isRefusal(account)) return account
+  if (request.accountId !== undefined && request.accountId !== account.accountId) return { kind: 'refused', reason: 'unknown_chat', retryable: false }
   const thread = account.chatOf(request.chat)
   if (!thread) return { kind: 'refused', reason: 'invalid_chat', retryable: false }
   const [newest] = (await deps.threads.chatMessages(account.accountId, thread, request.space, 1))

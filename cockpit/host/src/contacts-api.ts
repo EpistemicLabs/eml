@@ -111,7 +111,7 @@ export async function handleContactsApi(
       return true
     }
     // Exactly what the page showed: a message that came after stays, and the contact comes back with it.
-    const answer = await deps.chats.ignore({ accountId: chat.accountId, chatId: chat.chatId, messageIds: ids })
+    const answer = await deps.chats.ignore({ space: spaceId, accountId: chat.accountId, chatId: chat.chatId, messageIds: ids })
     if (answer.kind !== 'ignored') return refused(json, res, answer)
     deps.changed()
     json(res, 200, { ignored: answer.count })
@@ -123,12 +123,13 @@ export async function handleContactsApi(
       error(json, res, 400, 'INVALID_INPUT', 'projectId is required')
       return true
     }
+    const answer = await read()
+    if (answer.kind !== 'messages') return refused(json, res, answer)
+    if (answer.accountId !== chat.accountId) return refused(json, res, { kind: 'refused', reason: 'unknown_chat' })
     if (!waiting) {
       error(json, res, 409, 'HANDLED', 'Someone took this contact on or ignored it meanwhile')
       return true
     }
-    const answer = await read()
-    if (answer.kind !== 'messages') return refused(json, res, answer)
     const started = await deps.start(spaceId, projectId, contactBrief({ chatId: chat.chatId, address: answer.address, earlierTaskId: entry?.earlierTaskId ?? null, messages: answer.messages }))
     if ('error' in started) error(json, res, 409, 'NOT_STARTED', started.error)
     else json(res, 200, started)
@@ -148,7 +149,7 @@ export async function handleContactsApi(
       error(json, res, status, code, message)
       return true
     }
-    const answer = await deps.chats.link({ space: spaceId, taskId, sessionId: '', chat: chat.chatId, adopt: 'wake' })
+    const answer = await deps.chats.link({ space: spaceId, taskId, sessionId: '', chat: chat.chatId, adopt: 'wake', accountId: chat.accountId })
     if (answer.kind !== 'linked') return refused(json, res, answer)
     deps.changed()
     json(res, 200, { linked: true })

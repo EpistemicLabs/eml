@@ -22,9 +22,10 @@ export interface ChatBridge {
   unlinked(): Promise<ContactEntry[] | null>
   /** `waiting`: only the messages no task holds that wait for a person, oldest first. */
   read(request: { space: string; taskId: string | null; chat: string | null; limit: number; waiting?: boolean }): Promise<ChatRead | BridgeRefusal | BridgeOff>
-  link(request: { space: string; taskId: string; sessionId: string; chat: string; adopt: 'wake' | 'quiet' }): Promise<ChatLinked | BridgeRefusal | BridgeOff>
+  /** `accountId`: the account the chat belongs to, where the caller knows it; the bridge refuses another space's. */
+  link(request: { space: string; taskId: string; sessionId: string; chat: string; adopt: 'wake' | 'quiet'; accountId?: string }): Promise<ChatLinked | BridgeRefusal | BridgeOff>
   /** A person ignored the messages they were shown (their ids); what came after stays. */
-  ignore(request: { accountId: string; chatId: string; messageIds: readonly string[] }): Promise<ChatIgnored | BridgeRefusal | BridgeOff>
+  ignore(request: { space: string; accountId: string; chatId: string; messageIds: readonly string[] }): Promise<ChatIgnored | BridgeRefusal | BridgeOff>
   send(request: { space: string; taskId: string | null; sessionId: string; to: string; text: string; idempotencyKey: string }): Promise<ChatSent | BridgeRefusal | BridgeOff>
   contacts(request: { space: string; query: string }): Promise<ChatContacts | BridgeRefusal | BridgeOff>
   /** A stored file's bytes; null when there is none or the bridge cannot say. */

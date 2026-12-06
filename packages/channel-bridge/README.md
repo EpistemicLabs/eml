@@ -129,8 +129,8 @@ until it is renewed.
 | `POST /v1/tasks/<taskId>/answers/read` | cockpit | the answers not confirmed yet |
 | `POST /v1/tasks/<taskId>/answers/confirm` `{ ids }` | cockpit | the task has read these |
 | `GET /v1/chats/unlinked` | cockpit | one entry per chat no task holds: account, chat, number, count, last message, the spaces it shows in, the earlier task |
-| `POST /v1/chats/link` `{ space, taskId, sessionId, channel, chat, adopt }` | cockpit | links a chat to a task; `linked` or `refused` (`no_account`, `several_accounts`, `invalid_chat`) |
-| `POST /v1/chats/ignore` `{ accountId, chatId, messageIds }` | cockpit | a person ignored the chat's waiting messages they were shown; `ignored` with how many; one that came after brings the entry back |
+| `POST /v1/chats/link` `{ space, taskId, sessionId, channel, chat, adopt, accountId? }` | cockpit | links a chat to a task; `linked` or `refused` (`no_account`, `several_accounts`, `invalid_chat`, `unknown_chat` for an account that is not the space's) |
+| `POST /v1/chats/ignore` `{ space, accountId, chatId, messageIds }` | cockpit | a person ignored the chat's waiting messages they were shown; `ignored` with how many; one that came after brings the entry back |
 | `GET /v1/chats/files/<fileId>` | cockpit | the file's bytes |
 | `POST /v1/chats/send` `{ space, taskId, sessionId, channel, to, text, idempotencyKey }` | cockpit | `sent`, `failed` (`not_on_channel`, `invalid_recipient`, `not_connected`, `logged_out`, `unreachable`, `outcome_unknown`, `in_progress`) or `refused` |
 | `POST /v1/chats/read` `{ space, taskId, channel, chat, limit, waiting? }` | cockpit | the chat's last messages with their files, or with `waiting` those no task holds that wait for a person, oldest first; `refused` (`not_allowed`, `chat_needed`, `invalid_chat`) |

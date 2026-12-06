@@ -28,8 +28,8 @@ beforeEach(async () => {
   deps = {
     chats: {
       read: async (request) => { calls.push(`read ${request.space} ${request.chat} ${request.taskId} ${request.waiting === true ? 'waiting' : 'all'} ${request.limit}`); return bridgeOff ? { kind: 'off' } : { kind: 'messages', accountId: 'whatsapp-1', chatId: CHAT, address: '+491701234567', messages } },
-      link: async (request) => { calls.push(`link ${request.space} ${request.taskId} ${request.adopt} ${request.sessionId || '-'}`); return { kind: 'linked', accountId: 'whatsapp-1', chatId: CHAT } },
-      ignore: async (request) => { calls.push(`ignore ${request.accountId} ${request.chatId} ${request.messageIds.join(',')}`); return { kind: 'ignored', count: 2 } },
+      link: async (request) => { calls.push(`link ${request.space} ${request.taskId} ${request.adopt} ${request.sessionId || '-'} ${request.accountId}`); return { kind: 'linked', accountId: 'whatsapp-1', chatId: CHAT } },
+      ignore: async (request) => { calls.push(`ignore ${request.space} ${request.accountId} ${request.chatId} ${request.messageIds.join(',')}`); return { kind: 'ignored', count: 2 } },
       file: async (fileId) => (fileId === 'f1' ? { mimeType: 'image/jpeg', data: Buffer.from([1, 2, 3]) } : null),
     },
     entry: (ref) => (ref === REF ? listed : null),
@@ -95,7 +95,7 @@ describe('a new contact for the page', () => {
 
   it('adds it to an open task of the space, waking it, and refuses a closed task or one of another space', async () => {
     expect(await post(path('/add'), { spaceId: 'atlas', taskId: 'task-1' })).toEqual({ status: 200, body: { linked: true } })
-    expect(calls).toContain('link atlas task-1 wake -')
+    expect(calls).toContain('link atlas task-1 wake - whatsapp-1')
     expect(calls).toContain('changed')
     expect(await post(path('/add'), { spaceId: 'atlas', taskId: 'task-closed' })).toMatchObject({ status: 409, body: { error: { code: 'TASK_CLOSED' } } })
     expect(await post(path('/add'), { spaceId: 'borealis', taskId: 'task-1' })).toMatchObject({ status: 404, body: { error: { code: 'UNKNOWN_TASK' } } })
@@ -104,7 +104,7 @@ describe('a new contact for the page', () => {
 
   it('ignores exactly the messages the page showed, and refuses without them', async () => {
     expect(await post(path('/ignore'), { spaceId: 'atlas', messageIds: ['m1', 'm2'] })).toEqual({ status: 200, body: { ignored: 2 } })
-    expect(calls).toContain(`ignore whatsapp-1 ${CHAT} m1,m2`)
+    expect(calls).toContain(`ignore atlas whatsapp-1 ${CHAT} m1,m2`)
     expect((await post(path('/ignore'), { spaceId: 'atlas' })).status).toBe(400)
     expect((await post(path('/ignore'), { spaceId: 'atlas', messageIds: [] })).status).toBe(400)
     expect((await post(path('/ignore'), { spaceId: 'atlas', messageIds: Array.from({ length: 200 }, (_, n) => `m${n}`) })).status).toBe(200)
@@ -113,10 +113,18 @@ describe('a new contact for the page', () => {
 })
 
 describe('what a contact refuses', () => {
-  it('a chat of another account, for its messages and its files', async () => {
+  it('a chat of another account, for its messages and its files, and before a session starts for it', async () => {
     deps.chats.read = async () => ({ kind: 'messages', accountId: 'whatsapp-2', chatId: CHAT, address: '+491701234567', messages })
     expect((await get(path('?spaceId=atlas'))).status).toBe(404)
     expect((await get(path('/files/f1?spaceId=atlas'))).status).toBe(404)
+    expect((await post(path('/start'), { spaceId: 'atlas', projectId: 'acme' })).status).toBe(404)
+    expect(started).toEqual([])
+  })
+
+  it('a space where the account is not on', async () => {
+    deps.chats.read = async () => ({ kind: 'refused', reason: 'no_account', retryable: false })
+    expect((await get(path('?spaceId=borealis'))).status).toBe(404)
+    expect((await post(path('/start'), { spaceId: 'borealis', projectId: 'acme' })).status).toBe(404)
   })
 
   it('a file that is no image', async () => {
