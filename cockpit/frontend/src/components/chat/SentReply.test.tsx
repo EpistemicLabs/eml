@@ -13,6 +13,7 @@ const REPLY = formatReply(
   [
     { question: 1, quote: 'Should I deploy to staging?', kind: 'yes', text: '' },
     { question: 2, quote: 'Keep the old flag?', kind: 'decide', text: '' },
+    { question: 4, quote: 'Which layout?', kind: 'option', text: 'Cards' },
     { question: null, quote: 'the nightly build', kind: 'comment', text: 'Run it twice.\nThen merge.' },
   ],
   [{ n: 3, text: 'Rename the module?' }],
@@ -33,10 +34,12 @@ describe('SentReply', () => {
     render(<SentReply text={REPLY} onJump={() => {}} />);
     // Each quote is named by its own words; what it does is its description.
     const quotes = screen.getAllByRole('button', { description: 'Show in the message' });
-    expect(quotes.map((quote) => quote.textContent)).toEqual(['Should I deploy to staging?', 'Keep the old flag?', 'the nightly build']);
+    expect(quotes.map((quote) => quote.textContent)).toEqual(['Should I deploy to staging?', 'Keep the old flag?', 'Which layout?', 'the nightly build']);
     expect(screen.getByRole('button', { name: 'Keep the old flag?' })).toBe(quotes[1]);
     expect(screen.getByText('Yes')).toBeTruthy();
     expect(screen.getByText('You decide')).toBeTruthy();
+    // A picked option shows its label.
+    expect(screen.getByText('Cards')).toBeTruthy();
     expect(screen.getByText(/Run it twice\.\s+Then merge\./)).toBeTruthy();
     expect(screen.getByText('Thanks, carry on.')).toBeTruthy();
     expect(screen.queryByText(/Replying to your message/)).toBeNull();

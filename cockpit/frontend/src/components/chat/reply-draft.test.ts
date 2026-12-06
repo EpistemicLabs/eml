@@ -22,6 +22,13 @@ describe('reduceReply', () => {
     ]);
   });
 
+  it('answers a question with one of its options, keeping the option\'s label', () => {
+    const draft = fold([answerYes, { ...answerYes, kind: 'option', text: 'Cards' }]);
+    expect(draft.items).toEqual([
+      { id: 'm1/q1', messageId: 'm1', block: 2, offset: 0, question: 1, quote: 'Ship it?', kind: 'option', text: 'Cards' },
+    ]);
+  });
+
   it('keeps one answer per question: a second one replaces the first', () => {
     const draft = fold([answerYes, { ...answerYes, kind: 'no' }]);
     expect(draft.items.map((item) => item.kind)).toEqual(['no']);

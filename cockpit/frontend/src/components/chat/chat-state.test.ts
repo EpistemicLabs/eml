@@ -397,7 +397,7 @@ describe('the call that ends a turn', () => {
       tool('t2', 'mcp__cockpit__end_turn', { result: 'Asked', questions: ['confirm start date'] }),
     ] as never);
     expect(groups.map((group) => group.kind)).toEqual(['tools', 'status']);
-    expect(groups[1]).toMatchObject({ kind: 'status', id: 't2', call: { kind: 'end_turn', questions: ['confirm start date'] } });
+    expect(groups[1]).toMatchObject({ kind: 'status', id: 't2', call: { kind: 'end_turn', questions: [{ text: 'confirm start date', options: [] }] } });
   });
 
   it('an end_turn call sits under the reply written after it, at the end of its turn', () => {

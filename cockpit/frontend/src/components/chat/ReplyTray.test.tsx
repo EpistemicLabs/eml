@@ -10,6 +10,7 @@ afterEach(() => { cleanup(); localStorage.clear(); });
 const yes: ReplyItem = { id: 'm1/q1', messageId: 'm1', block: 1, offset: 0, question: 1, quote: 'Ship the report today?', kind: 'yes', text: '' };
 const no: ReplyItem = { id: 'm1/q2', messageId: 'm1', block: 2, offset: 0, question: 2, quote: 'Delete the old drafts?', kind: 'no', text: '' };
 const decide: ReplyItem = { id: 'm1/q3', messageId: 'm1', block: 3, offset: 0, question: 3, quote: 'Which layout?', kind: 'decide', text: '' };
+const option: ReplyItem = { id: 'm1/q5', messageId: 'm1', block: 5, offset: 0, question: 5, quote: 'Which colour?', kind: 'option', text: 'Blue' };
 const note: ReplyItem = { id: 'm1/4/0', messageId: 'm1', block: 4, offset: 0, question: null, quote: 'The import runs every hour.', kind: 'comment', text: 'Once a day is enough.' };
 
 let next = 0;
@@ -30,7 +31,7 @@ function seed(sessionId: string, items: ReplyItem[]) {
       dispatchReply(sessionId, { type: 'typeEdit', text: item.text });
       dispatchReply(sessionId, { type: 'saveEdit' });
     } else {
-      dispatchReply(sessionId, { type: 'answer', messageId: item.messageId, block: item.block, quote: item.quote, question: item.question!, kind: item.kind });
+      dispatchReply(sessionId, { type: 'answer', messageId: item.messageId, block: item.block, quote: item.quote, question: item.question!, kind: item.kind, text: item.text });
     }
   }
 }
@@ -63,16 +64,17 @@ describe('ReplyTray', () => {
   });
 
   it('lists each item in the order given: the passage, then the answer in words', () => {
-    show([yes, no, decide, note]);
+    show([yes, no, decide, option, note]);
     const rows = screen.getAllByRole('listitem');
     expect(rows.map((row) => row.textContent)).toEqual([
       '1 · Ship the report today?Yes',
       '2 · Delete the old drafts?No',
       '3 · Which layout?You decide',
+      '5 · Which colour?Blue',
       'The import runs every hour.Once a day is enough.',
     ]);
     // The cut passage stays readable in full.
-    expect(within(rows[3]).getByTitle('The import runs every hour.')).toBeTruthy();
+    expect(within(rows[4]).getByTitle('The import runs every hour.')).toBeTruthy();
   });
 
   it('folds the rows away and back, saying so on its button', () => {

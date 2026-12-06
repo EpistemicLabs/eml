@@ -5,7 +5,7 @@ import { CornerUpLeft } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { FOCUS } from '@/shared/view/ui';
 
-import { ANSWER_WORD } from './ReplyBlocks';
+import { answerWord } from './ReplyBlocks';
 import { BLOCK_ATTR } from './reply-blocks';
 import { parseReply } from './reply-format';
 
@@ -36,7 +36,7 @@ export function SentReply({ text, onJump }: { text: string; onJump: (passage: Se
             <CornerUpLeft aria-hidden className="size-3.5 shrink-0" />
             <span className="min-w-0 truncate">{line.quote}</span>
           </button>
-          <div className="ps-2.5">{line.kind === 'comment' ? line.text : ANSWER_WORD[line.kind]}</div>
+          <div className="ps-2.5">{answerWord(line)}</div>
         </div>
       ))}
       {reply.free && <div>{reply.free}</div>}

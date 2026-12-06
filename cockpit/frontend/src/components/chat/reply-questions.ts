@@ -2,10 +2,13 @@
 // from the turn's end_turn call (turnEndOfTool); they are matched to the rendered message's blocks by their words.
 // A turn that ended without an end_turn call falls back to the blocks that end in a question mark. No DOM here.
 import type { Activity, ChatItem } from './chat-state';
-import { turnEndOfTool } from './turn-end-line';
+import { turnEndOfTool, type AskedQuestion } from './turn-end-line';
 
-/** The message that waits on the user. `questions`: the end_turn call's questions; null when the turn made no call, so the "?" fallback applies. */
-export interface Waiting { messageId: string; questions: string[] | null }
+/**
+ * The message that waits on the user. `questions`: the end_turn call's questions with their answer options; null when
+ * the turn made no call, so the "?" fallback applies.
+ */
+export interface Waiting { messageId: string; questions: AskedQuestion[] | null }
 
 /** The share of words a question and a block must have in common (Dice coefficient) to count as a paraphrase. */
 export const MATCH_OVERLAP = 0.6;
@@ -46,7 +49,7 @@ function latestWaiting(items: ChatItem[], activity: Activity): Waiting | null {
   if (!message || message.type !== 'assistant' || message.streaming) return null;
   let start = at;
   while (start >= 0 && !isUserMessage(items[start])) start -= 1;
-  let questions: string[] | undefined;
+  let questions: AskedQuestion[] | undefined;
   for (const item of items.slice(start + 1)) {
     if (item.type !== 'tool') continue;
     const call = turnEndOfTool(item);

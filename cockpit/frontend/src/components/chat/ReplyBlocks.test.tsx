@@ -12,6 +12,7 @@ import { buttonVariants } from '@/shared/view/ui';
 import { ReplyContext, ReplyMessageContext, replyComponents, WAITS_SIGN } from './ReplyBlocks';
 import { dispatchReply, useReplyDraft } from './reply-draft';
 import { rehypeReplyBlocks } from './reply-blocks';
+import type { AskedQuestion } from './turn-end-line';
 import { replyRehypePlugins } from './reply-markdown';
 
 afterEach(() => {
@@ -27,6 +28,9 @@ const MESSAGE = [
 ].join('\n');
 const QUESTIONS = ['Should I deploy to staging?', 'Keep the old flag?'];
 
+/** The questions as the end_turn call gives them: a text, or a text with answer options. */
+const asked = (questions: Array<string | AskedQuestion>): AskedQuestion[] => questions.map((one) => (typeof one === 'string' ? { text: one, options: [] } : one));
+
 let sessions = 0;
 
 function Chat({ sessionId, markdown = MESSAGE, questions = QUESTIONS, canCollect = true, explain = () => {}, onAnswered, safe = true }: {
@@ -34,7 +38,7 @@ function Chat({ sessionId, markdown = MESSAGE, questions = QUESTIONS, canCollect
   /** Through the reply's own sanitizing steps; false renders what the markdown holds, an image's data: URL too. */
   safe?: boolean;
   markdown?: string;
-  questions?: string[] | null;
+  questions?: Array<string | AskedQuestion> | null;
   canCollect?: boolean;
   explain?: (text: string) => void;
   onAnswered?: () => void;
@@ -45,7 +49,7 @@ function Chat({ sessionId, markdown = MESSAGE, questions = QUESTIONS, canCollect
     <ReplyContext.Provider value={{ sessionId, draft, canCollect, touched, setTouched, explain, onAnswered }}>
       <div data-chat-item="m1">
         <ReplyMessageContext.Provider value="m1">
-          <Streamdown mode="static" components={replyComponents} rehypePlugins={[...(safe ? replyRehypePlugins : []), rehypeReplyBlocks(questions)]}>
+          <Streamdown mode="static" components={replyComponents} rehypePlugins={[...(safe ? replyRehypePlugins : []), rehypeReplyBlocks(questions && asked(questions))]}>
             {markdown}
           </Streamdown>
         </ReplyMessageContext.Provider>
@@ -149,6 +153,39 @@ describe('a question in the waiting message', () => {
     expect(item.className).toContain('list-none');
     // and lays it out as a block (sign beside the text, answers under it), not as inline text.
     expect(item.className).not.toContain('[&>p]:inline');
+  });
+
+  it('offers the agent\'s answer options in place of Yes and No; Comment and You decide stay', () => {
+    setup({ questions: [{ text: 'Should I deploy to staging?', options: ['Now', 'After the review'] }, 'Keep the old flag?'] });
+    const answers = (n: number) => within(within(question(n)).getByRole('toolbar')).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
+    expect(answers(1)).toEqual(['Now', 'After the review', 'Comment', 'You decide']);
+    expect(answers(2)).toEqual(['Yes', 'No', 'Comment', 'You decide']);
+    // An option is a card button like Yes and No, its key its number.
+    const now = within(question(1)).getByRole('button', { name: 'Now' });
+    expect(now.className).toBe(within(question(2)).getByRole('button', { name: 'Yes' }).className);
+    expect(now.querySelector('kbd')?.textContent).toBe('1');
+
+    fireEvent.click(within(question(1)).getByRole('button', { name: 'After the review' }));
+    expect(question(1).getAttribute('aria-label')).toBe('Question 1, answered: After the review');
+    expect(within(question(1)).getByText('After the review')).toBeTruthy();
+    expect(within(question(1)).getByRole('button', { name: 'Undo' })).toBeTruthy();
+  });
+
+  it('picks an option by its number on the focused question; Y and N give nothing there, C and D as on any question', () => {
+    setup({ questions: [{ text: 'Should I deploy to staging?', options: ['Now', 'Later', 'Never'] }, 'Keep the old flag?'] });
+    fireEvent.keyDown(question(1), { key: 'y' });
+    fireEvent.keyDown(question(1), { key: '4' });
+    expect(question(1).getAttribute('aria-label')).toBe('Question 1, needs your answer');
+    fireEvent.keyDown(question(1), { key: '3' });
+    expect(question(1).getAttribute('aria-label')).toBe('Question 1, answered: Never');
+    fireEvent.click(within(question(1)).getByRole('button', { name: 'Undo' }));
+    fireEvent.keyDown(question(1), { key: 'd' });
+    expect(question(1).getAttribute('aria-label')).toBe('Question 1, answered: You decide');
+    // A question without options keeps Y and N.
+    fireEvent.keyDown(question(2), { key: '1' });
+    expect(question(2).getAttribute('aria-label')).toBe('Question 2, needs your answer');
+    fireEvent.keyDown(question(2), { key: 'y' });
+    expect(question(2).getAttribute('aria-label')).toBe('Question 2, answered: Yes');
   });
 
   it('shows no controls while nothing can be collected', () => {
@@ -376,7 +413,7 @@ describe('the margin of a paragraph', () => {
   });
 
   it('renders the plain paragraph without the reply around it', () => {
-    render(<Streamdown mode="static" components={replyComponents} rehypePlugins={[...replyRehypePlugins, rehypeReplyBlocks(QUESTIONS)]}>{MESSAGE}</Streamdown>);
+    render(<Streamdown mode="static" components={replyComponents} rehypePlugins={[...replyRehypePlugins, rehypeReplyBlocks(asked(QUESTIONS))]}>{MESSAGE}</Streamdown>);
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.getByText('The build is green.').tagName).toBe('P');
   });

@@ -38,7 +38,14 @@ describe('turnEndOfTool', () => {
   });
 
   it('drops what is not as the tool takes it: an ask without who, empty questions', () => {
-    expect(call({ result: 'x', ask: { what: 'look' }, questions: ['', 3, ' One? '], failed: ' ' })).toEqual({ kind: 'end_turn', result: 'x', ask: null, check: null, questions: ['One?'], failed: null, savedAt: null });
+    expect(call({ result: 'x', ask: { what: 'look' }, questions: ['', 3, ' One? '], failed: ' ' })).toEqual({ kind: 'end_turn', result: 'x', ask: null, check: null, questions: [{ text: 'One?', options: [] }], failed: null, savedAt: null });
+  });
+
+  it('reads a question as its text or as its text with answer options', () => {
+    expect(call({ result: 'x', questions: ['Go?', { text: ' Which layout? ', options: [' Cards ', '', 'Table', 4] }, { text: ' ' }, { options: ['A', 'B'] }] })?.questions).toEqual([
+      { text: 'Go?', options: [] },
+      { text: 'Which layout?', options: ['Cards', 'Table'] },
+    ]);
   });
 
   it('reads ask and check: a kind it does not know is no kind, a check without a when is none given, "none" removes', () => {

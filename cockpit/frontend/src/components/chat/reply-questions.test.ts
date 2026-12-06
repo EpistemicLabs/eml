@@ -8,12 +8,19 @@ const assistant = (id: string, streaming = false): ChatItem => ({ type: 'assista
 const endTurn = (id: string, input: Record<string, unknown>, status: 'completed' | 'failed' = 'completed'): ChatItem => ({
   type: 'tool', id, name: 'mcp__cockpit__end_turn', toolKind: 'other', title: 'end_turn', input, status, output: '',
 });
+/** A question as waitingMessage names it. */
+const question = (text: string, options: string[] = []) => ({ text, options });
 const read = (id: string): ChatItem => ({ type: 'tool', id, name: 'Read', toolKind: 'read', title: 'Read', input: {}, status: 'completed', output: '' });
 
 describe('waitingMessage', () => {
   it('names the latest message and the questions of its end_turn call', () => {
     const items = [user('u1'), read('t1'), assistant('a1'), endTurn('t2', { result: 'Waits.', questions: ['Should I deploy?', 'Keep the flag?'] })];
-    expect(waitingMessage(items, 'idle')).toEqual({ messageId: 'a1', questions: ['Should I deploy?', 'Keep the flag?'] });
+    expect(waitingMessage(items, 'idle')).toEqual({ messageId: 'a1', questions: [question('Should I deploy?'), question('Keep the flag?')] });
+  });
+
+  it('names each question\'s answer options with its text', () => {
+    const items = [user('u1'), assistant('a1'), endTurn('t1', { result: 'Waits.', questions: ['Should I deploy?', { text: 'Which layout?', options: ['Cards', 'Table'] }] })];
+    expect(waitingMessage(items, 'idle')).toEqual({ messageId: 'a1', questions: [question('Should I deploy?'), question('Which layout?', ['Cards', 'Table'])] });
   });
 
   it('marks nothing when the end_turn call asks no questions', () => {
@@ -53,13 +60,13 @@ describe('waitingMessage', () => {
   it('lines the cockpit wrote are not the user answering', () => {
     const cockpit = { kind: 'wake', at: 1 };
     const items = [user('u1'), assistant('a1'), endTurn('t1', { result: 'x', questions: ['Deploy?'] }), user('c1', cockpit)];
-    expect(waitingMessage(items, 'idle')).toEqual({ messageId: 'a1', questions: ['Deploy?'] });
+    expect(waitingMessage(items, 'idle')).toEqual({ messageId: 'a1', questions: [question('Deploy?')] });
   });
 
   it('a cockpit line does not end the turn the questions belong to', () => {
     const cockpit = { kind: 'wake', at: 1 };
     const items = [user('u1'), endTurn('t1', { result: 'x', questions: ['Deploy?'] }), user('c1', cockpit), assistant('a1')];
-    expect(waitingMessage(items, 'idle')).toEqual({ messageId: 'a1', questions: ['Deploy?'] });
+    expect(waitingMessage(items, 'idle')).toEqual({ messageId: 'a1', questions: [question('Deploy?')] });
   });
 
   it('nothing waits in a chat without an agent message', () => {
@@ -74,8 +81,8 @@ describe('waitingMessage while a reply answers an earlier message', () => {
 
   it('keeps the message the reply answers, with its questions, after a later round trip', () => {
     expect(waitingMessage(explained, 'idle')).toBeNull();
-    expect(waitingMessage(explained, 'idle', 'a1')).toEqual({ messageId: 'a1', questions: ['Should I deploy?'] });
-    expect(waitingMessage([...explained.slice(0, -1)], 'working', 'a1')).toEqual({ messageId: 'a1', questions: ['Should I deploy?'] });
+    expect(waitingMessage(explained, 'idle', 'a1')).toEqual({ messageId: 'a1', questions: [question('Should I deploy?')] });
+    expect(waitingMessage([...explained.slice(0, -1)], 'working', 'a1')).toEqual({ messageId: 'a1', questions: [question('Should I deploy?')] });
   });
 
   it('keeps a message of the "?" fallback, its turn being over', () => {
@@ -86,7 +93,7 @@ describe('waitingMessage while a reply answers an earlier message', () => {
   it('keeps none whose questions are not known, and none no longer shown', () => {
     const marksNothing = [user('u1'), assistant('a1'), endTurn('t1', { result: 'Done.' }), user('u2'), assistant('a2')];
     expect(waitingMessage(marksNothing, 'idle', 'a1')).toEqual({ messageId: 'a2', questions: null });
-    expect(waitingMessage(asked, 'idle', 'gone')).toEqual({ messageId: 'a1', questions: ['Should I deploy?'] });
+    expect(waitingMessage(asked, 'idle', 'gone')).toEqual({ messageId: 'a1', questions: [question('Should I deploy?')] });
   });
 });
 

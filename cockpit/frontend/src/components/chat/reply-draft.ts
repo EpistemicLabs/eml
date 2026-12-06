@@ -22,7 +22,8 @@ export interface ReplyDraft {
 export interface Passage { messageId: string; block: number; offset: number; quote: string; question: number | null }
 
 export type ReplyAction =
-  | { type: 'answer'; messageId: string; block: number; offset?: number; quote: string; question: number; kind: Exclude<AnswerKind, 'comment'> }
+  // text: the label of the option picked (kind option).
+  | { type: 'answer'; messageId: string; block: number; offset?: number; quote: string; question: number; kind: Exclude<AnswerKind, 'comment'>; text?: string }
   | { type: 'startEdit'; at: Passage; itemId?: string | null }
   | { type: 'typeEdit'; text: string }
   | { type: 'saveEdit' }
@@ -55,7 +56,7 @@ export function reduceReply(draft: ReplyDraft, action: ReplyAction): ReplyDraft 
     case 'answer': {
       const { messageId, block, offset = 0, quote, question, kind } = action;
       const at = { messageId, block, offset, quote, question };
-      return { ...draft, items: put(draft.items, { id: keyOf(at), ...at, kind, text: '' }) };
+      return { ...draft, items: put(draft.items, { id: keyOf(at), ...at, kind, text: kind === 'option' ? action.text ?? '' : '' }) };
     }
     case 'startEdit': {
       const key = keyOf(action.at);

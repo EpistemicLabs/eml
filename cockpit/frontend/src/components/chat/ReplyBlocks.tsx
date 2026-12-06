@@ -1,11 +1,12 @@
 // The blocks of an agent's message as parts of a reply. Every block (data-reply-block, stamped by rehypeReplyBlocks)
 // carries two icons in its margin, Comment on it and Explain it; a question (data-reply-question) also carries its
-// number sign and the answers Yes, No, Comment and You decide, by button or by key while it has focus. What the reply
-// holds for a block shows under it: the answer with Undo, a comment with Edit and Remove, the open comment box.
+// number sign and the answers Yes, No (or the agent's own answer options in their place), Comment and You decide, by
+// button or by key while it has focus. What the reply holds for a block shows under it: the answer with Undo, a
+// comment with Edit and Remove, the open comment box.
 // The block's element stays the paragraph or list item Streamdown renders; its text moves into a span that keeps the
 // data attributes, so a quote is found in the text alone and the controls around it stay valid inside a <p>.
 import { createContext, isValidElement, useContext, useEffect, useId, useRef, useState, type ComponentProps, type ComponentType, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { Bot, Check, CircleX, HelpCircle, MessageSquare, type LucideIcon } from 'lucide-react';
+import { Bot, Check, CircleDot, CircleX, HelpCircle, MessageSquare, type LucideIcon } from 'lucide-react';
 import { defaultComponents, type ExtraProps } from 'streamdown';
 
 import { MOD } from '@/components/top-bar/shortcuts';
@@ -15,9 +16,9 @@ import { cn } from '@/lib/utils';
 import { buttonVariants, FIELD, FOCUS, LINK } from '@/shared/view/ui';
 
 import { CARD_BUTTON } from './card-button';
-import { BLOCK_ATTR, holdsQuestion, ownText, QUESTION_ATTR } from './reply-blocks';
+import { BLOCK_ATTR, holdsQuestion, OPTIONS_ATTR, ownText, QUESTION_ATTR } from './reply-blocks';
 import { dispatchReply, takeEditorFocus, type Passage, type ReplyDraft, type ReplyItem } from './reply-draft';
-import type { AnswerKind } from './reply-format';
+import type { AnswerKind, ReplyLine } from './reply-format';
 
 /** An open question's sign in the colours of "waits for you", as the Inbox row's sign: its ink on its tint. */
 export const WAITS_SIGN = 'bg-(--color-v2-you-tint) text-you-ink';
@@ -45,19 +46,28 @@ export const ReplyMessageContext = createContext<string | null>(null);
 /** A block's key among all messages, as `touched` holds it. */
 export const blockKey = (messageId: string, block: number) => `${messageId}/${block}`;
 
-/** How an answer reads in the chat, short: the agent receives the full sentence (reply-format ANSWER_TEXT). */
-export const ANSWER_WORD: Record<Exclude<AnswerKind, 'comment'>, string> = { yes: 'Yes', no: 'No', decide: 'You decide' };
+/** How a fixed answer reads in the chat, short: the agent receives the full sentence (reply-format ANSWER_TEXT). */
+export const ANSWER_WORD: Record<Exclude<AnswerKind, 'option' | 'comment'>, string> = { yes: 'Yes', no: 'No', decide: 'You decide' };
 /** One icon per kind of answer, wherever an answer shows. You decide is Bot: Split already means "Split from here" in the chat. */
-export const ANSWER_ICON: Record<AnswerKind, LucideIcon> = { yes: Check, no: CircleX, decide: Bot, comment: MessageSquare };
+export const ANSWER_ICON: Record<AnswerKind, LucideIcon> = { yes: Check, no: CircleX, decide: Bot, option: CircleDot, comment: MessageSquare };
 
-/** The answers a question offers, in order, with the key that gives each on the focused question. */
-const ANSWERS: Array<{ kind: AnswerKind; key: string }> = [
-  { kind: 'yes', key: 'y' },
-  { kind: 'no', key: 'n' },
-  { kind: 'comment', key: 'c' },
-  { kind: 'decide', key: 'd' },
-];
-const LABEL: Record<AnswerKind, string> = { ...ANSWER_WORD, comment: 'Comment' };
+/** How an answer reads in the chat: the fixed answer's word, the option's label, or the comment. */
+export const answerWord = (line: Pick<ReplyLine, 'kind' | 'text'>): string =>
+  line.kind === 'option' || line.kind === 'comment' ? line.text : ANSWER_WORD[line.kind];
+
+/** One answer a question offers: its kind, its label, and the key that gives it on the focused question. */
+interface Answer { kind: AnswerKind; label: string; key: string }
+
+/**
+ * The answers a question offers, in order: the agent's options, numbered 1 to 4, else Yes and No; then Comment and
+ * You decide.
+ */
+function answersOf(options: string[]): Answer[] {
+  const given: Answer[] = options.length > 0
+    ? options.map((label, index) => ({ kind: 'option', label, key: String(index + 1) }))
+    : [{ kind: 'yes', label: ANSWER_WORD.yes, key: 'y' }, { kind: 'no', label: ANSWER_WORD.no, key: 'n' }];
+  return [...given, { kind: 'comment', label: 'Comment', key: 'c' }, { kind: 'decide', label: ANSWER_WORD.decide, key: 'd' }];
+}
 
 /** Every block's own element: a tap outside all of them hides the margin icons a tap showed. */
 export const PART_ATTR = 'data-reply-part';
@@ -71,8 +81,6 @@ const GHOST_ACTION = cn(buttonVariants({ variant: 'ghost' }), 'max-md:min-h-(--t
 /** A keyboard hint: quiet, and not shown where there is no keyboard. */
 export const KEY_HINT = 'font-sans text-caption text-(--color-v2-faint) max-md:hidden pointer-coarse:hidden';
 const ICON = 'size-3.5 shrink-0';
-
-const answerWord = (item: ReplyItem) => (item.kind === 'comment' ? item.text : ANSWER_WORD[item.kind]);
 
 /** The open question to focus after this one: the next in the message, else the first; null when none is left. */
 function nextOpen(current: Element): HTMLElement | null {
@@ -94,7 +102,20 @@ interface BlockState {
   block: number;
   /** The question's number, or null for any other block. */
   question: number | null;
+  /** The answer options the agent gave for the question; none for Yes and No. */
+  options: string[];
   text: string;
+}
+
+/** The options a question's block carries (rehypeReplyBlocks), read tolerantly. */
+function optionsOf(value: unknown): string[] {
+  if (typeof value !== 'string') return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((option): option is string => typeof option === 'string') : [];
+  } catch {
+    return [];
+  }
 }
 
 /** The reply's view of a rendered block; null when the block takes no part (no context, nothing to collect, no stamp). */
@@ -109,6 +130,7 @@ function useBlock(props: Record<string, unknown> & ExtraProps): BlockState | nul
     messageId,
     block: Number(block),
     question: question === undefined ? null : Number(question),
+    options: question === undefined ? [] : optionsOf(props[OPTIONS_ATTR]),
     text: props.node ? ownText(props.node as unknown as HastNode) : '',
   };
 }
@@ -169,15 +191,15 @@ function movedTo(key: string, at: number, count: number): number | null {
 }
 
 /**
- * The four answers as one toolbar: one tab stop, on the answer last moved to; the arrow keys, Home and End move
- * between them (WAI-ARIA toolbar, roving tabindex).
+ * The answers as one toolbar: one tab stop, on the answer last moved to; the arrow keys, Home and End move between
+ * them (WAI-ARIA toolbar, roving tabindex).
  */
-function QuestionActions({ question, onAnswer }: { question: number; onAnswer: (kind: AnswerKind) => void }) {
+function QuestionActions({ question, answers, onAnswer }: { question: number; answers: Answer[]; onAnswer: (answer: Answer) => void }) {
   const [current, setCurrent] = useState(0);
   const bar = useRef<HTMLSpanElement>(null);
   const onKeyDown = (event: KeyboardEvent<HTMLSpanElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    const next = movedTo(event.key, current, ANSWERS.length);
+    const next = movedTo(event.key, current, answers.length);
     if (next === null) return;
     event.preventDefault();
     setCurrent(next);
@@ -185,20 +207,22 @@ function QuestionActions({ question, onAnswer }: { question: number; onAnswer: (
   };
   return (
     <span ref={bar} role="toolbar" aria-label={`Answer question ${question}`} onKeyDown={onKeyDown} className="flex flex-wrap gap-1.5">
-      {ANSWERS.map(({ kind, key }, index) => {
-        const Icon = ANSWER_ICON[kind];
+      {answers.map((answer, index) => {
+        const { kind, label, key } = answer;
+        // An option is the agent's own words: no icon of a fixed answer beside it.
+        const Icon = kind === 'option' ? null : ANSWER_ICON[kind];
         return (
           <button
-            key={kind}
+            key={key}
             type="button"
             tabIndex={index === current ? 0 : -1}
-            aria-label={LABEL[kind]}
+            aria-label={label}
             onFocus={() => setCurrent(index)}
-            onClick={() => onAnswer(kind)}
+            onClick={() => onAnswer(answer)}
             className={kind === 'decide' ? GHOST_ACTION : ACTION}
           >
-            <Icon aria-hidden className={ICON} />
-            {LABEL[kind]}
+            {Icon && <Icon aria-hidden className={ICON} />}
+            {label}
             <kbd aria-hidden className={KEY_HINT}>{key.toUpperCase()}</kbd>
           </button>
         );
@@ -208,8 +232,8 @@ function QuestionActions({ question, onAnswer }: { question: number; onAnswer: (
 }
 
 /**
- * One collected answer under its block: icon and word, or the comment; Undo, or Edit and Remove for a comment. A
- * comment on a passage inside the block names its passage first.
+ * One collected answer under its block: icon and word (an option's label), or the comment; Undo, or Edit and Remove
+ * for a comment. A comment on a passage inside the block names its passage first.
  */
 export function AnswerLine({ item, passage, onEdit, onRemove }: { item: ReplyItem; passage?: string; onEdit: () => void; onRemove: () => void }) {
   const Icon = ANSWER_ICON[item.kind];
@@ -218,7 +242,7 @@ export function AnswerLine({ item, passage, onEdit, onRemove }: { item: ReplyIte
     <span className="flex flex-wrap items-center gap-1.5 text-ui text-muted-foreground">
       <span className="inline-flex items-center gap-1 font-medium text-foreground">
         <Icon aria-hidden className={ICON} />
-        {!comment && ANSWER_WORD[item.kind as Exclude<AnswerKind, 'comment'>]}
+        {!comment && answerWord(item)}
       </span>
       {passage && <span title={passage} className="max-w-full truncate">“{passage}”</span>}
       {comment && <span className="whitespace-pre-wrap break-words text-foreground">{item.text}</span>}
@@ -301,7 +325,8 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
   elementProps: Record<string, unknown>;
   children: ReactNode;
 }) {
-  const { reply, messageId, block, question, text } = state;
+  const { reply, messageId, block, question, options, text } = state;
+  const answers = answersOf(options);
   const { sessionId, draft } = reply;
   const ref = useRef<HTMLElement | null>(null);
   const opener = useRef<Element | null>(null);
@@ -326,13 +351,13 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
     if (next) next.focus({ preventScroll: true });
     else reply.onAnswered?.();
   };
-  const onAnswer = (kind: AnswerKind) => {
+  const onAnswer = ({ kind, label }: Answer) => {
     if (question === null) return;
     if (kind === 'comment') {
       startEdit(passage);
       return;
     }
-    dispatchReply(sessionId, { type: 'answer', messageId, block, quote: text, question, kind });
+    dispatchReply(sessionId, { type: 'answer', messageId, block, quote: text, question, kind, ...(kind === 'option' ? { text: label } : {}) });
     moveOn();
   };
   const remove = (item: ReplyItem) => {
@@ -351,10 +376,10 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
   };
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.target !== event.currentTarget || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    const kind = ANSWERS.find((one) => one.key === event.key.toLowerCase())?.kind;
-    if (!kind) return;
+    const answer = answers.find((one) => one.key === event.key.toLowerCase());
+    if (!answer) return;
     event.preventDefault();
-    onAnswer(kind);
+    onAnswer(answer);
   };
   // A tap on a touch screen shows the margin icons, which have no hover to show them there.
   const onClick = (event: MouseEvent<HTMLElement>) => {
@@ -371,7 +396,7 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
   const under = (
     <>
       {answer && !editsAnswer && <AnswerLine item={answer} onEdit={() => startEdit(passage, answer.id)} onRemove={() => remove(answer)} />}
-      {open && !editing && <QuestionActions question={question} onAnswer={onAnswer} />}
+      {open && !editing && <QuestionActions question={question} answers={answers} onAnswer={onAnswer} />}
       {comments.filter((item) => editing?.itemId !== item.id).map((item) => (
         <AnswerLine
           key={item.id}
@@ -424,7 +449,7 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
 
 /** Splits Streamdown's props into the reply's stamps and what the element itself takes. */
 function elementPropsOf(props: Record<string, unknown>): Record<string, unknown> {
-  const { node: _node, children: _children, [BLOCK_ATTR]: _block, [QUESTION_ATTR]: _question, ...rest } = props;
+  const { node: _node, children: _children, [BLOCK_ATTR]: _block, [QUESTION_ATTR]: _question, [OPTIONS_ATTR]: _options, ...rest } = props;
   return rest;
 }
 
