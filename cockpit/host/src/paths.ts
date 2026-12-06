@@ -144,12 +144,17 @@ export const AGENTS_FILE = path.join(COCKPIT_HOME, 'agents.json')
 export const CHAT_MODELS_FILE = path.join(COCKPIT_HOME, 'chat-models.json')
 // How much a session may hold: memory ceiling, idle stop, running cap (session-limits.ts).
 export const LIMITS_FILE = path.join(COCKPIT_HOME, 'limits.json')
-// Whether new sessions keep their temp files in a folder of their own (domain/session-temp.ts). chmod 600.
+// Whether new sessions keep their temp files in a folder of their own, and how the cleanup treats them
+// (domain/session-temp.ts). chmod 600.
 export const AGENT_TEMP_FILE = path.join(COCKPIT_HOME, 'agent-temp.json')
+// What the temp cleanup moved, restored and deleted, one JSON line each (domain/temp-cleanup.ts TempLogEntry). chmod 600.
+export const AGENT_TEMP_LOG_FILE = path.join(COCKPIT_HOME, 'agent-temp-log.jsonl')
 // What waits for a place: messages for stopped sessions, and sessions to start (kept-rows.ts). chmod 600.
 export const WAITING_MESSAGES_FILE = path.join(COCKPIT_HOME, 'waiting-messages.json')
 // Which messages in a session's chat the cockpit wrote (cockpit-message-store.ts). chmod 700.
 export const COCKPIT_MESSAGES_DIR = path.join(COCKPIT_HOME, 'cockpit-messages')
+// Files of any type attached to chat messages, one folder per session (chat-files.ts). chmod 700.
+export const CHAT_FILES_DIR = path.join(COCKPIT_HOME, 'chat-files')
 /** The reads of a task's steps that went with a session's messages (steps-read-store.ts). */
 export const STEPS_READ_DIR = path.join(COCKPIT_HOME, 'steps-reads')
 export const WAITING_STARTS_FILE = path.join(COCKPIT_HOME, 'waiting-starts.json')

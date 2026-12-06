@@ -1,3 +1,4 @@
+import type { AttachedFile } from './chat-attachments.js'
 import type { CockpitMark } from './message-origin.js'
 import type { WorkerStatus } from './session-attention.js'
 import type { CheckFix, CheckTime, DerivedTurn, EndTurn, Missing } from './turn-end.js'
@@ -190,9 +191,10 @@ export type RuntimeEvent =
   /**
    * `images`: what came with it; `url` null for one that can only be counted (a stored conversation). `origin`: the
    * user did not write it (domain/message-origin.ts); only the host sets it, a runtime never does.
-   * `replaces`: the id its client showed it under, which the host did not take.
+   * `replaces`: the id its client showed it under, which the host did not take. `files`: the files attached to it,
+   * which the text the agent got names by path (domain/chat-attachments.ts); `size` null for one that is gone.
    */
-  | { kind: 'user_message'; id: string; text: string; queued: boolean; images?: Array<{ url: string | null }>; origin?: CockpitMark; replaces?: string }
+  | { kind: 'user_message'; id: string; text: string; queued: boolean; images?: Array<{ url: string | null }>; files?: AttachedFile[]; origin?: CockpitMark; replaces?: string }
   /** Streamed text of a block; a later `text` with the same blockId replaces it. */
   | { kind: 'text_delta'; blockId: string; delta: string }
   | { kind: 'text'; blockId: string; text: string }
@@ -299,6 +301,13 @@ export interface SessionRuntimeStart {
   env: Record<string, string>
   /** The session's address for cross-session messaging. */
   address: string
+  /**
+   * The folder of the files attached to its messages (chat-files.ts), when it could be made; it exists then. A runtime
+   * gives the agent read access to it where its CLI needs that: Claude Code as an additional directory, Qwen Code as an
+   * included directory. Codex needs nothing: its workspace sandbox reads the whole disk without asking. Null: Claude
+   * Code and Qwen Code read attached files only with permission.
+   */
+  attachmentsDir: string | null
   /**
    * What the provider's launch() made of this session. A runtime reads from it what its agent CLI takes
    * beside `env`: the session's limits from its tool profile, browser control.

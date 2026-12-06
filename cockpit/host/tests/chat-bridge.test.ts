@@ -2,7 +2,8 @@ import { tmpdir } from 'node:os'
 import { CockpitMessageStore } from '../src/cockpit-message-store.js'
 import { EventEmitter } from 'node:events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { WebSocket } from 'ws'
 import './setup-home.js'
@@ -12,6 +13,7 @@ import { InMemoryEventStore } from '../src/application/session-events.js'
 import { SessionHandoff } from '../src/application/session-handoff.js'
 import { TurnTracker } from '../src/turn-state.js'
 import { PASTE_IMAGES_DIR } from '../src/paste-images.js'
+import { ChatFileStore } from '../src/chat-files.js'
 import { deriveTurn, reminder, type EndTurn } from '../src/domain/turn-end.js'
 import type { ImageInput, PermissionAnswer, RunningCommand, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, ToolServer, ToolServerSignIn, WorkflowWait } from '../src/domain/session-runtime.js'
 import { claudeStartOptions, type ClaudeStartOptions } from '../src/infrastructure/providers/claude/sdk-runtime.js'
@@ -125,8 +127,10 @@ function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRunti
   const workflows: WorkflowWait[][] = []
   const commands: RunningCommand[][] = []
   const cockpitMessages = new CockpitMessageStore(mkdtempSync(join(tmpdir(), 'cockpit-messages-')))
+  const chatFiles = new ChatFileStore(join(realpathSync(mkdtempSync(join(tmpdir(), 'chat-files-'))), 'chat-files'))
   const ctx = {
     cockpitMessages,
+    chatFiles,
     ledger: {
       has: (id: string) => ledgerEntries.has(id),
       get: (id: string) => ledgerEntries.get(id),
@@ -187,7 +191,16 @@ function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRunti
   let handoff: SessionHandoff
   const bridge = new ChatBridge(ctx, () => handoff)
   handoff = new SessionHandoff({ terminal, sdk: bridge })
-  return { bridge, runtimes, ledgerEntries, turns, helpers, workflows, commands, terminal, handoff, cockpitMessages, space }
+  return { bridge, runtimes, ledgerEntries, turns, helpers, workflows, commands, terminal, handoff, cockpitMessages, chatFiles, space }
+}
+
+/** A file attached in the session as the upload route stores it; its upload id and path. */
+function attached(chatFiles: ChatFileStore, sessionId: string, name: string, body = 'bytes'): { id: string; path: string } {
+  const id = randomUUID()
+  const dir = join(chatFiles.ensureDir(sessionId), id)
+  mkdirSync(dir)
+  writeFileSync(join(dir, name), body)
+  return { id, path: join(dir, name) }
 }
 
 function connect(bridge: ChatBridge, init: object = {}): FakeSocket {
@@ -2385,6 +2398,173 @@ describe('ChatBridge', () => {
     ws.client({ type: 'send', text: 'look', images: ['../../secret.png'] })
     expect(runtimes[0].sent).toEqual([])
     expect(ws.frames).toContainEqual(expect.objectContaining({ type: 'error' }))
+  })
+
+  it('names an attached file for the agent by its path, and shows it beside the user\'s own text', async () => {
+    const { bridge, runtimes, chatFiles } = setup()
+    const ws = connect(bridge)
+    await flush()
+    const file = attached(chatFiles, 's1', 'Q1 report.xlsx', 'cells')
+    ws.client({ type: 'send', text: 'Sum this up', files: [file.id] })
+    expect(runtimes[0].sent).toEqual([`Sum this up\n\nAttached file: ${file.path}`])
+    expect(ws.events()).toContainEqual(expect.objectContaining({ kind: 'user_message', text: 'Sum this up', files: [{ name: 'Q1 report.xlsx', size: 5, path: file.path }] }))
+  })
+
+  it('marks the session\'s folder as sent once a message took its files, so the boot sweep leaves it', async () => {
+    const { bridge, chatFiles } = setup()
+    const ws = connect(bridge)
+    await flush()
+    const file = attached(chatFiles, 's1', 'a.pdf')
+    expect(existsSync(join(chatFiles.sessionDir('s1'), '.sent'))).toBe(false)
+    ws.client({ type: 'send', text: 'look', files: [file.id] })
+    expect(existsSync(join(chatFiles.sessionDir('s1'), '.sent'))).toBe(true)
+  })
+
+  it('writes no sent mark for a message that could not be handed over', async () => {
+    const { bridge, runtimes, chatFiles } = setup()
+    const ws = connect(bridge)
+    await flush()
+    runtimes[0].emit({ kind: 'runtime_exit', expected: false })
+    ;(bridge as unknown as { ctx: ChatContext }).ctx.terminalRuns = () => true
+    const file = attached(chatFiles, 's1', 'a.pdf')
+    ws.client({ type: 'send', text: 'look', files: [file.id] })
+    expect(ws.frames).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringContaining('terminal') }))
+    expect(existsSync(join(chatFiles.sessionDir('s1'), '.sent'))).toBe(false)
+  })
+
+  it('sends files without any text', async () => {
+    const { bridge, runtimes, chatFiles } = setup()
+    const ws = connect(bridge)
+    await flush()
+    const file = attached(chatFiles, 's1', 'a.pdf')
+    ws.client({ type: 'send', text: '', files: [file.id] })
+    expect(runtimes[0].sent).toEqual([`Attached file: ${file.path}`])
+    expect(ws.events()).toContainEqual(expect.objectContaining({ kind: 'user_message', text: '', files: [expect.objectContaining({ name: 'a.pdf' })] }))
+  })
+
+  it('sends images and files together', async () => {
+    const name = '22222222-2222-2222-2222-222222222222.png'
+    mkdirSync(PASTE_IMAGES_DIR, { recursive: true })
+    writeFileSync(join(PASTE_IMAGES_DIR, name), 'pixels')
+    const { bridge, runtimes, chatFiles } = setup()
+    const ws = connect(bridge)
+    await flush()
+    const file = attached(chatFiles, 's1', 'notes.docx')
+    ws.client({ type: 'send', text: 'both', images: [name], files: [file.id] })
+    expect(runtimes[0].sent).toEqual([`both\n\nAttached file: ${file.path}`])
+    expect(runtimes[0].images[0]).toHaveLength(1)
+    expect(ws.events()).toContainEqual(expect.objectContaining({ kind: 'user_message', images: [{ url: `/api/paste-image/${name}` }], files: [expect.objectContaining({ name: 'notes.docx' })] }))
+  })
+
+  it.each([
+    ['a file that is gone', (_chatFiles: ChatFileStore) => randomUUID()],
+    ['an id that is not one of ours', () => '../../etc'],
+    ['a file of another session', (chatFiles: ChatFileStore) => attached(chatFiles, 's2', 'theirs.txt').id],
+  ])('sends nothing for %s, and says so', async (_what, idOf) => {
+    const { bridge, runtimes, chatFiles } = setup()
+    const ws = connect(bridge)
+    await flush()
+    ws.client({ type: 'send', text: 'look', files: [idOf(chatFiles)] })
+    expect(runtimes[0].sent).toEqual([])
+    expect(ws.events().filter((event) => event.kind === 'user_message')).toEqual([])
+    expect(ws.frames).toContainEqual({ type: 'error', message: 'That file is gone. Attach it again.' })
+  })
+
+  it('names the message it refused, by the id its view shows it under', async () => {
+    const { bridge, runtimes } = setup()
+    const ws = connect(bridge)
+    await flush()
+    ws.client({ type: 'send', id: 'sent-1', text: 'look', files: [randomUUID()] })
+    expect(runtimes[0].sent).toEqual([])
+    expect(ws.frames).toContainEqual({ type: 'error', message: 'That file is gone. Attach it again.', refused: 'sent-1', code: 'FILE_GONE' })
+  })
+
+  it('names no message as refused when it failed after the chat already shows it', async () => {
+    const { bridge, runtimes } = setup()
+    const ws = connect(bridge)
+    await flush()
+    runtimes[0].onSend = () => { throw new Error('the agent went away') }
+    ws.client({ type: 'send', id: 'sent-2', text: 'look' })
+    expect(ws.events()).toContainEqual(expect.objectContaining({ kind: 'user_message', id: 'sent-2' }))
+    expect(ws.frames).toContainEqual({ type: 'error', message: 'the agent went away' })
+  })
+
+  it('names a message refused before it showed: the session would not start', async () => {
+    const { bridge, runtimes } = setup()
+    const ws = connect(bridge)
+    await flush()
+    runtimes[0].emit({ kind: 'runtime_exit', expected: false })
+    ;(bridge as unknown as { ctx: ChatContext }).ctx.terminalRuns = () => true
+    ws.client({ type: 'send', id: 'sent-3', text: 'look' })
+    expect(ws.frames).toContainEqual(expect.objectContaining({ type: 'error', refused: 'sent-3' }))
+    expect(ws.frames.find((frame) => frame.refused === 'sent-3')).not.toHaveProperty('code')
+  })
+
+  it('takes at most 10 files with one message', async () => {
+    const { bridge, runtimes, chatFiles } = setup()
+    const ws = connect(bridge)
+    await flush()
+    const files = Array.from({ length: 11 }, (_, i) => attached(chatFiles, 's1', `f${i}.txt`))
+    ws.client({ type: 'send', text: 'many', files: files.map((file) => file.id) })
+    expect(runtimes[0].sent[0].split('\n').filter((line) => line.startsWith('Attached file: '))).toHaveLength(10)
+    expect(runtimes[0].sent[0]).not.toContain('f10.txt')
+  })
+
+  it('reads a stored message back as the user\'s text and its files, a deleted one without its size', async () => {
+    const chatFiles = new ChatFileStore(join(realpathSync(mkdtempSync(join(tmpdir(), 'chat-files-'))), 'chat-files'))
+    const kept = attached(chatFiles, 's1', 'kept.csv', 'a,b')
+    const deleted = attached(chatFiles, 's1', 'deleted.pdf')
+    rmSync(deleted.path)
+    const text = `Compare them\n\nAttached file: ${kept.path}\nAttached file: ${deleted.path}`
+    const made = setup({ runtimeOf: 'sdk', transcript: true, history: [{ kind: 'user_message', id: 'u1', text, queued: false }, { kind: 'history_end' }] })
+    ;(made.bridge as unknown as { ctx: ChatContext }).ctx.chatFiles = chatFiles
+    const ws = connect(made.bridge)
+    await flush()
+    expect(ws.events().filter((event) => event.kind === 'user_message')).toEqual([{
+      kind: 'user_message', id: 'u1', text: 'Compare them', queued: false,
+      files: [{ name: 'kept.csv', size: 3, path: kept.path }, { name: 'deleted.pdf', size: null, path: deleted.path }],
+    }])
+  })
+
+  it('gives the agent the session\'s own file folder, made before it starts', async () => {
+    const { bridge, runtimes, chatFiles } = setup()
+    connect(bridge)
+    await flush()
+    expect(runtimes[0].start.attachmentsDir).toBe(chatFiles.sessionDir('s1'))
+    expect(existsSync(runtimes[0].start.attachmentsDir)).toBe(true)
+  })
+
+  it('starts the agent without the folder when it cannot be made, and says why in the log only', async () => {
+    const { bridge, runtimes, chatFiles } = setup()
+    const logged: string[] = []
+    ;(bridge as unknown as { log: (line: string) => void }).log = (line) => logged.push(line)
+    chatFiles.ensureDir = () => { throw Object.assign(new Error('EACCES: permission denied, mkdir \'/home/u/secret\''), { code: 'EACCES' }) }
+    const ws = connect(bridge)
+    await flush()
+    expect(runtimes).toHaveLength(1)
+    expect(runtimes[0].start.attachmentsDir).toBeNull()
+    expect(logged).toContainEqual('the attached files of s1 have no folder (EACCES); the agent starts without it')
+    expect(logged.join('\n')).not.toContain('/home/u')
+    expect(ws.frames.filter((frame) => frame.type === 'error')).toEqual([])
+  })
+
+  it('still finds the message a prompt with attached files is', async () => {
+    const { bridge, runtimes, chatFiles } = setup()
+    const ws = connect(bridge)
+    await flush()
+    const file = attached(chatFiles, 's1', 'a.pdf')
+    ws.client({ type: 'send', text: 'read it', files: [file.id] })
+    runtimes[0].start.worker?.onPrompt?.(runtimes[0].sent[0])
+    runtimes[0].start.worker?.onDropped?.(runtimes[0].sent[0])
+    expect((bridge as unknown as { entries: Map<string, { prompts: unknown[] }> }).entries.get('s1')?.prompts).toEqual([])
+  })
+
+  it('knows a session it runs, before the ledger does', async () => {
+    const { bridge } = setup()
+    expect(bridge.has('s1')).toBe(false)
+    connect(bridge)
+    await flush()
+    expect(bridge.has('s1')).toBe(true)
   })
 
   it('waits for a working terminal when asked to, on the same socket, and only then takes over', async () => {

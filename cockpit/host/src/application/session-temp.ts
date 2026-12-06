@@ -6,7 +6,8 @@ import { folderName, sessionTempEnv } from '../domain/session-temp.js'
  * with the folder made when it is not there. A session the ledger marked at its first spawn (ownTemp) gets it every
  * time it starts; one the ledger has not recorded yet is starting for the first time and follows the switch, as its
  * record will. Any other session keeps the system temp. The folder's path is never stored: it follows from the root
- * and the session id.
+ * and the session id. A folder the temp cleanup moved to the trash (application/temp-cleanup.ts) comes back when its
+ * session starts again.
  */
 
 export interface SessionTempDeps {
@@ -18,6 +19,8 @@ export interface SessionTempDeps {
   root: string
   /** Make a folder and its parents with this mode; one that exists is left as it is, its files and mode too. */
   makeFolder(dir: string, mode: number): void
+  /** When the folder is not there, put back the newest one of it from the cleanup's trash. */
+  restore(sessionId: string, folder: string): void
   log(line: string): void
 }
 
@@ -39,6 +42,11 @@ export function createSessionTemp(deps: SessionTempDeps): SessionTemp {
         return {}
       }
       const dir = path.join(deps.root, name)
+      try {
+        deps.restore(sessionId, name)
+      } catch (err) {
+        deps.log(`temp: folder of ${sessionId} not restored from the trash (${err instanceof Error ? err.message : 'unknown error'}); it starts with a new one`)
+      }
       // At every start, not only the first: the OS's own temp cleanup (macOS, Windows) may have removed it since.
       try {
         deps.makeFolder(dir, FOLDER_MODE)

@@ -18,6 +18,8 @@ export const darwin: Platform = {
   fallbackLang: 'en_US.UTF-8',
   // The user's own $TMPDIR, which macOS cleans of what has not been used for days.
   sessionTempRoot: (home) => sessionTempRootIn(os.tmpdir(), home),
+  // The OS cleans its temp space; the cockpit only reports what the folders take.
+  tempCleanup: null,
   openUrl: (url) => detached('open', [url]),
   revealFile: (file) => runFile('open', ['-R', file]),
   async verifyCodeSignature(bin, teamId, publisher) {

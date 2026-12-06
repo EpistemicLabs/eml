@@ -200,7 +200,10 @@ function load(): LedgerFile {
       }
     }
     return { version: 1, sessions }
-  } catch {
+  } catch (err) {
+    // A new home has no file yet; anything else is worth a line, by its code alone (the file may hold anything).
+    const code = (err as NodeJS.ErrnoException).code ?? (err as Error).name
+    if (code !== 'ENOENT') process.stderr.write(`[ledger] sessions.json could not be read (${code}); starting with no sessions\n`)
     return { version: 1, sessions: {} }
   }
 }

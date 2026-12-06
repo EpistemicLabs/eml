@@ -85,6 +85,8 @@ describe('the file route', () => {
     fs.writeFileSync(path.join(dir, 'pic.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>')
     fs.writeFileSync(path.join(dir, 'doc.pdf'), '%PDF-1.4')
     fs.writeFileSync(path.join(dir, 'page.html'), '<p>hi</p>')
+    fs.writeFileSync(path.join(dir, 'Präsentation – Q4.pptx'), 'slides')
+    fs.writeFileSync(path.join(dir, '报告 "1".zip'), 'zip')
     const deps: FilesDeps = { cwdOf: () => dir, recentSessions: () => [], replyTexts: async () => null }
     const json = (res: http.ServerResponse, status: number, payload: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(payload)) }
     const readJson = (req: http.IncomingMessage) => new Promise<Record<string, unknown>>((resolve) => {
@@ -121,6 +123,18 @@ describe('the file route', () => {
     const html = await get(path.join(dir, 'page.html'), 'same-origin')
     expect(html.headers.get('content-type')).toBe('application/octet-stream')
     expect(html.headers.get('content-disposition')).toContain('attachment')
+  })
+
+  it('downloads a file whose name is not Latin-1 under its own name, with an ASCII one for old browsers', async () => {
+    for (const [name, ascii, encoded] of [
+      ['Präsentation – Q4.pptx', 'Pr_sentation _ Q4.pptx', 'Pr%C3%A4sentation%20%E2%80%93%20Q4.pptx'],
+      ['报告 "1".zip', '__ _1_.zip', '%E6%8A%A5%E5%91%8A%20%221%22.zip'],
+    ]) {
+      const res = await get(path.join(dir, name), 'same-origin')
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-disposition')).toBe(`attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`)
+      expect(decodeURIComponent(encoded)).toBe(name)
+    }
   })
 
   it('refuses relative paths, folders and missing files', async () => {

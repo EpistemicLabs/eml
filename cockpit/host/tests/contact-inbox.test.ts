@@ -22,12 +22,12 @@ describe('the new contacts in the Inbox', () => {
     set([entry()])
     await inbox.poll()
     await inbox.poll()
-    expect(told).toEqual([{ kind: 'contact', title: 'WhatsApp', body: '1 new message from a number no task holds', jobId: null, sessionId: null, spaceId: 'atlas', tag: expect.stringMatching(/^contact:[A-Za-z0-9_-]{16}$/) }])
+    expect(told).toEqual([{ kind: 'contact', title: 'WhatsApp', body: '1 new message from a number no task holds', jobId: null, sessionId: null, spaceId: 'atlas', key: expect.stringMatching(/^contact:[A-Za-z0-9_-]{16}$/) }])
     set([entry({ count: 2, lastAt: '2026-12-06T10:05:00.000Z' })])
     await inbox.poll()
     expect(told.map((input) => input.body)).toEqual(['1 new message from a number no task holds', '2 new messages from a number no task holds'])
     expect(JSON.stringify(told)).not.toContain('491701234567')
-    expect(told[1]?.tag).toBe(told[0]?.tag)
+    expect(told[1]?.key).toBe(told[0]?.key)
   })
 
   it('tells nothing of what waited before the cockpit started', async () => {

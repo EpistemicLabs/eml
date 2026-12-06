@@ -5,7 +5,7 @@ import { timeLogLines } from './log-times.js'
 import { randomBytes, randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { CLAUDE_TURN_HOOK_CONFIG, COCKPIT_HOME, DIAGNOSE_CLI_JS, SCHEDULE_CLI_JS, SESSION_DIRECTORY_CLI_JS, SESSION_MESSAGE_CLI_JS, MESSAGE_TOKEN_FILE, SESSION_TITLE_CLI_JS, SPAWN_INBOX_DIR, TASKS_DIR } from './paths.js'
+import { AGENT_TEMP_LOG_FILE, CLAUDE_TURN_HOOK_CONFIG, COCKPIT_HOME, DIAGNOSE_CLI_JS, SCHEDULE_CLI_JS, SESSION_DIRECTORY_CLI_JS, SESSION_MESSAGE_CLI_JS, MESSAGE_TOKEN_FILE, SESSION_TITLE_CLI_JS, SPAWN_INBOX_DIR, TASKS_DIR } from './paths.js'
 import { watchSpawnInbox } from './spawn-inbox.js'
 import { fillHumanName, loadBrain } from './provision.js'
 import { readCockpitConfig, writeCockpitConfig } from './config.js'
@@ -34,6 +34,7 @@ import { createRecentOperations, RECENT_OPERATIONS } from './application/recent-
 import { StartWorker, workerInChat } from './application/start-worker.js'
 import type { MessageOrigin } from './domain/message-origin.js'
 import { CockpitMessageStore } from './cockpit-message-store.js'
+import { ChatFileStore } from './chat-files.js'
 import { deliverMessage, type MessageRequest } from './application/deliver-message.js'
 import { giveUpTurn, interruptedWorkers, recoverWorkers } from './application/recover-workers.js'
 import { shutDownOnSignal } from './application/shut-down.js'
@@ -99,6 +100,11 @@ import { refreshServiceUnit, runServiceCommand } from './service.js'
 import { SERVICE_ENV } from './domain/autostart.js'
 import { idleMs, readLimits, sessionLimits } from './session-limits.js'
 import { readAgentTempSettings, writeAgentTempSettings } from './infrastructure/agent-temp-settings.js'
+import { TempFolderStore } from './infrastructure/temp-folder-store.js'
+import { appendTempLog } from './infrastructure/temp-log.js'
+import { unsavedWork } from './infrastructure/temp-git.js'
+import { createTempCleanup } from './application/temp-cleanup.js'
+import type { TempLogEntry } from './domain/temp-cleanup.js'
 import { createSessionTemp } from './application/session-temp.js'
 import { runRemoteCommand } from './remote.js'
 import { runAgentCommand } from './agent-command.js'
@@ -219,7 +225,10 @@ async function main() {
   const ledger = new SessionLedger()
   const cockpitMessages = new CockpitMessageStore(undefined, log)
   const stepsRead = new StepsReadStore(undefined, log)
-  ledger.onRemoved = (sessionId) => { cockpitMessages.remove(sessionId); stepsRead.remove(sessionId) }
+  const chatFiles = new ChatFileStore(undefined, log)
+  ledger.onRemoved = (sessionId) => { cockpitMessages.remove(sessionId); stepsRead.remove(sessionId); chatFiles.remove(sessionId) }
+  // The files of chats that never sent them and that the ledger does not know, a day after they were uploaded.
+  chatFiles.sweep((sessionId) => ledger.has(sessionId))
   // A channel job's session gets the bridge's tools and its limits at every launch (channel-job-launch.ts).
   const channelJobOf = (sessionId: string) => {
     const entry = ledger.get(sessionId)
@@ -400,11 +409,30 @@ async function main() {
   // (domain/session-temp.ts); the switch is read at its first spawn.
   ledger.ownTemp = () => readAgentTempSettings().enabled
   const sessionTempRoot = platform.sessionTempRoot(COCKPIT_HOME)
+  // The folders and the temp cleanup's trash beside them, and its log (application/temp-cleanup.ts).
+  const tempStore = new TempFolderStore(sessionTempRoot)
+  const tempLog = (entry: TempLogEntry) => appendTempLog(AGENT_TEMP_LOG_FILE, entry)
+  // The cleanup of the sessions' own temp folders (application/temp-cleanup.ts). Made here, as a session's start may
+  // take its folder back from the trash; what it asks of the sessions, the brains and the notifier is wired below and
+  // first used by its timers and routes, once the host is up.
+  const tempCleanup = createTempCleanup({
+    settings: () => readAgentTempSettings(),
+    ledger: { get: (sessionId) => ledger.get(sessionId), list: () => ledger.list() },
+    isRunning: (sessionId) => sessionRuns(sessionId),
+    taskStatus: (spaceId, taskId) => taskStatus(spaceId ? spaces.get(spaceId) : spaces.resolve(null), taskId),
+    store: tempStore,
+    os: platform.tempCleanup,
+    unsaved: (folder, scan) => unsavedWork(path.join(sessionTempRoot, folder), scan.gitDirs, scan.keptFiles),
+    notify: (input) => notifier.notify(input),
+    log: { op: tempLog, line: log },
+    now: () => Date.now(),
+  })
   const sessionTemp = createSessionTemp({
     entry: (sessionId) => ledger.get(sessionId),
     enabled: () => readAgentTempSettings().enabled,
     root: sessionTempRoot,
     makeFolder: (dir, mode) => { fs.mkdirSync(dir, { recursive: true, mode }) },
+    restore: (sessionId, folder) => tempCleanup.restoreAtStart(sessionId, folder),
     log,
   })
   log(`temp: new sessions keep their temp files in ${sessionTempRoot}${readAgentTempSettings().enabled ? '' : ' (switched off)'}`)
@@ -828,6 +856,7 @@ async function main() {
   const threadReader = new ReadThread({ taskOf: (sessionId) => ledger.get(sessionId)?.taskId ?? null, read: (taskId) => threadClient.read(taskId), confirm: (taskId, ids) => threadClient.confirm(taskId, ids), reportsTurns: (sessionId) => ledger.get(sessionId)?.runtime === 'sdk', log })
   const chat = new ChatBridge({
     cockpitMessages,
+    chatFiles,
     ledger, providers, spaces, sessionEnv, sessionTemp,
     events: new InMemoryEventStore(),
     onTurn: (sessionId, state, settleMs) => turns.apply({ sessionId, state, settleMs }),
@@ -1138,16 +1167,17 @@ async function main() {
     },
   })
   line.add(() => jobRunner.waiting(), () => void jobRunner.tick().catch((err: Error) => log(`[jobs] ${err.message}`)))
+  // A task's status as its space's brain has it; null: no such task. Throws when the space has no brain to ask.
+  const taskStatus = async (space: BrainSpace | undefined, taskId: string): Promise<string | null> => {
+    const brain = space ? taskBrain(space) : null
+    if (!brain) throw new Error('its space has no brain to ask')
+    return (await taskById<{ status?: string }>(brain, taskId))?.status ?? null
+  }
   // The user's per-machine settings of a scheduled task, on its record (application/task-record.ts).
   const taskRecords = createTaskRecords({
     store: jobStore, now: () => Date.now(),
     spaceKey: (spaceId) => { const space = spaces.get(spaceId); return space ? (space.main ? null : space.id) : undefined },
-    taskStatus: async (spaceId, taskId) => {
-      const space = spaces.get(spaceId)
-      const brain = space ? taskBrain(space) : null
-      if (!brain) throw new Error('its space has no brain to ask')
-      return (await taskById<{ status?: string }>(brain, taskId))?.status ?? null
-    },
+    taskStatus: (spaceId, taskId) => taskStatus(spaces.get(spaceId), taskId),
     held: (record) => jobRunner.held(record),
     sessionInfo: (sessionId) => {
       const entry = ledger.get(sessionId)
@@ -1155,6 +1185,12 @@ async function main() {
     },
     onGrant, onGrantEnd,
   })
+  // Its first tick soon after the start, then every TEMP_TICK_MS; the running sessions' folders are measured every
+  // TEMP_WATCH_MS for the size notice.
+  const tempTick = () => { void tempCleanup.tick().catch((err: Error) => log(`temp: cleanup failed: ${err.message}`)) }
+  setTimeout(tempTick, TEMP_FIRST_TICK_MS).unref()
+  setInterval(tempTick, TEMP_TICK_MS).unref()
+  setInterval(() => { void tempCleanup.watch().catch((err: Error) => log(`temp: size check failed: ${err.message}`)) }, TEMP_WATCH_MS).unref()
   // The schedule tool (application/jobs.ts): a session's tool, its CLI, the spawn inbox and POST /api/jobs all end here.
   const scheduleTool = new Jobs({
     store: jobStore, me: owner, defaultTimeZone: userTimeZone,
@@ -1632,8 +1668,8 @@ async function main() {
   }
 
   const hostDeps: HostDeps =
-    { accountGate, spaces, bridge, chat, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable,
-      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
+    { accountGate, spaces, bridge, chat, chatFiles, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable,
+      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
       taskLease: taskLease.spawn, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),
@@ -1748,6 +1784,11 @@ async function main() {
   process.on('SIGTERM', () => void shutdown())
 }
 
+// The temp cleanup (application/temp-cleanup.ts): its first tick after the host starts, how often it runs, and how
+// often the running sessions' folders are measured.
+const TEMP_FIRST_TICK_MS = 2 * 60_000
+const TEMP_TICK_MS = 30 * 60_000
+const TEMP_WATCH_MS = 10 * 60_000
 // Left-over turns (application/unrouted-turns.ts): the first look after the host starts, then how often.
 const UNROUTED_FIRST_MS = 20_000
 const UNROUTED_TICK_MS = 60_000

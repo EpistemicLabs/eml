@@ -9,6 +9,7 @@ import PreferencesTab from './PreferencesTab';
 // The sections that talk to the host are tested on their own.
 vi.mock('./NotificationsSection', () => ({ default: () => null }));
 vi.mock('./SessionLimitsRows', () => ({ default: () => null }));
+vi.mock('./TempFilesSection', () => ({ default: () => null }));
 vi.mock('./TimeZoneSection', () => ({ default: () => null }));
 
 beforeEach(() => {

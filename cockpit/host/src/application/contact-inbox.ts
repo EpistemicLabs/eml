@@ -70,6 +70,6 @@ export class ContactInbox {
 function notice(entry: ContactEntry): NotificationInput {
   return {
     kind: 'contact', title: 'WhatsApp', body: `${entry.count} new ${entry.count === 1 ? 'message' : 'messages'} from a number no task holds`,
-    jobId: null, sessionId: null, spaceId: entry.spaces[0] ?? null, tag: `contact:${createHash('sha256').update(contactRef(entry)).digest('base64url').slice(0, 16)}`,
+    jobId: null, sessionId: null, spaceId: entry.spaces[0] ?? null, key: `contact:${createHash('sha256').update(contactRef(entry)).digest('base64url').slice(0, 16)}`,
   }
 }

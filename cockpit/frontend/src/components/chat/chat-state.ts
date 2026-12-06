@@ -121,6 +121,16 @@ export interface ToolServerSignIn {
   takesCode: boolean;
 }
 
+/**
+ * A file attached to a message (host domain/chat-attachments.ts). `size` null: it is gone. `path` null: the message
+ * is only shown as sent, and the host's copy brings where the file is.
+ */
+export interface ChatFile {
+  name: string;
+  size: number | null;
+  path: string | null;
+}
+
 export type ChatEvent =
   | { kind: 'settings'; model?: string | null; mode?: string; effort?: string | null }
   | { kind: 'capabilities'; models: ModelOption[]; modes: ModeOption[]; features?: RuntimeFeature[] }
@@ -131,7 +141,7 @@ export type ChatEvent =
   | { kind: 'workflow_task'; taskId: string; toolId?: string | null; name?: string; status?: AgentTaskStatus; running?: number; done?: number; phase?: string | null }
   | { kind: 'agent_tool'; parentToolId: string; toolId: string; toolKind?: ToolKind; title?: string; status: ToolStatus }
   | { kind: 'conversation_reset'; conversationId: string }
-  | { kind: 'user_message'; id: string; text: string; queued: boolean; images?: Array<{ url: string | null }>; origin?: CockpitMark; replaces?: string }
+  | { kind: 'user_message'; id: string; text: string; queued: boolean; images?: Array<{ url: string | null }>; files?: ChatFile[]; origin?: CockpitMark; replaces?: string }
   | { kind: 'text_delta'; blockId: string; delta: string }
   | { kind: 'text'; blockId: string; text: string }
   | { kind: 'thinking_delta'; blockId: string; delta: string }
@@ -156,7 +166,7 @@ export type ChatEvent =
 
 export type ChatItem =
   /** `origin`: the cockpit or another session wrote it, so it shows as a system line. Absent: the user. */
-  | { type: 'user'; id: string; text: string; queued: boolean; images: Array<{ url: string | null }>; origin?: CockpitMark }
+  | { type: 'user'; id: string; text: string; queued: boolean; images: Array<{ url: string | null }>; files?: ChatFile[]; origin?: CockpitMark }
   | { type: 'assistant'; id: string; text: string; streaming: boolean }
   | { type: 'thinking'; id: string; text: string; streaming: boolean }
   | { type: 'tool'; id: string; name: string; toolKind: ToolKind; title: string; input: Record<string, unknown>; status: ToolStatus; output: string; approval?: RequestOutcome }
@@ -203,6 +213,14 @@ function indexOfItem(items: ChatItem[], type: ChatItem['type'], id: string): num
     if (items[i].type === type && items[i].id === id) return i;
   }
   return -1;
+}
+
+/** The chat without a message the host refused, and that message's text; null when no such message shows. */
+export function withoutRefused(state: ChatState, id: string): { state: ChatState; text: string } | null {
+  const index = indexOfItem(state.items, 'user', id);
+  if (index < 0) return null;
+  const item = state.items[index] as Extract<ChatItem, { type: 'user' }>;
+  return { state: { ...state, items: [...state.items.slice(0, index), ...state.items.slice(index + 1)] }, text: item.text };
 }
 
 /** A read has its message's id, so its line has one of its own. */
@@ -354,12 +372,13 @@ function foldEvent(state: ChatState, event: ChatEvent, seq: number): ChatState {
       const shown = indexOfItem(items, 'user', event.replaces ?? event.id);
       if (shown >= 0) {
         const item = items[shown] as Extract<ChatItem, { type: 'user' }>;
-        return { ...state, failed: false, items: replaceAt(items, shown, { ...item, id: event.id, queued: event.queued, images: event.images ?? item.images }) };
+        const files = event.files ?? item.files;
+        return { ...state, failed: false, items: replaceAt(items, shown, { ...item, id: event.id, queued: event.queued, images: event.images ?? item.images, ...(files ? { files } : {}) }) };
       }
       return {
         ...state,
         failed: false,
-        items: [...items, { type: 'user', id: event.id, text: event.text, queued: event.queued, images: event.images ?? [], ...(event.origin ? { origin: event.origin } : {}) }],
+        items: [...items, { type: 'user', id: event.id, text: event.text, queued: event.queued, images: event.images ?? [], ...(event.files ? { files: event.files } : {}), ...(event.origin ? { origin: event.origin } : {}) }],
       };
     }
     case 'text_delta':

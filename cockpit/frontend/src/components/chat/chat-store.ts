@@ -2,7 +2,8 @@
 // the connection, and the events waiting for the next animation frame.
 import { useSyncExternalStore } from 'react';
 
-import { EMPTY_CHAT, reduceChat, type ChatEvent, type ChatState, type ToolServer, type ToolServerSignIn } from './chat-state';
+import type { SentFile } from './attachments';
+import { EMPTY_CHAT, reduceChat, withoutRefused, type ChatEvent, type ChatState, type ToolServer, type ToolServerSignIn } from './chat-state';
 
 export type Connection = 'connecting' | 'open' | 'closed' | 'superseded';
 
@@ -22,6 +23,8 @@ export interface ChatSnapshot {
   toolServerSignIns: Record<string, ToolServerSignIn>;
   /** What the session may not use, as the host last said; null until it did. */
   limits: SessionLimits | null;
+  /** Messages the host refused, or that never went out, taken back out of the chat in order; the box takes them once (takeRefused). */
+  refused: Array<{ id: string; text: string }>;
 }
 
 /** A session's limits: tools it may not use, MCP servers it is held to, and whether the user can lift them here. */
@@ -42,7 +45,8 @@ interface SessionStore {
   listeners: Set<() => void>;
 }
 
-const INITIAL: ChatSnapshot = { chat: EMPTY_CHAT, connection: 'connecting', switching: null, problem: null, terminalBusy: null, toolServers: null, toolServersError: null, toolServerSignIns: {}, limits: null };
+const NO_REFUSALS: Array<{ id: string; text: string }> = [];
+const INITIAL: ChatSnapshot = { chat: EMPTY_CHAT, connection: 'connecting', switching: null, problem: null, terminalBusy: null, toolServers: null, toolServersError: null, toolServerSignIns: {}, limits: null, refused: NO_REFUSALS };
 // requestAnimationFrame stops in a hidden tab; the events must still arrive.
 const HIDDEN_FLUSH_MS = 250;
 
@@ -95,12 +99,30 @@ export function resetChat(sessionId: string, epoch: number): void {
 }
 
 /** A message goes on screen when it is sent; the host's copy under the same id takes its place. */
-export function showSentMessage(sessionId: string, id: string, text: string): void {
+export function showSentMessage(sessionId: string, id: string, text: string, files: SentFile[] = []): void {
   const store = storeOf(sessionId);
   flush(store);
-  let chat = reduceChat(store.snapshot.chat, { kind: 'user_message', id, text, queued: store.snapshot.chat.activity !== 'idle' }, store.seq);
+  // Where a file is, the host's copy brings.
+  const shown = files.length > 0 ? { files: files.map(({ name, size }) => ({ name, size, path: null })) } : {};
+  let chat = reduceChat(store.snapshot.chat, { kind: 'user_message', id, text, queued: store.snapshot.chat.activity !== 'idle', ...shown }, store.seq);
   if (chat.process !== 'ready') chat = reduceChat(chat, { kind: 'process', state: 'starting' }, store.seq);
   publish(store, { chat });
+}
+
+/** The host refused a message shown as sent, or it never went out: it leaves the chat, and its text is kept for the box. */
+export function refuseSentMessage(sessionId: string, id: string): void {
+  const store = storeOf(sessionId);
+  flush(store);
+  const taken = withoutRefused(store.snapshot.chat, id);
+  if (taken) publish(store, { chat: taken.state, refused: [...store.snapshot.refused, { id, text: taken.text }] });
+}
+
+/** The session's refused messages, handed over once: whoever takes them decides, and they are gone from here. */
+export function takeRefused(sessionId: string): Array<{ id: string; text: string }> {
+  const store = storeOf(sessionId);
+  const { refused } = store.snapshot;
+  if (refused.length > 0) publish(store, { refused: NO_REFUSALS });
+  return refused;
 }
 
 export function setConnection(sessionId: string, connection: Connection): void {
