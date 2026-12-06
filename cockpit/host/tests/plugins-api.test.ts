@@ -689,6 +689,20 @@ describe('linking a WhatsApp number', () => {
     expect(linkCalls).toEqual([`unlink ${id}`])
   })
 
+  it('ends every number\'s link on WhatsApp before the channel part goes off, and none when it goes on', async () => {
+    const id = await create()
+    linkCalls.length = 0
+    const part = (enabled: boolean) => fetch(`${base}/api/plugins/parts`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'whatsapp', part: 'channel', enabled }) })
+    expect((await part(false)).status).toBe(200)
+    expect(linkCalls).toContain(`unlink ${id}`)
+    expect(linkCalls.every((call) => call.startsWith('unlink '))).toBe(true)
+    linkCalls.length = 0
+    await part(true)
+    await fetch(`${base}/api/plugins/parts`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'whatsapp', part: 'mcp', enabled: false }) })
+    await fetch(`${base}/api/plugins/parts`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'whatsapp', part: 'mcp', enabled: true }) })
+    expect(linkCalls).toEqual([])
+  })
+
   it('shows a sign-in\'s link as the bridge last told it', async () => {
     const id = await create()
     linkedAccount = id

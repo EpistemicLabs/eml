@@ -39,10 +39,8 @@ number's messages; one number per space.
 
 - Off in a space: that space's sessions lose the tools and its Inbox shows no new contacts from the number. Off in
   every space, the number stays linked and keeps nothing.
-- The number removed in Settings, or Unlink: the link ends on WhatsApp too, and the bridge deletes the device's keys
-  and the number's files.
-- The channel part switched off: the bridge deletes the device's keys and files at its restart; the phone lists the
-  device until you remove it there (Linked devices), or until WhatsApp ends it.
+- The number removed in Settings, the channel part switched off, or Unlink: the link ends on WhatsApp too, and the
+  bridge deletes the device's keys and the number's files.
 
 ## Tests
 

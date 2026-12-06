@@ -397,6 +397,10 @@ export async function handlePluginsApi(
     if (typeof body.id !== 'string' || !(await registry.get(body.id)) || !(PART_KINDS as readonly unknown[]).includes(body.part) || typeof body.enabled !== 'boolean') {
       return badRequest('id is a plugin, part one of pane, mcp, channel, enabled a boolean')
     }
+    // A linked device's channel off: its link ends on WhatsApp first, so the phone does not keep listing it.
+    if (body.part === 'channel' && !body.enabled && deps.deviceLinks && (await registry.get(body.id))?.auth?.kind === 'device-link') {
+      for (const connection of (await service.connections()).filter((c) => c.plugin === body.id)) await deps.deviceLinks.unlink(connection.accountId ?? connection.id)
+    }
     await service.setPart(body.id, body.part as 'pane' | 'mcp' | 'channel', body.enabled)
     json(res, 200, { plugins: await pluginViews(ctx, null) })
     return true
