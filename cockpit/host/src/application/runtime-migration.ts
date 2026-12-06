@@ -224,6 +224,8 @@ const sessionOf = (op: Extract<MigrationOp, { op: 'move-session' }>): SpaceSessi
 
 /** What the report says of a run with lines but no marks. */
 const UNKNOWN_RUN = 'A migration run has a journal this version cannot read. Nothing more is changed until it is taken back: stop the cockpit and run `eml-cockpit migrate-runtimes --undo`, or restore the home from its backup.'
+/** How long the undo for going back to an older version waits for a change in flight. */
+const ROLLBACK_WAIT_MS = 30_000
 
 export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigration {
   const { runs, effects } = deps
@@ -232,7 +234,8 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
   let unwritten: MigrationReport | null = null
   /** One change at a time: an answer, an undo, an apply. */
   let busy = false
-  const alone = async <T>(change: () => Promise<T>): Promise<T> => {
+  const alone = async <T>(change: () => Promise<T>, waitMs = 0): Promise<T> => {
+    for (const until = Date.now() + waitMs; busy && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 50))
     if (busy) throw new MigrationError('BUSY', 'The migration is busy with another change; try again in a moment.')
     busy = true
     try { return await change() } finally { busy = false }
@@ -469,6 +472,8 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       let failed = 0
       for (const note of notes) {
         if (done.has(`${note.space}\n${note.title}`)) continue
+        // No lock across the brain's writes: before each, the run must still be in force and nothing else changing.
+        if (busy || stageOf(runs.list().find((r) => r.dir === run.dir) ?? run) !== 'applied') return
         try {
           await write(note)
           runs.append(run, { note: { space: note.space, title: note.title }, at: at() })
@@ -617,6 +622,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       return report()
     }),
 
+    // The undo for going back to an older version waits a while for a change in flight rather than failing busy.
     undo: (options = {}) => alone(async () => {
       if (chain().length === 0) throw new MigrationError('NOTHING_TO_UNDO', 'There is no applied migration to undo.')
       if (deps.running()) throw new MigrationError('SESSIONS_RUNNING', 'Sessions are running. Stop them first: the undo renames their folders.')
@@ -625,10 +631,9 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       const kept = await undoChain(options.forRollback ? 'rollback' : 'user')
       unwritten = null
       return { ...report(), problems: kept.length > 0 ? [`Chats started since the migration are kept: ${kept.join(', ')}.`] : [] }
-    }),
+    }, options.forRollback ? ROLLBACK_WAIT_MS : 0),
 
-    // In line with every other change: never beside an undo that takes back the runs it reads.
-    importMemory: () => alone(() => importMemory()),
+    importMemory: () => importMemory(),
 
     rollbackState() {
       const summary = runs.readSummary()

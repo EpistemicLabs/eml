@@ -512,18 +512,6 @@ describe('the Claude memory files', () => {
     expect(w.memoryFiles.size).toBe(2)
   })
 
-  it('never runs beside an undo that takes back the runs it reads', async () => {
-    const w = world({ agents: [agent('ada')], spaces: [space('m', 'ada', { main: true })], sessions: [] })
-    w.memoryFiles.add(`${H}/agents/ada/claude-config/projects/-work-eml/memory/MEMORY.md`)
-    const service = w.service()
-    await service.atStart()
-    const undoing = service.undo()
-    await expect(service.importMemory()).rejects.toMatchObject({ code: 'BUSY' })
-    await undoing
-    await service.importMemory()
-    expect(w.notes.size).toBe(0)
-  })
-
   it('a dry run counts them where they are before the migration, and writes none', async () => {
     const w = world({ agents: [agent('ada')], spaces: [space('m', 'ada', { main: true })], sessions: [] })
     w.memoryFiles.add(`${H}/claude-config/projects/-work-eml/memory/MEMORY.md`)
@@ -683,6 +671,34 @@ describe('an interrupted or failed run', () => {
     const failing = answer.journal.find((line) => 'mark' in line && line.mark === 'failing') as { op: number }
     expect(answer.journal.some((line) => 'undo' in line && line.undo === failing.op)).toBe(true)
     expect(answer.journal.filter((line) => 'mark' in line).at(-1)).toMatchObject({ mark: 'failed' })
+  })
+
+  it('the memory import holds no lock across its writes: an undo goes on, and the import stops', async () => {
+    const w = world({ agents: [agent('ada')], spaces: [space('m', 'ada', { main: true })], sessions: [] })
+    w.memoryFiles.add(`${H}/agents/ada/claude-config/projects/-work-eml/memory/a.md`)
+    w.memoryFiles.add(`${H}/agents/ada/claude-config/projects/-work-eml/memory/b.md`)
+    const service = w.service()
+    await service.atStart()
+    const open = w.holdNotes()
+    const importing = service.importMemory()
+    while (w.written.length === 0) await new Promise((resolve) => setTimeout(resolve, 1))
+    expect((await service.undo()).state).toBe('undone')
+    open()
+    await importing
+    expect(w.written).toEqual(['Claude memory: -work-eml/a.md'])
+  })
+
+  it('an undo for going back waits for a change in flight instead of failing busy', async () => {
+    const w = heldHome()
+    const service = w.service()
+    await service.atStart()
+    const open = w.holdProvision()
+    const answering = service.decide('w', 'split')
+    const undoing = service.undo({ forRollback: true })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    open()
+    await answering
+    expect((await undoing).state).toBe('undone')
   })
 
   it('keeps a summary of the state for the way back and the installer', async () => {
