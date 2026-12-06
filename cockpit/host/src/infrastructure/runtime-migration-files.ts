@@ -239,9 +239,21 @@ export function diskMigrationRuns(options: DiskRunsOptions): MigrationRuns {
     write,
     append(run, line) {
       run.journal.push(line)
-      const fd = fs.openSync(path.join(run.dir, 'journal.jsonl'), 'a', 0o600)
+      const file = path.join(run.dir, 'journal.jsonl')
+      // A line a crash cut off has no newline: this one starts on a line of its own.
+      let torn = false
       try {
-        fs.writeSync(fd, JSON.stringify(line) + '\n')
+        const size = fs.statSync(file).size
+        if (size > 0) {
+          const last = Buffer.alloc(1)
+          const rd = fs.openSync(file, 'r')
+          try { fs.readSync(rd, last, 0, 1, size - 1) } finally { fs.closeSync(rd) }
+          torn = last.toString() !== '\n'
+        }
+      } catch { /* no journal yet */ }
+      const fd = fs.openSync(file, 'a', 0o600)
+      try {
+        fs.writeSync(fd, (torn ? '\n' : '') + JSON.stringify(line) + '\n')
         fs.fsyncSync(fd)
       } finally {
         fs.closeSync(fd)

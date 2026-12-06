@@ -98,6 +98,9 @@ describe('the migration on disk', () => {
     fs.appendFileSync(path.join(run.dir, 'journal.jsonl'), '{"step":1,')
     const latest = runs.latest()
     expect(latest?.journal).toEqual([{ step: 0, at: 'now' }])
+    // the next line starts on a line of its own
+    runs.append(latest!, { step: 1, at: 'again' })
+    expect(runs.latest()?.journal).toEqual([{ step: 0, at: 'now' }, { step: 1, at: 'again' }])
     const snapshot = runs.snapshot(run)
     expect(snapshot.sessionLogin('s1')).toBe('work')
     expect(snapshot.sessionLogin('s2')).toBeNull()
