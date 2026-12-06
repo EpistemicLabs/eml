@@ -96,6 +96,16 @@ export function fileRequestAllowed(req: http.IncomingMessage): boolean {
   return site === 'same-origin' || site === 'none'
 }
 
+/**
+ * A download under the file's own name (RFC 6266): an ASCII stand-in for old clients, the exact name in `filename*`
+ * (RFC 5987). A header may only hold Latin-1, and a name in another script would make it throw.
+ */
+export function attachmentDisposition(name: string): string {
+  const ascii = name.replace(/[^\x20-\x7e]|["\\]/g, '_')
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`
+}
+
 function serveFile(req: http.IncomingMessage, res: http.ServerResponse, json: Json, raw: string | null): void {
   if (!fileRequestAllowed(req)) {
     json(res, 403, { error: { code: 'FORBIDDEN', message: 'Files open only inside the cockpit' } })
@@ -128,7 +138,7 @@ function serveFile(req: http.IncomingMessage, res: http.ServerResponse, json: Js
     'Last-Modified': stat.mtime.toUTCString(),
     // A PDF opens in the browser's own viewer, which a sandboxed document is not allowed to load.
     ...(ext === 'pdf' ? {} : { 'Content-Security-Policy': "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'" }),
-    ...(known ? {} : { 'Content-Disposition': `attachment; filename="${path.basename(raw).replace(/["\\\r\n]/g, '_')}"` }),
+    ...(known ? {} : { 'Content-Disposition': attachmentDisposition(path.basename(raw)) }),
   }
   const since = req.headers['if-modified-since']
   if (since && !Number.isNaN(Date.parse(since)) && Math.floor(stat.mtimeMs / 1000) <= Math.floor(Date.parse(since) / 1000)) {
