@@ -4,7 +4,7 @@ import * as path from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { JOB_TOKENS_DIR } from './paths.js'
 import { CHANNELS, routeOf, type WakeOutcome } from './domain/job-contract.js'
-import type { AnswerWake, AnswerWakeOutcome } from './application/wake-for-answer.js'
+import { ANSWER_CHANNELS, type AnswerWake, type AnswerWakeOutcome } from './application/wake-for-answer.js'
 import type { Job, ReplyChannel } from './domain/job.js'
 import type { JobStore } from './job-store.js'
 
@@ -151,12 +151,14 @@ export async function handleJobContract(
     const body = await readJson(req)
     const text = typeof body.text === 'string' ? body.text.trim() : ''
     const key = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : ''
-    const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
-    if (!text || text.length > MAX_TEXT || !key || key.length > 200 || !sessionId || sessionId.length > 200) {
-      json(res, 400, { error: { code: 'INVALID_WAKE', message: `text (at most ${MAX_TEXT} characters), idempotencyKey and sessionId are required` } })
+    // No session when nobody's session wrote for the task: a person added the chat to it.
+    const sessionId = body.sessionId === undefined ? null : typeof body.sessionId === 'string' ? body.sessionId : ''
+    const channel = body.channel === undefined ? 'slack' : ANSWER_CHANNELS.find((known) => known === body.channel)
+    if (!text || text.length > MAX_TEXT || !key || key.length > 200 || sessionId === '' || (sessionId?.length ?? 0) > 200 || !channel) {
+      json(res, 400, { error: { code: 'INVALID_WAKE', message: `text (at most ${MAX_TEXT} characters) and idempotencyKey are required; sessionId, when given, is not empty; channel is slack or whatsapp` } })
       return true
     }
-    json(res, 200, { outcome: await deps.wakeForAnswer({ space, taskId: answered[1], sessionId, text, key }) })
+    json(res, 200, { outcome: await deps.wakeForAnswer({ space, taskId: answered[1], sessionId, channel, text, key }) })
     return true
   }
   if (url.pathname === '/v1/tasks/closed' && method === 'POST' && deps.closedTasks) {

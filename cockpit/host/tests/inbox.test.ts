@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { inboxItems, itemKey, stallText, type InboxTask } from '../src/domain/inbox.js'
+import { inboxItems, itemKey, stallText, type InboxTask, contactItems } from '../src/domain/inbox.js'
 
 const NOW = Date.parse('2026-11-19T10:00:00Z')
 type W = Omit<InboxTask['waits'][number], 'id'>
@@ -128,5 +128,33 @@ describe('a stalled step put off', () => {
     expect(at(key, '2026-11-20T01:00:00Z')).toMatchObject({ live: [], snoozed: [{ kind: 'stalled', taskId: 's', until: '2026-11-20T01:00:00Z' }] })
     expect(at(key, '2026-11-18T01:00:00Z').live).toHaveLength(1)
     expect(at('stall:s@2026-11-16T08:00:00Z', '2026-11-20T01:00:00Z').live).toHaveLength(1)
+  })
+})
+
+describe('contactItems', () => {
+  const entry = { accountId: 'whatsapp-1', chatId: '491701234567@s.whatsapp.net', address: '+491701234567', name: 'Kim', count: 3, lastAt: '2026-12-06T10:00:00.000Z', lastTs: '1796558664.A3', spaces: ['atlas', 'borealis', 'gone'], earlierTaskId: null }
+
+  it('makes one item per entry and space the board has, keyed by the chat and its last message', () => {
+    const items = contactItems([entry], ['atlas', 'borealis'])
+    expect(items).toHaveLength(2)
+    expect(items[0]).toEqual({
+      key: 'contact:whatsapp-1:491701234567@s.whatsapp.net@2026-12-06T10:00:00.000Z', kind: 'contact', space: 'atlas', title: '+491701234567',
+      text: '3 new messages on WhatsApp', since: '2026-12-06T10:00:00.000Z', contact: { ref: 'whatsapp-1:491701234567@s.whatsapp.net', count: 3 },
+    })
+    expect(items[1]?.space).toBe('borealis')
+  })
+
+  it('gets a new key with a new message, and names the earlier task', () => {
+    const [later] = contactItems([{ ...entry, count: 1, lastAt: '2026-12-06T11:00:00.000Z', earlierTaskId: 'task-1' }], ['atlas'])
+    expect(later?.key).toBe('contact:whatsapp-1:491701234567@s.whatsapp.net@2026-12-06T11:00:00.000Z')
+    expect(later?.text).toBe('1 new message on WhatsApp')
+    expect(later?.contact).toEqual({ ref: 'whatsapp-1:491701234567@s.whatsapp.net', count: 1, earlierTaskId: 'task-1' })
+  })
+
+  it('carries neither the name the sender gave nor any text of theirs, and no task', () => {
+    const [item] = contactItems([entry], ['atlas'])
+    expect(JSON.stringify(item)).not.toContain('Kim')
+    expect(item?.taskId).toBeUndefined()
+    expect(contactItems([{ ...entry, address: null }], ['atlas'])[0]?.title).toBe('A number WhatsApp does not show')
   })
 })

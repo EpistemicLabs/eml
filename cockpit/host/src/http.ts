@@ -10,6 +10,7 @@ import { handleJobsApi, type JobsApiDeps } from './jobs-api.js'
 import { handleTasksApi, type TasksApiDeps } from './tasks-api.js'
 import { handlePushApi, type PushApiDeps } from './push-api.js'
 import { handleBridgeApi, type BridgeApiDeps } from './channel-bridge-api.js'
+import { handleContactsApi, type ContactsApiDeps } from './contacts-api.js'
 import { handleJobContract, type JobContractDeps } from './job-contract-api.js'
 import type { StartWorker } from './application/start-worker.js'
 import { renameRefusal, type SessionTask } from './application/session-task.js'
@@ -182,6 +183,8 @@ export interface HostDeps {
   jobContract?: JobContractDeps
   /** The channel bridge's draft routes for the page; absent, /api/bridge is not served. */
   channelBridge?: BridgeApiDeps
+  /** The Inbox's new contacts for the page (contacts-api.ts); absent, /api/v1/contacts is not served. */
+  contacts?: ContactsApiDeps
   /** The agent's reply texts in a session's transcript, for the files ⌘K finds (files-api.ts); absent, none are found. */
   replyTexts?: (sessionId: string) => Promise<string[] | null>
 }
@@ -850,6 +853,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
   if (await handleAgentsApi(req, res, { agents: deps.agents, spaces: deps.spaces }, url.pathname, method, json, readJson)) return true
   // Whether new sessions keep their temp files in a folder of their own, and where (agent-temp-api.ts).
   if (await handleAgentTempApi(req, res, deps.agentTemp, url.pathname, method, json, readJson)) return true
+  if (deps.contacts && await handleContactsApi(req, res, deps.contacts, url, method, json, readJson)) return true
   if (deps.jobs && await handleJobsApi(req, res, deps.jobs, url.pathname, method, json, readJson)) return true
   if (deps.tasks && await handleTasksApi(req, res, deps.tasks, url.pathname, method, json, readJson)) return true
   if (deps.push && await handlePushApi(req, res, deps.push, url, method, json, readJson)) return true
@@ -1678,12 +1682,12 @@ export function isTokenEndpoint(url: string): boolean {
 }
 
 /**
- * The one read that needs the cockpit page like a write does: GET /api/account/referral lists the emails of the
- * people who joined through the user's link, which no session and no other page may read. Every other read is
- * open (createHostServer).
+ * The reads that need the cockpit page like a write does: GET /api/account/referral lists the emails of the people
+ * who joined through the user's link, and /api/v1/contacts shows a stranger's messages and number; no session and no
+ * other page may read them. Every other read is open (createHostServer).
  */
 export function isOriginRead(url: string): boolean {
-  return /^\/api\/account\/referral(\?|$)/.test(url)
+  return /^\/api\/account\/referral(\?|$)/.test(url) || /^\/api\/v1\/contacts\//.test(url)
 }
 
 /**

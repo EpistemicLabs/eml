@@ -45,7 +45,7 @@ function brainOf(rows: Row[], agents = ['atlas'], projects = [{ id: 'acme', name
   }
 }
 
-function setup(opts: { viewer?: string; main: Row[]; other?: Row[]; unlisted?: Row[]; oldBrain?: boolean; working?: string[]; jobs?: Record<string, string>; openJobs?: string[]; pending?: TaskBoardDeps['pendingCommands']; released?: Record<string, string>; head?: TaskBoardDeps['head']; log?: string[]; busy?: string[]; held?: string[]; ledger?: Record<string, string[]>; runs?: Array<Record<string, unknown>>; schedules?: Record<string, Record<string, unknown>>; started?: Record<string, number>; own?: Record<string, { sessionId: string; continues: true }>; heldFor?: string[]; commands?: Record<string, Array<Array<{ description: string; since: string }>>>; scheduleFacts?: Record<string, { cursor?: string | null; firedWake?: string | null; waitingRunDueAt?: string | null; needsOk?: boolean }>; replaced?: string[][]; inLine?: Record<string, { position: number; reason: 'cap' | 'memory' | null; running: number; cap: number }>; unrouted?: ReturnType<TaskBoardDeps['unrouted']>; askedAt?: TaskBoardDeps['askedAt']; agents?: string[]; agent?: string } ) {
+function setup(opts: { viewer?: string; main: Row[]; other?: Row[]; unlisted?: Row[]; oldBrain?: boolean; working?: string[]; jobs?: Record<string, string>; openJobs?: string[]; pending?: TaskBoardDeps['pendingCommands']; released?: Record<string, string>; head?: TaskBoardDeps['head']; log?: string[]; busy?: string[]; held?: string[]; ledger?: Record<string, string[]>; runs?: Array<Record<string, unknown>>; schedules?: Record<string, Record<string, unknown>>; started?: Record<string, number>; own?: Record<string, { sessionId: string; continues: true }>; heldFor?: string[]; commands?: Record<string, Array<Array<{ description: string; since: string }>>>; scheduleFacts?: Record<string, { cursor?: string | null; firedWake?: string | null; waitingRunDueAt?: string | null; needsOk?: boolean }>; replaced?: string[][]; inLine?: Record<string, { position: number; reason: 'cap' | 'memory' | null; running: number; cap: number }>; unrouted?: ReturnType<TaskBoardDeps['unrouted']>; askedAt?: TaskBoardDeps['askedAt']; agents?: string[]; agent?: string; contacts?: TaskBoardDeps['contacts'] } ) {
   // `agents`: the main space's agents in brain order; `agent`: the one this home binds there.
   const main = { id: 'main', name: 'Main', shared: false, main: true, agent: opts.agent ?? 'atlas' }
   const ebisu = { id: 'ebisu', name: 'Ebisu', shared: true, agent: null }
@@ -88,6 +88,7 @@ function setup(opts: { viewer?: string; main: Row[]; other?: Row[]; unlisted?: R
     ...(opts.scheduleFacts ? { scheduleFacts: (taskId: string) => opts.scheduleFacts![taskId] ?? {} } : {}),
     ...(opts.inLine ? { places: () => new Map(Object.entries(opts.inLine!)) } : {}),
     ...(opts.replaced ? { replaced: (taskIds: string[]) => { opts.replaced!.push(taskIds) } } : {}),
+    ...(opts.contacts ? { contacts: opts.contacts } : {}),
   }
   const board = createTaskBoard({ unrouted: () => opts.unrouted ?? [], askedAt: opts.askedAt ?? (() => null), ...deps })
   return { board, brains, clock }
@@ -433,6 +434,21 @@ describe('the task board', () => {
     expect(model.inbox.map((i) => [i.kind, i.taskId])).toEqual([['question', 'asked'], ['review', 'review']])
     expect(model.spaces).toEqual([{ id: 'main', name: 'Main', agents: ['atlas'], agent: 'atlas' }, { id: 'ebisu', name: 'Ebisu', agents: [], agent: null }])
     expect(model.projects).toContainEqual({ spaceId: 'main', id: 'acme', name: 'Acme', goal: 'keep the customer' })
+  })
+
+  it('lists new contacts in the Inbox of the spaces it shows, newest first, and counts them', async () => {
+    const asked: string[][] = []
+    const { board } = setup({
+      main: [mine('asked', { delegate: 'atlas', waiting_on: { who: 'lara', kind: 'question', why: 'Count it?', since: '2026-11-19T09:30:00Z' } })],
+      contacts: (spaces) => {
+        asked.push(spaces)
+        return [{ key: 'contact:wa:491@s.whatsapp.net@2026-11-19T09:45:00Z', kind: 'contact', space: 'main', title: '+491', text: '1 new message on WhatsApp', since: '2026-11-19T09:45:00Z', contact: { ref: 'wa:491@s.whatsapp.net', count: 1 } }]
+      },
+    })
+    const model = await board.refresh()
+    expect(asked).toEqual([['main', 'ebisu']])
+    expect(model.inbox.map((i) => i.kind)).toEqual(['contact', 'question'])
+    expect(model.counts.inbox).toBe(2)
   })
 
   it('names the agent this home binds in a shared space beside all of the space\'s agents in brain order', async () => {

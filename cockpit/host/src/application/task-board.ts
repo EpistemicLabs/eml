@@ -254,6 +254,8 @@ export interface TaskBoardDeps {
   scheduleFacts?(taskId: string): ScheduleFacts
   /** Where the tasks that wait stand in the waiting line (application/line-view.ts), read once per build. */
   places?(): ReadonlyMap<string, LinePlace>
+  /** The Inbox items of new contacts in these spaces (application/contact-inbox.ts): chats no task holds. */
+  contacts?(spaces: string[]): InboxItem[]
   now(): number
   log(line: string): void
   /**
@@ -905,6 +907,8 @@ export function createTaskBoard(deps: TaskBoardDeps) {
     for (const id of [...slices.keys()]) if (!board.spaces.some((sp) => sp.id === id)) slices.delete(id)
 
     const inbox = inboxItems(inboxTasks, deps.viewer, deps.snoozes(), now, stallTasks)
+    const contacts = deps.contacts?.(board.spaces.map((space) => space.id)) ?? []
+    if (contacts.length > 0) inbox.live = [...inbox.live, ...contacts].sort((a, b) => b.since.localeCompare(a.since))
     board.inbox = inbox.live
     board.snoozed = inbox.snoozed
     board.counts = { needsYou: board.tasks.filter((t) => t.turn === 'needs_you' && !t.place).length, inbox: inbox.live.length }

@@ -21,12 +21,16 @@ import type { TreeStep } from './step-tree.js'
  * task has repeating times: then Looks good approves one run, without them it closes the task and
  * ends the wake-up.
  *
+ * A contact (contactItems): messages on a chat channel (WhatsApp) from a number no open task holds, one item per chat
+ * and space where its account is on. It has no task: the person creates one from it, adds it to one or ignores it. It
+ * shows the number and how many messages there are, never the name the sender gave or their text.
+ *
  * Waiting on its steps: a review asked of a task with open
  * steps is held back, no item, until the last step closes. A step that stalled (domain/step-cover.ts stallOf) is an
  * item of its own on the owner of its main task, derived like the others: it clears itself when the step moves.
  */
 
-export type InboxKind = 'question' | 'review' | 'stopped' | 'do' | 'stalled'
+export type InboxKind = 'question' | 'review' | 'stopped' | 'do' | 'stalled' | 'contact'
 
 /** The task's wake-up as an item shows it: when, and who it is for. */
 export interface CheckBack {
@@ -89,6 +93,44 @@ export interface InboxItem {
   news?: { taskId: string; name: string; text: string; at: string }
   /** A stalled step: the main task it is a step of (taskId is the step). */
   parentId?: string
+  /** A contact: the chat it is (`<accountId>:<chatId>`), how many messages wait, and the task that held it before. */
+  contact?: { ref: string; count: number; earlierTaskId?: string }
+}
+
+/** A chat no open task holds, as the channel bridge lists it (GET /v1/chats/unlinked). */
+export interface ContactEntry {
+  accountId: string
+  chatId: string
+  /** The number (E.164); null when the channel did not show it. */
+  address: string | null
+  count: number
+  lastAt: string
+  /** The newest message's id: Ignore takes it and those before. */
+  lastTs: string
+  spaces: string[]
+  earlierTaskId: string | null
+}
+
+/** How the page and the host name a chat: its account and its id. */
+export const contactRef = (entry: Pick<ContactEntry, 'accountId' | 'chatId'>): string => `${entry.accountId}:${entry.chatId}`
+
+/** The account and chat a ref names; null for one that names none. */
+export function parseContactRef(ref: string): { accountId: string; chatId: string } | null {
+  const at = ref.indexOf(':')
+  return at > 0 && at < ref.length - 1 ? { accountId: ref.slice(0, at), chatId: ref.slice(at + 1) } : null
+}
+
+/** One item per chat and space of the board where its account is on; a new message gives it a new key. */
+export function contactItems(entries: readonly ContactEntry[], spaces: readonly string[]): InboxItem[] {
+  return entries.flatMap((entry) => entry.spaces.filter((space) => spaces.includes(space)).map((space) => ({
+    key: `contact:${contactRef(entry)}@${entry.lastAt}`,
+    kind: 'contact' as const,
+    space,
+    title: entry.address ?? 'A number WhatsApp does not show',
+    text: `${entry.count} new ${entry.count === 1 ? 'message' : 'messages'} on WhatsApp`,
+    since: entry.lastAt,
+    contact: { ref: contactRef(entry), count: entry.count, ...(entry.earlierTaskId ? { earlierTaskId: entry.earlierTaskId } : {}) },
+  })))
 }
 
 export function itemKey(item: { taskId: string; since?: string }): string {

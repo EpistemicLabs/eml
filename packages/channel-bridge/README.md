@@ -157,7 +157,7 @@ against the same examples in `tests/fixtures/job-contract.v1.json`. Every reques
 | --- | --- |
 | `GET /v1/jobs?space=<space>&channel=mail` | the space's open jobs with a mail trigger: `[{ jobId, space, matches, reply }]` |
 | `POST /v1/jobs/<jobId>/wake` `{ text, idempotencyKey }` | `{ outcome: 'delivered' \| 'retry' \| 'refused' }` |
-| `POST /v1/tasks/<taskId>/wake` `{ text, idempotencyKey, sessionId }` | `{ outcome: 'delivered' \| 'retry' \| 'closed' \| 'refused' }` |
+| `POST /v1/tasks/<taskId>/wake` `{ text, idempotencyKey, sessionId?, channel? }` | `{ outcome: 'delivered' \| 'retry' \| 'closed' \| 'refused' }`; `sessionId` is left out when no session wrote for the task (a person added a chat to it), `channel` is `slack` (the default) or `whatsapp` |
 | `POST /v1/tasks/closed` `{ taskIds }` (at most 500) | `{ closed }`: those that are closed or do not exist |
 
 The bridge reads routes tolerantly: a match kind or reply mode it does not know is left out or

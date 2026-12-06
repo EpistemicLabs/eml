@@ -38,5 +38,19 @@
       "retry": { "outcome": "retry" },
       "refused": { "outcome": "refused" }
     }
+  },
+  "taskWake": {
+    "request": {
+      "method": "POST",
+      "path": "/v1/tasks/cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee/wake",
+      "headers": { "Authorization": "Bearer <space token>" },
+      "body": { "text": "1 new message in a WhatsApp chat of this task", "idempotencyKey": "answers:msg-1", "channel": "whatsapp" }
+    },
+    "responses": {
+      "delivered": { "outcome": "delivered" },
+      "retry": { "outcome": "retry" },
+      "closed": { "outcome": "closed" },
+      "refused": { "outcome": "refused" }
+    }
   }
 }

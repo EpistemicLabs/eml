@@ -16,6 +16,6 @@ describe('who wrote a session\'s first prompt', () => {
   })
 
   it('a stored kind this version does not know is still not the user\'s', () => {
-    expect([cockpitKindOf('slack'), cockpitKindOf('user'), cockpitKindOf(7)]).toEqual(['slack', 'notice', 'notice'])
+    expect([cockpitKindOf('slack'), cockpitKindOf('whatsapp'), cockpitKindOf('user'), cockpitKindOf(7)]).toEqual(['slack', 'whatsapp', 'notice', 'notice'])
   })
 })

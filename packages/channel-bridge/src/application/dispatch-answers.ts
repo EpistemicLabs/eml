@@ -27,11 +27,13 @@ export async function dispatchAnswers(deps: DispatchAnswersDeps, input: { collec
   for (const pending of await deps.threads.pending()) {
     if (Date.parse(wakeDueAt({ ...pending, draftAt: null }, input.collectMs)) > Date.parse(now)) continue
     const chats = chatAnswers(deps.threadAccounts, pending)
+    const counts = countsOf(pending, chats)
     const outcome = await deps.tasks.wakeTask({
       taskId: pending.taskId,
       space: pending.space,
       sessionId: pending.sessionId,
-      text: describeAnswers(countsOf(pending, chats)),
+      channel: counts.slack === 0 ? 'whatsapp' : 'slack',
+      text: describeAnswers(counts),
       idempotencyKey: `answers:${pending.ids[pending.ids.length - 1]}`,
     })
     if (outcome === 'delivered') {

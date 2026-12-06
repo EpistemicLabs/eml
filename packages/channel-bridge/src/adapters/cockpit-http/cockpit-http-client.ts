@@ -84,7 +84,9 @@ export class CockpitHttpClient implements JobDirectory, Cockpit, TaskWaker {
    * 404 while an older one still runs. A task it does not know it refuses in its answer.
    */
   async wakeTask(request: TaskWakeRequest): Promise<TaskWakeOutcome> {
-    const answer = await this.post(request.space, `/v1/tasks/${encodeURIComponent(request.taskId)}/wake`, { text: request.text, idempotencyKey: request.idempotencyKey, sessionId: request.sessionId })
+    const answer = await this.post(request.space, `/v1/tasks/${encodeURIComponent(request.taskId)}/wake`, {
+      text: request.text, idempotencyKey: request.idempotencyKey, ...(request.sessionId ? { sessionId: request.sessionId } : {}), channel: request.channel,
+    })
     if (typeof answer === 'string') return 'retry'
     const parsed = taskWakeAnswerSchema.safeParse(answer.body)
     return parsed.success ? parsed.data.outcome : 'retry'

@@ -9,8 +9,10 @@ export type TaskWakeOutcome = 'delivered' | 'retry' | 'closed' | 'refused'
 export interface TaskWakeRequest {
   taskId: string
   space: string
-  /** The session to wake first. */
+  /** The session to wake first; '' when no session wrote for the task (a person added the chat to it). */
   sessionId: string
+  /** Where the answers came from: the cockpit words its system line by it. */
+  channel: 'slack' | 'whatsapp'
   text: string
   /** The same key twice is the same wake. */
   idempotencyKey: string

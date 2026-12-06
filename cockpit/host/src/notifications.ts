@@ -6,7 +6,8 @@
  * the sessions' own state (Needs you, Check this), so there is no feed here.
  */
 
-export type NotificationKind = 'review' | 'question' | 'failed' | 'done' | 'missed' | 'paused'
+/** contact: messages from a number no task holds (a WhatsApp chat). */
+export type NotificationKind = 'review' | 'question' | 'failed' | 'done' | 'missed' | 'paused' | 'contact'
 
 export interface NotificationInput {
   kind: NotificationKind
@@ -21,6 +22,8 @@ export interface NotificationInput {
   spaceId: string | null
   /** The project's name, when the producer knows it. */
   project?: string
+  /** What the notice is about when it is no session or job (a contact): a newer notice about it replaces this one. */
+  tag?: string
 }
 
 export interface Notifier {

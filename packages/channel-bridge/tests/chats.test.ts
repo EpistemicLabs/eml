@@ -149,7 +149,7 @@ describe('a chat linked to a task', () => {
     at('2026-11-30T10:02:00.000Z')
     await dispatchAnswers(deps(), COLLECT)
     expect(wakes).toHaveLength(1)
-    expect(wakes[0]).toMatchObject({ taskId: 'task-1', space: 'atlas', sessionId: 'session-task-1' })
+    expect(wakes[0]).toMatchObject({ taskId: 'task-1', space: 'atlas', sessionId: 'session-task-1', channel: 'whatsapp' })
     expect(wakes[0]?.text).toContain('whatsapp_read_chat')
     expect(wakes[0]?.text).not.toContain('SECRET')
     expect(wakes[0]?.text).not.toContain('Kim')
@@ -167,12 +167,13 @@ describe('a chat linked to a task', () => {
   it('when linked from the Inbox, takes the waiting messages and wakes the task', async () => {
     await receiveAnswer(deps(), wa, fromContact('1764480001.A1'))
     await receiveAnswer(deps(), wa, fromContact('1764480002.A2'))
-    await link('task-1', 'wake')
+    await linkChat(deps(), { space: 'atlas', taskId: 'task-1', sessionId: '', channel: 'whatsapp', chat: CHAT, adopt: 'wake' })
     expect(await threads.unlinkedChats(['wa-1'])).toEqual([])
     at('2026-11-30T10:02:00.000Z')
     await dispatchAnswers(deps(), COLLECT)
     expect(wakes).toHaveLength(1)
     expect(wakes[0]?.text).toContain('2 new messages in a WhatsApp chat')
+    expect(wakes[0]).toMatchObject({ sessionId: '', channel: 'whatsapp' })
   })
 
   it('when linked by its own session, takes the waiting messages without a wake', async () => {
