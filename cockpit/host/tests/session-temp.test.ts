@@ -81,17 +81,22 @@ describe('a session\'s own temp folder (domain)', () => {
 })
 
 describe('a session\'s own temp folder (application)', () => {
-  const harness = (entries: Record<string, { ownTemp?: true }>, opts: { enabled?: boolean } = {}) => {
+  const harness = (entries: Record<string, { ownTemp?: true }>, opts: { enabled?: boolean; restoreFails?: boolean } = {}) => {
     const made: Array<{ dir: string; mode: number }> = []
     const logged: string[] = []
+    const steps: string[] = []
     const deps: SessionTempDeps = {
       entry: (sessionId) => entries[sessionId],
       enabled: () => opts.enabled ?? true,
       root: ROOT,
-      makeFolder: (dir, mode) => { made.push({ dir, mode }) },
+      makeFolder: (dir, mode) => { made.push({ dir, mode }); steps.push(`make ${dir}`) },
+      restore: (sessionId, folder) => {
+        steps.push(`restore ${sessionId} ${folder}`)
+        if (opts.restoreFails) throw new Error('EXDEV')
+      },
       log: (line) => { logged.push(line) },
     }
-    return { temp: createSessionTemp(deps), made, logged }
+    return { temp: createSessionTemp(deps), made, logged, steps }
   }
 
   it('leaves a session that started without its own folder on the system temp, and touches no folder', () => {
@@ -105,6 +110,20 @@ describe('a session\'s own temp folder (application)', () => {
     const dir = join(ROOT, folderName(UUID)!)
     expect(temp.envFor(UUID)).toEqual(sessionTempEnv(dir))
     expect(made).toEqual([{ dir, mode: 0o700 }])
+  })
+
+  it('first puts back the folder from the trash, when the cleanup moved it there, then makes sure it is there', () => {
+    const { temp, steps } = harness({ [UUID]: { ownTemp: true } })
+    const name = folderName(UUID)!
+    temp.envFor(UUID)
+    expect(steps).toEqual([`restore ${UUID} ${name}`, `make ${join(ROOT, name)}`])
+  })
+
+  it('starts with a new folder when the one in the trash cannot be put back, and says so in the log', () => {
+    const { temp, steps, logged } = harness({ [UUID]: { ownTemp: true } }, { restoreFails: true })
+    expect(temp.envFor(UUID)).toEqual(sessionTempEnv(join(ROOT, folderName(UUID)!)))
+    expect(steps.at(-1)).toBe(`make ${join(ROOT, folderName(UUID)!)}`)
+    expect(logged).toEqual([`temp: folder of ${UUID} not restored from the trash (EXDEV); it starts with a new one`])
   })
 
   it('decides a session the ledger has not recorded yet (its first start) by the switch', () => {
@@ -128,6 +147,7 @@ describe('a session\'s own temp folder (application)', () => {
     const temp = createSessionTemp({
       entry: () => ({ ownTemp: true }), enabled: () => true, root: ROOT,
       makeFolder: () => { if (fail) throw new Error('EACCES: permission denied') },
+      restore: () => {},
       log: (line) => { logged.push(line) },
     })
     expect(temp.envFor('s1')).toEqual({})

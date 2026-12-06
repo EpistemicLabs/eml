@@ -5,7 +5,7 @@ import { timeLogLines } from './log-times.js'
 import { randomBytes, randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { CLAUDE_TURN_HOOK_CONFIG, COCKPIT_HOME, DIAGNOSE_CLI_JS, SCHEDULE_CLI_JS, SESSION_DIRECTORY_CLI_JS, SESSION_MESSAGE_CLI_JS, MESSAGE_TOKEN_FILE, SESSION_TITLE_CLI_JS, SPAWN_INBOX_DIR, TASKS_DIR } from './paths.js'
+import { AGENT_TEMP_LOG_FILE, CLAUDE_TURN_HOOK_CONFIG, COCKPIT_HOME, DIAGNOSE_CLI_JS, SCHEDULE_CLI_JS, SESSION_DIRECTORY_CLI_JS, SESSION_MESSAGE_CLI_JS, MESSAGE_TOKEN_FILE, SESSION_TITLE_CLI_JS, SPAWN_INBOX_DIR, TASKS_DIR } from './paths.js'
 import { watchSpawnInbox } from './spawn-inbox.js'
 import { fillHumanName, loadBrain } from './provision.js'
 import { readCockpitConfig, writeCockpitConfig } from './config.js'
@@ -99,6 +99,9 @@ import { refreshServiceUnit, runServiceCommand } from './service.js'
 import { SERVICE_ENV } from './domain/autostart.js'
 import { idleMs, readLimits, sessionLimits } from './session-limits.js'
 import { readAgentTempSettings, writeAgentTempSettings } from './infrastructure/agent-temp-settings.js'
+import { TempFolderStore } from './infrastructure/temp-folder-store.js'
+import { appendTempLog } from './infrastructure/temp-log.js'
+import type { TempLogEntry } from './domain/temp-cleanup.js'
 import { createSessionTemp } from './application/session-temp.js'
 import { runRemoteCommand } from './remote.js'
 import { runAgentCommand } from './agent-command.js'
@@ -395,11 +398,21 @@ async function main() {
   // (domain/session-temp.ts); the switch is read at its first spawn.
   ledger.ownTemp = () => readAgentTempSettings().enabled
   const sessionTempRoot = platform.sessionTempRoot(COCKPIT_HOME)
+  // The folders and the temp cleanup's trash beside them, and its log (application/temp-cleanup.ts).
+  const tempStore = new TempFolderStore(sessionTempRoot)
+  const tempLog = (entry: TempLogEntry) => appendTempLog(AGENT_TEMP_LOG_FILE, entry)
   const sessionTemp = createSessionTemp({
     entry: (sessionId) => ledger.get(sessionId),
     enabled: () => readAgentTempSettings().enabled,
     root: sessionTempRoot,
     makeFolder: (dir, mode) => { fs.mkdirSync(dir, { recursive: true, mode }) },
+    restore: (sessionId, folder) => {
+      const item = tempStore.restoreNewestSync(folder)
+      if (!item) return
+      log(`temp: folder of ${sessionId} restored from the trash (${item.id})`)
+      void tempLog({ at: new Date().toISOString(), op: 'restore', id: item.id, sessionId, bytes: item.bytes, reason: item.reason, by: 'resume' })
+        .catch((err: Error) => log(`temp: log not written: ${err.message}`))
+    },
     log,
   })
   log(`temp: new sessions keep their temp files in ${sessionTempRoot}${readAgentTempSettings().enabled ? '' : ' (switched off)'}`)
