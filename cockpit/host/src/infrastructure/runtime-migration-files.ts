@@ -215,6 +215,11 @@ export function diskMigrationRuns(options: DiskRunsOptions): MigrationRuns {
     fs.renameSync(tmp, path.join(run.dir, 'plan.json'))
   }
   return {
+    list() {
+      let names: string[] = []
+      try { names = fs.readdirSync(options.root).sort() } catch { return [] }
+      return names.flatMap((name) => { const run = read(path.join(options.root, name)); return run ? [run] : [] })
+    },
     latest() {
       let names: string[] = []
       try { names = fs.readdirSync(options.root).sort() } catch { return null }
@@ -226,7 +231,8 @@ export function diskMigrationRuns(options: DiskRunsOptions): MigrationRuns {
     },
     create(file) {
       let dir = path.join(options.root, file.stamp)
-      for (let n = 2; fs.existsSync(dir); n++) dir = path.join(options.root, `${file.stamp}-${n}`)
+      // Runs of one second keep their order by name.
+      for (let n = 2; fs.existsSync(dir); n++) dir = path.join(options.root, `${file.stamp}-${String(n).padStart(3, '0')}`)
       fs.mkdirSync(path.join(dir, 'snapshot'), { recursive: true, mode: OWNER_ONLY })
       const kept: string[] = []
       for (const source of options.files()) {

@@ -357,6 +357,30 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
   return { agents, held, ops, orphans, problems, waits, notes }
 }
 
+/**
+ * The spaces whose folders a plan renames, moves chats out of or into, or binds: those of the agents it names, those
+ * on a login whose folders it takes, and those of the chats it moves. None of them may run a session while it runs.
+ */
+export function touchedSpaces(plan: MigrationPlan, home: Pick<MigrationHome, 'spaces' | 'sessions' | 'defaultLogin'>): string[] {
+  const agents = new Set<string>()
+  const logins = new Set<string>()
+  const spaces = new Set<string>()
+  const main = home.spaces.find((s) => s.main)?.id
+  for (const op of plan.ops) {
+    if (op.op === 'record') agents.add(op.record.agentId)
+    else if ('agent' in op) agents.add(op.agent)
+    if (op.op === 'rename' || op.op === 'fresh-folder' || (op.op === 'mkdir' && op.login)) logins.add(op.login!)
+    if (op.op === 'bind') spaces.add(op.space)
+    if (op.op === 'move-session' || op.op === 'ledger') {
+      const session = home.sessions.find((x) => x.sessionId === op.sessionId)
+      const space = session ? session.spaceId ?? main : undefined
+      if (space) spaces.add(space)
+    }
+  }
+  for (const s of home.spaces) if ((s.agent && agents.has(s.agent)) || logins.has(s.login ?? home.defaultLogin)) spaces.add(s.id)
+  return [...spaces]
+}
+
 /** The report the UI and the CLI show (GET /api/runtime-migration). */
 export interface MigrationReport {
   state: MigrationStateName

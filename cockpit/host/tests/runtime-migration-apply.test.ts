@@ -39,6 +39,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
   const calls: string[] = []
   const provisioned: string[] = []
   let crossDevice = false
+  let failProvision = false
   let failRenameOf: string | null = null
 
   const under = (dir: string) => [...paths].filter((p) => p === dir || p.startsWith(`${dir}/`))
@@ -73,7 +74,10 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     addLogin: async (id) => { calls.push(`login ${id}`); book.add(id); paths.add(`${H}/logins/${id}`) },
     removeLogin: async (id) => { book.delete(id); moveTree(`${H}/logins/${id}`, `/backup/logins/${id}`) },
     setRuntime: async (id, on) => { calls.push(`runtime ${id} ${on}`); runtime.set(id, on) },
-    provision: async (agent) => { if (!runtime.has(agent.id)) { provisioned.push(agent.id); runtime.set(agent.id, true) } },
+    provision: async (agent) => {
+      if (failProvision) throw new Error('control.db locked')
+      if (!runtime.has(agent.id)) { provisioned.push(agent.id); runtime.set(agent.id, true) }
+    },
     forget: async (id) => { runtime.delete(id) },
     bind: async (space, agent) => { calls.push(`bind ${space} ${agent}`); bound.set(space, agent) },
     ledger: {
@@ -87,13 +91,14 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
   let crashAfter = Infinity
   let lines = 0
   const runs: MigrationRuns = {
+    list: () => stored.map((run) => ({ ...run, file: JSON.parse(JSON.stringify(run.file)) as RunFile, journal: [...run.journal] })),
     latest: () => {
       const run = stored.at(-1)
       return run ? { ...run, file: JSON.parse(JSON.stringify(run.file)) as RunFile, journal: [...run.journal] } : null
     },
     create: (file) => {
       const snapshot = { records: new Map(records), runtime: new Map(runtime), bound: new Map(bound), ledger: new Map([...ledger].map(([k, v]) => [k, v.loginId])) }
-      const run: MigrationRun & { snap?: typeof snapshot } = { dir: `/runs/${file.stamp}`, file, journal: [] }
+      const run: MigrationRun = { dir: `/runs/${file.stamp}-${String(stored.length).padStart(3, '0')}`, file, journal: [] }
       snapshots.set(run.dir, snapshot)
       stored.push(run)
       return { ...run, journal: [] }
@@ -151,8 +156,9 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     decisions: {},
   })
   let sessionsRunning = false
+  const runningIn = new Set<string>()
   const service = () => createRuntimeMigration({
-    runs, effects, home, memory, appVersion: '0.27.0', now: () => new Date('2026-12-06T10:00:00.000Z'), running: () => sessionsRunning, log: () => {},
+    runs, effects, home, memory, appVersion: '0.27.0', now: () => new Date('2026-12-06T10:00:00.000Z'), running: (spaceId) => sessionsRunning || (spaceId !== undefined && runningIn.has(spaceId)), log: () => {},
   })
   const state = () => ({
     paths: [...paths].filter((p) => !p.startsWith('/backup')).sort(),
@@ -168,6 +174,9 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     failRename: (from: string) => { failRenameOf = from },
     crashAfter: (n: number) => { crashAfter = n; lines = 0 },
     running: (on: boolean) => { sessionsRunning = on },
+    runningIn: (spaceId: string) => { runningIn.add(spaceId) },
+    failProvision: () => { failProvision = true },
+    bind: (spaceId: string, agentId: string | null) => { bound.set(spaceId, agentId) },
   }
 }
 
@@ -364,6 +373,46 @@ describe('a space held for an answer', () => {
     await w.service().undo()
     expect(w.state().bound.w).toBe('ada')
     expect(w.paths.has(`${H}/logins/work/claude-config/.credentials.json`)).toBe(true)
+  })
+
+  it('an answer that fails takes back only itself: the migration before it stays, the space still waits', async () => {
+    const w = heldHome()
+    await w.service().atStart()
+    w.failProvision()
+    await expect(w.service().decide('w', 'split')).rejects.toMatchObject({ code: 'MIGRATION_FAILED' })
+    const report = w.service().status()
+    expect(report.state).toBe('held')
+    expect(report.held.map((h) => h.space)).toEqual(['w'])
+    expect(report.problems.join(' ')).toContain('control.db locked')
+    // ada keeps the home login's folders; the work login's are as they were
+    expect(w.paths.has(`${H}/agents/ada/claude-config/.credentials.json`)).toBe(true)
+    expect(w.paths.has(`${H}/logins/work/claude-config/.credentials.json`)).toBe(true)
+    expect(w.state().bound.w).toBe('ada')
+    // and the answer can be given again
+    expect(w.stored.length).toBe(2)
+  })
+
+  it('refuses an answer it cannot apply, and claims nothing', async () => {
+    const w = heldHome()
+    await w.service().atStart()
+    // a space without an agent makes the plan wait
+    w.bind('m', null)
+    await expect(w.service().decide('w', 'merge')).rejects.toMatchObject({ code: 'MIGRATION_REFUSED' })
+    expect(w.service().status().state).toBe('held')
+    expect(w.stored.length).toBe(1)
+  })
+
+  it('refuses an answer while a session runs in any space whose folders it touches', async () => {
+    const w = world({
+      logins: [homeLogin, workLogin],
+      agents: [agent('ada'), agent('kira')],
+      spaces: [space('m', 'ada', { main: true }), space('w', 'ada', { login: 'work', name: 'Work' }), space('k', 'kira', { login: 'work' })],
+      sessions: [],
+    })
+    await w.service().atStart()
+    // kira waits with the held space on the work login; a merge lets kira take the work login's folders
+    w.runningIn('k')
+    await expect(w.service().decide('w', 'merge')).rejects.toMatchObject({ code: 'SESSIONS_RUNNING' })
   })
 
   it('refuses an answer for a space that does not wait, and a choice that is none', async () => {
