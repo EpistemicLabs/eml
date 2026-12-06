@@ -117,16 +117,15 @@ export class SqliteThreadStore implements ThreadStore {
     }))
   }
 
-  async ignore(accountId: string, thread: ThreadRef, upToTs: string): Promise<number> {
-    return this.db
-      .prepare("UPDATE thread_messages SET confirmed = 1 WHERE account_id = ? AND channel_id = ? AND thread_ts = ? AND task_id = '' AND confirmed = 0 AND ts <= ?")
-      .run(accountId, thread.channelId, thread.threadTs, upToTs).changes
+  async ignore(accountId: string, thread: ThreadRef, messageIds: readonly string[]): Promise<number> {
+    const statement = this.db.prepare("UPDATE thread_messages SET confirmed = 1 WHERE id = ? AND account_id = ? AND channel_id = ? AND thread_ts = ? AND task_id = '' AND confirmed = 0")
+    return this.db.transaction(() => messageIds.reduce((count, id) => count + statement.run(id, accountId, thread.channelId, thread.threadTs).changes, 0))()
   }
 
-  async chatMessages(accountId: string, thread: ThreadRef, limit: number): Promise<ChatMessage[]> {
+  async chatMessages(accountId: string, thread: ThreadRef, space: string, limit: number): Promise<ChatMessage[]> {
     const rows = (this.db
-      .prepare("SELECT * FROM thread_messages WHERE account_id = ? AND channel_id = ? AND thread_ts = ? AND routing != 'inbox' ORDER BY ts DESC LIMIT ?")
-      .all(accountId, thread.channelId, thread.threadTs, limit) as MessageRow[]).reverse()
+      .prepare("SELECT * FROM thread_messages WHERE account_id = ? AND channel_id = ? AND thread_ts = ? AND routing != 'inbox' AND (task_id = '' OR space = ?) ORDER BY ts DESC LIMIT ?")
+      .all(accountId, thread.channelId, thread.threadTs, space, limit) as MessageRow[]).reverse()
     const files = this.db.prepare('SELECT * FROM thread_message_files WHERE message_id = ? ORDER BY position')
     return rows.map((row) => ({ ...toAnswer(row), taskId: row.task_id === NO_TASK ? null : row.task_id, files: (files.all(row.id) as FileRow[]).map(toFile) }))
   }
@@ -227,7 +226,9 @@ export class SqliteThreadStore implements ThreadStore {
     return this.db.transaction(() => {
       let messages = 0
       for (const row of this.db.prepare('SELECT * FROM thread_links WHERE ended_at < ? OR absent_at < ?').all(at, at) as LinkRow[]) {
-        messages += this.deleteMessages(row.account_id, toLink(row))
+        // Only what the link held: a chat's messages no task holds since are kept for their own time.
+        messages += this.db.prepare("DELETE FROM thread_messages WHERE account_id = ? AND channel_id = ? AND thread_ts = ? AND task_id != ''")
+          .run(row.account_id, row.channel_id, row.thread_ts).changes
         this.db.prepare('DELETE FROM thread_links WHERE account_id = ? AND channel_id = ? AND thread_ts = ?').run(row.account_id, row.channel_id, row.thread_ts)
       }
       return messages + this.db.prepare(

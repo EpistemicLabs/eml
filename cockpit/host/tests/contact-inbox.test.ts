@@ -4,7 +4,7 @@ import type { ContactEntry } from '../src/domain/inbox.js'
 import type { NotificationInput } from '../src/notifications.js'
 
 const entry = (over: Partial<ContactEntry> = {}): ContactEntry => ({
-  accountId: 'whatsapp-1', chatId: '491701234567@s.whatsapp.net', address: '+491701234567', count: 1, lastAt: '2026-12-06T10:00:00.000Z', lastTs: '1796558664.A1', spaces: ['atlas'], earlierTaskId: null, ...over,
+  accountId: 'whatsapp-1', chatId: '491701234567@s.whatsapp.net', address: '+491701234567', count: 1, lastAt: '2026-12-06T10:00:00.000Z', spaces: ['atlas'], earlierTaskId: null, ...over,
 })
 
 function world() {

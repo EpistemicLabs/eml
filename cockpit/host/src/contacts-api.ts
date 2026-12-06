@@ -15,7 +15,8 @@ import type { ChatBridge } from './application/chat-bridge.js'
  *        the cockpit's brief (application/contact-brief.ts); it links the chat to its task once the user agreed
  *   POST /api/v1/contacts/<ref>/add  { spaceId, taskId }  → { linked: true }: the chat goes to an open task of the
  *        space, which wakes for its messages
- *   POST /api/v1/contacts/<ref>/ignore  { spaceId }  → { ignored }: until the next message; again, nothing
+ *   POST /api/v1/contacts/<ref>/ignore  { spaceId, messageIds }  → { ignored }: the messages shown, until the next one;
+ *        again, nothing
  */
 
 type Json = (res: http.ServerResponse, status: number, payload: unknown) => void
@@ -100,11 +101,14 @@ export async function handleContactsApi(
   if (method !== 'POST') return false
 
   if (action === '/ignore') {
-    if (!entry) {
-      json(res, 200, { ignored: 0 })
+    const given: unknown[] = Array.isArray(body.messageIds) ? body.messageIds : []
+    const ids = given.filter((one): one is string => typeof one === 'string' && one !== '' && one.length <= MAX_ID)
+    if (ids.length === 0 || ids.length > SHOWN || ids.length !== given.length) {
+      error(json, res, 400, 'INVALID_INPUT', 'messageIds lists the messages shown')
       return true
     }
-    const answer = await deps.chats.ignore({ accountId: entry.accountId, chatId: entry.chatId, upToTs: entry.lastTs })
+    // Exactly what the page showed: a message that came after stays, and the contact comes back with it.
+    const answer = await deps.chats.ignore({ accountId: chat.accountId, chatId: chat.chatId, messageIds: ids })
     if (answer.kind !== 'ignored') return refused(json, res, answer)
     deps.changed()
     json(res, 200, { ignored: answer.count })

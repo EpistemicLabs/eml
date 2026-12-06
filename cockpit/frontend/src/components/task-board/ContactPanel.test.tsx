@@ -107,7 +107,7 @@ describe('a new contact', () => {
     const { onDone } = show();
     fireEvent.click(await screen.findByRole('button', { name: 'Ignore' }));
     await waitFor(() => expect(onDone).toHaveBeenCalledWith(expect.stringContaining('next message')));
-    expect(calls.at(-1)?.url).toBe(`/api/v1/contacts/${encodeURIComponent(REF)}/ignore`);
+    expect(calls.at(-1)).toEqual({ url: `/api/v1/contacts/${encodeURIComponent(REF)}/ignore`, body: { spaceId: 'main', messageIds: ['m1', 'm2'] } });
   });
 
   it('says what went wrong next to the buttons, and keeps the panel', async () => {

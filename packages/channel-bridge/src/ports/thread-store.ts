@@ -38,7 +38,7 @@ export interface UnlinkedChat {
   count: number
   firstAt: string
   lastAt: string
-  /** The newest of them: Ignore takes it and those before. */
+  /** The newest of them by WhatsApp's time. */
   lastTs: string
   /** The name the sender gave themselves, in the newest of them. */
   name: string
@@ -94,10 +94,10 @@ export interface ThreadStore {
   saveUnlinked(accountId: string, message: ThreadMessage, receivedAt: string, files: readonly NewFile[]): Promise<boolean>
   /** One entry per chat of these accounts with messages no task holds and no person ignored, newest first. */
   unlinkedChats(accountIds: readonly string[]): Promise<UnlinkedChat[]>
-  /** A person ignored the chat's messages no task holds, up to this one; how many. */
-  ignore(accountId: string, thread: ThreadRef, upToTs: string): Promise<number>
-  /** The last messages of a chat, whoever holds them, oldest first, with their files. */
-  chatMessages(accountId: string, thread: ThreadRef, limit: number): Promise<ChatMessage[]>
+  /** A person ignored these messages of the chat, the ones they were shown; of them, those no task holds count. How many. */
+  ignore(accountId: string, thread: ThreadRef, messageIds: readonly string[]): Promise<number>
+  /** The last messages of a chat a task of the space holds or no task holds, oldest first, with their files. */
+  chatMessages(accountId: string, thread: ThreadRef, space: string, limit: number): Promise<ChatMessage[]>
   /** The chats of an account the bridge holds messages of, newest first. */
   knownChats(accountId: string): Promise<KnownChat[]>
   /** These answers' task closed before they woke it: no task holds them any more, and a person sees them again. */

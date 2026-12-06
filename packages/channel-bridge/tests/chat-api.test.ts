@@ -80,8 +80,11 @@ describe('the chat routes', () => {
 
   it('links a chat from the Inbox and ignores one, idempotently', async () => {
     await arrive('1764480001.A1')
-    expect((await call('POST', '/v1/chats/ignore', { accountId: 'wa-1', chatId: CHAT, upToTs: '1764480001.A1' })).body).toEqual({ kind: 'ignored', count: 1 })
-    expect((await call('POST', '/v1/chats/ignore', { accountId: 'wa-1', chatId: CHAT, upToTs: '1764480001.A1' })).body).toEqual({ kind: 'ignored', count: 0 })
+    const read = await call('POST', '/v1/chats/read', { space: 'atlas', taskId: null, channel: 'whatsapp', chat: CHAT })
+    const messageIds = (read.body as { messages: { id: string }[] }).messages.map((m) => m.id)
+    expect((await call('POST', '/v1/chats/ignore', { accountId: 'wa-1', chatId: CHAT, messageIds })).body).toEqual({ kind: 'ignored', count: 1 })
+    expect((await call('POST', '/v1/chats/ignore', { accountId: 'wa-1', chatId: CHAT, messageIds })).body).toEqual({ kind: 'ignored', count: 0 })
+    expect((await call('POST', '/v1/chats/ignore', { accountId: 'wa-1', chatId: CHAT, messageIds: [] })).status).toBe(400)
     await arrive('1764480002.A2')
     expect(await call('POST', '/v1/chats/link', { space: 'atlas', taskId: 'task-1', sessionId: '', channel: 'whatsapp', chat: CHAT, adopt: 'wake' }))
       .toMatchObject({ status: 200, body: { kind: 'linked', accountId: 'wa-1', chatId: CHAT } })

@@ -46,7 +46,7 @@ export async function readContact(ref: string, spaceId: string): Promise<Contact
 /** Where an image of the chat is fetched from. */
 export const contactImageUrl = (ref: string, spaceId: string, fileId: string): string => `${base(ref)}/files/${encodeURIComponent(fileId)}?${space(spaceId)}`;
 
-async function act(ref: string, action: 'start' | 'add' | 'ignore', body: Record<string, string>): Promise<ContactAction> {
+async function act(ref: string, action: 'start' | 'add' | 'ignore', body: Record<string, string | string[]>): Promise<ContactAction> {
   try {
     const res = await fetch(`${base(ref)}/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const answer = (await res.json().catch(() => ({}))) as { sessionId?: string; error?: { message?: string } };
@@ -61,8 +61,8 @@ async function act(ref: string, action: 'start' | 'add' | 'ignore', body: Record
 export const startContact = (ref: string, spaceId: string, projectId: string) => act(ref, 'start', { spaceId, projectId });
 /** The chat goes to an open task of the space, which wakes for its messages. */
 export const addContact = (ref: string, spaceId: string, taskId: string) => act(ref, 'add', { spaceId, taskId });
-/** Out of the Inbox until the next message. */
-export const ignoreContact = (ref: string, spaceId: string) => act(ref, 'ignore', { spaceId });
+/** The messages shown go out of the Inbox; one that came after brings the contact back. */
+export const ignoreContact = (ref: string, spaceId: string, messageIds: string[]) => act(ref, 'ignore', { spaceId, messageIds });
 
 const LAST_PROJECT = 'cockpit-contact-project';
 

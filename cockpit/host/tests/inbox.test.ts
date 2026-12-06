@@ -132,7 +132,7 @@ describe('a stalled step put off', () => {
 })
 
 describe('contactItems', () => {
-  const entry = { accountId: 'whatsapp-1', chatId: '491701234567@s.whatsapp.net', address: '+491701234567', name: 'Kim', count: 3, lastAt: '2026-12-06T10:00:00.000Z', lastTs: '1796558664.A3', spaces: ['atlas', 'borealis', 'gone'], earlierTaskId: null }
+  const entry = { accountId: 'whatsapp-1', chatId: '491701234567@s.whatsapp.net', address: '+491701234567', name: 'Kim', count: 3, lastAt: '2026-12-06T10:00:00.000Z', spaces: ['atlas', 'borealis', 'gone'], earlierTaskId: null }
 
   it('makes one item per entry and space the board has, keyed by the chat and its last message', () => {
     const items = contactItems([entry], ['atlas', 'borealis'])

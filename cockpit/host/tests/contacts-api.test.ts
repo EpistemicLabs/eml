@@ -6,7 +6,7 @@ import type { ContactEntry } from '../src/domain/inbox.js'
 
 const CHAT = '491701234567@s.whatsapp.net'
 const REF = `whatsapp-1:${CHAT}`
-const entry: ContactEntry = { accountId: 'whatsapp-1', chatId: CHAT, address: '+491701234567', count: 2, lastAt: '2026-12-06T10:00:00.000Z', lastTs: '1796558664.A2', spaces: ['atlas'], earlierTaskId: 'task-0' }
+const entry: ContactEntry = { accountId: 'whatsapp-1', chatId: CHAT, address: '+491701234567', count: 2, lastAt: '2026-12-06T10:00:00.000Z', spaces: ['atlas'], earlierTaskId: 'task-0' }
 const messages = [
   { id: 'm1', ts: '1796558600.A1', sender: { kind: 'contact', name: 'Kim', address: '+491701234567' }, text: 'Hello <b>there</b>', receivedAt: '2026-12-06T09:59:00.000Z', files: [] },
   { id: 'm2', ts: '1796558664.A2', sender: { kind: 'contact', name: 'Kim' }, text: 'photo', receivedAt: '2026-12-06T10:00:00.000Z', files: [{ id: 'f1', path: '/media/a.jpg', mimeType: 'image/jpeg', bytes: 3 }] },
@@ -29,7 +29,7 @@ beforeEach(async () => {
     chats: {
       read: async (request) => { calls.push(`read ${request.space} ${request.chat} ${request.taskId}`); return bridgeOff ? { kind: 'off' } : { kind: 'messages', accountId: 'whatsapp-1', chatId: CHAT, address: '+491701234567', messages } },
       link: async (request) => { calls.push(`link ${request.space} ${request.taskId} ${request.adopt} ${request.sessionId || '-'}`); return { kind: 'linked', accountId: 'whatsapp-1', chatId: CHAT } },
-      ignore: async (request) => { calls.push(`ignore ${request.upToTs}`); return { kind: 'ignored', count: 2 } },
+      ignore: async (request) => { calls.push(`ignore ${request.accountId} ${request.chatId} ${request.messageIds.join(',')}`); return { kind: 'ignored', count: 2 } },
       file: async (fileId) => (fileId === 'f1' ? { mimeType: 'image/jpeg', data: Buffer.from([1, 2, 3]) } : null),
     },
     entry: (ref) => (ref === REF ? listed : null),
@@ -102,12 +102,11 @@ describe('a new contact for the page', () => {
     expect(calls.filter((call) => call.startsWith('link'))).toHaveLength(1)
   })
 
-  it('ignores up to the message shown, and again does nothing', async () => {
-    expect(await post(path('/ignore'), { spaceId: 'atlas' })).toEqual({ status: 200, body: { ignored: 2 } })
-    expect(calls).toContain('ignore 1796558664.A2')
-    listed = null
-    expect(await post(path('/ignore'), { spaceId: 'atlas' })).toEqual({ status: 200, body: { ignored: 0 } })
-    expect(calls.filter((call) => call.startsWith('ignore'))).toHaveLength(1)
+  it('ignores exactly the messages the page showed, and refuses without them', async () => {
+    expect(await post(path('/ignore'), { spaceId: 'atlas', messageIds: ['m1', 'm2'] })).toEqual({ status: 200, body: { ignored: 2 } })
+    expect(calls).toContain(`ignore whatsapp-1 ${CHAT} m1,m2`)
+    expect((await post(path('/ignore'), { spaceId: 'atlas' })).status).toBe(400)
+    expect((await post(path('/ignore'), { spaceId: 'atlas', messageIds: [] })).status).toBe(400)
   })
 })
 

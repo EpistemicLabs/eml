@@ -116,16 +116,29 @@ describe('a message in a chat no task holds', () => {
     expect(await threads.unlinkedChats(['wa-idle'])).toEqual([])
   })
 
-  it('comes back after Ignore with the next message, and Ignore keeps what came after the shown one', async () => {
-    await receiveAnswer(deps(), wa, fromContact('1764480001.A1'))
+  it('comes back after Ignore with the next message, and Ignore keeps every message a person was not shown', async () => {
+    const ids = async () => {
+      const read = await readChat(deps(), { space: 'atlas', taskId: null, channel: 'whatsapp', chat: CHAT, limit: 30 })
+      return read.kind === 'messages' ? read.messages.map((m) => m.id) : []
+    }
     await receiveAnswer(deps(), wa, fromContact('1764480002.A2'))
-    expect(await threads.ignore('wa-1', chat, '1764480001.A1')).toBe(1)
-    expect((await threads.unlinkedChats(['wa-1']))[0]).toMatchObject({ count: 1, lastTs: '1764480002.A2' })
-    expect(await threads.ignore('wa-1', chat, '1764480002.A2')).toBe(1)
-    expect(await threads.ignore('wa-1', chat, '1764480002.A2')).toBe(0)
+    const shown = await ids()
+    // Came after the panel loaded, though WhatsApp dated it earlier.
+    await receiveAnswer(deps(), wa, fromContact('1764480001.A1'))
+    expect(await threads.ignore('wa-1', chat, shown)).toBe(1)
+    expect((await threads.unlinkedChats(['wa-1']))[0]).toMatchObject({ count: 1, lastTs: '1764480001.A1' })
+    expect(await threads.ignore('wa-1', chat, await ids())).toBe(1)
+    expect(await threads.ignore('wa-1', chat, shown)).toBe(0)
     expect(await threads.unlinkedChats(['wa-1'])).toEqual([])
     await receiveAnswer(deps(), wa, fromContact('1764480003.A3'))
     expect((await threads.unlinkedChats(['wa-1']))[0]).toMatchObject({ count: 1, lastTs: '1764480003.A3' })
+  })
+
+  it('Ignore takes no message a task holds', async () => {
+    await link()
+    await receiveAnswer(deps(), wa, fromContact('1764480001.A1'))
+    const read = await readChat(deps(), { space: 'atlas', taskId: null, channel: 'whatsapp', chat: CHAT, limit: 30 })
+    expect(await threads.ignore('wa-1', chat, read.kind === 'messages' ? read.messages.map((m) => m.id) : [])).toBe(0)
   })
 
   it('keeps an image as a file of its own, owner-only', async () => {
@@ -273,6 +286,18 @@ describe('reading a chat', () => {
       .toEqual({ kind: 'refused', reason: 'not_allowed', retryable: false })
   })
 
+  it('shows only what belongs to the caller\'s space, and what no task holds', async () => {
+    await link('task-b', 'quiet', 'borealis')
+    await receiveAnswer(deps(), wa, fromContact('1764480001.A1', 'for borealis'))
+    await threads.endTask('task-b', clock.now())
+    await receiveAnswer(deps(), wa, fromContact('1764480002.A2', 'no task'))
+    const atlas = await readChat(deps(), { space: 'atlas', taskId: null, channel: 'whatsapp', chat: CHAT, limit: 30 })
+    expect(atlas).toMatchObject({ kind: 'messages', messages: [{ text: 'no task' }] })
+    if (atlas.kind === 'messages') expect(atlas.messages).toHaveLength(1)
+    const borealis = await readChat(deps(), { space: 'borealis', taskId: null, channel: 'whatsapp', chat: CHAT, limit: 30 })
+    expect(borealis).toMatchObject({ kind: 'messages', messages: [{ text: 'for borealis' }, { text: 'no task' }] })
+  })
+
   it('of an unlinked chat is allowed where the account is on, and confirms nothing', async () => {
     await receiveAnswer(deps(), wa, fromContact('1764480001.A1'))
     const read = await readChat(deps(), { space: 'borealis', taskId: null, channel: 'whatsapp', chat: CHAT, limit: 30 })
@@ -346,3 +371,28 @@ describe('media', () => {
 function at(iso: string): void {
   clock = new FixedClock(iso)
 }
+
+describe('what is kept of a chat', () => {
+  it('keeps messages no task holds for their own 30 days, though the chat\'s old link ended long ago', async () => {
+    await link()
+    await receiveAnswer(deps(), wa, fromContact('1764480001.A1', 'to the task'))
+    await threads.endTask('task-1', '2026-11-30T10:00:00.000Z')
+    at('2026-12-29T10:00:00.000Z')
+    await receiveAnswer(deps(), wa, fromContact('1767000000.B1', 'new, no task'))
+    expect(await threads.deleteBefore('2026-12-01T10:00:01.000Z')).toBe(1)
+    expect(await threads.unlinkedChats(['wa-1'])).toEqual([expect.objectContaining({ count: 1, lastTs: '1767000000.B1' })])
+    expect(await threads.deleteBefore('2026-12-29T10:00:01.000Z')).toBe(1)
+    expect(await threads.unlinkedChats(['wa-1'])).toEqual([])
+  })
+
+  it('keeps an answer released to the Inbox for its own 30 days too', async () => {
+    await link()
+    at('2026-12-29T10:00:00.000Z')
+    await receiveAnswer(deps(), wa, fromContact('1767000000.A1'))
+    outcome = 'closed'
+    at('2026-12-29T10:05:00.000Z')
+    await dispatchAnswers(deps(), COLLECT)
+    expect(await threads.deleteBefore('2026-12-01T10:00:00.000Z')).toBe(0)
+    expect(await threads.unlinkedChats(['wa-1'])).toHaveLength(1)
+  })
+})

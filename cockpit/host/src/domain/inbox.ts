@@ -105,8 +105,6 @@ export interface ContactEntry {
   address: string | null
   count: number
   lastAt: string
-  /** The newest message's id: Ignore takes it and those before. */
-  lastTs: string
   spaces: string[]
   earlierTaskId: string | null
 }

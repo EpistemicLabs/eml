@@ -24,7 +24,8 @@ export type ReadChatResult =
   | { kind: 'refused'; reason: 'invalid_chat' | 'chat_needed' | 'not_allowed'; retryable: false }
 
 /**
- * The last messages of a chat, oldest first, with their files. Allowed for a chat linked in the caller's space, and
+ * The last messages of a chat, oldest first, with their files: those a task of the caller's space holds and those no
+ * task holds, never another space's. Allowed for a chat linked in the caller's space, and
  * for one no open task holds where the account is on. The caller's task has read its own messages among them.
  */
 export async function readChat(deps: ReadChatDeps, request: ReadChatRequest): Promise<ReadChatResult> {
@@ -41,7 +42,7 @@ export async function readChat(deps: ReadChatDeps, request: ReadChatRequest): Pr
   }
   const link = await deps.threads.linkOf(account.accountId, thread)
   if (link && link.endedAt === null && link.space !== request.space) return { kind: 'refused', reason: 'not_allowed', retryable: false }
-  const messages = await deps.threads.chatMessages(account.accountId, thread, request.limit)
+  const messages = await deps.threads.chatMessages(account.accountId, thread, request.space, request.limit)
   const own = request.taskId === null ? [] : messages.filter((message) => message.taskId === request.taskId).map((message) => message.id)
   if (request.taskId !== null && own.length > 0) await deps.threads.confirm(request.taskId, own)
   const address = account.addressOf(thread)

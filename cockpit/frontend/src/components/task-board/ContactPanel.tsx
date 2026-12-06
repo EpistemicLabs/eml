@@ -121,7 +121,7 @@ export function ContactPanel({ contactRef, spaceId, board, now, phone, onClose, 
           </label>
           <Button disabled={busy || !projectId} onClick={() => { rememberProject(spaceId, projectId); void act(() => startContact(contactRef, spaceId, projectId), 'A session starts for this contact: agree on the task with it there.'); }}>Create task</Button>
           <Button variant="outline" disabled={busy || tasks.length === 0} onClick={() => setAdding(true)}>Add to task…</Button>
-          <Button variant="ghost" disabled={busy} onClick={() => void act(() => ignoreContact(contactRef, spaceId), 'Ignored until the next message.')}>Ignore</Button>
+          <Button variant="ghost" disabled={busy} onClick={() => void act(() => ignoreContact(contactRef, spaceId, contact.messages.map((m) => m.id)), 'Ignored until the next message.')}>Ignore</Button>
         </div>
       )}
       {problem && <p role="alert" className="m-0 text-ui text-muted-foreground">{problem}</p>}

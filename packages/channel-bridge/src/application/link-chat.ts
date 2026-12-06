@@ -36,7 +36,7 @@ export async function linkChat(deps: LinkChatDeps, request: LinkChatRequest): Pr
   if (isRefusal(account)) return account
   const thread = account.chatOf(request.chat)
   if (!thread) return { kind: 'refused', reason: 'invalid_chat', retryable: false }
-  const [newest] = (await deps.threads.chatMessages(account.accountId, thread, 1))
+  const [newest] = (await deps.threads.chatMessages(account.accountId, thread, request.space, 1))
   await deps.threads.link({
     ...thread, accountId: account.accountId, taskId: request.taskId, space: request.space, sessionId: request.sessionId,
     lastSeenTs: newest?.ts ?? '', url: null, linkedAt: deps.clock.now(),

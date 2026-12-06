@@ -12,7 +12,7 @@ const messageSchema = z.object({
 })
 const unlinkedSchema = z.object({
   chats: z.array(z.object({
-    accountId: z.string(), chatId: z.string(), address: z.string().nullable(), name: z.string(), count: z.number(), lastAt: z.string(), lastTs: z.string(),
+    accountId: z.string(), chatId: z.string(), address: z.string().nullable(), name: z.string(), count: z.number(), lastAt: z.string(),
     spaces: z.array(z.string()), earlierTaskId: z.string().nullable(),
   })),
 })
@@ -63,8 +63,8 @@ export class ChatClient implements ChatBridge, DeviceLinkBridge {
     return this.parse(await this.call('POST', '/v1/chats/link', { ...request, channel: 'whatsapp' }), linkedSchema)
   }
 
-  async ignore(request: { accountId: string; chatId: string; upToTs: string }): Promise<ChatIgnored | BridgeRefusal | BridgeOff> {
-    return this.parse(await this.call('POST', '/v1/chats/ignore', request), ignoredSchema)
+  async ignore(request: { accountId: string; chatId: string; messageIds: readonly string[] }): Promise<ChatIgnored | BridgeRefusal | BridgeOff> {
+    return this.parse(await this.call('POST', '/v1/chats/ignore', { ...request, messageIds: [...request.messageIds] }), ignoredSchema)
   }
 
   async send(request: { space: string; taskId: string | null; sessionId: string; to: string; text: string; idempotencyKey: string }): Promise<ChatSent | BridgeRefusal | BridgeOff> {
