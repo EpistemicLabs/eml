@@ -7,7 +7,7 @@ import { folderFor, type LoginAccount, type SessionLogin } from '../../../domain
 import type { ModelOption, SessionRuntimeFactory, SessionRuntimeKind } from '../../../domain/session-runtime.js'
 import { COCKPIT_SKILLS_DIR, MCP_SKILLS_DIR, QWEN_CONFIG_DIR } from '../../../paths.js'
 import {
-  COCKPIT_MCP_SERVER, EML_HOOK_CONFIG_ENV, EML_HOOK_OPTIONS, MCP_ENV_HEADERS, MCP_TOKEN_ENV, TASK_HOOK_OPTIONS, TURN_HOOK_OPTIONS,
+  COCKPIT_MCP_SERVER, EML_HOOK_CONFIG_ENV, EML_HOOK_OPTIONS, MCP_TOKEN_ENV, TASK_HOOK_OPTIONS, TURN_HOOK_OPTIONS,
   emlHookCommand, ensureHookNode, chatCapabilities, installManagedSkills, noMessageInTerminal, shellLine, taskHookCommand, turnHookCommand, writeTurnHookConfig,
   type HookCommand,
 } from '../shared.js'
@@ -17,7 +17,7 @@ import { findChat } from './chats.js'
 import { qwenRuntime } from './runtime.js'
 import { readChatSummary } from './session-summary.js'
 import { qwenEndpointSet, qwenSandboxed, qwenSettings, readQwenApiKey, readQwenSettings } from './settings.js'
-import { qwenPluginEntries, qwenServerArgs } from './plugin-servers.js'
+import { envHeaders, qwenPluginEntries, qwenServerArgs } from './plugin-servers.js'
 import type { McpServerConfig } from '../../../domain/space-plugins.js'
 
 /**
@@ -268,7 +268,7 @@ class QwenProvider implements AgentProvider {
     // One of the host's MCP endpoints: the session's space and session id from the session's env (launch), trusted.
     const hostServer = (httpUrl: string) => ({
       httpUrl,
-      headers: Object.fromEntries(Object.entries(MCP_ENV_HEADERS).map(([header, env]) => [header, `\${${env}}`])),
+      headers: envHeaders(),
       trust: true,
     })
     writeSettings(qwenHome, {

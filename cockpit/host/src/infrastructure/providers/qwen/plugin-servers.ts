@@ -1,5 +1,5 @@
 import type { McpServerConfig } from '../../../domain/space-plugins.js'
-import { COCKPIT_MCP_SERVER } from '../shared.js'
+import { COCKPIT_MCP_SERVER, MCP_ENV_HEADERS } from '../shared.js'
 
 /** A server entry as Qwen Code's settings.json takes it. */
 export type QwenServerEntry =
@@ -15,7 +15,8 @@ export const QWEN_OWN_SERVERS = ['eml_brain', COCKPIT_MCP_SERVER] as const
  * server is written once into settings.json, and a session names the ones it may start with
  * `--allowed-mcp-server-names`: no value ever goes on a command line. A server name that two spaces fill differently
  * (another sign-in) gets a second entry, `<name>_2`, and so does one named like a server of the cockpit's own.
- * A remote server reached through the cockpit's relay carries only the relay key, never the sign-in.
+ * A remote server reached through the cockpit's relay carries only the relay key, never the sign-in. A server that
+ * needs its caller also gets the session's MCP token and id, which Qwen Code expands from the session's env.
  */
 export function qwenPluginEntries(bySpace: Record<string, Record<string, McpServerConfig>>): {
   servers: Record<string, QwenServerEntry>
@@ -45,8 +46,14 @@ export function qwenPluginEntries(bySpace: Record<string, Record<string, McpServ
 
 function entryOf(config: McpServerConfig): QwenServerEntry {
   if (config.type === 'stdio') return { command: config.command, args: config.args, ...(Object.keys(config.env).length ? { env: config.env } : {}) }
-  const headers = Object.keys(config.headers).length ? { headers: config.headers } : {}
+  const all = config.caller ? { ...config.headers, ...envHeaders() } : config.headers
+  const headers = Object.keys(all).length ? { headers: all } : {}
   return config.type === 'http' ? { httpUrl: config.url, ...headers } : { url: config.url, ...headers }
+}
+
+/** The session's MCP token and id as Qwen Code expands them from the session's env: the host's endpoints and caller entries. */
+export function envHeaders(): Record<string, string> {
+  return Object.fromEntries(Object.entries(MCP_ENV_HEADERS).map(([header, env]) => [header, `\${${env}}`]))
 }
 
 /**

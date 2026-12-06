@@ -9,6 +9,7 @@ import { PluginStore } from '../src/infrastructure/plugins/plugin-store.js'
 import { importMcpServers, splitDefinition } from '../src/infrastructure/plugins/mcp-import.js'
 import { OutsideServers, outsideServersPerSpace, parseMcpList, readOutsideSignIns } from '../src/infrastructure/plugins/outside-servers.js'
 import { codexPluginArgs, codexPluginTables } from '../src/infrastructure/providers/codex/plugin-servers.js'
+import { qwenPluginEntries } from '../src/infrastructure/providers/qwen/plugin-servers.js'
 import { SpacePluginService } from '../src/application/space-plugins.js'
 
 // Plugins per space (domain/space-plugins.ts, application/space-plugins.ts): what each space's
@@ -261,10 +262,59 @@ describe('outside servers and Codex', () => {
     expect(codexPluginArgs(names.two)).toEqual(['--config', 'mcp_servers.qonto_2.enabled=true'])
   })
 
-  it('passes a stdio server the session\'s way to the cockpit, which Codex holds back from it by default', () => {
-    const { tables } = codexPluginTables({ one: { whatsapp: { type: 'stdio', command: 'node', args: ['whatsapp-mcp.cjs'], env: {} }, web: { type: 'http', url: 'https://x.example', headers: {} } } })
-    expect(tables.find((t) => t.header === 'mcp_servers.whatsapp')?.lines).toContain('env_vars = ["COCKPIT_URL", "COCKPIT_SPAWN_TOKEN", "COCKPIT_SESSION_ID"]')
-    expect(tables.find((t) => t.header === 'mcp_servers.web')?.lines.some((line) => line.startsWith('env_vars'))).toBe(false)
+  it('passes a stdio server no session variable, and a caller entry the session\'s token and id as headers from its env', () => {
+    const caller = { type: 'http' as const, url: 'http://127.0.0.1:4317/mcp-relay/plugin/whatsapp', headers: { 'x-eml-relay-key': 'placeholder-key' }, caller: true as const }
+    const { tables } = codexPluginTables({ one: { lookup: { type: 'stdio', command: 'node', args: ['lookup-mcp.cjs'], env: {} }, whatsapp: caller, web: { type: 'http', url: 'https://x.example', headers: {} } } })
+    expect(tables.some((t) => t.lines.some((line) => line.startsWith('env_vars')))).toBe(false)
+    expect(tables.find((t) => t.header === 'mcp_servers.whatsapp')?.lines).toEqual([
+      'url = "http://127.0.0.1:4317/mcp-relay/plugin/whatsapp"',
+      'http_headers = { "x-eml-relay-key" = "placeholder-key" }',
+      'env_http_headers = { "x-cockpit-mcp-token" = "COCKPIT_MCP_TOKEN", "x-eml-session" = "COCKPIT_SESSION_ID" }',
+      'enabled = false',
+    ])
+    expect(tables.find((t) => t.header === 'mcp_servers.web')?.lines.some((line) => line.startsWith('env_http_headers'))).toBe(false)
+  })
+})
+
+describe('a plugin that needs its caller', () => {
+  const whatsapp = (() => {
+    const result = readManifest({ id: 'whatsapp', name: 'WhatsApp', tier: 'official', parts: { mcp: { transport: 'stdio', shared: true, caller: true, command: '${NODE}', args: ['${COCKPIT_DIST}/whatsapp-mcp.cjs'] } } }, 'official')
+    if (!result.ok) throw new Error(result.reason)
+    return result.manifest
+  })()
+  const state = setPlugin(emptySpacePlugins(), 'a', 'whatsapp', { connections: ['whatsapp-1'] })
+  const vars = { NODE: '/bin/node', COCKPIT_DIST: '/dist', RELAY: 'http://127.0.0.1:4317/mcp-relay' }
+
+  it('declares it on a shared stdio part only, without secrets', () => {
+    const part = (mcp: Record<string, unknown>) => readManifest({ id: 'p', name: 'P', tier: 'custom', parts: { mcp } }, 'custom')
+    expect(part({ transport: 'stdio', caller: true, command: 'p-mcp' })).toEqual({ ok: false, reason: 'a part that needs its caller runs shared: set shared' })
+    expect(part({ transport: 'http', caller: true, url: 'https://x.example/mcp' }).ok).toBe(false)
+    expect(part({ transport: 'stdio', shared: true, caller: true, command: 'p-mcp', env: { KEY: { secret: 'key' } } })).toEqual({ ok: false, reason: 'a part that needs its caller runs once for the plugin: it takes no secrets' })
+    expect(part({ transport: 'stdio', shared: true, caller: true, command: 'p-mcp' }).ok).toBe(true)
+  })
+
+  it('reaches the one process of the plugin through the relay, marked to carry the caller', () => {
+    expect(mcpServersFor('a', state, [whatsapp], [], vars, (id) => `key-${id}`)).toEqual({
+      servers: { whatsapp: { type: 'http', url: 'http://127.0.0.1:4317/mcp-relay/plugin/whatsapp', headers: { 'x-eml-relay-key': 'key-plugin/whatsapp' }, caller: true } },
+      problems: [],
+    })
+    expect(mcpServersFor('b', state, [whatsapp], [], vars, (id) => `key-${id}`).servers).toEqual({})
+  })
+
+  it('is left out, never run per session, where the cockpit has no relay', () => {
+    const { RELAY: _relay, ...noRelay } = vars
+    const without = { servers: {}, problems: ['WhatsApp: left out, it needs the cockpit\'s relay'] }
+    expect(mcpServersFor('a', state, [whatsapp], [], noRelay, (id) => `key-${id}`)).toEqual(without)
+    expect(mcpServersFor('a', state, [whatsapp], [], vars)).toEqual(without)
+  })
+
+  it('gets the session\'s headers from its env in Qwen Code, and only a caller entry does', () => {
+    const caller = { type: 'http' as const, url: 'http://127.0.0.1:4317/mcp-relay/plugin/whatsapp', headers: { 'x-eml-relay-key': 'placeholder-key' }, caller: true as const }
+    const relayed = { type: 'http' as const, url: 'http://127.0.0.1:4317/mcp-relay/mp', headers: { 'x-eml-relay-key': 'placeholder-2' } }
+    expect(qwenPluginEntries({ a: { whatsapp: caller, mixpanel: relayed } }).servers).toEqual({
+      whatsapp: { httpUrl: caller.url, headers: { 'x-eml-relay-key': 'placeholder-key', 'x-cockpit-mcp-token': '${COCKPIT_MCP_TOKEN}', 'x-eml-session': '${COCKPIT_SESSION_ID}' } },
+      mixpanel: { httpUrl: relayed.url, headers: relayed.headers },
+    })
   })
 })
 

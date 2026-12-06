@@ -136,8 +136,17 @@ export function brainMcpServer(mcpUrl: string, mcpToken: string) {
   return {
     type: 'http',
     url: mcpUrl,
-    headers: { [MCP_TOKEN_HEADER]: mcpToken, [MCP_SESSION_HEADER]: '${COCKPIT_SESSION_ID}' },
+    headers: callerHeaders(mcpToken),
   }
+}
+
+/**
+ * Who the session is, as Claude Code sends it to the host: the space's MCP token as written, the session id
+ * expanded from the session's environment. The brain endpoint asks for it, and so does the relay for a plugin
+ * server that needs its caller (domain/space-plugins.ts McpServerConfig `caller`).
+ */
+export function callerHeaders(mcpToken: string): Record<string, string> {
+  return { [MCP_TOKEN_HEADER]: mcpToken, [MCP_SESSION_HEADER]: '${COCKPIT_SESSION_ID}' }
 }
 
 /**

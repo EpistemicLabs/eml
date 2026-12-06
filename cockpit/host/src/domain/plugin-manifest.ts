@@ -48,6 +48,12 @@ export const mcpPartSchema = z.discriminatedUnion('transport', [
      * Only for a part with secrets (one process per sign-in); without, it runs per session as before.
      */
     shared: z.boolean().optional(),
+    /**
+     * The server needs to know which session calls it (to act for that session only). Only with `shared` and without
+     * secrets: the cockpit runs one process for the plugin, and its relay checks the calling session and passes it on
+     * in a signed caller assertion (x-eml-caller) with every request. No session variable ever reaches the process.
+     */
+    caller: z.boolean().optional(),
     command: z.string().min(1),
     args: z.array(configValueSchema).default([]),
     env: z.record(envNameSchema, configValueSchema).default({}),
@@ -131,6 +137,11 @@ export function readManifest(raw: unknown, tier: PluginTier): ManifestResult {
   if (partsOf(manifest).length === 0) return { ok: false, reason: 'a plugin needs at least one part' }
   if (!SERVER_TIERS.has(tier) && (manifest.parts.mcp || manifest.parts.channel)) {
     return { ok: false, reason: `a ${tier} plugin may only have a pane` }
+  }
+  const mcp = manifest.parts.mcp
+  if (mcp?.transport === 'stdio' && mcp.caller) {
+    if (!mcp.shared) return { ok: false, reason: 'a part that needs its caller runs shared: set shared' }
+    if (secretsOf(mcp).length > 0) return { ok: false, reason: 'a part that needs its caller runs once for the plugin: it takes no secrets' }
   }
   return { ok: true, manifest }
 }
