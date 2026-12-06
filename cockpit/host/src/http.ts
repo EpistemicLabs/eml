@@ -78,6 +78,7 @@ import { COCKPIT_MCP_PATH } from './cockpit-mcp.js'
 import { RELAY_PATH } from './infrastructure/plugins/mcp-relay.js'
 import type { AgentBrains } from './agents.js'
 import { handleAgentsApi } from './agents-api.js'
+import { handleAgentTempApi, type AgentTempApiDeps } from './agent-temp-api.js'
 import { isPageRoute, NOT_PASSED, SPACE_BRAIN_ROUTES } from './page-brain-routes.js'
 import { sendJson } from './json-response.js'
 
@@ -124,6 +125,8 @@ export interface HostDeps {
   time?: TimeTracker
   /** Why sessions run without a memory ceiling here; null when they get one (session-memory.ts). */
   memoryUnavailable?: string | null
+  /** The sessions' own temp folders: their settings and where they live (agent-temp-api.ts). */
+  agentTemp: AgentTempApiDeps
   /** The agent CLIs sessions run with. */
   providers: ProviderRegistry
   /** The home's logins and which space runs on which (application/logins.ts). */
@@ -845,6 +848,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
   if (await handleSpawnApi(req, res, { workers: deps.workers, place: deps.place, outsideToken: deps.outsideToken, deliver: deps.deliver, spawns: deps.spawns, spawnToken: deps.spawnToken, spaces: deps.spaces, ledger: deps.bridge.ledger, sessionNamed: deps.sessionNamed, ...deps.taskLease }, url.pathname, method, json, readJson)) return true
   // The home's agents and the agent upgrade's leftovers (agents-api.ts).
   if (await handleAgentsApi(req, res, { agents: deps.agents, spaces: deps.spaces }, url.pathname, method, json, readJson)) return true
+  // Whether new sessions keep their temp files in a folder of their own, and where (agent-temp-api.ts).
+  if (await handleAgentTempApi(req, res, deps.agentTemp, url.pathname, method, json, readJson)) return true
   if (deps.jobs && await handleJobsApi(req, res, deps.jobs, url.pathname, method, json, readJson)) return true
   if (deps.tasks && await handleTasksApi(req, res, deps.tasks, url.pathname, method, json, readJson)) return true
   if (deps.push && await handlePushApi(req, res, deps.push, url, method, json, readJson)) return true
