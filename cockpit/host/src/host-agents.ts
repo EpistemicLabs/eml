@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module'
 import type { AgentBrains } from './agents.js'
 import { agentSignInTarget } from './agent-runtime.js'
-import type { BrainSpaces } from './brain-space.js'
+import { ownRuntimeOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
 import { createAgents, recordLogins, type AgentBrainStore, type Agents, type AgentSpaces, type LiveAgents, type SpaceSessionsDeps } from './application/agents.js'
 import type { LoginAgents, Logins } from './application/logins.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
@@ -128,4 +128,16 @@ export function hostAgents(deps: HostAgentsDeps, ports: HostAgentPorts, logins: 
     loginFolders: (id) => loginById(id),
     slugify: (require(CORE_INDEX) as { slugifyIdentityName: (name: string) => string }).slugifyIdentityName,
   })
+}
+
+/**
+ * Each agent CLI's files in the own runtime of a space (Codex's config.toml and hooks, Qwen Code's settings.json), as a
+ * login's folder gets them at boot: for every space at boot, a space added, and a space opened on another runtime.
+ */
+export function prepareSpaceRuntime(space: BrainSpace, providers: AgentProvider[], log: (line: string) => void): void {
+  const own = ownRuntimeOf(space)
+  if (!own) return
+  for (const provider of providers) {
+    try { provider.prepareRuntime?.(own) } catch (err) { log(`space ${space.name}: ${provider.label} files of ${own.id} not written — ${(err as Error).message}`) }
+  }
 }

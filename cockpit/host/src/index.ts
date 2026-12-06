@@ -83,9 +83,12 @@ import { createNextStepCheck } from './application/next-step.js'
 import { createSessionKind } from './application/session-kind.js'
 import { createCycles } from './application/cycles.js'
 import { loadAgentBrains } from './agents.js'
-import { hostAgentPorts, hostAgents, type HostAgentPorts, type HostAgentsDeps } from './host-agents.js'
+import { hostAgentPorts, hostAgents, prepareSpaceRuntime, type HostAgentPorts, type HostAgentsDeps } from './host-agents.js'
 import { upgradeAtStart } from './agent-upgrade.js'
 import { runUpgradeAgentsCommand } from './agent-upgrade-cli.js'
+import { hostRuntimeMigration } from './runtime-migration-host.js'
+import { HOME_LOGIN_ID } from './domain/login.js'
+import { runMigrateRuntimesCommand } from './runtime-migration-cli.js'
 import { WAITING_STARTS_FILE, BACKUPS_DIR, CHANNEL_BRIDGE_ACCOUNTS_FILE, CHAT_MODELS_FILE, CONFIG_DIR, DATA_DIR, JOBS_MIGRATION_REPORT_FILE, PLUGINS_HOME } from './paths.js'
 import type { UpgradeState } from './brain-space.js'
 import { loadSharedFlags, sweepOrphanBrains } from './team-space.js'
@@ -315,13 +318,11 @@ async function main() {
     agents: { list: () => portsOfAgents().loginAgents.list(), assign: (agentId, login) => portsOfAgents().loginAgents.assign(agentId, login) },
     providers: () => providers.all(),
   })
-  const loginCatalog = await logins.catalog()
 
   // The boot runs in this order: (1) the agent upgrade, (2) the agent runtime
   // migration, (3) each agent CLI prepares the logins' folders, (4) the spaces
-  // open. The login catalog above is read before (1); the agent upgrade leaves
-  // the logins as they are. From (1) on, each step finds the home as the one
-  // before left it.
+  // open. The login catalog is read after (2), which may add logins. From (1)
+  // on, each step finds the home as the one before left it.
 
   // (1) The agent upgrade. A home from before agent brains gets them now
   // (agent-upgrade.ts): a dry run on copies, the real run only when every
@@ -329,15 +330,34 @@ async function main() {
   // failed), the spaces stay unbound and carry the reason for the banner and
   // the boot refusal.
   // The config as the file has it after the upgrade, whatever its outcome, and why a space stayed unbound.
-  const { config, upgrade, states: upgradeStates } = await upgradeAtStart({
+  const { config: upgradedConfig, upgrade, states: upgradeStates } = await upgradeAtStart({
     dataDir: DATA_DIR, backupsDir: BACKUPS_DIR, readConfig: readCockpitConfig, writeConfig: (next) => writeCockpitConfig(next), log,
   })
   const upgradeStateOf = (brainId: string, bound: string | null | undefined): UpgradeState | null => (bound ? null : upgrade ?? upgradeStates.get(brainId) ?? null)
 
-  // (2) The agent runtime migration: where the agents' runtimes on disk are
-  // brought up to the current record before the spaces open (4), which write
-  // the runtimes' folders; (3) writes only the logins' folders. No runtime
-  // needs it yet, so the step does nothing.
+  // (2) The agent runtime migration (runtime-migration-host.ts): every agent
+  // onto its own runtime before the spaces open (4), which write the runtimes'
+  // folders, and before the plugins' one-time carry reads the Claude folders,
+  // which then reads the renamed ones. It resumes an interrupted run, never
+  // runs again after an undo, and writes the Claude memory files as notes.
+  // A space it holds for an answer opens with its sessions refused (below).
+  const runtimeMigration = hostRuntimeMigration({
+    ledger,
+    log,
+    brainUrl: server.baseUrl,
+    running: (spaceId) => {
+      const mainId = openSpaces?.main.id ?? null
+      return ledger.list().some((s) => (spaceId === undefined || (s.spaceId ?? mainId) === spaceId) && sessionRuns(s.sessionId))
+    },
+  })
+  const migrated = await runtimeMigration.atStart().catch((err: Error) => { log(`runtime migration: ${err.message}`); return null })
+  if (migrated && migrated.state !== 'none') {
+    log(`runtime migration: ${migrated.state}${migrated.agents.length ? ` (${migrated.agents.map((a) => `${a.id} ${a.kind}`).join(', ')})` : ''}`)
+    for (const problem of migrated.problems) log(`runtime migration: ${problem}`)
+  }
+  // The config and the logins as (1) and (2) left them.
+  const config = (await readCockpitConfig()) ?? upgradedConfig
+  const loginCatalog = await logins.catalog()
 
   // (3) Each agent CLI writes the files its sessions share across spaces into
   // every login's folder (for Claude Code: the turn-hook config, the skills,
@@ -378,24 +398,33 @@ async function main() {
     const extraRow = brainForLocalToken(extra.token)
     return extraRow ? [{ id: extraRow.id, agent: extra.agent ?? null, login: extra.login }] : []
   })
+  // An agent the runtime migration took off a login's folders (kinds A and B) carries what its spaces load today: for
+  // the one-time steps below its spaces count as on that login, read where its folders are now (the renamed ones).
+  const fromLogin = new Map(runtimeMigration.migrated().filter((a) => a.connectors).map((a) => [a.id, a.login]))
+  const renamedClaudeOf = (loginId: string) => runtimeMigration.migrated().find((a) => a.connectors && a.login === loginId && a.claude.after)?.claude.after ?? null
   const importSpaces = [{ id: row?.id ?? 'main', agent: config?.agent ?? null, login: config?.mainLogin }, ...extraRows]
-    .map((space) => ({ ...space, ownRuntime: agents.expectsRuntime(space.agent) }))
+    .map((space) => ({ ...space, ownRuntime: agents.expectsRuntime(space.agent) && !(space.agent && fromLogin.has(space.agent)) }))
   // What `claude mcp list` reports in the Claude folder of a space's login (asked once per folder, at the first boot only).
   const outsideOfFolder = outsideServersPerSpace(CONFIG_DIR, (configDir) => new OutsideServers({ bin: CLAUDE_BIN, configDir }))
   const outsideKnown = async (space: { id: string }) => {
-    const named = importSpaces.find((known) => known.id === space.id)?.login
-    const servers = await outsideOfFolder({ login: spaceLoginOf(named, loginCatalog.logins, loginCatalog.defaultId).login }).known()
+    const known = importSpaces.find((s) => s.id === space.id)
+    const migratedLogin = known?.agent ? fromLogin.get(known.agent) : undefined
+    const renamed = migratedLogin ? renamedClaudeOf(migratedLogin) : null
+    const login = spaceLoginOf(known?.login, loginCatalog.logins, loginCatalog.defaultId).login
+    const servers = await outsideOfFolder({ login: renamed ? { ...login, configDirs: { ...login.configDirs, claude: renamed } } : login }).known()
     return servers?.map(asOutsideOn) ?? null
   }
   const runtimeAgents = [...new Set(importSpaces.filter((space) => space.ownRuntime && space.agent).map((space) => space.agent as string))]
   try {
     const imported = await spacePlugins.setup(importSpaces, config?.plugins ?? {}, {
-      claudeJson: path.join(CONFIG_DIR, '.claude.json'),
+      claudeJson: path.join(renamedClaudeOf(HOME_LOGIN_ID) ?? CONFIG_DIR, '.claude.json'),
       agents: runtimeAgents.map((id) => {
         let allowed: string[] = []
         let definitions: Record<string, unknown> | null = null
         // A v2 record lists none: its tools are the space's plugins already.
-        try { const record = readAgentRuntime(id); allowed = record.version === 1 ? record.mcpServers : [] } catch { /* the runtime reports its own problem */ }
+        // A v1 record the runtime migration made v2 keeps its list for this import.
+        const v1 = runtimeMigration.migrated().find((a) => a.id === id)?.v1McpServers
+        try { const record = readAgentRuntime(id); allowed = record.version === 1 ? record.mcpServers : v1 ?? [] } catch { /* the runtime reports its own problem */ }
         try { definitions = readAgentMcpDefinitions(id) } catch { /* likewise */ }
         return { id, allowed, definitions }
       }),
@@ -452,17 +481,35 @@ async function main() {
   for (const space of spaces.list()) if (space.loginProblem && space.runtime.kind === 'home') log(`space ${space.name}: ${space.loginProblem}`)
   // An agent's own runtime gets each CLI's shared files in its own folder for that CLI, as a login's folder got them in
   // (3): Codex's config.toml and hooks, Qwen Code's settings.json (Claude Code's are written per space above).
-  const prepareRuntime = (space: BrainSpace) => {
-    const own = ownRuntimeOf(space)
-    if (!own) return
-    for (const provider of providers.all()) {
-      try { provider.prepareRuntime?.(own) } catch (err) { log(`space ${space.name}: ${provider.label} files of ${own.id} not written — ${(err as Error).message}`) }
-    }
-  }
+  const prepareRuntime = (space: BrainSpace) => prepareSpaceRuntime(space, providers.all(), log)
   for (const space of spaces.list()) prepareRuntime(space)
   spaces.onAdd(prepareRuntime)
   // A space opened on another agent's runtime (application/agents.ts) gets them as a space added does.
   spaces.onRebind(prepareRuntime)
+  // A space the runtime migration holds runs no session until the user answers split or merge (Settings › Agents).
+  const holdSpace = (space: BrainSpace) => {
+    const held = runtimeMigration.held().find((h) => h.space === space.id)
+    const own = ownRuntimeOf(space)
+    if (held && own) own.setProblem(`space "${held.spaceName}" runs on login "${held.logins[1]}", its agent on "${held.logins[0]}"; split it into an agent of its own or merge it into its agent in Settings › Agents first`)
+  }
+  for (const space of spaces.list()) holdSpace(space)
+  spaces.onRebind(holdSpace)
+  // After an answer or an undo over HTTP: the agents and spaces open on what the config and the records say now.
+  const reloadRuntimes = async () => {
+    const now = await readCockpitConfig()
+    const loaded = loadAgentBrains(now, server.baseUrl, log)
+    for (const entry of now?.agents ?? []) {
+      const brain = loaded.get(entry.id)
+      if (brain) agents.add(brain)
+      else agents.noteRuntime(entry.id, entry.runtime === true)
+    }
+    const snapshot = await spacePlugins.snapshot()
+    for (const space of spaces.list()) {
+      const bound = space.main ? now?.agent : now?.spaces?.find((s) => s.token === space.token)?.agent
+      if (bound) spaces.rebindSpace(space, bound, agents.expectsRuntime(bound), snapshot.filesFor(space.id))
+    }
+    await writeCodexServers().catch((err: Error) => log(`plugins: Codex and Qwen config — ${err.message}`))
+  }
   // A new session records the login its space runs on: it resumes on that one only (domain/login.ts resumeProblem).
   ledger.loginAt = (spaceId) => {
     const space = spaces.resolve(spaceId)
@@ -1730,7 +1777,7 @@ async function main() {
 
   const hostDeps: HostDeps =
     { accountGate, spaces, bridge, chat, chatFiles, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable,
-      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, agentAdmin, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
+      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, agentAdmin, runtimeMigration, afterRuntimeMigration: async () => { await reloadRuntimes() }, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
       taskLease: taskLease.spawn, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),
@@ -1901,6 +1948,7 @@ runServiceCommand(process.argv.slice(2))
   .then(async (handled) => handled || runRemoteCommand(process.argv.slice(2)))
   .then(async (handled) => handled || runDiagnoseCommand(process.argv.slice(2)))
   .then(async (handled) => handled || runUpgradeAgentsCommand(process.argv.slice(2)))
+  .then(async (handled) => handled || runMigrateRuntimesCommand(process.argv.slice(2)))
   .then(async (handled) => handled || runAgentCommand(process.argv.slice(2)))
   .then((handled) => { if (!handled) return main() })
   .catch((e) => { log(`cockpit host error: ${e.message}`); process.exit(1) })

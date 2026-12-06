@@ -68,7 +68,7 @@ import { PasteImageError, pastedImageFile, savePastedImage } from './paste-image
 import { ChatFileError, type ChatFileStore } from './chat-files.js'
 import { createRecentFiles, handleFilesApi, type FilesDeps } from './files-api.js'
 import { acknowledgeUpdateStatus, readUpdateStatus } from './update-status.js'
-import { applyUpdate, changesBrainSchema, checkForUpdate, readAppUpdateStatus, releaseNotesBetween, rollbackUpdate, setUpdateChannel } from './app-update.js'
+import { applyUpdate, changesBrainSchema, checkForUpdate, readAppUpdateStatus, releaseNotesBetween, rollbackUpdate, setUpdateChannel, type MigrationRollbackGuard } from './app-update.js'
 import { handleAccountApi } from './account.js'
 import type { AccountGate } from './account-gate.js'
 import { accountRequired } from './domain/account-gate.js'
@@ -84,6 +84,8 @@ import { COCKPIT_MCP_PATH } from './cockpit-mcp.js'
 import { RELAY_PATH } from './infrastructure/plugins/mcp-relay.js'
 import type { AgentBrains } from './agents.js'
 import { agentFailure, handleAgentsApi } from './agents-api.js'
+import { handleRuntimeMigrationApi, type RuntimeMigrationApiDeps } from './runtime-migration-api.js'
+import type { RuntimeMigration } from './application/runtime-migration.js'
 import { AgentError, type Agents } from './application/agents.js'
 import { handleAgentTempApi, type AgentTempApiDeps } from './agent-temp-api.js'
 import { isPageRoute, NOT_PASSED, SPACE_BRAIN_ROUTES } from './page-brain-routes.js'
@@ -162,6 +164,9 @@ export interface HostDeps {
   agents: AgentBrains
   /** The agents' use cases (application/agents.ts): a new agent, its login and switches, a space moved to another agent. */
   agentAdmin: Pick<Agents, 'details' | 'createAgent' | 'setAgentLogin' | 'setAgentSwitches' | 'moveSpaceToAgent'>
+  /** The agent runtime migration (runtime-migration-api.ts) and how the running cockpit follows a change of it. */
+  runtimeMigration?: RuntimeMigrationApiDeps['migration'] & Pick<RuntimeMigration, 'applied'>
+  afterRuntimeMigration?: RuntimeMigrationApiDeps['afterChange']
   /** The brain MCP endpoint and the hook routes (brain-mcp.ts), and their URLs, which a new space's session files name. */
   brainMcp: { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void>; handleHooks(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> }
   mcpUrl: string
@@ -900,6 +905,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
   if (await handleSpawnApi(req, res, { workers: deps.workers, place: deps.place, outsideToken: deps.outsideToken, deliver: deps.deliver, spawns: deps.spawns, spawnToken: deps.spawnToken, spaces: deps.spaces, ledger: deps.bridge.ledger, sessionNamed: deps.sessionNamed, ...deps.taskLease }, url.pathname, method, json, readJson)) return true
   // The home's agents and the agent upgrade's leftovers (agents-api.ts).
   if (await handleAgentsApi(req, res, { agents: deps.agents, spaces: deps.spaces, admin: deps.agentAdmin }, url.pathname, method, json, readJson)) return true
+  if (deps.runtimeMigration && deps.afterRuntimeMigration && await handleRuntimeMigrationApi(req, res, { migration: deps.runtimeMigration, afterChange: deps.afterRuntimeMigration }, url.pathname, method, json, readJson)) return true
   // Whether new sessions keep their temp files in a folder of their own, and where (agent-temp-api.ts).
   if (await handleAgentTempApi(req, res, deps.agentTemp, url.pathname, method, json, readJson)) return true
   if (deps.contacts && await handleContactsApi(req, res, deps.contacts, url, method, json, readJson)) return true
@@ -1330,7 +1336,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
             const behind = await spacesBehindRelay(deps.spaces.list())
             if (behind.length > 0) throw new Error(`This update changes the brain format, and ${behind.length === 1 ? `the shared space "${behind[0]}" is` : `the shared spaces ${behind.map(n => `"${n}"`).join(', ')} are`} not in sync with the relay yet. Update once ${behind.length === 1 ? 'it is' : 'they are'} connected and caught up.`)
           }
-          json(res, 200, id === 'apply' ? await applyUpdate(body?.version) : await rollbackUpdate())
+          json(res, 200, id === 'apply' ? await applyUpdate(body?.version) : await rollbackUpdate(rollbackGuard(deps)))
         } catch (err) {
           json(res, 409, { error: { code: 'UPDATE_FAILED', message: (err as Error).message } })
         }
@@ -1900,4 +1906,17 @@ export function createHostServer(deps: HostDeps, allowedOrigins: string[]): http
   })
 
   return server
+}
+
+/** Going back to a version without the agents' own runtimes undoes the runtime migration first (app-update.ts beforeRollback). */
+function rollbackGuard(deps: Pick<HostDeps, 'runtimeMigration' | 'afterRuntimeMigration'>): MigrationRollbackGuard | undefined {
+  const migration = deps.runtimeMigration
+  if (!migration) return undefined
+  return {
+    applied: () => migration.applied(),
+    async undo() {
+      await migration.undo()
+      await deps.afterRuntimeMigration?.('undone')
+    },
+  }
 }

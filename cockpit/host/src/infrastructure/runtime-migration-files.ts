@@ -1,0 +1,315 @@
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import type { JournalLine, MigrationEffects, MigrationRun, MigrationRuns, MigrationSnapshot, RunFile } from '../application/runtime-migration.js'
+import type { ProviderId } from '../domain/agent-provider.js'
+import { agentRecordFile } from '../domain/agent-runtime.js'
+import type { MemoryProject, MigrationOp, SpaceFolder } from '../domain/runtime-migration.js'
+import { agentRuntimeFile } from './agent-records.js'
+import { diskTranscripts } from './session-transcripts.js'
+
+/**
+ * The agent runtime migration on disk (application/runtime-migration.ts):
+ *
+ *   <root>/<stamp>/plan.json        the run (domain/runtime-migration.ts MigrationPlan, its answers)
+ *   <root>/<stamp>/journal.jsonl    one line per op done or undone, and the run's outcome
+ *   <root>/<stamp>/snapshot/        the files it changes as they were, under their path relative to the home
+ *   <root>/<stamp>/aside/           what the undo moved out of the way (never deleted)
+ *
+ * Folders move by rename only, on one disk: the preflight refuses a rename or move across disks, or into a target
+ * that is there, before anything changes. The user's config is copied by an explicit list, and never a sign-in.
+ */
+
+const OWNER_ONLY = 0o700
+
+const readJson = (file: string): unknown => {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null }
+}
+
+/** Files that hold a sign-in: never copied, whatever the list says. */
+const CREDENTIALS = new Set(['.credentials.json', 'auth.json', 'oauth_creds.json', 'qwen-api-key'])
+
+/** The user's own config of each agent CLI: what a new folder of a second agent on the same login starts with. */
+const USER_CONFIG: Record<ProviderId, { files: string[]; dirs: string[] }> = {
+  claude: { files: ['settings.json', '.claude.json', 'CLAUDE.md'], dirs: ['skills', 'commands', 'agents'] },
+  codex: { files: ['config.toml'], dirs: [] },
+  qwen: { files: ['settings.json'], dirs: [] },
+}
+/** Keys of Claude Code's .claude.json that are an account or a key, left out of the copy. */
+const CLAUDE_JSON_ACCOUNT = ['oauthAccount', 'primaryApiKey', 'customApiKeyResponses', 'userID']
+/** Keys of Qwen Code's settings.json that are a sign-in or the cockpit's, left out of the copy. */
+const QWEN_NOT_USER = ['security', 'mcpServers', 'env']
+
+/** What of a copied file is the user's: no account, no key, none of the cockpit's own tables (it writes them again). */
+function userPart(provider: ProviderId, name: string, text: string): string {
+  if (provider === 'claude' && name === '.claude.json') {
+    const parsed = JSON.parse(text) as Record<string, unknown>
+    for (const key of CLAUDE_JSON_ACCOUNT) delete parsed[key]
+    return JSON.stringify(parsed, null, 2)
+  }
+  if (provider === 'qwen' && name === 'settings.json') {
+    const parsed = JSON.parse(text) as Record<string, unknown>
+    for (const key of QWEN_NOT_USER) delete parsed[key]
+    return JSON.stringify(parsed, null, 2)
+  }
+  if (provider === 'codex' && name === 'config.toml') {
+    // The MCP servers and hooks tables are the cockpit's (codex/index.ts writes them per folder).
+    const kept: string[] = []
+    let skip = false
+    for (const line of text.split('\n')) {
+      const header = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*$/.exec(line)
+      if (header) skip = /^(mcp_servers|hooks)(\.|$)/.test(header[1])
+      if (!skip) kept.push(line)
+    }
+    return kept.join('\n')
+  }
+  return text
+}
+
+function copyTree(from: string, to: string): void {
+  fs.mkdirSync(to, { recursive: true, mode: OWNER_ONLY })
+  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+    if (CREDENTIALS.has(entry.name)) continue
+    const source = path.join(from, entry.name)
+    const target = path.join(to, entry.name)
+    if (entry.isDirectory()) copyTree(source, target)
+    else if (entry.isFile()) fs.copyFileSync(source, target)
+  }
+}
+
+/** The nearest folder above `file` (or itself) that exists: where a new folder would be made. */
+function existingAncestor(file: string): string {
+  let at = file
+  while (!fs.existsSync(at)) {
+    const up = path.dirname(at)
+    if (up === at) return at
+    at = up
+  }
+  return at
+}
+
+export interface DiskEffectsOptions {
+  /** The disk a path is on (tests pass a stand-in to show two disks). */
+  deviceOf?: (file: string) => number
+}
+
+/** The file part of the effects: folders, copies, renames and records. */
+export function diskMigrationFiles(options: DiskEffectsOptions = {}): Pick<MigrationEffects, 'preflight' | 'exists' | 'mkdir' | 'rename' | 'copyConfig' | 'moveAside' | 'transcripts' | 'writeRecord' | 'restoreRecord'> {
+  const deviceOf = options.deviceOf ?? ((file: string) => fs.statSync(file).dev)
+  return {
+    preflight(ops: MigrationOp[]) {
+      const problems: string[] = []
+      const across = (from: string, to: string) => {
+        if (!fs.existsSync(from)) return
+        const at = existingAncestor(path.dirname(to))
+        if (deviceOf(from) !== deviceOf(at)) problems.push(`${from} is on another disk than ${at}; the migration renames, it never copies a folder across disks.`)
+      }
+      for (const op of ops) {
+        if (op.op === 'rename') {
+          if (fs.existsSync(op.to)) problems.push(`${op.to} is there already; the migration renames into a free place only.`)
+          across(op.from, op.to)
+        } else if (op.op === 'move-session') {
+          across(op.from, op.to)
+        } else if (op.op === 'mkdir' && fs.existsSync(op.dir) && fs.readdirSync(op.dir).length > 0) {
+          problems.push(`${op.dir} is there already and not empty.`)
+        }
+      }
+      return [...new Set(problems)]
+    },
+    exists: (file) => fs.existsSync(file),
+    mkdir(dir) {
+      fs.mkdirSync(dir, { recursive: true, mode: OWNER_ONLY })
+      fs.chmodSync(dir, OWNER_ONLY)
+    },
+    rename(from, to) {
+      fs.mkdirSync(path.dirname(to), { recursive: true, mode: OWNER_ONLY })
+      fs.chmodSync(path.dirname(to), OWNER_ONLY)
+      // A rename, never a copy: across disks it fails (EXDEV) and the folder stays where it was.
+      fs.renameSync(from, to)
+    },
+    copyConfig(provider, from, to) {
+      const list = USER_CONFIG[provider]
+      fs.mkdirSync(to, { recursive: true, mode: OWNER_ONLY })
+      for (const name of list.files) {
+        const source = path.join(from, name)
+        if (CREDENTIALS.has(name) || !fs.existsSync(source)) continue
+        let text: string
+        try { text = userPart(provider, name, fs.readFileSync(source, 'utf8')) } catch { continue }
+        fs.writeFileSync(path.join(to, name), text, { mode: 0o600 })
+      }
+      for (const name of list.dirs) {
+        const source = path.join(from, name)
+        if (fs.existsSync(source) && fs.statSync(source).isDirectory()) copyTree(source, path.join(to, name))
+      }
+    },
+    moveAside(dir, run) {
+      const target = path.join(run.dir, 'aside', dir.replace(/^[/\\]+/, '').replace(/[:\\]/g, '_'))
+      fs.mkdirSync(path.dirname(target), { recursive: true, mode: OWNER_ONLY })
+      const free = fs.existsSync(target) ? `${target}-${Date.now()}` : target
+      fs.renameSync(dir, free)
+    },
+    transcripts: diskTranscripts,
+    writeRecord(record) {
+      const file = agentRuntimeFile(record.agentId)
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: OWNER_ONLY })
+      fs.writeFileSync(file, JSON.stringify(agentRecordFile(record), null, 2) + '\n', { mode: 0o600 })
+      fs.chmodSync(file, 0o600)
+    },
+    restoreRecord(agentId, raw) {
+      const file = agentRuntimeFile(agentId)
+      if (raw === null) { fs.rmSync(file, { force: true }); return }
+      fs.writeFileSync(file, raw, { mode: 0o600 })
+      fs.chmodSync(file, 0o600)
+    },
+  }
+}
+
+export interface DiskRunsOptions {
+  /** backups/agent-runtime */
+  root: string
+  /** The cockpit home: snapshot files are kept under their path relative to it. */
+  home: string
+  /** The files the snapshot keeps: the cockpit config, every agent.json, plugins/spaces.json, sessions.json, each .claude.json. */
+  files: () => string[]
+  configFile: string
+  ledgerFile: string
+  /** A space's id from its token (control.db), and the main space's id. */
+  spaceIdOf: (token: string) => string | null
+}
+
+const snapshotPath = (run: string, home: string, file: string) => {
+  const rel = path.relative(home, file)
+  const inside = rel && !rel.startsWith('..') && !path.isAbsolute(rel)
+  return path.join(run, 'snapshot', inside ? rel : path.join('_outside', file.replace(/^[/\\]+/, '').replace(/[:\\]/g, '_')))
+}
+
+export function diskMigrationRuns(options: DiskRunsOptions): MigrationRuns {
+  const read = (dir: string): MigrationRun | null => {
+    const file = readJson(path.join(dir, 'plan.json')) as RunFile | null
+    if (!file || file.version !== 1) return null
+    let journal: JournalLine[] = []
+    try {
+      journal = fs.readFileSync(path.join(dir, 'journal.jsonl'), 'utf8').split('\n').filter(Boolean).flatMap((line) => {
+        // A line cut off by a crash is not a line.
+        try { return [JSON.parse(line) as JournalLine] } catch { return [] }
+      })
+    } catch { /* no journal yet */ }
+    return { dir, file, journal }
+  }
+  const write = (run: MigrationRun) => {
+    const tmp = path.join(run.dir, 'plan.json.tmp')
+    fs.writeFileSync(tmp, JSON.stringify(run.file, null, 2) + '\n', { mode: 0o600 })
+    fs.renameSync(tmp, path.join(run.dir, 'plan.json'))
+  }
+  return {
+    latest() {
+      let names: string[] = []
+      try { names = fs.readdirSync(options.root).sort() } catch { return null }
+      for (const name of names.reverse()) {
+        const run = read(path.join(options.root, name))
+        if (run) return run
+      }
+      return null
+    },
+    create(file) {
+      let dir = path.join(options.root, file.stamp)
+      for (let n = 2; fs.existsSync(dir); n++) dir = path.join(options.root, `${file.stamp}-${n}`)
+      fs.mkdirSync(dir, { recursive: true, mode: OWNER_ONLY })
+      const kept: string[] = []
+      for (const source of options.files()) {
+        if (!fs.existsSync(source)) continue
+        const target = snapshotPath(dir, options.home, source)
+        fs.mkdirSync(path.dirname(target), { recursive: true, mode: OWNER_ONLY })
+        fs.copyFileSync(source, target)
+        fs.chmodSync(target, 0o600)
+        kept.push(source)
+      }
+      fs.writeFileSync(path.join(dir, 'snapshot', 'files.json'), JSON.stringify(kept, null, 2) + '\n', { mode: 0o600 })
+      const run: MigrationRun = { dir, file, journal: [] }
+      write(run)
+      return run
+    },
+    write,
+    append(run, line) {
+      run.journal.push(line)
+      const fd = fs.openSync(path.join(run.dir, 'journal.jsonl'), 'a', 0o600)
+      try {
+        fs.writeSync(fd, JSON.stringify(line) + '\n')
+        fs.fsyncSync(fd)
+      } finally {
+        fs.closeSync(fd)
+      }
+    },
+    snapshot(run): MigrationSnapshot {
+      const kept = new Set((readJson(path.join(run.dir, 'snapshot', 'files.json')) as string[] | null) ?? [])
+      const at = (file: string) => snapshotPath(run.dir, options.home, file)
+      const config = (readJson(at(options.configFile)) ?? {}) as { agent?: string; spaces?: Array<{ token?: string; agent?: string }>; agents?: Array<{ id?: string; runtime?: boolean }> }
+      const ledger = (readJson(at(options.ledgerFile)) ?? {}) as { sessions?: Record<string, { loginId?: unknown }> }
+      return {
+        record(agentId) {
+          const file = agentRuntimeFile(agentId)
+          return kept.has(file) ? fs.readFileSync(at(file), 'utf8') : null
+        },
+        sessionLogin(sessionId) {
+          const entry = ledger.sessions?.[sessionId]
+          if (!entry) return undefined
+          return typeof entry.loginId === 'string' ? entry.loginId : null
+        },
+        runtime: (agentId) => config.agents?.some((a) => a.id === agentId && a.runtime === true) === true,
+        spaceAgent(spaceId) {
+          if (run.file.mainSpace === spaceId) return config.agent ?? null
+          return config.spaces?.find((s) => typeof s.token === 'string' && options.spaceIdOf(s.token) === spaceId)?.agent ?? null
+        },
+      }
+    },
+  }
+}
+
+/** The projects of a Claude folder with files under projects/<p>/memory/, and the conversations each keeps. */
+export function memoryProjects(claudeDir: string): MemoryProject[] {
+  const projects = path.join(claudeDir, 'projects')
+  let names: string[] = []
+  try { names = fs.readdirSync(projects) } catch { return [] }
+  const out: MemoryProject[] = []
+  for (const name of names.sort()) {
+    const memory = path.join(projects, name, 'memory')
+    const files: string[] = []
+    const walk = (dir: string) => {
+      let entries: fs.Dirent[] = []
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
+      for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) walk(full)
+        else if (entry.isFile()) files.push(full)
+      }
+    }
+    walk(memory)
+    if (files.length === 0) continue
+    let transcripts: string[] = []
+    try { transcripts = fs.readdirSync(path.join(projects, name)).filter((f) => f.endsWith('.jsonl')).map((f) => f.slice(0, -'.jsonl'.length)) } catch { /* none */ }
+    out.push({ name, files, transcripts })
+  }
+  return out
+}
+
+/** The folders the spaces' projects run in, from the cockpit's project registries (project-registry.ts). */
+export function registryFolders(registries: Array<{ space: string; file: string }>): SpaceFolder[] {
+  return registries.flatMap(({ space, file }) => {
+    const parsed = readJson(file) as { projects?: Record<string, { path?: unknown; brainProjectId?: unknown }> } | null
+    return Object.values(parsed?.projects ?? {}).flatMap((entry) => (typeof entry.path === 'string'
+      ? [{ space, folder: entry.path, scope: typeof entry.brainProjectId === 'string' ? `project.${entry.brainProjectId}` : null }]
+      : []))
+  })
+}
+
+/**
+ * The agent CLIs whose sign-in a folder set holds now, by the file each keeps it in (never read for its values). Qwen
+ * Code's API key is kept per login, outside its folder, so only its own sign-in counts.
+ */
+export function signedInIn(configDirs: Record<ProviderId, string>, os: string): ProviderId[] {
+  const out: ProviderId[] = []
+  const claudeJson = readJson(path.join(configDirs.claude, '.claude.json')) as { oauthAccount?: unknown } | null
+  if (fs.existsSync(path.join(configDirs.claude, '.credentials.json')) || (os === 'darwin' && claudeJson?.oauthAccount)) out.push('claude')
+  if (fs.existsSync(path.join(configDirs.codex, 'auth.json'))) out.push('codex')
+  if (fs.existsSync(path.join(configDirs.qwen, 'oauth_creds.json'))) out.push('qwen')
+  return out
+}
