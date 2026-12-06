@@ -579,8 +579,8 @@ call they serve, and the host acts for that session, in its space and for its ta
 space with a runtime of its own too. A wake for a chat comes as `POST /v1/tasks/<id>/wake` with `channel: 'whatsapp'`,
 and without `sessionId` when a person added the chat to the task.
 
-**A plugin that needs its caller.** An MCP server that acts for the session calling it declares `caller` on its stdio
-part, with `shared` and without secrets (`domain/plugin-manifest.ts`; anything else is refused). The cockpit runs one
+**A plugin that needs its caller.** An MCP server of an official plugin that acts for the session calling it declares
+`caller` on its stdio part, with `shared` and without secrets (`domain/plugin-manifest.ts`; anything else is refused). The cockpit runs one
 process for the plugin (`infrastructure/plugins/shared-mcp.ts`) and writes into each space's session files an entry for
 `<relay>/plugin/<id>` with the plugin's relay key and the session's MCP token and id: Claude Code's `mcp.json` with the
 space's token and `${COCKPIT_SESSION_ID}`, Codex with `env_http_headers`, Qwen Code with `${ENV}` headers. No

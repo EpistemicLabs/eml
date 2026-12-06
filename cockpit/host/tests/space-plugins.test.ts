@@ -286,11 +286,18 @@ describe('a plugin that needs its caller', () => {
   const vars = { NODE: '/bin/node', COCKPIT_DIST: '/dist', RELAY: 'http://127.0.0.1:4317/mcp-relay' }
 
   it('declares it on a shared stdio part only, without secrets', () => {
-    const part = (mcp: Record<string, unknown>) => readManifest({ id: 'p', name: 'P', tier: 'custom', parts: { mcp } }, 'custom')
+    const part = (mcp: Record<string, unknown>) => readManifest({ id: 'p', name: 'P', tier: 'official', parts: { mcp } }, 'official')
     expect(part({ transport: 'stdio', caller: true, command: 'p-mcp' })).toEqual({ ok: false, reason: 'a part that needs its caller runs shared: set shared' })
     expect(part({ transport: 'http', caller: true, url: 'https://x.example/mcp' }).ok).toBe(false)
     expect(part({ transport: 'stdio', shared: true, caller: true, command: 'p-mcp', env: { KEY: { secret: 'key' } } })).toEqual({ ok: false, reason: 'a part that needs its caller runs once for the plugin: it takes no secrets' })
     expect(part({ transport: 'stdio', shared: true, caller: true, command: 'p-mcp' }).ok).toBe(true)
+  })
+
+  it('is for an official plugin only: a custom or dev plugin may not declare it', () => {
+    for (const tier of ['custom', 'dev'] as const) {
+      expect(readManifest({ id: 'p', name: 'P', tier, parts: { mcp: { transport: 'stdio', shared: true, caller: true, command: 'p-mcp' } } }, tier))
+        .toEqual({ ok: false, reason: `only an official plugin may need its caller, not a ${tier} one` })
+    }
   })
 
   it('reaches the one process of the plugin through the relay, marked to carry the caller', () => {
