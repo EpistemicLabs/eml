@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import { feedbackOpId } from '../src/domain/feedback.js'
 import { directoryQueryOf, endTurn, listSessions, schedule, sendFeedback, sendMessage, type SendMessagePorts } from '../src/application/session-tools.js'
 import type { MessageRequest } from '../src/application/deliver-message.js'
@@ -38,6 +39,12 @@ describe('the tool definitions', () => {
     // Any word is taken for target, so the tool can answer an unknown one (application/jobs.ts).
     expect(input.target.safeParse('session').success).toBe(true)
     expect(input.job.description).toBe('The task whose schedule to act on: its id (or the first 8 characters) or its exact name.')
+  })
+
+  it('end_turn takes a question as its text or as its text with answer options', () => {
+    const input = z.object(SESSION_TOOLS.endTurn.input)
+    expect(input.safeParse({ result: 'x', questions: ['Go?', { text: 'Which layout?', options: ['Cards', 'Table'] }] }).success).toBe(true)
+    expect(input.safeParse({ result: 'x', questions: [7] }).success).toBe(false)
   })
 
   it('end_turn says that a task with a next run needs no check, that leaving check out keeps the wake-up, and to keep working when nothing is waited for', () => {

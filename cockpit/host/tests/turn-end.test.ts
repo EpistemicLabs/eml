@@ -19,6 +19,25 @@ describe('reading an end_turn call', () => {
     expect(read).toEqual({ ok: true, call: { result: 'PR is open.', ask: { who: 'Sam', what: 'merges it' }, questions: ['Ship it?'], checked: 'CI' } })
   })
 
+  it('reads a question with answer options as its words: what the task keeps and shows of a question is its text', () => {
+    expect(readEndTurn({ result: 'x', questions: ['Go?', { text: ' Which layout? ', options: [' Cards ', 'Table', ' '] }, { text: 'Today?' }] }))
+      .toEqual({ ok: true, call: { result: 'x', questions: ['Go?', 'Which layout?', 'Today?'] } })
+    expect(readEndTurn({ result: 'x', questions: [{ text: 'Which?', options: ['A', 'B', 'C', 'D'] }] })).toEqual({ ok: true, call: { result: 'x', questions: ['Which?'] } })
+  })
+
+  it('refuses answer options that are not 2 to 4 short, different labels, and a question without words', () => {
+    expect(error({ result: 'x', questions: [{ text: 'Which?', options: ['Cards'] }] }))
+      .toBe('Not recorded: question 1 has 1 option; give 2 to 4, or none for a yes/no question. Call end_turn again.')
+    expect(error({ result: 'x', questions: ['Go?', { text: 'Which?', options: ['A', 'B', 'C', 'D', 'E'] }] }))
+      .toBe('Not recorded: question 2 has 5 options; give 2 to 4, or none for a yes/no question. Call end_turn again.')
+    expect(error({ result: 'x', questions: [{ text: 'Which?', options: ['Cards', 'x'.repeat(61)] }] }))
+      .toBe('Not recorded: an option of question 1 has 61 characters; keep each to a short label of at most 60. Call end_turn again.')
+    expect(error({ result: 'x', questions: [{ text: 'Which?', options: ['Cards', ' cards '] }] }))
+      .toBe('Not recorded: question 1 has the option "cards" twice. Call end_turn again.')
+    expect(error({ result: 'x', questions: [{ text: ' ', options: ['Cards', 'Table'] }] }))
+      .toBe('Not recorded: question 1 has options but no text. Call end_turn again.')
+  })
+
   it('reads an ask with its kind and due, and a check with its time and reason', () => {
     expect(readEndTurn({ result: 'Form ready.', ask: { who: 'kim', what: 'Sign it.', kind: ' DO ', due: '2026-11-28' }, check: { when: ` ${WHEN} `, why: ' Signed? ' } }))
       .toEqual({ ok: true, call: { result: 'Form ready.', ask: { who: 'kim', what: 'Sign it.', kind: 'do', due: '2026-11-28' }, check: { when: WHEN, why: 'Signed?' } } })
@@ -509,6 +528,7 @@ describe('the texts', () => {
     expect(END_TURN_DESCRIPTION).toContain('It replaces the task\'s wake-up. Leave check out to keep the wake-up the task has; "none" removes it. An ask never removes it: the user\'s move and your check-back stand side by side.')
     expect(END_TURN_DESCRIPTION).toContain('kind: for the user: do (a step they take themselves, outside this chat: sign, call, send, decide; their Inbox shows it as their move) or review (a result to look at; the default).')
     expect(END_TURN_DESCRIPTION).toContain('due: when the step is due, as YYYY-MM-DD or YYYY-MM-DDTHH:MM.')
+    expect(END_TURN_DESCRIPTION).toContain('questions: what only the user can decide, one entry per question. Ask them in your reply as a numbered list and copy that list here. For an either/or or a choice between a few concrete paths, give the entry as { text, options }: 2 to 4 short labels the user picks from, also named in your reply. A yes/no question needs none.')
     expect(END_TURN_DESCRIPTION.split('\n').at(-1)).toBe('The answer says what the task holds after the call: its asks, its check, its repeating times and its next run. Check it against what you meant.')
     // An agent that waits for nothing has no reason to stop: said with what an open task needs, once.
     expect(END_TURN_DESCRIPTION.split('\n')[5]).toBe('While the task is open, a call needs an ask, questions, failed or a check, unless the task has a next run from its schedule or waits on open steps that are each covered (an agent works on it, it has a wake-up or schedule, the runner starts it, or it waits on someone): then say in result which step it waits on. While the task has open steps, ask no review: the cockpit holds it back and asks the user itself once the last step closes. If the next step is yours and you wait for nothing, do not end the turn: keep working.')
