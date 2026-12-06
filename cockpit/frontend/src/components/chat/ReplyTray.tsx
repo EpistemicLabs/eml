@@ -6,7 +6,7 @@ import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { FOCUS, buttonVariants } from '@/shared/view/ui';
 
-import { ANSWER_ICON, ANSWER_WORD, KEY_HINT } from './ReplyBlocks';
+import { ANSWER_ICON, answerWord, KEY_HINT } from './ReplyBlocks';
 import { dispatchReply, trayHead, type ReplyItem } from './reply-draft';
 import { TARGET } from './tool-icons';
 
@@ -77,7 +77,7 @@ export function ReplyTray({
                   <Icon aria-hidden className="mt-0.5 size-3.5 flex-shrink-0 text-muted-foreground" strokeWidth={1.8} />
                   <span className="flex min-w-0 flex-col">
                     <span title={item.quote} className="truncate text-muted-foreground">{passageOf(item)}</span>
-                    <span className="break-words text-foreground">{item.kind === 'comment' ? item.text : ANSWER_WORD[item.kind]}</span>
+                    <span className="break-words text-foreground">{answerWord(item)}</span>
                   </span>
                 </button>
                 <button

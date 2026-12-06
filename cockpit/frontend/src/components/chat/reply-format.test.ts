@@ -39,6 +39,11 @@ describe('formatReply', () => {
     ].join('\n'));
   });
 
+  it('writes a picked answer option as its label', () => {
+    const text = formatReply([{ question: 2, quote: 'Which layout?', kind: 'option', text: 'Cards' }], [], '');
+    expect(text).toBe('Replying to your message:\n\nQuestion 2:\n   > Which layout?\n   Option: Cards');
+  });
+
   it('writes the fixed sentence for "You decide"', () => {
     const text = formatReply([{ question: 3, quote: 'Pick a name?', kind: 'decide', text: '' }], [], '');
     expect(text).toBe(`Replying to your message:\n\nQuestion 3:\n   > Pick a name?\n   ${ANSWER_TEXT.decide}`);
@@ -91,6 +96,15 @@ describe('parseReply', () => {
 
   it('reads free text right after the items', () => {
     expect(parseReply(formatReply([yes(1, 'A?')], [], 'More.'))?.free).toBe('More.');
+  });
+
+  it('reads back a picked option as its label', () => {
+    const lines: ReplyLine[] = [{ question: 1, quote: 'Which layout?', kind: 'option', text: 'Cards' }, yes(2, 'Ship it?')];
+    expect(parseReply(formatReply(lines, [], 'Thanks.'))).toEqual({ lines, open: [], free: 'Thanks.' });
+  });
+
+  it('keeps a comment that reads like an option a comment', () => {
+    expect(parseReply(formatReply([comment('Plan', 'Option: Cards')], [], ''))?.lines[0]).toEqual(comment('Plan', 'Option: Cards'));
   });
 
   it('keeps a comment that reads "Yes" a comment', () => {

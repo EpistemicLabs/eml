@@ -6,6 +6,9 @@ import { parseInZone, userTimeZone } from '@/lib/time-zone';
 /** Whose move it is, as an end_turn call asks it: for the owner, a step they do (do) or a result to look at (review). */
 export interface TurnAsk { who: string; what: string; kind: 'do' | 'review' | null; due: string | null }
 
+/** A question of an end_turn call: its words, and the answers the agent offers for it (none: Yes and No). */
+export interface AskedQuestion { text: string; options: string[] }
+
 /** An end_turn call's input, as far as the line reads it. */
 export interface EndTurnCall {
   kind: 'end_turn';
@@ -14,7 +17,7 @@ export interface EndTurnCall {
   ask: TurnAsk | null;
   /** When the agent looks again (check): a time, "none" (the wake-up removed), or null when the call leaves it as it is. */
   check: { when: string; why: string } | 'none' | null;
-  questions: string[];
+  questions: AskedQuestion[];
   failed: string | null;
   /** The instant the host saved the check for, from the tool's answer (host domain/turn-end.ts savedAs); null when it names none. */
   savedAt: string | null;
@@ -41,6 +44,15 @@ export interface TurnEndLine {
 
 const said = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
+/** A question as the tool takes it: its text, or { text, options }; null when it has no words. */
+function askedOf(value: unknown): AskedQuestion | null {
+  const fields = value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+  const text = said(fields ? fields.text : value);
+  if (!text) return null;
+  const options = Array.isArray(fields?.options) ? fields.options.map(said).filter(Boolean) : [];
+  return { text, options };
+}
+
 /** The host's answer names the zone a when was read in and the instant it saved: "… look again at 2026-11-26T20:15 (Asia/Bangkok, 2026-11-26T13:15Z)". */
 const SAVED_AT = /look again at \S+ \([^,()]+, (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)\)/;
 
@@ -60,7 +72,7 @@ export function turnEndOfTool(tool: { name: string; input: Record<string, unknow
     result: said(tool.input.result),
     ask: asked && askWho ? { who: askWho, what: said(asked.what), kind: kind === 'do' || kind === 'review' ? kind : null, due: said(asked.due) || null } : null,
     check: said(check).toLowerCase() === 'none' ? 'none' : checkFields && said(checkFields.when) ? { when: said(checkFields.when), why: said(checkFields.why) } : null,
-    questions: Array.isArray(questions) ? questions.map(said).filter(Boolean) : [],
+    questions: Array.isArray(questions) ? questions.flatMap((question) => askedOf(question) ?? []) : [],
     failed: said(tool.input.failed) || null,
     savedAt: SAVED_AT.exec(tool.output ?? '')?.[1] ?? null,
   };

@@ -7,17 +7,21 @@
 import { namedStep, type HastNode } from '@/lib/rehype';
 
 import { fallbackQuestions, matchQuestions } from './reply-questions';
+import type { AskedQuestion } from './turn-end-line';
 
 /** The attribute every block carries: its index in the message. */
 export const BLOCK_ATTR = 'data-reply-block';
 /** The attribute a question's block carries: the question's number, 1-based, as the agent asked it. */
 export const QUESTION_ATTR = 'data-reply-question';
+/** The attribute of a question the agent gave answer options for: the options' labels, as a JSON array. */
+export const OPTIONS_ATTR = 'data-reply-options';
 /** The attribute of the list under the message that holds the questions no block matches. */
 export const UNPLACED_ATTR = 'data-reply-unplaced';
 
 /** The same attributes as HAST properties. */
 const BLOCK_PROP = 'dataReplyBlock';
 const QUESTION_PROP = 'dataReplyQuestion';
+const OPTIONS_PROP = 'dataReplyOptions';
 const UNPLACED_PROP = 'dataReplyUnplaced';
 
 /** Copied or read as they are: no block inside. */
@@ -63,11 +67,11 @@ const stamp = (node: HastNode, props: Record<string, string>) => {
 
 /**
  * A rehype plugin that numbers the message's blocks and marks its questions. `questions`: the end_turn call's
- * questions, matched to the blocks; the ones no block matches are listed under the message, one item each, numbered
- * on as blocks and answerable like the others. null: the turn made no call, so the blocks ending in "?" are the
+ * questions, matched to the blocks by their text, each carrying its answer options; the ones no block matches are
+ * listed under the message, one item each, numbered on as blocks and answerable like the others. null: the turn made no call, so the blocks ending in "?" are the
  * questions, numbered in order. undefined: a message that waits on nothing, numbered only.
  */
-export function rehypeReplyBlocks(questions: string[] | null | undefined) {
+export function rehypeReplyBlocks(questions: AskedQuestion[] | null | undefined) {
   const attacher = () => (tree: HastNode) => {
     const blocks = collectBlocks(tree);
     blocks.forEach((block, index) => stamp(block, { [BLOCK_PROP]: String(index) }));
@@ -77,19 +81,20 @@ export function rehypeReplyBlocks(questions: string[] | null | undefined) {
       fallbackQuestions(texts).forEach((block, index) => stamp(blocks[block], { [QUESTION_PROP]: String(index + 1) }));
       return;
     }
-    const placed = matchQuestions(questions, texts);
+    const placed = matchQuestions(questions.map((question) => question.text), texts);
     const unplaced: HastNode[] = [];
     placed.forEach((block, index) => {
-      const number = String(index + 1);
+      const { text, options } = questions[index];
+      const marks = { [QUESTION_PROP]: String(index + 1), ...(options.length > 0 ? { [OPTIONS_PROP]: JSON.stringify(options) } : {}) };
       if (block !== null) {
-        stamp(blocks[block], { [QUESTION_PROP]: number });
+        stamp(blocks[block], marks);
         return;
       }
       unplaced.push({
         type: 'element',
         tagName: 'li',
-        properties: { [BLOCK_PROP]: String(blocks.length + unplaced.length), [QUESTION_PROP]: number },
-        children: [{ type: 'text', value: questions[index] }],
+        properties: { [BLOCK_PROP]: String(blocks.length + unplaced.length), ...marks },
+        children: [{ type: 'text', value: text }],
       });
     });
     if (unplaced.length === 0) return;

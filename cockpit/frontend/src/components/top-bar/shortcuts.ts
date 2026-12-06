@@ -40,6 +40,7 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: [MOD, '↑'], label: "From the message box to the agent's open questions", group: 'Chat' },
   { keys: ['Esc'], label: 'The same, from an empty message box while the agent waits on you', group: 'Chat' },
   { keys: ['Y', 'N', 'C', 'D'], label: 'Yes, No, Comment or You decide on the question in focus', group: 'Chat' },
+  { keys: ['1–4'], label: "Pick one of the agent's answer options on the question in focus", group: 'Chat' },
   { keys: ['←', '→'], label: "Move between a question's answers", group: 'Chat' },
   { keys: ['↑'], label: 'Bring back your last message, in an empty message box', group: 'Chat' },
   { keys: ['Shift', 'Tab'], label: 'Switch the permission mode, in the message box', group: 'Chat' },

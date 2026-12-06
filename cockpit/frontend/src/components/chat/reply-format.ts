@@ -1,10 +1,16 @@
 // The text a collected reply is sent as, and how a sent one is read back: the agent receives plain text, and history
 // replays only that text, so the chat's bubble parses the same shape. No DOM in this module, so it is unit-tested as it is.
 
-/** How a passage was answered: one of the three fixed answers to a question, or the user's own words. */
-export type AnswerKind = 'yes' | 'no' | 'decide' | 'comment';
+/**
+ * How a passage was answered: one of the three fixed answers to a question, one of the answer options the agent gave
+ * for it, or the user's own words.
+ */
+export type AnswerKind = 'yes' | 'no' | 'decide' | 'option' | 'comment';
 
-/** One collected answer: the question's number (null for a comment on any passage), the passage, and the answer. */
+/**
+ * One collected answer: the question's number (null for a comment on any passage), the passage, and the answer; its
+ * text is the comment's words or the option's label.
+ */
 export interface ReplyLine { question: number | null; quote: string; kind: AnswerKind; text: string }
 
 /** A question of the agent's that the reply leaves unanswered. */
@@ -18,18 +24,20 @@ export const QUOTE_MAX = 600;
 export const OPEN_PREVIEW = 48;
 
 /** What the three fixed answers say to the agent; part of the wire format (see HEADER). */
-export const ANSWER_TEXT: Record<Exclude<AnswerKind, 'comment'>, string> = {
+export const ANSWER_TEXT: Record<Exclude<AnswerKind, 'option' | 'comment'>, string> = {
   yes: 'Yes',
   no: "No: don't do it.",
   decide: 'You decide: go with what you think is best.',
 };
 
-// The wire format: HEADER, ITEM, OPEN_LEAD and ANSWER_TEXT are fixed English, never reworded or localised. A sent
+// The wire format: HEADER, ITEM, OPEN_LEAD, OPTION_LEAD and ANSWER_TEXT are fixed English, never reworded or localised. A sent
 // reply is read back from history by parseReply, so every message sent with them must keep parsing.
 const HEADER = 'Replying to your message:';
 const INDENT = '   ';
 const QUOTE_MARK = '> ';
 const OPEN_LEAD = 'Not answered yet: ';
+/** A picked answer option, before its label: "Option: Cards". */
+const OPTION_LEAD = 'Option: ';
 const ITEM = /^(Question|Comment) (\d+):$/;
 const OPEN_ITEM = /^question (\d+) \("(.*?)"\)(, |\.$)/;
 
@@ -39,8 +47,9 @@ function oneLine(text: string, max: number): string {
   return line.length > max ? `${line.slice(0, max).trimEnd()}…` : line;
 }
 
-/** The answer's lines as the agent reads them: the fixed sentence, or every non-blank line of the comment. */
+/** The answer's lines as the agent reads them: the fixed sentence, the option's label, or every non-blank line of the comment. */
 function answerLines(line: ReplyLine): string[] {
+  if (line.kind === 'option') return [`${OPTION_LEAD}${oneLine(line.text, QUOTE_MAX)}`];
   if (line.kind !== 'comment') return [ANSWER_TEXT[line.kind]];
   return line.text.split('\n').map((part) => part.trimEnd()).filter((part) => part.trim() !== '');
 }
@@ -79,10 +88,12 @@ function openNumbers(line: string): number[] | null {
   }
 }
 
-/** The kind a question's answer stands for: one of the fixed sentences, else the user's own words. */
-function kindOf(answer: string): AnswerKind {
+/** What a question's answer stands for: one of the fixed sentences, a picked option (one line), else the user's own words. */
+function answerOf(answer: string): { kind: AnswerKind; text: string } {
   const fixed = (Object.keys(ANSWER_TEXT) as Array<keyof typeof ANSWER_TEXT>).find((kind) => ANSWER_TEXT[kind] === answer);
-  return fixed ?? 'comment';
+  if (fixed) return { kind: fixed, text: '' };
+  if (answer.startsWith(OPTION_LEAD) && !answer.includes('\n')) return { kind: 'option', text: answer.slice(OPTION_LEAD.length) };
+  return { kind: 'comment', text: answer };
 }
 
 /** A sent reply read back into its parts; null unless the text follows formatReply's shape exactly. */
@@ -100,8 +111,8 @@ export function parseReply(text: string): ParsedReply | null {
     if (answer.length === 0) return null;
     const joined = answer.join('\n');
     const question = head[1] === 'Question' ? Number(head[2]) : null;
-    const kind = question === null ? 'comment' : kindOf(joined);
-    lines.push({ question, quote: quoteRow.slice((INDENT + QUOTE_MARK).length), kind, text: kind === 'comment' ? joined : '' });
+    const { kind, text: answerText } = question === null ? { kind: 'comment' as const, text: joined } : answerOf(joined);
+    lines.push({ question, quote: quoteRow.slice((INDENT + QUOTE_MARK).length), kind, text: answerText });
   }
   if (lines.length === 0) return null;
   if (at === rows.length) return { lines, open: [], free: '' };

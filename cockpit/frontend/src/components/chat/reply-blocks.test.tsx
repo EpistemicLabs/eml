@@ -4,11 +4,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Streamdown } from 'streamdown';
 
 import { replyRehypePlugins } from './reply-markdown';
-import { BLOCK_ATTR, QUESTION_ATTR, rehypeReplyBlocks } from './reply-blocks';
+import { BLOCK_ATTR, OPTIONS_ATTR, QUESTION_ATTR, rehypeReplyBlocks } from './reply-blocks';
+import type { AskedQuestion } from './turn-end-line';
 
 /** A static message as the chat renders it: Streamdown's own plugins, then the reply step. */
-const render = (markdown: string, questions?: string[] | null) =>
-  renderToStaticMarkup(<Streamdown mode="static" rehypePlugins={[...replyRehypePlugins, rehypeReplyBlocks(questions)]}>{markdown}</Streamdown>);
+const render = (markdown: string, questions?: Array<string | AskedQuestion> | null) =>
+  renderToStaticMarkup(<Streamdown mode="static" rehypePlugins={[...replyRehypePlugins, rehypeReplyBlocks(questions && questions.map((one) => (typeof one === 'string' ? { text: one, options: [] } : one)))]}>{markdown}</Streamdown>);
 
 const doc = (html: string) => {
   const root = document.createElement('div');
@@ -72,6 +73,14 @@ describe('rehypeReplyBlocks', () => {
     expect(unplaced!.previousElementSibling?.textContent).toBe('Closing words?');
     const items = Array.from(unplaced!.querySelectorAll('li'));
     expect(items.map((li) => [li.getAttribute(BLOCK_ATTR), li.getAttribute(QUESTION_ATTR), li.textContent])).toEqual([['7', '2', 'Should the logo be blue?']]);
+  });
+
+  it('gives a question its answer options, placed or listed under the message', () => {
+    const root = doc(render(MESSAGE, [{ text: 'Should I deploy to prod?', options: ['Now', 'Tomorrow'] }, 'Keep the old flag?', { text: 'Which colour?', options: ['Blue', 'Green'] }]));
+    const options = (n: number) => root.querySelector(`[${QUESTION_ATTR}="${n}"]`)?.getAttribute(OPTIONS_ATTR);
+    expect(options(1)).toBe(JSON.stringify(['Now', 'Tomorrow']));
+    expect(options(2)).toBeNull();
+    expect(options(3)).toBe(JSON.stringify(['Blue', 'Green']));
   });
 
   it('without an end_turn call, takes the blocks that end in a question mark', () => {

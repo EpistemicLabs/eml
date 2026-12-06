@@ -36,7 +36,7 @@ import { SortDialog } from './SortDialog';
 import { ChatSearch } from './ChatSearch';
 import { ExplainSelection } from './ExplainSelection';
 import { explainMessage } from './explain-selection';
-import { ANSWER_WORD, AnswerLine, CommentEditor, OPEN_ATTR, PART_ATTR, ReplyContext, ReplyMessageContext, replyComponents, type ReplyContextValue } from './ReplyBlocks';
+import { AnswerLine, answerWord, CommentEditor, OPEN_ATTR, PART_ATTR, ReplyContext, ReplyMessageContext, replyComponents, type ReplyContextValue } from './ReplyBlocks';
 import { QUESTION_ATTR, rehypeReplyBlocks } from './reply-blocks';
 import { answeredMessage, dispatchReply, openQuestions, useReplyDraft, type ReplyItem } from './reply-draft';
 import { parseReply, type OpenQuestion } from './reply-format';
@@ -46,7 +46,7 @@ import { waitingMessage, type Waiting } from './reply-questions';
 import { SentReply, type SentPassage } from './SentReply';
 import { FileChips, openChatFile, resolvedRefs, useChatFiles } from '@/components/media/FileChips';
 import { FILE_REF_ATTR, rehypeFileRefs } from '@/components/media/inline-refs';
-import { turnEndLine, type TurnEndCall } from './turn-end-line';
+import { turnEndLine, type AskedQuestion, type TurnEndCall } from './turn-end-line';
 import { useChatShortcuts } from './useChatShortcuts';
 import { useChatSocket, type PermissionReply } from './useChatSocket';
 
@@ -77,7 +77,7 @@ const Assistant = memo(function Assistant({ text, streaming, fileRefs = '', ques
    * The questions the message waits on (rehypeReplyBlocks): the end_turn call's, null for those ending in "?",
    * undefined for a message that waits on nothing. Kept the same array while they stay, so the memo holds.
    */
-  questions?: string[] | null;
+  questions?: AskedQuestion[] | null;
   onOpenRef?: (ref: string) => void;
 }) {
   // A finished message takes part in the reply: its blocks are numbered and its questions marked.
@@ -504,7 +504,7 @@ export function replyChange(before: ReplyItem[], after: ReplyItem[]): string | n
   });
   if (changed) {
     if (changed.question === null) return 'Comment added.';
-    return `Question ${changed.question}: ${changed.kind === 'comment' ? 'comment added' : ANSWER_WORD[changed.kind]}.`;
+    return `Question ${changed.question}: ${changed.kind === 'comment' ? 'comment added' : answerWord(changed)}.`;
   }
   return after.length < before.length ? 'Removed from your reply.' : null;
 }
@@ -860,7 +860,7 @@ export function ChatPane({
   }, [waiting, chat.items, logOf]);
   const asked = useMemo(() => (waiting ? {
     messageId: waiting.messageId,
-    questions: waiting.questions ? waiting.questions.map((text, index) => ({ n: index + 1, text })) : fallbackAsked,
+    questions: waiting.questions ? waiting.questions.map(({ text }, index) => ({ n: index + 1, text })) : fallbackAsked,
   } : null), [waiting, fallbackAsked]);
 
   // A jump to a passage: the view stops following the newest line, centres the passage and flashes it.

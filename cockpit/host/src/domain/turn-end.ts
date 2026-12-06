@@ -57,7 +57,7 @@ export interface EndTurn {
   ask?: Ask
   /** The time the agent looks again; "none" removes the task's wake-up; left out keeps it. */
   check?: Check | 'none'
-  /** What only the user can decide: a copy of the numbered list in the reply. */
+  /** What only the user can decide: a copy of the numbered list in the reply, each question's text (its options are the chat's). */
   questions?: string[]
   /** Set when the agent could not do it: what went wrong, one sentence. */
   failed?: string
@@ -189,7 +189,8 @@ export const END_TURN_INPUT = {
   result: z.string(),
   ask: z.object({ who: z.string().optional(), what: z.string().optional(), kind: z.string().optional(), due: z.string().optional() }).optional(),
   check: z.union([z.literal('none'), z.object({ when: z.string().optional(), why: z.string().optional() })]).optional(),
-  questions: z.array(z.string()).optional(),
+  // A question is its text, or its text with the options the user picks from (readEndTurn keeps the text).
+  questions: z.array(z.union([z.string(), z.object({ text: z.string().optional(), options: z.array(z.string()).optional() })])).optional(),
   failed: z.string().optional(),
   checked: z.string().optional(),
   claimed: z.string().optional(),
@@ -204,6 +205,36 @@ const refused = (what: string) => ({ ok: false as const, error: `Not recorded: $
 
 /** The tool's answer when recording a call failed for a reason that is not the call's. */
 export const notRecorded = (why: string): string => refused(`${why.replace(/[.\s]+$/, '')}.`).error
+
+/** How many answer options a question takes, when it takes any, and how long each may be. */
+const OPTIONS_MIN = 2
+const OPTIONS_MAX = 4
+const OPTION_MAX = 60
+
+/**
+ * A question's text, read from either form: its text, or { text, options }. The options are checked and then left to
+ * the chat, which reads them from the call itself: everything the cockpit records or shows of a question is its text.
+ */
+function questionText(raw: unknown, n: number): { ok: true; text: string } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object') return { ok: true, text: text(raw) }
+  const item = raw as Record<string, unknown>
+  const options = (Array.isArray(item.options) ? item.options : []).map(text).filter(Boolean)
+  const question = text(item.text)
+  if (options.length === 0) return { ok: true, text: question }
+  if (!question) return refused(`question ${n} has options but no text.`)
+  if (options.length < OPTIONS_MIN || options.length > OPTIONS_MAX) {
+    return refused(`question ${n} has ${options.length} option${options.length === 1 ? '' : 's'}; give ${OPTIONS_MIN} to ${OPTIONS_MAX}, or none for a yes/no question.`)
+  }
+  const long = options.find((option) => option.length > OPTION_MAX)
+  if (long) return refused(`an option of question ${n} has ${long.length} characters; keep each to a short label of at most ${OPTION_MAX}.`)
+  const seen = new Set<string>()
+  for (const option of options) {
+    const key = option.toLowerCase()
+    if (seen.has(key)) return refused(`question ${n} has the option "${option}" twice.`)
+    seen.add(key)
+  }
+  return { ok: true, text: question }
+}
 
 /** A due as written is a date or a time: Any zone will do to tell, whether it reads as one does not depend on it. */
 const isDue = (due: string) => (DATE_ONLY.test(due) && !Number.isNaN(Date.parse(due))) || parseAt(due, 'UTC') !== null
@@ -242,7 +273,12 @@ export function readEndTurn(raw: unknown): { ok: true; call: EndTurn } | { ok: f
     call.check = { when, why }
   }
 
-  const questions = (Array.isArray(input.questions) ? input.questions : [input.questions]).map(text).filter(Boolean)
+  const questions: string[] = []
+  for (const [index, raw] of (Array.isArray(input.questions) ? input.questions : [input.questions]).entries()) {
+    const read = questionText(raw, index + 1)
+    if (!read.ok) return read
+    if (read.text) questions.push(read.text)
+  }
   if (questions.length > 0) call.questions = questions
   for (const key of ['failed', 'checked', 'claimed', 'decided'] as const) {
     const value = text(input[key])
@@ -431,7 +467,7 @@ export function endTurnDescription(zone?: string | null): string {
     `ask: whose move it is, when it is not yours. who: ${FIELD.who}. what: ${FIELD.what}. kind: ${FIELD.kind}. due: ${FIELD.due}. ${OTHERS_NEED_CHECK}.`,
     `check: when you look again. when: ${whenField(zone)}. why: ${FIELD.why}. ${CHECK_KEEPS}.`,
     `${OPEN_NEEDS}. ${KEEP_WORKING}`,
-    `questions: ${FIELD.questions}, one entry per question. Ask them in your reply as a numbered list and copy that list here.`,
+    `questions: ${FIELD.questions}, one entry per question. Ask them in your reply as a numbered list and copy that list here. For an either/or or a choice between a few concrete paths, give the entry as { text, options }: ${OPTIONS_MIN} to ${OPTIONS_MAX} short labels the user picks from, also named in your reply. A yes/no question needs none.`,
     `failed: only when you could not do it: ${FIELD.failed}.`,
     `checked, claimed, decided: for whoever picks the task up next: ${FIELD.checked}, ${FIELD.claimed}, ${FIELD.decided}. They go to the task's journal, not the chat.`,
     'The answer says what the task holds after the call: its asks, its check, its repeating times and its next run. Check it against what you meant.',

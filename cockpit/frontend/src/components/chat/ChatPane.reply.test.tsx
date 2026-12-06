@@ -84,12 +84,12 @@ const MESSAGE = [
 const QUESTIONS = ['Should I tag the release today?', 'Keep the old changelog format?', 'Publish the notes to the wiki?'];
 
 /** A finished turn: the user asked, the agent answered with three questions and named them in its end_turn call. */
-function turn(activity: 'idle' | 'working'): ChatEvent[] {
+function turn(activity: 'idle' | 'working', questions: unknown[] = QUESTIONS): ChatEvent[] {
   return [
     { kind: 'user_message', id: 'u1', text: 'Prepare the release.', queued: false },
     { kind: 'activity', state: 'working' },
     { kind: 'text', blockId: 'a1', text: MESSAGE },
-    { kind: 'tool_call', toolId: 'end1', name: 'mcp__cockpit__end_turn', toolKind: 'other', title: '', input: { result: 'Drafted the release notes', questions: QUESTIONS } },
+    { kind: 'tool_call', toolId: 'end1', name: 'mcp__cockpit__end_turn', toolKind: 'other', title: '', input: { result: 'Drafted the release notes', questions } },
     { kind: 'tool_result', toolId: 'end1', status: 'completed', output: '' },
     { kind: 'turn_end', reason: 'success' },
     ...(activity === 'idle' ? [{ kind: 'activity', state: 'idle' } as const] : []),
@@ -226,6 +226,21 @@ describe('a reply to the agent\'s questions', () => {
       '   > changelog format',
       '   Which one is old?',
     ].join('\n'));
+  });
+
+  it('a question the agent gave options for offers them; the one picked is sent as its option', async () => {
+    const socket = await openPane(turn('idle', [QUESTIONS[0], { text: QUESTIONS[1], options: ['Keep it', 'Switch to the new one'] }, QUESTIONS[2]]));
+    const answers = (n: number) => within(within(question(n)).getByRole('toolbar')).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
+    expect(answers(2)).toEqual(['Keep it', 'Switch to the new one', 'Comment', 'You decide']);
+    expect(answers(1)).toEqual(['Yes', 'No', 'Comment', 'You decide']);
+
+    answer(2, 'Switch to the new one');
+    expect(said()).toBe('Question 2: Switch to the new one. 2 questions open.');
+    expect(question(2).getAttribute('aria-label')).toBe('Question 2, answered: Switch to the new one');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(String(socket.sends()[0].text)).toContain('Question 2:\n   > Keep the old changelog format?\n   Option: Switch to the new one');
+    // The bubble shows the option picked under its question.
+    expect(screen.getByText('Switch to the new one')).toBeTruthy();
   });
 
   it('sent while the agent works, the reply is queued like any message', async () => {
@@ -386,6 +401,7 @@ describe('replyChange', () => {
     const yes = item('q1', 1, 'yes');
     expect(replyChange([], [yes])).toBe('Question 1: Yes.');
     expect(replyChange([yes], [item('q1', 1, 'decide')])).toBe('Question 1: You decide.');
+    expect(replyChange([yes], [item('q1', 1, 'option', 'Cards')])).toBe('Question 1: Cards.');
     expect(replyChange([yes], [yes, item('c', null, 'comment', 'Shorter.')])).toBe('Comment added.');
     expect(replyChange([yes, item('c', null, 'comment', 'Shorter.')], [yes])).toBe('Removed from your reply.');
     expect(replyChange([yes], [yes])).toBeNull();
