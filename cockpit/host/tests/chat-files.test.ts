@@ -170,3 +170,96 @@ describe('the files attached to chat messages', () => {
     expect(() => new ChatFileStore(join(root, 'never')).sweep(() => false)).not.toThrow()
   })
 })
+
+describe('POST /api/sessions/<id>/files', () => {
+  let root: string
+  let server: http.Server
+  let base: string
+  let ledger: import('../src/session-ledger.js').SessionLedger
+  const open = new Set<string>()
+
+  beforeAll(async () => {
+    const { SessionLedger } = await import('../src/session-ledger.js')
+    const { BrainSpaces } = await import('../src/brain-space.js')
+    const { TurnTracker } = await import('../src/turn-state.js')
+    const { createHostServer } = await import('../src/http.js')
+    const { openAccountGate } = await import('./helpers/account-gate.js')
+    root = join(realpathSync(mkdtempSync(join(tmpdir(), 'chat-files-api-'))), 'chat-files')
+    const chatFiles = new ChatFileStore(root)
+    ledger = new SessionLedger()
+    // As index.ts wires it: a session's files go with it.
+    ledger.onRemoved = (sessionId) => chatFiles.remove(sessionId)
+    ledger.recordSpawn('known', null, 'p1', 'claude')
+    const space = {
+      id: 'main-brain', name: 'Main', main: true, agent: null, runtime: null, ledgerKey: null,
+      login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } }, loginProblem: null,
+      url: 'http://127.0.0.1:1', token: 'eml_testprefix_testsecret',
+      registry: { get: (projectId: string) => ({ projectId, path: `/main/${projectId}` }) },
+      notes: { subscribe: () => () => {} },
+    }
+    const deps = {
+      accountGate: openAccountGate,
+      spaces: new BrainSpaces(space as never),
+      turns: new TurnTracker(),
+      providers: { forSession: () => ({ deleteTranscript: () => {} }) },
+      bridge: { ledger, sessionRef: (sessionId: string) => ({ sessionId }), killSession: () => {} },
+      chat: { has: (sessionId: string) => open.has(sessionId), kill: async () => {} },
+      chatFiles,
+    }
+    server = createHostServer(deps as never, ['http://cockpit.test'])
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  })
+
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(resolve))
+  })
+
+  const upload = (sessionId: string, name: string | null, body: string | Buffer = 'bytes', headers: Record<string, string> = {}) =>
+    fetch(`${base}/api/sessions/${encodeURIComponent(sessionId)}/files${name === null ? '' : `?name=${encodeURIComponent(name)}`}`, {
+      method: 'POST', headers: { origin: 'http://cockpit.test', 'content-type': 'application/octet-stream', ...headers }, body,
+    })
+  const errorOf = async (res: Response) => ((await res.json()) as { error: { code: string; message: string } }).error
+
+  it('refuses a session neither the ledger nor a chat view knows with 404', async () => {
+    const res = await upload('nobody', 'a.txt')
+    expect(res.status).toBe(404)
+    expect((await errorOf(res)).code).toBe('NOT_FOUND')
+    expect(existsSync(join(root, 'nobody'))).toBe(false)
+  })
+
+  it('takes a file for a session the ledger knows, and for a new chat a view has open', async () => {
+    open.add('new-chat')
+    for (const sessionId of ['known', 'new-chat']) {
+      const res = await upload(sessionId, 'Budget 2026.xlsx', 'cells')
+      expect(res.status).toBe(200)
+      const stored = await res.json() as { id: string; name: string; size: number }
+      expect(stored).toEqual({ id: expect.stringMatching(/^[0-9a-f-]{36}$/), name: 'Budget 2026.xlsx', size: 5 })
+      expect(readFileSync(join(root, sessionId, stored.id, 'Budget 2026.xlsx'), 'utf8')).toBe('cells')
+    }
+  })
+
+  it('refuses an upload without a name with 400', async () => {
+    for (const name of [null, '', '  ']) {
+      const res = await upload('known', name)
+      expect(res.status).toBe(400)
+      expect((await errorOf(res)).code).toBe('INVALID_INPUT')
+    }
+  })
+
+  it('refuses a file over 50 MB with 413 FILE_TOO_LARGE', async () => {
+    const res = await upload('known', 'huge.bin', Buffer.alloc(MAX_FILE_BYTES + 1))
+    expect(res.status).toBe(413)
+    expect(await errorOf(res)).toEqual({ code: 'FILE_TOO_LARGE', message: 'A file can be at most 50 MB.' })
+  })
+
+  it('removes the files with the session; an upload for it is refused then', async () => {
+    ledger.recordSpawn('deleted', null, 'p1', 'claude')
+    expect((await upload('deleted', 'a.txt')).status).toBe(200)
+    expect(existsSync(join(root, 'deleted'))).toBe(true)
+    const res = await fetch(`${base}/api/sessions/deleted`, { method: 'DELETE', headers: { origin: 'http://cockpit.test' } })
+    expect(res.status).toBe(200)
+    expect(existsSync(join(root, 'deleted'))).toBe(false)
+    expect((await upload('deleted', 'b.txt')).status).toBe(404)
+  })
+})

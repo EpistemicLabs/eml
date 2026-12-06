@@ -60,6 +60,7 @@ import { isLocalRequest, requestGate } from './remote-access.js'
 import { claudeLoginStatus, clearClaudeLogin, invalidateAccountCache, writeAgentPatch, writeClaudeLogin } from './infrastructure/providers/claude/login.js'
 import { createBackup, listBackups, readBrainInfo, revealBrainFile } from './brain-info.js'
 import { PasteImageError, pastedImageFile, savePastedImage } from './paste-images.js'
+import { ChatFileError, type ChatFileStore } from './chat-files.js'
 import { createRecentFiles, handleFilesApi, type FilesDeps } from './files-api.js'
 import { acknowledgeUpdateStatus, readUpdateStatus } from './update-status.js'
 import { applyUpdate, changesBrainSchema, checkForUpdate, readAppUpdateStatus, releaseNotesBetween, rollbackUpdate, setUpdateChannel } from './app-update.js'
@@ -163,6 +164,8 @@ export interface HostDeps {
   sessionGone?: (sessionId: string) => void
   /** The chat view's sessions (chat-bridge.ts), next to the terminal's `bridge`. */
   chat: ChatBridge
+  /** The files attached to chat messages (chat-files.ts). */
+  chatFiles: Pick<ChatFileStore, 'save'>
   /** Task system: a session's task at start, and its name (application/session-task.ts). */
   sessionTask?: SessionTask
   sessionNamed?: SpawnDeps['sessionNamed']
@@ -1145,6 +1148,22 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       } catch (error) {
         if (!(error instanceof PasteImageError)) throw error
         json(res, error.status, { error: { code: 'BAD_IMAGE', message: error.message } })
+      }
+      return true
+    }
+
+    // A file of any type attached to a chat message: stored in the session's folder, named by its upload id.
+    if (resource === 'sessions' && id && parts[3] === 'files' && parts.length === 4 && method === 'POST') {
+      const name = url.searchParams.get('name') ?? ''
+      const refuse = (status: number, code: string, message: string) => { req.resume(); json(res, status, { error: { code, message } }) }
+      // A new chat is not in the ledger until its first message: a view that has it open knows it.
+      if (!deps.bridge.ledger.has(id) && !deps.chat.has(id)) { refuse(404, 'NOT_FOUND', 'Session not found'); return true }
+      if (!name.trim()) { refuse(400, 'INVALID_INPUT', 'The file needs a name.'); return true }
+      try {
+        json(res, 200, await deps.chatFiles.save(id, name, req))
+      } catch (error) {
+        if (!(error instanceof ChatFileError)) throw error
+        json(res, error.status, { error: { code: error.code, message: error.message } })
       }
       return true
     }
