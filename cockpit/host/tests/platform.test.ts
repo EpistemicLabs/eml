@@ -1,7 +1,8 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, relative, sep } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import { join, relative, resolve, sep } from 'node:path'
 import { platform, platformFor } from '../src/infrastructure/platform/index.js'
 
 const SRC = join(__dirname, '..', 'src')
@@ -52,5 +53,37 @@ describe('platform', () => {
     expect(env.PATH).toMatch(/System32/)
     expect(platformFor('darwin').minimalEnv().PATH).toBe('/usr/bin:/bin')
     expect(platformFor('win32').linksFiles).toBe(false)
+  })
+
+  describe('where the sessions keep their own temp folders', () => {
+    afterEach(() => { vi.unstubAllEnvs() })
+    const home = resolve(tmpdir(), '.eml-cockpit')
+    const key = `eml-cockpit-${createHash('sha256').update(home).digest('hex').slice(0, 8)}`
+
+    it('Linux: under the user\'s cache folder, XDG_CACHE_HOME when it is absolute', () => {
+      vi.stubEnv('XDG_CACHE_HOME', join(tmpdir(), 'xdg-cache'))
+      expect(platformFor('linux').sessionTempRoot(home)).toBe(join(tmpdir(), 'xdg-cache', 'eml-cockpit', key, 'sessions'))
+    })
+
+    it('Linux: ~/.cache when XDG_CACHE_HOME is unset, empty or relative', () => {
+      for (const value of [undefined, '', 'relative/cache']) {
+        vi.stubEnv('XDG_CACHE_HOME', value)
+        expect(platformFor('linux').sessionTempRoot(home)).toBe(join(homedir(), '.cache', 'eml-cockpit', key, 'sessions'))
+      }
+    })
+
+    it('macOS and Windows: inside the system\'s own temp space, which the OS cleans', () => {
+      for (const os of ['darwin', 'win32']) {
+        expect(platformFor(os).sessionTempRoot(home)).toBe(join(tmpdir(), 'eml-cockpit', key, 'sessions'))
+      }
+    })
+
+    it('gives every cockpit home a folder of its own: a dev cockpit never shares the real one\'s', () => {
+      const real = platformFor('darwin').sessionTempRoot(resolve(tmpdir(), '.eml-cockpit'))
+      const dev = platformFor('darwin').sessionTempRoot(resolve(tmpdir(), '.eml-cockpit-dev'))
+      const elsewhere = platformFor('darwin').sessionTempRoot(resolve(tmpdir(), 'other', '.eml-cockpit'))
+      expect(new Set([real, dev, elsewhere]).size).toBe(3)
+      expect(relative(join(tmpdir(), 'eml-cockpit'), dev)).toMatch(/^eml-cockpit-dev-[0-9a-f]{8}[\\/]sessions$/)
+    })
   })
 })
