@@ -1,7 +1,8 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { agentRecordFile, parseAgentMcpDefinitions, parseAgentRecord, type AgentRecord } from '../domain/agent-runtime.js'
-import { agentDir, makeAgentDir } from './agent-folders.js'
+import type { AgentRecords } from '../application/agents.js'
+import { agentDir, isPresent, makeAgentDir, makeAgentFolders, removeAgentDir } from './agent-folders.js'
 
 /**
  * An agent's record (agent.json) and its MCP file (mcp-servers.json) on disk; what they must hold is
@@ -52,4 +53,17 @@ export function readAgentMcpDefinitions(agentId: string): Record<string, unknown
   const parsed = parseAgentMcpDefinitions(raw, file)
   if ('problem' in parsed) throw new Error(parsed.problem)
   return parsed.definitions
+}
+
+/** The agents' records and folders as the agents' use cases see them (application/agents.ts). */
+export const diskAgentRecords: AgentRecords = {
+  folderOf: agentDir,
+  exists: (agentId) => isPresent(agentDir(agentId)),
+  read: readAgentRuntime,
+  create(record) {
+    makeAgentFolders(record)
+    writeAgentRuntime(record)
+  },
+  write: writeAgentRuntime,
+  remove: removeAgentDir,
 }
