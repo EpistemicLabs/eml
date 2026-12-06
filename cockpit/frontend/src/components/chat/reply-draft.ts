@@ -119,7 +119,7 @@ export function trayHead(count: number, open: number): { count: string; open: st
 
 // ── Storage ──────────────────────────────────────────────────────────
 const REPLY_PREFIX = 'cockpit-chat-reply:';
-const KINDS: ReadonlySet<unknown> = new Set<AnswerKind>(['yes', 'no', 'decide', 'comment']);
+const KINDS: ReadonlySet<unknown> = new Set<AnswerKind>(['yes', 'no', 'decide', 'ignore', 'option', 'comment']);
 
 type Loose = Record<string, unknown>;
 const isObject = (value: unknown): value is Loose => typeof value === 'object' && value !== null && !Array.isArray(value);

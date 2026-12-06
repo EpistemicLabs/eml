@@ -155,6 +155,15 @@ describe('the stored reply', () => {
     expect(readReply('s-f')).toEqual({ ...EMPTY_REPLY, items: [good], folded: true });
   });
 
+  it('reads back an ignored question and a picked option', () => {
+    const items = fold([
+      { ...answerYes, kind: 'ignore' },
+      { ...answerYes, question: 2, quote: 'Which layout?', kind: 'option', text: 'Cards' },
+    ]).items;
+    localStorage.setItem('cockpit-chat-reply:s-g', JSON.stringify({ items, editing: null, folded: false, drafts: {} }));
+    expect(readReply('s-g').items).toEqual(items);
+  });
+
   it('opens with the comment box closed, keeping what was typed in it for that passage', () => {
     const open = { ...passage, itemId: null };
     localStorage.setItem('cockpit-chat-reply:s-i', JSON.stringify({ ...EMPTY_REPLY, editing: { ...open, text: 'half a thought' } }));
