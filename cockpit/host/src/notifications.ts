@@ -22,6 +22,11 @@ export interface NotificationInput {
   spaceId: string | null
   /** The project's name, when the producer knows it. */
   project?: string
+  /**
+   * What it is about when it names no session or job: two notices of one kind with different keys are told apart, by
+   * the repeat check and by the push service, which keeps only the newest message of one tag for an offline device.
+   */
+  key?: string
 }
 
 export interface Notifier {

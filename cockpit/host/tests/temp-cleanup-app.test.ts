@@ -255,7 +255,7 @@ describe('TempCleanup.tick', () => {
     h.at(T0 + HOUR)
     await h.cleanup.tick()
     expect(h.store.trash.has('x-1')).toBe(true)
-    expect(h.notices).toEqual([{ kind: 'storage', title: 'Temporary files', body: '1 folder waits for your OK to be deleted', jobId: null, sessionId: null, spaceId: null }])
+    expect(h.notices).toEqual([{ kind: 'storage', title: 'Temporary files', body: '1 folder waits for your OK to be deleted', jobId: null, sessionId: null, spaceId: null, key: 'storage:waiting' }])
     h.at(T0 + DAY + HOUR)
     await h.cleanup.tick()
     expect(h.notices).toHaveLength(2)
@@ -267,10 +267,18 @@ describe('TempCleanup.tick', () => {
     await h.cleanup.tick()
     h.at(T0 + HOUR)
     await h.cleanup.tick()
-    expect(h.notices).toEqual([{ kind: 'storage', title: 'Temporary files', body: 'Temporary files take 2.0 GB, more than the 1 GB set for them', jobId: null, sessionId: null, spaceId: null }])
+    expect(h.notices).toEqual([{ kind: 'storage', title: 'Temporary files', body: 'Temporary files take 2.0 GB, more than the 1 GB set for them', jobId: null, sessionId: null, spaceId: null, key: 'storage:space' }])
     h.at(T0 + DAY)
     await h.cleanup.tick()
     expect(h.notices).toHaveLength(2)
+  })
+
+  it('tells about the space and about the folders waiting in one tick, each under its own key', async () => {
+    const h = harness({ settings: { budgetGb: 1 } })
+    h.store.folderScans.set('orphan0new01', scan({ bytes: 2 * GB, lastChange: T0 }))
+    h.store.trash.set('x-1', { id: 'x-1', sessionId: null, folder: 'x', movedAt: T0 - 8 * DAY, bytes: 10, looksLikeData: false, kept: false, reason: 'orphan' })
+    await h.cleanup.tick()
+    expect(h.notices.map((n) => n.key)).toEqual(['storage:space', 'storage:waiting'])
   })
 
   it('tells when the disk runs low', async () => {

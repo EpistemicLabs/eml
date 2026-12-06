@@ -265,7 +265,7 @@ export function createTempCleanup(deps: TempCleanupDeps): TempCleanup {
     if (purge.over && now - overToldAt >= NOTICE_EVERY_MS) {
       overToldAt = now
       tell({
-        title: GENERAL_TITLE, sessionId: null,
+        title: GENERAL_TITLE, sessionId: null, key: 'storage:space',
         body: purge.over === 'budget'
           ? `Temporary files take ${gb(used)}, more than the ${settings.budgetGb} GB set for them`
           : `Less than ${RESERVE_BYTES / GB} GB free on the disk of the temporary files`,
@@ -274,7 +274,7 @@ export function createTempCleanup(deps: TempCleanupDeps): TempCleanup {
     const count = purge.awaiting.length
     if (count > 0 && (awaitingCount === 0 || now - awaitingToldAt >= NOTICE_EVERY_MS)) {
       awaitingToldAt = now
-      tell({ title: GENERAL_TITLE, sessionId: null, body: `${count} ${count === 1 ? 'folder waits' : 'folders wait'} for your OK to be deleted` })
+      tell({ title: GENERAL_TITLE, sessionId: null, key: 'storage:waiting', body: `${count} ${count === 1 ? 'folder waits' : 'folders wait'} for your OK to be deleted` })
     }
     awaitingCount = count
   }
