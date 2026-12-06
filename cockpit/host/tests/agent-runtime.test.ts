@@ -2,7 +2,9 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGENTS_DIR } from '../src/paths.js'
-import { allowedMcpServers, openSpaceRuntime, readAgentMcpDefinitions, readAgentRuntime, writeAgentRuntime, type AgentRuntime } from '../src/agent-runtime.js'
+import { openSpaceRuntime } from '../src/agent-runtime.js'
+import { allowedMcpServers, type AgentRuntime } from '../src/domain/agent-runtime.js'
+import { readAgentMcpDefinitions, readAgentRuntime, writeAgentRuntime } from '../src/infrastructure/agent-records.js'
 
 // An agent's runtime record (agent.json), its MCP file and the problems a space with it reports, word for word:
 // the pane shows these messages as they are.

@@ -4,16 +4,15 @@ import * as net from 'node:net'
 import * as path from 'node:path'
 import { readCockpitConfig, updateCockpitConfig, type CockpitConfig } from './config.js'
 import { homeHuman, provisionAgent, type Core as ProvisionCore } from './provision.js'
-import {
-  AGENT_ID, BRAIN_MCP_SERVER, agentDir, agentMcpFile, agentRuntimeFile, allowedMcpServers, readAgentRuntime,
-  writeAgentRuntime, type AgentRuntime,
-} from './agent-runtime.js'
+import { AGENT_ID, BRAIN_MCP_SERVER, allowedMcpServers, type AgentRuntime } from './domain/agent-runtime.js'
+import { agentDir } from './infrastructure/agent-folders.js'
+import { agentMcpFile, agentRuntimeFile, readAgentRuntime, writeAgentRuntime } from './infrastructure/agent-records.js'
 import { copyAgentSkills, agentLoginStatus } from './infrastructure/providers/claude/isolation.js'
 import { AGENTS_DIR, CONFIG_DIR, CORE_INDEX, DATA_DIR } from './paths.js'
 
 /**
  * `eml-cockpit agent create|status|sync-skills` and `eml-cockpit rotate-brain-token`:
- * set up an agent's own runtime (agent-runtime.ts) and replace a brain token. No
+ * set up an agent's own runtime (domain/agent-runtime.ts) and replace a brain token. No
  * command prints a credential or the value of an MCP definition.
  *
  * agent create <id> --space <name|brain id>
