@@ -308,8 +308,10 @@ async function main() {
   const loginCatalog = await logins.catalog()
 
   // The boot runs in this order: (1) the agent upgrade, (2) the agent runtime
-  // migration, (3) each agent CLI prepares its folders, (4) the spaces open.
-  // Each step finds the home as the one before left it.
+  // migration, (3) each agent CLI prepares the logins' folders, (4) the spaces
+  // open. The login catalog above is read before (1); the agent upgrade leaves
+  // the logins as they are. From (1) on, each step finds the home as the one
+  // before left it.
 
   // (1) The agent upgrade. A home from before agent brains gets them now
   // (agent-upgrade.ts): a dry run on copies, the real run only when every
@@ -323,8 +325,9 @@ async function main() {
   const upgradeStateOf = (brainId: string, bound: string | null | undefined): UpgradeState | null => (bound ? null : upgrade ?? upgradeStates.get(brainId) ?? null)
 
   // (2) The agent runtime migration: where the agents' runtimes on disk are
-  // brought up to the current record before any agent CLI writes into their
-  // folders. No runtime needs it yet, so the step does nothing.
+  // brought up to the current record before the spaces open (4), which write
+  // the runtimes' folders; (3) writes only the logins' folders. No runtime
+  // needs it yet, so the step does nothing.
 
   // (3) Each agent CLI writes the files its sessions share across spaces into
   // every login's folder (for Claude Code: the turn-hook config, the skills,

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { AGENTS_DIR } from '../src/paths.js'
 import { openSpaceRuntime } from '../src/agent-runtime.js'
 import { allowedMcpServers, newAgentRecord, type AgentRecordV1, type AgentRecordV2 } from '../src/domain/agent-runtime.js'
-import { readAgentMcpDefinitions, readAgentRuntime, writeAgentRuntime } from '../src/infrastructure/agent-records.js'
+import { readAgentMcpDefinitions, readAgentRuntime, writeAgentMcpDefinitions, writeAgentRuntime } from '../src/infrastructure/agent-records.js'
 
 // An agent's runtime record (agent.json), its MCP file and the problems a space with it reports, word for word:
 // the pane shows these messages as they are.
@@ -66,8 +66,11 @@ describe('the agent record', () => {
   it('writes the record owner-only, making its folder', () => {
     writeAgentRuntime(v2())
     expect(readAgentRuntime(AGENT)).toEqual(v2())
-    expect(statSync(recordFile).mode & 0o777).toBe(0o600)
-    expect(statSync(dir).mode & 0o777).toBe(0o700)
+    // Windows has no owner-only mode bits.
+    if (process.platform !== 'win32') {
+      expect(statSync(recordFile).mode & 0o777).toBe(0o600)
+      expect(statSync(dir).mode & 0o777).toBe(0o700)
+    }
   })
 
   it('round-trips a v2 record, with skills as "all" or a list', () => {
@@ -132,6 +135,16 @@ describe('a new agent record', () => {
 })
 
 describe('the MCP file', () => {
+  it('is written owner-only, making the agent\'s folder, and reads back by name', () => {
+    writeAgentMcpDefinitions(AGENT, { alpha: { command: 'a', env: { KEY: 'value' } } })
+    expect(readAgentMcpDefinitions(AGENT)).toEqual({ alpha: { command: 'a', env: { KEY: 'value' } } })
+    // Windows has no owner-only mode bits.
+    if (process.platform !== 'win32') {
+      expect(statSync(mcpFile).mode & 0o777).toBe(0o600)
+      expect(statSync(dir).mode & 0o777).toBe(0o700)
+    }
+  })
+
   it('gives the definitions by name', () => {
     mkdirSync(dir, { recursive: true })
     writeFileSync(mcpFile, JSON.stringify({ mcpServers: { alpha: { command: 'a' } } }))

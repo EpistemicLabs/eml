@@ -31,6 +31,12 @@ export function writeAgentRuntime(record: AgentRecord): void {
   fs.writeFileSync(agentRuntimeFile(record.agentId), JSON.stringify(agentRecordFile(record), null, 2) + '\n', { mode: 0o600 })
 }
 
+/** Write an agent's MCP file, owner-only: the definitions hold the servers' secrets. */
+export function writeAgentMcpDefinitions(agentId: string, definitions: Record<string, unknown>): void {
+  makeAgentDir(agentId)
+  fs.writeFileSync(agentMcpFile(agentId), JSON.stringify({ mcpServers: definitions }, null, 2) + '\n', { mode: 0o600 })
+}
+
 /** The definitions of an agent's MCP file, by name; throws when the file is missing or broken. Values are never part of a message. */
 export function readAgentMcpDefinitions(agentId: string): Record<string, unknown> {
   const file = agentMcpFile(agentId)

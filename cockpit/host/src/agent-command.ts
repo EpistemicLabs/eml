@@ -6,7 +6,7 @@ import { readCockpitConfig, updateCockpitConfig, type CockpitConfig } from './co
 import { homeHuman, provisionAgent, type Core as ProvisionCore } from './provision.js'
 import { AGENT_ID, BRAIN_MCP_SERVER, allowedMcpServers, type AgentRecord, type AgentRecordV1 } from './domain/agent-runtime.js'
 import { agentDir } from './infrastructure/agent-folders.js'
-import { agentMcpFile, agentRuntimeFile, readAgentRuntime, writeAgentRuntime } from './infrastructure/agent-records.js'
+import { agentMcpFile, agentRuntimeFile, readAgentRuntime, writeAgentMcpDefinitions, writeAgentRuntime } from './infrastructure/agent-records.js'
 import { copyAgentSkills, agentLoginStatus } from './infrastructure/providers/claude/isolation.js'
 import { AGENTS_DIR, CONFIG_DIR, CORE_INDEX, DATA_DIR } from './paths.js'
 
@@ -130,7 +130,7 @@ async function createAgent(argv: string[], core: Core & ProvisionCore): Promise<
   fs.mkdirSync(AGENTS_DIR, { recursive: true, mode: 0o700 })
   fs.mkdirSync(configDir, { recursive: true, mode: 0o700 })
   fs.mkdirSync(tempDir, { recursive: true, mode: 0o700 })
-  fs.writeFileSync(agentMcpFile(opts.agentId), JSON.stringify({ mcpServers: definitions }, null, 2) + '\n', { mode: 0o600 })
+  writeAgentMcpDefinitions(opts.agentId, definitions)
   copyAgentSkills(opts.skills, opts.skillsFrom, configDir)
   // A v1 record: its MCP allowlist has no place in a v2 record, whose tools are the space's plugins.
   const record: AgentRecordV1 = {
