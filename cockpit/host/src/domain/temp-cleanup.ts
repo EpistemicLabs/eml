@@ -219,3 +219,28 @@ export function sizeWarning(bytes: number, settings: TempSettings, warned: boole
   if (bytes > threshold) return { warn: !warned, warned: true }
   return { warn: false, warned: warned && bytes >= threshold * REARM_SHARE }
 }
+
+/** What a scan of a folder found. */
+export interface FolderScan {
+  /** Bytes it takes on disk, each hard-linked file once; null: a part could not be read, so it could not be determined. */
+  bytes: number | null
+  /** The newest change of anything in it; null: nothing could be read. */
+  lastChange: number | null
+  /** A file in it looks like data (looksLikeData). */
+  looksLikeData: boolean
+  /** The folders in it that hold a git repository (a .git folder or file), relative to it. */
+  gitDirs: string[]
+  /** *.bundle, *.patch and *.diff files outside .git and node_modules. */
+  keptFiles: number
+}
+
+/** One line of the cleanup's log: ids, sizes and outcomes, never a file name. */
+export interface TempLogEntry {
+  at: string
+  op: 'trash' | 'restore' | 'delete' | 'delete_failed'
+  id: string
+  sessionId: string | null
+  bytes: number | null
+  reason: TrashReason | null
+  by: 'cleanup' | 'budget' | 'user' | 'resume'
+}
