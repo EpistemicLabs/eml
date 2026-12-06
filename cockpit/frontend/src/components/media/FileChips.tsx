@@ -2,6 +2,7 @@
 // A click opens it in the slide-over, alone, since its chat is on screen; ← → flip through every
 // file of the chat.
 import { useMemo } from 'react';
+import { File as FileIcon } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { FOCUS } from '@/shared/view/ui';
@@ -42,11 +43,21 @@ export function useChatFiles(texts: string[], sessionId: string | null): ChatFil
   }, [data, refs]);
 }
 
-/** A file chip's parts, for every chip of a file: a reply's, one attached to a message. */
+/** The frame of every chip of a file: a reply's, one attached to a message. */
 export const FILE_CHIP = 'inline-flex max-w-(--size-file-chip) min-h-(--target-comfortable) items-center gap-2 rounded-lg border border-border bg-card py-1 pr-2.5 pl-1.5 text-left text-ui';
-export const FILE_CHIP_TYPE = 'grid min-w-8 place-items-center rounded-sm bg-muted px-1 py-0.5 font-code text-caption uppercase';
-export const FILE_CHIP_NAME = 'min-w-0 truncate font-medium text-foreground';
-export const FILE_CHIP_SIZE = 'whitespace-nowrap text-muted-foreground';
+
+/** What a file chip shows: its type (an icon for a file without one), its name, its size; `size` null: it is gone. */
+export function FileChipParts({ name, size }: { name: string; size: number | null }) {
+  return (
+    <>
+      <span className="grid min-w-8 place-items-center rounded-sm bg-muted px-1 py-0.5 font-code text-caption uppercase">
+        {typeLabel(name) || <FileIcon aria-hidden className="size-3.5" strokeWidth={1.8} />}
+      </span>
+      <span className="min-w-0 truncate font-medium text-foreground">{name}</span>
+      <span className="whitespace-nowrap text-muted-foreground">{size === null ? 'gone' : formatSize(size)}</span>
+    </>
+  );
+}
 
 export function FileChip({ file, onOpen, className }: { file: FileInfo; onOpen: () => void; className?: string }) {
   return (
@@ -61,9 +72,7 @@ export function FileChip({ file, onOpen, className }: { file: FileInfo; onOpen: 
         className,
       )}
     >
-      <span className={FILE_CHIP_TYPE}>{typeLabel(file.path)}</span>
-      <span className={FILE_CHIP_NAME}>{file.name}</span>
-      <span className={FILE_CHIP_SIZE}>{formatSize(file.size)}</span>
+      <FileChipParts name={file.name} size={file.size} />
     </button>
   );
 }

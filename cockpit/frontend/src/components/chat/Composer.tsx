@@ -2,11 +2,10 @@
 // background, one container. The model picker sits in the status bar below it,
 // and on a phone, where there is no status bar, behind the context chip.
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowUp, Brain, Check, ChevronDown, Cpu, File as FileIcon, Gauge, Loader2, Paperclip, Shield, Square, Terminal, Users, Workflow, X } from 'lucide-react';
+import { ArrowUp, Brain, Check, ChevronDown, Cpu, Gauge, Loader2, Paperclip, Shield, Square, Terminal, Users, Workflow, X } from 'lucide-react';
 
 import { contextWindow, formatAge, formatTokens, modelLabel } from '@/components/main-content/view/subcomponents/SessionStatusBar';
-import { FILE_CHIP, FILE_CHIP_NAME, FILE_CHIP_SIZE, FILE_CHIP_TYPE } from '@/components/media/FileChips';
-import { formatSize, typeLabel } from '@/components/media/file-refs';
+import { FILE_CHIP, FileChipParts } from '@/components/media/FileChips';
 import { uploadChatFile, uploadPastedImage } from '@/components/shell/utils/hostChannel';
 import { IS_MAC, MOD, modHeld } from '@/components/top-bar/shortcuts';
 import { useCompactLayout } from '@/hooks/useCompactLayout';
@@ -526,9 +525,7 @@ export function Composer({
                   <img src={attachment.preview} alt="To send" className={cn('h-16 rounded-md border border-border', attachment.name === null && 'opacity-50')} />
                 ) : (
                   <div title={attachment.name} className={FILE_CHIP}>
-                    <span className={FILE_CHIP_TYPE}>{typeLabel(attachment.name) || <FileIcon aria-hidden className="size-3.5" strokeWidth={1.8} />}</span>
-                    <span className={FILE_CHIP_NAME}>{attachment.name}</span>
-                    <span className={FILE_CHIP_SIZE}>{formatSize(attachment.size)}</span>
+                    <FileChipParts name={attachment.name} size={attachment.size} />
                     {attachment.uploadId === null && (
                       <Loader2 role="status" aria-label={`Uploading ${attachment.name}`} className="size-3.5 flex-shrink-0 animate-spin text-muted-foreground" strokeWidth={1.8} />
                     )}

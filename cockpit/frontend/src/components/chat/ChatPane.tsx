@@ -4,7 +4,7 @@ import { Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, us
 import { Streamdown } from 'streamdown';
 import { StickToBottom, useStickToBottomContext } from 'use-stick-to-bottom';
 import {
-  AlertCircle, ArrowDown, Brain, ChevronRight, Copy, File as FileIcon, Image as ImageIcon, Loader2,
+  AlertCircle, ArrowDown, Brain, ChevronRight, Copy, Image as ImageIcon, Loader2,
 } from 'lucide-react';
 
 import SessionStatusBar from '@/components/main-content/view/subcomponents/SessionStatusBar';
@@ -45,8 +45,7 @@ import { commentAt, locatePassage, paintComments, selectionAnchor } from './repl
 import { replyRehypePlugins } from './reply-markdown';
 import { waitingMessage, type Waiting } from './reply-questions';
 import { SentReply, type SentPassage } from './SentReply';
-import { FILE_CHIP, FILE_CHIP_NAME, FILE_CHIP_SIZE, FILE_CHIP_TYPE, FileChips, openChatFile, resolvedRefs, useChatFiles } from '@/components/media/FileChips';
-import { formatSize, typeLabel } from '@/components/media/file-refs';
+import { FILE_CHIP, FileChipParts, FileChips, openChatFile, resolvedRefs, useChatFiles } from '@/components/media/FileChips';
 import { fileUrl } from '@/components/media/files';
 import { FILE_REF_ATTR, rehypeFileRefs } from '@/components/media/inline-refs';
 import { turnEndLine, type AskedQuestion, type TurnEndCall } from './turn-end-line';
@@ -520,13 +519,7 @@ function SentFiles({ files }: { files: ChatFile[] }) {
   return (
     <ul aria-label="Attached files" className="flex max-w-(--size-chat-bubble) flex-wrap justify-end gap-1.5">
       {files.map((file, index) => {
-        const parts = (
-          <>
-            <span className={FILE_CHIP_TYPE}>{typeLabel(file.name) || <FileIcon aria-hidden className="size-3.5" strokeWidth={1.8} />}</span>
-            <span className={FILE_CHIP_NAME}>{file.name}</span>
-            <span className={FILE_CHIP_SIZE}>{file.size === null ? 'gone' : formatSize(file.size)}</span>
-          </>
-        );
+        const parts = <FileChipParts name={file.name} size={file.size} />;
         return (
           <li key={file.path ?? `${index}-${file.name}`} className="flex min-w-0">
             {file.path && file.size !== null ? (
