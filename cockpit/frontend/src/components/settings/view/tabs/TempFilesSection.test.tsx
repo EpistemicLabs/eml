@@ -20,12 +20,12 @@ const busy = () => ({
   usage: { sessionsBytes: 2.1 * GB, trashBytes: 0.3 * GB, budgetBytes: 3 * GB, freeBytes: 64 * GB, measuredAt: at(NOW) },
   kept: [
     { sessionId: 's1', title: 'CI flake fix', taskId: 't1', bytes: 18 * MB, reason: 'unsaved', detail: '2 changes not uploaded' },
-    { sessionId: 's2', title: 'Granotech training panel', taskId: null, bytes: 65 * MB, reason: 'in_use', detail: null },
+    { sessionId: 's2', title: 'Training panel', taskId: null, bytes: 65 * MB, reason: 'in_use', detail: null },
   ],
   trash: [
-    trashItem({ id: 'a-1', title: 'Tennistown: BCC mailbox', bytes: 715 * MB, movedAt: at(NOW - 7 * DAY), purgeAt: at(NOW), awaiting: true }),
-    trashItem({ id: 'b-1', title: 'Vögelin bug tickets', bytes: 26 * MB, movedAt: at(NOW - 3 * DAY), purgeAt: at(NOW), looksLikeData: true, awaiting: true }),
-    trashItem({ id: 'c-1', title: 'Banemo search card feedback', bytes: 22 * MB, purgeAt: at(NOW + 2 * DAY), looksLikeData: true }),
+    trashItem({ id: 'a-1', title: 'Mailbox import', bytes: 715 * MB, movedAt: at(NOW - 7 * DAY), purgeAt: at(NOW), awaiting: true }),
+    trashItem({ id: 'b-1', title: 'Bug tickets', bytes: 26 * MB, movedAt: at(NOW - 3 * DAY), purgeAt: at(NOW), looksLikeData: true, awaiting: true }),
+    trashItem({ id: 'c-1', title: 'Search card feedback', bytes: 22 * MB, purgeAt: at(NOW + 2 * DAY), looksLikeData: true }),
     trashItem({ id: 'd-1', title: 'Provider parity', bytes: 16 * MB, kept: true }),
   ],
   cleanup: { moves: true, why: null },
