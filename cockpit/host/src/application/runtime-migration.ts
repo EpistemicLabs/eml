@@ -233,7 +233,8 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
 
   async function undoOp(op: MigrationOp, run: MigrationRun, snapshot: MigrationSnapshot): Promise<void> {
     switch (op.op) {
-      case 'mkdir': if (effects.exists(op.dir)) effects.moveAside(op.dir, run); return
+      // Never aside with a chat in it: one that could not be given back stays where it is.
+      case 'mkdir': if (effects.exists(op.dir) && !holdsChats(op.dir)) effects.moveAside(op.dir, run); return
       case 'copy-config': return
       case 'move-session':
         for (const file of effects.transcripts.find(sessionOf(op), op.to)) effects.transcripts.move(file, op.to, op.from)
@@ -241,7 +242,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       case 'rename':
         if (effects.exists(op.to) && !effects.exists(op.from)) effects.rename(op.to, op.from)
         return
-      case 'fresh-folder': if (effects.exists(op.dir)) effects.moveAside(op.dir, run); return
+      case 'fresh-folder': if (effects.exists(op.dir) && !holdsChats(op.dir)) effects.moveAside(op.dir, run); return
       case 'record': effects.restoreRecord(op.record.agentId, snapshot.record(op.record.agentId)); return
       case 'login': await effects.removeLogin(op.id, run); return
       case 'provision': await effects.forget(op.agent); return
@@ -255,48 +256,57 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     }
   }
 
-  /** The chats started after the run in the spaces of the agents it migrated. */
-  const newerSessions = (run: MigrationRun, snapshot: MigrationSnapshot) => {
-    const byAgent = new Map<string, PlannedAgent>()
-    for (const agent of run.file.plan.agents) for (const space of agent.spaces) byAgent.set(space, agent)
-    return effects.ledger.sessions()
-      .filter((s) => snapshot.sessionLogin(s.sessionId) === undefined)
-      .flatMap((s) => {
-        const agent = byAgent.get(s.spaceId ?? run.file.mainSpace ?? '')
-        return agent && agent.kind !== 'C' ? [{ session: s, agent }] : []
-      })
-  }
+  const spaceSessionOf = (s: HomeSession): SpaceSession => ({ sessionId: s.sessionId, provider: s.provider, providerSessionId: s.providerSessionId, loginId: s.loginId })
+  /** Whether a folder holds the transcript of any chat the ledger knows. */
+  const holdsChats = (dir: string) => effects.ledger.sessions().some((s) => effects.transcripts.find(spaceSessionOf(s), dir).length > 0)
 
-  /** Undo the run's done steps, last first, journaling each; the chats started since are given back and listed. */
-  async function takeBack(run: MigrationRun): Promise<string[]> {
-    const snapshot = runs.snapshot(run)
-    const done = stepsOf(run)
-    const undone = undoneOf(run)
-    const newer = newerSessions(run, snapshot)
-    let givenBack = false
-    const giveBack = () => {
-      if (givenBack) return
-      givenBack = true
-      // A new folder goes aside: the chats started in it since go back to the login's folder the agent came from.
-      for (const op of run.file.plan.ops) {
-        if (op.op !== 'mkdir' || !op.giveBackTo) continue
-        for (const { session } of newer.filter((n) => n.agent.id === op.agent && n.session.provider === op.provider)) {
-          const spaceSession: SpaceSession = { sessionId: session.sessionId, provider: session.provider, providerSessionId: session.providerSessionId, loginId: null }
-          for (const file of effects.transcripts.find(spaceSession, op.dir)) effects.transcripts.move(file, op.dir, op.giveBackTo)
-        }
+  /**
+   * Before ops are taken back: every chat in a folder the undo moves aside (a folder an agent got new, a login's fresh
+   * folder) goes to the folder that holds its login's folders after the undo, that is where the login's rename put
+   * them now; the ledger names that login. A chat started since in a folder a rename takes back runs on that login
+   * again. The ledger and the folders tell which chats there are, not the plan. Returns the chats started since the
+   * snapshot.
+   */
+  function rehome(ops: MigrationOp[], snapshot: MigrationSnapshot): string[] {
+    const renames = ops.filter((op): op is Extract<MigrationOp, { op: 'rename' }> => op.op === 'rename')
+    const where = (dir: string) => renames.find((r) => r.from === dir)?.to ?? dir
+    const sessions = effects.ledger.sessions()
+    const kept = new Set<string>()
+    const newer = (s: HomeSession) => snapshot.sessionLogin(s.sessionId) === undefined
+    const giveBack = (dir: string, to: string, login: string) => {
+      for (const session of sessions) {
+        const files = effects.transcripts.find(spaceSessionOf(session), dir)
+        if (files.length === 0) continue
+        for (const file of files) effects.transcripts.move(file, dir, to)
+        effects.ledger.setLogin(session.sessionId, login)
+        if (newer(session)) kept.add(session.sessionId)
       }
     }
-    const indexes = [...done].filter((i) => !undone.has(i)).sort((a, b) => b - a)
+    for (const op of ops) {
+      if (op.op === 'mkdir' && op.giveBackTo && op.login) giveBack(op.dir, where(op.giveBackTo), op.login)
+      if (op.op === 'fresh-folder') giveBack(op.dir, where(op.dir), op.login)
+    }
+    for (const rename of renames) {
+      for (const session of sessions.filter(newer)) {
+        if (effects.transcripts.find(spaceSessionOf(session), rename.to).length === 0) continue
+        effects.ledger.setLogin(session.sessionId, rename.login)
+        kept.add(session.sessionId)
+      }
+    }
+    return [...kept]
+  }
+
+  /** Undo the run's done steps (and `failing`, an op that ran in part), last first, journaling each; the chats in its folders are given back first. */
+  async function takeBack(run: MigrationRun, failing?: number): Promise<string[]> {
+    const snapshot = runs.snapshot(run)
+    const undone = undoneOf(run)
+    const indexes = [...new Set([...stepsOf(run), ...(failing === undefined ? [] : [failing])])].filter((i) => !undone.has(i)).sort((a, b) => b - a)
+    const kept = rehome(indexes.map((i) => run.file.plan.ops[i]), snapshot)
     for (const i of indexes) {
-      const op = run.file.plan.ops[i]
-      if (op.op === 'mkdir') giveBack()
-      await undoOp(op, run, snapshot)
+      await undoOp(run.file.plan.ops[i], run, snapshot)
       runs.append(run, { undo: i, at: at() })
     }
-    giveBack()
-    // They run on the login their agent came from again.
-    for (const { session, agent } of newer) effects.ledger.setLogin(session.sessionId, agent.login)
-    return newer.map((n) => n.session.sessionId)
+    return kept
   }
 
   /** Run the ops the journal has not done; an op that fails takes the run back. */
@@ -380,7 +390,8 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       return reportOf(run)
     }
     if (run && state === 'undone' && !again) return reportOf(run)
-    if (run && state === 'applying') await applyFrom(run)
+    // A run is written just before its first op: one with no outcome yet was cut off and goes on.
+    if (run && (state === 'applying' || state === 'planned')) await applyFrom(run)
     const now = runState(run)
     if (run && (now === 'applied' || now === 'held')) {
       unwritten = null

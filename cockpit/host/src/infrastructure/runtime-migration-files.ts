@@ -221,7 +221,7 @@ export function diskMigrationRuns(options: DiskRunsOptions): MigrationRuns {
     create(file) {
       let dir = path.join(options.root, file.stamp)
       for (let n = 2; fs.existsSync(dir); n++) dir = path.join(options.root, `${file.stamp}-${n}`)
-      fs.mkdirSync(dir, { recursive: true, mode: OWNER_ONLY })
+      fs.mkdirSync(path.join(dir, 'snapshot'), { recursive: true, mode: OWNER_ONLY })
       const kept: string[] = []
       for (const source of options.files()) {
         if (!fs.existsSync(source)) continue

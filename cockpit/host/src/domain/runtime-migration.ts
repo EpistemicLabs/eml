@@ -24,10 +24,10 @@ import { loginIdFor, startedOn } from './login.js'
  * held login waits with it. A session the ledger keeps under no space (null) is the main space's; one whose space is
  * gone stays where it is, with the main agent, and is listed.
  *
- * Ops are ordered so a crash between two leaves the home usable after a resume: folders made and config copied, chats
- * moved out of the login folders while those are where they are, renames, fresh login folders, records, logins, the
- * agents' brains and bindings, the config marks, the ledger. Every op can run twice: the applier resumes from its
- * journal.
+ * Ops are ordered so a crash between two leaves the home usable after a resume: renames first (nothing may make a
+ * folder at a rename's target before it), fresh login folders, folders made and config copied, chats moved (a login's
+ * folder read where its rename put it), records, logins, the agents' brains and bindings, the config marks, the ledger.
+ * Every op can run twice: the applier resumes from its journal.
  *
  * Domain layer: no I/O.
  */
@@ -102,10 +102,11 @@ export interface MigrationHome {
 }
 
 export type MigrationOp =
-  | { op: 'mkdir'; agent: string; provider: ProviderId; dir: string; giveBackTo?: string }
+  /** giveBackTo: the folder of `login` the agent's chats came from, where an undo gives them back. */
+  | { op: 'mkdir'; agent: string; provider: ProviderId; dir: string; giveBackTo?: string; login?: string }
   | { op: 'copy-config'; provider: ProviderId; from: string; to: string }
   | { op: 'move-session'; sessionId: string; provider: ProviderId; providerSessionId: string | null; from: string; to: string }
-  | { op: 'rename'; agent: string; from: string; to: string }
+  | { op: 'rename'; agent: string; login: string; from: string; to: string }
   | { op: 'fresh-folder'; login: string; dir: string }
   | { op: 'record'; record: AgentRecordV2 }
   | { op: 'login'; id: string; label: string }
@@ -147,7 +148,9 @@ export interface MigrationPlan {
   notes: string[]
 }
 
-const BUCKETS = ['mkdir', 'copy-config', 'move-session', 'rename', 'fresh-folder', 'record', 'login', 'provision', 'bind', 'runtime', 'ledger'] as const
+// Renames first: nothing may make a folder at a rename's target before it, and every later op reads a login's
+// folders where the rename put them (`at`).
+const BUCKETS = ['rename', 'fresh-folder', 'mkdir', 'copy-config', 'move-session', 'record', 'login', 'provision', 'bind', 'runtime', 'ledger'] as const
 
 const slug = (text: string) => text.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 
@@ -273,10 +276,10 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
       const renames = c === renamer
       for (const p of PROVIDER_IDS) {
         if (renames && existing.has(login.configDirs[p])) {
-          add({ op: 'rename', agent: c.id, from: login.configDirs[p], to: dirs[p] })
+          add({ op: 'rename', agent: c.id, login: loginId, from: login.configDirs[p], to: dirs[p] })
           add({ op: 'fresh-folder', login: loginId, dir: login.configDirs[p] })
         } else {
-          add({ op: 'mkdir', agent: c.id, provider: p, dir: dirs[p], ...(renames ? {} : { giveBackTo: login.configDirs[p] }) })
+          add({ op: 'mkdir', agent: c.id, provider: p, dir: dirs[p], ...(renames ? {} : { giveBackTo: login.configDirs[p], login: loginId }) })
           if (!renames && existing.has(login.configDirs[p])) add({ op: 'copy-config', provider: p, from: login.configDirs[p], to: dirs[p] })
         }
       }
@@ -347,7 +350,11 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
   if (orphans.length > 0) notes.push(`${orphans.length === 1 ? 'One chat whose space is gone stays where it is' : `${orphans.length} chats whose space is gone stay where they are`}, with the main agent: ${orphans.join(', ')}.`)
   for (const h of held) notes.push(`Space "${h.spaceName}" runs on login "${labelOf(h.logins[1])}", its agent on "${labelOf(h.logins[0])}": split it into an agent of its own, or merge it into its agent.`)
   if (problems.length > 0) return { ...empty(), held: [] }
-  return { agents, held, ops: BUCKETS.flatMap((b) => buckets.get(b)!), orphans, problems, waits, notes }
+  // A folder a rename takes away is read where the rename put it.
+  const renamed = new Map(buckets.get('rename')!.map((o) => [(o as { from: string }).from, (o as { to: string }).to]))
+  const at = (dir: string) => renamed.get(dir) ?? dir
+  const ops = BUCKETS.flatMap((b) => buckets.get(b)!).map((op) => (op.op === 'move-session' || op.op === 'copy-config' ? { ...op, from: at(op.from) } : op))
+  return { agents, held, ops, orphans, problems, waits, notes }
 }
 
 /** The report the UI and the CLI show (GET /api/runtime-migration). */

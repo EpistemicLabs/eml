@@ -183,18 +183,18 @@ const mixed = () => world({
 })
 
 describe('applying the runtime migration', () => {
-  it('applies in order: folders and copies, chats out of the login, renames, records, logins, config marks', async () => {
+  it('applies in order: renames, folders and copies, chats moved, records, logins, config marks', async () => {
     const w = mixed()
     const report = await w.service().atStart()
     expect(report.state).toBe('applied')
     expect(report.agents.map((a) => [a.id, a.kind, a.signInNeeded])).toEqual([['ada', 'B', []], ['juno', 'B', ['claude']], ['bo', 'C', []]])
     const first = (prefix: string) => w.calls.findIndex((c) => c.startsWith(prefix))
     const last = (prefix: string) => w.calls.map((c) => c.startsWith(prefix)).lastIndexOf(true)
+    expect(last('rename')).toBeLessThan(first('mkdir /h/agents/juno'))
     expect(last('mkdir /h/agents/juno')).toBeLessThan(first('move'))
-    expect(last('move')).toBeLessThan(first('rename'))
-    expect(last('rename')).toBeLessThan(first('record'))
+    expect(last('move')).toBeLessThan(first('record'))
     expect(last('record')).toBeLessThan(first('runtime'))
-    // juno's chat moved into its own folder before ada took the login's; ada's chat went with the rename.
+    // ada took the login's folders; juno's chat moved from there into its own; ada's chat went with the rename.
     expect(w.paths.has(`${H}/agents/juno/claude-config/projects/-y/j1.jsonl`)).toBe(true)
     expect(w.paths.has(`${H}/agents/ada/claude-config/projects/-x/a1.jsonl`)).toBe(true)
     // The sign-in went with the rename, and only there; the login has fresh, empty folders.
@@ -224,18 +224,17 @@ describe('applying the runtime migration', () => {
 
   it('a rename done before the restart cut off its journal line is not done again', async () => {
     const w = mixed()
-    // the first rename is the 10th op of this plan; die right after the line before it, then do the rename by hand
-    const plan = (await w.service().dryRun())
-    expect(plan.state).toBe('planned')
+    // the first op is a rename: it runs, then the host dies before its journal line is written
     w.crashAfter(1)
     await expect(w.service().atStart()).rejects.toBeInstanceOf(Crash)
     const run = w.stored[0]
-    const renameAt = run.file.plan.ops.findIndex((o) => o.op === 'rename')
-    run.journal.splice(1)
-    for (let i = 1; i < renameAt; i++) run.journal.push({ step: i, at: 'x' })
-    const op = run.file.plan.ops[renameAt] as { from: string; to: string }
-    for (const p of [...w.paths].filter((p) => p === op.from || p.startsWith(`${op.from}/`))) { w.paths.delete(p); w.paths.add(op.to + p.slice(op.from.length)) }
-    expect((await w.service().atStart()).state).toBe('applied')
+    const op = run.file.plan.ops[0] as { op: string; from: string; to: string }
+    expect(op.op).toBe('rename')
+    run.journal.splice(0)
+    w.calls.splice(0)
+    const again = await w.service().atStart()
+    expect(again.problems).toEqual([])
+    expect(again.state).toBe('applied')
     expect(w.calls.filter((c) => c.startsWith(`rename ${op.from} `))).toEqual([])
   })
 
@@ -304,6 +303,22 @@ describe('undoing the runtime migration', () => {
     expect(w.paths.has(`${H}/claude-config/projects/-y/j2.jsonl`)).toBe(true)
     expect(w.paths.has(`${H}/claude-config/projects/-x/a2.jsonl`)).toBe(true)
     expect(w.ledger.get('j2')?.loginId).toBe('home')
+  })
+
+  it('gives back the chats of spaces the plan never knew, and of a login\'s fresh folder, to where their login\'s folders will be', async () => {
+    const w = mixed()
+    await w.service().atStart()
+    // a space bound to juno after the migration, and a chat on the home login's fresh folder
+    w.ledger.set('j3', { ...chat('j3', 'later-space'), loginId: null })
+    w.paths.add(`${H}/agents/juno/claude-config/projects/-z/j3.jsonl`)
+    w.ledger.set('f1', { ...chat('f1', 'other'), loginId: 'home' })
+    w.paths.add(`${H}/claude-config/projects/-f/f1.jsonl`)
+    const report = await w.service().undo()
+    expect(w.paths.has(`${H}/claude-config/projects/-z/j3.jsonl`)).toBe(true)
+    expect(w.paths.has(`${H}/claude-config/projects/-f/f1.jsonl`)).toBe(true)
+    expect([...w.paths].some((p) => p.startsWith('/backup') && p.endsWith('.jsonl'))).toBe(false)
+    expect(w.ledger.get('j3')?.loginId).toBe('home')
+    expect(report.problems.join(' ')).toContain('j3')
   })
 
   it('is refused while sessions run, and when nothing was applied', async () => {

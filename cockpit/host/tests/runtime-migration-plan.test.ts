@@ -56,9 +56,9 @@ describe('the runtime migration plan', () => {
     expect(plan.problems).toEqual([])
     expect(plan.agents).toEqual([expect.objectContaining({ id: 'ada', kind: 'A', login: 'home', signInNeeded: [] })])
     expect(opsOf(plan.ops, 'rename')).toEqual([
-      { op: 'rename', agent: 'ada', from: `${H}/claude-config`, to: `${H}/agents/ada/claude-config` },
-      { op: 'rename', agent: 'ada', from: `${H}/codex-config`, to: `${H}/agents/ada/codex-config` },
-      { op: 'rename', agent: 'ada', from: `${H}/qwen-config`, to: `${H}/agents/ada/qwen-config` },
+      { op: 'rename', agent: 'ada', login: 'home', from: `${H}/claude-config`, to: `${H}/agents/ada/claude-config` },
+      { op: 'rename', agent: 'ada', login: 'home', from: `${H}/codex-config`, to: `${H}/agents/ada/codex-config` },
+      { op: 'rename', agent: 'ada', login: 'home', from: `${H}/qwen-config`, to: `${H}/agents/ada/qwen-config` },
     ])
     expect(opsOf(plan.ops, 'fresh-folder').map((o) => (o as { dir: string }).dir)).toEqual([`${H}/claude-config`, `${H}/codex-config`, `${H}/qwen-config`])
     const record = (opsOf(plan.ops, 'record')[0] as { record: AgentRecordV2 }).record
@@ -67,10 +67,32 @@ describe('the runtime migration plan', () => {
     // Its chats move with the folder; the ledger forgets the login that kept them (null: its own runtime).
     expect(opsOf(plan.ops, 'move-session')).toEqual([])
     expect(opsOf(plan.ops, 'ledger')).toEqual([{ op: 'ledger', sessionId: 's2', loginId: null }])
-    // Renames come after every move and before the records, the config last.
+    // Renames come first, the records after them, the config last.
     const kinds = plan.ops.map((o) => o.op)
+    expect(kinds.indexOf('rename')).toBe(0)
     expect(kinds.indexOf('rename')).toBeLessThan(kinds.indexOf('record'))
     expect(kinds.lastIndexOf('rename')).toBeLessThan(kinds.indexOf('runtime'))
+  })
+
+  it('renames first: a chat from another login moves into the renamed folder, read where a rename put its source', () => {
+    const work = added('work')
+    const plan = planRuntimeMigration(home({
+      logins: [homeLogin, work],
+      existing: [...Object.values(homeLogin.configDirs), ...Object.values(work.configDirs)],
+      agents: [agent('ada'), agent('juno'), agent('kira')],
+      spaces: [space('m', 'ada', { main: true, login: 'work' }), space('l', 'juno'), space('k', 'kira')],
+      sessions: [session('s1', null), session('s2', 'l', { loginId: 'home' })],
+    }))
+    const kinds = plan.ops.map((o) => o.op)
+    expect(kinds.lastIndexOf('rename')).toBeLessThan(kinds.indexOf('mkdir'))
+    expect(kinds.lastIndexOf('rename')).toBeLessThan(kinds.indexOf('move-session'))
+    // ada takes work's folders; s1 ran on the home login, whose folders juno took by rename before the move reads them
+    expect(opsOf(plan.ops, 'move-session')).toContainEqual(
+      { op: 'move-session', sessionId: 's1', provider: 'claude', providerSessionId: 'p-s1', from: `${H}/agents/juno/claude-config`, to: `${H}/agents/ada/claude-config` },
+    )
+    // kira copies its config from the home login's folders where they are then
+    expect(opsOf(plan.ops, 'copy-config').every((o) => (o as { from: string }).from.startsWith(`${H}/agents/juno/`))).toBe(true)
+    expect(opsOf(plan.ops, 'rename')[0]).toMatchObject({ login: expect.any(String) })
   })
 
   it("kind A on an added login: its logins/<id> folders; a missing CLI folder is made, not renamed", () => {
@@ -83,7 +105,7 @@ describe('the runtime migration plan', () => {
     }))
     expect(plan.agents.map((a) => [a.id, a.kind, a.login])).toEqual([['ada', 'A', 'home'], ['juno', 'A', 'work']])
     expect(opsOf(plan.ops, 'rename').filter((o) => (o as { agent: string }).agent === 'juno')).toEqual([
-      { op: 'rename', agent: 'juno', from: `${H}/logins/work/claude-config`, to: `${H}/agents/juno/claude-config` },
+      { op: 'rename', agent: 'juno', login: 'work', from: `${H}/logins/work/claude-config`, to: `${H}/agents/juno/claude-config` },
     ])
     expect(opsOf(plan.ops, 'mkdir').map((o) => (o as { dir: string }).dir)).toEqual([`${H}/agents/juno/codex-config`, `${H}/agents/juno/qwen-config`])
   })
@@ -97,18 +119,18 @@ describe('the runtime migration plan', () => {
     expect(plan.agents.map((a) => [a.id, a.kind, a.signInNeeded])).toEqual([['ada', 'B', []], ['juno', 'B', ['claude', 'codex']]])
     expect(opsOf(plan.ops, 'rename').every((o) => (o as { agent: string }).agent === 'ada')).toBe(true)
     expect(opsOf(plan.ops, 'mkdir')).toEqual([
-      { op: 'mkdir', agent: 'juno', provider: 'claude', dir: `${H}/agents/juno/claude-config`, giveBackTo: `${H}/claude-config` },
-      { op: 'mkdir', agent: 'juno', provider: 'codex', dir: `${H}/agents/juno/codex-config`, giveBackTo: `${H}/codex-config` },
-      { op: 'mkdir', agent: 'juno', provider: 'qwen', dir: `${H}/agents/juno/qwen-config`, giveBackTo: `${H}/qwen-config` },
+      { op: 'mkdir', agent: 'juno', provider: 'claude', dir: `${H}/agents/juno/claude-config`, giveBackTo: `${H}/claude-config`, login: 'home' },
+      { op: 'mkdir', agent: 'juno', provider: 'codex', dir: `${H}/agents/juno/codex-config`, giveBackTo: `${H}/codex-config`, login: 'home' },
+      { op: 'mkdir', agent: 'juno', provider: 'qwen', dir: `${H}/agents/juno/qwen-config`, giveBackTo: `${H}/qwen-config`, login: 'home' },
     ])
     expect(opsOf(plan.ops, 'copy-config')).toHaveLength(3)
     expect(opsOf(plan.ops, 'move-session')).toEqual([
-      { op: 'move-session', sessionId: 's2', provider: 'claude', providerSessionId: 'p-s2', from: `${H}/claude-config`, to: `${H}/agents/juno/claude-config` },
-      { op: 'move-session', sessionId: 's3', provider: 'codex', providerSessionId: 'p-s3', from: `${H}/codex-config`, to: `${H}/agents/juno/codex-config` },
+      { op: 'move-session', sessionId: 's2', provider: 'claude', providerSessionId: 'p-s2', from: `${H}/agents/ada/claude-config`, to: `${H}/agents/juno/claude-config` },
+      { op: 'move-session', sessionId: 's3', provider: 'codex', providerSessionId: 'p-s3', from: `${H}/agents/ada/codex-config`, to: `${H}/agents/juno/codex-config` },
     ])
-    // Moves read the login's folder where it is: before the rename takes it away.
+    // The renames come first; the moves read the login's folders where the rename put them.
     const kinds = plan.ops.map((o) => o.op)
-    expect(kinds.lastIndexOf('move-session')).toBeLessThan(kinds.indexOf('rename'))
+    expect(kinds.lastIndexOf('rename')).toBeLessThan(kinds.indexOf('move-session'))
   })
 
   it('an added login used by two agents: the first in space order renames, the other gets new folders', () => {
