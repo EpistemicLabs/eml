@@ -371,22 +371,15 @@ async function main() {
   const agentAdmin = hostAgents(hostAgentDeps, agentPorts, logins)
   const row = brainForLocalToken(config?.token ?? brain.token)
   // The plugins per space (application/space-plugins.ts): once per home the cockpit-wide switches
-  // carry over, the claude.ai connectors and Claude Code plugin servers each space loads today are switched on
-  // there, and the MCP servers configured outside the plugins are imported; then every space
-  // opens with the servers and the connector switches it has.
+  // carry over and the MCP servers configured outside the plugins are imported; then every space
+  // opens with the servers and the connector switches it has. The outside servers each space loads today are
+  // switched on there once the spaces are open (below).
   const extraRows = (config?.spaces ?? []).flatMap((extra) => {
     const extraRow = brainForLocalToken(extra.token)
     return extraRow ? [{ id: extraRow.id, agent: extra.agent ?? null, login: extra.login }] : []
   })
   const importSpaces = [{ id: row?.id ?? 'main', agent: config?.agent ?? null, login: config?.mainLogin }, ...extraRows]
     .map((space) => ({ ...space, ownRuntime: agents.expectsRuntime(space.agent) }))
-  // What `claude mcp list` reports in the Claude folder of a space's login (asked once per folder, at the first boot only).
-  const outsideOfFolder = outsideServersPerSpace(CONFIG_DIR, (configDir) => new OutsideServers({ bin: CLAUDE_BIN, configDir }))
-  const outsideKnown = async (space: { id: string }) => {
-    const named = importSpaces.find((known) => known.id === space.id)?.login
-    const servers = await outsideOfFolder({ login: spaceLoginOf(named, loginCatalog.logins, loginCatalog.defaultId).login }).known()
-    return servers?.map(asOutsideOn) ?? null
-  }
   const runtimeAgents = [...new Set(importSpaces.filter((space) => space.ownRuntime && space.agent).map((space) => space.agent as string))]
   try {
     const imported = await spacePlugins.setup(importSpaces, config?.plugins ?? {}, {
@@ -399,7 +392,7 @@ async function main() {
         try { definitions = readAgentMcpDefinitions(id) } catch { /* likewise */ }
         return { id, allowed, definitions }
       }),
-    }, path.join(PLUGINS_HOME, 'backups'), outsideKnown)
+    }, path.join(PLUGINS_HOME, 'backups'))
     const accounts = await importBridgeAccounts(CHANNEL_BRIDGE_ACCOUNTS_FILE, pluginStore, path.join(PLUGINS_HOME, 'backups'))
     if (accounts.imported.length > 0) log(`plugins: the channel bridge's accounts ${accounts.imported.join(', ')} became connections of their plugin`)
     if (accounts.problem) log(`plugins: ${accounts.problem}`)
@@ -522,6 +515,23 @@ async function main() {
     channelsChanged()
     return true
   })
+  // Once per space, apart from the boot: the claude.ai connectors and Claude Code plugin servers its sessions load
+  // today are switched on there (application/space-plugins.ts carryOutside). `claude mcp list` is asked once per
+  // Claude folder, the folders side by side; a space whose folder gave no answer keeps loading what it loads today
+  // and is carried at a later try.
+  const outsideOfFolder = outsideServersPerSpace(CONFIG_DIR, (configDir) => new OutsideServers({ bin: CLAUDE_BIN, configDir }))
+  const outsideKnown = async (known: { id: string }) => {
+    const space = spaces.get(known.id)
+    const servers = space ? await outsideOfFolder({ login: space.login }).known() : null
+    return servers?.map(asOutsideOn) ?? null
+  }
+  const carryOutside = (): void => {
+    const open = spaces.list().map((space) => ({ id: space.id, agent: space.agent, ownRuntime: space.runtime.kind === 'own' }))
+    spacePlugins.carryOutside(open, outsideKnown).then((done) => {
+      if (!done) setTimeout(carryOutside, OUTSIDE_CARRY_RETRY_MS).unref()
+    }, (err: Error) => log(`plugins: outside servers not carried over — ${err.message}`))
+  }
+  carryOutside()
   // v0.21: which spaces are shared brains, from the brain server (team-space.ts).
   await loadSharedFlags(spaces.list())
   // The human's name moves into the config once (after the agent upgrade, which sets the handle).
@@ -1850,6 +1860,8 @@ async function main() {
 const TEMP_FIRST_TICK_MS = 2 * 60_000
 const TEMP_TICK_MS = 30 * 60_000
 const TEMP_WATCH_MS = 10 * 60_000
+// A space whose outside servers Claude Code could not tell yet is carried over at a try this much later.
+const OUTSIDE_CARRY_RETRY_MS = 10 * 60_000
 // Left-over turns (application/unrouted-turns.ts): the first look after the host starts, then how often.
 const UNROUTED_FIRST_MS = 20_000
 const UNROUTED_TICK_MS = 60_000

@@ -7,6 +7,7 @@ import {
   isOn,
   mcpServersFor,
   needsCockpitSignIn,
+  newSpaceOutside,
   outsideOnFor,
   outsidePendingOff,
   OUTSIDE_STEP,
@@ -74,10 +75,10 @@ export class SpacePluginService {
 
   /**
    * Once per home, before the spaces open: the cockpit-wide switches an older cockpit kept carry over to every
-   * space, the outside servers that load in each space today are switched on there (`outside`), then the MCP
-   * servers configured outside the plugins are imported (mcp-import.ts).
+   * space, then the MCP servers configured outside the plugins are imported (mcp-import.ts). The outside servers
+   * that load in each space today are carried over apart from it (carryOutside), never on the way to the spaces.
    */
-  async setup(spaces: ImportSpace[], legacy: Record<string, boolean>, source: ImportSource, backupsDir: string, outside?: OutsideKnown): Promise<ImportResult> {
+  async setup(spaces: ImportSpace[], legacy: Record<string, boolean>, source: ImportSource, backupsDir: string): Promise<ImportResult> {
     const state = await this.store.spaces()
     if (!state.done.includes(CARRY_STEP)) {
       const manifests = await this.registry.list()
@@ -90,7 +91,6 @@ export class SpacePluginService {
         return { ...next, done: [...next.done, CARRY_STEP] }
       })
     }
-    if (outside) await this.carryOutside(spaces, outside)
     const imported = await importMcpServers(source, spaces, { registry: this.registry, store: this.store, backupsDir })
     await this.requireCockpitSignIn()
     return imported
@@ -187,12 +187,12 @@ export class SpacePluginService {
     await this.refreshAll()
   }
 
-  /** A new space starts with the panes of the main space, and no server: those it gets switched on. */
+  /** A new space starts with the panes of the main space, and no server, outside servers included: those it gets switched on. */
   async adoptSpace(spaceId: string, like: string): Promise<void> {
     const manifests = await this.registry.list()
     await this.store.updateSpaces((state) => manifests
       .filter((m) => m.parts.pane && !m.parts.mcp && !m.parts.channel && isOn(state, like, m.id))
-      .reduce((next, m) => setPlugin(next, spaceId, m.id, { connections: [] }), state))
+      .reduce((next, m) => setPlugin(next, spaceId, m.id, { connections: [] }), newSpaceOutside(state, spaceId)))
   }
 
   async connections(): Promise<Connection[]> {

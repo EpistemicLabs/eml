@@ -236,6 +236,13 @@ export function carryOutsideOn(
   return { ...next, done: [...next.done.filter((step) => !step.startsWith(`${OUTSIDE_STEP}:`)), OUTSIDE_STEP] }
 }
 
+/** A new space: nothing of the outside servers switched on, carried as it is (a server stays off until switched on there). Pure. */
+export function newSpaceOutside(state: SpacePlugins, spaceId: string): SpacePlugins {
+  if (outsideCarried(state, spaceId)) return state
+  const space = state.spaces[spaceId] ?? { plugins: {}, off: [] }
+  return { ...state, spaces: { ...state.spaces, [spaceId]: { ...space, on: space.on ?? [] } }, done: [...state.done, outsideStepOf(spaceId)] }
+}
+
 /**
  * An MCP server as Claude Code's mcp.json writes it. `caller`: the server needs the calling session, so each agent
  * CLI's writer adds the session's MCP token and id as headers (providers/shared.ts callerHeaders) and drops the flag.

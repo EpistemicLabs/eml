@@ -81,18 +81,21 @@ async function readJsonFile(file: string): Promise<unknown> {
 }
 
 const TTL_MS = 10 * 60_000
+/** How long `claude mcp list` may take before its answer counts as unknown. */
+const TIMEOUT_MS = 20_000
 
 /**
- * The claude.ai connectors and Claude Code plugin servers of the cockpit's Claude config, asked of
- * `claude mcp list` (it checks each one, so it takes a while) and kept for ten minutes. Never a
- * secret: names, addresses and commands only (a command's arguments as Claude Code prints them).
- * An empty list from `list` when Claude Code can't be asked; `known` tells that apart.
+ * The claude.ai connectors and Claude Code plugin servers of one Claude config folder, asked of
+ * `claude mcp list` (it checks each one, so it takes a while) and kept for ten minutes, an empty answer too.
+ * It runs in that folder, so no project's own servers count. Never a secret: names, addresses and commands only
+ * (a command's arguments as Claude Code prints them). An empty list from `list` when Claude Code can't be asked
+ * (missing, or no answer within the timeout); `known` tells that apart.
  */
 export class OutsideServers {
   private cached: { at: number; servers: OutsideServer[] } | null = null
   private pending: Promise<OutsideServer[] | null> | null = null
 
-  constructor(private readonly options: { bin: string; configDir: string; now?: () => number }) {}
+  constructor(private readonly options: { bin: string; configDir: string; now?: () => number; timeoutMs?: number }) {}
 
   /** Claude Code's own sign-in state per server name, read fresh each time (two small files). */
   signIns(): Promise<Record<string, OutsideSignIn>> {
@@ -109,13 +112,14 @@ export class OutsideServers {
     if (this.cached && now - this.cached.at < TTL_MS) return Promise.resolve(this.cached.servers)
     this.pending ??= new Promise<OutsideServer[] | null>((resolve) => {
       execFile(this.options.bin, ['mcp', 'list'], {
-        timeout: 90_000,
+        timeout: this.options.timeoutMs ?? TIMEOUT_MS,
         maxBuffer: 1024 * 1024,
+        cwd: this.options.configDir,
         env: { ...process.env, CLAUDE_CONFIG_DIR: this.options.configDir },
       }, (err, stdout) => resolve(err ? null : parseMcpList(String(stdout))))
     }).then((servers) => {
       this.pending = null
-      if (servers && servers.length > 0) this.cached = { at: this.options.now?.() ?? Date.now(), servers }
+      if (servers) this.cached = { at: this.options.now?.() ?? Date.now(), servers }
       return servers
     })
     return this.pending
