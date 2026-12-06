@@ -123,6 +123,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
   const snapshots = new Map<string, { records: Map<string, string | null>; runtime: Map<string, boolean>; bound: Map<string, string | null>; ledger: Map<string, string | null> }>()
 
   const notes = new Map<string, MemoryNote>()
+  const failNotes = new Set<string>()
   const memoryFiles = new Set<string>()
   const memory: MemoryPorts = {
     projects: (dir) => {
@@ -132,6 +133,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     },
     folders: () => [{ space: 'm', folder: '/work/eml', scope: 'project.p1' }],
     write: async (note) => {
+      if (failNotes.has(note.title)) throw new Error('brain timed out')
       if ([...notes.values()].some((n) => n.space === note.space && n.title === note.title)) return false
       notes.set(`${note.space}:${note.title}`, note)
       return true
@@ -169,7 +171,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     ledger: Object.fromEntries([...ledger].map(([k, v]) => [k, v.loginId])),
   })
   return {
-    service, state, calls, paths, ledger, memoryFiles, notes, provisioned, runs, stored,
+    service, state, calls, paths, ledger, memoryFiles, notes, failNotes, provisioned, runs, stored,
     crossDevice: () => { crossDevice = true },
     failRename: (from: string) => { failRenameOf = from },
     crashAfter: (n: number) => { crashAfter = n; lines = 0 },
@@ -454,18 +456,51 @@ describe('a space held for an answer', () => {
 })
 
 describe('the Claude memory files', () => {
-  it('become notes once, by title, and stay on disk', async () => {
+  it('become notes after the start, once by title, and stay on disk', async () => {
     const w = world({ agents: [agent('ada')], spaces: [space('m', 'ada', { main: true })], sessions: [] })
     w.memoryFiles.add(`${H}/agents/ada/claude-config/projects/-work-eml/memory/MEMORY.md`)
     w.memoryFiles.add(`${H}/agents/ada/claude-config/projects/-elsewhere/memory/x.md`)
-    const report = await w.service().atStart()
+    const service = w.service()
+    await service.atStart()
+    // the start itself writes none: the import runs after it
+    expect(w.notes.size).toBe(0)
+    await service.importMemory()
+    const report = service.status()
     expect(report.memoryNotes).toBe(1)
     expect(report.unmatched).toEqual([`${H}/agents/ada/claude-config/projects/-elsewhere/memory/x.md`])
     expect([...w.notes.values()].map((n) => n.title)).toEqual(['Claude memory: -work-eml/MEMORY.md'])
-    // a second import (its journal line lost) writes nothing new and removes nothing
-    w.stored[0].journal = w.stored[0].journal.filter((l) => !('memory' in l))
-    await w.service().atStart()
+    // a second import (its journal lines lost) writes nothing new and removes nothing
+    w.stored[0].journal = w.stored[0].journal.filter((l) => !('memory' in l) && !('note' in l))
+    await w.service().importMemory()
     expect(w.notes.size).toBe(1)
     expect(w.memoryFiles.size).toBe(2)
+  })
+
+  it('a note that fails stops no other, and is tried again at the next import', async () => {
+    const w = world({ agents: [agent('ada')], spaces: [space('m', 'ada', { main: true })], sessions: [] })
+    w.memoryFiles.add(`${H}/agents/ada/claude-config/projects/-work-eml/memory/a.md`)
+    w.memoryFiles.add(`${H}/agents/ada/claude-config/projects/-work-eml/memory/b.md`)
+    w.failNotes.add('Claude memory: -work-eml/a.md')
+    await w.service().atStart()
+    await w.service().importMemory()
+    expect([...w.notes.values()].map((n) => n.title)).toEqual(['Claude memory: -work-eml/b.md'])
+    w.failNotes.clear()
+    await w.service().importMemory()
+    expect([...w.notes.values()].map((n) => n.title).sort()).toEqual(['Claude memory: -work-eml/a.md', 'Claude memory: -work-eml/b.md'])
+    expect(w.service().status().memoryNotes).toBe(2)
+  })
+
+  it("imports the memory of an agent a later run added", async () => {
+    const w = world({
+      logins: [homeLogin, workLogin],
+      agents: [agent('ada')],
+      spaces: [space('m', 'ada', { main: true }), space('w', 'ada', { login: 'work', name: 'Work' })],
+      sessions: [],
+    })
+    await w.service().atStart()
+    await w.service().decide('w', 'split')
+    w.memoryFiles.add(`${H}/agents/ada-work/claude-config/projects/-work-eml/memory/W.md`)
+    await w.service().importMemory()
+    expect([...w.notes.values()].map((n) => n.title)).toEqual(['Claude memory: -work-eml/W.md'])
   })
 })

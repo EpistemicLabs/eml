@@ -338,8 +338,9 @@ async function main() {
   // (2) The agent runtime migration (runtime-migration-host.ts): every agent
   // onto its own runtime before the spaces open (4), which write the runtimes'
   // folders, and before the plugins' one-time carry reads the Claude folders,
-  // which then reads the renamed ones. It resumes an interrupted run, never
-  // runs again after an undo, and writes the Claude memory files as notes.
+  // which then reads the renamed ones. It resumes an interrupted run and never
+  // runs again after an undo by the user; the Claude memory files become notes
+  // once the spaces are open (below).
   // A space it holds for an answer opens with its sessions refused (below).
   const runtimeMigration = hostRuntimeMigration({
     ledger,
@@ -597,6 +598,8 @@ async function main() {
     }, (err: Error) => log(`plugins: outside servers not carried over — ${err.message}`))
   }
   carryOutside()
+  // The runtime migration's Claude memory files become notes in the background, never holding up the start.
+  void runtimeMigration.importMemory().catch((err: Error) => log(`runtime migration: memory notes — ${err.message}`))
   // v0.21: which spaces are shared brains, from the brain server (team-space.ts).
   await loadSharedFlags(spaces.list())
   // The human's name moves into the config once (after the agent upgrade, which sets the handle).

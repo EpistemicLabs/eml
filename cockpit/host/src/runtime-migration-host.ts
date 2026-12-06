@@ -29,6 +29,8 @@ import { ownVersion } from './app-update.js'
 export const RUNTIME_MIGRATION_DIR = path.join(BACKUPS_DIR, 'agent-runtime')
 const LEDGER_FILE = path.join(COCKPIT_HOME, 'sessions.json')
 const SPACE_PLUGINS_FILE = path.join(PLUGINS_HOME, 'spaces.json')
+/** How long one request to the brain server for a memory note may take. */
+const BRAIN_TIMEOUT_MS = 15_000
 
 export interface HostMigrationDeps {
   ledger: Pick<SessionLedger, 'list' | 'setLoginId'>
@@ -128,11 +130,11 @@ function brainMemory(brainUrl: string | undefined): MemoryPorts {
       const headers = { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' }
       // Once by title: an engram's origin is one of core's own, so the title is what tells these notes apart.
       const query = new URLSearchParams({ type: 'note', title: note.title, limit: '1' })
-      const listed = await fetch(`${brainUrl}/list?${query}`, { headers })
+      const listed = await fetch(`${brainUrl}/list?${query}`, { headers, signal: AbortSignal.timeout(BRAIN_TIMEOUT_MS) })
       if (!listed.ok) throw new Error(`brain /list → ${listed.status}`)
       if (((await listed.json()) as { engrams?: unknown[] }).engrams?.length) return false
       const content = fs.readFileSync(note.file, 'utf8').trim() || '(empty)'
-      const made = await fetch(`${brainUrl}/engram/note`, { method: 'POST', headers, body: JSON.stringify({ scope: note.scope, title: note.title, content }) })
+      const made = await fetch(`${brainUrl}/engram/note`, { method: 'POST', headers, body: JSON.stringify({ scope: note.scope, title: note.title, content }), signal: AbortSignal.timeout(BRAIN_TIMEOUT_MS) })
       if (made.status !== 201) throw new Error(`brain /engram/note → ${made.status} ${(await made.text()).slice(0, 300)}`)
       return true
     } : null,

@@ -65,6 +65,7 @@ export type JournalLine =
   | { undo: number; at: string }
   /** for: undone for going back to a version without the runtime model; the next start of one with it applies it again. */
   | { undone: string; kept: string[]; for?: 'rollback' }
+  | { note: { space: string; title: string }; at: string }
   | { memory: { notes: number; unmatched: string[] }; at: string }
   | { decision: { space: string; choice: HeldChoice }; at: string }
 
@@ -169,6 +170,8 @@ export interface RuntimeMigration {
   undo(options?: { forRollback?: boolean }): Promise<MigrationReport>
   /** For the way back to an older version (app-update.ts beforeRollback). */
   rollbackState(): 'clean' | 'applied' | 'unfinished'
+  /** After the start, in the background: the Claude memory files of the migrated agents become notes. */
+  importMemory(): Promise<void>
   /** The spaces that wait for an answer. */
   held(): HeldSpace[]
   /** The agents the applied run migrated. */
@@ -361,18 +364,33 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
   /** The newest applied run: its plan says which spaces wait. */
   const current = () => chain().filter((run) => runState(run) !== 'undoing').at(-1) ?? null
 
-  async function importMemory(run: MigrationRun): Promise<void> {
+  /**
+   * The Claude memory files of the agents each run in force migrated, as notes in their spaces' brains: each note
+   * journaled once written (or found there already), so one that fails stops no other and is tried again at the next
+   * import; a run's import is done once every note of it is in.
+   */
+  async function importMemory(): Promise<void> {
     const write = deps.memory?.write
-    if (!deps.memory || !write || memoryOf(run)) return
-    const state = runState(run)
-    if (state !== 'applied' && state !== 'held') return
+    if (!deps.memory || !write) return
     const home = await deps.home()
     const main = home.spaces.find((s) => s.main)?.id ?? ''
-    const dirs = [...new Set(run.file.plan.agents.flatMap((a) => (a.claude.after ? [a.claude.after] : [])))]
-    const projects = dirs.flatMap((dir) => deps.memory!.projects(dir))
-    const { notes, unmatched } = matchMemoryFiles(projects, deps.memory.folders(), home.sessions, main)
-    for (const note of notes) await write(note)
-    runs.append(run, { memory: { notes: notes.length, unmatched }, at: at() })
+    for (const run of chain().filter((r) => runState(r) !== 'undoing' && !memoryOf(r))) {
+      const dirs = [...new Set(run.file.plan.agents.flatMap((a) => (a.claude.after ? [a.claude.after] : [])))]
+      const { notes, unmatched } = matchMemoryFiles(dirs.flatMap((dir) => deps.memory!.projects(dir)), deps.memory.folders(), home.sessions, main)
+      const done = new Set(run.journal.flatMap((line) => ('note' in line ? [`${line.note.space}\n${line.note.title}`] : [])))
+      let failed = 0
+      for (const note of notes) {
+        if (done.has(`${note.space}\n${note.title}`)) continue
+        try {
+          await write(note)
+          runs.append(run, { note: { space: note.space, title: note.title }, at: at() })
+        } catch (err) {
+          failed += 1
+          deps.log(`runtime migration: memory note "${note.title}" — ${(err as Error).message}; tried again at the next start`)
+        }
+      }
+      if (failed === 0) runs.append(run, { memory: { notes: notes.length, unmatched }, at: at() })
+    }
   }
 
   /** The report of the migration in force, with what the newest run that failed says. */
@@ -383,12 +401,12 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     if (!now) return reportOf(latest)
     const runsInForce = chain().filter((run) => runState(run) !== 'undoing')
     const failed = latest && latest !== now && runState(latest) === 'failed' ? reportOf(latest).problems : []
-    const memory = runsInForce.map(memoryOf).filter((m) => m !== undefined)
+    const memory = runsInForce.map((run) => memoryOf(run) ?? { notes: run.journal.filter((line) => 'note' in line).length, unmatched: [] })
     return migrationReport({
       state: runState(now) === 'held' ? 'held' : 'applied',
       at: runsInForce[0].file.at,
       plan: { ...now.file.plan, agents: runsInForce.flatMap((run) => run.file.plan.agents) },
-      ...(memory.length ? { memory: { notes: memory.reduce((n, m) => n + m!.notes, 0), unmatched: memory.flatMap((m) => m!.unmatched) } } : {}),
+      memory: { notes: memory.reduce((n, m) => n + m.notes, 0), unmatched: memory.flatMap((m) => m.unmatched) },
       problems: failed,
     })
   }
@@ -415,7 +433,6 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     const refused = effects.preflight(plan.ops)
     if (refused.length > 0) { deps.log(`runtime migration: ${refused.join(' ')}`); return }
     const run = await runPlan(plan, {})
-    await importMemory(run).catch((err: Error) => deps.log(`runtime migration: memory notes — ${err.message}`))
   }
 
   async function fresh(): Promise<MigrationReport> {
@@ -427,7 +444,6 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     if (refused.length > 0) return (unwritten = migrationReport({ state: 'failed', plan, problems: refused }))
     unwritten = null
     const run = await runPlan(plan, {})
-    await importMemory(run).catch((err: Error) => deps.log(`runtime migration: memory notes — ${err.message}`))
     return report()
   }
 
@@ -460,7 +476,6 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     if (now) {
       unwritten = null
       await extend(now).catch((err: Error) => deps.log(`runtime migration: ${err.message}`))
-      for (const run of chain()) await importMemory(run).catch((err: Error) => deps.log(`runtime migration: memory notes — ${err.message}`))
       return report()
     }
     return fresh()
@@ -505,7 +520,6 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       if (preflight.length > 0) throw new MigrationError('MIGRATION_REFUSED', preflight.join(' '))
       const run = await runPlan(plan, { [space]: choice })
       if (runState(run) === 'failed') throw new MigrationError('MIGRATION_FAILED', reportOf(run).problems.join(' ') || 'The answer could not be applied; nothing changed.')
-      await importMemory(run).catch((err: Error) => deps.log(`runtime migration: memory notes — ${err.message}`))
       return report()
     }),
 
@@ -517,6 +531,8 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       unwritten = null
       return { ...report(), problems: kept.length > 0 ? [`Chats started since the migration are kept: ${kept.join(', ')}.`] : [] }
     }),
+
+    importMemory: () => importMemory(),
 
     rollbackState() {
       const state = runState(runs.latest())
