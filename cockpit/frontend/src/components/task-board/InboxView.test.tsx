@@ -212,7 +212,7 @@ describe('the list column', () => {
   it('says Nothing waits for you when empty, with the unread answers counted', () => {
     show(board([]));
     expect(screen.getByText('Nothing waits for you')).toBeTruthy();
-    expect(screen.getByText('New questions, reviews and stopped agents show up here. Below: what runs now and what runs next.')).toBeTruthy();
+    expect(screen.getByText('New questions, reviews, stopped agents and new WhatsApp contacts show up here. Below: what runs now and what runs next.')).toBeTruthy();
     expect(screen.queryByText(/answered since you last looked/)).toBeNull();
     cleanup();
     const session = { id: 's9', name: 'Morning digest', spaceId: 'main' } as unknown as AllSession;

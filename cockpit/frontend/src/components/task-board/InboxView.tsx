@@ -106,7 +106,7 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
       {rows.length === 0 && (
         <div className="flex flex-col items-start gap-1.5 px-5 py-7 text-ui text-muted-foreground">
           <b className="text-body font-semibold text-foreground">Nothing waits for you</b>
-          <p className="m-0">New questions, reviews and stopped agents show up here. Below: what runs now and what runs next.</p>
+          <p className="m-0">New questions, reviews, stopped agents and new WhatsApp contacts show up here. Below: what runs now and what runs next.</p>
           {unread.sessions.length > 0 && <p className="m-0">{`${unread.sessions.length} session${unread.sessions.length === 1 ? '' : 's'} answered since you last looked.`}</p>}
         </div>
       )}
