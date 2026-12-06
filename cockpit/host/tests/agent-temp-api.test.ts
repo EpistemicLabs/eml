@@ -28,13 +28,14 @@ const cleanup: TempCleanup = {
   tick: async () => {},
   watch: async () => {},
   report: async () => REPORT,
-  restore: async (id) => { calls.push(['restore', id]); return id === 'abc-1' ? 'restored' : id === 'abc-2' ? 'target_exists' : 'not_found' },
+  restore: async (id) => { calls.push(['restore', id]); return id === 'abc-1' ? 'restored' : id === 'abc-2' ? 'target_exists' : id === 'abc-4' ? 'broken' : 'not_found' },
   setKept: async (id, kept) => { calls.push(['keep', id, kept]); return id === 'abc-1' ? { ...ITEM, kept } : null },
   approve: async (ids) => {
     calls.push(['approve', ids])
     return ids.includes('mac-1') ? 'unsupported' : Object.fromEntries(ids.map((id) => [id, id === 'abc-1' ? 'deleted' : id === 'abc-3' ? 'failed' : 'not_found']))
   },
-  moveAnyway: async (sessionId) => { calls.push(['move', sessionId]); return sessionId === 's1' ? { moved: ITEM } : sessionId === 's3' ? { refused: 'in_use' } : { refused: 'not_found' } },
+  moveAnyway: async (sessionId) => { calls.push(['move', sessionId]); return sessionId === 's1' ? { moved: ITEM } : sessionId === 's3' ? { refused: 'in_use' } : sessionId === 's4' ? { refused: 'other_volume' } : sessionId === 's5' ? { refused: 'not_a_folder' } : { refused: 'not_found' } },
+  restoreAtStart: () => {},
 }
 
 let host: http.Server
@@ -133,6 +134,18 @@ describe('agent temp API', () => {
     expect(refused.status).toBe(409)
     expect(await refused.json()).toEqual({ error: { code: 'NOT_UNSAVED', message: 'only a folder kept for unsaved work can be moved to the trash by hand', reason: 'in_use' } })
     expect((await post('/api/agent-temp/sessions/s9/trash')).status).toBe(404)
+  })
+
+  it('answers a permanent obstacle with its own code, never as an internal error', async () => {
+    const broken = await post('/api/agent-temp/trash/abc-4/restore')
+    expect(broken.status).toBe(404)
+    expect(await broken.json()).toEqual({ error: { code: 'ITEM_BROKEN', message: 'this trash item has no folder left to restore' } })
+    const volume = await post('/api/agent-temp/sessions/s4/trash')
+    expect(volume.status).toBe(409)
+    expect(await volume.json()).toEqual({ error: { code: 'OTHER_VOLUME', message: 'the trash is on another disk than the folder: nothing was moved' } })
+    const notFolder = await post('/api/agent-temp/sessions/s5/trash')
+    expect(notFolder.status).toBe(422)
+    expect(await notFolder.json()).toEqual({ error: { code: 'NOT_A_FOLDER', message: 'the session\'s temp folder is not a real folder: nothing was moved' } })
   })
 
   it('refuses an id that is not one safe path segment, and touches nothing', async () => {

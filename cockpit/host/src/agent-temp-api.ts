@@ -11,14 +11,16 @@ import { validSegment } from './infrastructure/temp-folder-store.js'
  *   PATCH /api/agent-temp   { enabled?, graceHours?, trashDays?, dataDays?, budgetGb?, sessionWarnGb?, confirmDeletes? }
  *                           → { settings, root } as they are now; 400 INVALID_INPUT with the reason for an unknown
  *                           setting, a wrong type, a value out of its bounds or dataDays above trashDays, and nothing changes
- *   POST  /api/agent-temp/trash/<id>/restore        → { outcome: 'restored' }; 404 NOT_FOUND; 409 TARGET_EXISTS when
- *                           the session has a folder again
+ *   POST  /api/agent-temp/trash/<id>/restore        → { outcome: 'restored' }; 404 NOT_FOUND; 404 ITEM_BROKEN when the
+ *                           item has no folder left; 409 TARGET_EXISTS when the session has a folder again
  *   POST  /api/agent-temp/trash/<id>/keep { kept }  → { item }; 404 NOT_FOUND
  *   POST  /api/agent-temp/purge { ids }             → { results: { <id>: 'deleted' | 'not_found' | 'failed' } }: exactly
  *                           those items; not_found: gone already; failed: it stays, a retry may help. 409
  *                           CLEANUP_UNSUPPORTED when this system deletes nothing (the OS cleans its temp space): no retry helps
  *   POST  /api/agent-temp/sessions/<id>/trash       → { item }: a folder kept for unsaved work, moved to the trash on
- *                           the user's word; 409 NOT_UNSAVED with the reason it is kept otherwise; 404 NOT_FOUND
+ *                           the user's word; 409 NOT_UNSAVED with the reason it is kept otherwise; 409 OTHER_VOLUME
+ *                           when the trash is on another disk; 422 NOT_A_FOLDER when the folder is a link or a file;
+ *                           404 NOT_FOUND
  *
  * An id that is not one safe path segment is refused with 400 INVALID_INPUT before anything is touched. A change of
  * the settings holds from the next session that starts, and for the cleanup from its next tick.
@@ -91,6 +93,7 @@ export async function handleAgentTempApi(
       const outcome = await deps.cleanup.restore(id)
       if (outcome === 'restored') json(res, 200, { outcome })
       else if (outcome === 'target_exists') json(res, 409, { error: { code: 'TARGET_EXISTS', message: 'the session has a folder again: restoring would overwrite it' } })
+      else if (outcome === 'broken') json(res, 404, { error: { code: 'ITEM_BROKEN', message: 'this trash item has no folder left to restore' } })
       else notFound(json, res, 'no such trash item')
       return true
     }
@@ -128,6 +131,8 @@ export async function handleAgentTempApi(
     const result = await deps.cleanup.moveAnyway(sessionId)
     if ('moved' in result) json(res, 200, { item: result.moved })
     else if (result.refused === 'not_found') notFound(json, res, 'this session has no temp folder')
+    else if (result.refused === 'other_volume') json(res, 409, { error: { code: 'OTHER_VOLUME', message: 'the trash is on another disk than the folder: nothing was moved' } })
+    else if (result.refused === 'not_a_folder') json(res, 422, { error: { code: 'NOT_A_FOLDER', message: 'the session\'s temp folder is not a real folder: nothing was moved' } })
     else json(res, 409, { error: { code: 'NOT_UNSAVED', message: 'only a folder kept for unsaved work can be moved to the trash by hand', reason: result.refused } })
     return true
   }

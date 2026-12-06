@@ -176,12 +176,31 @@ describe('TempFolderStore', () => {
     const away = mkdtempSync(join(shm, 'cockpit-temp-store-test-'))
     try {
       symlinkSync(away, join(base, 'trash'))
-      await expect(store().move('a1', meta, NOW)).rejects.toThrow(/another volume/)
+      expect(await store().move('a1', meta, NOW)).toBe('other_volume')
       expect(existsSync(join(base, 's', 'a1', 'note.txt'))).toBe(true)
       expect(readdirSync(away)).toEqual([])
     } finally {
       rmSync(away, { recursive: true, force: true })
     }
+  })
+
+  it.skipIf(process.platform === 'win32')('does not move what is not a real folder, and says so', async () => {
+    mkdirSync(join(base, 's'), { recursive: true })
+    symlinkSync(outside, join(base, 's', 'a1'))
+    expect(await store().move('a1', meta, NOW)).toBe('not_a_folder')
+    expect(existsSync(outside)).toBe(true)
+  })
+
+  it('skips an item a crash left without its folder: not listed, not restored at a start, broken when asked for', async () => {
+    session('a1')
+    const s = store()
+    const good = await s.move('a1', meta, NOW)
+    // A crash between writing item.json and the rename: the folder stayed where it was.
+    folder('trash', `a1-${NOW + 1000}`)
+    writeFileSync(join(base, 'trash', `a1-${NOW + 1000}`, 'item.json'), JSON.stringify({ ...good, id: `a1-${NOW + 1000}`, movedAt: NOW + 1000 }))
+    expect((await s.items()).map((i) => i.id)).toEqual([good.id])
+    expect(await s.restore(`a1-${NOW + 1000}`)).toBe('broken')
+    expect(s.restoreNewestSync('a1')).toEqual(good)
   })
 
   it('answers not_found for an id it does not have', async () => {

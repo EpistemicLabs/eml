@@ -39,10 +39,11 @@ export interface TempStore {
   folders(): Promise<string[]>
   scan(folder: string): Promise<FolderScan>
   free(): Promise<number | null>
-  move(folder: string, meta: Pick<TrashItem, 'sessionId' | 'reason' | 'bytes' | 'looksLikeData'>, movedAt: number): Promise<TrashItem>
+  /** not_a_folder, other_volume: nothing moved. */
+  move(folder: string, meta: { sessionId: string | null; reason: TrashReason; bytes: number; looksLikeData: boolean }, movedAt: number): Promise<TrashItem | MoveRefusal>
   items(): Promise<TrashItem[]>
   item(id: string): Promise<TrashItem | null>
-  restore(id: string): Promise<'restored' | 'not_found' | 'target_exists'>
+  restore(id: string): Promise<RestoreOutcome>
   setKept(id: string, kept: boolean): Promise<TrashItem | null>
   remove(id: string, remove: (dir: string) => Promise<void>): Promise<'deleted' | 'not_found'>
   /** When the folder is not there, put back its newest trash item; that item, or null. Synchronous, like a session's start. */
@@ -107,14 +108,18 @@ export interface TempReport {
 }
 
 /** deleted · not_found: no such item (deleted already) · failed: it stays; a retry may help. */
+/** Why a folder was not moved: it is not a real folder, or the trash is on another volume (a move would copy). */
+export type MoveRefusal = 'not_a_folder' | 'other_volume'
+/** broken: the item has no folder (a crash during its move left only its item.json). */
+export type RestoreOutcome = 'restored' | 'not_found' | 'target_exists' | 'broken'
 export type ApproveOutcome = 'deleted' | 'not_found' | 'failed'
-export type MoveAnyway = { moved: TrashItem } | { refused: KeepReason | TrashReason | 'not_found' }
+export type MoveAnyway = { moved: TrashItem } | { refused: KeepReason | TrashReason | MoveRefusal | 'not_found' }
 
 export interface TempCleanup {
   tick(): Promise<void>
   watch(): Promise<void>
   report(): Promise<TempReport>
-  restore(id: string): Promise<'restored' | 'not_found' | 'target_exists'>
+  restore(id: string): Promise<RestoreOutcome>
   setKept(id: string, kept: boolean): Promise<TrashItem | null>
   /** Delete exactly these items; 'unsupported': this system deletes nothing (no Platform.tempCleanup), none was touched. */
   approve(ids: readonly string[]): Promise<Record<string, ApproveOutcome> | 'unsupported'>
@@ -226,8 +231,9 @@ export function createTempCleanup(deps: TempCleanupDeps): TempCleanup {
     }
   }
 
-  const move = async (folder: string, owner: Owner | null, scan: FolderScan, reason: TrashReason, by: TempLogEntry['by']): Promise<TrashItem> => {
+  const move = async (folder: string, owner: Owner | null, scan: FolderScan, reason: TrashReason, by: TempLogEntry['by']): Promise<TrashItem | MoveRefusal> => {
     const item = await deps.store.move(folder, { sessionId: owner?.sessionId ?? null, reason, bytes: scan.bytes ?? 0, looksLikeData: scan.looksLikeData }, deps.now())
+    if (typeof item === 'string') return item
     measured?.sizes.delete(folder)
     kept.delete(folder)
     await op({ op: 'trash', id: item.id, sessionId: item.sessionId, bytes: item.bytes, reason, by })
@@ -322,8 +328,9 @@ export function createTempCleanup(deps: TempCleanupDeps): TempCleanup {
             continue
           }
           try {
-            await move(folder, owner, scan, verdict.reason, 'cleanup')
-            sizes.delete(folder)
+            const moved = await move(folder, owner, scan, verdict.reason, 'cleanup')
+            if (typeof moved === 'string') deps.log.line(`temp: ${folder} not moved to the trash: ${moved}`)
+            else sizes.delete(folder)
           } catch (err) {
             deps.log.line(`temp: ${folder} not moved to the trash: ${errorText(err)}`)
           }
@@ -447,7 +454,8 @@ export function createTempCleanup(deps: TempCleanupDeps): TempCleanup {
       if (verdict.action === 'trash' || verdict.reason !== 'unsaved') return { refused: verdict.reason }
       const otherwise = judgeFolder({ ...facts, unsaved: NOTHING_UNSAVED }, settings, now)
       if (otherwise.action !== 'trash') return { refused: otherwise.reason }
-      return { moved: await move(folder, owner, scan, otherwise.reason, 'user') }
+      const moved = await move(folder, owner, scan, otherwise.reason, 'user')
+      return typeof moved === 'string' ? { refused: moved } : { moved }
     },
   }
 }

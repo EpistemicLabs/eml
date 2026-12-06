@@ -14,6 +14,10 @@ import { scanFolder } from './temp-scan.js'
  * The trash is on the same volume as the folders, so a move is a rename that copies nothing; a trash on another one
  * is refused. An id is `<folder>-<movedAt in ms>`; an id or a folder name that is not one safe path segment is refused
  * before anything is touched.
+ *
+ * A move writes item.json first and renames the folder in after it. A crash between the two leaves the folder where it
+ * was and an item without its folder, which is skipped: not listed, never restored. The other order could leave a
+ * folder in the trash that no item names, which nothing would find again.
  */
 
 const SEGMENT = /^[A-Za-z0-9._-]{1,120}$/
@@ -103,14 +107,14 @@ export class TempFolderStore {
     }
   }
 
-  /** Move a session's folder to the trash; throws when it is not a folder or the trash is on another volume. */
-  async move(folder: string, meta: { sessionId: string | null; reason: TrashReason; bytes: number; looksLikeData: boolean }, movedAt: number): Promise<TrashItem> {
+  /** Move a session's folder to the trash; nothing moves when it is not a real folder or the trash is on another volume. */
+  async move(folder: string, meta: { sessionId: string | null; reason: TrashReason; bytes: number; looksLikeData: boolean }, movedAt: number): Promise<TrashItem | 'not_a_folder' | 'other_volume'> {
     const source = path.join(this.root, checked('folder', folder))
     const id = checked('id', `${folder}-${movedAt}`)
     await fs.promises.mkdir(this.trashRoot, { recursive: true, mode: MODE })
     const [stat, trash] = await Promise.all([fs.promises.lstat(source), fs.promises.stat(this.trashRoot)])
-    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error('not a folder')
-    if (stat.dev !== trash.dev) throw new Error('the trash is on another volume')
+    if (stat.isSymbolicLink() || !stat.isDirectory()) return 'not_a_folder'
+    if (stat.dev !== trash.dev) return 'other_volume'
     const itemDir = path.join(this.trashRoot, id)
     const item: TrashItem = { id, folder, movedAt, kept: false, ...meta }
     await fs.promises.mkdir(itemDir, { mode: MODE })
@@ -134,8 +138,13 @@ export class TempFolderStore {
       if (missing(err)) return []
       throw err
     }
-    const items = await Promise.all(names.filter(validSegment).map((id) => this.item(id)))
+    const items = await Promise.all(names.filter(validSegment).map(async (id) => ((await this.hasFolder(id)) ? this.item(id) : null)))
     return items.filter((item): item is TrashItem => item !== null)
+  }
+
+  /** Whether an item holds its folder: one a crash left without it is skipped. */
+  private async hasFolder(id: string): Promise<boolean> {
+    return fs.promises.lstat(path.join(this.trashRoot, id, FOLDER)).then((stat) => stat.isDirectory(), () => false)
   }
 
   /** An item; null when there is none, or its item.json is not whole. */
@@ -148,10 +157,11 @@ export class TempFolderStore {
     }
   }
 
-  /** Put an item's folder back where it was; never over a folder that is there again. */
-  async restore(id: string): Promise<'restored' | 'not_found' | 'target_exists'> {
+  /** Put an item's folder back where it was; never over a folder that is there again. broken: the item has no folder. */
+  async restore(id: string): Promise<'restored' | 'not_found' | 'target_exists' | 'broken'> {
     const item = await this.item(id)
     if (!item) return 'not_found'
+    if (!(await this.hasFolder(id))) return 'broken'
     const target = path.join(this.root, item.folder)
     if (await fs.promises.lstat(target).then(() => true, () => false)) return 'target_exists'
     await fs.promises.mkdir(this.root, { recursive: true, mode: MODE })
@@ -209,6 +219,7 @@ export class TempFolderStore {
       .sort((a, b) => Number(b.slice(prefix.length)) - Number(a.slice(prefix.length)))
       .map((id) => {
         try {
+          if (!fs.lstatSync(path.join(this.trashRoot, id, FOLDER)).isDirectory()) return null
           return itemOf(JSON.parse(fs.readFileSync(path.join(this.trashRoot, id, ITEM_FILE), 'utf8')), id)
         } catch {
           return null

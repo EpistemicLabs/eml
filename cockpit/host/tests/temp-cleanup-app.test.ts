@@ -26,6 +26,8 @@ class FakeStore implements TempStore {
   freeBytes: number | null = 500 * GB
   calls: string[] = []
   gate: Promise<void> | null = null
+  moveRefusal: 'other_volume' | 'not_a_folder' | null = null
+  broken = new Set<string>()
 
   async folders() {
     this.calls.push('folders')
@@ -39,6 +41,7 @@ class FakeStore implements TempStore {
   }
   async free() { return this.freeBytes }
   async move(folder: string, meta: Pick<TrashItem, 'sessionId' | 'reason' | 'bytes' | 'looksLikeData'>, movedAt: number) {
+    if (this.moveRefusal) return this.moveRefusal
     if (!this.folderScans.delete(folder)) throw new Error('ENOENT')
     const item: TrashItem = { id: `${folder}-${movedAt}`, folder, movedAt, kept: false, ...meta }
     this.trash.set(item.id, item)
@@ -49,6 +52,7 @@ class FakeStore implements TempStore {
   async restore(id: string) {
     const item = this.trash.get(id)
     if (!item) return 'not_found' as const
+    if (this.broken.has(id)) return 'broken' as const
     if (this.folderScans.has(item.folder)) return 'target_exists' as const
     this.trash.delete(id)
     this.folderScans.set(item.folder, scan({ bytes: item.bytes }))
@@ -382,6 +386,28 @@ describe('TempCleanup: the user\'s actions', () => {
     h.cleanup.restoreAtStart('s1', 'f1')
     await Promise.resolve()
     expect(h.ops).toHaveLength(1)
+  })
+
+  it('answers what stands in the way instead of failing: a broken item, a trash on another volume, not a folder', async () => {
+    const h = harness({ sessions: { work: entry() }, unsaved: { [F('work')]: { ...NOTHING, changes: 1 } } })
+    h.store.trash.set('a-1', trashed('a-1'))
+    h.store.broken.add('a-1')
+    expect(await h.cleanup.restore('a-1')).toBe('broken')
+    h.store.folderScans.set(F('work'), scan())
+    for (const refusal of ['other_volume', 'not_a_folder'] as const) {
+      h.store.moveRefusal = refusal
+      expect(await h.cleanup.moveAnyway('work')).toEqual({ refused: refusal })
+    }
+    expect(h.ops).toEqual([])
+  })
+
+  it('logs a folder the tick could not move, and moves on', async () => {
+    const h = harness({ sessions: { a: entry() } })
+    h.store.folderScans.set(F('a'), scan())
+    h.store.moveRefusal = 'other_volume'
+    await h.cleanup.tick()
+    expect(h.lines).toEqual([`temp: ${F('a')} not moved to the trash: other_volume`])
+    expect(h.ops).toEqual([])
   })
 
   it('keeps an item and stops keeping it', async () => {
