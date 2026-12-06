@@ -1,3 +1,5 @@
+import { SPACE_HEADER } from '@/lib/space-header';
+import { getActiveSpaceId } from '@/stores/usePaneStore';
 import { OUTPUT_FRAME_TYPE } from '../constants';
 
 export interface InitFrame {
@@ -103,8 +105,12 @@ export type ChatFileUpload =
 
 const UPLOAD_FAILED: ChatFileUpload = { ok: false, problem: 'The file could not be uploaded.' };
 
-/** What the host answered to an upload: the stored file, its refusal, or the generic failure for an answer it cannot read. */
-function uploadAnswer(ok: boolean, text: string): ChatFileUpload {
+// The refusals the host words for the user (chat-files.ts, http.ts); any other failure keeps to the generic text, so no
+// raw error of the host (a system error, a path in the home) reaches the page.
+const SAID_REFUSALS = ['FILE_TOO_LARGE', 'INVALID_INPUT', 'NOT_FOUND'];
+
+/** What the host answered to an upload: the stored file, its refusal, or the generic failure for anything else. */
+function uploadAnswer(status: number, text: string): ChatFileUpload {
   let body: unknown;
   try {
     body = JSON.parse(text);
@@ -112,9 +118,10 @@ function uploadAnswer(ok: boolean, text: string): ChatFileUpload {
     return UPLOAD_FAILED;
   }
   if (!body || typeof body !== 'object') return UPLOAD_FAILED;
-  if (!ok) {
-    const message = (body as { error?: { message?: unknown } }).error?.message;
-    return typeof message === 'string' && message ? { ok: false, problem: message } : UPLOAD_FAILED;
+  if (status < 200 || status >= 300) {
+    const { code, message } = (body as { error?: { code?: unknown; message?: unknown } }).error ?? {};
+    const said = status >= 400 && status < 500 && typeof code === 'string' && SAID_REFUSALS.includes(code);
+    return said && typeof message === 'string' && message ? { ok: false, problem: message } : UPLOAD_FAILED;
   }
   const { id, name, size } = body as { id?: unknown; name?: unknown; size?: unknown };
   return typeof id === 'string' && typeof name === 'string' && typeof size === 'number' ? { ok: true, file: { id, name, size } } : UPLOAD_FAILED;
@@ -134,12 +141,15 @@ export function uploadChatFile(sessionId: string, file: File, onProgress?: (frac
   const request = new XMLHttpRequest();
   const done = new Promise<ChatFileUpload | null>((resolve) => {
     request.upload.onprogress = (event) => { if (event.lengthComputable && event.total > 0) onProgress?.(event.loaded / event.total); };
-    request.onload = () => resolve(uploadAnswer(request.status >= 200 && request.status < 300, request.responseText));
+    request.onload = () => resolve(uploadAnswer(request.status, request.responseText));
     request.onerror = () => resolve(UPLOAD_FAILED);
     request.onabort = () => resolve(null);
   });
   request.open('POST', `/api/sessions/${encodeURIComponent(sessionId)}/files?name=${encodeURIComponent(file.name)}`);
   request.setRequestHeader('Content-Type', 'application/octet-stream');
+  // As every fetch to the host carries it (lib/space-fetch.ts): this request is not a fetch.
+  const space = getActiveSpaceId();
+  if (space) request.setRequestHeader(SPACE_HEADER, space);
   request.send(file);
   return { done, abort: () => request.abort() };
 }

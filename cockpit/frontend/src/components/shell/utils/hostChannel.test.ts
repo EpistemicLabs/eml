@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+const pane = vi.hoisted(() => ({ space: null as string | null }));
+vi.mock('@/stores/usePaneStore', () => ({ getActiveSpaceId: () => pane.space }));
+
 import { uploadChatFile } from './hostChannel';
 
 /** The browser's request as the upload drives it: what it was asked to do, and the host's side to play. */
@@ -24,7 +27,7 @@ class Request {
   answer(status: number, body: unknown) { this.status = status; this.responseText = typeof body === 'string' ? body : JSON.stringify(body); this.onload?.(); }
 }
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); pane.space = null; });
 
 describe('uploading a file attached to a chat message', () => {
   const file = new File(['cells'], 'a b?.xlsx', { type: 'application/vnd.ms-excel' });
@@ -53,11 +56,29 @@ describe('uploading a file attached to a chat message', () => {
     expect(seen).toEqual([0.25, 1]);
   });
 
+  it('works in the active brain space, as every other host request does', () => {
+    pane.space = 'space-2';
+    expect(start().request.headers).toEqual({ 'Content-Type': 'application/octet-stream', 'x-cockpit-space': 'space-2' });
+  });
+
   it('passes on what the host says when it refuses the file', async () => {
-    for (const message of ['A file can be at most 50 MB.', 'The file is empty.', 'The file needs a name.', 'Session not found']) {
+    for (const [status, code, message] of [[413, 'FILE_TOO_LARGE', 'A file can be at most 50 MB.'], [400, 'INVALID_INPUT', 'The file is empty.'], [400, 'INVALID_INPUT', 'The file needs a name.'], [404, 'NOT_FOUND', 'Session not found']] as const) {
       const { upload, request } = start();
-      request.answer(400, { error: { code: 'X', message } });
+      request.answer(status, { error: { code, message } });
       expect(await upload.done).toEqual({ ok: false, problem: message });
+    }
+  });
+
+  it('keeps any other failure to its own words: no error text of the host reaches the page', async () => {
+    for (const [status, body] of [
+      [500, { error: { code: 'INTERNAL', message: "ENOSPC: no space left on device, write '/home/u/.eml-cockpit/chat-files/s1/x/.part'" } }],
+      [403, { error: { code: 'FORBIDDEN', message: 'Cross-origin request refused' } }],
+      [400, { error: { message: 'no code' } }],
+      [503, { error: { code: 'NOT_FOUND', message: 'odd' } }],
+    ] as const) {
+      const { upload, request } = start();
+      request.answer(status, body);
+      expect(await upload.done).toEqual(GENERIC);
     }
   });
 
