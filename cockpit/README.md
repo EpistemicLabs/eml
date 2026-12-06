@@ -768,6 +768,7 @@ the app's `CLAUDE_CONFIG_DIR`, pre-seeded with onboarding/theme and per-project 
 `bin/node` = a link to the host's node for the session hooks (their text names it and `app/current/…`, so it survives updates);
 `projects.json` = the project registry; `sessions.json` = the session ledger; `hand-backs.json` = the last steps' closes on their way to a main task (`.before-steps`: an older version's, kept 14 days);
 `steps-reads/` = the reads a chat shows, one owner-only file per session, removed with it;
+`chat-files/<session>/<upload>/<name>` = files of any type attached to chat messages (at most 50 MB each, owner-only), removed with their session and at boot when no session has them; the agent gets each one's path in its message and Claude Code reads it without a permission card;
 `waiting-starts.json` and `waiting-messages.json` = what waits for a place (set aside when the cockpit was down for more than a day); `config` = the
 brain tokens (the spaces' and the agents'), the human's handle and the spaces' agent bindings, chmod
 600; `eml/spaces/<id>/config` = the host's hook routes + the space's MCP token for the session hooks,
