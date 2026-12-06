@@ -10,7 +10,7 @@ import type {
 } from '../../../domain/session-runtime.js'
 import type { SessionRef } from '../../../domain/agent-provider.js'
 import { findChat, readChatRecords } from './chats.js'
-import { folderFor } from '../../../domain/login.js'
+import { folderFor } from '../../../domain/folder-set.js'
 import { qwenRuntime } from './runtime.js'
 import { readQwenSettings, type QwenPermissionMode } from './settings.js'
 import { serverArgsOf } from './plugin-servers.js'

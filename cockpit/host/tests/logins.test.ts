@@ -18,7 +18,7 @@ function fakes() {
   const signedIn = new Set<string>()
   const provider = (id: 'claude' | 'codex') => ({
     id,
-    prepareLogin: (login: SessionLogin) => { prepared.push(`${id}:${login.id}`) },
+    prepareFolderSet: (login: SessionLogin) => { prepared.push(`${id}:${login.id}`) },
     auth: {
       signedIn: async (login?: SessionLogin) => signedIn.has(`${id}:${login?.id}`),
       account: async (login: SessionLogin) => ({ email: `${login.id}@example.test`, plan: 'max' }),
@@ -99,7 +99,7 @@ describe('the logins of a home', () => {
       repository: { read: async () => f.book(), update: async () => { throw new Error('unreachable') } },
       folders: { configDirs: () => ({ claude: '', codex: '', qwen: '' }), create: (id) => { f.folders.add(id) }, remove: (id) => { f.folders.delete(id) } },
       spaces: { list: async () => [], assign: async () => {}, relabel: () => {} },
-      providers: () => [{ id: 'claude', prepareLogin: () => { throw new Error('disk full') } } as unknown as AgentProvider],
+      providers: () => [{ id: 'claude', prepareFolderSet: () => { throw new Error('disk full') } } as unknown as AgentProvider],
     })
     await expect(broken.create('Work')).rejects.toThrow('disk full')
     expect(f.folders.size).toBe(0)

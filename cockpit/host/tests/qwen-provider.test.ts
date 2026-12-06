@@ -292,7 +292,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
       expect(settings().mcpServers.lookup).toMatchObject({ command: 'lookup-mcp' })
       expect(workSettings().mcpServers.lookup).toMatchObject({ command: 'lookup-mcp' })
       const later: SessionLogin = { id: 'later', label: 'Later', configDirs: { claude: join(home, 'logins', 'later', 'claude-config'), codex: join(home, 'logins', 'later', 'codex-config'), qwen: join(home, 'logins', 'later', 'qwen-config') } }
-      provider.prepareLogin(later)
+      provider.prepareFolderSet(later)
       const laterSettings = JSON.parse(readFileSync(join(later.configDirs.qwen, 'settings.json'), 'utf8'))
       expect(laterSettings.mcpServers.eml_brain.httpUrl).toBe(MCP_URL)
       expect(laterSettings.mcpServers.lookup).toMatchObject({ command: 'lookup-mcp' })

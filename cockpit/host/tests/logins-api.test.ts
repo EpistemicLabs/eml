@@ -62,7 +62,7 @@ describe('the logins API', () => {
       start: async (target: LoginTarget) => { signInTargets.push(target); return { id: 'attempt-1', state: 'waiting' } },
       read: (attemptId: string) => (attemptId === 'attempt-1' ? { id: 'attempt-1', state: 'waiting' } : null),
     },
-    prepareLogin: () => {},
+    prepareFolderSet: () => {},
   })
 
   beforeAll(async () => {

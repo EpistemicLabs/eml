@@ -1,9 +1,10 @@
 import type { ProviderId } from './agent-provider.js'
+import type { FolderSet } from './folder-set.js'
 
 /**
  * A login: one subscription per agent CLI, kept once in the cockpit and picked
- * by any number of spaces (decision cockpit-login-profiles). It is a set of
- * config folders, one per agent CLI, each holding that CLI's own sign-in.
+ * by any number of spaces (decision cockpit-login-profiles). It is a folder set
+ * (domain/folder-set.ts), one config folder per agent CLI, each holding that CLI's own sign-in.
  * The home login uses the home's own config folders; it is the default until
  * the user makes another one the default, and it can't be removed.
  *
@@ -29,7 +30,7 @@ export function isLoginId(value: unknown): value is string {
 }
 
 /** A login as sessions and providers see it. */
-export interface SessionLogin {
+export interface SessionLogin extends FolderSet {
   id: string
   /** What the user recognises it by ("Work", "Private"); never a secret. */
   label: string
@@ -42,15 +43,6 @@ export interface LoginAccount {
   email: string | null
   /** The plan or account kind as the CLI names it ("max", "team", "chatgpt plus"); for an endpoint, its host. */
   plan: string | null
-}
-
-/** Where a session's files of one CLI live: its agent's own runtime folder when it has one, else its login's. */
-export function folderFor(
-  owner: { login: SessionLogin; runtime?: { configDirs: Partial<Record<ProviderId, string>> } | null },
-  provider: ProviderId,
-): string | null {
-  if (owner.runtime) return owner.runtime.configDirs[provider] ?? null
-  return owner.login.configDirs[provider]
 }
 
 /**

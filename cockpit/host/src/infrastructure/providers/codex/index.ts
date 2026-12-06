@@ -3,7 +3,8 @@ import * as path from 'node:path'
 import type {
   AgentProvider, IsolationContext, LaunchRequest, LaunchSpec, SessionRef, SessionSpace, SessionSummary, TurnSignal,
 } from '../../../domain/agent-provider.js'
-import { HOME_LOGIN_ID, folderFor, type LoginAccount, type SessionLogin } from '../../../domain/login.js'
+import { HOME_LOGIN_ID, type LoginAccount, type SessionLogin } from '../../../domain/login.js'
+import { folderFor, type FolderSet } from '../../../domain/folder-set.js'
 import { COCKPIT_SKILLS_DIR, CODEX_CONFIG_DIR, MCP_SKILLS_DIR, loginById } from '../../../paths.js'
 import {
   COCKPIT_MCP_SERVER, EML_HOOK_CONFIG_ENV, EML_HOOK_OPTIONS, LEGACY_CURL_CONFIG, MCP_ENV_HEADERS, MCP_TOKEN_ENV, TASK_HOOK_OPTIONS, TURN_HOOK_OPTIONS, codexHook,
@@ -111,7 +112,7 @@ function writeConfig(codexHome: string, text: string): void {
   fs.chmodSync(file, 0o600)
 }
 
-/** The Codex homes of every login known this boot (prepare, prepareLogin); the home login's always. */
+/** The Codex homes of every folder set known this boot (prepare, prepareFolderSet); the home login's always. */
 const codexHomes = new Set<string>([CODEX_CONFIG_DIR])
 /** The spaces' plugin servers as last written, for a login added after that. */
 let pluginServers: Record<string, Record<string, McpServerConfig>> = {}
@@ -247,18 +248,23 @@ class CodexProvider implements AgentProvider {
     return cached
   }
 
-  prepare(ctx: IsolationContext, logins: SessionLogin[]): void {
+  prepare(ctx: IsolationContext, folderSets: FolderSet[]): void {
     this.context = ctx
     this.writableDirs = ctx.writableDirs
     ensureHookNode()
-    for (const login of logins) this.prepareHome(login.configDirs.codex, ctx)
+    for (const set of folderSets) {
+      const codexHome = set.configDirs.codex
+      if (codexHome) this.prepareHome(codexHome, ctx)
+    }
   }
 
-  prepareLogin(login: SessionLogin): void {
+  prepareFolderSet(folderSet: FolderSet): void {
     if (!this.context) throw new Error('Codex is not prepared yet.')
-    this.prepareHome(login.configDirs.codex, this.context)
+    const codexHome = folderSet.configDirs.codex
+    if (!codexHome) return
+    this.prepareHome(codexHome, this.context)
     // The spaces' plugin servers, as every other home has them.
-    writePluginTables(login.configDirs.codex, codexPluginTables(pluginServers).tables)
+    writePluginTables(codexHome, codexPluginTables(pluginServers).tables)
   }
 
   private prepareHome(codexHome: string, ctx: IsolationContext): void {

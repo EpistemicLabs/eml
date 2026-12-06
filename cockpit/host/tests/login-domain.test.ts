@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { HOME_LOGIN_ID, LOGIN_ID, LOGIN_LABEL_MAX, folderFor, isLoginId, loginIdFor, offeredOn, removalProblem, resolveSpaceLogin, resumeProblem, spacesOn, spacesToPin, startedOn, validLoginLabel, type SessionLogin } from '../src/domain/login.js'
+import { HOME_LOGIN_ID, LOGIN_ID, LOGIN_LABEL_MAX, isLoginId, loginIdFor, offeredOn, removalProblem, resolveSpaceLogin, resumeProblem, spacesOn, spacesToPin, startedOn, validLoginLabel, type SessionLogin } from '../src/domain/login.js'
+import { folderFor, folderSetOf } from '../src/domain/folder-set.js'
 
 const login = (id: string): SessionLogin => ({ id, label: id, configDirs: { claude: `/${id}/claude`, codex: `/${id}/codex`, qwen: `/${id}/qwen` } })
 const home = login(HOME_LOGIN_ID)
@@ -12,6 +13,9 @@ describe('logins', () => {
     expect(folderFor({ login: work, runtime: null }, 'claude')).toBe('/work/claude')
     expect(folderFor({ login: work, runtime: { configDirs: { claude: '/agent/claude' } } }, 'claude')).toBe('/agent/claude')
     expect(folderFor({ login: work, runtime: { configDirs: { claude: '/agent/claude' } } }, 'qwen')).toBeNull()
+    const runtime = { configDirs: { claude: '/agent/claude' } }
+    expect(folderSetOf({ login: work, runtime })).toBe(runtime)
+    expect(folderSetOf({ login: work, runtime: null })).toBe(work)
   })
 
   it('takes a trimmed label that is there, short enough and not taken in any case', () => {

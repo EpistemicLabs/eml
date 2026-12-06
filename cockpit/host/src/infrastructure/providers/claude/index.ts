@@ -3,7 +3,8 @@ import * as path from 'node:path'
 import type {
   AgentProvider, IsolationContext, LaunchRequest, LaunchSpec, ProviderCapabilities, SessionAgentRuntime, SessionRef, SessionSpace, SessionSummary, TurnSignal,
 } from '../../../domain/agent-provider.js'
-import { HOME_LOGIN_ID, folderFor, type SessionLogin } from '../../../domain/login.js'
+import { HOME_LOGIN_ID, type SessionLogin } from '../../../domain/login.js'
+import { folderFor, type FolderSet } from '../../../domain/folder-set.js'
 import { loginById } from '../../../paths.js'
 import { chromeByDefault } from './chrome-default.js'
 import { targetFolder } from './folders.js'
@@ -84,13 +85,14 @@ class ClaudeProvider implements AgentProvider {
     signedIn: (configDir) => invalidateAccountCache(configDir),
   })
 
-  /** The files of every login's folder; a space's mcp.json and settings.json are written by brain-space.ts (writeSpaceFiles). */
-  prepare(ctx: IsolationContext, logins: SessionLogin[]): void {
-    writeIsolationFiles(ctx.hookUrl, ctx.hookToken, logins.map((login) => login.configDirs.claude))
+  /** The files of every set's Claude Code folder; a space's mcp.json and settings.json are written by brain-space.ts (writeSpaceFiles). */
+  prepare(ctx: IsolationContext, folderSets: FolderSet[]): void {
+    writeIsolationFiles(ctx.hookUrl, ctx.hookToken, folderSets.flatMap((set) => set.configDirs.claude ?? []))
   }
 
-  prepareLogin(login: SessionLogin): void {
-    writeLoginFiles(login.configDirs.claude)
+  prepareFolderSet(folderSet: FolderSet): void {
+    const configDir = folderSet.configDirs.claude
+    if (configDir) writeLoginFiles(configDir)
   }
 
   trustProject(projectPath: string, space?: SessionSpace): void {

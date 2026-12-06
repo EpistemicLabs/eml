@@ -45,6 +45,7 @@ import { brainProjectOf, moveProject, planProjectMove } from './project-move.js'
 import { BrainRenameError, type BrainProject } from './brain-projects.js'
 import { HOOK_SESSION_HEADER, HOOK_TOKEN_HEADER, sessionMessaging, type AgentProvider, type LoginTarget } from './domain/agent-provider.js'
 import { HOME_LOGIN_ID, offeredOn, type SessionLogin } from './domain/login.js'
+import { folderFor } from './domain/folder-set.js'
 import { LoginError, type Logins } from './application/logins.js'
 import type { ProviderRegistry } from './infrastructure/providers/registry.js'
 import type { ReportedModels } from './reported-models.js'
@@ -328,7 +329,7 @@ function trustProject(deps: HostDeps, space: BrainSpace, projectPath: string): v
   const sessionSpace = sessionSpaceOf(space)
   for (const provider of deps.providers.all()) {
     // A runtime's project stays out of the configs of the CLIs it does not run with.
-    if (space.runtime && !space.runtime.configDirs[provider.id]) continue
+    if (!folderFor(space, provider.id)) continue
     provider.trustProject(projectPath, sessionSpace)
   }
 }

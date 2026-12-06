@@ -353,7 +353,7 @@ describe('Codex provider', () => {
         .toEqual([...unattended, '--config', 'mcp_servers.notes.enabled=true'])
 
       const later: SessionLogin = { id: 'later', label: 'Later', configDirs: { claude: join(home, 'logins', 'later', 'claude-config'), codex: join(home, 'logins', 'later', 'codex-config'), qwen: join(home, 'logins', 'later', 'qwen-config') } }
-      provider.prepareLogin(later)
+      provider.prepareFolderSet(later)
       const laterConfig = readFileSync(join(later.configDirs.codex, 'config.toml'), 'utf8')
       expect(laterConfig).toContain(`[mcp_servers.eml_brain]\nurl = "${MCP_URL}"`)
       expect(laterConfig).toContain('[mcp_servers.notes]')

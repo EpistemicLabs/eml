@@ -144,7 +144,7 @@ export function createLogins(deps: LoginsDeps): Logins {
       // Folders and the isolated config first: a login in the book is one its sessions can start on.
       deps.folders.create(record.id)
       try {
-        for (const provider of deps.providers()) provider.prepareLogin(sessionLogin(record))
+        for (const provider of deps.providers()) provider.prepareFolderSet(sessionLogin(record))
         await deps.repository.update((book) => {
           // Checked again in the write: another login may have taken the name or the id meanwhile.
           if (recordsOf(book).some((r) => r.id === record.id)) throw new LoginError('INVALID_LABEL', `There is already a login named "${record.label}".`)

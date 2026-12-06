@@ -7,7 +7,7 @@ import type {
 import type { SessionRef } from '../../../domain/agent-provider.js'
 import { AppServerClient, AppServerError, type AppServerProcess } from './app-server-client.js'
 import { hooksSourcePath } from './hook-trust.js'
-import { folderFor } from '../../../domain/login.js'
+import { folderFor } from '../../../domain/folder-set.js'
 import { CodexEventMapper, HIDDEN_INPUT_CLOSE, HIDDEN_INPUT_OPEN, historyEvents } from './event-mapper.js'
 import {
   METHOD_NOT_FOUND, type ApprovalsReviewer, type AskForApproval, type InitializeParams, type McpServerStatus, type Model, type SandboxMode, type SandboxPolicy,

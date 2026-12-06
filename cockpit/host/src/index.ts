@@ -54,7 +54,7 @@ import { BrainSpaces, brainSpaceLogins, openBrainSpace, sessionSpaceOf, spaceLog
 import { createLogins } from './application/logins.js'
 import { diskLoginFolders } from './infrastructure/login-folders.js'
 import { configLoginRepository } from './login-book.js'
-import { folderFor } from './domain/login.js'
+import { folderFor } from './domain/folder-set.js'
 import { HOOKS_PATH, MCP_PATH, boundAgent, createBrainMcpHandler, sessionClient } from './brain-mcp.js'
 import { COCKPIT_MCP_PATH, COCKPIT_MCP_SERVER, createCockpitMcpHandler, notServed } from './cockpit-mcp.js'
 import type { RecordEndTurnDeps } from './application/record-end-turn.js'

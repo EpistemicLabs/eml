@@ -208,9 +208,9 @@ describe('Claude Code provider', () => {
       expect(existsSync(join(workDir, 'turn-hook.json'))).toBe(false)
     })
 
-    it('prepareLogin seeds a login added later', () => {
+    it('prepareFolderSet seeds a login added later', () => {
       const lateDir = join(home, 'logins', 'late', 'claude-config')
-      provider.prepareLogin(loginOf('late', lateDir))
+      provider.prepareFolderSet(loginOf('late', lateDir))
       expect(claudeJson(lateDir).hasCompletedOnboarding).toBe(true)
       if (process.platform !== 'win32') expect(statSync(lateDir).mode & 0o777).toBe(0o700)
     })

@@ -3,7 +3,8 @@ import * as path from 'node:path'
 import type {
   AgentProvider, AgentRuntime, Capability, IsolationContext, LaunchRequest, LaunchSpec, ProviderCapabilities, SessionRef, SessionSpace, SessionSummary, TurnSignal,
 } from '../../../domain/agent-provider.js'
-import { folderFor, type LoginAccount, type SessionLogin } from '../../../domain/login.js'
+import { type LoginAccount, type SessionLogin } from '../../../domain/login.js'
+import { folderFor, type FolderSet } from '../../../domain/folder-set.js'
 import type { ModelOption, SessionRuntimeFactory, SessionRuntimeKind } from '../../../domain/session-runtime.js'
 import { COCKPIT_SKILLS_DIR, MCP_SKILLS_DIR, QWEN_CONFIG_DIR } from '../../../paths.js'
 import {
@@ -98,7 +99,7 @@ function merge(base: Json, patch: Json): Json {
   return out
 }
 
-/** The Qwen homes of every login known this boot (prepare, prepareLogin); the home login's always. */
+/** The Qwen homes of every folder set known this boot (prepare, prepareFolderSet); the home login's always. */
 const qwenHomes = new Set<string>([QWEN_CONFIG_DIR])
 /** The spaces' plugin servers as last written, for a login added after that. */
 let pluginServers: Record<string, Record<string, McpServerConfig>> = {}
@@ -218,18 +219,23 @@ class QwenProvider implements AgentProvider {
     invalidate: () => {},
   }
 
-  prepare(ctx: IsolationContext, logins: SessionLogin[]): void {
+  prepare(ctx: IsolationContext, folderSets: FolderSet[]): void {
     this.context = ctx
     ensureHookNode()
-    for (const login of logins) this.prepareHome(login.configDirs.qwen, ctx)
+    for (const set of folderSets) {
+      const qwenHome = set.configDirs.qwen
+      if (qwenHome) this.prepareHome(qwenHome, ctx)
+    }
     this.writableDirs = ctx.writableDirs
   }
 
-  prepareLogin(login: SessionLogin): void {
+  prepareFolderSet(folderSet: FolderSet): void {
     if (!this.context) throw new Error('Qwen Code is not prepared yet.')
-    this.prepareHome(login.configDirs.qwen, this.context)
+    const qwenHome = folderSet.configDirs.qwen
+    if (!qwenHome) return
+    this.prepareHome(qwenHome, this.context)
     // The spaces' plugin servers, as every other home has them.
-    writePluginEntries(login.configDirs.qwen, qwenPluginEntries(pluginServers).servers)
+    writePluginEntries(qwenHome, qwenPluginEntries(pluginServers).servers)
   }
 
   private prepareHome(qwenHome: string, ctx: IsolationContext): void {

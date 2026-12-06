@@ -1,6 +1,7 @@
 import type { ModelOption, SessionRuntimeFactory, SessionRuntimeKind } from './session-runtime.js'
 import type { ToolProfile, McpServerSpec } from './tool-profile.js'
 import type { LoginAccount, SessionLogin } from './login.js'
+import type { FolderSet } from './folder-set.js'
 
 /**
  * The agent CLI a cockpit session runs, as the host sees it (ARCHITECTURE.md,
@@ -73,9 +74,9 @@ export interface SessionSpace {
 
 /**
  * An agent's runtime as a session sees it: everything the session keeps goes
- * into this runtime's folders, never into the shared config.
+ * into this runtime's folders (a folder set, domain/folder-set.ts), never into the shared config.
  */
-export interface SessionAgentRuntime {
+export interface SessionAgentRuntime extends FolderSet {
   id: string
   /** The agent's config folder per agent CLI, as stored in its record. A CLI not named here cannot run this agent. */
   configDirs: Partial<Record<ProviderId, string>>
@@ -269,7 +270,7 @@ export interface SignInAttempt {
 
 export interface AgentSignIn {
   /**
-   * Starts a sign-in into the folder the target's sessions use (domain/login.ts
+   * Starts a sign-in into the folder the target's sessions use (domain/folder-set.ts
    * folderFor), and ends one still open. Rejects with a message for the UI when
    * the CLI cannot start it.
    */
@@ -326,12 +327,13 @@ export interface AgentProvider {
   /** Settings of this provider the generic settings UI can show; absent when it has none there. */
   readonly settings?: AgentSettings
   /**
-   * Write the isolated config into each login's folder: brain MCP, session hooks, EML hooks, skills. Once per boot,
-   * before any launch, with every login of the home.
+   * Write the isolated config into this provider's folder of each folder set (domain/folder-set.ts): brain MCP,
+   * session hooks, EML hooks, skills. Once per boot, before any launch, with the folder set of every login of the home.
+   * A set without a folder for this provider is left alone.
    */
-  prepare(ctx: IsolationContext, logins: SessionLogin[]): void
-  /** The same for a login added after the boot, into its folder; after prepare. */
-  prepareLogin(login: SessionLogin): void
+  prepare(ctx: IsolationContext, folderSets: FolderSet[]): void
+  /** The same for a folder set added after the boot (a new login), into its folder; after prepare. */
+  prepareFolderSet(folderSet: FolderSet): void
   /** Let sessions open this folder without the provider's trust prompt. Idempotent. */
   trustProject(projectPath: string, space?: SessionSpace): void
   /**
