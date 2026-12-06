@@ -413,6 +413,8 @@ export function createTempCleanup(deps: TempCleanupDeps): TempCleanup {
         measured?.sizes.set(item.folder, item.bytes)
         await op({ op: 'restore', id, sessionId: item.sessionId, bytes: item.bytes, reason: item.reason, by: 'user' })
       }
+      // A retry whose first answer got lost: the item is gone and its folder is back, so it is restored.
+      if (outcome === 'not_found' && (await deps.store.folders()).includes(id.slice(0, id.lastIndexOf('-')))) return 'restored'
       return outcome
     },
 
@@ -444,7 +446,9 @@ export function createTempCleanup(deps: TempCleanupDeps): TempCleanup {
       try {
         scan = await deps.store.scan(folder)
       } catch {
-        return { refused: 'not_found' }
+        // A retry whose first answer got lost: the folder is in the trash already, so it is moved.
+        const trashed = (await deps.store.items()).filter((item) => item.sessionId === sessionId && item.folder === folder).sort((a, b) => b.movedAt - a.movedAt)[0]
+        return trashed ? { moved: trashed } : { refused: 'not_found' }
       }
       const settings = deps.settings()
       const now = deps.now()

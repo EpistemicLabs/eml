@@ -410,6 +410,20 @@ describe('TempCleanup: the user\'s actions', () => {
     expect(h.ops).toEqual([])
   })
 
+  it('answers a retry with the state already reached: restored when the folder is back, moved when it is in the trash', async () => {
+    const h = harness({ sessions: { work: entry() }, unsaved: { [F('work')]: { ...NOTHING, changes: 1 } } })
+    h.store.trash.set(`${F('work')}-1`, trashed(`${F('work')}-1`, { folder: F('work'), sessionId: 'work' }))
+    expect(await h.cleanup.restore(`${F('work')}-1`)).toBe('restored')
+    expect(await h.cleanup.restore(`${F('work')}-1`)).toBe('restored')
+    expect(h.ops.filter((o) => o.op === 'restore')).toHaveLength(1)
+
+    const first = await h.cleanup.moveAnyway('work')
+    expect(first).toEqual({ moved: expect.objectContaining({ sessionId: 'work', folder: F('work') }) })
+    expect(await h.cleanup.moveAnyway('work')).toEqual(first)
+    expect(h.ops.filter((o) => o.op === 'trash')).toHaveLength(1)
+    expect(await h.cleanup.moveAnyway('nobody')).toEqual({ refused: 'not_found' })
+  })
+
   it('keeps an item and stops keeping it', async () => {
     const h = harness()
     h.store.trash.set('a-1', trashed('a-1'))

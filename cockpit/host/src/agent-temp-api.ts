@@ -22,6 +22,8 @@ import { validSegment } from './infrastructure/temp-folder-store.js'
  *                           when the trash is on another disk; 422 NOT_A_FOLDER when the folder is a link or a file;
  *                           404 NOT_FOUND
  *
+ * A restore or a move-anyway sent again answers the state already reached: restored when the item is gone and its
+ * folder is back, the item when the session's folder is in the trash already.
  * An id that is not one safe path segment is refused with 400 INVALID_INPUT before anything is touched. A change of
  * the settings holds from the next session that starts, and for the cleanup from its next tick.
  */
