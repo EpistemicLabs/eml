@@ -749,6 +749,13 @@ body {
 /* With a mouse the margin icons sit left of a paragraph: the column's start makes room for them. On a touch
    screen they stand under the paragraph, so the column keeps its padding. */
 @media (pointer: fine) { .chat-pane .chat-column { padding-inline-start: var(--pad-chat-margin); } }
+/* With a mouse a reply block's icons stand in the message's margin at the block's first line, however deep the block
+   sits in lists or quotes (--reply-inset: its distance from the message's start, ReplyBlocks), and the block's hover
+   area reaches across to them, so the pointer on its way there never leaves the block. */
+@media (pointer: fine) {
+  .chat-pane [data-reply-margin] { right: calc(100% + var(--reply-inset)); }
+  .chat-pane [data-reply-part]::before { content: ''; position: absolute; top: 0; bottom: 0; right: 100%; width: calc(var(--reply-inset) + var(--pad-chat-margin)); }
+}
 /* Only the innermost block under the pointer, or holding the focus, shows its icons and its band: a block nested in a
    list item is one of its own, and the pointer on it is no hover of the item around it. A question takes no band. */
 @media (hover: hover) {

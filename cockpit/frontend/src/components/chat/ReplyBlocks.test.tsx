@@ -433,4 +433,21 @@ describe('the margin of a block nested in a list item', () => {
     expect(styled(/background-color:\s*var\(--color-v2-band\)/, '[data-reply-part')).toEqual([block('Write the notes')]);
   });
 
+  it('places a nested block\'s icons in the message\'s margin: it knows its distance from the message\'s start', () => {
+    const left = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return { left: this.hasAttribute('data-chat-item') ? 100 : this.closest('ul') ? 148 : 124 } as DOMRect;
+    });
+    try {
+      setup({ markdown: NESTED, questions: [] });
+      expect((block('Write the notes') as HTMLElement).style.getPropertyValue('--reply-inset')).toBe('48px');
+      expect((block('Prepare the release') as HTMLElement).style.getPropertyValue('--reply-inset')).toBe('24px');
+    } finally {
+      left.mockRestore();
+    }
+    const placed = cssRules().find((rule) => rule.selector.endsWith('[data-reply-margin]') && /right:/.test(rule.body));
+    expect(placed?.body).toMatch(/right:\s*calc\(100% \+ var\(--reply-inset\)\)/);
+    // The block's hover area reaches across to the margin, so the pointer on its way to the icons never leaves it.
+    const reach = cssRules().find((rule) => rule.selector.endsWith('[data-reply-part]::before'));
+    expect(reach?.body).toMatch(/width:\s*calc\(var\(--reply-inset\) \+ var\(--pad-chat-margin\)\)/);
+  });
 });

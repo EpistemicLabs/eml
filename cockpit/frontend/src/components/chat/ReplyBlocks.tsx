@@ -4,7 +4,7 @@
 // holds for a block shows under it: the answer with Undo, a comment with Edit and Remove, the open comment box.
 // The block's element stays the paragraph or list item Streamdown renders; its text moves into a span that keeps the
 // data attributes, so a quote is found in the text alone and the controls around it stay valid inside a <p>.
-import { createContext, isValidElement, useContext, useEffect, useId, useRef, useState, type ComponentProps, type ComponentType, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { Bot, Check, CircleX, HelpCircle, MessageSquare, type LucideIcon } from 'lucide-react';
 import { defaultComponents, type ExtraProps } from 'streamdown';
 
@@ -142,15 +142,14 @@ function MarginIcons({ shown, tabbable, onComment, onExplain }: {
 }) {
   const icon = cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }), 'pointer-coarse:size-(--target-touch)');
   return (
-    // In the margin, against the block's edge with no gap, so the pointer on its way there never leaves the block;
-    // shown by index.css (data-reply-margin).
+    // In the message's margin at the block's first line, placed and shown by index.css (data-reply-margin).
     // Hidden, they take no pointer: the column is taller than a one-line block, and the hidden icons of the block
     // under it would cover its own. On a touch screen, shown by a tap on the block, they stand in a row under its
     // text, covering none of it; under any other block they take no room.
     <span
       {...{ [MARGIN_ATTR]: '' }}
       className={cn(
-        'pointer-events-none absolute top-0 right-full z-(--z-raised) flex flex-col gap-0.5 pe-1 opacity-0 transition-opacity duration-(--duration-fast)',
+        'pointer-events-none absolute top-0 z-(--z-raised) flex flex-col gap-0.5 pe-1 opacity-0 transition-opacity duration-(--duration-fast)',
         'pointer-coarse:static pointer-coarse:hidden pointer-coarse:flex-row pointer-coarse:justify-end pointer-coarse:gap-1 pointer-coarse:pe-0',
         shown && 'pointer-events-auto opacity-100 pointer-coarse:flex',
       )}
@@ -321,6 +320,15 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
     .sort((a, b) => a.offset - b.offset);
   const editing = draft.editing?.messageId === messageId && draft.editing.block === block ? draft.editing : null;
   const passage: Passage = { messageId, block, offset: 0, quote: text, question };
+  // The block's distance from the message's start, however deep it sits in lists or quotes: its margin icons stand
+  // that much further out, in the message's margin (index.css --reply-inset).
+  useLayoutEffect(() => {
+    const element = ref.current;
+    const message = element?.closest('[data-chat-item]');
+    if (!element || !message) return;
+    const inset = Math.max(0, element.getBoundingClientRect().left - message.getBoundingClientRect().left);
+    element.style.setProperty('--reply-inset', `${inset}px`);
+  });
 
   const startEdit = (at: Passage, itemId?: string) => {
     opener.current = document.activeElement;
