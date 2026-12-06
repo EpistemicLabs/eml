@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { memoryAccountState } from '@engramprotocol/channel-bridge-sdk/testing'
 import { gmailChannel, GmailAccount } from '../src'
 
 describe('gmailChannel', () => {
@@ -6,7 +7,7 @@ describe('gmailChannel', () => {
     const config = gmailChannel.configSchema.parse({
       type: 'gmail', accountId: 'a', spaces: ['support'], address: 'me@home.example', credentialsFile: '/x', tokenFile: '/y',
     })
-    const account = gmailChannel.create(config, { accountId: 'a', spaces: ['support', 'sales'] })
+    const account = gmailChannel.create(config, { accountId: 'a', spaces: ['support', 'sales'], state: memoryAccountState() })
     expect(account).toBeInstanceOf(GmailAccount)
     expect(account).toMatchObject({ channel: 'mail', accountId: 'a', spaces: ['support', 'sales'] })
   })

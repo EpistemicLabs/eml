@@ -101,6 +101,13 @@ CREATE TABLE IF NOT EXISTS thread_messages (
 );
 CREATE INDEX IF NOT EXISTS thread_messages_task ON thread_messages (task_id, confirmed);
 CREATE INDEX IF NOT EXISTS thread_messages_wake ON thread_messages (wake);
+
+CREATE TABLE IF NOT EXISTS account_state (
+  account_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value BLOB NOT NULL,
+  PRIMARY KEY (account_id, key)
+);
 `
 
 /** Opens the bridge's own database; the bridge is its only reader and writer. */

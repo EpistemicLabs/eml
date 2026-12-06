@@ -7,6 +7,8 @@ import { SqliteWakeQueue } from '../adapters/sqlite/sqlite-wake-queue'
 import { SqliteOutboxStore } from '../adapters/sqlite/sqlite-outbox-store'
 import { SqliteThreadStore } from '../adapters/sqlite/sqlite-thread-store'
 import { SqliteJobIds } from '../adapters/sqlite/sqlite-job-ids'
+import { SqliteAccountStateStore } from '../adapters/sqlite/sqlite-account-state'
+import type { AccountStateStore } from '../ports/account-state-store'
 import { CockpitHttpClient } from '../adapters/cockpit-http/cockpit-http-client'
 import { z } from 'zod'
 import type { ChannelAccount, ChannelAccounts } from '../ports/channel'
@@ -35,9 +37,10 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<{ stop
 
   const log: Log = (event, fields) => process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), event, ...fields })}\n`)
   const spaces = spaceTokens(tokensDir)
-  const { mail: accounts, threads: threadAccounts, configured } = channelAccounts(accountsFile, spaces.map((entry) => entry.space), log)
+  const listed = channelAccounts(accountsFile, spaces.map((entry) => entry.space), log)
   mkdirSync(home, { recursive: true, mode: 0o700 })
   const db = openBridgeDatabase(join(home, 'bridge.db'))
+  const { mail: accounts, threads: threadAccounts, configured } = listed.create(new SqliteAccountStateStore(db))
   const cockpit = new CockpitHttpClient({ url: cockpitUrl, spaces })
   const channels: ChannelAccounts = {
     account: (id) => accounts.find((account) => account.accountId === id) ?? null,
@@ -114,24 +117,31 @@ const accountsSchema = z.array(
   }).refine((entry) => (entry.space === undefined) !== (entry.spaces === undefined), 'an account names its spaces, or one space'),
 )
 
+interface ListedAccounts {
+  /** Makes the accounts, each with its own state. */
+  create(states: AccountStateStore): { mail: ChannelAccount[]; threads: ThreadAccount[]; configured: { accountId: string; spaces: string[] }[] }
+}
+
 /** The accounts the bridge watches. Each lists spaces the bridge has a token for, under a unique id. */
-function channelAccounts(file: string, spaces: string[], log: Log): { mail: ChannelAccount[]; threads: ThreadAccount[]; configured: { accountId: string; spaces: string[] }[] } {
-  let entries: { accountId: string; spaces: string[]; add(to: { mail: ChannelAccount[]; threads: ThreadAccount[] }): void }[]
+function channelAccounts(file: string, spaces: string[], log: Log): ListedAccounts {
+  type Made = { mail: ChannelAccount[]; threads: ThreadAccount[] }
+  let entries: { accountId: string; spaces: string[]; add(to: Made, states: AccountStateStore): void }[]
   try {
     entries = accountsSchema.parse(JSON.parse(readFileSync(file, 'utf8'))).map(({ type, accountId, space, spaces: listed, ...rest }) => {
       const accountSpaces = [...new Set(listed ?? [space as string])]
-      const context = { accountId, spaces: accountSpaces }
+      const named = { accountId, spaces: accountSpaces }
+      const contextWith = (states: AccountStateStore) => ({ ...named, state: states.forAccount(accountId) })
       const adapter = adapterFor(type)
       const threadAdapter = threadAdapterFor(type)
       if (adapter) {
-        const config = adapter.configSchema.parse({ type, ...context, ...rest })
-        return { ...context, add: (to) => { to.mail.push(adapter.create(config, context)) } }
+        const config = adapter.configSchema.parse({ type, ...named, ...rest })
+        return { ...named, add: (to, states) => { to.mail.push(adapter.create(config, contextWith(states))) } }
       }
       if (!threadAdapter) throw new Error('no plugin serves this account type')
       // A sign-in with values its channel cannot use stops its own account and no other.
-      const config = threadAdapter.configSchema.safeParse({ type, ...context, ...rest })
+      const config = threadAdapter.configSchema.safeParse({ type, ...named, ...rest })
       if (!config.success) log('account.unusable', { accountId })
-      return { ...context, add: (to) => { if (config.success) to.threads.push(threadAdapter.createThreads(config.data, context)) } }
+      return { ...named, add: (to, states) => { if (config.success) to.threads.push(threadAdapter.createThreads(config.data, contextWith(states))) } }
     })
   } catch {
     throw new Error('CHANNEL_BRIDGE_ACCOUNTS_FILE is not a valid list of accounts')
@@ -141,9 +151,13 @@ function channelAccounts(file: string, spaces: string[], log: Log): { mail: Chan
   for (const entry of entries) {
     if (entry.spaces.some((space) => !spaces.includes(space))) throw new Error(`account ${entry.accountId} names a space without a token`)
   }
-  const accounts: { mail: ChannelAccount[]; threads: ThreadAccount[] } = { mail: [], threads: [] }
-  for (const entry of entries) entry.add(accounts)
-  return { ...accounts, configured: entries }
+  return {
+    create: (states) => {
+      const accounts: Made = { mail: [], threads: [] }
+      for (const entry of entries) entry.add(accounts, states)
+      return { ...accounts, configured: entries }
+    },
+  }
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {

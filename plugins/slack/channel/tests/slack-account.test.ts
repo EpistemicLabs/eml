@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ThreadListener, ThreadMessage } from '@engramprotocol/channel-bridge-sdk'
+import { memoryAccountState } from '@engramprotocol/channel-bridge-sdk/testing'
 import { SlackAccount } from '../src/slack-account'
 import type { SlackAccountOptions } from '../src/slack-account'
 import { slackChannel } from '../src/index'
@@ -332,7 +333,7 @@ describe('senderKind', () => {
 describe('the adapter', () => {
   it('makes an account from an accounts file entry', () => {
     const config = slackChannel.configSchema.parse({ type: 'slack', accountId: 'slack-1', spaces: ['atlas'], userToken: 'xoxp-1', appToken: 'xapp-1' })
-    expect(slackChannel.createThreads(config, { accountId: 'slack-1', spaces: ['atlas'] })).toMatchObject({ accountId: 'slack-1', spaces: ['atlas'] })
+    expect(slackChannel.createThreads(config, { accountId: 'slack-1', spaces: ['atlas'], state: memoryAccountState() })).toMatchObject({ channel: 'slack', accountId: 'slack-1', spaces: ['atlas'] })
   })
 
   it.each([{ userToken: 'xoxb-bot', appToken: 'xapp-1' }, { userToken: 'xoxp-1', appToken: 'xoxp-1' }, { userToken: 'xoxp-1' }])('refuses %j', (tokens) => {
