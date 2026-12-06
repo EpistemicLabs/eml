@@ -123,7 +123,7 @@ function Held({ held }: { held: HeldSpace[] }) {
                 <p className="text-muted-foreground">Split: a second agent keeps them, on {others}.</p>
                 <div className="mt-1.5 flex flex-wrap items-center gap-3">
                   <BannerButton ariaLabel={`Merge ${space.spaceName}`} disabled={decide.isPending} onClick={() => decide.mutate({ space: space.space, choice: 'merge' })}>Merge</BannerButton>
-                  <BannerLink ariaLabel={`Split ${space.spaceName}`} onClick={() => decide.mutate({ space: space.space, choice: 'split' })}>Split</BannerLink>
+                  <BannerLink ariaLabel={`Split ${space.spaceName}`} disabled={decide.isPending} onClick={() => decide.mutate({ space: space.space, choice: 'split' })}>Split</BannerLink>
                 </div>
               </li>
             );

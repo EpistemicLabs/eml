@@ -4,6 +4,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { errorText } from '@/lib/team';
+import { loadSpaces } from '@/stores/useSpaceStore';
 
 export type MigrationState = 'none' | 'planned' | 'applied' | 'held' | 'failed' | 'undone';
 
@@ -70,17 +71,26 @@ export function useRuntimeMigration() {
   });
 }
 
-/** After a choice or an undo the migration, the spaces and the agents say something new. */
-function useMigrationMutation<V>(run: (vars: V) => Promise<unknown>) {
+/**
+ * After a choice or an undo the migration and the spaces say something new (a split adds an agent to a space); also
+ * after a refusal or a failure, which the host may have taken back half-way.
+ */
+function useMigrationMutation<V, T>(run: (vars: V) => Promise<T>) {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: run, onSuccess: () => { void qc.invalidateQueries({ queryKey: migrationKey }); } });
+  return useMutation({
+    mutationFn: run,
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: migrationKey });
+      void loadSpaces();
+    },
+  });
 }
 
 export const useMigrationDecision = () =>
   useMigrationMutation(({ space, choice }: { space: string; choice: 'split' | 'merge' }) =>
     request('/api/runtime-migration/decision', post({ space, choice })));
 
-export const useUndoMigration = () => useMigrationMutation(() => request('/api/runtime-migration/undo', post()));
+export const useUndoMigration = () => useMigrationMutation(() => request<RuntimeMigration>('/api/runtime-migration/undo', post()));
 
 /** The agent CLIs by the names people know them by. */
 export const CLI_LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', qwen: 'Qwen Code' };
