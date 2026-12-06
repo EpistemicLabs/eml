@@ -35,7 +35,7 @@ export function chatCaller(deps: { spaces: Pick<BrainSpaces, 'get'> & { main: Br
 export function pluginCaller(deps: PluginCallerDeps): RelayCaller {
   return (req: http.IncomingMessage) => {
     const who = sessionCaller(deps, req, header(req, MCP_TOKEN_HEADER), header(req, MCP_SESSION_HEADER) ?? '', 'The plugin relay')
-    if ('refused' in who) return { refused: who.refused, status: mcpStatus(req, who) }
+    if ('refused' in who) return { refused: who.refused, status: mcpStatus(req, who), code: who.code }
     const sessionId = who.sessionId ?? ''
     return { sessionId, space: who.space.id, taskId: linkTarget(deps.ledger.get(sessionId), deps.spaces)?.taskId ?? null }
   }

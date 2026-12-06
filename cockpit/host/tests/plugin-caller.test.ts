@@ -60,7 +60,7 @@ describe('the relay to a plugin that needs its caller', () => {
     'session-3': { sessionId: 'session-3', space: 'space-2', taskId: null },
   }
   /** As index.ts resolves it (plugin-caller.ts): here the session header alone names a known session. */
-  const resolver: RelayCaller = (req) => sessions[String(req.headers['x-eml-session'])] ?? { refused: 'Unknown session', status: 409 }
+  const resolver: RelayCaller = (req) => sessions[String(req.headers['x-eml-session'])] ?? { refused: 'Unknown session', status: 409, code: 'UNKNOWN_SESSION' }
   const connections: Connection[] = [{ id: 'gmail-a', plugin: 'gmail', label: 'a', values: { address: 'me@work.example' } }]
 
   beforeAll(async () => {
@@ -111,7 +111,7 @@ describe('the relay to a plugin that needs its caller', () => {
     const before = await echo(await as('session-1'))
     const refused = await as('session-9')
     expect(refused.status).toBe(409)
-    expect(JSON.stringify(await refused.json())).toContain('Unknown session')
+    expect(await refused.json()).toEqual({ error: { code: 'UNKNOWN_SESSION', message: 'Unknown session' } })
     expect((await echo(await as('session-1'))).served).toBe(before.served + 1)
   })
 
@@ -127,7 +127,7 @@ describe('the relay to a plugin that needs its caller', () => {
     instance.onCaller(resolver)
     const res = await as('session-3')
     expect(res.status).toBe(409)
-    expect(JSON.stringify(await res.json())).toContain('not on in this session\'s space')
+    expect(await res.json()).toEqual({ error: { code: 'PLUGIN_OFF', message: 'The plugin is not on in this session\'s space' } })
   })
 
   it('refuses a wrong key, a request from elsewhere, and everyone while no one checks the callers', async () => {
@@ -145,6 +145,7 @@ describe('the relay to a plugin that needs its caller', () => {
     const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp-relay/plugin/whatsapp`, { method: 'POST', headers: { 'x-eml-relay-key': host.keyFor('plugin/whatsapp'), 'x-eml-session': 'session-1' }, body: '{}' })
     server.close()
     expect(res.status).toBe(503)
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('UNAVAILABLE')
   })
 
   it('gives a plugin that does not need its caller no assertion, and serves it as before', async () => {
@@ -188,12 +189,12 @@ describe('who calls through the relay (plugin-caller.ts)', () => {
   })
 
   it('refuses an unknown session, one of another space, a wrong or missing token (409 for a local caller), and a caller from elsewhere (403)', () => {
-    expect(resolve(req({ 'x-cockpit-mcp-token': 'a'.repeat(64), 'x-eml-session': 's-gone' }))).toEqual({ refused: 'Unknown session', status: 409 })
-    expect(resolve(req({ 'x-cockpit-mcp-token': 'a'.repeat(64), 'x-eml-session': 's-other' }))).toEqual({ refused: 'The session belongs to another space', status: 409 })
-    expect(resolve(req({ 'x-cockpit-mcp-token': 'c'.repeat(64), 'x-eml-session': 's-main' }))).toEqual({ refused: 'Bad MCP token', status: 409 })
-    expect(resolve(req({ 'x-eml-session': 's-main' }))).toEqual({ refused: 'Bad MCP token', status: 409 })
-    expect(resolve(req({ 'x-cockpit-mcp-token': 'a'.repeat(64) }))).toEqual({ refused: 'Unknown session', status: 409 })
-    expect(resolve(req({ 'x-cockpit-mcp-token': 'a'.repeat(64), 'x-eml-session': 's-main', 'x-forwarded-for': '203.0.113.9' }))).toEqual({ refused: 'The plugin relay is local only', status: 403 })
+    expect(resolve(req({ 'x-cockpit-mcp-token': 'a'.repeat(64), 'x-eml-session': 's-gone' }))).toEqual({ refused: 'Unknown session', status: 409, code: 'UNKNOWN_SESSION' })
+    expect(resolve(req({ 'x-cockpit-mcp-token': 'a'.repeat(64), 'x-eml-session': 's-other' }))).toEqual({ refused: 'The session belongs to another space', status: 409, code: 'OTHER_SPACE' })
+    expect(resolve(req({ 'x-cockpit-mcp-token': 'c'.repeat(64), 'x-eml-session': 's-main' }))).toEqual({ refused: 'Bad MCP token', status: 409, code: 'BAD_TOKEN' })
+    expect(resolve(req({ 'x-eml-session': 's-main' }))).toEqual({ refused: 'Bad MCP token', status: 409, code: 'BAD_TOKEN' })
+    expect(resolve(req({ 'x-cockpit-mcp-token': 'a'.repeat(64) }))).toEqual({ refused: 'Unknown session', status: 409, code: 'UNKNOWN_SESSION' })
+    expect(resolve(req({ 'x-cockpit-mcp-token': 'a'.repeat(64), 'x-eml-session': 's-main', 'x-forwarded-for': '203.0.113.9' }))).toEqual({ refused: 'The plugin relay is local only', status: 403, code: 'NOT_LOCAL' })
   })
 })
 

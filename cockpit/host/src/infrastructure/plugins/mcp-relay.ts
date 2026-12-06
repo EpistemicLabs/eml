@@ -24,11 +24,14 @@ const USED_EVERY_MS = 5 * 60_000
 
 type Renewal = OAuthValues | 'refused' | 'unreachable'
 
+/** Answers a request with a status, a code the session's client can branch on, and a message. */
+type Refuse = (status: number, code: string, message: string) => void
+
 /**
  * Who calls through the relay, checked on every request to a plugin that needs its caller (plugin-caller.ts): the
  * session, its space and task, or why not and the status to answer with.
  */
-export type RelayCaller = (req: IncomingMessage) => CallerClaims | { refused: string; status: number }
+export type RelayCaller = (req: IncomingMessage) => CallerClaims | { refused: string; status: number; code: string }
 
 export interface RelayDeps {
   connections(): Promise<Connection[]>
@@ -75,25 +78,25 @@ export class McpRelay {
   async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const id = /^\/mcp-relay\/([a-z0-9][a-z0-9-]{0,62})(?:\?.*)?$/.exec(req.url ?? '')?.[1]
     const pluginId = /^\/mcp-relay\/plugin\/([a-z][a-z0-9-]{0,39})(?:\?.*)?$/.exec(req.url ?? '')?.[1]
-    const refuse = (status: number, message: string) => {
+    const refuse: Refuse = (status, code, message) => {
       res.writeHead(status, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ error: { code: status === 404 ? 'NOT_FOUND' : status === 503 ? 'UNAVAILABLE' : 'FORBIDDEN', message } }))
+      res.end(JSON.stringify({ error: { code, message } }))
     }
     const local = this.deps.isLocal(req)
     if (pluginId && local) return this.handleCaller(req, res, pluginId, refuse)
-    if (!id || !local) return refuse(403, 'The relay serves sessions on this machine only')
+    if (!id || !local) return refuse(403, 'FORBIDDEN', 'The relay serves sessions on this machine only')
     const connection = (await this.deps.connections()).find((c) => c.id === id)
     const shared = connection && this.deps.shared && (await this.deps.shared.isShared(connectionTarget(connection))) ? this.deps.shared : null
     const given = Buffer.from(String(req.headers[RELAY_KEY_HEADER] ?? ''))
     const key = Buffer.from(connection ? (shared ? shared.keyFor(connection.id) : (connection.values.relayKey ?? '')) : '')
-    if (!connection || key.length === 0 || given.length !== key.length || !timingSafeEqual(given, key)) return refuse(403, 'Unknown sign-in or wrong key')
+    if (!connection || key.length === 0 || given.length !== key.length || !timingSafeEqual(given, key)) return refuse(403, 'FORBIDDEN', 'Unknown sign-in or wrong key')
     if (shared) return this.handleShared(req, res, connectionTarget(connection), shared, refuse)
     this.markUsed(connection)
     const part = await this.deps.server(connection.plugin)
     let values = oauthValuesOf(connection.values)
     if (part && !values) return this.handleStatic(req, res, connection, part, refuse)
     const upstream = part && typeof part.url === 'string' ? part.url : null
-    if (!upstream || !values) return refuse(404, 'This sign-in names no server it can reach')
+    if (!upstream || !values) return refuse(404, 'NOT_FOUND', 'This sign-in names no server it can reach')
 
     const body = await readBody(req)
     const controller = new AbortController()
@@ -107,11 +110,11 @@ export class McpRelay {
       // Revoked or expired earlier than it said: renew once and try again.
       await response.body?.cancel().catch(() => undefined)
       const renewed = await this.renew(connection.id, values)
-      if (renewed === 'refused') return refuse(401, `The sign-in "${connection.label}" has run out: sign in again in Settings › Plugins`)
+      if (renewed === 'refused') return refuse(401, 'FORBIDDEN', `The sign-in "${connection.label}" has run out: sign in again in Settings › Plugins`)
       response = renewed === 'unreachable' ? null : await this.forward(req, upstream, renewed.accessToken, body, controller.signal).catch(() => null)
     }
     if (!response) {
-      if (!res.headersSent) refuse(502, 'The server cannot be reached right now')
+      if (!res.headersSent) refuse(502, 'FORBIDDEN', 'The server cannot be reached right now')
       return
     }
     pipeResponse(response, res)
@@ -123,17 +126,17 @@ export class McpRelay {
    * process gets a caller assertion signed for this request and nothing the session said about itself. A refusal of
    * a local caller is 409, never 401 or 403: Claude Code would skip the server in every session after (brain-mcp.ts mcpStatus).
    */
-  private async handleCaller(req: IncomingMessage, res: ServerResponse, pluginId: string, refuse: (status: number, message: string) => void): Promise<void> {
+  private async handleCaller(req: IncomingMessage, res: ServerResponse, pluginId: string, refuse: Refuse): Promise<void> {
     const { shared, part, pluginOn, signer } = this.deps
     const target: SharedTarget = { id: pluginTargetId(pluginId), plugin: pluginId, connection: null }
     const declared = shared && part ? (await part(pluginId))?.caller === true && (await shared.isShared(target)) : false
     const given = Buffer.from(String(req.headers[RELAY_KEY_HEADER] ?? ''))
     const key = Buffer.from(declared && shared ? shared.keyFor(target.id) : '')
-    if (!shared || key.length === 0 || given.length !== key.length || !timingSafeEqual(given, key)) return refuse(403, 'Unknown plugin or wrong key')
-    if (!this.caller || !pluginOn || !signer) return refuse(503, 'The cockpit cannot check who calls yet; try again in a moment')
+    if (!shared || key.length === 0 || given.length !== key.length || !timingSafeEqual(given, key)) return refuse(403, 'FORBIDDEN', 'Unknown plugin or wrong key')
+    if (!this.caller || !pluginOn || !signer) return refuse(503, 'UNAVAILABLE', 'The cockpit cannot check who calls yet; try again in a moment')
     const who = this.caller(req)
-    if ('refused' in who) return refuse(who.status, who.refused)
-    if (!(await pluginOn(who.space, pluginId))) return refuse(409, 'The plugin is not on in this session\'s space')
+    if ('refused' in who) return refuse(who.status, who.code, who.refused)
+    if (!(await pluginOn(who.space, pluginId))) return refuse(409, 'PLUGIN_OFF', 'The plugin is not on in this session\'s space')
     return this.handleShared(req, res, target, shared, refuse, { [CALLER_HEADER]: signer.mint(who, pluginId) })
   }
 
@@ -143,7 +146,7 @@ export class McpRelay {
     res: ServerResponse,
     target: SharedTarget,
     shared: NonNullable<RelayDeps['shared']>,
-    refuse: (status: number, message: string) => void,
+    refuse: Refuse,
     extra: Record<string, string> = {},
   ): Promise<void> {
     const body = await readBody(req)
@@ -165,7 +168,7 @@ export class McpRelay {
       return null
     })
     if (!response) {
-      if (!res.headersSent) refuse(502, 'The server cannot be reached right now')
+      if (!res.headersSent) refuse(502, 'FORBIDDEN', 'The server cannot be reached right now')
       return
     }
     pipeResponse(response, res)
@@ -177,19 +180,19 @@ export class McpRelay {
     res: ServerResponse,
     connection: Connection,
     part: Extract<McpPart, { transport: 'http' | 'sse' }>,
-    refuse: (status: number, message: string) => void,
+    refuse: Refuse,
   ): Promise<void> {
     const fill = (value: ConfigValue): string | null => typeof value === 'string' ? value : (connection.values[value.secret] ?? (value.optional ? '' : null))
     const upstream = fill(part.url)
     const headers = Object.entries(part.headers).map(([name, value]) => [name.toLowerCase(), fill(value)] as const)
-    if (!upstream || headers.some(([, value]) => value === null)) return refuse(404, `The sign-in "${connection.label}" lacks a value its server needs: set it again in Settings › Plugins`)
+    if (!upstream || headers.some(([, value]) => value === null)) return refuse(404, 'NOT_FOUND', `The sign-in "${connection.label}" lacks a value its server needs: set it again in Settings › Plugins`)
     const body = await readBody(req)
     const controller = new AbortController()
     res.on('close', () => controller.abort())
     const extra = Object.fromEntries(headers.filter(([, value]) => value !== '')) as Record<string, string>
     const response = await this.forward(req, upstream, null, body, controller.signal, extra).catch(() => null)
     if (!response) {
-      if (!res.headersSent) refuse(502, 'The server cannot be reached right now')
+      if (!res.headersSent) refuse(502, 'FORBIDDEN', 'The server cannot be reached right now')
       return
     }
     pipeResponse(response, res)
