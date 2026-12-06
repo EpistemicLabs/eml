@@ -295,7 +295,8 @@ const CLOSED_LIMIT = 50
 /** How the lists are read: with each task's origin, the closed ones newest first, every page alike. */
 const ORIGINS = { with_origin: 'true' }
 const LATEST = { order_by: 'updated_at', ...ORIGINS }
-const CLOSED_STATUSES = new Set(['resolved', 'invalidated', 'superseded'])
+/** The statuses of a closed task: resolved, dropped (invalidated) or replaced (superseded). */
+export const CLOSED_STATUSES: ReadonlySet<string> = new Set(['resolved', 'invalidated', 'superseded'])
 const OPEN_STATUSES = new Set(['planned', 'active'])
 
 /** The newest of a task's last update and its open runs' last activity: when something last happened on it. */

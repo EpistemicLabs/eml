@@ -1133,16 +1133,17 @@ async function main() {
     },
   })
   line.add(() => jobRunner.waiting(), () => void jobRunner.tick().catch((err: Error) => log(`[jobs] ${err.message}`)))
+  // A task's status as its space's brain has it; null: no such task. Throws when the space has no brain to ask.
+  const taskStatus = async (space: BrainSpace | undefined, taskId: string): Promise<string | null> => {
+    const brain = space ? taskBrain(space) : null
+    if (!brain) throw new Error('its space has no brain to ask')
+    return (await taskById<{ status?: string }>(brain, taskId))?.status ?? null
+  }
   // The user's per-machine settings of a scheduled task, on its record (application/task-record.ts).
   const taskRecords = createTaskRecords({
     store: jobStore, now: () => Date.now(),
     spaceKey: (spaceId) => { const space = spaces.get(spaceId); return space ? (space.main ? null : space.id) : undefined },
-    taskStatus: async (spaceId, taskId) => {
-      const space = spaces.get(spaceId)
-      const brain = space ? taskBrain(space) : null
-      if (!brain) throw new Error('its space has no brain to ask')
-      return (await taskById<{ status?: string }>(brain, taskId))?.status ?? null
-    },
+    taskStatus: (spaceId, taskId) => taskStatus(spaces.get(spaceId), taskId),
     held: (record) => jobRunner.held(record),
     sessionInfo: (sessionId) => {
       const entry = ledger.get(sessionId)
