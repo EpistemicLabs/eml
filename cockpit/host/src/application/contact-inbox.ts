@@ -56,9 +56,11 @@ export class ContactInbox {
     return this.entries.find((entry) => contactRef(entry) === ref) ?? null
   }
 
-  start(everyMs: number = EVERY_MS): { stop(): void } {
-    void this.poll()
-    const timer = setInterval(() => { void this.poll().catch(() => this.deps.log('[contacts] the new contacts could not be read')) }, everyMs)
+  /** Reads every 30 seconds; `alongside` runs in the same round (the device links). */
+  start(alongside: () => Promise<void> = async () => undefined, everyMs: number = EVERY_MS): { stop(): void } {
+    const round = () => { void this.poll().then(alongside).catch(() => this.deps.log('[contacts] the bridge\'s chats could not be read')) }
+    round()
+    const timer = setInterval(round, everyMs)
     timer.unref()
     return { stop: () => clearInterval(timer) }
   }

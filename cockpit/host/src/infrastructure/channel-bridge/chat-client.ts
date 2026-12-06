@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { BridgeApiDeps } from '../../channel-bridge-api.js'
 import type { ContactEntry } from '../../domain/inbox.js'
 import type { BridgeOff, BridgeRefusal, ChatBridge, ChatContacts, ChatIgnored, ChatLinked, ChatRead, ChatSent } from '../../application/chat-bridge.js'
+import type { DeviceLinkBridge, LinkAnswer, LinkView } from '../../application/device-links.js'
 
 const TIMEOUT_MS = 30_000
 
@@ -20,6 +21,15 @@ const readSchema = z.object({ kind: z.literal('messages'), accountId: z.string()
 const refusedSchema = z.object({ kind: z.enum(['refused', 'failed', 'unavailable']), reason: z.string(), retryable: z.boolean().default(false) })
 const linkedSchema = z.object({ kind: z.literal('linked'), accountId: z.string(), chatId: z.string() })
 const ignoredSchema = z.object({ kind: z.literal('ignored'), count: z.number() })
+const linkStateSchema = z.enum(['unlinked', 'linking', 'connecting', 'connected', 'logged_out', 'replaced'])
+const linkSchema = z.object({
+  kind: z.literal('link'),
+  status: z.object({ state: linkStateSchema, qr: z.string().optional(), pairingCode: z.string().optional(), phone: z.string().optional() }),
+})
+const accountsSchema = z.object({
+  accounts: z.array(z.object({ accountId: z.string(), link: z.object({ state: linkStateSchema, phone: z.string().optional() }).nullable() })),
+})
+const unlinkedAccountSchema = z.object({ kind: z.literal('unlinked') })
 const sentSchema = z.object({ kind: z.literal('sent'), accountId: z.string(), chatId: z.string(), address: z.string(), ts: z.string() })
 const contactsSchema = z.object({
   kind: z.literal('contacts'),
@@ -36,7 +46,7 @@ const contactsSchema = z.object({
  * The cockpit's calls to the bridge's chat routes, with the token only the host holds. Ids and outcomes may be
  * logged by a caller; a message or a number never.
  */
-export class ChatClient implements ChatBridge {
+export class ChatClient implements ChatBridge, DeviceLinkBridge {
   constructor(private readonly bridge: BridgeApiDeps) {}
 
   /** The chats no task holds; null while the bridge does not run or cannot be read. */
@@ -64,6 +74,24 @@ export class ChatClient implements ChatBridge {
 
   async contacts(request: { space: string; query: string }): Promise<ChatContacts | BridgeRefusal | BridgeOff> {
     return this.parse(await this.call('POST', '/v1/chats/contacts', { ...request, channel: 'whatsapp' }), contactsSchema)
+  }
+
+  async accounts(): Promise<Array<{ accountId: string; link: LinkView | null }> | null> {
+    const answer = await this.call('GET', '/v1/accounts')
+    const read = answer === null ? null : accountsSchema.safeParse(answer.body)
+    return read?.success ? read.data.accounts : null
+  }
+
+  async linkStatus(accountId: string): Promise<LinkAnswer | BridgeRefusal | BridgeOff> {
+    return this.parse(await this.call('GET', `/v1/accounts/${encodeURIComponent(accountId)}/link`), linkSchema)
+  }
+
+  async startLink(accountId: string, method: 'qr' | 'code', phoneNumber?: string): Promise<LinkAnswer | BridgeRefusal | BridgeOff> {
+    return this.parse(await this.call('POST', `/v1/accounts/${encodeURIComponent(accountId)}/link`, { method, ...(phoneNumber ? { phoneNumber } : {}) }), linkSchema)
+  }
+
+  async unlinkAccount(accountId: string): Promise<{ kind: 'unlinked' } | BridgeRefusal | BridgeOff> {
+    return this.parse(await this.call('POST', `/v1/accounts/${encodeURIComponent(accountId)}/unlink`, {}), unlinkedAccountSchema)
   }
 
   /** A stored file's bytes; null when there is none or the bridge cannot say. */

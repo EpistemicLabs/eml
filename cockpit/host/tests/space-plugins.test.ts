@@ -294,6 +294,17 @@ describe('the channel bridge accounts', () => {
     expect(bridgeAccountsFor(mcpOnly, [gmail], [{ ...work, parts: ['mcp' as const] }], []).problems).toEqual([])
   })
 
+  it('makes an account of a device-link sign-in also before a space picked it, so it can be linked', async () => {
+    const { bridgeAccountsFor } = await import('../src/domain/space-plugins.js')
+    const read = readManifest({ id: 'whatsapp', name: 'WhatsApp', tier: 'official', parts: { channel: { adapter: 'whatsapp' } }, auth: { kind: 'device-link' } }, 'official')
+    if (!read.ok) throw new Error(read.reason)
+    const phone = { id: 'whatsapp-1', plugin: 'whatsapp', label: 'Shop phone', values: {} }
+    expect(bridgeAccountsFor(emptySpacePlugins(), [read.manifest, gmail], [phone, work], ['main']).accounts).toEqual([{ type: 'whatsapp', accountId: 'whatsapp-1', spaces: [] }])
+    const on = setPlugin(emptySpacePlugins(), 'main', 'whatsapp', { connections: ['whatsapp-1'] })
+    expect(bridgeAccountsFor(on, [read.manifest], [phone], ['main']).accounts).toEqual([{ type: 'whatsapp', accountId: 'whatsapp-1', spaces: ['main'] }])
+    expect(bridgeAccountsFor({ ...on, partsOff: { whatsapp: ['channel'] } }, [read.manifest], [phone], ['main']).accounts).toEqual([])
+  })
+
   it('turns the accounts file of an older cockpit into connections once, keeping each account id', async () => {
     const { importBridgeAccounts, writeBridgeAccounts } = await import('../src/infrastructure/plugins/bridge-accounts.js')
     const dir = mkdtempSync(join(tmpdir(), 'cockpit-bridge-accounts-'))

@@ -12,6 +12,7 @@ import { handlePushApi, type PushApiDeps } from './push-api.js'
 import { handleBridgeApi, type BridgeApiDeps } from './channel-bridge-api.js'
 import { handleContactsApi, type ContactsApiDeps } from './contacts-api.js'
 import { handleChatsApi, type ChatsApiDeps } from './chats-api.js'
+import type { DeviceLinks } from './application/device-links.js'
 import { handleJobContract, type JobContractDeps } from './job-contract-api.js'
 import type { StartWorker } from './application/start-worker.js'
 import { renameRefusal, type SessionTask } from './application/session-task.js'
@@ -188,6 +189,8 @@ export interface HostDeps {
   contacts?: ContactsApiDeps
   /** A session's WhatsApp tools (chats-api.ts); absent, /api/v1/chats is not served. */
   chats?: ChatsApiDeps
+  /** Linking a device-link sign-in (WhatsApp) through the bridge (application/device-links.ts). */
+  deviceLinks?: Pick<DeviceLinks, 'status' | 'start' | 'unlink' | 'known'>
   /** The agent's reply texts in a session's transcript, for the files ⌘K finds (files-api.ts); absent, none are found. */
   replyTexts?: (sessionId: string) => Promise<string[] | null>
 }
@@ -567,6 +570,7 @@ function pluginsDeps(deps: HostDeps, space: BrainSpace): PluginsApiDeps {
       return sessionView(deps, project, { ...entry, sessionId }).summary || null
     },
     timeNames: (refs) => timeNames(deps, refs),
+    ...(deps.deviceLinks ? { deviceLinks: deps.deviceLinks } : {}),
   }
 }
 

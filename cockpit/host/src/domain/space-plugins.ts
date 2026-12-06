@@ -306,8 +306,8 @@ function mapValues(record: Record<string, ConfigValue>, fill: (value: ConfigValu
 export type BridgeAccount = { type: string; accountId: string; spaces: string[] } & Record<string, unknown>
 
 /**
- * The channel bridge's accounts (plan item 5, no home space): one per connection of a plugin with
- * a channel part, on in every space that picked that connection (a space may pick several). The connection's id is the
+ * The channel bridge's accounts (no home space): one per connection of a plugin with a channel part, on in
+ * every space that picked that connection (a space may pick several); a device-link sign-in also in none. The connection's id is the
  * account's id, so the bridge's cursors and threads carry on; its values are the adapter's
  * settings. A space the bridge has no token for (a shared space) is left out of the list.
  */
@@ -335,7 +335,8 @@ export function bridgeAccountsFor(
     }
     for (const connection of connections.filter((c) => c.plugin === manifest.id && serves(c, 'channel'))) {
       const spaces = bySpace.filter((on) => on.connections.includes(connection.id) && tokenSpaces.includes(on.spaceId)).map((on) => on.spaceId)
-      if (spaces.length === 0) continue
+      // A device-link sign-in is linked in the bridge, so its account runs before a space picks it; in no space it keeps nothing.
+      if (spaces.length === 0 && manifest.auth?.kind !== 'device-link') continue
       accounts.push({ ...connection.values, type: channel.adapter, accountId: connection.accountId ?? connection.id, spaces: spaces.sort() })
     }
   }

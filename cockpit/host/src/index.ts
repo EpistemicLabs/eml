@@ -19,7 +19,7 @@ import { readDefaultProvider } from './provider-settings.js'
 import { readTerminalFallback } from './terminal-fallback.js'
 import { ReportedModels } from './reported-models.js'
 import { PtyBridge } from './pty-bridge.js'
-import { mcpRelay, onSignInRefused, pluginStates, pluginStore, spacePlugins } from './plugins-api.js'
+import { mcpRelay, onSignInRefused, pluginRegistry, pluginStates, pluginStore, spacePlugins } from './plugins-api.js'
 import { importBridgeAccounts, ownsBridgeAccounts, writeBridgeAccounts } from './infrastructure/plugins/bridge-accounts.js'
 import { bridgeAccountsFor } from './domain/space-plugins.js'
 import { readAgentMcpDefinitions, readAgentRuntime } from './agent-runtime.js'
@@ -142,6 +142,7 @@ import { ChatClient } from './infrastructure/channel-bridge/chat-client.js'
 import { ContactInbox } from './application/contact-inbox.js'
 import type { ContactsApiDeps } from './contacts-api.js'
 import { ChatTools } from './application/chat-tools.js'
+import { DeviceLinks } from './application/device-links.js'
 import { bridgeFiles, renameBridgeJob } from './channel-bridge-api.js'
 import { createClaudeProvider } from './infrastructure/providers/claude/index.js'
 import type { Notifier } from './notifications.js'
@@ -1305,7 +1306,17 @@ async function main() {
       return answer.seq
     },
   })
-  const contactPolling = contactInbox.start()
+  // The links of the device-link sign-ins (WhatsApp), read in the same round: a link the phone ended asks to link again.
+  const deviceLinks = new DeviceLinks({
+    bridge: chatClient,
+    connections: async () => {
+      const manifests = await pluginRegistry.list()
+      return (await pluginStore.connections()).filter((c) => manifests.find((m) => m.id === c.plugin)?.auth?.kind === 'device-link')
+    },
+    setSignInNeeded: async (id, needed) => { await pluginStore.updateConnections((all) => all.map((c) => (c.id === id ? { ...c, signInNeeded: needed } : c))) },
+    log,
+  })
+  const contactPolling = contactInbox.start(() => deviceLinks.poll())
   const lineView = new LineView({
     list: () => line.list(),
     room: () => ({ reason: line.reason(), running: running() + line.given(), cap: cap() }),
@@ -1627,6 +1638,7 @@ async function main() {
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),
       contacts: contactsApi,
+      deviceLinks,
       chats: { tools: chatTools, spawnToken },
       replyTexts: async (sessionId) => {
         const events = await earlierConversation(sessionId)
