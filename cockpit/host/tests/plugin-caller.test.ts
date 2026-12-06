@@ -4,7 +4,9 @@ import type { AddressInfo } from 'node:net'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SharedMcpHost, type SharedLaunch } from '../src/infrastructure/plugins/shared-mcp.js'
+import { SharedMcpHost, sharedLaunchOf, type SharedLaunch } from '../src/infrastructure/plugins/shared-mcp.js'
+import { PluginKeys } from '../src/infrastructure/plugins/plugin-keys.js'
+import { readManifest, type PluginManifest } from '../src/domain/plugin-manifest.js'
 import { McpRelay, type RelayCaller } from '../src/infrastructure/plugins/mcp-relay.js'
 import { McpOAuth } from '../src/infrastructure/plugins/mcp-oauth.js'
 import { CallerSigner, verifyCaller, type CallerClaims } from '../src/infrastructure/plugins/caller-assertion.js'
@@ -191,5 +193,61 @@ describe('who calls through the relay (plugin-caller.ts)', () => {
     expect(resolve(req({ 'x-eml-session': 's-main' }))).toEqual({ refused: 'Bad MCP token', status: 409 })
     expect(resolve(req({ 'x-cockpit-mcp-token': 'a'.repeat(64) }))).toEqual({ refused: 'Unknown session', status: 409 })
     expect(resolve(req({ 'x-cockpit-mcp-token': 'a'.repeat(64), 'x-eml-session': 's-main', 'x-forwarded-for': '203.0.113.9' }))).toEqual({ refused: 'The plugin relay is local only', status: 403 })
+  })
+})
+
+describe('what a plugin\'s shared process starts with', () => {
+  const official = (raw: unknown): PluginManifest => {
+    const result = readManifest(raw, 'official')
+    if (!result.ok) throw new Error(result.reason)
+    return result.manifest
+  }
+  const manifests: Record<string, PluginManifest> = {
+    whatsapp: official({ id: 'whatsapp', name: 'WhatsApp', tier: 'official', parts: { mcp: { transport: 'stdio', shared: true, caller: true, command: '${NODE}', args: ['${COCKPIT_DIST}/whatsapp-mcp.cjs'] } } }),
+    gmail: official({ id: 'gmail', name: 'Gmail', tier: 'official', parts: { mcp: { transport: 'stdio', shared: true, command: '${NODE}', args: ['${COCKPIT_DIST}/gmail-mcp.cjs'], env: { GMAIL_ADDRESS: { secret: 'address' } } } } }),
+    notes: official({ id: 'notes', name: 'Notes', tier: 'official', parts: { mcp: { transport: 'stdio', shared: true, caller: true, command: 'notes-mcp' } } }),
+  }
+  const keys = new PluginKeys()
+  const signer = new CallerSigner()
+  const launch = sharedLaunchOf({
+    manifest: async (id) => manifests[id] ?? null,
+    vars: { NODE: '/bin/node', COCKPIT_DIST: '/dist' },
+    keys,
+    publicKey: signer.publicKey,
+    cockpitUrl: 'http://127.0.0.1:4317',
+  })
+
+  it('gives a plugin the host grants routes to its key, the cockpit\'s address and the public key, and no session variable', async () => {
+    const started = await launch({ id: 'plugin/whatsapp', plugin: 'whatsapp', connection: null })
+    expect(started).toEqual({
+      command: '/bin/node', args: ['/dist/whatsapp-mcp.cjs'],
+      env: { EML_COCKPIT_URL: 'http://127.0.0.1:4317', EML_PLUGIN_KEY: keys.keyFor('whatsapp'), EML_CALLER_PUBLIC_KEY: signer.publicKey },
+    })
+    expect(Object.keys(started?.env ?? {}).some((name) => name.startsWith('COCKPIT_'))).toBe(false)
+  })
+
+  it('gives a plugin without a grant no key and no address, and one that does not need its caller no public key either', async () => {
+    expect((await launch({ id: 'plugin/notes', plugin: 'notes', connection: null }))?.env).toEqual({ EML_CALLER_PUBLIC_KEY: signer.publicKey })
+    const gmail = await launch({ id: 'gmail-a', plugin: 'gmail', connection: { id: 'gmail-a', plugin: 'gmail', label: 'a', values: { address: 'me@work.example' } } })
+    expect(gmail?.env).toEqual({ GMAIL_ADDRESS: 'me@work.example' })
+  })
+
+  it('starts nothing for a plugin\'s target when its part does not need its caller, nor for a sign-in that lacks a secret', async () => {
+    expect(await launch({ id: 'plugin/gmail', plugin: 'gmail', connection: null })).toBeNull()
+    expect(await launch({ id: 'gmail-b', plugin: 'gmail', connection: { id: 'gmail-b', plugin: 'gmail', label: 'b', values: {} } })).toBeNull()
+  })
+})
+
+describe('the plugin keys', () => {
+  it('name the plugin a key belongs to, and nothing for any other key', () => {
+    const keys = new PluginKeys()
+    const key = keys.keyFor('whatsapp')
+    expect(keys.keyFor('whatsapp')).toBe(key)
+    expect(keys.pluginOf(key)).toBe('whatsapp')
+    expect(keys.pluginOf(keys.keyFor('gmail'))).toBe('gmail')
+    expect(keys.pluginOf(undefined)).toBeNull()
+    expect(keys.pluginOf('')).toBeNull()
+    expect(keys.pluginOf(`${key}x`)).toBeNull()
+    expect(new PluginKeys().pluginOf(key)).toBeNull()
   })
 })

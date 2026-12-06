@@ -3,7 +3,10 @@ import { createHmac, randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { createInterface } from 'node:readline'
-import type { Connection } from '../../domain/space-plugins.js'
+import type { PluginManifest } from '../../domain/plugin-manifest.js'
+import { hostRoutesOf } from '../../domain/plugin-grants.js'
+import { stdioLaunch, type Connection } from '../../domain/space-plugins.js'
+import type { PluginKeys } from './plugin-keys.js'
 
 /** The line a shared server writes once it listens (plugins/gmail/mcp/src/http.ts). */
 const LISTENING = /^EML_MCP_LISTENING (\d+)\s*$/
@@ -17,8 +20,9 @@ export interface SharedLaunch {
 }
 
 /**
- * What one shared process serves: a sign-in of a plugin (`id` is the connection's id). The relay key, the running
- * process and its restarts are keyed by `id`.
+ * What one shared process serves: a sign-in of a plugin (`id` is the connection's id), or a plugin that needs its
+ * caller (`id` is domain/space-plugins.ts pluginTargetId, no connection). The relay key, the running process and its
+ * restarts are keyed by `id`.
  */
 export interface SharedTarget {
   id: string
@@ -28,6 +32,37 @@ export interface SharedTarget {
 
 /** A sign-in as the target of its shared server. */
 export const connectionTarget = (connection: Connection): SharedTarget => ({ id: connection.id, plugin: connection.plugin, connection })
+
+/** The variables a plugin's shared process gets from the cockpit, beside its manifest's. */
+export const PLUGIN_ENV = { cockpitUrl: 'EML_COCKPIT_URL', pluginKey: 'EML_PLUGIN_KEY', publicKey: 'EML_CALLER_PUBLIC_KEY' } as const
+
+export interface SharedLaunchDeps {
+  manifest(pluginId: string): Promise<PluginManifest | null>
+  /** What a manifest's ${NAME} placeholders stand for. */
+  vars: Record<string, string>
+  keys: Pick<PluginKeys, 'keyFor'>
+  /** The caller assertions' public key (caller-assertion.ts CallerSigner). */
+  publicKey: string
+  /** Where the process reaches the cockpit back. */
+  cockpitUrl: string
+}
+
+/**
+ * How a target's shared process starts: a sign-in's with its secrets filled in (none when one is missing), a plugin
+ * that needs its caller's with the public key to verify the caller assertion, and, where the host grants the plugin
+ * routes (domain/plugin-grants.ts), the plugin's key and the cockpit's address. No session variable ever.
+ */
+export function sharedLaunchOf(deps: SharedLaunchDeps): (target: SharedTarget) => Promise<SharedLaunch | null> {
+  return async (target) => {
+    const part = (await deps.manifest(target.plugin))?.parts.mcp
+    if (part?.transport !== 'stdio' || !part.shared || (target.connection === null) !== (part.caller === true)) return null
+    const { missing, ...launch } = stdioLaunch(part, target.connection, deps.vars)
+    if (missing.length > 0) return null
+    if (!part.caller) return launch
+    const granted: Record<string, string> = hostRoutesOf(target.plugin) ? { [PLUGIN_ENV.cockpitUrl]: deps.cockpitUrl, [PLUGIN_ENV.pluginKey]: deps.keys.keyFor(target.plugin) } : {}
+    return { ...launch, env: { ...launch.env, ...granted, [PLUGIN_ENV.publicKey]: deps.publicKey } }
+  }
+}
 
 export interface SharedMcpDeps {
   /** Owner-only file with the secret the relay keys derive from; written on first use. */
