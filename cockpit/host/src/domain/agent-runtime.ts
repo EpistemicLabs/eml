@@ -61,7 +61,7 @@ export interface AgentRecordV2 extends AgentRecordBase {
   version: 2
   /** The login profile (domain/login.ts) whose subscription it runs on. */
   login: string
-  /** Every skill, or these next to the cockpit's managed ones. */
+  /** 'all': keep every skill the agent's folder has and refresh the managed ones; a list: these next to the managed ones. */
   skills: 'all' | string[]
 }
 

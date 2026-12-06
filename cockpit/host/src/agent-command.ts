@@ -210,7 +210,7 @@ function syncSkills(argv: string[]): void {
   const agentId = argv[0]
   if (!agentId) throw new Error('agent sync-skills <id> [--skills-from <folder>]')
   const record = readAgentRuntime(agentId)
-  if (record.skills === 'all') throw new Error(`agent sync-skills: ${agentId} takes every skill; it has no list to copy`)
+  if (record.skills === 'all') throw new Error(`agent sync-skills: ${agentId} keeps the skills its folder has; it has no list to copy`)
   const skills = record.skills
   const configDir = record.harnesses.claude?.configDir
   if (!configDir || !fs.existsSync(configDir)) throw new Error(`agent sync-skills: the config folder of ${agentId} is missing`)
