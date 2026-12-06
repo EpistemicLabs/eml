@@ -1,15 +1,25 @@
 import type * as http from 'node:http'
+import type { TempCleanup } from './application/temp-cleanup.js'
 import type { TempSettings } from './domain/session-temp.js'
+import { validSegment } from './infrastructure/temp-folder-store.js'
 
 /**
- * The sessions' own temp folders for the UI (domain/session-temp.ts, application/session-temp.ts):
+ * The sessions' own temp folders and their cleanup for the UI (domain/session-temp.ts, application/temp-cleanup.ts):
  *
- *   GET   /api/agent-temp   → { settings, root }: the settings, and where the folders live
+ *   GET   /api/agent-temp   → { settings, root, usage, kept, trash, cleanup }: the settings, where the folders live, and
+ *                           the cleanup's report (TempReport)
  *   PATCH /api/agent-temp   { enabled?, graceHours?, trashDays?, dataDays?, budgetGb?, sessionWarnGb?, confirmDeletes? }
  *                           → { settings, root } as they are now; 400 INVALID_INPUT with the reason for an unknown
  *                           setting, a wrong type, a value out of its bounds or dataDays above trashDays, and nothing changes
+ *   POST  /api/agent-temp/trash/<id>/restore        → { outcome: 'restored' }; 404 NOT_FOUND; 409 TARGET_EXISTS when
+ *                           the session has a folder again
+ *   POST  /api/agent-temp/trash/<id>/keep { kept }  → { item }; 404 NOT_FOUND
+ *   POST  /api/agent-temp/purge { ids }             → { results: { <id>: 'deleted' | 'not_found' | 'failed' } }
+ *   POST  /api/agent-temp/sessions/<id>/trash       → { item }: a folder kept for unsaved work, moved to the trash on
+ *                           the user's word; 409 NOT_UNSAVED with the reason it is kept otherwise; 404 NOT_FOUND
  *
- * A change holds from the next session that starts; a session keeps what it started with.
+ * An id that is not one safe path segment is refused with 400 INVALID_INPUT before anything is touched. A change of
+ * the settings holds from the next session that starts, and for the cleanup from its next tick.
  */
 
 type Json = (res: http.ServerResponse, status: number, payload: unknown) => void
@@ -21,7 +31,27 @@ export interface AgentTempApiDeps {
   write(patch: Record<string, unknown>): TempSettings | string
   /** Where the folders live (Platform.sessionTempRoot). */
   root: string
+  cleanup: TempCleanup
 }
+
+const BASE = '/api/agent-temp'
+const TRASH_ACTION = /^\/api\/agent-temp\/trash\/([^/]+)\/(restore|keep)$/
+const SESSION_TRASH = /^\/api\/agent-temp\/sessions\/([^/]+)\/trash$/
+const SESSION_ID = /^[A-Za-z0-9_.:-]{1,128}$/
+/** The most items one purge may name. */
+const PURGE_MAX = 1000
+
+/** A path segment decoded; null when it does not decode. */
+const decoded = (segment: string): string | null => {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return null
+  }
+}
+
+const invalid = (json: Json, res: http.ServerResponse, message: string) => json(res, 400, { error: { code: 'INVALID_INPUT', message } })
+const notFound = (json: Json, res: http.ServerResponse, message: string) => json(res, 404, { error: { code: 'NOT_FOUND', message } })
 
 export async function handleAgentTempApi(
   req: http.IncomingMessage,
@@ -32,16 +62,69 @@ export async function handleAgentTempApi(
   json: Json,
   readJson: ReadJson,
 ): Promise<boolean> {
-  if (pathname !== '/api/agent-temp') return false
-  if (method === 'GET') {
-    json(res, 200, { settings: deps.read(), root: deps.root })
+  if (pathname === BASE) {
+    if (method === 'GET') {
+      json(res, 200, { settings: deps.read(), root: deps.root, ...await deps.cleanup.report() })
+      return true
+    }
+    if (method === 'PATCH') {
+      const body: unknown = await readJson(req)
+      const result = body && typeof body === 'object' && !Array.isArray(body) ? deps.write(body as Record<string, unknown>) : 'expected an object'
+      if (typeof result === 'string') invalid(json, res, result)
+      else json(res, 200, { settings: result, root: deps.root })
+      return true
+    }
+    return false
+  }
+  if (method !== 'POST') return false
+
+  const trash = TRASH_ACTION.exec(pathname)
+  if (trash) {
+    const id = decoded(trash[1])
+    if (id === null || !validSegment(id)) {
+      invalid(json, res, 'invalid trash item id')
+      return true
+    }
+    if (trash[2] === 'restore') {
+      const outcome = await deps.cleanup.restore(id)
+      if (outcome === 'restored') json(res, 200, { outcome })
+      else if (outcome === 'target_exists') json(res, 409, { error: { code: 'TARGET_EXISTS', message: 'the session has a folder again: restoring would overwrite it' } })
+      else notFound(json, res, 'no such trash item')
+      return true
+    }
+    const body = await readJson(req)
+    if (typeof body.kept !== 'boolean') {
+      invalid(json, res, 'kept must be true or false')
+      return true
+    }
+    const item = await deps.cleanup.setKept(id, body.kept)
+    if (item) json(res, 200, { item })
+    else notFound(json, res, 'no such trash item')
     return true
   }
-  if (method === 'PATCH') {
-    const body: unknown = await readJson(req)
-    const result = body && typeof body === 'object' && !Array.isArray(body) ? deps.write(body as Record<string, unknown>) : 'expected an object'
-    if (typeof result === 'string') json(res, 400, { error: { code: 'INVALID_INPUT', message: result } })
-    else json(res, 200, { settings: result, root: deps.root })
+
+  if (pathname === `${BASE}/purge`) {
+    const body = await readJson(req)
+    const ids = body.ids
+    if (!Array.isArray(ids) || ids.length > PURGE_MAX || !ids.every((id): id is string => typeof id === 'string' && validSegment(id))) {
+      invalid(json, res, `ids must be a list of at most ${PURGE_MAX} trash item ids`)
+      return true
+    }
+    json(res, 200, { results: await deps.cleanup.approve(ids) })
+    return true
+  }
+
+  const session = SESSION_TRASH.exec(pathname)
+  if (session) {
+    const sessionId = decoded(session[1])
+    if (sessionId === null || !SESSION_ID.test(sessionId)) {
+      invalid(json, res, 'invalid session id')
+      return true
+    }
+    const result = await deps.cleanup.moveAnyway(sessionId)
+    if ('moved' in result) json(res, 200, { item: result.moved })
+    else if (result.refused === 'not_found') notFound(json, res, 'this session has no temp folder')
+    else json(res, 409, { error: { code: 'NOT_UNSAVED', message: 'only a folder kept for unsaved work can be moved to the trash by hand', reason: result.refused } })
     return true
   }
   return false

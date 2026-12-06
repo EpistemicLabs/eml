@@ -101,6 +101,8 @@ import { idleMs, readLimits, sessionLimits } from './session-limits.js'
 import { readAgentTempSettings, writeAgentTempSettings } from './infrastructure/agent-temp-settings.js'
 import { TempFolderStore } from './infrastructure/temp-folder-store.js'
 import { appendTempLog } from './infrastructure/temp-log.js'
+import { unsavedWork } from './infrastructure/temp-git.js'
+import { createTempCleanup } from './application/temp-cleanup.js'
 import type { TempLogEntry } from './domain/temp-cleanup.js'
 import { createSessionTemp } from './application/session-temp.js'
 import { runRemoteCommand } from './remote.js'
@@ -1164,6 +1166,24 @@ async function main() {
     },
     onGrant, onGrantEnd,
   })
+  // The cleanup of the sessions' own temp folders (application/temp-cleanup.ts): a tick soon after the start, then
+  // every TEMP_TICK_MS; the running sessions' folders are measured every TEMP_WATCH_MS for the size notice.
+  const tempCleanup = createTempCleanup({
+    settings: () => readAgentTempSettings(),
+    ledger: { get: (sessionId) => ledger.get(sessionId), list: () => ledger.list() },
+    isRunning: sessionRuns,
+    taskStatus: (spaceId, taskId) => taskStatus(spaceId ? spaces.get(spaceId) : spaces.resolve(null), taskId),
+    store: tempStore,
+    os: platform.tempCleanup,
+    unsaved: (folder, scan) => unsavedWork(path.join(sessionTempRoot, folder), scan.gitDirs, scan.keptFiles),
+    notify: (input) => notifier.notify(input),
+    log: { op: tempLog, line: log },
+    now: () => Date.now(),
+  })
+  const tempTick = () => { void tempCleanup.tick().catch((err: Error) => log(`temp: cleanup failed: ${err.message}`)) }
+  setTimeout(tempTick, TEMP_FIRST_TICK_MS).unref()
+  setInterval(tempTick, TEMP_TICK_MS).unref()
+  setInterval(() => { void tempCleanup.watch().catch((err: Error) => log(`temp: size check failed: ${err.message}`)) }, TEMP_WATCH_MS).unref()
   // The schedule tool (application/jobs.ts): a session's tool, its CLI, the spawn inbox and POST /api/jobs all end here.
   const scheduleTool = new Jobs({
     store: jobStore, me: owner, defaultTimeZone: userTimeZone,
@@ -1588,7 +1608,7 @@ async function main() {
 
   const hostDeps: HostDeps =
     { accountGate, spaces, bridge, chat, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable,
-      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
+      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
       taskLease: taskLease.spawn, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),
@@ -1699,6 +1719,11 @@ async function main() {
   process.on('SIGTERM', () => void shutdown())
 }
 
+// The temp cleanup (application/temp-cleanup.ts): its first tick after the host starts, how often it runs, and how
+// often the running sessions' folders are measured.
+const TEMP_FIRST_TICK_MS = 2 * 60_000
+const TEMP_TICK_MS = 30 * 60_000
+const TEMP_WATCH_MS = 10 * 60_000
 // Left-over turns (application/unrouted-turns.ts): the first look after the host starts, then how often.
 const UNROUTED_FIRST_MS = 20_000
 const UNROUTED_TICK_MS = 60_000

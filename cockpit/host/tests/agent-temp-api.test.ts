@@ -4,14 +4,35 @@ import type { AddressInfo } from 'node:net'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { TempCleanup, TempReport } from '../src/application/temp-cleanup.js'
+import type { TrashItem } from '../src/domain/temp-cleanup.js'
 
 // The agent temp settings (agent-temp-api.ts, infrastructure/agent-temp-settings.ts): whether new sessions get a
-// temp folder of their own, kept in <home>/agent-temp.json and read on every use, and where those folders live.
+// temp folder of their own, kept in <home>/agent-temp.json and read on every use, and where those folders live; and
+// the temp cleanup's report and the user's actions on its trash (application/temp-cleanup.ts, here a fake).
 
 const home = mkdtempSync(join(tmpdir(), 'cockpit-agent-temp-api-test-'))
 process.env.EML_COCKPIT_HOME = home
 const ROOT = join(home, 'cache', 'sessions')
 const DEFAULTS = { enabled: true, graceHours: 24, trashDays: 7, dataDays: 3, budgetGb: 3, sessionWarnGb: 1, confirmDeletes: true }
+
+const REPORT: TempReport = {
+  usage: { sessionsBytes: 2048, trashBytes: 1024, budgetBytes: 3 * 1024 ** 3, freeBytes: 10 * 1024 ** 3, measuredAt: '2026-12-06T12:00:00.000Z' },
+  kept: [{ sessionId: 's1', title: 'CI fix', taskId: 't1', bytes: 2048, reason: 'unsaved', detail: '2 changes not uploaded' }],
+  trash: [],
+  cleanup: { moves: true, why: null },
+}
+const ITEM: TrashItem = { id: 'abc-1', sessionId: 's2', folder: 'abc', movedAt: 1, bytes: 1024, looksLikeData: false, kept: false, reason: 'no_task' }
+const calls: unknown[][] = []
+const cleanup: TempCleanup = {
+  tick: async () => {},
+  watch: async () => {},
+  report: async () => REPORT,
+  restore: async (id) => { calls.push(['restore', id]); return id === 'abc-1' ? 'restored' : id === 'abc-2' ? 'target_exists' : 'not_found' },
+  setKept: async (id, kept) => { calls.push(['keep', id, kept]); return id === 'abc-1' ? { ...ITEM, kept } : null },
+  approve: async (ids) => { calls.push(['approve', ids]); return Object.fromEntries(ids.map((id) => [id, id === 'abc-1' ? 'deleted' : 'not_found'])) },
+  moveAnyway: async (sessionId) => { calls.push(['move', sessionId]); return sessionId === 's1' ? { moved: ITEM } : sessionId === 's3' ? { refused: 'in_use' } : { refused: 'not_found' } },
+}
 
 let host: http.Server
 let base: string
@@ -30,7 +51,7 @@ beforeAll(async () => {
       for await (const c of r) raw += c
       return raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
     }
-    void handleAgentTempApi(req, res, { read: readAgentTempSettings, write: writeAgentTempSettings, root: ROOT }, url.pathname, req.method ?? 'GET', json, readJson)
+    void handleAgentTempApi(req, res, { read: readAgentTempSettings, write: writeAgentTempSettings, root: ROOT, cleanup }, url.pathname, req.method ?? 'GET', json, readJson)
       .then((handled) => { if (!handled) json(res, 404, { error: 'no route' }) })
   })
   base = `http://127.0.0.1:${await listen(host)}`
@@ -41,13 +62,14 @@ afterAll(async () => {
   rmSync(home, { recursive: true, force: true })
 })
 
+const post = (route: string, body: unknown = {}) => fetch(`${base}${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 const patch = (body: unknown) => fetch(`${base}/api/agent-temp`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 
 describe('agent temp API', () => {
-  it('shows the settings, on by default, and where the folders live', async () => {
+  it('shows the settings, on by default, where the folders live, and the cleanup\'s report', async () => {
     const res = await fetch(`${base}/api/agent-temp`)
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ settings: DEFAULTS, root: ROOT })
+    expect(await res.json()).toEqual({ settings: DEFAULTS, root: ROOT, ...REPORT })
     expect(existsSync(join(home, 'agent-temp.json'))).toBe(false)
   })
 
@@ -58,7 +80,7 @@ describe('agent temp API', () => {
     const file = join(home, 'agent-temp.json')
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ...DEFAULTS, enabled: false })
     if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
-    expect(await (await fetch(`${base}/api/agent-temp`)).json()).toEqual({ settings: { ...DEFAULTS, enabled: false }, root: ROOT })
+    expect(await (await fetch(`${base}/api/agent-temp`)).json()).toMatchObject({ settings: { ...DEFAULTS, enabled: false }, root: ROOT })
   })
 
   it('refuses an unknown key, a wrong type or no object with INVALID_INPUT, and changes nothing', async () => {
@@ -77,11 +99,47 @@ describe('agent temp API', () => {
 
   it('reads a damaged file as the default', async () => {
     writeFileSync(join(home, 'agent-temp.json'), '{ not json')
-    expect(await (await fetch(`${base}/api/agent-temp`)).json()).toEqual({ settings: DEFAULTS, root: ROOT })
+    expect(await (await fetch(`${base}/api/agent-temp`)).json()).toMatchObject({ settings: DEFAULTS, root: ROOT })
   })
 
-  it('answers only its own route', async () => {
+  it('restores a trash item, and says when it is gone or its folder is back', async () => {
+    expect(await (await post('/api/agent-temp/trash/abc-1/restore')).json()).toEqual({ outcome: 'restored' })
+    const exists = await post('/api/agent-temp/trash/abc-2/restore')
+    expect(exists.status).toBe(409)
+    expect(await exists.json()).toEqual({ error: { code: 'TARGET_EXISTS', message: 'the session has a folder again: restoring would overwrite it' } })
+    expect((await post('/api/agent-temp/trash/abc-9/restore')).status).toBe(404)
+  })
+
+  it('keeps a trash item and stops keeping it', async () => {
+    expect(await (await post('/api/agent-temp/trash/abc-1/keep', { kept: true })).json()).toEqual({ item: { ...ITEM, kept: true } })
+    expect((await post('/api/agent-temp/trash/abc-9/keep', { kept: false })).status).toBe(404)
+    expect((await post('/api/agent-temp/trash/abc-1/keep', { kept: 'yes' })).status).toBe(400)
+  })
+
+  it('deletes exactly the items named, each with its outcome', async () => {
+    expect(await (await post('/api/agent-temp/purge', { ids: ['abc-1', 'abc-9'] })).json()).toEqual({ results: { 'abc-1': 'deleted', 'abc-9': 'not_found' } })
+    for (const body of [{ ids: 'abc-1' }, { ids: [1] }, {}, { ids: ['../x'] }]) expect((await post('/api/agent-temp/purge', body)).status).toBe(400)
+  })
+
+  it('moves a folder kept for unsaved work to the trash, and refuses one kept for another reason', async () => {
+    expect(await (await post('/api/agent-temp/sessions/s1/trash')).json()).toEqual({ item: ITEM })
+    const refused = await post('/api/agent-temp/sessions/s3/trash')
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toEqual({ error: { code: 'NOT_UNSAVED', message: 'only a folder kept for unsaved work can be moved to the trash by hand', reason: 'in_use' } })
+    expect((await post('/api/agent-temp/sessions/s9/trash')).status).toBe(404)
+  })
+
+  it('refuses an id that is not one safe path segment, and touches nothing', async () => {
+    calls.length = 0
+    for (const route of ['/api/agent-temp/trash/..%2F..%2Fx/restore', '/api/agent-temp/trash/a%00b/restore', '/api/agent-temp/trash/%E0%A4%A/restore', '/api/agent-temp/trash/a%20b/keep', '/api/agent-temp/sessions/a%2Fb/trash']) {
+      expect((await post(route, { kept: true })).status, route).toBe(400)
+    }
+    expect(calls).toEqual([])
+  })
+
+  it('answers only its own routes', async () => {
     expect((await fetch(`${base}/api/agent-temp/x`)).status).toBe(404)
     expect((await fetch(`${base}/api/agent-temp`, { method: 'POST', body: '{}' })).status).toBe(404)
+    expect((await fetch(`${base}/api/agent-temp/trash/abc-1/restore`)).status).toBe(404)
   })
 })
