@@ -218,9 +218,10 @@ export function writeSpaceFiles(
  * is): an entry from elsewhere, an agent's own MCP file among them, never gets them by saying `caller`.
  */
 function withCaller(servers: Record<string, unknown>, host: SpaceHost): Record<string, unknown> {
-  const relay = `${new URL(host.mcpUrl).origin}${RELAY_PATH}/plugin/`
+  // Without a brain endpoint address there is no relay to tell apart: no entry gets the headers.
+  const relay = URL.canParse(host.mcpUrl) ? `${new URL(host.mcpUrl).origin}${RELAY_PATH}/plugin/` : null
   return Object.fromEntries(Object.entries(servers).map(([name, config]) => {
-    if (!isCallerEntry(config) || !config.url.startsWith(relay) || !pluginIdSchema.safeParse(config.url.slice(relay.length)).success) return [name, config]
+    if (!relay || !isCallerEntry(config) || !config.url.startsWith(relay) || !pluginIdSchema.safeParse(config.url.slice(relay.length)).success) return [name, config]
     const { caller: _caller, ...entry } = config
     return [name, { ...entry, headers: { ...entry.headers, ...callerHeaders(host.mcpToken) } }]
   }))
