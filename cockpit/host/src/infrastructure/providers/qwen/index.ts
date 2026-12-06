@@ -20,7 +20,7 @@ import { qwenRuntime } from './runtime.js'
 import { readChatSummary } from './session-summary.js'
 import { qwenEndpointSet, qwenSandboxed, qwenSettings, readQwenApiKey, readQwenSettings } from './settings.js'
 import { envHeaders, qwenPluginEntries, qwenServerArgs } from './plugin-servers.js'
-import { QWEN_ENV } from './env.js'
+import { qwenEnv } from './env.js'
 import type { McpServerConfig } from '../../../domain/space-plugins.js'
 
 /**
@@ -382,7 +382,7 @@ class QwenProvider implements AgentProvider {
       bin: process.execPath,
       args,
       // Every stdio server it starts inherits its environment: only what env.ts names.
-      envOnly: QWEN_ENV,
+      envOnly: qwenEnv(),
       env: {
         QWEN_HOME: qwenHome,
         // The session's space: Qwen Code sends its MCP token as a header to the

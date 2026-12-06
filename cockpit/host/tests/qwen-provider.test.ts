@@ -222,13 +222,26 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
   })
 
   it('starts Qwen Code with only the environment it needs: every stdio server it starts inherits it', async () => {
-    const { QWEN_ENV } = await import('../src/infrastructure/providers/qwen/env.js')
+    const { QWEN_ENV, qwenEnv } = await import('../src/infrastructure/providers/qwen/env.js')
     const spec = launch(false)
-    expect(spec.envOnly).toEqual(QWEN_ENV)
+    expect(spec.envOnly).toEqual(qwenEnv())
     for (const name of Object.keys(spec.env)) expect(QWEN_ENV).toContain(name)
     // What Qwen Code needs of the system, its own, and what the session's hooks and cockpit CLIs read.
     expect(QWEN_ENV).toEqual(expect.arrayContaining(['PATH', 'HOME', 'LANG', 'TZ', 'HTTPS_PROXY', 'SSL_CERT_FILE', 'TMPDIR', 'QWEN_HOME', 'OPENAI_BASE_URL', 'OPENAI_MODEL', 'OPENAI_API_KEY', 'COCKPIT_MCP_TOKEN', 'COCKPIT_SESSION_ID', 'EML_HOOK_CONFIG', 'COCKPIT_URL', 'COCKPIT_SPAWN_TOKEN']))
     for (const name of ['OPENAI_API_KEY_FAKE', 'RANDOM_PARENT_VAR', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_TMPDIR', 'SSH_AUTH_SOCK']) expect(QWEN_ENV).not.toContain(name)
+  })
+
+  it('keeps on Windows what every program there needs of the system (the platform\'s session variables)', async () => {
+    const { qwenEnv } = await import('../src/infrastructure/providers/qwen/env.js')
+    const { win32 } = await import('../src/infrastructure/platform/win32.js')
+    const { linux } = await import('../src/infrastructure/platform/linux.js')
+    const { confineEnv } = await import('../src/domain/agent-provider.js')
+    const names = qwenEnv(win32)
+    expect(names).toEqual(expect.arrayContaining(['SystemRoot', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'ComSpec', 'PATHEXT', 'PATH', 'QWEN_HOME']))
+    const host = { SystemRoot: 'C:\\Windows', USERPROFILE: 'C:\\Users\\u', ComSpec: 'cmd.exe', PATH: 'C:\\bin', RANDOM_PARENT_VAR: 'x' }
+    expect(confineEnv(host, { envOnly: names })).toEqual({ SystemRoot: 'C:\\Windows', USERPROFILE: 'C:\\Users\\u', ComSpec: 'cmd.exe', PATH: 'C:\\bin' })
+    // Elsewhere the list is the common one.
+    expect(qwenEnv(linux)).not.toContain('SystemRoot')
   })
 
   it('starts a stdio plugin server without the session\'s variables or the endpoint\'s key: each is blanked in its entry, unless it names its own', async () => {

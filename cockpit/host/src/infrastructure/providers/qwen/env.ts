@@ -1,3 +1,6 @@
+import type { Platform } from '../../../domain/platform.js'
+import { platform } from '../../platform/index.js'
+
 /**
  * The environment a Qwen Code process starts with, in a terminal and in the chat alike (LaunchSpec.envOnly; the host
  * narrows what it builds to it, domain/agent-provider.ts confineEnv). Qwen Code hands its whole environment to every
@@ -65,8 +68,17 @@ export const QWEN_SESSION_ENV: Readonly<Record<string, string>> = {
   EML_PROJECT_SCOPE: 'the session\'s project, whose notes and project block the EML hooks show',
 }
 
-/** Every name a Qwen Code process may get. */
+/** Every name a Qwen Code process may get on every system. */
 export const QWEN_ENV: readonly string[] = [...Object.keys(QWEN_SYSTEM_ENV), ...Object.keys(QWEN_SESSION_ENV)]
+
+/**
+ * Every name a Qwen Code process may get here: QWEN_ENV and what the platform hands every session of the system's
+ * (Platform.sessionEnvKeys: on Windows SystemRoot, without which node fails at crypto and DNS, the user's folders,
+ * the shell, temp). A stdio server it starts keeps these too: they hold nothing of the session.
+ */
+export function qwenEnv(os: Pick<Platform, 'sessionEnvKeys'> = platform): readonly string[] {
+  return [...new Set([...QWEN_ENV, ...os.sessionEnvKeys])]
+}
 
 /** What a stdio server's entry sets so that it inherits nothing of the session from Qwen Code. */
 export function blankedSessionEnv(): Record<string, string> {
