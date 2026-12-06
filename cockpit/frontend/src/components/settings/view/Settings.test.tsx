@@ -1,18 +1,46 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
+
+import type { ConnectionView } from '@/lib/plugins-admin';
+import type { Team } from '@/lib/team';
+import { useSettingsSubPage } from './SettingsSubPage';
 
 vi.mock('../hooks/useSettingsController', () => ({
   useSettingsController: () => ({
-    activeTab: 'data', setActiveTab: () => {}, saveStatus: null,
+    activeTab: 'data', setActiveTab: () => {}, saveStatus: null, noteSaved: () => {},
     projectSortOrder: 'name', setProjectSortOrder: () => {}, greetOnStart: true, setGreetOnStart: () => {},
   }),
 }));
-vi.mock('./tabs/DataTab', () => ({ default: () => <p>Data tab</p> }));
+
+// The nav's markers read the teams and the plugin sign-ins.
+let teams: Record<string, Team> = {};
+let connections: Partial<ConnectionView>[] = [];
+vi.mock('@/stores/useTeamStore', () => ({ useTeams: () => teams }));
+vi.mock('@/lib/plugins-admin', () => ({ useConnections: () => ({ data: connections }) }));
+
+/** Data, with a page inside it that the test opens and leaves. */
+function DataWithPage() {
+  const [open, setOpen] = useState(false);
+  useSettingsSubPage(open ? { key: 'page', title: 'Inner page', blurb: 'What the page is', back: 'Data', onBack: () => setOpen(false) } : null);
+  return <button type="button" onClick={() => setOpen(true)}>Open the page</button>;
+}
+vi.mock('./tabs/DataTab', () => ({ default: () => <DataWithPage /> }));
 
 import Settings from './Settings';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  teams = {};
+  connections = [];
+});
+
+const team = (role: 'owner' | 'member', pending: number): Team => ({
+  shared: true, brain: 'b', relay: null, mode: 'member', state: { kind: 'live' } as never, read_only: null,
+  member: { role } as never, members: [],
+  invites: Array.from({ length: pending + 1 }, (_, i) => ({ invite_id: `i${i}`, role: 'member', expires_at: '', pending: i < pending ? { member: 'm', fingerprint: 'f', handle: 'h', received_at: '' } : null })) as never,
+});
 
 describe('Settings', () => {
   it('closes on Escape, even when the focus was on the page behind it', async () => {
@@ -34,6 +62,20 @@ describe('Settings', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('is a solid window, not glass', () => {
+    render(<Settings isOpen onClose={() => {}} />);
+    expect(screen.getByRole('dialog', { name: 'Settings' }).className).toContain('bg-card!');
+  });
+
+  it('heads the open section with its title and one-line blurb, and marks its row in the nav', () => {
+    render(<Settings isOpen onClose={() => {}} />);
+    expect(screen.getByRole('heading', { name: 'Data' })).toBeTruthy();
+    expect(screen.getByText('Where this cockpit keeps its files.')).toBeTruthy();
+    const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+    expect(within(nav).getByRole('button', { name: 'Data' }).getAttribute('aria-current')).toBe('page');
+    expect(within(nav).getAllByRole('button').map((row) => row.textContent)).toEqual(['Account', 'Agents', 'Models', 'Spaces', 'EML Plugins', 'Preferences', 'Data', 'Advanced', 'About']);
+  });
+
   it('on a phone opens on the list of sections and goes into one and back, like a navigation stack', () => {
     render(<Settings isOpen onClose={() => {}} />);
     const sheet = screen.getByRole('dialog', { name: 'Settings' });
@@ -47,5 +89,31 @@ describe('Settings', () => {
   it('opened for a named tab shows that tab on a phone', () => {
     render(<Settings isOpen onClose={() => {}} initialTab="about" />);
     expect(screen.getByRole('dialog', { name: /Settings/ }).getAttribute('data-phone-view')).toBe('section');
+  });
+
+  it('shows a page inside a section under its own title, with a way back to the section', () => {
+    render(<Settings isOpen onClose={() => {}} initialTab="data" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open the page' }));
+    expect(screen.getByRole('heading', { name: 'Inner page' })).toBeTruthy();
+    expect(screen.getByText('What the page is')).toBeTruthy();
+    // On a phone the top row leads back to the section; on a desktop a "‹ Data" above the title.
+    expect(screen.getByRole('button', { name: 'Back to Data' })).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Data' }).find((button) => button.closest('header'))!);
+    expect(screen.getByRole('heading', { name: 'Data' })).toBeTruthy();
+  });
+
+  it('marks Spaces with the joins waiting for the user, and EML Plugins when a sign-in needs renewing', () => {
+    teams = { a: team('owner', 2), b: team('member', 1) };
+    connections = [{ id: 'c', plugin: 'gmail', label: 'Work', signInNeeded: true }];
+    render(<Settings isOpen onClose={() => {}} />);
+    expect(screen.getByRole('img', { name: '2 joins wait for you' }).textContent).toBe('2');
+    expect(screen.getByRole('img', { name: 'A plugin sign-in needs renewing' }).textContent).toBe('!');
+  });
+
+  it('shows no marker when nothing needs the user', () => {
+    teams = { a: team('owner', 0) };
+    connections = [{ id: 'c', plugin: 'gmail', label: 'Work', signInNeeded: false }];
+    render(<Settings isOpen onClose={() => {}} />);
+    expect(screen.queryByRole('img')).toBeNull();
   });
 });
