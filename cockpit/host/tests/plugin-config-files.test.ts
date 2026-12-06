@@ -1,5 +1,5 @@
 import { describe, it, expect, afterAll } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -57,8 +57,12 @@ describe('a plugin server that needs its caller, in Claude Code\'s mcp.json', ()
       record: { agentId: 'vega', mcpServers: [], skills: [], tempDir: join(home, 'agents', 'vega', 'tmp'), harnesses: {} },
       problem: () => null, setProblem: (why: string) => { problems.push(why) },
     }
+    // Its temp folder, there already and open to others, becomes owner-only.
+    mkdirSync(runtime.tempDir, { recursive: true })
+    chmodSync(runtime.tempDir, 0o755)
     writeRuntimeFiles(runtime, 'space-3', join(home, 'turn-hook.json'), host, { mcpServers: { whatsapp }, outsideOn: [] })
     expect(problems).toEqual([])
+    if (process.platform !== 'win32') expect(statSync(runtime.tempDir).mode & 0o777).toBe(0o700)
     expect(readMcp(join(configDir, 'spaces', 'space-3', 'mcp.json')).whatsapp).toEqual(whatsappEntry)
   })
 

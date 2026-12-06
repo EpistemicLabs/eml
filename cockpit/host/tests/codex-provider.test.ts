@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { sessionMessaging, type AgentProvider, type SessionSpace } from '../src/domain/agent-provider.js'
@@ -437,6 +437,9 @@ describe('Codex provider', () => {
       if (process.platform !== 'win32') expect(statSync(nova.tempDir).mode & 0o777).toBe(0o700)
       // A space whose agent runs on its login ('home'): the login's Codex home, the agent's temp folder in the cockpit's home.
       const motti = join(home, 'agents', 'motti', 'tmp')
+      // There already and open to others: it becomes owner-only.
+      mkdirSync(motti, { recursive: true })
+      chmodSync(motti, 0o755)
       const onLogin = launch({ ...space, tempDir: motti })
       expect(onLogin.env.CODEX_HOME).toBe(codexHome)
       expect(onLogin.env.TMPDIR).toBe(motti)

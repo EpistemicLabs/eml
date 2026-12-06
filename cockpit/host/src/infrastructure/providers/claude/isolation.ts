@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { CLAUDE_TURN_HOOK_CONFIG, COCKPIT_SKILLS_DIR, CONFIG_DIR, LEGACY_EML_HOOK_CONFIG, MCP_SKILLS_DIR, spaceConfigDir, spaceEmlDir } from '../../../paths.js'
+import { makeTempDir } from '../../agent-folders.js'
 import { currentVersion } from './runtime.js'
 import { readClaudeJson, writeClaudeJson } from './chrome-default.js'
 import { claudeThemeMigrated, markClaudeThemeMigrated } from './login.js'
@@ -376,7 +377,7 @@ export function writeRuntimeFiles(
     fs.copyFileSync(turnHookConfig, hookConfig)
     fs.chmodSync(hookConfig, 0o600)
     writeSpaceFiles(spaceId, hookConfig, host, servers, configDir)
-    fs.mkdirSync(runtime.tempDir, { recursive: true, mode: 0o700 })
+    makeTempDir(runtime.tempDir)
   } catch (err) {
     runtime.setProblem((err as Error).message)
   }

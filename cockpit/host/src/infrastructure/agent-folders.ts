@@ -12,10 +12,16 @@ import { AGENTS_DIR } from '../paths.js'
 export const agentDir = (agentId: string) => path.join(AGENTS_DIR, agentId)
 
 /**
- * The temp folder of an agent without a runtime of its own ('home', agent-runtime.ts): beside where its record will
- * be, so the migration to one keeps it. An own runtime's is the one its record names.
+ * The temp folder of an agent without a runtime of its own ('home', agent-runtime.ts): the one a record of its own
+ * names (domain/agent-runtime.ts newAgentRecord), inside the agent's folder. An own runtime's is the one its record names.
  */
 export const agentTempDir = (agentId: string) => path.join(agentDir(agentId), 'tmp')
+
+/** Make a temp folder, owner-only; one that is there already becomes owner-only too. */
+export function makeTempDir(dir: string): void {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  fs.chmodSync(dir, 0o700)
+}
 
 /** Make the agent's own folder, owner-only, when it is not there. */
 export function makeAgentDir(agentId: string): void {
