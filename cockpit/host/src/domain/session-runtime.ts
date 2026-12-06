@@ -302,8 +302,9 @@ export interface SessionRuntimeStart {
   /** The session's address for cross-session messaging. */
   address: string
   /**
-   * The folder of the files attached to its messages (chat-files.ts) when it could be made, and it exists then: the
-   * agent reads them without asking. Null: the agent starts without it and reads attached files only with permission.
+   * The folder of the files attached to its messages (chat-files.ts), when it could be made; it exists then. A runtime
+   * may give the agent read access to it (Claude Code's does, as an additional directory). Null, or a runtime that does
+   * not pass it on: the agent reads attached files only with permission.
    */
   attachmentsDir: string | null
   /**
