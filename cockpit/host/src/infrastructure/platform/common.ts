@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -18,6 +18,16 @@ export const runFile = (cmd: string, args: string[]) => new Promise<void>((resol
 
 export const detached = (cmd: string, args: string[]) => {
   try { spawn(cmd, args, { stdio: 'ignore', detached: true }).unref() } catch { /* headless */ }
+}
+
+/**
+ * The session temp root of the cockpit home `home` below `base`: eml-cockpit/<home key>/s. The key is the first 8 hex
+ * characters of the sha256 of the home's full path, so two homes (a dev cockpit beside the real one) never share a
+ * folder. Short on purpose, like the session folders in it (domain/session-temp.ts folderName).
+ */
+export function sessionTempRootIn(base: string, home: string): string {
+  const key = createHash('sha256').update(path.resolve(home)).digest('hex').slice(0, 8)
+  return path.join(base, 'eml-cockpit', key, 's')
 }
 
 export const posixBase: Pick<Platform, 'exe' | 'sessionEnvKeys' | 'switchDirLink' | 'linksFiles' | 'minimalEnv' | 'tarBin' | 'npm' | 'toolDirs' | 'listeningPorts' | 'userShell'> = {

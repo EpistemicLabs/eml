@@ -98,6 +98,8 @@ import { WorkerStarter } from './worker-start.js'
 import { refreshServiceUnit, runServiceCommand } from './service.js'
 import { SERVICE_ENV } from './domain/autostart.js'
 import { idleMs, readLimits, sessionLimits } from './session-limits.js'
+import { readAgentTempSettings, writeAgentTempSettings } from './infrastructure/agent-temp-settings.js'
+import { createSessionTemp } from './application/session-temp.js'
 import { runRemoteCommand } from './remote.js'
 import { runAgentCommand } from './agent-command.js'
 import { isManaged, scheduleUpdateChecks } from './app-update.js'
@@ -389,6 +391,18 @@ async function main() {
     const space = spaces.resolve(spaceId)
     return space.runtime ? null : space.login.id
   }
+  // A new session keeps its temp files in a folder of its own while the switch is on, for its whole life
+  // (domain/session-temp.ts); the switch is read at its first spawn.
+  ledger.ownTemp = () => readAgentTempSettings().enabled
+  const sessionTempRoot = platform.sessionTempRoot(COCKPIT_HOME)
+  const sessionTemp = createSessionTemp({
+    entry: (sessionId) => ledger.get(sessionId),
+    enabled: () => readAgentTempSettings().enabled,
+    root: sessionTempRoot,
+    makeFolder: (dir, mode) => { fs.mkdirSync(dir, { recursive: true, mode }) },
+    log,
+  })
+  log(`temp: new sessions keep their temp files in ${sessionTempRoot}${readAgentTempSettings().enabled ? '' : ' (switched off)'}`)
   // Codex reads one config for every space: each space's plugin servers are written there, off,
   // and its sessions switch on their own (codex/plugin-servers.ts).
   // Qwen Code likewise, in its settings.json (qwen/plugin-servers.ts).
@@ -751,7 +765,7 @@ async function main() {
   // A conversation runs in one process, in the terminal or the chat view (session-handoff.ts).
   const handoff = (): SessionHandoff => sessionHandoff
   const bridge = new PtyBridge({
-    ledger, providers, spaces, sessionEnv, handoff, chatHolds: (sessionId) => chat.isRunning(sessionId),
+    ledger, providers, spaces, sessionEnv, sessionTemp, handoff, chatHolds: (sessionId) => chat.isRunning(sessionId),
     memory, sessionLimits: () => sessionLimits(readLimits()),
     onProcessEnd: (sessionId) => sessionGone(sessionId),
     // An agent session opens in a terminal only while the user has the fallback on.
@@ -809,7 +823,7 @@ async function main() {
   const threadReader = new ReadThread({ taskOf: (sessionId) => ledger.get(sessionId)?.taskId ?? null, read: (taskId) => threadClient.read(taskId), confirm: (taskId, ids) => threadClient.confirm(taskId, ids), reportsTurns: (sessionId) => ledger.get(sessionId)?.runtime === 'sdk', log })
   const chat = new ChatBridge({
     cockpitMessages,
-    ledger, providers, spaces, sessionEnv,
+    ledger, providers, spaces, sessionEnv, sessionTemp,
     events: new InMemoryEventStore(),
     onTurn: (sessionId, state, settleMs) => turns.apply({ sessionId, state, settleMs }),
     onHelpers: (sessionId, helpers, workflows) => turns.waitOn(sessionId, helpers, workflows),
@@ -1559,7 +1573,8 @@ async function main() {
   })
 
   const hostDeps: HostDeps =
-    { accountGate, spaces, bridge, chat, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
+    { accountGate, spaces, bridge, chat, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable,
+      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
       taskLease: taskLease.spawn, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),

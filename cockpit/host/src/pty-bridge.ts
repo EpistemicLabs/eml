@@ -21,6 +21,7 @@ import { greetingFor } from './session-greeting.js'
 import type { ProjectEntry } from './project-registry.js'
 import type { SpawnRequest } from './spawn-queue.js'
 import type { SessionHandoff } from './application/session-handoff.js'
+import type { SessionTemp } from './application/session-temp.js'
 import { launchesUnattended } from './domain/spawn-request.js'
 import { TERMINAL_FALLBACK_OFF, TERMINAL_FALLBACK_OFF_MESSAGE } from './terminal-fallback.js'
 
@@ -326,6 +327,8 @@ export interface SpawnContext {
   spaces: BrainSpaces
   /** Cockpit env for every session (COCKPIT_URL, spawn token, spawn CLI) — see index.ts. */
   sessionEnv: Record<string, string>
+  /** A session's own temp folder, as its process starts (application/session-temp.ts); absent: the system temp. */
+  sessionTemp?: SessionTemp
   /** One writer per conversation: a session enters the terminal through this, once the chat side has let go. */
   handoff?: () => SessionHandoff
   /** Whether the chat view runs this session right now. */
@@ -531,6 +534,8 @@ export class PtyBridge {
     // The brain scope the session works in — the UserPromptSubmit hook shows
     // note edits of this scope only (decision cockpit-notes-pane).
     const brainId = brainIdFromProjectId(projectId)
+    // Its own temp folder wins over the system's and over a runtime's (application/session-temp.ts).
+    const tempEnv = this.ctx.sessionTemp?.envFor(sessionId)
     const proc = pty.spawn(launch.bin, launch.args, {
       name: 'xterm-256color',
       cols,
@@ -546,7 +551,8 @@ export class PtyBridge {
         COLORFGBG: isDarkMode ? '15;0' : '0;15',
         ...launch.env,
         ...this.ctx.sessionEnv,
-        ...(this.ctx.sessionLimits && this.ctx.memory?.unavailable === null ? heapCapEnv(this.ctx.sessionLimits(), { ...baseAgentEnv(), ...launch.env, ...this.ctx.sessionEnv }.NODE_OPTIONS) : {}),
+        ...tempEnv,
+        ...(this.ctx.sessionLimits && this.ctx.memory?.unavailable === null ? heapCapEnv(this.ctx.sessionLimits(), { ...baseAgentEnv(), ...launch.env, ...this.ctx.sessionEnv, ...tempEnv }.NODE_OPTIONS) : {}),
         COCKPIT_SESSION_ID: sessionId,
         ...(brainId ? { EML_PROJECT_SCOPE: `project.${brainId}` } : {}),
       },

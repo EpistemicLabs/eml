@@ -144,6 +144,8 @@ export const AGENTS_FILE = path.join(COCKPIT_HOME, 'agents.json')
 export const CHAT_MODELS_FILE = path.join(COCKPIT_HOME, 'chat-models.json')
 // How much a session may hold: memory ceiling, idle stop, running cap (session-limits.ts).
 export const LIMITS_FILE = path.join(COCKPIT_HOME, 'limits.json')
+// Whether new sessions keep their temp files in a folder of their own (domain/session-temp.ts). chmod 600.
+export const AGENT_TEMP_FILE = path.join(COCKPIT_HOME, 'agent-temp.json')
 // What waits for a place: messages for stopped sessions, and sessions to start (kept-rows.ts). chmod 600.
 export const WAITING_MESSAGES_FILE = path.join(COCKPIT_HOME, 'waiting-messages.json')
 // Which messages in a session's chat the cockpit wrote (cockpit-message-store.ts). chmod 700.

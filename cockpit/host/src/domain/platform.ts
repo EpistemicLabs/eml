@@ -32,6 +32,11 @@ export interface Platform {
 
   /** Variables a session inherits from the host on top of the common ones (pty-bridge.ts). */
   readonly sessionEnvKeys: readonly string[]
+  /**
+   * Where the sessions of the cockpit home `home` keep their own temp folders (domain/session-temp.ts), one folder per
+   * home: Linux under the user's cache folder, macOS and Windows inside the system's temp space, which the OS cleans.
+   */
+  sessionTempRoot(home: string): string
   /** The LANG a session gets when the host has no locale at all; null: none needed. */
   readonly fallbackLang: string | null
   /** The user's own shell as their terminal app starts it (the Shell plugin). */
