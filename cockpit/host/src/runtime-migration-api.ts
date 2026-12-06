@@ -9,7 +9,8 @@ import { MigrationError, type RuntimeMigration } from './application/runtime-mig
  *   POST /api/runtime-migration/undo                         → the new state
  *
  * Errors: { error: { code, message } }: 400 INVALID_CHOICE; 409 NOT_HELD, NOTHING_TO_UNDO, SESSIONS_RUNNING,
- * MIGRATION_REFUSED; 500 MIGRATION_FAILED.
+ * MIGRATION_REFUSED (it can't be done now; nothing changed), MIGRATION_FAILED (it failed and was taken back), BUSY
+ * (another answer or undo runs); 500 MIGRATION_ERROR for anything else. The running cockpit follows every change, a failed one too.
  */
 
 type Json = (res: http.ServerResponse, status: number, payload: unknown) => void
@@ -21,7 +22,7 @@ export interface RuntimeMigrationApiDeps {
   afterChange: (what: 'decision' | 'undone') => Promise<void>
 }
 
-const STATUS: Record<string, number> = { INVALID_CHOICE: 400, NOT_HELD: 409, NOTHING_TO_UNDO: 409, SESSIONS_RUNNING: 409, MIGRATION_REFUSED: 409 }
+const STATUS: Record<string, number> = { INVALID_CHOICE: 400, NOT_HELD: 409, NOTHING_TO_UNDO: 409, SESSIONS_RUNNING: 409, MIGRATION_REFUSED: 409, MIGRATION_FAILED: 409, BUSY: 409 }
 
 export async function handleRuntimeMigrationApi(
   req: http.IncomingMessage,
@@ -34,7 +35,7 @@ export async function handleRuntimeMigrationApi(
 ): Promise<boolean> {
   const fail = (err: unknown) => {
     if (err instanceof MigrationError) json(res, STATUS[err.code] ?? 409, { error: { code: err.code, message: err.message } })
-    else json(res, 500, { error: { code: 'MIGRATION_FAILED', message: (err as Error).message } })
+    else json(res, 500, { error: { code: 'MIGRATION_ERROR', message: (err as Error).message } })
   }
   if (pathname === '/api/runtime-migration' && method === 'GET') {
     json(res, 200, deps.migration.status())
@@ -43,21 +44,22 @@ export async function handleRuntimeMigrationApi(
   if (pathname === '/api/runtime-migration/decision' && method === 'POST') {
     try {
       const body = await readJson(req)
-      const next = await deps.migration.decide(body.space, body.choice)
-      await deps.afterChange('decision')
-      json(res, 200, next)
+      json(res, 200, await deps.migration.decide(body.space, body.choice))
     } catch (err) {
       fail(err)
+    } finally {
+      // Also after a failure: a run taken back may have changed the config and the records meanwhile.
+      await deps.afterChange('decision')
     }
     return true
   }
   if (pathname === '/api/runtime-migration/undo' && method === 'POST') {
     try {
-      const next = await deps.migration.undo()
-      await deps.afterChange('undone')
-      json(res, 200, next)
+      json(res, 200, await deps.migration.undo())
     } catch (err) {
       fail(err)
+    } finally {
+      await deps.afterChange('undone')
     }
     return true
   }

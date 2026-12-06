@@ -38,7 +38,7 @@ import type { SessionTranscripts, SpaceSession } from './agents.js'
  * folder that still holds a chat is never moved aside; chats started since are kept and listed.
  */
 
-export type MigrationErrorCode = 'NOTHING_TO_UNDO' | 'SESSIONS_RUNNING' | 'NOT_HELD' | 'INVALID_CHOICE' | 'MIGRATION_REFUSED' | 'MIGRATION_FAILED'
+export type MigrationErrorCode = 'NOTHING_TO_UNDO' | 'SESSIONS_RUNNING' | 'NOT_HELD' | 'INVALID_CHOICE' | 'MIGRATION_REFUSED' | 'MIGRATION_FAILED' | 'BUSY'
 
 export class MigrationError extends Error {
   constructor(readonly code: MigrationErrorCode, message: string) {
@@ -198,6 +198,13 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
   const at = () => deps.now().toISOString()
   /** The last word of a run that wrote nothing (a refusal, a wait). */
   let unwritten: MigrationReport | null = null
+  /** One change at a time: an answer, an undo, an apply. */
+  let busy = false
+  const alone = async <T>(change: () => Promise<T>): Promise<T> => {
+    if (busy) throw new MigrationError('BUSY', 'The migration is busy with another change; try again in a moment.')
+    busy = true
+    try { return await change() } finally { busy = false }
+  }
 
   const memoryOf = (run: MigrationRun) => {
     const line = [...run.journal].reverse().find((l): l is Extract<JournalLine, { memory: unknown }> => 'memory' in l)
@@ -468,10 +475,10 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       return migrationReport({ state: named, plan, problems: refused, ...(memory ? { memory: { notes: memory.notes.length, unmatched: memory.unmatched } } : {}) })
     },
 
-    atStart: () => start(false),
-    apply: () => start(true),
+    atStart: () => alone(() => start(false)),
+    apply: () => alone(() => start(true)),
 
-    async decide(space, choice) {
+    decide: (space, choice) => alone(async () => {
       if (choice !== 'split' && choice !== 'merge') throw new MigrationError('INVALID_CHOICE', 'choice is split or merge.')
       const now = current()
       if (!now || typeof space !== 'string' || !now.file.plan.held.some((h) => h.space === space)) {
@@ -494,16 +501,16 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       if (runState(run) === 'failed') throw new MigrationError('MIGRATION_FAILED', reportOf(run).problems.join(' ') || 'The answer could not be applied; nothing changed.')
       await importMemory(run).catch((err: Error) => deps.log(`runtime migration: memory notes — ${err.message}`))
       return report()
-    },
+    }),
 
-    async undo() {
+    undo: () => alone(async () => {
       if (!current() && runState(runs.latest()) !== 'undoing') throw new MigrationError('NOTHING_TO_UNDO', 'There is no applied migration to undo.')
       if (deps.running()) throw new MigrationError('SESSIONS_RUNNING', 'Sessions are running. Stop them first: the undo renames their folders.')
       const kept = await undoChain()
       if (kept.length > 0) deps.log(`runtime migration undone; chats started since are kept: ${kept.join(', ')}`)
       unwritten = null
       return { ...report(), problems: kept.length > 0 ? [`Chats started since the migration are kept: ${kept.join(', ')}.`] : [] }
-    },
+    }),
 
     held: () => current()?.file.plan.held ?? [],
     migrated: () => chain().filter((run) => runState(run) !== 'undoing').flatMap((run) => run.file.plan.agents),

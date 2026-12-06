@@ -415,6 +415,16 @@ describe('a space held for an answer', () => {
     await expect(w.service().decide('w', 'merge')).rejects.toMatchObject({ code: 'SESSIONS_RUNNING' })
   })
 
+  it('takes one change at a time: an undo while an answer runs is busy', async () => {
+    const w = heldHome()
+    const service = w.service()
+    await service.atStart()
+    const answering = service.decide('w', 'merge')
+    await expect(service.undo()).rejects.toMatchObject({ code: 'BUSY' })
+    await answering
+    expect((await service.undo()).state).toBe('undone')
+  })
+
   it('refuses an answer for a space that does not wait, and a choice that is none', async () => {
     const w = heldHome()
     await w.service().atStart()

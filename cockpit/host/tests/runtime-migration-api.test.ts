@@ -14,6 +14,7 @@ const migration = {
   status: () => ({ ...report('held'), held: [{ space: 'w', spaceName: 'Work', logins: ['home', 'work'] }] }),
   decide: async (space: unknown, choice: unknown) => {
     if (choice !== 'split' && choice !== 'merge') throw new MigrationError('INVALID_CHOICE', 'choice is split or merge.')
+    if (space === 'busy') throw new MigrationError('BUSY', 'The migration is busy with another change; try again in a moment.')
     if (space !== 'w') throw new MigrationError('NOT_HELD', 'This space does not wait for an answer.')
     return report('applied')
   },
@@ -65,6 +66,19 @@ describe('the runtime migration routes', () => {
     expect(await call('POST', '/api/runtime-migration/undo')).toMatchObject({ status: 200, body: { state: 'undone' } })
     expect(changed).toContain('undone')
     expect(await call('POST', '/api/runtime-migration/undo')).toMatchObject({ status: 409, body: { error: { code: 'NOTHING_TO_UNDO' } } })
+  })
+
+  it('the running cockpit follows also an answer or an undo that failed half-way', async () => {
+    changed.length = 0
+    expect(await call('POST', '/api/runtime-migration/decision', { space: 'w', choice: 'both' })).toMatchObject({ status: 400 })
+    expect(changed).toEqual(['decision'])
+    expect((await call('POST', '/api/runtime-migration/undo')).status).toBe(200)
+    expect(await call('POST', '/api/runtime-migration/undo')).toMatchObject({ status: 409 })
+    expect(changed).toEqual(['decision', 'undone', 'undone'])
+  })
+
+  it('answers 409 BUSY while another answer or undo runs', async () => {
+    expect(await call('POST', '/api/runtime-migration/decision', { space: 'busy', choice: 'merge' })).toEqual({ status: 409, body: { error: { code: 'BUSY', message: 'The migration is busy with another change; try again in a moment.' } } })
   })
 
   it('leaves other paths and methods to the next handler', async () => {
