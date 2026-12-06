@@ -89,9 +89,11 @@ export interface ThreadStore {
    * Stores an answer once, moves the link's last seen message, and makes the wake pending, all or nothing.
    * False when the message was stored before, or the thread was unlinked meanwhile.
    */
-  saveAnswer(link: ThreadLink, message: ThreadMessage, routing: AnswerRouting, receivedAt: string, files?: readonly NewFile[]): Promise<boolean>
-  /** Stores a chat message no task holds, once, with its files; false when it was stored before. */
-  saveUnlinked(accountId: string, message: ThreadMessage, receivedAt: string, files: readonly NewFile[]): Promise<boolean>
+  saveAnswer(link: ThreadLink, message: ThreadMessage, routing: AnswerRouting, receivedAt: string): Promise<boolean>
+  /** Stores a chat message no task holds, once; false when it was stored before. */
+  saveUnlinked(accountId: string, message: ThreadMessage, receivedAt: string): Promise<boolean>
+  /** The files of a stored message (by account, thread and message id), written after it was stored. */
+  attachFiles(accountId: string, thread: ThreadRef, ts: string, files: readonly NewFile[]): Promise<void>
   /** One entry per chat of these accounts with messages no task holds and no person ignored, newest first. */
   unlinkedChats(accountIds: readonly string[]): Promise<UnlinkedChat[]>
   /** A person ignored these messages of the chat, the ones they were shown; of them, those no task holds count. How many. */

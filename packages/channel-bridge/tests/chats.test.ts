@@ -447,4 +447,25 @@ describe('a message that could not be stored', () => {
     handle.stop()
     expect(logged).toEqual([JSON.stringify({ event: 'threads.store_failed', accountId: 'wa-1' })])
   })
+
+  it('is given up after five tries, said once by account and message id, so the next one goes on', async () => {
+    const logged: string[] = []
+    const broken = { ...deps(), threads: Object.assign(Object.create(threads) as SqliteThreadStore, { saveUnlinked: async () => { throw new Error('disk full') } }) }
+    const handle = listenToThreads(broken, { accounts: [wa], collectMs: 120_000, log: (event, fields) => { logged.push(JSON.stringify({ event, ...fields })) } })
+    const message = fromContact('1764480001.A1', 'SECRET')
+    for (let n = 1; n < 5; n++) await expect(wa.listener?.onMessage(message)).rejects.toThrow()
+    await expect(wa.listener?.onMessage(message)).resolves.toBeUndefined()
+    handle.stop()
+    expect(logged.filter((line) => line.includes('store_dropped'))).toEqual([JSON.stringify({ event: 'threads.store_dropped', accountId: 'wa-1', messageId: '1764480001.A1' })])
+    expect(logged.join()).not.toContain('SECRET')
+  })
+
+  it('writes an image only once the message is stored, so a try that fails leaves no file', async () => {
+    const broken = { ...deps(), threads: Object.assign(Object.create(threads) as SqliteThreadStore, { saveUnlinked: async () => { throw new Error('disk full') } }) }
+    const files = [{ kind: 'image' as const, mimeType: 'image/png', data: new Uint8Array([9]) }]
+    await expect(receiveAnswer(broken, wa, fromContact('1764480001.A1', 'x', 'contact', { files }))).rejects.toThrow()
+    expect(await media.list(new Date(Date.now() + 60_000).toISOString())).toEqual([])
+    expect(await receiveAnswer(deps(), wa, fromContact('1764480001.A1', 'x', 'contact', { files }))).toBe('unlinked')
+    expect(await media.list(new Date(Date.now() + 60_000).toISOString())).toHaveLength(1)
+  })
 })

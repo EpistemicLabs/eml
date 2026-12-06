@@ -66,7 +66,7 @@ export class SqliteThreadStore implements ThreadStore {
     })()
   }
 
-  async saveAnswer(link: ThreadLink, message: ThreadMessage, routing: AnswerRouting, receivedAt: string, files: readonly NewFile[] = []): Promise<boolean> {
+  async saveAnswer(link: ThreadLink, message: ThreadMessage, routing: AnswerRouting, receivedAt: string): Promise<boolean> {
     return this.db.transaction(() => {
       // The thread was unlinked since the link was read: nothing of it is kept.
       if (!this.row(link.accountId, link)) return false
@@ -79,12 +79,11 @@ export class SqliteThreadStore implements ThreadStore {
         .run(id, link.accountId, link.channelId, link.threadTs, message.ts, link.taskId, message.sender.kind, routing === 'inbox' ? '' : message.sender.name, routing === 'inbox' ? '' : message.text, routing, receivedAt, routing === 'wake' ? 'pending' : null, link.space, link.sessionId)
       const seen = this.row(link.accountId, link)?.last_seen_ts ?? link.lastSeenTs
       this.db.prepare('UPDATE thread_links SET last_seen_ts = ? WHERE account_id = ? AND channel_id = ? AND thread_ts = ?').run(laterTs(seen, message.ts), link.accountId, link.channelId, link.threadTs)
-      if (saved.changes > 0 && routing !== 'inbox') this.saveFiles(id, files)
       return saved.changes > 0
     })()
   }
 
-  async saveUnlinked(accountId: string, message: ThreadMessage, receivedAt: string, files: readonly NewFile[]): Promise<boolean> {
+  async saveUnlinked(accountId: string, message: ThreadMessage, receivedAt: string): Promise<boolean> {
     return this.db.transaction(() => {
       const id = randomUUID()
       const saved = this.db
@@ -93,9 +92,14 @@ export class SqliteThreadStore implements ThreadStore {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unlinked', ?, NULL, '', '') ON CONFLICT (account_id, channel_id, ts) DO NOTHING`,
         )
         .run(id, accountId, message.thread.channelId, message.thread.threadTs, message.ts, NO_TASK, message.sender.kind, message.sender.name, message.text, receivedAt)
-      if (saved.changes > 0) this.saveFiles(id, files)
       return saved.changes > 0
     })()
+  }
+
+  async attachFiles(accountId: string, thread: ThreadRef, ts: string, files: readonly NewFile[]): Promise<void> {
+    const row = this.db.prepare('SELECT id FROM thread_messages WHERE account_id = ? AND channel_id = ? AND ts = ?').get(accountId, thread.channelId, ts) as { id: string } | undefined
+    if (!row) throw new Error('the message is not stored')
+    this.db.transaction(() => this.saveFiles(row.id, files))()
   }
 
   async unlinkedChats(accountIds: readonly string[]): Promise<UnlinkedChat[]> {

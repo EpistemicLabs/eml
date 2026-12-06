@@ -45,24 +45,28 @@ async function receiveChatMessage(deps: ReceiveAnswerDeps, account: Receiving, m
   if (link && link.endedAt === null) {
     const routing = routeAnswer(message.sender.kind, link)
     if (routing === null) return 'not_linked'
-    const files = await saveFiles(deps, account.accountId, message)
-    const saved = await deps.threads.saveAnswer(link, message, routing, deps.clock.now(), files)
-    if (!saved) await removeFiles(deps, files)
+    const saved = await deps.threads.saveAnswer(link, message, routing, deps.clock.now())
+    if (saved && routing !== 'inbox') await attachFiles(deps, account.accountId, message)
     return saved ? routing : 'duplicate'
   }
   if (message.sender.kind !== 'contact') return 'not_linked'
-  const files = await saveFiles(deps, account.accountId, message)
-  const saved = await deps.threads.saveUnlinked(account.accountId, message, deps.clock.now(), files)
-  if (!saved) await removeFiles(deps, files)
+  const saved = await deps.threads.saveUnlinked(account.accountId, message, deps.clock.now())
+  if (saved) await attachFiles(deps, account.accountId, message)
   return saved ? 'unlinked' : 'duplicate'
 }
 
-async function saveFiles(deps: ReceiveAnswerDeps, accountId: string, message: ThreadMessage): Promise<NewFile[]> {
+/**
+ * The message's files, written once it is stored: a try that fails writes none, and a message brought again finds it
+ * stored and writes none either. Files that could not all be kept are removed again.
+ */
+async function attachFiles(deps: ReceiveAnswerDeps, accountId: string, message: ThreadMessage): Promise<void> {
+  if (!message.files?.length) return
   const saved: NewFile[] = []
-  for (const file of message.files ?? []) saved.push(await deps.media.save(accountId, file))
-  return saved
-}
-
-async function removeFiles(deps: ReceiveAnswerDeps, files: readonly NewFile[]): Promise<void> {
-  for (const file of files) await deps.media.remove(file.path)
+  try {
+    for (const file of message.files) saved.push(await deps.media.save(accountId, file))
+    await deps.threads.attachFiles(accountId, message.thread, message.ts, saved)
+  } catch (err) {
+    for (const file of saved) await deps.media.remove(file.path)
+    throw err
+  }
 }

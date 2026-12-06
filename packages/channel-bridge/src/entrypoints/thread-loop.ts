@@ -11,6 +11,9 @@ import type { Log } from './bridge-api'
 
 export type ThreadLoopDeps = DispatchAnswersDeps & ReceiveAnswerDeps & { chats: ChatStore }
 
+/** How often the bridge tries to store one message before it gives it up. */
+const STORE_TRIES = 5
+
 /** How long the outcome of a chat send is kept, so a retry of it sends nothing twice. */
 const SEND_KEYS_KEPT_MS = 24 * 60 * 60_000
 
@@ -25,8 +28,10 @@ export interface ThreadLoopOptions {
 
 /** Listens on every account: what was missed is fetched when a connection opens, and pushed messages come after it. */
 export function listenToThreads(deps: ThreadLoopDeps, options: ThreadLoopOptions): { stop(): void } {
-  const handles = options.accounts.map((account) =>
-    account.listen({
+  const handles = options.accounts.map((account) => {
+    /** Failed tries per message, by its id. */
+    const failures = new Map<string, number>()
+    return account.listen({
       onConnected: async () => {
         const summary = await catchUpThreads(deps, account)
         options.log('threads.connected', { accountId: account.accountId, ...summary })
@@ -34,18 +39,28 @@ export function listenToThreads(deps: ThreadLoopDeps, options: ThreadLoopOptions
       },
       wants: async (thread) => (await linkFor(deps, account, thread)) !== null,
       onMessage: async (message) => {
+        const key = message.ts
         let result: Awaited<ReturnType<typeof receiveAnswer>>
         try {
           result = await receiveAnswer(deps, account, message)
+          failures.delete(key)
         } catch (err) {
+          const tries = (failures.get(key) ?? 0) + 1
+          // Given up after a few tries, so the messages after it go on; the log names the account and the message's id.
+          if (tries >= STORE_TRIES) {
+            failures.delete(key)
+            options.log('threads.store_dropped', { accountId: account.accountId, messageId: message.ts })
+            return
+          }
+          failures.set(key, tries)
           // Refused, so the channel keeps it and tries again; the log names the account only.
           options.log('threads.store_failed', { accountId: account.accountId })
           throw err
         }
         if (result !== 'not_linked') options.log('threads.answer', { accountId: account.accountId, outcome: result })
       },
-    }),
-  )
+    })
+  })
   return { stop: () => { for (const handle of handles) handle.stop() } }
 }
 

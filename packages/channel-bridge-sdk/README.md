@@ -33,6 +33,8 @@ A chat channel (Slack, `plugins/slack/channel`) implements `ThreadAccount` and a
 - `readThread` brings the answers after a message id, oldest first. `gone` is for a thread that can never be read again.
 - A sender that cannot be told apart now is an error, never `unknown`: `unknown` is for someone who does not exist there.
 - A channel that delivers what was missed by itself once a connection opens answers `readThread` with no messages.
+- A message `onMessage` refuses may be handed over again; the bridge gives one up after five failed tries
+  (`threads.store_dropped`), so it then resolves and the next one goes on.
 
 Each `ThreadAccount` names its `channel` (`slack`, `whatsapp`).
 
