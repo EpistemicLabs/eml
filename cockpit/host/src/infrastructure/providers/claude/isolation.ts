@@ -279,14 +279,19 @@ export function copyAgentSkills(skills: string[], fromDir: string, configDir: st
 
 /**
  * Hold an agent's skills to its list plus the cockpit's managed ones: whatever
- * else is there goes, a link included, the managed ones are refreshed. Returns
- * the listed skills that are not there. An agent with 'all' keeps every skill in
- * its folder; only the managed ones are refreshed.
+ * else is there goes, the managed ones are refreshed. Returns the listed skills
+ * that are not there. With 'all' it keeps every skill the agent's folder has (a
+ * migrated agent's folder brings the home's skills along) and refreshes the
+ * managed ones. Either way a link goes: skills are real files, so no agent can
+ * change another's through one.
  */
 export function syncAgentSkills(allowed: 'all' | string[], configDir: string): string[] {
   const skillsDir = path.join(configDir, 'skills')
   fs.mkdirSync(skillsDir, { recursive: true })
   if (allowed === 'all') {
+    for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) fs.rmSync(path.join(skillsDir, entry.name), { recursive: true, force: true })
+    }
     installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], configDir)
     return []
   }

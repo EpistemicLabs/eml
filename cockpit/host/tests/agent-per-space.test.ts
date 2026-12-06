@@ -190,17 +190,24 @@ describe('a space with its own agent', () => {
     rmSync(skills, { recursive: true, force: true })
   })
 
-  it('a v2 record with every skill keeps what its folder has, and needs no MCP file of its own', () => {
+  it('a v2 record with skills "all" keeps the skills its folder has but no link, and needs no MCP file of its own', () => {
     rmSync(agentRoot, { recursive: true, force: true })
     mkdirSync(join(configDir, 'skills', 'stray'), { recursive: true })
     writeFileSync(join(configDir, 'skills', 'stray', 'SKILL.md'), 'stray')
+    const outside = mkdtempSync(join(tmpdir(), 'cockpit-skill-'))
+    writeFileSync(join(outside, 'SKILL.md'), 'linked')
+    symlinkSync(outside, join(configDir, 'skills', 'linked'))
     writeFileSync(join(agentRoot, 'agent.json'), JSON.stringify({ version: 2, agentId: AGENT, login: 'home', skills: 'all', chrome: false, tempDir: join(agentRoot, 'tmp'), harnesses: { claude: { configDir } } }))
     const space = open(AGENT)
     expect(space.runtime.problem('claude')).toBeNull()
     const left = readdirSync(join(configDir, 'skills'))
     expect(left).toContain('stray')
     expect(left).toContain('consolidate')
+    // Real files only: a link would let another agent's skill change this one's.
+    expect(left).not.toContain('linked')
+    for (const name of left) expect(lstatSync(join(configDir, 'skills', name)).isSymbolicLink()).toBe(false)
     expect(Object.keys(JSON.parse(readFileSync(mcpFile, 'utf8')).mcpServers)).toEqual(['eml_brain'])
+    rmSync(outside, { recursive: true, force: true })
     rmSync(agentRoot, { recursive: true, force: true })
   })
 
