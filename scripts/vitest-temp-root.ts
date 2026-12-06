@@ -16,13 +16,22 @@ const FS_RETRY = { maxRetries: 10, retryDelay: 100 }
 
 let runRoot: string | undefined
 
-/** Removes the run roots in `dir` older than a day: only directories, never through a symlink. */
+/**
+ * Removes this user's run roots in `dir` older than a day: only directories, never through a
+ * symlink. It never stops a test run: a root it cannot remove stays, with a warning.
+ */
 export function removeStaleRunRoots(dir: string, now: number): void {
+  const uid = process.getuid?.()
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (!entry.isDirectory() || !entry.name.startsWith(RUN_ROOT_PREFIX)) continue
     const path = join(dir, entry.name)
-    const stat = lstatSync(path, { throwIfNoEntry: false })
-    if (stat?.isDirectory() && now - stat.mtimeMs > STALE_AFTER_MS) rmSync(path, { recursive: true, force: true, ...FS_RETRY })
+    try {
+      const stat = lstatSync(path, { throwIfNoEntry: false })
+      if (!stat?.isDirectory() || (uid !== undefined && stat.uid !== uid)) continue
+      if (now - stat.mtimeMs > STALE_AFTER_MS) rmSync(path, { recursive: true, force: true, ...FS_RETRY })
+    } catch (e) {
+      console.warn(`could not remove the old test run root ${path}: ${(e as NodeJS.ErrnoException).code ?? String(e)}`)
+    }
   }
 }
 

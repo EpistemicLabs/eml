@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest'
-import { existsSync, lutimesSync, mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { describe, it, expect, vi } from 'vitest'
+import { chmodSync, existsSync, lutimesSync, mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { removeStaleRunRoots } from '../../../scripts/vitest-temp-root.js'
@@ -45,5 +45,29 @@ describe('test temp root', () => {
     expect(existsSync(rootNamedFile)).toBe(true)
     expect(existsSync(link)).toBe(true)
     expect(existsSync(join(target, 'keep.txt'))).toBe(true)
+  })
+
+  it.skipIf(process.platform === 'win32')('keeps a run root it cannot remove and goes on with the next one', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sweep-'))
+    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000)
+    const stuckRoot = join(dir, 'eml-test-run-stuck')
+    const locked = join(stuckRoot, 'locked')
+    mkdirSync(locked, { recursive: true })
+    writeFileSync(join(locked, 'file.txt'), '')
+    chmodSync(locked, 0o500)
+    const staleRoot = join(dir, 'eml-test-run-stale')
+    mkdirSync(staleRoot)
+    utimesSync(stuckRoot, twoDaysAgo, twoDaysAgo)
+    utimesSync(staleRoot, twoDaysAgo, twoDaysAgo)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(() => removeStaleRunRoots(dir, Date.now())).not.toThrow()
+      expect(existsSync(staleRoot)).toBe(false)
+      expect(existsSync(join(locked, 'file.txt'))).toBe(true)
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/eml-test-run-stuck.*EACCES/))
+    } finally {
+      warn.mockRestore()
+      chmodSync(locked, 0o700)
+    }
   })
 })
