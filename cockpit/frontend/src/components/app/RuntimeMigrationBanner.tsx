@@ -75,7 +75,7 @@ function Applied({ migration }: { migration: RuntimeMigration }) {
               {needSignIn.map((agent) => (
                 <li key={agent.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ui">
                   <span className="min-w-0">
-                    <KeyRound aria-hidden className={cn('mr-1.5 inline size-3.5 align-[-2px]', HUE.warn.ink)} />
+                    <KeyRound aria-hidden className={cn('mr-1.5 inline size-3.5 align-text-bottom', HUE.warn.ink)} />
                     {agent.name} needs a sign-in to {namesInWords(agent.signInNeeded.map(cliLabel))} in its new folders.
                   </span>
                   <BannerLink onClick={() => signIn(agent.id)}>Sign in {agent.name}</BannerLink>
