@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import type { JournalLine, MigrationEffects, MigrationRun, MigrationRuns, MigrationSnapshot, RunFile } from '../application/runtime-migration.js'
+import type { JournalLine, MigrationEffects, MigrationRun, MigrationRuns, MigrationSnapshot, MigrationSummary, RunFile } from '../application/runtime-migration.js'
 import type { ProviderId } from '../domain/agent-provider.js'
 import { agentRecordFile } from '../domain/agent-runtime.js'
 import type { MemoryProject, MigrationOp, SpaceFolder } from '../domain/runtime-migration.js'
@@ -15,12 +15,15 @@ import { diskTranscripts } from './session-transcripts.js'
  *   <root>/<stamp>/journal.jsonl    one line per op done or undone, and the run's outcome
  *   <root>/<stamp>/snapshot/        the files it changes as they were, under their path relative to the home
  *   <root>/<stamp>/aside/           what the undo moved out of the way (never deleted)
+ *   <root>/state.json               the home's state in one file, replaced in one step (the installer reads it)
  *
  * Folders move by rename only, on one disk: the preflight refuses a rename or move across disks, or into a target
  * that is there, before anything changes. The user's config is copied by an explicit list, and never a sign-in.
  */
 
 const OWNER_ONLY = 0o700
+/** <root>/state.json: the home's state in one file (application/runtime-migration.ts MigrationSummary). */
+export const SUMMARY_FILE = 'state.json'
 
 const readJson = (file: string): unknown => {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null }
@@ -270,6 +273,18 @@ export function diskMigrationRuns(options: DiskRunsOptions): MigrationRuns {
       } finally {
         fs.closeSync(fd)
       }
+    },
+    writeSummary(summary) {
+      fs.mkdirSync(options.root, { recursive: true, mode: OWNER_ONLY })
+      const file = path.join(options.root, SUMMARY_FILE)
+      const tmp = `${file}.${process.pid}.tmp`
+      fs.writeFileSync(tmp, JSON.stringify(summary, null, 2) + '\n', { mode: 0o600 })
+      fs.renameSync(tmp, file)
+    },
+    readSummary() {
+      const raw = readJson(path.join(options.root, SUMMARY_FILE)) as Partial<MigrationSummary> | null
+      if (!raw || typeof raw.state !== 'string' || typeof raw.inProgress !== 'boolean' || typeof raw.userUndone !== 'boolean') return null
+      return { state: raw.state, inProgress: raw.inProgress, userUndone: raw.userUndone }
     },
     snapshot(run): MigrationSnapshot {
       const kept = new Set((readJson(path.join(run.dir, 'snapshot', 'files.json')) as string[] | null) ?? [])

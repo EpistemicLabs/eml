@@ -7,6 +7,7 @@ import {
   type MigrationEffects,
   type MigrationRun,
   type MigrationRuns,
+  type MigrationSummary,
   type RunFile,
 } from '../src/application/runtime-migration.js'
 import type { AgentRecordV1 } from '../src/domain/agent-runtime.js'
@@ -40,6 +41,7 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
   const provisioned: string[] = []
   let crossDevice = false
   let failProvision = false
+  let failForget = false
   let failRenameOf: string | null = null
 
   const under = (dir: string) => [...paths].filter((p) => p === dir || p.startsWith(`${dir}/`))
@@ -78,7 +80,10 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
       if (failProvision) throw new Error('control.db locked')
       if (!runtime.has(agent.id)) { provisioned.push(agent.id); runtime.set(agent.id, true) }
     },
-    forget: async (id) => { runtime.delete(id) },
+    forget: async (id) => {
+      if (failForget) throw new Error('config unwritable')
+      runtime.delete(id)
+    },
     bind: async (space, agent) => { calls.push(`bind ${space} ${agent}`); bound.set(space, agent) },
     ledger: {
       sessions: () => [...ledger.values()],
@@ -90,6 +95,8 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
   const stored: MigrationRun[] = []
   let crashAfter = Infinity
   let lines = 0
+  let crashWhen: ((run: MigrationRun, line: JournalLine) => boolean) | null = null
+  let summary: MigrationSummary | null = null
   const runs: MigrationRuns = {
     list: () => stored.map((run) => ({ ...run, file: JSON.parse(JSON.stringify(run.file)) as RunFile, journal: [...run.journal] })),
     latest: () => {
@@ -109,7 +116,10 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
       stored.find((r) => r.dir === run.dir)!.journal.push(line)
       lines += 1
       if (lines >= crashAfter) { crashAfter = Infinity; throw new Crash('the host died') }
+      if (crashWhen?.(run, line)) { crashWhen = null; throw new Crash('the host died') }
     },
+    writeSummary: (next) => { summary = next },
+    readSummary: () => summary,
     snapshot: (run) => {
       const snap = snapshots.get(run.dir)!
       return {
@@ -178,6 +188,9 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     running: (on: boolean) => { sessionsRunning = on },
     runningIn: (spaceId: string) => { runningIn.add(spaceId) },
     failProvision: () => { failProvision = true },
+    failForget: () => { failForget = true },
+    crashWhen: (when: (run: MigrationRun, line: JournalLine) => boolean) => { crashWhen = when },
+    summary: () => summary,
     bind: (spaceId: string, agentId: string | null) => { bound.set(spaceId, agentId) },
   }
 }
@@ -221,7 +234,8 @@ describe('applying the runtime migration', () => {
 
   it('a restart after any journal line resumes without repeating a rename', async () => {
     // every line up to `applied` (the memory line after it is written again at the next start)
-    const total = await (async () => { const w = mixed(); await w.service().atStart(); return w.stored[0].journal.findIndex((l) => 'applied' in l) + 1 })()
+    const total = await (async () => { const w = mixed(); await w.service().atStart(); return w.stored[0].journal.findIndex((l) => 'mark' in l && l.mark === 'applied') + 1 })()
+    expect(total).toBeGreaterThan(10)
     for (let n = 1; n <= total; n++) {
       const w = mixed()
       w.crashAfter(n)
@@ -237,12 +251,12 @@ describe('applying the runtime migration', () => {
   it('a rename done before the restart cut off its journal line is not done again', async () => {
     const w = mixed()
     // the first op is a rename: it runs, then the host dies before its journal line is written
-    w.crashAfter(1)
+    w.crashAfter(2)
     await expect(w.service().atStart()).rejects.toBeInstanceOf(Crash)
     const run = w.stored[0]
     const op = run.file.plan.ops[0] as { op: string; from: string; to: string }
     expect(op.op).toBe('rename')
-    run.journal.splice(0)
+    run.journal = run.journal.filter((line) => !('step' in line))
     w.calls.splice(0)
     const again = await w.service().atStart()
     expect(again.problems).toEqual([])
@@ -523,5 +537,107 @@ describe('the Claude memory files', () => {
     w.memoryFiles.add(`${H}/agents/ada-work/claude-config/projects/-work-eml/memory/W.md`)
     await w.service().importMemory()
     expect([...w.notes.values()].map((n) => n.title)).toEqual(['Claude memory: -work-eml/W.md'])
+  })
+})
+
+describe('an interrupted or failed run', () => {
+  const heldHome = () => world({
+    logins: [homeLogin, workLogin],
+    agents: [agent('ada')],
+    spaces: [space('m', 'ada', { main: true }), space('w', 'ada', { login: 'work', name: 'Work' })],
+    sessions: [chat('w1', 'w', `${H}/logins/work/claude-config/projects/-z/w1.jsonl`, { loginId: 'work' })],
+  })
+  const isUndoOf = (run: MigrationRun, line: JournalLine, dirIndex: number, stored: MigrationRun[]) => run.dir === stored[dirIndex].dir && 'undo' in line
+
+  it('an undo cut off part-way is unfinished, and the next start finishes it run by run', async () => {
+    const w = heldHome()
+    const before = w.state()
+    await w.service().atStart()
+    await w.service().decide('w', 'merge')
+    expect(w.stored).toHaveLength(2)
+    // the host dies while it takes back the older run
+    w.crashWhen((run, line) => isUndoOf(run, line, 0, w.stored))
+    await expect(w.service().undo()).rejects.toBeInstanceOf(Crash)
+    expect(w.service().rollbackState()).toBe('unfinished')
+    expect(w.summary()).toMatchObject({ inProgress: true })
+    expect((await w.service().atStart()).state).toBe('undone')
+    expect(w.state()).toEqual(before)
+    expect(w.summary()).toEqual({ state: 'undone', inProgress: false, userUndone: true })
+    expect(w.service().rollbackState()).toBe('clean')
+    await expect(w.service().undo()).rejects.toMatchObject({ code: 'NOTHING_TO_UNDO' })
+  })
+
+  it('an undo by the user after a failed answer stays undone at the next start', async () => {
+    const w = heldHome()
+    await w.service().atStart()
+    w.failProvision()
+    await expect(w.service().decide('w', 'split')).rejects.toMatchObject({ code: 'MIGRATION_FAILED' })
+    expect((await w.service().undo()).state).toBe('undone')
+    const next = await w.service().atStart()
+    expect(next.state).toBe('undone')
+    expect(w.stored).toHaveLength(2)
+    expect(w.state().runtime.ada).toBe(false)
+  })
+
+  it('a take-back of a failed answer cut off is finished alone: the migration before it stays in force', async () => {
+    const w = heldHome()
+    await w.service().atStart()
+    w.failProvision()
+    w.crashWhen((run, line) => isUndoOf(run, line, 1, w.stored))
+    await expect(w.service().decide('w', 'split')).rejects.toThrow('the host died')
+    expect(w.service().rollbackState()).toBe('unfinished')
+    const next = await w.service().atStart()
+    expect(next.state).toBe('held')
+    expect(w.state().runtime.ada).toBe(true)
+    expect(w.state().bound.w).toBe('ada')
+    expect(w.paths.has(`${H}/agents/ada/claude-config/.credentials.json`)).toBe(true)
+    expect((await w.service().atStart()).state).toBe('held')
+    expect(w.service().rollbackState()).toBe('applied')
+  })
+
+  it('an answer whose take-back fails too answers MIGRATION_FAILED, and the next start finishes it', async () => {
+    const w = heldHome()
+    await w.service().atStart()
+    w.failProvision()
+    w.failForget()
+    await expect(w.service().decide('w', 'split')).rejects.toMatchObject({ code: 'MIGRATION_FAILED' })
+    expect(w.service().rollbackState()).toBe('unfinished')
+  })
+
+  it('reads a journal from before the marks: an undone run stays undone, an applied one in force', async () => {
+    const w = mixed()
+    await w.service().atStart()
+    await w.service().undo()
+    const run = w.stored[0]
+    run.journal = [...run.journal.filter((line) => !('mark' in line)), { undone: 'x', kept: [] } as unknown as JournalLine]
+    expect((await w.service().atStart()).state).toBe('undone')
+    expect(w.stored).toHaveLength(1)
+  })
+
+  it('keeps a summary of the state for the way back and the installer', async () => {
+    const w = mixed()
+    expect(w.service().rollbackState()).toBe('clean')
+    await w.service().atStart()
+    expect(w.summary()).toEqual({ state: 'applied', inProgress: false, userUndone: false })
+    await w.service().undo({ forRollback: true })
+    expect(w.summary()).toEqual({ state: 'undone', inProgress: false, userUndone: false })
+  })
+
+  it("gives back a chat in a folder a renaming agent got new, and keeps one of a v1 agent's new folders with its record", async () => {
+    const w = mixed()
+    // the home login had no Codex folder: ada gets a new one
+    w.paths.delete(`${H}/codex-config`)
+    await w.service().atStart()
+    w.ledger.set('c1', { ...chat('c1', null), provider: 'codex', loginId: null })
+    w.paths.add(`${H}/agents/ada/codex-config/sessions/c1.jsonl`)
+    w.ledger.set('b1', { ...chat('b1', 's'), provider: 'codex', loginId: null })
+    w.paths.add(`${H}/agents/bo/codex-config/sessions/b1.jsonl`)
+    const report = await w.service().undo()
+    expect(w.paths.has(`${H}/codex-config/sessions/c1.jsonl`)).toBe(true)
+    expect(w.ledger.get('c1')?.loginId).toBe('home')
+    expect(w.paths.has(`${H}/agents/bo/codex-config/sessions/b1.jsonl`)).toBe(true)
+    expect(JSON.parse(w.state().records.bo!)).toMatchObject({ harnesses: { codex: { configDir: `${H}/agents/bo/codex-config` } } })
+    expect(report.problems.join(' ')).toContain('c1')
+    expect(report.problems.join(' ')).toContain('b1')
   })
 })

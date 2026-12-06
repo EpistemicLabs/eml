@@ -279,7 +279,8 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
           add({ op: 'rename', agent: c.id, login: loginId, from: login.configDirs[p], to: dirs[p] })
           add({ op: 'fresh-folder', login: loginId, dir: login.configDirs[p] })
         } else {
-          add({ op: 'mkdir', agent: c.id, provider: p, dir: dirs[p], ...(renames ? {} : { giveBackTo: login.configDirs[p], login: loginId }) })
+          // Where an undo gives its chats back: the login's folder for this CLI (made then, when the login had none).
+          add({ op: 'mkdir', agent: c.id, provider: p, dir: dirs[p], giveBackTo: login.configDirs[p], login: loginId })
           if (!renames && existing.has(login.configDirs[p])) add({ op: 'copy-config', provider: p, from: login.configDirs[p], to: dirs[p] })
         }
       }

@@ -27,15 +27,25 @@ import type { SessionTranscripts, SpaceSession } from './agents.js'
  * the undo).
  *
  * A run lives in backups/agent-runtime/<stamp>/: the snapshot of the files it changes (taken before the first change),
- * plan.json and journal.jsonl. The migration in force is a chain of runs: the first, then one per answer for a held
- * space and one per change found at a later start (an agent bound since), each with its own snapshot, journal and
- * take-back. Before any change a preflight checks every rename and move (same disk, target free); on a refusal nothing
- * changes and the report says why. Each op is journaled once it is done; every op can run again, so a restart resumes
- * after the last line without repeating a rename. An op that fails takes back its own run only (itself included, as
- * it may have run in part), and that run is failed. The undo takes back every run in force, newest first, and puts
- * back what each snapshot holds: folders renamed back, records, config marks, logins and the ledger's logins as they
- * were. Every chat in a folder the undo moves aside is first given back to where its login's folders will be, and a
- * folder that still holds a chat is never moved aside; chats started since are kept and listed.
+ * plan.json and journal.jsonl. The migration in force is the set of runs not fully taken back: the first, then one
+ * per answer for a held space and one per change found at a later start (an agent bound since), each with its own
+ * snapshot, journal and take-back. Before any change a preflight checks every rename and move (same disk, target
+ * free); on a refusal nothing changes and the report says why.
+ *
+ * Each run's journal says where it stands, by marks: applying, applied; failing, failed (an op failed: the run alone
+ * is taken back, the op itself included, as it may have run in part); undoing, undone (an undo takes back every run
+ * in force, newest first, each marked undoing before the first is touched). A run is undone or failed only once it is
+ * fully taken back. Each op is journaled once it is done and every op can run again, so a start finishes exactly what
+ * was in progress: an apply goes on, a failing run is taken back alone, an undo goes on run by run.
+ *
+ * The undo puts back what each snapshot holds: folders renamed back, records, config marks, logins and the ledger's
+ * logins as they were. Every chat in a folder the undo moves aside is first given back to where its login's folders
+ * will be, and a folder that still holds a chat is never moved aside (a v1 agent's new one stays, named in its
+ * record); chats started since are kept and listed. An undo by the user stays undone; one made for going back to an
+ * older version is applied again at the next start of a version with the model.
+ *
+ * After every mark the home's state is written to one summary file (MigrationSummary), which the way back to an older
+ * version and the installer read.
  */
 
 export type MigrationErrorCode = 'NOTHING_TO_UNDO' | 'SESSIONS_RUNNING' | 'NOT_HELD' | 'INVALID_CHOICE' | 'MIGRATION_REFUSED' | 'MIGRATION_FAILED' | 'BUSY'
@@ -58,16 +68,27 @@ export interface RunFile {
   decisions: Record<string, HeldChoice>
 }
 
+/** Where a run stands. */
+export type RunMark = 'applying' | 'applied' | 'failing' | 'failed' | 'undoing' | 'undone'
+
 export type JournalLine =
+  /** why: what failed (failing, failed); op: the op that failed; for: whose undo (undoing, undone). */
+  | { mark: RunMark; at: string; why?: string; op?: number; for?: 'user' | 'rollback' }
   | { step: number; at: string }
-  | { applied: string }
-  | { failed: string; at: string }
   | { undo: number; at: string }
-  /** for: undone for going back to a version without the runtime model; the next start of one with it applies it again. */
-  | { undone: string; kept: string[]; for?: 'rollback' }
+  | { kept: string[]; at: string }
   | { note: { space: string; title: string }; at: string }
   | { memory: { notes: number; unmatched: string[] }; at: string }
-  | { decision: { space: string; choice: HeldChoice }; at: string }
+
+/**
+ * The home's state in one file (backups/agent-runtime/state.json), written after every mark: what the way back to an
+ * older version and the installer read. userUndone: the user undid it, and it stays so.
+ */
+export interface MigrationSummary {
+  state: MigrationStateName
+  inProgress: boolean
+  userUndone: boolean
+}
 
 export interface MigrationRun {
   dir: string
@@ -97,6 +118,9 @@ export interface MigrationRuns {
   write(run: MigrationRun): void
   append(run: MigrationRun, line: JournalLine): void
   snapshot(run: MigrationRun): MigrationSnapshot
+  /** Replaces the summary in one step (a temp file renamed over it). */
+  writeSummary(summary: MigrationSummary): void
+  readSummary(): MigrationSummary | null
 }
 
 /** What the ops do to the home: folders on disk, records, the cockpit config, the ledger, the agents' brains. */
@@ -181,19 +205,24 @@ export interface RuntimeMigration {
 const stepsOf = (run: MigrationRun) => new Set(run.journal.flatMap((l) => ('step' in l ? [l.step] : [])))
 const undoneOf = (run: MigrationRun) => new Set(run.journal.flatMap((l) => ('undo' in l ? [l.undo] : [])))
 
-/** The state the journal says: the last word of each kind wins in the order written. */
-export function runState(run: MigrationRun | null): MigrationStateName | 'applying' | 'undoing' {
-  if (!run) return 'none'
-  let state: MigrationStateName | 'applying' | 'undoing' = 'planned'
-  for (const line of run.journal) {
-    if ('step' in line) state = 'applying'
-    else if ('applied' in line) state = run.file.plan.held.length > 0 ? 'held' : 'applied'
-    else if ('failed' in line) state = 'failed'
-    else if ('undo' in line) state = 'undoing'
-    else if ('undone' in line) state = 'undone'
+/** The outcome lines of a journal written before the marks (the first builds of this migration), as marks. */
+const LEGACY_MARKS: Record<string, RunMark> = { applied: 'applied', failed: 'failed', undone: 'undone' }
+
+/** A run's last mark; pending: written, nothing done yet. */
+export function stageOf(run: MigrationRun): RunMark | 'pending' {
+  let stage: RunMark | 'pending' = 'pending'
+  for (const line of run.journal as Array<Record<string, unknown>>) {
+    if (typeof line.mark === 'string') stage = line.mark as RunMark
+    else {
+      const legacy = Object.keys(LEGACY_MARKS).find((key) => key in line)
+      if (legacy) stage = LEGACY_MARKS[legacy]
+    }
   }
-  return state
+  return stage
 }
+const markLine = (run: MigrationRun) => run.journal.filter((line): line is Extract<JournalLine, { mark: RunMark }> => 'mark' in line).at(-1)
+/** A run something was cut off in. */
+const inProgress = (run: MigrationRun) => ['pending', 'applying', 'failing', 'undoing'].includes(stageOf(run))
 
 const sessionOf = (op: Extract<MigrationOp, { op: 'move-session' }>): SpaceSession =>
   ({ sessionId: op.sessionId, provider: op.provider, providerSessionId: op.providerSessionId, loginId: null })
@@ -215,20 +244,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     const line = [...run.journal].reverse().find((l): l is Extract<JournalLine, { memory: unknown }> => 'memory' in l)
     return line?.memory
   }
-
-  const reportOf = (run: MigrationRun | null): MigrationReport => {
-    if (!run) return migrationReport({ state: 'none', plan: null })
-    const state = runState(run)
-    const failed = [...run.journal].reverse().find((l): l is Extract<JournalLine, { failed: string }> => 'failed' in l)
-    const named: MigrationStateName = state === 'applying' ? 'planned' : state === 'undoing' ? (run.file.plan.held.length ? 'held' : 'applied') : state
-    return migrationReport({
-      state: named,
-      at: run.file.at,
-      plan: run.file.plan,
-      memory: memoryOf(run),
-      problems: named === 'failed' && failed ? [failed.failed] : [],
-    })
-  }
+  const keptOf = (run: MigrationRun) => run.journal.flatMap((line) => ('kept' in line ? line.kept : []))
 
   async function doOp(op: MigrationOp): Promise<void> {
     switch (op.op) {
@@ -252,31 +268,43 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     }
   }
 
-  async function undoOp(op: MigrationOp, run: MigrationRun, snapshot: MigrationSnapshot): Promise<void> {
+  /** Undo one op; returns the chats it kept where they are. */
+  async function undoOp(op: MigrationOp, run: MigrationRun, snapshot: MigrationSnapshot): Promise<string[]> {
     switch (op.op) {
-      // Never aside with a chat in it: one that could not be given back stays where it is.
-      case 'mkdir': if (effects.exists(op.dir) && !holdsChats(op.dir)) effects.moveAside(op.dir, run); return
-      case 'copy-config': return
+      case 'mkdir': {
+        if (!effects.exists(op.dir)) return []
+        if (!holdsChats(op.dir)) { effects.moveAside(op.dir, run); return [] }
+        // A folder a v1 agent got new, with a chat started in it since: it stays, and its record names it, so the
+        // chat can go on. (Any other new folder's chats went back to their login's folders before.)
+        const raw = op.giveBackTo ? null : snapshot.record(op.agent)
+        if (!raw) return []
+        const record = JSON.parse(raw) as { harnesses?: Record<string, { configDir: string }> }
+        effects.restoreRecord(op.agent, JSON.stringify({ ...record, harnesses: { ...record.harnesses, [op.provider]: { configDir: op.dir } } }, null, 2) + '\n')
+        const kept = effects.ledger.sessions().filter((s) => effects.transcripts.find(spaceSessionOf(s), op.dir).length > 0)
+        for (const session of kept) effects.ledger.setLogin(session.sessionId, null)
+        return kept.map((s) => s.sessionId)
+      }
+      case 'copy-config': return []
       case 'move-session':
         for (const file of effects.transcripts.find(sessionOf(op), op.to)) {
           effects.transcripts.move(file, op.to, op.from)
           effects.removeEmpty(path.dirname(file), op.to)
         }
-        return
+        return []
       case 'rename':
         if (effects.exists(op.to) && !effects.exists(op.from)) effects.rename(op.to, op.from)
-        return
-      case 'fresh-folder': if (effects.exists(op.dir) && !holdsChats(op.dir)) effects.moveAside(op.dir, run); return
-      case 'record': effects.restoreRecord(op.record.agentId, snapshot.record(op.record.agentId)); return
-      case 'login': await effects.removeLogin(op.id, run); return
-      case 'provision': await effects.forget(op.agent); return
+        return []
+      case 'fresh-folder': if (effects.exists(op.dir) && !holdsChats(op.dir)) effects.moveAside(op.dir, run); return []
+      case 'record': effects.restoreRecord(op.record.agentId, snapshot.record(op.record.agentId)); return []
+      case 'login': await effects.removeLogin(op.id, run); return []
+      case 'provision': await effects.forget(op.agent); return []
       case 'bind': {
         const before = snapshot.spaceAgent(op.space)
         if (before) await effects.bind(op.space, before)
-        return
+        return []
       }
-      case 'runtime': await effects.setRuntime(op.agent, snapshot.runtime(op.agent)); return
-      case 'ledger': effects.ledger.setLogin(op.sessionId, snapshot.sessionLogin(op.sessionId) ?? null); return
+      case 'runtime': await effects.setRuntime(op.agent, snapshot.runtime(op.agent)); return []
+      case 'ledger': effects.ledger.setLogin(op.sessionId, snapshot.sessionLogin(op.sessionId) ?? null); return []
     }
   }
 
@@ -320,47 +348,112 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     return [...kept]
   }
 
-  /** Undo the run's done steps (and `failing`, an op that ran in part), last first, journaling each; the chats in its folders are given back first. */
+  /** The ops of a run done and not taken back yet, last first (and `failing`, an op that ran in part). */
+  const doneOps = (run: MigrationRun, failing?: number) => {
+    const undone = undoneOf(run)
+    return [...new Set([...stepsOf(run), ...(failing === undefined ? [] : [failing])])].filter((i) => !undone.has(i)).sort((a, b) => b - a)
+  }
+
+  /** Undo a run's done ops, last first, journaling each; the chats in its folders are given back first. */
   async function takeBack(run: MigrationRun, failing?: number): Promise<string[]> {
     const snapshot = runs.snapshot(run)
-    const undone = undoneOf(run)
-    const indexes = [...new Set([...stepsOf(run), ...(failing === undefined ? [] : [failing])])].filter((i) => !undone.has(i)).sort((a, b) => b - a)
+    const indexes = doneOps(run, failing)
     const kept = rehome(indexes.map((i) => run.file.plan.ops[i]), snapshot)
     for (const i of indexes) {
-      await undoOp(run.file.plan.ops[i], run, snapshot)
+      kept.push(...await undoOp(run.file.plan.ops[i], run, snapshot))
       runs.append(run, { undo: i, at: at() })
     }
+    if (kept.length > 0) runs.append(run, { kept: [...new Set(kept)], at: at() })
     return kept
   }
 
-  /** Run the ops the journal has not done; an op that fails takes the run back. */
-  async function applyFrom(run: MigrationRun): Promise<void> {
+  // --- the state -------------------------------------------------------------------------------------------------
+
+  /** The runs not fully taken back (neither undone nor failed), oldest first. */
+  const chain = () => runs.list().filter((run) => stageOf(run) !== 'undone' && stageOf(run) !== 'failed')
+  /** The runs in force, oldest first, and the newest of them: its plan says which spaces wait. */
+  const inForce = () => runs.list().filter((run) => stageOf(run) === 'applied')
+  const current = () => inForce().at(-1) ?? null
+
+  /** What the journals say when the summary is gone or behind them: the newest run's outcome. */
+  const derived = (): Pick<MigrationSummary, 'state' | 'userUndone'> => {
+    const all = runs.list()
+    const undone = all.filter((run) => stageOf(run) === 'undone').at(-1)
+    if (undone) return { state: 'undone', userUndone: markLine(undone)?.for === 'user' }
+    return { state: all.some((run) => stageOf(run) === 'failed') ? 'failed' : 'none', userUndone: false }
+  }
+
+  /** Writes the summary after a mark: the runs in force decide; without one, `outcome`, else what was written before. */
+  function save(outcome: Partial<Pick<MigrationSummary, 'state' | 'userUndone'>> = {}): void {
+    const all = runs.list()
+    const now = current()
+    const progress = all.some(inProgress)
+    if (now) {
+      runs.writeSummary({ state: now.file.plan.held.length > 0 ? 'held' : 'applied', inProgress: progress, userUndone: false })
+      return
+    }
+    const before = runs.readSummary()
+    const kept = before && before.state !== 'applied' && before.state !== 'held' ? before : null
+    const fallback = derived()
+    runs.writeSummary({
+      state: outcome.state ?? kept?.state ?? fallback.state,
+      inProgress: progress,
+      userUndone: outcome.userUndone ?? kept?.userUndone ?? fallback.userUndone,
+    })
+  }
+
+  const mark = (run: MigrationRun, line: Omit<Extract<JournalLine, { mark: RunMark }>, 'at'>, outcome?: Partial<Pick<MigrationSummary, 'state' | 'userUndone'>>) => {
+    runs.append(run, { ...line, at: at() })
+    save(outcome)
+  }
+
+  /** Run the ops the journal has not done; an op that fails takes back this run alone, itself included. */
+  async function applyRun(run: MigrationRun): Promise<void> {
+    if (stageOf(run) !== 'applying') mark(run, { mark: 'applying' })
     const done = stepsOf(run)
     for (const [i, op] of run.file.plan.ops.entries()) {
       if (done.has(i)) continue
       try {
         await doOp(op)
       } catch (err) {
-        const reason = `${describe(op)}: ${(err as Error).message}`
-        deps.log(`runtime migration: ${reason} — taking the run back`)
-        // The failing op may have run in part (a chat's first file moved): it is taken back with the rest.
+        const why = `${describe(op)}: ${(err as Error).message}`
+        deps.log(`runtime migration: ${why} — taking the run back`)
+        mark(run, { mark: 'failing', why, op: i })
         await takeBack(run, i)
-        runs.append(run, { failed: reason, at: at() })
+        mark(run, { mark: 'failed', why }, { state: 'failed' })
         return
       }
       runs.append(run, { step: i, at: at() })
     }
-    runs.append(run, { applied: at() })
+    mark(run, { mark: 'applied' })
   }
 
-  /** The runs of the migration in force: the applied ones since the last undo, oldest first. */
-  const chain = (): MigrationRun[] => {
-    const all = runs.list()
-    const lastUndone = all.map((run) => runState(run)).lastIndexOf('undone')
-    return all.slice(lastUndone + 1).filter((run) => ['applied', 'held', 'undoing'].includes(runState(run)))
+  /** Take back every run in force, newest first, each marked undoing before the first is touched. */
+  async function undoChain(kind: 'user' | 'rollback'): Promise<string[]> {
+    const runsToUndo = chain()
+    if (runsToUndo.length === 0) return []
+    for (const run of runsToUndo) if (stageOf(run) !== 'undoing') mark(run, { mark: 'undoing', for: kind })
+    const kept = rehome(runsToUndo.flatMap((run) => doneOps(run).map((i) => run.file.plan.ops[i])), runs.snapshot(runsToUndo[0]))
+    for (const run of [...runsToUndo].reverse()) {
+      kept.push(...await takeBack(run))
+      mark(run, { mark: 'undone', for: kind }, { state: 'undone', userUndone: kind === 'user' })
+    }
+    const all = [...new Set([...kept, ...runsToUndo.flatMap(keptOf)])]
+    if (all.length > 0) deps.log(`runtime migration undone; chats started since are kept: ${all.join(', ')}`)
+    return all
   }
-  /** The newest applied run: its plan says which spaces wait. */
-  const current = () => chain().filter((run) => runState(run) !== 'undoing').at(-1) ?? null
+
+  /** Finish what a start or a crash cut off: a failing run is taken back alone, an undo goes on, an apply goes on. */
+  async function resume(): Promise<void> {
+    for (const run of runs.list().filter((r) => stageOf(r) === 'failing')) {
+      const line = markLine(run)
+      await takeBack(run, line?.op)
+      mark(run, { mark: 'failed', why: line?.why ?? 'cut off' }, { state: 'failed' })
+    }
+    const undoing = runs.list().find((r) => stageOf(r) === 'undoing')
+    if (undoing) await undoChain(markLine(undoing)?.for ?? 'user')
+    for (const run of runs.list().filter((r) => stageOf(r) === 'pending' || stageOf(r) === 'applying')) await applyRun(run)
+  }
 
   /**
    * The Claude memory files of the agents each run in force migrated, as notes in their spaces' brains: each note
@@ -372,7 +465,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     if (!deps.memory || !write) return
     const home = await deps.home()
     const main = home.spaces.find((s) => s.main)?.id ?? ''
-    for (const run of chain().filter((r) => runState(r) !== 'undoing' && !memoryOf(r))) {
+    for (const run of inForce().filter((r) => !memoryOf(r))) {
       const dirs = [...new Set(run.file.plan.agents.flatMap((a) => (a.claude.after ? [a.claude.after] : [])))]
       const { notes, unmatched } = matchMemoryFiles(dirs.flatMap((dir) => deps.memory!.projects(dir)), await deps.memory.folders(), home.sessions, main)
       const done = new Set(run.journal.flatMap((line) => ('note' in line ? [`${line.note.space}\n${line.note.title}`] : [])))
@@ -391,32 +484,45 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     }
   }
 
-  /** The report of the migration in force, with what the newest run that failed says. */
+  /** The report: the runs in force, or the outcome of the last change when none is. */
   const report = (): MigrationReport => {
     const all = runs.list()
-    const latest = all.at(-1) ?? null
+    const runsInForce = inForce()
     const now = current()
-    if (!now) return reportOf(latest)
-    const runsInForce = chain().filter((run) => runState(run) !== 'undoing')
-    const failed = latest && latest !== now && runState(latest) === 'failed' ? reportOf(latest).problems : []
-    const memory = runsInForce.map((run) => memoryOf(run) ?? { notes: run.journal.filter((line) => 'note' in line).length, unmatched: [] })
-    return migrationReport({
-      state: runState(now) === 'held' ? 'held' : 'applied',
-      at: runsInForce[0].file.at,
-      plan: { ...now.file.plan, agents: runsInForce.flatMap((run) => run.file.plan.agents) },
-      memory: { notes: memory.reduce((n, m) => n + m.notes, 0), unmatched: memory.flatMap((m) => m.unmatched) },
-      problems: failed,
-    })
+    const lastFailed = all.filter((run) => stageOf(run) === 'failed').at(-1)
+    const failedWhy = lastFailed ? [markLine(lastFailed)?.why ?? 'A run failed and was taken back.'] : []
+    if (now) {
+      const memory = runsInForce.map((run) => memoryOf(run) ?? { notes: run.journal.filter((line) => 'note' in line).length, unmatched: [] })
+      // A failure after the newest run in force: an answer that was taken back.
+      const failedSince = lastFailed && all.indexOf(lastFailed) > all.indexOf(now) ? failedWhy : []
+      return migrationReport({
+        state: now.file.plan.held.length > 0 ? 'held' : 'applied',
+        at: runsInForce[0].file.at,
+        plan: { ...now.file.plan, agents: runsInForce.flatMap((run) => run.file.plan.agents) },
+        memory: { notes: memory.reduce((n, m) => n + m.notes, 0), unmatched: memory.flatMap((m) => m.unmatched) },
+        problems: failedSince,
+      })
+    }
+    const summary = runs.readSummary() ?? { ...derived(), inProgress: all.some(inProgress) }
+    if (all.length === 0) return migrationReport({ state: 'none', plan: null })
+    if (summary.inProgress) return migrationReport({ state: 'planned', plan: all.at(-1)!.file.plan, problems: ['A run was cut off; the next start finishes it.'] })
+    const undone = all.filter((run) => stageOf(run) === 'undone')
+    if (summary.state === 'undone' && undone.length > 0) {
+      const last = undone.filter((run) => markLine(run)?.for === markLine(undone.at(-1)!)?.for)
+      return migrationReport({ state: 'undone', at: last[0].file.at, plan: { ...undone.at(-1)!.file.plan, agents: last.flatMap((run) => run.file.plan.agents) } })
+    }
+    if (summary.state === 'failed' && lastFailed) return migrationReport({ state: 'failed', at: lastFailed.file.at, plan: lastFailed.file.plan, problems: failedWhy })
+    return migrationReport({ state: 'none', plan: null })
   }
 
   const homeWith = async (held: HeldSpace[], decisions: Record<string, HeldChoice> = {}) => ({ ...(await deps.home()), held, decisions })
 
-  /** A new run of `plan`: its snapshot and plan written, then its ops applied; a failing op takes back this run only. */
+  /** A new run of `plan`: its snapshot and plan written, then its ops applied. */
   async function runPlan(plan: MigrationPlan, decisions: Record<string, HeldChoice>): Promise<MigrationRun> {
     const home = await deps.home()
     const stamp = deps.now().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
     const run = runs.create({ version: 1, stamp, appVersion: deps.appVersion, at: at(), mainSpace: home.spaces.find((s) => s.main)?.id ?? null, plan, decisions })
-    await applyFrom(run)
+    await applyRun(run)
     return run
   }
 
@@ -430,7 +536,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     if (plan.ops.length === 0 && sameHeld(now.file.plan.held, plan.held)) return
     const refused = effects.preflight(plan.ops)
     if (refused.length > 0) { deps.log(`runtime migration: ${refused.join(' ')}`); return }
-    const run = await runPlan(plan, {})
+    await runPlan(plan, {})
   }
 
   async function fresh(): Promise<MigrationReport> {
@@ -441,41 +547,21 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     const refused = effects.preflight(plan.ops)
     if (refused.length > 0) return (unwritten = migrationReport({ state: 'failed', plan, problems: refused }))
     unwritten = null
-    const run = await runPlan(plan, {})
+    await runPlan(plan, {})
     return report()
   }
 
-  /** Take back every run in force, newest first; the chats in their folders are given back first. */
-  async function undoChain(forRollback = false): Promise<string[]> {
-    const runsInForce = chain()
-    if (runsInForce.length === 0) return []
-    const ops = runsInForce.flatMap((run) => [...stepsOf(run)].filter((i) => !undoneOf(run).has(i)).map((i) => run.file.plan.ops[i]))
-    const kept = rehome(ops, runs.snapshot(runsInForce[0]))
-    for (const run of [...runsInForce].reverse()) {
-      kept.push(...await takeBack(run))
-      runs.append(run, { undone: at(), kept: [...new Set(kept)], ...(forRollback ? { for: 'rollback' as const } : {}) })
-    }
-    return [...new Set(kept)]
-  }
-
   async function start(again: boolean): Promise<MigrationReport> {
-    const latest = runs.latest()
-    const state = runState(latest)
-    if (state === 'undoing') {
-      await undoChain()
-      return report()
-    }
-    // Undone by the user, it stays so; undone only for going back to an older version, this version applies it again.
-    const forRollback = latest?.journal.some((line) => 'undone' in line && line.for === 'rollback') === true
-    if (latest && state === 'undone' && !again && !forRollback) return report()
-    // A run is written just before its first op: one with no outcome yet was cut off and goes on.
-    if (latest && (state === 'applying' || state === 'planned')) await applyFrom(latest)
+    await resume()
     const now = current()
     if (now) {
       unwritten = null
       await extend(now).catch((err: Error) => deps.log(`runtime migration: ${err.message}`))
       return report()
     }
+    // Undone by the user, it stays so (until migrate-runtimes applies it again); undone only for going back to an
+    // older version, or never applied, this version applies it.
+    if (!again && runs.list().length > 0 && (runs.readSummary() ?? { ...derived() }).userUndone) return report()
     return fresh()
   }
 
@@ -516,30 +602,38 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       }
       const preflight = effects.preflight(plan.ops)
       if (preflight.length > 0) throw new MigrationError('MIGRATION_REFUSED', preflight.join(' '))
-      const run = await runPlan(plan, { [space]: choice })
-      if (runState(run) === 'failed') throw new MigrationError('MIGRATION_FAILED', reportOf(run).problems.join(' ') || 'The answer could not be applied; nothing changed.')
+      let run: MigrationRun
+      try {
+        run = await runPlan(plan, { [space]: choice })
+      } catch (err) {
+        // Its take-back failed too: the run stays failing, and the next start takes it back.
+        throw new MigrationError('MIGRATION_FAILED', `The answer could not be applied, nor fully taken back yet: ${(err as Error).message}. The next start finishes taking it back.`)
+      }
+      if (stageOf(run) === 'failed') throw new MigrationError('MIGRATION_FAILED', markLine(run)?.why ?? 'The answer could not be applied; nothing changed.')
       return report()
     }),
 
     undo: (options = {}) => alone(async () => {
-      if (!current() && runState(runs.latest()) !== 'undoing') throw new MigrationError('NOTHING_TO_UNDO', 'There is no applied migration to undo.')
+      if (chain().length === 0) throw new MigrationError('NOTHING_TO_UNDO', 'There is no applied migration to undo.')
       if (deps.running()) throw new MigrationError('SESSIONS_RUNNING', 'Sessions are running. Stop them first: the undo renames their folders.')
-      const kept = await undoChain(options.forRollback === true)
-      if (kept.length > 0) deps.log(`runtime migration undone; chats started since are kept: ${kept.join(', ')}`)
+      const kept = await undoChain(options.forRollback ? 'rollback' : 'user')
       unwritten = null
       return { ...report(), problems: kept.length > 0 ? [`Chats started since the migration are kept: ${kept.join(', ')}.`] : [] }
     }),
 
-    importMemory: () => importMemory(),
+    // In line with every other change: never beside an undo that takes back the runs it reads.
+    importMemory: () => alone(() => importMemory()),
 
     rollbackState() {
-      const state = runState(runs.latest())
-      if (state === 'applying' || state === 'undoing' || (state === 'planned' && runs.latest() !== null)) return 'unfinished'
-      return current() ? 'applied' : 'clean'
+      const summary = runs.readSummary()
+      // Runs without a summary are from before it, or cut off before the first: not clean until a start has written it.
+      if (!summary) return runs.list().length > 0 ? 'unfinished' : 'clean'
+      if (summary.inProgress) return 'unfinished'
+      return summary.state === 'applied' || summary.state === 'held' ? 'applied' : 'clean'
     },
 
     held: () => current()?.file.plan.held ?? [],
-    migrated: () => chain().filter((run) => runState(run) !== 'undoing').flatMap((run) => run.file.plan.agents),
+    migrated: () => inForce().flatMap((run) => run.file.plan.agents),
   }
 }
 
