@@ -29,6 +29,7 @@ let agents: unknown[];
 let migration: Record<string, unknown>;
 let patchAnswer: { status: number; body: unknown } | null;
 let undoRefusal: unknown;
+let undoProblems: string[];
 
 beforeEach(async () => {
   calls = [];
@@ -36,6 +37,7 @@ beforeEach(async () => {
   migration = { state: 'none', agents: [], held: [], memoryNotes: 0, unmatched: [], problems: [] };
   patchAnswer = null;
   undoRefusal = null;
+  undoProblems = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
@@ -44,7 +46,7 @@ beforeEach(async () => {
     if (url.startsWith('/api/logins')) return Response.json({ logins: [LOGIN('home', 'Home'), LOGIN('work', 'Work')], defaultId: 'home' });
     if (url.includes('/brain/')) return Response.json({ count: 0, engrams: [] });
     if (url === '/api/runtime-migration/undo') {
-      return undoRefusal ? Response.json(undoRefusal, { status: 409 }) : Response.json({ state: 'undone' });
+      return undoRefusal ? Response.json(undoRefusal, { status: 409 }) : Response.json({ state: 'undone', problems: undoProblems });
     }
     if (url.startsWith('/api/runtime-migration')) return Response.json(migration);
     if (url.startsWith('/api/providers/codex/sign-in') && method === 'POST') {
@@ -168,6 +170,15 @@ describe('Settings › Agents › Undo the move', () => {
     expect(screen.getByText(/back to the folders they used before/)).toBeTruthy();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Undo' })); });
     expect(calls.some((c) => c.url === '/api/runtime-migration/undo' && c.method === 'POST')).toBe(true);
+  });
+
+  it('says which chats started since are kept', async () => {
+    migration = { ...migration, state: 'applied', at: '2026-12-06T10:00:00.000Z' };
+    undoProblems = ['Chats started since the migration are kept: c1, c2.'];
+    await renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo the move' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Undo' })); });
+    expect(await screen.findByText('Chats started since the migration are kept: c1, c2.')).toBeTruthy();
   });
 
   it('shows the host\'s message when it refuses the undo', async () => {

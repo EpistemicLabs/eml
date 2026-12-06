@@ -6,30 +6,23 @@ import { useState } from 'react';
 import { Loader2, Plus } from 'lucide-react';
 
 import AgentSignIn from '@/components/sign-in/AgentSignIn';
-import { useLogins, type LoginInfo } from '@/lib/logins';
+import { useLogins } from '@/lib/logins';
 import { cliLabel, useRuntimeMigration, useUndoMigration } from '@/lib/runtime-migration';
 import { cn } from '@/lib/utils';
-import { Button, Select, Switch } from '@/shared/view/ui';
+import { Button, Switch } from '@/shared/view/ui';
 import { SETTINGS_INPUT_CLASS } from '../../constants/constants';
 import { createAgent, updateAgent, type AgentInfo, type AgentSkills } from '../../hooks/useAgents';
 import SettingsCard from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
 import SettingsSegmented from '../SettingsSegmented';
+import { LoginSelect } from './SpaceLogin';
 
 /** The CLIs this page can sign in without a terminal. */
 const SIGNS_IN_HERE = new Set(['claude', 'codex']);
 
 function Problem({ children }: { children: React.ReactNode }) {
   return <p role="alert" className="py-2.5 text-ui leading-4.5 text-stopped-ink">{children}</p>;
-}
-
-function LoginSelect({ logins, value, onChange, label, disabled }: { logins: LoginInfo[]; value: string; onChange: (id: string) => void; label: string; disabled?: boolean }) {
-  return (
-    <Select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} className={cn(SETTINGS_INPUT_CLASS, 'w-auto')}>
-      {logins.map((login) => <option key={login.id} value={login.id}>{login.label}</option>)}
-    </Select>
-  );
 }
 
 const skillsList = (text: string): string[] => text.split(',').map((s) => s.trim()).filter(Boolean);
@@ -210,6 +203,9 @@ export function UndoMigration({ onUndone }: { onUndone: () => Promise<void> }) {
             </div>
           </div>
         )}
+        {undo.isSuccess && undo.data.problems?.map((problem) => (
+          <p key={problem} className="py-2.5 text-ui leading-4.5 text-muted-foreground">{problem}</p>
+        ))}
         {undo.isError && <Problem>{undo.error.message}</Problem>}
       </SettingsCard>
     </SettingsSection>
