@@ -106,6 +106,7 @@ describe('the chat view in a space with its own agent', () => {
     const { createClaudeProvider } = await import('../src/infrastructure/providers/claude/index.js')
     const { openBrainSpace, BrainSpaces } = await import('../src/brain-space.js')
     const { CockpitMessageStore } = await import('../src/cockpit-message-store.js')
+    const { ChatFileStore } = await import('../src/chat-files.js')
     const { SessionLedger } = await import('../src/session-ledger.js')
     const { ChatBridge } = await import('../src/chat-bridge.js')
     const { InMemoryEventStore } = await import('../src/application/session-events.js')
@@ -141,6 +142,7 @@ describe('the chat view in a space with its own agent', () => {
     Object.defineProperty(provider, 'chatRuntime', { value: runtimes })
     const bridge = new ChatBridge({
       cockpitMessages: new CockpitMessageStore(mkdtempSync(join(tmpdir(), 'cockpit-messages-'))),
+      chatFiles: new ChatFileStore(mkdtempSync(join(tmpdir(), 'chat-files-'))),
       ledger, spaces, sessionEnv: {}, events: new InMemoryEventStore(), onTurn: () => {},
       providers: { get: () => provider, forSession: () => provider } as never,
       stepReads: { forPrompt: async () => null, forget: () => {}, tree: async () => ({ text: '', isError: false }) }, stepsRead: { add: () => {}, insert: (_id, events) => events },
@@ -257,7 +259,7 @@ describe('the chat view in a space with its own agent', () => {
       const events: RuntimeEvent[] = []
       const stream = scriptedStream()
       const runtime = createClaudeSdkRuntimes(fake).start({
-        sessionId: 's', resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: { CLAUDE_CONFIG_DIR: configDir }, address: 'a',
+        sessionId: 's', resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: { CLAUDE_CONFIG_DIR: configDir }, address: 'a', attachmentsDir: '/chat-files/s',
         launch: plainLaunch, space: plainSpace, onEvent: (event) => events.push(event),
       })
       return { watches, events, stream, runtime }

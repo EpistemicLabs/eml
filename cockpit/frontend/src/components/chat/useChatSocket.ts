@@ -4,7 +4,8 @@ import * as paneStore from '@/stores/usePaneStore';
 import { readSettings } from '@/components/settings/utils/settingsStorage';
 import { chatInitFrame, clearChatStart, peekChatStart } from './chat-start';
 
-import { receiveEvent, resetChat, resumePoint, setConnection, setProblem, setSwitching, setLimits, setTerminalBusy, setToolServerSignIn, setToolServers, showSentMessage, type SessionLimits } from './chat-store';
+import { receiveEvent, refuseSentMessage, resetChat, resumePoint, setConnection, setProblem, setSwitching, setLimits, setTerminalBusy, setToolServerSignIn, setToolServers, showSentMessage, type SessionLimits } from './chat-store';
+import type { SentFile } from './attachments';
 import type { ChatEvent, ToolServer } from './chat-state';
 
 // Reasons the host closes with on purpose: the session went elsewhere, so
@@ -53,8 +54,23 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
   // What the host was last told of the message box: said again after a reconnect, which is a new client to it.
   const draftRef = useRef(false);
   const waitingRef = useRef<Array<Record<string, unknown>>>([]);
+  // The files a waiting message shows with, by its id: its frame names them by upload id only.
+  const waitingFiles = useRef(new Map<string, SentFile[]>());
+  // The messages sent with images or files: a refusal of one asks for them again.
+  const attachedSends = useRef(new Set<string>());
   // Bumped by "Reconnect": starts the effect over.
   const [attempt, setAttempt] = useState(0);
+  // What waits belongs to the session it was written in: another session's view never sends it.
+  const waitingFor = useRef(sessionId);
+  useEffect(() => {
+    if (waitingFor.current === sessionId) return;
+    // What never went out goes back to its own chat's box, as a refused message does.
+    for (const waiting of waitingRef.current) if (waiting.type === 'send') refuseSentMessage(waitingFor.current, waiting.id as string);
+    waitingFor.current = sessionId;
+    waitingRef.current = [];
+    waitingFiles.current.clear();
+    attachedSends.current.clear();
+  }, [sessionId]);
 
   useEffect(() => {
     // Set on cleanup, so StrictMode's double effect leaves one socket: every async
@@ -99,12 +115,13 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
       };
       socket.onmessage = (message) => {
         if (disposed || typeof message.data !== 'string') return;
-        const frame = JSON.parse(message.data) as { type: string; state?: 'working' | 'waiting'; seq?: number; event?: ChatEvent; epoch?: number; reason?: string; message?: string; servers?: ToolServer[]; error?: string | null; name?: string; url?: string; takesCode?: boolean } & Partial<SessionLimits>;
+        const frame = JSON.parse(message.data) as { type: string; state?: 'working' | 'waiting'; seq?: number; event?: ChatEvent; epoch?: number; reason?: string; message?: string; servers?: ToolServer[]; error?: string | null; name?: string; url?: string; takesCode?: boolean; refused?: string; code?: string } & Partial<SessionLimits>;
         if (frame.type === 'joined') {
           joinedRef.current = true;
           clearChatStart(sessionId);
           if (draftRef.current) socket.send(JSON.stringify({ type: 'presence', draft: true, input: false }));
           for (const waiting of waitingRef.current.splice(0)) socket.send(JSON.stringify(waiting));
+          waitingFiles.current.clear();
           return;
         }
         if (frame.type === 'terminal_busy') {
@@ -118,13 +135,23 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
           receiveEvent(sessionId, frame.seq, frame.event);
         } else if (frame.type === 'reset' && typeof frame.epoch === 'number') {
           resetChat(sessionId, frame.epoch);
-          for (const waiting of waitingRef.current) if (waiting.type === 'send') showSentMessage(sessionId, waiting.id as string, waiting.text as string);
+          for (const waiting of waitingRef.current) {
+            if (waiting.type !== 'send') continue;
+            const id = waiting.id as string;
+            showSentMessage(sessionId, id, waiting.text as string, waitingFiles.current.get(id));
+          }
         }
         else if (frame.type === 'switching') setSwitching(sessionId, frame.reason ?? 'Switching…');
         else if (frame.type === 'tool_servers') setToolServers(sessionId, frame.servers ?? [], frame.error ?? null);
         else if (frame.type === 'tool_server_sign_in' && frame.name && frame.url) setToolServerSignIn(sessionId, frame.name, { url: frame.url, takesCode: frame.takesCode === true });
         else if (frame.type === 'limits') setLimits(sessionId, { deniedTools: frame.deniedTools ?? [], mcpServers: frame.mcpServers ?? null, job: frame.job ?? null, liftable: frame.liftable === true });
-        else if (frame.type === 'error') setProblem(sessionId, frame.message ?? 'Something went wrong');
+        else if (frame.type === 'error') {
+          // A refusal for a gone file asks for it in its own words already.
+          const attached = !!frame.refused && attachedSends.current.delete(frame.refused);
+          const again = attached && frame.code !== 'FILE_GONE' ? ' Attach the files again.' : '';
+          if (frame.refused) refuseSentMessage(sessionId, frame.refused);
+          setProblem(sessionId, `${frame.message ?? 'Something went wrong'}${again}`);
+        }
       };
       socket.onclose = (event) => {
         if (socketRef.current === socket) socketRef.current = null;
@@ -169,11 +196,15 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
   }, [sessionId, sendFrame]);
 
   return {
-    send: useCallback((text: string, images: string[] = []) => {
+    send: useCallback((text: string, images: string[] = [], files: SentFile[] = []) => {
       const id = `sent-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-      showSentMessage(sessionId, id, text);
-      const frame = { type: 'send', id, text, ...(images.length > 0 ? { images } : {}) };
-      if (!joinedRef.current || !sendFrame(frame)) waitingRef.current.push(frame);
+      showSentMessage(sessionId, id, text, files);
+      if (images.length > 0 || files.length > 0) attachedSends.current.add(id);
+      const frame = { type: 'send', id, text, ...(images.length > 0 ? { images } : {}), ...(files.length > 0 ? { files: files.map((file) => file.id) } : {}) };
+      if (!joinedRef.current || !sendFrame(frame)) {
+        waitingRef.current.push(frame);
+        if (files.length > 0) waitingFiles.current.set(id, files);
+      }
       return true;
     }, [sendFrame, sessionId]),
     start: useCallback(() => {

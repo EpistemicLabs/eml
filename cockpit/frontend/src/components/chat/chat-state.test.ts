@@ -219,6 +219,27 @@ describe('images in messages', () => {
   });
 });
 
+describe('files in messages', () => {
+  const report = { name: 'Q1.xlsx', size: 5120, path: '/home/u/.eml-cockpit/chat-files/s1/f1/Q1.xlsx' };
+
+  it('keeps the files that came with a message on it, and a message without them has none', () => {
+    const { items } = fold([
+      { kind: 'user_message', id: 'a', text: 'see', queued: false, files: [report, { name: 'gone.pdf', size: null, path: '/x/gone.pdf' }] },
+      { kind: 'user_message', id: 'b', text: 'hi', queued: false },
+    ]);
+    expect(items[0]).toMatchObject({ text: 'see', files: [report, { name: 'gone.pdf', size: null, path: '/x/gone.pdf' }] });
+    expect(items[1]).not.toHaveProperty('files');
+  });
+
+  it('keeps the files a message was shown with until the host\'s copy brings its own', () => {
+    const shown: ChatEvent = { kind: 'user_message', id: 'sent-1', text: '', queued: false, files: [{ name: 'Q1.xlsx', size: 5120, path: null }] };
+    expect(fold([shown, { kind: 'user_message', id: 'sent-1', text: '', queued: false }]).items[0]).toMatchObject({ files: [{ name: 'Q1.xlsx', size: 5120, path: null }] });
+    expect(fold([shown, { kind: 'user_message', id: 'h1', replaces: 'sent-1', text: '', queued: false, files: [report] }]).items).toEqual([
+      expect.objectContaining({ id: 'h1', files: [report] }),
+    ]);
+  });
+});
+
 describe('matchCommands', () => {
   const command = (name: string, aliases: string[] = []) => ({ name, description: '', argumentHint: '', aliases });
   const list = [command('review'), command('compact'), command('usage', ['cost']), command('recap')];

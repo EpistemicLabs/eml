@@ -5,15 +5,17 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { ArrowUp, Brain, Check, ChevronDown, Cpu, Gauge, Loader2, Paperclip, Shield, Square, Terminal, Users, Workflow, X } from 'lucide-react';
 
 import { contextWindow, formatAge, formatTokens, modelLabel } from '@/components/main-content/view/subcomponents/SessionStatusBar';
-import { uploadPastedImage } from '@/components/shell/utils/hostChannel';
+import { FILE_CHIP, FileChipParts } from '@/components/media/FileChips';
+import { uploadChatFile, uploadPastedImage } from '@/components/shell/utils/hostChannel';
 import { IS_MAC, MOD, modHeld } from '@/components/top-bar/shortcuts';
 import { useCompactLayout } from '@/hooks/useCompactLayout';
 import { cn } from '@/lib/utils';
 import { FOCUS, POPOVER } from '@/shared/view/ui';
 import type { ProjectSession } from '@/types/app';
 
+import { attachmentKind, type SentFile } from './attachments';
 import { backgroundLabel, currentModelOption, effortChoice, hasFeature, matchCommands, nextCycleMode, sentMessages, withPaneCommands, stepHistory, workflowDetail, type ChatState, type CommandInfo } from './chat-state';
-import { readDraft, writeDraft } from './chat-store';
+import { readDraft, takeRefused, writeDraft } from './chat-store';
 import { pasteTextDirectly } from './pasteText';
 import { KEY_HINT } from './ReplyBlocks';
 import { ReplyTray } from './ReplyTray';
@@ -267,18 +269,14 @@ function CommandMenu({
   );
 }
 
-const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
-// What the model takes per image; the host refuses more as well.
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-
-interface Attachment {
-  id: number;
-  preview: string;
-  /** The stored file's name; null while it uploads. */
-  name: string | null;
-}
+type Attachment =
+  /** An image the message carries: `name` is the stored image's, null while it uploads. */
+  | { id: number; kind: 'image'; preview: string; name: string | null }
+  /** Any other file, in the session's folder: `uploadId` null while it uploads. */
+  | { id: number; kind: 'file'; name: string; size: number; uploadId: string | null; progress: number };
 
 const NO_MESSAGES: string[] = [];
+const NO_REFUSALS: Array<{ id: string; text: string }> = [];
 
 /** The keys that leave the message box for the waiting message's open questions, as the keyboard names them. */
 export const QUESTION_KEYS_HINT = `${IS_MAC ? `${MOD}↑` : `${MOD}+↑`} or Esc to answer the questions`;
@@ -288,7 +286,7 @@ export const COMMAND = /^\/[\w:-]+(\s|$)/;
 
 export function Composer({
   sessionId, running, status, chat, onUse, onSend, onStop, onSetMode, onStopAgent, session, onSetModel, onDraft, note, placeholder,
-  waiting = null, messageOrder = NO_MESSAGES, onJump, onToQuestions,
+  waiting = null, messageOrder = NO_MESSAGES, onJump, onToQuestions, refused = NO_REFUSALS,
 }: {
   sessionId: string;
   running: boolean;
@@ -299,7 +297,7 @@ export function Composer({
   chat: ChatState;
   /** The user reaches for the input: a read-only session gets its process now. An input focused on its own says nothing. */
   onUse: () => void;
-  onSend: (text: string, images: string[]) => boolean;
+  onSend: (text: string, images: string[], files: SentFile[]) => boolean;
   onStop: () => void;
   onSetMode: (mode: string) => boolean;
   onStopAgent: (taskId: string) => void;
@@ -317,6 +315,8 @@ export function Composer({
   onJump?: (item: ReplyItem) => void;
   /** Focus the waiting message's first open question; false when there is none to focus. */
   onToQuestions?: () => boolean;
+  /** The session's refused messages (chat-store.ts): the box takes them, and their text comes back into it while it is empty. */
+  refused?: Array<{ id: string; text: string }>;
 }) {
   const compact = useCompactLayout();
   const [draft, setDraft] = useState(() => readDraft(sessionId));
@@ -336,10 +336,40 @@ export function Composer({
   const open = useMemo(() => (waiting ? openQuestions(waiting.questions, reply.items, waiting.messageId) : []), [waiting, reply.items]);
   const focusInput = useCallback(() => input.current?.focus(), []);
 
-  useEffect(() => { setDraft(readDraft(sessionId)); }, [sessionId]);
+  // What was attached belongs to the session it was attached in: a switch starts a new generation, and an upload of
+  // an earlier one is forgotten when it ends, also after a switch back to the same session.
+  const shownFor = useRef(sessionId);
+  const generation = useRef(0);
+  // The attachments in the box now, by id: an upload that ends for one taken out says nothing.
+  const inBox = useRef(new Set<number>());
+  // How to call off each upload under way, by attachment id.
+  const uploads = useRef(new Map<number, () => void>());
+  const callOff = (id: number) => {
+    uploads.current.get(id)?.();
+    uploads.current.delete(id);
+  };
+  useEffect(() => {
+    setDraft(readDraft(sessionId));
+    if (shownFor.current === sessionId) return;
+    shownFor.current = sessionId;
+    generation.current += 1;
+    previews.current.forEach((preview) => URL.revokeObjectURL(preview));
+    previews.current.clear();
+    setAttachments([]);
+    inBox.current.clear();
+    for (const id of [...uploads.current.keys()]) callOff(id);
+    setAttachProblem(null);
+  }, [sessionId]);
   useEffect(() => {
     const open = previews.current;
-    return () => { open.forEach((preview) => URL.revokeObjectURL(preview)); open.clear(); };
+    const running = uploads.current;
+    return () => {
+      open.forEach((preview) => URL.revokeObjectURL(preview));
+      open.clear();
+      // Nobody is left to wait for an upload under way.
+      running.forEach((abort) => abort());
+      running.clear();
+    };
   }, []);
   // A command goes to the agent as it is: nothing goes along, and a collected reply waits for the next message.
   const along = (draft.trim() || items.length > 0) && !COMMAND.test(draft) ? note : null;
@@ -367,6 +397,16 @@ export function Composer({
     setDismissed(false);
     setRecalled(null);
   };
+  // Refused messages are taken once, for this session, and come back only into its empty box: words kept there stay,
+  // and the refusals are dropped then.
+  useEffect(() => {
+    if (refused.length === 0) return;
+    const taken = takeRefused(sessionId);
+    if (taken.length === 0 || readDraft(sessionId).trim()) return;
+    const text = taken.map((refusal) => refusal.text).join('\n\n');
+    setDraft(text);
+    writeDraft(sessionId, text);
+  }, [refused, sessionId]);
   const recall = (step: -1 | 1) => {
     const sent = sentMessages(chat.items);
     const next = stepHistory(sent.length, recalled, step);
@@ -375,35 +415,70 @@ export function Composer({
     setDraft(next === null ? draftBeforeRecall.current : sent[next]);
   };
   const removeAttachment = (id: number) => {
+    inBox.current.delete(id);
+    callOff(id);
     setAttachments((current) => current.filter((attachment) => {
       if (attachment.id !== id) return true;
-      URL.revokeObjectURL(attachment.preview);
-      previews.current.delete(attachment.preview);
+      if (attachment.kind === 'image') {
+        URL.revokeObjectURL(attachment.preview);
+        previews.current.delete(attachment.preview);
+      }
       return false;
     }));
+  };
+  const addImage = (id: number, file: File) => {
+    const started = generation.current;
+    const preview = URL.createObjectURL(file);
+    previews.current.add(preview);
+    inBox.current.add(id);
+    setAttachments((current) => [...current, { id, kind: 'image', preview, name: null }]);
+    void uploadPastedImage(file, file.type).catch(() => null).then((path) => {
+      // Taken out of the box meanwhile, or the box changed session: nobody waits for this upload any more.
+      if (generation.current !== started || !inBox.current.has(id)) return;
+      const name = path?.split(/[\\/]/).pop() ?? null;
+      if (!name) {
+        setAttachProblem('The image could not be uploaded.');
+        removeAttachment(id);
+        return;
+      }
+      setAttachments((current) => current.map((attachment) => (attachment.id === id && attachment.kind === 'image' ? { ...attachment, name } : attachment)));
+    });
+  };
+  const addFile = (id: number, file: File) => {
+    const started = generation.current;
+    inBox.current.add(id);
+    setAttachments((current) => [...current, { id, kind: 'file', name: file.name, size: file.size, uploadId: null, progress: 0 }]);
+    const upload = uploadChatFile(sessionId, file, (progress) => {
+      setAttachments((current) => current.map((attachment) => (attachment.id === id && attachment.kind === 'file' ? { ...attachment, progress } : attachment)));
+    });
+    uploads.current.set(id, upload.abort);
+    void upload.done.then((upload) => {
+      uploads.current.delete(id);
+      // Called off, taken out of the box meanwhile, or the box changed session: nobody waits for this upload any more.
+      if (!upload || generation.current !== started || !inBox.current.has(id)) return;
+      if (!upload.ok) {
+        setAttachProblem(upload.problem);
+        removeAttachment(id);
+        return;
+      }
+      const stored = upload.file;
+      setAttachments((current) => current.map((attachment) => (
+        attachment.id === id && attachment.kind === 'file' ? { ...attachment, name: stored.name, size: stored.size, uploadId: stored.id } : attachment
+      )));
+    });
   };
   const addFiles = (files: File[]) => {
     setAttachProblem(null);
     for (const file of files) {
-      if (!IMAGE_TYPES.includes(file.type)) { setAttachProblem('Only PNG, JPEG, GIF and WebP images can be attached.'); continue; }
-      if (file.size > MAX_IMAGE_BYTES) { setAttachProblem('An image can be at most 5 MB.'); continue; }
+      const kind = attachmentKind(file);
+      if (kind.kind === 'refused') { setAttachProblem(kind.problem); continue; }
       const id = nextAttachment.current;
       nextAttachment.current += 1;
-      const preview = URL.createObjectURL(file);
-      previews.current.add(preview);
-      setAttachments((current) => [...current, { id, preview, name: null }]);
-      void uploadPastedImage(file, file.type).catch(() => null).then((path) => {
-        const name = path?.split(/[\\/]/).pop() ?? null;
-        if (!name) {
-          setAttachProblem('The image could not be uploaded.');
-          removeAttachment(id);
-          return;
-        }
-        setAttachments((current) => current.map((attachment) => (attachment.id === id ? { ...attachment, name } : attachment)));
-      });
+      if (kind.kind === 'image') addImage(id, file);
+      else addFile(id, file);
     }
   };
-  const uploading = attachments.some((attachment) => attachment.name === null);
+  const uploading = attachments.some((attachment) => (attachment.kind === 'image' ? attachment.name === null : attachment.uploadId === null));
   // A collected reply goes with any message but a command, so with an empty box too.
   const repliesWith = (text: string) => items.length > 0 && !COMMAND.test(text);
   const canSend = (text: string) => !uploading && (!!text.trim() || attachments.length > 0 || repliesWith(text));
@@ -412,7 +487,9 @@ export function Composer({
     const message = replying
       ? formatReply(items.map(({ question, quote, kind, text: answer }) => ({ question, quote, kind, text: answer })), open, text.trim())
       : text;
-    if (!canSend(text) || !onSend(message, attachments.flatMap((attachment) => (attachment.name ? [attachment.name] : [])))) return;
+    const images = attachments.flatMap((attachment) => (attachment.kind === 'image' && attachment.name ? [attachment.name] : []));
+    const files = attachments.flatMap((attachment) => (attachment.kind === 'file' && attachment.uploadId ? [{ id: attachment.uploadId, name: attachment.name, size: attachment.size }] : []));
+    if (!canSend(text) || !onSend(message, images, files)) return;
     if (replying) dispatchReply(sessionId, { type: 'clear' });
     change('');
     attachments.forEach((attachment) => removeAttachment(attachment.id));
@@ -491,10 +568,28 @@ export function Composer({
           <div className="flex flex-wrap gap-2 px-3 pt-2.5">
             {attachments.map((attachment) => (
               <div key={attachment.id} className="relative">
-                <img src={attachment.preview} alt="To send" className={cn('h-16 rounded-md border border-border', attachment.name === null && 'opacity-50')} />
+                {attachment.kind === 'image' ? (
+                  <img src={attachment.preview} alt="To send" className={cn('h-16 rounded-md border border-border', attachment.name === null && 'opacity-50')} />
+                ) : (
+                  <div title={attachment.name} className={FILE_CHIP}>
+                    <FileChipParts name={attachment.name} size={attachment.size} />
+                    {attachment.uploadId === null && (
+                      <span
+                        role="progressbar"
+                        aria-label={`Uploading ${attachment.name}`}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={Math.floor(attachment.progress * 100)}
+                        className="whitespace-nowrap text-muted-foreground tabular-nums"
+                      >
+                        {Math.floor(attachment.progress * 100)}%
+                      </span>
+                    )}
+                  </div>
+                )}
                 <button
                   type="button"
-                  aria-label="Remove image"
+                  aria-label={attachment.kind === 'image' ? 'Remove image' : 'Remove file'}
                   onClick={() => removeAttachment(attachment.id)}
                   // The ::after brings the tap area to the minimum target around the small mark.
                   className={cn("absolute -top-1.5 -right-1.5 rounded-full border border-border bg-card p-0.5 text-muted-foreground after:absolute after:-inset-1 after:content-[''] hover:text-foreground", FOCUS)}
@@ -520,7 +615,7 @@ export function Composer({
           }}
           onKeyDown={onKeyDown}
           onPaste={(event) => {
-            const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith('image/'));
+            const files = Array.from(event.clipboardData.files);
             if (files.length === 0) { pasteTextDirectly(event); return; }
             event.preventDefault();
             addFiles(files);
@@ -531,7 +626,6 @@ export function Composer({
           <input
             ref={filePicker}
             type="file"
-            accept={IMAGE_TYPES.join(',')}
             multiple
             hidden
             onChange={(event) => {
@@ -541,8 +635,8 @@ export function Composer({
           />
           <button
             type="button"
-            aria-label="Attach an image"
-            title="Attach an image (or paste or drop one)"
+            aria-label="Attach a file"
+            title="Attach a file (or paste or drop one)"
             onClick={() => filePicker.current?.click()}
             className={cn('flex items-center rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-muted', FOCUS, TARGET)}
           >

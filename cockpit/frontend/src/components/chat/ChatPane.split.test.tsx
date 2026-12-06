@@ -15,6 +15,7 @@ const panes = vi.hoisted(() => ({
 }));
 const live = vi.hoisted(() => ({ board: undefined as unknown }));
 const presence = vi.hoisted(() => vi.fn());
+const sent = vi.hoisted(() => vi.fn((_text: string, _images: string[], _files: unknown[]) => true));
 const split = vi.hoisted(() => ({ result: null as Record<string, unknown> | null, undoSplit: vi.fn(async () => ({ ok: true })) }));
 
 vi.mock('@/stores/usePaneStore', () => panes);
@@ -25,10 +26,10 @@ vi.mock('@/hooks/useCompactLayout', () => ({ useCompactLayout: () => false }));
 vi.mock('@/components/main-content/view/subcomponents/SessionStatusBar', () => ({ default: () => null }));
 vi.mock('./useChatSocket', () => {
   const noop = () => {};
-  return { useChatSocket: () => ({ start: noop, send: () => true, interrupt: noop, answer: noop, setMode: () => true, setModel: () => true, setEffort: noop, stopAgent: noop, reconnect: noop, takeOver: noop, restart: noop, askToolServers: noop, changeToolServer: noop, finishToolServerSignIn: noop, presence: presence }) };
+  return { useChatSocket: () => ({ start: noop, send: sent, interrupt: noop, answer: noop, setMode: () => true, setModel: () => true, setEffort: noop, stopAgent: noop, reconnect: noop, takeOver: noop, restart: noop, askToolServers: noop, changeToolServer: noop, finishToolServerSignIn: noop, presence: presence }) };
 });
 vi.mock('./Composer', () => ({
-  Composer: ({ onSend, note }: { onSend: (text: string, images: string[]) => boolean; note: string | null }) => <><button type="button" onClick={() => onSend('/split', [])}>Split command</button><span data-testid="note">{note}</span></>,
+  Composer: ({ onSend, note }: { onSend: (text: string, images: string[], files: Array<{ id: string; name: string; size: number }>) => boolean; note: string | null }) => <><button type="button" onClick={() => onSend('/split', [], [])}>Split command</button><button type="button" onClick={() => onSend('/split', [], [{ id: 'u1', name: 'a.pdf', size: 3 }])}>Split command with a file</button><span data-testid="note">{note}</span></>,
   ModelPicker: () => null,
   EffortPicker: () => null,
 }));
@@ -129,4 +130,13 @@ it('tells the host of input in the pane, at most every five seconds', () => {
   }
   expect(presence).toHaveBeenCalledTimes(4);
   now.mockRestore();
+});
+
+describe('/split with a file attached', () => {
+  it('goes to the agent as a message, and the split does not open', () => {
+    render(<QueryClientProvider client={new QueryClient()}><ChatPane paneId="p1" projectId="proj" sessionId="s-split-file" session={null} isActive /></QueryClientProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Split command with a file' }));
+    expect(sent).toHaveBeenCalledWith('/split', [], [{ id: 'u1', name: 'a.pdf', size: 3 }]);
+    expect(screen.queryByRole('button', { name: 'Finish split' })).toBeNull();
+  });
 });

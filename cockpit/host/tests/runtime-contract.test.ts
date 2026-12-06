@@ -181,7 +181,7 @@ const flush = async () => { for (let i = 0; i < 5; i += 1) await new Promise((re
 function started(harness: Harness, over: Partial<SessionRuntimeStart> = {}): { runtime: SessionRuntime; events: RuntimeEvent[] } {
   const events: RuntimeEvent[] = []
   const runtime = harness.factory.start({
-    sessionId: randomUUID(), resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: {}, address: 'session-address',
+    sessionId: randomUUID(), resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: {}, address: 'session-address', attachmentsDir: '/chat-files/s',
     launch: { bin: 'agent', args: [], env: {} },
     space: { id: 'space', mcpToken: 't', files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' } },
     onEvent: (event) => events.push(event),

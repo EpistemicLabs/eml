@@ -462,8 +462,11 @@ export interface QwenChatHost {
   configuredModel?: (space: SessionRuntimeStart['space']) => string
 }
 
+/** Whether the folder of attached files can be named to Qwen Code: it splits the flag's value on commas. */
+export const attachmentsFolder = (dir: string): boolean => !dir.includes(',')
+
 /** The CLI's arguments for a session in the chat. */
-export function cliArgs(request: Pick<SessionRuntimeStart, 'sessionId' | 'resume' | 'conversationId' | 'model'> & { launch?: Pick<SessionRuntimeStart['launch'], 'args'> }, mode: PermissionMode, sandbox: string[]): string[] {
+export function cliArgs(request: Pick<SessionRuntimeStart, 'sessionId' | 'resume' | 'conversationId' | 'model'> & Partial<Pick<SessionRuntimeStart, 'attachmentsDir'>> & { launch?: Pick<SessionRuntimeStart['launch'], 'args'> }, mode: PermissionMode, sandbox: string[]): string[] {
   return [
     qwenRuntime.bin,
     '--input-format', 'stream-json', '--output-format', 'stream-json', '--channel=SDK',
@@ -472,6 +475,10 @@ export function cliArgs(request: Pick<SessionRuntimeStart, 'sessionId' | 'resume
     ...serverArgsOf(request.launch?.args ?? []),
     '--approval-mode', mode,
     ...sandbox,
+    // The attached files: a folder of its workspace, where its read tools read without asking. After the sandbox's
+    // folders, which take the sandbox's few writable slots first.
+    // Under the macOS sandbox it may land in a writable slot: accepted, it holds only copies the user uploaded here.
+    ...(request.attachmentsDir && attachmentsFolder(request.attachmentsDir) ? ['--include-directories', request.attachmentsDir] : []),
     ...(request.model ? ['--model', request.model] : []),
     ...(request.resume ? ['--resume', request.conversationId ?? request.sessionId] : ['--session-id', request.sessionId]),
   ]
@@ -521,6 +528,9 @@ class QwenChatRuntime implements SessionRuntime {
     const sandbox = host.sandboxArgs?.(this.mode, request.space) ?? []
     this.unsandboxed = sandbox.length === 0 && (host.sandboxArgs?.('auto', request.space).length ?? 0) > 0
     try {
+      if (request.attachmentsDir && !attachmentsFolder(request.attachmentsDir)) {
+        process.stderr.write(`[qwen] the attached files of ${request.sessionId} are read with permission: their folder's path holds a comma\n`)
+      }
       const child = spawnProcess({ bin: process.execPath, args: cliArgs(request, this.mode, sandbox), cwd: request.cwd, env: request.env })
       this.transport = new QwenProcessTransport(child)
       // At once, before the CLI starts its MCP servers: they and every tool inherit the group.

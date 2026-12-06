@@ -153,6 +153,8 @@ export const AGENT_TEMP_LOG_FILE = path.join(COCKPIT_HOME, 'agent-temp-log.jsonl
 export const WAITING_MESSAGES_FILE = path.join(COCKPIT_HOME, 'waiting-messages.json')
 // Which messages in a session's chat the cockpit wrote (cockpit-message-store.ts). chmod 700.
 export const COCKPIT_MESSAGES_DIR = path.join(COCKPIT_HOME, 'cockpit-messages')
+// Files of any type attached to chat messages, one folder per session (chat-files.ts). chmod 700.
+export const CHAT_FILES_DIR = path.join(COCKPIT_HOME, 'chat-files')
 /** The reads of a task's steps that went with a session's messages (steps-read-store.ts). */
 export const STEPS_READ_DIR = path.join(COCKPIT_HOME, 'steps-reads')
 export const WAITING_STARTS_FILE = path.join(COCKPIT_HOME, 'waiting-starts.json')

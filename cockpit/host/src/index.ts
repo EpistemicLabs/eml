@@ -34,6 +34,7 @@ import { createRecentOperations, RECENT_OPERATIONS } from './application/recent-
 import { StartWorker, workerInChat } from './application/start-worker.js'
 import type { MessageOrigin } from './domain/message-origin.js'
 import { CockpitMessageStore } from './cockpit-message-store.js'
+import { ChatFileStore } from './chat-files.js'
 import { deliverMessage, type MessageRequest } from './application/deliver-message.js'
 import { giveUpTurn, interruptedWorkers, recoverWorkers } from './application/recover-workers.js'
 import { shutDownOnSignal } from './application/shut-down.js'
@@ -219,7 +220,10 @@ async function main() {
   const ledger = new SessionLedger()
   const cockpitMessages = new CockpitMessageStore(undefined, log)
   const stepsRead = new StepsReadStore(undefined, log)
-  ledger.onRemoved = (sessionId) => { cockpitMessages.remove(sessionId); stepsRead.remove(sessionId) }
+  const chatFiles = new ChatFileStore(undefined, log)
+  ledger.onRemoved = (sessionId) => { cockpitMessages.remove(sessionId); stepsRead.remove(sessionId); chatFiles.remove(sessionId) }
+  // The files of chats that never sent them and that the ledger does not know, a day after they were uploaded.
+  chatFiles.sweep((sessionId) => ledger.has(sessionId))
   // A channel job's session gets the bridge's tools and its limits at every launch (channel-job-launch.ts).
   const channelJobOf = (sessionId: string) => {
     const entry = ledger.get(sessionId)
@@ -847,6 +851,7 @@ async function main() {
   const threadReader = new ReadThread({ taskOf: (sessionId) => ledger.get(sessionId)?.taskId ?? null, read: (taskId) => threadClient.read(taskId), confirm: (taskId, ids) => threadClient.confirm(taskId, ids), reportsTurns: (sessionId) => ledger.get(sessionId)?.runtime === 'sdk', log })
   const chat = new ChatBridge({
     cockpitMessages,
+    chatFiles,
     ledger, providers, spaces, sessionEnv, sessionTemp,
     events: new InMemoryEventStore(),
     onTurn: (sessionId, state, settleMs) => turns.apply({ sessionId, state, settleMs }),
@@ -1604,7 +1609,7 @@ async function main() {
   })
 
   const hostDeps: HostDeps =
-    { accountGate, spaces, bridge, chat, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable,
+    { accountGate, spaces, bridge, chat, chatFiles, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable,
       agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
       taskLease: taskLease.spawn, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },

@@ -20,7 +20,7 @@ function started(over: Partial<SessionRuntimeStart> = {}) {
   const events: RuntimeEvent[] = []
   const sessionId = randomUUID()
   const runtime = createQwenChatRuntimes(spawn, { configuredModel: () => 'qwen/qwen3.8-27b' }).start({
-    sessionId, resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: { QWEN_HOME: '/qwen', PATH: '/usr/bin' }, address: 'a',
+    sessionId, resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: { QWEN_HOME: '/qwen', PATH: '/usr/bin' }, address: 'a', attachmentsDir: '/chat-files/s',
     launch: { bin: 'node', args: [], env: {} },
     space: { id: 'space', mcpToken: 't', files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e/config' } },
     onEvent: (event) => events.push(event),
@@ -119,7 +119,7 @@ describe('the Qwen Code chat runtime', () => {
     await flush()
     const { bin, args, env, cwd } = cli().spawned
     expect(bin).toBe(process.execPath)
-    expect(args.slice(1)).toEqual(['--input-format', 'stream-json', '--output-format', 'stream-json', '--channel=SDK', '--include-partial-messages', '--approval-mode', 'auto', '--session-id', sessionId])
+    expect(args.slice(1)).toEqual(['--input-format', 'stream-json', '--output-format', 'stream-json', '--channel=SDK', '--include-partial-messages', '--approval-mode', 'auto', '--include-directories', '/chat-files/s', '--session-id', sessionId])
     expect(env).toEqual({ QWEN_HOME: '/qwen', PATH: '/usr/bin' })
     expect(cwd).toBe('/work')
     await runtime.close()
@@ -128,6 +128,26 @@ describe('the Qwen Code chat runtime', () => {
   it('resumes the stored conversation by its id, with the model and mode it ran with', () => {
     expect(cliArgs({ sessionId: 's', resume: true, conversationId: 'c', model: 'm' }, 'default', ['--sandbox', 'sandbox-exec']).slice(1))
       .toEqual(['--input-format', 'stream-json', '--output-format', 'stream-json', '--channel=SDK', '--include-partial-messages', '--approval-mode', 'default', '--sandbox', 'sandbox-exec', '--model', 'm', '--resume', 'c'])
+  })
+
+  it('gives the agent the folder of the attached files as one of its own, after the sandbox\'s folders, and none without it', () => {
+    const request = { sessionId: 's', resume: false, conversationId: null, model: null }
+    expect(cliArgs({ ...request, attachmentsDir: '/home/chat-files/s' }, 'default', ['--sandbox', 'sandbox-exec', '--include-directories', '/w']).slice(1))
+      .toEqual(['--input-format', 'stream-json', '--output-format', 'stream-json', '--channel=SDK', '--include-partial-messages', '--approval-mode', 'default', '--sandbox', 'sandbox-exec', '--include-directories', '/w', '--include-directories', '/home/chat-files/s', '--session-id', 's'])
+    expect(cliArgs({ ...request, attachmentsDir: null }, 'default', [])).not.toContain('--include-directories')
+  })
+
+  it('leaves out a folder whose path holds a comma, which Qwen Code would split, and says so once in the log', async () => {
+    const lines: string[] = []
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => { lines.push(String(chunk)); return true })
+    try {
+      const { runtime, cli, sessionId } = started({ attachmentsDir: '/home/a,b/chat-files/s' })
+      expect(cli().spawned.args).not.toContain('--include-directories')
+      expect(lines.filter((line) => line.includes('attached files'))).toEqual([`[qwen] the attached files of ${sessionId} are read with permission: their folder's path holds a comma\n`])
+      await runtime.close()
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('says what can be chosen once Qwen Code is up: its modes, the model set in the settings, the context', async () => {
@@ -505,7 +525,7 @@ describe('the Qwen Code chat runtime', () => {
     const { spawn } = fakeQwenSpawn()
     const events: RuntimeEvent[] = []
     const runtime = createQwenChatRuntimes(spawn, { sandboxArgs: (mode) => (mode === 'yolo' ? [] : ['--sandbox', 'sandbox-exec']) }).start({
-      sessionId: randomUUID(), resume: false, conversationId: null, mode: 'yolo', model: null, cwd: '/work', env: {}, address: 'a',
+      sessionId: randomUUID(), resume: false, conversationId: null, mode: 'yolo', model: null, cwd: '/work', env: {}, address: 'a', attachmentsDir: '/chat-files/s',
       launch: { bin: 'node', args: [], env: {} },
       space: { id: 'space', mcpToken: 't', files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e/config' } },
       onEvent: (event) => events.push(event),
