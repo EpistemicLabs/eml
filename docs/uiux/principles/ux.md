@@ -18,6 +18,8 @@ the main view; simplicity is not minimalism, so the important things stay close 
 **UX3 · Disclose progressively.** Frequent things up front, the rest behind one clearly labelled
 control, at most two levels deep. A folded group says how much it holds.
 *Check:* is anything frequent hidden, or anything rare always visible? More than two levels?
+*On a phone:* one view at a time. What sits beside the main view on a desktop becomes a one-line
+summary that opens a sheet, or its own screen; a sheet closes by swiping down and by a visible control.
 — NN/g progressive disclosure · Apple layout, sidebars · Expert
 
 ## Attention
@@ -76,6 +78,9 @@ two things that need different actions never share a name.
 **UX13 · Build on what people know.** Use conventions from tools people already use, and apply one
 behaviour per element throughout. Depart from a convention only with a reason.
 *Check:* does any common job work differently than people would expect from similar tools?
+*On a phone:* follow the phone's conventions, not the desktop's. A screen you drilled into goes back
+with "‹" and the name of where you came from, at the top left; × closes only what floats on top
+(a sheet, a dialog).
 — Apple Familiarity · Nielsen #4 · Jakob's law · Expert
 
 **UX14 · Recognition over recall.** Options, context and recent items are visible; nobody has to carry
@@ -94,11 +99,15 @@ usual one. (This is about decisions, not about scanning a list.)
 places. Coming back restores where they were (selection, scroll, open panel). Nothing moves away from
 what someone is reading.
 *Check:* leave and come back: is everything where it was? Does live content push text being read?
+*On a phone:* the keyboard covers about 40 % of the screen. With it up, the field, what it answers
+and the send action stay visible. Going back to a list returns to the same scroll position.
 — Apple Flexibility ("Preserve a person's context") · Apple launching · Guideline
 
 **UX17 · Serve beginners and experts.** Frequent actions have shortcuts; the shortcuts never replace a
 visible way to do the same.
 *Check:* what does a daily user do most, and how many steps does it take them?
+*On a phone:* there is no hover and no keyboard shortcut. Nothing is reachable only by hovering, and a
+gesture (swipe, long press) is a shortcut that always has a visible control as well.
 — Nielsen #7 · Shneiderman #2 · Expert
 
 ## Responsibility and working with agents
