@@ -13,6 +13,8 @@ export type ThreadLoopDeps = DispatchAnswersDeps & ReceiveAnswerDeps & { chats: 
 
 /** How often the bridge tries to store one message before it gives it up. */
 const STORE_TRIES = 5
+/** How long a failed try counts. */
+const FAILURES_KEPT_MS = 10 * 60_000
 
 /** How long the outcome of a chat send is kept, so a retry of it sends nothing twice. */
 const SEND_KEYS_KEPT_MS = 24 * 60 * 60_000
@@ -29,8 +31,8 @@ export interface ThreadLoopOptions {
 /** Listens on every account: what was missed is fetched when a connection opens, and pushed messages come after it. */
 export function listenToThreads(deps: ThreadLoopDeps, options: ThreadLoopOptions): { stop(): void } {
   const handles = options.accounts.map((account) => {
-    /** Failed tries per message, by its id. */
-    const failures = new Map<string, number>()
+    /** Failed tries per message, by its id, and when the last one was. */
+    const failures = new Map<string, { tries: number; at: number }>()
     return account.listen({
       onConnected: async () => {
         const summary = await catchUpThreads(deps, account)
@@ -45,14 +47,17 @@ export function listenToThreads(deps: ThreadLoopDeps, options: ThreadLoopOptions
           result = await receiveAnswer(deps, account, message)
           failures.delete(key)
         } catch (err) {
-          const tries = (failures.get(key) ?? 0) + 1
+          const now = Date.parse(deps.clock.now())
+          // Kept small: tries of a while ago count no more.
+          for (const [held, failure] of failures) if (now - failure.at > FAILURES_KEPT_MS) failures.delete(held)
+          const tries = (failures.get(key)?.tries ?? 0) + 1
           // Given up after a few tries, so the messages after it go on; the log names the account and the message's id.
           if (tries >= STORE_TRIES) {
             failures.delete(key)
             options.log('threads.store_dropped', { accountId: account.accountId, messageId: message.ts })
             return
           }
-          failures.set(key, tries)
+          failures.set(key, { tries, at: now })
           // Refused, so the channel keeps it and tries again; the log names the account only.
           options.log('threads.store_failed', { accountId: account.accountId })
           throw err

@@ -504,4 +504,16 @@ describe('a message that could not be stored', () => {
     expect(await receiveAnswer(flaky, wa, fromContact('1764480001.A1', 'photo', 'contact', { files }))).toBe('duplicate')
     expect(await media.list(new Date(Date.now() + 60_000).toISOString())).toHaveLength(1)
   })
+
+  it('forgets failed tries after a while, so what it keeps stays small and an old count drops nothing', async () => {
+    const logged: string[] = []
+    const broken = { ...deps(), threads: Object.assign(Object.create(threads) as SqliteThreadStore, { saveUnlinked: async () => { throw new Error('disk full') } }) }
+    const handle = listenToThreads(broken, { accounts: [wa], collectMs: 120_000, log: (event, fields) => { logged.push(JSON.stringify({ event, ...fields })) } })
+    const message = fromContact('1764480001.A1', 'x')
+    for (let n = 1; n < 5; n++) await expect(wa.listener?.onMessage(message)).rejects.toThrow()
+    clock.advance(11 * 60_000)
+    await expect(wa.listener?.onMessage(message)).rejects.toThrow()
+    handle.stop()
+    expect(logged.join()).not.toContain('store_dropped')
+  })
 })
