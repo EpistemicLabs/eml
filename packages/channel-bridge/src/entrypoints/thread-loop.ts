@@ -34,7 +34,14 @@ export function listenToThreads(deps: ThreadLoopDeps, options: ThreadLoopOptions
       },
       wants: async (thread) => (await linkFor(deps, account, thread)) !== null,
       onMessage: async (message) => {
-        const result = await receiveAnswer(deps, account, message)
+        let result: Awaited<ReturnType<typeof receiveAnswer>>
+        try {
+          result = await receiveAnswer(deps, account, message)
+        } catch (err) {
+          // Refused, so the channel keeps it and tries again; the log names the account only.
+          options.log('threads.store_failed', { accountId: account.accountId })
+          throw err
+        }
         if (result !== 'not_linked') options.log('threads.answer', { accountId: account.accountId, outcome: result })
       },
     }),

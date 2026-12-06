@@ -17,6 +17,7 @@ import { sendChatMessage } from '../src/application/send-chat-message'
 import { readChat } from '../src/application/read-chat'
 import { findContact } from '../src/application/find-contact'
 import { sweepMedia } from '../src/application/sweep-media'
+import { listenToThreads } from '../src/entrypoints/thread-loop'
 import type { TaskWakeOutcome, TaskWakeRequest } from '../src/ports/task-waker'
 
 const CHAT = 'chat-491701234567'
@@ -416,5 +417,16 @@ describe('what is kept of a chat', () => {
     await dispatchAnswers(deps(), COLLECT)
     expect(await threads.deleteBefore('2026-12-01T10:00:00.000Z')).toBe(0)
     expect(await threads.unlinkedChats(['wa-1'])).toHaveLength(1)
+  })
+})
+
+describe('a message that could not be stored', () => {
+  it('is said in the log by account and count, never its text, and refused so the channel tries it again', async () => {
+    const logged: string[] = []
+    const broken = { ...deps(), threads: Object.assign(Object.create(threads) as SqliteThreadStore, { saveUnlinked: async () => { throw new Error('disk full') } }) }
+    const handle = listenToThreads(broken, { accounts: [wa], collectMs: 120_000, log: (event, fields) => { logged.push(JSON.stringify({ event, ...fields })) } })
+    await expect(wa.listener?.onMessage(fromContact('1764480001.A1', 'SECRET'))).rejects.toThrow()
+    handle.stop()
+    expect(logged).toEqual([JSON.stringify({ event: 'threads.store_failed', accountId: 'wa-1' })])
   })
 })

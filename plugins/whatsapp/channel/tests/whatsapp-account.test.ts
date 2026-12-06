@@ -20,7 +20,7 @@ let waits: number[]
 let stops: (() => void)[]
 let connected: number
 
-const account = () => new WhatsAppAccount({ accountId: 'wa-1', spaces: ['atlas'], state, socket, sleep: async (ms) => { waits.push(ms) }, now: () => Date.parse('2026-12-06T12:00:00.000Z') })
+const account = () => new WhatsAppAccount({ accountId: 'wa-1', spaces: ['atlas'], state, socket, sleep: async (ms) => { waits.push(ms); await new Promise((resolve) => setTimeout(resolve, 0)) }, now: () => Date.parse('2026-12-06T12:00:00.000Z') })
 const listener = (over: Partial<ThreadListener> = {}): ThreadListener => ({
   onConnected: async () => { connected += 1 },
   wants: async () => { throw new Error('a chat account asks nobody whether a chat is wanted') },
@@ -173,6 +173,20 @@ describe('the connection', () => {
     expect((await loadWhatsAppAuth(state)).creds).not.toBeNull()
   })
 
+  it('connects no more once stopped, also when WhatsApp asks for a new connection', async () => {
+    await linked()
+    const made = account()
+    const handle = made.listen(listener())
+    await vi.waitFor(() => expect(socket.opened).toHaveLength(1))
+    socket.open_()
+    await vi.waitFor(() => expect(made.link.status().state).toBe('connected'))
+    handle.stop()
+    socket.close_('restart_required')
+    socket.close_('lost')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(socket.opened).toHaveLength(1)
+  })
+
   it('counts a connection that cannot be caught up as failed', async () => {
     await linked()
     listen(account(), { onConnected: async () => { throw new Error('store down') } })
@@ -263,15 +277,30 @@ describe('messages', () => {
     expect(socket.downloads).toBe(2)
   })
 
-  it('goes on with the next message when one could not be stored', async () => {
+  it('keeps a message that could not be stored and tries it again, before the next, with a doubling wait', async () => {
     await linked()
-    let first = true
-    listen(account(), { onMessage: async (message) => { if (first) { first = false; throw new Error('db busy') } received.push(message) } })
+    let failures = 2
+    listen(account(), { onMessage: async (message) => { if (message.text === 'one' && failures-- > 0) throw new Error('db busy'); received.push(message) } })
     await vi.waitFor(() => expect(socket.opened).toHaveLength(1))
     socket.open_()
     socket.push(raw('A1', { conversation: 'one' }))
     socket.push(raw('A2', { conversation: 'two' }))
-    await vi.waitFor(() => expect(received.map((m) => m.text)).toEqual(['two']))
+    await vi.waitFor(() => expect(received.map((m) => m.text)).toEqual(['one', 'two']))
+    expect(waits).toEqual([1000, 2000])
+  })
+
+  it('stops trying a message once it is stopped', async () => {
+    await linked()
+    const made = account()
+    const handle = made.listen(listener({ onMessage: async () => { throw new Error('db down') } }))
+    await vi.waitFor(() => expect(socket.opened).toHaveLength(1))
+    socket.open_()
+    socket.push(raw('A1', { conversation: 'one' }))
+    await vi.waitFor(() => expect(waits.length).toBeGreaterThan(0))
+    handle.stop()
+    const tried = waits.length
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(waits.length).toBeLessThanOrEqual(tried + 1)
   })
 
   it('reads no thread back: WhatsApp brings what was missed by itself', async () => {

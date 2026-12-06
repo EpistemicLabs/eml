@@ -236,6 +236,8 @@ export class WhatsAppAccount implements ChatAccount {
     const linked = isLinked((await this.keys()).creds)
     if (this.status.state === 'unlinked' && this.method === null) return
     if (reason === 'restart_required') {
+      // Stopped, nothing connects again: neither WhatsApp's request for a new connection nor a lost one (below).
+      if (this.stopped) return
       this.status = linked ? { state: 'connecting' } : this.status
       await this.socket.open(await this.keys())
       return
@@ -272,9 +274,27 @@ export class WhatsAppAccount implements ChatAccount {
       const listener = this.listener
       if (!listener) return
       const message = await this.toMessage(raw)
-      // A message that could not be stored stops no other: WhatsApp has acknowledged it already.
-      if (message) await listener.onMessage(message).catch(() => undefined)
+      if (message) await this.handOver(listener, message)
     })
+  }
+
+  /**
+   * WhatsApp has acknowledged a message already and brings it no second time: one that could not be stored is tried
+   * again, with a doubling wait, before the next, until it is stored or the account stops.
+   */
+  private async handOver(listener: ThreadListener, message: ThreadMessage): Promise<void> {
+    let wait = this.first
+    for (;;) {
+      try {
+        await listener.onMessage(message)
+        return
+      } catch {
+        if (this.stopped) return
+        await this.sleep(wait)
+        wait = Math.min(wait * 2, MAX_RECONNECT_MS)
+        if (this.stopped) return
+      }
+    }
   }
 
   private async toMessage(raw: RawMessage): Promise<ThreadMessage | null> {
