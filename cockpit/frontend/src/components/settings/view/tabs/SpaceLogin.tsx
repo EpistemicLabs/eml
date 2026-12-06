@@ -1,39 +1,41 @@
 // Settings › Spaces: the login a space runs on. Exactly one per space, so a
 // single choice, offered only once there are two logins to choose from; a
-// space whose agent has a runtime of its own keeps that one. A switch says
-// first what happens to the chats already there.
+// space whose agent has an environment of its own runs on that agent's login,
+// shown read-only (Settings › Agents changes it). A switch says first what
+// happens to the chats already there.
 import { useState } from 'react';
 
 import { useLogins, useSetSpaceLogin, type LoginInfo } from '@/lib/logins';
+import { cn } from '@/lib/utils';
 import { Button, Select } from '@/shared/view/ui';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
 import { SETTINGS_INPUT_CLASS } from '../../constants/constants';
+import type { AgentInfo } from '../../hooks/useAgents';
 import SettingsRow from '../SettingsRow';
 
 const SWITCH_NOTE = "Running chats keep the old login until they restart. Chats from the old login stay readable but can't be continued.";
 
-function LoginSelect({ logins, value, onChange, label, disabled }: { logins: LoginInfo[]; value: string; onChange: (id: string) => void; label: string; disabled?: boolean }) {
+export function LoginSelect({ logins, value, onChange, label, disabled }: { logins: LoginInfo[]; value: string; onChange: (id: string) => void; label: string; disabled?: boolean }) {
   return (
-    <Select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} className={SETTINGS_INPUT_CLASS}>
+    <Select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} className={cn(SETTINGS_INPUT_CLASS, 'w-auto')}>
       {logins.map((login) => <option key={login.id} value={login.id}>{login.label}</option>)}
     </Select>
   );
 }
 
-/** The space's login row: the agent's own runtime, or a picker when there are several logins; nothing to say otherwise. */
-export function SpaceLoginRow({ space }: { space: SpaceInfo }) {
+/** The space's login row: its agent's login, read-only; a picker when there are several logins; nothing to say otherwise. */
+export function SpaceLoginRow({ space, agents }: { space: SpaceInfo; agents: AgentInfo[] }) {
   const { data } = useLogins();
   const setLogin = useSetSpaceLogin();
   const [pending, setPending] = useState<string | null>(null);
 
   if (space.ownRuntime || space.login === null) {
+    const agentLogin = agents.find((a) => a.id === space.agent)?.login;
+    const label = data?.logins.find((login) => login.id === agentLogin)?.label;
+    const who = space.agentName ?? 'its agent';
     return (
-      <SettingsRow
-        label="Login"
-        description={`Sessions here use ${space.agentName ?? 'its agent'}'s own Claude login and tools, not the ones in Settings › Models.`}
-        inline
-      >
-        <span className="text-body text-muted-foreground">Own (agent runtime)</span>
+      <SettingsRow label="Login" description={`${who}'s login. Change it in Settings › Agents.`} inline>
+        <span className="text-body text-muted-foreground">{label ?? `${who}'s own`}</span>
       </SettingsRow>
     );
   }

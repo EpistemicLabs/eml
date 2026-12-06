@@ -72,7 +72,10 @@ export interface LinkStatus {
 
 export interface OutsideServerView {
   name: string;
-  kind: 'connector' | 'claude-plugin';
+  /** A claude.ai connector, a Claude Code plugin's server, or a server added to Claude Code by hand (`claude mcp add`). */
+  kind: 'connector' | 'claude-plugin' | 'claude-server';
+  /** The spaces it is switched on in; a new server is on in none. Missing from an older host. */
+  on?: string[];
   /** The spaces it is switched off in. */
   off: string[];
   /** Whether Claude Code holds a sign-in for it (host: outside-servers.ts readOutsideSignIns). */

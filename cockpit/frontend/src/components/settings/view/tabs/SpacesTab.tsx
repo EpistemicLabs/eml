@@ -1,8 +1,8 @@
 // Cockpit addition: Settings › Spaces. Local | Shared, the spaces of that kind as a list, then the rows that add one.
 // A space opens on its own page inside Settings (without opening it in the cockpit): its details (name, colour,
-// login), its brain (local) or members and invites (shared), WAL-safe backups, the technical details of a shared
+// agent, login), its brain (local) or members and invites (shared), WAL-safe backups, the technical details of a shared
 // space, and deleting it — all from the host (GET /api/brain-info, /api/brain-backups). Read-only except rename,
-// colour, login, "Back up now", invites and delete; switching the source to a remote brain and restoring a backup
+// colour, agent, login, "Back up now", invites and delete. A new local space picks its agent, or a new one; switching the source to a remote brain and restoring a backup
 // are later steps.
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronRight, FolderSearch, HardDriveDownload, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
@@ -11,8 +11,9 @@ import { spaceTone } from '@/lib/space-color';
 import { SPACE_HEADER } from '@/lib/space-header';
 import { stateTitle, type Team } from '@/lib/team';
 import { cn } from '@/lib/utils';
-import { createSharedSpace, createSpace, joinSharedSpace, loadSpaces, removeSpace, renameSpace, switchSpace, useActiveSpace, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
-import { Button, FOCUS } from '@/shared/view/ui';
+import { createSharedSpace, createSpace, joinSharedSpace, loadSpaces, moveSpaceToAgent, removeSpace, renameSpace, switchSpace, useActiveSpace, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
+import { useLogins } from '@/lib/logins';
+import { Button, FOCUS, Select } from '@/shared/view/ui';
 import SettingsCard from '../SettingsCard';
 import { SpaceColorPicker } from '../SpaceColorPicker';
 import SettingsRow from '../SettingsRow';
@@ -27,7 +28,7 @@ import { agentName, useAgents, type AgentInfo } from '../../hooks/useAgents';
 import { joinsLabel, pendingJoins } from '../../hooks/useSettingsMarkers';
 import { refreshTeams, useTeams } from '@/stores/useTeamStore';
 import TeamSections, { TeamDetailRows, teamStatus } from './TeamSections';
-import { SpaceLoginRow, useNewSpaceLogin } from './SpaceLogin';
+import { LoginSelect, SpaceLoginRow, useNewSpaceLogin } from './SpaceLogin';
 import { when } from '@/lib/task-board';
 
 type BrainBackup = { name: string; kind: 'manual' | 'pre-migration'; sizeBytes: number; createdAt: string };
@@ -153,33 +154,71 @@ export default function SpacesTab() {
   );
 }
 
-/** A new local brain; the main agent works in it from the start. */
+/** The agent picker's value for an agent made with the new space. */
+const NEW_AGENT = 'new';
+
+/** A new local brain and who works in it: an agent the home has (the main space's first), or a new one. */
 function NewLocalSpace({ agents, spaces }: { agents: AgentInfo[]; spaces: SpaceInfo[] }) {
-  const mainAgentName = agentName(agents, spaces.find((s) => s.main)?.agent ?? null);
+  const mainAgent = spaces.find((s) => s.main)?.agent ?? null;
   const newSpaceLogin = useNewSpaceLogin('Login for the new space');
+  const { data: loginList } = useLogins();
   const [name, setName] = useState('');
+  const [pickedAgent, setPickedAgent] = useState<string | null>(null);
+  const [agentDraft, setAgentDraft] = useState('');
+  const [agentLogin, setAgentLogin] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const agentValue = pickedAgent ?? (agents.find((a) => a.id === mainAgent) ?? agents[0])?.id ?? null;
+  const making = agentValue === NEW_AGENT;
+  const agent = agents.find((a) => a.id === agentValue);
+  const logins = loginList?.logins ?? [];
+  const newAgentLogin = (logins.find((l) => l.id === agentLogin) ?? logins.find((l) => l.default) ?? logins[0])?.id;
+
   const add = async () => {
     const trimmed = name.trim();
-    if (!trimmed) return;
+    if (!trimmed || (making && (!agentDraft.trim() || !newAgentLogin))) return;
     setBusy(true);
     setError(null);
-    const result = await createSpace(trimmed, newSpaceLogin.login);
+    const result = await createSpace(trimmed, making && newAgentLogin
+      ? { newAgent: { name: agentDraft.trim(), login: newAgentLogin } }
+      // A space whose agent has its own environment runs on that agent's login.
+      : { ...(agent ? { agent: agent.id } : {}), ...(agent?.ownRuntime ? {} : { login: newSpaceLogin.login }) });
     setBusy(false);
     if ('error' in result) { setError(result.error); return; }
     setName('');
+    setAgentDraft('');
     switchSpace(result.space);
   };
 
   return (
-    <SettingsRow
-      label="New space"
-      description={error ? <Problem>{error}</Problem> : mainAgentName ? `A new local brain for your work; ${mainAgentName} works in it from the start.` : 'A new local brain for your work.'}
-    >
+    <div className="pb-2.5">
+      <SettingsRow
+        label="New space"
+        description={error ? <Problem>{error}</Problem> : 'A new local brain for your work, and the agent that works in it.'}
+      />
       <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void add(); }}>
-        {newSpaceLogin.picker}
+        {agentValue && (
+          <Select aria-label="Agent of the new space" value={agentValue} onChange={(e) => setPickedAgent(e.target.value)} disabled={busy} className={cn(SETTINGS_INPUT_CLASS, 'w-auto')}>
+            {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            <option value={NEW_AGENT}>New agent…</option>
+          </Select>
+        )}
+        {making && (
+          <>
+            <input
+              value={agentDraft}
+              onChange={(e) => setAgentDraft(e.target.value)}
+              placeholder="Agent name"
+              aria-label="Name of the new agent"
+              maxLength={60}
+              disabled={busy}
+              className={cn(SETTINGS_INPUT_CLASS, 'w-36 max-md:w-auto max-md:flex-1')}
+            />
+            {logins.length > 1 && newAgentLogin && <LoginSelect logins={logins} value={newAgentLogin} onChange={setAgentLogin} label="Login for the new agent" disabled={busy} />}
+          </>
+        )}
+        {!making && !agent?.ownRuntime && newSpaceLogin.picker}
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
@@ -189,12 +228,65 @@ function NewLocalSpace({ agents, spaces }: { agents: AgentInfo[]; spaces: SpaceI
           disabled={busy}
           className={cn(SETTINGS_INPUT_CLASS, 'w-40 max-md:w-auto max-md:flex-1')}
         />
-        <Button size="sm" variant="outline" type="submit" disabled={busy || !name.trim()}>
+        <Button size="sm" variant="outline" type="submit" disabled={busy || !name.trim() || (making && !agentDraft.trim())}>
           {busy ? <Loader2 aria-hidden className="animate-spin" /> : <Plus aria-hidden />}
           Create
         </Button>
       </form>
-    </SettingsRow>
+    </div>
+  );
+}
+
+/** The agent working in a space, and moving the space to another one: its chats move along, once its sessions stopped. */
+function SpaceAgentRow({ space, agents }: { space: SpaceInfo; agents: AgentInfo[] }) {
+  const [pending, setPending] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const current = space.agent;
+  if (!current || agents.length === 0) return null;
+  const target = agents.find((a) => a.id === pending);
+
+  const move = async () => {
+    if (!target) return;
+    setBusy(true);
+    setError(null);
+    const result = await moveSpaceToAgent(space, target.id);
+    setBusy(false);
+    if ('error' in result) {
+      setError(result.code === 'SESSIONS_RUNNING' ? 'Sessions are running in this space. Stop its sessions first, then move it.' : result.error);
+      return;
+    }
+    setPending(null);
+  };
+
+  return (
+    <>
+      <SettingsRow label="Agent" description={error ? <Problem>{error}</Problem> : undefined}>
+        <Select
+          aria-label="Agent"
+          value={target?.id ?? current}
+          onChange={(e) => { setError(null); setPending(e.target.value === current ? null : e.target.value); }}
+          disabled={busy}
+          className={cn(SETTINGS_INPUT_CLASS, 'w-auto')}
+        >
+          {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+        </Select>
+      </SettingsRow>
+      {target && (
+        <div className="space-y-3 py-2.5">
+          <p className="text-ui leading-4.5 text-muted-foreground">
+            Move “{space.name}” to {target.name}? Its chats move along and continue on {target.name}'s login. Its sessions have to be stopped first.
+          </p>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => void move()} disabled={busy}>
+              {busy && <Loader2 aria-hidden className="animate-spin" />}
+              Move
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => { setPending(null); setError(null); }} disabled={busy}>Cancel</Button>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -321,7 +413,8 @@ function SpacePage({ space, spaces, agents, team, onBack }: { space: SpaceInfo; 
           <SettingsRow label="Colour" description={colorError ? <Problem>{colorError}</Problem> : undefined}>
             <SpaceColorPicker space={space} onError={setColorError} />
           </SettingsRow>
-          <SpaceLoginRow space={space} />
+          <SpaceAgentRow space={space} agents={agents} />
+          <SpaceLoginRow space={space} agents={agents} />
         </SettingsCard>
       </SettingsSection>
 

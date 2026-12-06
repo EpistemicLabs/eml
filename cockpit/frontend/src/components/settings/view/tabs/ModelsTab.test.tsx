@@ -43,6 +43,12 @@ function host() {
     if (url.startsWith('/api/agents/login')) {
       return Response.json({ mode: 'login', permissionMode: 'auto', chrome: false, token: { set: false, prefix: null }, account: { loggedIn: false } });
     }
+    if (url === '/api/agents') {
+      return Response.json({ handle: 'alex', name: 'Alex', agents: [
+        { id: 'juno', name: 'Juno', brainId: 'b1', spaces: [] },
+        { id: 'nova', name: 'Nova', brainId: 'b2', spaces: [], ownRuntime: true, login: 'work', signedIn: { claude: true, codex: false } },
+      ] });
+    }
     if (url.startsWith('/api/providers/claude/sign-in') && method === 'POST') {
       return Response.json({ id: 'a1', state: 'waiting', url: 'https://example.com/sign-in', userCode: null, takesCode: true, error: null });
     }
@@ -137,6 +143,27 @@ describe('Settings › Models › Logins', () => {
     await screen.findByRole('combobox', { name: 'Login' });
     await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[2]); });
     await screen.findByText('The login is used by Other.');
+  });
+
+  it('shows which agents use each login, and why one used by an agent can\'t be removed', async () => {
+    logins = [
+      { ...home, agents: ['juno'] },
+      { ...work, agents: ['juno', 'nova'], removalProblem: 'The login is used by agents Juno, Nova; give those agents another login first.' },
+    ];
+    await show();
+    await screen.findByRole('combobox', { name: 'Login' });
+    expect(await screen.findByText('Used by Juno and Nova')).toBeTruthy();
+    expect(screen.getByText('Used by Juno')).toBeTruthy();
+    const removeWork = screen.getAllByRole('button', { name: 'Remove' })[1] as HTMLButtonElement;
+    expect(removeWork.disabled).toBe(true);
+    expect(screen.getByText('The login is used by agents Juno, Nova; give those agents another login first.')).toBeTruthy();
+  });
+
+  it('shows a login\'s sign-in through the agent whose own folders hold it', async () => {
+    logins = [home, { ...work, agents: ['nova'], providers: { claude: { signedIn: false, account: null }, codex: { signedIn: false, account: null } } }];
+    await show();
+    expect(await screen.findByText('Claude Code: signed in through Nova')).toBeTruthy();
+    expect(screen.getByText('Claude Code: name@example.com · Max')).toBeTruthy();
   });
 
   it('signs in the picked login when it is not the open space\'s', async () => {

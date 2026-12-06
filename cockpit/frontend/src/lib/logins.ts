@@ -27,6 +27,8 @@ export interface LoginInfo {
   default: boolean;
   /** Ids of the spaces that use it. */
   spaces: string[];
+  /** Ids of the agents whose environment runs on it. Missing from an older host. */
+  agents?: string[];
   providers: Partial<Record<LLMProvider, LoginProviderState>>;
   /** Why the host would refuse to remove it, or null when it can be removed. */
   removalProblem: string | null;
