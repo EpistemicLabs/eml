@@ -303,8 +303,9 @@ export interface SessionRuntimeStart {
   address: string
   /**
    * The folder of the files attached to its messages (chat-files.ts), when it could be made; it exists then. A runtime
-   * may give the agent read access to it (Claude Code's does, as an additional directory). Null, or a runtime that does
-   * not pass it on: the agent reads attached files only with permission.
+   * gives the agent read access to it where its CLI needs that: Claude Code as an additional directory, Qwen Code as an
+   * included directory. Codex needs nothing: its workspace sandbox reads the whole disk without asking. Null: Claude
+   * Code and Qwen Code read attached files only with permission.
    */
   attachmentsDir: string | null
   /**
