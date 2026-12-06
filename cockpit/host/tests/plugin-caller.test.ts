@@ -10,7 +10,7 @@ import { readManifest, type PluginManifest } from '../src/domain/plugin-manifest
 import { McpRelay, type RelayCaller } from '../src/infrastructure/plugins/mcp-relay.js'
 import { McpOAuth } from '../src/infrastructure/plugins/mcp-oauth.js'
 import { CallerSigner, verifyCaller, type CallerClaims } from '../src/infrastructure/plugins/caller-assertion.js'
-import { pluginCaller } from '../src/plugin-caller.js'
+import { chatCaller, pluginCaller } from '../src/plugin-caller.js'
 import type { Connection } from '../src/domain/space-plugins.js'
 import type { BrainSpace } from '../src/brain-space.js'
 
@@ -249,5 +249,32 @@ describe('the plugin keys', () => {
     expect(keys.pluginOf('')).toBeNull()
     expect(keys.pluginOf(`${key}x`)).toBeNull()
     expect(new PluginKeys().pluginOf(key)).toBeNull()
+  })
+})
+
+describe('where a verified caller\'s WhatsApp tools act (plugin-caller.ts chatCaller)', () => {
+  const space = (id: string, shared: boolean | null) => ({ id, name: id, shared }) as unknown as BrainSpace
+  const main = space('brain-main', false)
+  const team = space('brain-team', true)
+  const entries: Record<string, { spaceId: string | null; taskId: string | null }> = {
+    's-main': { spaceId: null, taskId: 'task-ledger' },
+    's-team': { spaceId: 'brain-team', taskId: null },
+    's-gone-space': { spaceId: 'brain-removed', taskId: null },
+  }
+  const where = chatCaller({ spaces: { main, get: (id) => [main, team].find((s) => s.id === id) }, ledger: { get: (id) => entries[id] as never } })
+
+  it('is the claims\' space and task, when the ledger still puts the session in that space', () => {
+    expect(where({ sessionId: 's-main', space: 'brain-main', taskId: 'task-1' })).toEqual({ space: 'brain-main', taskId: 'task-1' })
+    expect(where({ sessionId: 's-main', space: 'brain-main', taskId: null })).toEqual({ space: 'brain-main', taskId: null })
+  })
+
+  it('is unknown for a session gone, moved to another space, or in a space gone', () => {
+    expect(where({ sessionId: 's-gone', space: 'brain-main', taskId: null })).toBe('unknown')
+    expect(where({ sessionId: 's-main', space: 'brain-team', taskId: null })).toBe('unknown')
+    expect(where({ sessionId: 's-gone-space', space: 'brain-removed', taskId: null })).toBe('unknown')
+  })
+
+  it('is shared for a session of a shared space', () => {
+    expect(where({ sessionId: 's-team', space: 'brain-team', taskId: null })).toBe('shared')
   })
 })

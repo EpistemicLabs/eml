@@ -19,7 +19,7 @@ import { readDefaultProvider } from './provider-settings.js'
 import { readTerminalFallback } from './terminal-fallback.js'
 import { ReportedModels } from './reported-models.js'
 import { PtyBridge } from './pty-bridge.js'
-import { pluginCaller } from './plugin-caller.js'
+import { chatCaller, pluginCaller } from './plugin-caller.js'
 import { verifyCaller } from './infrastructure/plugins/caller-assertion.js'
 import { callerSigner, mcpRelay, onSignInRefused, pluginKeys, pluginRegistry, pluginStates, pluginStore, spacePlugins } from './plugins-api.js'
 import { importBridgeAccounts, ownsBridgeAccounts, writeBridgeAccounts } from './infrastructure/plugins/bridge-accounts.js'
@@ -1641,13 +1641,7 @@ async function main() {
   // its task; the ledger must still put the session there; never in a shared space.
   const chatTools = new ChatTools({
     bridge: chatClient,
-    callerOf: ({ sessionId, space: spaceId, taskId }) => {
-      const entry = ledger.get(sessionId)
-      const space = entry ? (entry.spaceId ? spaces.get(entry.spaceId) : spaces.main) : null
-      if (!entry || !space || space.id !== spaceId) return 'unknown'
-      if (space.shared !== false) return 'shared'
-      return { space: space.id, taskId }
-    },
+    callerOf: chatCaller({ spaces, ledger }),
   })
   // A new contact for the page (contacts-api.ts): see it, start a session for it, add it to a task, or ignore it.
   const contactsApi: ContactsApiDeps = {
