@@ -54,7 +54,9 @@ A chat account (WhatsApp, `plugins/whatsapp/channel`) is a `ChatAccount`: each c
   the chat before, never the text. A person creates a task from it, adds it to a task (`POST /v1/chats/link` with
   `adopt: 'wake'`, which wakes that task) or ignores it (`POST /v1/chats/ignore`, until the next message). The
   account's own messages there are dropped. An account on in no space keeps nothing.
-- The bridge sends for it (`POST /v1/chats/send`), once per idempotency key (kept 24 hours). Sent for a task, the chat
+- The bridge sends for it (`POST /v1/chats/send`), once per idempotency key (kept 24 hours): the key is taken before
+  the send, so a second call with it answers `in_progress` (retryable); a send that failed after the text went out
+  is `outcome_unknown` (not retryable, kept under the key), one that failed before is `unreachable` and frees the key. Sent for a task, the chat
   is linked to that task quietly and the text kept as the task's own message; without a task nothing is linked.
 - A session reads a chat with `POST /v1/chats/read`: allowed when the chat is linked in its space, or held by no open
   task where the account is on; the task's own messages among them count as read. `thread_read` leaves chats out.
@@ -129,7 +131,7 @@ until it is renewed.
 | `POST /v1/chats/link` `{ space, taskId, sessionId, channel, chat, adopt }` | cockpit | links a chat to a task; `linked` or `refused` (`no_account`, `several_accounts`, `invalid_chat`) |
 | `POST /v1/chats/ignore` `{ accountId, chatId, messageIds }` | cockpit | a person ignored the chat's waiting messages they were shown; `ignored` with how many; one that came after brings the entry back |
 | `GET /v1/chats/files/<fileId>` | cockpit | the file's bytes |
-| `POST /v1/chats/send` `{ space, taskId, sessionId, channel, to, text, idempotencyKey }` | cockpit | `sent`, `failed` (`not_on_channel`, `invalid_recipient`, `not_connected`, `logged_out`, `unreachable`) or `refused` |
+| `POST /v1/chats/send` `{ space, taskId, sessionId, channel, to, text, idempotencyKey }` | cockpit | `sent`, `failed` (`not_on_channel`, `invalid_recipient`, `not_connected`, `logged_out`, `unreachable`, `outcome_unknown`, `in_progress`) or `refused` |
 | `POST /v1/chats/read` `{ space, taskId, channel, chat, limit }` | cockpit | the chat's last messages with their files; `refused` (`not_allowed`, `chat_needed`, `invalid_chat`) |
 | `POST /v1/chats/contacts` `{ space, channel, query }` | cockpit | the stored chats whose name or number matches, and for a number whether it is on the channel |
 | `GET /v1/accounts` | cockpit | the thread and chat accounts, with a chat account's link state |

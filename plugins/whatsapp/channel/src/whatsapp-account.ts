@@ -139,16 +139,23 @@ export class WhatsAppAccount implements ChatAccount {
     const thread = chatOf(to)
     if (!thread) return { kind: 'failed', reason: 'invalid_recipient', retryable: false }
     if (this.status.state !== 'connected') return { kind: 'failed', reason: 'not_connected', retryable: true }
+    const address = addressOf(thread)
+    let jid: string | null
     try {
-      const address = addressOf(thread)
-      const jid = address ? await this.socket.exists(address.slice(1)) : thread.channelId
-      if (!jid) return { kind: 'failed', reason: 'not_on_channel', retryable: false }
-      const sent = await this.socket.sendText(jid, text)
-      const chat = { channelId: canonicalChat(jid, null, () => undefined), threadTs: '' }
-      return { kind: 'sent', thread: chat, ts: tsOf(sent.timestamp, sent.id), address: addressOf(chat) ?? address ?? '' }
+      jid = address ? await this.socket.exists(address.slice(1)) : thread.channelId
     } catch {
       return { kind: 'failed', reason: 'unreachable', retryable: true }
     }
+    if (!jid) return { kind: 'failed', reason: 'not_on_channel', retryable: false }
+    let sent: { id: string; timestamp: number }
+    try {
+      sent = await this.socket.sendText(jid, text)
+    } catch {
+      // WhatsApp may have taken the text before the error: sent again, it could arrive twice.
+      return { kind: 'failed', reason: 'outcome_unknown', retryable: false }
+    }
+    const chat = { channelId: canonicalChat(jid, null, () => undefined), threadTs: '' }
+    return { kind: 'sent', thread: chat, ts: tsOf(sent.timestamp, sent.id), address: addressOf(chat) ?? address ?? '' }
   }
 
   private async startLink(method: LinkMethod, phoneNumber?: string): Promise<LinkStatus> {

@@ -271,6 +271,28 @@ describe('sending', () => {
     expect(await send({ idempotencyKey: 'k-3' })).toMatchObject({ kind: 'sent' })
   })
 
+  it('sends once when two calls with one key come at the same time', async () => {
+    const [first, second] = await Promise.all([send(), send()])
+    expect(wa.sent).toHaveLength(1)
+    expect([first.kind, second.kind].sort()).toEqual(['failed', 'sent'])
+    expect([first, second].find((one) => one.kind === 'failed')).toEqual({ kind: 'failed', reason: 'in_progress', retryable: true })
+    expect(await send()).toEqual([first, second].find((one) => one.kind === 'sent'))
+  })
+
+  it('keeps a send whose outcome is not known under its key, so asking again sends nothing', async () => {
+    wa.failWith = { kind: 'failed', reason: 'outcome_unknown', retryable: false }
+    expect(await send()).toEqual({ kind: 'failed', reason: 'outcome_unknown', retryable: false })
+    wa.failWith = null
+    expect(await send()).toEqual({ kind: 'failed', reason: 'outcome_unknown', retryable: false })
+    expect(wa.sent).toEqual([])
+  })
+
+  it('counts a send left half way (the bridge stopped during it) as one whose outcome is not known', async () => {
+    expect(await chats.reserve('wa-1', 'k-9', '2026-11-30T09:50:00.000Z')).toEqual({ kind: 'reserved' })
+    expect(await send({ idempotencyKey: 'k-9' })).toEqual({ kind: 'failed', reason: 'outcome_unknown', retryable: false })
+    expect(wa.sent).toEqual([])
+  })
+
   it('forgets its keys after a day', async () => {
     await send()
     expect(await chats.forgetBefore('2026-11-30T09:00:00.000Z')).toBe(0)

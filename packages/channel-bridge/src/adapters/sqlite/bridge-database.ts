@@ -115,7 +115,7 @@ CREATE INDEX IF NOT EXISTS thread_message_files_message ON thread_message_files 
 CREATE TABLE IF NOT EXISTS chat_sends (
   account_id TEXT NOT NULL,
   idempotency_key TEXT NOT NULL,
-  outcome TEXT NOT NULL,
+  outcome TEXT,
   at TEXT NOT NULL,
   PRIMARY KEY (account_id, idempotency_key)
 );

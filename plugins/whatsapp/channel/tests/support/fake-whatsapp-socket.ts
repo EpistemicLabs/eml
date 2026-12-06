@@ -16,6 +16,7 @@ export class FakeWhatsAppSocket implements WhatsAppSocket {
   closes = 0
   logouts = 0
   sendFails = false
+  existsFails = false
   private auth: WhatsAppAuth | null = null
   private next = 1
   private readonly states: ((state: SocketState) => void)[] = []
@@ -51,6 +52,7 @@ export class FakeWhatsAppSocket implements WhatsAppSocket {
   }
 
   async exists(number: string): Promise<string | null> {
+    if (this.existsFails) throw new Error('connection lost')
     return this.onWhatsApp.has(number) ? `${number}@s.whatsapp.net` : null
   }
 

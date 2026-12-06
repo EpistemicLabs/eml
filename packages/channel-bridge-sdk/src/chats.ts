@@ -1,8 +1,11 @@
 import type { ChannelUnavailable } from './account'
 import type { ThreadAccount, ThreadRef } from './threads'
 
-/** Why a chat message could not be sent. */
-export type ChatSendFailure = 'not_on_channel' | 'invalid_recipient' | 'not_connected' | 'logged_out' | 'unreachable'
+/**
+ * Why a chat message could not be sent. `outcome_unknown`: the channel failed after the text went out to it, so it may
+ * have arrived; sending it again could send it twice.
+ */
+export type ChatSendFailure = 'not_on_channel' | 'invalid_recipient' | 'not_connected' | 'logged_out' | 'unreachable' | 'outcome_unknown'
 
 /** `thread`: the chat it went to; `ts`: the sent message's id; `address`: the recipient's number (E.164). */
 export type ChatSendOutcome =

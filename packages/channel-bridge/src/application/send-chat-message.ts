@@ -23,9 +23,10 @@ export interface SendChatMessageRequest {
   idempotencyKey: string
 }
 
+/** `in_progress`: another call with the same key is sending it now. */
 export type SendChatMessageResult =
   | { kind: 'sent'; accountId: string; chatId: string; address: string; ts: string }
-  | { kind: 'failed'; reason: ChatSendFailure; retryable: boolean }
+  | { kind: 'failed'; reason: ChatSendFailure | 'in_progress'; retryable: boolean }
   | ChatAccountRefusal
 
 /**
@@ -36,10 +37,14 @@ export type SendChatMessageResult =
 export async function sendChatMessage(deps: SendChatMessageDeps, request: SendChatMessageRequest): Promise<SendChatMessageResult> {
   const account = chatAccountIn(deps.threadAccounts, request.space, request.channel)
   if (isRefusal(account)) return account
-  const known = await deps.chats.sent(account.accountId, request.idempotencyKey)
-  const outcome = known ?? (await account.send(request.to, request.text))
-  // A failure that may pass is not kept: the same key may be sent again.
-  if (!known && (outcome.kind === 'sent' || !outcome.retryable)) await deps.chats.remember(account.accountId, request.idempotencyKey, outcome, deps.clock.now())
+  const reservation = await deps.chats.reserve(account.accountId, request.idempotencyKey, deps.clock.now())
+  if (reservation.kind === 'in_progress') return { kind: 'failed', reason: 'in_progress', retryable: true }
+  const outcome = reservation.kind === 'known' ? reservation.outcome : await account.send(request.to, request.text)
+  if (reservation.kind === 'reserved') {
+    // A failure before anything went out may pass: its key is free again. Anything else is kept.
+    if (outcome.kind === 'failed' && outcome.retryable) await deps.chats.release(account.accountId, request.idempotencyKey)
+    else await deps.chats.settle(account.accountId, request.idempotencyKey, outcome)
+  }
   if (outcome.kind === 'failed') return outcome
   if (request.taskId !== null) {
     const now = deps.clock.now()

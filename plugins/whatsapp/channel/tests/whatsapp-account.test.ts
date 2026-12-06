@@ -295,8 +295,12 @@ describe('sending', () => {
     expect(await open.send('+4930999999', 'x')).toEqual({ kind: 'failed', reason: 'not_on_channel', retryable: false })
     expect(await open.send('Kim', 'x')).toEqual({ kind: 'failed', reason: 'invalid_recipient', retryable: false })
     socket.sendFails = true
-    expect(await open.send('+491701234567', 'x')).toEqual({ kind: 'failed', reason: 'unreachable', retryable: true })
+    // WhatsApp may have taken it before the error: it is not sent again on its own.
+    expect(await open.send('+491701234567', 'x')).toEqual({ kind: 'failed', reason: 'outcome_unknown', retryable: false })
     socket.sendFails = false
+    socket.existsFails = true
+    expect(await open.send('+491701234567', 'x')).toEqual({ kind: 'failed', reason: 'unreachable', retryable: true })
+    socket.existsFails = false
     expect(await open.send('+491701234567', 'x')).toMatchObject({ kind: 'sent' })
   })
 

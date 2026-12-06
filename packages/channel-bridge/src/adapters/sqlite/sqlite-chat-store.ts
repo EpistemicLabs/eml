@@ -1,20 +1,36 @@
 import type Database from 'better-sqlite3'
 import type { ChatSendOutcome } from '@engramprotocol/channel-bridge-sdk'
-import type { ChatStore } from '../../ports/chat-store'
+import type { ChatStore, SendReservation } from '../../ports/chat-store'
 import { parseChatSendOutcome } from './stored-shapes'
 
-/** The outcomes of chat sends in the bridge's database, by account and idempotency key. */
+/** A send takes far less than this; a key taken longer ago and never settled is one the bridge stopped during. */
+const SENDING_MS = 2 * 60_000
+
+const UNKNOWN: ChatSendOutcome = { kind: 'failed', reason: 'outcome_unknown', retryable: false }
+
+/** The outcomes of chat sends in the bridge's database, by account and idempotency key; null while one is under way. */
 export class SqliteChatStore implements ChatStore {
   constructor(private readonly db: Database.Database) {}
 
-  async sent(accountId: string, idempotencyKey: string): Promise<ChatSendOutcome | null> {
-    const row = this.db.prepare('SELECT outcome FROM chat_sends WHERE account_id = ? AND idempotency_key = ?').get(accountId, idempotencyKey) as { outcome: string } | undefined
-    return row ? parseChatSendOutcome(row.outcome) : null
+  async reserve(accountId: string, idempotencyKey: string, at: string): Promise<SendReservation> {
+    return this.db.transaction((): SendReservation => {
+      const taken = this.db.prepare('INSERT INTO chat_sends (account_id, idempotency_key, outcome, at) VALUES (?, ?, NULL, ?) ON CONFLICT (account_id, idempotency_key) DO NOTHING')
+        .run(accountId, idempotencyKey, at)
+      if (taken.changes > 0) return { kind: 'reserved' }
+      const row = this.db.prepare('SELECT outcome, at FROM chat_sends WHERE account_id = ? AND idempotency_key = ?').get(accountId, idempotencyKey) as { outcome: string | null; at: string }
+      if (row.outcome !== null) return { kind: 'known', outcome: parseChatSendOutcome(row.outcome) }
+      if (Date.parse(at) - Date.parse(row.at) < SENDING_MS) return { kind: 'in_progress' }
+      this.db.prepare('UPDATE chat_sends SET outcome = ? WHERE account_id = ? AND idempotency_key = ?').run(JSON.stringify(UNKNOWN), accountId, idempotencyKey)
+      return { kind: 'known', outcome: UNKNOWN }
+    })()
   }
 
-  async remember(accountId: string, idempotencyKey: string, outcome: ChatSendOutcome, at: string): Promise<void> {
-    this.db.prepare('INSERT INTO chat_sends (account_id, idempotency_key, outcome, at) VALUES (?, ?, ?, ?) ON CONFLICT (account_id, idempotency_key) DO NOTHING')
-      .run(accountId, idempotencyKey, JSON.stringify(outcome), at)
+  async settle(accountId: string, idempotencyKey: string, outcome: ChatSendOutcome): Promise<void> {
+    this.db.prepare('UPDATE chat_sends SET outcome = ? WHERE account_id = ? AND idempotency_key = ?').run(JSON.stringify(outcome), accountId, idempotencyKey)
+  }
+
+  async release(accountId: string, idempotencyKey: string): Promise<void> {
+    this.db.prepare('DELETE FROM chat_sends WHERE account_id = ? AND idempotency_key = ? AND outcome IS NULL').run(accountId, idempotencyKey)
   }
 
   async forgetBefore(at: string): Promise<number> {

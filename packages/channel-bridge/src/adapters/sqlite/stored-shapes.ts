@@ -39,6 +39,6 @@ export const parseSenderKind = (value: string): SenderKind => senderKindSchema.p
 
 const chatSendOutcomeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('sent'), thread: z.object({ channelId: z.string(), threadTs: z.string() }), ts: z.string(), address: z.string() }),
-  z.object({ kind: z.literal('failed'), reason: z.enum(['not_on_channel', 'invalid_recipient', 'not_connected', 'logged_out', 'unreachable']), retryable: z.boolean() }),
+  z.object({ kind: z.literal('failed'), reason: z.enum(['not_on_channel', 'invalid_recipient', 'not_connected', 'logged_out', 'unreachable', 'outcome_unknown']), retryable: z.boolean() }),
 ])
 export const parseChatSendOutcome = (json: string): ChatSendOutcome => chatSendOutcomeSchema.parse(JSON.parse(json))
