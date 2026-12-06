@@ -65,7 +65,6 @@ export class WhatsAppAccount implements ChatAccount {
   private stopped = false
   private linkedAtMs: number | null = null
   private inbox: Promise<void> = Promise.resolve()
-  private readonly outcomes = new Map<string, ChatSendOutcome>()
 
   constructor(options: WhatsAppAccountOptions) {
     this.accountId = options.accountId
@@ -118,13 +117,8 @@ export class WhatsAppAccount implements ChatAccount {
     return addressOf(thread)
   }
 
-  async send(to: string, text: string, idempotencyKey: string): Promise<ChatSendOutcome> {
-    const known = this.outcomes.get(idempotencyKey)
-    if (known) return known
-    const outcome = await this.sendOnce(to, text)
-    // A failure that may pass is not kept: the same key may be sent again.
-    if (outcome.kind === 'sent' || !outcome.retryable) this.outcomes.set(idempotencyKey, outcome)
-    return outcome
+  async send(to: string, text: string): Promise<ChatSendOutcome> {
+    return this.sendOnce(to, text)
   }
 
   async lookup(number: string): Promise<ChatLookup> {

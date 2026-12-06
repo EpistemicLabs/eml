@@ -37,7 +37,7 @@ export async function sendChatMessage(deps: SendChatMessageDeps, request: SendCh
   const account = chatAccountIn(deps.threadAccounts, request.space, request.channel)
   if (isRefusal(account)) return account
   const known = await deps.chats.sent(account.accountId, request.idempotencyKey)
-  const outcome = known ?? (await account.send(request.to, request.text, request.idempotencyKey))
+  const outcome = known ?? (await account.send(request.to, request.text))
   // A failure that may pass is not kept: the same key may be sent again.
   if (!known && (outcome.kind === 'sent' || !outcome.retryable)) await deps.chats.remember(account.accountId, request.idempotencyKey, outcome, deps.clock.now())
   if (outcome.kind === 'failed') return outcome

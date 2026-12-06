@@ -43,8 +43,8 @@ every chat is one thread (`threadTs` is `''`, `channelId` the chat). It differs 
 
 - `keepsUnlinked`: `wants` is not asked; every message from a person (`contact`, with `sender.address` the number in
   E.164) is handed over, and the bridge keeps the messages of chats no task holds for a person to take on.
-- It sends itself: `send(to, text, idempotencyKey)` answers `sent` with the chat and the message id, or `failed` with a
-  reason and whether a retry can help; `lookup(number)` asks whether a number is on the channel.
+- It sends itself: `send(to, text)` answers `sent` with the chat and the message id, or `failed` with a reason and
+  whether a retry can help; it sends each time it is asked, the bridge sends once per idempotency key; `lookup(number)` asks whether a number is on the channel.
 - `link` links it as a device of the user's phone: `start('qr' | 'code')`, `status()`, `unlink()`.
 
 An image comes as a `ThreadFile` with its bytes; other media as a placeholder text.

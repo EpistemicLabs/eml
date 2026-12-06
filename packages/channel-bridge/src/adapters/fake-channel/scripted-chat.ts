@@ -2,17 +2,16 @@ import type { ChatAccount, ChatLookup, ChatSendOutcome, LinkStatus, ThreadListen
 
 /**
  * A chat account that lives in memory: a chat of a number is `chat-<digits>`. Sends are recorded and answered with
- * the next message id; the same idempotency key twice is sent once. Numbers in `absent` are not on the channel.
+ * the next message id, each time it is asked. Numbers in `absent` are not on the channel.
  */
 export class ScriptedChat implements ChatAccount {
   readonly channel = 'whatsapp'
   readonly keepsUnlinked = true
-  readonly sent: { to: string; text: string; idempotencyKey: string }[] = []
+  readonly sent: { to: string; text: string }[] = []
   readonly absent = new Set<string>()
   listener: ThreadListener | null = null
   failWith: Extract<ChatSendOutcome, { kind: 'failed' }> | null = null
   private status: LinkStatus = { state: 'connected', phone: '+4917000000' }
-  private readonly outcomes = new Map<string, ChatSendOutcome>()
   private next = 1
 
   constructor(readonly accountId: string, readonly spaces: readonly string[]) {}
@@ -48,16 +47,13 @@ export class ScriptedChat implements ChatAccount {
     return match ? `+${match[1]}` : null
   }
 
-  async send(to: string, text: string, idempotencyKey: string): Promise<ChatSendOutcome> {
-    const known = this.outcomes.get(idempotencyKey)
-    if (known) return known
+  async send(to: string, text: string): Promise<ChatSendOutcome> {
     if (this.failWith) return this.failWith
     const thread = this.chatOf(to)
     if (!thread) return { kind: 'failed', reason: 'invalid_recipient', retryable: false }
     if (this.absent.has(thread.channelId)) return { kind: 'failed', reason: 'not_on_channel', retryable: false }
-    this.sent.push({ to, text, idempotencyKey })
+    this.sent.push({ to, text })
     const outcome: ChatSendOutcome = { kind: 'sent', thread, ts: `1764480100.SENT${this.next++}`, address: this.addressOf(thread) ?? to }
-    this.outcomes.set(idempotencyKey, outcome)
     return outcome
   }
 

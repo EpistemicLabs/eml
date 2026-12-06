@@ -54,8 +54,8 @@ export interface ChatAccount extends ThreadAccount {
   chatOf(to: string): ThreadRef | null
   /** The number (E.164) a chat is with, when the chat id names it. */
   addressOf(thread: ThreadRef): string | null
-  /** Sends a text once per `idempotencyKey`. */
-  send(to: string, text: string, idempotencyKey: string): Promise<ChatSendOutcome>
+  /** Sends the text. Asked twice, it sends twice: the bridge keeps a send's outcome by its idempotency key. */
+  send(to: string, text: string): Promise<ChatSendOutcome>
   /** Asks the channel whether the number is on it. */
   lookup(number: string): Promise<ChatLookup>
   readonly link: ChatLink

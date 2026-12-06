@@ -161,7 +161,7 @@ describe('the connection', () => {
     expect((await loadWhatsAppAuth(state)).creds).toBeNull()
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(socket.opened).toHaveLength(1)
-    expect(await made.send('+491701234567', 'hi', 'k-1')).toEqual({ kind: 'failed', reason: 'logged_out', retryable: false })
+    expect(await made.send('+491701234567', 'hi')).toEqual({ kind: 'failed', reason: 'logged_out', retryable: false })
   })
 
   it('replaced by another program: stops, keeps the keys', async () => {
@@ -215,7 +215,7 @@ describe('messages', () => {
 
   it('puts a reply from a hidden id in the chat of the number it was sent to, also after a restart', async () => {
     const made = await linkedAndOpen()
-    const sent = await made.send('+491701234567', 'Hello', 'k-1')
+    const sent = await made.send('+491701234567', 'Hello')
     socket.push(raw('R1', { conversation: 'reply' }, { remoteJid: LID, remoteJidAlt: PN }))
     await vi.waitFor(() => expect(received).toHaveLength(1))
     expect(sent).toMatchObject({ kind: 'sent', thread: { channelId: PN, threadTs: '' } })
@@ -280,24 +280,24 @@ describe('messages', () => {
 })
 
 describe('sending', () => {
-  it('sends once per key, to the chat of the number', async () => {
+  it('sends to the chat of the number, each time it is asked: the bridge keeps the key', async () => {
     const made = await linkedAndOpen()
-    const first = await made.send('+491701234567', 'Hello', 'k-1')
+    const first = await made.send('+491701234567', 'Hello')
     expect(first).toEqual({ kind: 'sent', thread: { channelId: PN, threadTs: '' }, ts: '1796558700.SENT1', address: '+491701234567' })
-    expect(await made.send('+491701234567', 'Hello', 'k-1')).toEqual(first)
-    expect(socket.sent).toEqual([{ jid: PN, text: 'Hello' }])
+    await made.send('+491701234567', 'Hello')
+    expect(socket.sent).toEqual([{ jid: PN, text: 'Hello' }, { jid: PN, text: 'Hello' }])
   })
 
   it('says why it cannot send', async () => {
     const made = account()
-    expect(await made.send('+491701234567', 'x', 'k-1')).toEqual({ kind: 'failed', reason: 'not_connected', retryable: true })
+    expect(await made.send('+491701234567', 'x')).toEqual({ kind: 'failed', reason: 'not_connected', retryable: true })
     const open = await linkedAndOpen()
-    expect(await open.send('+4930999999', 'x', 'k-2')).toEqual({ kind: 'failed', reason: 'not_on_channel', retryable: false })
-    expect(await open.send('Kim', 'x', 'k-3')).toEqual({ kind: 'failed', reason: 'invalid_recipient', retryable: false })
+    expect(await open.send('+4930999999', 'x')).toEqual({ kind: 'failed', reason: 'not_on_channel', retryable: false })
+    expect(await open.send('Kim', 'x')).toEqual({ kind: 'failed', reason: 'invalid_recipient', retryable: false })
     socket.sendFails = true
-    expect(await open.send('+491701234567', 'x', 'k-4')).toEqual({ kind: 'failed', reason: 'unreachable', retryable: true })
+    expect(await open.send('+491701234567', 'x')).toEqual({ kind: 'failed', reason: 'unreachable', retryable: true })
     socket.sendFails = false
-    expect(await open.send('+491701234567', 'x', 'k-4')).toMatchObject({ kind: 'sent' })
+    expect(await open.send('+491701234567', 'x')).toMatchObject({ kind: 'sent' })
   })
 
   it('looks a number up', async () => {
