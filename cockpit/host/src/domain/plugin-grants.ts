@@ -7,6 +7,9 @@
  */
 export type HostRoutes = 'chats'
 
+/** The header a plugin's process sends its plugin key in. */
+export const PLUGIN_KEY_HEADER = 'x-eml-plugin-key'
+
 export const PLUGIN_HOST_ROUTES: Readonly<Record<string, HostRoutes>> = { whatsapp: 'chats' }
 
 /** The routes a plugin may call back, or null when it may call none. */

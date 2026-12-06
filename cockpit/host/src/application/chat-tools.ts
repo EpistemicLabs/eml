@@ -6,8 +6,16 @@ import type { ToolAnswer } from './session-tools.js'
 /** Where a session's WhatsApp tools act: a local space, and its task when it has one. */
 export type ChatCaller = { space: string; taskId: string | null } | 'unknown' | 'shared'
 
+/** Who calls, as a verified caller assertion names them (infrastructure/plugins/caller-assertion.ts). */
+export interface ChatClaims {
+  sessionId: string
+  space: string
+  taskId: string | null
+}
+
 export interface ChatToolsDeps {
-  callerOf(sessionId: string): ChatCaller
+  /** Where the caller's tools act, read again from the ledger now: a session gone or moved is 'unknown'. */
+  callerOf(claims: ChatClaims): ChatCaller
   bridge: Pick<ChatBridge, 'send' | 'read' | 'link' | 'contacts'>
 }
 
@@ -45,10 +53,10 @@ export class ChatTools {
   constructor(private readonly deps: ChatToolsDeps) {}
 
   /** `sendId`: what the agent retries with; `idempotencyKey`: the bridge's key made of it. */
-  async send(sessionId: string, input: { to: string; text: string; sendId: string; idempotencyKey: string }): Promise<ToolAnswer> {
-    const caller = this.caller(sessionId)
+  async send(claims: ChatClaims, input: { to: string; text: string; sendId: string; idempotencyKey: string }): Promise<ToolAnswer> {
+    const caller = this.caller(claims)
     if ('isError' in caller) return caller
-    const answer = await this.deps.bridge.send({ space: caller.space, taskId: caller.taskId, sessionId, to: input.to, text: input.text, idempotencyKey: input.idempotencyKey })
+    const answer = await this.deps.bridge.send({ space: caller.space, taskId: caller.taskId, sessionId: claims.sessionId, to: input.to, text: input.text, idempotencyKey: input.idempotencyKey })
     if (answer.kind === 'off') return { isError: true, text: `${SEND_OFF}\nsend_id: ${input.sendId}` }
     if (answer.kind !== 'sent') {
       const told = refusal(answer)
@@ -60,8 +68,8 @@ export class ChatTools {
     return { isError: false, text: `Sent to ${answer.address} (chat ${answer.chatId}). ${linked}` }
   }
 
-  async read(sessionId: string, input: { chat: string | null; limit: number }): Promise<ToolAnswer> {
-    const caller = this.caller(sessionId)
+  async read(claims: ChatClaims, input: { chat: string | null; limit: number }): Promise<ToolAnswer> {
+    const caller = this.caller(claims)
     if ('isError' in caller) return caller
     const answer = await this.deps.bridge.read({ space: caller.space, taskId: caller.taskId, chat: input.chat, limit: input.limit })
     if (answer.kind !== 'messages') return refusal(answer)
@@ -69,17 +77,17 @@ export class ChatTools {
     return { isError: false, text: [UNTRUSTED_NOTE, `The chat with ${answer.address ?? 'a number WhatsApp does not show'} (chat ${answer.chatId}), oldest first:`, ...answer.messages.map(wrapChatMessage)].join('\n\n') }
   }
 
-  async link(sessionId: string, input: { chat: string }): Promise<ToolAnswer> {
-    const caller = this.caller(sessionId)
+  async link(claims: ChatClaims, input: { chat: string }): Promise<ToolAnswer> {
+    const caller = this.caller(claims)
     if ('isError' in caller) return caller
     if (!caller.taskId) return { isError: true, text: 'This session works on no task, so there is nothing to link the chat to.' }
-    const answer = await this.deps.bridge.link({ space: caller.space, taskId: caller.taskId, sessionId, chat: input.chat, adopt: 'quiet' })
+    const answer = await this.deps.bridge.link({ space: caller.space, taskId: caller.taskId, sessionId: claims.sessionId, chat: input.chat, adopt: 'quiet' })
     if (answer.kind !== 'linked') return refusal(answer)
     return { isError: false, text: `Linked: the messages of chat ${answer.chatId} now reach this task and wake it, and it left the Inbox. Read what came so far with whatsapp_read_chat.` }
   }
 
-  async contacts(sessionId: string, input: { query: string }): Promise<ToolAnswer> {
-    const caller = this.caller(sessionId)
+  async contacts(claims: ChatClaims, input: { query: string }): Promise<ToolAnswer> {
+    const caller = this.caller(claims)
     if ('isError' in caller) return caller
     const answer = await this.deps.bridge.contacts({ space: caller.space, query: input.query })
     if (answer.kind !== 'contacts') return refusal(answer)
@@ -91,8 +99,8 @@ export class ChatTools {
     return { isError: false, text: [...found, ...lookup].join('\n') }
   }
 
-  private caller(sessionId: string): { space: string; taskId: string | null } | ToolAnswer {
-    const caller = this.deps.callerOf(sessionId)
+  private caller(claims: ChatClaims): { space: string; taskId: string | null } | ToolAnswer {
+    const caller = this.deps.callerOf(claims)
     if (caller === 'unknown') return { isError: true, text: 'The cockpit does not know this session.' }
     if (caller === 'shared') return { isError: true, text: 'This session works in a shared space, where the cockpit takes no WhatsApp messages.' }
     return caller

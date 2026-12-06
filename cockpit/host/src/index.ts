@@ -20,7 +20,8 @@ import { readTerminalFallback } from './terminal-fallback.js'
 import { ReportedModels } from './reported-models.js'
 import { PtyBridge } from './pty-bridge.js'
 import { pluginCaller } from './plugin-caller.js'
-import { mcpRelay, onSignInRefused, pluginRegistry, pluginStates, pluginStore, spacePlugins } from './plugins-api.js'
+import { verifyCaller } from './infrastructure/plugins/caller-assertion.js'
+import { callerSigner, mcpRelay, onSignInRefused, pluginKeys, pluginRegistry, pluginStates, pluginStore, spacePlugins } from './plugins-api.js'
 import { importBridgeAccounts, ownsBridgeAccounts, writeBridgeAccounts } from './infrastructure/plugins/bridge-accounts.js'
 import { bridgeAccountsFor } from './domain/space-plugins.js'
 import { readAgentMcpDefinitions, readAgentRuntime } from './agent-runtime.js'
@@ -1636,15 +1637,16 @@ async function main() {
 
   // A plugin server that needs its caller hears who calls from the relay, which checks the session first (plugin-caller.ts).
   mcpRelay.onCaller(pluginCaller({ spaces, ledger }))
-  // A session's WhatsApp tools (chats-api.ts): in the session's space, for its task; never in a shared space.
+  // A session's WhatsApp tools (chats-api.ts): for the session a verified caller assertion names, in its space and for
+  // its task; the ledger must still put the session there; never in a shared space.
   const chatTools = new ChatTools({
     bridge: chatClient,
-    callerOf: (sessionId) => {
+    callerOf: ({ sessionId, space: spaceId, taskId }) => {
       const entry = ledger.get(sessionId)
       const space = entry ? (entry.spaceId ? spaces.get(entry.spaceId) : spaces.main) : null
-      if (!entry || !space) return 'unknown'
+      if (!entry || !space || space.id !== spaceId) return 'unknown'
       if (space.shared !== false) return 'shared'
-      return { space: space.id, taskId: linkTarget(entry, spaces)?.taskId ?? null }
+      return { space: space.id, taskId }
     },
   })
   // A new contact for the page (contacts-api.ts): see it, start a session for it, add it to a task, or ignore it.
@@ -1678,7 +1680,7 @@ async function main() {
       channelBridge: bridgeFiles(),
       contacts: contactsApi,
       deviceLinks,
-      chats: { tools: chatTools, spawnToken, newSendId: () => randomUUID() },
+      chats: { tools: chatTools, pluginOf: (key) => pluginKeys.pluginOf(key), callerOf: (assertion, pluginId) => verifyCaller(assertion, callerSigner.publicKey, pluginId), newSendId: () => randomUUID() },
       replyTexts: async (sessionId) => {
         const events = await earlierConversation(sessionId)
         return events ? events.flatMap((event) => (event.kind === 'text' ? [event.text] : [])) : null
