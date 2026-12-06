@@ -39,7 +39,6 @@ export const QWEN_SYSTEM_ENV: Readonly<Record<string, string>> = {
   COLORTERM: 'the same: true colour',
   FORCE_COLOR: 'the same: colour without asking the terminal',
   COLORFGBG: 'the same: a dark or light background',
-  NODE_OPTIONS: 'the heap cap the cockpit sets for a session (session-limits.ts)',
 }
 
 /**
@@ -66,6 +65,7 @@ export const QWEN_SESSION_ENV: Readonly<Record<string, string>> = {
   COCKPIT_DIAGNOSE_JS: 'the diagnostics CLI (skill report-issue)',
   EML_HOOK_CONFIG: 'the space\'s EML hook config, which the EML hooks read (shared.ts EML_HOOK_CONFIG_ENV)',
   EML_PROJECT_SCOPE: 'the session\'s project, whose notes and project block the EML hooks show',
+  NODE_OPTIONS: 'the heap cap the cockpit sets for the session\'s Qwen Code (session-limits.ts), not for the servers it starts',
 }
 
 /** Every name a Qwen Code process may get on every system. */
@@ -80,7 +80,11 @@ export function qwenEnv(os: Pick<Platform, 'sessionEnvKeys'> = platform): readon
   return [...new Set([...QWEN_ENV, ...os.sessionEnvKeys])]
 }
 
-/** What a stdio server's entry sets so that it inherits nothing of the session from Qwen Code. */
+/**
+ * What a stdio server's entry sets so that it inherits nothing of the session from Qwen Code. Each name is set to ''
+ * rather than left out: Qwen Code (0.29) starts a stdio server with its own environment, less its internal tokens,
+ * overlaid by the entry's env, so a name the entry leaves out is inherited with the session's value.
+ */
 export function blankedSessionEnv(): Record<string, string> {
   return Object.fromEntries(Object.keys(QWEN_SESSION_ENV).map((name) => [name, '']))
 }

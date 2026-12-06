@@ -250,6 +250,10 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
     const { servers } = qwenPluginEntries({ a: { local: { type: 'stdio', command: 'local-mcp', args: [], env: { OPENAI_API_KEY: 'its-own', MODE: 'fast' } } } })
     const env = (servers.local as { env: Record<string, string> }).env
     expect(env).toMatchObject({ COCKPIT_MCP_TOKEN: '', COCKPIT_SESSION_ID: '', COCKPIT_SPAWN_TOKEN: '', COCKPIT_URL: '', EML_HOOK_CONFIG: '', QWEN_HOME: '', OPENAI_BASE_URL: '', OPENAI_API_KEY: 'its-own', MODE: 'fast' })
+    // The session's heap cap is Qwen Code's, not the server's.
+    expect(env.NODE_OPTIONS).toBe('')
+    const { servers: own } = qwenPluginEntries({ a: { capped: { type: 'stdio', command: 'capped-mcp', args: [], env: { NODE_OPTIONS: '--max-old-space-size=256' } } } })
+    expect((own.capped as { env: Record<string, string> }).env.NODE_OPTIONS).toBe('--max-old-space-size=256')
     // The system's stay: PATH, HOME, locale, proxies.
     for (const name of Object.keys(QWEN_SYSTEM_ENV)) expect(env).not.toHaveProperty(name)
   })
