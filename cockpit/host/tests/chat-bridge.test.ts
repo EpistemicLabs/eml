@@ -2420,6 +2420,18 @@ describe('ChatBridge', () => {
     expect(existsSync(join(chatFiles.sessionDir('s1'), '.sent'))).toBe(true)
   })
 
+  it('writes no sent mark for a message that could not be handed over', async () => {
+    const { bridge, runtimes, chatFiles } = setup()
+    const ws = connect(bridge)
+    await flush()
+    runtimes[0].emit({ kind: 'runtime_exit', expected: false })
+    ;(bridge as unknown as { ctx: ChatContext }).ctx.terminalRuns = () => true
+    const file = attached(chatFiles, 's1', 'a.pdf')
+    ws.client({ type: 'send', text: 'look', files: [file.id] })
+    expect(ws.frames).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringContaining('terminal') }))
+    expect(existsSync(join(chatFiles.sessionDir('s1'), '.sent'))).toBe(false)
+  })
+
   it('sends files without any text', async () => {
     const { bridge, runtimes, chatFiles } = setup()
     const ws = connect(bridge)

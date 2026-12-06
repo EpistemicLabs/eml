@@ -1505,7 +1505,6 @@ export class ChatBridge {
     // First: an image that can't be read must not leave half a message behind.
     const images = imageNames.map(readPastedImage)
     const files = fileIds.map((fileId) => this.ctx.chatFiles.resolve(entry.sessionId, fileId))
-    if (files.length > 0) this.ctx.chatFiles.markSent(entry.sessionId)
     entry.keepAsk = opts.keepAsk === true
     entry.aboutStop = reminder || opts.aboutStop === true
     this.ensureStarted(entry)
@@ -1545,6 +1544,8 @@ export class ChatBridge {
     const prompt = withAttachmentLines(message, files.map(({ path }) => path))
     // A command goes as it is: some agents take one only at the start of the text.
     entry.prompts = [...entry.prompts.slice(-MAX_PROMPTS), { id, text: prompt, reads: !entry.aboutStop && !COMMAND.test(message) }]
+    // Handed over: its files stay with the session from here on (the boot sweep leaves a marked folder).
+    if (files.length > 0) this.ctx.chatFiles.markSent(entry.sessionId)
     entry.runtime?.send(id, prompt, images.map(({ mediaType, data }) => ({ mediaType, data })), origin !== null)
   }
 
