@@ -20,7 +20,7 @@ import { parkWaits, reviewsOn, SNOOZED_OPEN, undoParkWaits, unparkWaits, waitsBo
 
 /**
  * The task board's direct actions (decision cockpit-views-read-only-changes-via-ai, 1b): Hand over,
- * Looks good, Snooze, Close, End schedule and Reopen (decision task-board-reopen-action), and from a closed task's chat Send
+ * the review's main button (Approve / Close task) and Close as done, Snooze, Close, End schedule and Reopen (decision task-board-reopen-action), and from a closed task's chat Send
  * (Reopen with the message for its newest session) and As follow-up (a new task spun off from it). Everything
  * else stays in the chat.
  *
@@ -32,9 +32,10 @@ import { parkWaits, reviewsOn, SNOOZED_OPEN, undoParkWaits, unparkWaits, waitsBo
  * the pane it opened). Pending commands are kept in a file, so a restart applies them instead of
  * losing them.
  *
- * A task with repeating times is a routine: Looks good approves that one run and the task stays open, Close is
+ * A task with repeating times is a routine: the review's Approve approves that one run and the task stays open, Close is
  * refused, and End schedule clears its schedule and closes it. A task with a wake-up alone (an agent's check-back, a
- * reminder) closes like any other: Looks good and Close close it and end the wake-up with it, and the journal says so.
+ * reminder) closes like any other: Close as done and Close close it and end the wake-up with it, and the journal says so;
+ * the review's Approve (keepCheck) clears the review and keeps the wake-up.
  *
  * Got it on a review, a question or a do wait: the owner saw it. The wait goes and the journal says "<owner> got it: <what>";
  * the task is not closed and no agent is woken: it falls back to where its other facts put it (waiting on its steps,
@@ -742,7 +743,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
       if (isRoutine(task)) return { ok: true, command: save({ ...base, runOnly: true, approves }) }
       // Approve with a check coming: the check stays, so the task stays open.
       if (input.keepCheck && scheduleOf(task)?.at) return { ok: true, command: save({ ...base, runOnly: true, approves }) }
-      // What would refuse the close refuses Looks good at the click, as Close does: not after the undo window, when the
+      // What would refuse the close refuses Close task / Close as done at the click, as Close does: not after the undo window, when the
       // board already showed it done.
       const withRelations = await brain.get(`/engram/${input.taskId}`, { with_relations: 'true' }).catch(() => null) as BrainTaskWithRelations | null
       const refused = await closeRefusal(brain, withRelations ?? task, input.keep)

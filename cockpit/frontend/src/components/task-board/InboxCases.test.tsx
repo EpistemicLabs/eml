@@ -79,7 +79,7 @@ describe('each main button, by what it sends', () => {
     live.sessions = [{ id: 's1', spaceId: 'main', __projectId: 'bp-acme', lastActivity: null }];
     serve(task({ sessionIds: ['s1'] }), [item('question', { sessionId: 's1' })]);
     const panel = await open();
-    expect(panel.queryByRole('button', { name: /Approve|I did it|Try again|Start/ })).toBeNull();
+    expect(panel.queryByRole('button', { name: /Approve|Close task|I did it|Try again|Start/ })).toBeNull();
     expect(screen.getByTestId('session-chat').textContent).toBe('s1 Answer Atlas…');
     click('You decide');
     await sent('tell', { how: 'decide', waitId: 'w1' });
@@ -112,12 +112,14 @@ describe('each main button, by what it sends', () => {
     await sent('done', { waitId: 'w1' });
   });
 
-  it('a result with nothing coming: Approve closes, with Undo', async () => {
+  it('a result with nothing coming: Close task closes, with Undo', async () => {
     serve(task({ turn: 'review', group: undefined }), [item('review')]);
-    await open();
-    click('Approve');
+    const panel = await open();
+    expect(panel.queryByRole('button', { name: 'Approve' })).toBeNull();
+    click('Close task');
     await sent('approve', { waitId: 'w1' });
     expect(posts[0].body).not.toHaveProperty('keep');
+    expect(await screen.findByText('Closed as done.')).toBeTruthy();
     expect(await screen.findByRole('button', { name: 'Undo' })).toBeTruthy();
   });
 
@@ -125,6 +127,7 @@ describe('each main button, by what it sends', () => {
     serve(task({ turn: 'review', group: undefined, hasSchedule: true, schedule: { at: CHECK, by: 'atlas' } }), [item('review')]);
     const panel = await open();
     expect(panel.getByText(/^Clears the review\. Atlas still checks back/)).toBeTruthy();
+    expect(panel.queryByRole('button', { name: 'Close task' })).toBeNull();
     click('Approve');
     await sent('approve');
     expect(await screen.findByText(/^Approved\. The check .* stays\.$/)).toBeTruthy();
@@ -132,9 +135,11 @@ describe('each main button, by what it sends', () => {
 
   it('a routine\'s run: Approve approves the run; pause and end sit at its next look', async () => {
     serve(task({ turn: 'review', group: undefined, hasSchedule: true, nextRunAt: CHECK, schedule: { crons: ['0 8 * * *'] } }), [item('review')]);
-    await open();
+    const panel = await open();
+    expect(panel.queryByRole('button', { name: 'Close task' })).toBeNull();
     click('Approve');
     await sent('approve');
+    expect(await screen.findByText('Run approved. The task stays open.')).toBeTruthy();
     posts = [];
     pick('Change next look', 'Pause');
     await sent('pause-schedule');
@@ -144,14 +149,14 @@ describe('each main button, by what it sends', () => {
     await sent('end-schedule');
   });
 
-  it.each([['Approve', 'approve'], ['Close as done', 'review'], ['Not needed', 'close']])('%s on a task with decisions tied to it asks which stay, and closes with the answer', async (name, url) => {
+  it.each([['Close task', 'approve'], ['Close as done', 'review'], ['Not needed', 'close']])('%s on a task with decisions tied to it asks which stay, and closes with the answer', async (name, url) => {
     refuse = boundRefusal;
     serve(task({ turn: 'review', group: undefined }), [item('review')]);
     const panel = await open();
     expect(await panel.findByText(/asks first which of the 2 decisions and notes/)).toBeTruthy();
-    if (name === 'Approve') click('Approve'); else pick('More task actions', name);
+    if (name === 'Close task') click('Close task'); else pick('More task actions', name);
     fireEvent.click(await screen.findByRole('checkbox', { name: /Report format/ }));
-    click('Close task');
+    click('Close with these');
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1]).toMatchObject({ url, body: { keep: ['d1'], asked: ['d1', 'n1'] } });
   });
@@ -165,7 +170,7 @@ describe('each main button, by what it sends', () => {
     await open();
     pick('More task actions', 'Not needed');
     expect((await screen.findByRole('alert')).textContent).toContain('did not load');
-    expect((screen.getByRole('button', { name: 'Close task' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Close with these' }) as HTMLButtonElement).disabled).toBe(true);
     down = false;
     click('Try again');
     expect(await screen.findByRole('checkbox', { name: /Fresh every day/ })).toBeTruthy();
@@ -185,7 +190,7 @@ describe('each main button, by what it sends', () => {
     refuse = boundRefusal;
     serve(task({ turn: 'review', group: undefined }), [item('review')]);
     await open();
-    click('Approve');
+    click('Close task');
     await screen.findByRole('checkbox', { name: /Fresh every day/ });
     click('Cancel');
     expect(posts).toHaveLength(1);
@@ -297,7 +302,7 @@ describe('each main button, by what it sends', () => {
     await screen.findByRole('checkbox', { name: /Fresh every day/ });
     gone();
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Task' })).toBeNull());
-    click('Close task');
+    click('Close with these');
     await waitFor(() => expect(posts.at(-1)).toMatchObject({ url: 'close', body: { keep: ['d1', 'n1'] } }));
     await waitFor(() => expect(screen.queryByRole('checkbox')).toBeNull());
   });
@@ -332,9 +337,9 @@ describe('each main button, by what it sends', () => {
     release();
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.getByRole('checkbox', { name: /theirs/ })).toBeTruthy();
-    click('Close task');
+    click('Close with these');
     await screen.findByRole('checkbox', { name: /Fresh every day/ });
-    click('Close task');
+    click('Close with these');
     await waitFor(() => expect(posts.filter((p) => p.body.keep).map((p) => p.body.keep)).toEqual([['d9'], ['d1', 'n1']]));
   });
 
