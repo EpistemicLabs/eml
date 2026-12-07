@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { LoginTarget } from '../../domain/agent-provider.js'
 import { redactSecrets } from '../../diagnostics/redact.js'
 
@@ -13,8 +14,13 @@ export type SignInLog = (line: string) => void
 
 export const defaultSignInLog: SignInLog = (line) => { process.stderr.write(`${line}\n`) }
 
-/** Whose sign-in it is, for the log: the agent's own runtime, else the login. */
-export const signInTargetName = (target: LoginTarget): string => target.runtime?.id ?? target.login.id
+/**
+ * Whose sign-in it is, for the log: `agent:<id>` for an agent's own runtime, else `login:<hash>`. A login's id is made
+ * from the name the user gave it, which may be a person's: only the first 8 hex of its SHA-256 go into the log, enough
+ * to follow one login's lines.
+ */
+export const signInTargetName = (target: LoginTarget): string =>
+  target.runtime ? `agent:${target.runtime.id}` : `login:${createHash('sha256').update(target.login.id).digest('hex').slice(0, 8)}`
 
 export function signInLine(id: string, target: string, outcome: SignInOutcome, startedAt: number, reason?: string | null): string {
   const after = outcome === 'started' ? '' : ` after ${Math.round((Date.now() - startedAt) / 1000)}s`

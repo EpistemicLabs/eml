@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
 import type { LoginTarget, SessionAgentRuntime, SessionSpace } from '../src/domain/agent-provider.js'
@@ -199,9 +200,11 @@ describe('ClaudeSignIn', () => {
     expect(of(done.id).map(outcome)).toEqual(['started', 'done'])
     expect(of(failed.id).map(outcome)).toEqual(['started', 'failed'])
     expect(of(cancelled.id).map(outcome)).toEqual(['started', 'cancelled'])
-    expect(of(done.id)[0]).toContain('nova')
-    expect(of(failed.id)[0]).toContain('motti')
-    expect(of(cancelled.id)[0]).toContain('home')
+    // An agent by its id; a login, whose id may carry a person's name, only by a short hash of it.
+    expect(of(done.id)[0].split(' ')[2]).toBe('agent:nova')
+    expect(of(failed.id)[0].split(' ')[2]).toBe('agent:motti')
+    expect(of(cancelled.id)[0].split(' ')[2]).toBe(`login:${createHash('sha256').update('home').digest('hex').slice(0, 8)}`)
+    expect(of(cancelled.id).join('\n')).not.toMatch(/\bhome\b/)
     expect(of(failed.id)[1]).toContain('<email>')
     expect(of(done.id)[1]).toMatch(/\d+s\b/)
     for (const line of lines) {

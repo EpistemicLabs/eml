@@ -240,6 +240,7 @@ describe('a setup-token sign-in that does not go through', () => {
     expect(of(failedAttempt.id).map(outcome)).toEqual(['started', 'failed'])
     expect(of(cancelledAttempt.id).map(outcome)).toEqual(['started', 'cancelled'])
     expect(lines.map(outcome).filter((o) => o === 'no-link')).toHaveLength(1)
+    expect(new Set(lines.map((line) => line.split(' ')[2]))).toEqual(new Set(['subscription']))
     for (const line of lines) {
       expect(line.startsWith('[sign-in] ')).toBe(true)
       expect(line).not.toContain('fake-code')

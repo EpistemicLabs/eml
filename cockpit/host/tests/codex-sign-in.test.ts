@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
 import type { AppServerProcess } from '../src/infrastructure/providers/codex/app-server-client.js'
@@ -225,7 +226,8 @@ describe('CodexSignIn', () => {
     expect(of(done.id).map(outcome)).toEqual(['started', 'done'])
     expect(of(failed.id).map(outcome)).toEqual(['started', 'failed'])
     expect(of(cancelled.id).map(outcome)).toEqual(['started', 'cancelled'])
-    expect(of(done.id)[0]).toContain('work')
+    expect(of(done.id)[0].split(' ')[2]).toBe(`login:${createHash('sha256').update('work').digest('hex').slice(0, 8)}`)
+    expect(lines.join('\n')).not.toMatch(/\b(work|private|home)\b/)
     expect(of(failed.id)[1]).toContain('<email>')
     for (const line of lines) {
       expect(line.startsWith('[sign-in] ')).toBe(true)
