@@ -231,14 +231,14 @@ function PointStep({ point, choice, files: looked, time, onChoose }: { point: Re
   const showFiles = changes !== null && choice !== 'conversation';
   if (looked === 'checking') {
     return (
-      <div className="flex min-h-0 flex-col gap-2 overflow-auto px-1">
+      <div className="flex min-h-0 flex-col gap-2 overflow-auto px-1 [&>*]:shrink-0">
         <blockquote className="m-0 line-clamp-3 border-l-2 border-border pl-2 break-words text-muted-foreground">{point.text}</blockquote>
         <div role="status" className="text-muted-foreground">Checking the files…</div>
       </div>
     );
   }
   return (
-    <div className="flex min-h-0 flex-col gap-2 overflow-auto px-1">
+    <div className="flex min-h-0 flex-col gap-2 overflow-auto px-1 [&>*]:shrink-0">
       <blockquote className="m-0 line-clamp-3 border-l-2 border-border pl-2 break-words text-muted-foreground">{point.text}</blockquote>
       <div role="radiogroup" aria-label="What to restore" className="grid gap-1.5">
         {choices.map((option, index) => (
@@ -263,7 +263,15 @@ function PointStep({ point, choice, files: looked, time, onChoose }: { point: Re
         <>
           <div className="rounded-lg border border-border px-2 py-1.5">
             <ul aria-label="Files that go back" className="m-0 grid list-none gap-0.5 p-0 font-code text-ui">
-              {changes.files.map((file) => <li key={file} title={file} className="truncate">{file}</li>)}
+              {changes.files.map((file) => {
+                const cut = file.search(/[^\\/]*$/);
+                return (
+                  <li key={file} title={file} className="flex min-w-0 gap-2">
+                    <span className="flex-shrink-0">{file.slice(cut)}</span>
+                    <span className="min-w-0 truncate text-muted-foreground">{file.slice(0, cut).replace(/[\\/]$/, '')}</span>
+                  </li>
+                );
+              })}
             </ul>
             <div className="mt-1 font-code text-ui text-muted-foreground tabular-nums">{`+${changes.insertions} −${changes.deletions}`}</div>
           </div>

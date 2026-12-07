@@ -157,9 +157,18 @@ describe('the rewind menu, step 2', () => {
     expect(screen.getByText('Good. Add the due dates as a column', { selector: 'blockquote' })).toBeTruthy();
     expect(radios().map((radio) => radio.closest('label')?.querySelector('b')?.textContent)).toEqual(['Restore code and conversation · usual', 'Restore conversation', 'Restore code']);
     expect((radios()[0] as HTMLInputElement).checked).toBe(true);
-    expect(screen.getByRole('list', { name: 'Files that go back' }).textContent).toContain('/work/scripts/hansa-open.ts');
+    expect(screen.getByRole('list', { name: 'Files that go back' }).textContent).toContain('hansa-open.ts');
     expect(screen.getByText('+76 −3')).toBeTruthy();
+    // The name tells the files apart, so it leads; the folder after it is what gets cut.
+    expect(screen.getAllByRole('listitem').map((item) => item.firstElementChild?.textContent)).toEqual(['hansa-open.ts', 'package.json']);
+    expect(screen.getAllByRole('listitem')[0].textContent).toBe('hansa-open.ts/work/scripts');
     expect(screen.getByText('Changes made to these files after 08:21, also yours, are overwritten. Files created since then are deleted.')).toBeTruthy();
+  });
+
+  it('keeps each part its height on a short screen: the step scrolls instead', async () => {
+    await pick(0);
+    const quote = screen.getByText('Good. Add the due dates as a column', { selector: 'blockquote' });
+    expect(quote.parentElement?.className).toContain('[&>*]:shrink-0');
   });
 
   it('shows the files only while a choice restores them', async () => {
