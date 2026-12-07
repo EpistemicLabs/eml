@@ -64,7 +64,7 @@ export function MissionsPage() {
       <PageHeader title="Missions">
         <span className="flex-1" />
         {board && <SpaceFilter spaceId={filter.spaceId} spaces={board.spaces} onChange={(spaceId) => setTaskFilter({ spaceId })} />}
-        {/* A new mission goes into the space the page shows; with all spaces shown, into the active one. */}
+        {/* The dialog preselects the space the page shows; with all spaces shown, the active one. It shows the space and lets the user change it. */}
         <Button variant="outline" size="sm" onClick={() => openAddProject({ space: filter.spaceId ?? undefined, mission: true })}>
           <Plus aria-hidden />New mission
         </Button>
