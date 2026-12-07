@@ -206,12 +206,12 @@ class QwenProvider implements AgentProvider {
   }
 
   /**
-   * An OpenAI-compatible endpoint lists no models to Qwen Code: the one set in the settings. The picker asks without
-   * a space, so it names the home login's; a chat on another login lists its own (chat-runtime.ts configuredModel).
+   * An OpenAI-compatible endpoint lists no models to Qwen Code: the one its API names, the API the space's agent runs
+   * on (Settings › Subscriptions & APIs), else the space's login's; without a space, the home login's.
    */
-  chatModels(): Promise<ModelOption[]> {
-    const { model } = readQwenSettings()
-    return Promise.resolve(model ? [{ id: model, label: model, description: 'Set in Settings › Models › Qwen Code', resolved: model }] : [])
+  chatModels(space?: SessionSpace): Promise<ModelOption[]> {
+    const { model } = space ? qwenEndpointOf(space) : readQwenSettings()
+    return Promise.resolve(model ? [{ id: model, label: model, description: 'The model of its Qwen Code API', resolved: model }] : [])
   }
 
   /**

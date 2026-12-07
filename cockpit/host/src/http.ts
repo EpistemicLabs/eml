@@ -1372,7 +1372,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     if (resource === 'providers' && id === 'models' && !parts[3] && method === 'GET') {
       const refusals = await Promise.all(deps.providers.all().map((p) => notOfferedIn(space, p)))
       const offered = deps.providers.all().filter((_, i) => refusals[i] === null)
-      json(res, 200, { providers: await chatModels({ providers: offered, reported: (provider) => deps.reportedModels?.read(provider) ?? [] }) })
+      json(res, 200, { providers: await chatModels({ providers: offered, reported: (provider) => deps.reportedModels?.read(provider) ?? [], space: sessionSpaceOf(space) }) })
       return true
     }
 

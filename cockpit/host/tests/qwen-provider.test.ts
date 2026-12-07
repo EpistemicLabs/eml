@@ -400,6 +400,11 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
     const ownSettings = (qwenHome: string) => JSON.parse(readFileSync(join(qwenHome, 'settings.json'), 'utf8'))
     const launchIn = (session: SessionSpace) => provider.launch({ sessionId: 'c-7', address: 'x-c7', space: session, providerSessionId: null, resume: false, initialPrompt: null, unattended: false })
 
+    it('offers a new chat the model of the API its agent runs on, not the home\'s', async () => {
+      const onApi: SessionSpace = { ...novaSpace, runtime: { ...nova, credential: () => ({ kind: 'api', baseUrl: 'https://api.example.com/v1', model: 'agent-model', apiKey: null }) } }
+      expect((await provider.chatModels?.(onApi))?.map((m) => m.id)).toEqual(['agent-model'])
+    })
+
     it('writes its Qwen Code files into the folder its record names, memory off, and leaves a folder that is not there alone', () => {
       for (const dir of [novaHome, miraHome]) mkdirSync(dir, { recursive: true })
       provider.prepareRuntime?.(nova)

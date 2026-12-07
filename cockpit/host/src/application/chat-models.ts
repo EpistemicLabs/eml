@@ -1,4 +1,4 @@
-import type { AgentProvider } from '../domain/agent-provider.js'
+import type { AgentProvider, SessionSpace } from '../domain/agent-provider.js'
 import type { ModelOption } from '../domain/session-runtime.js'
 
 /**
@@ -16,6 +16,8 @@ export interface ChatModelsDeps {
   providers: AgentProvider[]
   /** The models this provider's last chat offered (reported-models.ts). */
   reported: (provider: string) => ModelOption[]
+  /** The space the picker is in: a provider names the models of what its agent runs on there. */
+  space?: SessionSpace
   timeoutMs?: number
 }
 
@@ -24,12 +26,12 @@ export interface ProviderModels {
   models: ModelOption[]
 }
 
-async function ownList(provider: AgentProvider, timeoutMs: number): Promise<ModelOption[]> {
+async function ownList(provider: AgentProvider, timeoutMs: number, space: SessionSpace | undefined): Promise<ModelOption[]> {
   if (!provider.chatModels) return []
   let timer: NodeJS.Timeout | undefined
   try {
     return await Promise.race([
-      provider.chatModels().catch(() => []),
+      provider.chatModels(space).catch(() => []),
       new Promise<ModelOption[]>((resolve) => { timer = setTimeout(() => resolve([]), timeoutMs) }),
     ])
   } finally {
@@ -40,7 +42,7 @@ async function ownList(provider: AgentProvider, timeoutMs: number): Promise<Mode
 export async function chatModels(deps: ChatModelsDeps): Promise<ProviderModels[]> {
   const offered = deps.providers.filter((provider) => provider.capabilities.chat.supported && provider.runtime.version() !== null)
   return Promise.all(offered.map(async (provider) => {
-    const own = await ownList(provider, deps.timeoutMs ?? ANSWER_TIMEOUT_MS)
+    const own = await ownList(provider, deps.timeoutMs ?? ANSWER_TIMEOUT_MS, deps.space)
     return { id: provider.id, models: own.length > 0 ? own : deps.reported(provider.id) }
   }))
 }

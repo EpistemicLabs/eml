@@ -356,11 +356,11 @@ export interface AgentProvider {
   /** The provider's sessions in the chat, where every session runs; a terminal is only the fallback (terminal-fallback.ts). */
   readonly chatRuntime: SessionRuntimeFactory
   /**
-   * The models a new chat of this provider can start with, asked without a session (the launchers' agent picker,
-   * GET /api/providers/models). Resolves, never rejects: empty when it cannot say. Absent: the provider lists its
-   * models only from a running chat, and the host offers the ones its last chat reported (application/chat-models.ts).
+   * The models a new chat of this provider can start with in `space`, asked without a session (the launchers' agent
+   * picker, GET /api/providers/models). Resolves, never rejects: empty when it cannot say. Absent: the provider lists
+   * its models only from a running chat, and the host offers the ones its last chat reported (application/chat-models.ts).
    */
-  chatModels?(): Promise<ModelOption[]>
+  chatModels?(space?: SessionSpace): Promise<ModelOption[]>
   readonly runtime: AgentRuntime
   readonly auth: AgentAuth
   /** A sign-in without a terminal; absent for a provider that signs in some other way (Qwen: an endpoint). */
