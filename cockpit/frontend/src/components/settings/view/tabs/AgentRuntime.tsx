@@ -1,160 +1,256 @@
-// Settings › Agents: what an agent runs with in its own environment (host GET/PATCH /api/agents): the login it runs
-// on in every space, its sign-in per agent CLI in its own folders, Chrome and its skills; a new agent; undoing the
-// move of the agents into their own environments. A refusal says why in the host's words (a record from before
-// version 2: the migration brings it up first).
-import { useState } from 'react';
-import { Loader2, Plus } from 'lucide-react';
+// Settings › Agents: what an agent runs with in its own environment (host GET/PATCH /api/agents): per CLI what its
+// sessions run on (a Claude Code subscription or its own sign-in, its own Codex sign-in, a Qwen Code API), the CLI its
+// new sessions start with, whether they ask before risky actions, Chrome and its skills; a new agent; undoing the move
+// of the agents into their own environments. A warning shows only when the CLI it starts with can't run for it. A
+// refusal says why in the host's words (a record from before version 2: the migration brings it up first).
+import { useState, type ReactNode } from 'react';
+import { AlertTriangle, Loader2, Plus } from 'lucide-react';
 
 import AgentSignIn from '@/components/sign-in/AgentSignIn';
-import { useLogins } from '@/lib/logins';
-import { cliLabel, useRuntimeMigration, useUndoMigration } from '@/lib/runtime-migration';
+import { useRuntimeMigration, useUndoMigration } from '@/lib/runtime-migration';
+import { CLI_NAMES, planName, subscriptionLine, useSubscriptions, type SubscriptionCli } from '@/lib/subscriptions';
 import { cn } from '@/lib/utils';
-import { Button, Switch } from '@/shared/view/ui';
+import { Button, LINK, Select, Switch } from '@/shared/view/ui';
 import { SETTINGS_INPUT_CLASS } from '../../constants/constants';
-import { createAgent, showModelsInSettings, updateAgent, type AgentInfo, type AgentSkills } from '../../hooks/useAgents';
+import { cantStart, createAgent, showAddInSettings, updateAgent, type AgentChange, type AgentInfo } from '../../hooks/useAgents';
 import SettingsCard from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
 import SettingsSegmented from '../SettingsSegmented';
-import { LoginSelect } from './SpaceLogin';
 
-/** The CLIs this page can sign in without a terminal. */
-const SIGNS_IN_HERE = new Set(['claude', 'codex']);
+const CLIS: SubscriptionCli[] = ['claude', 'codex', 'qwen'];
+/** The picker's value that opens Subscriptions & APIs with the Add form, instead of picking. */
+const ADD = '__add';
+/** What a CLI the agent can't run yet needs, in the words of the screens. */
+const NEEDS: Record<SubscriptionCli, string> = { claude: 'needs a subscription', codex: 'needs a sign-in', qwen: 'needs an API' };
 
-function Problem({ children }: { children: React.ReactNode }) {
+function Problem({ children }: { children: ReactNode }) {
   return <p role="alert" className="py-2.5 text-ui leading-4.5 text-stopped-ink">{children}</p>;
 }
 
-/** "<host>, model <model>": where the endpoint is, without its scheme and path. */
-function endpointLine(endpoint: AgentInfo['qwenEndpoint']): string {
-  if (!endpoint) return 'No endpoint set';
-  let where = endpoint.baseUrl;
-  try { where = new URL(endpoint.baseUrl).host || where; } catch { /* not a URL: shown as stored */ }
-  return `${where}, model ${endpoint.model}`;
+/** The warning mark: an agent whose sessions can't start. */
+export function CantStartMark({ label }: { label?: string }) {
+  return (
+    <AlertTriangle
+      {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
+      className="size-3 flex-shrink-0 text-warn-ink"
+    />
+  );
+}
+
+/** What the agent must do before its sessions can start: pick a subscription or an API, or sign in to Codex. */
+function cantStartText(agent: AgentInfo): string {
+  const cli = agent.start ?? 'claude';
+  const fix = cli === 'codex' ? 'Sign it in to Codex below.' : `Pick a ${CLI_NAMES[cli]} ${cli === 'qwen' ? 'API' : 'subscription'} below.`;
+  return `${agent.name} can't start sessions yet: its sessions start with ${CLI_NAMES[cli]}. ${fix}`;
 }
 
 const skillsList = (text: string): string[] => text.split(',').map((s) => s.trim()).filter(Boolean);
 
-/** One agent's login, sign-ins, Chrome and skills; read-only words for an agent not moved yet. Keyed by the agent. */
-export function AgentRuntimeSection({ agent, onChanged, onOpenModels }: { agent: AgentInfo; onChanged: () => Promise<void>; onOpenModels?: () => void }) {
-  const { data: loginList } = useLogins();
+type Where = 'use' | 'how' | 'tools';
+
+/**
+ * One agent's subscriptions, how it works and its tools; read-only words for an agent not moved yet. Keyed by the
+ * agent. `onOpenSubscriptions` opens Settings › Subscriptions & APIs (with the Add form showAddInSettings names).
+ */
+export function AgentRuntimeSection({ agent, onChanged, onOpenSubscriptions }: { agent: AgentInfo; onChanged: () => Promise<void>; onOpenSubscriptions?: () => void }) {
+  const { data: subs } = useSubscriptions();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ where: Where; text: string } | null>(null);
   const listed = Array.isArray(agent.skills) ? agent.skills : null;
   const [chosen, setChosen] = useState(listed !== null);
   const [skillsDraft, setSkillsDraft] = useState(listed?.join(', ') ?? '');
 
   if (!agent.ownRuntime) {
     return (
-      <SettingsSection title="Login and tools">
+      <SettingsSection title="Subscriptions & APIs">
         <SettingsCard>
           <SettingsRow
-            label="Login"
-            description={`${agent.name} uses the login of the space it works in until it moves to its own environment.`}
+            label="Runs on"
+            description={`${agent.name} runs on what the space it works in runs on, until it moves to its own environment.`}
           />
         </SettingsCard>
       </SettingsSection>
     );
   }
 
-  const change = async (next: { login?: string; chrome?: boolean; skills?: AgentSkills }) => {
+  const change = async (where: Where, next: AgentChange) => {
     setBusy(true);
     setError(null);
     const answer = await updateAgent(agent.id, next);
     setBusy(false);
-    if ('error' in answer) { setError(answer.error); return; }
+    if ('error' in answer) { setError({ where, text: answer.error }); return; }
     await onChanged();
+  };
+  const errorIn = (where: Where) => (error?.where === where ? <Problem>{error.text}</Problem> : null);
+
+  const openAdd = (cli: 'claude' | 'qwen') => {
+    showAddInSettings(cli);
+    onOpenSubscriptions?.();
   };
 
   const pickSkills = (mode: 'all' | 'chosen') => {
     setChosen(mode === 'chosen');
-    if (mode === 'all' && agent.skills !== 'all') void change({ skills: 'all' });
+    if (mode === 'all' && agent.skills !== 'all') void change('tools', { skills: 'all' });
   };
 
-  const logins = loginList?.logins ?? [];
-  const signedIn = Object.entries(agent.signedIn ?? {});
-  const agentLogin = agent.login ?? null;
+  const use = agent.use ?? { claude: null, codex: null, qwen: null };
+  const stored = (cli: 'claude' | 'qwen') => (subs ?? []).filter((s) => s.cli === cli && s.kind !== 'own');
+  const blocked = cantStart(agent);
+
+  /** A picker for Claude Code or Qwen Code: none, its own sign-in (Claude Code), the stored ones, and Add. */
+  const picker = (cli: 'claude' | 'qwen') => {
+    const list = stored(cli);
+    const ownAccount = cli === 'claude' ? agent.accounts?.claude ?? null : null;
+    const own = cli === 'claude' && (use.claude === 'own' || ownAccount !== null);
+    const current = use[cli];
+    const noun = cli === 'qwen' ? 'API' : 'subscription';
+    const addLabel = cli === 'qwen' ? 'Add an API' : 'Add a subscription';
+    const ownLabel = ownAccount
+      ? `${subscriptionLine({ label: planName('claude', ownAccount.plan), who: ownAccount.email })} · its own sign-in`
+      : 'Its own sign-in';
+    const describe = current ? undefined : list.length || own ? 'None picked' : `No ${noun} added yet`;
+    return (
+      <SettingsRow key={cli} label={CLI_NAMES[cli]} description={describe} inline={list.length === 0 && !own}>
+        {list.length > 0 || own ? (
+          <Select
+            aria-label={`${CLI_NAMES[cli]} ${noun} for ${agent.name}`}
+            value={current ?? ''}
+            disabled={busy || !subs}
+            onChange={(e) => {
+              if (e.target.value === ADD) { openAdd(cli); return; }
+              void change('use', { use: { [cli]: e.target.value || null } });
+            }}
+            className={cn(SETTINGS_INPUT_CLASS, 'w-auto max-w-full')}
+          >
+            <option value="">None</option>
+            {own && <option value="own">{ownLabel}</option>}
+            {list.map((sub) => <option key={sub.id} value={sub.id}>{subscriptionLine(sub)}</option>)}
+            <option value={ADD}>{addLabel}…</option>
+          </Select>
+        ) : (
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => openAdd(cli)}>{addLabel}</Button>
+        )}
+        {cli === 'claude' && current === 'own' && !agent.signedIn?.claude && (
+          <AgentSignIn provider="claude" label="Sign in" agent={agent.id} quiet disabled={busy} onDone={() => void onChanged()} />
+        )}
+      </SettingsRow>
+    );
+  };
+
+  const codexSigned = agent.signedIn?.codex === true;
+  const codexAccount = agent.accounts?.codex ?? null;
+  const codexLine = codexSigned
+    ? `${[planName('codex', codexAccount?.plan), codexAccount?.email].filter(Boolean).join(' · ') || 'Signed in'} · signed in for ${agent.name} only`
+    : 'Not signed in';
 
   return (
-    <SettingsSection title="Login and tools" description={`What ${agent.name} runs with in every space it works in. Running sessions keep what they started with.`}>
-      <SettingsCard divided>
-        {agent.problem && <Problem>Its sessions can't start: {agent.problem}</Problem>}
-        <SettingsRow label="Login" description="The subscription its sessions run on." inline>
-          {logins.length > 0 && (
-            <LoginSelect logins={logins} value={agent.login ?? ''} onChange={(login) => void change({ login })} label={`Login of ${agent.name}`} disabled={busy} />
-          )}
-        </SettingsRow>
-        {signedIn.map(([cli, signed]) => cli === 'qwen' ? (
-          // Qwen Code has no account to sign in to: its endpoint on the agent's login is its sign-in, set in Settings › Models.
-          <SettingsRow key={cli} label={cliLabel(cli)} description={endpointLine(agent.qwenEndpoint ?? null)}>
-            {agentLogin && onOpenModels && (
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label={`${agent.qwenEndpoint ? 'Change' : 'Set up'} ${cliLabel(cli)} for ${agent.name}`}
-                onClick={() => { showModelsInSettings({ provider: 'qwen', login: agentLogin }); onOpenModels(); }}
-              >
-                {agent.qwenEndpoint ? 'Change' : 'Set up'}
-              </Button>
-            )}
+    <>
+      <SettingsSection
+        title="Subscriptions & APIs"
+        description={
+          <>
+            What {agent.name}'s sessions run on, in every space it works in. Claude Code and Qwen Code come from{' '}
+            {onOpenSubscriptions ? <button type="button" className={cn(LINK, 'min-h-0')} onClick={onOpenSubscriptions}>Subscriptions &amp; APIs</button> : 'Subscriptions & APIs'};
+            Codex signs in here, per agent.
+          </>
+        }
+      >
+        {blocked && (
+          <p role="status" className="flex items-start gap-1.5 pb-2.5 text-ui leading-4.5 text-warn-ink">
+            <span className="mt-0.75"><CantStartMark /></span>
+            {cantStartText(agent)}
+          </p>
+        )}
+        <SettingsCard divided>
+          {agent.problem && !blocked && <Problem>Its sessions can't start: {agent.problem}</Problem>}
+          {picker('claude')}
+          <SettingsRow label="Codex" description={codexLine} inline>
+            <AgentSignIn provider="codex" label={codexSigned ? 'Switch account' : 'Sign in'} agent={agent.id} quiet disabled={busy} onDone={() => void onChanged()} />
           </SettingsRow>
-        ) : (
-          <SettingsRow key={cli} label={cliLabel(cli)} description={signed ? 'Signed in' : 'Not signed in'}>
-            {!signed && SIGNS_IN_HERE.has(cli) && (
-              <AgentSignIn provider={cli as 'claude' | 'codex'} label={`Sign in to ${cliLabel(cli)}`} agent={agent.id} quiet disabled={busy} onDone={() => void onChanged()} />
-            )}
-          </SettingsRow>
-        ))}
-        <SettingsRow label="Chrome" description="Its sessions can use your Chrome browser." inline>
-          <Switch checked={agent.chrome === true} disabled={busy} onChange={(on) => void change({ chrome: on })} ariaLabel={`Chrome for ${agent.name}`} />
-        </SettingsRow>
-        <SettingsRow label="Skills" description={chosen ? 'Only the skills named here, separated by commas.' : 'Every skill in its folder.'}>
-          <div className="flex flex-wrap items-center gap-2">
+          {picker('qwen')}
+          {errorIn('use')}
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title="How it works">
+        <SettingsCard divided>
+          <SettingsRow label="Starts with" description={`The CLI ${agent.name}'s new sessions use. A running session keeps its CLI.`}>
             <SettingsSegmented
-              value={chosen ? 'chosen' : 'all'}
-              options={[{ value: 'all', label: 'All' }, { value: 'chosen', label: 'Chosen' }]}
-              onChange={pickSkills}
-              ariaLabel={`Skills of ${agent.name}: all or chosen`}
+              value={agent.start ?? 'claude'}
+              options={CLIS.map((cli) => ({
+                value: cli,
+                label: agent.ready?.[cli] === false
+                  ? <>{CLI_NAMES[cli]}<span className="font-normal text-(--color-v2-faint)">{` · ${NEEDS[cli]}`}</span></>
+                  : CLI_NAMES[cli],
+              }))}
+              onChange={(start) => void change('how', { start })}
+              ariaLabel="Starts with"
               disabled={busy}
             />
-            {chosen && (
-              <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void change({ skills: skillsList(skillsDraft) }); }}>
-                <input
-                  value={skillsDraft}
-                  onChange={(e) => setSkillsDraft(e.target.value)}
-                  placeholder="review, deploy"
-                  aria-label={`Skills of ${agent.name}`}
-                  spellCheck={false}
-                  disabled={busy}
-                  className={cn(SETTINGS_INPUT_CLASS, 'w-48 max-md:w-auto max-md:flex-1')}
-                />
-                <Button size="sm" variant="outline" type="submit" disabled={busy} aria-label="Save skills">Save</Button>
-              </form>
-            )}
-          </div>
-        </SettingsRow>
-        {error && <Problem>{error}</Problem>}
-      </SettingsCard>
-    </SettingsSection>
+          </SettingsRow>
+          <SettingsRow
+            inline
+            label="Ask before risky actions"
+            description={`${agent.ask !== false
+              ? 'On (recommended): its sessions do what is judged safe and ask before risky actions.'
+              : 'Off: its sessions act without asking. Only for an agent you trust with everything it can reach.'} Sessions started by another session always ask.`}
+          >
+            <Switch checked={agent.ask !== false} disabled={busy} onChange={(on) => void change('how', { ask: on })} ariaLabel={`Ask before risky actions for ${agent.name}`} />
+          </SettingsRow>
+          {errorIn('how')}
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title="Tools">
+        <SettingsCard divided>
+          <SettingsRow label="Chrome" description={agent.chrome ? 'Its sessions can use your Chrome browser.' : "Its sessions can't use your Chrome browser."} inline>
+            <Switch checked={agent.chrome === true} disabled={busy} onChange={(on) => void change('tools', { chrome: on })} ariaLabel={`Chrome for ${agent.name}`} />
+          </SettingsRow>
+          <SettingsRow label="Skills" description={chosen ? 'Only the skills named here, separated by commas.' : 'Every skill in its folder.'}>
+            <div className="flex flex-wrap items-center gap-2">
+              <SettingsSegmented
+                value={chosen ? 'chosen' : 'all'}
+                options={[{ value: 'all', label: 'All' }, { value: 'chosen', label: 'Chosen' }]}
+                onChange={pickSkills}
+                ariaLabel={`Skills of ${agent.name}: all or chosen`}
+                disabled={busy}
+              />
+              {chosen && (
+                <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void change('tools', { skills: skillsList(skillsDraft) }); }}>
+                  <input
+                    value={skillsDraft}
+                    onChange={(e) => setSkillsDraft(e.target.value)}
+                    placeholder="review, deploy"
+                    aria-label={`Skills of ${agent.name}`}
+                    spellCheck={false}
+                    disabled={busy}
+                    className={cn(SETTINGS_INPUT_CLASS, 'w-48 max-md:w-auto max-md:flex-1')}
+                  />
+                  <Button size="sm" variant="outline" type="submit" disabled={busy} aria-label="Save skills">Save</Button>
+                </form>
+              )}
+            </div>
+          </SettingsRow>
+          {errorIn('tools')}
+        </SettingsCard>
+      </SettingsSection>
+    </>
   );
 }
 
-/** A new agent with its own environment and brain, on the login picked (the default first). */
+/** A new agent with its own environment and brain, on the usual subscriptions (the host picks them). */
 export function NewAgent({ onCreated }: { onCreated: (id: string) => Promise<void> }) {
-  const { data: loginList } = useLogins();
   const [name, setName] = useState('');
-  const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const logins = loginList?.logins ?? [];
-  const login = (logins.find((l) => l.id === picked) ?? logins.find((l) => l.default) ?? logins[0])?.id;
 
   const add = async () => {
     const trimmed = name.trim();
-    if (!trimmed || !login) return;
+    if (!trimmed) return;
     setBusy(true);
     setError(null);
-    const answer = await createAgent(trimmed, login);
+    const answer = await createAgent(trimmed);
     setBusy(false);
     if ('error' in answer) { setError(answer.error); return; }
     setName('');
@@ -166,10 +262,11 @@ export function NewAgent({ onCreated }: { onCreated: (id: string) => Promise<voi
       <SettingsCard>
         <SettingsRow
           label="New agent"
-          description={error ? <span role="alert" className="text-stopped-ink">{error}</span> : 'With its own environment and brain. It signs in on its own; spaces pick it when they are created or moved.'}
+          description={error
+            ? <span role="alert" className="text-stopped-ink">{error}</span>
+            : 'An agent with its own brain and tools. It runs on the subscriptions you pick for it; it starts on the usual ones.'}
         >
           <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void add(); }}>
-            {logins.length > 1 && login && <LoginSelect logins={logins} value={login} onChange={setPicked} label="Login for the new agent" disabled={busy} />}
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -179,7 +276,7 @@ export function NewAgent({ onCreated }: { onCreated: (id: string) => Promise<voi
               disabled={busy}
               className={cn(SETTINGS_INPUT_CLASS, 'w-40 max-md:w-auto max-md:flex-1')}
             />
-            <Button size="sm" variant="outline" type="submit" disabled={busy || !name.trim() || !login}>
+            <Button size="sm" variant="outline" type="submit" disabled={busy || !name.trim()}>
               {busy ? <Loader2 aria-hidden className="animate-spin" /> : <Plus aria-hidden />}
               Create
             </Button>

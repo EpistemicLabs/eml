@@ -16,8 +16,6 @@ const SPACES = [
   { id: 'nova-id', name: 'Nova home', main: false, shared: false, agent: 'nova', agentName: 'Nova', color: 'slate', login: { id: 'work', label: 'Work' } },
 ];
 
-const LOGIN = (id: string, label: string, spaces: string[] = []) => ({ id, label, home: id === 'home', default: id === 'home', spaces, agents: [], providers: {}, removalProblem: null });
-let logins = [LOGIN('home', 'Home')];
 
 const AGENT = (id: string, name: string, ownRuntime: boolean, login: string | null) => ({ id, name, brainId: `b-${id}`, spaces: [], ownRuntime, login, chrome: ownRuntime ? true : null, skills: ownRuntime ? 'all' : null, signedIn: null, problem: null });
 const AGENTS = [AGENT('juno', 'Juno', false, null), AGENT('nova', 'Nova', true, 'work')];
@@ -31,7 +29,6 @@ function hostAnswers() {
     const space = new Headers(init?.headers).get(SPACE_HEADER) ?? 'none';
     if (moveAnswer && init?.method === 'PATCH' && String(init.body).includes('"agent"')) return new Response(JSON.stringify(moveAnswer.body), { status: moveAnswer.status });
     const body = url.startsWith('/api/spaces') ? (init?.method === 'PATCH' || init?.method === 'POST' ? { space: SPACES[0] } : { spaces: SPACES })
-      : url.startsWith('/api/logins') ? { logins, defaultId: 'home' }
       : url === '/api/agents' ? { handle: 'alex', name: 'Alex', agents: AGENTS }
       : url.startsWith('/api/brain-info') ? brainInfo(space)
       : url.startsWith('/api/brain-backups') ? { backups: [], backup: {} }
@@ -51,7 +48,6 @@ const openSpace = async (name: string) => {
 };
 
 beforeEach(async () => {
-  logins = [LOGIN('home', 'Home')];
   moveAnswer = null;
   fetchMock = hostAnswers();
   vi.stubGlobal('fetch', fetchMock);
@@ -138,82 +134,46 @@ describe('Settings › Spaces', () => {
   });
 });
 
-describe('Settings › Spaces › Login', () => {
-  const twoLogins = () => { logins = [LOGIN('home', 'Home', ['main-id', 'other-id']), LOGIN('work', 'Work', ['nova-id'])]; };
-
-  it('with one login offers no login to pick', async () => {
+describe('Settings › Spaces › no login', () => {
+  it('shows a space\'s agent and no login row or picker, the new-space form included', async () => {
     renderTab();
     await openSpace('Main');
     await screen.findByText('/main-id.db');
-    expect(screen.queryByRole('combobox', { name: 'Login' })).toBeNull();
-    expect(screen.queryByRole('combobox', { name: 'Login for the new space' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: /Login/ })).toBeNull();
+    expect(document.body.textContent).not.toMatch(/\blogins?\b/i);
   });
 
-  it('switches a space\'s login only after saying what happens to its chats', async () => {
-    twoLogins();
+  it('creates a new space without naming a login', async () => {
     renderTab();
-    await openSpace('Main');
-    const picker = await screen.findByRole('combobox', { name: 'Login' }) as HTMLSelectElement;
-    expect(picker.value).toBe('home');
-    fireEvent.change(picker, { target: { value: 'work' } });
-    screen.getByText(/Running chats keep the old login until they restart\. Chats from the old login stay readable but can't be continued\./);
-    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Switch' })); });
-    expect(fetchMock).toHaveBeenCalledWith('/api/spaces/main-id', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ login: 'work' }) }));
-  });
-
-  it('shows the login of a space on its agent\'s own runtime read-only, as its agent\'s login', async () => {
-    twoLogins();
-    SPACES[2] = { ...SPACES[2], ownRuntime: true, login: null } as unknown as (typeof SPACES)[number];
-    try {
-      await loadSpaces();
-      renderTab();
-      await openSpace('Nova home');
-      expect(await screen.findByText('Work')).toBeTruthy();
-      expect(screen.getByText(/Nova's login\. Change it in Settings › Agents\./)).toBeTruthy();
-      expect(screen.queryByRole('combobox', { name: 'Login' })).toBeNull();
-    } finally {
-      SPACES[2] = { ...SPACES[2], ownRuntime: false, login: { id: 'work', label: 'Work' } } as unknown as (typeof SPACES)[number];
-    }
-  });
-
-  it('creates a new space on the login picked, the default first', async () => {
-    twoLogins();
-    renderTab();
-    const picker = await screen.findByRole('combobox', { name: 'Login for the new space' }) as HTMLSelectElement;
-    expect(picker.value).toBe('home');
-    fireEvent.change(picker, { target: { value: 'work' } });
+    await screen.findByRole('combobox', { name: 'Agent of the new space' });
+    expect(screen.queryByRole('combobox', { name: /Login/ })).toBeNull();
     fireEvent.change(screen.getByPlaceholderText('Name'), { target: { value: 'Client' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Create' })); });
-    expect(fetchMock).toHaveBeenCalledWith('/api/spaces', expect.objectContaining({ method: 'POST', body: JSON.stringify({ name: 'Client', agent: 'juno', login: 'work' }) }));
+    expect(fetchMock).toHaveBeenCalledWith('/api/spaces', expect.objectContaining({ method: 'POST', body: JSON.stringify({ name: 'Client', agent: 'juno' }) }));
   });
 });
 
 describe('Settings › Spaces › Agent', () => {
   const posted = () => fetchMock.mock.calls.filter(([url, init]) => String(url) === '/api/spaces' && init?.method === 'POST').map(([, init]) => JSON.parse(String(init?.body)));
 
-  it('creates a space for an existing agent; one with its own environment takes no login', async () => {
-    logins = [LOGIN('home', 'Home'), LOGIN('work', 'Work')];
+  it('creates a space for an existing agent', async () => {
     renderTab();
     const agent = await screen.findByRole('combobox', { name: 'Agent of the new space' }) as HTMLSelectElement;
     await waitFor(() => expect(agent.value).toBe('juno'));
     fireEvent.change(agent, { target: { value: 'nova' } });
-    expect(screen.queryByRole('combobox', { name: 'Login for the new space' })).toBeNull();
     fireEvent.change(screen.getByPlaceholderText('Name'), { target: { value: 'Client' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Create' })); });
     expect(posted()).toEqual([{ name: 'Client', agent: 'nova' }]);
   });
 
-  it('creates a space with a new agent, named and on the login picked', async () => {
-    logins = [LOGIN('home', 'Home'), LOGIN('work', 'Work')];
+  it('creates a space with a new agent, named', async () => {
     renderTab();
     const agent = await screen.findByRole('combobox', { name: 'Agent of the new space' });
     fireEvent.change(agent, { target: { value: 'new' } });
     fireEvent.change(screen.getByRole('textbox', { name: 'Name of the new agent' }), { target: { value: 'Vera' } });
-    fireEvent.change(screen.getByRole('combobox', { name: 'Login for the new agent' }), { target: { value: 'work' } });
     fireEvent.change(screen.getByPlaceholderText('Name'), { target: { value: 'Client' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Create' })); });
-    expect(posted()).toEqual([{ name: 'Client', newAgent: { name: 'Vera', login: 'work' } }]);
+    expect(posted()).toEqual([{ name: 'Client', newAgent: { name: 'Vera' } }]);
   });
 
   it('moves a space to another agent after saying what moves along', async () => {
@@ -222,7 +182,7 @@ describe('Settings › Spaces › Agent', () => {
     const agent = await screen.findByRole('combobox', { name: 'Agent' }) as HTMLSelectElement;
     await waitFor(() => expect(agent.value).toBe('juno'));
     fireEvent.change(agent, { target: { value: 'nova' } });
-    expect(screen.getByText(/Its chats move along/)).toBeTruthy();
+    expect(screen.getByText(/Its chats move along and continue with Nova's persona, subscriptions and tools\./)).toBeTruthy();
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Move' })); });
     expect(fetchMock).toHaveBeenCalledWith('/api/spaces/other-id', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ agent: 'nova' }) }));

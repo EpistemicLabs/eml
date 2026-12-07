@@ -1,8 +1,8 @@
 // Cockpit addition: Settings › Spaces. Local | Shared, the spaces of that kind as a list, then the rows that add one.
 // A space opens on its own page inside Settings (without opening it in the cockpit): its details (name, colour,
-// agent, login), its brain (local) or members and invites (shared), WAL-safe backups, the technical details of a shared
+// agent), its brain (local) or members and invites (shared), WAL-safe backups, the technical details of a shared
 // space, and deleting it — all from the host (GET /api/brain-info, /api/brain-backups). Read-only except rename,
-// colour, agent, login, "Back up now", invites and delete. A new local space picks its agent, or a new one; switching the source to a remote brain and restoring a backup
+// colour, agent, "Back up now", invites and delete. A new local space picks its agent, or a new one; switching the source to a remote brain and restoring a backup
 // are later steps.
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronRight, FolderSearch, HardDriveDownload, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
@@ -12,7 +12,6 @@ import { SPACE_HEADER } from '@/lib/space-header';
 import { stateTitle, type Team } from '@/lib/team';
 import { cn } from '@/lib/utils';
 import { createSharedSpace, createSpace, joinSharedSpace, loadSpaces, moveSpaceToAgent, removeSpace, renameSpace, switchSpace, useActiveSpace, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
-import { useLogins } from '@/lib/logins';
 import { Button, FOCUS, Select } from '@/shared/view/ui';
 import SettingsCard from '../SettingsCard';
 import { SpaceColorPicker } from '../SpaceColorPicker';
@@ -28,7 +27,6 @@ import { agentName, useAgents, type AgentInfo } from '../../hooks/useAgents';
 import { joinsLabel, pendingJoins } from '../../hooks/useSettingsMarkers';
 import { refreshTeams, useTeams } from '@/stores/useTeamStore';
 import TeamSections, { TeamDetailRows, teamStatus } from './TeamSections';
-import { LoginSelect, SpaceLoginRow, useNewSpaceLogin } from './SpaceLogin';
 import { when } from '@/lib/task-board';
 
 type BrainBackup = { name: string; kind: 'manual' | 'pre-migration'; sizeBytes: number; createdAt: string };
@@ -160,30 +158,23 @@ const NEW_AGENT = 'new';
 /** A new local brain and who works in it: an agent the home has (the main space's first), or a new one. */
 function NewLocalSpace({ agents, spaces }: { agents: AgentInfo[]; spaces: SpaceInfo[] }) {
   const mainAgent = spaces.find((s) => s.main)?.agent ?? null;
-  const newSpaceLogin = useNewSpaceLogin('Login for the new space');
-  const { data: loginList } = useLogins();
   const [name, setName] = useState('');
   const [pickedAgent, setPickedAgent] = useState<string | null>(null);
   const [agentDraft, setAgentDraft] = useState('');
-  const [agentLogin, setAgentLogin] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const agentValue = pickedAgent ?? (agents.find((a) => a.id === mainAgent) ?? agents[0])?.id ?? null;
   const making = agentValue === NEW_AGENT;
   const agent = agents.find((a) => a.id === agentValue);
-  const logins = loginList?.logins ?? [];
-  const newAgentLogin = (logins.find((l) => l.id === agentLogin) ?? logins.find((l) => l.default) ?? logins[0])?.id;
 
   const add = async () => {
     const trimmed = name.trim();
-    if (!trimmed || (making && (!agentDraft.trim() || !newAgentLogin))) return;
+    if (!trimmed || (making && !agentDraft.trim())) return;
     setBusy(true);
     setError(null);
-    const result = await createSpace(trimmed, making && newAgentLogin
-      ? { newAgent: { name: agentDraft.trim(), login: newAgentLogin } }
-      // A space whose agent has its own environment runs on that agent's login.
-      : { ...(agent ? { agent: agent.id } : {}), ...(agent?.ownRuntime ? {} : { login: newSpaceLogin.login }) });
+    // Its sessions run on its agent's subscriptions.
+    const result = await createSpace(trimmed, making ? { newAgent: { name: agentDraft.trim() } } : agent ? { agent: agent.id } : {});
     setBusy(false);
     if ('error' in result) { setError(result.error); return; }
     setName('');
@@ -215,10 +206,8 @@ function NewLocalSpace({ agents, spaces }: { agents: AgentInfo[]; spaces: SpaceI
               disabled={busy}
               className={cn(SETTINGS_INPUT_CLASS, 'w-36 max-md:w-auto max-md:flex-1')}
             />
-            {logins.length > 1 && newAgentLogin && <LoginSelect logins={logins} value={newAgentLogin} onChange={setAgentLogin} label="Login for the new agent" disabled={busy} />}
           </>
         )}
-        {!making && !agent?.ownRuntime && newSpaceLogin.picker}
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
@@ -275,7 +264,7 @@ function SpaceAgentRow({ space, agents }: { space: SpaceInfo; agents: AgentInfo[
       {target && (
         <div className="space-y-3 py-2.5">
           <p className="text-ui leading-4.5 text-muted-foreground">
-            Move “{space.name}” to {target.name}? Its chats move along and continue on {target.name}'s login. Its sessions have to be stopped first.
+            Move “{space.name}” to {target.name}? Its chats move along and continue with {target.name}'s persona, subscriptions and tools. Its sessions have to be stopped first.
           </p>
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => void move()} disabled={busy}>
@@ -414,7 +403,6 @@ function SpacePage({ space, spaces, agents, team, onBack }: { space: SpaceInfo; 
             <SpaceColorPicker space={space} onError={setColorError} />
           </SettingsRow>
           <SpaceAgentRow space={space} agents={agents} />
-          <SpaceLoginRow space={space} agents={agents} />
         </SettingsCard>
       </SettingsSection>
 
@@ -492,7 +480,6 @@ function Problem({ children }: { children: React.ReactNode }) {
 /** A new shared brain on the relay; it needs the EML account in the team-brain beta. */
 function NewSharedSpace() {
   const account = useAccount();
-  const newSpaceLogin = useNewSpaceLogin('Login for the new shared space');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -504,7 +491,7 @@ function NewSharedSpace() {
   const create = async () => {
     setBusy(true);
     setError(null);
-    const result = await createSharedSpace(name.trim(), newSpaceLogin.login);
+    const result = await createSharedSpace(name.trim());
     setBusy(false);
     if ('error' in result) { setError(result.error); return; }
     setName('');
@@ -515,7 +502,6 @@ function NewSharedSpace() {
   return (
     <SettingsRow label="New shared space" description={error ? <Problem>{error}</Problem> : busy ? 'Talking to the relay…' : 'A brain you share with others.'}>
       <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void create(); }}>
-        {newSpaceLogin.picker}
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label="Shared space name" maxLength={40} disabled={busy} className={cn(spaceInput, 'w-40 max-md:w-auto max-md:flex-1')} />
         <Button size="sm" variant="outline" type="submit" disabled={busy || !name.trim()}>
           {busy ? <Loader2 aria-hidden className="animate-spin" /> : <Plus aria-hidden />}
@@ -528,7 +514,6 @@ function NewSharedSpace() {
 
 /** Joining a shared space by the invite link its owner sent. */
 function JoinSharedSpace() {
-  const newSpaceLogin = useNewSpaceLogin('Login for the joined space');
   const [link, setLink] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -536,7 +521,7 @@ function JoinSharedSpace() {
   const join = async () => {
     setBusy(true);
     setError(null);
-    const result = await joinSharedSpace('', link.trim(), newSpaceLogin.login);
+    const result = await joinSharedSpace('', link.trim());
     setBusy(false);
     if ('error' in result) { setError(result.error); return; }
     setLink('');
@@ -547,7 +532,6 @@ function JoinSharedSpace() {
   return (
     <SettingsRow label="Join a shared space" description={error ? <Problem>{error}</Problem> : busy ? 'Talking to the relay…' : 'With the invite link you were sent.'}>
       <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void join(); }}>
-        {newSpaceLogin.picker}
         <input value={link} onChange={(e) => setLink(e.target.value)} placeholder="Invite link" aria-label="Invite link" spellCheck={false} disabled={busy} className={cn(spaceInput, 'w-56 font-code max-md:w-auto max-md:flex-1')} />
         <Button size="sm" variant="outline" type="submit" disabled={busy || !link.trim()}>Join</Button>
       </form>

@@ -8,8 +8,10 @@
 // engrams itself when you ask it to. An entry written before the short format
 // (rule over 200, profile over 400 characters) loads by title only — the boot
 // counts it as legacy (core boot.ts); this tab says so. Under its details,
-// what it runs with in its own environment (AgentRuntime.tsx): login, sign-ins,
-// Chrome, skills; at the end a new agent and undoing the move into own environments.
+// what it runs with in its own environment (AgentRuntime.tsx): its subscriptions
+// and APIs, the CLI it starts with, asking first, Chrome, skills; an agent whose
+// sessions can't start carries a warning mark on its tab; at the end a new agent
+// and undoing the move into own environments.
 import { useEffect, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 
@@ -17,12 +19,12 @@ import type { Engram, ListResponse } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { AgentTile, FOCUS } from '@/shared/view/ui';
 import { useActiveSpace } from '@/stores/useSpaceStore';
-import { takeAgentForSettings, useAgents, type AgentInfo } from '../../hooks/useAgents';
+import { cantStart, takeAgentForSettings, useAgents, type AgentInfo } from '../../hooks/useAgents';
 import SettingsCard, { SettingsLoading } from '../SettingsCard';
 import SettingsTabs from '../SettingsTabs';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
-import { AgentRuntimeSection, NewAgent, UndoMigration } from './AgentRuntime';
+import { AgentRuntimeSection, CantStartMark, NewAgent, UndoMigration } from './AgentRuntime';
 
 type AgentEngrams = { persona: Engram | null; rules: Engram[]; situational: Engram[]; people: Engram[] };
 
@@ -71,8 +73,8 @@ function useAgentEngrams(agentId: string | null, handle: string | null): { data:
   return { data, failed };
 }
 
-/** `onOpenModels`: opens Settings › Models (on the CLI and login showModelsInSettings names). */
-export default function AgentTab({ onOpenModels }: { onOpenModels?: () => void }) {
+/** `onOpenSubscriptions`: opens Settings › Subscriptions & APIs (with the Add form showAddInSettings names). */
+export default function AgentTab({ onOpenSubscriptions }: { onOpenSubscriptions?: () => void }) {
   const space = useActiveSpace();
   const { agents, handle, loaded, failed: agentsFailed, reload } = useAgents();
   // Opened for one agent (the migration banner's sign-in), else the active space's.
@@ -103,7 +105,7 @@ export default function AgentTab({ onOpenModels }: { onOpenModels?: () => void }
         problem ?? <SettingsLoading rows={2} label="Reading the agents…" />
       ) : (
         <SettingsTabs
-          items={agents.map((a) => ({ id: a.id, label: <><AgentTile name={a.name} />{a.name}</> }))}
+          items={agents.map((a) => ({ id: a.id, label: <><AgentTile name={a.name} />{a.name}{cantStart(a) && <CantStartMark label="can't start sessions" />}</> }))}
           value={agent?.id}
           onChange={setPickedId}
           ariaLabel="Agents"
@@ -126,7 +128,7 @@ export default function AgentTab({ onOpenModels }: { onOpenModels?: () => void }
             </SettingsCard>
           </SettingsSection>
 
-          <AgentRuntimeSection key={agent.id} agent={agent} onChanged={reload} onOpenModels={onOpenModels} />
+          <AgentRuntimeSection key={agent.id} agent={agent} onChanged={reload} onOpenSubscriptions={onOpenSubscriptions} />
 
           <SettingsSection title="Persona" description={`Who ${name} is. Loaded at the start of every session in the spaces it works in.`}>
             {!data ? pending(3) : (

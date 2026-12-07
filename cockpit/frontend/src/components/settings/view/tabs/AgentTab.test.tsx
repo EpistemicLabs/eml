@@ -1,28 +1,50 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadSpaces } from '@/stores/useSpaceStore';
-import { showAgentInSettings, takeModelsForSettings } from '../../hooks/useAgents';
+import { showAgentInSettings, takeAddForSettings } from '../../hooks/useAgents';
 import AgentTab from './AgentTab';
 
-// Settings › Agents: per agent its login, its sign-in per CLI, Chrome and skills; a new agent; undoing the move.
+// Settings › Agents: per agent what it runs on (a Claude Code subscription, its own Codex sign-in, a Qwen Code API),
+// the CLI it starts with, whether it asks before risky actions, Chrome and skills; a new agent; undoing the move.
 
 const JUNO = {
   id: 'juno', name: 'Juno', brainId: 'b-juno', spaces: [{ id: 'main-id', name: 'Main' }],
-  ownRuntime: true, login: 'home', chrome: true, skills: 'all', signedIn: { claude: true, codex: false, qwen: false }, qwenEndpoint: null, problem: null,
+  ownRuntime: true, chrome: true, skills: 'all',
+  use: { claude: 'sub-max', codex: 'own', qwen: null }, start: 'claude', ask: true,
+  ready: { claude: true, codex: true, qwen: false },
+  accounts: { claude: null, codex: { email: 'go@example.com', plan: 'go' } },
+  signedIn: { claude: false, codex: true, qwen: false }, problem: null,
 };
 const NOVA = {
   id: 'nova', name: 'Nova', brainId: 'b-nova', spaces: [{ id: 'nova-id', name: 'Nova home' }],
-  ownRuntime: true, login: 'work', chrome: false, skills: ['review', 'deploy'], signedIn: { claude: false, qwen: true },
-  qwenEndpoint: { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3.8:9b' }, problem: 'Claude Code is not signed in in its folder.',
+  ownRuntime: true, chrome: false, skills: ['review', 'deploy'],
+  use: { claude: null, codex: 'own', qwen: 'sub-qwen' }, start: 'claude', ask: false,
+  ready: { claude: false, codex: false, qwen: true },
+  accounts: { claude: null, codex: null },
+  signedIn: { claude: false, codex: false, qwen: false }, problem: null,
+};
+const SACHI = {
+  id: 'sachi', name: 'Sachi', brainId: 'b-sachi', spaces: [],
+  ownRuntime: true, chrome: true, skills: 'all',
+  use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true,
+  ready: { claude: true, codex: false, qwen: false },
+  accounts: { claude: { email: 'sachi@example.com', plan: 'max' }, codex: null },
+  signedIn: { claude: true, codex: false, qwen: false }, problem: null,
 };
 const OLD = {
-  id: 'old', name: 'Old', brainId: 'b-old', spaces: [], ownRuntime: false, login: null, chrome: null, skills: null, signedIn: null, problem: null,
+  id: 'old', name: 'Old', brainId: 'b-old', spaces: [], ownRuntime: false, chrome: null, skills: null, signedIn: null, problem: null,
+  use: null, start: null, ask: null, ready: null, accounts: null,
 };
 
-const LOGIN = (id: string, label: string) => ({ id, label, home: id === 'home', default: id === 'home', spaces: [], agents: [], providers: {}, removalProblem: null });
+const SUBS = [
+  { id: 'sub-max', cli: 'claude', kind: 'token', label: 'Claude Max', who: 'lasse@example.com', agents: [{ id: 'juno', name: 'Juno' }], removable: false, removalProblem: null },
+  { id: 'sub-pro', cli: 'claude', kind: 'token', label: 'Claude Pro', who: 'private@example.com', agents: [], removable: true, removalProblem: null },
+  { id: 'own:claude:sachi', cli: 'claude', kind: 'own', label: 'Claude Max', who: 'sachi@example.com', agents: [{ id: 'sachi', name: 'Sachi' }], removable: false, removalProblem: null },
+  { id: 'sub-qwen', cli: 'qwen', kind: 'api', label: 'qwen3.8-27b', who: 'maas.example.com', agents: [{ id: 'nova', name: 'Nova' }], removable: false, removalProblem: null },
+];
 
 type Call = { url: string; method: string; body: unknown };
 let calls: Call[];
@@ -35,7 +57,7 @@ let migrationAfterUndo: typeof migration | null;
 
 beforeEach(async () => {
   calls = [];
-  agents = [JUNO, NOVA, OLD];
+  agents = [JUNO, NOVA, SACHI, OLD];
   migration = { state: 'none', agents: [], held: [], memoryNotes: 0, unmatched: [], problems: [] };
   patchAnswer = null;
   undoRefusal = null;
@@ -46,7 +68,7 @@ beforeEach(async () => {
     const method = init?.method ?? 'GET';
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
     if (url.startsWith('/api/spaces')) return Response.json({ spaces: [{ id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', ownRuntime: true, login: null }] });
-    if (url.startsWith('/api/logins')) return Response.json({ logins: [LOGIN('home', 'Home'), LOGIN('work', 'Work')], defaultId: 'home' });
+    if (url === '/api/subscriptions') return Response.json({ subscriptions: SUBS });
     if (url.includes('/brain/')) return Response.json({ count: 0, engrams: [] });
     if (url === '/api/runtime-migration/undo') {
       if (migrationAfterUndo) migration = migrationAfterUndo;
@@ -57,8 +79,8 @@ beforeEach(async () => {
       return Response.json({ id: 'a1', state: 'waiting', url: 'https://example.com/device', userCode: 'ABCD', takesCode: false, error: null });
     }
     if (url === '/api/agents' && method === 'POST') {
-      const body = JSON.parse(String(init?.body)) as { name: string; login: string };
-      const made = { ...JUNO, id: body.name.toLowerCase(), name: body.name, login: body.login, spaces: [] };
+      const body = JSON.parse(String(init?.body)) as { name: string };
+      const made = { ...JUNO, id: body.name.toLowerCase(), name: body.name, spaces: [] };
       agents = [...agents, made];
       return Response.json({ agent: made }, { status: 201 });
     }
@@ -77,50 +99,125 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const renderTab = async (onOpenModels?: () => void) => {
+const renderTab = async (onOpenSubscriptions?: () => void) => {
   await act(async () => {
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AgentTab onOpenModels={onOpenModels} /></QueryClientProvider>);
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AgentTab onOpenSubscriptions={onOpenSubscriptions} /></QueryClientProvider>);
   });
 };
 
 const patches = () => calls.filter((c) => c.method === 'PATCH');
+const optionLabels = (select: HTMLElement) => Array.from((select as HTMLSelectElement).options).map((o) => o.textContent);
 
-describe('Settings › Agents › Login and tools', () => {
-  it('shows the agent\'s login and its sign-in per CLI', async () => {
+describe('Settings › Agents › Subscriptions & APIs', () => {
+  it('shows the Claude Code subscription the agent runs on, with the others to pick from', async () => {
     await renderTab();
-    const login = await screen.findByRole('combobox', { name: 'Login of Juno' }) as HTMLSelectElement;
-    expect(login.value).toBe('home');
-    expect(screen.getByText('Claude Code')).toBeTruthy();
-    expect(screen.getByText('Signed in')).toBeTruthy();
-    expect(screen.getByText('Codex')).toBeTruthy();
-    expect(screen.getByText('Not signed in')).toBeTruthy();
+    const claude = await screen.findByRole('combobox', { name: 'Claude Code subscription for Juno' }) as HTMLSelectElement;
+    await waitFor(() => expect(claude.value).toBe('sub-max'));
+    expect(optionLabels(claude)).toEqual(['None', 'Claude Max · lasse@example.com', 'Claude Pro · private@example.com', 'Add a subscription…']);
   });
 
-  it('shows Qwen Code\'s endpoint on the agent\'s login instead of a sign-in, and opens its settings there', async () => {
-    const openModels = vi.fn();
-    await renderTab(openModels);
-    expect(await screen.findByText('No endpoint set')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Set up Qwen Code for Juno' }));
-    expect(openModels).toHaveBeenCalledTimes(1);
-    expect(takeModelsForSettings()).toEqual({ provider: 'qwen', login: 'home' });
-    fireEvent.click(screen.getByRole('tab', { name: /Nova/ }));
-    expect(await screen.findByText('127.0.0.1:11434, model qwen3.8:9b')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Change Qwen Code for Nova' }));
-    expect(takeModelsForSettings()).toEqual({ provider: 'qwen', login: 'work' });
+  it('puts the agent on another subscription, or on none', async () => {
+    await renderTab();
+    const claude = await screen.findByRole('combobox', { name: 'Claude Code subscription for Juno' });
+    await waitFor(() => expect(optionLabels(claude)).toContain('Claude Pro · private@example.com'));
+    fireEvent.change(claude, { target: { value: 'sub-pro' } });
+    await waitFor(() => expect(patches()).toEqual([{ url: '/api/agents/juno', method: 'PATCH', body: { use: { claude: 'sub-pro' } } }]));
+    fireEvent.change(claude, { target: { value: '' } });
+    await waitFor(() => expect(patches()[1]).toEqual({ url: '/api/agents/juno', method: 'PATCH', body: { use: { claude: null } } }));
   });
 
-  it('changes the agent\'s login', async () => {
-    await renderTab();
-    fireEvent.change(await screen.findByRole('combobox', { name: 'Login of Juno' }), { target: { value: 'work' } });
-    await waitFor(() => expect(patches()).toEqual([{ url: '/api/agents/juno', method: 'PATCH', body: { login: 'work' } }]));
+  it('opens Subscriptions & APIs with the Add form from "Add a subscription…", changing nothing', async () => {
+    const open = vi.fn();
+    await renderTab(open);
+    const claude = await screen.findByRole('combobox', { name: 'Claude Code subscription for Juno' });
+    await waitFor(() => expect(optionLabels(claude)).toContain('Add a subscription…'));
+    fireEvent.change(claude, { target: { value: '__add' } });
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(takeAddForSettings()).toBe('claude');
+    expect(patches()).toEqual([]);
   });
 
-  it('signs a CLI in into the agent\'s own folders', async () => {
+  it('offers an agent its own Claude Code sign-in', async () => {
+    showAgentInSettings('sachi');
     await renderTab();
-    fireEvent.click(await screen.findByRole('button', { name: 'Sign in to Codex' }));
+    const claude = await screen.findByRole('combobox', { name: 'Claude Code subscription for Sachi' }) as HTMLSelectElement;
+    await waitFor(() => expect(claude.value).toBe('own'));
+    expect(optionLabels(claude)).toContain('Claude Max · sachi@example.com · its own sign-in');
+  });
+
+  it('shows the agent\'s own Codex sign-in, with a switch to another', async () => {
+    await renderTab();
+    expect(await screen.findByText('ChatGPT Go · go@example.com · signed in for Juno only')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Switch account' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/providers/codex/sign-in?agent=juno')).toBe(true));
   });
 
+  it('signs an agent in to Codex into its own folders', async () => {
+    showAgentInSettings('nova');
+    await renderTab();
+    expect(await screen.findByText('Not signed in')).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: /Codex/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/providers/codex/sign-in?agent=nova')).toBe(true));
+  });
+
+  it('picks a Qwen Code API, or adds one', async () => {
+    const open = vi.fn();
+    showAgentInSettings('nova');
+    await renderTab(open);
+    const qwen = await screen.findByRole('combobox', { name: 'Qwen Code API for Nova' }) as HTMLSelectElement;
+    await waitFor(() => expect(qwen.value).toBe('sub-qwen'));
+    expect(optionLabels(qwen)).toEqual(['None', 'qwen3.8-27b · maas.example.com', 'Add an API…']);
+    fireEvent.change(qwen, { target: { value: '__add' } });
+    expect(takeAddForSettings()).toBe('qwen');
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it('warns only for an agent whose start CLI can\'t run, on its page and on its tab', async () => {
+    await renderTab();
+    await screen.findByRole('combobox', { name: 'Claude Code subscription for Juno' });
+    expect(screen.queryByText(/can't start sessions yet/)).toBeNull();
+    const novaTab = screen.getByRole('tab', { name: /Nova/ });
+    expect(within(novaTab).getByRole('img', { name: "can't start sessions" })).toBeTruthy();
+    expect(within(screen.getByRole('tab', { name: /Juno/ })).queryByRole('img')).toBeNull();
+    fireEvent.click(novaTab);
+    expect(await screen.findByText("Nova can't start sessions yet: its sessions start with Claude Code. Pick a Claude Code subscription below.")).toBeTruthy();
+  });
+
+  it('never says login or account, but for the switch of a Codex sign-in to another ChatGPT account', async () => {
+    await renderTab();
+    await screen.findByRole('combobox', { name: 'Claude Code subscription for Juno' });
+    expect(document.body.textContent?.replace('Switch account', '')).not.toMatch(/\blogins?\b|\baccounts?\b/i);
+  });
+});
+
+describe('Settings › Agents › How it works', () => {
+  it('sets the CLI new sessions start with, marking one the agent can\'t run yet', async () => {
+    await renderTab();
+    const group = await screen.findByRole('radiogroup', { name: 'Starts with' });
+    expect(within(group).getByRole('radio', { name: 'Claude Code' }).getAttribute('aria-checked')).toBe('true');
+    expect(within(group).getByRole('radio', { name: /^Qwen Code\s*· needs an API$/ })).toBeTruthy();
+    fireEvent.click(within(group).getByRole('radio', { name: 'Codex' }));
+    await waitFor(() => expect(patches()).toEqual([{ url: '/api/agents/juno', method: 'PATCH', body: { start: 'codex' } }]));
+  });
+
+  it('switches asking before risky actions per agent', async () => {
+    await renderTab();
+    const ask = await screen.findByRole('switch', { name: 'Ask before risky actions for Juno' });
+    expect(ask.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText(/On \(recommended\): its sessions do what is judged safe and ask before risky actions\./)).toBeTruthy();
+    fireEvent.click(ask);
+    await waitFor(() => expect(patches()).toEqual([{ url: '/api/agents/juno', method: 'PATCH', body: { ask: false } }]));
+  });
+
+  it('says what off means', async () => {
+    showAgentInSettings('nova');
+    await renderTab();
+    expect(await screen.findByText(/Off: its sessions act without asking\. Only for an agent you trust with everything it can reach\./)).toBeTruthy();
+  });
+});
+
+describe('Settings › Agents › Tools', () => {
   it('switches Chrome and the skills', async () => {
     await renderTab();
     fireEvent.click(await screen.findByRole('switch', { name: 'Chrome for Juno' }));
@@ -146,30 +243,28 @@ describe('Settings › Agents › Login and tools', () => {
     expect(await screen.findByText("This agent's record is from before version 2; the migration brings it up first.")).toBeTruthy();
   });
 
-  it('shows why an agent\'s sessions can\'t start', async () => {
-    showAgentInSettings('nova');
+  it('shows why an agent\'s sessions can\'t start, as the host says it', async () => {
+    agents = [{ ...JUNO, problem: 'Its record cannot be read as JSON.' }];
     await renderTab();
-    expect(await screen.findByText(/Claude Code is not signed in in its folder\./)).toBeTruthy();
+    expect(await screen.findByText(/Its record cannot be read as JSON\./)).toBeTruthy();
   });
 
-  it('says an agent without its own environment uses the space\'s login, with nothing to switch', async () => {
+  it('says an agent without its own environment runs on its space\'s, with nothing to switch', async () => {
     showAgentInSettings('old');
     await renderTab();
-    expect(await screen.findByText(/uses the login of the space it works in/)).toBeTruthy();
+    expect(await screen.findByText(/runs on what the space it works in runs on/)).toBeTruthy();
     expect(screen.queryByRole('switch', { name: 'Chrome for Old' })).toBeNull();
-    expect(screen.queryByRole('combobox', { name: 'Login of Old' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Claude Code subscription for Old' })).toBeNull();
   });
 });
 
 describe('Settings › Agents › New agent', () => {
-  it('creates an agent on the login picked, the default first, and shows it', async () => {
+  it('creates an agent by its name alone and shows it', async () => {
     await renderTab();
-    const login = await screen.findByRole('combobox', { name: 'Login for the new agent' }) as HTMLSelectElement;
-    expect(login.value).toBe('home');
-    fireEvent.change(login, { target: { value: 'work' } });
+    expect(await screen.findByText(/It runs on the subscriptions you pick for it; it starts on the usual ones\./)).toBeTruthy();
     fireEvent.change(screen.getByRole('textbox', { name: 'Name of the new agent' }), { target: { value: 'Vera' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Create' })); });
-    expect(calls.find((c) => c.url === '/api/agents' && c.method === 'POST')?.body).toEqual({ name: 'Vera', login: 'work' });
+    expect(calls.find((c) => c.url === '/api/agents' && c.method === 'POST')?.body).toEqual({ name: 'Vera' });
     await waitFor(() => expect(screen.getByRole('tab', { name: /Vera/ }).getAttribute('aria-selected')).toBe('true'));
   });
 });
@@ -177,7 +272,7 @@ describe('Settings › Agents › New agent', () => {
 describe('Settings › Agents › Undo the move', () => {
   it('is offered only after the move, and undoes it after a confirm', async () => {
     await renderTab();
-    await screen.findByRole('combobox', { name: 'Login of Juno' });
+    await screen.findByRole('combobox', { name: 'Claude Code subscription for Juno' });
     expect(screen.queryByRole('button', { name: 'Undo the move' })).toBeNull();
     cleanup();
     migration = { ...migration, state: 'applied', at: '2026-12-06T10:00:00.000Z' };

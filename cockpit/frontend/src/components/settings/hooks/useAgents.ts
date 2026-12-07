@@ -1,13 +1,15 @@
 // The home's human and agents as the host lists them (GET /api/agents): the
 // human's handle and name, and per agent its id, display name, the brain's id,
-// the spaces it works in and, for an agent with an environment of its own, its
-// login, switches and sign-ins (host application/agents.ts AgentDetails).
-// Settings › Account, Agents and Spaces read it when they open; Settings ›
-// Agents creates agents and changes them (POST /api/agents, PATCH /api/agents/:id).
+// the spaces it works in and, for an agent with an environment of its own, the
+// subscriptions it runs on, the CLI it starts with, its switches and its own sign-ins
+// (host application/agents.ts AgentDetails). Settings › Account, Agents and Spaces read
+// it when they open; Settings › Agents creates agents and changes them (POST /api/agents,
+// PATCH /api/agents/:id). Every reader gets what any of them read last, so the nav's mark
+// follows a change made on the Agents page.
 import { useCallback, useEffect, useState } from 'react';
 
 import { errorText } from '@/lib/team';
-import type { LLMProvider } from '@/types/app';
+import type { SubscriptionCli } from '@/lib/subscriptions';
 
 export type AgentSkills = 'all' | string[];
 
@@ -18,14 +20,20 @@ export type AgentInfo = {
   spaces: Array<{ id: string; name: string }>;
   /** Its sessions run in its own environment (its own folders per CLI). Missing from an older host. */
   ownRuntime?: boolean;
-  /** The login its record names; null without one. */
-  login?: string | null;
+  /** Per CLI what it runs on: a subscription's or an API's id, 'own' (its own sign-in), or null (none). Null without a v2 record. */
+  use?: { claude: string | null; codex: 'own' | null; qwen: string | null } | null;
+  /** The CLI its new sessions start with. */
+  start?: SubscriptionCli | null;
+  /** Its sessions ask before risky actions. */
+  ask?: boolean | null;
+  /** Per CLI: its sessions can start with it now. */
+  ready?: Partial<Record<SubscriptionCli, boolean>> | null;
+  /** Per CLI, who its own sign-in in its folder belongs to; null where it has none. */
+  accounts?: Partial<Record<SubscriptionCli, { email: string | null; plan: string | null } | null>> | null;
   chrome?: boolean | null;
   skills?: AgentSkills | null;
   /** Per agent CLI its record names: signed in in its own folders; null without a readable record. */
   signedIn?: Partial<Record<string, boolean>> | null;
-  /** The endpoint Qwen Code runs with on its login (its sign-in in effect); null when none is set. Missing from an older host. */
-  qwenEndpoint?: { baseUrl: string; model: string } | null;
   /** Why its sessions can't start now; null when they can. */
   problem?: string | null;
 };
@@ -44,23 +52,28 @@ async function readAgents(): Promise<AgentsInfo> {
   return (await res.json()) as AgentsInfo;
 }
 
+// The readers mounted now: a read by one reaches all of them.
+const readers = new Set<(info: AgentsInfo) => void>();
+const publish = (info: AgentsInfo) => { for (const reader of readers) reader(info); };
+
 export function useAgents(): { agents: AgentInfo[]; handle: string | null; name: string | null; loaded: boolean; failed: boolean; reload: () => Promise<void> } {
   const [info, setInfo] = useState<AgentsInfo | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+    const reader = (value: AgentsInfo) => { if (!cancelled) { setInfo(value); setFailed(false); } };
+    readers.add(reader);
     readAgents().then(
       (value) => { if (!cancelled) setInfo(value); },
       () => { if (!cancelled) setFailed(true); },
     );
-    return () => { cancelled = true; };
+    return () => { cancelled = true; readers.delete(reader); };
   }, []);
 
   const reload = useCallback(async () => {
     try {
-      setInfo(await readAgents());
-      setFailed(false);
+      publish(await readAgents());
     } catch {
       setFailed(true);
     }
@@ -88,12 +101,26 @@ async function agentCall(path: string, method: 'POST' | 'PATCH', body: Record<st
   }
 }
 
-/** A new agent with its own environment, on the login picked. */
-export const createAgent = (name: string, login: string) => agentCall('/api/agents', 'POST', { name, login }, 'Could not create the agent');
+/** A new agent with its own environment, on the usual subscriptions. */
+export const createAgent = (name: string) => agentCall('/api/agents', 'POST', { name }, 'Could not create the agent');
 
-/** An agent's login, Chrome switch or skills. */
-export const updateAgent = (id: string, change: { login?: string; chrome?: boolean; skills?: AgentSkills }) =>
+export type AgentChange = {
+  use?: { claude?: string | null; qwen?: string | null };
+  start?: SubscriptionCli;
+  ask?: boolean;
+  chrome?: boolean;
+  skills?: AgentSkills;
+};
+
+/** What an agent runs on and how: its subscriptions, the CLI it starts with, asking first, Chrome, its skills. */
+export const updateAgent = (id: string, change: AgentChange) =>
   agentCall(`/api/agents/${encodeURIComponent(id)}`, 'PATCH', change, 'Could not change the agent');
+
+/** Whether an agent with its own environment can't start sessions now: the CLI it starts with is not ready for it. */
+export function cantStart(agent: AgentInfo): boolean {
+  if (!agent.ownRuntime || !agent.start || !agent.ready) return false;
+  return agent.ready[agent.start] !== true;
+}
 
 // The agent Settings › Agents opens on next (the migration banner's "Sign in"); taken once.
 let requestedAgent: string | null = null;
@@ -108,16 +135,16 @@ export function takeAgentForSettings(): string | null {
   return id;
 }
 
-// The CLI and login Settings › Models opens on next (Settings › Agents' "Set up" for Qwen Code); taken once.
-export type ModelsTarget = { provider: LLMProvider; login: string };
-let requestedModels: ModelsTarget | null = null;
+// The CLI whose "Add" form Settings › Subscriptions & APIs opens with next (Settings › Agents' "Add a
+// subscription…", "Use for more agents"); taken once.
+let requestedAdd: 'claude' | 'qwen' | null = null;
 
-export function showModelsInSettings(target: ModelsTarget): void {
-  requestedModels = target;
+export function showAddInSettings(cli: 'claude' | 'qwen'): void {
+  requestedAdd = cli;
 }
 
-export function takeModelsForSettings(): ModelsTarget | null {
-  const target = requestedModels;
-  requestedModels = null;
-  return target;
+export function takeAddForSettings(): 'claude' | 'qwen' | null {
+  const cli = requestedAdd;
+  requestedAdd = null;
+  return cli;
 }

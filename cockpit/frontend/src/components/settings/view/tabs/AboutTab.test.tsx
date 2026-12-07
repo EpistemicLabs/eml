@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useAppUpdate, type AppUpdateStatus } from '@/hooks/useAppUpdate';
@@ -8,7 +8,13 @@ import AboutTab from './AboutTab';
 // Settings › About › Updates: the update channel, stable or alpha (experimental).
 
 vi.mock('@/hooks/useAboutInfo', () => ({ useAboutInfo: () => ({ info: null, failed: false }) }));
-vi.mock('@/lib/providers', () => ({ useProviders: () => ({ data: [] }) }));
+let providers: unknown[] = [];
+const setSettings = vi.fn();
+vi.mock('@/lib/providers', () => ({
+  useProviders: () => ({ data: providers }),
+  useRuntimeAction: () => ({ mutate: vi.fn(), isPending: false, isError: false }),
+  useSetProviderSettings: () => ({ mutate: setSettings, isPending: false, isError: false }),
+}));
 vi.mock('@/hooks/useAppUpdate', () => ({ useAppUpdate: vi.fn() }));
 
 const status = (patch: Partial<AppUpdateStatus> = {}): AppUpdateStatus => ({
@@ -36,7 +42,10 @@ const mockHook = (s: AppUpdateStatus) => {
 };
 const channel = (name: string) => screen.getByRole('radio', { name });
 
-beforeEach(() => mockHook(status()));
+beforeEach(() => {
+  providers = [];
+  mockHook(status());
+});
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -76,5 +85,32 @@ describe('AboutTab › Updates', () => {
     mockHook(status({ error: 'Sign in to your EML account (Settings › Account) to get updates.' }));
     render(<AboutTab />);
     expect(screen.getByText('Sign in to your EML account (Settings › Account) to get updates.')).toBeTruthy();
+  });
+});
+
+const runtime = (current: string | null) => ({ channel: 'latest', autoUpdate: true, current, previous: null, lastCheckAt: null, lastResult: null });
+const PROVIDER = (id: string, label: string, version: string | null, settings: Record<string, unknown> | null = null) => ({
+  id, label, version, problem: null, problemHint: '', runtime: runtime(version), signedIn: true, isDefault: id === 'claude', settings,
+});
+
+describe('AboutTab › Agent CLIs', () => {
+  it('shows each agent CLI\'s version next to the app update, with Check now', () => {
+    providers = [PROVIDER('claude', 'Claude Code', '2.1.332'), PROVIDER('codex', 'Codex', '0.174.0', { sandboxNetwork: false, reasoningEffort: 'default' }), PROVIDER('qwen', 'Qwen Code', null)];
+    render(<AboutTab />);
+    const claude = screen.getByRole('region', { name: 'Claude Code' });
+    expect(within(claude).getByText('Version 2.1.332')).toBeTruthy();
+    expect(within(claude).getByRole('button', { name: 'Check now' })).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Codex (beta)' })).getByText('Version 0.174.0')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Qwen Code (beta)' })).getByRole('button', { name: 'Set up now' })).toBeTruthy();
+  });
+
+  it('keeps Codex\'s network in the sandbox and reasoning effort there', () => {
+    providers = [PROVIDER('codex', 'Codex', '0.174.0', { sandboxNetwork: false, reasoningEffort: 'default' })];
+    render(<AboutTab />);
+    const codex = screen.getByRole('region', { name: 'Codex (beta)' });
+    fireEvent.click(within(codex).getByRole('switch', { name: 'Network in the Codex sandbox' }));
+    expect(setSettings).toHaveBeenCalledWith({ sandboxNetwork: true });
+    fireEvent.click(within(codex).getByRole('radio', { name: 'High' }));
+    expect(setSettings).toHaveBeenCalledWith({ reasoningEffort: 'high' });
   });
 });

@@ -2,7 +2,8 @@
 // /api/providers/:id/sign-in, domain AgentSignIn). The user opens the sign-in
 // page in a tab of their own; Claude Code's page ends with a code the user
 // pastes here, Codex's page asks for the code shown here and finishes by
-// itself. Settings › Models, Settings › Agents (into an agent's own folders)
+// itself. Settings › Agents (into an agent's own folders), Settings ›
+// Subscriptions & APIs (a Claude Code subscription signed in once, `path`)
 // and the first-run card use it.
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
@@ -48,6 +49,7 @@ export default function AgentSignIn({
   wide = false,
   agent,
   quiet = false,
+  path,
 }: {
   provider: 'claude' | 'codex';
   label?: string;
@@ -60,8 +62,10 @@ export default function AgentSignIn({
   agent?: string;
   /** An outlined start button, where several sign-ins share a view and none is its one main action. */
   quiet?: boolean;
+  /** The host's route for the attempt, in place of the provider's own sign-in (a subscription's sign-in). */
+  path?: string;
 }) {
-  const base = `/api/providers/${provider}/sign-in`;
+  const base = path ?? `/api/providers/${provider}/sign-in`;
   const target = (path: string) => signInPath(path, agent);
   const [attempt, setAttempt] = useState<SignInAttempt | null>(null);
   const [code, setCode] = useState('');
@@ -88,7 +92,7 @@ export default function AgentSignIn({
     if (attempt?.state !== 'done') return;
     // Every place that shows whether a provider is signed in (the host forgot its cached answer).
     void qc.invalidateQueries({ queryKey: ['agent-providers'] });
-    void qc.invalidateQueries({ queryKey: ['logins'] });
+    void qc.invalidateQueries({ queryKey: ['subscriptions'] });
     doneRef.current();
   }, [attempt?.state, qc]);
 
