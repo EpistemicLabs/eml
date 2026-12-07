@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { CLAUDE_TURN_HOOK_CONFIG, COCKPIT_SKILLS_DIR, CONFIG_DIR, LEGACY_EML_HOOK_CONFIG, MCP_SKILLS_DIR, spaceConfigDir, spaceEmlDir } from '../../../paths.js'
+import { AGENTS_DIR, CLAUDE_TURN_HOOK_CONFIG, COCKPIT_SKILLS_DIR, CONFIG_DIR, LEGACY_EML_HOOK_CONFIG, MCP_SKILLS_DIR, spaceConfigDir, spaceEmlDir } from '../../../paths.js'
 import { makeTempDir } from '../../agent-folders.js'
 import { currentVersion } from './runtime.js'
 import { readClaudeJson, writeClaudeJson } from './chrome-default.js'
@@ -317,6 +317,29 @@ export function copyAgentSkills(skills: string[], fromDir: string, configDir: st
 }
 
 /**
+ * Whether a skill is a link into another agent's folder, through which that agent could change this one's skill.
+ * A link the user made to a folder of their own (a skills repository) is theirs to keep.
+ */
+function linksIntoAnotherAgent(skillsDir: string, entry: fs.Dirent, configDir: string): boolean {
+  if (!entry.isSymbolicLink()) return false
+  let target: string
+  try {
+    target = fs.realpathSync(path.join(skillsDir, entry.name))
+  } catch {
+    return false
+  }
+  let agents: string
+  try {
+    agents = fs.realpathSync(AGENTS_DIR)
+  } catch {
+    return false
+  }
+  const own = (() => { try { return fs.realpathSync(configDir) } catch { return configDir } })()
+  const inside = (dir: string) => target === dir || target.startsWith(dir + path.sep)
+  return inside(agents) && !inside(own)
+}
+
+/**
  * Hold an agent's skills to its list plus the cockpit's managed ones: whatever
  * else is there goes, the managed ones are refreshed. Returns the listed skills
  * that are not there. With 'all' it keeps every skill the agent's folder has (a
@@ -329,7 +352,7 @@ export function syncAgentSkills(allowed: 'all' | string[], configDir: string): s
   fs.mkdirSync(skillsDir, { recursive: true })
   if (allowed === 'all') {
     for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
-      if (entry.isSymbolicLink()) fs.rmSync(path.join(skillsDir, entry.name), { recursive: true, force: true })
+      if (linksIntoAnotherAgent(skillsDir, entry, configDir)) fs.rmSync(path.join(skillsDir, entry.name), { recursive: true, force: true })
     }
     installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], configDir)
     return []
@@ -343,7 +366,7 @@ export function syncAgentSkills(allowed: 'all' | string[], configDir: string): s
   })
   const keep = new Set([...allowed, ...managed])
   for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
-    if (entry.isSymbolicLink() || !keep.has(entry.name)) fs.rmSync(path.join(skillsDir, entry.name), { recursive: true, force: true })
+    if (!keep.has(entry.name) || linksIntoAnotherAgent(skillsDir, entry, configDir)) fs.rmSync(path.join(skillsDir, entry.name), { recursive: true, force: true })
   }
   installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], configDir)
   return allowed.filter((skill) => !fs.existsSync(path.join(skillsDir, skill, 'SKILL.md')))

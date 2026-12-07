@@ -175,27 +175,34 @@ describe('a space with its own agent', () => {
     expect(existsSync(transcript)).toBe(false)
   })
 
-  it('holds the skills to the list plus the managed ones, as copies', () => {
-    writeAgent({ skills: ['mine'] })
+  it('holds the skills to the list plus the managed ones; a listed link to the user\'s own folder stays, a link into another agent goes', () => {
+    writeAgent({ skills: ['mine', 'linked', 'borrowed'] })
     const skills = join(configDir, 'skills')
     mkdirSync(join(skills, 'mine'), { recursive: true })
     writeFileSync(join(skills, 'mine', 'SKILL.md'), 'mine')
     mkdirSync(join(skills, 'stray'), { recursive: true })
     writeFileSync(join(skills, 'stray', 'SKILL.md'), 'stray')
     const outside = mkdtempSync(join(tmpdir(), 'cockpit-skill-'))
+    writeFileSync(join(outside, 'SKILL.md'), 'linked')
     symlinkSync(outside, join(skills, 'linked'))
+    const other = join(home, 'agents', 'other-agent', 'claude-config', 'skills', 'borrowed')
+    mkdirSync(other, { recursive: true })
+    writeFileSync(join(other, 'SKILL.md'), 'borrowed')
+    symlinkSync(other, join(skills, 'borrowed'))
     open(AGENT)
     const left = readdirSync(skills)
     expect(left).toContain('mine')
     expect(left).toContain('consolidate')
     expect(left).not.toContain('stray')
-    expect(left).not.toContain('linked')
-    for (const name of left) expect(lstatSync(join(skills, name)).isSymbolicLink()).toBe(false)
+    expect(left).toContain('linked')
+    expect(lstatSync(join(skills, 'linked')).isSymbolicLink()).toBe(true)
+    expect(left).not.toContain('borrowed')
     rmSync(outside, { recursive: true, force: true })
+    rmSync(join(home, 'agents', 'other-agent'), { recursive: true, force: true })
     rmSync(skills, { recursive: true, force: true })
   })
 
-  it('a v2 record with skills "all" keeps the skills its folder has but no link, and needs no MCP file of its own', () => {
+  it('a v2 record with skills "all" keeps the skills its folder has, links to the user\'s own folders too, and needs no MCP file of its own', () => {
     rmSync(agentRoot, { recursive: true, force: true })
     mkdirSync(join(configDir, 'skills', 'stray'), { recursive: true })
     writeFileSync(join(configDir, 'skills', 'stray', 'SKILL.md'), 'stray')
@@ -208,9 +215,9 @@ describe('a space with its own agent', () => {
     const left = readdirSync(join(configDir, 'skills'))
     expect(left).toContain('stray')
     expect(left).toContain('consolidate')
-    // Real files only: a link would let another agent's skill change this one's.
-    expect(left).not.toContain('linked')
-    for (const name of left) expect(lstatSync(join(configDir, 'skills', name)).isSymbolicLink()).toBe(false)
+    // A link the user made to their own skills folder stays; only links into another agent's folder go.
+    expect(left).toContain('linked')
+    expect(lstatSync(join(configDir, 'skills', 'linked')).isSymbolicLink()).toBe(true)
     expect(Object.keys(JSON.parse(readFileSync(mcpFile, 'utf8')).mcpServers)).toEqual(['eml_brain'])
     rmSync(outside, { recursive: true, force: true })
     rmSync(agentRoot, { recursive: true, force: true })
