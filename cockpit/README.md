@@ -25,8 +25,8 @@ pnpm run cockpit          # builds everything, starts the cockpit, opens a brows
   sessions run in `~/.eml-cockpit/workspaces/<project>`; point it at a real repo via the folder action.
   Sign in to Claude on the first-run card (later: per agent, in Settings › Agents): open Claude's sign-in page and paste
   the code it shows; the host hands it to `claude auth login`. The cockpit keeps its own Claude config, so your normal
-  `~/.claude` login and settings are untouched. Settings › Models › Claude Code › Advanced also takes a `claude setup-token`
-  for the home login (spaces whose agent has not moved to its own runtime yet).
+  `~/.claude` login and settings are untouched. A Claude Code subscription added once in Settings › Subscriptions & APIs
+  (the host runs `claude setup-token` for you) serves any number of agents.
 - The terminal prints the cockpit URL. The port is random unless you set `COCKPIT_PORT=4317`.
 
 ## Install as an app (with updates)
@@ -426,7 +426,32 @@ eml-cockpit agent sync-skills <id>     # copy the listed skills in again
 agent's folder and login, every brain file and token, and can reach the cockpit's local API. Use it to keep context,
 tools and provenance apart, not to contain an agent you do not trust; that takes separate OS users.
 
+## Subscriptions & APIs
+
+What each agent's sessions run on, per agent CLI (`domain/subscription.ts`, decision sign-in-once-per-account):
+
+- **A Claude Code subscription** is signed in once (Settings › Subscriptions & APIs › Add): the host drives
+  `claude setup-token` in a pseudo-terminal in a scratch folder, the page opens its link and pastes the code back, and
+  the long-lived token it prints is kept. Every agent on it gets it as `CLAUDE_CODE_OAUTH_TOKEN`; its own folder still
+  keeps its transcripts and settings. A token can also be pasted.
+- **A Qwen Code API** is an OpenAI-compatible endpoint with its model and key, shared the same way.
+- **Codex** is signed in per agent only (decision codex-sign-in-per-agent): a ChatGPT sign-in can't be shared between
+  folders (its refresh tokens are single-use). The page lists each ChatGPT account with the agents signed in to it.
+- **An agent's own sign-in** ('own'): the sign-in in its own folder, as before; shown as that agent's own.
+- **Kept** in `<home>/subscriptions.json` (0600) with their tokens and keys; no answer to the page carries one.
+  One is removed only when no agent runs on it.
+- **Per agent** (agent.json v2): `use` (per CLI a subscription's id, `own` or null), `start` (the CLI its new
+  sessions start with) and `ask` (Ask before risky actions: Claude Code auto/bypassPermissions, Codex and Qwen Code
+  auto/off; workers always auto). A CLI that names nothing, or a subscription that is gone, starts no session and
+  says why. The boot, the migration and the first run fill them from the settings of before (the default CLI, the
+  permission mode, the home login's setup-token, each login's Qwen Code endpoint), once.
+- **Routes:** `GET`/`POST /api/subscriptions`, `DELETE /api/subscriptions/:id`, `/api/subscriptions/claude/sign-in…`
+  (the setup-token attempt), and `PATCH /api/agents/:id {use, start, ask}`.
+
 ## Logins
+
+Internal since Subscriptions & APIs: the screens show no login; an agent's record keeps the one it was made on for
+the migration and its undo, and a space whose agent has no runtime of its own still runs on its login's folders.
 
 A login is one config folder per agent CLI, each holding that CLI's own sign-in: one Claude Code
 subscription, one ChatGPT account for Codex, one Qwen Code endpoint (`domain/login.ts`).
