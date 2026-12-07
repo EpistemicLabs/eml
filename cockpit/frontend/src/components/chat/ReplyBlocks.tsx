@@ -495,7 +495,7 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
   };
   // Keys on the block itself only: a control inside (the toolbar, the comment box) and a nested block keep theirs. A
   // paragraph a click focused (to select its text) takes none: a key typed then must not add to the reply, and the
-  // arrows scroll. A question takes its keys either way, as it did before every block took the focus.
+  // arrows scroll. A question takes its keys either way, focused by click or by keyboard.
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.target !== event.currentTarget || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     if (!isQuestion && !keyboardFocused(event.currentTarget)) return;

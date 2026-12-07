@@ -33,7 +33,7 @@ export const ANSWER_TEXT: Record<Exclude<AnswerKind, 'option' | 'comment' | 'exp
 };
 
 /**
- * What an Explain says to the agent: a comment on its passage with these words, so the grammar stays as it was and a
+ * What an Explain says to the agent: a comment on its passage with these words, it adds no item shape to the grammar, so a
  * frontend that knows no Explain reads it as that comment. Part of the wire format (see HEADER).
  */
 export const EXPLAIN_TEXT = 'Explain this.';
