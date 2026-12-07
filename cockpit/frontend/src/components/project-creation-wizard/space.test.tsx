@@ -40,6 +40,9 @@ const calls: Call[] = [];
 // Each space's brain has its own projects: Side already has a Launch.
 const brainProjects: Record<string, Array<{ id: string }>> = { side: [{ id: 'launch' }] };
 let folderAnswer = (): Response => new Response(JSON.stringify({ project: {} }));
+// Spaces whose next project list read never answers.
+const held = new Set<string>();
+const madeIds: string[] = [];
 const raw = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input);
   const method = init?.method ?? 'GET';
@@ -47,9 +50,11 @@ const raw = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   calls.push({ method, url, space: header });
   if (url.endsWith('/object/project')) {
     const body = JSON.parse(String(init?.body)) as { id: string };
+    madeIds.push(body.id);
     return new Response(JSON.stringify({ object: { id: body.id }, created: true }));
   }
   if (method === 'PATCH') return folderAnswer();
+  if (header && held.delete(header)) return new Promise<Response>(() => {});
   return new Response(JSON.stringify({ projects: brainProjects[header ?? 'main'] ?? [] }));
 });
 window.fetch = raw as typeof fetch;
@@ -62,6 +67,8 @@ beforeEach(() => { live.spaces = ALL_SPACES; });
 afterEach(() => {
   cleanup();
   calls.length = 0;
+  madeIds.length = 0;
+  held.clear();
   folderAnswer = () => new Response(JSON.stringify({ project: {} }));
   act(() => { showSpace(null); setTaskFilter({ spaceId: null }); });
 });
@@ -80,12 +87,14 @@ function askFromMissionsPage(): AddProjectRequest {
 }
 
 function openWizard(request: AddProjectRequest, onProjectCreated = vi.fn()) {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
+  const tree = () => (
+    <QueryClientProvider client={client}>
       <ProjectCreationWizard space={request.space} mission={request.mission} onClose={vi.fn()} onProjectCreated={onProjectCreated} />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  return { onProjectCreated };
+  const client = new QueryClient();
+  const { rerender } = render(tree());
+  return { onProjectCreated, rerender: () => rerender(tree()) };
 }
 
 const typeName = (name: string) => fireEvent.change(screen.getByPlaceholderText('e.g. Lighthouse'), { target: { value: name } });
@@ -107,7 +116,8 @@ describe('the space of a new mission', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create mission' }));
     await waitFor(() => expect(onProjectCreated).toHaveBeenCalled());
     expect(projectPost()?.space).toBe('work');
-    expect(takenReads()).toEqual(['work']);
+    // Every read of the taken ids went there too (the dialog's, and Create's own while that one was underway).
+    expect(new Set(takenReads())).toEqual(new Set(['work']));
     // All spaces stay shown: the new mission is in the list.
     expect(getTaskFilter().spaceId).toBeNull();
   });
@@ -128,6 +138,26 @@ describe('the space of a new mission', () => {
     expect(projectPost()?.space).toBe('side');
     // The page was filtered to another space: it now shows the one the mission went into.
     expect(getTaskFilter().spaceId).toBe('side');
+  });
+
+  it('steps around the picked space\'s ids even when they are still being read at Create', async () => {
+    held.add('side');
+    const { onProjectCreated } = openWizard({});
+    pickSpace('Private', 'Side');
+    typeName('Launch');
+    fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
+    await waitFor(() => expect(onProjectCreated).toHaveBeenCalled());
+    expect(madeIds).toEqual(['launch-2']);
+    expect(projectPost()?.space).toBe('side');
+  });
+
+  it('starts again in the active space when the picked one goes away', () => {
+    act(() => { showSpace('work'); });
+    const { rerender } = openWizard({ space: 'side' });
+    expect(screen.getByRole('button', { name: 'Space: Side' })).toBeTruthy();
+    live.spaces = ALL_SPACES.filter((s) => s.id !== 'side');
+    rerender();
+    expect(screen.getByRole('button', { name: 'Space: Work' })).toBeTruthy();
   });
 
   it('shows the space as a fixed chip when there is only one', () => {

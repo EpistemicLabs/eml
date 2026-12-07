@@ -47,6 +47,7 @@ type ProjectCreationWizardProps = {
 /** The KPI fields as typed: label, unit, start, current value, target. */
 type KpiFields = { label: string; unit: string; start: string; value: string; target: string };
 const NO_KPI: KpiFields = { label: '', unit: '', start: '', value: '', target: '' };
+const NONE_TAKEN: ReadonlySet<string> = new Set();
 
 /**
  * The KPI as project metadata, or an error. Nothing typed: no KPI. A KPI needs a target; start defaults to 0 and the
@@ -74,11 +75,11 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
   const spaces = useSpaces();
   const [activeAtOpen] = useState(getActiveSpaceId);
   const [spaceId, setSpaceId] = useState(() => initialCreateSpace(space, spaces, activeAtOpen));
-  // The space list had not loaded when the dialog opened: it starts once the list is there.
-  useEffect(() => {
-    if (spaceId === null && spaces.length > 0) setSpaceId(initialCreateSpace(space, spaces, activeAtOpen));
-  }, [activeAtOpen, space, spaceId, spaces]);
   const shownSpace = spaces.find((s) => s.id === spaceId);
+  // The space list had not loaded when the dialog opened, or the chosen space went away: it starts again from the list.
+  useEffect(() => {
+    if (!shownSpace && spaces.length > 0) setSpaceId(initialCreateSpace(space, spaces, activeAtOpen));
+  }, [activeAtOpen, shownSpace, space, spaces]);
 
   const [brainName, setBrainName] = useState('');
   const [brainGoal, setBrainGoal] = useState('');
@@ -86,23 +87,19 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
   const [folderPath, setFolderPath] = useState('');
   const [kpi, setKpi] = useState<KpiFields>(NO_KPI);
   const setKpiField = (field: keyof KpiFields) => (event: React.ChangeEvent<HTMLInputElement>) => setKpi((k) => ({ ...k, [field]: event.target.value }));
-  // Ids the brain already has (all statuses) — the minted id steps around them.
-  const [takenIds, setTakenIds] = useState<ReadonlySet<string>>(() => new Set());
+  // Ids the brain already has (all statuses), read per space — the minted id steps around them. Until the chosen
+  // space's ids are in, none are known, and Create leaves the read to createBrainProject.
+  const [taken, setTaken] = useState<{ space: string; ids: ReadonlySet<string> } | null>(null);
   useEffect(() => {
     if (spaceId === null) return;
     let cancelled = false;
     brainGet<ProjectsResponse>('/projects', undefined, spaceId)
-      .then((res) => { if (!cancelled) setTakenIds(new Set(res.projects.map((p) => p.id))); })
+      .then((res) => { if (!cancelled) setTaken({ space: spaceId, ids: new Set(res.projects.map((p) => p.id)) }); })
       .catch(() => { /* unreachable brain: the server's 400 ("already exists") still guards the id */ });
     return () => { cancelled = true; };
   }, [spaceId]);
-  // Another space: its ids are read again; the last space's say nothing about it.
-  const pickSpace = (id: string) => {
-    if (id === spaceId) return;
-    setTakenIds(new Set());
-    setSpaceId(id);
-  };
-  const brainId = uniqueId(slugify(brainName), takenIds);
+  const takenIds = taken && taken.space === spaceId ? taken.ids : undefined;
+  const brainId = uniqueId(slugify(brainName), takenIds ?? NONE_TAKEN);
 
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -116,7 +113,7 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
 
   const handleCreate = useCallback(async () => {
     if (created) { close(); return; }
-    if (spaceId === null) return;
+    if (spaceId === null || !shownSpace) return;
     setError(null);
     const name = brainName.trim();
     if (!name || !brainId) {
@@ -156,11 +153,11 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
     } finally {
       setIsCreating(false);
     }
-  }, [brainDescription, brainGoal, brainId, brainName, close, created, folderPath, kpi, mission, noun, onClose, onProjectCreated, queryClient, spaceId, takenIds]);
+  }, [brainDescription, brainGoal, brainId, brainName, close, created, folderPath, kpi, mission, noun, onClose, onProjectCreated, queryClient, shownSpace, spaceId, takenIds]);
 
   // A brain project is a write; a shared brain that is not live takes none (useTeamStore).
   const brain = useWritable(spaceId ?? undefined);
-  const canCreate = Boolean(created) || (Boolean(brainId) && spaceId !== null && brain.writable);
+  const canCreate = Boolean(created) || (Boolean(brainId) && Boolean(shownSpace) && brain.writable);
   const locked = isCreating || Boolean(created);
   const submitOnEnter = (event: React.KeyboardEvent) => {
     if (event.key === 'Enter' && !event.shiftKey) {
@@ -188,7 +185,7 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
         <div className="space-y-4 p-4">
           <div className="flex flex-wrap gap-2">
             {spaces.length > 1 && !locked
-              ? <PickChip label="Space" value={shownSpace?.name ?? '…'} items={spaces.map((s) => ({ label: s.name, checked: s.id === spaceId, onSelect: () => pickSpace(s.id) }))} />
+              ? <PickChip label="Space" value={shownSpace?.name ?? '…'} items={spaces.map((s) => ({ label: s.name, checked: s.id === spaceId, onSelect: () => setSpaceId(s.id) }))} />
               : <StaticChip label="Space" value={shownSpace?.name ?? '…'} />}
           </div>
           <div className="space-y-1.5">
