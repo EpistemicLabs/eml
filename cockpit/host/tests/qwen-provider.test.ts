@@ -412,6 +412,13 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
       expect(launchIn(space).env.TMPDIR).toBeUndefined()
     })
 
+    it('reads its endpoint and key from the login its record names (the space it runs in carries that login), in its own home', () => {
+      // brain-space.ts sessionSpaceOf hands the provider the record's login for an own runtime, whatever login the space names.
+      const spec = launchIn({ ...novaSpace, login: WORK })
+      expect(spec.env).toMatchObject({ QWEN_HOME: novaHome, OPENAI_BASE_URL: 'http://127.0.0.1:11434/v1', OPENAI_MODEL: 'qwen3.8:9b', OPENAI_API_KEY: WORK_KEY })
+      expect(launchIn(novaSpace).env.OPENAI_API_KEY).not.toBe(WORK_KEY)
+    })
+
     it('holds only the plugin servers of its own agent\'s spaces, and a login\'s home none of them', async () => {
       const { writeQwenPluginServers } = await import('../src/infrastructure/providers/qwen/index.js')
       const stdio = (command: string) => ({ type: 'stdio' as const, command, args: [], env: {} })

@@ -10,6 +10,7 @@ import { useLogins } from '@/lib/logins';
 import { useProviders, useSetDefaultProvider, type AgentProviderInfo } from '@/lib/providers';
 import { Select } from '@/shared/view/ui';
 import { useActiveSpace } from '@/stores/useSpaceStore';
+import { takeModelsForSettings, useAgents } from '../../hooks/useAgents';
 import type { LLMProvider } from '@/types/app';
 import SettingsCard from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
@@ -28,17 +29,26 @@ const providerLabel = (provider: AgentProviderInfo) => (provider.id === 'claude'
 export default function ModelsTab({ onCloseSettings }: { onCloseSettings?: () => void }) {
   const { data: providers, isError } = useProviders({ refresh: true });
   const setDefault = useSetDefaultProvider();
-  const [shown, setShown] = useState<LLMProvider | null>(null);
+  // Opened from Settings › Agents for one CLI and login (an agent's Qwen Code endpoint).
+  const [target] = useState(takeModelsForSettings);
+  const [shown, setShown] = useState<LLMProvider | null>(target?.provider ?? null);
   const { data: loginList } = useLogins();
-  const activeLoginId = useActiveSpace()?.login?.id;
-  const [pickedLogin, setPickedLogin] = useState<string | null>(null);
+  const space = useActiveSpace();
+  const { agents, loaded: agentsLoaded } = useAgents();
+  // The open space's login: an agent with a runtime of its own runs on the login its record names, whatever the space's.
+  const ownAgentLogin = space?.ownRuntime ? agents.find((a) => a.id === space.agent)?.login ?? undefined : undefined;
+  const activeLoginId = space?.ownRuntime ? ownAgentLogin : space?.login?.id;
+  // Until the agents are read, the open space's login is not known here; the host's default for the space is right.
+  const spaceLoginKnown = !space?.ownRuntime || agentsLoaded;
+  const [pickedLogin, setPickedLogin] = useState<string | null>(target?.login ?? null);
   const logins = loginList?.logins ?? [];
-  // The login the provider settings act on: picked here, else the open space's, else the default.
-  const shownLogin = logins.length > 1
-    ? logins.find((l) => l.id === pickedLogin) ?? logins.find((l) => l.id === activeLoginId) ?? logins.find((l) => l.default)
+  // The login the provider settings act on: picked here (or asked for), else the open space's, else the default.
+  const picked = logins.find((l) => l.id === pickedLogin);
+  const shownLogin = logins.length > 1 && (picked || spaceLoginKnown)
+    ? picked ?? logins.find((l) => l.id === activeLoginId) ?? logins.find((l) => l.default)
     : undefined;
-  // Named to the host only when it is not the open space's own.
-  const login = shownLogin && shownLogin.id !== activeLoginId ? shownLogin.id : undefined;
+  // Named to the host when asked for, or when it is not the open space's own.
+  const login = shownLogin && (shownLogin.id === target?.login || shownLogin.id !== activeLoginId) ? shownLogin.id : undefined;
   const { data: loginProviders } = useProviders({ refresh: true, login });
 
   const defaultProvider = providers?.find((provider) => provider.isDefault) ?? providers?.[0];

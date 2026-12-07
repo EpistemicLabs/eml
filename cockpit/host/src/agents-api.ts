@@ -12,7 +12,7 @@ import { AGENT_BRAIN_ROUTES, isPageRoute, NOT_PASSED } from './page-brain-routes
  * The agents of this home for the UI (Settings › Agents, Settings › Spaces):
  *
  *   GET  /api/agents                     → { handle, agents: [{ id, name, brainId, spaces: [{ id, name }], ownRuntime,
- *                                          login, chrome, skills, signedIn: { <cli>: boolean }, problem }] }
+ *                                          login, chrome, skills, signedIn: { <cli>: boolean }, qwenEndpoint, problem }] }
  *                                          (application/agents.ts AgentDetails; null where the agent has no runtime
  *                                          of its own, or no readable record)
  *   POST /api/agents { name, login }     → 201 { agent }: a new agent with its own runtime, opened live

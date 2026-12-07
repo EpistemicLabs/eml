@@ -63,6 +63,14 @@ export interface LiveAgents {
   reopen(agentId: string): Promise<void>
   /** Whether each agent CLI the record names is signed in in the agent's folders. */
   signedIn(record: AgentRecord): Promise<Partial<Record<ProviderId, boolean>>>
+  /** The model endpoint Qwen Code runs with on the login the record names; null when the record names no Qwen Code folder or none is set. */
+  qwenEndpoint(record: AgentRecord): ModelEndpoint | null
+}
+
+/** An OpenAI-compatible model endpoint (Qwen Code's sign-in in effect). */
+export interface ModelEndpoint {
+  baseUrl: string
+  model: string
 }
 
 /** A space as the agents see it. */
@@ -165,6 +173,8 @@ export interface AgentDetails {
   skills: 'all' | string[] | null
   /** Per agent CLI its record names: signed in in its folders; null without a readable record. */
   signedIn: Partial<Record<ProviderId, boolean>> | null
+  /** The endpoint Qwen Code runs with on its login; null when it has none or no Qwen Code folder. */
+  qwenEndpoint: ModelEndpoint | null
   /** Why its sessions can't start now; null when they can. */
   problem: string | null
 }
@@ -255,12 +265,12 @@ export function createAgents(deps: AgentsDeps): Agents {
     async details(agentId) {
       const agent = agentOf(agentId)
       if (!agent) throw new AgentError('NO_SUCH_AGENT', 'No such agent')
-      if (!agent.ownRuntime) return { ownRuntime: false, login: null, chrome: null, skills: null, signedIn: null, problem: null }
+      if (!agent.ownRuntime) return { ownRuntime: false, login: null, chrome: null, skills: null, signedIn: null, qwenEndpoint: null, problem: null }
       let record: AgentRecord
       try {
         record = deps.records.read(agentId)
       } catch (err) {
-        return { ownRuntime: true, login: null, chrome: null, skills: null, signedIn: null, problem: (err as Error).message }
+        return { ownRuntime: true, login: null, chrome: null, skills: null, signedIn: null, qwenEndpoint: null, problem: (err as Error).message }
       }
       const known = record.version === 2 && (await deps.logins.catalog()).logins.some((l) => l.id === record.login)
       return {
@@ -269,6 +279,7 @@ export function createAgents(deps: AgentsDeps): Agents {
         chrome: record.chrome,
         skills: record.skills,
         signedIn: await deps.live.signedIn(record),
+        qwenEndpoint: deps.live.qwenEndpoint(record),
         problem: record.version === 2 && !known ? `Its login "${record.login}" is gone; pick another one in Settings › Agents.` : null,
       }
     },

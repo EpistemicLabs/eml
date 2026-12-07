@@ -11,7 +11,7 @@ import { cliLabel, useRuntimeMigration, useUndoMigration } from '@/lib/runtime-m
 import { cn } from '@/lib/utils';
 import { Button, Switch } from '@/shared/view/ui';
 import { SETTINGS_INPUT_CLASS } from '../../constants/constants';
-import { createAgent, updateAgent, type AgentInfo, type AgentSkills } from '../../hooks/useAgents';
+import { createAgent, showModelsInSettings, updateAgent, type AgentInfo, type AgentSkills } from '../../hooks/useAgents';
 import SettingsCard from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
@@ -25,10 +25,18 @@ function Problem({ children }: { children: React.ReactNode }) {
   return <p role="alert" className="py-2.5 text-ui leading-4.5 text-stopped-ink">{children}</p>;
 }
 
+/** "<host>, model <model>": where the endpoint is, without its scheme and path. */
+function endpointLine(endpoint: AgentInfo['qwenEndpoint']): string {
+  if (!endpoint) return 'No endpoint set';
+  let where = endpoint.baseUrl;
+  try { where = new URL(endpoint.baseUrl).host || where; } catch { /* not a URL: shown as stored */ }
+  return `${where}, model ${endpoint.model}`;
+}
+
 const skillsList = (text: string): string[] => text.split(',').map((s) => s.trim()).filter(Boolean);
 
 /** One agent's login, sign-ins, Chrome and skills; read-only words for an agent not moved yet. Keyed by the agent. */
-export function AgentRuntimeSection({ agent, onChanged }: { agent: AgentInfo; onChanged: () => Promise<void> }) {
+export function AgentRuntimeSection({ agent, onChanged, onOpenModels }: { agent: AgentInfo; onChanged: () => Promise<void>; onOpenModels?: () => void }) {
   const { data: loginList } = useLogins();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -65,6 +73,7 @@ export function AgentRuntimeSection({ agent, onChanged }: { agent: AgentInfo; on
 
   const logins = loginList?.logins ?? [];
   const signedIn = Object.entries(agent.signedIn ?? {});
+  const agentLogin = agent.login ?? null;
 
   return (
     <SettingsSection title="Login and tools" description={`What ${agent.name} runs with in every space it works in. Running sessions keep what they started with.`}>
@@ -75,7 +84,21 @@ export function AgentRuntimeSection({ agent, onChanged }: { agent: AgentInfo; on
             <LoginSelect logins={logins} value={agent.login ?? ''} onChange={(login) => void change({ login })} label={`Login of ${agent.name}`} disabled={busy} />
           )}
         </SettingsRow>
-        {signedIn.map(([cli, signed]) => (
+        {signedIn.map(([cli, signed]) => cli === 'qwen' ? (
+          // Qwen Code has no account to sign in to: its endpoint on the agent's login is its sign-in, set in Settings › Models.
+          <SettingsRow key={cli} label={cliLabel(cli)} description={endpointLine(agent.qwenEndpoint ?? null)}>
+            {agentLogin && onOpenModels && (
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={`${agent.qwenEndpoint ? 'Change' : 'Set up'} ${cliLabel(cli)} for ${agent.name}`}
+                onClick={() => { showModelsInSettings({ provider: 'qwen', login: agentLogin }); onOpenModels(); }}
+              >
+                {agent.qwenEndpoint ? 'Change' : 'Set up'}
+              </Button>
+            )}
+          </SettingsRow>
+        ) : (
           <SettingsRow key={cli} label={cliLabel(cli)} description={signed ? 'Signed in' : 'Not signed in'}>
             {!signed && SIGNS_IN_HERE.has(cli) && (
               <AgentSignIn provider={cli as 'claude' | 'codex'} label={`Sign in to ${cliLabel(cli)}`} agent={agent.id} quiet disabled={busy} onDone={() => void onChanged()} />

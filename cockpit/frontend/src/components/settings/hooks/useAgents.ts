@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { errorText } from '@/lib/team';
+import type { LLMProvider } from '@/types/app';
 
 export type AgentSkills = 'all' | string[];
 
@@ -23,6 +24,8 @@ export type AgentInfo = {
   skills?: AgentSkills | null;
   /** Per agent CLI its record names: signed in in its own folders; null without a readable record. */
   signedIn?: Partial<Record<string, boolean>> | null;
+  /** The endpoint Qwen Code runs with on its login (its sign-in in effect); null when none is set. Missing from an older host. */
+  qwenEndpoint?: { baseUrl: string; model: string } | null;
   /** Why its sessions can't start now; null when they can. */
   problem?: string | null;
 };
@@ -103,4 +106,18 @@ export function takeAgentForSettings(): string | null {
   const id = requestedAgent;
   requestedAgent = null;
   return id;
+}
+
+// The CLI and login Settings › Models opens on next (Settings › Agents' "Set up" for Qwen Code); taken once.
+export type ModelsTarget = { provider: LLMProvider; login: string };
+let requestedModels: ModelsTarget | null = null;
+
+export function showModelsInSettings(target: ModelsTarget): void {
+  requestedModels = target;
+}
+
+export function takeModelsForSettings(): ModelsTarget | null {
+  const target = requestedModels;
+  requestedModels = null;
+  return target;
 }

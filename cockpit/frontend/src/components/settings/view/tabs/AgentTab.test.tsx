@@ -4,18 +4,19 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadSpaces } from '@/stores/useSpaceStore';
-import { showAgentInSettings } from '../../hooks/useAgents';
+import { showAgentInSettings, takeModelsForSettings } from '../../hooks/useAgents';
 import AgentTab from './AgentTab';
 
 // Settings › Agents: per agent its login, its sign-in per CLI, Chrome and skills; a new agent; undoing the move.
 
 const JUNO = {
   id: 'juno', name: 'Juno', brainId: 'b-juno', spaces: [{ id: 'main-id', name: 'Main' }],
-  ownRuntime: true, login: 'home', chrome: true, skills: 'all', signedIn: { claude: true, codex: false }, problem: null,
+  ownRuntime: true, login: 'home', chrome: true, skills: 'all', signedIn: { claude: true, codex: false, qwen: false }, qwenEndpoint: null, problem: null,
 };
 const NOVA = {
   id: 'nova', name: 'Nova', brainId: 'b-nova', spaces: [{ id: 'nova-id', name: 'Nova home' }],
-  ownRuntime: true, login: 'work', chrome: false, skills: ['review', 'deploy'], signedIn: { claude: false }, problem: 'Claude Code is not signed in in its folder.',
+  ownRuntime: true, login: 'work', chrome: false, skills: ['review', 'deploy'], signedIn: { claude: false, qwen: true },
+  qwenEndpoint: { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3.8:9b' }, problem: 'Claude Code is not signed in in its folder.',
 };
 const OLD = {
   id: 'old', name: 'Old', brainId: 'b-old', spaces: [], ownRuntime: false, login: null, chrome: null, skills: null, signedIn: null, problem: null,
@@ -76,9 +77,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const renderTab = async () => {
+const renderTab = async (onOpenModels?: () => void) => {
   await act(async () => {
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AgentTab /></QueryClientProvider>);
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AgentTab onOpenModels={onOpenModels} /></QueryClientProvider>);
   });
 };
 
@@ -93,6 +94,19 @@ describe('Settings › Agents › Login and tools', () => {
     expect(screen.getByText('Signed in')).toBeTruthy();
     expect(screen.getByText('Codex')).toBeTruthy();
     expect(screen.getByText('Not signed in')).toBeTruthy();
+  });
+
+  it('shows Qwen Code\'s endpoint on the agent\'s login instead of a sign-in, and opens its settings there', async () => {
+    const openModels = vi.fn();
+    await renderTab(openModels);
+    expect(await screen.findByText('No endpoint set')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Set up Qwen Code for Juno' }));
+    expect(openModels).toHaveBeenCalledTimes(1);
+    expect(takeModelsForSettings()).toEqual({ provider: 'qwen', login: 'home' });
+    fireEvent.click(screen.getByRole('tab', { name: /Nova/ }));
+    expect(await screen.findByText('127.0.0.1:11434, model qwen3.8:9b')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Change Qwen Code for Nova' }));
+    expect(takeModelsForSettings()).toEqual({ provider: 'qwen', login: 'work' });
   });
 
   it('changes the agent\'s login', async () => {

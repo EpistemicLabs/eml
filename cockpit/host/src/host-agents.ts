@@ -10,6 +10,7 @@ import type { AgentRecord } from './domain/agent-runtime.js'
 import { readBrainInfo } from './brain-info.js'
 import { readCockpitConfig } from './config.js'
 import { diskAgentRecords } from './infrastructure/agent-records.js'
+import { qwenEndpointSet, readQwenSettings } from './infrastructure/providers/qwen/settings.js'
 import { diskTranscripts } from './infrastructure/session-transcripts.js'
 import { CORE_INDEX, loginById } from './paths.js'
 import { bundledCore, forgetAgent, homeHuman, provisionAgent, type Core } from './provision.js'
@@ -84,16 +85,24 @@ export function hostAgentPorts(deps: HostAgentsDeps): HostAgentPorts {
       }
     },
     async signedIn(record) {
-      const login = loginById(record.version === 2 ? record.login : 'home')
+      const login = loginOfRecord(record)
       const folders = { ...login, configDirs: { ...login.configDirs, ...ownDirs(record) } }
       const answers = await Promise.all(deps.providers()
         .filter((provider) => record.harnesses[provider.id])
         .map(async (provider) => [provider.id, await provider.auth.signedIn(folders).catch(() => false)] as const))
       return Object.fromEntries(answers)
     },
+    qwenEndpoint(record) {
+      if (!record.harnesses.qwen) return null
+      const { baseUrl, model } = readQwenSettings(loginOfRecord(record))
+      return qwenEndpointSet({ baseUrl, model }) ? { baseUrl, model } : null
+    },
   }
   return { brains, live, loginAgents: recordLogins({ records: diskAgentRecords, brains, live }) }
 }
+
+/** The login an agent's sessions run on: its v2 record's, else the home login. */
+const loginOfRecord = (record: AgentRecord) => loginById(record.version === 2 ? record.login : 'home')
 
 const ownDirs = (record: AgentRecord) => Object.fromEntries(Object.entries(record.harnesses).map(([id, h]) => [id, h.configDir]))
 

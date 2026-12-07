@@ -53,6 +53,7 @@ function fakes() {
     },
     reopen: async (id) => { live.reopened.push(id) },
     signedIn: async (record) => ({ claude: record.agentId === 'juno', codex: false }),
+    qwenEndpoint: (record) => (record.agentId === 'juno' ? { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3.8:9b' } : null),
   }
   const spaces = new Map<string, AgentSpace>([
     ['life', { id: 'life', name: 'Life', agent: 'juno', ledgerKey: 'life', loginId: HOME_LOGIN_ID }],
@@ -205,12 +206,15 @@ describe('an agent\'s login and switches', () => {
   })
 
   it('says what the UI shows of an agent: its login, switches, sign-in per CLI and problem', async () => {
-    expect(await f.uses.details('juno')).toEqual({ ownRuntime: true, login: HOME_LOGIN_ID, chrome: true, skills: 'all', signedIn: { claude: true, codex: false }, problem: null })
-    expect(await f.uses.details('old')).toEqual({ ownRuntime: false, login: null, chrome: null, skills: null, signedIn: null, problem: null })
+    expect(await f.uses.details('juno')).toEqual({
+      ownRuntime: true, login: HOME_LOGIN_ID, chrome: true, skills: 'all', signedIn: { claude: true, codex: false },
+      qwenEndpoint: { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3.8:9b' }, problem: null,
+    })
+    expect(await f.uses.details('old')).toEqual({ ownRuntime: false, login: null, chrome: null, skills: null, signedIn: null, qwenEndpoint: null, problem: null })
     f.records.set('juno', { ...(f.records.get('juno') as AgentRecord), login: 'gone' } as AgentRecord)
     expect((await f.uses.details('juno')).problem).toBe('Its login "gone" is gone; pick another one in Settings › Agents.')
     f.records.delete('juno')
-    expect(await f.uses.details('juno')).toMatchObject({ ownRuntime: true, login: null, signedIn: null, problem: '/home/agents/juno/agent.json is missing' })
+    expect(await f.uses.details('juno')).toMatchObject({ ownRuntime: true, login: null, signedIn: null, qwenEndpoint: null, problem: '/home/agents/juno/agent.json is missing' })
   })
 })
 

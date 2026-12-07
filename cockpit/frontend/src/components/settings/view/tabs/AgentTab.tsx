@@ -71,7 +71,8 @@ function useAgentEngrams(agentId: string | null, handle: string | null): { data:
   return { data, failed };
 }
 
-export default function AgentTab() {
+/** `onOpenModels`: opens Settings › Models (on the CLI and login showModelsInSettings names). */
+export default function AgentTab({ onOpenModels }: { onOpenModels?: () => void }) {
   const space = useActiveSpace();
   const { agents, handle, loaded, failed: agentsFailed, reload } = useAgents();
   // Opened for one agent (the migration banner's sign-in), else the active space's.
@@ -125,7 +126,7 @@ export default function AgentTab() {
             </SettingsCard>
           </SettingsSection>
 
-          <AgentRuntimeSection key={agent.id} agent={agent} onChanged={reload} />
+          <AgentRuntimeSection key={agent.id} agent={agent} onChanged={reload} onOpenModels={onOpenModels} />
 
           <SettingsSection title="Persona" description={`Who ${name} is. Loaded at the start of every session in the spaces it works in.`}>
             {!data ? pending(3) : (

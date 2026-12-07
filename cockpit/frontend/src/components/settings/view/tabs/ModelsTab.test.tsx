@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadSpaces } from '@/stores/useSpaceStore';
+import { showModelsInSettings } from '../../hooks/useAgents';
 import ModelsTab from './ModelsTab';
 
 vi.mock('./RuntimeRows', () => ({ default: () => null }));
@@ -23,7 +24,19 @@ const work = { id: 'work', label: 'Work', home: false, default: false, spaces: [
 const side = { id: 'side', label: 'Side', home: false, default: false, spaces: ['other-id'], providers: { claude: { signedIn: false, account: null } },
   removalProblem: 'Used by Other; give those spaces another login first.' };
 
+const qwen = {
+  id: 'qwen', label: 'Qwen Code', version: '0.29.4', problem: null, problemHint: '', signedIn: false, isDefault: false,
+  settings: { permissionMode: 'auto', baseUrl: '', model: '', apiKeySet: false, sandboxed: false },
+  runtime: { channel: 'stable', autoUpdate: true, current: '0.29.4', previous: null, lastCheckAt: null, lastResult: null },
+};
+const ON_LOGINS = [
+  { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', login: { id: 'home', label: 'Home' } },
+  { id: 'other-id', name: 'Other', main: false, shared: false, agent: 'juno', login: { id: 'side', label: 'Side' } },
+];
+
 let logins: unknown[] = [home];
+let spaces: unknown[] = ON_LOGINS;
+let providers: unknown[] = [claude];
 let fetchMock: ReturnType<typeof vi.fn>;
 
 function host() {
@@ -31,10 +44,7 @@ function host() {
     const url = String(input);
     const method = init?.method ?? 'GET';
     if (url.startsWith('/api/spaces')) {
-      return Response.json({ spaces: [
-        { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', login: { id: 'home', label: 'Home' } },
-        { id: 'other-id', name: 'Other', main: false, shared: false, agent: 'juno', login: { id: 'side', label: 'Side' } },
-      ] });
+      return Response.json({ spaces });
     }
     if (url.startsWith('/api/logins/side') && method === 'DELETE') {
       return Response.json({ error: { code: 'LOGIN_IN_USE', message: 'The login is used by Other.' } }, { status: 409 });
@@ -52,7 +62,7 @@ function host() {
     if (url.startsWith('/api/providers/claude/sign-in') && method === 'POST') {
       return Response.json({ id: 'a1', state: 'waiting', url: 'https://example.com/sign-in', userCode: null, takesCode: true, error: null });
     }
-    if (url.startsWith('/api/providers')) return Response.json({ providers: [claude] });
+    if (url.startsWith('/api/providers')) return Response.json({ providers });
     return Response.json({});
   });
 }
@@ -64,6 +74,8 @@ async function show() {
 }
 
 beforeEach(async () => {
+  spaces = ON_LOGINS;
+  providers = [claude];
   fetchMock = host();
   vi.stubGlobal('fetch', fetchMock);
   await loadSpaces();
@@ -175,5 +187,29 @@ describe('Settings › Models › Logins', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/agents/login?login=work'));
     await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Sign in to Claude' })); });
     expect(fetchMock).toHaveBeenCalledWith('/api/providers/claude/sign-in?login=work', expect.objectContaining({ method: 'POST' }));
+  });
+});
+
+describe('Settings › Models › the login the settings act on', () => {
+  it('opens on the CLI and login Settings › Agents asked for, and saves there', async () => {
+    logins = [home, work];
+    providers = [claude, qwen];
+    showModelsInSettings({ provider: 'qwen', login: 'work' });
+    await show();
+    expect(((await screen.findByRole('combobox', { name: 'Login' })) as HTMLSelectElement).value).toBe('work');
+    fireEvent.change(await screen.findByPlaceholderText('https://…'), { target: { value: 'http://127.0.0.1:11434/v1' } });
+    fireEvent.change(screen.getByPlaceholderText('model id'), { target: { value: 'qwen3.8:9b' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+    expect(fetchMock).toHaveBeenCalledWith('/api/providers/qwen/settings?login=work', expect.objectContaining({ method: 'PATCH' }));
+  });
+
+  it('acts on the agent\'s login in a space whose agent has a runtime of its own', async () => {
+    logins = [home, work];
+    spaces = [{ id: 'main-id', name: 'Main', main: true, shared: false, agent: 'nova', ownRuntime: true, login: null }];
+    await loadSpaces();
+    await show();
+    await waitFor(async () => expect(((await screen.findByRole('combobox', { name: 'Login' })) as HTMLSelectElement).value).toBe('work'));
+    // The host's default for the space is the agent's login already: nothing to name.
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('login=home'), expect.anything());
   });
 });
