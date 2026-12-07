@@ -29,6 +29,12 @@ export interface SubscriptionsApiDeps {
   setupToken: Pick<SetupTokenSignIn, 'start' | 'read' | 'submitCode' | 'cancel' | 'heldToken' | 'dropToken'>
 }
 
+/**
+ * The answer to a step of a sign-in the host does not know (any more), here and on the providers' sign-in routes
+ * (http.ts handleSignIn). Kept here, not in http.ts: this module is loaded on its own, http.ts loads it.
+ */
+export const SIGN_IN_GONE = { error: { code: 'NOT_FOUND', message: 'This sign-in is no longer open.' } }
+
 const STATUS: Record<string, number> = { INVALID_INPUT: 400, NO_SUCH_SUBSCRIPTION: 404, IN_USE: 409 }
 const ONE = /^\/api\/subscriptions\/([^/]+)$/
 const SIGN_IN = /^\/api\/subscriptions\/claude\/sign-in(?:\/([^/]+)(?:\/(code))?)?$/
@@ -57,7 +63,7 @@ export async function handleSubscriptionsApi(
       try { json(res, 200, await deps.setupToken.start()) } catch (err) { refuse(err) }
       return true
     }
-    const gone = () => json(res, 404, { error: { code: 'NOT_FOUND', message: 'This sign-in is no longer open.' } })
+    const gone = () => json(res, 404, SIGN_IN_GONE)
     if (attemptId && step === 'code' && method === 'POST') {
       const body = await readJson(req)
       if (!deps.setupToken.read(attemptId)) { gone(); return true }

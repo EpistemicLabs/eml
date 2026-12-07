@@ -84,7 +84,7 @@ import { COCKPIT_MCP_PATH } from './cockpit-mcp.js'
 import { RELAY_PATH } from './infrastructure/plugins/mcp-relay.js'
 import type { AgentBrains } from './agents.js'
 import { agentFailure, handleAgentsApi } from './agents-api.js'
-import { handleSubscriptionsApi, type SubscriptionsApiDeps } from './subscriptions-api.js'
+import { handleSubscriptionsApi, SIGN_IN_GONE, type SubscriptionsApiDeps } from './subscriptions-api.js'
 import { handleRuntimeMigrationApi, type RuntimeMigrationApiDeps } from './runtime-migration-api.js'
 import type { RuntimeMigration } from './application/runtime-migration.js'
 import { AgentError, type Agents } from './application/agents.js'
@@ -340,7 +340,7 @@ async function handleSignIn(req: http.IncomingMessage, res: http.ServerResponse,
     try { json(res, 200, await signIn.start(target)) } catch (err) { refuse(err) }
     return
   }
-  const gone = () => json(res, 404, { error: { code: 'NOT_FOUND', message: 'This sign-in is no longer open.' } })
+  const gone = () => json(res, 404, SIGN_IN_GONE)
   if (attemptId && step === 'code' && method === 'POST') {
     const body = await readJson(req)
     if (!signIn.read(attemptId, target)) { gone(); return }
@@ -1387,7 +1387,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       // for a login or agent that is gone is no longer open.
       const attempt = provider && section === 'sign-in' && action
       const target = await loginTarget(deps, url, space)
-      if (attempt && (!target || target === 'NO_SUCH_AGENT')) { json(res, 404, { error: { code: 'NOT_FOUND', message: 'This sign-in is no longer open.' } }); return true }
+      if (attempt && (!target || target === 'NO_SUCH_AGENT')) { json(res, 404, SIGN_IN_GONE); return true }
       if (!target) { json(res, 400, NO_SUCH_LOGIN); return true }
       if (target === 'NO_SUCH_AGENT') { json(res, 400, { error: { code: 'NO_SUCH_AGENT', message: 'No agent with a runtime of its own by that id' } }); return true }
       if (provider && section === 'sign-in') {
