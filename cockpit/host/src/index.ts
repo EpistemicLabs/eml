@@ -17,7 +17,7 @@ import { ProviderRegistry, defaultProviders } from './infrastructure/providers/r
 import { createSubscriptions } from './application/subscriptions.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { SetupTokenSignIn } from './infrastructure/providers/claude/setup-token.js'
-import { carryOverChoices, settleAgentChoices } from './infrastructure/legacy-choices.js'
+import { carryOverChoices, settleAtBoot } from './infrastructure/legacy-choices.js'
 import { claudeTokenProfile } from './infrastructure/providers/claude/login.js'
 import { SessionLedger } from './session-ledger.js'
 import { readDefaultProvider } from './provider-settings.js'
@@ -388,7 +388,7 @@ async function main() {
   const agents = loadAgentBrains(config, server.baseUrl, log)
   // Records made before `use`, `start` and `ask` get them before any space opens on them (infrastructure/legacy-choices.ts).
   const loginsNow = (await logins.catalog()).logins
-  for (const agentId of settleAgentChoices(agents.list().map((a) => a.id), () => carryOverChoices(subscriptionStore, loginsNow))) {
+  for (const agentId of settleAtBoot(agents.list().map((a) => a.id), () => carryOverChoices(subscriptionStore, loginsNow), log)) {
     log(`agent ${agentId}: what it runs on is now in its record (subscriptions, start, ask)`)
   }
   // The agents' use cases on this cockpit (host-agents.ts): a new agent opens live, a space moves with its chats.

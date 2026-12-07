@@ -98,6 +98,19 @@ export function settleAgentChoices(agentIds: string[], carry: () => MigrationCho
   return settled
 }
 
+/**
+ * settleAgentChoices at boot: a store that can't be read (or any other failure) is said in the log and the carry-over
+ * waits for the next start; the host starts all the same, and a session on a subscription says what is wrong.
+ */
+export function settleAtBoot(agentIds: string[], carry: () => MigrationChoices, log: (line: string) => void): string[] {
+  try {
+    return settleAgentChoices(agentIds, carry)
+  } catch (err) {
+    log(`agents: what they run on was not settled (${(err as Error).message}); tried again at the next start`)
+    return []
+  }
+}
+
 /** The id a look gives a subscription it would carry over (a valid id, never stored). */
 const plannedId = (cli: string, login: string): string => `sub-${createHash('sha256').update(`planned:${cli}:${login}`).digest('hex').slice(0, 12)}`
 

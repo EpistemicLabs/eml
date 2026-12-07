@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGENTS_DIR, AGENTS_FILE, CLAUDE_LOGIN_FILE, QWEN_API_KEY_FILE, SUBSCRIPTIONS_FILE, loginById } from '../src/paths.js'
-import { carryOverChoices, cockpitWideChoices, settleAgentChoices } from '../src/infrastructure/legacy-choices.js'
+import { carryOverChoices, cockpitWideChoices, settleAgentChoices, settleAtBoot } from '../src/infrastructure/legacy-choices.js'
 import { fileSubscriptionStore } from '../src/infrastructure/subscription-store.js'
 import { readAgentRuntime } from '../src/infrastructure/agent-records.js'
 
@@ -130,5 +130,16 @@ describe('settling the records made before their choices', () => {
     writeRecord('ada', record('ada'))
     expect(settleAgentChoices(['ada'], () => carryOverChoices(store(), [loginById('home')]))).toEqual(['ada'])
     expect(readAgentRuntime('ada')).toMatchObject({ use: { claude: 'own' } })
+  })
+
+  it('lets the boot go on when the subscriptions file can\'t be read, saying so', () => {
+    writeFileSync(AGENTS_FILE, JSON.stringify({ loginMode: 'token' }))
+    writeFileSync(CLAUDE_LOGIN_FILE, TOKEN)
+    writeFileSync(SUBSCRIPTIONS_FILE, '{')
+    writeRecord('ada', record('ada'))
+    const lines: string[] = []
+    expect(settleAtBoot(['ada'], () => carryOverChoices(store(), [loginById('home')]), (line) => lines.push(line))).toEqual([])
+    expect(lines.join('\n')).toMatch(/subscriptions\.json can't be read/)
+    expect(readFileSync(SUBSCRIPTIONS_FILE, 'utf8')).toBe('{')
   })
 })
