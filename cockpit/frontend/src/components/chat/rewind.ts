@@ -1,6 +1,7 @@
 // Rewinding a chat (host domain/rewind.ts): the points the host lists, what a restore answers, and how the menu
 // words them. Pure: no React, no socket.
 import { count } from '@/lib/count';
+import { clock } from '@/lib/time-zone';
 
 import type { SentFile } from './attachments';
 
@@ -82,11 +83,11 @@ export function rewindResultOf(frame: unknown): RewindResult {
   return { ok: false, reason, retryable: body.retryable === true, message: body.message, ...(codeRestored ? { codeRestored } : {}) };
 }
 
-/** "08:21": when a message was sent, in the viewer's own time; null when not known. */
+/** "08:21": when a message was sent, in the user's time zone; null when not known. */
 export function clockTime(iso: string | null): string | null {
   if (!iso) return null;
   const at = Date.parse(iso);
-  return Number.isNaN(at) ? null : new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at);
+  return Number.isNaN(at) ? null : clock(at);
 }
 
 /** A row's second line: what restoring the files to before it would do. */

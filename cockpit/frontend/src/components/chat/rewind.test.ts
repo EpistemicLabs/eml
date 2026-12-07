@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { setTimeZoneForTest } from '@/lib/time-zone';
+
 import { clockTime, imagesLine, OFFLINE, pointDetail, pointsOf, restoreChoices, rewindResultOf, type FileRestore } from './rewind';
 
 const CHANGES: FileRestore = { state: 'changes', files: ['/w/a.ts', '/w/b.ts'], insertions: 12, deletions: 3 };
@@ -33,8 +35,10 @@ describe('how the menu words a point', () => {
     expect(restoreChoices({ state: 'none', files: [], insertions: 0, deletions: 0 })).toEqual(['conversation']);
   });
 
-  it('names the time as a clock reads it', () => {
-    expect(clockTime(new Date(2026, 11, 7, 8, 21).toISOString())).toBe('08:21');
+  it('names the time as a clock reads it, in the user\'s time zone', () => {
+    setTimeZoneForTest('Asia/Bangkok');
+    expect(clockTime('2026-12-07T01:21:00.000Z')).toBe('08:21');
+    setTimeZoneForTest(null);
     expect(clockTime(null)).toBeNull();
   });
 
