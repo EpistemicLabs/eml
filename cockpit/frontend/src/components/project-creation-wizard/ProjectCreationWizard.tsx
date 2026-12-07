@@ -9,18 +9,23 @@
 // projects, not typed. A given folder is set after the project is made
 // (PATCH /api/projects/bp-<id> { path }); without one the cockpit makes a
 // folder on the first session.
-// From the Missions page ("New mission") it speaks of a mission, makes it in
-// the space the page is filtered to, and takes an optional KPI, kept in the
-// project's metadata as the Missions page reads it (lib/missions kpiOf).
+// From the Missions page ("New mission") it speaks of a mission and takes an
+// optional KPI, kept in the project's metadata as the Missions page reads it
+// (lib/missions kpiOf). The Space chip at the top shows where it is made: the
+// asked-for space, else the space active when the dialog opened (lib/create-space).
+// Every call goes to that space, never to the one active when it is sent.
 import { useCallback, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Brain, X } from 'lucide-react';
 
-import { Button, Dialog, DialogContent, DialogTitle, HUE, Input, Textarea } from '@/shared/view/ui';
+import { Button, Dialog, DialogContent, DialogTitle, HUE, Input, PickChip, StaticChip, Textarea } from '@/shared/view/ui';
 import { brainGet } from '@/lib/api';
+import { initialCreateSpace } from '@/lib/create-space';
 import { kpiNumber } from '@/lib/missions';
 import { hostErrorMessage } from '@/lib/host-error';
 import { projectIdOfBrain } from '@/lib/project-lead';
+import { getActiveSpaceId } from '@/stores/usePaneStore';
+import { useSpaces } from '@/stores/useSpaceStore';
 import { useWritable } from '@/stores/useTeamStore';
 import { cn } from '@/lib/utils';
 import type { ProjectsResponse } from '@/lib/types';
@@ -30,7 +35,7 @@ import { createBrainProject, errorText, invalidateBrainProjects, slugify, unique
 import FolderPathField from './components/FolderPathField';
 
 type ProjectCreationWizardProps = {
-  /** The space the project is made in; the active space when unset. */
+  /** The space to preselect; the space active at opening when unset or gone. The user can change it. */
   space?: string;
   /** Opened from the Missions page: mission words and the KPI fields. */
   mission?: boolean;
@@ -64,6 +69,16 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
   const noun = mission ? 'mission' : 'project';
   const queryClient = useQueryClient();
 
+  // Seeded once: later changes of the active space do not move it.
+  const spaces = useSpaces();
+  const [activeAtOpen] = useState(getActiveSpaceId);
+  const [spaceId, setSpaceId] = useState(() => initialCreateSpace(space, spaces, activeAtOpen));
+  // The space list had not loaded when the dialog opened: it starts once the list is there.
+  useEffect(() => {
+    if (spaceId === null && spaces.length > 0) setSpaceId(initialCreateSpace(space, spaces, activeAtOpen));
+  }, [activeAtOpen, space, spaceId, spaces]);
+  const shownSpace = spaces.find((s) => s.id === spaceId);
+
   const [brainName, setBrainName] = useState('');
   const [brainGoal, setBrainGoal] = useState('');
   const [brainDescription, setBrainDescription] = useState('');
@@ -73,12 +88,19 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
   // Ids the brain already has (all statuses) — the minted id steps around them.
   const [takenIds, setTakenIds] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
+    if (spaceId === null) return;
     let cancelled = false;
-    brainGet<ProjectsResponse>('/projects', undefined, space)
+    brainGet<ProjectsResponse>('/projects', undefined, spaceId)
       .then((res) => { if (!cancelled) setTakenIds(new Set(res.projects.map((p) => p.id))); })
       .catch(() => { /* unreachable brain: the server's 400 ("already exists") still guards the id */ });
     return () => { cancelled = true; };
-  }, [space]);
+  }, [spaceId]);
+  // Another space: its ids are read again; the last space's say nothing about it.
+  const pickSpace = (id: string) => {
+    if (id === spaceId) return;
+    setTakenIds(new Set());
+    setSpaceId(id);
+  };
   const brainId = uniqueId(slugify(brainName), takenIds);
 
   const [isCreating, setIsCreating] = useState(false);
@@ -93,6 +115,7 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
 
   const handleCreate = useCallback(async () => {
     if (created) { close(); return; }
+    if (spaceId === null) return;
     setError(null);
     const name = brainName.trim();
     if (!name || !brainId) {
@@ -108,11 +131,11 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
     let made: { id: string; project: Record<string, unknown> } | null = null;
     try {
       // v0.19: projects are created through the object routes (core objects.ts).
-      made = await createBrainProject({ name, goal: brainGoal, description: brainDescription, metadata: kpiResult.metadata }, { space, taken: takenIds });
+      made = await createBrainProject({ name, goal: brainGoal, description: brainDescription, metadata: kpiResult.metadata }, { space: spaceId, taken: takenIds });
       invalidateBrainProjects(queryClient);
       const folder = folderPath.trim();
       if (folder) {
-        const response = await api.setProjectPath(projectIdOfBrain(made.id), folder, space);
+        const response = await api.setProjectPath(projectIdOfBrain(made.id), folder, spaceId);
         if (!response.ok) throw new Error(await hostErrorMessage(response));
       }
       onProjectCreated?.(made.project);
@@ -127,11 +150,11 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
     } finally {
       setIsCreating(false);
     }
-  }, [brainDescription, brainGoal, brainId, brainName, close, created, folderPath, kpi, mission, noun, onClose, onProjectCreated, queryClient, space, takenIds]);
+  }, [brainDescription, brainGoal, brainId, brainName, close, created, folderPath, kpi, mission, noun, onClose, onProjectCreated, queryClient, spaceId, takenIds]);
 
   // A brain project is a write; a shared brain that is not live takes none (useTeamStore).
-  const brain = useWritable(space);
-  const canCreate = Boolean(created) || (Boolean(brainId) && brain.writable);
+  const brain = useWritable(spaceId ?? undefined);
+  const canCreate = Boolean(created) || (Boolean(brainId) && spaceId !== null && brain.writable);
   const locked = isCreating || Boolean(created);
   const submitOnEnter = (event: React.KeyboardEvent) => {
     if (event.key === 'Enter' && !event.shiftKey) {
@@ -157,6 +180,11 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
         </div>
 
         <div className="space-y-4 p-4">
+          <div className="flex flex-wrap gap-2">
+            {spaces.length > 1 && !locked
+              ? <PickChip label="Space" value={shownSpace?.name ?? '…'} items={spaces.map((s) => ({ label: s.name, checked: s.id === spaceId, onSelect: () => pickSpace(s.id) }))} />
+              : <StaticChip label="Space" value={shownSpace?.name ?? '…'} />}
+          </div>
           <div className="space-y-1.5">
             <label htmlFor="add-project-name" className="text-ui font-medium text-foreground">Name</label>
             <Input
