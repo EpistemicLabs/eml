@@ -187,3 +187,38 @@ describe('the stored reply', () => {
     expect(result.current.folded).toBe(true);
   });
 });
+
+describe('an Explain in the reply', () => {
+  const explain: ReplyAction = { type: 'explain', messageId: 'm1', block: 4, offset: 10, quote: 'runs every hour' };
+  const comment: ReplyAction[] = [{ type: 'startEdit', at: passage }, { type: 'typeEdit', text: 'Once a day.' }, { type: 'saveEdit' }];
+
+  it('is an item on its passage, on no question', () => {
+    expect(fold([explain]).items).toEqual([{ id: 'm1/4/10/explain', messageId: 'm1', block: 4, offset: 10, quote: 'runs every hour', question: null, kind: 'explain', text: '' }]);
+  });
+
+  it('stands beside a comment on the same passage, whichever comes first', () => {
+    expect(fold([...comment, explain]).items.map((item) => item.kind)).toEqual(['comment', 'explain']);
+    expect(fold([explain, ...comment]).items.map((item) => item.kind)).toEqual(['explain', 'comment']);
+  });
+
+  it('is there once, however often it is added', () => {
+    expect(fold([explain, explain]).items).toHaveLength(1);
+  });
+
+  it('inside a question\'s block answers no question', () => {
+    const onQuestion: ReplyAction = { type: 'explain', messageId: 'm1', block: 2, offset: 0, quote: 'Ship it?' };
+    const items = fold([onQuestion]).items;
+    expect(answeredMessage(items, ['m1'])).toBeNull();
+    expect(openQuestions([{ n: 1, text: 'Ship it?' }], items, 'm1')).toEqual([{ n: 1, text: 'Ship it?' }]);
+  });
+
+  it('is kept in storage and read back', () => {
+    dispatchReply('s-explain', explain);
+    expect(readReply('s-explain').items.map((item) => item.kind)).toEqual(['explain']);
+  });
+
+  it('is taken out by remove', () => {
+    const draft = fold([explain]);
+    expect(reduceReply(draft, { type: 'remove', id: 'm1/4/10/explain' }).items).toEqual([]);
+  });
+});

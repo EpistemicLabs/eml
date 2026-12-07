@@ -311,9 +311,11 @@ html.dark {
   --text-chat-small--line-height: 18px;
   /* On a phone the chat's secondary text is a little darker than the muted grey. */
   --mix-chat-phone-muted: 72%;
-  /* The phone composer: its gap to the keyboard, its height before it is measured, the fade under it. */
+  /* The phone composer: its gap to the keyboard, its height before it is measured, the fade under it. How far it
+     floats over the conversation: nothing, unless ChatPane sets it on the compact layout's pane. */
   --composer-gap: 6px;
   --composer-height-initial: 96px;
+  --composer-offset: 0px;
   --pad-composer-bottom: 5px;
   /* Room at the chat column's start for the margin icons beside a message's paragraphs (ReplyBlocks). */
   --pad-chat-margin: calc(var(--target-min) + var(--spacing));
@@ -778,6 +780,11 @@ body {
   .chat-pane [data-reply-part="block"]:hover:not(:has([data-reply-part]:hover)) { background-color: var(--color-v2-band); }
 }
 .chat-pane [data-reply-part]:focus-within:not(:has([data-reply-part]:focus-within)) > [data-reply-margin] { opacity: 1; pointer-events: auto; }
+/* A block holding the keyboard's focus shows it by its band, with any pointer; a question keeps its focus ring. */
+.chat-pane [data-reply-part="block"]:focus-visible { background-color: var(--color-v2-band); outline: none; }
+/* A block the arrow keys or an answer moved to scrolls clear of the view's edges, and of the message box that floats
+   over the conversation in the compact layout (--composer-offset, ChatPane). */
+.chat-pane [data-reply-part] { scroll-margin-block: calc(var(--spacing) * 3) calc(var(--composer-offset) + var(--spacing) * 3); }
 /* A passage a jump led to flashes once; with reduced motion, which stops every animation, it is marked for as long
    (ChatPane FLASH_MS). */
 .chat-pane [data-reply-flash] { animation: var(--animate-flash); border-radius: calc(var(--spacing) * .5); }

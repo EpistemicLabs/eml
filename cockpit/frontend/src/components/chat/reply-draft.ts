@@ -1,5 +1,6 @@
-// The reply being collected in a session: answers to the agent's questions and comments on passages, the open comment
-// editor, and whether the tray is folded. One store per session, kept in localStorage like the composer's draft.
+// The reply being collected in a session: answers to the agent's questions, comments on passages and requests to explain
+// them, the open comment editor, and whether the tray is folded. One store per session, kept in localStorage like the
+// composer's draft.
 import { useSyncExternalStore } from 'react';
 
 import type { AnswerKind, OpenQuestion, ReplyLine } from './reply-format';
@@ -23,7 +24,9 @@ export interface Passage { messageId: string; block: number; offset: number; quo
 
 export type ReplyAction =
   // text: the label of the option picked (kind option).
-  | { type: 'answer'; messageId: string; block: number; offset?: number; quote: string; question: number; kind: Exclude<AnswerKind, 'comment'>; text?: string }
+  | { type: 'answer'; messageId: string; block: number; offset?: number; quote: string; question: number; kind: Exclude<AnswerKind, 'comment' | 'explain'>; text?: string }
+  // Explain the passage: an item of its own beside any comment on it, on no question.
+  | { type: 'explain'; messageId: string; block: number; offset: number; quote: string }
   | { type: 'startEdit'; at: Passage; itemId?: string | null }
   | { type: 'typeEdit'; text: string }
   | { type: 'saveEdit' }
@@ -57,6 +60,14 @@ export function reduceReply(draft: ReplyDraft, action: ReplyAction): ReplyDraft 
       const { messageId, block, offset = 0, quote, question, kind } = action;
       const at = { messageId, block, offset, quote, question };
       return { ...draft, items: put(draft.items, { id: keyOf(at), ...at, kind, text: kind === 'option' ? action.text ?? '' : '' }) };
+    }
+    case 'explain': {
+      const { messageId, block, offset, quote } = action;
+      const at = { messageId, block, offset, quote, question: null };
+      // Its own id, so it never takes the place of a comment on the same passage; added again, it changes nothing.
+      const id = `${keyOf(at)}/explain`;
+      if (draft.items.some((one) => one.id === id)) return draft;
+      return { ...draft, items: put(draft.items, { id, ...at, kind: 'explain', text: '' }) };
     }
     case 'startEdit': {
       const key = keyOf(action.at);
@@ -119,7 +130,7 @@ export function trayHead(count: number, open: number): { count: string; open: st
 
 // ── Storage ──────────────────────────────────────────────────────────
 const REPLY_PREFIX = 'cockpit-chat-reply:';
-const KINDS: ReadonlySet<unknown> = new Set<AnswerKind>(['yes', 'no', 'decide', 'ignore', 'option', 'comment']);
+const KINDS: ReadonlySet<unknown> = new Set<AnswerKind>(['yes', 'no', 'decide', 'ignore', 'option', 'comment', 'explain']);
 
 type Loose = Record<string, unknown>;
 const isObject = (value: unknown): value is Loose => typeof value === 'object' && value !== null && !Array.isArray(value);

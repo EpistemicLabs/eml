@@ -7,18 +7,20 @@ import { useRef } from 'react';
 import { POPOVER } from '@/shared/view/ui';
 
 import { ExplainSelection, TOUCH_SETTLE_MS } from './ExplainSelection';
+import { explainMessage } from './explain-selection';
 
-function Pane({ onSend, hidden = false, onComment }: {
+function Pane({ onSend, hidden = false, onComment, onCollect }: {
   onSend: (text: string) => boolean;
   hidden?: boolean;
   onComment?: () => void;
+  onCollect?: () => boolean;
 }) {
   const root = useRef<HTMLDivElement>(null);
   return (
     <div ref={root}>
       <div role="log"><p>The runner starts a step once its dependencies close.</p></div>
       <textarea aria-label="Message" defaultValue="a draft" />
-      <ExplainSelection root={root} onSend={onSend} hidden={hidden} onComment={onComment} />
+      <ExplainSelection root={root} onSend={onSend} hidden={hidden} onComment={onComment} onCollect={onCollect} />
     </div>
   );
 }
@@ -229,5 +231,43 @@ describe('Comment on a selection', () => {
     act(() => { document.dispatchEvent(new Event('selectionchange')); vi.advanceTimersByTime(TOUCH_SETTLE_MS); });
     expect(commentButton()).not.toBeNull();
     expect(popover()!.style.top).toBe('128px');
+  });
+});
+
+describe('Explain this in a chat that collects a reply', () => {
+  const selectRunner = async () => {
+    select(screen.getByText(/runner starts/).firstChild!, 4, 10);
+    await releaseMouse();
+  };
+
+  it('adds it to the reply while the text is still selected, sends nothing and hides', async () => {
+    let selectedDuringCall = '';
+    const onCollect = vi.fn(() => { selectedDuringCall = window.getSelection()!.toString(); return true; });
+    const onSend = vi.fn(() => true);
+    render(<Pane onSend={onSend} onComment={() => {}} onCollect={onCollect} />);
+    await selectRunner();
+    fireEvent.click(button()!);
+    expect(onCollect).toHaveBeenCalledTimes(1);
+    expect(selectedDuringCall).toBe('runner');
+    expect(onSend).not.toHaveBeenCalled();
+    expect(popover()).toBeNull();
+    expect(window.getSelection()!.isCollapsed).toBe(true);
+  });
+
+  it('sends the question at once when the selection has no passage to add', async () => {
+    const onSend = vi.fn(() => true);
+    render(<Pane onSend={onSend} onComment={() => {}} onCollect={() => false} />);
+    await selectRunner();
+    fireEvent.click(button()!);
+    expect(onSend).toHaveBeenCalledWith(explainMessage('runner'));
+    expect(popover()).toBeNull();
+  });
+
+  it('sends at once, as before, where nothing is collected', async () => {
+    const onSend = vi.fn(() => true);
+    render(<Pane onSend={onSend} />);
+    await selectRunner();
+    fireEvent.click(button()!);
+    expect(onSend).toHaveBeenCalledWith(explainMessage('runner'));
   });
 });

@@ -8,7 +8,7 @@ import { contextWindow, formatAge, formatTokens, modelLabel } from '@/components
 import { FILE_CHIP, FileChipParts } from '@/components/media/FileChips';
 import { uploadChatFile, uploadPastedImage } from '@/components/shell/utils/hostChannel';
 import { IS_MAC, MOD, modHeld } from '@/components/top-bar/shortcuts';
-import { useCompactLayout } from '@/hooks/useCompactLayout';
+import { isTouchScreen, useCompactLayout } from '@/hooks/useCompactLayout';
 import { cn } from '@/lib/utils';
 import { FOCUS, POPOVER } from '@/shared/view/ui';
 import type { ProjectSession } from '@/types/app';
@@ -280,6 +280,8 @@ const NO_REFUSALS: Array<{ id: string; text: string }> = [];
 
 /** The keys that leave the message box for the waiting message's open questions, as the keyboard names them. */
 export const QUESTION_KEYS_HINT = `${IS_MAC ? `${MOD}↑` : `${MOD}+↑`} or Esc to answer the questions`;
+/** The same keys in the empty message box, with the keys that answer a question once it has the focus. */
+export const QUESTION_KEYS_PLACEHOLDER = `Esc or ${IS_MAC ? `${MOD}↑` : `${MOD}+↑`} to answer the questions · Y N C D I`;
 
 /** A command as it is written (host domain/session-runtime.ts COMMAND). */
 export const COMMAND = /^\/[\w:-]+(\s|$)/;
@@ -545,9 +547,12 @@ export function Composer({
 
   const noteId = useId();
   const hintId = useId();
-  // The way to the questions is named while one is open: in the reply's head when it shows, else under the box.
+  // The way to the questions is named while one is open: in the reply's head when it shows; else in the empty box where
+  // a keyboard can take it, and under the box where none is expected (a phone, a touch screen) or a turn runs.
   const questionHint = onToQuestions && open.length > 0 ? QUESTION_KEYS_HINT : null;
-  const describedBy = [along ? noteId : null, questionHint ? hintId : null].filter(Boolean).join(' ') || undefined;
+  const keysInBox = !!questionHint && items.length === 0 && !running && !compact && !isTouchScreen();
+  const hintUnder = !!questionHint && items.length === 0 && !keysInBox;
+  const describedBy = [along ? noteId : null, hintUnder ? hintId : null].filter(Boolean).join(' ') || undefined;
   // --size-tab (28 px) to see; on a phone the ::after keeps the tap area at --target-touch.
   const iconButton = cn("relative flex size-(--size-tab) flex-shrink-0 items-center justify-center rounded-full after:absolute after:-inset-2 after:content-[''] md:after:hidden", FOCUS);
   return (
@@ -607,7 +612,7 @@ export function Composer({
           aria-describedby={describedBy}
           rows={1}
           value={draft}
-          placeholder={items.length > 0 ? 'Add a note to your reply…' : running ? 'Queue a message…' : placeholder ? placeholder : agentCommands ? 'Message, or / for commands' : 'Message'}
+          placeholder={items.length > 0 ? 'Add a note to your reply…' : keysInBox ? QUESTION_KEYS_PLACEHOLDER : running ? 'Queue a message…' : placeholder ? placeholder : agentCommands ? 'Message, or / for commands' : 'Message'}
           onPointerDown={onUse}
           onChange={(event) => {
             if (!draft) onUse();
@@ -620,7 +625,7 @@ export function Composer({
             event.preventDefault();
             addFiles(files);
           }}
-          className="block max-h-48 min-h-0 w-full resize-none overflow-y-auto bg-transparent px-3 pt-2.5 pb-1 outline-none"
+          className="block max-h-48 min-h-0 w-full resize-none overflow-y-auto bg-transparent px-3 pt-2.5 pb-1 outline-none placeholder:text-(--color-v2-faint)"
         />
         <div className="flex items-center gap-1 px-1.5 pb-1 max-md:[&>*]:-my-2">
           <input
@@ -679,7 +684,7 @@ export function Composer({
           )}
         </div>
         {along && <div id={noteId} className="px-3 pb-2 text-ui break-words text-muted-foreground">{along}</div>}
-        {questionHint && items.length === 0 && <div id={hintId} className={cn('px-3 pb-2', KEY_HINT)}>{questionHint}</div>}
+        {hintUnder && <div id={hintId} className={cn('px-3 pb-2', KEY_HINT)}>{questionHint}</div>}
       </div>
     </div>
   );

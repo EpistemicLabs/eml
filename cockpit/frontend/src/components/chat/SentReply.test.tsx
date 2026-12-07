@@ -54,4 +54,11 @@ describe('SentReply', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Should I deploy to staging?' }));
     expect(onJump).toHaveBeenLastCalledWith({ quote: 'Should I deploy to staging?', question: 1 });
   });
+
+  it('shows a sent Explain as its quote with the word Explain', () => {
+    render(<SentReply text={formatReply([{ question: null, quote: 'the nightly build', kind: 'explain', text: '' }], [], '')} onJump={() => {}} />);
+    expect(screen.getByRole('button', { name: 'the nightly build' })).toBeTruthy();
+    expect(screen.getByText('Explain')).toBeTruthy();
+    expect(screen.queryByText('Explain this.')).toBeNull();
+  });
 });

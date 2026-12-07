@@ -11,6 +11,7 @@ const yes: ReplyItem = { id: 'm1/q1', messageId: 'm1', block: 1, offset: 0, ques
 const no: ReplyItem = { id: 'm1/q2', messageId: 'm1', block: 2, offset: 0, question: 2, quote: 'Delete the old drafts?', kind: 'no', text: '' };
 const decide: ReplyItem = { id: 'm1/q3', messageId: 'm1', block: 3, offset: 0, question: 3, quote: 'Which layout?', kind: 'decide', text: '' };
 const option: ReplyItem = { id: 'm1/q5', messageId: 'm1', block: 5, offset: 0, question: 5, quote: 'Which colour?', kind: 'option', text: 'Blue' };
+const explain: ReplyItem = { id: 'm1/6/0/explain', messageId: 'm1', block: 6, offset: 0, question: null, quote: 'The cache is warm.', kind: 'explain', text: '' };
 const note: ReplyItem = { id: 'm1/4/0', messageId: 'm1', block: 4, offset: 0, question: null, quote: 'The import runs every hour.', kind: 'comment', text: 'Once a day is enough.' };
 
 let next = 0;
@@ -26,7 +27,9 @@ function Harness({ sessionId, items, open, onJump }: { sessionId: string; items:
 
 function seed(sessionId: string, items: ReplyItem[]) {
   for (const item of items) {
-    if (item.kind === 'comment') {
+    if (item.kind === 'explain') {
+      dispatchReply(sessionId, { type: 'explain', messageId: item.messageId, block: item.block, offset: item.offset, quote: item.quote });
+    } else if (item.kind === 'comment') {
       dispatchReply(sessionId, { type: 'startEdit', at: item });
       dispatchReply(sessionId, { type: 'typeEdit', text: item.text });
       dispatchReply(sessionId, { type: 'saveEdit' });
@@ -107,5 +110,13 @@ describe('ReplyTray', () => {
     expect(row.getAttribute('title')).toBe('Show in the message');
     fireEvent.click(row);
     expect(onJump).toHaveBeenCalledWith(note);
+  });
+
+  it('shows an Explain as its passage under the Explain icon and word, with its ×', () => {
+    show([explain]);
+    const row = screen.getByRole('listitem');
+    expect(row.textContent).toBe('The cache is warm.Explain');
+    expect(row.querySelector('svg.lucide-circle-help')).not.toBeNull();
+    expect(within(row).getByRole('button', { name: 'Remove from your reply' })).toBeTruthy();
   });
 });

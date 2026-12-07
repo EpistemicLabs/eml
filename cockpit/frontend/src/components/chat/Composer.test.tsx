@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
 const host = vi.hoisted(() => ({
   uploadChatFile: vi.fn<(sessionId: string, file: File, onProgress?: (fraction: number) => void) => { done: Promise<ChatFileUpload | null>; abort: () => void }>(),
@@ -10,7 +10,7 @@ const host = vi.hoisted(() => ({
 }));
 vi.mock('@/components/shell/utils/hostChannel', async (importActual) => ({ ...(await importActual<object>()), ...host }));
 
-import { COMMAND, BackgroundChip, commandMenuNote, Composer } from './Composer';
+import { COMMAND, BackgroundChip, commandMenuNote, Composer, QUESTION_KEYS_HINT, QUESTION_KEYS_PLACEHOLDER } from './Composer';
 import { EMPTY_CHAT, reduceChat, type ChatEvent, type ChatState } from './chat-state';
 import { dispatchReply, readReply, type ReplyItem } from './reply-draft';
 import { formatReply } from './reply-format';
@@ -114,6 +114,66 @@ describe('what the empty box says', () => {
     expect(box(false)).toMatch(/^Message/);
     cleanup();
     expect(box(true, 'Answer Atlas…')).toBe('Queue a message…');
+  });
+});
+
+describe('the keys to the questions in the empty box', () => {
+  let next = 0;
+  const waiting = { messageId: 'm1', questions: [{ n: 1, text: 'Ship the report today?' }, { n: 2, text: 'Delete the old drafts?' }] };
+  const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement;
+  const media = (matching: string) => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === matching, addEventListener() {}, removeEventListener() {} }));
+  const show = ({ running = false }: { running?: boolean } = {}) => {
+    const sessionId = `s-keys-${next++}`;
+    render(
+      <Composer
+        sessionId={sessionId} running={running} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}}
+        onSend={() => true} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true}
+        waiting={waiting} messageOrder={['m1']} onToQuestions={() => true}
+      />,
+    );
+    return sessionId;
+  };
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('names them, the answer keys too, as the placeholder while a question is open and the reply is empty', () => {
+    show();
+    expect(QUESTION_KEYS_PLACEHOLDER).toBe('Esc or Ctrl+↑ to answer the questions · Y N C D I');
+    expect(box().placeholder).toBe(QUESTION_KEYS_PLACEHOLDER);
+  });
+
+  it('says them once: no hint line under the box, and the box described by nothing else', () => {
+    show();
+    expect(screen.queryByText(QUESTION_KEYS_HINT)).toBeNull();
+    expect(screen.queryByText(QUESTION_KEYS_PLACEHOLDER)).toBeNull();
+    expect(box().hasAttribute('aria-describedby')).toBe(false);
+  });
+
+  it('is in the colour of quiet text that still reads (4.5:1)', () => {
+    show();
+    expect(box().className.split(' ')).toContain('placeholder:text-(--color-v2-faint)');
+  });
+
+  it('leaves the placeholder to the reply once it holds items; the tray head names the keys then', () => {
+    const sessionId = show();
+    act(() => { dispatchReply(sessionId, { type: 'answer', messageId: 'm1', block: 1, quote: 'Ship the report today?', question: 1, kind: 'yes' }); });
+    expect(box().placeholder).toBe('Add a note to your reply…');
+    expect(within(screen.getByText('1 question open').parentElement!).getByText(QUESTION_KEYS_HINT)).toBeTruthy();
+    expect(screen.getAllByText(QUESTION_KEYS_HINT)).toHaveLength(1);
+  });
+
+  it('is not the placeholder while a turn runs', () => {
+    show({ running: true });
+    expect(box().placeholder).toBe('Queue a message…');
+  });
+
+  it('is not the placeholder in the compact layout or on a touch screen, which have no keyboard to name', () => {
+    media('(max-width: 767px)');
+    show();
+    expect(box().placeholder).not.toBe(QUESTION_KEYS_PLACEHOLDER);
+    cleanup();
+    media('(pointer: coarse)');
+    show();
+    expect(box().placeholder).not.toBe(QUESTION_KEYS_PLACEHOLDER);
   });
 });
 
