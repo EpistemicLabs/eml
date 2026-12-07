@@ -42,7 +42,7 @@ const OLD = {
 };
 
 const SUBS = [
-  { id: 'sub-max', cli: 'claude', kind: 'token', name: 'Work Max', label: 'Claude Max', who: 'lasse@example.com', agents: [{ id: 'juno', name: 'Juno' }], removable: false, removalProblem: null },
+  { id: 'sub-max', cli: 'claude', kind: 'token', name: 'Work Max', label: 'Claude Max', who: 'ada@example.com', agents: [{ id: 'juno', name: 'Juno' }], removable: false, removalProblem: null },
   { id: 'sub-pro', cli: 'claude', kind: 'token', name: 'Private Pro', label: 'Claude Pro', who: 'private@example.com', agents: [], removable: true, removalProblem: null },
   { id: 'own:claude:sachi', cli: 'claude', kind: 'own', name: "Claude Max · sachi@example.com · Sachi's own sign-in", label: 'Claude Max', who: 'sachi@example.com', agents: [{ id: 'sachi', name: 'Sachi' }], removable: false, removalProblem: null },
   { id: 'sub-qwen', cli: 'qwen', kind: 'api', name: 'Qwen at MaaS', label: 'qwen3.8-27b', who: 'maas.example.com', agents: [{ id: 'nova', name: 'Nova' }], removable: false, removalProblem: null },
@@ -56,6 +56,7 @@ let patchAnswer: { status: number; body: unknown } | null;
 let undoRefusal: unknown;
 let undoProblems: string[];
 let migrationAfterUndo: typeof migration | null;
+let codexWide: Record<string, unknown>;
 
 beforeEach(async () => {
   calls = [];
@@ -65,6 +66,7 @@ beforeEach(async () => {
   undoRefusal = null;
   undoProblems = [];
   migrationAfterUndo = null;
+  codexWide = { sandboxNetwork: true, reasoningEffort: 'low', permissionMode: 'auto' };
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
@@ -82,6 +84,10 @@ beforeEach(async () => {
         provider('codex', false),
         provider('qwen', true, { baseUrl: 'https://h.example/v1', model: 'qwen3', apiKeySet: true, permissionMode: 'auto' }),
       ] });
+    }
+    if (url === '/api/providers' || url === '/api/providers/codex/settings') {
+      if (method === 'PATCH') Object.assign(codexWide, JSON.parse(String(init?.body)));
+      return Response.json({ providers: [{ id: 'codex', label: 'Codex', version: '1', problem: null, problemHint: '', runtime: {}, signedIn: true, isDefault: false, settings: { ...codexWide } }] });
     }
     if (url.startsWith('/api/providers/claude/sign-in') && method === 'POST') {
       return Response.json({ id: 'c1', state: 'waiting', url: 'https://example.com/oauth', userCode: null, takesCode: true, error: null });
@@ -321,6 +327,20 @@ describe('Settings › Agents › Tools', () => {
     fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'qwen-max' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
     expect(calls.find((c) => c.method === 'PATCH' && c.url === '/api/providers/qwen/settings?login=work')?.body).toEqual({ baseUrl: 'https://h.example/v1', model: 'qwen-max' });
+  });
+
+  it('shows and sets the cockpit-wide Codex settings for an agent without its own environment', async () => {
+    showAgentInSettings('old');
+    await renderTab();
+    const network = await screen.findByRole('switch', { name: 'Network in the Codex sandbox for Old' });
+    await waitFor(() => expect(network.getAttribute('aria-checked')).toBe('true'));
+    expect((screen.getByRole('combobox', { name: 'Codex reasoning effort for Old' }) as HTMLSelectElement).value).toBe('low');
+    fireEvent.click(network);
+    await waitFor(() => expect(calls.find((c) => c.method === 'PATCH' && c.url === '/api/providers/codex/settings')?.body).toEqual({ sandboxNetwork: false }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Codex reasoning effort for Old' }), { target: { value: 'high' } });
+    await waitFor(() => expect(calls.filter((c) => c.url === '/api/providers/codex/settings').at(-1)?.body).toEqual({ reasoningEffort: 'high' }));
+    // Not the agent's record: nothing goes to /api/agents.
+    expect(patches().filter((c) => c.url.startsWith('/api/agents'))).toEqual([]);
   });
 
   it('sets how an agent without its own environment works, for every such agent', async () => {

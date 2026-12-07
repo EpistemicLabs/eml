@@ -11,7 +11,7 @@ import SubscriptionsTab from './SubscriptionsTab';
 // agent uses. Codex is an overview only.
 
 const SUBS = [
-  { id: 'sub-max', cli: 'claude', kind: 'token', name: 'Work Max', label: 'Claude Max', who: 'lasse@example.com', agents: [{ id: 'atlas', name: 'atlas' }], removable: false, removalProblem: 'atlas runs on it.' },
+  { id: 'sub-max', cli: 'claude', kind: 'token', name: 'Work Max', label: 'Claude Max', who: 'ada@example.com', agents: [{ id: 'atlas', name: 'atlas' }], removable: false, removalProblem: 'atlas runs on it.' },
   { id: 'sub-pro', cli: 'claude', kind: 'token', name: 'Private Pro', label: 'Claude Pro', who: 'private@example.com', agents: [], removable: true, removalProblem: null },
   { id: 'own:claude:sachi', cli: 'claude', kind: 'own', name: "Claude Max · sachi@example.com · Sachi's own sign-in", label: 'Claude Max', who: 'sachi@example.com', agents: [{ id: 'sachi', name: 'Sachi' }], removable: false, removalProblem: null },
   { id: 'own:codex:go@example.com', cli: 'codex', kind: 'own', name: 'ChatGPT Go · go@example.com', label: 'ChatGPT Go', who: 'go@example.com', agents: [{ id: 'atlas', name: 'atlas' }, { id: 'nova', name: 'Nova' }], removable: false, removalProblem: null },
@@ -153,14 +153,14 @@ describe('Settings › Subscriptions & APIs', () => {
   });
 
   it('pre-fills the name with the plan and email Claude Code reports, and ends the sign-in on Cancel', async () => {
-    suggestedName = 'Claude Max · lasse@example.com';
+    suggestedName = 'Claude Max · ada@example.com';
     await renderTab();
     const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
     fireEvent.click(within(claude).getByRole('button', { name: 'Add a Claude Code subscription' }));
     await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Sign in' })); });
     fireEvent.change(await within(claude).findByLabelText('Code from the sign-in page'), { target: { value: 'code#1' } });
     await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Finish' })); });
-    expect((await within(claude).findByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('Claude Max · lasse@example.com');
+    expect((await within(claude).findByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('Claude Max · ada@example.com');
     await act(async () => { fireEvent.click(within(claude).getByRole('button', { name: 'Cancel' })); });
     expect(calls.some((c) => c.method === 'DELETE' && c.url === '/api/subscriptions/claude/sign-in/a1')).toBe(true);
     expect(within(claude).getByRole('button', { name: 'Add a Claude Code subscription' })).toBeTruthy();
