@@ -53,7 +53,9 @@ export default function LinkProjectDialog({ project, onClose, onLinked }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.projectId, project.__spaceId]);
 
-  const ready = mode === 'existing' ? Boolean(brainId) : Boolean(name.trim()) && brain.writable;
+  // A new brain project goes into the folder's space; while that is not known, none is made.
+  const space = project.__spaceId;
+  const ready = mode === 'existing' ? Boolean(brainId) : Boolean(name.trim()) && Boolean(space) && brain.writable;
 
   const submit = async () => {
     if (!ready || busy) return;
@@ -61,8 +63,8 @@ export default function LinkProjectDialog({ project, onClose, onLinked }: {
     setError(null);
     let target = brainId;
     try {
-      if (mode === 'new') {
-        const made = await createBrainProject({ name }, { space: project.__spaceId });
+      if (mode === 'new' && space) {
+        const made = await createBrainProject({ name }, { space });
         invalidateBrainProjects(queryClient);
         target = made.id;
         // A retry links to the project just made instead of making another.

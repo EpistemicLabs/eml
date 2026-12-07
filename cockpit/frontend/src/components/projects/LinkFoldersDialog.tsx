@@ -28,7 +28,9 @@ type Row = {
 
 const sessionCount = (project: Project) => Number(project.sessionMeta?.total ?? project.sessions?.length ?? 0) || 0;
 
-export default function LinkFoldersDialog({ projects, onClose, onChanged, onRemoved }: {
+export default function LinkFoldersDialog({ space, projects, onClose, onChanged, onRemoved }: {
+  /** The space the folders are in: the brain projects to join are read there, and new ones are made there. */
+  space: string;
   /** The folder-only projects as they were when the dialog opened; the list does not shrink under the user. */
   projects: Project[];
   onClose: () => void;
@@ -38,7 +40,6 @@ export default function LinkFoldersDialog({ projects, onClose, onChanged, onRemo
 }) {
   const queryClient = useQueryClient();
   const brain = useWritable();
-  const space = projects[0]?.__spaceId;
   const [rows, setRows] = useState<Row[]>(() => projects.map((project) => ({ project, choice: 'later', name: project.displayName, state: 'idle' })));
   const [open, setOpen] = useState<{ brain: BrainProject[]; cockpit: Project[] } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);

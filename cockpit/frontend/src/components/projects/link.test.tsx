@@ -15,6 +15,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/api', () => ({ brainGet: mocks.brainGet, brainPost: mocks.brainPost }));
 vi.mock('@/utils/api', () => ({ api: { linkProject: mocks.linkProject, deleteProject: mocks.deleteProject } }));
 vi.mock('@/stores/useTeamStore', () => ({ useWritable: () => ({ writable: true, reason: null }) }));
+// The open space, whose folders the banner lists.
+vi.mock('@/stores/useSpaceStore', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useActiveSpace: () => ({ id: 'qm', name: 'Qualimero', main: false }),
+}));
 
 import LinkFoldersBanner from '@/components/app/LinkFoldersBanner';
 import LinkProjectDialog from './LinkProjectDialog';
@@ -74,21 +79,27 @@ describe('link to brain project dialog', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('makes a new project named after the folder, then links it', async () => {
+  it('makes a new project named after the folder in the folder\'s space, then links it', async () => {
     const onLinked = vi.fn();
-    wrap(<LinkProjectDialog project={scratch} onClose={() => {}} onLinked={onLinked} />);
+    wrap(<LinkProjectDialog project={{ ...scratch, __spaceId: 'qm' }} onClose={() => {}} onLinked={onLinked} />);
     fireEvent.click(screen.getByRole('radio', { name: 'New project' }));
     expect((screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('Scratch');
     fireEvent.click(screen.getByRole('button', { name: 'Link' }));
     await waitFor(() => expect(onLinked).toHaveBeenCalled());
-    expect(mocks.brainPost).toHaveBeenCalledWith('/object/project', expect.objectContaining({ id: 'scratch', name: 'Scratch' }), undefined);
-    expect(mocks.linkProject).toHaveBeenCalledWith('scratch', 'scratch', undefined);
+    expect(mocks.brainPost).toHaveBeenCalledWith('/object/project', expect.objectContaining({ id: 'scratch', name: 'Scratch' }), 'qm');
+    expect(mocks.linkProject).toHaveBeenCalledWith('scratch', 'scratch', 'qm');
+  });
+
+  it('makes no new project while the folder\'s space is not known', async () => {
+    wrap(<LinkProjectDialog project={scratch} onClose={() => {}} onLinked={() => {}} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'New project' }));
+    expect((screen.getByRole('button', { name: 'Link' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('shows the host\'s refusal inline and keeps the dialog; a retry does not make the project twice', async () => {
     mocks.linkProject.mockResolvedValueOnce(fail(502, 'The brain did not answer. Nothing was changed; try again.'));
     const onLinked = vi.fn();
-    wrap(<LinkProjectDialog project={scratch} onClose={() => {}} onLinked={onLinked} />);
+    wrap(<LinkProjectDialog project={{ ...scratch, __spaceId: 'qm' }} onClose={() => {}} onLinked={onLinked} />);
     fireEvent.click(screen.getByRole('radio', { name: 'New project' }));
     fireEvent.click(screen.getByRole('button', { name: 'Link' }));
     expect((await screen.findByRole('alert')).textContent).toContain('The brain did not answer');
@@ -96,7 +107,7 @@ describe('link to brain project dialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Link' }));
     await waitFor(() => expect(onLinked).toHaveBeenCalled());
     expect(mocks.brainPost).toHaveBeenCalledTimes(1);
-    expect(mocks.linkProject).toHaveBeenLastCalledWith('scratch', 'scratch', undefined);
+    expect(mocks.linkProject).toHaveBeenLastCalledWith('scratch', 'scratch', 'qm');
   });
 });
 
@@ -133,6 +144,19 @@ describe('folders banner and list', () => {
     expect(screen.queryByRole('combobox', { name: 'What to do with Scratch' })).toBeNull();
     expect(screen.getByRole('combobox', { name: 'What to do with Lighthouse' })).toBeTruthy();
     expect(within(dialog).getByText('1 done · 1 failed')).toBeTruthy();
+  });
+
+  it('makes a new project for a folder in the space that was open when the list opened', async () => {
+    wrap(<LinkFoldersBanner projects={[scratch]} onChanged={() => {}} onRemoved={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Link it' }));
+    const dialog = screen.getByRole('dialog', { name: 'Link folders to brain projects' });
+    const choice = screen.getByRole('combobox', { name: 'What to do with Scratch' }) as HTMLSelectElement;
+    await waitFor(() => expect(choice.disabled).toBe(false));
+    expect(mocks.brainGet).toHaveBeenCalledWith('/projects', undefined, 'qm');
+    fireEvent.change(choice, { target: { value: 'new' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(within(dialog).getByText('Linked to Scratch')).toBeTruthy());
+    expect(mocks.brainPost).toHaveBeenCalledWith('/object/project', expect.objectContaining({ id: 'scratch', name: 'Scratch' }), 'qm');
   });
 
   it('Later leaves a folder alone', async () => {
