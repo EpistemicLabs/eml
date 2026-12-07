@@ -14,7 +14,7 @@ import { loginEnv } from './sign-in.js'
  * in a pseudo-terminal: it shows a sign-in link ("Browser didn't open? Use the URL below"), then waits for the code
  * the page ends with ("Paste code here if prompted"); the host types the code the user pasted, and Claude Code prints
  * a long-lived token (sk-ant-oat…) good for a year. The host holds the token, with the name `nameFor` suggests, until
- * the page names the subscription (`take` hands it out once, to the subscription made of it) or the attempt ends; it
+ * the page names the subscription (`heldToken`, then `dropToken` once the subscription is made) or the attempt ends; it
  * goes nowhere else: not into a log, an error or an answer. Claude Code runs in a scratch config folder made for the
  * attempt and removed after it, so no agent's folder and no sign-in of the user's is touched.
  */
@@ -83,7 +83,7 @@ interface Running {
   saving: Promise<void> | null
 }
 
-/** A token held for the page to name, by its attempt; dropped when taken, cancelled or old. */
+/** A token held for the page to name, by its attempt; dropped once it is a subscription, cancelled or old. */
 interface Held {
   attemptId: string
   token: string
@@ -176,12 +176,14 @@ export class SetupTokenSignIn {
     return this.read(id) ?? { ...running.attempt }
   }
 
-  /** The token of a finished attempt, once; null when there is none (taken, cancelled, too old). */
-  take(id: string): string | null {
-    if (this.held?.attemptId !== id) return null
-    const { token } = this.held
-    this.drop()
-    return token
+  /** The token a finished attempt holds; null when there is none (made a subscription, cancelled, too old). */
+  heldToken(id: string): string | null {
+    return this.held?.attemptId === id ? this.held.token : null
+  }
+
+  /** Lets go of an attempt's token: it is a subscription now. */
+  dropToken(id: string): void {
+    if (this.held?.attemptId === id) this.drop()
   }
 
   async cancel(id: string): Promise<SetupTokenAttempt | null> {

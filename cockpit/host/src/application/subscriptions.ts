@@ -40,6 +40,12 @@ export interface SubscriptionAgents {
   accounts(agentId: string): Promise<Partial<Record<ProviderId, LoginAccount | null>>>
 }
 
+/** The tokens sign-ins hold until the page names them (infrastructure/providers/claude/setup-token.ts). */
+export interface HeldTokens {
+  heldToken(attemptId: string): string | null
+  dropToken(attemptId: string): void
+}
+
 /** Who a Claude Code token belongs to, as Anthropic says (best effort); null when it can't say. */
 export type TokenProfile = (token: string) => Promise<LoginAccount | null>
 
@@ -70,6 +76,11 @@ export interface Subscriptions {
   list(): Promise<SubscriptionView[]>
   /** A Claude Code subscription from a token of `claude setup-token`, named `name`; without one, by its plan and email when Claude Code says them. */
   addClaudeToken(raw: unknown, name?: unknown): Promise<SubscriptionView>
+  /**
+   * A Claude Code subscription from the token a sign-in holds, named `name`. The sign-in lets go of the token only once
+   * the subscription is made: a refused name or a failed write keeps it for the next try.
+   */
+  addFromSignIn(signIns: HeldTokens, attemptId: unknown, name: unknown): Promise<SubscriptionView>
   /** The name suggested for a token: its plan and email as Claude Code says them; null when it says neither. */
   nameFor(token: string): Promise<string | null>
   /** A Qwen Code API, named `name`; without one, by its model and host. */
@@ -135,7 +146,7 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
 
   const viewOf = async (s: Subscription): Promise<SubscriptionView> => view(s, await deps.agents.list())
 
-  return {
+  const subscriptions: Subscriptions = {
     async list() {
       const agents = await deps.agents.list()
       const stored = deps.store.list().map((s) => view(s, agents))
@@ -153,6 +164,16 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
       const named = validSubscriptionName(isGiven(name) ? name : nameOf(label, who))
       if ('error' in named) throw new SubscriptionError('INVALID_INPUT', named.error)
       return viewOf(deps.store.add({ cli: 'claude', kind: 'token', name: named.name, label, who }, { token: valid.token }))
+    },
+
+    async addFromSignIn(signIns, attemptId, name) {
+      const named = validSubscriptionName(name)
+      if ('error' in named) throw new SubscriptionError('INVALID_INPUT', named.error)
+      const token = typeof attemptId === 'string' ? signIns.heldToken(attemptId) : null
+      if (!token || typeof attemptId !== 'string') throw new SubscriptionError('INVALID_INPUT', 'This sign-in is no longer open. Sign in again.')
+      const made = await subscriptions.addClaudeToken(token, named.name)
+      signIns.dropToken(attemptId)
+      return made
     },
 
     async nameFor(token) {
@@ -191,4 +212,5 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
       deps.store.remove(id)
     },
   }
+  return subscriptions
 }

@@ -1,6 +1,5 @@
 import type * as http from 'node:http'
 import { SubscriptionError, type Subscriptions } from './application/subscriptions.js'
-import { validSubscriptionName } from './domain/subscription.js'
 import type { SetupTokenSignIn } from './infrastructure/providers/claude/setup-token.js'
 
 /**
@@ -26,7 +25,7 @@ type ReadJson = (req: http.IncomingMessage) => Promise<Record<string, unknown>>
 
 export interface SubscriptionsApiDeps {
   subscriptions: Subscriptions
-  setupToken: Pick<SetupTokenSignIn, 'start' | 'read' | 'submitCode' | 'cancel' | 'take'>
+  setupToken: Pick<SetupTokenSignIn, 'start' | 'read' | 'submitCode' | 'cancel' | 'heldToken' | 'dropToken'>
 }
 
 const STATUS: Record<string, number> = { INVALID_INPUT: 400, NO_SUCH_SUBSCRIPTION: 404, IN_USE: 409 }
@@ -80,13 +79,8 @@ export async function handleSubscriptionsApi(
   if (pathname === '/api/subscriptions' && method === 'POST') {
     const body = await readJson(req)
     try {
-      if (body.cli === 'claude' && typeof body.attempt === 'string') {
-        // The name first: a refused one leaves the held token for the next try.
-        const named = validSubscriptionName(body.name)
-        if ('error' in named) throw new SubscriptionError('INVALID_INPUT', named.error)
-        const token = deps.setupToken.take(body.attempt)
-        if (!token) throw new SubscriptionError('INVALID_INPUT', 'This sign-in is no longer open. Sign in again.')
-        json(res, 201, { subscription: await deps.subscriptions.addClaudeToken(token, named.name) })
+      if (body.cli === 'claude' && body.attempt !== undefined) {
+        json(res, 201, { subscription: await deps.subscriptions.addFromSignIn(deps.setupToken, body.attempt, body.name) })
       } else if (body.cli === 'claude') json(res, 201, { subscription: await deps.subscriptions.addClaudeToken(body.token, body.name) })
       else if (body.cli === 'qwen') json(res, 201, { subscription: await deps.subscriptions.addApi({ baseUrl: body.baseUrl, model: body.model, apiKey: body.apiKey, name: body.name }) })
       else if (body.cli === 'codex') json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Codex takes no subscription: a ChatGPT sign-in can\'t be shared, so each agent signs in to Codex on its own page in Settings › Agents.' } })

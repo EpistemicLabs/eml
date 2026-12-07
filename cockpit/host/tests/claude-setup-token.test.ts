@@ -52,10 +52,12 @@ describe('a Claude Code subscription signed in once', () => {
     expect(done).toMatchObject({ state: 'done', suggestedName: 'Claude Max · a@example.com', error: null })
     expect(JSON.stringify(done)).not.toContain(TOKEN)
     expect(kept).toEqual([TOKEN])
-    // Handed out once, to the subscription made of it.
-    expect(signIn.take('other')).toBeNull()
-    expect(signIn.take(attempt.id)).toBe(TOKEN)
-    expect(signIn.take(attempt.id)).toBeNull()
+    // Held for the subscription made of it, until that is made.
+    expect(signIn.heldToken('other')).toBeNull()
+    expect(signIn.heldToken(attempt.id)).toBe(TOKEN)
+    expect(signIn.heldToken(attempt.id)).toBe(TOKEN)
+    signIn.dropToken(attempt.id)
+    expect(signIn.heldToken(attempt.id)).toBeNull()
     expect(seen.typed).toEqual(['abc#123', '\r'])
     expect(seen.killed).toBe(true)
     // The scratch folder goes with the attempt.
@@ -85,7 +87,7 @@ describe('a Claude Code subscription signed in once', () => {
     const signIn = new SetupTokenSignIn({ spawn, nameFor: async () => null })
     const attempt = await signIn.start()
     expect(await signIn.submitCode(attempt.id, 'abc')).toMatchObject({ state: 'done' })
-    expect(signIn.take(attempt.id)).toBe(TOKEN)
+    expect(signIn.heldToken(attempt.id)).toBe(TOKEN)
   })
 
   it('takes a token printed last, when Claude Code ends right after it', async () => {
@@ -93,7 +95,7 @@ describe('a Claude Code subscription signed in once', () => {
     const signIn = new SetupTokenSignIn({ spawn, nameFor: async () => null })
     const attempt = await signIn.start()
     expect(await signIn.submitCode(attempt.id, 'abc')).toMatchObject({ state: 'done' })
-    expect(signIn.take(attempt.id)).toBe(TOKEN)
+    expect(signIn.heldToken(attempt.id)).toBe(TOKEN)
   })
 
   it('drops a held token when the sign-in is cancelled after it', async () => {
@@ -102,7 +104,7 @@ describe('a Claude Code subscription signed in once', () => {
     const attempt = await signIn.start()
     expect(await signIn.submitCode(attempt.id, 'abc')).toMatchObject({ state: 'done', suggestedName: null })
     await signIn.cancel(attempt.id)
-    expect(signIn.take(attempt.id)).toBeNull()
+    expect(signIn.heldToken(attempt.id)).toBeNull()
   })
 
   it('never shows the token in what it says', () => {

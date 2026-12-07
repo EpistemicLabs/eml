@@ -27,7 +27,8 @@ beforeAll(async () => {
     start: async () => ({ ...attempt }),
     read: (id: string) => (id === 'a1' ? { ...attempt } : null),
     submitCode: async (id: string, code: string) => { codes.push(code); held = TOKEN; return { ...attempt, state: 'done' as const, suggestedName: 'Claude Max · a@example.com' } },
-    take: (id: string) => { const token = id === 'a1' ? held : null; held = null; return token },
+    heldToken: (id: string) => (id === 'a1' ? held : null),
+    dropToken: (id: string) => { if (id === 'a1') held = null },
     cancel: async (id: string) => (id === 'a1' ? { ...attempt, state: 'cancelled' as const } : null),
   }
   host = http.createServer((req, res) => {

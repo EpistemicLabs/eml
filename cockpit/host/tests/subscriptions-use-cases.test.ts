@@ -40,6 +40,20 @@ describe('the subscriptions', () => {
     await expect(silent.addClaudeToken(TOKEN)).rejects.toMatchObject({ code: 'INVALID_INPUT', message: 'Give it a name, such as its plan and email.' })
   })
 
+  it('makes the token a sign-in holds a subscription, and lets go of it only once it is one', async () => {
+    const { store, subscriptions } = setup([])
+    let held: string | null = TOKEN
+    const signIn = { heldToken: (id: string) => (id === 'a1' ? held : null), dropToken: () => { held = null } }
+    // A refused name keeps the token: the page asks again, no new sign-in.
+    await expect(subscriptions.addFromSignIn(signIn, 'a1', ' ')).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+    expect(held).toBe(TOKEN)
+    const made = await subscriptions.addFromSignIn(signIn, 'a1', 'Team Max')
+    expect(made.name).toBe('Team Max')
+    expect(store.secretOf(made.id)).toEqual({ token: TOKEN })
+    expect(held).toBeNull()
+    await expect(subscriptions.addFromSignIn(signIn, 'a1', 'Again')).rejects.toMatchObject({ code: 'INVALID_INPUT', message: 'This sign-in is no longer open. Sign in again.' })
+  })
+
   it('renames a subscription, and refuses an empty name or an unknown one', async () => {
     const { subscriptions } = setup([])
     const made = await subscriptions.addClaudeToken(TOKEN, 'Old')
