@@ -4,10 +4,14 @@ import { sessionMark, type AllSession } from '@/components/sidebar/allSessions';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
 import type { TurnInfo } from '@/stores/useTurnStateStore';
 
-import { type Board, readable } from './task-board';
+import { type Board, type BoardTask, readable } from './task-board';
 
 /** The read state a session had before Mark all read, for Undo. */
 export interface ReadBefore { id: string; readAt: string | null; resultAt: string | null }
+
+/** The space a session counts in for the Inbox's filter: its task's, as its row shows it, else its own. */
+export const sessionSpace = (session: Pick<AllSession, 'spaceId'>, task: Pick<BoardTask, 'spaceId'> | undefined): string =>
+  task?.spaceId ?? session.spaceId;
 
 const answeredAt = (session: AllSession) => session.attention?.at ?? session.resultAt ?? session.lastActivity ?? session.createdAt ?? '';
 
@@ -15,21 +19,27 @@ const answeredAt = (session: AllSession) => session.attention?.at ?? session.res
  * The sessions for the Unread fold, newest answer first: the ones the sidebar marks as an unread
  * result. Left out are archived and snoozed ones, workers that still work on their own (their answer
  * goes to their task or to the session that started them; one whose task the owner took back is the
- * owner's conversation and shows), and any session the Inbox already lists, by its own item or its task's.
+ * owner's conversation and shows), and any session the Inbox already lists, by its own item or its task's. Only the
+ * picked space's sessions, or every space's (null), as the Inbox's list: one that works on a task the board holds goes
+ * by the task's space, else by its own.
  */
 export function unreadAnswers(
   sessions: readonly AllSession[],
-  board: Pick<Board, 'inbox' | 'snoozed'>,
+  board: Pick<Board, 'inbox' | 'snoozed' | 'tasks'>,
   turns: Record<string, TurnInfo>,
   now: number,
+  spaceId: string | null,
 ): AllSession[] {
   // An older host or a board still loading may lack the lists.
   const listed = [...(board.inbox ?? []), ...(board.snoozed ?? [])];
   const inboxSessions = new Set(listed.map((item) => item.sessionId).filter(Boolean));
   const inboxTasks = new Set(listed.map((item) => item.taskId).filter(Boolean));
+  const tasks = new Map((board.tasks ?? []).map((task) => [task.id, task]));
+  const spaceOf = (session: AllSession) => sessionSpace(session, session.taskId ? tasks.get(session.taskId) : undefined);
   return sessions
     .filter((session) =>
-      !session.archivedAt
+      (!spaceId || spaceOf(session) === spaceId)
+      && !session.archivedAt
       && !(session.worker && session.alone !== false)
       && !inboxSessions.has(session.id)
       && !(session.taskId && inboxTasks.has(session.taskId))

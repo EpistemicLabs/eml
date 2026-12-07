@@ -26,12 +26,24 @@ export type SignInAttempt = {
 // finishing, Claude Code taking a sign-in in a browser on the host's computer).
 const POLL_MS = 2500;
 
+const ENDED = 'This sign-in ended. Start it again.';
+
+/** The host's refusal, with its status and code: a 404 NOT_FOUND says the attempt is no longer open. */
+class SignInRequestError extends Error {
+  constructor(message: string, readonly status: number, readonly code: string | null) {
+    super(message);
+  }
+}
+
 async function call(path: string, init?: RequestInit): Promise<SignInAttempt> {
   const response = await fetch(path, init);
   const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(body?.error?.message ?? `Request failed (${response.status})`);
+  if (!response.ok) throw new SignInRequestError(body?.error?.message ?? `Request failed (${response.status})`, response.status, body?.error?.code ?? null);
   return body as SignInAttempt;
 }
+
+/** The host no longer knows the attempt: it ended (replaced, open too long, the host restarted). */
+const isGone = (error: unknown): boolean => error instanceof SignInRequestError && error.status === 404 && error.code === 'NOT_FOUND';
 
 /**
  * The query that says whose sign-in it is: the agent's (its own folders), the sign-ins a space without an agent of its
@@ -97,12 +109,16 @@ export default function AgentSignIn({
   openRef.current = onOpenChange;
   useEffect(() => { openRef.current?.(open); }, [open]);
 
+  // The open attempt ended without the user (a 404 for it): shown as ended, with the reason the host gave, if any.
+  const ended = (id: string) => setAttempt((now) => (now?.id === id && (now.state === 'waiting' || now.state === 'checking') ? { ...now, state: 'cancelled' } : now));
+
   useEffect(() => {
     if (!attempt || attempt.state !== 'waiting') return;
     const timer = window.setInterval(() => {
       call(signInPath(`${base}/${attempt.id}`, agent, login))
         .then((next) => { if (next.state !== 'waiting') setAttempt((now) => (now?.id === next.id && now.state === 'waiting' ? next : now)); })
-        .catch(() => { /* the host is away for a moment; the next read tells */ });
+        // The host is away for a moment: the next read tells.
+        .catch((e: unknown) => { if (isGone(e)) ended(attempt.id); });
     }, POLL_MS);
     return () => window.clearInterval(timer);
   }, [attempt, base, agent, login]);
@@ -115,20 +131,21 @@ export default function AgentSignIn({
     doneRef.current(attempt);
   }, [attempt, qc]);
 
-  const run = async (request: () => Promise<SignInAttempt>) => {
+  const run = async (request: () => Promise<SignInAttempt>, id?: string) => {
     setBusy(true);
     setError(null);
     try {
       setAttempt(await request());
     } catch (e) {
-      setError((e as Error).message || 'The cockpit host is not reachable.');
+      if (id && isGone(e)) ended(id);
+      else setError((e as Error).message || 'The cockpit host is not reachable.');
     } finally {
       setBusy(false);
     }
   };
 
   const start = () => { setCode(''); setCopied(false); void run(() => call(target(base), post())); };
-  const submit = () => { if (attempt) void run(() => call(target(`${base}/${attempt.id}/code`), post({ code }))).then(() => setCode('')); };
+  const submit = () => { if (attempt) void run(() => call(target(`${base}/${attempt.id}/code`), post({ code })), attempt.id).then(() => setCode('')); };
   const cancel = () => {
     if (!attempt) return;
     void fetch(target(`${base}/${attempt.id}`), { method: 'DELETE' }).catch(() => {});
@@ -143,7 +160,10 @@ export default function AgentSignIn({
   if (attempt?.state === 'done') return <p className="text-body text-muted-foreground">Signed in.</p>;
 
   if (!open) {
-    const failed = attempt?.state === 'failed' ? attempt.error ?? 'The sign-in did not finish.' : null;
+    // The user's own Cancel clears the attempt; one still here as cancelled ended without them.
+    const failed = attempt?.state === 'failed' ? attempt.error ?? 'The sign-in did not finish.'
+      : attempt?.state === 'cancelled' ? attempt.error ?? ENDED
+        : null;
     return (
       <div className="space-y-2">
         <Button size={wide ? 'default' : 'sm'} variant={quiet ? 'outline' : undefined} className={wide ? 'w-full' : undefined} disabled={busy || disabled} onClick={start} aria-label={!busy && !failed ? ariaLabel : undefined}>

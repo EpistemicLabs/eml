@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { AllSession } from '@/components/sidebar/allSessions';
 import type { TurnInfo } from '@/stores/useTurnStateStore';
 
-import type { InboxItem } from './task-board';
-import { answerLine, readBefore, unreadAnswers, unreadFoldOpen } from './unread-answers';
+import type { BoardTask, InboxItem } from './task-board';
+import { answerLine, readBefore, sessionSpace, unreadAnswers, unreadFoldOpen } from './unread-answers';
 
 const NOW = Date.parse('2026-02-01T12:00:00.000Z');
 const EARLY = '2026-02-01T09:00:00.000Z';
@@ -17,11 +17,33 @@ const session = (id: string, fields: Partial<AllSession> = {}): AllSession => ({
   ...fields,
 });
 const item = (fields: Partial<InboxItem>): InboxItem => ({ key: 'k', kind: 'question', space: 'space', title: 't', text: '', since: LATE, ...fields });
-const empty = { inbox: [] as InboxItem[], snoozed: [] as InboxItem[] };
+const empty = { inbox: [] as InboxItem[], snoozed: [] as InboxItem[], tasks: [] as BoardTask[] };
 const ids = (list: AllSession[]) => list.map((s) => s.id);
-const pick = (sessions: AllSession[], board = empty, turns: Record<string, TurnInfo> = {}) => ids(unreadAnswers(sessions, board, turns, NOW));
+const pick = (sessions: AllSession[], board = empty, turns: Record<string, TurnInfo> = {}, spaceId: string | null = null) => ids(unreadAnswers(sessions, board, turns, NOW, spaceId));
+
+describe('sessionSpace', () => {
+  it('is the space of the session\'s task, else its own', () => {
+    expect(sessionSpace(session('s', { spaceId: 'b' }), { spaceId: 'a' })).toBe('a');
+    expect(sessionSpace(session('s', { spaceId: 'b' }), undefined)).toBe('b');
+  });
+});
 
 describe('unreadAnswers', () => {
+  it('lists only the picked space\'s answers, and every space\'s with none picked', () => {
+    const sessions = [session('here', { spaceId: 'work' }), session('there', { spaceId: 'home' })];
+    expect(pick(sessions, empty, {}, 'work')).toEqual(['here']);
+    expect(pick(sessions, empty, {}, 'home')).toEqual(['there']);
+    expect(pick(sessions, empty, {}, null)).toEqual(['here', 'there']);
+    expect(pick(sessions, empty, {}, 'shop')).toEqual([]);
+  });
+
+  it('files a session that works on a task under the task\'s space, else under its own', () => {
+    const board = { ...empty, tasks: [{ id: 'task-a', spaceId: 'a' } as BoardTask] };
+    const sessions = [session('on-task', { spaceId: 'b', taskId: 'task-a' }), session('own', { spaceId: 'b' }), session('task-gone', { spaceId: 'b', taskId: 'elsewhere' })];
+    expect(pick(sessions, board, {}, 'a')).toEqual(['on-task']);
+    expect(pick(sessions, board, {}, 'b')).toEqual(['own', 'task-gone']);
+  });
+
   it('lists a session whose answer nobody opened, and drops it once read', () => {
     expect(pick([session('a')])).toEqual(['a']);
     expect(pick([session('a', { readAt: READ })])).toEqual([]);
@@ -64,7 +86,7 @@ describe('unreadAnswers', () => {
   });
 
   it('leaves out a session the Inbox already lists, by its own item or its task', () => {
-    const board = { inbox: [item({ sessionId: 'own' }), item({ taskId: 'task-1' })], snoozed: [item({ taskId: 'task-2' })] };
+    const board = { inbox: [item({ sessionId: 'own' }), item({ taskId: 'task-1' })], snoozed: [item({ taskId: 'task-2' })], tasks: [] };
     expect(pick([session('own'), session('same-task', { taskId: 'task-1' }), session('snoozed-task', { taskId: 'task-2' }), session('free', { taskId: 'task-3' })], board))
       .toEqual(['free']);
   });

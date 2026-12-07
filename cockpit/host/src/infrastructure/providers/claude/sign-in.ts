@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import type { AgentSignIn, LoginTarget, SignInAttempt } from '../../../domain/agent-provider.js'
 import { platform } from '../../platform/index.js'
+import { defaultSignInLog, expiredText, signInLine, signInTargetName, type SignInLog, type SignInOutcome } from '../sign-in-log.js'
 import { CLAUDE_BIN } from './runtime.js'
 
 /**
@@ -19,6 +20,9 @@ import { CLAUDE_BIN } from './runtime.js'
  * login's, or the folder of the space's own agent), where Claude Code keeps it as
  * after /login. The code goes to the CLI's stdin and nowhere else: not into a
  * log, a file or an error message.
+ *
+ * One attempt is open per config folder: a new start ends only the one open
+ * for the same folder, so two agents can sign in at the same time.
  */
 
 /** What the host needs of the CLI's process (a ChildProcess is one; tests pass a fake). */
@@ -45,6 +49,8 @@ export interface ClaudeSignInDeps {
   codeTimeoutMs?: number
   /** How long an attempt waits for the user before it is given up. */
   attemptTtlMs?: number
+  /** Where a line per started and ended attempt goes; the host's stderr by default. */
+  log?: SignInLog
 }
 
 // The CLI's environment: what it needs to run and reach Anthropic (the same
@@ -87,6 +93,9 @@ export function loginEnv(configDir: string, source: NodeJS.ProcessEnv = process.
 interface Running {
   attempt: SignInAttempt
   configDir: string
+  /** Whose sign-in it is, for the log. */
+  target: string
+  startedAt: number
   process: LoginProcess
   exited: Promise<number | null>
   stderr: string
@@ -96,19 +105,25 @@ interface Running {
 }
 
 export class ClaudeSignIn implements AgentSignIn {
-  private current: Running | null = null
-  // A finished attempt stays readable until the next one starts.
-  private finished: SignInAttempt | null = null
+  // By config folder: the attempt open there, and the last one that ended there (readable until the next start there).
+  private open = new Map<string, Running>()
+  private finished = new Map<string, SignInAttempt>()
   private spawnLogin: SpawnLogin
+  private log: SignInLog
 
   constructor(private deps: ClaudeSignInDeps) {
     this.spawnLogin = deps.spawn ?? defaultSpawn
+    this.log = deps.log ?? defaultSignInLog
   }
 
   async start(target: LoginTarget): Promise<SignInAttempt> {
     const configDir = this.deps.configDirFor(target)
-    await this.cancel(this.current?.attempt.id ?? '')
-    this.finished = null
+    const before = this.open.get(configDir)
+    if (before) await this.stop(before, 'replaced')
+    this.finished.delete(configDir)
+    const id = randomUUID()
+    const name = signInTargetName(target)
+    const startedAt = Date.now()
     const child = this.spawnLogin(CLAUDE_BIN, ['auth', 'login', '--claudeai'], loginEnv(configDir))
     let stdout = ''
     const exited = new Promise<number | null>((resolve) => {
@@ -124,27 +139,34 @@ export class ClaudeSignIn implements AgentSignIn {
         if (found) { clearTimeout(timer); resolve(found[1]) }
       })
       void exited.then(() => { clearTimeout(timer); reject(new Error('Claude Code ended before it showed a sign-in link. Is it set up (Settings › About › Claude Code)?')) })
+    }).catch((error: unknown) => {
+      this.log(signInLine(id, name, 'no-link', startedAt))
+      throw error
     })
-    const attempt: SignInAttempt = { id: randomUUID(), state: 'waiting', url, userCode: null, takesCode: true, error: null }
+    const attempt: SignInAttempt = { id, state: 'waiting', url, userCode: null, takesCode: true, error: null }
     const running: Running = {
-      attempt, configDir, process: child, exited, stderr: '', code: null,
-      expiry: setTimeout(() => void this.cancel(attempt.id), this.deps.attemptTtlMs ?? ATTEMPT_TTL_MS),
+      attempt, configDir, target: name, startedAt, process: child, exited, stderr: '', code: null,
+      expiry: setTimeout(() => void this.stop(running, 'expired'), this.deps.attemptTtlMs ?? ATTEMPT_TTL_MS),
     }
     child.stderr?.on('data', (chunk) => { running.stderr = (running.stderr + chunk.toString()).slice(-2_000) })
-    this.current = running
+    this.open.set(configDir, running)
+    this.log(signInLine(id, name, 'started', startedAt))
     void exited.then((code) => this.ended(running, code))
     return { ...attempt }
   }
 
-  read(id: string): SignInAttempt | null {
-    if (this.current?.attempt.id === id) return { ...this.current.attempt }
-    return this.finished?.id === id ? { ...this.finished } : null
+  read(id: string, target: LoginTarget): SignInAttempt | null {
+    const running = this.openAttempt(id, target)
+    if (running) return { ...running.attempt }
+    const configDir = this.folderOf(target)
+    const over = configDir === null ? undefined : this.finished.get(configDir)
+    return over?.id === id ? { ...over } : null
   }
 
-  async submitCode(id: string, raw: string): Promise<SignInAttempt> {
-    const running = this.current
-    if (!running || running.attempt.id !== id) {
-      const over = this.read(id)
+  async submitCode(id: string, raw: string, target: LoginTarget): Promise<SignInAttempt> {
+    const running = this.openAttempt(id, target)
+    if (!running) {
+      const over = this.read(id, target)
       if (over) return over
       throw new Error('This sign-in is no longer open. Start it again.')
     }
@@ -157,21 +179,43 @@ export class ClaudeSignIn implements AgentSignIn {
     const timer = setTimeout(() => running.process.kill(), this.deps.codeTimeoutMs ?? CODE_TIMEOUT_MS)
     await running.exited
     clearTimeout(timer)
-    return this.read(id) ?? { ...running.attempt }
+    return this.read(id, target) ?? { ...running.attempt }
   }
 
-  async cancel(id: string): Promise<SignInAttempt | null> {
-    const running = this.current
-    if (!running || running.attempt.id !== id) return this.read(id)
+  async cancel(id: string, target: LoginTarget): Promise<SignInAttempt | null> {
+    const running = this.openAttempt(id, target)
+    if (!running) return this.read(id, target)
+    return this.stop(running, 'cancelled')
+  }
+
+  /** The target's config folder; null when it has none (it then has no attempt either). */
+  private folderOf(target: LoginTarget): string | null {
+    try {
+      return this.deps.configDirFor(target)
+    } catch {
+      return null
+    }
+  }
+
+  /** The attempt open in the target's folder, when it is this one. */
+  private openAttempt(id: string, target: LoginTarget): Running | null {
+    const configDir = this.folderOf(target)
+    const running = configDir === null ? undefined : this.open.get(configDir)
+    return running?.attempt.id === id ? running : null
+  }
+
+  /** Ends an open attempt: the user cancelled it, it was open too long, or a new start in its folder replaced it. */
+  private async stop(running: Running, outcome: Extract<SignInOutcome, 'cancelled' | 'expired' | 'replaced'>): Promise<SignInAttempt> {
     running.attempt.state = 'cancelled'
-    this.finish(running)
+    if (outcome === 'expired') running.attempt.error = expiredText(ATTEMPT_TTL_MS)
+    this.finish(running, outcome)
     running.process.kill()
     await running.exited
     return { ...running.attempt }
   }
 
   private ended(running: Running, code: number | null): void {
-    if (this.current !== running) return
+    if (this.open.get(running.configDir) !== running) return
     const attempt = running.attempt
     if (attempt.state === 'cancelled') return
     if (code === 0) {
@@ -181,16 +225,16 @@ export class ClaudeSignIn implements AgentSignIn {
       attempt.state = 'failed'
       attempt.error = errorText(running.stderr, running.code)
     }
-    this.finish(running)
+    this.finish(running, attempt.state)
   }
 
-  private finish(running: Running): void {
+  private finish(running: Running, outcome: SignInOutcome): void {
     clearTimeout(running.expiry)
     running.code = null
-    if (this.current === running) {
-      this.current = null
-      this.finished = running.attempt
-    }
+    if (this.open.get(running.configDir) !== running) return
+    this.open.delete(running.configDir)
+    this.finished.set(running.configDir, running.attempt)
+    this.log(signInLine(running.attempt.id, running.target, outcome, running.startedAt, running.attempt.error))
   }
 }
 

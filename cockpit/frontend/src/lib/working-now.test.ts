@@ -5,7 +5,7 @@ import type { SpaceInfo } from '@/stores/useSpaceStore';
 import type { TurnInfo } from '@/stores/useTurnStateStore';
 
 import type { Board, BoardTask, ClosedTask } from './task-board';
-import { commandLine, commandsNote, workingFor, workingNow } from './working-now';
+import { commandLine, commandsNote, nextRuns, workingFor, workingNow } from './working-now';
 
 const NOW = Date.parse('2026-02-01T12:00:00.000Z');
 const space = { id: 'space', name: 'Main', main: true, agent: 'atlas', upgrade: null, shared: false, agentName: 'Atlas' } as SpaceInfo;
@@ -66,6 +66,24 @@ describe('workingNow', () => {
     const rows = workingNow([], {}, board([t]), [space]);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ kind: 'member', member: 'dominik', sessionId: null, letter: 'M', name: 'Rescue Acme' });
+  });
+
+  it('lists only the picked space\'s sessions and runs, and every space\'s with none picked', () => {
+    const turns = { here: working('2026-02-01T11:00:00.000Z'), there: working('2026-02-01T11:10:00.000Z') };
+    const run = { id: 'r1', member: 'dominik', agent: 'motti', state: 'running' as const, lastActivityAt: null, here: false };
+    const tasks = [task({ id: 'w', spaceId: 'work', runs: [{ ...run, id: 'rw' }] }), task({ id: 'h', spaceId: 'home', runs: [run] })];
+    const sessions = [session('here', { spaceId: 'work' }), session('there', { spaceId: 'home' })];
+    expect(workingNow(sessions, turns, board(tasks), [space], 'work').map((r) => r.key)).toEqual(['here', 'dominik:rw']);
+    expect(workingNow(sessions, turns, board(tasks), [space], 'home').map((r) => r.key)).toEqual(['there', 'dominik:r1']);
+    expect(workingNow(sessions, turns, board(tasks), [space], null)).toHaveLength(4);
+  });
+
+  it('files a session that works on a task under the task\'s space, as its row says', () => {
+    const t = task({ id: 'task-a', spaceId: 'a', spaceName: 'Alpha', runs: [] });
+    const sessions = [session('on-task', { spaceId: 'b', taskId: 'task-a' })];
+    const turns = { 'on-task': working('2026-02-01T11:00:00.000Z') };
+    expect(workingNow(sessions, turns, board([t]), [space], 'a').map((r) => [r.key, r.where])).toEqual([['on-task', 'Alpha · acme']]);
+    expect(workingNow(sessions, turns, board([t]), [space], 'b')).toEqual([]);
   });
 
   describe('a session whose task is closed', () => {
@@ -132,6 +150,19 @@ describe('a session waiting for a command', () => {
     expect(row).toMatchObject({ command: null, since: '2026-02-01T11:59:00.000Z' });
   });
 
+});
+
+describe('nextRuns', () => {
+  it('lists the picked space\'s scheduled tasks soonest first, and every space\'s with none picked', () => {
+    const tasks = [
+      task({ id: 'late-work', spaceId: 'work', working: false, nextRunAt: '2026-02-02T09:00:00.000Z' }),
+      task({ id: 'home', spaceId: 'home', working: false, nextRunAt: '2026-02-01T18:00:00.000Z' }),
+      task({ id: 'early-work', spaceId: 'work', working: false, nextRunAt: '2026-02-01T13:00:00.000Z' }),
+    ];
+    expect(nextRuns({ tasks }, 'work').map((t) => t.id)).toEqual(['early-work', 'late-work']);
+    expect(nextRuns({ tasks }, 'home').map((t) => t.id)).toEqual(['home']);
+    expect(nextRuns({ tasks }, null).map((t) => t.id)).toEqual(['early-work', 'home', 'late-work']);
+  });
 });
 
 describe('commandsNote', () => {

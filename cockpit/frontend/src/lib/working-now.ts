@@ -1,10 +1,10 @@
-// The Inbox's Working now column: every session that works at this moment, across all spaces, and
-// the next scheduled runs. Pure, so which sessions count and in what order is tested without a browser.
+// The Inbox's Working now column: every session that works at this moment, in the picked space or
+// across all, and the next scheduled runs. Pure, so which sessions count and in what order is tested without a browser.
 import { agentLabel, agentLetter, allSessionState, commandWord, waitingWord, waitsForCommand, type AllSession } from '@/components/sidebar/allSessions';
 import { sessionDisplayName } from '@/components/sidebar/utils';
 import { projectNameOf } from '@/lib/open-task';
 import { agentName, type Board, type BoardTask, CLOSED_STATUSES, readable, taskName } from '@/lib/task-board';
-import { deskOf } from '@/lib/unread-answers';
+import { deskOf, sessionSpace } from '@/lib/unread-answers';
 import { agentLetter as letterOf } from '@/shared/view/ui/AgentTile';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
 import type { RunningCommand, TurnInfo } from '@/stores/useTurnStateStore';
@@ -52,9 +52,10 @@ function taskClosedAt(session: AllSession, task: BoardTask | undefined, board: P
  * Sessions working now: this cockpit's own (the live turn state), then other members' runs from the board. A session
  * whose turn is over while a command it started runs is a row too, for as long as the command runs. A session whose
  * task is closed counts only with a turn that started after the close: one from before ended with it, whatever its
- * state still says. Oldest first, so rows stay put while agents work.
+ * state still says. Only the picked space's, or every space's (null): a session that works on a task goes by the task's
+ * space, as its row shows it, else by its own. Oldest first, so rows stay put while agents work.
  */
-export function workingNow(sessions: AllSession[], turns: Record<string, TurnInfo>, board: Pick<Board, 'tasks' | 'projects' | 'closed'>, spaces: SpaceInfo[]): WorkingRow[] {
+export function workingNow(sessions: AllSession[], turns: Record<string, TurnInfo>, board: Pick<Board, 'tasks' | 'projects' | 'closed'>, spaces: SpaceInfo[], spaceId: string | null = null): WorkingRow[] {
   const byId = new Map(board.tasks.map((t) => [t.id, t]));
   const rows: WorkingRow[] = [];
   for (const s of sessions) {
@@ -63,6 +64,7 @@ export function workingNow(sessions: AllSession[], turns: Record<string, TurnInf
     const command = waitsForCommand(s, turn) ? oldest(turn?.commands) : null;
     if (!command && allSessionState(s, turn) !== 'working') continue;
     const task = (s.taskId ? byId.get(s.taskId) : undefined) ?? board.tasks.find((t) => t.spaceId === s.spaceId && t.sessionIds.includes(s.id));
+    if (spaceId && sessionSpace(s, task) !== spaceId) continue;
     const closedAt = taskClosedAt(s, task, board);
     if (!command && closedAt !== null && !(Date.parse(turn?.since ?? s.turnSince ?? '') > closedAt)) continue;
     const space = spaces.find((sp) => sp.id === s.spaceId);
@@ -82,6 +84,7 @@ export function workingNow(sessions: AllSession[], turns: Record<string, TurnInf
     });
   }
   for (const task of board.tasks) {
+    if (spaceId && task.spaceId !== spaceId) continue;
     for (const run of task.runs ?? []) {
       if (run.here || run.state !== 'running') continue;
       const name = agentName(run.agent ?? task.agent);
@@ -129,9 +132,12 @@ export function commandsNote(task: Pick<BoardTask, 'commands'>, now: number): st
   return `${commands.length} commands are still running; the session continues when they finish.`;
 }
 
-/** The tasks whose schedule runs next, soonest first: for the Inbox's Next runs. A task working now is in Running. */
-export function nextRuns(board: Pick<Board, 'tasks'>): BoardTask[] {
+/**
+ * The tasks whose schedule runs next, soonest first: for the Inbox's Next runs, in the picked space or every space
+ * (null). A task working now is in Running.
+ */
+export function nextRuns(board: Pick<Board, 'tasks'>, spaceId: string | null = null): BoardTask[] {
   return board.tasks
-    .filter((t) => t.nextRunAt && !t.working)
+    .filter((t) => t.nextRunAt && !t.working && (!spaceId || t.spaceId === spaceId))
     .sort((a, b) => String(a.nextRunAt).localeCompare(String(b.nextRunAt)));
 }

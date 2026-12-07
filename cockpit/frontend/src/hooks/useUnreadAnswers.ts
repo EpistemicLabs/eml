@@ -12,7 +12,7 @@ export function useUnreadAnswers(): AllSession[] {
   const { data: board } = useTaskBoard();
   const { turns } = useTurnStore();
   return useMemo(
-    () => (sessions && board ? unreadAnswers(sessions, board, turns, Date.now()) : []),
+    () => (sessions && board ? unreadAnswers(sessions, board, turns, Date.now(), null) : []),
     [sessions, board, turns],
   );
 }

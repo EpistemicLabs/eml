@@ -1,10 +1,10 @@
 // The Inbox's Running and Next runs: pinned under the
 // Inbox list on every width, each under a grey band with its count; in the Inbox column each folds with its arrow, and
-// every member's cockpit remembers its own choice (open at first). Running: the agents working now on every space,
-// its band says how many; a row is one line: the agent's tile with its pulsing dot, the task, the space. Next runs: the
-// three tasks whose schedule runs soonest; a row is one line: a dotted ring (planned, as "next" in the task's
-// timeline), the task, when it runs and which agent. "All schedules ›" opens Tasks › Routines. A row opens next to the
-// list as an Inbox item does. Grey: agents working need nothing. Who, where and what kind sit in a row's tooltip.
+// every member's cockpit remembers its own choice (open at first). Both follow the Inbox's space filter. Running: the
+// agents working now, its band says how many; a row is one line: the agent's tile with its pulsing dot, the task, the
+// space. Next runs: the three tasks whose schedule runs soonest; a row is one line: a dotted ring (planned, as "next"
+// in the task's timeline), the task, when it runs and which agent. "All schedules ›" opens Tasks › Routines. A row
+// opens next to the list as an Inbox item does. Grey: agents working need nothing. Who, where and what kind sit in a row's tooltip.
 // A session waiting for a command it started is a Running row too.
 import { type ReactNode, useState } from 'react';
 import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react';
@@ -109,8 +109,9 @@ export const runLine = (task: Pick<BoardTask, 'nextRunAt' | 'agent'>, now: numbe
   [when(task.nextRunAt, now), task.agent ? agentName(task.agent) : ''].filter(Boolean).join(' · ');
 
 /**
- * The Inbox's Next runs, under Running (Dominik 2026-12-04): the three tasks whose schedule runs soonest, on every
- * space, one line each: a dotted ring, the task, when and which agent. Where and how it repeats are in the tooltip.
+ * The Inbox's Next runs, under Running (Dominik 2026-12-04): the three tasks whose schedule runs soonest, in the
+ * Inbox's space (every space by default), one line each: a dotted ring, the task, when and which agent. Where and how
+ * it repeats are in the tooltip.
  * "All schedules ›" in the band opens Tasks › Routines, when the page gives a way there.
  */
 export function NextRuns({ tasks, now, current, onOpen, onAllSchedules, foldable = false }: {

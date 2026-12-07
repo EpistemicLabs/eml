@@ -84,7 +84,7 @@ import { COCKPIT_MCP_PATH } from './cockpit-mcp.js'
 import { RELAY_PATH } from './infrastructure/plugins/mcp-relay.js'
 import type { AgentBrains } from './agents.js'
 import { agentFailure, handleAgentsApi } from './agents-api.js'
-import { handleSubscriptionsApi, type SubscriptionsApiDeps } from './subscriptions-api.js'
+import { handleSubscriptionsApi, SIGN_IN_GONE, type SubscriptionsApiDeps } from './subscriptions-api.js'
 import { handleRuntimeMigrationApi, type RuntimeMigrationApiDeps } from './runtime-migration-api.js'
 import type { RuntimeMigration } from './application/runtime-migration.js'
 import { AgentError, type Agents } from './application/agents.js'
@@ -340,17 +340,19 @@ async function handleSignIn(req: http.IncomingMessage, res: http.ServerResponse,
     try { json(res, 200, await signIn.start(target)) } catch (err) { refuse(err) }
     return
   }
+  const gone = () => json(res, 404, SIGN_IN_GONE)
   if (attemptId && step === 'code' && method === 'POST') {
     const body = await readJson(req)
+    if (!signIn.read(attemptId, target)) { gone(); return }
     try {
-      json(res, 200, await signIn.submitCode(attemptId, typeof body.code === 'string' ? body.code : ''))
+      json(res, 200, await signIn.submitCode(attemptId, typeof body.code === 'string' ? body.code : '', target))
     } catch (err) { refuse(err) }
     return
   }
   if (attemptId && !step && (method === 'GET' || method === 'DELETE')) {
-    const attempt = method === 'GET' ? signIn.read(attemptId) : await signIn.cancel(attemptId)
+    const attempt = method === 'GET' ? signIn.read(attemptId, target) : await signIn.cancel(attemptId, target)
     if (attempt) json(res, 200, attempt)
-    else json(res, 404, { error: { code: 'NOT_FOUND', message: 'This sign-in is no longer open.' } })
+    else gone()
     return
   }
   json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Not a sign-in route' } })
@@ -1380,10 +1382,12 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       const provider = id ? deps.providers.get(id) : undefined
       if (id && !provider) { json(res, 404, { error: { code: 'NOT_FOUND', message: 'Unknown provider' } }); return true }
       const [, , , section, action] = parts
-      // `?login=` names the login the sign-in, the settings and the views are for; absent: the request's space.
-      // Steps of a sign-in already started go by its attempt id, whatever login they name.
+      // `?login=` (or `?agent=`) names the login the sign-in, the settings and the views are for; absent: the request's
+      // space. A step of a sign-in already started names its target too, and finds only that target's attempt: one
+      // for a login or agent that is gone is no longer open.
       const attempt = provider && section === 'sign-in' && action
-      const target = attempt ? sessionSpaceOf(space) : await loginTarget(deps, url, space)
+      const target = await loginTarget(deps, url, space)
+      if (attempt && (!target || target === 'NO_SUCH_AGENT')) { json(res, 404, SIGN_IN_GONE); return true }
       if (!target) { json(res, 400, NO_SUCH_LOGIN); return true }
       if (target === 'NO_SUCH_AGENT') { json(res, 400, { error: { code: 'NO_SUCH_AGENT', message: 'No agent with a runtime of its own by that id' } }); return true }
       if (provider && section === 'sign-in') {

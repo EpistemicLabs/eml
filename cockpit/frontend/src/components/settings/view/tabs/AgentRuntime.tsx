@@ -27,6 +27,8 @@ const CLIS: SubscriptionCli[] = ['claude', 'codex', 'qwen'];
 const ADD = '__add';
 /** What a CLI the agent can't run yet needs, in the words of the screens. */
 const NEEDS: Record<SubscriptionCli, string> = { claude: 'needs a subscription', codex: 'needs a sign-in', qwen: 'needs an API' };
+/** A Claude Code subscription signed in once (`claude setup-token`) brings no claude.ai connectors; an own sign-in does. */
+const NO_CONNECTORS = 'Runs without your claude.ai connectors (Slack, Google Drive and others). An agent gets them with its own sign-in.';
 
 function Problem({ children }: { children: ReactNode }) {
   return <p role="alert" className="py-2.5 text-ui leading-4.5 text-stopped-ink">{children}</p>;
@@ -42,10 +44,16 @@ export function CantStartMark({ label }: { label?: string }) {
   );
 }
 
-/** What the agent must do before its sessions can start: pick a subscription or an API, or sign in to Codex. */
+/**
+ * What the agent must do before its sessions can start: pick a subscription or an API, or sign in to Codex, or to
+ * Claude Code when it runs on its own sign-in there.
+ */
 function cantStartText(agent: AgentInfo): string {
   const cli = agent.start ?? 'claude';
-  const fix = cli === 'codex' ? 'Sign it in to Codex below.' : `Pick a ${CLI_NAMES[cli]} ${cli === 'qwen' ? 'API' : 'subscription'} below.`;
+  const ownClaude = cli === 'claude' && agent.use?.claude === 'own' && agent.signedIn?.claude !== true;
+  const fix = cli === 'codex' ? 'Sign it in to Codex below.'
+    : ownClaude ? 'Sign it in to Claude Code below.'
+      : `Pick a ${CLI_NAMES[cli]} ${cli === 'qwen' ? 'API' : 'subscription'} below.`;
   return `${agent.name} can't start sessions yet: its sessions start with ${CLI_NAMES[cli]}. ${fix}`;
 }
 
@@ -101,17 +109,18 @@ export function AgentRuntimeSection({ agent, onChanged, onOpenSubscriptions }: {
   const stored = (cli: 'claude' | 'qwen') => (subs ?? []).filter((s) => s.cli === cli && s.kind !== 'own');
   const blocked = cantStart(agent);
 
-  /** A picker for Claude Code or Qwen Code: none, its own sign-in (Claude Code), the stored ones, and Add. */
+  /** A picker for Claude Code or Qwen Code: none, its own sign-in (Claude Code, always offered), the stored ones, and Add. */
   const picker = (cli: 'claude' | 'qwen') => {
     const list = stored(cli);
     const ownAccount = cli === 'claude' ? agent.accounts?.claude ?? null : null;
-    const own = cli === 'claude' && (use.claude === 'own' || ownAccount !== null);
+    const own = cli === 'claude';
     const current = use[cli];
+    const onToken = cli === 'claude' && list.some((sub) => sub.id === current && sub.kind === 'token');
     const noun = cli === 'qwen' ? 'API' : 'subscription';
     const addLabel = cli === 'qwen' ? 'Add an API' : 'Add a subscription';
     const ownWho = ownAccount ? planLine(planName('claude', ownAccount.plan), ownAccount.email) : '';
     const ownLabel = ownWho ? `${ownWho} · its own sign-in` : 'Its own sign-in';
-    const describe = current ? undefined : list.length || own ? 'None picked' : `No ${noun} added yet`;
+    const describe = onToken ? NO_CONNECTORS : current ? undefined : list.length || own ? 'None picked' : `No ${noun} added yet`;
     return (
       <SettingsRow key={cli} label={CLI_NAMES[cli]} description={describe} inline={list.length === 0 && !own}>
         {list.length > 0 || own ? (
