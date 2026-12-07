@@ -7,6 +7,7 @@ import { chatInitFrame, clearChatStart, peekChatStart } from './chat-start';
 import { receiveEvent, refuseSentMessage, resetChat, resumePoint, setConnection, setProblem, setSwitching, setLimits, setTerminalBusy, setToolServerSignIn, setToolServers, showSentMessage, type SessionLimits } from './chat-store';
 import type { SentFile } from './attachments';
 import type { ChatEvent, ToolServer } from './chat-state';
+import { OFFLINE, pointsOf, rewindResultOf, type RewindPoint, type RewindResult } from './rewind';
 
 // Reasons the host closes with on purpose: the session went elsewhere, so
 // reconnecting would take it back.
@@ -58,6 +59,8 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
   const waitingFiles = useRef(new Map<string, SentFile[]>());
   // The messages sent with images or files: a refusal of one asks for them again.
   const attachedSends = useRef(new Set<string>());
+  // Asks waiting for the host's answer (rewind_points, rewind_result), by their id; null: the connection dropped.
+  const asks = useRef(new Map<string, (frame: unknown) => void>());
   // Bumped by "Reconnect": starts the effect over.
   const [attempt, setAttempt] = useState(0);
   // What waits belongs to the session it was written in: another session's view never sends it.
@@ -115,7 +118,13 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
       };
       socket.onmessage = (message) => {
         if (disposed || typeof message.data !== 'string') return;
-        const frame = JSON.parse(message.data) as { type: string; state?: 'working' | 'waiting'; seq?: number; event?: ChatEvent; epoch?: number; reason?: string; message?: string; servers?: ToolServer[]; error?: string | null; name?: string; url?: string; takesCode?: boolean; refused?: string; code?: string } & Partial<SessionLimits>;
+        const frame = JSON.parse(message.data) as { type: string; state?: 'working' | 'waiting'; seq?: number; event?: ChatEvent; epoch?: number; reason?: string; message?: string; servers?: ToolServer[]; error?: string | null; name?: string; url?: string; takesCode?: boolean; refused?: string; code?: string; opId?: string } & Partial<SessionLimits>;
+        if ((frame.type === 'rewind_points' || frame.type === 'rewind_result') && typeof frame.opId === 'string') {
+          const answered = asks.current.get(frame.opId);
+          asks.current.delete(frame.opId);
+          answered?.(frame);
+          return;
+        }
         if (frame.type === 'joined') {
           joinedRef.current = true;
           clearChatStart(sessionId);
@@ -156,6 +165,9 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
       socket.onclose = (event) => {
         if (socketRef.current === socket) socketRef.current = null;
         joinedRef.current = false;
+        // Nothing answers them on this connection any more.
+        for (const answered of asks.current.values()) answered(null);
+        asks.current.clear();
         clearBusy();
         if (disposed) return;
         if (NO_RECONNECT.has(event.reason)) { setConnection(sessionId, 'superseded'); return; }
@@ -189,6 +201,16 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
     socket.send(JSON.stringify(frame));
     return true;
   }, []);
+
+  /** Sends a frame that the host answers by its opId; resolves with that answer, or null when it went nowhere. */
+  const ask = useCallback((frame: Record<string, unknown>): Promise<unknown> => new Promise((resolve) => {
+    const opId = crypto.randomUUID();
+    asks.current.set(opId, resolve);
+    if (!joinedRef.current || !sendFrame({ ...frame, opId })) {
+      asks.current.delete(opId);
+      resolve(null);
+    }
+  }), [sendFrame]);
 
   useEffect(() => {
     senders.set(sessionId, sendFrame);
@@ -228,6 +250,20 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
     changeToolServer: useCallback((name: string, action: ToolServerAction) => sendFrame({ type: 'tool_server', name, action }), [sendFrame]),
     // What the user pasted back from a sign-in's page: a secret, sent once and kept nowhere.
     finishToolServerSignIn: useCallback((name: string, code: string) => sendFrame({ type: 'tool_server', name, action: 'sign_in_code', code }), [sendFrame]),
+    /** The messages to rewind to, a page after the message `before`; null when the host could not be asked. */
+    rewindPoints: useCallback(async (before?: string): Promise<{ points: RewindPoint[]; more: boolean } | null> => (
+      pointsOf(await ask({ type: 'rewind_points', ...(before ? { before } : {}) }))
+    ), [ask]),
+    /** Back to before the message; `onlyUnanswered`: take back the message of a running turn only while nothing came of it. */
+    rewind: useCallback(async (messageId: string, what: { conversation: boolean; code: boolean; onlyUnanswered?: boolean }): Promise<RewindResult> => {
+      const answer = await ask({ type: 'rewind', messageId, conversation: what.conversation, code: what.code, ...(what.onlyUnanswered ? { onlyUnanswered: true } : {}) });
+      return answer === null ? OFFLINE : rewindResultOf(answer);
+    }, [ask]),
+    /** Takes back a message that waits for the agent. */
+    withdraw: useCallback(async (messageId: string): Promise<RewindResult> => {
+      const answer = await ask({ type: 'withdraw', messageId });
+      return answer === null ? OFFLINE : rewindResultOf(answer);
+    }, [ask]),
     takeOver: useCallback(() => sendInitRef.current?.(false), []),
     reconnect: useCallback(() => setAttempt((n) => n + 1), []),
   };

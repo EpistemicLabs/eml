@@ -1,0 +1,111 @@
+// Rewinding a chat (host domain/rewind.ts): the points the host lists, what a restore answers, and how the menu
+// words them. Pure: no React, no socket.
+import { count } from '@/lib/count';
+
+import type { SentFile } from './attachments';
+
+/** What restoring the files to before a message changes (host FileRestore). `files`: absolute paths. */
+export interface FileRestore {
+  state: 'changes' | 'none' | 'unavailable';
+  files: string[];
+  insertions: number;
+  deletions: number;
+}
+
+/** A message to rewind to: `time` ISO, null when the host does not know it. */
+export interface RewindPoint {
+  id: string;
+  text: string;
+  time: string | null;
+  code: FileRestore;
+}
+
+/** What goes back into the message box: the text, the files by upload id, and how many images to paste again. */
+export interface Restored {
+  text: string;
+  files: SentFile[];
+  images: number;
+}
+
+export type RewindReason = 'unsupported' | 'busy' | 'unknown_message' | 'answered' | 'refused' | 'no_checkpoint' | 'code_failed' | 'start_failed' | 'already_taken';
+
+export type RewindResult =
+  | { ok: true; restored: Restored; code?: FileRestore }
+  | { ok: false; reason: RewindReason; retryable: boolean; message: string; codeRestored?: FileRestore };
+
+/** What goes back: the files and the conversation, the conversation, or the files. */
+export type RestoreChoice = 'both' | 'conversation' | 'code';
+
+/** The answer when the frame never reached the host, or the connection dropped before it answered. */
+export const OFFLINE: RewindResult = { ok: false, reason: 'start_failed', retryable: true, message: 'The connection to the session dropped. Nothing was sent. Try again once it is back.' };
+
+const REASONS: readonly RewindReason[] = ['unsupported', 'busy', 'unknown_message', 'answered', 'refused', 'no_checkpoint', 'code_failed', 'start_failed', 'already_taken'];
+
+const record = (value: unknown): Record<string, unknown> | null => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null);
+
+function fileRestoreOf(value: unknown): FileRestore | null {
+  const code = record(value);
+  if (!code || (code.state !== 'changes' && code.state !== 'none' && code.state !== 'unavailable')) return null;
+  const files = Array.isArray(code.files) ? code.files.filter((file): file is string => typeof file === 'string') : [];
+  return { state: code.state, files, insertions: typeof code.insertions === 'number' ? code.insertions : 0, deletions: typeof code.deletions === 'number' ? code.deletions : 0 };
+}
+
+const UNAVAILABLE: FileRestore = { state: 'unavailable', files: [], insertions: 0, deletions: 0 };
+
+/** A rewind_points frame as the menu lists it; null when it is none. */
+export function pointsOf(frame: unknown): { points: RewindPoint[]; more: boolean } | null {
+  const body = record(frame);
+  if (!body || !Array.isArray(body.points)) return null;
+  const points = body.points.flatMap((value): RewindPoint[] => {
+    const point = record(value);
+    if (!point || typeof point.id !== 'string' || typeof point.text !== 'string') return [];
+    return [{ id: point.id, text: point.text, time: typeof point.time === 'string' ? point.time : null, code: fileRestoreOf(point.code) ?? UNAVAILABLE }];
+  });
+  return { points, more: body.more === true };
+}
+
+/** A rewind_result frame; a frame that is none reads as a failure to try again. */
+export function rewindResultOf(frame: unknown): RewindResult {
+  const body = record(frame);
+  if (body?.ok === true) {
+    const restored = record(body.restored);
+    const files = Array.isArray(restored?.files) ? restored.files.flatMap((value): SentFile[] => {
+      const file = record(value);
+      return file && typeof file.id === 'string' && typeof file.name === 'string' && typeof file.size === 'number' ? [{ id: file.id, name: file.name, size: file.size }] : [];
+    }) : [];
+    const code = fileRestoreOf(body.code);
+    return { ok: true, restored: { text: typeof restored?.text === 'string' ? restored.text : '', files, images: typeof restored?.images === 'number' ? restored.images : 0 }, ...(code ? { code } : {}) };
+  }
+  const reason = REASONS.find((known) => known === body?.reason);
+  if (!body || !reason || typeof body.message !== 'string') return OFFLINE;
+  const codeRestored = fileRestoreOf(body.codeRestored);
+  return { ok: false, reason, retryable: body.retryable === true, message: body.message, ...(codeRestored ? { codeRestored } : {}) };
+}
+
+/** "08:21": when a message was sent, in the viewer's own time; null when not known. */
+export function clockTime(iso: string | null): string | null {
+  if (!iso) return null;
+  const at = Date.parse(iso);
+  return Number.isNaN(at) ? null : new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at);
+}
+
+/** A row's second line: what restoring the files to before it would do. */
+export function pointDetail(code: FileRestore): string {
+  if (code.state === 'unavailable') return 'Conversation only';
+  if (code.state === 'none') return 'No file changes since';
+  return `${count(code.files.length, 'file')} to restore`;
+}
+
+/** What can be restored to before a point, the usual one first: the files only when they changed. */
+export function restoreChoices(code: FileRestore): RestoreChoice[] {
+  return code.state === 'changes' ? ['both', 'conversation', 'code'] : ['conversation'];
+}
+
+/** Whether something of a restore goes back into the box. */
+export const restoresAnything = (restored: Restored): boolean => !!restored.text || restored.files.length > 0 || restored.images > 0;
+
+/** The line under the box when the message had images: they can't be put back, only pasted again. */
+export function imagesLine(images: number): string | null {
+  if (images === 0) return null;
+  return images === 1 ? 'The message had an image. Paste it again.' : `The message had ${images} images. Paste them again.`;
+}

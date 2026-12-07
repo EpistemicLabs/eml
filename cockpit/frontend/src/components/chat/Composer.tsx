@@ -385,7 +385,8 @@ export function Composer({
     element.style.height = `${element.scrollHeight}px`;
   }, [draft]);
 
-  const matches = useMemo(() => (dismissed ? [] : matchCommands(withPaneCommands(chat.commands), draft)), [chat.commands, draft, dismissed]);
+  const rewinds = hasFeature(chat, 'rewind');
+  const matches = useMemo(() => (dismissed ? [] : matchCommands(withPaneCommands(chat.commands, rewinds), draft)), [chat.commands, rewinds, draft, dismissed]);
   // A runtime without commands of its own: the menu says so, also when nothing matches what was typed.
   const agentCommands = hasFeature(chat, 'commands');
   const askingCommand = !dismissed && /^\/\S*$/.test(draft);
