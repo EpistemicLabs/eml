@@ -6,7 +6,7 @@ import Database from 'better-sqlite3'
 import { EML, CURRENT_BRAIN_SCHEMA_VERSION } from '../src'
 import { verify } from '../src/log/rebuild'
 import { stateDump, stateHash } from '../src/log/snapshot'
-import { createV20Brain, validNote, writes } from './fixtures'
+import { before27, createV20Brain, validNote, writes } from './fixtures'
 
 // Schema 22 (the contract of a shared brain): the step changes no row of the
 // brain's state. It adds op_log.verdicts, a column of the replica like
@@ -36,7 +36,7 @@ describe('v0.22 migration — op_log.verdicts, and a checkpoint at the new schem
     // the checkpoint of schema 22 names the state the genesis of schema 21 named: no state row changed
     // (schema 23 adds the runs table after it, so the state now is that one with it)
     expect(checkpoint).toMatchObject({ schema: 22, call: 'brain.checkpoint', args: { state_hash: JSON.parse(log[0].payload).args.state_hash } })
-    const { runs: _runs, ...without23 } = stateDump(db)
+    const { runs: _runs, ...without23 } = before27(stateDump(db)) // (schema 27 gives every task its mode after it)
     expect(checkpoint.args.state_hash).toBe(stateHash(without23))
 
     writes(eml).store(validNote({ scope: 'project.p', title: 'after-22' }), eml.env({ handle: 'juno' }))

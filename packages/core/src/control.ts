@@ -60,9 +60,14 @@ export const CURRENT_CONTROL_SCHEMA_VERSION = 1
  * v0.26: a task can name the agent CLI its runs use — the task field provider
  *   (claude · codex · qwen); absent, the cockpit's default. No state table
  *   changes and no stored row changes.
+ * v0.27: a task's agent and mode — the task fields agent (one of its owner's
+ *   agents), mode (autonomous · with_you) and requested_at replace delegate and
+ *   delegation; setting autonomous makes the task ready for it in the same write
+ *   (task-state.ts settleTaskMode). The migration rewrites every task. No state
+ *   table changes.
  * The brain migration runner (Phase A.5) brings brain files up to it.
  */
-export const CURRENT_BRAIN_SCHEMA_VERSION = 26
+export const CURRENT_BRAIN_SCHEMA_VERSION = 27
 
 /**
  * The oldest brain schema this release can migrate forward: brains at 12 or

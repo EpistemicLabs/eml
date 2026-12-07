@@ -6,7 +6,7 @@ import Database from 'better-sqlite3'
 import { EML, CURRENT_BRAIN_SCHEMA_VERSION, initControlDatabase, runForwardMigrations } from '../src'
 import { GENESIS_PREV_HASH, chainHash, sha256Hex } from '@engramprotocol/protocol/log'
 import { decodeSnapshot, stateDump, stateHash, type StateDump } from '../src/log/snapshot'
-import { createV20Brain } from './fixtures'
+import { before27, createV20Brain } from './fixtures'
 
 // Schema 21 (release F2): the op log. The step adds op_log and op_snapshots
 // and changes no row but a task's assignee (assignee_id → assignee_ids); in the same transaction the runner writes the genesis —
@@ -17,7 +17,7 @@ const ID = '3b241101-e2bb-4255-8caf-4136c566a962'
 
 /** The state without ord, agent and the relation brain columns (schema 21 adds them; every other value stays as it was). */
 function withoutNew(dump: StateDump): StateDump {
-  return Object.fromEntries(Object.entries(withoutLaterTables(dump)).map(([t, rows]) => [t, rows.map(({ ord: _o, agent: _a, source_brain: _s, target_brain: _t, ...row }) => row)]))
+  return Object.fromEntries(Object.entries(withoutLaterTables(before27(dump))).map(([t, rows]) => [t, rows.map(({ ord: _o, agent: _a, source_brain: _s, target_brain: _t, ...row }) => row)]))
 }
 
 /** The state without the tables later schemas add (23: runs) — the state the genesis of schema 21 holds. */
@@ -59,9 +59,11 @@ function expectGenesis(file: string, brain?: string, schema = 21): void {
     expect(g.hash).toBe(chainHash(g.prev_hash, g.seq, g.at, g.payload_hash))
     expect(g.signature).toBeNull()
     // what the genesis held: the state without what schema 23 added (no task of the fixture carries a delegate or a wait)
-    const atGenesis = schema >= 23 ? stateDump(db) : withoutLaterTables(stateDump(db))
+    // (schema 27 gives every task its mode: the states before it are without)
+    const now = schema >= 27 ? stateDump(db) : before27(stateDump(db))
+    const atGenesis = schema >= 23 ? now : withoutLaterTables(now)
     const state = stateHash(atGenesis)
-    const stateAt = (step: number) => (step >= 23 ? stateHash(stateDump(db)) : state)
+    const stateAt = (step: number) => (step >= 27 ? stateHash(stateDump(db)) : step >= 23 ? stateHash(now) : state)
     const payload = JSON.parse(g.payload)
     expect(payload).toMatchObject({ schema, call: 'brain.genesis', args: { state_hash: state }, op_id: g.op_id })
     expect(payload.args.brain).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
@@ -125,9 +127,10 @@ describe('v0.21 migration — the op log starts with a genesis', () => {
     expectGenesis(file)
     read(file, db => {
       const props = (id: string) => JSON.parse((db.prepare('SELECT properties FROM engrams WHERE id = ?').get(id) as { properties: string }).properties)
-      expect(props('t-one')).toEqual({ priority: 'high', assignee_ids: ['dominik'] })
-      expect(props('t-blank')).toEqual({})
-      expect(props('t-1')).toEqual({ stage: 'planning' })
+      // (schema 27 gives every task its mode)
+      expect(props('t-one')).toEqual({ priority: 'high', assignee_ids: ['dominik'], mode: 'with_you' })
+      expect(props('t-blank')).toEqual({ mode: 'with_you' })
+      expect(props('t-1')).toEqual({ stage: 'planning', mode: 'with_you' })
     })
   })
 
@@ -142,7 +145,7 @@ describe('v0.21 migration — the op log starts with a genesis', () => {
       control.prepare(`INSERT INTO users (id, email) VALUES ('u1', 'a@b.de')`).run()
       control.prepare(`INSERT INTO brains (id, name, owner_id, brain_file, schema_version) VALUES ('${ID}', 'test', 'u1', 'brains/b1.db', 20)`).run()
       const report = runForwardMigrations({ control, dataDir, clock: () => NOW })
-      expect(report.outcomes[0]).toMatchObject({ status: 'migrated', kind: 'migrated', appliedVersions: [21, 22, 23, 24, 25, 26] })
+      expect(report.outcomes[0]).toMatchObject({ status: 'migrated', kind: 'migrated', appliedVersions: [21, 22, 23, 24, 25, 26, 27] })
     } finally { control.close() }
     expectGenesis(file, ID)
     read(file, db => { expect(withoutNew(stateDump(db))).toEqual(before); expectOrdInRowidOrder(db) })

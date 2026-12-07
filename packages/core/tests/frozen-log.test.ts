@@ -92,19 +92,23 @@ function write(): Frozen {
     ['object.update', { object: 'project', id: 'q', patch: { goal: 'none' }, note: 'x' }],
     ['engram.import', { source: { brain: 'b', head_seq: 1, note: 'x' }, set_hash: '', rows: {} }],
     ['engram.move_out', { ids: [decision.id], set_hash: '0'.repeat(64), drop_relations: [], target: { brain: 'b', op_id: 'o', note: 'x' } }],
+    // schema 27: a task's agent and mode — autonomous needs an agent and a goal, keeps its checkpoint, has the only
+    // start request; delegate and delegation are unknown fields
+    ['task.track', { id: task.id, mode: 'alone' }],
+    ['task.track', { id: task.id, agent: ' ' }],
+    ['task.track', { id: task.id, agent: ['juno', 'ada'] }],
+    ['task.track', { id: task.id, mode: 'autonomous', goal: null }],
+    ['task.track', { id: task.id, mode: 'with_you', requested_at: '2026-11-20T08:00:00Z' }],
+    ['task.track', { id: task.id, start: 'yes' }],
+    ['task.track', { id: task.id, delegate: 'juno' }],
+    ['task.track', { id: task.id, delegation: null }],
     // schema 26: provider is one of the agent CLIs
     ['task.track', { id: task.id, provider: 'gpt' }],
     ['task.track', { id: task.id, provider: '' }],
     ['task.track', { id: task.id, provider: 7 }],
-    // schema 23: the shapes of delegation and waits, one shape per call, and who writes a run
-    ['task.track', { id: task.id, delegation: { agent: 'juno' }, delegate: 'juno' }],
+    // schema 23: one shape of waits per call, and who writes a run
     ['task.track', { id: task.id, waits: [], waiting_on: { who: 'ada' } }],
-    ['task.track', { id: task.id, delegation: { checkpoint: 'after' } }],
-    ['task.track', { id: task.id, delegation: { agent: 'juno', checkpoint: null } }],
-    ['task.track', { id: task.id, delegation: { agent: 'juno', mode: 'alone' } }],
-    ['task.track', { id: task.id, delegation: { agent: 'juno', owner: 'ada' } }],
-    // schema 25: the schedule is the task's own field — inside the delegation it is an unknown key
-    ['task.track', { id: task.id, delegation: { agent: 'juno', schedule: { crons: ['0 8 * * *'] } } }],
+    // schema 25: the schedule is the task's own field
     ['task.track', { id: task.id, schedule: { crons: ['0 8 * * *'], paused: 'yes' } }],
     ['task.track', { id: task.id, schedule: { at: '2026-11-20', by: ' ' } }],
     ['task.track', { id: task.id, schedule: { at: '2026-11-20', by: 7 } }],

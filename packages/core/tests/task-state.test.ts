@@ -8,11 +8,11 @@ import { uuidv5 } from '../src/log/op'
 import { readObject } from '../src/objects'
 import { createObject, updateObject, validNote, validTask, writes } from './fixtures'
 
-// Schema 23 (task state): a task's delegation and waits, mirrored with the flat
-// delegate/checkpoint and waiting_on on every write (src/task-state.ts), and the
-// run object, which only the member it names writes (src/runs.ts).
+// Schema 23 (task state): a task's waits, mirrored with waiting_on on every write
+// (src/task-state.ts), and the run object, which only the member it names writes
+// (src/runs.ts). Schema 27: a task's agent and mode, settled on every write.
 
-describe('task.delegation mirrors delegate and checkpoint', () => {
+describe('task agent and mode (schema 27)', () => {
   let eml: EML
   beforeEach(() => {
     eml = new EML({ dbPath: ':memory:', namespace: 'test' })
@@ -23,113 +23,88 @@ describe('task.delegation mirrors delegate and checkpoint', () => {
   const props = (id: string) => eml.engrams.getRaw(id)!.properties as Record<string, any>
   const changes = (id: string) => eml.engrams.entries(id, ['change']).map(e => e.text)
   const task = (properties: Record<string, unknown> = {}) => writes(eml).store(validTask({ scope: 'project.eml', properties }))
+  const GOAL = { goal: 'the thing is done' }
 
-  it('a task created with the flat fields gets a delegation, requested at its creation when it has a checkpoint', () => {
-    const t = task({ delegate: 'atlas', checkpoint: 'after' })
-    expect(props(t.id).delegation).toEqual({ agent: 'atlas', checkpoint: 'after', requested_at: props(t.id).delegation.requested_at })
-    expect(props(t.id).delegation.requested_at).toBe(eml.engrams.getRaw(t.id)!.created_at)
+  it('a new task works with its owner: mode with_you, no checkpoint and no request', () => {
+    const t = task({ agent: 'atlas' })
+    expect(props(t.id)).toEqual({ agent: 'atlas', mode: 'with_you' })
   })
 
-  it('a task created with a delegate but no checkpoint, or with a schedule, is not requested', () => {
-    expect(props(task({ delegate: 'atlas' }).id).delegation).toEqual({ agent: 'atlas' })
-    const scheduled = task({ delegation: { agent: 'atlas', checkpoint: 'after' }, schedule: { at: '2026-11-28T10:00:00Z' } })
-    expect(props(scheduled.id).delegation).toEqual({ agent: 'atlas', checkpoint: 'after' })
-    expect(props(scheduled.id).schedule).toEqual({ at: '2026-11-28T10:00:00.000Z' })
+  it('a task created autonomous gets its checkpoint (after) and a start request at its creation', () => {
+    const t = task({ agent: 'atlas', mode: 'autonomous', ...GOAL })
+    expect(props(t.id)).toMatchObject({ agent: 'atlas', mode: 'autonomous', checkpoint: 'after', requested_at: eml.engrams.getRaw(t.id)!.created_at })
+    expect(props(task({ agent: 'atlas', mode: 'autonomous', checkpoint: 'before', ...GOAL }).id).checkpoint).toBe('before')
   })
 
-  it('a task created with a delegation gets the flat fields, timestamps as stored', () => {
-    const t = task({ delegation: { agent: 'atlas', checkpoint: 'before', requested_at: '2026-11-23' } })
-    expect(props(t.id)).toMatchObject({
-      delegate: 'atlas', checkpoint: 'before',
-      delegation: { agent: 'atlas', checkpoint: 'before', requested_at: '2026-11-23T00:00:00.000Z' },
-    })
-    // the stored keys are in one order, whatever order the caller sent
-    const u = task({ delegation: { requested_at: '2026-11-23', checkpoint: 'before', agent: 'atlas' } })
-    expect(Object.keys(props(u.id).delegation)).toEqual(['agent', 'checkpoint', 'requested_at'])
+  it('a task created autonomous that runs on its schedule is not requested; a person\'s wake-up does not count', () => {
+    const routine = task({ agent: 'atlas', mode: 'autonomous', ...GOAL, schedule: { crons: ['0 8 * * *'] } })
+    expect(props(routine.id).requested_at).toBeUndefined()
+    const check = task({ agent: 'atlas', mode: 'autonomous', ...GOAL, schedule: { at: '2026-11-28T10:00:00Z', by: 'atlas' } })
+    expect(props(check.id).requested_at).toBeUndefined()
+    const reminder = task({ agent: 'atlas', mode: 'autonomous', ...GOAL, schedule: { at: '2026-11-28T10:00:00Z', by: 'ada' } })
+    expect(props(reminder.id).requested_at).toBe(eml.engrams.getRaw(reminder.id)!.created_at)
   })
 
-  it('a checkpoint without a delegate has no delegation', () => {
-    const t = task({ checkpoint: 'before' })
-    expect(props(t.id).delegation).toBeUndefined()
-    expect(props(t.id).checkpoint).toBe('before')
+  it('autonomous needs an agent and a goal; the write is refused without', () => {
+    expect(() => task({ mode: 'autonomous', ...GOAL })).toThrow(/mode autonomous needs the task's agent/)
+    expect(() => task({ agent: 'atlas', mode: 'autonomous' })).toThrow(/mode autonomous needs a goal/)
+    const t = task({ agent: 'atlas' })
+    expect(() => writes(eml).trackTask(t.id, { mode: 'autonomous' })).toThrow(/needs a goal/)
+    writes(eml).trackTask(t.id, { mode: 'autonomous', ...GOAL })
+    expect(() => writes(eml).trackTask(t.id, { goal: null })).toThrow(/needs a goal/)
+    expect(() => writes(eml).trackTask(t.id, { checkpoint: null })).toThrow(/keeps a checkpoint/)
   })
 
-  it('a flat write keeps requested_at while the agent stays, and leaves the schedule alone', () => {
-    const schedule = { crons: ['0 9 * * 1'], at: '2026-11-24T08:00:00.000Z', why: 'look again', by: 'atlas', by_session: 'sess-1' }
-    const t = task({ delegation: { agent: 'atlas', checkpoint: 'after', requested_at: '2026-11-23T10:00:00.000Z' }, schedule })
-    writes(eml).trackTask(t.id, { checkpoint: 'none' })
-    expect(props(t.id).delegation).toEqual({ agent: 'atlas', checkpoint: 'none', requested_at: '2026-11-23T10:00:00.000Z' })
-    writes(eml).trackTask(t.id, { checkpoint: null })
-    expect(props(t.id).delegation).toEqual({ agent: 'atlas', requested_at: '2026-11-23T10:00:00.000Z' })
-    expect(props(t.id).schedule).toEqual(schedule)
-    expect(changes(t.id).filter(c => c.startsWith('schedule'))).toEqual([])
+  it('switching to autonomous requests a start and journals mode and request; with_you clears the request and keeps agent and checkpoint', () => {
+    const t = task({ agent: 'atlas', ...GOAL })
+    writes(eml).trackTask(t.id, { mode: 'autonomous', checkpoint: 'before' })
+    const requested = props(t.id).requested_at
+    expect(requested).toBe(eml.engrams.getRaw(t.id)!.updated_at)
+    expect(changes(t.id)).toEqual(expect.arrayContaining(['checkpoint none → before', 'mode with_you → autonomous', 'start requested']))
+    // a write that leaves the mode keeps the request
+    writes(eml).trackTask(t.id, { checkpoint: 'after' })
+    expect(props(t.id).requested_at).toBe(requested)
+    writes(eml).trackTask(t.id, { mode: 'with_you' })
+    expect(props(t.id)).toMatchObject({ agent: 'atlas', mode: 'with_you', checkpoint: 'after' })
+    expect(props(t.id).requested_at).toBeUndefined()
+    expect(changes(t.id).slice(-2)).toEqual(['mode autonomous → with_you', 'start request cleared'])
   })
 
-  it('a flat write with a new agent starts unrequested and leaves the schedule as it is', () => {
-    const schedule = { crons: ['0 9 * * 1'], at: '2026-11-24T08:00:00.000Z', why: 'look again', by: 'atlas', by_session: 'sess-1', time_zone: 'Asia/Makassar', paused: true, ends_at: '2026-12-31T00:00:00.000Z' }
-    const t = task({ delegation: { agent: 'atlas', checkpoint: 'after', requested_at: '2026-11-23T10:00:00.000Z' }, schedule })
-    writes(eml).trackTask(t.id, { delegate: 'motti' })
-    expect(props(t.id).delegation).toEqual({ agent: 'motti', checkpoint: 'after' })
-    expect(props(t.id).schedule).toEqual(schedule)
-    expect(changes(t.id)).toEqual(expect.arrayContaining(['delegate atlas → motti', 'delegation request cleared']))
-    expect(changes(t.id).filter(c => c.startsWith('schedule'))).toEqual([])
+  it('start=true is a new request on an autonomous task; refused on a with_you task, a task on its schedule and a closed task', () => {
+    const t = task({ agent: 'atlas', mode: 'autonomous', ...GOAL, requested_at: '2026-11-26T08:00:00Z' })
+    expect(props(t.id).requested_at).toBe('2026-11-26T08:00:00.000Z')
+    writes(eml).trackTask(t.id, { start: true })
+    expect(props(t.id).requested_at).toBe(eml.engrams.getRaw(t.id)!.updated_at)
+    expect(() => writes(eml).trackTask(task({ agent: 'atlas' }).id, { start: true })).toThrow(/set mode autonomous/)
+    const routine = task({ agent: 'atlas', mode: 'autonomous', ...GOAL, schedule: { crons: ['0 8 * * *'] } })
+    expect(() => writes(eml).trackTask(routine.id, { start: true })).toThrow(/runs at its own times/)
+    writes(eml).trackTask(t.id, { status: 'resolved', outcome: 'done', text: 'done' })
+    expect(() => writes(eml).trackTask(t.id, { start: true })).toThrow(/the task is closed/)
   })
 
-  it('a new agent on a task without a schedule gets none', () => {
-    const t = task({ delegation: { agent: 'atlas', checkpoint: 'after', requested_at: '2026-11-23T10:00:00.000Z' } })
-    writes(eml).trackTask(t.id, { delegate: 'motti' })
-    expect(props(t.id).delegation).toEqual({ agent: 'motti', checkpoint: 'after' })
-    expect(props(t.id).schedule).toBeUndefined()
+  it('a with_you task has no start request', () => {
+    expect(() => task({ agent: 'atlas', requested_at: '2026-11-26T08:00:00Z' })).toThrow(/only an autonomous task has a start request/)
   })
 
-  it('clearing the delegate, or the delegation, keeps the schedule', () => {
-    const a = task({ delegation: { agent: 'atlas' }, schedule: { crons: ['0 9 * * 1'] } })
-    writes(eml).trackTask(a.id, { delegate: null })
-    expect(props(a.id).delegation).toBeUndefined()
-    expect(props(a.id).schedule).toEqual({ crons: ['0 9 * * 1'] })
-    const b = task({ delegation: { agent: 'atlas' }, schedule: { at: '2026-11-28', by: 'atlas' } })
-    writes(eml).trackTask(b.id, { delegation: null })
-    expect(props(b.id).delegation).toBeUndefined()
-    expect(props(b.id).schedule).toEqual({ at: '2026-11-28T00:00:00.000Z', by: 'atlas' })
-    expect(changes(b.id).filter(c => c.startsWith('schedule'))).toEqual([])
+  it('a new owner sets an autonomous task back to with_you, unless the same write names the mode', () => {
+    const t = task({ assignee_ids: ['ada'], agent: 'atlas', mode: 'autonomous', ...GOAL })
+    writes(eml).trackTask(t.id, { assignee_ids: ['ada'] })
+    expect(props(t.id).mode).toBe('autonomous')
+    writes(eml).trackTask(t.id, { assignee_ids: ['juno'], agent: 'scout' })
+    expect(props(t.id)).toMatchObject({ assignee_ids: ['juno'], agent: 'scout', mode: 'with_you' })
+    expect(props(t.id).requested_at).toBeUndefined()
+    writes(eml).trackTask(t.id, { assignee_ids: ['ada'], agent: 'atlas', mode: 'autonomous' })
+    expect(props(t.id).mode).toBe('autonomous')
   })
 
-  it('clearing the delegate clears the delegation; the checkpoint stays as written', () => {
-    const t = task({ delegate: 'atlas', checkpoint: 'after' })
-    writes(eml).trackTask(t.id, { delegate: null })
-    expect(props(t.id).delegation).toBeUndefined()
-    expect(props(t.id).checkpoint).toBe('after')
-  })
-
-  it('a delegation write sets the flat fields; null takes all three back', () => {
-    const t = task({ checkpoint: 'none' })
-    writes(eml).trackTask(t.id, { delegation: { agent: 'atlas', requested_at: '2026-11-23T10:00:00.000Z' } })
-    // the delegation carries no checkpoint, so the flat one is cleared to match
-    expect(props(t.id)).toMatchObject({ delegate: 'atlas' })
-    expect(props(t.id).checkpoint).toBeUndefined()
-    writes(eml).trackTask(t.id, { delegation: { agent: 'atlas', checkpoint: 'after', requested_at: '2026-11-23T10:00:00.000Z' } })
-    expect(changes(t.id)).toEqual(expect.arrayContaining(['delegate none → atlas', 'delegation requested', 'checkpoint none → after']))
-    writes(eml).trackTask(t.id, { delegation: null })
-    const p = props(t.id)
-    expect([p.delegate, p.checkpoint, p.delegation]).toEqual([undefined, undefined, undefined])
-  })
-
-  it('refuses both shapes in one call and a delegation that is not its shape', () => {
-    const t = task()
-    expect(() => writes(eml).trackTask(t.id, { delegation: { agent: 'atlas' }, checkpoint: 'after' })).toThrow('not both')
-    expect(() => writes(eml).trackTask(t.id, { delegation: { checkpoint: 'after' } })).toThrow('delegation needs agent.')
-    expect(() => writes(eml).trackTask(t.id, { delegation: { agent: 'atlas', mode: 'alone' } })).toThrow('delegation has unknown key mode')
-    expect(() => writes(eml).trackTask(t.id, { delegation: { agent: ' ' } })).toThrow('delegation.agent must not be blank.')
-    expect(() => writes(eml).trackTask(t.id, { delegation: { agent: 'atlas', requested_at: 'soon' } })).toThrow('delegation.requested_at must be an ISO date')
-    expect(() => writes(eml).trackTask(t.id, { delegation: 'atlas' })).toThrow('delegation must be an object')
-    expect(() => writes(eml).trackTask(t.id, { schedule: { crons: ['0 8 * * *'], paused: 'yes' } })).toThrow('schedule.paused must be true or false.')
-    expect(() => writes(eml).store(validTask({ scope: 'project.eml', properties: { delegation: { agent: 'atlas' }, delegate: 'motti' } }))).toThrow('not both')
+  it('a change of agent or mode leaves the schedule and the provider alone', () => {
+    const t = task({ agent: 'atlas', ...GOAL, provider: 'codex', schedule: { at: '2026-11-27T02:00:00.000Z', by: 'ada', by_session: 'sess-1' } })
+    writes(eml).trackTask(t.id, { agent: 'motti', mode: 'autonomous' })
+    writes(eml).trackTask(t.id, { mode: 'with_you' })
+    expect(props(t.id)).toMatchObject({ provider: 'codex', schedule: { at: '2026-11-27T02:00:00.000Z', by: 'ada', by_session: 'sess-1' } })
   })
 })
 
-// Schema 24: a task's schedule is its repeating times (crons) and at most one
-// wake-up (at, with why and by_session). Schema 25: it is the task's own field
-// (not its delegation's), and the wake-up names who it is for (by).
 describe('task.schedule (schema 24, 25)', () => {
   let eml: EML
   beforeEach(() => {
@@ -141,7 +116,7 @@ describe('task.schedule (schema 24, 25)', () => {
   const props = (id: string) => eml.engrams.getRaw(id)!.properties as Record<string, any>
   const changes = (id: string) => eml.engrams.entries(id, ['change']).map(e => e.text)
   const task = (properties: Record<string, unknown> = {}) => writes(eml).store(validTask({ scope: 'project.eml', properties }))
-  const scheduled = (schedule: unknown) => task({ delegation: { agent: 'atlas' }, schedule })
+  const scheduled = (schedule: unknown) => task({ agent: 'atlas', schedule })
   const stored = (schedule: unknown) => props(scheduled(schedule).id).schedule
   const NEEDS_A_TIME = 'Invalid engram: schedule needs a repeating time (crons) or a wake-up (at).'
 
@@ -248,9 +223,9 @@ describe('task.schedule (schema 24, 25)', () => {
     expect(() => scheduled({ at: '2026-11-27', why: null })).toThrow('schedule.why is left out, not null.')
   })
 
-  it('a task with a schedule is not requested at its creation', () => {
-    const t = task({ delegation: { agent: 'atlas', checkpoint: 'after' }, schedule: { crons: ['0 8 * * *'] } })
-    expect(props(t.id).delegation.requested_at).toBeUndefined()
+  it('an autonomous task with repeating times is not requested at its creation', () => {
+    const t = task({ agent: 'atlas', mode: 'autonomous', goal: 'runs daily', schedule: { crons: ['0 8 * * *'] } })
+    expect(props(t.id).requested_at).toBeUndefined()
   })
 
   it('setting a wake-up next to the repeating times is one schedule write; clearing it keeps the crons', () => {
@@ -274,34 +249,23 @@ describe('task.schedule (schema 24, 25)', () => {
     expect(changes(t.id).filter(c => c.startsWith('schedule'))).toEqual(['schedule at 2026-11-27T02:00:00.000Z → at 2026-11-27T02:00:00.000Z (paused)'])
   })
 
-  it('a schedule written at schema 25 inside the delegation is refused: it is the task\'s own field', () => {
-    expect(() => task({ delegation: { agent: 'atlas', schedule: { crons: ['0 8 * * *'] } } })).toThrow('delegation has unknown key schedule')
-  })
-
-  it('a schedule needs no delegation: a person\'s reminder on a task nobody works on', () => {
+  it('a schedule needs no agent: a person\'s reminder on a task nobody works on', () => {
     const t = task({ schedule: { at: '2026-11-27T02:00:00.000Z', by: 'ada', why: 'call the vendor' } })
-    expect(props(t.id).delegation).toBeUndefined()
+    expect(props(t.id).agent).toBeUndefined()
     expect(props(t.id).schedule).toEqual({ at: '2026-11-27T02:00:00.000Z', why: 'call the vendor', by: 'ada' })
-  })
-
-  it('taking a task back from its agent (delegation null) leaves the schedule alone', () => {
-    const t = scheduled({ at: '2026-11-27T02:00:00.000Z', by: 'atlas', by_session: 'sess-1', crons: ['0 8 * * *'] })
-    writes(eml).trackTask(t.id, { delegation: null })
-    expect(props(t.id).delegation).toBeUndefined()
-    expect(props(t.id).schedule).toEqual({ crons: ['0 8 * * *'], at: '2026-11-27T02:00:00.000Z', by: 'atlas', by_session: 'sess-1' })
   })
 
   it('a new agent leaves the schedule alone, the session that set the wake-up too', () => {
     const t = scheduled({ at: '2026-11-27T02:00:00.000Z', by: 'atlas', by_session: 'sess-1' })
-    writes(eml).trackTask(t.id, { delegate: 'motti' })
-    expect(props(t.id).delegation).toEqual({ agent: 'motti' })
+    writes(eml).trackTask(t.id, { agent: 'motti' })
+    expect(props(t.id).agent).toBe('motti')
     expect(props(t.id).schedule).toEqual({ at: '2026-11-27T02:00:00.000Z', by: 'atlas', by_session: 'sess-1' })
   })
 
-  it('a schedule write leaves the delegation alone; null ends the schedule', () => {
-    const t = task({ delegation: { agent: 'atlas', checkpoint: 'after', requested_at: '2026-11-26T08:00:00.000Z' } })
+  it('a schedule write leaves the agent, mode and request alone; null ends the schedule', () => {
+    const t = task({ agent: 'atlas', mode: 'autonomous', goal: 'done', requested_at: '2026-11-26T08:00:00.000Z' })
     writes(eml).trackTask(t.id, { schedule: { at: '2026-11-27T02:00:00.000Z', by: 'atlas' } })
-    expect(props(t.id).delegation).toEqual({ agent: 'atlas', checkpoint: 'after', requested_at: '2026-11-26T08:00:00.000Z' })
+    expect(props(t.id)).toMatchObject({ agent: 'atlas', mode: 'autonomous', checkpoint: 'after', requested_at: '2026-11-26T08:00:00.000Z' })
     writes(eml).trackTask(t.id, { schedule: null })
     expect(props(t.id).schedule).toBeUndefined()
     expect(changes(t.id).filter(c => c.startsWith('schedule'))).toEqual([

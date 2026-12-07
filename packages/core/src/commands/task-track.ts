@@ -1,7 +1,7 @@
 import { TASK_OPEN_STATUSES, type StoredEngram, type EngramStatus, type OpenSubtask, type BoundItem } from '../types'
 import { validateNoTemplateLeak } from '../validate'
 import { validateFields, normalizeAssignees, unknownFieldsError, isBlank } from '../fields'
-import { mirrorTaskState, applyPatch } from '../task-state'
+import { mirrorTaskState, settleTaskMode, applyPatch } from '../task-state'
 import { appendEntry, bumpRev, type Entry } from '../entries'
 import { reindexEngram } from '../write/insert'
 import { CLOSED_WITH_TASK, TRACK_TASK_KEYS, type TrackTaskInput } from '../engrams'
@@ -85,7 +85,7 @@ function trackTask(ctx: CommandContext, id: string, input: TrackTaskInput): Stor
 
   // the typed fields this call sets (null clears an optional one)
   const fieldPatch: Record<string, unknown> = {}
-  for (const k of ['intent', 'context', 'priority', 'assignee_ids', 'due_date', 'blockers', 'stage', 'depends_on', 'checkpoint', 'waiting_on', 'goal', 'delegate', 'display_title', 'delegation', 'schedule', 'waits', 'provider'] as const) {
+  for (const k of ['intent', 'context', 'priority', 'assignee_ids', 'due_date', 'blockers', 'stage', 'depends_on', 'checkpoint', 'waiting_on', 'goal', 'agent', 'mode', 'requested_at', 'display_title', 'schedule', 'waits', 'provider'] as const) {
     if (input[k] !== undefined) fieldPatch[k] = input[k]
   }
   if (input.outcome !== undefined) fieldPatch.outcome = input.outcome
@@ -95,8 +95,13 @@ function trackTask(ctx: CommandContext, id: string, input: TrackTaskInput): Stor
     normalizeAssignees(fieldPatch)
     if (fieldPatch.assignee_ids === undefined) fieldPatch.assignee_ids = null
   }
-  // v0.23: delegate/checkpoint ↔ delegation and waiting_on ↔ waits stay in step
+  if (input.start !== undefined && typeof input.start !== 'boolean') throw new Error('Invalid engram: start is true or false.')
+  // v0.23: waiting_on ↔ waits stay in step; v0.27: agent, mode, checkpoint and the start request settle together
   mirrorTaskState(old, fieldPatch)
+  if (input.start === true && !(TASK_OPEN_STATUSES as readonly string[]).includes(newStatus)) {
+    throw new Error('Invalid engram: start — the task is closed; reopen it first (status active, with text).')
+  }
+  settleTaskMode(old, fieldPatch, { at: stamp.at, create: false, start: input.start === true })
 
   const stageChanged = input.stage !== undefined && (input.stage ?? undefined) !== old.stage
   const contentChanged = input.content !== undefined && input.content !== existing.content
@@ -217,10 +222,10 @@ function trackTask(ctx: CommandContext, id: string, input: TrackTaskInput): Stor
     const waits = (props.waits ?? []) as Array<Record<string, string>>
     change(`waits → ${waits.length > 0 ? waits.map(w => `${w.who} · ${w.kind ?? 'wait'}`).join(', ') : 'none'}`)
   }
-  if (props.delegate !== old.delegate) change(`delegate ${show(old.delegate)} → ${show(props.delegate)}`)
-  const was = old.delegation as { requested_at?: string } | undefined
-  const now = props.delegation as { requested_at?: string } | undefined
-  if (was?.requested_at !== now?.requested_at) change(now?.requested_at !== undefined ? 'delegation requested' : 'delegation request cleared')
+  // v0.27: the agent, the mode and the start request as they end up (task-state.ts settleTaskMode)
+  if (props.agent !== old.agent) change(`agent ${show(old.agent)} → ${show(props.agent)}`)
+  if ((props.mode ?? 'with_you') !== (old.mode ?? 'with_you')) change(`mode ${show(old.mode ?? 'with_you')} → ${show(props.mode)}`)
+  if (props.requested_at !== old.requested_at) change(props.requested_at !== undefined ? 'start requested' : 'start request cleared')
   // v0.24: a schedule whose times stay as they are (only the wake-up's reason or session changed) reads the same and gets no entry
   // v0.25: the schedule is the task's own field; a new owner of the wake-up (by) is a change
   const wasSchedule = old.schedule as Record<string, unknown> | undefined

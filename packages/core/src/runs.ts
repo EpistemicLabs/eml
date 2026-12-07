@@ -10,7 +10,7 @@ import type Database from 'better-sqlite3'
 // not an engram: no content, not in recall or the engram lists, no journal of
 // its own — its start and end are journaled on its task. Its id is its
 // session's id, or <session id>_<start ms> for a later run of the same session
-// (a delegation that continued it). Only the member it names writes it (commands/object-*.ts), so
+// (a start request that continued it). Only the member it names writes it (commands/object-*.ts), so
 // every replica refuses another member's change to it.
 
 export const RUN_ORIGINS = ['user', 'runner', 'job'] as const
@@ -53,7 +53,7 @@ export class RunStore {
 
   /**
    * The newest `perTask` runs of each task (by started_at, then id), whatever their state, newest first per task: the
-   * first is what a task's delegation request is checked against (a request is open while no run started after it),
+   * first is what a task's start request is checked against (a request is open while no run started after it),
    * the rest are the task's earlier sessions.
    */
   latestPerTask(perTask: number): Run[] {

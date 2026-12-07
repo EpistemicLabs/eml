@@ -64,38 +64,39 @@ describe('v0.23 migration — runs, and the mirrored task state for existing tas
     const after = rows(db)
     const props = (title: string) => JSON.parse(after[`task-${title}`].properties)
 
-    expect(props('delegated')).toEqual({ ...tasks.delegated, delegation: { agent: 'atlas', checkpoint: 'after' } })
-    // never a start request: only the cockpit's migration pass, seen as a dry run, gives one
-    expect(props('delegated').delegation.requested_at).toBeUndefined()
-    expect(props('delegated-no-checkpoint').delegation).toEqual({ agent: 'atlas' })
-    expect(props('checkpoint-only')).toEqual(tasks['checkpoint-only'])
-    expect(props('bad-checkpoint').delegation).toEqual({ agent: 'atlas' })
-    expect(props('blank-delegate')).toEqual(tasks['blank-delegate'])
+    // (schema 27 turns the delegation into the task's agent and mode: what a brain from before 23 ends up with now)
+    // a delegation without a start request was never started by the runner: it works with its owner, its agent named
+    expect(props('delegated')).toEqual({ checkpoint: 'after', goal: 'done', agent: 'atlas', mode: 'with_you' })
+    expect(props('delegated-no-checkpoint')).toEqual({ agent: 'atlas', mode: 'with_you' })
+    expect(props('checkpoint-only')).toEqual({ ...tasks['checkpoint-only'], mode: 'with_you' })
+    expect(props('bad-checkpoint')).toEqual({ checkpoint: 'later', agent: 'atlas', mode: 'with_you' })
+    expect(props('blank-delegate')).toEqual({ mode: 'with_you' })
     expect(props('waiting').waits).toEqual([{ id: 'sess-1', who: 'lara', kind: 'review', why: 'look at it', since: '2026-11-22T10:00:00.000Z', session_id: 'sess-1' }])
     expect(props('waiting-loose').waits).toEqual([{ id: 'waiting_on', who: 'lara' }])
-    expect(props('waiting-nobody')).toEqual(tasks['waiting-nobody'])
+    expect(props('waiting-nobody')).toEqual({ ...tasks['waiting-nobody'], mode: 'with_you' })
     expect(props('both')).toMatchObject({
-      delegation: { agent: 'motti', checkpoint: 'none' },
+      agent: 'motti', mode: 'with_you', checkpoint: 'none',
       waits: [{ id: 'waiting_on', who: 'dominik', kind: 'question', why: 'which?', session_id: '' }],
     })
-    expect(props('plain')).toEqual(tasks.plain)
+    expect(props('plain')).toEqual({ ...tasks.plain, mode: 'with_you' })
     expect(JSON.parse(after['note-1'].properties)).toEqual({ detail: 'delegate' })
-    // the flat fields stay as they were, and so do rev and updated_at
+    // the other fields stay as they were, and so do rev and updated_at
     for (const title of Object.keys(tasks)) {
-      const { delegation: _d, waits: _w, ...rest } = props(title)
-      expect(rest, title).toEqual(tasks[title])
+      const { waits: _w, agent: _a, mode: _m, ...rest } = props(title)
+      const { delegate: _d, ...was } = tasks[title]
+      expect(rest, title).toEqual(was)
       expect([after[`task-${title}`].rev, after[`task-${title}`].updated_at], title).toEqual([3, AT])
     }
     eml.close()
   })
 
-  it('the migrated state is what core\'s mirror derives: a flat write after it keeps the delegation and the waits follow', () => {
+  it('the migrated state is what core settles: a write after it keeps the agent and the mode, and the waits follow', () => {
     const file = join(dir, 'v20.db')
     brainWithTasks(file)
     const eml = new EML({ namespace: 'test', dbPath: file, clock: () => NOW })
     const juno = eml.env({ handle: 'juno' })
     writes(eml).trackTask('task-delegated', { checkpoint: 'before' }, juno)
-    expect(eml.engrams.getRaw('task-delegated')!.properties!.delegation).toEqual({ agent: 'atlas', checkpoint: 'before' })
+    expect(eml.engrams.getRaw('task-delegated')!.properties).toMatchObject({ agent: 'atlas', mode: 'with_you', checkpoint: 'before' })
     writes(eml).trackTask('task-waiting', { waiting_on: null }, juno)
     expect(eml.engrams.getRaw('task-waiting')!.properties!.waits).toBeUndefined()
     eml.close()
@@ -123,9 +124,10 @@ describe('v0.23 migration — runs, and the mirrored task state for existing tas
     expect((db.prepare('SELECT name FROM pragma_table_info(?) ORDER BY cid').all('runs') as Array<{ name: string }>).map(c => c.name))
       .toEqual(['id', 'task_id', 'member', 'agent', 'origin', 'driver', 'state', 'started_at', 'last_activity_at', 'ended_at', 'end_reason', 'result', 'created_at', 'updated_at'])
     const log = db.prepare('SELECT seq, payload FROM op_log ORDER BY seq').all() as Array<{ seq: number, payload: string }>
-    // (schema 24 changes no task of this fixture, so the state now is still that one)
-    const checkpoint = log.map(e => JSON.parse(e.payload)).find(p => p.schema === 23 && p.call === 'brain.checkpoint')
-    expect(checkpoint).toMatchObject({ schema: 23, call: 'brain.checkpoint', args: { state_hash: stateHash(stateDump(db)) } })
+    // (schema 27 rewrites every task after it: the last checkpoint names the state now)
+    const payloads = log.map(e => JSON.parse(e.payload))
+    expect(payloads.find(p => p.schema === 23 && p.call === 'brain.checkpoint')).toMatchObject({ schema: 23, call: 'brain.checkpoint' })
+    expect(payloads[payloads.length - 1]).toMatchObject({ schema: CURRENT_BRAIN_SCHEMA_VERSION, call: 'brain.checkpoint', args: { state_hash: stateHash(stateDump(db)) } })
 
     const juno = eml.env({ handle: 'juno' })
     createObject(eml, 'run', { id: 'sess-9', task_id: 'task-plain', member: 'juno', origin: 'user', driver: 'human' }, juno)

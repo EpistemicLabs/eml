@@ -48,9 +48,13 @@ describe('v0.26 migration — a task names its agent CLI', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('brings the brain to the current schema and changes no row', () => {
+  it('brings the brain to the current schema; only schema 27 changes a row (the task\'s agent and mode)', () => {
     expect((db.prepare('SELECT MAX(version) AS v FROM _eml_migrations').get() as { v: number }).v).toBe(CURRENT_BRAIN_SCHEMA_VERSION)
-    expect(JSON.stringify(stateDump(db))).toBe(before)
+    const was = JSON.parse(before) as Record<string, Array<Record<string, unknown>>>
+    const now = stateDump(db) as unknown as Record<string, Array<Record<string, unknown>>>
+    const withoutProps = (d: Record<string, Array<Record<string, unknown>>>) => ({ ...d, engrams: d.engrams.map(({ properties: _p, ...row }) => row) })
+    expect(withoutProps(now)).toEqual(withoutProps(was))
+    expect(JSON.parse(now.engrams[0].properties as string)).toEqual({ goal: 'done', checkpoint: 'after', agent: 'atlas', mode: 'autonomous', requested_at: AT })
   })
 
   it('takes a provider on a task, journals it, clears it with null, and refuses an unknown one', () => {
@@ -63,17 +67,19 @@ describe('v0.26 migration — a task names its agent CLI', () => {
     expect(() => writes(eml).trackTask('task-1', { provider: 'gpt' }, juno)).toThrow(/provider/)
   })
 
-  it('a hand-over leaves the provider alone', () => {
+  it('a change of mode leaves the provider alone', () => {
     const juno = eml.env({ handle: 'juno' })
     writes(eml).trackTask('task-1', { provider: 'qwen' }, juno)
-    writes(eml).trackTask('task-1', { delegation: null, text: 'taken back' }, juno)
+    writes(eml).trackTask('task-1', { mode: 'with_you', text: 'with its owner' }, juno)
     expect(eml.engrams.getRaw('task-1')!.properties!.provider).toBe('qwen')
   })
 
   it('the checkpoint of schema 26 names the state; the log verifies and goes on', () => {
     const log = db.prepare('SELECT seq, payload FROM op_log ORDER BY seq').all() as Array<{ seq: number, payload: string }>
     const payloads = log.map(e => JSON.parse(e.payload))
-    expect(payloads[payloads.length - 1]).toMatchObject({ schema: 26, call: 'brain.checkpoint', args: { state_hash: stateHash(stateDump(db)) } })
+    expect(payloads.find(p => p.schema === 26 && p.call === 'brain.checkpoint')).toMatchObject({ schema: 26, call: 'brain.checkpoint' })
+    // (schema 27 rewrites the task: its checkpoint, the last one, names the state now)
+    expect(payloads[payloads.length - 1]).toMatchObject({ schema: CURRENT_BRAIN_SCHEMA_VERSION, call: 'brain.checkpoint', args: { state_hash: stateHash(stateDump(db)) } })
     writes(eml).trackTask('task-1', { provider: 'claude' }, eml.env({ handle: 'juno' }))
     expect(verify(db)).toMatchObject({ ok: true, entries: log.length + 1 })
   })

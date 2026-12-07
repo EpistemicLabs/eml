@@ -131,31 +131,32 @@ describe('v0.24 migration — the stored schedules in the shape of schema 24', (
     expect(Object.keys(schedule('at-paused')!)).toEqual(['at', 'time_zone', 'paused'])
   })
 
-  it('a delegation without a schedule and a task without a delegation stay as they are', () => {
-    expect(after['task-no-schedule'].properties).toBe(JSON.stringify(tasks['no-schedule']))
-    expect(after['task-no-delegation'].properties).toBe(JSON.stringify(tasks['no-delegation']))
+  // (schema 27 turns each delegation into the task's agent and mode: what a brain from 23 ends up with now)
+  it('a delegation without a schedule and a task without a delegation keep what they had, as agent and mode', () => {
+    expect(props('no-schedule')).toEqual({ goal: 'done', checkpoint: 'before', priority: 'high', agent: 'atlas', mode: 'autonomous', requested_at: AT })
+    expect(props('no-delegation')).toEqual({ ...tasks['no-delegation'], mode: 'with_you' })
   })
 
-  it('a schedule without a time is removed; its delegation stays', () => {
-    expect(props('no-time').delegation).toEqual({ agent: 'atlas', checkpoint: 'after' })
-    expect(props('blank-cron').delegation).toEqual({ agent: 'atlas' })
+  it('a schedule without a time is removed; its agent stays, with its owner (nothing starts it)', () => {
+    expect(props('no-time').schedule).toBeUndefined()
+    expect(props('no-time')).toMatchObject({ agent: 'atlas', mode: 'with_you', checkpoint: 'after' })
+    expect(props('blank-cron')).toMatchObject({ agent: 'atlas', mode: 'with_you' })
   })
 
   it('an engram that is no task is not touched', () => {
     expect(JSON.parse(after['note-1'].properties)).toEqual({ delegation: { agent: 'atlas', schedule: { cron: '0 8 * * *' } } })
   })
 
-  it('changes nothing else: the other fields, the rest of the delegation, the key order, rev and updated_at', () => {
+  it('changes nothing else: the other fields, rev and updated_at; a task on its schedule or with a request is autonomous', () => {
+    const SETTLED = ['delegate', 'delegation', 'schedule', 'agent', 'mode', 'requested_at', 'checkpoint']
+    const rest = (p: Props) => Object.fromEntries(Object.entries(p).filter(([k]) => !SETTLED.includes(k)))
     for (const title of Object.keys(tasks)) {
-      const now = props(title)
-      const { schedule: _s, ...delegation } = now.delegation ?? {}
-      const { schedule: _old, ...delegationBefore } = tasks[title].delegation ?? {}
-      expect(delegation, title).toEqual(delegationBefore)
-      expect(Object.keys(now).filter(k => k !== 'schedule'), title).toEqual(Object.keys(tasks[title]))
-      expect({ ...now, delegation: undefined, schedule: undefined }, title).toEqual({ ...tasks[title], delegation: undefined })
+      expect(rest(props(title)), title).toEqual(rest(tasks[title]))
       expect([after[`task-${title}`].rev, after[`task-${title}`].updated_at], title).toEqual([3, AT])
     }
-    expect(Object.keys(props('at-new').delegation)).toEqual(['agent', 'requested_at'])
+    expect(props('at-new')).toMatchObject({ agent: 'atlas', mode: 'autonomous', checkpoint: 'after', requested_at: AT })
+    expect(props('cron-only')).toMatchObject({ agent: 'atlas', mode: 'autonomous', checkpoint: 'after' })
+    expect(props('cron-only').requested_at).toBeUndefined()
   })
 
   it('no task holds a key of schema 23 any more', () => {
@@ -194,8 +195,8 @@ describe('v0.24 migration — the stored schedules in the shape of schema 24', (
     const before = payloads.find(p => p.schema === 23 && p.call === 'brain.checkpoint')
     expect(before.args.state_hash).not.toBe(checkpoint.args.state_hash)
     // (schema 25 moves the schedules again: the last checkpoint names the state now)
-    // (schema 26 changes no row: its checkpoint, the last one, names the same state)
-    expect(payloads[payloads.length - 1]).toMatchObject({ schema: 26, call: 'brain.checkpoint', args: { state_hash: stateHash(stateDump(db)) } })
+    // (schema 27 rewrites every task: its checkpoint, the last one, names the state now)
+    expect(payloads[payloads.length - 1]).toMatchObject({ schema: CURRENT_BRAIN_SCHEMA_VERSION, call: 'brain.checkpoint', args: { state_hash: stateHash(stateDump(db)) } })
 
     writes(eml).store(validNote({ scope: 'project.p', title: 'after-24' }), eml.env({ handle: 'juno' }))
     expect(verify(db)).toMatchObject({ ok: true, entries: log.length + 1 })

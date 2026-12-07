@@ -4,7 +4,7 @@ import {
 } from '../types'
 import type { LearningState } from '../learning'
 import { validateEngramType, validateFormat, validateNoTemplateLeak } from '../validate'
-import { mirrorTaskState, requestOnCreate } from '../task-state'
+import { mirrorTaskState, settleTaskMode } from '../task-state'
 import { ORIGINS, SEED_ORIGIN, TYPE_FIELDS, validateFields, normalizeTimestampFields, normalizeAssignees, fieldProblem, unknownFieldsError, isBlank } from '../fields'
 import { CALL_KEYS, LEARNING_CREATE_KEYS, keyList, unknownFieldsText, unknownKeys } from '../contract/calls'
 import { TASK_CREATE_STATUSES } from '../contract/values'
@@ -102,11 +102,11 @@ function store(ctx: CommandContext, input: EngramInput): StoredEngram {
   validateFields(type, props, 'create', type === 'rule' && input.origin === SEED_ORIGIN ? ['agreed'] : [])
   normalizeTimestampFields(props)
   normalizeAssignees(props)
-  // v0.23: a task's delegate/checkpoint ↔ delegation and waiting_on ↔ waits start in step
+  // v0.23: a task's waiting_on ↔ waits start in step; v0.27: its agent, mode, checkpoint and start request settle
   if (type === 'task') {
     mirrorTaskState({}, props)
+    settleTaskMode({}, props, { at: ctx.stamp.at, create: true })
     for (const k of Object.keys(props)) if (props[k] === null) delete props[k]
-    requestOnCreate(props, ctx.stamp.at)
   }
 
   // --- universal rules ---
