@@ -83,4 +83,12 @@ describe('settling the records made before their choices', () => {
     expect(settleAgentChoices(['ada', 'bo'], () => { carried += 1; return carryOverChoices(store(), []) })).toEqual([])
     expect(carried).toBe(1)
   })
+
+  it('keeps an agent that had its own folders on its own Claude Code sign-in, even when the home ran on a setup-token', () => {
+    writeFileSync(AGENTS_FILE, JSON.stringify({ loginMode: 'token' }))
+    writeFileSync(CLAUDE_LOGIN_FILE, TOKEN)
+    writeRecord('ada', record('ada'))
+    expect(settleAgentChoices(['ada'], () => carryOverChoices(store(), [loginById('home')]))).toEqual(['ada'])
+    expect(readAgentRuntime('ada')).toMatchObject({ use: { claude: 'own' } })
+  })
 })

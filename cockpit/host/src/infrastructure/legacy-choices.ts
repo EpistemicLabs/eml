@@ -2,7 +2,7 @@ import * as fs from 'node:fs'
 import { choicesStored, codexStored, parseAgentRecord, type CodexChoices } from '../domain/agent-runtime.js'
 import type { SessionLogin } from '../domain/login.js'
 import { migratedChoices, type MigrationChoices } from '../domain/runtime-migration.js'
-import { KIND_NAMES, endpointHost, nameOf } from '../domain/subscription.js'
+import { KIND_NAMES, OWN, endpointHost, nameOf } from '../domain/subscription.js'
 import type { SubscriptionStore } from '../application/subscriptions.js'
 import { readDefaultProvider } from '../provider-settings.js'
 import { readClaudeLogin, readLoginMode, readPermissionMode } from './providers/claude/login.js'
@@ -56,7 +56,8 @@ function askedBefore(): boolean {
 
 /**
  * Writes `use`, `start` and `ask` into each v2 record that has none yet (one made before them): what its login's
- * carried-over subscriptions and the choices of before say; and `codex` into one without it, the Codex settings of
+ * carried-over subscriptions and the choices of before say, but its own Claude Code sign-in (its sessions ran in its
+ * own folders); and `codex` into one without it, the Codex settings of
  * before (`codexBefore`). A record that names them, a v1 record and one that can't be read are left as they are.
  * Returns the ids of the agents settled.
  */
@@ -78,7 +79,9 @@ export function settleAgentChoices(agentIds: string[], carry: () => MigrationCho
     if ('problem' in parsed || parsed.record.version !== 2) continue
     if (needsChoices) {
       choices ??= carry()
-      writeAgentRuntime({ ...parsed.record, ...migratedChoices(choices, parsed.record.login) })
+      const carried = migratedChoices(choices, parsed.record.login)
+      // A v2 record ran in its own folders: its Claude Code sessions used its own sign-in, never the home's token.
+      writeAgentRuntime({ ...parsed.record, ...carried, use: { ...carried.use, claude: OWN } })
     } else {
       writeAgentRuntime({ ...parsed.record, codex: codexBefore() })
     }
