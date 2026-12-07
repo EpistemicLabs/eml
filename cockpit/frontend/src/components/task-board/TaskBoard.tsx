@@ -10,7 +10,7 @@ import type { AllSession } from '@/components/sidebar/allSessions';
 import { useAllSessions } from '@/components/sidebar/useAllSessions';
 import { projectIdOfBrain } from '@/lib/project-lead';
 import { markSessionRead, restoreSessionRead } from '@/lib/session-actions';
-import { addStep, agentName, ownAgent, acceptReview, askKey, newOpId, resolveFilter, type Board, type BoardTask, type InboxItem, type Keep, changeRecord, closeTask, closedAsTask, type ContinueHow, continueTask, endSchedule, followUpTask, gotIt, markDone, removeWake, repeats, rescheduleWake, setWake, reopenTask, type CommandAnswer, handOver, type HandOverInput, type HandOverMode, PARK_WAIT_ID, parkTask, pauseSchedule, removeTime, removeWait, resumeSchedule, reviewDone, reviewOutcome, runNow, type ScheduleAction, scheduleDone, snooze, takeTask, taskName, tell, type Telling, undo, useTaskBoard, when, BOARD_KEY } from '@/lib/task-board';
+import { agentName, ownAgent, acceptReview, askKey, newOpId, resolveFilter, type Board, type BoardTask, type InboxItem, type Keep, changeRecord, closeTask, closedAsTask, type ContinueHow, continueTask, endSchedule, gotIt, markDone, removeWake, repeats, rescheduleWake, setWake, reopenTask, type CommandAnswer, type HandOverMode, PARK_WAIT_ID, parkTask, pauseSchedule, removeTime, removeWait, resumeSchedule, reviewDone, reviewOutcome, runNow, type ScheduleAction, scheduleDone, snooze, takeTask, taskName, tell, type Telling, undo, useTaskBoard, when, BOARD_KEY } from '@/lib/task-board';
 import { durationMs } from '@/lib/time';
 import { useTimeZone } from '@/lib/time-zone';
 import { answerTime, readBefore, unreadAnswers, unreadFoldOpen } from '@/lib/unread-answers';
@@ -18,7 +18,7 @@ import { cn } from '@/lib/utils';
 import { nextRuns, type WorkingRow, workingNow } from '@/lib/working-now';
 import { Sheet } from '@/shared/view/ui/Sheet';
 import { Toast, type ToastMessage } from '@/shared/view/ui/Toast';
-import { addPaneToDesk, addWorkerPane, ensureActiveDesk, ensureDeskBySlug, getActiveSpaceId, removePane, showSpace, useDesks } from '@/stores/usePaneStore';
+import { addPaneToDesk, ensureActiveDesk, getActiveSpaceId, removePane, showSpace, useDesks } from '@/stores/usePaneStore';
 import { paneSpaceKey, useSpaces } from '@/stores/useSpaceStore';
 import { getTaskBoardPage, openItemIn, type OpenItem, setDonePanel, setFold, setInboxPick, setOpenItem, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 import { setTaskFilter, useTaskFilter } from '@/stores/useTaskFilterStore';
@@ -30,7 +30,7 @@ import { BUTTON, FOCUS, PhoneLayer } from '@/shared/view/ui';
 import type { BarAction } from './ActionBar';
 import { firstOpenable, InboxView, inboxRows, isCurrent, seenKey, type UnreadProps } from './InboxView';
 import { keepInboxSeen, markInboxSeen, useInboxSeen } from '@/stores/useInboxSeenStore';
-import { HandOverDialog } from './HandOverDialog';
+import { openNewTask } from '@/lib/new-task';
 import { KeepDialog } from './KeepDialog';
 import { DonePanel, NowBoard, TaskWindowList } from './NowBoard';
 import { RoutinesView } from './RoutinesView';
@@ -45,8 +45,6 @@ type View = TaskView;
 const VIEWS: Array<[View, string]> = [['inbox', 'Inbox'], ...TASKS_TABS];
 /** Relative times ("asked 10:27", "in 3 days") are worked out again this often. */
 const NOW_TICK_MS = 30_000;
-/** How long after its undo window a follow-up's panel still opens on its own once the board has it. */
-const FOLLOW_UP_WAIT_MS = 60_000;
 /** How long Mark all read can be undone: as long as the host's commands (8 s). */
 const UNREAD_UNDO_MS = 8_000;
 /** Open something in the view that is shown now; it stays open when the board is left and shown again. */
@@ -75,7 +73,6 @@ export function TaskBoard() {
   // Every time on the board shows in the user's time zone: a change of it shows at once.
   useTimeZone();
   const open = openItemIn(page, view);
-  const [dialog, setDialog] = useState<{ taskId: string; mode: HandOverMode } | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const { turns } = useTurnStore();
@@ -261,57 +258,26 @@ export function TaskBoard() {
     return answer.ok;
   }, [refetch, say]);
 
-  // A follow-up started from a closed task's chat: its panel opens once the board has the new task.
-  const [followUpOf, setFollowUpOf] = useState<{ taskId: string; spaceId: string; since: number; until: number } | null>(null);
-  useEffect(() => {
-    if (!followUpOf || !board) return;
-    if (Date.now() > followUpOf.until) { setFollowUpOf(null); return; }
-    const made = board.tasks.filter((t) => t.originId === followUpOf.taskId && t.spaceId === followUpOf.spaceId && Date.parse(t.updatedAt ?? '') >= followUpOf.since)
-      .sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')))[0];
-    if (made) { setFollowUpOf(null); openTask(made); }
-  }, [board, followUpOf, openTask]);
+  // Start, Hand over… and add time open the New task window on the task (lib/new-task.ts); it hands over itself.
+  const startTask = useCallback((t: BoardTask, mode: HandOverMode) => {
+    openNewTask({ existing: {
+      taskId: t.id, spaceId: t.spaceId, task: t,
+      ...(mode === 'schedule' ? { mode: 'alone', when: 'schedule' } : mode === 'together' ? { mode: 'with_me' } : { mode: 'alone' }),
+      onAnswerFirst: () => { if (compact && view === 'inbox') showReply(); else window.requestAnimationFrame(focusReply); },
+    } });
+  }, [compact, view]);
 
+  // Reopen sends the message to the task's session. A follow-up opens the New task window: spun off from this task,
+  // the message its text.
   const continueFrom = useCallback(async (t: BoardTask, text: string, how: ContinueHow, restore: () => void) => {
-    const answer = how === 'reopen' ? await continueTask(t, text) : await followUpTask(t, text);
-    answered(answer, how === 'reopen'
-      ? 'Reopened: its session gets your message once Undo is over.'
-      : 'Follow-up started: a new task linked to this one opens once Undo is over.', restore);
-    if (answer.ok && how === 'follow_up') {
-      // Only tasks made after this send count: an older follow-up of the same task must not open instead.
-      setFollowUpOf({ taskId: t.id, spaceId: t.spaceId, since: Date.parse(answer.undoUntil), until: Date.parse(answer.undoUntil) + FOLLOW_UP_WAIT_MS });
-      window.setTimeout(() => { void refetch(); }, Math.max(0, Date.parse(answer.undoUntil) - Date.now()) + 1000);
+    if (how === 'follow_up') {
+      openNewTask({ text, spaceId: t.spaceId, ...(t.project ? { projectId: projectIdOfBrain(t.project) } : {}), partOf: { taskId: t.id, name: taskName(t), relation: 'spun', fixed: true } });
+      return true;
     }
+    const answer = await continueTask(t, text);
+    answered(answer, 'Reopened: its session gets your message once Undo is over.', restore);
     return answer.ok;
-  }, [answered, refetch]);
-
-  const submitHandOver = useCallback(async (t: BoardTask, input: HandOverInput, desk: { id: string } | { name: string } | null) => {
-    setDialog(null);
-    const answer = await handOver(t, input);
-    const name = agentName(input.delegate);
-    if (!answer.ok || input.mode !== 'together') {
-      answered(answer, input.mode === 'now' ? `Delegated to ${name} with checkpoint ${input.checkpoint}. You stay the owner.` : `Scheduled: ${name} starts then. The card is in Agent scheduled.`);
-      return;
-    }
-    // Work on it now: the session opens in the chosen desk, with the brief the host answered with. Take over: the
-    // task's own session opens there instead.
-    const deskId = desk && 'id' in desk ? desk.id : ensureDeskBySlug(`task-${t.title}`, { name: desk?.name ?? taskName(t) });
-    const space = spaces.find((s) => s.id === t.spaceId);
-    if (answer.sessionId) {
-      const own = sessions?.find((s) => s.id === answer.sessionId);
-      const ownPane = addPaneToDesk(deskId, { sessionId: answer.sessionId, projectId: own?.__projectId ?? (t.project ? projectIdOfBrain(t.project) : null), paneView: 'chat' });
-      answered(answer, `Taken over: its session is open in desk ${input.desk}.`, () => removePane(ownPane));
-      return;
-    }
-    const paneId = t.project ? addWorkerPane({
-      fromSessionId: null, projectId: projectIdOfBrain(t.project), title: taskName(t), deskId, taskId: t.id,
-      prompt: [answer.brief, `Work on task ${t.id} ("${taskName(t)}") together with the user, who owns it. Start by saying where it stands and what you would do next. When the work is done, hand it over for review; close the task only when the user tells you to.`,
-        // Reopened on the board: what closed with it comes back only on the owner's yes.
-        t.reopenedWith?.length ? `The task was reopened. These closed with it and are not back yet: ${t.reopenedWith.map((i) => `${i.type} ${i.title ?? i.id} (${i.id})`).join('; ')}. Ask the user which still hold, and bring those back with eml_update status active.` : null,
-      ].filter(Boolean).join('\n\n'),
-      ...(space ? { spaceId: paneSpaceKey(space) } : {}),
-    }) : null;
-    answered(answer, `Opened in desk ${input.desk}.`, () => { if (paneId) removePane(paneId); });
-  }, [answered, spaces, sessions]);
+  }, [answered]);
 
   // Parking puts the snooze on the task's wait in the brain, so it holds on every device and for every member.
   const park = useCallback(async (item: InboxItem, until: string) => {
@@ -342,7 +308,7 @@ export function TaskBoard() {
 
   /** The panel's bar, on the viewer's own ask. After what takes a row out of the Inbox, the panel stays on the task. */
   const onBar = useCallback(async (t: BoardTask, action: BarAction, item: InboxItem | null) => {
-    if (action.kind === 'start') setDialog({ taskId: t.id, mode: 'now' });
+    if (action.kind === 'start') startTask(t, 'now');
     else if (action.kind === 'accept_review') {
       const outcome = reviewOutcome(t);
       const done = outcome === 'run' ? 'Run approved. The task stays open.' : outcome === 'check' ? `Approved. The check ${when(t.schedule?.at, Date.now())} stays.` : 'Closed as done.';
@@ -459,7 +425,7 @@ export function TaskBoard() {
       sessionId={open?.sessionId}
       ask={open?.ask}
       onOpenTask={(t) => openTask(t)}
-      onHandOver={(t, mode) => setDialog({ taskId: t.id, mode })}
+      onHandOver={startTask}
       acting={acting.has(task.id)}
       openedAt={open}
       onBar={(t, action, item) => oneAtATime(t.id, () => onBar(t, action, item))}
@@ -467,7 +433,7 @@ export function TaskBoard() {
       onTake={async (t) => { await atOnce(await takeTask(t), 'It is yours now.'); }}
       onPark={(t, until) => void oneAtATime(t.id, () => parkWhole(t, until))}
       onRemoveWait={(t, waitId) => void oneAtATime(t.id, async () => { await atOnce(await removeWait(t, waitId), 'The wait is removed.'); })}
-      onAddStep={async (t, title, opId) => atOnce(await addStep(t, title, opId), `Step added: ${title}`, false)}
+      onAddStep={(t) => openNewTask({ mode: 'only', spaceId: t.spaceId, ...(t.project ? { projectId: projectIdOfBrain(t.project) } : {}), partOf: { taskId: t.id, name: taskName(t), relation: 'sub', fixed: true } })}
       desk={deskActions}
       onCloseDone={(t) => void oneAtATime(t.id, () => closeDone(t))}
       onEndSchedule={(t) => void oneAtATime(t.id, () => endTaskSchedule(t))}
@@ -484,27 +450,8 @@ export function TaskBoard() {
     <ContactPanel key={`${openContact.space}/${openContact.ref}`} contactRef={openContact.ref} spaceId={openContact.space} board={board} now={now} phone={compact && view === 'inbox'} onClose={closePanel}
       onDone={(text) => { say(text); closePanel(); void refetch(); }} />
   ) : null;
-  const dialogTask = dialog ? byId.get(dialog.taskId) : undefined;
-  const spaceAgents = (t: BoardTask) => {
-    const agents = board.spaces.find((s) => s.id === t.spaceId)?.agents ?? [];
-    return t.delegate && agents.includes(t.delegate) ? [t.delegate, ...agents.filter((a) => a !== t.delegate)] : agents;
-  };
-
   const dialogs = (
     <>
-      {dialog && dialogTask && (
-        <HandOverDialog
-          task={dialogTask}
-          mode={dialog.mode}
-          agents={spaceAgents(dialogTask)}
-          own={ownAgent(board?.spaces.find((s) => s.id === dialogTask.spaceId))}
-          desks={desks.filter((d) => d.spaceId === (spaces.find((s) => s.id === dialogTask.spaceId) ? paneSpaceKey(spaces.find((s) => s.id === dialogTask.spaceId)!) : null)).map((d) => ({ id: d.id, name: d.name }))}
-          now={now}
-          onClose={() => setDialog(null)}
-          onAnswerFirst={() => { setDialog(null); if (compact && view === 'inbox') showReply(); else window.requestAnimationFrame(focusReply); }}
-          onSubmit={(input, desk) => void submitHandOver(dialogTask, input, desk)}
-        />
-      )}
       {keeping && <KeepDialog key={keeping.task.id} task={keeping.task} onClose={() => setKeepQueue((q) => q.slice(1))} onConfirm={(kept) => void confirmKeep(kept)} />}
       <Toast message={toast} onDone={(id) => setToast((t) => (t?.id === id ? null : t))} />
     </>

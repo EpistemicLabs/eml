@@ -1,83 +1,56 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { NewTaskPrefill } from '@/lib/new-task';
 
 import type { Engram } from '@/lib/types';
 import type { Project } from '@/types/app';
 
-// Advance task: on a desk as before, or with "No desk" on the host, unattended;
-// the Tasks view starts it without a desk by default.
+// Advance task opens the New task window on the task (lib/new-task.ts), with the task-run prompt: Agent alone
+// in the Tasks view (it runs on the host), With me elsewhere. The window sends it (NewTaskWindow.test.tsx).
 
-const panes = vi.hoisted(() => ({ addWorkerPane: vi.fn() }));
-vi.mock('@/stores/usePaneStore', () => ({
-  addWorkerPane: panes.addWorkerPane, ensureDeskBySlug: vi.fn(), getDesks: () => [], isEmptyPane: () => false,
-  openInPane: vi.fn(), removePane: vi.fn(), useActiveDeskId: () => 'd1', useDesks: () => [{ id: 'd1', name: 'Desk 1' }],
-}));
+vi.mock('@/stores/usePaneStore', () => ({ openInPane: vi.fn() }));
 vi.mock('@/stores/useTeamStore', () => ({ useWritable: () => ({ writable: true, reason: null }) }));
 vi.mock('@/stores/useSpaceStore', () => ({ useActiveSpace: () => ({ id: 'main', name: 'Main', main: true }) }));
 
 const { TaskRunCard } = await import('./task-run');
+const { NEW_TASK_EVENT } = await import('@/lib/new-task');
 
 const engram = { id: 't1', type: 'task', title: 'homepage-v4b', content: 'Build it', status: 'active', scope: 'project.website' } as unknown as Engram;
 const projects = [{ projectId: 'bp-website', brainProjectId: 'website', displayName: 'Website', sessions: [] }] as unknown as Project[];
 
+const opened: NewTaskPrefill[] = [];
+const listen = (e: Event) => { opened.push((e as CustomEvent<NewTaskPrefill>).detail); };
+
 describe('the task run card', () => {
-  afterEach(() => { cleanup(); vi.unstubAllGlobals(); panes.addWorkerPane.mockClear(); });
+  beforeEach(() => { opened.length = 0; window.addEventListener(NEW_TASK_EVENT, listen); });
+  afterEach(() => { cleanup(); window.removeEventListener(NEW_TASK_EVENT, listen); });
 
-  it('starts in the background by default in the Tasks view: the host gets the run, no pane opens', async () => {
-    const fetch = vi.fn(async () => new Response(JSON.stringify({ id: 'r1' }), { status: 202 }));
-    vi.stubGlobal('fetch', fetch);
+  it('in the Tasks view opens the window on Agent alone, with the task-run prompt and the task\'s project', () => {
     render(<TaskRunCard engram={engram} projects={projects} background />);
     fireEvent.click(screen.getByText('Advance task'));
-    expect(screen.getByText(/runs without a pane/)).toBeTruthy();
-    fireEvent.click(screen.getByText('Start run'));
-    await waitFor(() => expect(fetch).toHaveBeenCalled());
-    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe('/api/tasks/run');
-    expect(JSON.parse(init.body as string)).toMatchObject({ projectId: 'bp-website', taskId: 't1', title: 'homepage-v4b' });
-    expect(panes.addWorkerPane).not.toHaveBeenCalled();
+    expect(opened).toHaveLength(1);
+    expect(opened[0].existing).toMatchObject({
+      taskId: 't1', spaceId: 'main', mode: 'alone',
+      advance: { projectId: 'bp-website', title: 'homepage-v4b', promptByUser: false, prompt: expect.stringContaining('Use the task-run skill for task homepage-v4b (id t1).') },
+    });
   });
 
-  it('says why the host refused a run without a desk, in the host\'s words', async () => {
-    const message = 'Task t1 already has a session starting (r0); a task has one session at a time.';
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: 'TASK_STARTING', message, retry: true } }), { status: 409 })));
-    render(<TaskRunCard engram={engram} projects={projects} background />);
+  it('elsewhere opens it on With me, and every Advance names a new operation', () => {
+    const started = vi.fn();
+    render(<TaskRunCard engram={engram} projects={projects} onStarted={started} />);
     fireEvent.click(screen.getByText('Advance task'));
-    fireEvent.click(screen.getByText('Start run'));
-    await waitFor(() => expect(screen.getByText(message)).toBeTruthy());
+    fireEvent.click(screen.getByText('Advance task'));
+    expect(opened[0].existing?.mode).toBe('with_me');
+    expect(opened[0].existing?.advance?.opId).not.toBe(opened[1].existing?.advance?.opId);
+    expect(started).toHaveBeenCalledTimes(2);
   });
 
-  it('names one operation per run without a desk: Start again after no answer sends the same id, the next run a new one', async () => {
-    const fetch = vi.fn(async () => new Response(JSON.stringify({ id: 'r1' }), { status: 202 }));
-    fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
-    vi.stubGlobal('fetch', fetch);
-    render(<TaskRunCard engram={engram} projects={projects} background />);
-    fireEvent.click(screen.getByText('Advance task'));
-    fireEvent.click(screen.getByText('Start run'));
-    await waitFor(() => expect(screen.getByText(/did not answer/)).toBeTruthy());
-    fireEvent.click(screen.getByText('Start run'));
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.queryByText('Start run')).toBeNull());
-    fireEvent.click(screen.getByText('Advance task'));
-    fireEvent.click(screen.getByText('Start run'));
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
-    const opIds = fetch.mock.calls.map((call) => JSON.parse((call as unknown as [string, RequestInit])[1].body as string).opId);
-    expect(opIds[0]).toEqual(expect.any(String));
-    expect(opIds[1]).toBe(opIds[0]);
-    expect(opIds[2]).not.toBe(opIds[0]);
+  it('shows the run instead when the task already has one', () => {
+    const withRun = [{ ...projects[0], sessions: [{ id: 'r1', taskId: 't1', summary: 'run' }] }] as unknown as Project[];
+    render(<TaskRunCard engram={engram} projects={withRun} />);
+    expect(screen.getByText('Open run')).toBeTruthy();
+    expect(screen.queryByText('Advance task')).toBeNull();
   });
-
-  it('opens on the current desk by default elsewhere: the host starts it with the task bound', async () => {
-    const fetch = vi.fn(async () => new Response(JSON.stringify({ sessionId: 's1' }), { status: 202 }));
-    vi.stubGlobal('fetch', fetch);
-    render(<TaskRunCard engram={engram} projects={projects} />);
-    fireEvent.click(screen.getByText('Advance task'));
-    fireEvent.click(screen.getByText('Start run'));
-    await waitFor(() => expect(fetch).toHaveBeenCalled());
-    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe('/api/v1/tasks/t1/start');
-    expect(JSON.parse(init.body as string)).toMatchObject({ spaceId: 'main', projectId: 'bp-website', deskId: 'd1', title: 'homepage-v4b' });
-    expect(panes.addWorkerPane).not.toHaveBeenCalled();
-  });
-
 });

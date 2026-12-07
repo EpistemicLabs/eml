@@ -1,5 +1,8 @@
 import { useState } from "react";
-import { useConfirmReview, useRetireEngram, useCreateReviewTask } from "@/lib/queries";
+import { useConfirmReview, useRetireEngram } from "@/lib/queries";
+import { openNewTask } from "@/lib/new-task";
+import { projectIdOfBrain } from "@/lib/project-lead";
+import { preview } from "@/components/engram-row";
 import { useWritable } from "@/stores/useTeamStore";
 import type { Engram } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -31,10 +34,7 @@ export function ReviewActions({ engram }: { engram: Engram }) {
   const isTask = engram.type === "task";
   const confirm = useConfirmReview();
   const retire = useRetireEngram();
-  const createTask = useCreateReviewTask();
 
-  const [taskOpen, setTaskOpen] = useState(false);
-  const [taskText, setTaskText] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [why, setWhy] = useState("");
 
@@ -46,25 +46,16 @@ export function ReviewActions({ engram }: { engram: Engram }) {
 
   // A shared brain that is not live takes no write: the buttons say so (useTeamStore).
   const brain = useWritable();
-  const busy = confirm.isPending || retire.isPending || createTask.isPending || !brain.writable;
+  const busy = confirm.isPending || retire.isPending || !brain.writable;
   const error =
     (confirm.error as Error | null)?.message ??
     (retire.error as Error | null)?.message ??
-    (createTask.error as Error | null)?.message ??
     null;
 
-  function submitTask() {
-    const content = taskText.trim();
-    if (!content) return;
-    createTask.mutate(
-      { engram, content },
-      {
-        onSuccess: () => {
-          setTaskText("");
-          setTaskOpen(false);
-        },
-      },
-    );
+  // + New task: the New task window, linked derived_from this entry; the flag stays until it is confirmed or retired.
+  function newTask() {
+    const brainProject = engram.scope.startsWith("project.") ? engram.scope.slice("project.".length) : null;
+    openNewTask({ mode: "only", derivedFrom: { id: engram.id, name: preview(engram) }, ...(brainProject ? { projectId: projectIdOfBrain(brainProject) } : {}) });
   }
 
   const action = cn(BUTTON, "px-3 text-ui");
@@ -119,14 +110,10 @@ export function ReviewActions({ engram }: { engram: Engram }) {
         </button>
         <button
           type="button"
-          onClick={() => setTaskOpen((v) => !v)}
+          onClick={newTask}
           disabled={busy}
-          title={brain.reason ?? "Needs work — spin up a follow-up task linked to this engram"}
-          className={
-            taskOpen
-              ? primary
-              : action
-          }
+          title={brain.reason ?? "Needs work — opens the New task window, linked to this entry; the flag stays until you confirm or retire it"}
+          className={action}
         >
           + New task
         </button>
@@ -150,42 +137,6 @@ export function ReviewActions({ engram }: { engram: Engram }) {
           >
             {confirm.isPending ? "Confirming…" : "Confirm"}
           </button>
-        </div>
-      )}
-
-      {taskOpen && (
-        <div className="mt-3 flex flex-col gap-2">
-          <textarea
-            value={taskText}
-            onChange={(e) => setTaskText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submitTask();
-            }}
-            placeholder="What needs to be done? (⌘/Ctrl+Enter to create)"
-            rows={3}
-            className={cn(FIELD, "resize-y py-1.5")}
-          />
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={submitTask}
-              disabled={!taskText.trim() || createTask.isPending}
-              className={primary}
-            >
-              {createTask.isPending ? "Creating…" : "Create task"}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTaskOpen(false);
-                setTaskText("");
-              }}
-              className={action}
-            >
-              Cancel
-            </button>
-          </div>
-          <p className="text-caption text-muted-foreground">The flag stays; confirm or retire once the task is done.</p>
         </div>
       )}
 

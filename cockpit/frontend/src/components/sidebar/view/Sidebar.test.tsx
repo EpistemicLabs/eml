@@ -45,7 +45,7 @@ vi.mock('@/stores/useTurnStateStore', async (importOriginal) => ({
 }));
 vi.mock('@/lib/task-board', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  useTaskBoard: () => ({ data: { counts: { inbox: 4 } } }),
+  useTaskBoard: () => ({ data: { counts: { inbox: 4 }, spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }], projects: [], tasks: [] } }),
 }));
 vi.mock('@/hooks/useUnreadAnswers', () => ({ useUnreadAnswers: () => [] }));
 vi.mock('@/hooks/useAboutInfo', () => ({ useAboutInfo: () => ({ info: { version: '0.25.1', runMode: 'dev' }, failed: false }) }));
@@ -191,14 +191,15 @@ describe('the sidebar', () => {
     expect(document.documentElement.dataset.sidebar).toBeUndefined();
   });
 
-  it('opens New task in its own window with today\'s New session form', () => {
+  it('opens the New task window, empty, on With me; Cancel closes it', () => {
     mount();
     fireEvent.click(within(panel()).getByRole('button', { name: /^New task/ }));
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText('New session')).toBeTruthy();
-    expect(within(dialog).getByRole('textbox', { name: 'What should it do?' })).toBeTruthy();
+    expect(within(dialog).getByRole('heading', { name: 'New task' })).toBeTruthy();
+    expect((within(dialog).getByRole('textbox', { name: 'What should happen?' }) as HTMLTextAreaElement).value).toBe('');
+    expect(within(dialog).getByRole('radio', { name: 'With me' }).getAttribute('aria-checked')).toBe('true');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByRole('textbox', { name: 'What should it do?' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'What should happen?' })).toBeNull();
   });
 });
 

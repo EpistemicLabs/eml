@@ -2,12 +2,14 @@ import type { MessageOrigin } from './domain/message-origin.js'
 import type * as http from 'node:http'
 import { randomUUID } from 'node:crypto'
 import type { TaskBoard } from './application/task-board.js'
-import { NO_PROJECT, SCHEDULE_ON, TASK_GOAL_MAX, TASK_NAME_MAX, TELL_HOWS, type CommandInput, type CommandRefusal, type Submitted, type TaskCommands } from './application/task-commands.js'
+import { CREATE_MODES, NO_PROJECT, SCHEDULE_ON, TASK_GOAL_MAX, TASK_NAME_MAX, TASK_PRIORITIES, TELL_HOWS, type CommandInput, type CommandRefusal, type CreateMode, type CreateRequest, type Submitted, type TaskCommands, type TaskPriority } from './application/task-commands.js'
 import type { SplitBrief } from './application/split-brief.js'
 import type { SplitAnswer, SplitSession } from './application/split-session.js'
 import type { SortSession } from './application/sort-session.js'
 import { SORT_PICKS, type SortPick, type SortRow } from './domain/sort.js'
-import { HAND_OVER_MODES, readScheduleSpec, type HandOverMode } from './domain/hand-over.js'
+import { HAND_OVER_MODES, readScheduleSpec, type HandOverMode, type HandOverRefusal, type HandOverRequest } from './domain/hand-over.js'
+import { PROVIDER_IDS, type ProviderId } from './domain/agent-provider.js'
+import { SAFE_MODEL } from './chat-bridge.js'
 import { GRANT_TOOLS, JOB_LIMITS, type GrantTool } from './domain/job.js'
 import { CHANNELS } from './domain/job-contract.js'
 import { SCHEDULE_LIMITS } from './domain/task-schedule.js'
@@ -18,6 +20,14 @@ import { SPLIT_RELATIONS, SPLIT_WHENS, type SplitRelation, type SplitWhen } from
  * The task board over HTTP, versioned (decision cockpit-host-routes-versioned-from-now). Page only:
  * the same-origin guard holds the writes.
  *   GET  /api/v1/tasks/board                        the board (application/task-board.ts)
+ *   POST /api/v1/tasks                              { opId, spaceId, text, projectId, mode (with_me · alone · only), name?, goal?,
+ *                                                     handOver? { mode, delegate?, checkpoint?, schedule?, desk? }, priority?, dueDate?,
+ *                                                     partOf? { taskId, relation (sub · spun) }, derivedFrom?, dependsOn?, provider?,
+ *                                                     model?, deskId?, sameSession? }: the New task window makes a task.
+ *                                                     only: a planned task. alone: handed over now or at a time (refused
+ *                                                     not_ready without a goal). with_me: worked on together, in a session of
+ *                                                     the owner's own in deskId, started at once (sessionId). Answers 202 with
+ *                                                     taskId; Undo within the window drops the task, its hand-over and session
  *   GET  /api/v1/tasks/closed?spaceId&project&limit  a project's newest closed tasks, done and dropped: { tasks, more }
  *   POST /api/v1/tasks/<id>/hand-over               { opId, spaceId, mode, delegate, checkpoint, schedule?, desk?, fresh? }: fresh true:
  *                                                     Delegate now starts a new session instead of continuing the task's
@@ -78,10 +88,12 @@ import { SPLIT_RELATIONS, SPLIT_WHENS, type SplitRelation, type SplitWhen } from
  *   POST /api/v1/tasks/<id>/reopen                  { opId, spaceId, reason?, message? }: the owner reopens a closed task (active;
  *                                                     starts nothing, or with a message: its newest session gets it)
  *   POST /api/v1/tasks/<id>/follow-up               { opId, spaceId, message }: a new task spun off from this one, the message its brief
- *   POST /api/v1/sessions/<id>/split                { opId, title, brief, relation, when, projectId, existingTaskId? }: split a topic off a session (onto an open task, with existingTaskId)
+ *   POST /api/v1/sessions/<id>/split                { opId, title, brief, relation, when, projectId, existingTaskId?, handOver?, goal?, priority?, dueDate? }: split a topic off a session (onto an open task, with existingTaskId).
+ *                                                     goal, priority and dueDate go onto the new task (not onto an existing one)
+ *                                                     A split always makes a task; handOver (mode now · schedule, as hand-over takes it) hands it to an agent alone, and no session starts here
  *   POST /api/v1/sessions/<id>/split-brief          { upTo?, contextOnly? }: a draft (title, relation, projectId, brief) from the turns up to a message; contextOnly: only the dialog's context, no model call
  *   POST /api/v1/sessions/<id>/sort                 { opId, rows: [{ topic, pick, taskId?, brief? }] }: sort a drifted session
- *   POST /api/v1/tasks/<id>/start                   { spaceId, projectId?, prompt?, title?, deskId? }: a session of the user's own on the task (chat when that is their view)
+ *   POST /api/v1/tasks/<id>/start                   { spaceId, projectId?, prompt?, title?, deskId?, provider?, model? }: a session of the user's own on the task (chat when that is their view)
  *   POST /api/v1/commands/<opId>/undo               refused (unknown_wait) when the parked wait was answered or replaced meanwhile
  * A command answers 202 { opId, state, undoUntil, carriedQuestion?, brief?, effects?, sessionId? }; Work on it now
  * and Take over happen at once: the page opens a new session in its desk with the brief, or for a Take over the
@@ -99,7 +111,7 @@ export interface TasksApiDeps {
   /** The user's per-machine settings of a scheduled task (application/task-record.ts). Without it the record routes answer 404. */
   records?: TaskRecords
   /** Start a session of the user's own on a task: the host binds the task, the page opens the pane (in chat when that is the user's view). */
-  startOnTask(input: { spaceId: string; taskId: string; projectId?: string; prompt?: string; promptBy?: MessageOrigin; title?: string; deskId?: string }): Promise<
+  startOnTask(input: { spaceId: string; taskId: string; projectId?: string; prompt?: string; promptBy?: MessageOrigin; title?: string; deskId?: string; provider?: ProviderId; model?: string }): Promise<
     { ok: true; sessionId: string } | { ok: false; refusal: 'unknown_space' | 'unknown_task' | 'task_closed' | 'no_project'; message?: string }
   >
   /** The time a hand-over's schedule is checked against; the clock without it. */
@@ -146,7 +158,8 @@ const MESSAGES: Record<CommandRefusal, string> = {
 
 type SplitRefusalCode = Extract<SplitAnswer, { ok: false }>['refusal']
 
-const SPLIT_MESSAGES: Record<SplitRefusalCode, string> = {
+/** A split's own refusals; one of its hand-over's (HandOverRefusal) is answered as the hand-over route answers it. */
+const SPLIT_MESSAGES: Record<Exclude<SplitRefusalCode, HandOverRefusal>, string> = {
   invalid: 'The split needs an opId, a title, a brief, how it relates (spun · sub · unrelated) and when (now · park).',
   sub_needs_task: 'A sub-task needs a task to hang under, and this session has none.',
   no_project: 'The new task needs a project of the brain, and this session has none: pick a project for it.',
@@ -168,7 +181,8 @@ const SPLIT_STATUS: Partial<Record<SplitRefusalCode, number>> = {
 
 /** `retry`: whether trying again later can help; a refusal that knows it says so, else its code decides. */
 function refuseSplit(json: Json, res: http.ServerResponse, refusal: SplitRefusalCode, message?: string, retry?: boolean): void {
-  json(res, SPLIT_STATUS[refusal] ?? 400, { error: { code: refusal, message: message ?? SPLIT_MESSAGES[refusal], retry: retry ?? (refusal === 'no_brain' || refusal === 'in_flight' || refusal === 'task_starting') } })
+  if (!(refusal in SPLIT_MESSAGES)) return refuse(json, res, refusal as HandOverRefusal, message)
+  json(res, SPLIT_STATUS[refusal] ?? 400, { error: { code: refusal, message: message ?? SPLIT_MESSAGES[refusal as keyof typeof SPLIT_MESSAGES], retry: retry ?? (refusal === 'no_brain' || refusal === 'in_flight' || refusal === 'task_starting') } })
 }
 
 /** A split or sort that failed part-way: what is done is recorded under its opId, so the same opId again resumes it. */
@@ -201,6 +215,84 @@ function refuse(json: Json, res: http.ServerResponse, refusal: CommandRefusal, m
 
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
 
+/**
+ * A hand-over as the page sends it (the hand-over route's body, the handOver of a create or a split), checked; `error`
+ * says what is wrong. `delegateOptional`: a create fills in the space's agent.
+ */
+function readHandOver(body: Record<string, unknown>, now: number, delegateOptional = false): HandOverRequest | { error: string } {
+  const mode = str(body.mode) as HandOverMode | undefined
+  const delegate = str(body.delegate)
+  if (!mode || !HAND_OVER_MODES.includes(mode) || (!delegate && !delegateOptional)) return { error: 'mode (now · schedule · together) and delegate are required' }
+  // One time (at) becomes the task's wake-up, a repeat rule (cron) one of its repeating times (domain/hand-over.ts).
+  const spec = readScheduleSpec(body.schedule, now, JOB_LIMITS)
+  if (spec && 'error' in spec) return { error: `schedule: ${spec.error}` }
+  if ((str(body.goal)?.length ?? 0) > TASK_GOAL_MAX) return { error: `goal has at most ${TASK_GOAL_MAX} characters` }
+  if ((str(body.name)?.length ?? 0) > TASK_NAME_MAX) return { error: `name has at most ${TASK_NAME_MAX} characters` }
+  return {
+    mode, delegate: delegate ?? '', checkpoint: str(body.checkpoint), schedule: spec, desk: str(body.desk),
+    ...(body.fresh === true ? { fresh: true } : {}),
+    ...(body.provider === null || typeof body.provider === 'string' ? { provider: body.provider === '' ? null : body.provider as string | null } : {}),
+    ...(str(body.goal) ? { goal: str(body.goal) } : {}),
+    ...(str(body.name) ? { name: str(body.name) } : {}),
+  }
+}
+
+/** An agent CLI and model the page picked: undefined when none is given, `error` when one is not usable. */
+function readAgentChoice(body: Record<string, unknown>): { provider?: ProviderId; model?: string } | { error: string } {
+  const provider = str(body.provider), model = str(body.model)
+  if (provider && !(PROVIDER_IDS as readonly string[]).includes(provider)) return { error: `provider is one of ${PROVIDER_IDS.join(', ')}` }
+  if (model && !SAFE_MODEL.test(model)) return { error: 'model is not a model id' }
+  return { ...(provider ? { provider: provider as ProviderId } : {}), ...(model ? { model } : {}) }
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+
+/** The New task window's body (POST /api/v1/tasks), checked; `error` says what is wrong. */
+function readCreate(body: Record<string, unknown>, now: number): CreateRequest | { error: string } {
+  const text = typeof body.text === 'string' ? body.text.trim() : ''
+  const projectId = str(body.projectId)
+  const mode = str(body.mode) as CreateMode | undefined
+  if (!text || !projectId || !mode || !CREATE_MODES.includes(mode)) return { error: `text, projectId and mode (${CREATE_MODES.join(' · ')}) are required` }
+  let handOver: HandOverRequest | undefined
+  if (body.handOver !== undefined && body.handOver !== null) {
+    if (typeof body.handOver !== 'object') return { error: 'handOver is an object' }
+    const read = readHandOver(body.handOver as Record<string, unknown>, now, true)
+    if ('error' in read) return { error: `handOver: ${read.error}` }
+    // An empty delegate: the space's agent (application/task-commands.ts).
+    handOver = read
+  }
+  const priority = str(body.priority) as TaskPriority | undefined
+  if (priority && !TASK_PRIORITIES.includes(priority)) return { error: `priority is one of ${TASK_PRIORITIES.join(', ')}` }
+  const dueDate = str(body.dueDate)
+  if (dueDate && (!ISO_DATE.test(dueDate) || !Number.isFinite(Date.parse(dueDate)))) return { error: 'dueDate is an ISO date (YYYY-MM-DD)' }
+  let partOf: CreateRequest['partOf']
+  if (body.partOf !== undefined && body.partOf !== null) {
+    const p = body.partOf as Record<string, unknown>
+    const taskId = str(p?.taskId), relation = str(p?.relation)
+    if (!taskId || (relation !== 'sub' && relation !== 'spun')) return { error: 'partOf is { taskId, relation (sub · spun) }' }
+    partOf = { taskId, relation }
+  }
+  const dependsOn = body.dependsOn
+  if (dependsOn !== undefined && !(Array.isArray(dependsOn) && dependsOn.every((id) => typeof id === 'string' && id.trim()))) return { error: 'dependsOn is a list of task ids' }
+  const agent = readAgentChoice(body)
+  if ('error' in agent) return agent
+  if (body.sameSession !== undefined && typeof body.sameSession !== 'boolean') return { error: 'sameSession is true or false' }
+  return {
+    text, projectId, mode,
+    ...(str(body.name) ? { name: str(body.name) } : {}),
+    ...(str(body.goal) ? { goal: str(body.goal) } : {}),
+    ...(handOver ? { handOver } : {}),
+    ...(priority ? { priority } : {}),
+    ...(dueDate ? { dueDate } : {}),
+    ...(partOf ? { partOf } : {}),
+    ...(str(body.derivedFrom) ? { derivedFrom: str(body.derivedFrom) } : {}),
+    ...(Array.isArray(dependsOn) && dependsOn.length > 0 ? { dependsOn: (dependsOn as string[]).map((id) => id.trim()) } : {}),
+    ...agent,
+    ...(str(body.deskId) ? { deskId: str(body.deskId) } : {}),
+    ...(typeof body.sameSession === 'boolean' ? { sameSession: body.sameSession } : {}),
+  }
+}
+
 function answer(json: Json, res: http.ServerResponse, result: Submitted): void {
   if (!result.ok) return refuse(json, res, result.refusal, result.message)
   const c = result.command
@@ -210,6 +302,8 @@ function answer(json: Json, res: http.ServerResponse, result: Submitted): void {
     ...(c.brief ? { brief: c.brief } : {}),
     ...(c.effects ? { effects: c.effects } : {}),
     ...(c.tookOver ? { sessionId: c.tookOver } : {}),
+    // Create: the task it made, and the session of the owner's own it started (with_me).
+    ...(c.created ? { taskId: c.created.taskId, ...(c.created.sessionId ? { sessionId: c.created.sessionId } : {}) } : {}),
     // Done: where the agent's wake went (delivered, started, failed), absent when nobody was woken.
     ...((c.kind === 'done' || c.kind === 'tell') && c.continued ? { continued: c.continued } : {}),
   })
@@ -220,6 +314,15 @@ export async function handleTasksApi(
 ): Promise<boolean> {
   if (pathname === '/api/v1/tasks/board' && method === 'GET') {
     json(res, 200, await deps.board.get(BOARD_MAX_AGE_MS))
+    return true
+  }
+
+  if (pathname === '/api/v1/tasks' && method === 'POST') {
+    const body = await readJson(req)
+    const create = readCreate(body, deps.now?.() ?? Date.now())
+    if ('error' in create) { refuse(json, res, 'invalid', create.error); return true }
+    answer(json, res, await deps.commands.submit({ opId: str(body.opId) ?? randomUUID(), spaceId: str(body.spaceId) ?? '', kind: 'create', create }))
+    void deps.board.refresh().catch(() => {})
     return true
   }
 
@@ -317,9 +420,20 @@ export async function handleTasksApi(
       refuseSplit(json, res, 'invalid')
       return true
     }
+    // What the New task window sets on the new task, checked as a create checks it.
+    const goal = str(body.goal), priority = str(body.priority) as TaskPriority | undefined, dueDate = str(body.dueDate)
+    if ((goal?.length ?? 0) > TASK_GOAL_MAX) { refuseSplit(json, res, 'invalid', `goal has at most ${TASK_GOAL_MAX} characters`); return true }
+    if (priority && !TASK_PRIORITIES.includes(priority)) { refuseSplit(json, res, 'invalid', `priority is one of ${TASK_PRIORITIES.join(', ')}`); return true }
+    if (dueDate && (!ISO_DATE.test(dueDate) || !Number.isFinite(Date.parse(dueDate)))) { refuseSplit(json, res, 'invalid', 'dueDate is an ISO date (YYYY-MM-DD)'); return true }
+    let handOver: HandOverRequest | undefined
+    if (body.handOver !== undefined && body.handOver !== null) {
+      const read = typeof body.handOver === 'object' ? readHandOver(body.handOver as Record<string, unknown>, deps.now?.() ?? Date.now()) : { error: 'handOver is an object' }
+      if ('error' in read) { refuseSplit(json, res, 'invalid', `handOver: ${read.error}`); return true }
+      handOver = read
+    }
     let result: SplitAnswer
     try {
-      result = await deps.split.submit({ opId, sessionId: decodeURIComponent(split[1]), title, brief, relation, when, projectId, ...(str(body.existingTaskId) ? { existingTaskId: str(body.existingTaskId) } : {}) })
+      result = await deps.split.submit({ opId, sessionId: decodeURIComponent(split[1]), title, brief, relation, when, projectId, ...(str(body.existingTaskId) ? { existingTaskId: str(body.existingTaskId) } : {}), ...(handOver ? { handOver } : {}), ...(goal ? { goal } : {}), ...(priority ? { priority } : {}), ...(dueDate ? { dueDate } : {}) })
     } catch (err) {
       failedPartWay(json, res, 'split', err)
       return true
@@ -344,7 +458,11 @@ export async function handleTasksApi(
     const body = await readJson(req)
     const spaceId = str(body.spaceId)
     if (!spaceId) { json(res, 400, { error: { code: 'invalid', message: 'spaceId is required', retry: false } }); return true }
+    // The agent picker's choice; without one the user's default.
+    const agent = readAgentChoice(body)
+    if ('error' in agent) { json(res, 400, { error: { code: 'invalid', message: agent.error, retry: false } }); return true }
     const result = await deps.startOnTask({
+      ...agent,
       spaceId, taskId: decodeURIComponent(startOn[1]),
       ...(str(body.projectId) ? { projectId: str(body.projectId) } : {}),
       ...(str(body.prompt) ? { prompt: str(body.prompt) } : {}),
@@ -421,15 +539,9 @@ export async function handleTasksApi(
       const taskId = decodeURIComponent(task![1])
       const verb = task![2]
       if (verb === 'hand-over') {
-        const mode = str(body.mode) as HandOverMode | undefined
-        const delegate = str(body.delegate)
-        if (!mode || !HAND_OVER_MODES.includes(mode) || !delegate) { refuse(json, res, 'invalid', 'mode (now · schedule · together) and delegate are required'); return true }
-        // One time (at) becomes the task's wake-up, a repeat rule (cron) one of its repeating times (domain/hand-over.ts).
-        const spec = readScheduleSpec(body.schedule, deps.now?.() ?? Date.now(), JOB_LIMITS)
-        if (spec && 'error' in spec) { refuse(json, res, 'invalid', `schedule: ${spec.error}`); return true }
-        if ((str(body.goal)?.length ?? 0) > TASK_GOAL_MAX) { refuse(json, res, 'invalid', `goal has at most ${TASK_GOAL_MAX} characters`); return true }
-        if ((str(body.name)?.length ?? 0) > TASK_NAME_MAX) { refuse(json, res, 'invalid', `name has at most ${TASK_NAME_MAX} characters`); return true }
-        input = { ...base, kind: 'hand_over', taskId, handOver: { mode, delegate, checkpoint: str(body.checkpoint), schedule: spec, desk: str(body.desk), ...(body.fresh === true ? { fresh: true } : {}), ...(body.provider === null || typeof body.provider === 'string' ? { provider: body.provider === '' ? null : body.provider as string | null } : {}), ...(str(body.goal) ? { goal: str(body.goal) } : {}), ...(str(body.name) ? { name: str(body.name) } : {}) } }
+        const handOver = readHandOver(body, deps.now?.() ?? Date.now())
+        if ('error' in handOver) { refuse(json, res, 'invalid', handOver.error); return true }
+        input = { ...base, kind: 'hand_over', taskId, handOver }
       } else if (verb === 'review' || verb === 'approve' || verb === 'close' || verb === 'end-schedule') {
         // keep: the bound decisions and notes that stay valid, a list of ids. Anything else is not a choice the owner made.
         // asked: everything they were shown, so one bound meanwhile is told apart.

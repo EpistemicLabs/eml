@@ -9,7 +9,8 @@ import { DeskList, InviteRow, NavFooter, NavHeader, NavRail, NewTaskRow, PageNav
 import { useDeskNav } from '../nav/useDeskNav';
 import type { SidebarDrawer, SidebarProps } from '../types';
 import { useSidebarState } from '../useSidebarState';
-import { NEW_TASK_EVENT, NewTaskDialog } from './subcomponents/NewTaskDialog';
+import { NewTaskWindow } from '@/components/new-task/NewTaskWindow';
+import { openNewTask } from '@/lib/new-task';
 
 const CLOSE_GRACE_MS = 200;
 
@@ -23,18 +24,9 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
   const keyboardOpen = useSoftKeyboardOpen();
   const desks = useDeskNav({ shortcuts: true });
 
-  // New task: its own window holding today's New session form (decision slice-1-build-choices).
-  const [newTask, setNewTask] = useState(false);
-  // The prompt it starts with: the entry from "Ask an agent to check this", else empty.
-  const [newTaskPrompt, setNewTaskPrompt] = useState('');
-  const openNewTask = () => { drawer?.onClose(); setNewTask(true); };
-  // Every way in but the Brain's starts empty: the prompt is cleared whenever the window closes.
-  const closeNewTask = () => { setNewTask(false); setNewTaskPrompt(''); };
-  useEffect(() => {
-    const onOpen = (e: Event) => { setNewTaskPrompt((e as CustomEvent<{ prompt?: string }>).detail?.prompt ?? ''); setNewTask(true); };
-    window.addEventListener(NEW_TASK_EVENT, onOpen);
-    return () => window.removeEventListener(NEW_TASK_EVENT, onOpen);
-  }, []);
+  // New task: one window that makes and starts a task, from here and every other entry (lib/new-task.ts).
+  // Opening it closes the phone's drawer.
+  const newTask = () => openNewTask();
   // Invite a friend: a dialog over the page, from the row, the rail or the like prompt's 👍.
   const [invite, setInvite] = useState(false);
   const openInvite = () => setInvite(true);
@@ -45,7 +37,7 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
     const onKey = (e: KeyboardEvent) => {
       if (!modHeld(e) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'n') return;
       e.preventDefault();
-      setNewTask(true);
+      openNewTask();
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
@@ -83,7 +75,7 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
         onClose={drawer?.onClose}
         onOpenAbout={() => onShowSettings('about')}
       />
-      <NewTaskRow onNewTask={openNewTask} newTaskKey={newTaskKey} />
+      <NewTaskRow onNewTask={newTask} newTaskKey={newTaskKey} />
       <SearchTasks onNavigate={onNavigate} />
       <PageNav onNavigate={onNavigate} />
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -128,7 +120,7 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
         >
           {panel}
         </div>
-        <NewTaskDialog open={newTask} initialPrompt={newTaskPrompt} onClose={closeNewTask} />
+        <NewTaskWindow onOpened={drawer?.onClose} />
         <InviteDialog open={invite} onClose={() => setInvite(false)} />
       </>
     );
@@ -148,14 +140,14 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
           )}
         >
           <div className={cn('absolute top-0 left-0 h-full w-(--size-v2-rail) transition-opacity duration-(--duration-fast)', isOpen ? 'pointer-events-none opacity-0' : 'opacity-100')} aria-hidden={isOpen} inert={isOpen}>
-            <NavRail desks={desks} onOpen={openPanel} onNewTask={() => setNewTask(true)} onShowSettings={onShowSettings} onOpenInvite={openInvite} />
+            <NavRail desks={desks} onOpen={openPanel} onNewTask={newTask} onShowSettings={onShowSettings} onOpenInvite={openInvite} />
           </div>
           <div className={cn('absolute top-0 left-0 flex h-full w-(--size-v2-sidebar) flex-col select-none transition-[opacity,visibility] duration-(--duration-fast)', isOpen ? 'opacity-100' : 'pointer-events-none invisible opacity-0')} aria-hidden={!isOpen} inert={!isOpen}>
             {panel}
           </div>
         </div>
       </div>
-      <NewTaskDialog open={newTask} initialPrompt={newTaskPrompt} onClose={closeNewTask} />
+      <NewTaskWindow />
       <InviteDialog open={invite} onClose={() => setInvite(false)} />
     </>
   );

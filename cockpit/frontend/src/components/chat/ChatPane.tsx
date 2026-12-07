@@ -31,7 +31,7 @@ import { StepsReadLine, SystemLines, TreeReadLine } from './SystemLines';
 import { LimitsBadge } from './LimitsBadge';
 import { RestartButton } from './RestartButton';
 import { ToolServersPanel } from './ToolServersPanel';
-import { SplitDialog } from './SplitDialog';
+import { openNewTask, type SplitDone } from '@/lib/new-task';
 import { CreatedMarker, MessageActions, OfferCard, SortCard, SplitMarker, type SplitMark } from './SplitParts';
 import { SortDialog } from './SortDialog';
 import { ChatSearch } from './ChatSearch';
@@ -561,7 +561,7 @@ const Messages = memo(function Messages({
   onAnswer: (id: string, reply: PermissionReply) => void;
   /** Null: the runtime cannot stop a subagent on its own. */
   onStopAgent: ((taskId: string) => void) | null;
-  /** Split the topic off from this message on (SplitDialog). */
+  /** Split the topic off from this message on (the New task window, split prefill). */
   onSplit: (itemId: string) => void;
   /** Go back to before one of the user's messages (the rewind menu on it); null: the runtime does not rewind. */
   onRewind: ((itemId: string) => void) | null;
@@ -820,9 +820,7 @@ export function ChatPane({
     ?? switching
     ?? (connection === 'closed' ? 'Reconnecting…' : connection === 'connecting' ? 'Connecting…' : statusLine(chat));
 
-  const [splitFrom, setSplitFrom] = useState<{ upTo?: string; offer?: { id: string; draft: SplitOffer } } | null>(null);
   const [offers, setOffers] = useState<Record<string, 'split' | 'kept'>>({});
-  const openOffer = useCallback((id: string, offer: SplitOffer) => setSplitFrom({ offer: { id, draft: offer } }), []);
   const [sortOpen, setSortOpen] = useState<{ id: string; rows: SortProposal[] } | null>(null);
   const [sorts, setSorts] = useState<Record<string, string>>({});
   const openSort = useCallback((id: string, rows: SortProposal[]) => setSortOpen({ id, rows }), []);
@@ -855,7 +853,6 @@ export function ChatPane({
   }, [board, dropped]);
   const [marks, setMarks] = useState<SplitMark[]>([]);
   const [announced, setAnnounced] = useState('');
-  const openSplit = useCallback((itemId: string) => setSplitFrom({ upTo: itemId }), []);
   // The pane of a session a split started or went to: the one that shows it, else a new one.
   const openSplitSession = useCallback((id: string) => {
     const pane = paneHoldingSession(id);
@@ -878,6 +875,27 @@ export function ChatPane({
       }}
     />
   ), [openSplitSession]);
+
+  // Split: the New task window opens with the draft (lib/new-task.ts); once it went through, the chat marks it here.
+  const startSplit = useCallback((from: { upTo?: string; offer?: { id: string; draft: SplitOffer } }) => {
+    const offered = from.offer ? { title: from.offer.draft.title, relation: from.offer.draft.relation, projectId: from.offer.draft.project, brief: from.offer.draft.brief, existingTaskId: from.offer.draft.task } : undefined;
+    openNewTask({ split: { sessionId, projectId, upTo: from.upTo, ...(offered ? { offered } : {}), onDone: (result: SplitDone) => {
+      const offerId = from.offer?.id;
+      if (offerId) setOffers((prev) => ({ ...prev, [offerId]: 'split' }));
+      setMarks((prev) => [...prev, {
+        opId: result.opId, title: result.title, afterItemId: from.upTo ?? latestItemId(itemsRef.current),
+        ...(result.sessionId ? { sessionId: result.sessionId } : {}), ...(result.routed ? { routed: true } : {}), parked: result.parked, undoUntil: result.undoUntil,
+      }]);
+      // A task has one session at a time: onto a task that had its session, the brief went there and it opens.
+      const toOpen = sessionToOpen(result);
+      if (toOpen) openSplitSession(toOpen);
+      setAnnounced(`Split off ${result.title}${result.parked ? ', parked in Plan' : result.routed ? ', sent to the session the task already had' : ', opened in a new pane'}.`);
+      // The new task and session show in the tasks card now, not at the next poll.
+      window.dispatchEvent(new Event('cockpit:tasks'));
+    } } });
+  }, [sessionId, projectId, openSplitSession]);
+  const openSplit = useCallback((itemId: string) => startSplit({ upTo: itemId }), [startSplit]);
+  const openOffer = useCallback((id: string, offer: SplitOffer) => startSplit({ offer: { id, draft: offer } }), [startSplit]);
 
   // Keep it here: the agent hears it as the user's reply, so it carries on and does not offer the topic again.
   const keepOffer = useCallback((id: string, offer: SplitOffer) => {
@@ -905,7 +923,7 @@ export function ChatPane({
   const onSend = useCallback((text: string, images: string[], files: SentFile[]) => {
     const alone = images.length === 0 && files.length === 0;
     if (text.trim() === '/mcp' && alone) { setServersOpen(true); return true; }
-    if (isPaneCommand(text, 'split') && alone) { setSplitFrom({}); return true; }
+    if (isPaneCommand(text, 'split') && alone) { startSplit({}); return true; }
     if (isPaneCommand(text, 'rewind') && alone && rewinds) { openRewind(null); return true; }
     if (text.trim() === '/restart' && alone) { restart(); return true; }
     const sent = send(text, images, files);
@@ -913,7 +931,7 @@ export function ChatPane({
     replySent.current = sent && parseReply(text) !== null;
     if (replySent.current) setAnnounced(running ? 'Reply queued.' : 'Reply sent.');
     return sent;
-  }, [send, restart, running, rewinds, openRewind]);
+  }, [send, restart, running, rewinds, openRewind, startSplit]);
 
   // Pinned on arrival, not on send: the message comes back from the host, and an input
   // shrinking in between scrolls the view up, which the library takes for the reader's doing.
@@ -1114,7 +1132,7 @@ export function ChatPane({
       <ExplainSelection
         root={rootRef}
         onSend={(text) => onSend(text, [], [])}
-        hidden={!!splitFrom || !!sortOpen || searching || serversOpen || !!rewindMenu}
+        hidden={!!sortOpen || searching || serversOpen || !!rewindMenu}
         onComment={canCollect ? commentOnSelection : undefined}
         onCollect={canCollect ? explainSelection : undefined}
       />
@@ -1133,30 +1151,6 @@ export function ChatPane({
             onReveal={reveal}
             onUnpin={() => unpinRef.current?.()}
             onClose={closeSearch}
-          />
-        )}
-        {splitFrom && (
-          <SplitDialog
-            sessionId={sessionId}
-            projectId={projectId}
-            upTo={splitFrom.upTo}
-            {...(splitFrom.offer ? { offered: { title: splitFrom.offer.draft.title, relation: splitFrom.offer.draft.relation, projectId: splitFrom.offer.draft.project, brief: splitFrom.offer.draft.brief, existingTaskId: splitFrom.offer.draft.task } } : {})}
-            onClose={() => setSplitFrom(null)}
-            onDone={(result) => {
-              const offerId = splitFrom.offer?.id;
-              if (offerId) setOffers((prev) => ({ ...prev, [offerId]: 'split' }));
-              setMarks((prev) => [...prev, {
-                opId: result.opId, title: result.title, afterItemId: splitFrom.upTo ?? latestItemId(chat.items),
-                ...(result.sessionId ? { sessionId: result.sessionId } : {}), ...(result.routed ? { routed: true } : {}), parked: result.when === 'park', undoUntil: result.undoUntil,
-              }]);
-              setSplitFrom(null);
-              // A task has one session at a time: onto a task that had its session, the brief went there and it opens.
-              const toOpen = sessionToOpen(result);
-              if (toOpen) openSplitSession(toOpen);
-              setAnnounced(`Split off ${result.title}${result.when === 'park' ? ', parked in Plan' : result.routed ? ', sent to the session the task already had' : ', opened in a new pane'}.`);
-              // The new task and session show in the tasks card now, not at the next poll.
-              window.dispatchEvent(new Event('cockpit:tasks'));
-            }}
           />
         )}
         <span role="status" className="sr-only">{announced}</span>

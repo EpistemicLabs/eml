@@ -419,7 +419,7 @@ export function useClosedTasks(projects: Array<{ spaceId: string; project: strin
 
 export type CommandAnswer =
   /** sessionId: the task's own session a Take over opens. */
-  | { ok: true; opId: string; state: string; undoUntil: string; carriedQuestion?: string; brief?: string; sessionId?: string }
+  | { ok: true; opId: string; state: string; undoUntil: string; carriedQuestion?: string; brief?: string; sessionId?: string; taskId?: string }
   | { ok: false; code: string; message: string; retry: boolean };
 
 export const newOpId = (): string => crypto.randomUUID();
@@ -507,6 +507,12 @@ export const TASK_PROVIDERS: ReadonlyArray<[string, string]> = [['claude', 'Clau
 
 export const handOver = (task: Pick<BoardTask, 'id' | 'spaceId'>, input: HandOverInput, opId = newOpId()) =>
   post(`/api/v1/tasks/${encodeURIComponent(task.id)}/hand-over`, { opId, spaceId: task.spaceId, ...input });
+/**
+ * Make a task in the New task window (POST /api/v1/tasks, host tasks-api.ts readCreate): only, alone or with_me.
+ * Answers with the new task's id, and for with_me the session the host started (it opens in the desk named).
+ * The same opId again resumes a create that failed part-way.
+ */
+export const createTask = (body: Record<string, unknown>) => post('/api/v1/tasks', body);
 /**
  * Take over a task the agent works on alone: its delegation goes and its own session is the owner's from the end of
  * the turn it is in. It opens where it is shown (the panel's chat, its pane), so no desk is named.

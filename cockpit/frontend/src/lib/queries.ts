@@ -194,32 +194,6 @@ export function useAddTaskEntry() {
   });
 }
 
-// New task → follow-up task in the engram's scope, linked back derived_from.
-// (packages/web/lib/queries.ts useCreateReviewTask, verbatim.)
-export function useCreateReviewTask() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: async (vars: { engram: Engram; content: string }) => {
-      // v0.19: a task needs a title; origin marks the cockpit's triage.
-      const task = await brainPost<Engram>("/engram/task", {
-        content: vars.content,
-        scope: vars.engram.scope,
-        title: followUpTitle(vars.content),
-        origin: "cockpit-review-triage",
-      });
-      await brainPost("/relate", {
-        source_id: task.id,
-        target_id: vars.engram.id,
-        relation: "derived_from",
-        detection_method: "manual",
-        explanation: "Follow-up task from cockpit review triage",
-      });
-      return task;
-    },
-    onSuccess: () => invalidateReviewSurfaces(qc),
-  });
-}
-
 /** A kebab-case title from the first words of the content, with a short suffix so it stays unique. */
 export function followUpTitle(content: string): string {
   const slug = content
