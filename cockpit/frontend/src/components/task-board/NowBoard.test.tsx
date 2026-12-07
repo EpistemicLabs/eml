@@ -75,7 +75,7 @@ describe('a task card', () => {
     show(board(task()));
     const column = screen.getByRole('region', { name: 'Scheduled' });
     expect(within(column).getByText('1')).toBeTruthy();
-    expect(within(column).getByTitle(/picks it up at a set time/)).toBeTruthy();
+    expect(within(column).getByTitle(/starts at a time someone set/)).toBeTruthy();
   });
 
   it('keeps every card its height in a long column: cards do not shrink', () => {
