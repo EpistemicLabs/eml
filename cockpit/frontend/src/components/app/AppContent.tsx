@@ -91,6 +91,7 @@ function AppContentInner() {
   const keyboardOpen = useSoftKeyboardOpen();
   const {
     projects,
+    projectsSpaceId,
     projectsBySpace,
     isLoadingProjects,
     showSettings,
@@ -369,7 +370,7 @@ function AppContentInner() {
           <RuntimeMigrationBanner />
           <TeamBanner />
           <BrainHygieneBanner />
-          <LinkFoldersBanner projects={projects} onChanged={handleSidebarRefresh} onRemoved={handleProjectDelete} />
+          <LinkFoldersBanner space={projectsSpaceId} projects={projects} onChanged={handleSidebarRefresh} onRemoved={handleProjectDelete} />
         </div>
         {compact && <CompactNavBar onOpenMenu={openDrawer} />}
         {/* The Inbox and a session's chat have their own header row: it sits under the status bar itself (PhoneScreen). */}

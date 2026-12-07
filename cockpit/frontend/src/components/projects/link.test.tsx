@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 
@@ -14,14 +14,13 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/api', () => ({ brainGet: mocks.brainGet, brainPost: mocks.brainPost }));
 vi.mock('@/utils/api', () => ({ api: { linkProject: mocks.linkProject, deleteProject: mocks.deleteProject } }));
-vi.mock('@/stores/useTeamStore', () => ({ useWritable: () => ({ writable: true, reason: null }) }));
-// The open space, whose folders the banner lists.
-vi.mock('@/stores/useSpaceStore', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  useActiveSpace: () => ({ id: 'work', name: 'Work', main: false }),
+// The Locked space is a shared brain that takes no writes now.
+vi.mock('@/stores/useTeamStore', () => ({
+  useWritable: (space?: string) => (space === 'locked' ? { writable: false, reason: 'Locked is offline.' } : { writable: true, reason: null }),
 }));
 
 import LinkFoldersBanner from '@/components/app/LinkFoldersBanner';
+import { showSpace } from '@/stores/usePaneStore';
 import LinkProjectDialog from './LinkProjectDialog';
 
 const ok = (body: unknown = { success: true }) => new Response(JSON.stringify(body));
@@ -90,10 +89,22 @@ describe('link to brain project dialog', () => {
     expect(mocks.linkProject).toHaveBeenCalledWith('scratch', 'scratch', 'work');
   });
 
-  it('makes no new project while the folder\'s space is not known', async () => {
+  it('makes no new project while the folder\'s space is not known, and says why', async () => {
     wrap(<LinkProjectDialog project={scratch} onClose={() => {}} onLinked={() => {}} />);
     fireEvent.click(screen.getByRole('radio', { name: 'New project' }));
-    expect((screen.getByRole('button', { name: 'Link' }) as HTMLButtonElement).disabled).toBe(true);
+    const link = screen.getByRole('button', { name: 'Link' }) as HTMLButtonElement;
+    expect(link.disabled).toBe(true);
+    const reason = 'The folder’s space isn’t known yet, so no project can be made for it. Pick an existing project instead.';
+    expect(screen.getByText(reason)).toBeTruthy();
+    expect(link.title).toBe(reason);
+  });
+
+  it('makes no new project in a space that takes no writes, and says why', async () => {
+    wrap(<LinkProjectDialog project={{ ...scratch, __spaceId: 'locked' }} onClose={() => {}} onLinked={() => {}} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'New project' }));
+    const link = screen.getByRole('button', { name: 'Link' }) as HTMLButtonElement;
+    expect(link.disabled).toBe(true);
+    expect(link.title).toBe('Locked is offline.');
   });
 
   it('shows the host\'s refusal inline and keeps the dialog; a retry does not make the project twice', async () => {
@@ -114,9 +125,9 @@ describe('link to brain project dialog', () => {
 describe('folders banner and list', () => {
   it('counts only the linkable folders and is gone when none is left', () => {
     const props = { onChanged: () => {}, onRemoved: () => {} };
-    const { rerender } = wrap(<LinkFoldersBanner projects={[scratch, notes, ownFolder]} {...props} />);
+    const { rerender } = wrap(<LinkFoldersBanner space="work" projects={[scratch, notes, ownFolder]} {...props} />);
     expect(screen.getByRole('status').textContent).toContain('2 folders aren’t in a brain project yet.');
-    rerender(<QueryClientProvider client={new QueryClient()}><LinkFoldersBanner projects={[ownFolder]} {...props} /></QueryClientProvider>);
+    rerender(<QueryClientProvider client={new QueryClient()}><LinkFoldersBanner space="work" projects={[ownFolder]} {...props} /></QueryClientProvider>);
     expect(screen.queryByRole('status')).toBeNull();
   });
 
@@ -124,7 +135,7 @@ describe('folders banner and list', () => {
     mocks.linkProject.mockImplementation(async (id: string) => (id === 'notes' ? fail(409, 'Lighthouse already runs in /x') : ok()));
     const onChanged = vi.fn();
     const onRemoved = vi.fn();
-    wrap(<LinkFoldersBanner projects={[scratch, notes]} onChanged={onChanged} onRemoved={onRemoved} />);
+    wrap(<LinkFoldersBanner space="work" projects={[scratch, notes]} onChanged={onChanged} onRemoved={onRemoved} />);
     fireEvent.click(screen.getByRole('button', { name: 'Link them' }));
     const dialog = screen.getByRole('dialog', { name: 'Link folders to brain projects' });
     expect(within(dialog).getByText(/2 sessions/)).toBeTruthy();
@@ -137,7 +148,7 @@ describe('folders banner and list', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }));
     await waitFor(() => expect(within(dialog).getByText('Removed from the cockpit')).toBeTruthy());
     expect(await within(dialog).findByText('Lighthouse already runs in /x')).toBeTruthy();
-    expect(mocks.deleteProject).toHaveBeenCalledWith('scratch', false, undefined);
+    expect(mocks.deleteProject).toHaveBeenCalledWith('scratch', false, 'work');
     expect(onRemoved).toHaveBeenCalledWith('scratch');
     expect(onChanged).toHaveBeenCalledTimes(1);
     // The failed row stays to try again; the done one has no choice left.
@@ -146,8 +157,8 @@ describe('folders banner and list', () => {
     expect(within(dialog).getByText('1 done · 1 failed')).toBeTruthy();
   });
 
-  it('makes a new project for a folder in the space that was open when the list opened', async () => {
-    wrap(<LinkFoldersBanner projects={[scratch]} onChanged={() => {}} onRemoved={() => {}} />);
+  it('makes a new project for a folder in the list\'s space', async () => {
+    wrap(<LinkFoldersBanner space="work" projects={[scratch]} onChanged={() => {}} onRemoved={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: 'Link it' }));
     const dialog = screen.getByRole('dialog', { name: 'Link folders to brain projects' });
     const choice = screen.getByRole('combobox', { name: 'What to do with Scratch' }) as HTMLSelectElement;
@@ -159,8 +170,38 @@ describe('folders banner and list', () => {
     expect(mocks.brainPost).toHaveBeenCalledWith('/object/project', expect.objectContaining({ id: 'scratch', name: 'Scratch' }), 'work');
   });
 
+  it('links and removes in the list\'s space, even when another space is opened during Apply', async () => {
+    mocks.brainPost.mockImplementation(async (_path: string, body: { id: string }) => {
+      act(() => { showSpace('other'); });
+      return { object: body, created: true };
+    });
+    wrap(<LinkFoldersBanner space="work" projects={[scratch, notes]} onChanged={() => {}} onRemoved={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Link them' }));
+    const dialog = screen.getByRole('dialog', { name: 'Link folders to brain projects' });
+    const scratchChoice = screen.getByRole('combobox', { name: 'What to do with Scratch' }) as HTMLSelectElement;
+    await waitFor(() => expect(scratchChoice.disabled).toBe(false));
+    fireEvent.change(scratchChoice, { target: { value: 'new' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'What to do with Lighthouse' }), { target: { value: 'remove' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(within(dialog).getByText('Linked to Scratch')).toBeTruthy());
+    await waitFor(() => expect(within(dialog).getByText('Removed from the cockpit')).toBeTruthy());
+    expect(mocks.brainPost).toHaveBeenCalledWith('/object/project', expect.anything(), 'work');
+    expect(mocks.linkProject).toHaveBeenCalledWith('scratch', 'scratch', 'work');
+    expect(mocks.deleteProject).toHaveBeenCalledWith('notes', false, 'work');
+    act(() => { showSpace(null); });
+  });
+
+  it('makes no new project in a space that takes no writes', async () => {
+    wrap(<LinkFoldersBanner space="locked" projects={[scratch]} onChanged={() => {}} onRemoved={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Link it' }));
+    const choice = screen.getByRole('combobox', { name: 'What to do with Scratch' }) as HTMLSelectElement;
+    await waitFor(() => expect(choice.disabled).toBe(false));
+    fireEvent.change(choice, { target: { value: 'new' } });
+    expect((screen.getByRole('button', { name: 'Apply' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('Later leaves a folder alone', async () => {
-    wrap(<LinkFoldersBanner projects={[scratch]} onChanged={() => {}} onRemoved={() => {}} />);
+    wrap(<LinkFoldersBanner space="work" projects={[scratch]} onChanged={() => {}} onRemoved={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: 'Link it' }));
     const choice = screen.getByRole('combobox', { name: 'What to do with Scratch' }) as HTMLSelectElement;
     await waitFor(() => expect(choice.disabled).toBe(false));

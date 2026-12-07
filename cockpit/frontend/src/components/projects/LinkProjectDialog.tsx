@@ -16,6 +16,8 @@ import {
 
 type Mode = 'existing' | 'new';
 
+const NO_SPACE = 'The folder’s space isn’t known yet, so no project can be made for it. Pick an existing project instead.';
+
 export default function LinkProjectDialog({ project, onClose, onLinked }: {
   project: Project;
   onClose: () => void;
@@ -23,7 +25,6 @@ export default function LinkProjectDialog({ project, onClose, onLinked }: {
   onLinked: () => void;
 }) {
   const queryClient = useQueryClient();
-  const brain = useWritable();
   const [targets, setTargets] = useState<LinkTarget[] | null>(null);
   const [mode, setMode] = useState<Mode>('existing');
   const [brainId, setBrainId] = useState('');
@@ -55,6 +56,8 @@ export default function LinkProjectDialog({ project, onClose, onLinked }: {
 
   // A new brain project goes into the folder's space; while that is not known, none is made.
   const space = project.__spaceId;
+  const brain = useWritable(space);
+  const blocked = mode !== 'new' ? null : !space ? NO_SPACE : brain.writable ? null : brain.reason;
   const ready = mode === 'existing' ? Boolean(brainId) : Boolean(name.trim()) && Boolean(space) && brain.writable;
 
   const submit = async () => {
@@ -118,16 +121,19 @@ export default function LinkProjectDialog({ project, onClose, onLinked }: {
             )}
             <RadioCard name="link-brain-mode" value="new" checked={mode === 'new'} onChange={() => setMode('new')} title="New project" />
             {mode === 'new' && (
-              <label className="flex flex-col gap-1.5">
-                <span className={LABEL}>Name</span>
-                <Input
-                  value={name}
-                  autoFocus
-                  disabled={busy}
-                  onChange={(e) => setName(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void submit(); } }}
-                />
-              </label>
+              <>
+                <label className="flex flex-col gap-1.5">
+                  <span className={LABEL}>Name</span>
+                  <Input
+                    value={name}
+                    autoFocus
+                    disabled={busy}
+                    onChange={(e) => setName(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void submit(); } }}
+                  />
+                </label>
+                {!space && <p className="m-0 text-ui text-muted-foreground">{NO_SPACE}</p>}
+              </>
             )}
           </div>
           {error && (
@@ -137,7 +143,7 @@ export default function LinkProjectDialog({ project, onClose, onLinked }: {
 
         <div className="flex items-center justify-end gap-2 border-t border-border p-4">
           <Button variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button onClick={() => void submit()} loading={busy} disabled={!ready} title={mode === 'new' ? brain.reason ?? undefined : undefined}>
+          <Button onClick={() => void submit()} loading={busy} disabled={!ready} title={blocked ?? undefined}>
             Link
           </Button>
         </div>
