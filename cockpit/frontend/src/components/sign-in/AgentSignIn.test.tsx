@@ -41,7 +41,11 @@ async function startWaiting(answers: { poll?: () => Response | Promise<Response>
   return calls;
 }
 
-const poll = async () => { await act(async () => { vi.advanceTimersByTime(2500); }); };
+/** One poll: once the open attempt's read is scheduled (an effect after the render), its interval passes. */
+const poll = async () => {
+  await waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+  await act(async () => { vi.advanceTimersByTime(2500); });
+};
 
 describe('AgentSignIn', () => {
   it('Claude: shows the link, sends the pasted code and reports done', async () => {
