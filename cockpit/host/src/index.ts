@@ -84,7 +84,7 @@ import { resultOfTurn } from './domain/turn-end.js'
 import { createTaskRunner, stepPrompt } from './application/task-runner.js'
 import { createContinueSession } from './application/continue-session.js'
 import { createWorkerTaskHolds } from './application/worker-task.js'
-import { createNextStepCheck } from './application/next-step.js'
+import { createNextStepCheck, type JobFacts } from './application/next-step.js'
 import { createSessionKind } from './application/session-kind.js'
 import { createCycles } from './application/cycles.js'
 import { loadAgentBrains } from './agents.js'
@@ -887,16 +887,17 @@ async function main() {
   setInterval(() => { void handBacks.tick() }, HAND_BACK_TICK_MS).unref?.()
   // Agent session or the user's conversation, by the session's task as it stands now (application/session-kind.ts).
   const sessionKind = createSessionKind({ ledger, spaces, brain: taskBrain })
+  // The task's record here: its channels and a run waiting to start. Its next run is the task's schedule's, read with
+  // the record's cursor and fired wake-up (next-step.ts).
+  const jobFactsOf = (taskId: string): JobFacts[] => jobStore.list().filter((job) => job.taskId === taskId).map((job) => ({
+    held: isHeld(job),
+    channel: job.triggers.length > 0,
+    runWaiting: jobStore.runs(job.id).some((run) => run.status === 'waiting'),
+  }))
   // The next-step check: an autonomous task always has a next trigger (application/next-step.ts).
   const nextStep = createNextStepCheck({
     ledger, spaces, brain: taskBrain, owner, log, endTurnTool,
-    // The task's record here: its channels and a run waiting to start. Its next run is the task's schedule's, read with
-    // the record's cursor and fired wake-up (next-step.ts).
-    jobsOf: (taskId) => jobStore.list().filter((job) => job.taskId === taskId).map((job) => ({
-      held: isHeld(job),
-      channel: job.triggers.length > 0,
-      runWaiting: jobStore.runs(job.id).some((run) => run.status === 'waiting'),
-    })),
+    jobsOf: jobFactsOf,
     scheduleFacts: (taskId) => scheduleFacts(taskId),
     runStartedAt: (sessionId) => {
       const entry = ledger.get(sessionId)

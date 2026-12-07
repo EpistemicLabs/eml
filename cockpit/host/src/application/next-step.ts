@@ -91,6 +91,15 @@ interface Task {
   relations?: Array<{ source_id: string; target_id: string; relation: string }>
 }
 
+/**
+ * Something brings the task back by itself: its schedule has a run coming (`nextRunAt`), or this cockpit's record of it
+ * a channel that wakes it or a run waiting to start, unless the record is held. The job trigger, also for
+ * application/task-standing.ts.
+ */
+export function comesBack(facts: { nextRunAt: string | null; jobs: readonly JobFacts[] }): boolean {
+  return facts.nextRunAt !== null || facts.jobs.some((j) => !j.held && (j.channel || j.runWaiting))
+}
+
 /** The next triggers the task has after this run; empty when it has none. Pure, for the tests. */
 export function nextTriggers(facts: {
   task: Pick<Task, 'status' | 'properties'>
@@ -109,7 +118,7 @@ export function nextTriggers(facts: {
   const found: Trigger[] = []
   const counts = (w: { id: string; who: string; session_id?: string }) => w.who === facts.owner || (w.session_id ?? w.id) === facts.sessionId
   if (waitsOf(facts.task.properties).some((w) => counts(w) && (w.since ?? '') >= facts.runStartedAt)) found.push('wait')
-  if (facts.nextRunAt !== null || facts.jobs.some((j) => !j.held && (j.channel || j.runWaiting))) found.push('job')
+  if (comesBack(facts)) found.push('job')
   if (facts.otherSession) found.push('session')
   const runnable = (s: StepFacts) => s.status === 'active'
     || (s.status === 'planned' && Boolean(s.checkpoint) && s.autonomous && s.depsCanResolve)
