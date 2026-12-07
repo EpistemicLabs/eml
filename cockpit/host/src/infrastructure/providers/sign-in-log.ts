@@ -22,6 +22,9 @@ export const defaultSignInLog: SignInLog = (line) => { process.stderr.write(`${l
 export const signInTargetName = (target: LoginTarget): string =>
   target.runtime ? `agent:${target.runtime.id}` : `login:${createHash('sha256').update(target.login.id).digest('hex').slice(0, 8)}`
 
+/** The error of an attempt that its expiry ended after `ttlMs`, the sign-in's own limit. */
+export const expiredText = (ttlMs: number): string => `This sign-in was open for more than ${Math.round(ttlMs / 60_000)} minutes.`
+
 export function signInLine(id: string, target: string, outcome: SignInOutcome, startedAt: number, reason?: string | null): string {
   const after = outcome === 'started' ? '' : ` after ${Math.round((Date.now() - startedAt) / 1000)}s`
   // A link a CLI repeats in its error carries the sign-in's state: it never reaches the log.

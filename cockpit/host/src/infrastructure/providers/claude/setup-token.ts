@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import type { SignInAttempt } from '../../../domain/agent-provider.js'
 import { ensurePtyHelperExecutable } from '../../../pty-helper.js'
-import { defaultSignInLog, signInLine, type SignInLog, type SignInOutcome } from '../sign-in-log.js'
+import { defaultSignInLog, expiredText, signInLine, type SignInLog, type SignInOutcome } from '../sign-in-log.js'
 import { CLAUDE_BIN } from './runtime.js'
 import { loginEnv } from './sign-in.js'
 
@@ -59,7 +59,6 @@ const CODE_SHAPE = /^[\x21-\x7e]{1,2048}$/
 const URL_TIMEOUT_MS = 30_000
 const CODE_TIMEOUT_MS = 60_000
 const ATTEMPT_TTL_MS = 10 * 60_000
-const EXPIRED = 'This sign-in was open for more than 10 minutes.'
 // Whose sign-in it is, for the log: a subscription's, made for no agent.
 const LOG_TARGET = 'subscription'
 const KILL_WAIT_MS = 5_000
@@ -212,7 +211,7 @@ export class SetupTokenSignIn {
   private async stop(running: Running, outcome: Extract<SignInOutcome, 'cancelled' | 'expired' | 'replaced'>): Promise<SetupTokenAttempt> {
     running.attempt.state = 'cancelled'
     running.stopped = outcome
-    if (outcome === 'expired') running.attempt.error = EXPIRED
+    if (outcome === 'expired') running.attempt.error = expiredText(ATTEMPT_TTL_MS)
     stop(running.terminal)
     // Bounded: a Claude Code that does not end on the signal is killed hard, and the sign-in ends all the same.
     let hard: NodeJS.Timeout | undefined

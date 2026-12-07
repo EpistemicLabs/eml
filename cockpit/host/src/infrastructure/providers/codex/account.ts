@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
 import type { AgentSignIn, LoginTarget, SignInAttempt } from '../../../domain/agent-provider.js'
 import { folderFor } from '../../../domain/folder-set.js'
-import { defaultSignInLog, signInLine, signInTargetName, type SignInLog, type SignInOutcome } from '../sign-in-log.js'
+import { defaultSignInLog, expiredText, signInLine, signInTargetName, type SignInLog, type SignInOutcome } from '../sign-in-log.js'
 import { AppServerClient, type AppServerProcess } from './app-server-client.js'
 import { codexRuntime } from './runtime.js'
 
@@ -44,7 +44,6 @@ export type SpawnAccountServerIn = (codexHome: string) => AppServerProcess
 const CLIENT = { name: 'eml_cockpit', title: 'EML Cockpit', version: '1' }
 // About as long as OpenAI keeps a device code good.
 const ATTEMPT_TTL_MS = 15 * 60_000
-const EXPIRED = 'This sign-in was open for more than 15 minutes.'
 const READ_TIMEOUT_MS = 15_000
 
 export const spawnAccountServer: SpawnAccountServerIn = (codexHome) => spawn(codexRuntime.bin, ['app-server'], {
@@ -206,7 +205,7 @@ export class CodexSignIn implements AgentSignIn {
   /** Ends an open attempt: the user cancelled it, it was open too long, or a new start in its home replaced it. */
   private async stop(running: Running, outcome: Extract<SignInOutcome, 'cancelled' | 'expired' | 'replaced'>): Promise<SignInAttempt> {
     running.attempt.state = 'cancelled'
-    if (outcome === 'expired') running.attempt.error = EXPIRED
+    if (outcome === 'expired') running.attempt.error = expiredText(ATTEMPT_TTL_MS)
     await running.client.request('account/login/cancel', { loginId: running.loginId }).catch(() => { /* over already */ })
     await this.finish(running, outcome)
     return { ...running.attempt }
