@@ -98,6 +98,21 @@ describe('a Claude Code subscription signed in once', () => {
     expect(signIn.heldToken(attempt.id)).toBe(TOKEN)
   })
 
+  it('holds no token for a sign-in cancelled while its name was being found', async () => {
+    const { spawn } = fakeTerminal({ onCode: () => `${TOKEN}\r\n` })
+    let answer: (name: string | null) => void = () => undefined
+    const signIn = new SetupTokenSignIn({ spawn, nameFor: () => new Promise((resolve) => { answer = resolve }) })
+    const attempt = await signIn.start()
+    const submitted = signIn.submitCode(attempt.id, 'abc')
+    for (let i = 0; i < 100 && signIn.read(attempt.id)?.state !== 'checking'; i++) await new Promise((r) => setTimeout(r, 5))
+    await new Promise((r) => setTimeout(r, 20))
+    await signIn.cancel(attempt.id)
+    answer('Claude Max · a@example.com')
+    await submitted
+    expect(signIn.heldToken(attempt.id)).toBeNull()
+    expect(signIn.read(attempt.id)?.state).toBe('cancelled')
+  })
+
   it('drops a held token when the sign-in is cancelled after it', async () => {
     const { spawn } = fakeTerminal({ onCode: () => `${TOKEN}\r\n` })
     const signIn = new SetupTokenSignIn({ spawn, nameFor: async () => null })

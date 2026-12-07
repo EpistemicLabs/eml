@@ -204,7 +204,13 @@ export class SetupTokenSignIn {
 
   /** Claude Code printed the token: it is held with the name suggested for it, and Claude Code is ended. */
   private async took(running: Running, token: string): Promise<void> {
-    running.attempt.suggestedName = await this.deps.nameFor(token).catch(() => null)
+    const suggested = await this.deps.nameFor(token).catch(() => null)
+    // Cancelled, or replaced by a new sign-in, while the name was being found: the token goes with it.
+    if (this.current !== running || running.attempt.state !== 'checking') {
+      stop(running.terminal)
+      return
+    }
+    running.attempt.suggestedName = suggested
     this.drop()
     const attemptId = running.attempt.id
     this.held = { attemptId, token, expiry: setTimeout(() => { if (this.held?.attemptId === attemptId) this.drop() }, this.deps.attemptTtlMs ?? ATTEMPT_TTL_MS) }
