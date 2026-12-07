@@ -2980,6 +2980,17 @@ describe('rewinding a chat', () => {
     expect(framesOf(ws, 'rewind_points')[1]).toEqual({ type: 'rewind_points', opId: 'op-2', more: false, points: [{ id: U2, text: 'second', time: null, code: { state: 'changes', files: ['/work/a.ts'], insertions: 4, deletions: 1 } }] })
   })
 
+  it('the views keep the model and mode the session runs with after a rewind', async () => {
+    const { bridge, runtimes } = setup({ transcript: true, runtimeOf: 'sdk', history })
+    const ws = connect(bridge)
+    await flush()
+    // As Claude Code's init says it, once a message ran: the new process says it again only at its next message.
+    runtimes[0].emit({ kind: 'settings', model: 'claude-opus-5-5', mode: 'acceptEdits' })
+    ws.client({ type: 'rewind', opId: 'op-1', messageId: U2, conversation: true, code: false })
+    await rewound()
+    expect(shown(ws).filter((event) => event.kind === 'settings')).toEqual([{ kind: 'settings', model: 'claude-opus-5-5', mode: 'acceptEdits' }])
+  })
+
   it('names when a message sent here was sent', async () => {
     const { bridge } = setup({ transcript: true, runtimeOf: 'sdk', history: [{ kind: 'history_end' }], zone: 'Asia/Bangkok' })
     const ws = connect(bridge)

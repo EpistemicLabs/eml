@@ -1693,7 +1693,13 @@ export class ChatBridge {
       setPending: (pending) => this.ctx.ledger.setPendingRewind(sessionId, pending),
       close: () => this.closeForRewind(entry),
       start: (point) => this.startAt(entry, point),
-      replay: async () => { if (provider && space) await this.replay(entry, provider, space, true) },
+      replay: async () => {
+        if (!provider || !space) return
+        // What the session runs with stays: its new process says it again only once a message runs.
+        const settings = settingsOf(this.ctx.events.after(sessionId, 0).map(({ event }) => event))
+        await this.replay(entry, provider, space, true)
+        if (settings) this.emit(entry, settings)
+      },
       notice: (notice) => this.emit(entry, { kind: 'notice', text: notice }),
       tellAgent: (note) => { entry.liftNote = entry.liftNote ? `${entry.liftNote}\n\n${note}` : note },
       withdraw: async (messageId) => (entry.runtime ? entry.runtime.withdraw(messageId) : false),
@@ -1866,6 +1872,13 @@ export class ChatBridge {
     if (!project.path) project = space.registry.ensureCockpitFolder(project.projectId)
     return project
   }
+}
+
+/** The latest model, mode and effort a log's settings events name, as one event; null when it names none. */
+function settingsOf(events: RuntimeEvent[]): Extract<RuntimeEvent, { kind: 'settings' }> | null {
+  let merged: Extract<RuntimeEvent, { kind: 'settings' }> | null = null
+  for (const event of events) if (event.kind === 'settings') merged = { ...(merged ?? {}), ...event, kind: 'settings' }
+  return merged
 }
 
 /** What only a turn of the session's own agent sends: its subagents' events are of other kinds. */
