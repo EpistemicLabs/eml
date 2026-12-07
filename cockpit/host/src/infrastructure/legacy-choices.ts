@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import { choicesStored, codexStored, parseAgentRecord, type CodexChoices } from '../domain/agent-runtime.js'
 import type { SessionLogin } from '../domain/login.js'
@@ -26,11 +27,11 @@ import { agentRuntimeFile, writeAgentRuntime } from './agent-records.js'
 /** The cockpit-wide choices of before, with a subscription per login for what its sign-in or endpoint was. */
 export function carryOverChoices(store: SubscriptionStore, logins: SessionLogin[], options: { write: boolean } = { write: true }): MigrationChoices {
   // Once per login and CLI: what was carried over is its subscription, or nothing once the user removed it. A look
-  // (`write` false) makes none.
+  // (`write` false) plans the same in memory: the subscription it would make, by an id it would not keep.
   const carried = (cli: 'claude' | 'qwen', login: string, make: () => string): string | undefined => {
     const found = store.list().find((s) => s.cli === cli && s.fromLogin === login)?.id
-    if (found || store.wasCarried(cli, login) || !options.write) return found
-    return make()
+    if (found || store.wasCarried(cli, login)) return found
+    return options.write ? make() : plannedId(cli, login)
   }
   const claudeByLogin: Record<string, string> = {}
   const token = readLoginMode() === 'token' ? readClaudeLogin() : null
@@ -96,6 +97,9 @@ export function settleAgentChoices(agentIds: string[], carry: () => MigrationCho
   }
   return settled
 }
+
+/** The id a look gives a subscription it would carry over (a valid id, never stored). */
+const plannedId = (cli: string, login: string): string => `sub-${createHash('sha256').update(`planned:${cli}:${login}`).digest('hex').slice(0, 12)}`
 
 /** Whether every agent CLI asks before risky actions (none on Claude Code bypassPermissions, Codex or Qwen Code off). */
 function everyCliAsks(): boolean {

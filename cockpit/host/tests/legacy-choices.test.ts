@@ -55,7 +55,9 @@ describe('carrying a subscription over once', () => {
     writeFileSync(AGENTS_FILE, JSON.stringify({ loginMode: 'token', qwenBaseUrl: 'https://h/v1', qwenModel: 'm' }))
     writeFileSync(CLAUDE_LOGIN_FILE, TOKEN)
     const look = carryOverChoices(store(), [loginById('home')], { write: false })
-    expect(look).toMatchObject({ claudeByLogin: {}, qwenByLogin: {} })
+    // A look plans the same carry-over, in memory: the agents on the home are on a subscription it would make.
+    expect(look.claudeByLogin.home).toMatch(/^sub-[a-z0-9]{6,32}$/)
+    expect(look.qwenByLogin.home).toMatch(/^sub-[a-z0-9]{6,32}$/)
     expect(store().list()).toEqual([])
     const done = carryOverChoices(store(), [loginById('home')])
     expect(store().list()).toHaveLength(2)
