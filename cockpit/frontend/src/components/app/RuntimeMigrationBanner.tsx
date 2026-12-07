@@ -1,8 +1,8 @@
 // The move of the agents into environments of their own (host GET /api/runtime-migration, lib/runtime-migration.ts),
 // over the panes in every space. Applied: what moved, the agents that need a sign-in in their new folders (each with
 // a way into it in Settings › Agents), the memory notes imported and the problems, with the full report one click
-// away; dismissed once, it stays away. Held: per space whose agent ran on two logins, the choice between merging
-// (the other login's chats continue on the agent's subscription) and splitting (a second agent keeps them); it stays
+// away; dismissed once, it stays away. Held: per space whose agent ran on two subscriptions, the choice between merging
+// (the other subscription's chats continue on the agent's subscription) and splitting (a second agent keeps them); it stays
 // until chosen. Not finished (planned, with problems): the host's words why. Failed: why. Undone: that it was, and
 // that it won't run again by itself. Undo lives in Settings ›
 // Agents. A refusal (a choice or an undo) shows the host's message.
@@ -120,7 +120,7 @@ function Held({ held }: { held: HeldSpace[] }) {
             const others = namesInWords(space.logins.slice(1));
             return (
               <li key={space.space} className="text-ui leading-4.5">
-                <p className="font-medium text-foreground">“{space.spaceName}” ran on two logins, {namesInWords(space.logins)}. An agent now runs on one.</p>
+                <p className="font-medium text-foreground">“{space.spaceName}” ran on two subscriptions, {namesInWords(space.logins)}. An agent now runs on one.</p>
                 <p className="mt-0.5 text-muted-foreground">Merge: the chats on {others} continue on the agent's subscription ({space.logins[0]}).</p>
                 <p className="text-muted-foreground">Split: a second agent keeps them, on {others}.</p>
                 <div className="mt-1.5 flex flex-wrap items-center gap-3">

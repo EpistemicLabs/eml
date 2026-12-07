@@ -68,7 +68,7 @@ export function SessionLauncher({ paneId }: { paneId: string }) {
     if (!choice) {
       // An agent without a chat opens in the terminal fallback; its first message is typed there.
       if (terminalOnly) { startSessionInPane(paneId, { projectId: project.projectId, sessionId, provider: terminalOnly.id, terminalFallback: true }); return; }
-      setProblem('No agent with a chat is set up yet. Set one up in Settings › Models.');
+      setProblem('No agent with a chat is set up yet. Set one up in Settings › About.');
       return;
     }
     queueChatStart(sessionId, { provider: choice.provider, prompt, model: choice.model });

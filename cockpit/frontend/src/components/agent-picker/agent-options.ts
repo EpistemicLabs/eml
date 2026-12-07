@@ -74,7 +74,7 @@ export function agentGroups(providers: AgentProviderInfo[] | undefined, models: 
     });
 }
 
-/** What the picker starts on: the default agent (Settings › Models) with its default model, else the first offered. */
+/** What the picker starts on: the default CLI (its space's agent's, Settings › Agents) with its default model, else the first offered. */
 export function defaultChoice(groups: AgentGroup[], providers: AgentProviderInfo[] | undefined): AgentChoice | null {
   const preferred = providers?.find((provider) => provider.isDefault)?.id;
   const group = groups.find((one) => one.provider === preferred) ?? groups[0];

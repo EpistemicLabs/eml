@@ -101,7 +101,7 @@ describe('RuntimeMigrationBanner', () => {
   it('asks split or merge for a held space, explained, and sends the choice', async () => {
     answer = { ...NONE, state: 'held', held: [{ space: 'client-id', spaceName: 'Client', logins: ['Home', 'Work'] }] };
     await show();
-    expect(await screen.findByText(/“Client” ran on two logins, Home and Work/)).toBeTruthy();
+    expect(await screen.findByText(/“Client” ran on two subscriptions, Home and Work/)).toBeTruthy();
     expect(screen.getByText(/Merge: the chats on Work continue on the agent's subscription/)).toBeTruthy();
     expect(screen.getByText(/Split: a second agent keeps them/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
