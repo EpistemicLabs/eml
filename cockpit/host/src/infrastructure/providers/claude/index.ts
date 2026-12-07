@@ -9,7 +9,7 @@ import { loginById } from '../../../paths.js'
 import { makeTempDir } from '../../agent-folders.js'
 import { chromeByDefault } from './chrome-default.js'
 import { targetFolder } from './folders.js'
-import { invalidateAccountCache, loginAccountOf, readClaudeAccount, readPermissionMode, sessionToken } from './login.js'
+import { invalidateAccountCache, loginAccountOf, permissionModeOf, readClaudeAccount, sessionToken } from './login.js'
 import { ensureProjectTrusted, writeIsolationFiles, writeLimitedMcpConfig, writeLimitedSettings, writeLoginFiles } from './isolation.js'
 import { CLAUDE_BIN, CLAUDE_BIN_DIR, claudeRuntime } from './runtime.js'
 import { asAgentRuntime } from '../managed-runtime.js'
@@ -137,20 +137,20 @@ class ClaudeProvider implements AgentProvider {
       ...(chrome ? ['--chrome'] : []),
       ...(profile?.deniedTools.length ? ['--disallowedTools', profile.deniedTools.join(',')] : []),
       '--settings', settings, '--setting-sources', 'user,project,local',
-      // Permission mode: the user's choice (Settings › Models, default auto);
+      // Permission mode: the agent's "Ask before risky actions" (Settings › Agents, default on: auto);
       // unattended sessions always auto.
-      '--permission-mode', req.unattended ? 'auto' : readPermissionMode(),
+      '--permission-mode', req.unattended ? 'auto' : permissionModeOf(runtime),
       // The address other sessions reach this one by (ListAgents / SendMessage) — not the sidebar title.
       '--name', req.address,
       // Claude Code adopts the cockpit's id (--session-id), so both ids are the same.
       ...(req.resume ? ['--resume', req.providerSessionId ?? req.sessionId] : ['--session-id', req.sessionId]),
     ]
     if (req.initialPrompt) args.push(req.initialPrompt)
-    // Login mode (default): no token — Claude Code uses the sign-in stored in
-    // the session's config dir, or asks for one on first start. Token mode: the
-    // setup-token from Settings › Models, for the home login's folder only.
-    // A space with a runtime of its own always uses the login in its folder.
-    const oauthToken = runtime ? null : sessionToken(configDir)
+    // An agent's own runtime: the token of the subscription its record names (Settings › Subscriptions & APIs), or,
+    // on its own sign-in, none: Claude Code uses the sign-in stored in its folder. A space whose agent has no runtime
+    // of its own: the home login's setup-token in token mode, else the sign-in in the login's folder.
+    const credential = runtime?.credential?.('claude') ?? null
+    const oauthToken = runtime ? (credential?.kind === 'token' ? credential.token : null) : sessionToken(configDir)
     return {
       bin: CLAUDE_BIN,
       args,

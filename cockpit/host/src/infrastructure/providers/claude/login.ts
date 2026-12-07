@@ -1,6 +1,6 @@
 import * as fs from 'node:fs'
 import { execFile } from 'node:child_process'
-import type { LoginTarget } from '../../../domain/agent-provider.js'
+import type { LoginTarget, SessionAgentRuntime } from '../../../domain/agent-provider.js'
 import { HOME_LOGIN_ID, type LoginAccount, type SessionLogin } from '../../../domain/login.js'
 import { folderFor } from '../../../domain/folder-set.js'
 import { AGENTS_FILE, CLAUDE_LOGIN_FILE, COCKPIT_HOME, CONFIG_DIR, loginById } from '../../../paths.js'
@@ -117,6 +117,15 @@ export function readPermissionMode(): PermissionMode {
   return readAgentSettings().permissionMode === 'bypassPermissions' ? 'bypassPermissions' : 'auto'
 }
 
+/**
+ * The mode a session of an agent starts in: its record's "Ask before risky actions" (on: auto, off: bypassPermissions);
+ * the cockpit-wide setting of before for a space whose agent has no v2 record.
+ */
+export function permissionModeOf(runtime: Pick<SessionAgentRuntime, 'ask'> | null | undefined): PermissionMode {
+  if (runtime?.ask === undefined) return readPermissionMode()
+  return runtime.ask ? 'auto' : 'bypassPermissions'
+}
+
 /** Whether the one-time switch of Claude Code's theme to `auto` has run (isolation.ts). */
 export function claudeThemeMigrated(): boolean {
   return readAgentSettings().claudeThemeAuto === true
@@ -224,5 +233,31 @@ export async function claudeLoginStatus(target: LoginTarget = { login: loginById
     permissionMode: readPermissionMode(),
     token: { set: token !== null, prefix: token ? `${token.slice(0, 16)}…` : null },
     account: configDir ? await readClaudeAccount(configDir) : null,
+  }
+}
+
+// --- a subscription's token (Settings › Subscriptions & APIs) -----------------
+
+const PROFILE_URL = 'https://api.anthropic.com/api/oauth/profile'
+
+/**
+ * Who a Claude Code token belongs to and on which plan, as Anthropic's profile endpoint says (the one Claude Code asks
+ * with its sign-in); null when it can't say (a token without the profile scope, no network). Best effort, never
+ * rejects; the token goes to Anthropic only, in the header.
+ */
+export async function claudeTokenProfile(token: string, fetcher: typeof fetch = fetch): Promise<LoginAccount | null> {
+  try {
+    const res = await fetcher(PROFILE_URL, {
+      headers: { Authorization: `Bearer ${token}`, 'anthropic-beta': 'oauth-2025-04-20', Accept: 'application/json' },
+      signal: AbortSignal.timeout(5_000),
+    })
+    if (!res.ok) return null
+    const body = await res.json() as { account?: Record<string, unknown>; organization?: Record<string, unknown> }
+    const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
+    const email = str(body.account?.email_address) ?? str(body.account?.email)
+    const plan = str(body.organization?.organization_type) ?? (body.account?.has_claude_max === true ? 'max' : body.account?.has_claude_pro === true ? 'pro' : null)
+    return email || plan ? { email, plan } : null
+  } catch {
+    return null
   }
 }

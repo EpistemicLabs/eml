@@ -12,11 +12,14 @@ import { AGENT_BRAIN_ROUTES, isPageRoute, NOT_PASSED } from './page-brain-routes
  * The agents of this home for the UI (Settings › Agents, Settings › Spaces):
  *
  *   GET  /api/agents                     → { handle, agents: [{ id, name, brainId, spaces: [{ id, name }], ownRuntime,
- *                                          login, chrome, skills, signedIn: { <cli>: boolean }, qwenEndpoint, problem }] }
+ *                                          login, chrome, skills, signedIn: { <cli>: boolean }, qwenEndpoint, use,
+ *                                          start, ask, ready, accounts, problem }]
  *                                          (application/agents.ts AgentDetails; null where the agent has no runtime
- *                                          of its own, or no readable record)
- *   POST /api/agents { name, login }     → 201 { agent }: a new agent with its own runtime, opened live
- *   PATCH /api/agents/:id { login?, chrome?, skills? } → { agent }
+ *                                          of its own, or no readable record; `login` is internal, the page shows none)
+ *   POST /api/agents { name, login? }    → 201 { agent }: a new agent with its own runtime on the usual
+ *                                          subscriptions, opened live
+ *   PATCH /api/agents/:id { use?, start?, ask?, chrome?, skills?, login? } → { agent }: what it runs on per agent
+ *                                          CLI, the CLI it starts with, whether it asks before risky actions
  *   GET  /api/agents/:id/brain/<path>    → a read of that agent's brain, as /api/brain reads a space's
  *                                          (GET only: an agent writes its own identity in a session;
  *                                          the brain token stays in the host)
@@ -33,7 +36,7 @@ export interface AgentsApiDeps {
   agents: AgentBrains
   spaces: BrainSpaces
   /** The agents' use cases (application/agents.ts). */
-  admin: Pick<Agents, 'details' | 'createAgent' | 'setAgentLogin' | 'setAgentSwitches'>
+  admin: Pick<Agents, 'details' | 'createAgent' | 'setAgentLogin' | 'setAgentSwitches' | 'setAgentChoices'>
   /** Who is in a brain, by its token (brain-info.ts); tests pass a stand-in. */
   info?: (token: string) => Pick<BrainInfo, 'agents' | 'users'>
   reveal?: (file: string) => Promise<void>
@@ -44,7 +47,7 @@ const AGENT_PATH = /^\/api\/agents\/([^/]+)$/
 
 /** HTTP status of a refusal of the agents' or the logins' use cases; `inPath`: the route's path names the agent or space. */
 const AGENT_STATUS: Record<string, number> = {
-  INVALID_NAME: 400, INVALID_INPUT: 400, NO_SUCH_LOGIN: 400, AGENT_EXISTS: 409,
+  INVALID_NAME: 400, INVALID_INPUT: 400, NO_SUCH_LOGIN: 400, NO_SUCH_SUBSCRIPTION: 400, AGENT_EXISTS: 409,
   NO_OWN_RUNTIME: 409, RECORD_V1: 409, RUNTIME_PROBLEM: 409, SESSIONS_RUNNING: 409,
 }
 
@@ -92,7 +95,7 @@ export async function handleAgentsApi(
   if (pathname === '/api/agents' && method === 'POST') {
     const body = await readJson(req)
     try {
-      const made = await deps.admin.createAgent({ name: body.name, login: body.login })
+      const made = await deps.admin.createAgent({ name: body.name, ...(body.login !== undefined ? { login: body.login } : {}) })
       const agent = deps.agents.get(made.id)
       if (!agent) throw new Error(`agent ${made.id} was made but is not open`)
       json(res, 201, { agent: await view(agent, made.name) })
@@ -109,9 +112,9 @@ export async function handleAgentsApi(
     if (!agent && one[1] === 'login') return false
     if (!agent) { json(res, 404, { error: { code: 'NO_SUCH_AGENT', message: 'No such agent' } }); return true }
     const body = await readJson(req)
-    const { login, chrome, skills } = body
-    if (login === undefined && chrome === undefined && skills === undefined) {
-      json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Give a login, chrome or skills.' } })
+    const { login, chrome, skills, use, start, ask } = body
+    if (login === undefined && chrome === undefined && skills === undefined && use === undefined && start === undefined && ask === undefined) {
+      json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Give use, start, ask, chrome or skills.' } })
       return true
     }
     if (login !== undefined && typeof login !== 'string') {
@@ -120,6 +123,9 @@ export async function handleAgentsApi(
     }
     try {
       if (login !== undefined) await deps.admin.setAgentLogin(agent.id, login)
+      if (use !== undefined || start !== undefined || ask !== undefined) {
+        await deps.admin.setAgentChoices(agent.id, { ...(use !== undefined ? { use } : {}), ...(start !== undefined ? { start } : {}), ...(ask !== undefined ? { ask } : {}) })
+      }
       if (chrome !== undefined || skills !== undefined) {
         await deps.admin.setAgentSwitches(agent.id, { ...(chrome !== undefined ? { chrome } : {}), ...(skills !== undefined ? { skills } : {}) })
       }

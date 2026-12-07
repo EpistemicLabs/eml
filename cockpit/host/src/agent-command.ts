@@ -8,6 +8,7 @@ import { createAgents, type AgentSpace } from './application/agents.js'
 import { BRAIN_MCP_SERVER, allowedMcpServers, type AgentRecord } from './domain/agent-runtime.js'
 import { HOME_LOGIN_ID } from './domain/login.js'
 import { agentMcpFile, agentRuntimeFile, diskAgentRecords, readAgentRuntime } from './infrastructure/agent-records.js'
+import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { importAgentMcpServers } from './infrastructure/plugins/mcp-import.js'
 import { copyAgentSkills, agentLoginStatus } from './infrastructure/providers/claude/isolation.js'
 import { diskTranscripts } from './infrastructure/session-transcripts.js'
@@ -187,6 +188,7 @@ async function createHere(opts: CreateOptions, definitions: Record<string, unkno
   const ledger = new SessionLedger()
   const agents = createAgents({
     records: diskAgentRecords,
+    subscriptions: subscriptionStore,
     brains: {
       taken: async () => [...known.map((a) => a.id), ...(config.handle ? [config.handle] : [])],
       provision: async (agent) => {

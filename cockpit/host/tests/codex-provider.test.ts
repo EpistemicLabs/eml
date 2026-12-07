@@ -413,6 +413,13 @@ describe('Codex provider', () => {
     const ownConfig = (codexHome: string) => readFileSync(join(codexHome, 'config.toml'), 'utf8')
     const launch = (session: SessionSpace) => provider.launch({ sessionId: 'c-7', address: 'x-c7', space: session, providerSessionId: null, resume: false, initialPrompt: null, unattended: false })
 
+    it('follows its agent\'s "Ask before risky actions": auto when on, no sandbox when off; a worker always auto', () => {
+      const args = (ask: boolean, unattended = false) => provider.launch({ sessionId: 'c-8', address: 'x-c8', space: { ...novaSpace, runtime: { ...nova, ask } }, providerSessionId: null, resume: false, initialPrompt: null, unattended }).args
+      expect(args(true)).toEqual(expect.arrayContaining(['--sandbox', 'workspace-write', '--config', 'approvals_reviewer="auto_review"']))
+      expect(args(false)).toContain('--dangerously-bypass-approvals-and-sandbox')
+      expect(args(false, true)).not.toContain('--dangerously-bypass-approvals-and-sandbox')
+    })
+
     it('writes its Codex files into the folder its record names, and leaves a folder that is not there alone', () => {
       for (const dir of [novaHome, miraHome]) mkdirSync(dir, { recursive: true })
       provider.prepareRuntime?.(nova)

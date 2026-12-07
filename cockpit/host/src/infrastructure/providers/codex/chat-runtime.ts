@@ -16,7 +16,7 @@ import {
   type Turn, type TurnStartParams, type UserInput,
 } from './protocol.js'
 import { codexRuntime } from './runtime.js'
-import { CODEX_PERMISSION_MODES, DEFAULT_EFFORT, readCodexSettings, type CodexPermissionMode } from './settings.js'
+import { CODEX_PERMISSION_MODES, DEFAULT_EFFORT, codexModeOf, readCodexSettings, type CodexPermissionMode } from './settings.js'
 
 /**
  * Codex through `codex app-server` as a SessionRuntime: one app-server process per
@@ -184,7 +184,7 @@ class CodexChatRuntime implements SessionRuntime {
 
   constructor(private request: SessionRuntimeStart, spawnProcess: SpawnAppServer, private host: CodexChatHost) {
     const settings = readCodexSettings()
-    this.mode = startingMode(request.mode, settings.permissionMode)
+    this.mode = startingMode(request.mode, codexModeOf(request.space.runtime))
     this.model = request.model
     this.effort = request.effort ?? (settings.reasoningEffort === DEFAULT_EFFORT ? null : settings.reasoningEffort)
     try {

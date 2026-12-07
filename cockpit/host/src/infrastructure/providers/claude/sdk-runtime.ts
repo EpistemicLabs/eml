@@ -6,7 +6,7 @@ import type {
   ImageInput, CommandInfo, ModeOption, PermissionAnswer, Question, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, RuntimeFeature, ToolKind, ToolServer, ToolServerSignIn,
 } from '../../../domain/session-runtime.js'
 import { folderFor } from '../../../domain/folder-set.js'
-import { readPermissionMode } from './login.js'
+import { permissionModeOf } from './login.js'
 import { CLAUDE_BIN } from './runtime.js'
 import { SESSION_TOOLS } from '../../../domain/session-tools.js'
 import { endTurn, schedule, sendFeedback, type ToolAnswer } from '../../../application/session-tools.js'
@@ -623,7 +623,7 @@ class ClaudeSdkRuntime implements SessionRuntime {
         env: { CLAUDE_CODE_ARTIFACT: '1', ...start.env },
         pathToClaudeCodeExecutable: CLAUDE_BIN,
         // Always named: left out, the CLI picks one itself.
-        permissionMode: startingMode(request.mode, readPermissionMode()) as PermissionMode,
+        permissionMode: startingMode(request.mode, permissionModeOf(request.space.runtime)) as PermissionMode,
         ...(request.model ? { model: request.model } : {}),
         agentProgressSummaries: true,
         systemPrompt: { type: 'preset', preset: 'claude_code' },
@@ -675,7 +675,7 @@ class ClaudeSdkRuntime implements SessionRuntime {
         })),
       })
       this.emitCommands()
-      this.emit({ kind: 'settings', mode: startingMode(this.request.mode, readPermissionMode()) })
+      this.emit({ kind: 'settings', mode: startingMode(this.request.mode, permissionModeOf(this.request.space.runtime)) })
       await this.refreshContext()
     } catch { /* the session works without them; a closing one has no answers */ }
   }

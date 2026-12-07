@@ -12,7 +12,7 @@ import type { SessionRef } from '../../../domain/agent-provider.js'
 import { findChat, readChatRecords } from './chats.js'
 import { folderFor } from '../../../domain/folder-set.js'
 import { qwenRuntime } from './runtime.js'
-import { readQwenSettings, type QwenPermissionMode } from './settings.js'
+import { qwenModeOf, type QwenPermissionMode } from './settings.js'
 import { serverArgsOf } from './plugin-servers.js'
 
 /**
@@ -524,7 +524,7 @@ class QwenChatRuntime implements SessionRuntime {
   private exitReported = false
 
   constructor(private request: SessionRuntimeStart, spawnProcess: SpawnQwen, private host: QwenChatHost) {
-    this.mode = startingMode(request.mode, readQwenSettings().permissionMode)
+    this.mode = startingMode(request.mode, qwenModeOf(request.space.runtime))
     const sandbox = host.sandboxArgs?.(this.mode, request.space) ?? []
     this.unsandboxed = sandbox.length === 0 && (host.sandboxArgs?.('auto', request.space).length ?? 0) > 0
     try {

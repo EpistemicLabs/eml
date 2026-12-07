@@ -2,14 +2,16 @@ import { createRequire } from 'node:module'
 import type { AgentBrains } from './agents.js'
 import { agentSignInTarget } from './agent-runtime.js'
 import { ownRuntimeOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
-import { createAgents, recordLogins, type AgentBrainStore, type Agents, type AgentSpaces, type LiveAgents, type SpaceSessionsDeps } from './application/agents.js'
+import { createAgents, recordLogins, recordSubscriptionAgents, type AgentBrainStore, type Agents, type AgentSpaces, type LiveAgents, type SpaceSessionsDeps } from './application/agents.js'
 import type { LoginAgents, Logins } from './application/logins.js'
+import type { SubscriptionAgents } from './application/subscriptions.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
 import type { AgentProvider } from './domain/agent-provider.js'
 import type { AgentRecord } from './domain/agent-runtime.js'
 import { readBrainInfo } from './brain-info.js'
 import { readCockpitConfig } from './config.js'
 import { diskAgentRecords } from './infrastructure/agent-records.js'
+import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { qwenEndpointSet, readQwenSettings } from './infrastructure/providers/qwen/settings.js'
 import { diskTranscripts } from './infrastructure/session-transcripts.js'
 import { CORE_INDEX, loginById } from './paths.js'
@@ -44,6 +46,8 @@ export interface HostAgentPorts {
   brains: AgentBrainStore
   live: LiveAgents
   loginAgents: LoginAgents
+  /** The agents as the subscriptions see them (application/subscriptions.ts). */
+  subscriptionAgents: SubscriptionAgents
 }
 
 /** The agent's name as its brain knows it, else its id. */
@@ -107,7 +111,7 @@ export function hostAgentPorts(deps: HostAgentsDeps): HostAgentPorts {
       return qwenEndpointSet({ baseUrl, model }) ? { baseUrl, model } : null
     },
   }
-  return { brains, live, loginAgents: recordLogins({ records: diskAgentRecords, brains, live }) }
+  return { brains, live, loginAgents: recordLogins({ records: diskAgentRecords, brains, live }), subscriptionAgents: recordSubscriptionAgents({ records: diskAgentRecords, brains, live }) }
 }
 
 /** The login an agent's sessions run on: its v2 record's, else the home login. */
@@ -144,6 +148,7 @@ export function hostAgents(deps: HostAgentsDeps, ports: HostAgentPorts, logins: 
   }
   return createAgents({
     records: diskAgentRecords,
+    subscriptions: subscriptionStore,
     brains: ports.brains,
     live: ports.live,
     spaces,

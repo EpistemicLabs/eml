@@ -46,7 +46,7 @@ describe('agent create', () => {
     expect(config?.spaces?.map((s) => [s.name, s.agent])).toEqual([['Life', 'kira'], ['Work', 'juno']])
     const kira = join(home, 'agents', 'kira')
     expect(JSON.parse(readFileSync(join(kira, 'agent.json'), 'utf8'))).toEqual({
-      version: 2, agentId: 'kira', login: 'home', skills: 'all', chrome: true, tempDir: join(kira, 'tmp'),
+      version: 2, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true, agentId: 'kira', login: 'home', skills: 'all', chrome: true, tempDir: join(kira, 'tmp'),
       harnesses: { claude: { configDir: join(kira, 'claude-config') }, codex: { configDir: join(kira, 'codex-config') }, qwen: { configDir: join(kira, 'qwen-config') } },
     })
     for (const folder of ['claude-config', 'codex-config', 'qwen-config', 'tmp']) expect(existsSync(join(kira, folder))).toBe(true)

@@ -89,11 +89,30 @@ export interface SessionAgentRuntime extends FolderSet {
   tempDir: string
   /** Its sessions get browser control (Claude in Chrome). */
   chrome: boolean
+  /**
+   * Its sessions ask before risky actions (each CLI's ask/auto mode), or act without asking (its full-access mode).
+   * Absent: the cockpit-wide setting of before (a runtime without a v2 record). Unattended sessions always run in auto.
+   */
+  ask?: boolean
+  /** The agent CLI its new sessions start with; absent: the cockpit's default. */
+  start?: ProviderId
+  /**
+   * What a session of this CLI signs in with, read when it launches (domain/subscription.ts): its own folder's
+   * sign-in, a shared subscription's token, or an API. Null when it names none or the subscription is gone (then
+   * `problem` says why). Absent: its own folder's sign-in.
+   */
+  credential?(provider: ProviderId): AgentCredential | null
   /** Why a session of this CLI must not start right now, or null. Looks at the files on every call. */
   problem(provider: ProviderId): string | null
   /** Record what the boot found wrong; from then on `problem` answers with it. */
   setProblem(why: string): void
 }
+
+/** What a session signs in with (SessionAgentRuntime.credential). The token and the key are secrets: never logged, never sent to the page. */
+export type AgentCredential =
+  | { kind: 'own' }
+  | { kind: 'token'; token: string }
+  | { kind: 'api'; baseUrl: string; model: string; apiKey: string | null }
 
 export interface LaunchRequest {
   /** The cockpit's id of the session; a provider that takes its ids from the caller starts under it. */

@@ -2,6 +2,7 @@ import * as path from 'node:path'
 import { PROVIDER_IDS, type ProviderId } from './agent-provider.js'
 import type { FolderSet } from './folder-set.js'
 import { isLoginId } from './login.js'
+import { OWN, isUseValue, type AgentUse } from './subscription.js'
 
 /**
  * An agent's own runtime: its config folder per agent CLI, the login it signs
@@ -42,6 +43,12 @@ interface AgentRecordBase {
   harnesses: Partial<Record<ProviderId, { configDir: string }>>
   /** Browser control (Claude in Chrome). It reaches every site the browser is signed in to. */
   chrome: boolean
+  /** Per agent CLI what its sessions run on (domain/subscription.ts): a subscription's id, 'own' or null. */
+  use: AgentUse
+  /** The agent CLI its new sessions start with. */
+  start: ProviderId
+  /** Ask before risky actions: each CLI's ask/auto mode when on, its full-access mode when off. Workers always auto. */
+  ask: boolean
 }
 
 /**
@@ -57,10 +64,14 @@ export interface AgentRecordV1 extends AgentRecordBase {
   skills: string[]
 }
 
-/** agent.json version 2: the login it signs in with, and its skills. Its tools are the space's plugins, not listed here. */
+/**
+ * agent.json version 2: what it runs on per CLI (`use`), the CLI it starts with, whether it asks before risky actions,
+ * and its skills. Its tools are the space's plugins, not listed here. A file from before `use` reads with the defaults
+ * below; the boot settles it (infrastructure/agent-records.ts settleAgentChoices).
+ */
 export interface AgentRecordV2 extends AgentRecordBase {
   version: 2
-  /** The login profile (domain/login.ts) whose subscription it runs on. */
+  /** The login profile (domain/login.ts) it was made on. Internal: kept for the migration and its undo, never shown. */
   login: string
   /** 'all': keep every skill the agent's folder has and refresh the managed ones; a list: these next to the managed ones. */
   skills: 'all' | string[]
@@ -75,6 +86,31 @@ export const BRAIN_MCP_SERVER = 'eml_brain'
 
 const isStringList = (value: unknown): value is string[] => Array.isArray(value) && value.every((v) => typeof v === 'string' && v.length > 0)
 const isSkills = (value: unknown): value is 'all' | string[] => value === 'all' || isStringList(value)
+
+/** What a record from before `use`, `start` and `ask` runs on until the boot settles it: its own sign-ins, Claude Code, asking. */
+export const DEFAULT_CHOICES: { use: AgentUse; start: ProviderId; ask: boolean } = Object.freeze({
+  use: Object.freeze({ claude: OWN, codex: OWN, qwen: null }) as AgentUse,
+  start: 'claude' as ProviderId,
+  ask: true,
+})
+
+/** Whether a record file names its choices (`use`); one that doesn't is settled at boot. */
+export const choicesStored = (raw: unknown): boolean => !!raw && typeof raw === 'object' && 'use' in raw
+
+function parseChoices(parsed: Record<string, unknown>, file: string): { use: AgentUse; start: ProviderId; ask: boolean } | { problem: string } {
+  let use: AgentUse = { ...DEFAULT_CHOICES.use }
+  if (parsed.use !== undefined) {
+    const raw = parsed.use
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { problem: `${file}: use must name what each agent CLI runs on` }
+    const named = raw as Record<string, unknown>
+    use = Object.fromEntries(PROVIDER_IDS.map((id) => [id, named[id] ?? null])) as AgentUse
+    const wrong = PROVIDER_IDS.find((id) => !isUseValue(id, use[id]))
+    if (wrong) return { problem: `${file}: use.${wrong} must be a subscription's id, "own" or null` }
+  }
+  if (parsed.start !== undefined && !(PROVIDER_IDS as readonly unknown[]).includes(parsed.start)) return { problem: `${file}: start must be one of ${PROVIDER_IDS.join(', ')}` }
+  if (parsed.ask !== undefined && typeof parsed.ask !== 'boolean') return { problem: `${file}: ask must be true or false` }
+  return { use, start: (parsed.start as ProviderId | undefined) ?? DEFAULT_CHOICES.start, ask: (parsed.ask as boolean | undefined) ?? DEFAULT_CHOICES.ask }
+}
 
 /** The record of an agent out of its parsed agent.json (`file` names it in the problem), or what is wrong with it. */
 export function parseAgentRecord(raw: unknown, agentId: string, file: string): { record: AgentRecord } | { problem: string } {
@@ -94,11 +130,14 @@ export function parseAgentRecord(raw: unknown, agentId: string, file: string): {
     if (typeof harness?.configDir !== 'string' || !path.isAbsolute(harness.configDir)) return { problem: `${file}: configDir must be an absolute path` }
   }
   const named = harnesses as Partial<Record<string, { configDir: string }>>
+  const choices = v2 ? parseChoices(parsed, file) : { ...DEFAULT_CHOICES, use: { ...DEFAULT_CHOICES.use } }
+  if ('problem' in choices) return choices
   const base = {
     agentId,
     tempDir: parsed.tempDir,
     harnesses: Object.fromEntries(PROVIDER_IDS.flatMap((id) => { const h = named[id]; return h ? [[id, { configDir: h.configDir }]] : [] })),
     chrome: parsed.chrome === true,
+    ...choices,
   }
   return v2
     ? { record: { version: 2, ...base, login: parsed.login as string, skills: parsed.skills as AgentRecordV2['skills'] } }
@@ -107,7 +146,12 @@ export function parseAgentRecord(raw: unknown, agentId: string, file: string): {
 
 /** agent.json as it is written: a v2 record as it is, a v1 record in the shape it had before versions. */
 export function agentRecordFile(record: AgentRecord): Record<string, unknown> {
-  if (record.version === 2) return { version: 2, agentId: record.agentId, login: record.login, skills: record.skills, chrome: record.chrome, tempDir: record.tempDir, harnesses: record.harnesses }
+  if (record.version === 2) {
+    return {
+      version: 2, agentId: record.agentId, login: record.login, use: record.use, start: record.start, ask: record.ask,
+      skills: record.skills, chrome: record.chrome, tempDir: record.tempDir, harnesses: record.harnesses,
+    }
+  }
   return { agentId: record.agentId, mcpServers: record.mcpServers, skills: record.skills, tempDir: record.tempDir, harnesses: record.harnesses, ...(record.chrome ? { chrome: true } : {}) }
 }
 
@@ -115,15 +159,24 @@ export function agentRecordFile(record: AgentRecord): Record<string, unknown> {
  * A v2 record for a new agent whose own folder is `folder`: a config folder per agent CLI and a temp folder in it.
  * Chrome is on for a new agent unless it is asked off. Throws with what is wrong.
  */
-export function newAgentRecord(input: { agentId: string; login: string; folder: string; skills: 'all' | string[]; chrome?: boolean }): AgentRecordV2 {
+export function newAgentRecord(input: {
+  agentId: string; login: string; folder: string; skills: 'all' | string[]; chrome?: boolean
+  use?: AgentUse; start?: ProviderId; ask?: boolean
+}): AgentRecordV2 {
   if (!AGENT_ID.test(input.agentId)) throw new Error(`agent id "${input.agentId}" is not valid`)
   if (!isLoginId(input.login)) throw new Error(`login "${input.login}" is not a login's id`)
   if (!path.isAbsolute(input.folder)) throw new Error('the agent\'s folder must be an absolute path')
   if (!isSkills(input.skills)) throw new Error('skills must be "all" or a list of names')
+  const use = input.use ?? { ...DEFAULT_CHOICES.use }
+  const wrong = PROVIDER_IDS.find((id) => !isUseValue(id, use[id]))
+  if (wrong) throw new Error(`use.${wrong} must be a subscription's id, "own" or null`)
   return {
     version: 2,
     agentId: input.agentId,
     login: input.login,
+    use,
+    start: input.start ?? DEFAULT_CHOICES.start,
+    ask: input.ask ?? DEFAULT_CHOICES.ask,
     skills: input.skills,
     chrome: input.chrome ?? true,
     tempDir: path.join(input.folder, 'tmp'),

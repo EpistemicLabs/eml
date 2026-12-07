@@ -1187,7 +1187,7 @@ export class PtyBridge {
     // pane's choice, or the default.
     const provider = this.ledger.has(sessionId)
       ? this.ctx.providers.forSession(sessionId)
-      : this.ctx.providers.get(readString(data.provider)) ?? this.ctx.providers.default()
+      : this.ctx.providers.get(readString(data.provider)) ?? this.ctx.providers.default(space.id)
     // Preflight: without a working agent CLI the spawn would exit at once
     // with a cryptic message — say what's wrong instead.
     const problem = provider.runtime.problem()

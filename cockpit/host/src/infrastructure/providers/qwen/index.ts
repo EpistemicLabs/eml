@@ -18,7 +18,7 @@ import { createQwenChatRuntimes } from './chat-runtime.js'
 import { findChat } from './chats.js'
 import { qwenRuntime } from './runtime.js'
 import { readChatSummary } from './session-summary.js'
-import { qwenEndpointSet, qwenSandboxed, qwenSettings, readQwenApiKey, readQwenSettings } from './settings.js'
+import { qwenEndpointOf, qwenEndpointSet, qwenModeOf, qwenSandboxed, qwenSettings, readQwenSettings } from './settings.js'
 import { envHeaders, qwenPluginEntries, qwenServerArgs } from './plugin-servers.js'
 import { qwenEnv } from './env.js'
 import type { McpServerConfig } from '../../../domain/space-plugins.js'
@@ -197,7 +197,7 @@ class QwenProvider implements AgentProvider {
   /** Qwen Code through its SDK (chat-runtime.ts), in the same sandbox a terminal session gets. */
   private runtimes = createQwenChatRuntimes(undefined, {
     sandboxArgs: (mode, space) => this.sandboxArgs(mode === 'yolo', space),
-    configuredModel: (space) => readQwenSettings(space.login).model,
+    configuredModel: (space) => qwenEndpointOf(space).model,
   })
 
   /** Every session runs in the chat; the terminal is only the hidden fallback (terminal-fallback.ts). */
@@ -355,12 +355,13 @@ class QwenProvider implements AgentProvider {
 
   launch(req: LaunchRequest): LaunchSpec {
     const qwenHome = qwenHomeOf(req.space)
-    const settings = readQwenSettings(req.space.login)
-    const apiKey = readQwenApiKey(req.space.login)
+    // The API the agent's record names; a space whose agent has no v2 record: its login's endpoint.
+    const settings = qwenEndpointOf(req.space)
+    const apiKey = settings.apiKey
     // Unattended sessions (workers, task runs) always run in auto mode, whatever
     // the user chose for their own sessions: nobody is watching them. An
-    // attended one follows the user's setting.
-    const mode = req.unattended ? 'auto' : settings.permissionMode
+    // attended one follows its agent's "Ask before risky actions".
+    const mode = req.unattended ? 'auto' : qwenModeOf(req.space.runtime)
     const permissions = mode === 'off'
       ? ['--approval-mode', 'yolo']
       : [

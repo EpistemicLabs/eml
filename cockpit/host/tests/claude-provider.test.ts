@@ -241,6 +241,22 @@ describe('Claude Code provider', () => {
       }
     })
 
+    it('gives an agent the token of the subscription its record names, and its "Ask before risky actions"', () => {
+      const fakeToken = `sk-ant-oat01-${'s'.repeat(40)}`
+      mkdirSync(rtDir, { recursive: true })
+      const onSub: SessionAgentRuntime = { ...runtime, ask: false, credential: () => ({ kind: 'token', token: fakeToken }) }
+      expect(start(spaceOn(workLogin, onSub)).env.CLAUDE_CODE_OAUTH_TOKEN).toBe(fakeToken)
+      const onOwn: SessionAgentRuntime = { ...runtime, ask: true, credential: () => ({ kind: 'own' }) }
+      expect(start(spaceOn(workLogin, onOwn)).env).not.toHaveProperty('CLAUDE_CODE_OAUTH_TOKEN')
+      const mode = (own: SessionAgentRuntime, unattended = false) => {
+        const args = provider.launch({ sessionId: 's-9', address: 'x-s9', space: spaceOn(workLogin, own), providerSessionId: null, resume: false, initialPrompt: null, unattended }).args
+        return args[args.indexOf('--permission-mode') + 1]
+      }
+      expect(mode(onSub)).toBe('bypassPermissions')
+      expect(mode(onOwn)).toBe('auto')
+      expect(mode(onSub, true)).toBe('auto')
+    })
+
     it('trusts a project in the folder the space\'s sessions use', () => {
       provider.trustProject('/work/login-project', spaceOn(workLogin))
       expect((claudeJson(workDir).projects as Record<string, { hasTrustDialogAccepted?: boolean }>)['/work/login-project']?.hasTrustDialogAccepted).toBe(true)

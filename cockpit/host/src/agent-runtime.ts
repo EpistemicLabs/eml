@@ -1,10 +1,36 @@
 import type { AgentRecord, HomeSpaceRuntime } from './domain/agent-runtime.js'
-import type { LoginTarget, ProviderId, SessionAgentRuntime } from './domain/agent-provider.js'
+import type { AgentCredential, LoginTarget, ProviderId, SessionAgentRuntime } from './domain/agent-provider.js'
 import { HOME_LOGIN_ID } from './domain/login.js'
+import { OWN, useProblem } from './domain/subscription.js'
 import { isPresent } from './infrastructure/agent-folders.js'
-import { isLoginPresent } from './infrastructure/login-folders.js'
+import { subscriptionStore } from './infrastructure/subscription-store.js'
+import type { SubscriptionStore } from './application/subscriptions.js'
 import { loginById } from './paths.js'
 import { agentMcpFile, readAgentRuntime } from './infrastructure/agent-records.js'
+
+const CLI_LABEL: Record<ProviderId, string> = { claude: 'Claude Code', codex: 'Codex', qwen: 'Qwen Code' }
+
+/**
+ * What a session of an agent's CLI signs in with, read from the store at launch (domain/subscription.ts): its own
+ * folder's sign-in for a v1 record or 'own', a subscription's token or API, null for none or one that is gone.
+ */
+export function credentialOf(record: AgentRecord | null, provider: ProviderId, store: SubscriptionStore = subscriptionStore): AgentCredential | null {
+  if (!record || record.version !== 2) return { kind: 'own' }
+  const value = record.use[provider]
+  if (value === null) return null
+  if (value === OWN) return { kind: 'own' }
+  const subscription = store.get(value)
+  const secret = store.secretOf(value)
+  if (!subscription || !secret) return null
+  if (subscription.kind === 'token') return secret.token ? { kind: 'token', token: secret.token } : null
+  return subscription.endpoint ? { kind: 'api', baseUrl: subscription.endpoint.baseUrl, model: subscription.endpoint.model, apiKey: secret.apiKey ?? null } : null
+}
+
+/** Why the record's choice for a CLI can't run a session now; null when it can (or for a v1 record, on its own folders). */
+function choiceProblem(record: AgentRecord | null, provider: ProviderId, store: SubscriptionStore): string | null {
+  if (!record || record.version !== 2) return null
+  return useProblem(provider, CLI_LABEL[provider], record.use, (id) => store.get(id) !== undefined)
+}
 
 /**
  * The runtime every space's sessions run in. Its kind says which:
@@ -40,7 +66,7 @@ const stop = (agentId: string, why: string) => `Agent "${agentId}": ${why}. The 
  * `generated` names the file the cockpit writes into a CLI's folder with the MCP servers its sessions get
  * (Claude Code: the space's mcp.json; Codex: config.toml; Qwen Code: settings.json).
  */
-export function openSpaceRuntime(agentId: string, generated: (provider: ProviderId, configDir: string) => string): OwnSpaceRuntime {
+export function openSpaceRuntime(agentId: string, generated: (provider: ProviderId, configDir: string) => string, store: SubscriptionStore = subscriptionStore): OwnSpaceRuntime {
   let record: AgentRecord | null = null
   let bootProblem: string | null = null
   try {
@@ -55,11 +81,14 @@ export function openSpaceRuntime(agentId: string, generated: (provider: Provider
     configDirs: record ? Object.fromEntries(Object.entries(record.harnesses).map(([id, h]) => [id, h.configDir])) : {},
     tempDir: record?.tempDir ?? '',
     chrome: record?.chrome ?? false,
+    ...(record?.version === 2 ? { ask: record.ask, start: record.start } : {}),
+    credential: (provider) => credentialOf(record, provider, store),
     setProblem(why) { bootProblem = why },
     problem(provider) {
       if (bootProblem) return stop(agentId, bootProblem)
-      // A v2 record runs on the subscription its login names: with the login gone, it would run on an account nobody picked.
-      if (record?.version === 2 && !isLoginPresent(record.login)) return stop(agentId, `its login "${record.login}" is gone; pick another one in Settings › Agents`)
+      // A v2 record runs on what it names per CLI: none, or a subscription that is gone, starts nothing.
+      const choice = choiceProblem(record, provider, store)
+      if (choice) return stop(agentId, choice)
       const configDir = record?.harnesses[provider]?.configDir
       if (!configDir) return stop(agentId, `it has no config folder for ${provider}`)
       if (!isPresent(configDir)) return stop(agentId, `its config folder ${configDir} is missing`)
@@ -92,6 +121,8 @@ export function agentSignInTarget(agentId: string): LoginTarget {
     configDirs,
     tempDir: record?.tempDir ?? '',
     chrome: record?.chrome ?? false,
+    ...(record?.version === 2 ? { ask: record.ask, start: record.start } : {}),
+    credential: (provider) => credentialOf(record, provider),
     setProblem(why) { problem = why },
     problem(provider) {
       if (problem) return stop(agentId, problem)

@@ -20,7 +20,7 @@ import { platform } from '../../platform/index.js'
 import { readRolloutSummary } from './session-summary.js'
 import { asAgentRuntime } from '../managed-runtime.js'
 import { codexRuntime } from './runtime.js'
-import { codexSettings, readCodexSettings } from './settings.js'
+import { codexModeOf, codexSettings, readCodexSettings } from './settings.js'
 import { hasTable, removeTables, setTopLevelKey, tomlString, upsertTables, type TomlTable } from './toml.js'
 import { codexPluginArgs, codexPluginTables } from './plugin-servers.js'
 import { hooksSourcePath, trustOwnHooks, type CodexHooks } from './hook-trust.js'
@@ -384,6 +384,8 @@ class CodexProvider implements AgentProvider {
   launch(req: LaunchRequest): LaunchSpec {
     const codexHome = codexHomeOf(req.space)
     const settings = readCodexSettings()
+    // The agent's "Ask before risky actions" (Settings › Agents); a space whose agent has no v2 record: the setting of before.
+    const permissionMode = codexModeOf(req.space.runtime)
     const sandbox = ['--sandbox', 'workspace-write']
     // Who answers a request to go beyond the sandbox: Codex's reviewer model
     // (Auto-review), or the user.
@@ -394,10 +396,10 @@ class CodexProvider implements AgentProvider {
     // a sandbox. An attended one follows the user's setting.
     const permissions = req.unattended
       ? ['--ask-for-approval', 'on-request', ...sandbox, ...reviewer('auto_review')]
-      : settings.permissionMode === 'off'
+      : permissionMode === 'off'
         ? ['--dangerously-bypass-approvals-and-sandbox']
-        : ['--ask-for-approval', 'on-request', ...sandbox, ...reviewer(settings.permissionMode === 'auto' ? 'auto_review' : 'user')]
-    const sandboxed = req.unattended || settings.permissionMode !== 'off'
+        : ['--ask-for-approval', 'on-request', ...sandbox, ...reviewer(permissionMode === 'auto' ? 'auto_review' : 'user')]
+    const sandboxed = req.unattended || permissionMode !== 'off'
     const options = [
       // Without it Codex leaves an app-server daemon behind that outlives the session.
       '--no-daemon',

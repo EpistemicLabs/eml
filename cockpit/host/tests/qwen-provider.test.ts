@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { AgentProvider, SessionSpace } from '../src/domain/agent-provider.js'
+import type { AgentProvider, SessionAgentRuntime, SessionSpace } from '../src/domain/agent-provider.js'
 import type { SessionLogin } from '../src/domain/login.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
@@ -256,6 +256,20 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
     expect((own.capped as { env: Record<string, string> }).env.NODE_OPTIONS).toBe('--max-old-space-size=256')
     // The system's stay: PATH, HOME, locale, proxies.
     for (const name of Object.keys(QWEN_SYSTEM_ENV)) expect(env).not.toHaveProperty(name)
+  })
+
+  it('runs an agent\'s sessions on the API its record names, asking or not as it says', () => {
+    const runtime: SessionAgentRuntime = {
+      id: 'nova', configDirs: { qwen: qwenHome }, tempDir: join(home, 'agents', 'nova', 'tmp'), chrome: false, ask: false,
+      credential: () => ({ kind: 'api', baseUrl: 'https://maas.example.com/v1', model: 'qwen3', apiKey: null }),
+      problem: () => null, setProblem: () => {},
+    }
+    const own = provider.launch({ sessionId: 'c-2', address: 'x-c2', space: { ...space, runtime }, providerSessionId: null, resume: false, initialPrompt: null, unattended: false })
+    expect(own.env).toMatchObject({ OPENAI_BASE_URL: 'https://maas.example.com/v1', OPENAI_MODEL: 'qwen3' })
+    expect(own.env).not.toHaveProperty('OPENAI_API_KEY')
+    expect(own.args).toEqual(expect.arrayContaining(['--approval-mode', 'yolo']))
+    const asking = provider.launch({ sessionId: 'c-3', address: 'x-c3', space: { ...space, runtime: { ...runtime, ask: true } }, providerSessionId: null, resume: false, initialPrompt: null, unattended: false })
+    expect(asking.args).toEqual(expect.arrayContaining(['--approval-mode', 'auto']))
   })
 
   it('follows the user\'s permission settings — except where nobody is watching', () => {

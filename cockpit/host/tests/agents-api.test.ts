@@ -59,6 +59,11 @@ beforeAll(async () => {
       if (login === 'gone') throw new LoginError('NO_SUCH_LOGIN', 'There is no such login.')
       if (id === 'old') throw new LoginError('NO_OWN_RUNTIME', 'no runtime')
     },
+    setAgentChoices: async (id: string, choices: Record<string, unknown>) => {
+      calls.push(['choices', id, choices])
+      if (choices.start === 'gemini') throw new AgentError('INVALID_INPUT', 'start must be one of claude, codex, qwen.')
+      if ((choices.use as Record<string, unknown> | undefined)?.claude === 'sub-gone00') throw new AgentError('NO_SUCH_SUBSCRIPTION', 'There is no such subscription.')
+    },
     setAgentSwitches: async (id: string, switches: Record<string, unknown>) => {
       calls.push(['switches', id, switches])
       if (switches.chrome === 'yes') throw new AgentError('INVALID_INPUT', 'chrome must be true or false.')
@@ -129,6 +134,22 @@ describe('agents API', () => {
     expect(await errorOf(await send('PATCH', '/api/agents/juno', { chrome: 'yes' }))).toEqual([400, 'INVALID_INPUT'])
     agents.add({ id: 'old', brainId: 'brain-old', url: 'http://127.0.0.1:1', token: 't-old' })
     expect(await errorOf(await send('PATCH', '/api/agents/old', { login: 'work' }))).toEqual([409, 'NO_OWN_RUNTIME'])
+  })
+
+  it('changes what an agent runs on, the CLI it starts with and whether it asks', async () => {
+    const res = await send('PATCH', '/api/agents/juno', { use: { claude: 'sub-abcdef' }, start: 'codex', ask: false })
+    expect(res.status).toBe(200)
+    expect(calls.at(-1)).toEqual(['choices', 'juno', { use: { claude: 'sub-abcdef' }, start: 'codex', ask: false }])
+    await send('PATCH', '/api/agents/juno', { ask: true })
+    expect(calls.at(-1)).toEqual(['choices', 'juno', { ask: true }])
+    expect(await errorOf(await send('PATCH', '/api/agents/juno', { start: 'gemini' }))).toEqual([400, 'INVALID_INPUT'])
+    expect(await errorOf(await send('PATCH', '/api/agents/juno', { use: { claude: 'sub-gone00' } }))).toEqual([400, 'NO_SUCH_SUBSCRIPTION'])
+  })
+
+  it('creates an agent with a name only: the page names no login', async () => {
+    const made = await send('POST', '/api/agents', { name: 'Kira' })
+    expect(made.status).toBe(201)
+    expect(calls.filter((c) => c[0] === 'create').at(-1)).toEqual(['create', { name: 'Kira' }])
   })
 
   it('reads an agent brain on the host\'s token, GET only, and knows no other agent', async () => {

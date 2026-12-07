@@ -3,6 +3,9 @@ import type { ProviderId } from '../domain/agent-provider.js'
 import type { FolderSet } from '../domain/folder-set.js'
 import { startedOn, type LoginAccount, type SessionLogin } from '../domain/login.js'
 import type { LoginAgents, Logins } from './logins.js'
+import { OWN, OWN_SIGN_IN, SHARED_KINDS, isUseValue, usualChoices, type AgentUse } from '../domain/subscription.js'
+import { PROVIDER_IDS } from '../domain/agent-provider.js'
+import type { SubscriptionAgents, SubscriptionStore } from './subscriptions.js'
 
 /**
  * The agents of a home (Settings › Agents, the new-space dialog, `eml-cockpit agent create`): a new agent with its
@@ -20,7 +23,7 @@ import type { LoginAgents, Logins } from './logins.js'
 
 export type AgentErrorCode =
   | 'INVALID_NAME' | 'INVALID_INPUT' | 'AGENT_EXISTS' | 'NO_SUCH_AGENT' | 'NO_SUCH_LOGIN' | 'NO_SUCH_SPACE'
-  | 'NO_OWN_RUNTIME' | 'RECORD_V1' | 'RUNTIME_PROBLEM' | 'SESSIONS_RUNNING'
+  | 'NO_OWN_RUNTIME' | 'RECORD_V1' | 'RUNTIME_PROBLEM' | 'SESSIONS_RUNNING' | 'NO_SUCH_SUBSCRIPTION'
 
 export class AgentError extends Error {
   constructor(readonly code: AgentErrorCode, message: string) {
@@ -160,6 +163,8 @@ export interface AgentsDeps {
   spaces: AgentSpaces
   sessions: SpaceSessionsDeps
   logins: Pick<Logins, 'catalog' | 'assignAgent'>
+  /** The subscriptions agents run on (Settings › Subscriptions & APIs). */
+  subscriptions: Pick<SubscriptionStore, 'list' | 'get'>
   /** A login's folders by its id (paths.ts loginById). */
   loginFolders: (loginId: string) => FolderSet
   /** The agent's id from its name (core slugifyIdentityName, as the first-run setup makes it). */
@@ -177,14 +182,32 @@ export interface AgentDetails {
   signedIn: Partial<Record<ProviderId, boolean>> | null
   /** The endpoint Qwen Code runs with on its login; null when it has none or no Qwen Code folder. */
   qwenEndpoint: ModelEndpoint | null
+  /** Per agent CLI what it runs on (a subscription's id, 'own', null); null without a v2 record. */
+  use: AgentUse | null
+  /** The agent CLI its new sessions start with; null without a v2 record. */
+  start: ProviderId | null
+  /** Ask before risky actions; null without a v2 record. */
+  ask: boolean | null
+  /** Per agent CLI whether a session can start on what it names now; null without a v2 record. */
+  ready: Partial<Record<ProviderId, boolean>> | null
+  /** Per agent CLI the sign-in in its own folder (Claude Code, Codex); null without a readable record. */
+  accounts: Partial<Record<ProviderId, LoginAccount | null>> | null
   /** Why its sessions can't start now; null when they can. */
   problem: string | null
 }
 
+/** What Settings › Agents changes of what an agent runs on: per CLI, the CLI it starts with, whether it asks. */
+export interface AgentChoices {
+  use?: unknown
+  start?: unknown
+  ask?: unknown
+}
+
 export interface Agents {
   details(agentId: string): Promise<AgentDetails>
-  createAgent(input: { name: unknown; login: unknown; skills?: 'all' | string[] }): Promise<{ id: string; name: string }>
+  createAgent(input: { name: unknown; login?: unknown; skills?: 'all' | string[] }): Promise<{ id: string; name: string }>
   setAgentLogin(agentId: string, loginId: string): Promise<SessionLogin>
+  setAgentChoices(agentId: string, choices: AgentChoices): Promise<void>
   setAgentSwitches(agentId: string, switches: { chrome?: unknown; skills?: unknown }): Promise<void>
   moveSpaceToAgent(spaceId: string, agentId: string): Promise<void>
 }
@@ -243,6 +266,30 @@ export function recordLogins(deps: Pick<AgentsDeps, 'records' | 'brains' | 'live
   }
 }
 
+/** The agents as the subscriptions see them (application/subscriptions.ts SubscriptionAgents): what each v2 record names. */
+export function recordSubscriptionAgents(deps: Pick<AgentsDeps, 'records' | 'brains' | 'live'>): SubscriptionAgents {
+  return {
+    async list() {
+      return deps.brains.list().map((agent) => {
+        if (agent.ownRuntime) {
+          try {
+            const record = deps.records.read(agent.id)
+            if (record.version === 2) return { id: agent.id, name: agent.name, use: record.use, start: record.start }
+          } catch { /* the runtime reports its own problem */ }
+        }
+        return { id: agent.id, name: agent.name, use: null, start: null }
+      })
+    },
+    async accounts(agentId) {
+      try {
+        return await deps.live.accounts(deps.records.read(agentId))
+      } catch {
+        return {}
+      }
+    },
+  }
+}
+
 export function createAgents(deps: AgentsDeps): Agents {
   const agentOf = (agentId: string) => deps.brains.list().find((a) => a.id === agentId)
 
@@ -271,26 +318,55 @@ export function createAgents(deps: AgentsDeps): Agents {
     }
   }
 
+  /** The endpoint of the API a record names for Qwen Code, without its key. */
+  const apiEndpoint = (id: string | null): ModelEndpoint | null => (id && id !== OWN ? deps.subscriptions.get(id)?.endpoint ?? null : null)
+
+  /** Per CLI the record names: whether a session can start on it now. */
+  const readyOf = (record: AgentRecordV2, signedIn: Partial<Record<ProviderId, boolean>>): Partial<Record<ProviderId, boolean>> =>
+    Object.fromEntries(PROVIDER_IDS.filter((id) => record.harnesses[id]).map((id) => {
+      const value = record.use[id]
+      const ready = value === null ? false : value === OWN ? signedIn[id] === true : deps.subscriptions.get(value)?.cli === id
+      return [id, ready]
+    }))
+
+  /** The agents' choices now, for the usual ones of a new agent. */
+  const choicesNow = () => deps.brains.list().flatMap((a) => {
+    if (!a.ownRuntime) return []
+    try {
+      const record = deps.records.read(a.id)
+      return record.version === 2 ? [{ use: record.use, start: record.start }] : []
+    } catch {
+      return []
+    }
+  })
+
   return {
     async details(agentId) {
       const agent = agentOf(agentId)
       if (!agent) throw new AgentError('NO_SUCH_AGENT', 'No such agent')
-      if (!agent.ownRuntime) return { ownRuntime: false, login: null, chrome: null, skills: null, signedIn: null, qwenEndpoint: null, problem: null }
+      const none = { use: null, start: null, ask: null, ready: null, accounts: null }
+      if (!agent.ownRuntime) return { ownRuntime: false, login: null, chrome: null, skills: null, signedIn: null, qwenEndpoint: null, ...none, problem: null }
       let record: AgentRecord
       try {
         record = deps.records.read(agentId)
       } catch (err) {
-        return { ownRuntime: true, login: null, chrome: null, skills: null, signedIn: null, qwenEndpoint: null, problem: (err as Error).message }
+        return { ownRuntime: true, login: null, chrome: null, skills: null, signedIn: null, qwenEndpoint: null, ...none, problem: (err as Error).message }
       }
-      const known = record.version === 2 && (await deps.logins.catalog()).logins.some((l) => l.id === record.login)
+      const [signedIn, accounts] = await Promise.all([deps.live.signedIn(record), deps.live.accounts(record)])
+      const v2 = record.version === 2 ? record : null
       return {
         ownRuntime: true,
         login: record.login,
         chrome: record.chrome,
         skills: record.skills,
-        signedIn: await deps.live.signedIn(record),
-        qwenEndpoint: deps.live.qwenEndpoint(record),
-        problem: record.version === 2 && !known ? `Its login "${record.login}" is gone; pick another one in Settings › Agents.` : null,
+        signedIn,
+        qwenEndpoint: v2 ? apiEndpoint(v2.use.qwen) : deps.live.qwenEndpoint(record),
+        use: v2?.use ?? null,
+        start: v2?.start ?? null,
+        ask: v2?.ask ?? null,
+        ready: v2 ? readyOf(v2, signedIn) : null,
+        accounts,
+        problem: null,
       }
     },
 
@@ -300,9 +376,13 @@ export function createAgents(deps: AgentsDeps): Agents {
       const id = deps.slugify(name)
       if (!id || !AGENT_ID.test(id)) throw new AgentError('INVALID_NAME', 'An agent\'s name needs at least one Latin letter or digit.')
       if ((await deps.brains.taken()).includes(id) || deps.records.exists(id)) throw new AgentError('AGENT_EXISTS', `There is already an agent or a person named "${id}".`)
-      const { logins } = await deps.logins.catalog()
-      if (typeof input.login !== 'string' || !logins.some((l) => l.id === input.login)) throw new AgentError('NO_SUCH_LOGIN', 'There is no such login.')
-      const record = newAgentRecord({ agentId: id, login: input.login, folder: deps.records.folderOf(id), skills: input.skills ?? 'all' })
+      // The login stays internal (the migration's undo reads it): the one named, else the default.
+      const { logins, defaultId } = await deps.logins.catalog()
+      const login = input.login === undefined || input.login === null ? defaultId : input.login
+      if (typeof login !== 'string' || !logins.some((l) => l.id === login)) throw new AgentError('NO_SUCH_LOGIN', 'There is no such login.')
+      // It runs on the usual subscriptions and starts with the usual CLI, asking before risky actions.
+      const usual = usualChoices(deps.subscriptions.list(), choicesNow())
+      const record = newAgentRecord({ agentId: id, login, folder: deps.records.folderOf(id), skills: input.skills ?? 'all', use: usual.use, start: usual.start, ask: true })
       try {
         deps.records.create(record)
       } catch (err) {
@@ -328,6 +408,29 @@ export function createAgents(deps: AgentsDeps): Agents {
 
     async setAgentLogin(agentId, loginId) {
       return deps.logins.assignAgent(agentId, loginId)
+    },
+
+    async setAgentChoices(agentId, choices) {
+      const { use, start, ask } = choices
+      if (use === undefined && start === undefined && ask === undefined) throw new AgentError('INVALID_INPUT', 'Give use, start, ask or more.')
+      if (start !== undefined && !(PROVIDER_IDS as readonly unknown[]).includes(start)) throw new AgentError('INVALID_INPUT', `start must be one of ${PROVIDER_IDS.join(', ')}.`)
+      if (ask !== undefined && typeof ask !== 'boolean') throw new AgentError('INVALID_INPUT', 'ask must be true or false.')
+      if (use !== undefined && (!use || typeof use !== 'object' || Array.isArray(use))) throw new AgentError('INVALID_INPUT', 'use must name what each agent CLI runs on.')
+      const record = v2Record(deps, agentId)
+      const next: AgentUse = { ...record.use }
+      for (const [cli, value] of Object.entries((use ?? {}) as Record<string, unknown>)) {
+        if (!(PROVIDER_IDS as readonly string[]).includes(cli)) throw new AgentError('INVALID_INPUT', `There is no agent CLI "${cli}".`)
+        const id = cli as ProviderId
+        if (!isUseValue(id, value)) {
+          throw new AgentError('INVALID_INPUT', SHARED_KINDS[id].length === 0
+            ? 'Codex is signed in per agent; it takes no subscription.'
+            : `${value === OWN && !OWN_SIGN_IN[id] ? 'This agent CLI has no sign-in of its own' : 'That is no subscription'}.`)
+        }
+        if (typeof value === 'string' && value !== OWN && deps.subscriptions.get(value)?.cli !== id) throw new AgentError('NO_SUCH_SUBSCRIPTION', 'There is no such subscription.')
+        next[id] = value
+      }
+      deps.records.write({ ...record, use: next, ...(start !== undefined ? { start: start as ProviderId } : {}), ...(ask !== undefined ? { ask: ask as boolean } : {}) })
+      await deps.live.reopen(agentId)
     },
 
     async setAgentSwitches(agentId, switches) {

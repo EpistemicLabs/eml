@@ -10,7 +10,7 @@ import { agentTempDir } from './infrastructure/agent-folders.js'
 import { codexConfigFile } from './infrastructure/providers/codex/index.js'
 import { qwenSettingsFile } from './infrastructure/providers/qwen/index.js'
 import type { SpacePluginFiles } from './application/space-plugins.js'
-import type { ProviderId, SessionSpace } from './domain/agent-provider.js'
+import type { AgentProvider, ProviderId, SessionSpace } from './domain/agent-provider.js'
 import { HOME_LOGIN_ID, resolveSpaceLogin, resumeProblem, type SessionLogin } from './domain/login.js'
 import { DEFAULT_SPACE_COLOR, type SpaceColor } from './domain/space-color.js'
 import { COCKPIT_FOLDERS_DIR, COCKPIT_HOME, loginById, spaceConfigDir, spaceEmlDir } from './paths.js'
@@ -151,6 +151,18 @@ export function signInLoginOf(space: Pick<BrainSpace, 'login' | 'runtime'>): Ses
   if (!own) return space.login
   const login = agentLoginOf(space)
   return { ...login, configDirs: { ...login.configDirs, ...own.configDirs } }
+}
+
+/**
+ * Whether a session of this provider can talk to its model in the space now: for an agent's own runtime, on what its
+ * record names (a subscription that is there, an API, or its folder's own sign-in); else the sign-in in its login.
+ */
+export async function signedInFor(space: Pick<BrainSpace, 'login' | 'runtime'>, provider: AgentProvider): Promise<boolean> {
+  const own = ownRuntimeOf(space)
+  const credential = own?.credential ? own.credential(provider.id) : { kind: 'own' as const }
+  if (credential === null) return false
+  if (credential.kind !== 'own') return true
+  return provider.auth.signedIn(signInLoginOf(space)).catch(() => false)
 }
 
 /** Why a session of this provider can't start in the space now: its runtime's problem (an own one's, else its login's); null when it can. */

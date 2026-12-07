@@ -5,6 +5,7 @@ import { AGENTS_DIR, LOGINS_DIR } from '../src/paths.js'
 import { openSpaceRuntime } from '../src/agent-runtime.js'
 import { allowedMcpServers, newAgentRecord, type AgentRecordV1, type AgentRecordV2 } from '../src/domain/agent-runtime.js'
 import { readAgentMcpDefinitions, readAgentRuntime, writeAgentMcpDefinitions, writeAgentRuntime } from '../src/infrastructure/agent-records.js'
+import { fileSubscriptionStore } from '../src/infrastructure/subscription-store.js'
 
 // An agent's runtime record (agent.json), its MCP file and the problems a space with it reports, word for word:
 // the pane shows these messages as they are.
@@ -16,9 +17,11 @@ const mcpFile = join(dir, 'mcp-servers.json')
 const configDir = join(dir, 'claude-config')
 // A v1 record as it is on disk today (no version), and as the cockpit reads it.
 const valid = () => ({ agentId: AGENT, mcpServers: ['alpha'], skills: ['mine'], tempDir: join(dir, 'tmp'), harnesses: { claude: { configDir } } })
-const validRead = (chrome = false): AgentRecordV1 => ({ version: 1, ...valid(), login: null, chrome })
+// What a record from before `use`, `start` and `ask` runs on until the boot settles it.
+const choices = () => ({ use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude' as const, ask: true })
+const validRead = (chrome = false): AgentRecordV1 => ({ version: 1, ...valid(), login: null, chrome, ...choices() })
 const v2 = (): AgentRecordV2 => ({
-  version: 2, agentId: AGENT, login: 'work', skills: 'all', chrome: true, tempDir: join(dir, 'tmp'),
+  version: 2, agentId: AGENT, login: 'work', ...choices(), skills: 'all', chrome: true, tempDir: join(dir, 'tmp'),
   harnesses: { claude: { configDir }, codex: { configDir: join(dir, 'codex-config') }, qwen: { configDir: join(dir, 'qwen-config') } },
 })
 const writeRecord = (record: unknown) => {
@@ -120,9 +123,35 @@ describe('the agent record', () => {
     ['a relative tempDir', { ...v2(), tempDir: 'tmp' }, `${recordFile}: tempDir must be an absolute path`],
     ['no harnesses', { ...v2(), harnesses: undefined }, `${recordFile} names no config folder`],
     ['a relative configDir', { ...v2(), harnesses: { codex: { configDir: 'codex-config' } } }, `${recordFile}: configDir must be an absolute path`],
+    ['a use that is not an object', { ...v2(), use: 'own' }, `${recordFile}: use must name what each agent CLI runs on`],
+    ['a Codex subscription (Codex signs in per agent only)', { ...v2(), use: { claude: 'own', codex: 'sub-abcdef', qwen: null } }, `${recordFile}: use.codex must be a subscription's id, "own" or null`],
+    ['a Qwen Code own sign-in', { ...v2(), use: { claude: 'own', codex: 'own', qwen: 'own' } }, `${recordFile}: use.qwen must be a subscription's id, "own" or null`],
+    ['an unknown start', { ...v2(), start: 'gemini' }, `${recordFile}: start must be one of claude, codex, qwen`],
+    ['an ask that is not a switch', { ...v2(), ask: 'yes' }, `${recordFile}: ask must be true or false`],
   ])('refuses a v2 record with %s', (_name, record, message) => {
     writeRecord(record)
     expect(() => readAgentRuntime(AGENT)).toThrow(new Error(message))
+  })
+})
+
+describe('what a v2 record runs on', () => {
+  it('reads its subscriptions per CLI, the CLI it starts with and whether it asks', () => {
+    const record = { ...v2(), use: { claude: 'sub-abcdef', codex: 'own', qwen: 'sub-qwen01' }, start: 'qwen', ask: false }
+    writeRecord(record)
+    expect(readAgentRuntime(AGENT)).toEqual(record)
+    expect(JSON.parse(readFileSync(recordFile, 'utf8'))).toEqual(record)
+  })
+
+  it('reads a record from before them with its own sign-ins, Claude Code and asking', () => {
+    const { use: _use, start: _start, ask: _ask, ...older } = v2()
+    writeRecord(older)
+    expect(readAgentRuntime(AGENT)).toEqual(v2())
+  })
+
+  it('makes a new record on the choices given', () => {
+    const made = newAgentRecord({ agentId: AGENT, login: 'work', folder: dir, skills: 'all', use: { claude: 'sub-abcdef', codex: 'own', qwen: null }, start: 'codex', ask: false })
+    expect(made).toMatchObject({ use: { claude: 'sub-abcdef', codex: 'own', qwen: null }, start: 'codex', ask: false })
+    expect(() => newAgentRecord({ agentId: AGENT, login: 'work', folder: dir, skills: 'all', use: { claude: 'own', codex: 'own', qwen: 'own' } })).toThrow('use.qwen')
   })
 })
 
@@ -225,18 +254,36 @@ describe('a space\'s runtime', () => {
     expect(runtime.problem('claude')).toBe(stop('the listed skills mine are not in its folder'))
   })
 
-  it('stops a v2 record\'s sessions while the login it names is gone; the home login is always there', () => {
+  it('stops a v2 record\'s sessions for a CLI it names nothing for, or a subscription that is gone; its login does not matter', () => {
     rmSync(join(LOGINS_DIR, 'work'), { recursive: true, force: true })
-    writeRecord(v2())
+    const store = fileSubscriptionStore(join(dir, '..', 'subscriptions.json'))
+    const kept = store.add({ cli: 'claude', kind: 'token', label: null, who: null }, { token: 'sk-ant-oat01-x' })
+    writeRecord({ ...v2(), use: { claude: kept.id, codex: 'own', qwen: null } })
     mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
     writeFileSync(generated('claude', configDir), '{}')
-    const runtime = openSpaceRuntime(AGENT, generated)
-    expect(runtime.problem('claude')).toBe(stop('its login "work" is gone; pick another one in Settings › Agents'))
-    mkdirSync(join(LOGINS_DIR, 'work'), { recursive: true })
+    const runtime = openSpaceRuntime(AGENT, generated, store)
     expect(runtime.problem('claude')).toBeNull()
-    writeRecord({ ...v2(), login: 'home' })
-    rmSync(join(LOGINS_DIR, 'work'), { recursive: true, force: true })
-    expect(openSpaceRuntime(AGENT, generated).problem('claude')).toBeNull()
+    expect(runtime.credential?.('claude')).toEqual({ kind: 'token', token: 'sk-ant-oat01-x' })
+    expect(runtime.credential?.('codex')).toEqual({ kind: 'own' })
+    expect(runtime.problem('qwen')).toBe(stop('it has no Qwen Code API; pick one in Settings › Agents'))
+    expect(runtime.credential?.('qwen')).toBeNull()
+    store.remove(kept.id)
+    expect(runtime.problem('claude')).toBe(stop('its Claude Code subscription is gone; pick another one in Settings › Agents'))
+    expect(runtime.credential?.('claude')).toBeNull()
+  })
+
+  it('hands a v2 record\'s start, ask and API to its sessions', () => {
+    const store = fileSubscriptionStore(join(dir, '..', 'subscriptions.json'))
+    const api = store.add({ cli: 'qwen', kind: 'api', label: 'm', who: 'h', endpoint: { baseUrl: 'https://h/v1', model: 'm' } }, { apiKey: 'k' })
+    writeRecord({ ...v2(), use: { claude: 'own', codex: 'own', qwen: api.id }, start: 'qwen', ask: false })
+    const runtime = openSpaceRuntime(AGENT, generated, store)
+    expect(runtime).toMatchObject({ start: 'qwen', ask: false })
+    expect(runtime.credential?.('qwen')).toEqual({ kind: 'api', baseUrl: 'https://h/v1', model: 'm', apiKey: 'k' })
+    // A v1 record: its own folders' sign-ins, the cockpit-wide start and mode.
+    writeRecord(valid())
+    const v1 = openSpaceRuntime(AGENT, generated, store)
+    expect(v1.ask).toBeUndefined()
+    expect(v1.credential?.('qwen')).toEqual({ kind: 'own' })
   })
 
   it('opens a v2 record with a folder per CLI it names; its tools are the space\'s plugins, so it needs no MCP file', () => {
@@ -251,8 +298,10 @@ describe('a space\'s runtime', () => {
   })
 
   it('runs Codex and Qwen Code in the folders a v2 record names, once the cockpit wrote their files there', () => {
-    writeRecord(v2())
-    const runtime = openSpaceRuntime(AGENT, generated)
+    const store = fileSubscriptionStore(join(dir, '..', 'subscriptions.json'))
+    const api = store.add({ cli: 'qwen', kind: 'api', label: 'm', who: 'h', endpoint: { baseUrl: 'https://h/v1', model: 'm' } }, {})
+    writeRecord({ ...v2(), use: { claude: 'own', codex: 'own', qwen: api.id } })
+    const runtime = openSpaceRuntime(AGENT, generated, store)
     for (const cli of ['codex', 'qwen'] as const) {
       const folder = join(dir, `${cli}-config`)
       mkdirSync(folder, { recursive: true })

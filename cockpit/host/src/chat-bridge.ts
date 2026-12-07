@@ -980,7 +980,7 @@ export class ChatBridge {
     const space = this.ctx.spaces.resolve(request.spaceId ?? null)
     const project = this.projectFor(space, request.projectId)
     if (!project?.path) return `project ${request.projectId} has no folder`
-    const provider = this.ctx.providers.get(request.provider ?? '') ?? this.ctx.providers.default()
+    const provider = this.ctx.providers.get(request.provider ?? '') ?? this.ctx.providers.default(space.id)
     const problem = provider.runtime.problem() ?? launchProblem(space, provider.id)
     if (problem) return problem
     if (this.entries.has(sessionId)) return 'already running'

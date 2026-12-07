@@ -1,4 +1,4 @@
-import type { AgentSettings } from '../../../domain/agent-provider.js'
+import type { AgentSettings, SessionAgentRuntime } from '../../../domain/agent-provider.js'
 import { readAgentSettings, writeAgentSettings } from '../../../provider-settings.js'
 
 /**
@@ -76,4 +76,14 @@ export const codexSettings: AgentSettings = {
     writeAgentSettings(next)
     return null
   },
+}
+
+/**
+ * The mode a session of an agent starts in: its record's "Ask before risky actions" (on: auto, the sandbox with the
+ * reviewer; off: off, no sandbox and no questions); the cockpit-wide setting of before for a space whose agent has
+ * no v2 record.
+ */
+export function codexModeOf(runtime: Pick<SessionAgentRuntime, 'ask'> | null | undefined): CodexPermissionMode {
+  if (runtime?.ask === undefined) return readCodexSettings().permissionMode
+  return runtime.ask ? 'auto' : 'off'
 }
