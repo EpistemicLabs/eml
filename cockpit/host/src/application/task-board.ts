@@ -16,7 +16,7 @@ import { taskNameOf } from '../domain/task-title.js'
 import type { TaskWaitsSeen } from '../domain/session-attention.js'
 import type { RunningCommand } from '../domain/session-runtime.js'
 import {
-  coverageOf, isHeldReview, isImportant, placeOf, turnOf, urgencyOf,
+  coverageOf, isHeldReview, isImportant, placeOf, turnOf, urgencyOf, waitKind,
   type Coverage, type LiveFacts, type NobodyReason, type Place, type TaskFacts, type Turn, type TurnGroup, type WaitingOn,
 } from '../domain/task-turn.js'
 import { ancestors, CLOSED_PAGE, closedPages, refused } from './step-reads.js'
@@ -75,6 +75,8 @@ export interface BoardTask {
   /** How it hangs in its tree: a sub-task under parentId, spun off from originId, or a root. */
   rel: 'sub' | 'spun' | null
   waitingOn?: WaitingOn
+  /** Its waits on someone outside, by id: what the owner can remove (task-commands.ts remove_wait). Missing when none. */
+  outsideWaits?: Array<{ id: string; who: string; why?: string; since?: string }>
   updatedAt: string | null
   turn: Turn | null
   /** Where Now shows it instead of Needs you: nobody started it, or nobody is on it (domain/task-turn.ts placeOf). */
@@ -802,6 +804,10 @@ export function createTaskBoard(deps: TaskBoardDeps) {
           ...(facts.priority ? { priority: facts.priority } : {}),
           ...(facts.due ? { due: facts.due } : {}),
           ...(facts.waitingOn ? { waitingOn: facts.waitingOn } : {}),
+          ...(() => {
+            const outside = OPEN_STATUSES.has(row.status) ? waitsOf(props).filter((w) => waitKind(w) === 'outside') : []
+            return outside.length ? { outsideWaits: outside.map((w) => ({ id: w.id, who: w.who, ...(w.why ? { why: w.why } : {}), ...(w.since ? { since: w.since } : {}) })) } : {}
+          })(),
           turn: turn?.turn ?? null,
           ...(() => { const place = placeOf(facts, turn); return place ? { place } : {} })(),
           ...(turn?.group ? { group: turn.group } : {}),

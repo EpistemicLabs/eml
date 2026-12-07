@@ -102,6 +102,8 @@ export interface BoardTask {
   /** How it hangs in its tree: a sub-task, spun off, or a root. */
   rel?: 'sub' | 'spun' | null;
   waitingOn?: WaitingOn;
+  /** Its waits on someone outside, by id: what its owner can remove. Missing when none, or from an older host. */
+  outsideWaits?: Array<{ id: string; who: string; why?: string; since?: string }>;
   updatedAt: string | null;
   turn: Turn | null;
   /** Where Now shows it instead of Needs you (host domain/task-turn.ts placeOf); missing from an older host. */
@@ -540,6 +542,12 @@ export async function fetchBound(task: Pick<BoardTask, 'id' | 'spaceId'>, signal
 export function useBound(task: Pick<BoardTask, 'id' | 'spaceId'>, enabled: boolean, fresh = false) {
   return useQuery({ ...(fresh ? { refetchOnMount: 'always' as const } : {}), queryKey: ['task-bound', task.spaceId, task.id] as const, queryFn: ({ signal }) => fetchBound(task, signal), enabled });
 }
+/** Parks the whole task (every wait on it; one without waits gets a parked "Pick this up again" step) until an instant or 'open'; 'now' brings it back. */
+export const parkTask = (task: Pick<BoardTask, 'id' | 'spaceId'>, until: string, opId = newOpId()) =>
+  post(`/api/v1/tasks/${encodeURIComponent(task.id)}/park`, { opId, spaceId: task.spaceId, until });
+/** Takes a wait on someone outside off the task. At once. */
+export const removeWait = (task: Pick<BoardTask, 'id' | 'spaceId'>, waitId: string, opId = newOpId()) =>
+  post(`/api/v1/tasks/${encodeURIComponent(task.id)}/remove-wait`, { opId, spaceId: task.spaceId, waitId });
 export const snooze = (item: InboxItem, until: string, opId = newOpId()) =>
   post(`/api/v1/tasks/${encodeURIComponent(item.taskId ?? '')}/snooze`, { opId, spaceId: item.space, key: item.key, until, ...(item.waitId ? { waitId: item.waitId } : {}) });
 /** A close's answer to what is tied to the task: the ids that stay, of those the viewer was asked about. */
@@ -1700,10 +1708,13 @@ export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolea
     if (item.kind === 'stalled') return bar('start', 'Opens the start window: the goal first, then who works on it.', { later: true });
     return bar(null, 'Write your answer in the chat.', { ...asks, decide: Boolean(item.waitId) });
   }
-  if (task.turn === 'parked') return task.waitingOn && task.waitingOn.who !== viewer ? bar(null, `Parked by ${task.waitingOn.who}.`) : bar('bring_back', 'Puts it back into your Inbox.');
-  if (notStarted(task)) return bar('start', 'Asks for the goal, then who works on it.');
-  if (task.place === 'nobody') return bar(null, 'Nobody is on it. Write in its chat or hand it over to go on.');
-  return bar(null, 'Nothing to do.');
+  // Another member's parked ask is theirs to end; a wait on someone outside is nobody's move, so its owner brings the task back.
+  if (task.turn === 'parked') return task.waitingOn && task.waitingOn.who !== viewer && task.waitingOn.kind !== 'outside' ? bar(null, `Parked by ${task.waitingOn.who}.`) : bar('bring_back', 'Puts it back on the board.');
+  // No ask of the viewer's: Later parks the whole task, its owner's call; not while its agent works on it.
+  const park = task.owner === viewer && task.turn !== 'agent_working' ? { later: true, noDate: true } : {};
+  if (notStarted(task)) return bar('start', 'Asks for the goal, then who works on it.', park);
+  if (task.place === 'nobody') return bar(null, 'Nobody is on it. Write in its chat or hand it over to go on.', park);
+  return bar(null, 'Nothing to do.', park);
 }
 
 /**

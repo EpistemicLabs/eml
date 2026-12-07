@@ -76,7 +76,7 @@ export function showReply(): void {
 }
 
 
-export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, spaces, sessionId, ask: openedAsk, openedAt, acting = false, phone = false, onClose, onOpenTask, onHandOver, onBar, onTell, onTake, onAddStep, desk, onCloseDone, onDrop, onEndSchedule, onSchedule, onReopen, onContinue }: {
+export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, spaces, sessionId, ask: openedAsk, openedAt, acting = false, phone = false, onClose, onOpenTask, onHandOver, onBar, onTell, onTake, onRemoveWait, onAddStep, desk, onCloseDone, onDrop, onEndSchedule, onSchedule, onReopen, onContinue }: {
   task: BoardTask;
   board: Board;
   now: number;
@@ -100,6 +100,8 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   onHandOver: (task: BoardTask, mode: HandOverMode) => void;
   /** The bar's buttons, on the viewer's own ask (none on a task that asks nothing). */
   onBar: (task: BoardTask, action: BarAction, item: InboxItem | null) => Promise<void>;
+  /** Its owner takes a wait on someone outside off the task. */
+  onRemoveWait?: (task: BoardTask, waitId: string) => void;
   /** Write on a task without a session: one starts with the text. True once it is on its way. */
   onTell: (task: BoardTask, telling: Telling, opId: string) => Promise<boolean>;
   /** Become the owner of a task nobody owns. */
@@ -215,6 +217,10 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
     { label: 'Hand over…', onSelect: () => onHandOver(task, 'now') },
     { label: 'Close as done', disabled: cannotClose || acting, onSelect: () => onCloseDone(task) },
     { label: 'Not needed', disabled: cannotClose || acting, onSelect: () => onDrop(task), destructive: true },
+    // A wait on someone outside that no longer holds (an old blocker, say): its owner takes it off.
+    ...(onRemoveWait && task.owner === board.viewer ? (task.outsideWaits ?? []).map((w) => ({
+      label: `Remove wait: ${w.why?.trim() || w.who}`, disabled: acting, onSelect: () => onRemoveWait(task, w.id),
+    })) : []),
   ];
   const menuNote = held ? 'It has open steps: close or move them first.' : cannotClose ? `Its routine is ${task.owner}'s to end.` : null;
 

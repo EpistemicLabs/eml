@@ -156,6 +156,30 @@ const READ_TREE_INPUT = {
   before: z.string().describe('What you are about to do, in a few words that follow "before": "loading the live model". Your user reads it in the chat.'),
 }
 
+export const TASK_HOLD_TOOL = 'task_hold'
+export const TASK_HOLD_ACTIONS = ['park', 'unpark', 'remove_wait'] as const
+export type TaskHoldAction = typeof TASK_HOLD_ACTIONS[number]
+/** What task_hold asks of the board's commands (application/task-commands.ts park and remove_wait), as the session's owner. */
+export type TaskHoldRequest = { kind: 'park'; taskId: string; until: string } | { kind: 'remove_wait'; taskId: string; waitId: string }
+// Agent-facing text, reviewed with Dominik (task 0d75ee89, 2026-12-07).
+const TASK_HOLD_DESCRIPTION = 'Park a task, bring it back, or remove a wait from it — only when its owner asked for it in this chat. '
+  + 'park: the task leaves the board\'s working lists and shows under Parked until `until` (a date; left out: no date); nothing runs on it meanwhile. '
+  + 'unpark: brings it back now. '
+  + 'remove_wait: takes a wait on someone outside off the task (its id from eml_get), e.g. one that no longer holds.'
+/** What a refusal of the board's command says to the agent, where the command gives no words of its own. */
+export const TASK_HOLD_REFUSALS: Readonly<Record<string, string>> = {
+  unknown_task: 'there is no task with that id in this session\'s space; use its full id',
+  task_closed: 'the task is closed',
+  no_brain: 'the brain did not answer; try again',
+  unknown_space: 'this session\'s space is gone',
+}
+const TASK_HOLD_INPUT = {
+  action: z.enum(TASK_HOLD_ACTIONS),
+  task_id: z.string().describe('The task\'s full id.'),
+  until: z.string().optional(),
+  wait_id: z.string().optional(),
+}
+
 export const SEND_FEEDBACK_TOOL = 'send_feedback'
 /** What a session may send: the like prompt's like and dislike are the page's own. */
 export const SEND_FEEDBACK_KINDS = ['bug', 'feature', 'feedback'] as const
@@ -238,4 +262,5 @@ export const SESSION_TOOLS = {
   readTree: { name: READ_TREE_TOOL, description: () => READ_TREE_DESCRIPTION, input: READ_TREE_INPUT },
   listSessions: { name: LIST_SESSIONS_TOOL, description: () => LIST_SESSIONS_TOOL_DESCRIPTION, input: LIST_SESSIONS_TOOL_INPUT },
   sendFeedback: { name: SEND_FEEDBACK_TOOL, description: () => SEND_FEEDBACK_DESCRIPTION, input: SEND_FEEDBACK_INPUT },
+  taskHold: { name: TASK_HOLD_TOOL, description: () => TASK_HOLD_DESCRIPTION, input: TASK_HOLD_INPUT },
 } as const
