@@ -432,8 +432,11 @@ What each agent's sessions run on, per agent CLI (`domain/subscription.ts`, deci
 
 - **A Claude Code subscription** is signed in once (Settings › Subscriptions & APIs › Add): the host drives
   `claude setup-token` in a pseudo-terminal in a scratch folder, the page opens its link and pastes the code back, and
-  the long-lived token it prints is kept. Every agent on it gets it as `CLAUDE_CODE_OAUTH_TOKEN`; its own folder still
-  keeps its transcripts and settings. A token can also be pasted.
+  the long-lived token it prints is held until the page names the subscription, then kept. Every agent on it gets it
+  as `CLAUDE_CODE_OAUTH_TOKEN`; its own folder still keeps its transcripts and settings. A token can also be pasted.
+- **A name** the user gives each one when adding it (what the agent pickers show), pre-filled with plan and email when
+  the CLI reports them (`claude auth status --json` with the token in a scratch folder, else Anthropic's profile;
+  Claude Code 2.1 reports neither for a setup-token), an API's model and host; renamable in place.
 - **A Qwen Code API** is an OpenAI-compatible endpoint with its model and key, shared the same way.
 - **Codex** is signed in per agent only (decision codex-sign-in-per-agent): a ChatGPT sign-in can't be shared between
   folders (its refresh tokens are single-use). The page lists each ChatGPT account with the agents signed in to it.
@@ -441,12 +444,13 @@ What each agent's sessions run on, per agent CLI (`domain/subscription.ts`, deci
 - **Kept** in `<home>/subscriptions.json` (0600) with their tokens and keys; no answer to the page carries one.
   One is removed only when no agent runs on it.
 - **Per agent** (agent.json v2): `use` (per CLI a subscription's id, `own` or null), `start` (the CLI its new
-  sessions start with) and `ask` (Ask before risky actions: Claude Code auto/bypassPermissions, Codex and Qwen Code
-  auto/off; workers always auto). A CLI that names nothing, or a subscription that is gone, starts no session and
+  sessions start with), `ask` (Ask before risky actions: Claude Code auto/bypassPermissions, Codex and Qwen Code
+  auto/off; workers always auto) and `codex` (its network in the sandbox and the reasoning effort a chat starts with,
+  Settings › Agents › How it works). A CLI that names nothing, or a subscription that is gone, starts no session and
   says why. The boot, the migration and the first run fill them from the settings of before (the default CLI, the
-  permission mode, the home login's setup-token, each login's Qwen Code endpoint), once.
-- **Routes:** `GET`/`POST /api/subscriptions`, `DELETE /api/subscriptions/:id`, `/api/subscriptions/claude/sign-in…`
-  (the setup-token attempt), and `PATCH /api/agents/:id {use, start, ask}`.
+  permission mode, Codex's network and effort, the home login's setup-token, each login's Qwen Code endpoint), once.
+- **Routes:** `GET`/`POST /api/subscriptions`, `PATCH`/`DELETE /api/subscriptions/:id`,
+  `/api/subscriptions/claude/sign-in…` (the setup-token attempt), and `PATCH /api/agents/:id {use, start, ask, codex}`.
 
 ## Logins
 
@@ -776,8 +780,8 @@ the launchers starts a chat with either). The cockpit owns its copy the same way
   Auto-review) and allows what the user asked for, the rest comes to the user; **Ask** — every such
   request comes to the user; **Off** — no sandbox and no questions. The reviewer judges a request
   against what the user asked for; it is not a barrier against the user's own instructions.
-  *Network in the sandbox* opens the network for commands. Worker sessions and task runs always run
-  in Auto.
+  *Network in the sandbox* (per agent, Settings › Agents › How it works) opens the network for commands. Worker
+  sessions and task runs always run in Auto.
 - **Hook trust:** Codex runs a hook from its home's `hooks.json` only once its current text is trusted
   (`hooks.state."<path>:<event>:<i>:<j>".trusted_hash` in `config.toml`, which Codex's terminal writes on "Trust
   all"). The cockpit trusts its own hooks itself whenever it writes them, at every boot: one entry per hook of its
@@ -787,7 +791,7 @@ the launchers starts a chat with either). The cockpit owns its copy the same way
 - **Chat:** on `codex app-server` (`chat-runtime.ts`). What a chat runtime offers beside the
   basics it names in `capabilities.features` (domain `RuntimeFeature`), and the view shows only those controls.
   A Codex chat has no `/` commands, stops a subagent by interrupting its thread's turn, takes a reasoning effort
-  per session (Settings › Models › Codex: the default), reconnects its tool servers by reloading their
+  per session (the agent's reasoning effort in Settings › Agents › How it works: the default), reconnects its tool servers by reloading their
   configuration (no per-server on/off) and signs in to a web tool server over OAuth from the MCP panel. A
   subagent's thread is kept apart from the session's: its calls show on its agent card. Workers and task runs
   start in the chat too (in Auto), a session in the chat can be sent a message — a stopped
