@@ -13,13 +13,14 @@ import { useLoginProviders, useProviders, useSetLoginProviderSettings, useSetPro
 import { CLI_NAMES, endpointHost, planLine, planName, useSubscriptions, type SubscriptionCli } from '@/lib/subscriptions';
 import { cn } from '@/lib/utils';
 import { useSpaces } from '@/stores/useSpaceStore';
-import { Button, Input, LINK, Select, Switch } from '@/shared/view/ui';
+import { Button, LINK, Select, Switch } from '@/shared/view/ui';
 import { SETTINGS_INPUT_CLASS } from '../../constants/constants';
 import { cantStart, createAgent, showAddInSettings, updateAgent, type AgentChange, type AgentInfo } from '../../hooks/useAgents';
 import SettingsCard from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
 import SettingsSegmented from '../SettingsSegmented';
+import QwenEndpointFields from './QwenEndpointFields';
 
 const CLIS: SubscriptionCli[] = ['claude', 'codex', 'qwen'];
 /** The picker's value that opens Subscriptions & APIs with the Add form, instead of picking. */
@@ -292,21 +293,6 @@ function SpaceQwen({ agentName, login }: { agentName: string; login: string }) {
   const [draft, setDraft] = useState({ baseUrl: '', model: '', apiKey: '' });
   const line = planLine(model, endpointHost(baseUrl)) || 'No API set';
   const open = () => { save.reset(); setDraft({ baseUrl, model, apiKey: '' }); setEditing(true); };
-  const field = (label: string, key: 'baseUrl' | 'model' | 'apiKey', placeholder: string) => (
-    <label className="flex flex-col gap-1 text-ui text-muted-foreground">
-      {label}
-      <Input
-        value={draft[key]}
-        onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
-        type={key === 'apiKey' ? 'password' : undefined}
-        placeholder={placeholder}
-        spellCheck={false}
-        autoComplete="off"
-        disabled={save.isPending}
-        className="font-code text-ui"
-      />
-    </label>
-  );
   return (
     <div>
       <SettingsRow label="Qwen Code" description={line} inline>
@@ -325,9 +311,7 @@ function SpaceQwen({ agentName, login }: { agentName: string; login: string }) {
             );
           }}
         >
-          {field('Base URL', 'baseUrl', 'https://…/v1')}
-          {field('Model', 'model', 'qwen3-coder-plus')}
-          {field('API key', 'apiKey', 'Leave empty to keep the one set')}
+          <QwenEndpointFields value={draft} onChange={setDraft} disabled={save.isPending} keyPlaceholder="Leave empty to keep the one set" />
           {save.isError && <Problem>{save.error.message}</Problem>}
           <div className="flex items-center gap-2">
             <Button type="submit" size="sm" disabled={save.isPending || !draft.baseUrl.trim() || !draft.model.trim()}>Save</Button>

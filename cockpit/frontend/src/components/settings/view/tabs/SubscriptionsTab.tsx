@@ -19,6 +19,7 @@ import { takeAddForSettings } from '../../hooks/useAgents';
 import SettingsCard, { SettingsLoading } from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
+import QwenEndpointFields, { type QwenEndpointDraft } from './QwenEndpointFields';
 
 const QUIET = 'py-2.5 text-ui leading-4.5 text-(--color-v2-faint)';
 const FIELD = 'flex flex-col gap-1 text-ui text-muted-foreground';
@@ -204,33 +205,26 @@ function AddClaude({ from, onClose }: { from: Subscription | null; onClose: () =
  */
 function AddQwen({ onClose }: { onClose: () => void }) {
   const add = useAddSubscription();
-  const [baseUrl, setBaseUrl] = useState('');
-  const [model, setModel] = useState('');
-  const [apiKey, setApiKey] = useState('');
+  const [endpoint, setEndpoint] = useState<QwenEndpointDraft>({ baseUrl: '', model: '', apiKey: '' });
   const [typedName, setTypedName] = useState<string | null>(null);
-  const name = typedName ?? planLine(model.trim(), endpointHost(baseUrl));
-  const field = (label: string, value: string, set: (v: string) => void, props: { type?: string; placeholder: string }) => (
-    <label className={FIELD}>
-      {label}
-      <Input value={value} onChange={(e) => set(e.target.value)} spellCheck={false} autoComplete="off" disabled={add.isPending} className="font-code text-ui" {...props} />
-    </label>
-  );
+  const baseUrl = endpoint.baseUrl.trim();
+  const model = endpoint.model.trim();
+  const apiKey = endpoint.apiKey.trim();
+  const name = typedName ?? planLine(model, endpointHost(baseUrl));
   return (
     <form
       className="space-y-3 py-2.5"
       onSubmit={(e) => {
         e.preventDefault();
-        add.mutate({ cli: 'qwen', baseUrl: baseUrl.trim(), model: model.trim(), ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}), name: name.trim() }, { onSuccess: onClose });
+        add.mutate({ cli: 'qwen', baseUrl, model, ...(apiKey ? { apiKey } : {}), name: name.trim() }, { onSuccess: onClose });
       }}
     >
       <div className="text-body font-medium text-foreground">Add a Qwen Code API</div>
-      {field('Base URL', baseUrl, setBaseUrl, { placeholder: 'https://…/v1' })}
-      {field('Model', model, setModel, { placeholder: 'qwen3-coder-plus' })}
-      {field('API key', apiKey, setApiKey, { type: 'password', placeholder: 'Not needed for a local server' })}
+      <QwenEndpointFields value={endpoint} onChange={setEndpoint} disabled={add.isPending} keyPlaceholder="Not needed for a local server" />
       <NameField value={name} onChange={setTypedName} disabled={add.isPending} placeholder="e.g. Qwen at work" />
       {add.isError && <Problem>{add.error.message}</Problem>}
       <div className="flex items-center gap-2">
-        <Button type="submit" size="sm" disabled={add.isPending || !baseUrl.trim() || !model.trim() || !name.trim()}>Add</Button>
+        <Button type="submit" size="sm" disabled={add.isPending || !baseUrl || !model || !name.trim()}>Add</Button>
         <Button variant="ghost" size="sm" onClick={onClose} disabled={add.isPending}>Cancel</Button>
       </div>
     </form>
