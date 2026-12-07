@@ -37,7 +37,8 @@ describe('carrying the settings of before over', () => {
     writeFileSync(CLAUDE_LOGIN_FILE, TOKEN)
     writeFileSync(QWEN_API_KEY_FILE, 'sk-q')
     const first = carryOverChoices(store(), [loginById('home')])
-    expect(first).toMatchObject({ start: 'qwen', ask: false })
+    // Claude Code alone acted without asking; Codex and Qwen Code asked: the agent asks.
+    expect(first).toMatchObject({ start: 'qwen', ask: true })
     const claude = store().get(first.claudeByLogin.home)
     const api = store().get(first.qwenByLogin.home)
     expect(claude).toMatchObject({ cli: 'claude', kind: 'token', fromLogin: 'home' })
@@ -49,9 +50,23 @@ describe('carrying the settings of before over', () => {
   })
 })
 
+describe('carrying "ask" over', () => {
+  it('stops asking only when every agent CLI acted without asking before', () => {
+    const ask = (settings: Record<string, unknown>) => {
+      writeFileSync(AGENTS_FILE, JSON.stringify(settings))
+      return carryOverChoices(store(), [loginById('home')]).ask
+    }
+    expect(ask({ permissionMode: 'bypassPermissions' })).toBe(true)
+    expect(ask({ permissionMode: 'bypassPermissions', codexPermissionMode: 'off' })).toBe(true)
+    expect(ask({ permissionMode: 'bypassPermissions', codexPermissionMode: 'ask', qwenPermissionMode: 'off' })).toBe(true)
+    expect(ask({ permissionMode: 'bypassPermissions', codexPermissionMode: 'off', qwenPermissionMode: 'off' })).toBe(false)
+    expect(ask({ permissionMode: 'auto', codexPermissionMode: 'off', qwenPermissionMode: 'off' })).toBe(true)
+  })
+})
+
 describe('settling the records made before their choices', () => {
   it('writes what each runs on into a v2 record without it, and leaves the others', () => {
-    writeFileSync(AGENTS_FILE, JSON.stringify({ permissionMode: 'bypassPermissions', qwenBaseUrl: 'https://h/v1', qwenModel: 'm', codexSandboxNetwork: true, codexReasoningEffort: 'high' }))
+    writeFileSync(AGENTS_FILE, JSON.stringify({ permissionMode: 'bypassPermissions', codexPermissionMode: 'off', qwenPermissionMode: 'off', qwenBaseUrl: 'https://h/v1', qwenModel: 'm', codexSandboxNetwork: true, codexReasoningEffort: 'high' }))
     writeRecord('ada', record('ada'))
     writeRecord('bo', record('bo', { use: { claude: null, codex: 'own', qwen: null }, start: 'codex', ask: true }))
     writeRecord('cy', { agentId: 'cy', mcpServers: [], skills: [], tempDir: '/t', harnesses: {} })

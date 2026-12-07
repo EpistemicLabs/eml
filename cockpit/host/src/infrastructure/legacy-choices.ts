@@ -6,15 +6,15 @@ import { KIND_NAMES, endpointHost, nameOf } from '../domain/subscription.js'
 import type { SubscriptionStore } from '../application/subscriptions.js'
 import { readDefaultProvider } from '../provider-settings.js'
 import { readClaudeLogin, readLoginMode, readPermissionMode } from './providers/claude/login.js'
-import { codexChoicesOf } from './providers/codex/settings.js'
+import { codexChoicesOf, readCodexSettings } from './providers/codex/settings.js'
 import { qwenEndpointSet, readQwenApiKey, readQwenSettings } from './providers/qwen/settings.js'
 import { agentRuntimeFile, writeAgentRuntime } from './agent-records.js'
 
 /**
  * The move from the cockpit-wide settings and the logins to per-agent choices and subscriptions (domain/subscription.ts):
  *
- *   - the CLI new sessions started with and the permission mode (Settings › Models, agents.json) become each agent's
- *     `start` and `ask`, Codex's network in the sandbox and reasoning effort (Settings › About) its `codex`;
+ *   - the CLI new sessions started with and the permission modes (Settings › Models, agents.json) become each agent's
+ *     `start` and `ask` (off only when every CLI acted without asking), Codex's network in the sandbox and reasoning effort (Settings › About) its `codex`;
  *   - the home login's setup-token in token mode becomes a Claude Code subscription, and the Qwen Code endpoint of each
  *     login an API: the agents on that login run on them.
  *
@@ -42,7 +42,16 @@ export function carryOverChoices(store: SubscriptionStore, logins: SessionLogin[
         apiKey ? { apiKey } : {},
       ).id
   }
-  return { start: readDefaultProvider() ?? 'claude', ask: readPermissionMode() !== 'bypassPermissions', codex: codexChoicesOf(null), claudeByLogin, qwenByLogin }
+  return { start: readDefaultProvider() ?? 'claude', ask: askedBefore(), codex: codexChoicesOf(null), claudeByLogin, qwenByLogin }
+}
+
+/**
+ * "Ask before risky actions" from the permission modes of before, the safer way: it is off only when every agent CLI
+ * acted without asking (Claude Code bypassPermissions, Codex and Qwen Code off), so no CLI that asked stops asking.
+ */
+function askedBefore(): boolean {
+  const bypassed = readPermissionMode() === 'bypassPermissions' && readCodexSettings().permissionMode === 'off' && readQwenSettings().permissionMode === 'off'
+  return !bypassed
 }
 
 /**
