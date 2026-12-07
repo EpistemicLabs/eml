@@ -45,7 +45,7 @@ vi.mock('@/stores/useTurnStateStore', async (importOriginal) => ({
 }));
 vi.mock('@/lib/task-board', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  useTaskBoard: () => ({ data: { counts: { inbox: 4 } } }),
+  useTaskBoard: () => ({ data: { counts: { inbox: 4 }, spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }], projects: [], tasks: [] } }),
 }));
 vi.mock('@/hooks/useUnreadAnswers', () => ({ useUnreadAnswers: () => [] }));
 vi.mock('@/hooks/useAboutInfo', () => ({ useAboutInfo: () => ({ info: { version: '0.25.1', runMode: 'dev' }, failed: false }) }));
@@ -91,6 +91,6 @@ describe('the sidebar\'s shortcuts on a Mac', () => {
     key({ code: 'Digit1', key: '1', metaKey: true });
     expect(fx.activated).toEqual(['d1']);
     key({ key: 'n', metaKey: true });
-    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'New task' })).toBeTruthy();
   });
 });

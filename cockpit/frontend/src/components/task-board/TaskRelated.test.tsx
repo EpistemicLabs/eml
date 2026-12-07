@@ -65,24 +65,12 @@ describe('TaskRelated', () => {
     expect(row(/^spun/i).querySelector('svg')?.getAttribute('class')).toContain('animate-');
   });
 
-  it('adds a step by its name, and keeps the text when the host refuses', async () => {
-    const onAddStep = vi.fn(async () => false);
+  it('+ Add step opens the New task window (onAddStep): no inline form here', () => {
+    const onAddStep = vi.fn();
     render(<TaskRelated task={self} board={{ tasks }} onOpen={() => {}} onAddStep={onAddStep} />);
     fireEvent.click(screen.getByRole('button', { name: '+ Add step' }));
-    const input = screen.getByRole('textbox', { name: 'Name of the step' }) as HTMLInputElement;
-    fireEvent.change(input, { target: { value: ' Get the signature ' } });
-    fireEvent.submit(input.closest('form')!);
-    await vi.waitFor(() => expect(onAddStep).toHaveBeenCalledWith('Get the signature', expect.any(String)));
-    expect(input.value).toBe(' Get the signature ');
-    input.focus();
-    onAddStep.mockResolvedValue(true);
-    const first = (onAddStep.mock.calls[0] as unknown[])[1];
-    await vi.waitFor(() => expect((screen.getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.submit(input.closest('form')!);
-    // the same click again is the same operation: the host adds one step
-    await vi.waitFor(() => expect((onAddStep.mock.calls[1] as unknown[])[1]).toBe(first));
-    const again = await screen.findByRole('button', { name: '+ Add step' });
-    expect(document.activeElement).toBe(again);
+    expect(onAddStep).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('textbox')).toBeNull();
   });
 
   it('opens the clicked task, and has no fold arrows', () => {
@@ -98,7 +86,7 @@ describe('TaskRelated', () => {
     expect(container.innerHTML).toBe('');
     cleanup();
     // Adding a step still has its place.
-    render(<TaskRelated task={top} board={{ tasks: [top] }} onOpen={() => {}} onAddStep={async () => true} />);
+    render(<TaskRelated task={top} board={{ tasks: [top] }} onOpen={() => {}} onAddStep={() => {}} />);
     expect(screen.queryByRole('tree')).toBeNull();
     expect(screen.getByRole('button', { name: '+ Add step' })).toBeTruthy();
   });

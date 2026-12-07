@@ -25,6 +25,7 @@ import { TasksPageHeader } from './TasksPageHeader';
 import { useCockpitShortcuts } from '@/components/top-bar/useCockpitShortcuts';
 
 import { TaskBoard } from './TaskBoard';
+import { NewTaskWindow } from '@/components/new-task/NewTaskWindow';
 
 const NOW = new Date();
 const DAY = 24 * 60 * 60_000;
@@ -73,7 +74,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); document.documentElement.sty
 // The board with the sidebar's pages, the Tasks header and the app's shortcuts, as the cockpit mounts them.
 function WithBar() {
   useCockpitShortcuts(() => {});
-  return <><PageNav /><TasksPageHeader /><TaskBoard /></>;
+  return <><PageNav /><TasksPageHeader /><TaskBoard /><NewTaskWindow /></>;
 }
 /** The open task: on a wide screen the window's task and chat, beside the tab's list. */
 const opened = () => waitFor(() => {
@@ -288,13 +289,14 @@ describe('the task board', () => {
     const sheet = await opened();
     fireEvent.click(within(sheet).getByRole('button', { name: 'More task actions' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
+    // The New task window opens on the task, Agent alone, with the open question named.
     const dialog = await screen.findByText(/asked you something that is still open/);
     expect(dialog).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Delegate to Atlas anyway' }));
+    expect(screen.getByRole('heading', { name: 'Start task' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Hand to Atlas' }));
     await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/asked/hand-over'));
     expect(posts[0].body).toMatchObject({ spaceId: 'main', mode: 'now', delegate: 'atlas', checkpoint: 'after' });
-    const status = await screen.findByRole('status');
-    await waitFor(() => expect(status.textContent).toContain('The open question went with it.'));
+    const status = await waitFor(() => screen.getAllByRole('status').find((s) => s.textContent?.includes('The open question went with it.'))!);
     await act(async () => { fireEvent.click(within(status).getByRole('button', { name: 'Undo' })); });
     await waitFor(() => expect(posts.at(-1)?.url).toBe('/api/v1/commands/op-1/undo'));
   });
@@ -304,9 +306,9 @@ describe('the task board', () => {
     fireEvent.click(await screen.findByText('Demo meeting prep'));
     fireEvent.click(within(await opened()).getByRole('button', { name: 'More task actions' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
-    const go = await screen.findByRole('button', { name: 'Delegate to Atlas' });
+    const go = await screen.findByRole('button', { name: 'Hand to Atlas' });
     expect((go as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(screen.getByRole('textbox', { name: 'Goal' }), { target: { value: 'The deck is ready.' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Done when' }), { target: { value: 'The deck is ready.' } });
     fireEvent.click(go);
     await waitFor(() => expect(posts[0]?.body).toMatchObject({ mode: 'now', delegate: 'atlas', goal: 'The deck is ready.' }));
   });
@@ -321,23 +323,27 @@ describe('the task board', () => {
     mount();
     fireEvent.click(await screen.findByText('Demo meeting prep'));
     const sheet = await opened();
-    const schedule = async () => { fireEvent.click(within((await opened())).getByRole('button', { name: 'More task actions' })); fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' })); fireEvent.click(await screen.findByRole('button', { name: /^Schedule/ })); };
+    const schedule = async (pick: RegExp) => {
+      fireEvent.click(within((await opened())).getByRole('button', { name: 'More task actions' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'When: Now' }));
+      // "Until the goal is reached" is the same as Now: not offered.
+      expect(screen.queryByRole('menuitemradio', { name: 'Until the goal is reached' })).toBeNull();
+      fireEvent.click(screen.getByRole('menuitemradio', { name: pick }));
+    };
     expect(sheet).toBeTruthy();
-    await schedule();
-    // The host takes a time and its zone, nothing else: no "until the goal is reached", no session choice.
-    expect(await screen.findByRole('button', { name: 'Once' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Until the goal is reached' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Continues the same session' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
+    await schedule(/^Tomorrow/);
+    // A wake-up: no "Each run" (that is for a repeating time only).
+    expect(screen.queryByRole('button', { name: /^Each run/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Schedule for Atlas' }));
     await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/mine/hand-over'));
     expect(Object.keys((posts[0].body as { schedule: Record<string, unknown> }).schedule).sort()).toEqual(['at', 'timeZone']);
     expect((posts[0].body as { schedule: { at: string } }).schedule.at).toMatch(/T09:00$/);
 
     // a routine: Repeat… adds a repeating time, no goal
-    await schedule();
-    fireEvent.click(await screen.findByRole('button', { name: 'Repeat…' }));
-    expect(screen.queryByRole('button', { name: 'Starts a new session' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
+    await schedule(/^Every weekday/);
+    expect(screen.getByRole('button', { name: 'Each run: starts fresh' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Schedule for Atlas' }));
     await waitFor(() => expect((posts[1]?.body as { schedule?: unknown } | undefined)?.schedule).toEqual({ cron: '0 9 * * 1-5', timeZone: expect.any(String) }));
   });
 
@@ -375,8 +381,8 @@ describe('the task board', () => {
       fireEvent.click(await screen.findByText('Kit v4 rollout'));
       fireEvent.click(within(await opened()).getByRole('button', { name: 'More task actions' }));
       fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
-      fireEvent.click(await screen.findByRole('button', { name: /^Take overits session opens/ }));
-      fireEvent.click(screen.getAllByRole('button', { name: 'Take over' }).at(-1)!);
+      fireEvent.click(await screen.findByRole('radio', { name: 'With me' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Take over' }));
       await waitFor(() => expect(posts[0]?.body).toMatchObject({ mode: 'together' }));
       const panes = () => getDesks().flatMap((d) => d.panes).filter((p) => p.sessionId === 's1');
       await waitFor(() => expect(panes()).toHaveLength(1));
@@ -402,7 +408,7 @@ describe('the task board', () => {
     const sheet = await opened();
     fireEvent.click(within(sheet).getByRole('button', { name: 'More task actions' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Delegate to Atlas' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Hand to Atlas' }));
     await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/mine/hand-over'));
     expect(posts[0].body).toMatchObject({ mode: 'now', delegate: 'atlas' });
   });
@@ -925,18 +931,20 @@ describe('the Unread fold', () => {
       await waitFor(() => expect((screen.getByRole('textbox', { name: 'Write to reopen it…' }) as HTMLTextAreaElement).value).toBe('One more fix'));
     });
 
-    it('As follow-up opens the new task once the board has it, not an older follow-up', async () => {
-      let tasks = doneBoard([task({ id: 'older', title: 'older-follow-up', originId: 'done', updatedAt: iso(60 * 24) })]);
-      serve(() => tasks, () => new Date(Date.now() - 1).toISOString());
+    it('As follow-up opens the New task window: spun off from this task, the message its text', async () => {
+      serve(() => doneBoard([]), () => new Date(Date.now() + 8000).toISOString());
       mount();
       fireEvent.click(await screen.findByText('Build unread fold'));
       const box = await screen.findByRole('textbox', { name: 'Write to reopen it…' });
       fireEvent.change(box, { target: { value: 'Now the phone layout' } });
       fireEvent.keyDown(box, { key: 'Enter', altKey: true });
-      await waitFor(() => expect(posts[0]).toEqual({ url: '/api/v1/tasks/done/follow-up', body: expect.objectContaining({ message: 'Now the phone layout' }) }));
-      expect(screen.getByRole('heading', { name: 'Build unread fold' })).toBeTruthy();
-      tasks = { ...tasks, tasks: [...tasks.tasks, task({ id: 'new', title: 'follow-up-build-unread-fold', originId: 'done', updatedAt: new Date().toISOString() })] };
-      await waitFor(() => expect(screen.getByRole('heading', { name: 'Follow up build unread fold' })).toBeTruthy(), { timeout: 4000 });
+      const text = await screen.findByRole('textbox', { name: 'What should happen?' });
+      expect((text as HTMLTextAreaElement).value).toBe('Now the phone layout');
+      expect(screen.getByText('spun off from Build unread fold')).toBeTruthy();
+      fireEvent.click(screen.getByRole('radio', { name: 'Only create' }));
+      await waitFor(() => expect((screen.getByRole('button', { name: 'Create' }) as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+      await waitFor(() => expect(posts[0]).toEqual({ url: '/api/v1/tasks', body: expect.objectContaining({ text: 'Now the phone layout', mode: 'only', partOf: { taskId: 'done', relation: 'spun' } }) }));
     });
 
     it('the ⋯ menu\'s Not needed closes an open task with Undo', async () => {

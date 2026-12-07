@@ -3,12 +3,11 @@
 // title and state word, on one line; the open task is marked, every other row opens that task here.
 // Done branches stay hidden until Show done. A task alone (no parent, no origin, no sub-tasks) has no tree: it would
 // only repeat the title.
-import { useMemo, useRef, useState, type ReactElement } from 'react';
+import { useMemo, useState, type ReactElement } from 'react';
 
-import { type Board, type BoardTask, newOpId, TASK_NAME_MAX } from '@/lib/task-board';
-import { escapes } from '@/lib/escapes';
+import { type Board, type BoardTask } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
-import { FIELD, LABEL, LINK, MINI, Tree, TreeItem } from '@/shared/view/ui';
+import { LABEL, LINK, Tree, TreeItem } from '@/shared/view/ui';
 import { StateIcon } from '@/components/task-tree/StateIcon';
 import { lineOf, relWord, TaskNodeContent } from '@/components/task-tree/TaskNodeContent';
 import { isDoneBranch, relatedOf, type RelatedNode, type RelatedTask } from '@/components/task-tree/related';
@@ -21,8 +20,8 @@ export function TaskRelated({ task, board, onOpen, onAddStep }: {
   task: BoardTask;
   board: Pick<Board, 'tasks' | 'lineage'> & { closed?: Board['closed'] };
   onOpen: (item: RelatedTask) => void;
-  /** Adds a step of the task; true once it is there. The task column leaves it out. */
-  onAddStep?: (title: string, opId: string) => Promise<boolean>;
+  /** Opens the New task window for a step of this task (a sub-task, fixed). Left out where no step can be added. */
+  onAddStep?: () => void;
 }) {
   const related = useMemo(() => relatedOf(task, board), [task, board]);
   const [showDone, setShowDone] = useState(false);
@@ -64,38 +63,8 @@ export function TaskRelated({ task, board, onOpen, onAddStep }: {
         ) : null}
       </div>
       {root && <Tree label="Task tree">{row(root, true)}</Tree>}
-      {onAddStep && <AddStep onAdd={onAddStep} />}
+      {onAddStep && <button type="button" className={cn(LINK, 'self-start')} onClick={onAddStep}>+ Add step</button>}
     </section>
   );
 }
 
-function AddStep({ onAdd }: { onAdd: (title: string, opId: string) => Promise<boolean> }) {
-  const [title, setTitle] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const op = useRef(newOpId());
-  const form = useRef<HTMLFormElement>(null);
-  // The button comes back when the form goes: the focus goes to it, not to the page.
-  const back = useRef(false);
-  if (title === null) return <button type="button" autoFocus={back.current} className={cn(LINK, 'self-start')} onClick={() => setTitle('')}>+ Add step</button>;
-  const write = (text: string) => { op.current = newOpId(); setTitle(text); };
-  const leave = () => {
-    // Only from inside the form: someone who went on to the chat keeps the cursor there.
-    back.current = form.current?.contains(document.activeElement) ?? false;
-    op.current = newOpId();
-    setTitle(null);
-  };
-  const add = async () => {
-    if (!title.trim() || busy) return;
-    setBusy(true);
-    const ok = await onAdd(title.trim(), op.current);
-    setBusy(false);
-    if (ok) leave();
-  };
-  return (
-    <form className="flex flex-wrap items-center gap-2" ref={form} onKeyDown={escapes(() => { if (!busy) leave(); })} onSubmit={(e) => { e.preventDefault(); void add(); }}>
-      <input autoFocus type="text" aria-label="Name of the step" placeholder="What has to be done?" maxLength={TASK_NAME_MAX} readOnly={busy} value={title} onChange={(e) => write(e.target.value)} className={cn(FIELD, 'min-w-0 flex-1')} />
-      <button type="submit" className={MINI} disabled={!title.trim() || busy}>Add</button>
-      <button type="button" className={MINI} disabled={busy} onClick={leave}>Cancel</button>
-    </form>
-  );
-}

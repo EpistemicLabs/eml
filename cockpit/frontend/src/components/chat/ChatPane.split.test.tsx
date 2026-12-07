@@ -2,7 +2,7 @@
 // A split onto a task that already has its session (lib/split.ts): the brief went to that session, so its pane comes
 // forward or opens, and Undo of that split leaves the pane open. A split that started a session closes that session's
 // pane on Undo.
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -33,25 +33,29 @@ vi.mock('./Composer', () => ({
   ModelPicker: () => null,
   EffortPicker: () => null,
 }));
-vi.mock('./SplitDialog', () => ({
-  SplitDialog: ({ onDone }: { onDone: (result: unknown) => void }) => <button type="button" onClick={() => onDone(split.result)}>Finish split</button>,
-}));
+// /split opens the New task window with the split's prefill (lib/new-task.ts); the test finishes it through its onDone.
+const opened = vi.hoisted(() => ({ list: [] as Array<{ split?: { sessionId: string; projectId: string; onDone: (result: unknown) => void } }> }));
 
+import { NEW_TASK_EVENT } from '@/lib/new-task';
 import { ChatPane, readsNote } from './ChatPane';
 import { receiveEvent } from './chat-store';
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 });
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+const listen = (e: Event) => { opened.list.push((e as CustomEvent<(typeof opened.list)[number]>).detail); };
+beforeEach(() => { opened.list = []; window.addEventListener(NEW_TASK_EVENT, listen); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); window.removeEventListener(NEW_TASK_EVENT, listen); });
 
 const UNDO_UNTIL = new Date(Date.now() + 60_000).toISOString();
 
 function splitOff(result: Record<string, unknown>) {
-  split.result = { ok: true, opId: `op-${Math.random()}`, undoUntil: UNDO_UNTIL, title: 'Invoices', when: 'now', ...result };
+  split.result = { opId: `op-${Math.random()}`, undoUntil: UNDO_UNTIL, title: 'Invoices', parked: false, ...result };
   render(<QueryClientProvider client={new QueryClient()}><ChatPane paneId="p1" projectId="proj" sessionId="s-from" session={null} isActive /></QueryClientProvider>);
   fireEvent.click(screen.getByRole('button', { name: 'Split command' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Finish split' }));
+  // The window opens on this chat's session and project.
+  expect(opened.list.at(-1)?.split).toMatchObject({ sessionId: 's-from', projectId: 'proj' });
+  act(() => { opened.list.at(-1)!.split!.onDone(split.result); });
 }
 
 async function undo() {
@@ -137,6 +141,6 @@ describe('/split with a file attached', () => {
     render(<QueryClientProvider client={new QueryClient()}><ChatPane paneId="p1" projectId="proj" sessionId="s-split-file" session={null} isActive /></QueryClientProvider>);
     fireEvent.click(screen.getByRole('button', { name: 'Split command with a file' }));
     expect(sent).toHaveBeenCalledWith('/split', [], [{ id: 'u1', name: 'a.pdf', size: 3 }]);
-    expect(screen.queryByRole('button', { name: 'Finish split' })).toBeNull();
+    expect(opened.list).toHaveLength(0);
   });
 });

@@ -109,7 +109,8 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   /** Become the owner of a task nobody owns. */
   onTake: (task: BoardTask) => void;
   /** Add a planned step. True once it is there. */
-  onAddStep: (task: BoardTask, title: string, opId: string) => Promise<boolean>;
+  /** + Add step in the task tree: the New task window, a step of this task. */
+  onAddStep?: (task: BoardTask) => void;
   /** Where a session is open on a desk, and how to move it there and back. */
   desk: { nameOf: (sessionId: string) => string | null; open: (session: AllSession) => void; back: (sessionId: string) => void };
   /** Close an open task as done; on a task with repeating times, end them with it. */
@@ -337,7 +338,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
         </>} />
       {/* The tree it is in; a closed ancestor isn't on the board, so its engram opens. Its key differs from the
           journal's: siblings sharing a key make React leave copies of the block behind. */}
-      <TaskRelated key={`related-${task.id}`} task={task} board={board} onOpen={(r) => (r.task ? onOpenTask(r.task) : go(r.id))} />
+      <TaskRelated key={`related-${task.id}`} task={task} board={board} onOpen={(r) => (r.task ? onOpenTask(r.task) : go(r.id))} {...(!closed && onAddStep ? { onAddStep: () => onAddStep(task) } : {})} />
       <TaskFolds key={`folds-${task.id}`} task={task} engram={engram.data} projectName={project?.name} now={now} relationHref={hrefFor} broughtBack={broughtBack || null}
         nextLook={!closed && onSchedule ? <NextLook key={`look-${task.id}`} mine={!task.owner || task.owner === board.viewer} cannotClose={cannotClose || acting} task={task} viewer={board.viewer} now={now} onAct={(a) => onSchedule(task, a)} onEndSchedule={() => onEndSchedule(task)} canSet={Boolean(task.delegate) || spaceAgents.length > 0} /> : null}
         schedule={!closed && onSchedule ? <ScheduleSection task={task} now={now} onAct={onSchedule} onAddTime={(t) => onHandOver(t, 'schedule')} /> : null} />

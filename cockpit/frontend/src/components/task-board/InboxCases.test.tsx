@@ -17,6 +17,7 @@ import { resetTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 import { setTaskView } from '@/stores/useTaskViewStore';
 
 import { TaskBoard } from './TaskBoard';
+import { NewTaskWindow } from '@/components/new-task/NewTaskWindow';
 
 const NOW = Date.now();
 const DAY = 24 * 3600_000;
@@ -46,7 +47,7 @@ const serve = (t: BoardTask, inbox: InboxItem[], snoozed: InboxItem[] = [], more
     return refuse?.(url, body) ?? new Response(JSON.stringify({ opId: 'op', state: 'pending', undoUntil: new Date(Date.now() + 8000).toISOString() }), { status: 202 });
   }));
   setTaskView('inbox');
-  render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TaskBoard /><Where /></QueryClientProvider></MemoryRouter>);
+  render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TaskBoard /><NewTaskWindow /><Where /></QueryClientProvider></MemoryRouter>);
 };
 /** Pick a session in the chat header's switcher. */
 const session = (name: RegExp, nth = 0) => { fireEvent.click(screen.getByRole('button', { name: 'Sessions on it' })); fireEvent.click(screen.getAllByRole('menuitem', { name })[nth]); };
@@ -206,8 +207,9 @@ describe('each main button, by what it sends', () => {
     posts = [];
     await waitFor(() => expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(false));
     click('Start');
-    fireEvent.change(await screen.findByRole('textbox', { name: 'Goal' }), { target: { value: 'Listed' } });
-    click('Delegate to Atlas');
+    // The New task window opens on the task, Agent alone: Done when is needed before it hands over.
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Done when' }), { target: { value: 'Listed' } });
+    click('Hand to Atlas');
     await sent('hand-over', { mode: 'now', delegate: 'atlas', goal: 'Listed' });
   });
 

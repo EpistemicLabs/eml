@@ -1,0 +1,188 @@
+// @vitest-environment jsdom
+// The New task window (note new-task-window-change-list, section 4): it opens pre-filled from each entry, starts an
+// existing task, keeps going with Create another, and splits a chat off through the split's own route.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+import type { Board, BoardTask } from '@/lib/task-board';
+
+const DESKS = [{ id: 'd1', name: 'Desk 1', spaceId: null, activePaneId: 'p1', panes: [{ id: 'p1', paneView: 'chat', sessionId: null }] }];
+vi.mock('@/stores/usePaneStore', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useDesks: () => DESKS,
+  getDesks: () => DESKS,
+  useActiveDeskId: () => 'd1',
+  useActiveSpaceId: () => null,
+}));
+vi.mock('@/stores/useSpaceStore', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useSpaces: () => [{ id: 'main', name: 'Main', main: true }],
+}));
+const live = vi.hoisted(() => ({ board: undefined as unknown }));
+vi.mock('@/lib/task-board', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useTaskBoard: () => ({ data: live.board }),
+}));
+vi.mock('@/lib/split', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  splitContext: async () => ({ projects: [{ id: 'bp-eml', name: 'EML UI/UX', brainProjectId: 'eml' }], openTasks: [], matchTaskId: null, hasTask: true }),
+  draftSplit: async () => ({ ok: true, draft: { title: 'Phone menu', relation: 'spun', projectId: 'bp-eml', brief: 'Came up in: phone round.' }, context: { projects: [{ id: 'bp-eml', name: 'EML UI/UX', brainProjectId: 'eml' }], openTasks: [], matchTaskId: null, hasTask: true } }),
+}));
+
+import { openNewTask, type NewTaskPrefill } from '@/lib/new-task';
+import { NewTaskWindow } from './NewTaskWindow';
+
+const task = (patch: Partial<BoardTask>): BoardTask => ({
+  id: 't1', spaceId: 'main', spaceName: 'Main', project: 'eml', title: 'phone-menu', status: 'active', parentId: null, updatedAt: null,
+  turn: null, coverage: { ok: true }, urgency: 0, important: false, sessionIds: [], working: false, nextRunAt: null, hasSchedule: false, owner: 'dominik', ...patch,
+} as BoardTask);
+const board = (tasks: BoardTask[] = []): Board => ({
+  at: '', viewer: 'dominik', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'], agent: 'atlas' }],
+  projects: [{ spaceId: 'main', id: 'eml', name: 'EML UI/UX', goal: null }], tasks, inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 },
+} as unknown as Board);
+
+let posts: Array<{ url: string; body: Record<string, unknown> }>;
+beforeEach(() => {
+  document.documentElement.style.setProperty('--duration-toast', '5s');
+  posts = [];
+  live.board = board([task({}), task({ id: 'parent', title: 'redesign-v2' })]);
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/projects') return new Response(JSON.stringify({ projects: [{ projectId: 'bp-eml', displayName: 'EML UI/UX', brainProjectId: 'eml' }] }));
+    if (init?.method === 'POST') {
+      posts.push({ url, body: JSON.parse(String(init.body)) });
+      return new Response(JSON.stringify({ opId: 'op', state: 'pending', undoUntil: new Date(Date.now() + 8000).toISOString(), taskId: 'new' }), { status: 202 });
+    }
+    return new Response('{}', { status: 404 });
+  }));
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+const open = (prefill: NewTaskPrefill = {}) => {
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><NewTaskWindow /></QueryClientProvider>);
+  act(() => openNewTask(prefill));
+};
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const enabled = (name: string) => waitFor(() => expect((button(name) as HTMLButtonElement).disabled).toBe(false));
+
+describe('the New task window', () => {
+  it('from the sidebar: empty, With me, the mission picked from the space; Start waits for the text', async () => {
+    open();
+    expect(screen.getByRole('heading', { name: 'New task' })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'With me' }).getAttribute('aria-checked')).toBe('true');
+    expect((screen.getByRole('textbox', { name: 'What should happen?' }) as HTMLTextAreaElement).value).toBe('');
+    await screen.findByRole('button', { name: 'Mission: EML UI/UX' });
+    expect(screen.getByText(/Desk 1/)).toBeTruthy();
+    expect((button('Start') as HTMLButtonElement).disabled).toBe(true);
+    // Only create: no agent, Priority and Due instead.
+    fireEvent.click(screen.getByRole('radio', { name: 'Only create' }));
+    expect(screen.queryByText('with')).toBeNull();
+    expect(button('Priority: normal')).toBeTruthy();
+    expect(screen.getByLabelText('Due')).toBeTruthy();
+  });
+
+  it('with text and mission (the Brain): Only create sends both', async () => {
+    open({ text: 'Check this entry', projectId: 'bp-eml', mode: 'only' });
+    await enabled('Create');
+    fireEvent.click(button('Create'));
+    await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks'));
+    expect(posts[0].body).toMatchObject({ spaceId: 'main', text: 'Check this entry', projectId: 'bp-eml', mode: 'only' });
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'New task' })).toBeNull());
+  });
+
+  it('Add step: Part of is fixed and shown, not offered under More; it is sent', async () => {
+    open({ mode: 'only', projectId: 'bp-eml', partOf: { taskId: 'parent', name: 'Redesign v2', relation: 'sub', fixed: true } });
+    expect(screen.getByText('a step of Redesign v2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^More/ }));
+    expect(screen.queryByRole('combobox', { name: 'Part of' })).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: 'What should happen?' }), { target: { value: 'Get the signature' } });
+    await enabled('Create');
+    fireEvent.click(button('Create'));
+    await waitFor(() => expect(posts[0]?.body).toMatchObject({ partOf: { taskId: 'parent', relation: 'sub' } }));
+  });
+
+  it('Review\'s + New task: names the entry and links it derived_from', async () => {
+    open({ mode: 'only', projectId: 'bp-eml', derivedFrom: { id: 'e1', name: 'Old pricing rule' } });
+    expect(screen.getByText('Old pricing rule')).toBeTruthy();
+    fireEvent.change(screen.getByRole('textbox', { name: 'What should happen?' }), { target: { value: 'Update it' } });
+    await enabled('Create');
+    fireEvent.click(button('Create'));
+    await waitFor(() => expect(posts[0]?.body).toMatchObject({ derivedFrom: 'e1' }));
+  });
+
+  it('Create another: the window stays with its choices, the text empties, the next one is a new operation', async () => {
+    open({ mode: 'only', projectId: 'bp-eml' });
+    const text = screen.getByRole('textbox', { name: 'What should happen?' }) as HTMLTextAreaElement;
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Create another' }));
+    fireEvent.change(text, { target: { value: 'First' } });
+    await enabled('Create');
+    fireEvent.click(button('Create'));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    await waitFor(() => expect(text.value).toBe(''));
+    expect(screen.getByRole('heading', { name: 'New task' })).toBeTruthy();
+    fireEvent.change(text, { target: { value: 'Second' } });
+    await enabled('Create');
+    fireEvent.click(button('Create'));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1].body.text).toBe('Second');
+    expect(posts[1].body.opId).not.toBe(posts[0].body.opId);
+  });
+
+  it('Agent alone needs Done when before it hands over', async () => {
+    open({ text: 'List the paths', projectId: 'bp-eml', mode: 'alone' });
+    await screen.findByRole('button', { name: 'Mission: EML UI/UX' });
+    expect((button('Hand to Atlas') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Done when' }), { target: { value: 'A table' } });
+    await enabled('Hand to Atlas');
+    fireEvent.click(button('Hand to Atlas'));
+    await waitFor(() => expect(posts[0]?.body).toMatchObject({ mode: 'alone', goal: 'A table', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } }));
+  });
+
+  it('an existing task (Start): its name and goal instead of fields, no Only create; it hands over', async () => {
+    live.board = board([task({ goal: 'Lasse picked a way', delegate: 'atlas' })]);
+    open({ existing: { taskId: 't1', spaceId: 'main' } });
+    expect(screen.getByRole('heading', { name: 'Start task' })).toBeTruthy();
+    expect(screen.getByText('Phone menu')).toBeTruthy();
+    expect(screen.getByText('Lasse picked a way')).toBeTruthy();
+    expect(screen.queryByRole('radio', { name: 'Only create' })).toBeNull();
+    fireEvent.click(button('Hand to Atlas'));
+    await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/t1/hand-over'));
+    expect(posts[0].body).toMatchObject({ spaceId: 'main', mode: 'now', delegate: 'atlas', checkpoint: 'after' });
+    expect(posts[0].body).not.toHaveProperty('goal');
+  });
+
+  it('Advance task alone runs the task-run prompt on the host, with no time or checkpoint to pick', async () => {
+    live.board = board([task({ goal: 'Shipped' })]);
+    open({ existing: { taskId: 't1', spaceId: 'main', mode: 'alone', advance: { prompt: 'Use the task-run skill for task t1.', projectId: 'bp-eml', title: 'phone-menu', promptByUser: false, opId: 'run-1' } } });
+    expect(screen.queryByRole('button', { name: /^When/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Check with me/ })).toBeNull();
+    fireEvent.click(button('Hand to Atlas'));
+    await waitFor(() => expect(posts[0]).toEqual({ url: '/api/tasks/run', body: { opId: 'run-1', projectId: 'bp-eml', prompt: 'Use the task-run skill for task t1.', promptByUser: false, title: 'phone-menu', taskId: 't1' } }));
+  });
+
+  it('the empty pane: With me opens in this pane, on this desk', async () => {
+    open({ mode: 'with_me', paneId: 'p1', deskId: 'd1', spaceId: 'main' });
+    expect(screen.getByText('Desk 1 · this pane')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Desk:/ })).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: 'What should happen?' }), { target: { value: 'Mock the window' } });
+    await screen.findByRole('button', { name: 'Mission: EML UI/UX' });
+    await enabled('Start');
+    fireEvent.click(button('Start'));
+    await waitFor(() => expect(posts[0]?.body).toMatchObject({ mode: 'with_me', deskId: 'd1', text: 'Mock the window', projectId: 'bp-eml' }));
+  });
+
+  it('a split: drafted from the chat, Agent alone goes through the split route with a hand-over', async () => {
+    const onDone = vi.fn();
+    open({ split: { sessionId: 's1', projectId: 'bp-eml', onDone } });
+    expect(screen.getByRole('heading', { name: 'Split off as a task' })).toBeTruthy();
+    await waitFor(() => expect((screen.getByRole('textbox', { name: 'Title' }) as HTMLTextAreaElement).value).toBe('Phone menu'));
+    expect((screen.getByRole('textbox', { name: 'Brief' }) as HTMLTextAreaElement).value).toBe('Came up in: phone round.');
+    fireEvent.click(screen.getByRole('radio', { name: 'Agent alone' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Done when' }), { target: { value: 'Lasse picked' } });
+    await enabled('Hand to Atlas');
+    fireEvent.click(button('Hand to Atlas'));
+    await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/sessions/s1/split'));
+    expect(posts[0].body).toMatchObject({ title: 'Phone menu', brief: 'Came up in: phone round.', relation: 'spun', when: 'park', projectId: 'bp-eml', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after', goal: 'Lasse picked' } });
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ title: 'Phone menu', parked: true })));
+  });
+});

@@ -5,7 +5,8 @@ import { cn } from "@/lib/utils";
 import { Button, FOCUS, LABEL, PAGER_BUTTON } from "@/shared/view/ui";
 import { EngramDetail } from "@/components/engram-detail";
 import { preview } from "@/components/engram-row";
-import { openNewTask } from "@/components/sidebar/view/subcomponents/NewTaskDialog";
+import { openNewTask } from "@/lib/new-task";
+import { projectIdOfBrain } from "@/lib/project-lead";
 import { useEngram } from "@/lib/queries";
 import { useWritable } from "@/stores/useTeamStore";
 import type { Project } from "@/types/app";
@@ -195,7 +196,11 @@ function AskAgentFooter({ id, onAsk }: { id: string; onAsk: () => void }) {
   if (!engram || engram.type === "task") return null;
   const ask = () => {
     onAsk();
-    openNewTask(`Check this brain entry and correct or replace it if it is wrong or out of date: the ${engram.type} "${preview(engram)}" (id ${engram.id}, ${engram.scope}).`);
+    const brainProject = engram.scope.startsWith("project.") ? engram.scope.slice("project.".length) : null;
+    openNewTask({
+      text: `Check this brain entry and correct or replace it if it is wrong or out of date: the ${engram.type} "${preview(engram)}" (id ${engram.id}, ${engram.scope}).`,
+      ...(brainProject ? { projectId: projectIdOfBrain(brainProject) } : {}),
+    });
   };
   return (
     <div className="flex shrink-0 items-center gap-2 border-t border-border px-4 py-2.5">
