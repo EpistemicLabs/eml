@@ -18,6 +18,8 @@ export type SignInAttempt = {
   userCode: string | null;
   takesCode: boolean;
   error: string | null;
+  /** A subscription's sign-in, once done: the name Claude Code's word on the token suggests; null for none. */
+  suggestedName?: string | null;
 };
 
 // How often an open attempt is read again: it can end without this page (Codex
@@ -50,12 +52,13 @@ export default function AgentSignIn({
   agent,
   quiet = false,
   path,
+  onOpenChange,
 }: {
   provider: 'claude' | 'codex';
   label?: string;
   disabled?: boolean;
-  /** The sign-in is stored: read the status again. */
-  onDone: () => void;
+  /** The sign-in is stored (a subscription's: its token is held for a name): read the status again. */
+  onDone: (attempt: SignInAttempt) => void;
   /** The start button takes the full width (the first-run card). */
   wide?: boolean;
   /** The agent to sign in, into its own folders (Settings › Agents); without it the open space's agent (the first run). */
@@ -64,6 +67,8 @@ export default function AgentSignIn({
   quiet?: boolean;
   /** The host's route for the attempt, in place of the provider's own sign-in (a subscription's sign-in). */
   path?: string;
+  /** Whether a sign-in is open (its own Cancel shows), so the view around it can leave out one of its own. */
+  onOpenChange?: (open: boolean) => void;
 }) {
   const base = path ?? `/api/providers/${provider}/sign-in`;
   const target = (path: string) => signInPath(path, agent);
@@ -77,6 +82,9 @@ export default function AgentSignIn({
   doneRef.current = onDone;
 
   const open = attempt !== null && (attempt.state === 'waiting' || attempt.state === 'checking');
+  const openRef = useRef(onOpenChange);
+  openRef.current = onOpenChange;
+  useEffect(() => { openRef.current?.(open); }, [open]);
 
   useEffect(() => {
     if (!attempt || attempt.state !== 'waiting') return;
@@ -93,8 +101,8 @@ export default function AgentSignIn({
     // Every place that shows whether a provider is signed in (the host forgot its cached answer).
     void qc.invalidateQueries({ queryKey: ['agent-providers'] });
     void qc.invalidateQueries({ queryKey: ['subscriptions'] });
-    doneRef.current();
-  }, [attempt?.state, qc]);
+    doneRef.current(attempt);
+  }, [attempt, qc]);
 
   const run = async (request: () => Promise<SignInAttempt>) => {
     setBusy(true);

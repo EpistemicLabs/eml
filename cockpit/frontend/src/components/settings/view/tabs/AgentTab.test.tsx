@@ -40,10 +40,10 @@ const OLD = {
 };
 
 const SUBS = [
-  { id: 'sub-max', cli: 'claude', kind: 'token', label: 'Claude Max', who: 'lasse@example.com', agents: [{ id: 'juno', name: 'Juno' }], removable: false, removalProblem: null },
-  { id: 'sub-pro', cli: 'claude', kind: 'token', label: 'Claude Pro', who: 'private@example.com', agents: [], removable: true, removalProblem: null },
-  { id: 'own:claude:sachi', cli: 'claude', kind: 'own', label: 'Claude Max', who: 'sachi@example.com', agents: [{ id: 'sachi', name: 'Sachi' }], removable: false, removalProblem: null },
-  { id: 'sub-qwen', cli: 'qwen', kind: 'api', label: 'qwen3.8-27b', who: 'maas.example.com', agents: [{ id: 'nova', name: 'Nova' }], removable: false, removalProblem: null },
+  { id: 'sub-max', cli: 'claude', kind: 'token', name: 'Work Max', label: 'Claude Max', who: 'lasse@example.com', agents: [{ id: 'juno', name: 'Juno' }], removable: false, removalProblem: null },
+  { id: 'sub-pro', cli: 'claude', kind: 'token', name: 'Private Pro', label: 'Claude Pro', who: 'private@example.com', agents: [], removable: true, removalProblem: null },
+  { id: 'own:claude:sachi', cli: 'claude', kind: 'own', name: "Claude Max · sachi@example.com · Sachi's own sign-in", label: 'Claude Max', who: 'sachi@example.com', agents: [{ id: 'sachi', name: 'Sachi' }], removable: false, removalProblem: null },
+  { id: 'sub-qwen', cli: 'qwen', kind: 'api', name: 'Qwen at MaaS', label: 'qwen3.8-27b', who: 'maas.example.com', agents: [{ id: 'nova', name: 'Nova' }], removable: false, removalProblem: null },
 ];
 
 type Call = { url: string; method: string; body: unknown };
@@ -109,17 +109,17 @@ const patches = () => calls.filter((c) => c.method === 'PATCH');
 const optionLabels = (select: HTMLElement) => Array.from((select as HTMLSelectElement).options).map((o) => o.textContent);
 
 describe('Settings › Agents › Subscriptions & APIs', () => {
-  it('shows the Claude Code subscription the agent runs on, with the others to pick from', async () => {
+  it('shows the Claude Code subscription the agent runs on by its name, with the others to pick from', async () => {
     await renderTab();
     const claude = await screen.findByRole('combobox', { name: 'Claude Code subscription for Juno' }) as HTMLSelectElement;
     await waitFor(() => expect(claude.value).toBe('sub-max'));
-    expect(optionLabels(claude)).toEqual(['None', 'Claude Max · lasse@example.com', 'Claude Pro · private@example.com', 'Add a subscription…']);
+    expect(optionLabels(claude)).toEqual(['None', 'Work Max', 'Private Pro', 'Add a subscription…']);
   });
 
   it('puts the agent on another subscription, or on none', async () => {
     await renderTab();
     const claude = await screen.findByRole('combobox', { name: 'Claude Code subscription for Juno' });
-    await waitFor(() => expect(optionLabels(claude)).toContain('Claude Pro · private@example.com'));
+    await waitFor(() => expect(optionLabels(claude)).toContain('Private Pro'));
     fireEvent.change(claude, { target: { value: 'sub-pro' } });
     await waitFor(() => expect(patches()).toEqual([{ url: '/api/agents/juno', method: 'PATCH', body: { use: { claude: 'sub-pro' } } }]));
     fireEvent.change(claude, { target: { value: '' } });
@@ -173,7 +173,7 @@ describe('Settings › Agents › Subscriptions & APIs', () => {
     await renderTab(open);
     const qwen = await screen.findByRole('combobox', { name: 'Qwen Code API for Nova' }) as HTMLSelectElement;
     await waitFor(() => expect(qwen.value).toBe('sub-qwen'));
-    expect(optionLabels(qwen)).toEqual(['None', 'qwen3.8-27b · maas.example.com', 'Add an API…']);
+    expect(optionLabels(qwen)).toEqual(['None', 'Qwen at MaaS', 'Add an API…']);
     fireEvent.change(qwen, { target: { value: '__add' } });
     expect(takeAddForSettings()).toBe('qwen');
     expect(open).toHaveBeenCalledTimes(1);

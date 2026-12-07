@@ -8,7 +8,7 @@ import { AlertTriangle, Loader2, Plus } from 'lucide-react';
 
 import AgentSignIn from '@/components/sign-in/AgentSignIn';
 import { useRuntimeMigration, useUndoMigration } from '@/lib/runtime-migration';
-import { CLI_NAMES, planName, subscriptionLine, useSubscriptions, type SubscriptionCli } from '@/lib/subscriptions';
+import { CLI_NAMES, planLine, planName, useSubscriptions, type SubscriptionCli } from '@/lib/subscriptions';
 import { cn } from '@/lib/utils';
 import { Button, LINK, Select, Switch } from '@/shared/view/ui';
 import { SETTINGS_INPUT_CLASS } from '../../constants/constants';
@@ -106,9 +106,8 @@ export function AgentRuntimeSection({ agent, onChanged, onOpenSubscriptions }: {
     const current = use[cli];
     const noun = cli === 'qwen' ? 'API' : 'subscription';
     const addLabel = cli === 'qwen' ? 'Add an API' : 'Add a subscription';
-    const ownLabel = ownAccount
-      ? `${subscriptionLine({ label: planName('claude', ownAccount.plan), who: ownAccount.email })} · its own sign-in`
-      : 'Its own sign-in';
+    const ownWho = ownAccount ? planLine(planName('claude', ownAccount.plan), ownAccount.email) : '';
+    const ownLabel = ownWho ? `${ownWho} · its own sign-in` : 'Its own sign-in';
     const describe = current ? undefined : list.length || own ? 'None picked' : `No ${noun} added yet`;
     return (
       <SettingsRow key={cli} label={CLI_NAMES[cli]} description={describe} inline={list.length === 0 && !own}>
@@ -125,7 +124,7 @@ export function AgentRuntimeSection({ agent, onChanged, onOpenSubscriptions }: {
           >
             <option value="">None</option>
             {own && <option value="own">{ownLabel}</option>}
-            {list.map((sub) => <option key={sub.id} value={sub.id}>{subscriptionLine(sub)}</option>)}
+            {list.map((sub) => <option key={sub.id} value={sub.id}>{sub.name}</option>)}
             <option value={ADD}>{addLabel}…</option>
           </Select>
         ) : (
@@ -140,7 +139,7 @@ export function AgentRuntimeSection({ agent, onChanged, onOpenSubscriptions }: {
 
   const codexSigned = agent.signedIn?.codex === true;
   const codexAccount = agent.accounts?.codex ?? null;
-  const codexWho = [planName('codex', codexAccount?.plan), codexAccount?.email].filter(Boolean).join(' · ');
+  const codexWho = planLine(planName('codex', codexAccount?.plan), codexAccount?.email);
   const codexLine = !codexSigned ? 'Not signed in' : codexWho ? `${codexWho} · signed in for ${agent.name} only` : `Signed in for ${agent.name} only`;
 
   return (

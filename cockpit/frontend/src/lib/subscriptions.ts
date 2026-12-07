@@ -1,8 +1,8 @@
 // What the agents' sessions run on (host: /api/subscriptions): a Claude Code subscription signed in once (a token
 // from `claude setup-token`) or an agent's own sign-in, a Qwen Code API (endpoint, model, key), and per Codex
-// account the agents signed in to it (Codex signs in per agent; its sign-in can't be shared). Settings ›
-// Subscriptions & APIs lists them and adds or removes one; Settings › Agents picks one per agent. Secrets never
-// come back from the host.
+// account the agents signed in to it (Codex signs in per agent; its sign-in can't be shared). Each has a name the user
+// gives (an agent's own sign-in is named by its plan and email). Settings › Subscriptions & APIs lists them and adds,
+// renames or removes one; Settings › Agents picks one per agent, by name. Secrets never come back from the host.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { errorText } from '@/lib/team';
@@ -15,6 +15,8 @@ export interface Subscription {
   cli: SubscriptionCli;
   /** token: signed in once, shared; api: an endpoint with its key; own: an agent's own sign-in in its folder. */
   kind: 'token' | 'api' | 'own';
+  /** What the user calls it (renamable); for an agent's own sign-in its plan and email. What the pickers show. */
+  name: string;
   /** The plan as shown ("Claude Max", "ChatGPT Go"); for an API its model. */
   label: string | null;
   /** The email it is signed in with; for an API the endpoint's host. */
@@ -36,7 +38,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-const send = (method: 'POST' | 'DELETE', body?: unknown): RequestInit => ({
+const send = (method: 'POST' | 'PATCH' | 'DELETE', body?: unknown): RequestInit => ({
   method,
   ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
 });
@@ -52,10 +54,14 @@ export function useSubscriptions() {
   });
 }
 
-/** What adding one takes: a token printed by `claude setup-token`, or a Qwen Code API. */
+/**
+ * What adding one takes, with its name: a token printed by `claude setup-token`, the token a sign-in got (the host
+ * holds it for its attempt), or a Qwen Code API.
+ */
 export type NewSubscription =
-  | { cli: 'claude'; token: string }
-  | { cli: 'qwen'; baseUrl: string; model: string; apiKey?: string };
+  | { cli: 'claude'; token: string; name: string }
+  | { cli: 'claude'; attempt: string; name: string }
+  | { cli: 'qwen'; baseUrl: string; model: string; apiKey?: string; name: string };
 
 function useSubscriptionMutation<V, R>(run: (vars: V) => Promise<R>) {
   const qc = useQueryClient();
@@ -71,15 +77,28 @@ function useSubscriptionMutation<V, R>(run: (vars: V) => Promise<R>) {
 export const useAddSubscription = () =>
   useSubscriptionMutation((input: NewSubscription) => request<{ subscription: Subscription }>('/api/subscriptions', send('POST', input)));
 
+export const useRenameSubscription = () =>
+  useSubscriptionMutation(({ id, name }: { id: string; name: string }) =>
+    request<{ subscription: Subscription }>(`/api/subscriptions/${encodeURIComponent(id)}`, send('PATCH', { name })));
+
 export const useRemoveSubscription = () =>
   useSubscriptionMutation((id: string) => request<void>(`/api/subscriptions/${encodeURIComponent(id)}`, send('DELETE')));
 
 /** The CLI's name as the screens say it. */
 export const CLI_NAMES: Record<SubscriptionCli, string> = { claude: 'Claude Code', codex: 'Codex', qwen: 'Qwen Code' };
 
-/** "Claude Max · name@example.com": the plan first, then who; either alone when the other is not known. */
-export function subscriptionLine(sub: Pick<Subscription, 'label' | 'who'>): string {
-  return [sub.label, sub.who].filter(Boolean).join(' · ') || 'Signed in';
+/** "Claude Max · name@example.com": the plan first, then who; either alone, or empty when neither is known. */
+export function planLine(label: string | null | undefined, who: string | null | undefined): string {
+  return [label, who].filter(Boolean).join(' · ');
+}
+
+/** The host of an endpoint as typed, without scheme and path; empty when it is no URL yet. */
+export function endpointHost(baseUrl: string): string {
+  try {
+    return new URL(baseUrl.trim()).host;
+  } catch {
+    return '';
+  }
 }
 
 const capital = (word: string) => (word ? `${word[0].toUpperCase()}${word.slice(1)}` : word);

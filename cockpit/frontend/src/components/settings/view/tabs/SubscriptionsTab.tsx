@@ -1,15 +1,19 @@
 // Settings › Subscriptions & APIs: what the agents' sessions run on (host /api/subscriptions), one group per CLI, each
-// subscription with the agents on it. Claude Code: subscriptions signed in once (a token from `claude setup-token`,
-// which the host gets by driving that sign-in) and an agent's own sign-in, which "Use for more agents" turns into a
-// shared one by signing in once more. Codex: an overview only, since a ChatGPT sign-in can't be shared between
-// agents; each agent signs in on its own page in Agents. Qwen Code: APIs (endpoint, model, key). One no agent uses
-// can be removed, after a confirm. Picking one per agent is Settings › Agents.
-import { useState } from 'react';
+// subscription by its name with the agents on it. Claude Code: subscriptions signed in once (a token from `claude
+// setup-token`, which the host gets by driving that sign-in, then named here) and an agent's own sign-in, which "Use for
+// more agents" turns into a shared one by signing in once more. Codex: an overview only, since a ChatGPT sign-in can't
+// be shared between agents; each agent signs in on its own page in Agents. Qwen Code: APIs (endpoint, model, key).
+// A kept one is renamed in place; one no agent uses can be removed, after a confirm. Picking one per agent is Settings
+// › Agents.
+import { useId, useState } from 'react';
 import { Plus } from 'lucide-react';
 
-import AgentSignIn from '@/components/sign-in/AgentSignIn';
+import AgentSignIn, { type SignInAttempt } from '@/components/sign-in/AgentSignIn';
 import { cn } from '@/lib/utils';
-import { subscriptionLine, useAddSubscription, useRemoveSubscription, useSubscriptions, type Subscription, type SubscriptionCli } from '@/lib/subscriptions';
+import {
+  endpointHost, planLine, useAddSubscription, useRemoveSubscription, useRenameSubscription, useSubscriptions,
+  type Subscription, type SubscriptionCli,
+} from '@/lib/subscriptions';
 import { AgentTile, Button, Input, LINK } from '@/shared/view/ui';
 import { takeAddForSettings } from '../../hooks/useAgents';
 import SettingsCard, { SettingsLoading } from '../SettingsCard';
@@ -17,6 +21,9 @@ import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
 
 const QUIET = 'py-2.5 text-ui leading-4.5 text-(--color-v2-faint)';
+const FIELD = 'flex flex-col gap-1 text-ui text-muted-foreground';
+/** What the name of a subscription is for, under its field. */
+const NAME_HINT = 'What the agent pickers show.';
 
 function Problem({ children }: { children: React.ReactNode }) {
   return <p role="alert" className="text-ui leading-4.5 text-stopped-ink">{children}</p>;
@@ -34,28 +41,70 @@ function AgentChips({ agents }: { agents: Subscription['agents'] }) {
   );
 }
 
-/** What a row is called: plan and who, and for an agent's own sign-in whose it is. */
-function rowLabel(sub: Subscription): string {
-  const line = subscriptionLine(sub);
-  return sub.kind === 'own' && sub.cli === 'claude' && sub.agents.length === 1 ? `${line} · ${sub.agents[0].name}'s own sign-in` : line;
+/** The name field of the add forms: required, with what it is for. */
+function NameField({ value, onChange, disabled, placeholder }: { value: string; onChange: (value: string) => void; disabled?: boolean; placeholder: string }) {
+  const id = useId();
+  return (
+    <div className={FIELD}>
+      <label htmlFor={id}>Name</label>
+      <Input id={id} aria-describedby={`${id}-hint`} value={value} onChange={(e) => onChange(e.target.value)} maxLength={80} autoComplete="off" disabled={disabled} placeholder={placeholder} />
+      <span id={`${id}-hint`} className="text-(--color-v2-faint)">{NAME_HINT}</span>
+    </div>
+  );
 }
 
-/** One subscription: its name, the agents on it, Remove when none is (confirmed first), "Use for more agents" for an own one. */
+/** A kept subscription's name, renamed in place: Save or Cancel. */
+function RenameForm({ sub, onClose }: { sub: Subscription; onClose: () => void }) {
+  const rename = useRenameSubscription();
+  const [draft, setDraft] = useState(sub.name);
+  return (
+    <form
+      className="space-y-2 pb-2.5"
+      onSubmit={(e) => { e.preventDefault(); if (draft.trim()) rename.mutate({ id: sub.id, name: draft.trim() }, { onSuccess: onClose }); }}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          autoFocus
+          aria-label={`Name of ${sub.name}`}
+          value={draft}
+          maxLength={80}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}
+          disabled={rename.isPending}
+          className="min-w-0 flex-1"
+        />
+        <Button type="submit" size="sm" disabled={rename.isPending || !draft.trim()}>Save</Button>
+        <Button variant="ghost" size="sm" disabled={rename.isPending} onClick={onClose}>Cancel</Button>
+      </div>
+      {rename.isError && <Problem>{rename.error.message}</Problem>}
+    </form>
+  );
+}
+
+/**
+ * One subscription: its name, the agents on it, Rename for a kept one, Remove when no agent uses it (confirmed
+ * first), "Use for more agents" for an own one.
+ */
 function SubscriptionRow({ sub, onUseForMore }: { sub: Subscription; onUseForMore?: () => void }) {
   const remove = useRemoveSubscription();
   const [asking, setAsking] = useState(false);
-  const name = subscriptionLine(sub);
+  const [renaming, setRenaming] = useState(false);
+  const kept = sub.kind !== 'own';
   return (
     <div>
-      <SettingsRow label={rowLabel(sub)} description={<AgentChips agents={sub.agents} />} inline>
-        {sub.removable && !asking && (
-          <Button variant="ghost" size="sm" aria-label={`Remove ${name}`} onClick={() => { remove.reset(); setAsking(true); }}>Remove</Button>
+      <SettingsRow label={sub.name} description={<AgentChips agents={sub.agents} />} inline>
+        {kept && !renaming && !asking && (
+          <button type="button" className={LINK} aria-label={`Rename ${sub.name}`} onClick={() => setRenaming(true)}>Rename</button>
+        )}
+        {sub.removable && !asking && !renaming && (
+          <Button variant="ghost" size="sm" aria-label={`Remove ${sub.name}`} onClick={() => { remove.reset(); setAsking(true); }}>Remove</Button>
         )}
         {onUseForMore && <Button variant="ghost" size="sm" onClick={onUseForMore}>Use for more agents</Button>}
       </SettingsRow>
+      {renaming && <RenameForm sub={sub} onClose={() => setRenaming(false)} />}
       {asking && (
         <div className="space-y-3 pb-2.5">
-          <p className="text-ui leading-4.5 text-muted-foreground">Remove {name}? To use it again, it has to be added again.</p>
+          <p className="text-ui leading-4.5 text-muted-foreground">Remove {sub.name}? To use it again, it has to be added again.</p>
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" disabled={remove.isPending} onClick={() => remove.mutate(sub.id, { onSuccess: () => setAsking(false) })}>Remove</Button>
             <Button variant="ghost" size="sm" disabled={remove.isPending} onClick={() => setAsking(false)}>Cancel</Button>
@@ -67,63 +116,101 @@ function SubscriptionRow({ sub, onUseForMore }: { sub: Subscription; onUseForMor
   );
 }
 
-/** Adding a Claude Code subscription: one sign-in in the browser, or a token pasted from `claude setup-token`. */
+const SIGN_IN_PATH = '/api/subscriptions/claude/sign-in';
+
+/**
+ * Adding a Claude Code subscription: one sign-in in the browser (then its name, pre-filled with the plan and email
+ * Claude Code reports, else the own sign-in it is made from), or a token pasted from `claude setup-token` with a name.
+ */
 function AddClaude({ from, onClose }: { from: Subscription | null; onClose: () => void }) {
   const add = useAddSubscription();
   const [pasting, setPasting] = useState(false);
   const [token, setToken] = useState('');
+  const fromName = from ? planLine(from.label, from.who) : '';
+  const [name, setName] = useState(fromName);
+  const [signingIn, setSigningIn] = useState(false);
+  const [signedIn, setSignedIn] = useState<SignInAttempt | null>(null);
   const lead = from
     ? `To share it, sign in once more with ${from.who ?? 'the same email'} in your browser. Every agent you put on it then uses it, without signing in again.`
     : 'You sign in once in your browser. Every agent you put on this subscription then uses it, without signing in again.';
 
+  const done = (attempt: SignInAttempt) => {
+    setSignedIn(attempt);
+    if (attempt.suggestedName) setName(attempt.suggestedName);
+  };
+  /** Closes the form; a token the host holds for a name is dropped with it. */
+  const close = () => {
+    if (signedIn) void fetch(`${SIGN_IN_PATH}/${encodeURIComponent(signedIn.id)}`, { method: 'DELETE' }).catch(() => {});
+    onClose();
+  };
+  const submit = (input: { attempt: string } | { token: string }) => {
+    if (name.trim()) add.mutate({ cli: 'claude', ...input, name: name.trim() }, { onSuccess: onClose });
+  };
+
   return (
     <div className="space-y-3 py-2.5">
       <div>
-        <div className="text-body font-medium text-foreground">{from ? `Share ${subscriptionLine(from)}` : 'Add a Claude Code subscription'}</div>
-        <p className="mt-px text-ui leading-4.5 text-(--color-v2-faint)">{lead}</p>
+        <div className="text-body font-medium text-foreground">{from ? `Share ${from.name}` : 'Add a Claude Code subscription'}</div>
+        {!signedIn && <p className="mt-px text-ui leading-4.5 text-(--color-v2-faint)">{lead}</p>}
       </div>
-      {!pasting ? (
-        <AgentSignIn provider="claude" path="/api/subscriptions/claude/sign-in" onDone={onClose} />
+      {signedIn ? (
+        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); submit({ attempt: signedIn.id }); }}>
+          <p className="text-ui leading-4.5 text-muted-foreground">Signed in. Name this subscription to add it.</p>
+          <NameField value={name} onChange={setName} disabled={add.isPending} placeholder="e.g. Claude Max · you@example.com" />
+          {add.isError && <Problem>{add.error.message}</Problem>}
+          <div className="flex items-center gap-2">
+            <Button type="submit" size="sm" disabled={add.isPending || !name.trim()}>Add</Button>
+            <Button variant="ghost" size="sm" disabled={add.isPending} onClick={close}>Cancel</Button>
+          </div>
+        </form>
+      ) : !pasting ? (
+        <AgentSignIn provider="claude" path={SIGN_IN_PATH} onDone={done} onOpenChange={setSigningIn} />
       ) : (
-        <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); if (token.trim()) add.mutate({ cli: 'claude', token: token.trim() }, { onSuccess: onClose }); }}>
+        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (token.trim()) submit({ token: token.trim() }); }}>
           <p className="text-ui leading-4.5 text-muted-foreground">
             Run <code className="font-code text-ui text-foreground">claude setup-token</code> in a terminal, sign in, and paste the token it prints.
           </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Input
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              aria-label="Token from claude setup-token"
-              placeholder="sk-ant-oat…"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              disabled={add.isPending}
-              className="min-w-0 flex-1 font-code text-ui"
-            />
-            <Button type="submit" size="sm" disabled={add.isPending || !token.trim()}>Add</Button>
-          </div>
+          <Input
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            aria-label="Token from claude setup-token"
+            placeholder="sk-ant-oat…"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+            disabled={add.isPending}
+            className="font-code text-ui"
+          />
+          <NameField value={name} onChange={setName} disabled={add.isPending} placeholder="e.g. Claude Max · you@example.com" />
           {add.isError && <Problem>{add.error.message}</Problem>}
+          <Button type="submit" size="sm" disabled={add.isPending || !token.trim() || !name.trim()}>Add</Button>
         </form>
       )}
-      <div className="flex flex-wrap items-center gap-3">
-        <button type="button" className={LINK} onClick={() => { add.reset(); setPasting(!pasting); }}>
-          {pasting ? 'Sign in in the browser instead' : 'Paste a token instead'}
-        </button>
-        <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
-      </div>
+      {!signedIn && !signingIn && (
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="button" className={LINK} onClick={() => { add.reset(); setPasting(!pasting); }}>
+            {pasting ? 'Sign in in the browser instead' : 'Paste a token instead'}
+          </button>
+          <Button variant="ghost" size="sm" onClick={close}>Cancel</Button>
+        </div>
+      )}
     </div>
   );
 }
 
-/** Adding a Qwen Code API: the OpenAI-compatible endpoint, the model and its key (a local server needs none). */
+/**
+ * Adding a Qwen Code API: the OpenAI-compatible endpoint, the model and its key (a local server needs none), and its
+ * name, which follows the model and host until the user types one.
+ */
 function AddQwen({ onClose }: { onClose: () => void }) {
   const add = useAddSubscription();
   const [baseUrl, setBaseUrl] = useState('');
   const [model, setModel] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [typedName, setTypedName] = useState<string | null>(null);
+  const name = typedName ?? planLine(model.trim(), endpointHost(baseUrl));
   const field = (label: string, value: string, set: (v: string) => void, props: { type?: string; placeholder: string }) => (
-    <label className="flex flex-col gap-1 text-ui text-muted-foreground">
+    <label className={FIELD}>
       {label}
       <Input value={value} onChange={(e) => set(e.target.value)} spellCheck={false} autoComplete="off" disabled={add.isPending} className="font-code text-ui" {...props} />
     </label>
@@ -133,16 +220,17 @@ function AddQwen({ onClose }: { onClose: () => void }) {
       className="space-y-3 py-2.5"
       onSubmit={(e) => {
         e.preventDefault();
-        add.mutate({ cli: 'qwen', baseUrl: baseUrl.trim(), model: model.trim(), ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}) }, { onSuccess: onClose });
+        add.mutate({ cli: 'qwen', baseUrl: baseUrl.trim(), model: model.trim(), ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}), name: name.trim() }, { onSuccess: onClose });
       }}
     >
       <div className="text-body font-medium text-foreground">Add a Qwen Code API</div>
       {field('Base URL', baseUrl, setBaseUrl, { placeholder: 'https://…/v1' })}
       {field('Model', model, setModel, { placeholder: 'qwen3-coder-plus' })}
       {field('API key', apiKey, setApiKey, { type: 'password', placeholder: 'Not needed for a local server' })}
+      <NameField value={name} onChange={setTypedName} disabled={add.isPending} placeholder="e.g. Qwen at work" />
       {add.isError && <Problem>{add.error.message}</Problem>}
       <div className="flex items-center gap-2">
-        <Button type="submit" size="sm" disabled={add.isPending || !baseUrl.trim() || !model.trim()}>Add</Button>
+        <Button type="submit" size="sm" disabled={add.isPending || !baseUrl.trim() || !model.trim() || !name.trim()}>Add</Button>
         <Button variant="ghost" size="sm" onClick={onClose} disabled={add.isPending}>Cancel</Button>
       </div>
     </form>
