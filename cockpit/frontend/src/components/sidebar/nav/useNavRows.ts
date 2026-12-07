@@ -35,11 +35,11 @@ export function useNavRows(): NavRow[] {
   const inboxMarker = navMarker(inbox);
   const brainMarker = navMarker(reviews);
   return [
-    { key: 'missions', label: 'Missions', icon: Flag, current: topView === 'missions', marker: { kind: 'none' }, markerLabel: null, onSelect: () => setTopView('missions') },
-    { key: 'tasks', label: 'Tasks', icon: SquareCheck, current: topView === 'tasks' && view !== 'inbox', marker: { kind: 'none' }, markerLabel: null, hint: 'G then N or P', onSelect: () => openTasks() },
+    { key: 'missions', label: 'Missions', icon: Flag, current: topView === 'missions', marker: { kind: 'none' }, markerLabel: null, hint: 'G then M', onSelect: () => setTopView('missions') },
+    { key: 'tasks', label: 'Tasks', icon: SquareCheck, current: topView === 'tasks' && view !== 'inbox', marker: { kind: 'none' }, markerLabel: null, hint: 'G then K', onSelect: () => openTasks() },
     {
       key: 'brain', label: 'Brain', icon: Brain, current: topView === 'brain', marker: brainMarker,
-      markerLabel: reviews > 0 ? `${reviews} to review` : null,
+      markerLabel: reviews > 0 ? `${reviews} to review` : null, hint: 'G then B',
       onSelect: () => { if (topView === 'brain') resetBrainFilter(); else setTopView('brain'); },
     },
     {
