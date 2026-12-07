@@ -8,6 +8,7 @@ import type { SessionRuntimeKind } from './domain/session-runtime.js'
 import type { WorkerStatus } from './domain/session-attention.js'
 import type { ToolProfile } from './domain/tool-profile.js'
 import type { EndTurn, TurnContext } from './domain/turn-end.js'
+import type { PendingRewind } from './domain/rewind.js'
 
 /**
  * Host-owned session ledger (decision cockpit-session-resume-strategy).
@@ -114,6 +115,12 @@ export interface LedgerEntry {
    * (application/unrouted-turns.ts).
    */
   unrouted?: Unrouted
+  /**
+   * The conversation was rewound and no message has landed since (domain/rewind.ts): its stored conversation still
+   * ends after the rewind, so every start goes on from the rewind point, and what is read back is cut before the
+   * message. Cleared once the agent answers the next message.
+   */
+  pendingRewind?: PendingRewind
 }
 
 /**
@@ -196,6 +203,7 @@ function load(): LedgerFile {
           ...(entry.unrouted && typeof entry.unrouted.at === 'string'
             ? { unrouted: { at: entry.unrouted.at, call: entry.unrouted.call ?? null, ctx: entry.unrouted.ctx ?? null } }
             : {}),
+          ...pendingRewindOf(entry.pendingRewind),
         }
       }
     }
@@ -205,6 +213,19 @@ function load(): LedgerFile {
     const code = (err as NodeJS.ErrnoException).code ?? (err as Error).name
     if (code !== 'ENOENT') process.stderr.write(`[ledger] sessions.json could not be read (${code}); starting with no sessions\n`)
     return { version: 1, sessions: {} }
+  }
+}
+
+/** A stored pending rewind, as far as it is one. */
+function pendingRewindOf(value: unknown): { pendingRewind?: PendingRewind } {
+  const pending = value as { messageId?: unknown; point?: { at?: unknown; dropsTurn?: unknown } | null } | null | undefined
+  const point = pending?.point
+  if (typeof pending?.messageId !== 'string' || !pending.messageId || !point || (point.at !== null && typeof point.at !== 'string')) return {}
+  return {
+    pendingRewind: {
+      messageId: pending.messageId,
+      point: { at: point.at, ...(typeof point.dropsTurn === 'string' && point.dropsTurn ? { dropsTurn: point.dropsTurn } : {}) },
+    },
   }
 }
 
@@ -478,6 +499,15 @@ export class SessionLedger {
     const entry = this.data.sessions[sessionId]
     if (!entry?.unrouted || entry.unrouted.at > at) return
     delete entry.unrouted
+    this.persist()
+  }
+
+  /** The conversation was rewound (pending until the next message lands), or that is over: null. */
+  setPendingRewind(sessionId: string, pending: PendingRewind | null): void {
+    const entry = this.data.sessions[sessionId]
+    if (!entry || (!pending && !entry.pendingRewind)) return
+    if (pending) entry.pendingRewind = pending
+    else delete entry.pendingRewind
     this.persist()
   }
 
