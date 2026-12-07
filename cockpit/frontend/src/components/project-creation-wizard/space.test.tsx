@@ -9,14 +9,14 @@ import type { Board } from '@/lib/task-board';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
 
 const space = (id: string, name: string, extra: Partial<SpaceInfo> = {}): SpaceInfo => ({
-  id, name, main: false, agent: 'iver', upgrade: null, shared: false, ...extra,
+  id, name, main: false, agent: 'atlas', upgrade: null, shared: false, ...extra,
 });
-const ALL_SPACES = [space('main', 'Private', { main: true }), space('qm', 'Qualimero'), space('side', 'Side'), space('team', 'Team', { shared: true })];
+const ALL_SPACES = [space('main', 'Private', { main: true }), space('work', 'Work'), space('side', 'Side'), space('team', 'Team', { shared: true })];
 const live = vi.hoisted(() => ({ spaces: [] as SpaceInfo[] }));
 
 const board: Board = {
-  at: new Date().toISOString(), viewer: 'kevin', projects: [], tasks: [], inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 },
-  spaces: [{ id: 'main', name: 'Private', agents: ['iver'] }, { id: 'qm', name: 'Qualimero', agents: ['iver'] }, { id: 'side', name: 'Side', agents: ['iver'] }],
+  at: new Date().toISOString(), viewer: 'alex', projects: [], tasks: [], inbox: [], snoozed: [], events: [], counts: { needsYou: 0, inbox: 0 },
+  spaces: [{ id: 'main', name: 'Private', agents: ['atlas'] }, { id: 'work', name: 'Work', agents: ['atlas'] }, { id: 'side', name: 'Side', agents: ['atlas'] }],
 };
 vi.mock('@/lib/task-board', async (orig) => ({ ...(await orig<object>()), useTaskBoard: () => ({ data: board, isError: false, refetch: vi.fn() }) }));
 vi.mock('@/lib/missions', async (orig) => ({ ...(await orig<object>()), useMissions: () => ({ missions: [], failed: [], loading: false }) }));
@@ -96,18 +96,18 @@ const pickSpace = (from: string, to: string) => {
 
 describe('the space of a new mission', () => {
   it('Missions on "All spaces": the dialog shows the active space and the mission goes there, even when another space is shown before Create', async () => {
-    act(() => { showSpace('qm'); });
+    act(() => { showSpace('work'); });
     const asked = askFromMissionsPage();
     expect(asked.space).toBeUndefined();
     const { onProjectCreated } = openWizard(asked);
-    expect(screen.getByRole('button', { name: 'Space: Qualimero' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Space: Work' })).toBeTruthy();
     typeName('Launch');
     // Opening a task of another space shows that space (TaskBoard.openTask) while the dialog is open.
     act(() => { showSpace('side'); });
     fireEvent.click(screen.getByRole('button', { name: 'Create mission' }));
     await waitFor(() => expect(onProjectCreated).toHaveBeenCalled());
-    expect(projectPost()?.space).toBe('qm');
-    expect(takenReads()).toEqual(['qm']);
+    expect(projectPost()?.space).toBe('work');
+    expect(takenReads()).toEqual(['work']);
     // All spaces stay shown: the new mission is in the list.
     expect(getTaskFilter().spaceId).toBeNull();
   });
@@ -150,9 +150,9 @@ describe('the space of a new mission', () => {
 
   it('keeps the space when the folder was not set, and set it in that space', async () => {
     folderAnswer = () => new Response(JSON.stringify({ error: { message: 'Not a directory' } }), { status: 400 });
-    act(() => { showSpace('qm'); });
+    act(() => { showSpace('work'); });
     openWizard({});
-    pickSpace('Qualimero', 'Side');
+    pickSpace('Work', 'Side');
     typeName('Beacon');
     fireEvent.change(screen.getByPlaceholderText('/path/to/project or ~/project'), { target: { value: '/nope' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create project' }));

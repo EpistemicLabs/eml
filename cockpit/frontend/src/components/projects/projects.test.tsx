@@ -15,7 +15,7 @@ vi.mock('@/components/project-creation-wizard', () => ({ default: ({ space, miss
 vi.mock('@/components/project-creation-wizard/ProjectFolderDialog', () => ({ default: () => <div role="dialog" aria-label="Folder dialog" /> }));
 vi.mock('@/stores/useSpaceStore', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  useSpaces: () => [{ id: 'main', name: 'Main', main: true }, { id: 'qm', name: 'Qualimero', main: false }],
+  useSpaces: () => [{ id: 'main', name: 'Main', main: true }, { id: 'work', name: 'Work', main: false }],
 }));
 vi.mock('./LinkProjectDialog', () => ({ default: ({ project }: { project: Project }) => <div role="dialog" aria-label={`Link ${project.displayName}`} /> }));
 
@@ -119,7 +119,7 @@ describe('project management in Plan', () => {
   });
 
   it('leaves the space to the wizard when the list shows several', () => {
-    render(<Harness spaces={[{ key: '', name: 'Main' }, { key: 'qm', name: 'Qualimero' }]} />);
+    render(<Harness spaces={[{ key: '', name: 'Main' }, { key: 'work', name: 'Work' }]} />);
     fireEvent.click(screen.getByRole('button', { name: 'Add project' }));
     expect(screen.getByRole('dialog', { name: 'Add project wizard' }).dataset.space).toBe('');
   });
