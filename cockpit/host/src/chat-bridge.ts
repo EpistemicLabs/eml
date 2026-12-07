@@ -1682,6 +1682,7 @@ export class ChatBridge {
         return true
       },
       end: () => { entry.rewinding = false },
+      busy: () => entry.rewinding === true,
       running: () => entry.active && entry.runtime !== null,
       live: () => entry.runtime !== null && !entry.closing,
       interrupt: async () => (entry.runtime ? this.interruptAndWait(entry, entry.runtime) : true),

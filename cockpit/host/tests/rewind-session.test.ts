@@ -25,6 +25,8 @@ interface Fake {
   /** The pending rewind each replay read the conversation with. */
   replays: Array<PendingRewind | null>
   logged: string[]
+  /** Whether the rewind guard was held during each preview. */
+  previewLocked: boolean[]
 }
 
 function setup(over: {
@@ -53,14 +55,16 @@ function setup(over: {
   /** Reading the conversation in again fails this many times. */
   replayFails?: number
   /** What withdraw answers per message; absent: over.withdraw. */
-  withdrawable?: Record<string, boolean>
+  withdrawable?: Record<string, boolean | 'throws'>
+  /** Keeping the pending rewind fails. */
+  pendingThrows?: boolean
 } = {}): Fake {
   const events: RuntimeEvent[] = over.events ?? [mine(U1, 'first'), reply('a1'), mine(U2, 'second', { files: [{ name: 'Q1.xlsx', size: 5, path: `/chat-files/s1/${U3}/Q1.xlsx` }], images: [{ url: null }] }), reply('a2')]
   const starts = [...(over.starts ?? [])]
   let running = over.running ?? false
   let locked = over.busy ?? false
   const fake: Fake = {
-    steps: [], pending: null, restarts: [], notices: [], notes: [], replays: [], logged: [],
+    steps: [], pending: null, restarts: [], notices: [], notes: [], replays: [], logged: [], previewLocked: [],
     deps: {
       supported: over.supported ?? true,
       events: () => events,
@@ -77,10 +81,15 @@ function setup(over: {
         running = false
         return true
       },
-      previewFiles: async (id) => { fake.steps.push(`preview ${id}`); return over.preview ? over.preview(id) : CHANGES },
+      previewFiles: async (id) => { fake.steps.push(`preview ${id}`); fake.previewLocked.push(locked); return over.preview ? over.preview(id) : CHANGES },
       restoreFiles: async (id) => { fake.steps.push(`restore ${id}`); return over.restore ? over.restore(id) : NONE },
       rewindPoint: async (id) => { fake.steps.push(`point ${id}`); return over.point !== undefined ? over.point : { at: 'a1' } },
-      setPending: (pending) => { fake.steps.push(pending ? 'pending' : 'pending cleared'); fake.pending = pending },
+      setPending: (pending) => {
+        if (pending && over.pendingThrows) throw new Error('the ledger could not be written')
+        fake.steps.push(pending ? 'pending' : 'pending cleared')
+        fake.pending = pending
+      },
+      busy: () => locked,
       close: async () => { fake.steps.push('close') },
       start: async (rewind) => { fake.steps.push(rewind ? 'start at point' : 'start'); fake.restarts.push(rewind); return starts.shift() ?? 'started' },
       replay: async () => {
@@ -92,7 +101,11 @@ function setup(over: {
       tellAgent: (note) => { fake.notes.push(note) },
       withdraw: async (id) => {
         fake.steps.push(`withdraw ${id}`)
-        if (over.withdrawable && id in over.withdrawable) return over.withdrawable[id]
+        if (over.withdrawable && id in over.withdrawable) {
+          const answer = over.withdrawable[id]
+          if (answer === 'throws') throw new Error('This Claude Code cannot take back a queued message yet.')
+          return answer
+        }
         return over.withdraw ? over.withdraw() : true
       },
       waiting: () => over.waiting ?? [],
@@ -258,11 +271,37 @@ describe('messages waiting behind the one rewound to', () => {
   const queued = (id: string, text: string): RuntimeEvent => ({ kind: 'user_message', id, text, queued: true })
   const events = [mine(U1, 'first'), reply('a1'), mine(U2, 'second'), queued(Q1, 'and the number'), queued(Q2, 'and the date')]
 
-  it('are taken back before the turn stops, and come back into the box after the message, in order', async () => {
+  it('are taken back once the turn stopped, and come back into the box after the message, in order', async () => {
     const fake = setup({ events, running: true, waiting: [Q1, Q2] })
     const answer = await rewindSession(fake.deps, { messageId: U2, conversation: true, code: false })
-    expect(fake.steps.slice(0, 5)).toEqual([`withdraw ${Q1}`, `withdrawn ${Q1}`, `withdraw ${Q2}`, `withdrawn ${Q2}`, 'interrupt'])
+    expect(fake.steps.slice(0, 5)).toEqual(['interrupt', `withdraw ${Q1}`, `withdrawn ${Q1}`, `withdraw ${Q2}`, `withdrawn ${Q2}`])
     expect(answer).toMatchObject({ ok: true, restored: { text: 'second\n\nand the number\n\nand the date' } })
+  })
+
+  it('come back into the box after a rewind also when the agent CLI would not let them go: the rewind drops them with its process', async () => {
+    const answer = await rewindSession(setup({ events, running: true, waiting: [Q1, Q2], withdrawable: { [Q1]: false, [Q2]: 'throws' } }).deps, { messageId: U2, conversation: true, code: false })
+    expect(answer).toMatchObject({ ok: true, restored: { text: 'second\n\nand the number\n\nand the date' } })
+  })
+
+  it('after a refused rewind, come back only where they are not in the conversation it keeps', async () => {
+    // Q1 the agent CLI took: it is in the whole conversation. Q2 could not be asked: it went with the closed process.
+    const answer = await rewindSession(setup({ events, running: true, waiting: [Q1, Q2], withdrawable: { [Q1]: false, [Q2]: 'throws' }, starts: ['refused'] }).deps, { messageId: U2, conversation: true, code: false })
+    expect(answer).toMatchObject({ ok: false, reason: 'refused', restored: { text: 'and the date' } })
+  })
+
+  it('stay where they are when a take-back turns out a plain stop', async () => {
+    const fake = setup({ events, running: true, waiting: [Q1], answersWhileStopping: true })
+    const answer = await rewindSession(fake.deps, { messageId: U2, conversation: true, code: false, onlyUnanswered: true })
+    expect(fake.steps).toEqual(['interrupt'])
+    expect(answer).toMatchObject({ ok: false, reason: 'answered' })
+    expect(answer).not.toHaveProperty('restored')
+  })
+
+  it('come back into the box when the rewind fails in a way nobody planned for', async () => {
+    const fake = setup({ events, running: true, waiting: [Q1], pendingThrows: true })
+    const answer = await rewindSession(fake.deps, { messageId: U2, conversation: true, code: false })
+    expect(answer).toMatchObject({ ok: false, reason: 'failed', retryable: false, restored: { text: 'and the number' } })
+    expect(fake.logged).toEqual(['rewind failed: the ledger could not be written'])
   })
 
   it('still come back into the box when the rewind does not happen', async () => {
@@ -270,10 +309,6 @@ describe('messages waiting behind the one rewound to', () => {
     expect(answer).toMatchObject({ ok: false, reason: 'refused', restored: { text: 'and the number', files: [], images: 0 } })
   })
 
-  it('stay where the agent has taken one already: it is part of the conversation', async () => {
-    const answer = await rewindSession(setup({ events, running: true, waiting: [Q1], withdrawable: { [Q1]: false } }).deps, { messageId: U2, conversation: true, code: false })
-    expect(answer).toMatchObject({ ok: true, restored: { text: 'second' } })
-  })
 
   it('stay queued when only the files go back', async () => {
     const fake = setup({ events, waiting: [Q1] })
@@ -365,7 +400,9 @@ describe('the points to rewind to', () => {
   it('look at the files of the one picked, as the user asked, but not while a rewind runs', async () => {
     const fake = setup({ asleep: true })
     expect(await previewRewindPoint(fake.deps, U2)).toEqual({ id: U2, text: 'second', time: '2026-12-07T08:21:00.000Z', code: CHANGES })
+    // Looking holds nothing up: a message or a rewind meanwhile is not refused for it.
     expect(fake.steps).toEqual([`preview ${U2}`])
+    expect(fake.previewLocked).toEqual([false])
     expect((await previewRewindPoint(setup({ busy: true }).deps, U2))?.code).toBeNull()
     expect((await previewRewindPoint(setup({ preview: async () => { throw new Error('the terminal holds it') } }).deps, U2))?.code).toBeNull()
     expect(await previewRewindPoint(setup({ supported: false }).deps, U2)).toBeNull()

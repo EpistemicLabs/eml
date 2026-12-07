@@ -29,6 +29,8 @@ export interface RewindDeps {
   /** A rewind of the session starts; false when one runs already. */
   begin(): boolean
   end(): void
+  /** A rewind runs now. */
+  busy(): boolean
   /** A turn runs. */
   running(): boolean
   /** A process runs the session now: a preview of the files does not start one. */
@@ -134,7 +136,7 @@ export async function listRewindPoints(deps: RewindDeps, before: string | null):
 
 /**
  * The point the user picked, with what restoring its files would change. The user asked, so a session without a
- * process starts for it as any other start does; not while a rewind runs. `code` null: it could not be looked at.
+ * process starts for it as any other start does; not while a rewind runs, which it does not hold up either. `code` null: it could not be looked at.
  * Null when the message is no point.
  */
 export async function previewRewindPoint(deps: RewindDeps, messageId: string): Promise<RewindPointRow | null> {
@@ -142,17 +144,23 @@ export async function previewRewindPoint(deps: RewindDeps, messageId: string): P
   const all = rewindTargets(deps.events())
   const message = pointTargets(deps, all).find((target) => target.id === messageId)
   if (!message) return null
-  if (!deps.begin()) return rowOf(deps, all, message, null)
-  try {
-    return rowOf(deps, all, message, await deps.previewFiles(messageId).catch(() => null))
-  } finally {
-    deps.end()
-  }
+  // Looking holds nothing up; it only waits out a rewind that runs.
+  if (deps.busy()) return rowOf(deps, all, message, null)
+  return rowOf(deps, all, message, await deps.previewFiles(messageId).catch(() => null))
+}
+
+/** A message that waited behind the one rewound to, and what became of taking it back. */
+interface Behind {
+  message: SentMessage
+  /** withdrawn: it is gone from the agent CLI; taken: the CLI has it in its turn; unknown: the CLI could not be asked. */
+  how: 'withdrawn' | 'taken' | 'unknown'
 }
 
 /**
  * Goes back to before a message of the user's: in the files, the conversation or both. Messages that still wait
- * behind it are taken back first and come back into the box after it, whatever happens to the rewind.
+ * behind it are taken back once its turn has stopped, and come back into the box after it wherever the rewind loses
+ * them: withdrawn ones always, one the CLI took into its turn when the rewind drops that turn, one it could not be
+ * asked about when its process closed.
  */
 export async function rewindSession(deps: RewindDeps, request: RewindRequest): Promise<RewindAnswer> {
   if (!deps.supported) return refuse('unsupported')
@@ -163,57 +171,68 @@ export async function rewindSession(deps: RewindDeps, request: RewindRequest): P
   // The id the agent CLI keeps the message under: its rewind point, its checkpoint, the turn it drops.
   const messageId = stored.id
   if (!deps.begin()) return refuse('busy')
-  // Messages that waited behind it and were taken back: they come back into the box, whatever happens.
-  const waited: SentMessage[] = []
-  const given = (): RestoredMessage => restoredOf(...group, ...waited)
-  const withWaited = (answer: RewindAnswer): RewindAnswer => (answer.ok || waited.length === 0 ? answer : { ...answer, restored: restoredOf(...waited) })
+  const behind: Behind[] = []
+  let closed = false
+  // What of the messages behind it comes back into the box: `dropped` the rewind went through.
+  const lost = (dropped: boolean): SentMessage[] => behind.filter(({ how }) => how === 'withdrawn' || (how === 'taken' && dropped) || (how === 'unknown' && closed)).map(({ message }) => message)
+  const failing = (answer: RewindAnswer): RewindAnswer => {
+    const back = lost(false)
+    return answer.ok || back.length === 0 ? answer : { ...answer, restored: restoredOf(...back) }
+  }
+  // Newest first: what comes before the message's oldest part in the list was sent after it.
+  const later = (): SentMessage[] => {
+    const newer = new Set(targets.slice(0, targets.indexOf(group[0])).map((target) => target.id))
+    return deps.waiting().flatMap((id) => targets.filter((target) => target.id === id && newer.has(id) && !group.includes(target)))
+  }
+  const takeBack = async (messages: SentMessage[]) => {
+    for (const message of messages) {
+      let how: Behind['how']
+      try {
+        how = await deps.withdraw(message.id) ? 'withdrawn' : 'taken'
+      } catch {
+        how = 'unknown'
+      }
+      if (how === 'withdrawn') deps.withdrawn(message.id)
+      behind.push({ message, how })
+    }
+  }
   try {
-    // A take-back of a turn that has answered already is only a stop: what waits behind it stays.
+    // A take-back of a turn that has answered is only a stop, and what waits behind it stays.
     if (request.onlyUnanswered && answeredSince(deps.events(), messageId)) {
       if (deps.running() && !(await deps.interrupt())) return refuse('still_running')
       return refuse('answered')
     }
-    if (request.conversation) {
-      // Newest first: what comes before the message's oldest part in the list was sent after it.
-      const later = new Set(targets.slice(0, targets.indexOf(group[0])).map((target) => target.id))
-      for (const id of deps.waiting()) {
-        const message = targets.find((target) => target.id === id)
-        if (!message || !later.has(id) || group.includes(message)) continue
-        if (await deps.withdraw(id).catch(() => false)) {
-          deps.withdrawn(id)
-          waited.push(message)
-        }
-      }
-    }
-    // A take-back of a message the agent CLI still holds: it never ran, nothing else changes.
+    // A take-back of a message the agent CLI still holds: it never ran, and neither did what waits behind it.
     if (request.onlyUnanswered && deps.waiting().includes(messageId) && await deps.withdraw(messageId).catch(() => false)) {
       deps.withdrawn(messageId)
-      return { ok: true, restored: given() }
+      await takeBack(later())
+      return { ok: true, restored: restoredOf(...group, ...lost(false)) }
     }
     // Nothing is restored while the turn may still change files or the conversation.
-    if (deps.running() && !(await deps.interrupt())) return withWaited(refuse('still_running'))
+    if (deps.running() && !(await deps.interrupt())) return refuse('still_running')
     // Taking back the message of a turn: once anything came of it, the stop is all that happens.
-    if (request.onlyUnanswered && answeredSince(deps.events(), messageId)) return withWaited(refuse('answered'))
+    if (request.onlyUnanswered && answeredSince(deps.events(), messageId)) return refuse('answered')
+    if (request.conversation) await takeBack(later())
     // Read before anything changes: a message the stored conversation does not hold leaves everything as it was.
     const found = request.conversation ? await deps.rewindPoint(messageId) : null
     if (request.conversation && !found) {
-      if (!request.onlyUnanswered) return withWaited(refuse('unknown_message'))
+      if (!request.onlyUnanswered) return failing(refuse('unknown_message'))
       // Stopped before the agent CLI wrote it down: it is in no conversation, so it just comes back.
       if (!deps.taken(messageId)) {
         deps.withdrawn(messageId)
-        return { ok: true, restored: given() }
+        return { ok: true, restored: restoredOf(...group, ...lost(false)) }
       }
-      return withWaited(refuse('stopped'))
+      return failing(refuse('stopped'))
     }
     let code: FileRestore | undefined
     if (request.code) {
       const preview = await deps.previewFiles(messageId).catch(() => null)
-      if (!preview) return withWaited(refuse('code_failed'))
-      if (preview.state === 'unavailable') return withWaited(refuse('no_checkpoint'))
+      if (!preview) return failing(refuse('code_failed'))
+      if (preview.state === 'unavailable') return failing(refuse('no_checkpoint'))
       if (preview.state === 'changes') {
         const restored = await deps.restoreFiles(messageId).catch(() => null)
-        if (!restored) return withWaited(refuse('code_failed'))
-        if (restored.state === 'unavailable') return withWaited(refuse('no_checkpoint'))
+        if (!restored) return failing(refuse('code_failed'))
+        if (restored.state === 'unavailable') return failing(refuse('no_checkpoint'))
       }
       code = preview
     }
@@ -230,6 +249,7 @@ export async function rewindSession(deps: RewindDeps, request: RewindRequest): P
     deps.setPending({ messageId, point })
     let started: 'started' | 'refused' | 'failed'
     try {
+      closed = true
       await deps.close()
       await deps.replay()
       started = await deps.start(point)
@@ -240,10 +260,20 @@ export async function rewindSession(deps: RewindDeps, request: RewindRequest): P
       // The whole conversation stays: a refusal is final for this point, and a failed start is tried again by the user.
       deps.setPending(null)
       await backToWhole(deps)
-      return withWaited(refuse(started === 'refused' ? 'refused' : 'start_failed', code))
+      return failing(refuse(started === 'refused' ? 'refused' : 'start_failed', code))
     }
     deps.notice(rewoundNotice(time, true, files))
-    return { ok: true, restored: given(), ...(code ? { code } : {}) }
+    return { ok: true, restored: restoredOf(...group, ...lost(true)), ...(code ? { code } : {}) }
+  } catch (error) {
+    // Nobody planned for it: what is known to be lost comes back all the same, and the answer says to look.
+    deps.log(`rewind failed: ${error instanceof Error ? error.message : 'unknown error'}`)
+    try {
+      deps.setPending(null)
+    } catch {
+      // The ledger could not be written either; the log says so above.
+    }
+    if (closed) await backToWhole(deps)
+    return failing(refuse('failed'))
   } finally {
     deps.end()
   }
