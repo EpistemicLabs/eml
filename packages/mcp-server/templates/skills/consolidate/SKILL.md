@@ -155,7 +155,7 @@ A RULE? the user said yes to → `eml_rule` with `title`, `applies` (plus
 ripe learning → `eml_learning` on it with its `id`, `source=user`, `happened`,
 `quote` (the user's words) and stance declined.
 
-### 7. Hand over, if this was a handoff
+### 7. The next session, if this was a handoff
 Only when the consolidation is the first half of a move to a fresh session —
 you proposed it or the user asked for it, and the user agreed. The work itself
 then belongs to the new session, even if the user's answer also named the
@@ -163,11 +163,12 @@ next task ("ok, do B and save the state" still means: save here, B in the new
 session).
 
 - **In the EML cockpit** (`COCKPIT_SESSION_ID` is set): the next session is a
-  task, never a session you start. When the next work is an open task, hand it
-  over (`eml_track_task` with `delegate` your agent handle, a `checkpoint`, and
-  `start: true`); otherwise create it (`eml_create_task` in the project, a step
-  with `parent_id` when it belongs to this session's task, with `delegate` and
-  `checkpoint`). Name the session log you just wrote in its text (track) or
+  task, never a session you start. When the next work is an open task, let its
+  agent work on it (`eml_track_task` with `mode: "autonomous"` — it needs a
+  goal and keeps its checkpoint, after when it has none — or `start: true` when
+  it is autonomous already); otherwise create it (`eml_create_task` in the
+  project, a step with `parent_id` when it belongs to this session's task, with
+  `mode: "autonomous"`, a `goal` and a `checkpoint`). Name the session log you just wrote in its text (track) or
   content (create), so the new session starts with `eml_get` on it. The cockpit
   starts the session.
 - **Elsewhere:** give the user a first prompt for the new session to paste,

@@ -1,9 +1,9 @@
 import { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { EmlApi } from '../http-client'
-import { callTool, goalBanner, handOverBanner, ownerSetBanner, writeBanner } from './_helpers'
+import { callTool, goalBanner, ownerSetBanner, writeBanner } from './_helpers'
 import {
-  BINDINGS, CHANGE_TYPES, CHECKPOINTS, PRIORITIES, PROVIDERS, RULE_TYPES, STAGES, SCOPE_ANY,
+  BINDINGS, CHANGE_TYPES, CHECKPOINTS, MODES, PRIORITIES, PROVIDERS, RULE_TYPES, STAGES, SCOPE_ANY,
   content, detail, isoDate, optIsoDate, scope, subjects, supersedes, tags, taskId, title,
 } from './_shared'
 
@@ -82,9 +82,10 @@ export function registerCreateTaskTool(server: McpServer, http: EmlApi): void {
       'durable inbox.\n\n' +
       'NOT a task: finished work → eml_event / eml_log · a way of working → eml_rule · a state snapshot → ' +
       'eml_set_status · speculation without commitment → wait.\n\n' +
-      'An agent will do the work (task system): set delegate (that agent) and checkpoint in this same call; the ' +
-      'person who owns the task stays in assignee_ids. With both, the task is handed over at creation and the runner ' +
-      'starts it once its depends_on are done.\n\n' +
+      'Every task has an owner (assignee_ids, a person) and an agent (one of the owner\'s agents) that works on it, ' +
+      'autonomous or with them (mode). An agent will do the work on its own (task system): set mode autonomous, a goal ' +
+      'and a checkpoint in this same call; the runner starts it once its depends_on are done. Only the owner, or their ' +
+      'agent, sets autonomous: a task for another member is created with_you, and they switch it.\n\n' +
       'After this call, everything about the task goes through eml_track_task: progress, stage, status, closing, ' +
       'edits.\n\n' +
       'Larger work: settle the goal with the user first (goal: what will be true, for whom, and how we\'ll notice), then make the task the hub. Decisions → eml_decide(task_id, binding) · the plan → ' +
@@ -98,12 +99,13 @@ export function registerCreateTaskTool(server: McpServer, http: EmlApi): void {
       status: z.enum(['planned', 'active']).optional().describe('planned (default) = not started yet · active = started. Done things are not tasks.'),
       stage: z.enum(STAGES).optional().describe('ideation · planning · ready · implementation. Leave out for small tasks.'),
       priority: z.enum(PRIORITIES).optional().describe('urgent · high · normal (default) · low. Execution urgency.'),
-      assignee_ids: z.array(z.string()).optional().describe('The task\'s owner: at least one person (eml_read_object object=user). Left out when an agent creates the task, it is set for you: the parent task\'s owner for a sub-task, else the person you work for (the reply says so). An agent is never the owner; it works on the task as its delegate.'),
+      assignee_ids: z.array(z.string()).optional().describe('The task\'s owner: at least one person (eml_read_object object=user). Left out when an agent creates the task, it is set for you: the parent task\'s owner for a sub-task, else the person you work for (the reply says so). An agent is never the owner; it works on the task as the task\'s agent.'),
       due_date: optIsoDate('ISO date, only for a real external deadline.'),
       parent_id: z.string().optional().describe('Parent task id → sub-task (part_of). Only for truly separate work; a sub-task needs a goal of its own and content a fresh session can work from alone.'),
-        checkpoint: z.enum(CHECKPOINTS).optional().describe('Task system: where this step stops for its person — before (prepares, then asks before acting) · after (acts, then waits for review) · none (runs alone). Set it, together with delegate, whenever an agent can do the task: default after; before when the plan needs the user\'s OK first. The runner starts a task only when it has both. Leave both out when the person does it themselves or the user says so. Say in your reply which checkpoint and delegate you set.'),
+        mode: z.enum(MODES).optional().describe('Task system: autonomous = the task\'s agent works on it on its own (the runner starts it, and it stops at the checkpoint) · with_you (default) = it works with its owner in the chat. Set autonomous whenever an agent can do the task, with a goal and a checkpoint; leave it out when the person does it themselves or the user says so. Say in your reply which mode and checkpoint you set.'),
+        checkpoint: z.enum(CHECKPOINTS).optional().describe('Task system: where an autonomous agent stops for its owner — before (prepares, then asks before acting) · after (acts, then waits for review) · none (runs alone). Default after; before when the plan needs the user\'s OK first.'),
         depends_on: z.array(z.string()).optional().describe('Task system: ids of the steps that must be done before this one starts. Steps without dependencies on each other can run at the same time.'),
-        delegate: z.string().optional().describe('Task system: the one agent that works on the task on its own (an agent handle, e.g. scout). The person who owns it stays in assignee_ids. Set it with a checkpoint when an agent should do the work; the cockpit\'s runner then starts it.'),
+        agent: z.string().optional().describe('Task system: the agent that works on the task, one of its owner\'s agents (eml_read_object object=agent lists whom each works for). Left out, it is filled in: your own agent on your person\'s task, else the owner\'s one agent.'),
         provider: z.enum(PROVIDERS).optional().describe('Task system: the agent CLI the runner starts this task\'s sessions with (claude · codex · qwen). Leave it out for the cockpit\'s default; set it only when the user asks for one.'),
         goal: z.string().optional().describe('Task system: what has to be true for the task to be done, one checkable sentence (e.g. "the customer confirmed the cancellation is withdrawn"). Propose it for any task an agent works on; its sessions check it at every wake-up.'),
       supersedes: supersedes('Ids of tasks this one replaces. An open one is closed as superseded, and the decisions and notes bound to it (binding task) move to this task. A closed one keeps its status and is only linked.'),
@@ -111,7 +113,7 @@ export function registerCreateTaskTool(server: McpServer, http: EmlApi): void {
       subjects: subjects(),
     }).strict(),
   }, async (args) => callTool(() => http.post('/engram/task', body(args)), {
-    prefix: (result) => [ownerSetBanner(result), handOverBanner(args), goalBanner(args), writeBanner(result)].filter(Boolean).join('\n\n') || null,
+    prefix: (result) => [ownerSetBanner(result), goalBanner(args), writeBanner(result)].filter(Boolean).join('\n\n') || null,
   }))
 }
 
