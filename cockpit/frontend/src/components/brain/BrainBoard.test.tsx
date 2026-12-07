@@ -20,6 +20,7 @@ vi.mock('@/lib/api', () => ({
     if (path === '/projects') return { projects: [
       { id: 'main', name: 'EML Main', status: 'active', parent_project: null },
       { id: 'code', name: 'EML Code', status: 'active', parent_project: 'main' },
+      { id: 'old', name: 'Old site', status: 'archived', parent_project: null },
     ] };
     if (path === '/subjects') return { subjects: [] };
     if (path === '/list' && params.review_due === 'true') return { count: 1, engrams: [entry('old-rule', 'rule', '2026-10-29T10:00:00Z', 'project.code', { review_due: true })] };
@@ -91,6 +92,16 @@ describe('the Brain page', () => {
     await screen.findByRole('button', { name: 'Older days ›' });
     expect(fx.calls.some((c) => c.path === '/list' && c.limit === 600)).toBe(true);
     fx.full = false;
+  });
+
+  it('lists archived missions apart in the Mission filter', async () => {
+    show();
+    await screen.findByText('brain-page-purpose');
+    fireEvent.click(screen.getByRole('button', { name: 'Mission: All missions' }));
+    const menu = screen.getByRole('menu', { name: 'Mission' });
+    const items = within(menu).getAllByRole('menuitemradio').map((i) => i.textContent);
+    expect(items).toEqual(['All missions', 'EML Main', '↳ EML Code', 'No mission', 'Old site']);
+    expect(within(menu).getByText('Archived')).toBeTruthy();
   });
 
   it('remembers the filters but not the search', () => {

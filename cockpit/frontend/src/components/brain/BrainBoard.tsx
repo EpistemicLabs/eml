@@ -19,7 +19,7 @@ import { TypeDot, TypeToggle } from '@/shared/view/ui/EngramType';
 import { BRAIN_TYPES, NO_MISSION, setBrainFilter, useBrainFilter, type BrainFilter, type BrainView } from '@/stores/useBrainFilterStore';
 import GraphPanel from './GraphPanel';
 
-/** How many entries the Day view loads per scope and step; "Older days" loads the next step. */
+/** How many entries the Day view loads per scope and step; scrolling to the end loads the next step. */
 const DAY_STEP = 300;
 /** Per type in the Type view. */
 const TYPE_LIMIT = 100;
@@ -138,12 +138,26 @@ function Column({ title, count, you = false, children, empty }: { title: string;
   );
 }
 
-function OlderButton({ loading, onClick }: { loading: boolean; onClick: () => void }) {
+/**
+ * The end of the day columns: once it scrolls into view, the next older days load by themselves. Where the browser
+ * can't tell (no IntersectionObserver) it is a button.
+ */
+function LoadOlder({ loading, onLoad }: { loading: boolean; onLoad: () => void }) {
+  const mark = useRef<HTMLDivElement>(null);
+  const watch = typeof IntersectionObserver !== 'undefined';
+  const onLoadRef = useRef(onLoad);
+  onLoadRef.current = onLoad;
+  useEffect(() => {
+    if (!watch || loading || !mark.current) return;
+    const observer = new IntersectionObserver((seen) => { if (seen.some((s) => s.isIntersecting)) onLoadRef.current(); });
+    observer.observe(mark.current);
+    return () => observer.disconnect();
+  }, [watch, loading]);
   return (
-    <div className="flex shrink-0 items-start px-2.5 py-3">
-      <button type="button" onClick={onClick} disabled={loading} className={cn(QUIET, 'border border-border')}>
-        {loading ? 'Loading…' : 'Older days ›'}
-      </button>
+    <div ref={mark} className="flex shrink-0 items-start px-2.5 py-3">
+      {watch
+        ? <span className="px-1 text-ui text-muted-foreground">{loading ? 'Loading older days…' : ''}</span>
+        : <button type="button" onClick={onLoad} disabled={loading} className={cn(QUIET, 'border border-border')}>{loading ? 'Loading…' : 'Older days ›'}</button>}
     </div>
   );
 }
@@ -151,6 +165,7 @@ function OlderButton({ loading, onClick }: { loading: boolean; onClick: () => vo
 // ---- filter row ----
 
 function MissionFilter({ value, projects }: { value: string | null; projects: Project[] }) {
+  const archived = useMemo(() => projects.filter((p) => p.status === 'archived').sort((a, b) => a.name.localeCompare(b.name)), [projects]);
   const tree = useMemo(() => {
     const open = projects.filter((p) => p.status !== 'archived');
     const ids = new Set(open.map((p) => p.id));
@@ -176,6 +191,17 @@ function MissionFilter({ value, projects }: { value: string | null; projects: Pr
             </Item>
           ))}
           <Item role="menuitemradio" checked={value === NO_MISSION} onSelect={() => { setBrainFilter({ mission: NO_MISSION }); close(); }}>No mission</Item>
+          {archived.length > 0 && (
+            <>
+              <span role="separator" className="mx-3 my-1 border-t border-border" />
+              <span className="px-3 py-1 text-caption font-medium text-muted-foreground">Archived</span>
+              {archived.map((p) => (
+                <Item key={p.id} role="menuitemradio" checked={value === p.id} onSelect={() => { setBrainFilter({ mission: p.id }); close(); }}>
+                  <span className="text-muted-foreground">{p.name}</span>
+                </Item>
+              ))}
+            </>
+          )}
         </>
       )}
     </Popover>
@@ -350,7 +376,7 @@ function DayView({ f, projects, names, onTags }: { f: BrainFilter; projects: Pro
           </Column>
         );
       })}
-      {more && !loading && <OlderButton loading={fetching} onClick={older} />}
+      {more && !loading && <LoadOlder loading={fetching} onLoad={older} />}
     </div>
   );
 }
