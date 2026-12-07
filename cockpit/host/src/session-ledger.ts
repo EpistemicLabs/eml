@@ -317,6 +317,7 @@ export class SessionLedger {
       workdir: prev?.workdir ?? null,
       runStartedAt: prev?.runStartedAt ?? null,
       ...(prev?.unrouted ? { unrouted: prev.unrouted } : {}),
+      ...(prev?.pendingRewind ? { pendingRewind: prev.pendingRewind } : {}),
     }
     this.persist()
   }

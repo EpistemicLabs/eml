@@ -20,6 +20,15 @@ describe('ledger: a pending rewind', () => {
     expect(new SessionLedger().get('s1')!.pendingRewind).toBeUndefined()
   })
 
+  it('outlives the spawn that starts the session again at it', async () => {
+    const { SessionLedger } = await import('../src/session-ledger.js')
+    const ledger = new SessionLedger()
+    ledger.recordSpawn('s2', null, 'bp-eml', 'claude', false, null, null)
+    ledger.setPendingRewind('s2', { messageId: 'u2', point: { at: 'a1' } })
+    ledger.recordSpawn('s2', 'pane', 'bp-eml', 'claude', false, null, null)
+    expect(ledger.get('s2')!.pendingRewind).toEqual({ messageId: 'u2', point: { at: 'a1' } })
+  })
+
   it('is absent from an entry written without it, and from one whose field is broken', async () => {
     const { SessionLedger } = await import('../src/session-ledger.js')
     const file = join(process.env.EML_COCKPIT_HOME!, 'sessions.json')
