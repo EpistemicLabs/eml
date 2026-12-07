@@ -200,7 +200,7 @@ describe('hand over', () => {
 
   it('autonomous now on a task with a schedule writes only agent and checkpoint: the schedule is the task\'s and stays', async () => {
     const schedule = { crons: ['0 8 * * *'], time_zone: 'UTC' }
-    const w = world([owned('t1', { checkpoint: 'none', agent: 'motti', mode: 'autonomous', checkpoint: 'none', schedule }, 'active')])
+    const w = world([owned('t1', { agent: 'motti', mode: 'autonomous', checkpoint: 'none', schedule }, 'active')])
     await w.commands.submit({ opId: 'op-n', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } })
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
@@ -1761,7 +1761,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
 
   it('a message on a handed-over task that waits on someone outside goes to its delegate\'s start: the journal and the start brief carry it', async () => {
     const OUTSIDE = { id: 'waiting_on', who: 'lara', kind: 'outside', why: 'Final balances depend on the accountant', since: '2026-11-24T08:00:00.000Z' }
-    const w = talking([owned('t', { agent: 'sachi', mode: 'autonomous', checkpoint: 'after', waits: [OUTSIDE], agent: 'sachi', mode: 'autonomous', checkpoint: 'after', requested_at: '2026-11-19T09:00:00.000Z' }, 'active')], [])
+    const w = talking([owned('t', { agent: 'sachi', mode: 'autonomous', checkpoint: 'after', waits: [OUTSIDE], requested_at: '2026-11-19T09:00:00.000Z' }, 'active')], [])
     w.state.requested = true
     expect(await w.tell('message', { message: 'schedule next check' })).toMatchObject({ ok: true, command: { state: 'applied', continued: { sessionId: null, how: 'started' } } })
     // No second session beside the request: the runner starts the delegate.
