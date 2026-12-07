@@ -140,9 +140,8 @@ export function AgentRuntimeSection({ agent, onChanged, onOpenSubscriptions }: {
 
   const codexSigned = agent.signedIn?.codex === true;
   const codexAccount = agent.accounts?.codex ?? null;
-  const codexLine = codexSigned
-    ? `${[planName('codex', codexAccount?.plan), codexAccount?.email].filter(Boolean).join(' · ') || 'Signed in'} · signed in for ${agent.name} only`
-    : 'Not signed in';
+  const codexWho = [planName('codex', codexAccount?.plan), codexAccount?.email].filter(Boolean).join(' · ');
+  const codexLine = !codexSigned ? 'Not signed in' : codexWho ? `${codexWho} · signed in for ${agent.name} only` : `Signed in for ${agent.name} only`;
 
   return (
     <>

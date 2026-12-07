@@ -152,6 +152,12 @@ describe('Settings › Agents › Subscriptions & APIs', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/providers/codex/sign-in?agent=juno')).toBe(true));
   });
 
+  it('says a Codex sign-in is the agent\'s alone, when the CLI names no plan or email', async () => {
+    agents = [{ ...JUNO, accounts: { claude: null, codex: null } }];
+    await renderTab();
+    expect(await screen.findByText('Signed in for Juno only')).toBeTruthy();
+  });
+
   it('signs an agent in to Codex into its own folders', async () => {
     showAgentInSettings('nova');
     await renderTab();
