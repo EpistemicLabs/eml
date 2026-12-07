@@ -922,6 +922,7 @@ async function main() {
   // Where a session's task stands at a stop without a call, for the chat's reminder while someone has it open (application/task-standing.ts).
   const taskStanding = createTaskStanding({
     ledger, spaces, brain: taskBrain, jobsOf: jobFactsOf,
+    working: (sessionId) => turns.get(sessionId)?.state === 'working',
     scheduleFacts: (taskId) => scheduleFacts(taskId),
     stepsOf: (taskId) => taskBoard.stepsOf(taskId),
   })

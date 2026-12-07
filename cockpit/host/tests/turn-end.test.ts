@@ -228,11 +228,13 @@ describe('what a stop still lacks', () => {
   })
 
   it('sees nobody\'s move on an open task that nobody is waited on and nothing brings back', () => {
-    const open: TaskStanding = { open: true, waits: 0, nextRun: false }
+    const open: TaskStanding = { open: true, waits: 0, nextRun: false, otherSession: false }
     expect(nobodysMove(open)).toBe(true)
     expect(nobodysMove({ ...open, open: false })).toBe(false)
     expect(nobodysMove({ ...open, waits: 1 })).toBe(false)
     expect(nobodysMove({ ...open, nextRun: true })).toBe(false)
+    // Another session on the task moves it, as the next-step check counts it.
+    expect(nobodysMove({ ...open, otherSession: true })).toBe(false)
     // Covered open steps bring it back, as they count in place of a check for missingOf.
     expect(nobodysMove({ ...open, steps: { open: 2, covered: true } })).toBe(false)
     expect(nobodysMove({ ...open, steps: { open: 2, covered: false } })).toBe(true)

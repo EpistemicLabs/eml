@@ -102,14 +102,16 @@ export interface TaskStanding {
   waits: number
   /** Something brings the task back: a run coming from its schedule, or this cockpit's record of it (application/next-step.ts). */
   nextRun: boolean
+  /** Another session holds the task: it works on it now, or it is the user's own (application/next-step.ts otherSessionOn). */
+  otherSession: boolean
   steps?: TurnContext['steps']
 }
 
 /**
- * Nobody has a move on the task: it is open, waits on nobody, and nothing brings it back, neither a next run nor covered
- * open steps. A stop without a call leaves it as missingOf finds next for a call without an ask or a check.
+ * Nobody has a move on the task: it is open, waits on nobody, no other session holds it, and nothing brings it back,
+ * neither a next run nor covered open steps. A stop without a call leaves it as missingOf finds next for a call without an ask or a check.
  */
-export const nobodysMove = (task: TaskStanding): boolean => task.open && task.waits === 0 && !task.nextRun && !waitsOnSteps(task)
+export const nobodysMove = (task: TaskStanding): boolean => task.open && task.waits === 0 && !task.nextRun && !task.otherSession && !waitsOnSteps(task)
 
 export interface TurnWait {
   who: string

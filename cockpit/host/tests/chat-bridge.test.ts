@@ -1267,7 +1267,7 @@ describe('ChatBridge', () => {
     })
 
     describe('while someone has a session open that works on its own', () => {
-      const nobody: TaskStanding = { open: true, waits: 0, nextRun: false }
+      const nobody: TaskStanding = { open: true, waits: 0, nextRun: false, otherSession: false }
       const watched = async (opts: Parameters<typeof setup>[0] & { standing?: () => Promise<TaskStanding | null> } = {}) => {
         const reads: string[] = []
         const { standing, ...rest } = opts
@@ -1297,7 +1297,7 @@ describe('ChatBridge', () => {
       })
 
       it('leaves a stop alone when the task already says who moves next', async () => {
-        for (const standing of [{ ...nobody, waits: 1 }, { ...nobody, nextRun: true }, { ...nobody, open: false }, { ...nobody, steps: { open: 1, covered: true } }]) {
+        for (const standing of [{ ...nobody, waits: 1 }, { ...nobody, nextRun: true }, { ...nobody, open: false }, { ...nobody, steps: { open: 1, covered: true } }, { ...nobody, otherSession: true }]) {
           const { worker } = await watched({ standing: async () => standing })
           expect(await worker.onTurnEnding(), JSON.stringify(standing)).toBeNull()
         }

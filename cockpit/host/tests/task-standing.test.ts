@@ -4,12 +4,16 @@ import { createTaskStanding } from '../src/application/task-standing.js'
 
 const NOW = new Date('2026-11-19T10:00:00.000Z')
 
-type Entry = { taskId: string | null; spaceId: string | null; leadOf?: string }
+type Entry = { taskId: string | null; spaceId: string | null; leadOf?: string; worker?: boolean; archivedAt?: string | null }
 
-function setup(entries: Record<string, Entry>, tasks: Record<string, Record<string, unknown> | Error>, opts: { jobs?: JobFacts[]; steps?: { open: number; covered: boolean } | null; brain?: boolean } = {}) {
+function setup(entries: Record<string, Entry>, tasks: Record<string, Record<string, unknown> | Error>, opts: { jobs?: JobFacts[]; steps?: { open: number; covered: boolean } | null; brain?: boolean; working?: string[] } = {}) {
   const reads: string[] = []
   const standing = createTaskStanding({
-    ledger: { get: (id: string) => entries[id] } as never,
+    ledger: {
+      get: (id: string) => entries[id],
+      list: () => Object.entries(entries).map(([sessionId, e]) => ({ sessionId, worker: false, archivedAt: null, ...e })),
+    } as never,
+    working: (id) => (opts.working ?? []).includes(id),
     spaces: { resolve: () => ({}) as never },
     brain: () => (opts.brain === false ? null : {
       get: async (path: string) => {
@@ -33,7 +37,7 @@ const on = { s1: { taskId: 't1', spaceId: null } }
 describe('task standing', () => {
   it('reads an open task that nobody is waited on and nothing brings back', async () => {
     const { standing, reads } = setup(on, task())
-    expect(await standing.of('s1')).toEqual({ open: true, waits: 0, nextRun: false })
+    expect(await standing.of('s1')).toEqual({ open: true, waits: 0, nextRun: false, otherSession: false })
     expect(reads).toEqual(['t1'])
   })
 
@@ -74,7 +78,18 @@ describe('task standing', () => {
   })
 
   it('carries the task\'s open steps and their cover as the board read them', async () => {
-    expect(await setup(on, task(), { steps: { open: 2, covered: true } }).standing.of('s1')).toEqual({ open: true, waits: 0, nextRun: false, steps: { open: 2, covered: true } })
+    expect(await setup(on, task(), { steps: { open: 2, covered: true } }).standing.of('s1')).toEqual({ open: true, waits: 0, nextRun: false, otherSession: false, steps: { open: 2, covered: true } })
     expect(await setup(on, task(), { steps: null }).standing.of('s1')).not.toHaveProperty('steps')
+  })
+
+  it('counts another session on the task as the next-step check does: working, or the user\'s own', async () => {
+    const other = (patch: Partial<Entry>, working: string[] = []) => setup({ ...on, s2: { taskId: 't1', spaceId: null, worker: true, ...patch } }, task(), { working }).standing.of('s1')
+    expect(await other({}, ['s2'])).toMatchObject({ otherSession: true })
+    expect(await other({ worker: false })).toMatchObject({ otherSession: true })
+    expect(await other({})).toMatchObject({ otherSession: false })
+    expect(await other({ archivedAt: '2026-11-19T09:00:00.000Z' }, ['s2'])).toMatchObject({ otherSession: false })
+    expect(await other({ taskId: 't2' }, ['s2'])).toMatchObject({ otherSession: false })
+    // The session itself is no other session, working or not.
+    expect(await setup(on, task(), { working: ['s1'] }).standing.of('s1')).toMatchObject({ otherSession: false })
   })
 })
