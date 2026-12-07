@@ -228,8 +228,8 @@ describe('hand over', () => {
   })
 })
 
-describe('looks good, snooze, close', () => {
-  it('looks good closes the task after the window; a task with bound decisions or notes is closed in chat', async () => {
+describe('close as done, snooze, close', () => {
+  it('Close as done closes the task after the window; a task with bound decisions or notes is closed in chat', async () => {
     const w = world([owned('t1', { delegate: 'atlas', waiting_on: { who: 'lara', kind: 'review' } }, 'active')])
     await w.commands.submit({ opId: 'op-ok', kind: 'review', spaceId: 'main', taskId: 't1' })
     w.later(UNDO_WINDOW_MS + 1)
@@ -434,7 +434,7 @@ describe('looks good, snooze, close', () => {
   })
 })
 
-describe('Looks good on a task with open steps', () => {
+describe('Close as done on a task with open steps', () => {
   it('is refused at the click, not after the undo window, as Close is', async () => {
     const steps = { relations: [{ source_id: 's1', target_id: 'p1', relation: 'part_of' }] }
     const review = { id: 'r1', who: 'lara', kind: 'review', why: 'Review: done', since: '2026-11-19T08:00:00.000Z' }
@@ -828,7 +828,7 @@ describe('writing in a closed task\'s session', () => {
   })
 })
 
-// A task that has a schedule is not closed: Looks good approves one run, Close is refused,
+// A task that has a schedule is not closed: accepting its review approves one run, Close is refused,
 // End schedule clears it and closes the task, and a run that comes due on a closed task reopens it.
 describe('a task whose schedule is still on', () => {
   type TestJob = { id: string; name: string }
@@ -853,7 +853,7 @@ describe('a task whose schedule is still on', () => {
   const outside = { id: 'kim', who: 'kim', kind: 'review', why: 'Kim reads the draft', since: '2026-11-19T07:00:00.000Z' }
   const mirrored = { crons: ['0 8 * * *'], time_zone: 'UTC' }
 
-  it('looks good approves that one run: the owner\'s review is answered, other waits stay, the task stays open', async () => {
+  it('accepting the review approves that one run: the owner\'s review is answered, other waits stay, the task stays open', async () => {
     const w = scheduledWorld([owned('daily', { delegate: 'atlas', waits: [review, question, outside] }, 'active')], { daily: job() }, { bound: ['d1'] })
     // What would stop a close (bound decisions) does not stop a review that closes nothing.
     expect(await w.commands.submit({ opId: 'op-r', kind: 'review', spaceId: 'main', taskId: 'daily' }))
@@ -868,7 +868,7 @@ describe('a task whose schedule is still on', () => {
     expect(w.store.get('op-r')!.state).toBe('applied')
   })
 
-  it('looks good on a scheduled task without a review to answer writes nothing; undo leaves no trace', async () => {
+  it('accepting the review of a scheduled task without a review to answer writes nothing; undo leaves no trace', async () => {
     const w = scheduledWorld([owned('daily', { waits: [question] }, 'active'), owned('weekly', { waits: [review] }, 'active')], { daily: job(), weekly: job('j2') })
     await w.commands.submit({ opId: 'op-1', kind: 'review', spaceId: 'main', taskId: 'daily' })
     await w.commands.submit({ opId: 'op-2', kind: 'review', spaceId: 'main', taskId: 'weekly' })
@@ -905,7 +905,7 @@ describe('a task whose schedule is still on', () => {
     expect(late.posts.map((p) => p.body.waits)).toEqual([[{ ...next, id: 's9', session_id: 's9' }]])
   })
 
-  it('looks good answers what the Inbox shows as a review: a wait from before kinds existed whose why says so', async () => {
+  it('accepting the review answers what the Inbox shows as a review: a wait from before kinds existed whose why says so', async () => {
     const w = scheduledWorld([owned('daily', { waiting_on: { who: 'lara', why: 'Review: brief written' } }, 'active')], { daily: job() })
     await w.commands.submit({ opId: 'op-r', kind: 'review', spaceId: 'main', taskId: 'daily' })
     w.later(UNDO_WINDOW_MS + 1)
@@ -932,7 +932,7 @@ describe('a task whose schedule is still on', () => {
     expect(added.byId.get('t2')!.status).toBe('active')
     expect(added.posts[0].body).toEqual({ waits: null, text: 'Run reviewed by the owner: looks good.' })
 
-    // No schedule at all: Looks good closes it.
+    // No schedule at all: Close as done closes it.
     const plain = scheduledWorld([owned('t3', { waits: [review] }, 'active')])
     await plain.commands.submit({ opId: 'op-3', kind: 'review', spaceId: 'main', taskId: 't3' })
     plain.later(UNDO_WINDOW_MS + 1)
@@ -1287,7 +1287,7 @@ describe('the schedule\'s controls on the task: pause, resume, run now, remove o
   })
 })
 
-// A wake-up alone (an agent's check-back, a person's reminder) is no routine. Looks good and Close close the task and
+// A wake-up alone (an agent's check-back, a person's reminder) is no routine. Close as done and Close close the task and
 // end the wake-up with it; only repeating times keep a task open.
 describe('a task with a wake-up alone', () => {
   // A task of the viewer of these tests, and the world they see it from.
@@ -1308,7 +1308,7 @@ describe('a task with a wake-up alone', () => {
     return { ...w, ended }
   }
 
-  it('Looks good closes it and ends the wake-up: the schedule goes in the same write, the journal says whose check-back ended, and this cockpit\'s record ends', async () => {
+  it('Close as done closes it and ends the wake-up: the schedule goes in the same write, the journal says whose check-back ended, and this cockpit\'s record ends', async () => {
     const w = ending([owned('t1', { delegate: 'atlas', waits: [review], schedule: WAKE }, 'active'), owned('anon', { waits: [review], schedule: { at: WAKE.at } }, 'active'), owned('plain', { waits: [review] }, 'active')])
     const r = await w.commands.submit({ opId: 'op-1', kind: 'review', spaceId: 'main', taskId: 't1' })
     expect(r).toMatchObject({ ok: true, command: { state: 'pending' } })
@@ -1329,7 +1329,7 @@ describe('a task with a wake-up alone', () => {
     expect(w.ended).toEqual(['t1', 'anon'])
   })
 
-  it('Looks good on a routine approves that one run: the task, its repeating times and its wake-up stay, nothing ends', async () => {
+  it('accepting the review of a routine approves that one run: the task, its repeating times and its wake-up stay, nothing ends', async () => {
     const w = ending([owned('daily', { delegate: 'atlas', waits: [review, question], schedule: ROUTINE }, 'active')])
     expect(await w.commands.submit({ opId: 'op-r', kind: 'review', spaceId: 'main', taskId: 'daily' })).toMatchObject({ ok: true, command: { runOnly: true } })
     w.later(UNDO_WINDOW_MS + 1)
