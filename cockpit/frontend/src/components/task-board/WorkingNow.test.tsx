@@ -43,7 +43,7 @@ describe('Running', () => {
     expect(r.title).toBe('Atlas · Main · UI · worker');
   });
 
-  it('drops the time, the status line, the kind icon and the member chip from a row', () => {
+  it('drops the time, the status line and the kind icon from a row; a run on another cockpit names whose', () => {
     const command = { label: 'Waiting for a command', description: 'Run the tests', since: '2026-02-01T10:53:00.000Z' };
     show([row({ key: 'a' }), row({ key: 'm', kind: 'member', member: 'lasse' }), row({ key: 'c', command, waiting: 'Waiting for 2 subagents' })]);
     expect(screen.queryByText('5 min')).toBeNull();
@@ -52,7 +52,8 @@ describe('Running', () => {
     expect(screen.queryByText("Lasse's cockpit")).toBeNull();
     expect(screen.queryByTitle('Worker')).toBeNull();
     // Where the session sits stands in for the space when it has no task.
-    expect(screen.getAllByText('Main · UI')).toHaveLength(3);
+    expect(screen.getAllByText('Main · UI')).toHaveLength(2);
+    expect(screen.getByText('Lasse · Main · UI')).toBeTruthy();
   });
 
   it('says that no agent works, without next runs', () => {
@@ -88,11 +89,11 @@ describe('runLine', () => {
 describe('NextRuns', () => {
   const tasks = ['a', 'b', 'c', 'd'].map((id, i) => task({ id, title: `run-${id}`, nextRunAt: `2026-02-01T1${3 + i}:00:00.000Z` }));
 
-  it('shows the three soonest on one line each: a dotted ring, the task, when and which agent; no count, no due, no repeats', () => {
+  it('shows the three soonest on one line each: a dotted ring, the task, when and which agent; the band counts all, no due, no repeats', () => {
     render(<NextRuns tasks={tasks} now={now} current={null} onOpen={noop} />);
     const fold = screen.getByRole('complementary', { name: 'Next runs' });
     const heading = within(fold).getByRole('heading', { name: 'Next runs' });
-    expect(heading.closest('header')!.textContent).toBe('Next runs');
+    expect(heading.closest('header')!.textContent).toBe('Next runs4');
     expect(within(fold).queryByText('Run d')).toBeNull();
     const r = within(fold).getByText('Run a').closest('button')!;
     expect(r.className).toContain('grid-cols-(--grid-inbox-run)');
@@ -121,5 +122,16 @@ describe('NextRuns', () => {
     cleanup();
     render(<NextRuns tasks={[]} now={now} current={null} onOpen={noop} />);
     expect(screen.getByText('Nothing scheduled')).toBeTruthy();
+  });
+  it('folds Running and Next runs in the Inbox column, keeps the count, and remembers it for this cockpit', () => {
+    localStorage.removeItem('cockpit-inbox-run-folds');
+    render(<><Running rows={[row({ key: 'a' })]} current={null} onOpen={() => {}} foldable /><NextRuns tasks={[]} now={Date.now()} current={null} onOpen={() => {}} foldable /></>);
+    const toggle = screen.getByRole('button', { name: /Running/ });
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(toggle);
+    expect(screen.getByRole('button', { name: /Running/ }).getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('Grade the batches')).toBeNull();
+    expect(screen.getByRole('button', { name: /Running/ }).textContent).toContain('1');
+    expect(JSON.parse(localStorage.getItem('cockpit-inbox-run-folds')!)).toEqual(['running']);
   });
 });
