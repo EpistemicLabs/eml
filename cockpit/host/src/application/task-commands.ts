@@ -1282,7 +1282,7 @@ export function createTaskCommands(deps: TaskCommandsDeps) {
           } else {
             // A wake-up alone ends with the task, as the button said.
             const ends = wakeEnds(task)
-            await track(brain, task.id, { status: 'resolved', outcome: 'Reviewed and closed by the owner', waits: null, ...ends.patch, ...(await keepOf(brain, command)) }, `Looks good: the owner reviewed the result and closed the task.${ends.said}`)
+            await track(brain, task.id, { status: 'resolved', outcome: 'Reviewed and closed by the owner', waits: null, ...ends.patch, ...(await keepOf(brain, command)) }, `Closed as done: the owner reviewed the result and closed the task.${ends.said}`)
             if (ends.said) deps.endRecord?.(command.spaceId, task.id)
           }
         }

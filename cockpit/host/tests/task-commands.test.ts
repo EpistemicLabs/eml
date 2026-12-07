@@ -234,7 +234,7 @@ describe('looks good, snooze, close', () => {
     await w.commands.submit({ opId: 'op-ok', kind: 'review', spaceId: 'main', taskId: 't1' })
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
-    expect(w.posts[0].body).toEqual({ status: 'resolved', outcome: 'Reviewed and closed by the owner', waits: null, text: 'Looks good: the owner reviewed the result and closed the task.' })
+    expect(w.posts[0].body).toEqual({ status: 'resolved', outcome: 'Reviewed and closed by the owner', waits: null, text: 'Closed as done: the owner reviewed the result and closed the task.' })
 
     const bound = world([owned('t2', {}, 'active')], { bound: ['d1'] })
     expect(await bound.commands.submit({ opId: 'op-b', kind: 'review', spaceId: 'main', taskId: 't2' })).toMatchObject({ ok: false, refusal: 'bound_items' })
@@ -937,7 +937,7 @@ describe('a task whose schedule is still on', () => {
     await plain.commands.submit({ opId: 'op-3', kind: 'review', spaceId: 'main', taskId: 't3' })
     plain.later(UNDO_WINDOW_MS + 1)
     await plain.commands.tick()
-    expect(plain.posts[0].body).toEqual({ status: 'resolved', outcome: 'Reviewed and closed by the owner', waits: null, text: 'Looks good: the owner reviewed the result and closed the task.' })
+    expect(plain.posts[0].body).toEqual({ status: 'resolved', outcome: 'Reviewed and closed by the owner', waits: null, text: 'Closed as done: the owner reviewed the result and closed the task.' })
   })
 
   it('refuses Close while its schedule is on, and does not close one that got a schedule inside the undo window', async () => {
@@ -1318,11 +1318,11 @@ describe('a task with a wake-up alone', () => {
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
     expect(w.posts).toEqual([
-      { path: '/task/t1/track', body: { status: 'resolved', outcome: 'Reviewed and closed by the owner', waits: null, schedule: null, text: 'Looks good: the owner reviewed the result and closed the task. The wake-up for 2026-11-21T09:00:00.000Z (atlas checks back) ends with it.' } },
+      { path: '/task/t1/track', body: { status: 'resolved', outcome: 'Reviewed and closed by the owner', waits: null, schedule: null, text: 'Closed as done: the owner reviewed the result and closed the task. The wake-up for 2026-11-21T09:00:00.000Z (atlas checks back) ends with it.' } },
       // a wake-up nobody is named for
-      { path: '/task/anon/track', body: { status: 'resolved', outcome: 'Reviewed and closed by the owner', waits: null, schedule: null, text: 'Looks good: the owner reviewed the result and closed the task. The wake-up for 2026-11-21T09:00:00.000Z ends with it.' } },
+      { path: '/task/anon/track', body: { status: 'resolved', outcome: 'Reviewed and closed by the owner', waits: null, schedule: null, text: 'Closed as done: the owner reviewed the result and closed the task. The wake-up for 2026-11-21T09:00:00.000Z ends with it.' } },
       // nothing scheduled: nothing ends with it
-      { path: '/task/plain/track', body: { status: 'resolved', outcome: 'Reviewed and closed by the owner', waits: null, text: 'Looks good: the owner reviewed the result and closed the task.' } },
+      { path: '/task/plain/track', body: { status: 'resolved', outcome: 'Reviewed and closed by the owner', waits: null, text: 'Closed as done: the owner reviewed the result and closed the task.' } },
     ])
     expect(w.byId.get('t1')!.status).toBe('resolved')
     expect(w.byId.get('t1')!.properties.schedule).toBeUndefined()
