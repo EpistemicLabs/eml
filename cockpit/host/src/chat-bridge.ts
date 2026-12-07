@@ -857,14 +857,10 @@ export class ChatBridge {
     }
     if (opts.taskId) entry.taskId = opts.taskId
     this.entries.set(sessionId, entry)
-    const epoch = this.ctx.events.reset(sessionId)
-    send(ws, { type: 'reset', epoch })
     // The view is rebuilt from the transcript, which holds what the terminal added
     // and was never streamed; from here on it renders from this one log.
-    if (resume) {
-      for (const event of await this.earlier(entry, provider, space)) this.emit(entry, event)
-      if (fromTerminal) this.emit(entry, { kind: 'notice', text: CARRY_OVER_NOTICE })
-    }
+    await this.replay(entry, provider, space, resume)
+    if (resume && fromTerminal) this.emit(entry, { kind: 'notice', text: CARRY_OVER_NOTICE })
     const first = resume ? null : opts.firstPrompt ?? opts.greeting
     if (first) {
       if (opts.model) {
@@ -1054,11 +1050,8 @@ export class ChatBridge {
         openRequests: new Set(), turnEnded: null, backgroundTasks: new Set(), runningAgents: new Set(), runningWorkflows: new Map(), runningCommands: new Map(), held: false, parked: false, lastActivity: Date.now(), closing: false, closed: null, declared: false, status: null, call: null, callCtx: null, asks: false, replyText: '', reminded: false, alone: null, turnText: '', worked: false, stopAfterTurn: false, aboutStop: false, keepAsk: false, prompts: [], unread: [], ceiling: null, ceilingNote: null, pid: null,
       }
       this.entries.set(sessionId, entry)
-      this.ctx.events.reset(sessionId)
       const resume = provider.canResume(this.ctx.ledger.ref(sessionId, null, ownRuntimeOf(space)))
-      if (resume) {
-        for (const event of await this.earlier(entry, provider, space)) this.emit(entry, event)
-      }
+      await this.replay(entry, provider, space, resume)
       provider.trustProject(path, sessionSpaceOf(space))
       this.ctx.ledger.recordSpawn(sessionId, stored.paneId, projectId, provider.id, false, null, space.ledgerKey)
       this.ctx.ledger.setRuntime(sessionId, 'sdk')
@@ -1074,6 +1067,17 @@ export class ChatBridge {
   private runtimeOf(provider: AgentProvider): SessionRuntimeFactory {
     if (!provider.chatRuntime) throw new Error(`${provider.label} sessions do not run in the chat view.`)
     return provider.chatRuntime
+  }
+
+  /**
+   * The session's log starts over: every client on it drops its view, and with `stored` the conversation its provider
+   * stored is read in again. What happens next is live.
+   */
+  private async replay(entry: ChatEntry, provider: AgentProvider, space: BrainSpace, stored: boolean): Promise<void> {
+    const epoch = this.ctx.events.reset(entry.sessionId)
+    for (const ws of entry.clients) send(ws, { type: 'reset', epoch })
+    if (!stored) return
+    for (const event of await this.earlier(entry, provider, space)) this.emit(entry, event)
   }
 
   /** The session's earlier conversation, as its provider stored it. */
