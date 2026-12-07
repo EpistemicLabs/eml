@@ -52,17 +52,19 @@ function taskClosedAt(session: AllSession, task: BoardTask | undefined, board: P
  * Sessions working now: this cockpit's own (the live turn state), then other members' runs from the board. A session
  * whose turn is over while a command it started runs is a row too, for as long as the command runs. A session whose
  * task is closed counts only with a turn that started after the close: one from before ended with it, whatever its
- * state still says. Only the picked space's, or every space's (null). Oldest first, so rows stay put while agents work.
+ * state still says. Only the picked space's, or every space's (null): a session that works on a task goes by the task's
+ * space, as its row shows it, else by its own. Oldest first, so rows stay put while agents work.
  */
 export function workingNow(sessions: AllSession[], turns: Record<string, TurnInfo>, board: Pick<Board, 'tasks' | 'projects' | 'closed'>, spaces: SpaceInfo[], spaceId: string | null = null): WorkingRow[] {
   const byId = new Map(board.tasks.map((t) => [t.id, t]));
   const rows: WorkingRow[] = [];
   for (const s of sessions) {
-    if (s.archivedAt || (spaceId && s.spaceId !== spaceId)) continue;
+    if (s.archivedAt) continue;
     const turn = turns[s.id];
     const command = waitsForCommand(s, turn) ? oldest(turn?.commands) : null;
     if (!command && allSessionState(s, turn) !== 'working') continue;
     const task = (s.taskId ? byId.get(s.taskId) : undefined) ?? board.tasks.find((t) => t.spaceId === s.spaceId && t.sessionIds.includes(s.id));
+    if (spaceId && (task?.spaceId ?? s.spaceId) !== spaceId) continue;
     const closedAt = taskClosedAt(s, task, board);
     if (!command && closedAt !== null && !(Date.parse(turn?.since ?? s.turnSince ?? '') > closedAt)) continue;
     const space = spaces.find((sp) => sp.id === s.spaceId);

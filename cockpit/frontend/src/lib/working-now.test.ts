@@ -78,6 +78,14 @@ describe('workingNow', () => {
     expect(workingNow(sessions, turns, board(tasks), [space], null)).toHaveLength(4);
   });
 
+  it('files a session that works on a task under the task\'s space, as its row says', () => {
+    const t = task({ id: 'task-a', spaceId: 'a', spaceName: 'Alpha', runs: [] });
+    const sessions = [session('on-task', { spaceId: 'b', taskId: 'task-a' })];
+    const turns = { 'on-task': working('2026-02-01T11:00:00.000Z') };
+    expect(workingNow(sessions, turns, board([t]), [space], 'a').map((r) => [r.key, r.where])).toEqual([['on-task', 'Alpha · acme']]);
+    expect(workingNow(sessions, turns, board([t]), [space], 'b')).toEqual([]);
+  });
+
   describe('a session whose task is closed', () => {
     const closedAt = '2026-02-01T11:30:00.000Z';
     const stale = working('2026-02-01T11:00:00.000Z');

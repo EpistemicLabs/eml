@@ -16,11 +16,12 @@ const answeredAt = (session: AllSession) => session.attention?.at ?? session.res
  * result. Left out are archived and snoozed ones, workers that still work on their own (their answer
  * goes to their task or to the session that started them; one whose task the owner took back is the
  * owner's conversation and shows), and any session the Inbox already lists, by its own item or its task's. Only the
- * picked space's sessions, or every space's (null), as the Inbox's list.
+ * picked space's sessions, or every space's (null), as the Inbox's list: one that works on a task the board holds goes
+ * by the task's space, else by its own.
  */
 export function unreadAnswers(
   sessions: readonly AllSession[],
-  board: Pick<Board, 'inbox' | 'snoozed'>,
+  board: Pick<Board, 'inbox' | 'snoozed' | 'tasks'>,
   turns: Record<string, TurnInfo>,
   now: number,
   spaceId: string | null,
@@ -29,9 +30,11 @@ export function unreadAnswers(
   const listed = [...(board.inbox ?? []), ...(board.snoozed ?? [])];
   const inboxSessions = new Set(listed.map((item) => item.sessionId).filter(Boolean));
   const inboxTasks = new Set(listed.map((item) => item.taskId).filter(Boolean));
+  const taskSpace = new Map((board.tasks ?? []).map((task) => [task.id, task.spaceId]));
+  const spaceOf = (session: AllSession) => (session.taskId ? taskSpace.get(session.taskId) : undefined) ?? session.spaceId;
   return sessions
     .filter((session) =>
-      (!spaceId || session.spaceId === spaceId)
+      (!spaceId || spaceOf(session) === spaceId)
       && !session.archivedAt
       && !(session.worker && session.alone !== false)
       && !inboxSessions.has(session.id)
