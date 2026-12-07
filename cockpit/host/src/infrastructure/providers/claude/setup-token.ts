@@ -1,0 +1,207 @@
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { createRequire } from 'node:module'
+import type { SignInAttempt } from '../../../domain/agent-provider.js'
+import { ensurePtyHelperExecutable } from '../../../pty-helper.js'
+import { CLAUDE_BIN } from './runtime.js'
+import { loginEnv } from './sign-in.js'
+
+/**
+ * A Claude Code subscription signed in once (Settings › Subscriptions & APIs › Add): the host runs `claude
+ * setup-token` for the user, so no terminal is needed. Claude Code 2.1 draws it with its terminal UI only, so it runs
+ * in a pseudo-terminal: it shows a sign-in link ("Browser didn't open? Use the URL below"), then waits for the code
+ * the page ends with ("Paste code here if prompted"); the host types the code the user pasted, and Claude Code prints
+ * a long-lived token (sk-ant-oat…) good for a year. The token goes to `onToken` (which keeps it as a subscription) and
+ * nowhere else: not into a log, an error or an answer. Claude Code runs in a scratch config folder made for the
+ * attempt and removed after it, so no agent's folder and no sign-in of the user's is touched.
+ */
+
+/** What the host needs of the pseudo-terminal (node-pty's IPty is one; tests pass a fake). */
+export interface TokenTerminal {
+  onData(listener: (chunk: string) => void): unknown
+  onExit(listener: (exit: { exitCode: number }) => void): unknown
+  write(data: string): void
+  kill(signal?: string): void
+}
+
+export type SpawnTokenTerminal = (bin: string, args: string[], env: Record<string, string>) => TokenTerminal
+
+export interface SetupTokenAttempt extends SignInAttempt {
+  /** The subscription the token became, once done. */
+  subscriptionId: string | null
+}
+
+export interface SetupTokenDeps {
+  /** Keeps the token as a subscription; returns its id. */
+  onToken(token: string): Promise<string>
+  spawn?: SpawnTokenTerminal
+  urlTimeoutMs?: number
+  codeTimeoutMs?: number
+  attemptTtlMs?: number
+}
+
+// The link as a terminal hyperlink (OSC 8), else as text.
+const OSC8_URL = /\x1b\]8;[^;]*;(https:\/\/[^\x07\x1b]+)(?:\x07|\x1b\\)/
+const TEXT_URL = /(https:\/\/claude\.ai\/oauth\/authorize\S+)/
+const TOKEN = /sk-ant-oat01-[A-Za-z0-9_-]{20,}/
+const ANSI = /\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g
+const CODE_SHAPE = /^[\x21-\x7e]{1,2048}$/
+const URL_TIMEOUT_MS = 30_000
+const CODE_TIMEOUT_MS = 60_000
+const ATTEMPT_TTL_MS = 10 * 60_000
+
+const require = createRequire(import.meta.url)
+
+const ptySpawn: SpawnTokenTerminal = (bin, args, env) => {
+  ensurePtyHelperExecutable()
+  const pty = require('node-pty') as typeof import('node-pty')
+  // Wide, so the token is printed on one line.
+  return pty.spawn(bin, args, { name: 'xterm-256color', cols: 400, rows: 50, env })
+}
+
+/** What Claude Code says, without colours, cursor moves or the token. */
+export const plainText = (raw: string): string => raw.replace(ANSI, '').replace(TOKEN, '…')
+
+interface Running {
+  attempt: SetupTokenAttempt
+  terminal: TokenTerminal
+  folder: string
+  output: string
+  exited: Promise<void>
+  expiry: NodeJS.Timeout
+  codeTimer: NodeJS.Timeout | null
+  /** The token being kept as a subscription, once Claude Code printed it. */
+  saving: Promise<void> | null
+}
+
+export class SetupTokenSignIn {
+  private current: Running | null = null
+  private finished: SetupTokenAttempt | null = null
+  private spawnTerminal: SpawnTokenTerminal
+
+  constructor(private deps: SetupTokenDeps) {
+    this.spawnTerminal = deps.spawn ?? ptySpawn
+  }
+
+  async start(): Promise<SetupTokenAttempt> {
+    await this.cancel(this.current?.attempt.id ?? '')
+    this.finished = null
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'eml-setup-token-'))
+    fs.chmodSync(folder, 0o700)
+    let terminal: TokenTerminal
+    try {
+      terminal = this.spawnTerminal(CLAUDE_BIN, ['setup-token'], { ...loginEnv(folder), TERM: 'xterm-256color' })
+    } catch (err) {
+      fs.rmSync(folder, { recursive: true, force: true })
+      throw new Error(`Claude Code could not start: ${(err as Error).message}`)
+    }
+    let markExited: () => void = () => undefined
+    const exited = new Promise<void>((resolve) => { markExited = resolve })
+    let output = ''
+    let running: Running | null = null
+    let onUrl: ((url: string) => void) | null = null
+    terminal.onData((chunk) => {
+      output += chunk
+      if (running) running.output = output.slice(-20_000)
+      const url = OSC8_URL.exec(output)?.[1] ?? TEXT_URL.exec(output.replace(ANSI, ''))?.[1]
+      if (url && onUrl) { onUrl(url); onUrl = null }
+      const token = TOKEN.exec(output.replace(ANSI, '').replace(/\s+/g, ' '))?.[0]
+      if (token && running && running.attempt.state === 'checking' && !running.saving) running.saving = this.took(running, token)
+    })
+    terminal.onExit(() => markExited())
+    const url = await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => { terminal.kill(); reject(new Error('Claude Code did not show a sign-in link. Try again.')) }, this.deps.urlTimeoutMs ?? URL_TIMEOUT_MS)
+      onUrl = (found) => { clearTimeout(timer); resolve(found) }
+      void exited.then(() => { clearTimeout(timer); reject(new Error('Claude Code ended before it showed a sign-in link. Is it set up (Settings › About)?')) })
+    }).catch((err: Error) => {
+      fs.rmSync(folder, { recursive: true, force: true })
+      throw err
+    })
+    const attempt: SetupTokenAttempt = { id: randomUUID(), state: 'waiting', url, userCode: null, takesCode: true, error: null, subscriptionId: null }
+    running = {
+      attempt, terminal, folder, output, exited, codeTimer: null, saving: null,
+      expiry: setTimeout(() => void this.cancel(attempt.id), this.deps.attemptTtlMs ?? ATTEMPT_TTL_MS),
+    }
+    this.current = running
+    const self = running
+    void exited.then(async () => { await self.saving; this.ended(self) })
+    return { ...attempt }
+  }
+
+  read(id: string): SetupTokenAttempt | null {
+    if (this.current?.attempt.id === id) return { ...this.current.attempt }
+    return this.finished?.id === id ? { ...this.finished } : null
+  }
+
+  async submitCode(id: string, raw: string): Promise<SetupTokenAttempt> {
+    const running = this.current
+    if (!running || running.attempt.id !== id) {
+      const over = this.read(id)
+      if (over) return over
+      throw new Error('This sign-in is no longer open. Start it again.')
+    }
+    if (running.attempt.state !== 'waiting') return { ...running.attempt }
+    const code = raw.trim()
+    if (!CODE_SHAPE.test(code)) throw new Error('Paste the code from the sign-in page, in one line.')
+    running.attempt.state = 'checking'
+    // Typed, then Enter: the terminal UI takes a paste as keys.
+    running.terminal.write(code)
+    running.terminal.write('\r')
+    running.codeTimer = setTimeout(() => running.terminal.kill(), this.deps.codeTimeoutMs ?? CODE_TIMEOUT_MS)
+    await running.exited
+    await running.saving
+    return this.read(id) ?? { ...running.attempt }
+  }
+
+  async cancel(id: string): Promise<SetupTokenAttempt | null> {
+    const running = this.current
+    if (!running || running.attempt.id !== id) return this.read(id)
+    running.attempt.state = 'cancelled'
+    running.terminal.kill()
+    await running.exited
+    this.finish(running)
+    return { ...running.attempt }
+  }
+
+  /** Claude Code printed the token: it becomes a subscription, and Claude Code is ended. */
+  private async took(running: Running, token: string): Promise<void> {
+    try {
+      running.attempt.subscriptionId = await this.deps.onToken(token)
+      running.attempt.state = 'done'
+    } catch (err) {
+      running.attempt.state = 'failed'
+      running.attempt.error = (err as Error).message
+    }
+    running.terminal.kill()
+  }
+
+  private ended(running: Running): void {
+    if (this.current !== running) return
+    const attempt = running.attempt
+    if (attempt.state === 'checking' || attempt.state === 'waiting') {
+      attempt.state = 'failed'
+      attempt.error = lastLine(running.output) ?? 'Claude Code did not accept the sign-in. Start it again.'
+    }
+    this.finish(running)
+  }
+
+  private finish(running: Running): void {
+    clearTimeout(running.expiry)
+    if (running.codeTimer) clearTimeout(running.codeTimer)
+    fs.rmSync(running.folder, { recursive: true, force: true })
+    if (this.current === running) {
+      this.current = null
+      this.finished = running.attempt
+    }
+  }
+}
+
+/** The last line Claude Code said that reads as words (an error), without the token; null for none. */
+function lastLine(output: string): string | null {
+  const lines = plainText(output).split(/\r?\n|\r/).map((l) => l.replace(/[│╭╮╰╯─]/g, '').trim()).filter((l) => /[a-z]{3}/i.test(l))
+  const line = lines.pop()
+  if (!line) return null
+  return line.length > 300 ? `${line.slice(0, 300)}…` : line
+}

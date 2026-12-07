@@ -27,7 +27,7 @@ import type { LineRoom, LineRow } from './domain/waiting-line.js'
 import { CONFIG_DIR, FRONTEND_DIST, HOST_ROOT, COCKPIT_FOLDERS_DIR } from './paths.js'
 import type { PtyBridge } from './pty-bridge.js'
 import { SAFE_MODEL, type ChatBridge } from './chat-bridge.js'
-import { spaceView, openBrainSpace, ownRuntimeOf, signInLoginOf, spaceLoginOf, type BrainSpace, type BrainSpaces, sessionSpaceOf } from './brain-space.js'
+import { spaceView, openBrainSpace, ownRuntimeOf, signedInFor, signInLoginOf, spaceLoginOf, type BrainSpace, type BrainSpaces, sessionSpaceOf } from './brain-space.js'
 import { agentSignInTarget } from './agent-runtime.js'
 import { isSpaceColor } from './domain/space-color.js'
 import { homeHuman, provisionSpace, type AgentNames, type Human } from './provision.js'
@@ -84,6 +84,7 @@ import { COCKPIT_MCP_PATH } from './cockpit-mcp.js'
 import { RELAY_PATH } from './infrastructure/plugins/mcp-relay.js'
 import type { AgentBrains } from './agents.js'
 import { agentFailure, handleAgentsApi } from './agents-api.js'
+import { handleSubscriptionsApi, type SubscriptionsApiDeps } from './subscriptions-api.js'
 import { handleRuntimeMigrationApi, type RuntimeMigrationApiDeps } from './runtime-migration-api.js'
 import type { RuntimeMigration } from './application/runtime-migration.js'
 import { AgentError, type Agents } from './application/agents.js'
@@ -163,7 +164,10 @@ export interface HostDeps {
   /** The home's agent brains (agents.ts); a new space binds the one it picks, else the main space's. */
   agents: AgentBrains
   /** The agents' use cases (application/agents.ts): a new agent, its login and switches, a space moved to another agent. */
-  agentAdmin: Pick<Agents, 'details' | 'createAgent' | 'setAgentLogin' | 'setAgentSwitches' | 'moveSpaceToAgent'>
+  /** Settings › Subscriptions & APIs (subscriptions-api.ts). */
+  subscriptions: SubscriptionsApiDeps['subscriptions']
+  setupToken: SubscriptionsApiDeps['setupToken']
+  agentAdmin: Pick<Agents, 'details' | 'createAgent' | 'setAgentLogin' | 'setAgentSwitches' | 'setAgentChoices' | 'moveSpaceToAgent'>
   /** The agent runtime migration (runtime-migration-api.ts) and how the running cockpit follows a change of it. */
   runtimeMigration?: RuntimeMigrationApiDeps['migration'] & Pick<RuntimeMigration, 'rollbackState'>
   afterRuntimeMigration?: RuntimeMigrationApiDeps['afterChange']
@@ -255,8 +259,9 @@ function fail(res: http.ServerResponse, err: unknown): void {
 }
 
 /** Settings › Models: every provider with its runtime, and its sign-in and settings in one login. */
-async function providerViews(deps: HostDeps, login: SessionLogin) {
-  const preferred = deps.providers.default().id
+async function providerViews(deps: HostDeps, login: SessionLogin, spaceId: string, space: BrainSpace | null = null) {
+  // The space's agent's "Starts with".
+  const preferred = deps.providers.default(spaceId).id
   return Promise.all(deps.providers.all().map(async (provider) => ({
     id: provider.id,
     label: provider.label,
@@ -264,7 +269,8 @@ async function providerViews(deps: HostDeps, login: SessionLogin) {
     problem: provider.runtime.problem(),
     problemHint: provider.runtime.problemHint,
     runtime: provider.runtime.state(),
-    signedIn: await provider.auth.signedIn(login).catch(() => false),
+    // In a space: on what its agent's record names (a subscription, an API, its own sign-in).
+    signedIn: space ? await signedInFor(space, provider) : await provider.auth.signedIn(login).catch(() => false),
     isDefault: provider.id === preferred,
     settings: provider.settings?.read(login) ?? null,
     capabilities: provider.capabilities,
@@ -385,7 +391,7 @@ async function handleSessionActions(req: http.IncomingMessage, res: http.ServerR
     if (provider === undefined) { json(res, 400, { error: { code: 'INVALID', message: 'This cockpit has no such agent' } }); return true }
     if (provider && !provider.capabilities.chat.supported) { json(res, 409, { error: { code: 'NOT_STARTED', message: provider.capabilities.chat.reason } }); return true }
     const space = deps.spaces.resolve(typeof body.spaceId === 'string' ? body.spaceId : null)
-    const agent = provider ?? deps.providers.default()
+    const agent = provider ?? deps.providers.default(space.id)
     // A space whose login is gone starts nothing until the user picks one; an agent's own runtime keeps its folders.
     if (space.runtime.kind === 'home' && space.loginProblem) {
       json(res, 409, { error: { code: 'LOGIN_GONE', message: space.loginProblem } })
@@ -809,7 +815,7 @@ async function openNewSpace(deps: HostDeps, opts: { id: string; name: string; ag
  * brain's — only the agent and user objects, so engrams in their scopes can
  * be written there. The name is checked before an agent is made for it.
  */
-async function createSpace(deps: HostDeps, name: string, pick: { agent?: string; newAgent?: { name: unknown; login: unknown } } = {}): Promise<{ space: BrainSpace } | SpaceError> {
+async function createSpace(deps: HostDeps, name: string, pick: { agent?: string; newAgent?: { name: unknown; login?: unknown } } = {}): Promise<{ space: BrainSpace } | SpaceError> {
   const valid = validSpaceName(deps, name)
   if ('error' in valid) return valid
   if (pick.agent !== undefined && !deps.agents.get(pick.agent)) return { error: { code: 'NO_SUCH_AGENT', message: 'No such agent' } }
@@ -907,6 +913,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
   if (parts[0] !== 'api') return false
   const [, resource, id] = parts
   if (await handleSpawnApi(req, res, { workers: deps.workers, place: deps.place, outsideToken: deps.outsideToken, deliver: deps.deliver, spawns: deps.spawns, spawnToken: deps.spawnToken, spaces: deps.spaces, ledger: deps.bridge.ledger, sessionNamed: deps.sessionNamed, ...deps.taskLease }, url.pathname, method, json, readJson)) return true
+  // The subscriptions and APIs agents run on (subscriptions-api.ts).
+  if (await handleSubscriptionsApi(req, res, { subscriptions: deps.subscriptions, setupToken: deps.setupToken }, url.pathname, method, json, readJson)) return true
   // The home's agents and the agent upgrade's leftovers (agents-api.ts).
   if (await handleAgentsApi(req, res, { agents: deps.agents, spaces: deps.spaces, admin: deps.agentAdmin }, url.pathname, method, json, readJson)) return true
   if (deps.runtimeMigration && deps.afterRuntimeMigration && await handleRuntimeMigrationApi(req, res, { migration: deps.runtimeMigration, afterChange: deps.afterRuntimeMigration, log: (line) => process.stderr.write(`[api] ${line}\n`) }, url.pathname, method, json, readJson)) return true
@@ -998,13 +1006,13 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
         json(res, answer.status, answer.body)
         return true
       }
-      // The agent it binds: one the home has (agent), one made with it (newAgent: { name, login }), else the main space's.
+      // The agent it binds: one the home has (agent), one made with it (newAgent: { name }), else the main space's.
       if (body.agent !== undefined && body.newAgent !== undefined) {
         json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Give an agent or a new agent, not both.' } })
         return true
       }
       if ((body.agent !== undefined && typeof body.agent !== 'string') || (body.newAgent !== undefined && (!body.newAgent || typeof body.newAgent !== 'object' || Array.isArray(body.newAgent)))) {
-        json(res, 400, { error: { code: 'INVALID_INPUT', message: 'agent is an agent\'s id; newAgent is { name, login }.' } })
+        json(res, 400, { error: { code: 'INVALID_INPUT', message: 'agent is an agent\'s id; newAgent is { name }.' } })
         return true
       }
       const newAgent = body.newAgent as Record<string, unknown> | undefined
@@ -1015,7 +1023,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       try {
         result = await createSpace(deps, typeof body.name === 'string' ? body.name : '', {
           ...(typeof body.agent === 'string' ? { agent: body.agent } : {}),
-          ...(newAgent ? { newAgent: { name: newAgent.name, login: newAgent.login } } : {}),
+          ...(newAgent ? { newAgent: { name: newAgent.name, ...(newAgent.login !== undefined ? { login: newAgent.login } : {}) } } : {}),
         })
       } catch (err) {
         if (err instanceof AgentError) { agentFailure(res, json, err, {}, 'SPACE_CREATE_FAILED'); return true }
@@ -1187,7 +1195,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
     // then shows its sign-in card (onboarding.ts).
     if (resource === 'setup' && !id && method === 'GET') {
       const pending = (await readCockpitConfig())?.onboarding === 'pending'
-      json(res, 200, { needed: false, signIn: pending && !(await deps.providers.get('claude')?.auth.signedIn(signInLoginOf(space)).catch(() => false)) })
+      const claude = deps.providers.get('claude')
+      json(res, 200, { needed: false, signIn: pending && !(claude && await signedInFor(space, claude)) })
       return true
     }
 
@@ -1427,7 +1436,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       }
       if (handled) {
         // The space's own view reads the sign-ins where its sessions keep them: its agent's folders, when it has its own.
-        json(res, 200, { providers: await providerViews(deps, url.searchParams.has('login') || url.searchParams.has('agent') ? signInViewLogin(target) : signInLoginOf(space)) })
+        json(res, 200, { providers: await providerViews(deps, url.searchParams.has('login') || url.searchParams.has('agent') ? signInViewLogin(target) : signInLoginOf(space), space.id, url.searchParams.has('login') || url.searchParams.has('agent') ? null : space) })
         return true
       }
     }
