@@ -71,9 +71,9 @@ describe('the Tasks page', () => {
 });
 
 describe('the Missions page', () => {
-  it('keeps its header and says Coming soon until missions have content', () => {
-    render(<MissionsPage />);
+  it('keeps its header while its missions load', () => {
+    render(<QueryClientProvider client={new QueryClient()}><MissionsPage /></QueryClientProvider>);
     expect(screen.getByRole('heading', { name: 'Missions' })).toBeTruthy();
-    expect(screen.getByText('Coming soon').className).toContain('text-muted-foreground');
+    expect(screen.queryByText('Coming soon')).toBeNull();
   });
 });
