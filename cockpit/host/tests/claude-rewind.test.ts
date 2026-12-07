@@ -217,7 +217,8 @@ describe('where a conversation goes on from after a rewind', () => {
     writeFileSync(file, [...entries.map((entry) => JSON.stringify(entry)), '{"type":"user","uuid":'].join('\n') + '\n')
   }
   beforeAll(() => write('c1', [
-    { type: 'user', uuid: 'u1', parentUuid: null, message: { role: 'user', content: 'first' } },
+    { type: 'attachment', uuid: 'x0', parentUuid: null },
+    { type: 'user', uuid: 'u1', parentUuid: 'x0', message: { role: 'user', content: 'first' } },
     { type: 'assistant', uuid: 'a1', parentUuid: 'u1', message: { role: 'assistant', content: [] } },
     { type: 'user', uuid: 'u2', parentUuid: 'a1', message: { role: 'user', content: 'second' } },
     { type: 'assistant', uuid: 'a2', parentUuid: 'u2', message: { role: 'assistant', content: [] } },
@@ -231,7 +232,7 @@ describe('where a conversation goes on from after a rewind', () => {
     expect(await runtimes.rewindPoint!(session('c1'), 'u3')).toEqual({ at: 'x2' })
   })
 
-  it('is a new conversation before the first message', async () => {
+  it('is a new conversation before the first message, also when what the CLI wrote at the start comes before it', async () => {
     expect(await createClaudeSdkRuntimes().rewindPoint!(session('c1'), 'u1')).toEqual({ at: null })
   })
 
