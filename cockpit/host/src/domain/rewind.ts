@@ -87,10 +87,13 @@ export function cutBefore(events: RuntimeEvent[], messageId: string): RuntimeEve
 
 const ANSWERS = new Set<RuntimeEvent['kind']>(['text', 'text_delta', 'thinking', 'thinking_delta', 'tool_call'])
 
+/** The agent wrote, thought or called a tool: it answers the message before. */
+export const isAnswer = (event: RuntimeEvent): boolean => ANSWERS.has(event.kind)
+
 /** The agent wrote, thought or called a tool after the message: taking it back would drop that too. */
 export function answeredSince(events: readonly RuntimeEvent[], messageId: string): boolean {
   const index = events.findIndex((event) => event.kind === 'user_message' && event.id === messageId)
-  return index >= 0 && events.slice(index + 1).some((event) => ANSWERS.has(event.kind))
+  return index >= 0 && events.slice(index + 1).some(isAnswer)
 }
 
 const REFUSAL_PREFIX = 'Resume rejected by --resume-drops-turn:'

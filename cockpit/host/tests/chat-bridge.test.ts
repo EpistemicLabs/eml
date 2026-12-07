@@ -16,6 +16,7 @@ import { PASTE_IMAGES_DIR } from '../src/paste-images.js'
 import { ChatFileStore } from '../src/chat-files.js'
 import { deriveTurn, reminder, type EndTurn } from '../src/domain/turn-end.js'
 import type { ImageInput, PermissionAnswer, RunningCommand, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, ToolServer, ToolServerSignIn, WorkflowWait } from '../src/domain/session-runtime.js'
+import type { FileRestore, PendingRewind, RewindPoint } from '../src/domain/rewind.js'
 import { claudeStartOptions, type ClaudeStartOptions } from '../src/infrastructure/providers/claude/sdk-runtime.js'
 import { createCodexChatRuntimes } from '../src/infrastructure/providers/codex/chat-runtime.js'
 import { FakeAppServer, fakeSpawn } from './helpers/fake-app-server.js'
@@ -76,6 +77,15 @@ class FakeRuntime implements SessionRuntime {
     if (name === 'broken') throw new Error('no route')
     if (name === 'locked') throw new Error('Server status: needs-auth')
   }
+  /** What restoring the files to before a message would change, and the messages they were restored to before. */
+  preview: FileRestore = { state: 'changes', files: ['/work/a.ts'], insertions: 4, deletions: 1 }
+  restored: string[] = []
+  async previewFileRestore(): Promise<FileRestore> { return this.preview }
+  async restoreFiles(messageId: string): Promise<FileRestore> { this.restored.push(messageId); return { state: 'none', files: [], insertions: 0, deletions: 0 } }
+  /** Whether a queued message was still waiting, and those taken back. */
+  waiting = true
+  withdrawn: string[] = []
+  async withdraw(messageId: string): Promise<boolean> { this.withdrawn.push(messageId); return this.waiting }
   async close(): Promise<void> { this.closed = true; this.emit({ kind: 'runtime_exit', expected: true }) }
 }
 
@@ -92,8 +102,11 @@ class FakeSocket extends EventEmitter {
 }
 
 const flush = () => new Promise((resolve) => setImmediate(resolve))
+const REFUSAL_MS = 20
+/** Long enough for a rewind to have started its session again and taken it. */
+const rewound = () => new Promise((resolve) => setTimeout(resolve, REFUSAL_MS * 3))
 
-function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string> } = {}) {
+function setup(opts: { rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string> } = {}) {
   const runtimes: FakeRuntime[] = []
   const factory: SessionRuntimeFactory = {
     workerMode: 'auto',
@@ -101,8 +114,9 @@ function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRunti
     ...(opts.forgetsUnseen ? { forgetsUnseen: true } : {}),
     start: (request) => { const runtime = new FakeRuntime(request); runtimes.push(runtime); return runtime },
     history: async () => opts.history ?? [{ kind: 'history_end' }],
+    rewindPoint: async (_session, messageId) => (opts.rewindPoint ? opts.rewindPoint(messageId) : { at: `before-${messageId}` }),
   }
-  const ledgerEntries = new Map<string, { runtime: string; chatMode?: string; chatModel?: string; chatEffort?: string; conversation?: string }>()
+  const ledgerEntries = new Map<string, { runtime: string; chatMode?: string; chatModel?: string; chatEffort?: string; conversation?: string; pendingRewind?: PendingRewind }>()
   if (opts.runtimeOf) ledgerEntries.set('s1', { runtime: opts.runtimeOf })
   const provider = {
     id: opts.provider ?? 'claude',
@@ -144,6 +158,12 @@ function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRunti
         if (patch.effort) entry.chatEffort = patch.effort
       },
       bindProviderSession: (id: string, conversation: string) => { (ledgerEntries.get(id) as { conversation?: string }).conversation = conversation },
+      setPendingRewind: (id: string, pending: PendingRewind | null) => {
+        const entry = ledgerEntries.get(id)
+        if (!entry) return
+        if (pending) entry.pendingRewind = pending
+        else delete entry.pendingRewind
+      },
       recordSpawn: (id: string, _pane?: unknown, _project?: unknown, _provider?: unknown, worker?: boolean, task?: string | null, _space?: unknown, greeted?: boolean) => { if (!ledgerEntries.has(id)) ledgerEntries.set(id, { runtime: 'terminal', ...(greeted ? { greeted: true } : {}) } as never); if (worker) (ledgerEntries.get(id) as unknown as { worker: boolean }).worker = true; if (task) (ledgerEntries.get(id) as unknown as { taskId: string }).taskId = task },
       setRuntime: (id: string, runtime: string) => { (ledgerEntries.get(id) as { runtime: string }).runtime = runtime },
       touch: () => {},
@@ -182,6 +202,8 @@ function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRunti
     readThread: async (id: string) => ({ text: `Answers of ${id}.`, isError: false }),
     // A fixed moment, so the times in these calls stay ahead of it.
     callTime: () => ({ now: Date.parse('2026-11-25T08:00:00Z'), zone: opts.zone ?? 'UTC' }),
+    // A start at a rewind point is taken once no refusal came within this.
+    rewindRefusalMs: REFUSAL_MS,
   } as unknown as ChatContext
   const terminal = {
     running: opts.terminalRunning === true,
@@ -2859,5 +2881,131 @@ describe('a session that started on another login than its space runs on now', (
     expect(runtimes[0].closed).toBe(true)
     expect(runtimes).toHaveLength(1)
     expect(ws.events().at(-1)).toEqual({ kind: 'error', message: expect.stringContaining('another login') })
+  })
+})
+
+describe('rewinding a chat', () => {
+  const U1 = '11111111-1111-4111-8111-111111111111'
+  const U2 = '22222222-2222-4222-8222-222222222222'
+  const mine = (id: string, text: string): RuntimeEvent => ({ kind: 'user_message', id, text, queued: false })
+  const reply = (blockId: string): RuntimeEvent => ({ kind: 'text', blockId, text: 'Done.' })
+  const history: RuntimeEvent[] = [mine(U1, 'first'), reply('a1'), mine(U2, 'second'), reply('a2'), { kind: 'history_end' }]
+  const framesOf = (ws: FakeSocket, type: string) => ws.frames.filter((frame) => frame.type === type)
+  /** What a view shows after its last reset. */
+  const shown = (ws: FakeSocket) => {
+    const last = ws.frames.map((frame) => frame.type).lastIndexOf('reset')
+    return ws.frames.slice(last + 1).filter((frame) => frame.type === 'event').map((frame) => frame.event as RuntimeEvent)
+  }
+
+  it('every view gets the conversation cut before the message; only the one who asked gets the answer', async () => {
+    const { bridge, runtimes, ledgerEntries } = setup({ transcript: true, runtimeOf: 'sdk', history })
+    const asker = connect(bridge)
+    await flush()
+    const other = connect(bridge)
+    await flush()
+    asker.client({ type: 'rewind', opId: 'op-1', messageId: U2, conversation: true, code: true })
+    await rewound()
+    expect(runtimes[0].restored).toEqual([U2])
+    expect(runtimes[0].closed).toBe(true)
+    expect(runtimes[1].start.rewind).toEqual({ at: `before-${U2}` })
+    expect(ledgerEntries.get('s1')!.pendingRewind).toEqual({ messageId: U2, point: { at: `before-${U2}` } })
+    for (const ws of [asker, other]) {
+      expect(shown(ws)).toEqual([mine(U1, 'first'), reply('a1'), { kind: 'history_end' }, { kind: 'notice', text: 'Rewound to before your message · 1 file restored' }])
+    }
+    expect(framesOf(asker, 'rewind_result')).toEqual([{
+      type: 'rewind_result', opId: 'op-1', ok: true, restored: { text: 'second', files: [], images: 0 },
+      code: { state: 'changes', files: ['/work/a.ts'], insertions: 4, deletions: 1 },
+    }])
+    expect(framesOf(other, 'rewind_result')).toEqual([])
+  })
+
+  it('names when a message sent here was sent', async () => {
+    const { bridge } = setup({ transcript: true, runtimeOf: 'sdk', history: [{ kind: 'history_end' }], zone: 'Asia/Bangkok' })
+    const ws = connect(bridge)
+    await flush()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.parse('2026-12-07T01:21:00Z'))
+    ws.client({ type: 'send', id: U1, text: 'first' })
+    vi.useRealTimers()
+    ws.client({ type: 'rewind_points', opId: 'op-1' })
+    await flush()
+    expect(framesOf(ws, 'rewind_points')).toEqual([{
+      type: 'rewind_points', opId: 'op-1', more: false,
+      points: [{ id: U1, text: 'first', time: '2026-12-07T01:21:00.000Z', code: { state: 'changes', files: ['/work/a.ts'], insertions: 4, deletions: 1 } }],
+    }])
+    ws.client({ type: 'rewind', opId: 'op-2', messageId: U1, conversation: true, code: false })
+    await rewound()
+    expect(shown(ws).at(-1)).toEqual({ kind: 'notice', text: 'Rewound to before 08:21' })
+  })
+
+  it('refuses a message sent while the rewind runs, so its text goes back into the box', async () => {
+    let point: (value: RewindPoint) => void = () => {}
+    const { bridge, runtimes } = setup({ transcript: true, runtimeOf: 'sdk', history, rewindPoint: () => new Promise((resolve) => { point = resolve }) })
+    const ws = connect(bridge)
+    await flush()
+    ws.client({ type: 'rewind', opId: 'op-1', messageId: U2, conversation: true, code: false })
+    await flush()
+    ws.client({ type: 'send', id: 'm-9', text: 'too early' })
+    expect(ws.frames).toContainEqual(expect.objectContaining({ type: 'error', refused: 'm-9' }))
+    expect(runtimes[0].sent).toEqual([])
+    point({ at: 'a1' })
+    await rewound()
+    expect(framesOf(ws, 'rewind_result')).toMatchObject([{ ok: true }])
+  })
+
+  it('a refused rewind point brings the whole conversation back, plainly resumed', async () => {
+    const { bridge, runtimes, ledgerEntries } = setup({ transcript: true, runtimeOf: 'sdk', history })
+    const ws = connect(bridge)
+    await flush()
+    ws.client({ type: 'rewind', opId: 'op-1', messageId: U2, conversation: true, code: false })
+    await flush()
+    runtimes[1].emit({ kind: 'rewind_refused', detail: 'entry 7 is a queued user message' })
+    runtimes[1].emit({ kind: 'runtime_exit', expected: true })
+    await rewound()
+    expect(runtimes[2].start.rewind).toBeUndefined()
+    expect(ledgerEntries.get('s1')!.pendingRewind).toBeUndefined()
+    expect(shown(ws)).toEqual(history)
+    expect(ws.events().map((event) => event.kind)).not.toContain('rewind_refused')
+    expect(framesOf(ws, 'rewind_result')).toMatchObject([{ ok: false, reason: 'refused', retryable: false }])
+  })
+
+  it('the pending rewind outlives a host restart: the next start goes on from it and the history is cut, until the agent answers the next message', async () => {
+    const { bridge, runtimes, ledgerEntries } = setup({ transcript: true, runtimeOf: 'sdk', history })
+    ledgerEntries.get('s1')!.pendingRewind = { messageId: U2, point: { at: 'a1' } }
+    const ws = connect(bridge)
+    await flush()
+    expect(runtimes[0].start.rewind).toEqual({ at: 'a1' })
+    expect(shown(ws).filter((event) => event.kind !== 'process')).toEqual([mine(U1, 'first'), reply('a1'), { kind: 'history_end' }])
+    ws.client({ type: 'send', text: 'second, better' })
+    runtimes[0].emit({ kind: 'activity', state: 'working' })
+    expect(ledgerEntries.get('s1')!.pendingRewind).toBeDefined()
+    runtimes[0].emit({ kind: 'text_delta', blockId: 'b1', delta: 'On it' })
+    expect(ledgerEntries.get('s1')!.pendingRewind).toBeUndefined()
+  })
+
+  it('takes back a queued message: it leaves every view, and its text goes to the one who asked', async () => {
+    const { bridge, runtimes } = setup({ transcript: true, runtimeOf: 'sdk', history })
+    const ws = connect(bridge)
+    await flush()
+    ws.client({ type: 'send', id: U1, text: 'running' })
+    ws.client({ type: 'send', id: 'q-1', text: 'and the customer number' })
+    ws.client({ type: 'withdraw', opId: 'op-1', messageId: 'q-1' })
+    await flush()
+    expect(runtimes[0].withdrawn).toEqual(['q-1'])
+    expect(ws.events().at(-1)).toEqual({ kind: 'message_withdrawn', id: 'q-1' })
+    expect(framesOf(ws, 'rewind_result')).toEqual([{ type: 'rewind_result', opId: 'op-1', ok: true, restored: { text: 'and the customer number', files: [], images: 0 } }])
+  })
+
+  it('a session whose runtime cannot rewind answers that it cannot', async () => {
+    const { spawn } = fakeSpawn((server) => { server.turnsEnd = false })
+    const { bridge } = setup({ chatRuntime: createCodexChatRuntimes(spawn), transcript: true, runtimeOf: 'sdk', history })
+    const ws = connect(bridge)
+    await flush()
+    ws.client({ type: 'rewind', opId: 'op-1', messageId: U2, conversation: true, code: false })
+    ws.client({ type: 'rewind_points', opId: 'op-2' })
+    await flush()
+    expect(framesOf(ws, 'rewind_result')).toMatchObject([{ opId: 'op-1', ok: false, reason: 'unsupported' }])
+    expect(framesOf(ws, 'rewind_points')).toEqual([{ type: 'rewind_points', opId: 'op-2', points: [], more: false }])
+    await bridge.end('s1')
   })
 })

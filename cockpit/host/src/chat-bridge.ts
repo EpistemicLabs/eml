@@ -31,6 +31,8 @@ import { zoneLabel } from './domain/schedule.js'
 import { turnContextOf, type SessionTurn } from './application/turn-context.js'
 import { recordEndTurn, saidReason, type SaidTurn } from './application/record-end-turn.js'
 import { CockpitMessageStore } from './cockpit-message-store.js'
+import { listRewindPoints, rewindSession, withdrawMessage, type RewindAnswer, type RewindDeps, type RewindRequest } from './application/rewind-session.js'
+import { cutBefore, isAnswer, refusalMessage, type RewindPoint } from './domain/rewind.js'
 import type { MessageOrigin } from './domain/message-origin.js'
 import { greetingFor } from './session-greeting.js'
 import { toolLabel } from './domain/tool-label.js'
@@ -54,6 +56,9 @@ import { toolLabel } from './domain/tool-label.js'
  *   client → { type:'set_mode', mode }
  *   client → { type:'set_model', model }
  *   client → { type:'stop_agent', taskId }
+ *   client → { type:'rewind_points', opId, before? }  (the messages to rewind to, a page after the message `before`)
+ *   client → { type:'rewind', opId, messageId, conversation, code, onlyUnanswered? }  (go back to before the message)
+ *   client → { type:'withdraw', opId, messageId }     (take back a message the agent has not read yet)
  *   host   → { type:'terminal_busy', state }        (init with whenIdle refused: send it again later)
  *   host   → { type:'switching', reason }           (the handoff is under way)
  *   host   → { type:'limits', deniedTools, mcpServers, job, liftable }  (what the session may not use; after joined and on change)
@@ -63,6 +68,13 @@ import { toolLabel } from './domain/tool-label.js'
  *   host   → { type:'tool_servers', servers, error }  (a snapshot, not part of the event log)
  *   host   → { type:'tool_server_sign_in', name, url, takesCode? }  (to the client that asked for the sign-in)
  *   host   → { type:'error', message, refused?, code? }  (`refused`: the id of a send it did not take; its view takes the message back. `code` FILE_GONE: an attached file is gone)
+ *   host   → { type:'rewind_points', opId, points:[{ id, text, time, code }], more }  (to the client that asked; `code`: domain/rewind.ts FileRestore)
+ *   host   → { type:'rewind_result', opId, ok:true, restored:{ text, files, images }, code? }  (to the client that asked a rewind or a withdrawal: what goes back into its box)
+ *   host   → { type:'rewind_result', opId, ok:false, reason, retryable, message, codeRestored? }
+ *
+ * A rewind reaches every client on the session as a reset, the conversation read in again and a notice; a
+ * withdrawn message as the event message_withdrawn. Only a client rewinds: no agent tool reaches it, and a message
+ * sent while a rewind runs is refused.
  *
  * Attach handshake as for the terminal: POST /api/chat mints a one-time nonce, the
  * WS upgrade presents it (+ same-origin); the session identity travels in `init`.
@@ -88,6 +100,9 @@ function commandsOf(entry: Pick<ChatEntry, 'runningCommands'>): RunningCommand[]
 }
 // How long a switch lets an interrupted turn finish on its own before closing it.
 const INTERRUPT_WAIT_MS = 3_000
+// How long a start at a rewind point waits for the agent CLI to refuse it (it does within about half a second of
+// starting); after that the point holds. The CLI says nothing that would confirm it before the next message.
+const REWIND_REFUSAL_MS = 2_000
 // The one reason a closed turn counts as cut off: the next host start carries it on.
 export const HOST_SHUTDOWN = 'host shutdown'
 // Stopped to free memory, quiet for long or to make room: a client shows it asleep, and sending wakes it.
@@ -224,6 +239,14 @@ interface ChatEntry {
   ownTurns?: boolean
   /** What it read before may be gone from its conversation, unseen (SessionRuntimeFactory.forgetsUnseen). */
   forgetsUnseen?: boolean
+  /** A rewind runs (application/rewind-session.ts): a message now is refused. */
+  rewinding?: boolean
+  /** When each message sent here went out (epoch ms), by id: a rewind names the time. */
+  sentAt?: Map<string, number>
+  /** A start at a rewind point waits for a refusal: this takes it. */
+  onRefusal?: (() => void) | null
+  /** A message went out while the conversation goes on from a rewind point: the agent's answer to it ends the pending rewind. */
+  answerEndsRewind?: boolean
 }
 
 /** A message that was stopped before the agent read it, or a note of the cockpit's that went with one. */
@@ -329,6 +352,8 @@ export interface ChatContext {
   endTurnTool?: (sessionId: string) => EndTurnAccess
   /** A chat of this provider offered these models (its capabilities): the launchers' picker offers them before a session runs (reported-models.ts). */
   modelsOffered?: (provider: ProviderId, models: ModelOption[]) => void
+  /** How long a start at a rewind point waits for the agent CLI's refusal; absent: REWIND_REFUSAL_MS. */
+  rewindRefusalMs?: number
 }
 
 /** The most messages waiting to be taken up that a read is matched with. */
@@ -394,7 +419,7 @@ type ClientMessage = {
   taskId?: unknown
   name?: unknown
   action?: unknown
-  /** tool_server sign_in_code: what the user pasted back from a sign-in's page. */
+  /** tool_server sign_in_code: what the user pasted back from a sign-in's page. rewind: true when the files go back too. */
   code?: unknown
   /** restart: the user lifts the session's limits first; forJob: its job's future runs too. */
   unlimited?: unknown
@@ -402,6 +427,13 @@ type ClientMessage = {
   /** presence: the message box holds a draft; the pane had input since the last one. */
   draft?: unknown
   input?: unknown
+  /** rewind_points, rewind, withdraw: the client's id for the answer; the message it is about; the page after `before`. */
+  opId?: unknown
+  messageId?: unknown
+  before?: unknown
+  /** rewind: what goes back (`code` true: the files too); onlyUnanswered: the message of a running turn, only while nothing came of it. */
+  conversation?: unknown
+  onlyUnanswered?: unknown
 }
 
 function send(ws: WebSocket | null, message: Record<string, unknown>): void {
@@ -591,7 +623,7 @@ export class ChatBridge {
     const idleMs = this.ctx.limits?.().idleMs ?? IDLE_MS
     for (const entry of [...this.entries.values()]) {
       this.reportCeilingKills(entry)
-      if (!chatSessionShouldStop({ ...this.facts(entry, now), idleMs })) continue
+      if (!chatSessionShouldStop({ ...this.facts(entry, now), idleMs }) || entry.rewinding) continue
       if (entry.stopAfterTurn && entry.active) continue
       const prompt = entry.worked && !entry.stopAfterTurn && !entry.closing ? this.ctx.handoffBeforeStop?.(entry.sessionId) ?? null : null
       if (prompt) {
@@ -721,6 +753,16 @@ export class ChatBridge {
         else if (data.type === 'presence') this.ctx.presence?.(entry.sessionId, ws, { draft: data.draft === true, input: data.input === true })
         else if (data.type === 'tool_servers') void this.sendToolServers(entry, ws)
         else if (data.type === 'tool_server') void this.changeToolServer(entry, ws, text(data.name), text(data.action), text(data.code))
+        else if (data.type === 'rewind_points' && SAFE_ID.test(text(data.opId))) {
+          void this.rewindPoints(entry, ws, text(data.opId), SAFE_ID.test(text(data.before)) ? text(data.before) : null)
+        } else if (data.type === 'rewind' && SAFE_ID.test(text(data.opId)) && SAFE_ID.test(text(data.messageId))) {
+          const code = data.code === true
+          void this.rewind(entry, ws, text(data.opId), {
+            messageId: text(data.messageId), code, conversation: data.conversation === true || !code, onlyUnanswered: data.onlyUnanswered === true,
+          })
+        } else if (data.type === 'withdraw' && SAFE_ID.test(text(data.opId)) && SAFE_ID.test(text(data.messageId))) {
+          void this.answerRewind(entry, ws, text(data.opId), 'withdrawal', withdrawMessage(this.rewindDeps(entry), text(data.messageId)))
+        }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         this.log(`error: ${message}`)
@@ -1030,7 +1072,7 @@ export class ChatBridge {
     if (this.handoff().switching(sessionId)) return 'busy'
     const running = this.entries.get(sessionId)
     if (running) {
-      if (running.closing) return 'busy'
+      if (running.closing || running.rewinding) return 'busy'
       // Open in a view without a process: it would have to resume, on the login it started on only.
       const space = this.ctx.spaces.get(running.spaceId)
       if (!running.runtime && space && resumeRefusal(space, this.ctx.ledger.get(sessionId))) return 'refused'
@@ -1082,7 +1124,10 @@ export class ChatBridge {
 
   /** The session's earlier conversation, as its provider stored it. */
   private async earlier(entry: ChatEntry, provider: AgentProvider, space: BrainSpace): Promise<RuntimeEvent[]> {
-    const events = await this.runtimeOf(provider).history(this.ctx.ledger.ref(entry.sessionId, entry.projectPath, ownRuntimeOf(space)))
+    const stored = await this.runtimeOf(provider).history(this.ctx.ledger.ref(entry.sessionId, entry.projectPath, ownRuntimeOf(space)))
+    // Rewound, and no message landed since: the stored conversation still runs on past the rewind.
+    const pending = this.ctx.ledger.get(entry.sessionId)?.pendingRewind
+    const events = pending ? cutBefore(stored, pending.messageId) : stored
     const marked = this.ctx.cockpitMessages.mark(entry.sessionId, events)
     return this.withFiles(entry.sessionId, this.ctx.stepsRead.insert(entry.sessionId, marked))
   }
@@ -1137,6 +1182,8 @@ export class ChatBridge {
     this.emit(entry, { kind: 'process', state: 'starting' })
     entry.runtime = runtimes.start({
       sessionId, resume, conversationId: providerSessionId, mode: stored?.chatMode ?? null, model: stored?.chatModel ?? null, effort: stored?.chatEffort ?? null,
+      // Until the next message lands, every start goes on from the rewind point.
+      ...(stored?.pendingRewind ? { rewind: stored.pendingRewind.point } : {}),
       cwd: projectPath, env, address,
       // Made before it starts: the agent reads the files attached to its messages there without asking.
       attachmentsDir: this.attachmentsDir(sessionId),
@@ -1359,6 +1406,11 @@ export class ChatBridge {
     entry.lastActivity = Date.now()
     if (startsTurn(event)) this.wake(entry)
     this.ctx.onSessionEvent?.(entry.sessionId, event)
+    // The agent answers the message sent after a rewind: the stored conversation goes on from there now.
+    if (entry.answerEndsRewind && isAnswer(event)) {
+      entry.answerEndsRewind = false
+      this.ctx.ledger.setPendingRewind(entry.sessionId, null)
+    }
     switch (event.kind) {
       case 'settings':
         if (event.mode) this.ctx.ledger.setChatSettings(entry.sessionId, { mode: event.mode })
@@ -1369,6 +1421,11 @@ export class ChatBridge {
       case 'conversation':
         // The ledger's alone: resume and the stored conversation go by it, and no view reads it.
         this.ctx.ledger.bindProviderSession(entry.sessionId, event.conversationId)
+        return
+      case 'rewind_refused':
+        // For the rewind that waits for it; one that came later than that leaves the whole conversation. No view sees it.
+        if (entry.onRefusal) entry.onRefusal()
+        else void this.refusedLate(entry)
         return
       case 'conversation_reset':
         this.ctx.stepReads.forget(entry.sessionId)
@@ -1533,6 +1590,7 @@ export class ChatBridge {
     // refuses the message: its view takes it back.
     const { images, files } = refusing(() => {
       if (entry.closing) throw new Error('This session is closing. Send that again in a moment.')
+      if (entry.rewinding) throw new Error('This chat is being rewound. Send that again once it is done.')
       return {
         images: imageNames.map(readPastedImage),
         files: fileIds.map((fileId) => this.ctx.chatFiles.resolve(entry.sessionId, fileId)),
@@ -1546,6 +1604,8 @@ export class ChatBridge {
     const id = SAFE_ID.test(clientId) && !taken ? clientId : randomUUID()
     const origin = by === 'user' ? null : { kind: by, at: Date.now() }
     if (origin) this.ctx.cockpitMessages.add(entry.sessionId, id, origin)
+    ;(entry.sentAt ??= new Map()).set(id, Date.now())
+    if (this.ctx.ledger.get(entry.sessionId)?.pendingRewind) entry.answerEndsRewind = true
     this.emit(entry, {
       kind: 'user_message', id, text: message, queued: entry.active,
       ...(origin ? { origin } : {}),
@@ -1580,6 +1640,124 @@ export class ChatBridge {
     // Handed over: its files stay with the session from here on (the boot sweep leaves a marked folder).
     if (files.length > 0) this.ctx.chatFiles.markSent(entry.sessionId)
     entry.runtime?.send(id, prompt, images.map(({ mediaType, data }) => ({ mediaType, data })), origin !== null)
+  }
+
+  // ── Rewind ───────────────────────────────────────────────────────────
+  /** What a rewind of the session works with (application/rewind-session.ts). */
+  private rewindDeps(entry: ChatEntry): RewindDeps {
+    const { sessionId } = entry
+    const provider = this.ctx.ledger.has(sessionId) ? this.ctx.providers.forSession(sessionId) : this.ctx.providers.get(entry.provider)
+    const space = this.ctx.spaces.get(entry.spaceId)
+    const runtimes = provider?.chatRuntime
+    const zone = this.ctx.callTime?.().zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+    const live = (): SessionRuntime => {
+      this.ensureStarted(entry)
+      if (!entry.runtime) throw new Error('This session is not running.')
+      return entry.runtime
+    }
+    return {
+      sessionId,
+      supported: !!(provider && space && runtimes?.rewindPoint),
+      events: () => this.ctx.events.after(sessionId, 0).map(({ event }) => event),
+      sentAt: (messageId) => entry.sentAt?.get(messageId) ?? null,
+      timeLabel: (at) => new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at),
+      begin: () => {
+        if (entry.rewinding) return false
+        entry.rewinding = true
+        return true
+      },
+      end: () => { entry.rewinding = false },
+      running: () => entry.active && entry.runtime !== null,
+      interrupt: async () => { if (entry.runtime) await this.interruptAndWait(entry, entry.runtime) },
+      previewFiles: async (messageId) => live().previewFileRestore(messageId),
+      restoreFiles: async (messageId) => live().restoreFiles(messageId),
+      rewindPoint: async (messageId) => (provider && space && runtimes?.rewindPoint
+        ? runtimes.rewindPoint(this.ctx.ledger.ref(sessionId, entry.projectPath, ownRuntimeOf(space)), messageId)
+        : null),
+      setPending: (pending) => this.ctx.ledger.setPendingRewind(sessionId, pending),
+      restart: (point) => this.restartAt(entry, point),
+      replay: async () => { if (provider && space) await this.replay(entry, provider, space, true) },
+      notice: (notice) => this.emit(entry, { kind: 'notice', text: notice }),
+      tellAgent: (note) => { entry.liftNote = entry.liftNote ? `${entry.liftNote}\n\n${note}` : note },
+      withdraw: async (messageId) => (entry.runtime ? entry.runtime.withdraw(messageId) : false),
+      withdrawn: (messageId) => {
+        entry.prompts = entry.prompts.filter((prompt) => prompt.id !== messageId)
+        this.emit(entry, { kind: 'message_withdrawn', id: messageId })
+      },
+    }
+  }
+
+  private async rewindPoints(entry: ChatEntry, ws: WebSocket, opId: string, before: string | null): Promise<void> {
+    const { points, more } = await listRewindPoints(this.rewindDeps(entry), before)
+    send(ws, { type: 'rewind_points', opId, points, more })
+  }
+
+  private rewind(entry: ChatEntry, ws: WebSocket, opId: string, request: RewindRequest): Promise<void> {
+    return this.answerRewind(entry, ws, opId, 'rewind', rewindSession(this.rewindDeps(entry), request))
+  }
+
+  /** The answer goes to the client that asked; the log says how it went, never what the message or its files say. */
+  private async answerRewind(entry: ChatEntry, ws: WebSocket, opId: string, what: string, running: Promise<RewindAnswer>): Promise<void> {
+    const answer = await running.catch((error: unknown): RewindAnswer => {
+      this.log(`${what} of ${entry.sessionId} failed: ${error instanceof Error ? error.message : 'unknown error'}`)
+      return { ok: false, reason: 'start_failed', retryable: true, message: refusalMessage('start_failed') }
+    })
+    const files = answer.ok ? answer.code?.files.length ?? 0 : answer.codeRestored?.files.length ?? 0
+    this.log(`${what} of ${entry.sessionId}: ${answer.ok ? 'done' : answer.reason}${files > 0 ? `, ${files} files restored` : ''}`)
+    send(ws, { type: 'rewind_result', opId, ...answer })
+  }
+
+  /**
+   * The session's process closes and starts again, at the rewind point (null: plainly). What the agent was given and
+   * had not read went with the conversation it was in. `refused`: the agent CLI refused the point.
+   */
+  private async restartAt(entry: ChatEntry, point: RewindPoint | null): Promise<'started' | 'refused' | 'failed'> {
+    const runtime = entry.runtime
+    if (runtime) {
+      // Closing for the moment: a message now is refused rather than lost with the old process.
+      entry.closing = true
+      try {
+        await runtime.close()
+      } finally {
+        entry.runtime = null
+        entry.closing = false
+      }
+      this.ctx.memory?.release(entry.sessionId)
+      this.ctx.ledger.setTurnInFlight(entry.sessionId, false)
+    }
+    if (entry.closed || this.entries.get(entry.sessionId) !== entry) return 'failed'
+    entry.prompts = []
+    entry.unread = []
+    entry.reading = null
+    entry.taken = null
+    entry.answerEndsRewind = false
+    this.ctx.stepReads.forget(entry.sessionId)
+    const refused = point
+      ? new Promise<boolean>((resolve) => {
+        entry.onRefusal = () => resolve(true)
+        setTimeout(() => resolve(false), this.ctx.rewindRefusalMs ?? REWIND_REFUSAL_MS).unref?.()
+      })
+      : null
+    try {
+      this.ensureStarted(entry)
+    } catch (error) {
+      entry.onRefusal = null
+      this.log(`${entry.sessionId} did not start after a rewind: ${error instanceof Error ? error.message : 'unknown error'}`)
+      return 'failed'
+    }
+    const answer = refused && await refused ? 'refused' : 'started'
+    entry.onRefusal = null
+    return answer
+  }
+
+  /** The agent CLI refused the rewind point at a later start: the whole conversation is back, and the user is told. */
+  private async refusedLate(entry: ChatEntry): Promise<void> {
+    this.ctx.ledger.setPendingRewind(entry.sessionId, null)
+    this.log(`the rewind point of ${entry.sessionId} was refused at a later start; it goes on from its whole conversation`)
+    const provider = this.ctx.providers.forSession(entry.sessionId)
+    const space = this.ctx.spaces.get(entry.spaceId)
+    if (provider && space) await this.replay(entry, provider, space, true)
+    this.emit(entry, { kind: 'error', message: 'The rewind couldn\'t be kept: the agent took in another message during that turn. The whole conversation is back. Send your message again.' })
   }
 
   private async sendToolServers(entry: ChatEntry, ws: WebSocket, failure: string | null = null): Promise<void> {
