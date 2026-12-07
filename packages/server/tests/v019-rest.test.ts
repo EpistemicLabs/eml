@@ -215,23 +215,21 @@ describe('v0.19 REST', () => {
       expect((await create(validTask({ title: 'person-global' }))).status).toBe(201)
     })
 
-    it('task system: delegate names an agent of the brain; anyone else is refused with the known agents', async () => {
-      const task = await create(validTask({ title: 'rest-delegate' }))
-      const ok = await post(`/task/${task.body.id}/track`, { delegate: 'default', checkpoint: 'after', text: 'handed to the agent' })
+    it('task system: agent names an agent of the brain; anyone else is refused with the known agents; delegate is gone', async () => {
+      const task = await create(validTask({ title: 'rest-agent' }))
+      const ok = await post(`/task/${task.body.id}/track`, { agent: 'default', text: 'its agent' })
       expect(ok.status).toBe(200)
-      expect(ok.body.properties.delegate).toBe('default')
-      const typo = await post(`/task/${task.body.id}/track`, { delegate: 'atlass', text: 'typo' })
+      expect(ok.body.properties).toMatchObject({ agent: 'default', mode: 'with_you' })
+      const typo = await post(`/task/${task.body.id}/track`, { agent: 'atlass', text: 'typo' })
       expect(typo.status).toBe(400)
-      expect(typo.body.error).toBe('Invalid engram: delegate names "atlass", who is not an agent of this brain. Agents: default (eml_read_object object=agent).')
-      // v0.23: the agent of a delegation is checked the same way, on track and on create
-      const asDelegation = await post(`/task/${task.body.id}/track`, { delegation: { agent: 'atlass', checkpoint: 'after' } })
-      expect(asDelegation.status).toBe(400)
-      expect(asDelegation.body.error).toContain('delegate names "atlass", who is not an agent of this brain')
-      const createdWithDelegation = await create(validTask({ title: 'rest-delegation-create', properties: { delegation: { agent: 'atlass' } } }))
-      expect(createdWithDelegation.status).toBe(400)
-      const created = await create(validTask({ title: 'rest-delegate-create', properties: { delegate: 'atlass' } }))
-      expect(created.status).toBe(400)
-      expect((await get('/list?type=task&delegate=default')).body.engrams.map((e: { id: string }) => e.id)).toEqual([task.body.id])
+      expect(typo.body.error).toBe('Invalid engram: agent names "atlass", who is not an agent of this brain. Agents: default (eml_read_object object=agent).')
+      expect((await create(validTask({ title: 'rest-agent-create', properties: { agent: 'atlass' } }))).status).toBe(400)
+      expect((await post(`/task/${task.body.id}/track`, { delegate: 'default' })).status).toBe(400)
+      // (every task this agent wrote got it as its agent)
+      const listed = (await get('/list?type=task&agent=default')).body.engrams as Array<{ id: string, properties: { agent?: string } }>
+      expect(listed.map(e => e.id)).toContain(task.body.id)
+      expect(listed.every(e => e.properties.agent === 'default')).toBe(true)
+      expect((await get('/list?type=task&agent=nobody')).body.engrams).toEqual([])
     })
   })
 
