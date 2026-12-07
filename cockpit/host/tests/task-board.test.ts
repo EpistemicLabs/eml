@@ -738,7 +738,7 @@ describe('the task board', () => {
     expect(of('theirs').hasSchedule).toBe(true)
   })
 
-  it('shows a pending Looks good on a routine as still open, without the reviews it answers; on a lone wake-up and End schedule as closed', async () => {
+  it('shows a pending review accepted on a routine as still open, without the reviews it answers; on a lone wake-up and End schedule as closed', async () => {
     const review = { id: 's1', who: 'lara', kind: 'review', why: 'Review: brief written', since: '2026-11-19T08:00:00.000Z', session_id: 's1' }
     const later = { ...review, why: 'Review: next brief written', since: '2026-11-19T09:59:00.000Z' }
     const kim = { id: 'kim', who: 'kim', kind: 'outside', why: 'Kim answers', since: '2026-11-19T07:00:00.000Z' }
@@ -750,14 +750,14 @@ describe('the task board', () => {
         mine('paused', { waits: [review], waiting_on: review }),
         // Another member's task: its schedule counts all the same.
         { id: 'mirrored', status: 'active', properties: { assignee_ids: ['other'], waits: [review], waiting_on: review, delegation: { agent: 'atlas' }, schedule: { crons: ['0 8 * * *'], time_zone: 'UTC' } } },
-        // Its schedule has ended since, but it had one when the owner chose Looks good.
+        // Its schedule has ended since, but it had one when the owner accepted the review.
         mine('was-scheduled', { waits: [review], waiting_on: review }),
         // The next run asked for its review after the owner approved the one before: that one stays.
         mine('next-run', { waits: [later], waiting_on: later }),
         // A wait from before kinds existed, a review by its why.
         mine('old-wait', { waiting_on: { who: 'lara', why: 'Review: brief written' } }),
         mine('once', { waits: [review], waiting_on: review }),
-        // A wake-up alone (the agent's check-back) is no routine: Looks good closes the task and ends it.
+        // A wake-up alone (the agent's check-back) is no routine: Close as done closes the task and ends it.
         mine('checked-back', { delegate: 'atlas', waits: [review], waiting_on: review }),
         mine('ending', { delegate: 'atlas' }),
       ],

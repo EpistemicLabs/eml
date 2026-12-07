@@ -1656,8 +1656,9 @@ export function hasName(task: Pick<BoardTask, 'title' | 'displayTitle'>): boolea
 
 /** The one filled button of a task's panel, by what the task needs of the viewer. */
 export type MainAction = 'done' | 'accept_review' | 'again' | 'start' | 'bring_back';
-/** A review's button is named by what it does (reviewButton): Approve where the task goes on, Close task where it closes. */
-const MAIN_LABEL: Record<MainAction, string> = { done: 'I did it', accept_review: 'Approve', again: 'Try again', start: 'Start', bring_back: 'Bring back' };
+/** The main buttons with a fixed name. A review's is named by what it does (reviewButton): Approve or Close task. */
+type FixedMain = Exclude<MainAction, 'accept_review'>;
+const MAIN_LABEL: Record<FixedMain, string> = { done: 'I did it', again: 'Try again', start: 'Start', bring_back: 'Bring back' };
 
 /** What the panel offers right under Now: at most one filled button, the quiet ones beside it, and what they do in a line. */
 export interface PanelBar {
@@ -1716,7 +1717,7 @@ function reviewButton(task: BoardTask, viewer: string, now: number, bound: numbe
  */
 export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolean } | null, viewer: string, now: number, facts: { bound?: number; others?: number; elsewhere?: boolean } = {}): PanelBar {
   const agent = agentName(task.delegate);
-  const bar = (main: MainAction | null, effect: string, rest: Partial<PanelBar> = {}): PanelBar =>
+  const bar = (main: FixedMain | null, effect: string, rest: Partial<PanelBar> = {}): PanelBar =>
     ({ main, label: main ? MAIN_LABEL[main] : '', decide: false, gotIt: false, later: false, noDate: false, effect, ...rest });
   if (own?.parked) return bar('bring_back', 'Puts it back into your Inbox.');
   if (own) {
@@ -1727,7 +1728,7 @@ export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolea
     if (item.kind === 'review') {
       if (hasOpenSteps(task)) return bar(null, 'The review waits for its open steps.', asks);
       const { label, effect } = reviewButton(task, viewer, now, facts.bound ?? 0, facts.others ?? 0);
-      return bar('accept_review', effect, { ...asks, label });
+      return { ...bar(null, effect, asks), main: 'accept_review', label };
     }
     if (item.kind === 'stopped') return bar(item.waitId ? 'again' : null, `${agent} continues and is told what failed.`, { later: true });
     if (item.kind === 'stalled') return bar('start', 'Opens the start window: the goal first, then who works on it.', { later: true });
