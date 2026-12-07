@@ -49,6 +49,7 @@ export type RewindRefusal =
   | 'already_taken'
   | 'still_running'
   | 'withdraw_failed'
+  | 'stopped'
 
 /** A message the user sent, as the session's log holds it. */
 export type SentMessage = Extract<RuntimeEvent, { kind: 'user_message' }>
@@ -110,15 +111,15 @@ function uploadIdOf(path: string): string | null {
   return UPLOAD_ID.test(id) ? id : null
 }
 
-/** What goes back into the message box when the conversation goes back to before this message. */
-export function restoredOf(message: SentMessage): RestoredMessage {
+/** What goes back into the message box for these messages, in order: their texts a blank line apart. */
+export function restoredOf(...messages: SentMessage[]): RestoredMessage {
   return {
-    text: message.text,
-    files: (message.files ?? []).flatMap((file) => {
+    text: messages.map((message) => message.text).filter((text) => text.trim()).join('\n\n'),
+    files: messages.flatMap((message) => (message.files ?? []).flatMap((file) => {
       const id = uploadIdOf(file.path)
       return id && file.size !== null ? [{ id, name: file.name, size: file.size }] : []
-    }),
-    images: message.images?.length ?? 0,
+    })),
+    images: messages.reduce((sum, message) => sum + (message.images?.length ?? 0), 0),
   }
 }
 
@@ -143,6 +144,7 @@ const REFUSALS: Record<RewindRefusal, string> = {
   start_failed: 'The session didn\'t start again, so the conversation wasn\'t rewound. Try again.',
   already_taken: 'The agent has taken that message already, so it can\'t be taken back. Stop the agent, or rewind to before it.',
   still_running: 'The agent\'s turn didn\'t stop in time. Nothing changed. Try again in a moment.',
+  stopped: 'The agent was stopped, but this message can\'t be taken back: it stays in the chat.',
   withdraw_failed: 'Couldn\'t take the message back. Try again; if it keeps failing, update Claude Code (Settings › About › Claude Code).',
 }
 

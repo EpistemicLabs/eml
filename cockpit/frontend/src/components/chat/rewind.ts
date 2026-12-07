@@ -28,11 +28,12 @@ export interface Restored {
   images: number;
 }
 
-export type RewindReason = 'unsupported' | 'busy' | 'unknown_message' | 'answered' | 'refused' | 'no_checkpoint' | 'code_failed' | 'start_failed' | 'already_taken' | 'still_running' | 'withdraw_failed';
+export type RewindReason = 'unsupported' | 'busy' | 'unknown_message' | 'answered' | 'refused' | 'no_checkpoint' | 'code_failed' | 'start_failed' | 'already_taken' | 'still_running' | 'withdraw_failed' | 'stopped';
 
 export type RewindResult =
   | { ok: true; restored: Restored; code?: FileRestore }
-  | { ok: false; reason: RewindReason; retryable: boolean; message: string; codeRestored?: FileRestore };
+  /** `restored`: messages taken back all the same, for the box. */
+  | { ok: false; reason: RewindReason; retryable: boolean; message: string; codeRestored?: FileRestore; restored?: Restored };
 
 /** What goes back: the files and the conversation, the conversation, or the files. */
 export type RestoreChoice = 'both' | 'conversation' | 'code';
@@ -40,7 +41,7 @@ export type RestoreChoice = 'both' | 'conversation' | 'code';
 /** The answer when the frame never reached the host, or the connection dropped before it answered. */
 export const OFFLINE: RewindResult = { ok: false, reason: 'start_failed', retryable: true, message: 'The connection to the session dropped. Nothing was sent. Try again once it is back.' };
 
-const REASONS: readonly RewindReason[] = ['unsupported', 'busy', 'unknown_message', 'answered', 'refused', 'no_checkpoint', 'code_failed', 'start_failed', 'already_taken', 'still_running', 'withdraw_failed'];
+const REASONS: readonly RewindReason[] = ['unsupported', 'busy', 'unknown_message', 'answered', 'refused', 'no_checkpoint', 'code_failed', 'start_failed', 'already_taken', 'still_running', 'withdraw_failed', 'stopped'];
 
 const record = (value: unknown): Record<string, unknown> | null => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null);
 
@@ -65,22 +66,28 @@ export function pointsOf(frame: unknown): { points: RewindPoint[]; more: boolean
   return { points, more: body.more === true };
 }
 
+function restoredOf(value: unknown): Restored | null {
+  const restored = record(value);
+  if (!restored) return null;
+  const files = Array.isArray(restored.files) ? restored.files.flatMap((item): SentFile[] => {
+    const file = record(item);
+    return file && typeof file.id === 'string' && typeof file.name === 'string' && typeof file.size === 'number' ? [{ id: file.id, name: file.name, size: file.size }] : [];
+  }) : [];
+  return { text: typeof restored.text === 'string' ? restored.text : '', files, images: typeof restored.images === 'number' ? restored.images : 0 };
+}
+
 /** A rewind_result frame; a frame that is none reads as a failure to try again. */
 export function rewindResultOf(frame: unknown): RewindResult {
   const body = record(frame);
   if (body?.ok === true) {
-    const restored = record(body.restored);
-    const files = Array.isArray(restored?.files) ? restored.files.flatMap((value): SentFile[] => {
-      const file = record(value);
-      return file && typeof file.id === 'string' && typeof file.name === 'string' && typeof file.size === 'number' ? [{ id: file.id, name: file.name, size: file.size }] : [];
-    }) : [];
     const code = fileRestoreOf(body.code);
-    return { ok: true, restored: { text: typeof restored?.text === 'string' ? restored.text : '', files, images: typeof restored?.images === 'number' ? restored.images : 0 }, ...(code ? { code } : {}) };
+    return { ok: true, restored: restoredOf(body.restored) ?? { text: '', files: [], images: 0 }, ...(code ? { code } : {}) };
   }
   const reason = REASONS.find((known) => known === body?.reason);
   if (!body || !reason || typeof body.message !== 'string') return OFFLINE;
   const codeRestored = fileRestoreOf(body.codeRestored);
-  return { ok: false, reason, retryable: body.retryable === true, message: body.message, ...(codeRestored ? { codeRestored } : {}) };
+  const restored = restoredOf(body.restored);
+  return { ok: false, reason, retryable: body.retryable === true, message: body.message, ...(codeRestored ? { codeRestored } : {}), ...(restored ? { restored } : {}) };
 }
 
 /** "08:21": when a message was sent, in the user's time zone; null when not known. */

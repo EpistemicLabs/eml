@@ -3060,6 +3060,53 @@ describe('rewinding a chat', () => {
     expect(framesOf(ws, 'rewind_result')).toEqual([{ type: 'rewind_result', opId: 'op-1', ok: true, restored: { text: 'and the customer number', files: [], images: 0 } }])
   })
 
+  it('messages the agent took up as one are one point, and go back together', async () => {
+    const { bridge, runtimes } = setup({ transcript: true, runtimeOf: 'sdk', history: [{ kind: 'history_end' }] })
+    const ws = connect(bridge)
+    await flush()
+    ws.client({ type: 'send', id: U1, text: 'check December' })
+    ws.client({ type: 'send', id: U2, text: 'and November' })
+    // The agent CLI joined the two that waited together into one prompt.
+    await runtimes[0].start.worker!.onPrompt!('check December\nand November')
+    runtimes[0].emit({ kind: 'text', blockId: 'a1', text: 'Done.' })
+    runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
+    ws.client({ type: 'rewind_points', opId: 'op-1' })
+    await flush()
+    expect(framesOf(ws, 'rewind_points')[0]).toMatchObject({ points: [{ id: U2, text: 'check December\n\nand November' }] })
+    ws.client({ type: 'rewind', opId: 'op-2', messageId: U1, conversation: true, code: false })
+    await rewound()
+    expect(runtimes.at(-1)!.start.rewind).toEqual({ at: `before-${U2}` })
+    expect(framesOf(ws, 'rewind_result')).toMatchObject([{ ok: true, restored: { text: 'check December\n\nand November' } }])
+  })
+
+  it('takes back a message the agent has not started on without a stop or a restart, and the session is at rest', async () => {
+    const { bridge, runtimes } = setup({ transcript: true, runtimeOf: 'sdk', history: [{ kind: 'history_end' }] })
+    const ws = connect(bridge)
+    await flush()
+    ws.client({ type: 'send', id: U1, text: 'check December too' })
+    ws.client({ type: 'rewind', opId: 'op-1', messageId: U1, conversation: true, code: false, onlyUnanswered: true })
+    await flush()
+    expect(runtimes[0].withdrawn).toEqual([U1])
+    expect(runtimes[0].interrupts).toBe(0)
+    expect(runtimes).toHaveLength(1)
+    expect(ws.events().slice(-2)).toEqual([{ kind: 'message_withdrawn', id: U1 }, { kind: 'activity', state: 'idle' }])
+    expect(framesOf(ws, 'rewind_result')).toMatchObject([{ ok: true, restored: { text: 'check December too' } }])
+  })
+
+  it('a take-back gives back the messages that waited behind it too, after its own', async () => {
+    const { bridge, runtimes } = setup({ transcript: true, runtimeOf: 'sdk', history: [{ kind: 'history_end' }] })
+    const ws = connect(bridge)
+    await flush()
+    ws.client({ type: 'send', id: U1, text: 'check December too' })
+    await runtimes[0].start.worker!.onPrompt!('check December too')
+    ws.client({ type: 'send', id: U2, text: 'and the date' })
+    ws.client({ type: 'rewind', opId: 'op-1', messageId: U1, conversation: true, code: false, onlyUnanswered: true })
+    await rewound()
+    expect(runtimes[0].withdrawn).toEqual([U2])
+    expect(runtimes[0].interrupts).toBe(1)
+    expect(framesOf(ws, 'rewind_result')).toMatchObject([{ ok: true, restored: { text: 'check December too\n\nand the date' } }])
+  })
+
   it('a session whose runtime cannot rewind answers that it cannot', async () => {
     const { spawn } = fakeSpawn((server) => { server.turnsEnd = false })
     const { bridge } = setup({ chatRuntime: createCodexChatRuntimes(spawn), transcript: true, runtimeOf: 'sdk', history })

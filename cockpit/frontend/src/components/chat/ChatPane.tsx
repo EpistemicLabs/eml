@@ -764,14 +764,20 @@ export function ChatPane({
     if (restoresAnything(result.restored)) restoreToBox(sessionId, result.restored);
     focusComposer();
   }, [sessionId, focusComposer]);
+  // A rewind that did not happen may still give back messages that waited: they go into the box.
+  const keptBack = useCallback((result: Extract<RewindResult, { ok: false }>) => {
+    if (result.restored && restoresAnything(result.restored)) restoreToBox(sessionId, result.restored);
+  }, [sessionId]);
   const restorePoint = useCallback((point: RewindPoint, choice: RestoreChoice) => {
     setRewindError(null);
     setRewinding('rewind');
     void rewind(point.id, { conversation: choice !== 'code', code: choice !== 'conversation' }).then((result) => {
       setRewinding(null);
-      if (result.ok) gaveBack(result); else setRewindError(result.message);
+      if (result.ok) { gaveBack(result); return; }
+      keptBack(result);
+      setRewindError(result.message);
     });
-  }, [rewind, gaveBack]);
+  }, [rewind, gaveBack, keptBack]);
   // A queued message, from its row or the menu: a failure is said where it was asked.
   const withdrawMessage = useCallback((id: string) => {
     setRewindError(null);
@@ -790,11 +796,12 @@ export function ChatPane({
     setRewinding('take_back');
     void rewind(target, { conversation: true, code: false, onlyUnanswered: true }).then((result) => {
       setRewinding(null);
-      if (result.ok) gaveBack(result);
+      if (result.ok) { gaveBack(result); return; }
+      keptBack(result);
       // Answered meanwhile: it was only stopped, as asked.
-      else if (result.reason !== 'answered') setProblem(sessionId, result.message);
+      if (result.reason !== 'answered') setProblem(sessionId, result.message);
     });
-  }, [rewinds, running, rewinding, interrupt, rewind, gaveBack, sessionId]);
+  }, [rewinds, running, rewinding, interrupt, rewind, gaveBack, keptBack, sessionId]);
   useChatShortcuts(rootRef, running, isActive, stopOrTakeBack, expandLatest, openSearch);
   const escape = useRewindEscape(rewinds, running, openRewindMenu);
   const { left } = escape;

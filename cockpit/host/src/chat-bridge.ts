@@ -247,10 +247,14 @@ interface ChatEntry {
   onRefusal?: (() => void) | null
   /** A message went out while the conversation goes on from a rewind point: the agent's answer to it ends the pending rewind. */
   answerEndsRewind?: boolean
+  /** The messages the agent took up, by id: a rewind tells one that ran from one that never did. */
+  takenIds?: Set<string>
+  /** Messages the agent CLI took up as one (they waited together), each id to all of them, oldest first. */
+  merged?: Map<string, string[]>
 }
 
-/** A message that was stopped before the agent read it, or a note of the cockpit's that went with one. */
-type Unread = { text: string } | { text: null; added: string }
+/** A message that was stopped before the agent read it (`id`: the message's, where known), or a note of the cockpit's that went with one. */
+type Unread = { text: string; id?: string } | { text: null; added: string }
 
 /** A prompt as the agent took it up: its message, what is told of it when it is stopped, and what went with it. */
 interface TakenPrompt {
@@ -1250,6 +1254,8 @@ export class ChatBridge {
       onPrompt: (text) => {
         const joined = takePrompts(entry.prompts, text)
         const prompt = joined.at(-1) ?? null
+        for (const taken of joined) (entry.takenIds ??= new Set()).add(taken.id)
+        if (joined.length > 1) for (const taken of joined) (entry.merged ??= new Map()).set(taken.id, joined.map(({ id }) => id))
         // Between two messages it may have looked at rest: a host that stops now takes this one up again.
         if (prompt) this.ctx.ledger.setTurnInFlight(entry.sessionId, true)
         const stored = this.ctx.ledger.get(entry.sessionId)
@@ -1289,7 +1295,7 @@ export class ChatBridge {
         const taken = entry.reading ?? (entry.taken?.prompt === text ? entry.taken : null)
         if (taken) return this.dropped(entry, taken)
         const prompt = takePrompt(entry.prompts, text)
-        if (prompt?.reads) entry.unread.push({ text: prompt.text })
+        if (prompt?.reads) entry.unread.push({ text: prompt.text, id: prompt.id })
       },
       endTurn: (call) => recordEndTurn({
         turnOf: () => this.turnOf(entry),
@@ -1683,9 +1689,20 @@ export class ChatBridge {
       tellAgent: (note) => { entry.liftNote = entry.liftNote ? `${entry.liftNote}\n\n${note}` : note },
       withdraw: async (messageId) => (entry.runtime ? entry.runtime.withdraw(messageId) : false),
       log: (line) => this.log(`${sessionId}: ${line}`),
+      waiting: () => entry.prompts.map(({ id }) => id),
+      taken: (messageId) => entry.takenIds?.has(messageId) === true,
+      mergedWith: (messageId) => entry.merged?.get(messageId) ?? [messageId],
       withdrawn: (messageId) => {
         entry.prompts = entry.prompts.filter((prompt) => prompt.id !== messageId)
+        entry.unread = entry.unread.filter((unread) => !(unread.text !== null && unread.id === messageId))
         this.emit(entry, { kind: 'message_withdrawn', id: messageId })
+        // It was what the session was about to work on: no turn comes, so it is at rest.
+        if (entry.active && !entry.taken && !entry.reading && entry.prompts.length === 0) {
+          entry.active = false
+          this.ctx.ledger.setTurnInFlight(sessionId, false)
+          if (entry.ownTurns) this.ctx.onTurn(sessionId, 'done')
+          this.emit(entry, { kind: 'activity', state: 'idle' })
+        }
       },
     }
   }

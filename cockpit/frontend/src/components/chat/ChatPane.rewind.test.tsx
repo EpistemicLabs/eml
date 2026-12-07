@@ -81,6 +81,32 @@ describe('rewinding in the chat pane', () => {
     expect(box().value).toBe('Check December too');
   });
 
+  it('Stop that turns out a plain stop says nothing, and gives back the messages that waited', async () => {
+    socket.rewind.mockResolvedValueOnce({ ok: false, reason: 'answered', retryable: false, message: 'The agent had already answered, so it was only stopped.', restored: { text: 'and the date', files: [], images: 0 } });
+    await pane([capabilities(true), { kind: 'user_message', id: U1, text: 'Check December too', queued: false }, { kind: 'activity', state: 'working' }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    await settle();
+    expect(screen.queryByText('The agent had already answered, so it was only stopped.')).toBeNull();
+    expect(box().value).toBe('and the date');
+  });
+
+  it('Stop whose take-back fails says why', async () => {
+    socket.rewind.mockResolvedValueOnce({ ok: false, reason: 'stopped', retryable: false, message: 'The agent was stopped, but this message can\'t be taken back: it stays in the chat.' });
+    await pane([capabilities(true), { kind: 'user_message', id: U1, text: 'Check December too', queued: false }, { kind: 'activity', state: 'working' }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    await settle();
+    expect(screen.getByRole('alert').textContent).toContain('can\'t be taken back');
+  });
+
+  it('a queued message whose take-back fails says why', async () => {
+    socket.withdraw.mockResolvedValueOnce({ ok: false, reason: 'already_taken', retryable: false, message: 'The agent has taken that message already, so it can\'t be taken back.' });
+    await pane([capabilities(true), { kind: 'user_message', id: U1, text: 'running', queued: false }, { kind: 'activity', state: 'working' }, { kind: 'user_message', id: 'q1', text: 'and the customer number', queued: true }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Take back' }));
+    await settle();
+    expect(screen.getByRole('alert').textContent).toContain('has taken that message already');
+    expect(box().value).toBe('');
+  });
+
   it('Stop once the turn produced something only stops it', async () => {
     await pane([capabilities(true), { kind: 'user_message', id: U1, text: 'Check December too', queued: false }, { kind: 'activity', state: 'working' }, { kind: 'text_delta', blockId: 'b1', delta: 'Looking' }]);
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));

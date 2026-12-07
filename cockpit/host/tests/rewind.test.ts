@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { RuntimeEvent } from '../src/domain/session-runtime.js'
-import { answeredSince, cutBefore, refusalMessage, restoredOf, restoreNote, retryable, rewindTargets, rewoundNotice } from '../src/domain/rewind.js'
+import { answeredSince, cutBefore, refusalMessage, restoredOf, restoreNote, retryable, rewindTargets, rewoundNotice, type SentMessage } from '../src/domain/rewind.js'
 
 // What a rewind of a chat goes by (domain/rewind.ts): which messages it can go back to, the conversation without
 // them, whether the agent answered one already, and how the agent CLI refuses a truncating resume.
@@ -86,6 +86,14 @@ describe('restoredOf', () => {
   })
 })
 
+
+describe('restoredOf several messages', () => {
+  it('gives them back in order, a blank line apart, with all their files and images', () => {
+    const a: SentMessage = { kind: 'user_message', id: 'a', text: 'check December', queued: false, images: [{ url: null }] }
+    const b: SentMessage = { kind: 'user_message', id: 'b', text: 'and November', queued: false, images: [{ url: null }] }
+    expect(restoredOf(a, b)).toEqual({ text: 'check December\n\nand November', files: [], images: 2 })
+  })
+})
 
 describe('rewoundNotice', () => {
   it('says where the chat went back to, and how many files came with it', () => {

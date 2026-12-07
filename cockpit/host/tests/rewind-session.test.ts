@@ -42,6 +42,14 @@ function setup(over: {
   withdraw?: () => Promise<boolean>
   supported?: boolean
   busy?: boolean
+  /** Messages sent that the agent has not taken up yet, oldest first. */
+  waiting?: string[]
+  /** Messages the agent has taken up. */
+  taken?: string[]
+  /** Messages the agent CLI joined into one, stored under the last one's id. */
+  merged?: string[]
+  /** What withdraw answers per message; absent: over.withdraw. */
+  withdrawable?: Record<string, boolean>
 } = {}): Fake {
   const events: RuntimeEvent[] = over.events ?? [mine(U1, 'first'), reply('a1'), mine(U2, 'second', { files: [{ name: 'Q1.xlsx', size: 5, path: `/chat-files/s1/${U3}/Q1.xlsx` }], images: [{ url: null }] }), reply('a2')]
   const starts = [...(over.starts ?? [])]
@@ -73,7 +81,14 @@ function setup(over: {
       replay: async () => { fake.steps.push('replay'); fake.replays.push(fake.pending) },
       notice: (text) => { fake.notices.push(text) },
       tellAgent: (note) => { fake.notes.push(note) },
-      withdraw: async () => (over.withdraw ? over.withdraw() : true),
+      withdraw: async (id) => {
+        fake.steps.push(`withdraw ${id}`)
+        if (over.withdrawable && id in over.withdrawable) return over.withdrawable[id]
+        return over.withdraw ? over.withdraw() : true
+      },
+      waiting: () => over.waiting ?? [],
+      taken: (id) => (over.taken ?? [U1, U2, U3, 'sent-1', 'c1']).includes(id),
+      mergedWith: (id) => (over.merged?.includes(id) ? over.merged : [id]),
       withdrawn: (id) => { fake.steps.push(`withdrawn ${id}`) },
       log: (line) => { fake.logged.push(line) },
     },
@@ -219,6 +234,81 @@ describe('taking back the message of a turn that has produced nothing yet', () =
   })
 })
 
+describe('messages waiting behind the one rewound to', () => {
+  const Q1 = 'aaaaaaaa-1111-4111-8111-111111111111'
+  const Q2 = 'bbbbbbbb-2222-4222-8222-222222222222'
+  const queued = (id: string, text: string): RuntimeEvent => ({ kind: 'user_message', id, text, queued: true })
+  const events = [mine(U1, 'first'), reply('a1'), mine(U2, 'second'), queued(Q1, 'and the number'), queued(Q2, 'and the date')]
+
+  it('are taken back before the turn stops, and come back into the box after the message, in order', async () => {
+    const fake = setup({ events, running: true, waiting: [Q1, Q2] })
+    const answer = await rewindSession(fake.deps, { messageId: U2, conversation: true, code: false })
+    expect(fake.steps.slice(0, 5)).toEqual([`withdraw ${Q1}`, `withdrawn ${Q1}`, `withdraw ${Q2}`, `withdrawn ${Q2}`, 'interrupt'])
+    expect(answer).toMatchObject({ ok: true, restored: { text: 'second\n\nand the number\n\nand the date' } })
+  })
+
+  it('still come back into the box when the rewind does not happen', async () => {
+    const answer = await rewindSession(setup({ events, running: true, waiting: [Q1], starts: ['refused'] }).deps, { messageId: U2, conversation: true, code: false })
+    expect(answer).toMatchObject({ ok: false, reason: 'refused', restored: { text: 'and the number', files: [], images: 0 } })
+  })
+
+  it('stay where the agent has taken one already: it is part of the conversation', async () => {
+    const answer = await rewindSession(setup({ events, running: true, waiting: [Q1], withdrawable: { [Q1]: false } }).deps, { messageId: U2, conversation: true, code: false })
+    expect(answer).toMatchObject({ ok: true, restored: { text: 'second' } })
+  })
+
+  it('stay queued when only the files go back', async () => {
+    const fake = setup({ events, waiting: [Q1] })
+    await rewindSession(fake.deps, { messageId: U2, conversation: false, code: true })
+    expect(fake.steps).not.toContain(`withdraw ${Q1}`)
+  })
+})
+
+describe('messages the agent CLI joined into one', () => {
+  const A = 'aaaaaaaa-1111-4111-8111-111111111111'
+  const events = [mine(U1, 'first'), reply('a1'), mine(A, 'check December'), mine(U2, 'and November'), reply('a2')]
+
+  it('go back together, whichever of them is picked, as the one the agent CLI stored', async () => {
+    for (const messageId of [A, U2]) {
+      const fake = setup({ events, merged: [A, U2] })
+      const answer = await rewindSession(fake.deps, { messageId, conversation: true, code: true })
+      expect(fake.steps).toEqual([`point ${U2}`, `preview ${U2}`, `restore ${U2}`, 'pending', 'close', 'replay', 'start at point'])
+      expect(fake.pending).toEqual({ messageId: U2, point: { at: 'a1' } })
+      expect(answer).toMatchObject({ ok: true, restored: { text: 'check December\n\nand November' } })
+    }
+  })
+
+  it('are one point in the list', async () => {
+    const fake = setup({ events, merged: [A, U2], preview: async () => NONE })
+    expect((await listRewindPoints(fake.deps, null)).points.map((point) => [point.id, point.text])).toEqual([[U2, 'check December\n\nand November'], [U1, 'first']])
+  })
+})
+
+describe('taking back a message the agent has not started on', () => {
+  const sent = [mine(U1, 'first'), reply('a1'), mine(U2, 'check December too')]
+
+  it('withdraws it while the agent CLI still holds it: no stop, no restart', async () => {
+    const fake = setup({ events: sent, running: true, waiting: [U2], taken: [U1] })
+    const answer = await rewindSession(fake.deps, { messageId: U2, conversation: true, code: false, onlyUnanswered: true })
+    expect(fake.steps).toEqual([`withdraw ${U2}`, `withdrawn ${U2}`])
+    expect(answer).toMatchObject({ ok: true, restored: { text: 'check December too' } })
+  })
+
+  it('gives it back without a restart when the stop came before the agent CLI wrote it down', async () => {
+    const fake = setup({ events: sent, running: true, taken: [U1], point: null })
+    const answer = await rewindSession(fake.deps, { messageId: U2, conversation: true, code: false, onlyUnanswered: true })
+    expect(fake.steps).toEqual(['interrupt', `point ${U2}`, `withdrawn ${U2}`])
+    expect(answer).toMatchObject({ ok: true, restored: { text: 'check December too' } })
+  })
+
+  it('is only stopped, and says so, when the agent took it but its conversation can\'t be found', async () => {
+    const fake = setup({ events: sent, running: true, point: null })
+    const answer = await rewindSession(fake.deps, { messageId: U2, conversation: true, code: false, onlyUnanswered: true })
+    expect(fake.steps).toEqual(['interrupt', `point ${U2}`])
+    expect(answer).toMatchObject({ ok: false, reason: 'stopped', retryable: false, message: 'The agent was stopped, but this message can\'t be taken back: it stays in the chat.' })
+  })
+})
+
 describe('the points to rewind to', () => {
   it('are the user\'s messages newest first, with when they were sent and what the files\' restore would change', async () => {
     const fake = setup({ preview: async (id) => (id === U2 ? CHANGES : NONE) })
@@ -256,13 +346,13 @@ describe('taking back a queued message', () => {
   it('gives it back into the box when the agent had not taken it', async () => {
     const fake = setup()
     expect(await withdrawMessage(fake.deps, U2)).toMatchObject({ ok: true, restored: { text: 'second', images: 1 } })
-    expect(fake.steps).toEqual([`withdrawn ${U2}`])
+    expect(fake.steps).toEqual([`withdraw ${U2}`, `withdrawn ${U2}`])
   })
 
   it('says so when the agent has taken it already', async () => {
     const fake = setup({ withdraw: async () => false })
     expect(await withdrawMessage(fake.deps, U2)).toMatchObject({ ok: false, reason: 'already_taken', retryable: false })
-    expect(fake.steps).toEqual([])
+    expect(fake.steps).toEqual([`withdraw ${U2}`])
   })
 
   it('says it failed and what to do when the runtime fails at it, and logs why', async () => {
