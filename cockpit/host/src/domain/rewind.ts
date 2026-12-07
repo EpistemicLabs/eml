@@ -48,6 +48,7 @@ export type RewindRefusal =
   | 'start_failed'
   | 'already_taken'
   | 'still_running'
+  | 'withdraw_failed'
 
 /** A message the user sent, as the session's log holds it. */
 export type SentMessage = Extract<RuntimeEvent, { kind: 'user_message' }>
@@ -129,7 +130,7 @@ export function rewoundNotice(time: string | null, conversation: boolean, restor
 }
 
 /** Whether trying the same again can work. */
-export const retryable = (reason: RewindRefusal): boolean => reason === 'busy' || reason === 'start_failed' || reason === 'still_running'
+export const retryable = (reason: RewindRefusal): boolean => reason === 'busy' || reason === 'start_failed' || reason === 'still_running' || reason === 'withdraw_failed'
 
 const REFUSALS: Record<RewindRefusal, string> = {
   unsupported: 'This agent can\'t rewind its chat.',
@@ -142,6 +143,7 @@ const REFUSALS: Record<RewindRefusal, string> = {
   start_failed: 'The session didn\'t start again, so the conversation wasn\'t rewound. Try again.',
   already_taken: 'The agent has taken that message already, so it can\'t be taken back. Stop the agent, or rewind to before it.',
   still_running: 'The agent\'s turn didn\'t stop in time. Nothing changed. Try again in a moment.',
+  withdraw_failed: 'Couldn\'t take the message back. Try again; if it keeps failing, update Claude Code (Settings › About › Claude Code).',
 }
 
 /** What the user is told for a refusal: what happened and what to do. `codeRestored`: the files went back all the same. */

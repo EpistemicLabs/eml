@@ -20,6 +20,7 @@ describe('the host\'s rewind frames', () => {
     expect(rewindResultOf({ ok: false, reason: 'refused', retryable: false, message: 'Couldn\'t rewind.' })).toEqual({ ok: false, reason: 'refused', retryable: false, message: 'Couldn\'t rewind.' });
     expect(rewindResultOf({ ok: false, reason: 'later', message: 'x' })).toEqual(OFFLINE);
     expect(rewindResultOf({ ok: false, reason: 'still_running', retryable: true, message: 'Try again.' })).toMatchObject({ reason: 'still_running', retryable: true });
+    expect(rewindResultOf({ ok: false, reason: 'withdraw_failed', retryable: true, message: 'Try again.' })).toMatchObject({ reason: 'withdraw_failed' });
   });
 });
 

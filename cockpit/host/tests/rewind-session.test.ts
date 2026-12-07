@@ -24,6 +24,7 @@ interface Fake {
   notes: string[]
   /** The pending rewind each replay read the conversation with. */
   replays: Array<PendingRewind | null>
+  logged: string[]
 }
 
 function setup(over: {
@@ -47,7 +48,7 @@ function setup(over: {
   let running = over.running ?? false
   let locked = over.busy ?? false
   const fake: Fake = {
-    steps: [], pending: null, restarts: [], notices: [], notes: [], replays: [],
+    steps: [], pending: null, restarts: [], notices: [], notes: [], replays: [], logged: [],
     deps: {
       supported: over.supported ?? true,
       events: () => events,
@@ -74,6 +75,7 @@ function setup(over: {
       tellAgent: (note) => { fake.notes.push(note) },
       withdraw: async () => (over.withdraw ? over.withdraw() : true),
       withdrawn: (id) => { fake.steps.push(`withdrawn ${id}`) },
+      log: (line) => { fake.logged.push(line) },
     },
   }
   return fake
@@ -263,9 +265,13 @@ describe('taking back a queued message', () => {
     expect(fake.steps).toEqual([])
   })
 
-  it('passes on why the runtime cannot do it', async () => {
-    const fake = setup({ withdraw: async () => { throw new Error('Update it, then try again.') } })
-    expect(await withdrawMessage(fake.deps, U2)).toEqual({ ok: false, reason: 'unsupported', retryable: false, message: 'Update it, then try again.' })
+  it('says it failed and what to do when the runtime fails at it, and logs why', async () => {
+    const fake = setup({ withdraw: async () => { throw new Error('This Claude Code cannot take back a queued message yet.') } })
+    expect(await withdrawMessage(fake.deps, U2)).toEqual({
+      ok: false, reason: 'withdraw_failed', retryable: true,
+      message: 'Couldn\'t take the message back. Try again; if it keeps failing, update Claude Code (Settings › About › Claude Code).',
+    })
+    expect(fake.logged).toEqual(['withdrawal failed: This Claude Code cannot take back a queued message yet.'])
   })
 
   it('refuses a message it does not know', async () => {

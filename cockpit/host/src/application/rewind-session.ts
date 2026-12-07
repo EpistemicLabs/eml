@@ -53,6 +53,8 @@ export interface RewindDeps {
   withdraw(messageId: string): Promise<boolean>
   /** The message was taken back: it leaves the views and the messages that wait. */
   withdrawn(messageId: string): void
+  /** A line in the host's log: what happened, never what a message says. */
+  log(line: string): void
 }
 
 export interface RewindRequest {
@@ -166,7 +168,8 @@ export async function withdrawMessage(deps: RewindDeps, messageId: string): Prom
     try {
       taken = !(await deps.withdraw(messageId))
     } catch (error) {
-      return { ok: false, reason: 'unsupported', retryable: false, message: error instanceof Error ? error.message : String(error) }
+      deps.log(`withdrawal failed: ${error instanceof Error ? error.message : 'unknown error'}`)
+      return refuse('withdraw_failed')
     }
     if (taken) return refuse('already_taken')
     deps.withdrawn(messageId)

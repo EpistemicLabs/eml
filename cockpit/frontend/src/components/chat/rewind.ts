@@ -28,7 +28,7 @@ export interface Restored {
   images: number;
 }
 
-export type RewindReason = 'unsupported' | 'busy' | 'unknown_message' | 'answered' | 'refused' | 'no_checkpoint' | 'code_failed' | 'start_failed' | 'already_taken' | 'still_running';
+export type RewindReason = 'unsupported' | 'busy' | 'unknown_message' | 'answered' | 'refused' | 'no_checkpoint' | 'code_failed' | 'start_failed' | 'already_taken' | 'still_running' | 'withdraw_failed';
 
 export type RewindResult =
   | { ok: true; restored: Restored; code?: FileRestore }
@@ -40,7 +40,7 @@ export type RestoreChoice = 'both' | 'conversation' | 'code';
 /** The answer when the frame never reached the host, or the connection dropped before it answered. */
 export const OFFLINE: RewindResult = { ok: false, reason: 'start_failed', retryable: true, message: 'The connection to the session dropped. Nothing was sent. Try again once it is back.' };
 
-const REASONS: readonly RewindReason[] = ['unsupported', 'busy', 'unknown_message', 'answered', 'refused', 'no_checkpoint', 'code_failed', 'start_failed', 'already_taken', 'still_running'];
+const REASONS: readonly RewindReason[] = ['unsupported', 'busy', 'unknown_message', 'answered', 'refused', 'no_checkpoint', 'code_failed', 'start_failed', 'already_taken', 'still_running', 'withdraw_failed'];
 
 const record = (value: unknown): Record<string, unknown> | null => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null);
 

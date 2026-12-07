@@ -1682,6 +1682,7 @@ export class ChatBridge {
       notice: (notice) => this.emit(entry, { kind: 'notice', text: notice }),
       tellAgent: (note) => { entry.liftNote = entry.liftNote ? `${entry.liftNote}\n\n${note}` : note },
       withdraw: async (messageId) => (entry.runtime ? entry.runtime.withdraw(messageId) : false),
+      log: (line) => this.log(`${sessionId}: ${line}`),
       withdrawn: (messageId) => {
         entry.prompts = entry.prompts.filter((prompt) => prompt.id !== messageId)
         this.emit(entry, { kind: 'message_withdrawn', id: messageId })
