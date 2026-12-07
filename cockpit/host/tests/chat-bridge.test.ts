@@ -14,7 +14,7 @@ import { SessionHandoff } from '../src/application/session-handoff.js'
 import { TurnTracker } from '../src/turn-state.js'
 import { PASTE_IMAGES_DIR } from '../src/paste-images.js'
 import { ChatFileStore } from '../src/chat-files.js'
-import { deriveTurn, reminder, type EndTurn } from '../src/domain/turn-end.js'
+import { deriveTurn, reminder, type EndTurn, type TaskStanding } from '../src/domain/turn-end.js'
 import type { ImageInput, PermissionAnswer, RunningCommand, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, ToolServer, ToolServerSignIn, WorkflowWait } from '../src/domain/session-runtime.js'
 import type { FileRestore, PendingRewind, RewindPoint } from '../src/domain/rewind.js'
 import { claudeStartOptions, type ClaudeStartOptions } from '../src/infrastructure/providers/claude/sdk-runtime.js'
@@ -108,7 +108,7 @@ const REFUSAL_MS = 20
 /** Long enough for a rewind to have started its session again and taken it. */
 const rewound = () => new Promise((resolve) => setTimeout(resolve, REFUSAL_MS * 3))
 
-function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string> } = {}) {
+function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; taskStanding?: ChatContext['taskStanding']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string> } = {}) {
   const runtimes: FakeRuntime[] = []
   const factory: SessionRuntimeFactory = {
     workerMode: 'auto',
@@ -202,6 +202,7 @@ function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => 
     handoffBeforeStop: opts.handoffBeforeStop,
     turnDone: opts.turnDone,
     worksAlone: opts.worksAlone,
+    taskStanding: opts.taskStanding,
     turnContext: opts.turnContext,
     turnWake: opts.turnWake,
     endTurnTool: opts.endTurnTool,
@@ -1263,6 +1264,69 @@ describe('ChatBridge', () => {
       // An empty answer helps nobody, watched or not; the questions are theirs to ask back.
       expect(await worker.onTurnEnding()).toBe(reminder(['reply']))
       expect(await worker.onTurnEnding()).toBeNull()
+    })
+
+    describe('while someone has a session open that works on its own', () => {
+      const nobody: TaskStanding = { open: true, waits: 0, nextRun: false }
+      const watched = async (opts: Parameters<typeof setup>[0] & { standing?: () => Promise<TaskStanding | null> } = {}) => {
+        const reads: string[] = []
+        const { standing, ...rest } = opts
+        const made = setup({
+          turnContext: async () => ({ ctx, task: { id: 't1', name: 'Refund', open: true } }),
+          worksAlone: async () => true,
+          taskStanding: async (id) => { reads.push(id); return (standing ?? (async () => nobody))() },
+          ...rest,
+        })
+        connect(made.bridge, { prompt: 'Draft the mail' })
+        await flush()
+        const runtime = made.runtimes[0]
+        return { ...made, runtime, worker: runtime.start.worker!, reads }
+      }
+
+      it('reminds a stop without a call that leaves the task with nobody\'s move, once', async () => {
+        const { worker, runtime, reads } = await watched()
+        runtime.emit({ kind: 'text', blockId: 'b1', text: 'Did it.' })
+        expect(await worker.onTurnEnding()).toBe(reminder(['move']))
+        expect(await worker.onTurnEnding()).toBeNull()
+        expect(reads).toEqual(['s1'])
+      })
+
+      it('names the tool by its MCP name for a session that gets it there', async () => {
+        const { worker } = await watched({ endTurnTool: () => ({ mcpServer: 'cockpit' }) })
+        expect(await worker.onTurnEnding()).toBe(reminder(['move'], { tool: { mcpServer: 'cockpit' } }))
+      })
+
+      it('leaves a stop alone when the task already says who moves next', async () => {
+        for (const standing of [{ ...nobody, waits: 1 }, { ...nobody, nextRun: true }, { ...nobody, open: false }, { ...nobody, steps: { open: 1, covered: true } }]) {
+          const { worker } = await watched({ standing: async () => standing })
+          expect(await worker.onTurnEnding(), JSON.stringify(standing)).toBeNull()
+        }
+      })
+
+      it('leaves a stop alone when the task cannot be read', async () => {
+        const failing = await watched({ standing: async () => { throw new Error('brain down') } })
+        expect(await failing.worker.onTurnEnding()).toBeNull()
+        const unread = await watched({ standing: async () => null })
+        expect(await unread.worker.onTurnEnding()).toBeNull()
+      })
+
+      it('does not read the task of the user\'s own conversation, or of a turn that said how it stands', async () => {
+        const desk = await watched({ worksAlone: async () => false })
+        expect(await desk.worker.onTurnEnding()).toBeNull()
+        expect(desk.reads).toEqual([])
+        const said = await watched()
+        await said.worker.endTurn({ result: 'Draft ready', ask: { who: 'lara', what: 'read it' } })
+        said.runtime.emit({ kind: 'text', blockId: 'b1', text: 'The draft is ready.' })
+        expect(await said.worker.onTurnEnding()).toBeNull()
+        expect(said.reads).toEqual([])
+      })
+
+      it('reminds a session nobody has open for its call as before, without reading the task', async () => {
+        const reads: string[] = []
+        const { worker } = started({ worksAlone: async () => true, taskStanding: async (id) => { reads.push(id); return { ...nobody, waits: 1 } } })
+        expect(await worker.onTurnEnding()).toBe(reminder(['call']))
+        expect(reads).toEqual([])
+      })
     })
 
     it('never reminds twice in one turn: the call it was asked for is not sent back for its reply', async () => {

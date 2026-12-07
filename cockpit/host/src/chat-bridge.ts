@@ -25,7 +25,7 @@ import type { DeliveryOutcome } from './domain/session-delivery.js'
 import type { StepsRead } from './application/step-reads.js'
 import type { StepsReadStore } from './steps-read-store.js'
 import { attentionAfterTurn, missingReply, shouldAskForStatus, stillRunning, type WorkerStatus } from './domain/session-attention.js'
-import { END_TURN_TOOL, reminder, type EndTurn, type EndTurnAccess, type Missing, type TurnContext, type WakeEdit } from './domain/turn-end.js'
+import { END_TURN_TOOL, nobodysMove, reminder, type EndTurn, type EndTurnAccess, type Missing, type TaskStanding, type TurnContext, type WakeEdit } from './domain/turn-end.js'
 import type { WakeSettled } from './application/turn-wake.js'
 import { zoneLabel } from './domain/schedule.js'
 import { turnContextOf, type SessionTurn } from './application/turn-context.js'
@@ -309,6 +309,8 @@ export interface ChatContext {
   turnDone?: (sessionId: string, text: string, turn: TurnEndFacts) => void
   /** Whether the session works on its own, by its task as the brain has it now (domain/session-attention.ts worksAlone). */
   worksAlone?: (sessionId: string) => Promise<boolean>
+  /** Where the session's task stands, for a stop without a call while someone has it open (application/task-standing.ts); null: unknown. */
+  taskStanding?: (sessionId: string) => Promise<TaskStanding | null>
   /** Whom an end_turn call is read against, and the session's task (application/turn-context.ts); absent: the space's agent and no task. */
   turnContext?: (sessionId: string) => Promise<SessionTurn>
   /** The moment a call is read and the zone its check.when is read in (the user's); absent: now, in this machine's zone. */
@@ -1316,9 +1318,16 @@ export class ChatBridge {
         entry.alone = await this.worksAlone(entry.sessionId)
         // Its subagents or workflow runs still run: they wake it again, and that turn says how it stands.
         if (stillRunning({ agents: helperCount(entry), status: entry.status })) return null
-        const ask = shouldAskForStatus({ alone: entry.alone, clients: entry.clients.size, declared: entry.declared, asked: entry.reminded })
-        const missing: Missing[] = ask ? ['call'] : missingReply({ called: entry.status !== null, questions: entry.asks, reply: entry.replyText, clients: entry.clients.size })
-        // One reminder per turn, naming everything it lacks: no call and unasked questions only while nobody has the session open, no reply always.
+        // Someone has it open: it is sent back only when its task is left with nobody's move. Unknown counts as moved.
+        const watched = entry.clients.size > 0
+        const standing = entry.alone && !entry.declared && !entry.reminded && watched
+          ? await this.ctx.taskStanding?.(entry.sessionId).catch(() => null) ?? null
+          : null
+        const unmoved = standing !== null && nobodysMove(standing)
+        const ask = shouldAskForStatus({ alone: entry.alone, clients: entry.clients.size, declared: entry.declared, asked: entry.reminded, unmoved })
+        const missing: Missing[] = ask ? [watched ? 'move' : 'call'] : missingReply({ called: entry.status !== null, questions: entry.asks, reply: entry.replyText, clients: entry.clients.size })
+        // One reminder per turn, naming everything it lacks: no call while nobody has the session open or its task is left with
+        // nobody's move, unasked questions only while nobody has it open, no reply always.
         if (entry.reminded || missing.length === 0) return null
         entry.reminded = true
         return reminder(missing, this.ctx.endTurnTool ? { tool: this.ctx.endTurnTool(entry.sessionId) } : {})
