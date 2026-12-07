@@ -165,7 +165,7 @@ describe('a setup-token sign-in that does not go through', () => {
     const { spawn, runs } = scriptedTerminal({})
     const signIn = new SetupTokenSignIn({ spawn, nameFor: async () => null, attemptTtlMs: 20 })
     const attempt = await signIn.start()
-    await until(() => signIn.read(attempt.id)?.state === 'cancelled')
+    await until(() => signIn.read(attempt.id)?.state === 'cancelled' && !existsSync(runs[0].folder))
     expect(signIn.read(attempt.id)?.state).toBe('cancelled')
     expect(existsSync(runs[0].folder)).toBe(false)
   })

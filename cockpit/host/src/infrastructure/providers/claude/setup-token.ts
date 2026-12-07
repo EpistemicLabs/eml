@@ -76,7 +76,8 @@ interface Running {
   folder: string
   output: string
   exited: Promise<void>
-  expiry: NodeJS.Timeout
+  /** Ends the attempt left open too long; set once its link shows (until then the link's own timeout holds). */
+  expiry: NodeJS.Timeout | null
   codeTimer: NodeJS.Timeout | null
   /** The name being found for the token, once Claude Code printed it. */
   saving: Promise<void> | null
@@ -117,8 +118,7 @@ export class SetupTokenSignIn {
     const exited = new Promise<void>((resolve) => { markExited = resolve })
     const attempt: SetupTokenAttempt = { id: randomUUID(), state: 'waiting', url: '', userCode: null, takesCode: true, error: null, suggestedName: null }
     const running: Running = {
-      attempt, terminal, folder, output: '', exited, codeTimer: null, saving: null,
-      expiry: setTimeout(() => void this.cancel(attempt.id), this.deps.attemptTtlMs ?? ATTEMPT_TTL_MS),
+      attempt, terminal, folder, output: '', exited, codeTimer: null, saving: null, expiry: null,
     }
     this.current = running
     let onUrl: ((url: string) => void) | null = null
@@ -147,6 +147,7 @@ export class SetupTokenSignIn {
       })
     })
     attempt.url = url
+    running.expiry = setTimeout(() => void this.cancel(attempt.id), this.deps.attemptTtlMs ?? ATTEMPT_TTL_MS)
     return { ...attempt }
   }
 
@@ -224,7 +225,7 @@ export class SetupTokenSignIn {
   }
 
   private finish(running: Running): void {
-    clearTimeout(running.expiry)
+    if (running.expiry) clearTimeout(running.expiry)
     if (running.codeTimer) clearTimeout(running.codeTimer)
     fs.rmSync(running.folder, { recursive: true, force: true })
     if (this.current === running) {
