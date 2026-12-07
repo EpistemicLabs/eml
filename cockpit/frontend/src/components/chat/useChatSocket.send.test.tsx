@@ -43,6 +43,14 @@ it('names the files by upload id in the frame, and shows them with the message b
   expect(result.current.chat.items.at(-1)).toMatchObject({ type: 'user', text: 'see', files: [{ name: 'Q1.xlsx', size: 5120, path: null }] });
 });
 
+it('sends a message under a UUID, which the agent CLI takes as the turn\'s own id', async () => {
+  const { result } = await opened('s-send-uuid');
+  act(() => { result.current.socket.send('hi'); });
+  const [frame] = Socket.all[0].sends();
+  expect(frame.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  expect(result.current.chat.items.at(-1)).toMatchObject({ type: 'user', id: frame.id });
+});
+
 it('sends no files key for a message without files', async () => {
   const { result } = await opened('s-send-plain');
   act(() => { result.current.socket.send('hi'); });

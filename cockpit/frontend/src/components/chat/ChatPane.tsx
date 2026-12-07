@@ -22,8 +22,8 @@ import { useSpaces } from '@/stores/useSpaceStore';
 
 import { AgentCard } from './AgentCard';
 import type { SentFile } from './attachments';
-import { latestUserMessageId, wasAtBottom, editDiff, foldSummary, groupItems, keysToReveal, outputPreview, type DiffLine, latestToolId, statusLine, type AgentTask, type AgentTool, type FoldedItem, type ChatItem, type SortProposal, type SplitOffer, createdTaskName, keepItHereMessage, SORT_LATER_MESSAGE, isPaneCommand, hasFeature, type ChatFile, type Question, type RequestOutcome } from './chat-state';
-import { useChatSession } from './chat-store';
+import { latestUserMessageId, wasAtBottom, editDiff, foldSummary, groupItems, keysToReveal, outputPreview, type DiffLine, latestToolId, statusLine, type AgentTask, type AgentTool, type FoldedItem, type ChatItem, type SortProposal, type SplitOffer, createdTaskName, keepItHereMessage, SORT_LATER_MESSAGE, isPaneCommand, hasFeature, takeBackTarget, type ChatFile, type Question, type RequestOutcome } from './chat-state';
+import { restoreToBox, setProblem, useChatSession } from './chat-store';
 import { Composer, EffortPicker, ModelPicker } from './Composer';
 import { TARGET, TOOL_ICONS } from './tool-icons';
 import { CARD_BUTTON } from './card-button';
@@ -48,7 +48,9 @@ import { FILE_CHIP, FileChipParts, FileChips, openChatFile, resolvedRefs, useCha
 import { fileUrl } from '@/components/media/files';
 import { FILE_REF_ATTR, rehypeFileRefs } from '@/components/media/inline-refs';
 import { turnEndLine, type AskedQuestion, type TurnEndCall } from './turn-end-line';
-import { useChatShortcuts } from './useChatShortcuts';
+import { useChatShortcuts, useRewindEscape } from './useChatShortcuts';
+import { RewindMenu } from './RewindMenu';
+import { localRestore, restoresAnything, type RestoreChoice, type RewindPoint, type RewindResult } from './rewind';
 import { useChatSocket, type PermissionReply } from './useChatSocket';
 
 type ToolItem = Extract<ChatItem, { type: 'tool' }>;
@@ -540,7 +542,7 @@ function SentFiles({ files }: { files: ChatFile[] }) {
 }
 
 const Messages = memo(function Messages({
-  sessionId, items, waiting, onJumpBack, owner, agent, agents, agentTools, opened, onToggle: toggle, onAnswer, onStopAgent, onSplit, marks, renderMark, offers, onOffer, onKeep, sorts, onSort, onLater, renderCreated,
+  sessionId, items, waiting, onJumpBack, owner, agent, agents, agentTools, opened, onToggle: toggle, onAnswer, onStopAgent, onSplit, onRewind, onWithdraw, marks, renderMark, offers, onOffer, onKeep, sorts, onSort, onLater, renderCreated,
 }: {
   /** The session, for the files its replies name (relative paths are read from its folder). */
   sessionId: string;
@@ -561,6 +563,10 @@ const Messages = memo(function Messages({
   onStopAgent: ((taskId: string) => void) | null;
   /** Split the topic off from this message on (SplitDialog). */
   onSplit: (itemId: string) => void;
+  /** Go back to before one of the user's messages (the rewind menu on it); null: the runtime does not rewind. */
+  onRewind: ((itemId: string) => void) | null;
+  /** Take back a message of the user's that waits for the agent; null: the runtime does not rewind. */
+  onWithdraw: ((itemId: string) => void) | null;
   marks: SplitMark[];
   renderMark: (mark: SplitMark) => React.ReactNode;
   /** The user's choice on each offer the agent made, by its tool call's id. */
@@ -581,7 +587,8 @@ const Messages = memo(function Messages({
   const marksAfter = (id: string) => marks.filter((m) => m.afterItemId === id).map((m) => <Fragment key={m.opId}>{renderMark(m)}</Fragment>);
   const known = new Set(items.map((i) => i.id));
   return (
-    <div role="log" aria-live="off" className={cn(COLUMN, 'space-y-4 pt-4 pb-1')}>
+    // Focusable, so the Esc that leaves the empty message box has somewhere to go.
+    <div role="log" aria-live="off" tabIndex={-1} className={cn(COLUMN, 'space-y-4 pt-4 pb-1', FOCUS)}>
       {groups.map((group) => {
         const rendered = renderGroup(group);
         if (group.kind === 'system') return <Fragment key={`g-${group.id}`}>{rendered}{group.lines.map((line) => marksAfter(line.id))}</Fragment>;
@@ -643,7 +650,10 @@ const Messages = memo(function Messages({
                 {item.text && <SentReply text={item.text} onJump={(passage) => onJumpBack(item.id, passage)} />}
                 <OwnMessageComments messageId={item.id} />
                 {item.queued && <span className="text-muted-foreground">queued</span>}
-                <MessageActions onSplit={() => onSplit(item.id)} />
+                <MessageActions
+                  onSplit={() => onSplit(item.id)}
+                  {...(item.queued ? (onWithdraw ? { onWithdraw: () => onWithdraw(item.id) } : {}) : (onRewind ? { onRewind: () => onRewind(item.id) } : {}))}
+                />
               </div>
             );
           case 'assistant':
@@ -694,8 +704,8 @@ export function ChatPane({
   /** What its input says while it is empty and no turn runs. */
   placeholder?: string;
 }) {
-  const { chat, connection, switching, problem, terminalBusy, toolServers, toolServersError, toolServerSignIns, refused } = useChatSession(sessionId);
-  const { start, send, interrupt, answer, setMode, setModel, setEffort, stopAgent, reconnect, takeOver, restart, askToolServers, changeToolServer, finishToolServerSignIn, presence } = useChatSocket(paneId, projectId, sessionId, whenIdle, spaceId);
+  const { chat, connection, switching, problem, terminalBusy, toolServers, toolServersError, toolServerSignIns, refused, restored } = useChatSession(sessionId);
+  const { start, send, interrupt, answer, setMode, setModel, setEffort, stopAgent, reconnect, takeOver, restart, askToolServers, changeToolServer, finishToolServerSignIn, presence, rewindPoints, rewindPreview, rewind, withdraw } = useChatSocket(paneId, projectId, sessionId, whenIdle, spaceId);
   const pinRef = useRef<(() => void) | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [serversOpen, setServersOpen] = useState(false);
@@ -728,8 +738,86 @@ export function ChatPane({
   }, []);
   const openSearch = useCallback(() => setSearching(true), []);
   const closeSearch = useCallback(() => setSearching(false), []);
-  useChatShortcuts(rootRef, running, isActive, interrupt, expandLatest, openSearch);
-  const status = switching
+  // Rewinding (rewind.ts): the menu above the box, what runs now, and why the last one failed.
+  const rewinds = hasFeature(chat, 'rewind');
+  const [rewindMenu, setRewindMenu] = useState<{ initial: string | null } | null>(null);
+  const [rewinding, setRewinding] = useState<'rewind' | 'take_back' | null>(null);
+  const [rewindError, setRewindError] = useState<string | null>(null);
+  // A rewind asked from another session answers into that session's box (chat-store), not this view's state.
+  useEffect(() => { setRewindMenu(null); setRewindError(null); setRewinding(null); }, [sessionId]);
+  const inputRef = useRef<HTMLDivElement>(null);
+  const focusComposer = useCallback(() => { inputRef.current?.querySelector('textarea')?.focus(); }, []);
+  const openRewind = useCallback((initial: string | null) => {
+    if (!rewinds) return;
+    setRewindError(null);
+    setRewindMenu({ initial });
+  }, [rewinds]);
+  const openRewindMenu = useCallback(() => openRewind(null), [openRewind]);
+  const closeRewind = useCallback(() => {
+    setRewindMenu(null);
+    setRewindError(null);
+    focusComposer();
+  }, [focusComposer]);
+  // What a rewind gave back goes into the box; the menu is done with.
+  const gaveBack = useCallback((result: Extract<RewindResult, { ok: true }>) => {
+    setRewindMenu(null);
+    setRewindError(null);
+    if (restoresAnything(result.restored)) restoreToBox(sessionId, result.restored);
+    focusComposer();
+  }, [sessionId, focusComposer]);
+  // A rewind that did not happen may still give back messages that waited: they go into the box.
+  const keptBack = useCallback((result: Extract<RewindResult, { ok: false }>) => {
+    if (result.restored && restoresAnything(result.restored)) restoreToBox(sessionId, result.restored);
+  }, [sessionId]);
+  const restorePoint = useCallback((point: RewindPoint, choice: RestoreChoice) => {
+    setRewindError(null);
+    setRewinding('rewind');
+    // What goes back into the box, as this view has it: for when the host's answer can't be had.
+    const held = choice === 'code' ? localRestore([], point.id, false) : localRestore(itemsRef.current, point.id, true);
+    void rewind(point.id, { conversation: choice !== 'code', code: choice !== 'conversation' }, held).then((result) => {
+      setRewinding(null);
+      if (result.ok) { gaveBack(result); return; }
+      keptBack(result);
+      setRewindError(result.message);
+    });
+  }, [rewind, gaveBack, keptBack]);
+  // A queued message, from its row or the menu: a failure is said where it was asked.
+  const withdrawMessage = useCallback((id: string) => {
+    setRewindError(null);
+    setRewinding('take_back');
+    void withdraw(id, localRestore(itemsRef.current, id, false)).then((result) => {
+      setRewinding(null);
+      if (result.ok) gaveBack(result);
+      else if (rewindMenu) setRewindError(result.message);
+      else setProblem(sessionId, result.message);
+    });
+  }, [withdraw, gaveBack, rewindMenu, sessionId]);
+  // Esc and Stop: a turn that produced nothing yet gives its message back into the box; any other only stops.
+  const stopOrTakeBack = useCallback(() => {
+    const target = rewinds && running && !rewinding ? takeBackTarget(itemsRef.current) : null;
+    if (!target) { interrupt(); return; }
+    setRewinding('take_back');
+    void rewind(target, { conversation: true, code: false, onlyUnanswered: true }, localRestore(itemsRef.current, target, true)).then((result) => {
+      setRewinding(null);
+      if (result.ok) { gaveBack(result); return; }
+      keptBack(result);
+      // Answered meanwhile: it was only stopped, as asked.
+      if (result.reason !== 'answered') setProblem(sessionId, result.message);
+    });
+  }, [rewinds, running, rewinding, interrupt, rewind, gaveBack, keptBack, sessionId]);
+  useChatShortcuts(rootRef, running, isActive, stopOrTakeBack, expandLatest, openSearch);
+  const escape = useRewindEscape(rewinds, running, openRewindMenu);
+  const { left } = escape;
+  const logOf = useCallback(() => rootRef.current?.querySelector<HTMLElement>('[role="log"]') ?? null, []);
+  // Esc left the empty box: for the open questions it went to, else for the conversation.
+  const leaveBox = useCallback(() => {
+    left();
+    const log = logOf();
+    if (log && !log.contains(document.activeElement)) log.focus({ preventScroll: true });
+  }, [left, logOf]);
+  const queued = useMemo(() => chat.items.flatMap((item) => (item.type === 'user' && !item.origin && item.queued ? [{ id: item.id, text: item.text }] : [])), [chat.items]);
+  const status = (rewinding === 'rewind' ? 'Rewinding…' : rewinding === 'take_back' ? 'Taking the message back…' : null)
+    ?? switching
     ?? (connection === 'closed' ? 'Reconnecting…' : connection === 'connecting' ? 'Connecting…' : statusLine(chat));
 
   const [splitFrom, setSplitFrom] = useState<{ upTo?: string; offer?: { id: string; draft: SplitOffer } } | null>(null);
@@ -818,13 +906,14 @@ export function ChatPane({
     const alone = images.length === 0 && files.length === 0;
     if (text.trim() === '/mcp' && alone) { setServersOpen(true); return true; }
     if (isPaneCommand(text, 'split') && alone) { setSplitFrom({}); return true; }
+    if (isPaneCommand(text, 'rewind') && alone && rewinds) { openRewind(null); return true; }
     if (text.trim() === '/restart' && alone) { restart(); return true; }
     const sent = send(text, images, files);
     if (sent) pinWhenSentArrives.current = true;
     replySent.current = sent && parseReply(text) !== null;
     if (replySent.current) setAnnounced(running ? 'Reply queued.' : 'Reply sent.');
     return sent;
-  }, [send, restart, running]);
+  }, [send, restart, running, rewinds, openRewind]);
 
   // Pinned on arrival, not on send: the message comes back from the host, and an input
   // shrinking in between scrolls the view up, which the library takes for the reader's doing.
@@ -839,7 +928,6 @@ export function ChatPane({
   // On a phone the input floats over the conversation, so the view keeps its height
   // and the input's height goes into the conversation's bottom padding.
   const compact = useCompactLayout();
-  const inputRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const input = inputRef.current;
     const root = rootRef.current;
@@ -860,8 +948,6 @@ export function ChatPane({
   // questions the reply answers keeps waiting until the reply is sent or its answers are taken out.
   const waitingKey = JSON.stringify(waitingMessage(chat.items, chat.activity, answeredMessage(reply.items, messageOrder)));
   const waiting = useMemo(() => JSON.parse(waitingKey) as Waiting | null, [waitingKey]);
-  const logOf = useCallback(() => rootRef.current?.querySelector('[role="log"]') ?? null, []);
-  const focusComposer = useCallback(() => { inputRef.current?.querySelector('textarea')?.focus(); }, []);
   // After the last answer: on a touch screen the message box comes into view without the focus, which would bring up
   // the keyboard over the chat; elsewhere it takes the focus.
   const onAnswered = useCallback(() => {
@@ -995,6 +1081,7 @@ export function ChatPane({
     <div
       ref={rootRef}
       onKeyDownCapture={onInput}
+      onKeyDown={escape.onKeyDown}
       onPointerDownCapture={(event) => { onInput(); untouch(event); }}
       onScrollCapture={() => setTouched(null)}
       onWheelCapture={onInput}
@@ -1007,7 +1094,7 @@ export function ChatPane({
         <StickToBottom.Content>
           <div onClick={editCommentAt} style={compact ? { paddingTop: 'calc(var(--spacing) * 3)', paddingBottom: 'calc(var(--composer-offset) + var(--spacing) * 3)' } : undefined}>
           <ReplyContext.Provider value={replyContext}>
-          <Messages sessionId={sessionId} items={chat.items} waiting={waiting} onJumpBack={jumpBack} owner={board?.viewer || null} agent={agent} agents={chat.agents} agentTools={chat.agentTools} opened={opened} onToggle={toggle} onAnswer={answer} onStopAgent={hasFeature(chat, 'stopAgent') ? stopAgent : null} onSplit={openSplit} marks={marks} renderMark={renderMark} offers={offers} onOffer={openOffer} onKeep={keepOffer} sorts={sorts} onSort={openSort} onLater={sortLater} renderCreated={renderCreated} />
+          <Messages sessionId={sessionId} items={chat.items} waiting={waiting} onJumpBack={jumpBack} owner={board?.viewer || null} agent={agent} agents={chat.agents} agentTools={chat.agentTools} opened={opened} onToggle={toggle} onAnswer={answer} onStopAgent={hasFeature(chat, 'stopAgent') ? stopAgent : null} onSplit={openSplit} onRewind={rewinds ? openRewind : null} onWithdraw={rewinds ? withdrawMessage : null} marks={marks} renderMark={renderMark} offers={offers} onOffer={openOffer} onKeep={keepOffer} sorts={sorts} onSort={openSort} onLater={sortLater} renderCreated={renderCreated} />
           </ReplyContext.Provider>
           {chat.items.length === 0 && chat.process === 'unknown' && connection !== 'superseded' && !problem && !terminalBusy && (
             <div role="status" className={cn(COLUMN, 'py-6 text-center text-muted-foreground')}>Loading conversation…</div>
@@ -1027,7 +1114,7 @@ export function ChatPane({
       <ExplainSelection
         root={rootRef}
         onSend={(text) => onSend(text, [], [])}
-        hidden={!!splitFrom || !!sortOpen || searching || serversOpen}
+        hidden={!!splitFrom || !!sortOpen || searching || serversOpen || !!rewindMenu}
         onComment={canCollect ? commentOnSelection : undefined}
         onCollect={canCollect ? explainSelection : undefined}
       />
@@ -1115,16 +1202,34 @@ export function ChatPane({
             </button>
           </div>
         ) : (
+        // The rewind menu opens above the box, as the / menu does.
+        <div className="relative">
+        {rewindMenu && (
+          <RewindMenu
+            load={rewindPoints}
+            preview={rewindPreview}
+            queued={queued}
+            initial={rewindMenu.initial}
+            busy={rewinding !== null}
+            error={rewindError}
+            onRestore={restorePoint}
+            onWithdraw={withdrawMessage}
+            onClose={closeRewind}
+          />
+        )}
         <Composer
           placeholder={placeholder}
           refused={refused}
+          restored={restored}
+          rewinding={rewinding !== null}
+          {...(rewinds ? { onLeave: leaveBox } : {})}
           sessionId={sessionId}
           running={running}
           status={status}
           chat={chat}
           onUse={start}
           onSend={onSend}
-          onStop={interrupt}
+          onStop={stopOrTakeBack}
           onSetMode={setMode}
           onStopAgent={stopAgent}
           session={session}
@@ -1136,6 +1241,7 @@ export function ChatPane({
           onJump={jumpToItem}
           onToQuestions={focusQuestion}
         />
+        </div>
         )}
         {!compact && <SessionStatusBar
           session={session}

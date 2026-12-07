@@ -15,7 +15,7 @@ import { EMPTY_CHAT, reduceChat, type ChatEvent, type ChatState } from './chat-s
 import { dispatchReply, readReply, type ReplyItem } from './reply-draft';
 import { formatReply } from './reply-format';
 import type { SentFile } from './attachments';
-import { readDraft, refuseSentMessage, showSentMessage, takeRefused, useChatSession, writeDraft } from './chat-store';
+import { readDraft, refuseSentMessage, restoreToBox, showSentMessage, takeRefused, takeRestored, useChatSession, writeDraft } from './chat-store';
 import type { ChatFileUpload } from '@/components/shell/utils/hostChannel';
 
 const fold = (events: ChatEvent[]): ChatState => events.reduce((state, event, index) => reduceChat(state, event, index + 1), EMPTY_CHAT);
@@ -575,5 +575,67 @@ describe('a message the host refused', () => {
     expect(box().value).toBe('');
     rerender(<Box sessionId="r-d" />);
     expect(box().value).toBe('kept in d');
+  });
+});
+
+describe('a message a rewind gave back', () => {
+  const report = { id: '0f8fad5b-d9cb-469f-a165-70867728950e', name: 'Q1.xlsx', size: 5120 };
+  /** The box as the chat pane gives it what a rewind put back. */
+  function Box({ sessionId, onSend = () => true, rewinding = false }: { sessionId: string; onSend?: (text: string, images: string[], files: SentFile[]) => boolean; rewinding?: boolean }) {
+    const { restored } = useChatSession(sessionId);
+    return <Composer sessionId={sessionId} running={false} status={null} chat={EMPTY_CHAT} session={null} onUse={() => {}} onSend={onSend} onStop={() => {}} onSetMode={() => true} onStopAgent={() => {}} onSetModel={() => true} restored={restored} rewinding={rewinding} />;
+  }
+  const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement;
+
+  it('goes into the box before the draft it holds, which stays, with its files attached again', () => {
+    writeDraft('w-draft', 'my draft');
+    const onSend = vi.fn((_text: string, _images: string[], _files: SentFile[]) => true);
+    render(<Box sessionId="w-draft" onSend={onSend} />);
+    act(() => { restoreToBox('w-draft', { text: 'Check December too', files: [report], images: 0 }); });
+    expect(box().value).toBe('Check December too\n\nmy draft');
+    expect(screen.getByTitle('Q1.xlsx')).toBeTruthy();
+    expect(takeRestored('w-draft')).toBeNull();
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    expect(onSend).toHaveBeenCalledWith('Check December too\n\nmy draft', [], [report]);
+  });
+
+  it('asks for its images again, since only how many there were came back', () => {
+    render(<Box sessionId="w-images" />);
+    act(() => { restoreToBox('w-images', { text: 'See these', files: [], images: 2 }); });
+    expect(box().value).toBe('See these');
+    expect(screen.getByText('The message had 2 images. Paste them again.')).toBeTruthy();
+  });
+
+  it('sends nothing while a rewind runs', () => {
+    writeDraft('w-busy', 'not yet');
+    const onSend = vi.fn(() => true);
+    render(<Box sessionId="w-busy" onSend={onSend} rewinding />);
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true);
+  });
+});
+
+describe('Esc in an empty box', () => {
+  const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement;
+  const props = { running: false, status: null, chat: EMPTY_CHAT, session: null, onUse: () => {}, onSend: () => true, onStop: () => {}, onSetMode: () => true, onStopAgent: () => {}, onSetModel: () => true };
+
+  it('leaves the box where the chat lets it, and keeps the key from the layers around it', () => {
+    const onLeave = vi.fn();
+    render(<Composer sessionId="e-leave" {...props} onLeave={onLeave} />);
+    const pressed = fireEvent.keyDown(box(), { key: 'Escape' });
+    expect(onLeave).toHaveBeenCalledTimes(1);
+    expect(pressed).toBe(false);
+  });
+
+  it('leaves a box that holds a draft alone, and does as before where the chat does not let it leave', () => {
+    const onLeave = vi.fn();
+    writeDraft('e-draft', 'mine');
+    render(<Composer sessionId="e-draft" {...props} onLeave={onLeave} />);
+    expect(fireEvent.keyDown(box(), { key: 'Escape' })).toBe(true);
+    expect(onLeave).not.toHaveBeenCalled();
+    cleanup();
+    render(<Composer sessionId="e-plain" {...props} />);
+    expect(fireEvent.keyDown(box(), { key: 'Escape' })).toBe(true);
   });
 });

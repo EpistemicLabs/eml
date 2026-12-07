@@ -224,7 +224,7 @@ describe('the chat\'s split parts', () => {
   });
 
   it('lists /split before the agent\'s commands', () => {
-    const merged = withPaneCommands([{ name: 'review', description: '', argumentHint: '', aliases: [] }]);
+    const merged = withPaneCommands([{ name: 'review', description: '', argumentHint: '', aliases: [] }], false);
     expect(merged.map((c) => c.name)).toEqual(['split', 'review']);
     expect(matchCommands(merged, '/sp').map((c) => c.name)).toEqual(['split']);
   });

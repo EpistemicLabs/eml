@@ -1,6 +1,6 @@
 // The chat's parts of splitting a topic off: the hover action on a message, and the marker that says
 // where a topic left the chat, with the way to it and Undo.
-import { ListPlus, ListTree, Split } from 'lucide-react';
+import { ListPlus, ListTree, RotateCcw, Split, Undo2 } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { BUTTON, FOCUS, PRIMARY, Tooltip } from '@/shared/view/ui';
@@ -21,21 +21,33 @@ export interface SplitMark {
   undone?: boolean;
 }
 
+const ACTION = cn('flex size-(--target-min) items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS);
+
 /**
- * The action row under a message: a split icon (with a tooltip) that shows while that message is hovered or
- * the keyboard is on it (a named group, so a hovered pane does not show it everywhere). Its height is kept
- * even while hidden, so the text below never jumps when it appears.
+ * The action row under a message: icons (each with a tooltip) that show while that message is hovered or the
+ * keyboard is on it (a named group, so a hovered pane does not show them everywhere). Its height is kept even while
+ * hidden, so the text below never jumps when it appears. On the user's own message of a session that rewinds:
+ * ↺ goes back to before it (`onRewind`), or, while it waits for the agent, Take back (`onWithdraw`).
  */
-export function MessageActions({ onSplit }: { onSplit: () => void }) {
+export function MessageActions({ onSplit, onRewind, onWithdraw }: { onSplit: () => void; onRewind?: () => void; onWithdraw?: () => void }) {
   return (
     <div className="pointer-events-none flex h-(--target-min) items-center gap-1 opacity-0 transition-opacity duration-(--duration-fast) group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+      {onWithdraw && (
+        <Tooltip content="Take back" position="bottom">
+          <button type="button" onClick={onWithdraw} aria-label="Take back" className={ACTION}>
+            <Undo2 aria-hidden className="size-3.5" />
+          </button>
+        </Tooltip>
+      )}
+      {onRewind && (
+        <Tooltip content="Rewind to before this message" position="bottom">
+          <button type="button" onClick={onRewind} aria-label="Rewind to before this message" className={ACTION}>
+            <RotateCcw aria-hidden className="size-3.5" />
+          </button>
+        </Tooltip>
+      )}
       <Tooltip content="Split from here" position="bottom">
-        <button
-          type="button"
-          onClick={onSplit}
-          aria-label="Split from here"
-          className={cn('flex size-(--target-min) items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS)}
-        >
+        <button type="button" onClick={onSplit} aria-label="Split from here" className={ACTION}>
           <Split aria-hidden className="size-3.5" />
         </button>
       </Tooltip>

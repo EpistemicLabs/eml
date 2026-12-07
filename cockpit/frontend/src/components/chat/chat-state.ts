@@ -58,7 +58,7 @@ export interface ModeOption {
 }
 
 /** What a session's runtime can do beside the basics (host domain/session-runtime.ts RuntimeFeature). */
-export type RuntimeFeature = 'commands' | 'stopAgent' | 'toolServerToggle' | 'toolServerReconnect' | 'toolServerSignIn' | 'reasoningEffort';
+export type RuntimeFeature = 'commands' | 'stopAgent' | 'toolServerToggle' | 'toolServerReconnect' | 'toolServerSignIn' | 'reasoningEffort' | 'rewind';
 
 /**
  * What a `capabilities` event without `features` means: it comes from before they were named, when the
@@ -142,6 +142,8 @@ export type ChatEvent =
   | { kind: 'agent_tool'; parentToolId: string; toolId: string; toolKind?: ToolKind; title?: string; status: ToolStatus }
   | { kind: 'conversation_reset'; conversationId: string }
   | { kind: 'user_message'; id: string; text: string; queued: boolean; images?: Array<{ url: string | null }>; files?: ChatFile[]; origin?: CockpitMark; replaces?: string }
+  /** A message that waited for the agent was taken back before it read it. */
+  | { kind: 'message_withdrawn'; id: string }
   | { kind: 'text_delta'; blockId: string; delta: string }
   | { kind: 'text'; blockId: string; text: string }
   | { kind: 'thinking_delta'; blockId: string; delta: string }
@@ -380,6 +382,10 @@ function foldEvent(state: ChatState, event: ChatEvent, seq: number): ChatState {
         failed: false,
         items: [...items, { type: 'user', id: event.id, text: event.text, queued: event.queued, images: event.images ?? [], ...(event.files ? { files: event.files } : {}), ...(event.origin ? { origin: event.origin } : {}) }],
       };
+    }
+    case 'message_withdrawn': {
+      const taken = withoutRefused(state, event.id);
+      return taken ? taken.state : state;
     }
     case 'text_delta':
     case 'thinking_delta': {
@@ -771,6 +777,19 @@ export function sentMessages(items: ChatItem[]): string[] {
   return items.flatMap((item) => (item.type === 'user' && !item.origin && item.text ? [item.text] : []));
 }
 
+/**
+ * The message of the running turn that Esc or Stop takes back into the box: the user's newest message the agent has
+ * taken, while nothing came of it yet (queued messages after it and the cockpit's own lines are no answer). Null: just stop.
+ */
+export function takeBackTarget(items: ChatItem[]): string | null {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index];
+    if (item.type === 'steps_read' || item.type === 'notice' || (item.type === 'user' && !item.origin && item.queued)) continue;
+    return item.type === 'user' && !item.origin ? item.id : null;
+  }
+  return null;
+}
+
 /** The newest message of the user, also one with images only. */
 export function latestUserMessageId(items: ChatItem[]): string | null {
   for (let index = items.length - 1; index >= 0; index -= 1) {
@@ -805,9 +824,13 @@ export const PANE_COMMANDS: CommandInfo[] = [
   { name: 'split', description: 'Split the latest topic off into a task and a session of its own', argumentHint: '', aliases: [] },
 ];
 
-/** The pane's commands and the agent's, each name once. */
-export function withPaneCommands(commands: CommandInfo[]): CommandInfo[] {
-  return [...PANE_COMMANDS, ...commands.filter((c) => !PANE_COMMANDS.some((p) => p.name === c.name))];
+/** The pane's command for a runtime with the `rewind` feature. */
+export const REWIND_COMMAND: CommandInfo = { name: 'rewind', description: 'Go back to before a message you sent: the conversation, the files, or both', argumentHint: '', aliases: [] };
+
+/** The pane's commands and the agent's, each name once; `rewind`: the runtime rewinds, so /rewind is one of them. */
+export function withPaneCommands(commands: CommandInfo[], rewind: boolean): CommandInfo[] {
+  const pane = rewind ? [...PANE_COMMANDS, REWIND_COMMAND] : PANE_COMMANDS;
+  return [...pane, ...commands.filter((c) => !pane.some((p) => p.name === c.name))];
 }
 
 /** Whether the session's runtime offers this. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { escapeStops, paneShortcut, selectedText } from './useChatShortcuts';
+import { escapeOpensRewind, escapeStops, paneShortcut, REWIND_ESCAPE_MS, selectedText } from './useChatShortcuts';
 
 describe('paneShortcut', () => {
   const press = (key: string, patch: object = {}) => paneShortcut({ key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...patch });
@@ -32,6 +32,25 @@ describe('escapeStops', () => {
     ['the key landed elsewhere', { inPane: false }],
   ])('leaves it alone when %s', (_why, patch) => {
     expect(escapeStops({ ...base, ...patch })).toBe(false);
+  });
+});
+
+describe('escapeOpensRewind', () => {
+  const base = { rewind: true, running: false, handled: false, leftAt: 1_000, now: 1_000 + REWIND_ESCAPE_MS - 1 };
+
+  it('opens the rewind menu on a second Esc soon after the first left the empty box', () => {
+    expect(REWIND_ESCAPE_MS).toBe(500);
+    expect(escapeOpensRewind(base)).toBe(true);
+  });
+
+  it.each([
+    ['the runtime does not rewind', { rewind: false }],
+    ['a turn runs', { running: true }],
+    ['an inner layer took the key', { handled: true }],
+    ['the box was not left by Esc', { leftAt: null }],
+    ['the first Esc was too long ago', { now: 1_000 + REWIND_ESCAPE_MS + 1 }],
+  ])('leaves it alone when %s', (_why, patch) => {
+    expect(escapeOpensRewind({ ...base, ...patch })).toBe(false);
   });
 });
 

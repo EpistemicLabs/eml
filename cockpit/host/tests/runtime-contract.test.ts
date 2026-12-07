@@ -115,6 +115,9 @@ function memoryHarness(): Harness {
         setEffort: async () => {},
         signInToolServer: async () => { throw new Error('unsupported') },
         finishToolServerSignIn: async () => { throw new Error('unsupported') },
+        previewFileRestore: async () => { throw new Error('unsupported') },
+        restoreFiles: async () => { throw new Error('unsupported') },
+        withdraw: async () => { throw new Error('unsupported') },
         close: async () => exit(true),
       }
       return runtime
@@ -272,6 +275,22 @@ function sessionRuntimeContract({ create }: Subject): void {
     await runtime.close()
     await flush()
     expect(events.filter((event) => event.kind === 'runtime_exit')).toHaveLength(1)
+  })
+
+  it('a runtime that does not offer rewind refuses to preview or restore files, and to take a message back', async () => {
+    const harness = await create()
+    const { runtime, events } = started(harness)
+    await flush()
+    const features = events.flatMap((event) => (event.kind === 'capabilities' ? event.features ?? [] : []))
+    if (features.includes('rewind')) {
+      expect(harness.factory.rewindPoint).toBeTypeOf('function')
+    } else {
+      expect(harness.factory.rewindPoint).toBeUndefined()
+      await expect(runtime.previewFileRestore('m1')).rejects.toThrow()
+      await expect(runtime.restoreFiles('m1')).rejects.toThrow()
+      await expect(runtime.withdraw('m1')).rejects.toThrow()
+    }
+    await runtime.close()
   })
 
   it('the history of a conversation it never stored is the end of history, and nothing before it', async () => {
