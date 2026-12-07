@@ -1,0 +1,84 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { Mission } from '@/lib/missions';
+import type { Board, BoardTask } from '@/lib/task-board';
+
+const mission = (id: string, o: Partial<Mission> = {}): Mission => ({
+  id, name: id, status: 'active', goal: `Goal of ${id}`, description: null, owner: 'dominik', parent_project: null, started_at: null, ended_at: null,
+  metadata: null, created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z', spaceId: 's1', spaceName: 'EML', ...o,
+});
+const task = (id: string, project: string, o: Partial<BoardTask> = {}): BoardTask => ({
+  id, spaceId: 's1', spaceName: 'EML', project, title: id, status: 'active', parentId: null, updatedAt: new Date().toISOString(),
+  turn: 'agent_working', coverage: {} as BoardTask['coverage'], urgency: 0, important: false, sessionIds: [], working: true,
+  nextRunAt: null, hasSchedule: false, delegate: 'atlas', owner: 'dominik', ...o,
+});
+
+const board: Board = {
+  at: new Date().toISOString(), viewer: 'dominik', spaces: [{ id: 's1', name: 'EML', agents: ['atlas'] }], projects: [],
+  tasks: [
+    task('Cut stable', 'code-ui', { turn: 'review', working: false, waitingOn: { who: 'dominik', kind: 'review' } }),
+    task('Invite users', 'code'),
+  ],
+  inbox: [], snoozed: [], events: [], counts: { needsYou: 1, inbox: 1 },
+};
+const missions = [
+  mission('code', { name: 'EML Code', metadata: { kpi_label: 'Weekly installs', kpi_value: '41', kpi_target: '100', kpi_start: '20' } }),
+  mission('code-ui', { name: 'EML UI/UX', parent_project: 'code' }),
+  mission('outreach', { name: 'EML Outreach', updated_at: '2026-11-01T00:00:00Z' }),
+];
+
+vi.mock('@/lib/task-board', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useTaskBoard: () => ({ data: board, isError: false, refetch: vi.fn() }),
+}));
+vi.mock('@/lib/missions', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useMissions: () => ({ missions, failed: [], loading: false }),
+  useMissionState: () => ({ data: { current_status: [{ id: 'st', content: '', properties: { state: 'alpha.7 out', next_step: 'cut stable' }, ingested_by: 'dominik', agent: 'atlas', created_at: '2026-12-04T09:00:00Z' }] }, isPending: false, isError: false, refetch: vi.fn() }),
+  useEarlierUpdates: () => ({ data: [], isPending: false, isError: false }),
+}));
+
+import { MissionsPage, openMission } from './MissionsPage';
+
+afterEach(() => { cleanup(); openMission(null); });
+
+describe('the Missions overview', () => {
+  it('shows a row per mission, sub-missions under their parent, with KPI, update and counts', () => {
+    render(<MissionsPage />);
+    const rows = within(screen.getByRole('table', { name: 'Missions' })).getAllByRole('row').slice(1);
+    expect(rows.map((r) => r.querySelector('.font-semibold')?.textContent)).toEqual(['EML Code', 'EML UI/UX', 'EML Outreach']);
+    const code = rows[0];
+    expect(within(code).getByText('41')).toBeTruthy();
+    expect(within(code).getByText('26% of the way · from 20')).toBeTruthy();
+    // The sub-mission's task that waits for the viewer counts into its parent.
+    expect(code.textContent).toContain('1 needs you');
+    expect(code.textContent).toContain('1 running · 2 tasks');
+    expect(within(code).getByText('alpha.7 out')).toBeTruthy();
+    expect(within(rows[2]).getByText('No KPI yet')).toBeTruthy();
+  });
+
+  it('opens a mission with its update, sub-missions and tasks, and goes back', () => {
+    render(<MissionsPage />);
+    fireEvent.click(screen.getByText('EML Code'));
+    expect(screen.getByRole('heading', { name: 'EML Code' })).toBeTruthy();
+    expect(screen.queryByText(/Knowledge in Brain/)).toBeNull();
+    expect(within(screen.getByLabelText('Sub-missions')).getByText('↳ EML UI/UX')).toBeTruthy();
+    const tasks = screen.getByLabelText('Tasks');
+    expect(within(tasks).getByText('Cut stable')).toBeTruthy();
+    expect(within(tasks).getByText('Invite users')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Missions' }));
+    expect(screen.getByRole('table', { name: 'Missions' })).toBeTruthy();
+  });
+
+  it('opens a sub-mission with only its own tasks and a way up to its parent', () => {
+    render(<MissionsPage />);
+    fireEvent.click(screen.getByText('EML UI/UX'));
+    const tasks = screen.getByLabelText('Tasks');
+    expect(within(tasks).getByText('Cut stable')).toBeTruthy();
+    expect(within(tasks).queryByText('Invite users')).toBeNull();
+    fireEvent.click(screen.getByText('Part of EML Code'));
+    expect(screen.getByRole('heading', { name: 'EML Code' })).toBeTruthy();
+  });
+});

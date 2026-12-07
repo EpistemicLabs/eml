@@ -135,6 +135,9 @@
   --container-window-list: 18.75rem;
   /* The Done panel that slides in over Mine or Team (decision 7a67113b): about one board column and a half. */
   --container-done-panel: 26rem;
+  /* The Missions table: no wider than its six columns need. The mission's journal column beside its tasks. */
+  --container-missions: 90rem;
+  --container-mission-journal: 20rem;
   /* Running, pinned under the Inbox list: no taller than this, then it scrolls on its own. */
   --size-inbox-running: 16rem;
   --container-measure: 45rem;
@@ -254,6 +257,13 @@ html.dark {
   --grid-tasks-row: minmax(0, 2fr) minmax(0, 2.6fr) 7.5rem 7rem 5rem;
   /* A Routines row: next run, routine, repeats, last run, mission, who. */
   --grid-routines-row: 6rem minmax(0, 1.6fr) 8rem minmax(0, 1.4fr) 7rem 6rem;
+  /* A Missions row: mission, KPI, latest update, tasks, owner, updated. */
+  --grid-missions-row: minmax(0, 1.3fr) 13rem minmax(0, 1.5fr) 11rem 7rem 4.5rem;
+  /* A mission's head: name, goal and people, then its KPI. A journal line: its time, then what happened. */
+  --grid-mission-head: minmax(0, 1fr) 17rem;
+  --grid-mission-journal: 5.5rem minmax(0, 1fr);
+  /* How far a sub-mission sits in from its parent, per level. */
+  --space-mission-indent: calc(var(--spacing) * 5.5);
   --glass-blur: 24px;
   --glass-blur-thick: 32px;
   --glass-saturate: 180%;
