@@ -46,7 +46,7 @@ export function TaskRunCard({ engram, projects, onStarted, background = false }:
   engram: Engram;
   projects: Project[];
   onStarted?: () => void;
-  /** Opens on Agent alone (the Tasks view, where the run's chat shows next to the task); else on With me. */
+  /** Opens on Autonomous (the Tasks view, where the run's chat shows next to the task); else on With you. */
   background?: boolean;
 }) {
   const run = useMemo(() => findRun(projects, engram.id), [projects, engram.id]);
@@ -83,7 +83,7 @@ export function TaskRunCard({ engram, projects, onStarted, background = false }:
     );
   }
 
-  // Advance task opens the New task window on this task: With me starts the run in a desk, Agent alone on the host.
+  // Advance task opens the New task window on this task: With you starts the run in a desk, Autonomous on the host.
   // Its first message is the task-run prompt either way.
   const advance = () => {
     const projectId = defaultProject?.projectId ?? projects[0]?.projectId;

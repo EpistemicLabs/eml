@@ -143,12 +143,12 @@ export function missionActivity(mission: Pick<Mission, 'updated_at'>, tasks: rea
   return Math.max(Number.isFinite(own) ? own : 0, ...tasks.map((t) => lastActive(t) ?? 0));
 }
 
-/** Who is on a mission: its owner first, then the owners and delegates of its open tasks. */
+/** Who is on a mission: its owner first, then the owners and agents of its open tasks. */
 export function peopleOn(mission: Pick<Mission, 'owner'>, tasks: readonly BoardTask[]): string[] {
   const out: string[] = [];
   const add = (p: string | null | undefined) => { if (p && !out.includes(p)) out.push(p); };
   add(mission.owner);
-  for (const t of tasks) { add(t.owner); add(t.delegate); }
+  for (const t of tasks) { add(t.owner); add(t.agent); }
   return out;
 }
 

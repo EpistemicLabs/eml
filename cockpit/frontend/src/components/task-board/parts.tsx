@@ -5,8 +5,8 @@ import { agentName, type BoardColumn, boardColumnName, type BoardTask } from '@/
 import { cn } from '@/lib/utils';
 import { FOCUS, LABEL } from '@/shared/view/ui';
 
-/** The owner (a person) and the delegate (an agent): who answers for it, who works on it. */
-export function Who({ task, viewer }: { task: Pick<BoardTask, 'owner' | 'delegate'>; viewer: string }) {
+/** The owner (a person) and the agent: who answers for it, who works on it, and whether on its own (autonomous) or with them. */
+export function Who({ task, viewer }: { task: Pick<BoardTask, 'owner' | 'agent' | 'mode'>; viewer: string }) {
   return (
     <span className="flex shrink-0 items-center gap-1">
       {task.owner && (
@@ -17,14 +17,14 @@ export function Who({ task, viewer }: { task: Pick<BoardTask, 'owner' | 'delegat
           {task.owner.charAt(0).toUpperCase()}
         </span>
       )}
-      {task.delegate && <AgentBadge handle={task.delegate} />}
+      {task.agent && <AgentBadge handle={task.agent} mode={task.mode} />}
     </span>
   );
 }
 
-export function AgentBadge({ handle }: { handle: string }) {
+export function AgentBadge({ handle, mode }: { handle: string; mode?: BoardTask['mode'] }) {
   return (
-    <span title={`Delegated to ${agentName(handle)}`} className="inline-flex h-5 items-center gap-1 rounded-full bg-status-agent/12 pl-1 pr-2 text-caption font-semibold text-agent-ink">
+    <span title={`Agent ${agentName(handle)} · ${mode === 'autonomous' ? 'autonomous' : 'with you'}`} className="inline-flex h-5 items-center gap-1 rounded-full bg-status-agent/12 pl-1 pr-2 text-caption font-semibold text-agent-ink">
       <span aria-hidden className="size-2 rounded-xs bg-status-agent" />
       {agentName(handle)}
     </span>

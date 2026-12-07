@@ -1,22 +1,22 @@
 import type { DeliveryOutcome } from '../domain/session-delivery.js'
 import { newSessionReason, ownSessionOf, type SessionOnTaskFacts } from '../domain/own-session.js'
 import type { SessionLedger } from '../session-ledger.js'
-import { continuedBrief } from '../domain/hand-over.js'
+import { continuedBrief } from '../domain/mode-switch.js'
 import { stepPrompt, type RunnerStep } from './task-runner.js'
 
 /**
  * Handovers keep the task's own session (decision session-kind-follows-task-delegate, domain/own-session.ts):
- * which session that is, whether a delegation continues it, and giving it the start prompt.
+ * which session that is, whether a switch to autonomous continues it, and giving it the start prompt.
  *
  * Continuing a session starts a new run of it (application/run-records.ts): the ledger records when, from just before
- * the prompt went out, so the run's start is after the delegation's request and closes it.
+ * the prompt went out, so the run's start is after the task's start request and closes it.
  */
 
 export interface ContinueSessionDeps {
   ledger: Pick<SessionLedger, 'list' | 'get' | 'startRun'>
   /** How full the session's context is, from its provider's summary; null when unknown. */
   contextTokensOf(sessionId: string): number | null
-  /** The owner chose Start fresh in the task's latest Delegate now (application/task-commands.ts startFresh). */
+  /** The owner chose Start fresh in the task's latest switch to autonomous (application/task-commands.ts startFresh). */
   startFresh(taskId: string): boolean
   /** Give the session a message, resuming it when stopped (application/deliver-message.ts). */
   deliver(sessionId: string, text: string): Promise<DeliveryOutcome>
@@ -25,20 +25,20 @@ export interface ContinueSessionDeps {
   now(): number
 }
 
-/** The task's own session as the board shows it (`why`: what makes a delegation start a new session instead). */
+/** The task's own session as the board shows it (`why`: what makes a switch to autonomous start a new session instead). */
 export type OwnSessionView = { sessionId: string; continues: true } | { sessionId: string; continues: false; why: 'terminal' | 'long_context' }
 
 export interface ContinueSession {
   /** The task's own open session, with its context read for that one session only; null when it has none. */
   ownSession(taskId: string): SessionOnTaskFacts | null
-  /** The session a delegation of the task continues, or null to start a new one. */
+  /** The session a switch of the task to autonomous continues, or null to start a new one. */
   toContinue(taskId: string): string | null
   /**
    * A session of the task was continued for this request already (its run started at or after `requestedAt`, as the
    * ledger keeps it): the request counts as started, also when its run is not in the brain yet or was refused.
    */
   continuedFor(taskId: string, requestedAt: string): boolean
-  /** For the board: the task's own session, whether a delegation would continue it, and if not, why. */
+  /** For the board: the task's own session, whether a switch to autonomous would continue it, and if not, why. */
   boardView(taskId: string): OwnSessionView | null
   /** Give the session the step's start prompt and start its new run (ResumeOutcome says what came of it). */
   resume(sessionId: string, step: RunnerStep): Promise<ResumeOutcome>

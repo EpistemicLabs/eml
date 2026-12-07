@@ -1,13 +1,15 @@
-// The task's mode in a session's chat header, on a desk pane and in a task window (decision session-kind-follows-task-delegate):
-// "with you" or "works alone", next to who works on it. Clicking it offers the one action that switches it: Take over on a task the
-// agent works on alone, only in the task's own session (the one Take over takes over), and Delegate on one that is
-// with its owner (only with a name and a goal). Delegate lets the agent carry on in the task's own session when it can,
-// else it starts a new one; the confirmation says which. Both can be undone for a few seconds.
+// The task's mode in a session's chat header, on a desk pane, in a task window and in the task panel's top row
+// (decisions task-mode-term-autonomous-with-you, task-agent-and-mode-fields): "autonomous" or "with you", next to who works
+// on it. Clicking it offers the one action that switches it: Switch to with you on an autonomous task (its own session
+// is the owner's after the turn it is in; undo for a few seconds), and Switch to autonomous… on one that is with its
+// owner, which opens the Autonomous dialog (the New task window on the task: agent, checkpoint, when, a goal when it
+// has none).
 import { useState, type ReactNode } from 'react';
 
 import { ChevronDown, Sparkle } from 'lucide-react';
 
-import { agentName, ownAgent, type BoardTask, canDelegate, type CommandAnswer, handOver, modeWords, takeOver, takeOverDone, taskMode, undo, useTaskBoard } from '@/lib/task-board';
+import { openNewTask } from '@/lib/new-task';
+import { agentName, ownAgent, type Board, type BoardTask, canGoAutonomous, type CommandAnswer, modeWords, taskMode, undo, useTaskBoard, withYou, withYouDone } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { durationMs } from '@/lib/time';
 import { Menu, type MenuItem } from '@/shared/view/ui';
@@ -15,42 +17,34 @@ import { Toast, type ToastMessage } from '@/shared/view/ui/Toast';
 
 const OPEN = new Set(['planned', 'active']);
 
-/** The one action that switches the task's mode from the chip in `sessionId`'s header, or null when none fits there. */
-export function modeAction(task: BoardTask, agents: string[], sessionId: string | null, homeAgent = agents[0]): { label: string; run: () => Promise<CommandAnswer>; done: string } | null {
-  const own = task.ownSession && task.ownSession.sessionId === sessionId ? task.ownSession : null;
-  if (taskMode(task) === 'alone') {
-    // Another session on the task (a helper, a job's run, an older one) is not what Take over takes over.
-    return own ? { label: 'Take over', run: () => takeOver(task), done: takeOverDone(task.delegate) } : null;
-  }
-  const agent = task.handTo && agents.includes(task.handTo) ? task.handTo : homeAgent;
-  if (!agent || !canDelegate(task)) return null;
-  const checkpoint = (task.checkpoint as 'before' | 'after' | 'none' | undefined) ?? 'after';
-  return {
-    label: `Delegate to ${agentName(agent)} (checkpoint ${checkpoint})`,
-    run: () => handOver(task, { mode: 'now', delegate: agent, checkpoint }),
-    // The host continues the task's own session when it can (host domain/own-session.ts), which may be another one.
-    done: own?.continues ? `Delegated: ${agentName(agent)} carries on in this session alone once Undo is over.`
-      : task.ownSession?.continues ? `Delegated: ${agentName(agent)} carries on in the task's own session once Undo is over.`
-        : `Delegated: ${agentName(agent)} starts in a new session once Undo is over.`,
-  };
+/**
+ * The one action that switches the task's mode, or null when none fits: Switch to with you on an autonomous task (it
+ * runs at once, with undo), Switch to autonomous… on a task with a name that is with its owner (it opens the dialog).
+ */
+export function modeAction(task: BoardTask, homeAgent?: string): { label: string; run: () => Promise<CommandAnswer>; done: string } | { label: string; open: () => void } | null {
+  if (taskMode(task) === 'autonomous') return { label: 'Switch to with you', run: () => withYou(task), done: withYouDone(task.agent ?? homeAgent) };
+  if (!canGoAutonomous(task)) return null;
+  return { label: 'Switch to autonomous…', open: () => openNewTask({ existing: { taskId: task.id, spaceId: task.spaceId, task, mode: 'alone' } }) };
 }
 
 /** What a chat header needs of the task's mode: who the chat is with, the mode in words, and the menu that switches it. */
 export type ModeMenu = { partner: string; mode: string; items: MenuItem[]; toast: ReactNode };
 
-export function useModeMenu(taskId: string | null | undefined, sessionId: string | null): ModeMenu | null {
-  const { data: board, refetch } = useTaskBoard();
+/** `given`: the board and task the caller has already (the task panel's), read when the shared query has not got them. */
+export function useModeMenu(taskId: string | null | undefined, sessionId: string | null, given?: { board?: Board; task?: BoardTask }): ModeMenu | null {
+  const { data, refetch } = useTaskBoard();
+  const board = data ?? given?.board;
   const [toast, setToast] = useState<ToastMessage | null>(null);
-  const task = taskId ? board?.tasks.find((t) => t.id === taskId) : undefined;
-  if (!board || !task || !OPEN.has(task.status)) return null;
+  const task = taskId ? board?.tasks.find((t) => t.id === taskId) ?? (given?.task?.id === taskId ? given.task : undefined) : undefined;
+  if (!task || !OPEN.has(task.status)) return null;
   const say = (text: string, action?: ToastMessage['action'], until?: string) => setToast({ id: crypto.randomUUID(), text, action, until, ms: durationMs('--duration-toast') });
-  const space = board.spaces.find((s) => s.id === task.spaceId);
-  const agents = space?.agents ?? [];
+  const space = board?.spaces.find((s) => s.id === task.spaceId);
   const own = ownAgent(space);
-  const action = modeAction(task, agents, sessionId, own);
+  const action = modeAction(task, own);
   const items: MenuItem[] = action ? [{
     label: action.label,
     onSelect: () => {
+      if ('open' in action) { action.open(); return; }
       void action.run().then((answer) => {
         void refetch();
         if (!answer.ok) { say(answer.message); return; }
@@ -59,8 +53,8 @@ export function useModeMenu(taskId: string | null | undefined, sessionId: string
     },
   }] : [];
   return {
-    // Who the chat is with: the agent of this session's run, else the task's delegate, else this home's agent in the space.
-    partner: agentName(task.runs?.find((r) => r.id === sessionId)?.agent ?? task.delegate ?? own),
+    // Who the chat is with: the agent of this session's run, else the task's agent, else this home's agent in the space.
+    partner: agentName(task.runs?.find((r) => r.id === sessionId)?.agent ?? task.agent ?? own),
     mode: modeWords(task),
     items,
     // Only while it has something to say: the task window has its own message line already.
@@ -98,22 +92,23 @@ export function ModeTitle({ menu, name, subtitle }: { menu: ModeMenu | null; nam
  * `withAgent` (a desk pane, whose title is the task): who works on it goes before the chip, and the pane's width decides
  * how much shows (mockup ChatHeaderDesk): wide "✦ Atlas  with you ⌄", medium "✦ with you ⌄", narrow "✦ ⌄". The task
  * window names the agent itself (its tile and name) and shows the chip alone, in the faint grey and saying what the
- * partner is: "agent · works alone ⌄".
+ * partner is: "agent · autonomous ⌄". `bare` (the task panel's Owner · Agent row): the mode alone, "autonomous ⌄".
  */
-export function ModeChip({ taskId, sessionId, withAgent = false }: { taskId: string | null | undefined; sessionId: string | null; withAgent?: boolean }) {
-  const menu = useModeMenu(taskId, sessionId);
+export function ModeChip({ taskId, sessionId, withAgent = false, bare = false, board, task }: { taskId: string | null | undefined; sessionId: string | null; withAgent?: boolean; bare?: boolean; board?: Board; task?: BoardTask }) {
+  const menu = useModeMenu(taskId, sessionId, { board, task });
   if (!menu) return null;
   const { partner, mode, items } = menu;
   const chip = (
     <>
       {withAgent && <Sparkle aria-hidden className="size-3 shrink-0 @xl/pane:hidden" />}
-      <span className={cn(withAgent && 'hidden @sm/pane:inline')}>{withAgent ? mode : `agent · ${mode}`}</span>
+      <span className={cn(withAgent && 'hidden @sm/pane:inline')}>{withAgent || bare ? mode : `agent · ${mode}`}</span>
       {items.length > 0 && <ChevronDown aria-hidden className="size-3 shrink-0" />}
     </>
   );
   // A desk pane's chip is a grey pill; the task window's is a quiet line of the header, with the menu's hover ground.
   const CHIP = withAgent ? 'inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-muted px-2 text-caption font-medium'
-    : 'inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-ui text-(--color-v2-faint)';
+    : bare ? 'inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1 text-ui font-medium text-foreground'
+      : 'inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-ui text-(--color-v2-faint)';
   return (
     <>
       <span className="flex min-w-0 items-center gap-2">

@@ -1,6 +1,6 @@
 import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { BrainSpace } from '../brain-space.js'
-import type { ScheduleFields } from '../domain/delegation.js'
+import type { ScheduleFields } from '../domain/task-mode.js'
 import type { JobV1 } from '../domain/job-v1.js'
 import { changedMeanwhile, jobFates, jobMigrationReport, leftoverNote, planJobMigration, SCHEDULES_ON_TASKS_SCHEMA, stepOf, type JobMigrationPlan, type JobMigrationTask, type NewRoutineTask, type TaskMigration } from '../domain/job-migration.js'
 import type { NotificationInput } from '../notifications.js'

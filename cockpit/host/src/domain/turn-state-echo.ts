@@ -1,4 +1,4 @@
-import type { ScheduleFields } from './delegation.js'
+import type { ScheduleFields } from './task-mode.js'
 import { cronInWords } from './run-text.js'
 import { localTime } from './schedule.js'
 import { isReminder, nextRunOfSchedule, wakeOwnerText, type WakePeople } from './task-schedule.js'

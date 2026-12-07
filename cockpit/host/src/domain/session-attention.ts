@@ -14,17 +14,17 @@ export function needsAnswer(kind: WorkerStatus): boolean {
 /**
  * Whether a session works on its own (an agent session) or is the user's
  * conversation (a desk session); decision session-kind-follows-task-delegate.
- * Its task decides, as it stands now: handed to an agent (it names a
- * delegate), the session works on its own, whoever started it. On a task that
- * is not handed over, only a worker a session or a job started still does: it
- * works for them. One the runner started lost its delegation: the owner took
- * the task back, and it is their conversation now. `delegated` null: no task,
- * or it cannot be read; the way the session was started decides.
+ * Its task decides, as it stands now: an autonomous task's session works on
+ * its own, whoever started it. On a task with its owner (with_you), only a
+ * worker a session or a job started still does: it works for them. One the
+ * runner started whose task is with its owner now: the owner switched it, and
+ * it is their conversation. `autonomous` null: no task, or it cannot be read;
+ * the way the session was started decides.
  */
-export function worksAlone(facts: { delegated: boolean | null; worker: boolean; spawned: boolean }): boolean {
-  if (facts.delegated) return true
+export function worksAlone(facts: { autonomous: boolean | null; worker: boolean; spawned: boolean }): boolean {
+  if (facts.autonomous) return true
   if (!facts.worker) return false
-  return facts.delegated === null || facts.spawned
+  return facts.autonomous === null || facts.spawned
 }
 
 /** A session or a job started it (the runner starts its workers without either). */

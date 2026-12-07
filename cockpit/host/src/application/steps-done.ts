@@ -1,6 +1,6 @@
 import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { BrainSpace } from '../brain-space.js'
-import type { ScheduleFields } from '../domain/delegation.js'
+import type { ScheduleFields } from '../domain/task-mode.js'
 import { JOB_LIMITS } from '../domain/job.js'
 import { runComingAt, type ScheduleFacts } from '../domain/task-schedule.js'
 import { waitKind } from '../domain/task-turn.js'
@@ -50,7 +50,7 @@ interface Listed {
   properties?: { assignee_ids?: string[]; waits?: unknown; waiting_on?: unknown }
 }
 
-type Task = WaitTask & { properties?: { assignee_ids?: string[]; delegate?: string; schedule?: ScheduleFields | null } }
+type Task = WaitTask & { properties?: { assignee_ids?: string[]; mode?: string; schedule?: ScheduleFields | null } }
 type Step = Pick<WaitTask, 'status' | 'entries'> & { updated_at?: string }
 type Entry = NonNullable<WaitTask['entries']>[number]
 
@@ -121,7 +121,7 @@ export interface StepsDoneDeps {
   /** What this cockpit's record says of the task's schedule (domain/task-schedule.ts). */
   scheduleFacts(taskId: string): ScheduleFacts
   /** The main task's agent gets the last step's hand-back and checks the goal (application/hand-backs.ts): nobody is asked. */
-  takesOver?(spaceId: string, parentId: string, closedAt: string, delegate: string | undefined): TakesOver
+  takesOver?(spaceId: string, parentId: string, closedAt: string, autonomous: boolean): TakesOver
   now(): number
   log(line: string): void
 }
@@ -206,7 +206,7 @@ export function createStepsDone(deps: StepsDoneDeps): StepsDone {
       answered = !closed.done || answeredSince(task, owner, closed.at)
       if (answered) return null
       // Not answered: should the hand-back not reach the agent after all, a later tick asks.
-      const taken = deps.takesOver?.(space.id, parentId, closed.at, task.properties?.delegate) ?? 'no'
+      const taken = deps.takesOver?.(space.id, parentId, closed.at, task.properties?.mode === 'autonomous') ?? 'no'
       // What it asked the owner is asking them, also once they saw it.
       answered = taken === 'yes' || (typeof taken === 'object' && askedSince(task, owner, closed.at, taken.unlessAskedBy))
       if (answered || taken === 'for_now') return null

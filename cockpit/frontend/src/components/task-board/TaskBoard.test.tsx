@@ -39,9 +39,9 @@ const board = (): Board => ({
   spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }, { id: 'ebisu', name: 'Ebisu', agents: [] }],
   projects: [{ spaceId: 'main', id: 'acme', name: 'Acme', goal: null }],
   tasks: [
-    task({ id: 'asked', title: 'acme-cancellation-rescue', group: 'asked', delegate: 'atlas', goal: 'Acme stays', waitingOn: { who: 'lara', kind: 'question', why: 'One last check on Thursday?', since: iso(5) } }),
+    task({ id: 'asked', title: 'acme-cancellation-rescue', group: 'asked', agent: 'atlas', mode: 'autonomous', goal: 'Acme stays', waitingOn: { who: 'lara', kind: 'question', why: 'One last check on Thursday?', since: iso(5) } }),
     task({ id: 'mine', title: 'demo-meeting-prep' }),
-    task({ id: 'running', title: 'kit-v4-rollout', turn: 'agent_working', group: undefined, delegate: 'atlas', working: true }),
+    task({ id: 'running', title: 'kit-v4-rollout', turn: 'agent_working', group: undefined, agent: 'atlas', mode: 'autonomous', working: true }),
     task({ id: 'theirs', title: 'dominik-release-notes', owner: 'dominik' }),
     task({ id: 'ebisu', title: 'ebisu-onboarding', spaceId: 'ebisu', spaceName: 'Ebisu', project: null }),
   ],
@@ -288,14 +288,14 @@ describe('the task board', () => {
     fireEvent.click(await screen.findByText('Acme cancellation rescue'));
     const sheet = await opened();
     fireEvent.click(within(sheet).getByRole('button', { name: 'More task actions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
-    // The New task window opens on the task, Agent alone, with the open question named.
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Autonomous…' }));
+    // The New task window opens on the task, Autonomous, with the open question named.
     const dialog = await screen.findByText(/asked you something that is still open/);
     expect(dialog).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Start task' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Hand to Atlas' }));
-    await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/asked/hand-over'));
-    expect(posts[0].body).toMatchObject({ spaceId: 'main', mode: 'now', delegate: 'atlas', checkpoint: 'after' });
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to autonomous' }));
+    await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/asked/mode'));
+    expect(posts[0].body).toMatchObject({ spaceId: 'main', mode: 'autonomous', agent: 'atlas', checkpoint: 'after' });
     const status = await waitFor(() => screen.getAllByRole('status').find((s) => s.textContent?.includes('The open question went with it.'))!);
     await act(async () => { fireEvent.click(within(status).getByRole('button', { name: 'Undo' })); });
     await waitFor(() => expect(posts.at(-1)?.url).toBe('/api/v1/commands/op-1/undo'));
@@ -305,12 +305,12 @@ describe('the task board', () => {
     mount();
     fireEvent.click(await screen.findByText('Demo meeting prep'));
     fireEvent.click(within(await opened()).getByRole('button', { name: 'More task actions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
-    const go = await screen.findByRole('button', { name: 'Hand to Atlas' });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Autonomous…' }));
+    const go = await screen.findByRole('button', { name: 'Switch to autonomous' });
     expect((go as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByRole('textbox', { name: 'Done when' }), { target: { value: 'The deck is ready.' } });
     fireEvent.click(go);
-    await waitFor(() => expect(posts[0]?.body).toMatchObject({ mode: 'now', delegate: 'atlas', goal: 'The deck is ready.' }));
+    await waitFor(() => expect(posts[0]?.body).toMatchObject({ mode: 'autonomous', agent: 'atlas', goal: 'The deck is ready.' }));
   });
 
   it('schedules an agent once (a wake-up), or as a routine (a repeating time); how a run goes on is the model\'s, not asked', async () => {
@@ -325,7 +325,7 @@ describe('the task board', () => {
     const sheet = await opened();
     const schedule = async (pick: RegExp) => {
       fireEvent.click(within((await opened())).getByRole('button', { name: 'More task actions' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Autonomous…' }));
       fireEvent.click(await screen.findByRole('button', { name: 'When: Now' }));
       // "Until the goal is reached" is the same as Now: not offered.
       expect(screen.queryByRole('menuitemradio', { name: 'Until the goal is reached' })).toBeNull();
@@ -336,7 +336,7 @@ describe('the task board', () => {
     // A wake-up: no "Each run" (that is for a repeating time only).
     expect(screen.queryByRole('button', { name: /^Each run/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Schedule for Atlas' }));
-    await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/mine/hand-over'));
+    await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/mine/mode'));
     expect(Object.keys((posts[0].body as { schedule: Record<string, unknown> }).schedule).sort()).toEqual(['at', 'timeZone']);
     expect((posts[0].body as { schedule: { at: string } }).schedule.at).toMatch(/T09:00$/);
 
@@ -348,7 +348,7 @@ describe('the task board', () => {
   });
 
   it('keeps a stale working card in Running, with no group headings', async () => {
-    const withStale = (): Board => ({ ...board(), tasks: [...board().tasks, task({ id: 'quiet', title: 'help-center-migration', turn: 'agent_working', group: 'stale', delegate: 'atlas' })] });
+    const withStale = (): Board => ({ ...board(), tasks: [...board().tasks, task({ id: 'quiet', title: 'help-center-migration', turn: 'agent_working', group: 'stale', agent: 'atlas', mode: 'autonomous' })] });
     vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/api/v1/tasks/board' ? new Response(JSON.stringify(withStale()), { status: 200 }) : new Response('{}', { status: 404 }))));
     mount();
     const column = await screen.findByRole('region', { name: 'Running' });
@@ -375,15 +375,15 @@ describe('the task board', () => {
 
     it('from the dialog, opens the task\'s own session in the chosen desk, and Undo closes that pane', async () => {
       const { getDesks } = await import('@/stores/usePaneStore');
-      // waiting for its next step (not in a turn): the ⋯ menu has Hand over…, whose dialog has the Take over tab
+      // waiting for its next step (not in a turn): the ⋯ menu has Autonomous…, whose dialog has the With you tab
       serve((url) => (url.includes('/undo') ? new Response(JSON.stringify({ state: 'undone' }), { status: 200 }) : pending({ sessionId: 's1' })), { turn: 'needs_you', group: 'own', working: false })
       mount();
       fireEvent.click(await screen.findByText('Kit v4 rollout'));
       fireEvent.click(within(await opened()).getByRole('button', { name: 'More task actions' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
-      fireEvent.click(await screen.findByRole('radio', { name: 'With me' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Take over' }));
-      await waitFor(() => expect(posts[0]?.body).toMatchObject({ mode: 'together' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Autonomous…' }));
+      fireEvent.click(await screen.findByRole('radio', { name: 'With you' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Switch to with you' }));
+      await waitFor(() => expect(posts[0]?.body).toMatchObject({ mode: 'with_you' }));
       const panes = () => getDesks().flatMap((d) => d.panes).filter((p) => p.sessionId === 's1');
       await waitFor(() => expect(panes()).toHaveLength(1));
       expect(panes()[0].paneView).toBe('chat');
@@ -392,11 +392,11 @@ describe('the task board', () => {
     });
   });
 
-  it('offers to hand a task to the agent Work on it now released, with that agent chosen', async () => {
+  it('switches a task to autonomous with its own agent chosen', async () => {
     const released = (): Board => ({
       ...board(),
       spaces: [{ id: 'main', name: 'Main', agents: ['motti', 'atlas'] }, { id: 'ebisu', name: 'Ebisu', agents: [] }],
-      tasks: board().tasks.map((t) => (t.id === 'mine' ? { ...t, handTo: 'atlas', goal: 'Deck ready' } : t)),
+      tasks: board().tasks.map((t) => (t.id === 'mine' ? { ...t, agent: 'atlas', goal: 'Deck ready' } : t)),
     });
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       if (url === '/api/v1/tasks/board') return new Response(JSON.stringify(released()), { status: 200 });
@@ -407,10 +407,10 @@ describe('the task board', () => {
     fireEvent.click(await screen.findByText('Demo meeting prep'));
     const sheet = await opened();
     fireEvent.click(within(sheet).getByRole('button', { name: 'More task actions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Hand to Atlas' }));
-    await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/mine/hand-over'));
-    expect(posts[0].body).toMatchObject({ mode: 'now', delegate: 'atlas' });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Autonomous…' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch to autonomous' }));
+    await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/mine/mode'));
+    expect(posts[0].body).toMatchObject({ mode: 'autonomous', agent: 'atlas' });
   });
 
   it('shows a put-off stalled step under Tasks › Parked with when it comes back; opened there, it offers Bring back', async () => {
@@ -634,7 +634,7 @@ describe('Working now', () => {
     if (url === '/api/v1/tasks/board') {
       const b = board();
       b.tasks = b.tasks.map((t) => (t.id === 'running' ? { ...t, sessionIds: ['w1'], statusLine: { now: 'Rolling out to the second shop', next: null, at: iso(1) } } : t));
-      b.tasks.push(task({ id: 'later', title: 'weekly-report', turn: 'agent_scheduled', delegate: 'atlas', nextRunAt: iso(-120) }));
+      b.tasks.push(task({ id: 'later', title: 'weekly-report', turn: 'agent_scheduled', agent: 'atlas', mode: 'autonomous', nextRunAt: iso(-120) }));
       return new Response(JSON.stringify(b), { status: 200 });
     }
     return new Response('{}', { status: 404 });
@@ -868,7 +868,7 @@ describe('the Unread fold', () => {
       expect(chat.closest('[inert]')).toBeTruthy();
       // Hand over… › Answer first goes to the chat the same way.
       fireEvent.click(screen.getByRole('button', { name: 'More task actions' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Hand over…' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Autonomous…' }));
       fireEvent.click(await screen.findByRole('button', { name: 'Answer first' }));
       expect(chat.closest('[inert]')).toBeNull();
       expect(chat.contains(document.activeElement) && document.activeElement?.tagName).toBe('TEXTAREA');
@@ -961,7 +961,7 @@ describe('the Unread fold', () => {
 
   describe('a task whose schedule is still on', () => {
     const next = () => new Date(Date.now() + 86_400_000).toISOString();
-    const routine = (patch: Partial<BoardTask> = {}) => task({ id: 'daily', title: 'daily-brief', turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', nextRunAt: next(), hasSchedule: true, schedule: { crons: ['0 8 * * 1-5', '0 18 * * *'] }, ...patch });
+    const routine = (patch: Partial<BoardTask> = {}) => task({ id: 'daily', title: 'daily-brief', turn: 'agent_scheduled', group: 'routine', agent: 'atlas', mode: 'autonomous', nextRunAt: next(), hasSchedule: true, schedule: { crons: ['0 8 * * 1-5', '0 18 * * *'] }, ...patch });
     const serve = (current: Board, refuse?: { code: string; message: string }) => vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       if (url === '/api/v1/tasks/board') return new Response(JSON.stringify(current), { status: 200 });
       if (init?.method === 'POST') {

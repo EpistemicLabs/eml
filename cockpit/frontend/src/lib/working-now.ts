@@ -84,7 +84,7 @@ export function workingNow(sessions: AllSession[], turns: Record<string, TurnInf
   for (const task of board.tasks) {
     for (const run of task.runs ?? []) {
       if (run.here || run.state !== 'running') continue;
-      const name = agentName(run.agent ?? task.delegate);
+      const name = agentName(run.agent ?? task.agent);
       rows.push({
         key: `${run.member}:${run.id}`,
         sessionId: null,

@@ -47,7 +47,7 @@ export interface SplitRequest {
   owners: string[]
   /** An open task the topic already has: the split goes there instead of making a new one. */
   existing?: { id: string; title: string }
-  /** The new task is handed to an agent alone (now or at a time): no session starts here, it stays planned. */
+  /** The new task is set autonomous (now or at a time): no session starts here, it stays planned. */
   handedOver?: boolean
   /** What the New task window sets on the new task: Done when, priority, due date (YYYY-MM-DD). Not used onto an existing task. */
   goal?: string

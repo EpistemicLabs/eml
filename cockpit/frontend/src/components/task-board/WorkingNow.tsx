@@ -105,8 +105,8 @@ export function Running({ rows, current, onOpen, headingId, foldable = false }: 
 export const NEXT_RUNS_SHOWN = 3;
 
 /** When a next run runs and which agent runs it: "13:00 · Atlas", "6 Dec 08:00 · Otto". */
-export const runLine = (task: Pick<BoardTask, 'nextRunAt' | 'delegate'>, now: number): string =>
-  [when(task.nextRunAt, now), task.delegate ? agentName(task.delegate) : ''].filter(Boolean).join(' · ');
+export const runLine = (task: Pick<BoardTask, 'nextRunAt' | 'agent'>, now: number): string =>
+  [when(task.nextRunAt, now), task.agent ? agentName(task.agent) : ''].filter(Boolean).join(' · ');
 
 /**
  * The Inbox's Next runs, under Running (Dominik 2026-12-04): the three tasks whose schedule runs soonest, on every
@@ -156,7 +156,7 @@ export function NextRuns({ tasks, now, current, onOpen, onAllSchedules, foldable
  * bar at the bottom, "Running 3" over the next run, which opens both in a bottom sheet. Grey as their bands: nothing to do.
  */
 export function RunningBar({ rows, next, now, onOpen }: { rows: WorkingRow[]; next: BoardTask | undefined; now: number; onOpen: () => void }) {
-  const line = next ? `Next ${[when(next.nextRunAt, now), taskName(next), next.delegate ? agentName(next.delegate) : ''].filter(Boolean).join(' · ')}` : 'Nothing scheduled';
+  const line = next ? `Next ${[when(next.nextRunAt, now), taskName(next), next.agent ? agentName(next.agent) : ''].filter(Boolean).join(' · ')}` : 'Nothing scheduled';
   return (
     <button type="button" aria-haspopup="dialog" onClick={onOpen} aria-label={`Running ${rows.length}. ${line}. Show running and next runs`}
       className={cn('flex min-h-(--size-phone-bar) w-full items-center gap-2.5 border-t border-border bg-(--color-v2-band) py-1 pr-1 pl-3.5 text-left text-ui', FOCUS)}>

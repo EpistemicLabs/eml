@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { JobStore } from '../src/job-store.js'
 import { JobRunner, runProjectOf, type JobRunnerDeps, type RunnerSpace, type RunnerTask, type RunSessionState } from '../src/application/job-runner.js'
 import { newRecord, RECORD_GRACE_MS, scheduleFactsOf, type Job, type JobRun, runsLeft, withRunsLeft } from '../src/domain/job.js'
-import type { ScheduleFields } from '../src/domain/delegation.js'
+import type { ScheduleFields } from '../src/domain/task-mode.js'
 import type { DeliveryOutcome } from '../src/domain/session-delivery.js'
 import type { WorkerStatus } from '../src/domain/session-attention.js'
 import { SCHEDULE_TASK_RULE } from '../src/domain/run-text.js'
@@ -72,7 +72,7 @@ class World {
     const { space = null, owner = ['member'], properties, ...rest } = patch
     const task: WorldTask = {
       id, title: `slug-${id}`, content: `Do the work of ${id}.`, status: 'active', scope: 'project.eml', ingested_by: 'member', space,
-      properties: { assignee_ids: owner, display_title: `Task ${id}`, ...(schedule ? { delegation: { agent: 'atlas', checkpoint: 'none' }, schedule } : {}), ...properties },
+      properties: { assignee_ids: owner, display_title: `Task ${id}`, ...(schedule ? { agent: 'atlas', mode: 'autonomous', checkpoint: 'none', schedule } : {}), ...properties },
       ...rest,
     }
     this.tasks.set(id, task)
@@ -243,7 +243,7 @@ describe('deriving what is due', () => {
   })
 
   it('tells a run with a checkpoint what the checkpoint asks, and never to close the task itself', async () => {
-    world.task('daily', WEEKDAYS_8, { properties: { delegation: { agent: 'atlas', checkpoint: 'after', schedule: WEEKDAYS_8 } } })
+    world.task('daily', WEEKDAYS_8, { properties: { agent: 'atlas', mode: 'autonomous', checkpoint: 'after' } })
     await firstSeenThen('2026-11-10T00:00:30Z')
     expect(world.started[0].text).toMatch(/Checkpoint after: /)
     expect(world.started[0].text).toContain('Never close the task yourself')

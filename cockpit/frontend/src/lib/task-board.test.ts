@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeWords, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, reviewOutcome, messageHint, ownAgent, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeLabel, snoozeTimes, startTaskSession, taskSessionsKey, when, whenDay, type BoardTask, askDueLabel, checkBackText, checkBackWho, checkWhy, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, parkedUntil, putOffUntil, cardStatus, cardWaiting, doneOf, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckHelp, stuckNote, workerOf, type TaskFilter } from './task-board';
+import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeWords, setMode, withYou, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, reviewOutcome, messageHint, ownAgent, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeLabel, snoozeTimes, startTaskSession, taskSessionsKey, when, whenDay, type BoardTask, askDueLabel, checkBackText, checkBackWho, checkWhy, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, parkedUntil, putOffUntil, cardStatus, cardWaiting, doneOf, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckHelp, stuckNote, workerOf, type TaskFilter } from './task-board';
 import { DAY_MS } from './time';
 import { setTimeZoneForTest } from './time-zone';
 
@@ -79,7 +79,7 @@ describe('times', () => {
 describe('what a card says', () => {
   it('says what someone outside has to do instead of naming the owner who keeps an eye on it', () => {
     const outside = { who: 'lara', kind: 'outside', why: 'Waiting for the supplier: API access, key, filters' };
-    const scheduled = task({ turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', nextRunAt: local(23, 9), waitingOn: outside, coverage: { ok: true, how: 'checks_back', at: local(23, 9) } });
+    const scheduled = task({ turn: 'agent_scheduled', group: 'routine', agent: 'atlas', mode: 'autonomous', nextRunAt: local(23, 9), waitingOn: outside, coverage: { ok: true, how: 'checks_back', at: local(23, 9) } });
     expect(cardLine(scheduled, NOW)).toBe('Waiting for the supplier: API access, key, filters; Atlas checks again 23 Nov 09:00.');
     const waiting = task({ turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'lara', kind: 'outside', why: 'The accountant has not filed the VAT return yet.' }, coverage: { ok: false, group: 'nofollow' } });
     expect(cardLine(waiting, NOW)).toBe('The accountant has not filed the VAT return yet.');
@@ -88,37 +88,36 @@ describe('what a card says', () => {
   });
 
   it('names the event that put it in its column', () => {
-    const asked = task({ group: 'asked', waitingOn: { who: 'lara', kind: 'question', why: 'Count the 07.11. booking?', since: local(19, 10, 27) }, delegate: 'atlas' });
+    const asked = task({ group: 'asked', waitingOn: { who: 'lara', kind: 'question', why: 'Count the 07.11. booking?', since: local(19, 10, 27) }, agent: 'atlas', mode: 'autonomous' });
     expect(cardLine(asked, NOW)).toBe('Count the 07.11. booking?');
-    const scheduled = task({ turn: 'agent_scheduled', group: 'at_time', delegate: 'atlas', nextRunAt: local(23, 9) });
+    const scheduled = task({ turn: 'agent_scheduled', group: 'at_time', agent: 'atlas', mode: 'autonomous', nextRunAt: local(23, 9) });
     expect(cardLine(scheduled, NOW)).toBe('Atlas starts 23 Nov 09:00.');
-    expect(cardLine(task({ turn: 'needs_you', group: 'nobody', reason: 'no_checkpoint', delegate: 'atlas' }), NOW)).toBe('Delegated without a checkpoint, so nothing will start it.');
     expect(cardLine(task({ turn: 'review', group: undefined, waitingOn: { who: 'lara', why: 'Review: draft written' } }), NOW)).toBe('draft written');
-    expect(cardLine(task({ pending: { opId: 'o', kind: 'hand_over', undoUntil: '' }, delegate: 'atlas' }), NOW)).toMatch(/^Handed to Atlas/);
-    expect(cardLine(task({ turn: 'needs_you', group: 'own', handTo: 'atlas' }), NOW)).toBe('You worked on it with Atlas. Hand it to Atlas to let it go on alone.');
+    expect(cardLine(task({ pending: { opId: 'o', kind: 'mode', undoUntil: '' }, agent: 'atlas', mode: 'autonomous' }), NOW)).toMatch(/^Autonomous: Atlas works on it on its own/);
+    expect(cardLine(task({ pending: { opId: 'o', kind: 'mode', undoUntil: '' }, agent: 'atlas', mode: 'with_you' }), NOW)).toMatch(/^With you: Atlas works on it with you/);
   });
 
-  it('says why the runner does not start a delegated task, naming the step it waits for and where that step stands', () => {
-    const blocked = (runner: BoardTask['runner'], patch: Partial<BoardTask> = {}) => task({ turn: 'agent_scheduled', group: 'blocked', delegate: 'atlas', runner, ...patch });
+  it('says why the runner does not start an autonomous task, naming the step it waits for and where that step stands', () => {
+    const blocked = (runner: BoardTask['runner'], patch: Partial<BoardTask> = {}) => task({ turn: 'agent_scheduled', group: 'blocked', agent: 'atlas', mode: 'autonomous', runner, ...patch });
     const dep = (step: NonNullable<Extract<NonNullable<BoardTask['runner']>, { kind: 'depends' }>['step']>, more = 0) =>
       ({ kind: 'depends' as const, stepId: 'pr', title: 'open-the-pr', status: 'active', more, step });
     expect(cardLine(blocked(dep({ turn: 'review', waitingOn: { who: 'lara', kind: 'review', why: 'Review: PR #252 is open against alpha' } })), NOW)).toBe('Waits for your review of PR #252.');
     expect(cardLine(blocked(dep({ turn: 'review', waitingOn: { who: 'lara', kind: 'review', why: 'Review: copy done' } })), NOW)).toBe('Waits for your review of “Open the pr”.');
     expect(cardLine(blocked(dep({ turn: 'needs_you', group: 'asked', waitingOn: { who: 'lara', kind: 'go' } })), NOW)).toBe('Waits for your go on “Open the pr”.');
-    expect(cardLine(blocked(dep({ turn: 'agent_working', delegate: 'motti' }, 2)), NOW)).toBe('Waits for “Open the pr”, which Motti is working on (and 2 more steps).');
+    expect(cardLine(blocked(dep({ turn: 'agent_working', agent: 'motti', mode: 'autonomous' }, 2)), NOW)).toBe('Waits for “Open the pr”, which Motti is working on (and 2 more steps).');
     expect(cardLine(blocked(dep({ turn: 'waiting_on_others', waitingOn: { who: 'kim@acme' } })), NOW)).toBe('Waits for “Open the pr”, which waits on kim@acme.');
-    expect(cardLine(blocked({ kind: 'cap', running: 5, max: 5, standalone: true }), NOW)).toBe('Waits for a free slot: 5 of 5 delegated tasks run.');
+    expect(cardLine(blocked({ kind: 'cap', running: 5, max: 5, standalone: true }), NOW)).toBe('Waits for a free slot: 5 of 5 autonomous tasks run.');
     expect(cardLine(blocked({ kind: 'cap', running: 5, max: 5, standalone: false }), NOW)).toBe('Waits for a free slot: 5 of 5 steps of its parent run.');
     expect(cardLine(blocked({ kind: 'busy' }), NOW)).toBe('A session is open on it, so the runner leaves it to that session.');
-    expect(cardLine(blocked({ kind: 'held' }), NOW)).toMatch(/^Just handed over, or you work on it with Atlas/);
-    expect(cardLine(task({ turn: 'needs_you', group: 'parent', delegate: 'atlas', runner: { kind: 'parent', parentId: 'p', status: 'resolved' } }), NOW)).toBe('Its parent task is closed, so it will not start.');
-    expect(cardLine(task({ turn: 'needs_you', group: 'parent', delegate: 'atlas', runner: { kind: 'parent', parentId: 'p', status: 'planned' } }), NOW)).toBe('Starts when its parent task is active.');
-    expect(cardLine(task({ turn: 'needs_you', group: 'nobody', reason: 'step_dropped', delegate: 'atlas', runner: { kind: 'depends', stepId: 'x', title: 'old-step', status: 'invalidated', more: 0 } }), NOW)).toBe('Waits for “Old step”, which was dropped. Remove the dependency or drop this step.');
-    expect(cardLine(task({ turn: 'needs_you', group: 'nobody', reason: 'no_project', delegate: 'atlas', runner: { kind: 'no_project', scope: 'global' } }), NOW)).toMatch(/^Delegated outside a project/);
-    expect(cardLine(task({ turn: 'agent_scheduled', group: 'runner', delegate: 'motti', runner: { kind: 'other_member', owner: 'dominik' } }), NOW)).toBe("Motti is next in line on Dominik's cockpit.");
-    expect(cardLine(task({ turn: 'agent_scheduled', group: 'runner', delegate: 'atlas' }), NOW)).toBe('Atlas is next in line for the runner.');
+    expect(cardLine(blocked({ kind: 'held' }), NOW)).toMatch(/^Just switched to autonomous, or you work on it with Atlas/);
+    expect(cardLine(task({ turn: 'needs_you', group: 'parent', agent: 'atlas', mode: 'autonomous', runner: { kind: 'parent', parentId: 'p', status: 'resolved' } }), NOW)).toBe('Its parent task is closed, so it will not start.');
+    expect(cardLine(task({ turn: 'needs_you', group: 'parent', agent: 'atlas', mode: 'autonomous', runner: { kind: 'parent', parentId: 'p', status: 'planned' } }), NOW)).toBe('Starts when its parent task is active.');
+    expect(cardLine(task({ turn: 'needs_you', group: 'nobody', reason: 'step_dropped', agent: 'atlas', mode: 'autonomous', runner: { kind: 'depends', stepId: 'x', title: 'old-step', status: 'invalidated', more: 0 } }), NOW)).toBe('Waits for “Old step”, which was dropped. Remove the dependency or drop this step.');
+    expect(cardLine(task({ turn: 'needs_you', group: 'nobody', reason: 'no_project', agent: 'atlas', mode: 'autonomous', runner: { kind: 'no_project', scope: 'global' } }), NOW)).toMatch(/^Autonomous outside a project/);
+    expect(cardLine(task({ turn: 'agent_scheduled', group: 'runner', agent: 'motti', mode: 'autonomous', runner: { kind: 'other_member', owner: 'dominik' } }), NOW)).toBe("Motti is next in line on Dominik's cockpit.");
+    expect(cardLine(task({ turn: 'agent_scheduled', group: 'runner', agent: 'atlas', mode: 'autonomous' }), NOW)).toBe('Atlas is next in line for the runner.');
     const line = { position: 2, reason: 'cap' as const, running: 5, cap: 5 };
-    const says = (over: object) => { const t = task({ delegate: 'atlas', line, ...over } as never); return [cardLine(t, NOW)]; };
+    const says = (over: object) => { const t = task({ agent: 'atlas', mode: 'autonomous', line, ...over } as never); return [cardLine(t, NOW)]; };
     const place = 'Waits for a free place, 2nd in line: 5 of 5 sessions are running.';
     const short = 'waits for a free place, 2nd in line';
     // A place is what it waits for: that comes first, also before a status line and a guess that nobody is on it.
@@ -233,7 +232,7 @@ describe('the Tasks page', () => {
   it('puts a task with a start time still to come in Scheduled, with that time; Waiting still wins', () => {
     const at = new Date(NOW + DAY_MS).toISOString();
     // The shape of task 3a19cd3f on dev a: the viewer's own, nobody on it, a wake-up by its agent.
-    const woken = task({ turn: 'needs_you', place: 'nobody', group: 'own', delegate: undefined, coverage: { ok: true, how: 'at_time', at }, nextRunAt: at, schedule: { at, by: 'motti' } as never });
+    const woken = task({ turn: 'needs_you', place: 'nobody', group: 'own', agent: undefined, mode: 'with_you', coverage: { ok: true, how: 'at_time', at }, nextRunAt: at, schedule: { at, by: 'motti' } as never });
     expect(boardColumnOf(woken, NOW)).toBe('scheduled');
     expect(boardTime(woken, 'scheduled', NOW)).toMatchObject({ future: true, label: when(at, NOW) });
     expect(boardColumnOf(task({ turn: 'needs_you', place: 'nobody', group: 'own', coverage: { ok: true, how: 'checks_back', at } }), NOW)).toBe('scheduled');
@@ -262,7 +261,7 @@ describe('the Tasks page', () => {
     const b = {
       viewer: 'lara', spaces: [{ id: 'main', name: 'Main', agents: ['atlas'] }],
       tasks: [task({ id: 'mine', place: 'not_started' }), task({ id: 'free', owner: undefined, place: 'nobody', group: 'nobody', reason: 'no_owner' }), task({ id: 'other', owner: 'dominik', place: 'not_started' }),
-        task({ id: 'ebisu', spaceId: 'ebisu', place: 'not_started' }), task({ id: 'old', place: 'not_started', updatedAt: old }), task({ id: 'atlas', owner: 'dominik', delegate: 'atlas', turn: 'agent_working', group: undefined })],
+        task({ id: 'ebisu', spaceId: 'ebisu', place: 'not_started' }), task({ id: 'old', place: 'not_started', updatedAt: old }), task({ id: 'atlas', owner: 'dominik', agent: 'atlas', mode: 'autonomous', turn: 'agent_working', group: undefined })],
       closed: [
         { id: 'closed', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'closed', status: 'resolved', closedAt: local(17, 9), owner: 'lara', parentId: null, originId: null, sessionIds: [] },
         { id: 'dropped', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'dropped', status: 'invalidated', closedAt: local(18, 9), owner: 'lara', parentId: null, originId: null, sessionIds: [] },
@@ -300,8 +299,8 @@ describe('the Tasks page', () => {
     // Waiting without a person's wait says on what: its steps, the step it depends on, a session's check, another member.
     expect(cardWaiting(task({ turn: 'waiting_on_others', group: 'steps', steps: { open: [{ id: 's', name: 'Build', how: 'working', who: 'nova' }], covered: true } as never }), 'lara', NOW)).toEqual({ text: 'Step “Build” · Nova working', you: false });
     expect(cardWaiting(task({ turn: 'waiting_on_others', group: 'depends', runner: { kind: 'depends', stepId: 'pr', title: 'open-the-pr', status: 'active', more: 0 } as never }), 'lara')).toEqual({ text: 'Step “Open the pr”', you: false });
-    expect(cardWaiting(task({ turn: 'waiting_on_others', group: 'mission', delegate: 'atlas', schedule: { at: local(20, 9), by: 'atlas', by_session: 's1', why: 'Check the CI run.' } }), 'lara')).toEqual({ text: 'Check the CI run.', you: false });
-    expect(cardWaiting(task({ turn: 'waiting_on_others', group: 'mission', delegate: 'atlas', schedule: { at: local(20, 9), by: 'atlas', by_session: 's1' } }), 'lara')).toEqual({ text: 'Atlas\'s check', you: false });
+    expect(cardWaiting(task({ turn: 'waiting_on_others', group: 'mission', agent: 'atlas', mode: 'autonomous', schedule: { at: local(20, 9), by: 'atlas', by_session: 's1', why: 'Check the CI run.' } }), 'lara')).toEqual({ text: 'Check the CI run.', you: false });
+    expect(cardWaiting(task({ turn: 'waiting_on_others', group: 'mission', agent: 'atlas', mode: 'autonomous', schedule: { at: local(20, 9), by: 'atlas', by_session: 's1' } }), 'lara')).toEqual({ text: 'Atlas\'s check', you: false });
     expect(cardWaiting(task({ turn: 'waiting_on_others', group: undefined, owner: 'kim' }), 'lara')).toEqual({ text: 'Kim\'s move', you: false });
     // A card in Waiting with a check-back shows when it checks back.
     expect(boardTime(task({ turn: 'waiting_on_others', group: 'mission', nextRunAt: local(20, 9) }), 'waiting', NOW)).toMatchObject({ future: true, title: 'When it checks back' });
@@ -310,7 +309,8 @@ describe('the Tasks page', () => {
   it('puts a red ! on what is stuck, never on the viewer\'s own task nobody started', () => {
     expect(stuckNote(task({ owner: undefined, place: 'nobody', group: 'nobody', reason: 'no_owner' }))).toBe('No owner');
     expect(stuckNote(task({ group: 'failed', reason: 'stopped' }))).toBe('Agent stopped');
-    expect(stuckNote(task({ place: 'not_started', delegate: 'atlas', coverage: { ok: false, group: 'idle' } }))).toBe('Delegated, but nothing will start it');
+    // The note for a delegate nothing starts is gone: autonomous always carries its start (decision task-agent-and-mode-fields).
+    expect(stuckNote(task({ place: 'not_started', agent: 'atlas', mode: 'autonomous', coverage: { ok: false, group: 'idle' } }))).toBeNull();
     expect(stuckNote(task({ place: 'nobody', group: 'nobody', reason: 'stopped' }))).toBe('Nobody on it');
     expect(stuckNote(task({ place: 'not_started', group: 'own' }))).toBeNull();
     expect(stuckNote(task({ status: 'resolved', turn: 'done', owner: undefined }))).toBeNull();
@@ -330,8 +330,8 @@ describe('the Tasks page', () => {
     // An instant written into the line is said as a person does.
     expect(cardStatus(task({ turn: 'parked', statusLine: { now: `Parked by the owner until ${local(23, 9)}.`, next: null, at: '' } }), 'parked', NOW)).toBe('Parked by the owner until 23 Nov 09:00.');
     const agents = new Set(['atlas', 'nova']);
-    expect(workerOf(task({ delegate: 'atlas' }), 'lara', agents)).toEqual({ id: 'atlas', kind: 'agent' });
-    expect(workerOf(task({ owner: 'jonas', delegate: 'atlas' }), 'lara', agents)).toEqual({ id: 'jonas', kind: 'person' });
+    expect(workerOf(task({ agent: 'atlas', mode: 'autonomous' }), 'lara', agents)).toEqual({ id: 'atlas', kind: 'agent' });
+    expect(workerOf(task({ owner: 'jonas', agent: 'atlas', mode: 'autonomous' }), 'lara', agents)).toEqual({ id: 'jonas', kind: 'person' });
     expect(workerOf(task({}), 'lara', agents)).toBeNull();
     expect(workerOf(task({ runs: [{ id: 'r', member: 'lara', agent: 'nova', state: 'running', lastActivityAt: null, here: true }] }), 'lara', agents)).toEqual({ id: 'nova', kind: 'agent' });
   });
@@ -353,7 +353,7 @@ describe('the Tasks page', () => {
   });
 
   it('lists routines by their next run: running first, paused last, with the last run in short and a failed one marked', () => {
-    const routine = (id: string, patch: Partial<BoardTask>) => task({ id, title: id, turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', hasSchedule: true, schedule: { crons: ['0 8 * * 1-5'] }, ...patch });
+    const routine = (id: string, patch: Partial<BoardTask>) => task({ id, title: id, turn: 'agent_scheduled', group: 'routine', agent: 'atlas', mode: 'autonomous', hasSchedule: true, schedule: { crons: ['0 8 * * 1-5'] }, ...patch });
     const b = { viewer: 'lara', tasks: [
       routine('later', { nextRunAt: local(23, 9) }),
       routine('paused', { nextRunAt: null, schedule: { crons: ['0 8 * * 1-5'], paused: true } }),
@@ -430,23 +430,23 @@ describe('the task state screens (v0.23)', () => {
   const run = (patch: Partial<NonNullable<BoardTask['runs']>[number]>) => ({ id: 'r', member: 'dominik', agent: 'motti', state: 'running' as const, lastActivityAt: new Date(NOW - 3 * 60_000).toISOString(), result: null, here: false, ...patch });
 
   it('says whose cockpit works on a task, and when a run went silent', () => {
-    expect(cardLine(task({ turn: 'agent_working', group: undefined, delegate: 'atlas', runs: [run({})] }), NOW)).toBe("Motti is working on it, on Dominik's cockpit.");
-    expect(cardLine(task({ turn: 'agent_working', group: undefined, delegate: 'atlas', runs: [run({ here: true, agent: 'atlas' })] }), NOW)).toBe('Atlas is working on it.');
-    expect(cardLine(task({ turn: 'agent_working', group: 'stale', delegate: 'atlas', runs: [run({ state: 'stale', agent: 'atlas' })] }), NOW)).toMatch(/^Atlas has been silent since .*It may have crashed: open it or run it again\.$/);
+    expect(cardLine(task({ turn: 'agent_working', group: undefined, agent: 'atlas', mode: 'autonomous', runs: [run({})] }), NOW)).toBe("Motti is working on it, on Dominik's cockpit.");
+    expect(cardLine(task({ turn: 'agent_working', group: undefined, agent: 'atlas', mode: 'autonomous', runs: [run({ here: true, agent: 'atlas' })] }), NOW)).toBe('Atlas is working on it.');
+    expect(cardLine(task({ turn: 'agent_working', group: 'stale', agent: 'atlas', mode: 'autonomous', runs: [run({ state: 'stale', agent: 'atlas' })] }), NOW)).toMatch(/^Atlas has been silent since .*It may have crashed: open it or run it again\.$/);
   });
 
   it('names a mission, a routine and work that starts later', () => {
     const at = new Date(NOW + DAY_MS).toISOString();
     // A check-back a session set says what it checks: the agent's why, never the sentence the cockpit wrote for it.
-    expect(cardLine(task({ turn: 'waiting_on_others', group: 'mission', delegate: 'atlas', nextRunAt: at, schedule: { at, by: 'atlas', by_session: 's1', why: 'Check whether CI on PR #12 is green.' } }), NOW)).toMatch(/^Atlas checks back .+: Check whether CI on PR #12 is green\.$/);
-    expect(cardLine(task({ turn: 'waiting_on_others', group: 'mission', delegate: 'atlas', nextRunAt: at, schedule: { at, by: 'atlas', by_session: 's1', why: 'The check you set with end_turn is due. See where the task stands and act on it.' } }), NOW)).toBe(`Atlas checks back ${when(at, NOW)}.`);
+    expect(cardLine(task({ turn: 'waiting_on_others', group: 'mission', agent: 'atlas', mode: 'autonomous', nextRunAt: at, schedule: { at, by: 'atlas', by_session: 's1', why: 'Check whether CI on PR #12 is green.' } }), NOW)).toMatch(/^Atlas checks back .+: Check whether CI on PR #12 is green\.$/);
+    expect(cardLine(task({ turn: 'waiting_on_others', group: 'mission', agent: 'atlas', mode: 'autonomous', nextRunAt: at, schedule: { at, by: 'atlas', by_session: 's1', why: 'The check you set with end_turn is due. See where the task stands and act on it.' } }), NOW)).toBe(`Atlas checks back ${when(at, NOW)}.`);
     expect(checkWhy({ at, why: `${'word '.repeat(60)}end` })).toMatch(/^(word ){31}word…$/);
     // Waiting on its steps or on a step it depends on adds when an agent checks back.
-    expect(cardLine(task({ turn: 'waiting_on_others', group: 'steps', delegate: 'atlas', nextRunAt: at, steps: { open: [{ id: 's', name: 'Build', how: 'working', who: 'nova' }], covered: true } as never }), NOW)).toMatch(/^Waiting on step “Build” · Nova working; Atlas checks back /);
-    expect(cardLine(task({ turn: 'waiting_on_others', group: 'depends', delegate: 'atlas', runner: { kind: 'depends', stepId: 'pr', title: 'open-the-pr', status: 'active', more: 0 } as never }), NOW)).toBe('Waits for “Open the pr” (active).');
-    expect(cardLine(task({ turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', nextRunAt: at, schedule: { crons: ['0 8 * * 1-5'] } }), NOW)).toMatch(/^Repeats on weekdays at 08:00\. Next /);
+    expect(cardLine(task({ turn: 'waiting_on_others', group: 'steps', agent: 'atlas', mode: 'autonomous', nextRunAt: at, steps: { open: [{ id: 's', name: 'Build', how: 'working', who: 'nova' }], covered: true } as never }), NOW)).toMatch(/^Waiting on step “Build” · Nova working; Atlas checks back /);
+    expect(cardLine(task({ turn: 'waiting_on_others', group: 'depends', agent: 'atlas', mode: 'autonomous', runner: { kind: 'depends', stepId: 'pr', title: 'open-the-pr', status: 'active', more: 0 } as never }), NOW)).toBe('Waits for “Open the pr” (active).');
+    expect(cardLine(task({ turn: 'agent_scheduled', group: 'routine', agent: 'atlas', mode: 'autonomous', nextRunAt: at, schedule: { crons: ['0 8 * * 1-5'] } }), NOW)).toMatch(/^Repeats on weekdays at 08:00\. Next /);
     // past its end the repeating times repeat no more; a wake-up ahead is still its next run
-    expect(cardLine(task({ turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', nextRunAt: local(23, 9), schedule: { crons: ['0 8 * * 1-5'], at: local(23, 9), ends_at: local(18, 9) } }), NOW)).toBe('Its repeating times have ended. Next 23 Nov 09:00.');
+    expect(cardLine(task({ turn: 'agent_scheduled', group: 'routine', agent: 'atlas', mode: 'autonomous', nextRunAt: local(23, 9), schedule: { crons: ['0 8 * * 1-5'], at: local(23, 9), ends_at: local(18, 9) } }), NOW)).toBe('Its repeating times have ended. Next 23 Nov 09:00.');
     expect(repeatsText({ crons: ['30 9 * * 1'] })).toBe('Repeats every Monday at 09:30');
     expect(repeatsText({ crons: ['0 7 1 1 *'] })).toBe('Repeats (0 7 1 1 *)');
   });
@@ -487,13 +487,15 @@ describe('a task whose schedule is still on', () => {
     expect(JSON.parse(String(init?.body))).toEqual({ opId: 'op-9', spaceId: 'main' });
   });
 
-  it('takes a task over without a desk, with its delegate and checkpoint, and passes on the session it opens', async () => {
+  it('switches a task to with you without a desk, and passes on the session it opens', async () => {
     const fetched = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ opId: 'op-7', state: 'applied', undoUntil: '2026-11-25T10:00:08.000Z', sessionId: 's1' }), { status: 202 }));
     vi.stubGlobal('fetch', fetched);
-    expect(await takeOver({ id: 't', spaceId: 'main', delegate: 'atlas', checkpoint: 'before' }, 'op-7')).toEqual({ ok: true, opId: 'op-7', state: 'applied', undoUntil: '2026-11-25T10:00:08.000Z', sessionId: 's1' });
+    expect(await withYou({ id: 't', spaceId: 'main' }, 'op-7')).toEqual({ ok: true, opId: 'op-7', state: 'applied', undoUntil: '2026-11-25T10:00:08.000Z', sessionId: 's1' });
     const [url, init] = fetched.mock.calls[0];
-    expect(url).toBe('/api/v1/tasks/t/hand-over');
-    expect(JSON.parse(String(init?.body))).toEqual({ opId: 'op-7', spaceId: 'main', mode: 'together', delegate: 'atlas', checkpoint: 'before' });
+    expect(url).toBe('/api/v1/tasks/t/mode');
+    expect(JSON.parse(String(init?.body))).toEqual({ opId: 'op-7', spaceId: 'main', mode: 'with_you' });
+    await setMode({ id: 't', spaceId: 'main' }, { mode: 'autonomous', agent: 'atlas', checkpoint: 'before' }, 'op-8');
+    expect(JSON.parse(String(fetched.mock.calls[1][1]?.body))).toEqual({ opId: 'op-8', spaceId: 'main', mode: 'autonomous', agent: 'atlas', checkpoint: 'before' });
   });
 
   it('passes on why the host refused: Close on a scheduled task, End schedule with open steps', async () => {
@@ -518,24 +520,25 @@ describe('the task panel logic (v0.23)', () => {
   });
 
   it('says whose move it is in one line', () => {
-    expect(waitingLine(task({ delegate: 'atlas', waitingOn: { who: 'lara', kind: 'question', why: 'A? · B?' } }), 'lara')).toBe('You · 2 questions from Atlas');
+    expect(waitingLine(task({ agent: 'atlas', mode: 'autonomous', waitingOn: { who: 'lara', kind: 'question', why: 'A? · B?' } }), 'lara')).toBe('You · 2 questions from Atlas');
     expect(waitingLine(task({ waitingOn: { who: 'kim', kind: 'outside', why: 'reply to the offer' } }), 'lara')).toBe('kim · reply to the offer');
     expect(waitingLine(task({ waitingOn: { who: 'lara', kind: 'outside', why: 'Waiting for the supplier' } }), 'lara')).toBe('Outside · Waiting for the supplier');
   });
 
-  it('names the mode: with you, or the agent works alone', () => {
+  it('names the mode: autonomous or with you, from the task\'s mode, not from whether it has an agent', () => {
     expect(taskMode(task())).toBe('with_you');
     expect(modeWords(task())).toBe('with you');
-    expect(taskMode(task({ delegate: 'atlas' }))).toBe('alone');
-    expect(modeWords(task({ delegate: 'atlas' }))).toBe('works alone');
+    expect(taskMode(task({ agent: 'atlas', mode: 'autonomous' }))).toBe('autonomous');
+    expect(modeWords(task({ agent: 'atlas', mode: 'autonomous' }))).toBe('autonomous');
+    expect(modeWords(task({ agent: 'atlas', mode: 'with_you' }))).toBe('with you');
   });
 
 });
 
-describe('a delegated task whose session is open but idle', () => {
+describe('an autonomous task whose session is open but idle', () => {
   it('says the session waits', () => {
     const at = new Date(NOW - 45 * 60_000).toISOString();
-    const idle = task({ turn: 'needs_you', group: 'nobody', reason: 'idle', delegate: 'atlas', runs: [{ id: 's1', member: 'lara', agent: 'atlas', state: 'idle' as const, lastActivityAt: at, here: true }] });
+    const idle = task({ turn: 'needs_you', group: 'nobody', reason: 'idle', agent: 'atlas', mode: 'autonomous', runs: [{ id: 's1', member: 'lara', agent: 'atlas', state: 'idle' as const, lastActivityAt: at, here: true }] });
     expect(cardLine(idle, NOW)).toBe('Its session is open but idle: nothing asked, nothing scheduled. Write to it or close the task.');
     expect(hueOf(idle)).toBe('stopped');
   });
@@ -616,12 +619,12 @@ describe('a task holds its schedule', () => {
     expect(nextRunText(ahead, NOW)).toBe('next 23 Nov 09:00');
     expect(nextRunText(past, NOW)).toBe('due since 10:27');
     expect(nextRunText(null, NOW)).toBe('');
-    const scheduled = (patch: Partial<BoardTask>) => task({ turn: 'agent_scheduled', delegate: 'atlas', nextRunAt: past, hasSchedule: true, ...patch });
+    const scheduled = (patch: Partial<BoardTask>) => task({ turn: 'agent_scheduled', agent: 'atlas', mode: 'autonomous', nextRunAt: past, hasSchedule: true, ...patch });
     expect(cardLine(scheduled({ group: 'at_time' }), NOW)).toBe('Atlas\'s run is due since 10:27.');
     expect(cardLine(scheduled({ turn: 'waiting_on_others', group: 'mission' }), NOW)).toBe('Atlas\'s check is due since 10:27.');
     expect(cardLine(scheduled({ group: 'routine', schedule: { crons: ['0 8 * * 1-5'] } }), NOW)).toBe('Repeats on weekdays at 08:00. Due since 10:27.');
     expect(cardLine(scheduled({ group: 'routine', nextRunAt: ahead, schedule: { crons: ['0 8 * * 1-5'] } }), NOW)).toBe('Repeats on weekdays at 08:00. Next 23 Nov 09:00.');
-    expect(cardLine(task({ turn: 'waiting_on_others', delegate: 'atlas', nextRunAt: past, waitingOn: { who: 'supplier', kind: 'outside' } }), NOW)).toBe('Waiting on supplier; Atlas\'s run is due since 10:27.');
+    expect(cardLine(task({ turn: 'waiting_on_others', agent: 'atlas', mode: 'autonomous', nextRunAt: past, waitingOn: { who: 'supplier', kind: 'outside' } }), NOW)).toBe('Waiting on supplier; Atlas\'s run is due since 10:27.');
   });
 
   it('knows the one time whose removal ends the schedule: the only repeating time of a task without a wake-up', () => {
@@ -785,19 +788,19 @@ describe('asks and check-backs', () => {
   });
 
   it('a do wait is the viewer\'s move: on the card, in the panel and as a step another task waits for', () => {
-    const mine = task({ group: 'asked', delegate: 'atlas', waitingOn: { who: 'dev-user', kind: 'do', why: 'Send the signed offer' } });
+    const mine = task({ group: 'asked', agent: 'atlas', mode: 'autonomous', waitingOn: { who: 'dev-user', kind: 'do', why: 'Send the signed offer' } });
     expect(cardLine(mine, NOW)).toBe('Your move: Send the signed offer.');
     expect(cardLine(task({ group: 'asked', waitingOn: { who: 'dev-user', kind: 'do' } }), NOW)).toBe('Your move.');
     expect(waitingLine(mine, 'dev-user')).toBe('Your move · Send the signed offer');
     expect(waitingLine(task({ waitingOn: { who: 'dev-user', kind: 'do' } }), 'dev-user')).toBe('Your move');
-    const after = task({ group: 'blocked', delegate: 'atlas', runner: { kind: 'depends', stepId: 's', title: 'sign-offer', status: 'active', more: 0, step: { turn: 'needs_you', group: 'asked', waitingOn: { who: 'dev-user', kind: 'do' } } } });
+    const after = task({ group: 'blocked', agent: 'atlas', mode: 'autonomous', runner: { kind: 'depends', stepId: 's', title: 'sign-offer', status: 'active', more: 0, step: { turn: 'needs_you', group: 'asked', waitingOn: { who: 'dev-user', kind: 'do' } } } });
     expect(cardLine(after, NOW)).toBe('Waits for your move on “Sign offer”.');
   });
 });
 
 describe('waiting on its steps', () => {
   const steps = (open: NonNullable<BoardTask['steps']>['open']) => ({ covered: true, open });
-  const waiting = (open: NonNullable<BoardTask['steps']>['open']) => task({ delegate: 'atlas', turn: 'agent_scheduled', group: 'steps', coverage: { ok: true, how: 'steps' }, steps: steps(open), statusLine: { now: 'Moved the data.' } as BoardTask['statusLine'] });
+  const waiting = (open: NonNullable<BoardTask['steps']>['open']) => task({ agent: 'atlas', mode: 'autonomous', turn: 'agent_scheduled', group: 'steps', coverage: { ok: true, how: 'steps' }, steps: steps(open), statusLine: { now: 'Moved the data.' } as BoardTask['statusLine'] });
 
   it('says which step it waits on and what covers it', () => {
     const working = waiting([{ id: 'a', name: 'Delete the legacy service', how: 'working', who: 'atlas' }, { id: 'b', name: 'Tell Acme', how: 'waits', who: 'outside:Kim' }]);
@@ -898,7 +901,7 @@ describe('the panel\'s bar (panelBar)', () => {
   });
 
   it('names the message box by kind', () => {
-    const hint = (kind: string | null, delegate?: string) => messageHint({ delegate }, kind ? item({ kind: kind as 'review' }) : null, 'nova');
+    const hint = (kind: string | null, agent?: string) => messageHint({ agent }, kind ? item({ kind: kind as 'review' }) : null, 'nova');
     expect([hint('question', 'atlas'), hint('review'), hint('stopped', 'atlas'), hint('stalled'), hint('do', 'atlas'), hint(null)])
       .toEqual(['Answer Atlas…', 'Ask for changes…', 'Tell Atlas what to do differently…', 'Write to start Nova…', 'Message Atlas…', 'Message Nova…']);
   });
@@ -907,7 +910,7 @@ describe('the panel\'s bar (panelBar)', () => {
     const shared = { agents: ['atlas', 'motti'], agent: 'motti' };
     expect(ownAgent(shared)).toBe('motti');
     expect(messageHint({}, null, ownAgent(shared))).toBe('Message Motti…');
-    expect(messageHint({ delegate: 'atlas' }, null, ownAgent(shared))).toBe('Message Atlas…');
+    expect(messageHint({ agent: 'atlas' }, null, ownAgent(shared))).toBe('Message Atlas…');
     // A private space, an unbound home or an older host without the field: the space's first agent.
     expect([ownAgent({ agents: ['nova'] }), ownAgent({ agents: ['nova'], agent: null }), ownAgent({ agents: [] }), ownAgent(undefined)]).toEqual(['nova', 'nova', undefined, undefined]);
   });

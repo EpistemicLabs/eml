@@ -7,7 +7,7 @@ import { JobStore } from '../src/job-store.js'
 import { Jobs, type JobCaller } from '../src/application/jobs.js'
 import { newRecord, type JobRun } from '../src/domain/job.js'
 import type { ToolTask } from '../src/domain/schedule-tool.js'
-import type { ScheduleFields } from '../src/domain/delegation.js'
+import type { ScheduleFields } from '../src/domain/task-mode.js'
 
 const ZONE = 'Asia/Makassar' // UTC+8
 const WEEKDAYS_8 = '0 8 * * 1-5'

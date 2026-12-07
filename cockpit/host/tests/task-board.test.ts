@@ -64,7 +64,16 @@ function setup(opts: { viewer?: string; main: Row[]; other?: Row[]; unlisted?: R
     // the schedule is the task's own field, beside its delegation
     return { ...r, properties: { ...p, delegation: { agent: p.delegate ?? 'atlas', ...(p.checkpoint ? { checkpoint: p.checkpoint } : {}), ...(p.delegation as Record<string, unknown> | undefined) }, schedule } } as Row
   })
-  const brains = new Map<string, ReturnType<typeof brainOf>>([['main', brainOf(requested(scheduled(opts.main)), opts.agents, undefined, opts.unlisted, !opts.oldBrain, opts.runs)], ['ebisu', brainOf(requested(opts.other ?? []), [])]])
+  // The tests' words for a task an agent works on alone (a delegate, a delegation) as the brain holds it since schema
+  // 27: its agent, mode autonomous, its checkpoint and its request.
+  const schema27 = (rows: Row[]) => rows.map((r) => {
+    const { delegate, delegation, ...p } = (r.properties ?? {}) as Record<string, unknown> & { delegate?: string; delegation?: { agent?: string; checkpoint?: string; requested_at?: string } }
+    const agent = delegation?.agent ?? delegate
+    if (!agent) return r
+    const checkpoint = delegation?.checkpoint ?? (p.checkpoint as string | undefined)
+    return { ...r, properties: { ...p, agent, mode: 'autonomous', ...(checkpoint ? { checkpoint } : {}), ...(delegation?.requested_at ? { requested_at: delegation.requested_at } : {}) } } as Row
+  })
+  const brains = new Map<string, ReturnType<typeof brainOf>>([['main', brainOf(schema27(requested(scheduled(opts.main))), opts.agents, undefined, opts.unlisted, !opts.oldBrain, opts.runs)], ['ebisu', brainOf(schema27(requested(opts.other ?? [])), [])]])
   const clock = { now: Date.parse('2026-11-19T10:00:00Z') }
   const sessions: Array<{ sessionId: string; taskId: string; working: boolean; commands?: Array<{ description: string; since: string }> }> = (opts.working ?? []).map((taskId, i) => ({ sessionId: `s${i}`, taskId, working: true }))
   // Sessions whose turn is over while the background commands they started still run, per task.
@@ -76,7 +85,6 @@ function setup(opts: { viewer?: string; main: Row[]; other?: Row[]; unlisted?: R
     sessionsOn: (taskId) => sessions.filter((s) => s.taskId === taskId),
     snoozes: () => [],
     pendingCommands: opts.pending ?? (() => []),
-    releasedAgent: (taskId) => opts.released?.[taskId] ?? null,
     ownSessionOf: (taskId) => opts.own?.[taskId] ?? null,
     now: () => clock.now,
     log: (line) => { opts.log?.push(line) },
@@ -268,10 +276,10 @@ describe('the task board', () => {
     expect(task('closed')).not.toHaveProperty('needsOk')
   })
 
-  it('offers "Hand to <agent>" for a delegated task that was never handed over, in Needs you', async () => {
+  it('puts an autonomous task without a start request (one that never ran) in its owner\'s Needs you, to start again', async () => {
     const { board } = setup({ main: [mine('never', { delegate: 'atlas', checkpoint: 'after', delegation: { agent: 'atlas', checkpoint: 'after' } }, 'planned')] })
     const model = await board.refresh()
-    expect(model.tasks.find((t) => t.id === 'never')).toMatchObject({ turn: 'needs_you', group: 'nobody', reason: 'not_handed_over', handTo: 'atlas' })
+    expect(model.tasks.find((t) => t.id === 'never')).toMatchObject({ turn: 'needs_you', group: 'own', agent: 'atlas', mode: 'autonomous' })
   })
 
   it('shows the schedule of a task another member owns as scheduled, with its next run', async () => {
@@ -358,13 +366,13 @@ describe('the task board', () => {
     expect(byId.get('queued')).toMatchObject({ turn: 'agent_working', working: true })
   })
 
-  it('says whether a task is handed to an agent, from the last board; null for a task it does not hold', async () => {
+  it('says whether a task is autonomous, from the last board; null for a task it does not hold', async () => {
     const { board } = setup({ main: [mine('handed', { delegate: 'atlas', checkpoint: 'after' }), mine('mine-only')] })
-    expect(board.delegated('handed')).toBeNull()
+    expect(board.autonomous('handed')).toBeNull()
     await board.get(60_000)
-    expect(board.delegated('handed')).toBe(true)
-    expect(board.delegated('mine-only')).toBe(false)
-    expect(board.delegated('unknown')).toBeNull()
+    expect(board.autonomous('handed')).toBe(true)
+    expect(board.autonomous('mine-only')).toBe(false)
+    expect(board.autonomous('unknown')).toBeNull()
   })
 
   it('names a task as the tasks card does, from open, closed and lineage tasks, and builds a board when none is there yet', async () => {
@@ -397,16 +405,16 @@ describe('the task board', () => {
     expect(model.tasks.find((t) => t.id === 'open')!.sessionIds).toEqual(['s0'])
   })
 
-  it('offers to hand a task to the agent Work on it now released, only while nobody is delegated (B2)', async () => {
+  it('shows every task\'s owner, agent and mode: with you unless it says autonomous; the owner is its author when nobody is named', async () => {
     const { board } = setup({
-      main: [mine('released'), mine('handed-again', { delegate: 'atlas', checkpoint: 'after' }, 'planned'), mine('plain')],
-      released: { released: 'atlas', 'handed-again': 'atlas' },
+      main: [mine('alone', { delegate: 'atlas', checkpoint: 'after' }, 'planned'), mine('with-owner', { agent: 'atlas' }), { id: 'authored', status: 'active', ingested_by: 'lara', properties: {} } as Row],
     })
     const model = await board.refresh()
     const byId = new Map(model.tasks.map((t) => [t.id, t]))
-    expect(byId.get('released')).toMatchObject({ handTo: 'atlas', turn: 'needs_you', group: 'own' })
-    expect(byId.get('handed-again')!.handTo).toBeUndefined()
-    expect(byId.get('plain')!.handTo).toBeUndefined()
+    expect(byId.get('alone')).toMatchObject({ owner: 'lara', agent: 'atlas', mode: 'autonomous', checkpoint: 'after' })
+    expect(byId.get('with-owner')).toMatchObject({ owner: 'lara', agent: 'atlas', mode: 'with_you' })
+    expect(byId.get('authored')).toMatchObject({ owner: 'lara', mode: 'with_you', turn: 'needs_you', group: 'own' })
+    expect(byId.get('authored')).not.toHaveProperty('delegate')
   })
 
   it('puts every open task in its turn and counts Needs you once', async () => {
@@ -565,14 +573,14 @@ describe('the task board', () => {
         mine('asked-and-handed', { goal: 'Done', waits: [waits[0], { id: 'kim', who: 'kim', kind: 'outside', why: 'reply' }] }),
       ],
       pending: () => [
-        { opId: 'op-h', kind: 'hand_over', spaceId: 'main', taskId: 'asked-and-handed', undoUntil: '2026-11-19T10:00:08Z', state: 'pending', createdAt: '', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } },
+        { opId: 'op-h', kind: 'mode', spaceId: 'main', taskId: 'asked-and-handed', undoUntil: '2026-11-19T10:00:08Z', state: 'pending', createdAt: '', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } },
       ],
     })
     const model = await board.refresh()
     // v0.23: a question blocks the agent and ranks above a review
     expect(model.tasks.find((t) => t.id === 'two')).toMatchObject({ turn: 'needs_you', group: 'asked', waitingOn: { kind: 'question', session_id: 's1' } })
     expect(model.inbox.map((i) => [i.kind, i.sessionId]).sort()).toEqual([['question', 's1'], ['review', 's2']])
-    // The pending hand-over takes the owner's question off; the customer's wait stays, and does not hold the start back.
+    // The pending switch to autonomous takes the owner's question off; the customer's wait stays, and does not hold the start back.
     expect(model.tasks.find((t) => t.id === 'asked-and-handed')).toMatchObject({ turn: 'agent_scheduled', waitingOn: { who: 'kim' } })
   })
 
@@ -696,26 +704,26 @@ describe('the task board', () => {
     expect(model.events[0]).toMatchObject({ taskId: 't1', to: 'needs_you' })
   })
 
-  it('shows a pending hand-over or review at once, with its undo deadline', async () => {
+  it('shows a pending mode switch or review at once, with its undo deadline', async () => {
     const { board } = setup({
       main: [mine('asked', { goal: 'Done', waiting_on: { who: 'lara', kind: 'question', why: 'Which list?' } }), mine('done-soon', { waiting_on: { who: 'lara', kind: 'review' } })],
       pending: () => [
-        { opId: 'op-1', kind: 'hand_over', spaceId: 'main', taskId: 'asked', undoUntil: '2026-11-19T10:00:08Z', state: 'pending', createdAt: '', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } },
+        { opId: 'op-1', kind: 'mode', spaceId: 'main', taskId: 'asked', undoUntil: '2026-11-19T10:00:08Z', state: 'pending', createdAt: '', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } },
         { opId: 'op-2', kind: 'review', spaceId: 'main', taskId: 'done-soon', undoUntil: '2026-11-19T10:00:08Z', state: 'pending', createdAt: '' },
       ],
     })
     const model = await board.refresh()
-    expect(model.tasks.find((t) => t.id === 'asked')).toMatchObject({ delegate: 'atlas', turn: 'agent_scheduled', pending: { opId: 'op-1', kind: 'hand_over', undoUntil: '2026-11-19T10:00:08Z' } })
+    expect(model.tasks.find((t) => t.id === 'asked')).toMatchObject({ agent: 'atlas', mode: 'autonomous', turn: 'agent_scheduled', pending: { opId: 'op-1', kind: 'mode', undoUntil: '2026-11-19T10:00:08Z' } })
     expect(model.tasks.find((t) => t.id === 'done-soon')).toMatchObject({ turn: 'done', pending: { opId: 'op-2' } })
     expect(model.inbox).toEqual([])
   })
 
-  it('shows a pending Delegate on a task without a goal as it will end: refused, so the task stays as it is', async () => {
+  it('shows a pending switch to autonomous on a task without a goal as it will end: refused, so the task stays as it is', async () => {
     const { board } = setup({
       main: [mine('bare')],
-      pending: () => [{ opId: 'op-b', kind: 'hand_over', spaceId: 'main', taskId: 'bare', undoUntil: '2026-11-19T10:00:08Z', state: 'pending', createdAt: '', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } }],
+      pending: () => [{ opId: 'op-b', kind: 'mode', spaceId: 'main', taskId: 'bare', undoUntil: '2026-11-19T10:00:08Z', state: 'pending', createdAt: '', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } }],
     })
-    expect((await board.refresh()).tasks.find((t) => t.id === 'bare')?.delegate).toBeUndefined()
+    expect((await board.refresh()).tasks.find((t) => t.id === 'bare')?.mode).toBe('with_you')
   })
 
   it('says whether a task has a schedule: whatever its state and whoever owns the task', async () => {
@@ -826,7 +834,7 @@ describe('the task board', () => {
     })
     const model = await board.refresh()
     const closed = new Map(model.closed.map((t) => [t.id, t]))
-    expect(closed.get('done')).toMatchObject({ status: 'resolved', outcome: 'Shipped', owner: 'lara', delegate: 'atlas', checkpoint: 'after', closedAt: '2026-11-19T09:00:00Z' })
+    expect(closed.get('done')).toMatchObject({ status: 'resolved', outcome: 'Shipped', owner: 'lara', agent: 'atlas', mode: 'autonomous', checkpoint: 'after', closedAt: '2026-11-19T09:00:00Z' })
     expect(closed.get('done')!.blocked).toBeUndefined()
     expect(closed.get('dropped')).toMatchObject({ status: 'invalidated' })
     expect(closed.get('replaced')).toMatchObject({ blocked: 'superseded' })
@@ -1340,9 +1348,9 @@ describe('live updates', () => {
     const answer = await board.closed('main', 'acme', 3)
     expect(answer).toEqual({ ok: true, page: {
       tasks: [
-        { id: 'done-new', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'done-new', displayTitle: 'Done new', status: 'resolved', closedAt: '2026-11-19T09:00:00Z', outcome: 'Shipped', owner: 'lara', parentId: 'root', originId: null, sessionIds: [], blocked: 'parent_closed' },
-        { id: 'dropped', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'dropped', status: 'invalidated', closedAt: '2026-11-18T09:00:00Z', parentId: null, originId: 'root', sessionIds: [] },
-        { id: 'replaced', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'replaced', status: 'superseded', closedAt: '2026-11-17T09:00:00Z', parentId: null, originId: null, sessionIds: [], blocked: 'superseded' },
+        { id: 'done-new', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'done-new', displayTitle: 'Done new', status: 'resolved', closedAt: '2026-11-19T09:00:00Z', outcome: 'Shipped', owner: 'lara', parentId: 'root', originId: null, mode: 'with_you', sessionIds: [], blocked: 'parent_closed' },
+        { id: 'dropped', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'dropped', status: 'invalidated', closedAt: '2026-11-18T09:00:00Z', parentId: null, originId: 'root', mode: 'with_you', sessionIds: [] },
+        { id: 'replaced', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'replaced', status: 'superseded', closedAt: '2026-11-17T09:00:00Z', parentId: null, originId: null, mode: 'with_you', sessionIds: [], blocked: 'superseded' },
       ],
       more: true,
     } })

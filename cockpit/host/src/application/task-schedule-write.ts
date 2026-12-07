@@ -1,5 +1,5 @@
 import type { EmlApi } from '@engramprotocol/mcp-server'
-import type { DelegationFields, ScheduleFields } from '../domain/delegation.js'
+import type { ModeFields, ScheduleFields } from '../domain/task-mode.js'
 import { sameSchedule, scheduleOf, storedSchedule } from '../domain/task-schedule.js'
 
 /**
@@ -7,7 +7,7 @@ import { sameSchedule, scheduleOf, storedSchedule } from '../domain/task-schedul
  *
  * The schedule is a task field of its own: this reads the task, applies an edit to its schedule,
  * and posts /task/<id>/track with the new schedule, or null when the edit left none. Nothing is written when the
- * edit changes nothing. A schedule write never touches the task's delegation: scheduling a task does not hand it to
+ * edit changes nothing. A schedule write never touches the task's agent or mode: scheduling a task does not set it autonomous for
  * an agent.
  *
  * The write is a read-modify-write of the whole schedule, and several parts of the host make it for the same task:
@@ -30,7 +30,7 @@ export interface ScheduledTask {
   /** Its journal, as the brain gives it with the task. */
   entries?: Array<{ kind?: string; text?: string | null }>
   ingested_by?: string | null
-  properties?: { delegation?: DelegationFields | null; schedule?: ScheduleFields | null; delegate?: string; checkpoint?: string; assignee_ids?: string[]; display_title?: string; waits?: unknown; waiting_on?: unknown } | null
+  properties?: ModeFields & { schedule?: ScheduleFields | null; assignee_ids?: string[]; display_title?: string; waits?: unknown; waiting_on?: unknown } | null
 }
 
 /** The edit: the task's schedule now (null: none) to the one it gets (null: none). The task is there to decide by. */
@@ -76,7 +76,7 @@ export class ScheduleChangedError extends ScheduleWriteError {
   constructor() { super('the task changed since it was read: nothing was written') }
 }
 
-/** The body of the track call that gives the task this schedule; null when its schedule needs no write. Never a delegation. */
+/** The body of the track call that gives the task this schedule; null when its schedule needs no write. Never a mode. */
 export function scheduleWrite(task: ScheduledTask, schedule: ScheduleFields | null): { schedule: ScheduleFields | null } | null {
   if (sameSchedule(scheduleOf(task), schedule)) return null
   return { schedule: storedSchedule(schedule) }

@@ -128,11 +128,11 @@ describe('a split in the New task window', () => {
     const onDone = open();
     expect(await screen.findByText('Media viewer', { selector: 'span' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'A new task instead' })).toBeTruthy();
-    // Onto a task there is no Agent alone: that task is handed over from the task itself.
-    expect(screen.queryByRole('radio', { name: 'Agent alone' })).toBeNull();
+    // Onto a task there is no Autonomous: that task's mode is switched from the task itself.
+    expect(screen.queryByRole('radio', { name: 'Autonomous' })).toBeNull();
     fireEvent.click(button('Add to the task'));
     await waitFor(() => expect(onDone).toHaveBeenCalled());
     expect(posts.at(-1)!.body).toMatchObject({ existingTaskId: 't-open' });
-    expect(posts.at(-1)!.body.handOver).toBeUndefined();
+    expect(posts.at(-1)!.body.agentMode).toBeUndefined();
   });
 });

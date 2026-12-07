@@ -7,7 +7,8 @@ import type { SplitBrief } from './application/split-brief.js'
 import type { SplitAnswer, SplitSession } from './application/split-session.js'
 import type { SortSession } from './application/sort-session.js'
 import { SORT_PICKS, type SortPick, type SortRow } from './domain/sort.js'
-import { HAND_OVER_MODES, readScheduleSpec, type HandOverMode, type HandOverRefusal, type HandOverRequest } from './domain/hand-over.js'
+import { NEEDS_GOAL, readScheduleSpec, TASK_MODES, type ModeRefusal, type ModeRequest } from './domain/mode-switch.js'
+import type { TaskMode } from './domain/task-mode.js'
 import { PROVIDER_IDS, type ProviderId } from './domain/agent-provider.js'
 import { SAFE_MODEL } from './chat-bridge.js'
 import { GRANT_TOOLS, JOB_LIMITS, type GrantTool } from './domain/job.js'
@@ -21,19 +22,22 @@ import { SPLIT_RELATIONS, SPLIT_WHENS, type SplitRelation, type SplitWhen } from
  * the same-origin guard holds the writes.
  *   GET  /api/v1/tasks/board                        the board (application/task-board.ts)
  *   POST /api/v1/tasks                              { opId, spaceId, text, projectId, mode (with_me · alone · only), name?, goal?,
- *                                                     handOver? { mode, delegate?, checkpoint?, schedule?, desk? }, priority?, dueDate?,
+ *                                                     agentMode? { mode (autonomous · with_you), agent?, checkpoint?, schedule?, provider? }, priority?, dueDate?,
  *                                                     partOf? { taskId, relation (sub · spun) }, derivedFrom?, dependsOn?, provider?,
  *                                                     model?, deskId?, sameSession? }: the New task window makes a task.
- *                                                     only: a planned task. alone: handed over now or at a time (refused
- *                                                     not_ready without a goal). with_me: worked on together, in a session of
- *                                                     the owner's own in deskId, started at once (sessionId). Answers 202 with
- *                                                     taskId; Undo within the window drops the task, its hand-over and session
+ *                                                     only: a planned task with its owner. alone: autonomous, its agent works on
+ *                                                     it on its own, now or at a time (agentMode; refused needs_goal without a
+ *                                                     goal). with_me: with you, in a session of the owner's own in deskId,
+ *                                                     started at once (sessionId). Answers 202 with
+ *                                                     taskId; Undo within the window drops the task, its mode switch and session
  *   GET  /api/v1/tasks/closed?spaceId&project&limit  a project's newest closed tasks, done and dropped: { tasks, more }
- *   POST /api/v1/tasks/<id>/hand-over               { opId, spaceId, mode, delegate, checkpoint, schedule?, desk?, fresh? }: fresh true:
- *                                                     Delegate now starts a new session instead of continuing the task's
- *                                                     own one; mode together on a task with its own session is Take over
- *                                                     (no desk needed); refused (not_ready) on a task without a name or goal,
- *                                                     (no_session) without a desk when the task has no session to take over
+ *   POST /api/v1/tasks/<id>/mode                    { opId, spaceId, mode (autonomous · with_you), agent?, checkpoint?, schedule?, desk?,
+ *                                                     fresh?, provider?, goal?, name? }: switch the task's mode. autonomous: the
+ *                                                     runner starts its agent (fresh: in a new session instead of the task's own
+ *                                                     one), with a schedule at its time; refused needs_goal without a goal,
+ *                                                     not_ready without a name, not_owner on another member's task. with_you: the
+ *                                                     task's own session is the owner's from the end of the agent's turn
+ *                                                     (sessionId), else with a desk a session starts there; without one nothing starts
  *   POST /api/v1/tasks/<id>/review                  { opId, spaceId }: Close as done (the ⋯ menu); on a task whose schedule is on it approves
  *                                                     that run and the task stays open
  *   POST /api/v1/tasks/<id>/snooze                  { opId, spaceId, key, until, waitId? }: waitId parks that wait only;
@@ -88,15 +92,15 @@ import { SPLIT_RELATIONS, SPLIT_WHENS, type SplitRelation, type SplitWhen } from
  *   POST /api/v1/tasks/<id>/reopen                  { opId, spaceId, reason?, message? }: the owner reopens a closed task (active;
  *                                                     starts nothing, or with a message: its newest session gets it)
  *   POST /api/v1/tasks/<id>/follow-up               { opId, spaceId, message }: a new task spun off from this one, the message its brief
- *   POST /api/v1/sessions/<id>/split                { opId, title, brief, relation, when, projectId, existingTaskId?, handOver?, goal?, priority?, dueDate? }: split a topic off a session (onto an open task, with existingTaskId).
+ *   POST /api/v1/sessions/<id>/split                { opId, title, brief, relation, when, projectId, existingTaskId?, agentMode?, goal?, priority?, dueDate? }: split a topic off a session (onto an open task, with existingTaskId).
  *                                                     goal, priority and dueDate go onto the new task (not onto an existing one)
- *                                                     A split always makes a task; handOver (mode now · schedule, as hand-over takes it) hands it to an agent alone, and no session starts here
+ *                                                     A split always makes a task; agentMode (autonomous, now or at a time, as the mode route takes it) lets its agent work on it on its own, and no session starts here
  *   POST /api/v1/sessions/<id>/split-brief          { upTo?, contextOnly? }: a draft (title, relation, projectId, brief) from the turns up to a message; contextOnly: only the dialog's context, no model call
  *   POST /api/v1/sessions/<id>/sort                 { opId, rows: [{ topic, pick, taskId?, brief? }] }: sort a drifted session
  *   POST /api/v1/tasks/<id>/start                   { spaceId, projectId?, prompt?, title?, deskId?, provider?, model? }: a session of the user's own on the task (chat when that is their view)
  *   POST /api/v1/commands/<opId>/undo               refused (unknown_wait) when the parked wait was answered or replaced meanwhile
- * A command answers 202 { opId, state, undoUntil, carriedQuestion?, brief?, effects?, sessionId? }; Work on it now
- * and Take over happen at once: the page opens a new session in its desk with the brief, or for a Take over the
+ * A command answers 202 { opId, state, undoUntil, carriedQuestion?, brief?, effects?, sessionId? }; a switch to with
+ * you happens at once: the page opens a new session in its desk with the brief, or the
  * task's own session (sessionId) where it is shown or in the desk named. A refusal answers
  * { error: { code, message, retry } }: the code is what the page branches on, retry whether trying
  * again can help.
@@ -114,7 +118,7 @@ export interface TasksApiDeps {
   startOnTask(input: { spaceId: string; taskId: string; projectId?: string; prompt?: string; promptBy?: MessageOrigin; title?: string; deskId?: string; provider?: ProviderId; model?: string }): Promise<
     { ok: true; sessionId: string } | { ok: false; refusal: 'unknown_space' | 'unknown_task' | 'task_closed' | 'no_project'; message?: string }
   >
-  /** The time a hand-over's schedule is checked against; the clock without it. */
+  /** The time a mode switch's schedule is checked against; the clock without it. */
   now?(): number
 }
 
@@ -130,13 +134,12 @@ const MESSAGES: Record<CommandRefusal, string> = {
   unknown_task: 'No such task in this space.',
   no_brain: 'The space has no brain to write to right now.',
   task_closed: 'The task is closed.',
-  delegate_not_in_space: 'That agent does not work in this space.',
-  checkpoint_required: 'Pick a checkpoint: before, after or none.',
-  not_ready: 'Give the task a name and a goal first: an agent working on it alone needs to know what done means.',
+  agent_not_in_space: 'That agent does not work in this space.',
+  needs_goal: NEEDS_GOAL,
+  not_ready: 'Give the task a name first: an autonomous task needs to say what it is.',
   schedule_required: 'Pick when the agent starts.',
   schedule_invalid: `That time cannot be added to its schedule: a task holds at most ${SCHEDULE_LIMITS.crons} repeating times.`,
   schedule_zone: 'The task\'s repeating times are read in another time zone: give the new one in theirs.',
-  no_session: 'The task has no open session to take over: pick a desk to start one.',
   bound_items: 'Decisions or notes are bound to this task: close it in the chat, which asks which of them stay.',
   open_steps: 'This task still has open steps: close or move them first.',
   task_open: 'The task is open already.',
@@ -158,8 +161,8 @@ const MESSAGES: Record<CommandRefusal, string> = {
 
 type SplitRefusalCode = Extract<SplitAnswer, { ok: false }>['refusal']
 
-/** A split's own refusals; one of its hand-over's (HandOverRefusal) is answered as the hand-over route answers it. */
-const SPLIT_MESSAGES: Record<Exclude<SplitRefusalCode, HandOverRefusal>, string> = {
+/** A split's own refusals; one of its mode switch's (ModeRefusal) is answered as the mode route answers it. */
+const SPLIT_MESSAGES: Record<Exclude<SplitRefusalCode, ModeRefusal>, string> = {
   invalid: 'The split needs an opId, a title, a brief, how it relates (spun · sub · unrelated) and when (now · park).',
   sub_needs_task: 'A sub-task needs a task to hang under, and this session has none.',
   no_project: 'The new task needs a project of the brain, and this session has none: pick a project for it.',
@@ -181,7 +184,7 @@ const SPLIT_STATUS: Partial<Record<SplitRefusalCode, number>> = {
 
 /** `retry`: whether trying again later can help; a refusal that knows it says so, else its code decides. */
 function refuseSplit(json: Json, res: http.ServerResponse, refusal: SplitRefusalCode, message?: string, retry?: boolean): void {
-  if (!(refusal in SPLIT_MESSAGES)) return refuse(json, res, refusal as HandOverRefusal, message)
+  if (!(refusal in SPLIT_MESSAGES)) return refuse(json, res, refusal as ModeRefusal, message)
   json(res, SPLIT_STATUS[refusal] ?? 400, { error: { code: refusal, message: message ?? SPLIT_MESSAGES[refusal as keyof typeof SPLIT_MESSAGES], retry: retry ?? (refusal === 'no_brain' || refusal === 'in_flight' || refusal === 'task_starting') } })
 }
 
@@ -216,20 +219,21 @@ function refuse(json: Json, res: http.ServerResponse, refusal: CommandRefusal, m
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
 
 /**
- * A hand-over as the page sends it (the hand-over route's body, the handOver of a create or a split), checked; `error`
- * says what is wrong. `delegateOptional`: a create fills in the space's agent.
+ * A mode switch as the page sends it (the mode route's body, the mode of a create or a split), checked; `error` says
+ * what is wrong. `agentOptional`: a create fills in the space's agent; the route the task's agent, else the space's.
  */
-function readHandOver(body: Record<string, unknown>, now: number, delegateOptional = false): HandOverRequest | { error: string } {
-  const mode = str(body.mode) as HandOverMode | undefined
-  const delegate = str(body.delegate)
-  if (!mode || !HAND_OVER_MODES.includes(mode) || (!delegate && !delegateOptional)) return { error: 'mode (now · schedule · together) and delegate are required' }
-  // One time (at) becomes the task's wake-up, a repeat rule (cron) one of its repeating times (domain/hand-over.ts).
+function readModeSwitch(body: Record<string, unknown>, now: number, agentOptional = false): ModeRequest | { error: string } {
+  const mode = str(body.mode) as TaskMode | undefined
+  const agent = str(body.agent)
+  if (!mode || !TASK_MODES.includes(mode) || (!agent && !agentOptional)) return { error: `mode (${TASK_MODES.join(' · ')}) is required` }
+  // One time (at) becomes the task's wake-up, a repeat rule (cron) one of its repeating times (domain/mode-switch.ts).
   const spec = readScheduleSpec(body.schedule, now, JOB_LIMITS)
   if (spec && 'error' in spec) return { error: `schedule: ${spec.error}` }
+  if (spec && mode !== 'autonomous') return { error: 'a schedule starts an autonomous task: mode autonomous' }
   if ((str(body.goal)?.length ?? 0) > TASK_GOAL_MAX) return { error: `goal has at most ${TASK_GOAL_MAX} characters` }
   if ((str(body.name)?.length ?? 0) > TASK_NAME_MAX) return { error: `name has at most ${TASK_NAME_MAX} characters` }
   return {
-    mode, delegate: delegate ?? '', checkpoint: str(body.checkpoint), schedule: spec, desk: str(body.desk),
+    mode, agent: agent ?? '', ...(str(body.checkpoint) ? { checkpoint: str(body.checkpoint) } : {}), ...(spec ? { schedule: spec } : {}), ...(str(body.desk) ? { desk: str(body.desk) } : {}),
     ...(body.fresh === true ? { fresh: true } : {}),
     ...(body.provider === null || typeof body.provider === 'string' ? { provider: body.provider === '' ? null : body.provider as string | null } : {}),
     ...(str(body.goal) ? { goal: str(body.goal) } : {}),
@@ -253,13 +257,13 @@ function readCreate(body: Record<string, unknown>, now: number): CreateRequest |
   const projectId = str(body.projectId)
   const mode = str(body.mode) as CreateMode | undefined
   if (!text || !projectId || !mode || !CREATE_MODES.includes(mode)) return { error: `text, projectId and mode (${CREATE_MODES.join(' · ')}) are required` }
-  let handOver: HandOverRequest | undefined
-  if (body.handOver !== undefined && body.handOver !== null) {
-    if (typeof body.handOver !== 'object') return { error: 'handOver is an object' }
-    const read = readHandOver(body.handOver as Record<string, unknown>, now, true)
-    if ('error' in read) return { error: `handOver: ${read.error}` }
-    // An empty delegate: the space's agent (application/task-commands.ts).
-    handOver = read
+  let switchTo: ModeRequest | undefined
+  if (body.agentMode !== undefined && body.agentMode !== null) {
+    if (typeof body.agentMode !== 'object') return { error: 'agentMode is an object: { mode (autonomous · with_you), agent?, checkpoint?, schedule?, provider? }' }
+    const read = readModeSwitch(body.agentMode as Record<string, unknown>, now, true)
+    if ('error' in read) return { error: `agentMode: ${read.error}` }
+    // An empty agent: the space's agent (application/task-commands.ts).
+    switchTo = read
   }
   const priority = str(body.priority) as TaskPriority | undefined
   if (priority && !TASK_PRIORITIES.includes(priority)) return { error: `priority is one of ${TASK_PRIORITIES.join(', ')}` }
@@ -281,7 +285,7 @@ function readCreate(body: Record<string, unknown>, now: number): CreateRequest |
     text, projectId, mode,
     ...(str(body.name) ? { name: str(body.name) } : {}),
     ...(str(body.goal) ? { goal: str(body.goal) } : {}),
-    ...(handOver ? { handOver } : {}),
+    ...(switchTo ? { switchTo } : {}),
     ...(priority ? { priority } : {}),
     ...(dueDate ? { dueDate } : {}),
     ...(partOf ? { partOf } : {}),
@@ -425,15 +429,15 @@ export async function handleTasksApi(
     if ((goal?.length ?? 0) > TASK_GOAL_MAX) { refuseSplit(json, res, 'invalid', `goal has at most ${TASK_GOAL_MAX} characters`); return true }
     if (priority && !TASK_PRIORITIES.includes(priority)) { refuseSplit(json, res, 'invalid', `priority is one of ${TASK_PRIORITIES.join(', ')}`); return true }
     if (dueDate && (!ISO_DATE.test(dueDate) || !Number.isFinite(Date.parse(dueDate)))) { refuseSplit(json, res, 'invalid', 'dueDate is an ISO date (YYYY-MM-DD)'); return true }
-    let handOver: HandOverRequest | undefined
-    if (body.handOver !== undefined && body.handOver !== null) {
-      const read = typeof body.handOver === 'object' ? readHandOver(body.handOver as Record<string, unknown>, deps.now?.() ?? Date.now()) : { error: 'handOver is an object' }
-      if ('error' in read) { refuseSplit(json, res, 'invalid', `handOver: ${read.error}`); return true }
-      handOver = read
+    let switchTo: ModeRequest | undefined
+    if (body.agentMode !== undefined && body.agentMode !== null) {
+      const read = typeof body.agentMode === 'object' ? readModeSwitch(body.agentMode as Record<string, unknown>, deps.now?.() ?? Date.now(), true) : { error: 'agentMode is an object' }
+      if ('error' in read) { refuseSplit(json, res, 'invalid', `agentMode: ${read.error}`); return true }
+      switchTo = read
     }
     let result: SplitAnswer
     try {
-      result = await deps.split.submit({ opId, sessionId: decodeURIComponent(split[1]), title, brief, relation, when, projectId, ...(str(body.existingTaskId) ? { existingTaskId: str(body.existingTaskId) } : {}), ...(handOver ? { handOver } : {}), ...(goal ? { goal } : {}), ...(priority ? { priority } : {}), ...(dueDate ? { dueDate } : {}) })
+      result = await deps.split.submit({ opId, sessionId: decodeURIComponent(split[1]), title, brief, relation, when, projectId, ...(str(body.existingTaskId) ? { existingTaskId: str(body.existingTaskId) } : {}), ...(switchTo ? { switchTo } : {}), ...(goal ? { goal } : {}), ...(priority ? { priority } : {}), ...(dueDate ? { dueDate } : {}) })
     } catch (err) {
       failedPartWay(json, res, 'split', err)
       return true
@@ -530,7 +534,7 @@ export async function handleTasksApi(
     return true
   }
 
-  const task = /^\/api\/v1\/tasks\/([^/]+)\/(hand-over|review|approve|snooze|close|end-schedule|pause-schedule|resume-schedule|run-now|remove-time|remove-wake|reschedule-wake|set-wake|done|got-it|tell|take|add-step|reopen|follow-up|park|remove-wait)$/.exec(pathname)
+  const task = /^\/api\/v1\/tasks\/([^/]+)\/(mode|review|approve|snooze|close|end-schedule|pause-schedule|resume-schedule|run-now|remove-time|remove-wake|reschedule-wake|set-wake|done|got-it|tell|take|add-step|reopen|follow-up|park|remove-wait)$/.exec(pathname)
   if (task && method === 'POST') {
     const body = await readJson(req)
     const base = { opId: str(body.opId) ?? randomUUID(), spaceId: str(body.spaceId) ?? '' }
@@ -538,10 +542,10 @@ export async function handleTasksApi(
     {
       const taskId = decodeURIComponent(task![1])
       const verb = task![2]
-      if (verb === 'hand-over') {
-        const handOver = readHandOver(body, deps.now?.() ?? Date.now())
-        if ('error' in handOver) { refuse(json, res, 'invalid', handOver.error); return true }
-        input = { ...base, kind: 'hand_over', taskId, handOver }
+      if (verb === 'mode') {
+        const switchTo = readModeSwitch(body, deps.now?.() ?? Date.now(), true)
+        if ('error' in switchTo) { refuse(json, res, 'invalid', switchTo.error); return true }
+        input = { ...base, kind: 'mode', taskId, switchTo }
       } else if (verb === 'review' || verb === 'approve' || verb === 'close' || verb === 'end-schedule') {
         // keep: the bound decisions and notes that stay valid, a list of ids. Anything else is not a choice the owner made.
         // asked: everything they were shown, so one bound meanwhile is told apart.

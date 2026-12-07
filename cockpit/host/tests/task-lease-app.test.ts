@@ -33,13 +33,13 @@ function lease(opts: { pending?: SpawnRequest[]; sessions?: LeaseEntry[]; comman
 describe('the fencing check of the host', () => {
   const runner = request('r1', { origin: 'runner' })
 
-  it('reads together, a pending or undone hand-over, and a session on the task started since', () => {
+  it('reads together, a pending or undone mode switch, and a session on the task started since', () => {
     expect(lease().taskLease.stale(runner)).toBeNull()
     expect(lease({ commands: null }).taskLease.stale(runner)).toBeNull()
     expect(lease({ commands: { together: (t) => t === 't1' } }).taskLease.stale(runner)).toMatch(/works on the task/)
-    expect(lease({ commands: { held: (t) => t === 't1' } }).taskLease.stale(runner)).toMatch(/hand-over/)
+    expect(lease({ commands: { held: (t) => t === 't1' } }).taskLease.stale(runner)).toMatch(/mode switch/)
     const undoneSince = (t: string, since: string) => t === 't1' && since === runner.createdAt
-    expect(lease({ commands: { undoneSince } }).taskLease.stale(runner)).toMatch(/hand-over/)
+    expect(lease({ commands: { undoneSince } }).taskLease.stale(runner)).toMatch(/mode switch/)
     expect(lease({ sessions: [entry('newer', { createdAt: '2026-11-25T10:00:01.000Z' })] }).taskLease.stale(runner)).toMatch(/newer/)
     expect(lease({ sessions: [entry('older')] }).taskLease.stale(runner)).toBeNull()
     expect(lease({ sessions: [entry('put-away', { createdAt: '2026-11-25T10:00:01.000Z', archivedAt: '2026-11-25T10:01:00.000Z' })] }).taskLease.stale(runner)).toBeNull()

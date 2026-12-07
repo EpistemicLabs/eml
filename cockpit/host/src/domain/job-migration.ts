@@ -1,4 +1,4 @@
-import type { DelegationFields, ScheduleFields } from './delegation.js'
+import type { ScheduleFields } from './task-mode.js'
 import { activeGrants, isOpenRun, JOB_LIMITS, type ChannelTrigger, type Job, type JobGrant, type JobNotify, type JobRun, type ReplyChannel, type ReplyMode, runsLeft } from './job.js'
 import { isScheduleTrigger, type JobV1, type ScheduleTrigger } from './job-v1.js'
 import { atParagraph, atReason, everyParagraph, isOpenTask, nameOfTask, narrowedProfile, withParagraph } from './schedule-tool.js'
@@ -19,7 +19,7 @@ import { addCron, cronZoneRefusal, sameSchedule, scheduleOf, scheduleText, SCHED
  *   - a repeating job → its cron into the task's crons, read in the zone of the task's first repeating job; its
  *     prompt appended to the task's text as "Every <cron>: <prompt>" unless the text holds that very paragraph
  *     already or is the prompt and nothing else (the schedule tool's check, domain/schedule-tool.ts withParagraph),
- *     or the prompt was built from the task itself, as a scheduled hand-over's is;
+ *     or the prompt was built from the task itself, as a scheduled switch's is;
  *   - a one-time job still ahead → the task's wake-up: at, why (its prompt) and by_session (the session it wakes).
  *     A task has one wake-up: of two, the earlier one is it, the later one's time and prompt go into the journal.
  *     A prompt longer than the reason holds is not cut: it is appended to the task's text as "At <time>: <prompt>",
@@ -110,7 +110,7 @@ export interface JobMigrationTask {
   content?: string
   /** The task's author: its owner when nobody is assigned (domain/task-owner.ts ownerOf). */
   ingested_by?: string | null
-  properties?: { delegation?: DelegationFields | null; schedule?: ScheduleFields | null; assignee_ids?: string[]; display_title?: string; goal?: string } | null
+  properties?: { delegation?: { agent?: string } | null; schedule?: ScheduleFields | null; assignee_ids?: string[]; display_title?: string; goal?: string } | null
 }
 
 /** A task to make for a job without one (application/routine-task.ts routineTask). */
@@ -243,7 +243,7 @@ export const NOT_REACHED = 'it had not started when schedules moved onto tasks: 
 /** The note of an open run of a job that was not moved onto its task (left out): it never started, and nothing fires it now. */
 export const NOT_MOVED = 'it had not started when schedules moved onto tasks, and its job was not moved onto the task: nothing fires it now'
 
-/** The prompt a scheduled hand-over gave its job: built from the task itself (application/task-runner.ts stepPrompt), so the task's text says it already. */
+/** The prompt a scheduled switch gave its job: built from the task itself (application/task-runner.ts stepPrompt), so the task's text says it already. */
 const builtFromTask = (prompt: string, taskId: string) => prompt.startsWith('A scheduled job started you for "') && prompt.includes(`(task ${taskId})`)
 
 const scheduleTriggerOf = (job: JobV1): ScheduleTrigger | undefined => job.triggers.find(isScheduleTrigger)

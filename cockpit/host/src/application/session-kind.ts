@@ -6,7 +6,7 @@ import type { SessionLedger } from '../session-ledger.js'
 /**
  * Whether a session works on its own or is the user's conversation
  * (domain/session-attention.ts worksAlone), by its task as the brain has it
- * now: a hand-over or a take-back since the session started counts at once.
+ * now: a switch of its mode since the session started counts at once.
  */
 export interface SessionKindDeps {
   ledger: Pick<SessionLedger, 'get'>
@@ -16,7 +16,7 @@ export interface SessionKindDeps {
 
 interface Task {
   id?: string
-  properties?: { delegate?: string }
+  properties?: { mode?: string }
 }
 
 export function createSessionKind(deps: SessionKindDeps): { worksAlone(sessionId: string): Promise<boolean> } {
@@ -27,7 +27,7 @@ export function createSessionKind(deps: SessionKindDeps): { worksAlone(sessionId
       const brain = entry.taskId ? deps.brain(deps.spaces.resolve(entry.spaceId)) : null
       // A task that cannot be read says nothing: the way the session was started decides.
       const task = brain ? await brain.get(`/engram/${encodeURIComponent(entry.taskId!)}`).catch(() => null) as Task | null : null
-      return worksAlone({ delegated: task?.id ? Boolean(task.properties?.delegate) : null, worker: entry.worker, spawned: wasSpawned(entry) })
+      return worksAlone({ autonomous: task?.id ? task.properties?.mode === 'autonomous' : null, worker: entry.worker, spawned: wasSpawned(entry) })
     },
   }
 }

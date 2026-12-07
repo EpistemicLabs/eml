@@ -14,7 +14,7 @@ const NOW = Date.parse('2026-11-19T03:35:00Z'); // Thu 19 Nov 2026, 10:35 in Ban
 const at = (day: number, hour: number, minute = 0) => new Date(Date.UTC(2026, 10, day, hour - 7, minute)).toISOString();
 const task = (patch: Partial<BoardTask> = {}): BoardTask => ({
   id: 'daily', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'daily-brief', status: 'active', parentId: null, updatedAt: null,
-  turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', coverage: { ok: true, how: 'at_time' }, urgency: 0, important: false, sessionIds: [], working: false,
+  turn: 'agent_scheduled', group: 'routine', agent: 'atlas', mode: 'autonomous', coverage: { ok: true, how: 'at_time' }, urgency: 0, important: false, sessionIds: [], working: false,
   nextRunAt: at(20, 8), hasSchedule: true, owner: 'member', schedule: { crons: ['0 8 * * 1-5', '0 18,22 * * 1-5'], time_zone: 'Asia/Bangkok' }, ...patch,
 });
 const record = (patch: Partial<TaskRecord> = {}): TaskRecord => ({ id: 'daily', triggers: [], reply: {}, pausedReason: null, ...patch });

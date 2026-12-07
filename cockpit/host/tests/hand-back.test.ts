@@ -75,8 +75,8 @@ describe('what the main task reads', () => {
   it('says it is not the user, can arrive twice, and asks for the goal check', () => {
     const text = batchMessage({ rows: [row()], openAsk: 'Send it?' })
     for (const part of [/not from your user/, /can arrive twice/, /hand-back h1/, /check its goal/, /not answered: "Send it\?"/]) expect(text).toMatch(part)
-    expect(text).not.toContain('you do not become it')
-    expect(batchMessage({ rows: [row()], goalOnly: true })).toContain('you do not become it')
+    expect(text).not.toContain('you do not take it over')
+    expect(batchMessage({ rows: [row()], goalOnly: true })).toContain('you do not take it over')
   })
   it('its journal entry is the step\'s outcome in one line', () => {
     expect(journalEntry(row({ result: 'All\nrepaired.' }))).toBe('From step Repair links (s): closed: All repaired. [hand-back h1]')

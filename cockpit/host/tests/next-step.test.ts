@@ -69,10 +69,10 @@ describe('next triggers', () => {
   })
 
   it('counts only steps the runner can move', () => {
-    const step = (patch: Record<string, unknown>) => ({ status: 'planned', checkpoint: 'after', delegated: true, depsCanResolve: true, ...patch })
+    const step = (patch: Record<string, unknown>) => ({ status: 'planned', checkpoint: 'after', autonomous: true, depsCanResolve: true, ...patch })
     expect(mod.nextTriggers(facts({ steps: [step({ status: 'active', checkpoint: undefined })] }))).toEqual(['step'])
     expect(mod.nextTriggers(facts({ steps: [step({})] }))).toEqual(['step'])
-    expect(mod.nextTriggers(facts({ steps: [step({ checkpoint: undefined }), step({ delegated: false }), step({ depsCanResolve: false })] }))).toEqual([])
+    expect(mod.nextTriggers(facts({ steps: [step({ checkpoint: undefined }), step({ autonomous: false }), step({ depsCanResolve: false })] }))).toEqual([])
     // A planned step under a task that is not active waits with its plan.
     expect(mod.nextTriggers(facts({ task: { status: 'planned', properties: {} }, steps: [step({})] }))).toEqual([])
   })
@@ -124,7 +124,7 @@ describe('next-step check', () => {
   }
 
   it('prompts once, then puts the task on the user when the next stop still has no next step', async () => {
-    const { ledger, brain, check, delivered, waited } = setup({ t1: { id: 't1', status: 'active', properties: { delegate: 'atlas' } } })
+    const { ledger, brain, check, delivered, waited } = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' } } })
     ledger.recordSpawn('w1-1', null, 'bp-eml', 'claude', true, 't1')
     await check.turnEnded('w1-1')
     expect(delivered).toEqual([`w1-1: ${NEXT}`])
@@ -138,7 +138,7 @@ describe('next-step check', () => {
 
   it('a task whose schedule has a run coming up has its next step: a repeating time or a wake-up ahead, or one that is due and not fired yet; not a paused one, not one past its end', async () => {
     const check = async (id: string, schedule: Record<string, unknown>, scheduleFacts?: { cursor?: string | null; firedWake?: string | null }) => {
-      const w = setup({ t1: { id: 't1', status: 'active', properties: { delegate: 'atlas', delegation: { agent: 'atlas' }, schedule } } }, scheduleFacts ? { scheduleFacts } : {})
+      const w = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous', schedule } } }, scheduleFacts ? { scheduleFacts } : {})
       w.ledger.recordSpawn(id, null, 'bp-eml', 'claude', true, 't1')
       await w.check.turnEnded(id)
       return w.delivered.length
@@ -157,7 +157,7 @@ describe('next-step check', () => {
 
   it('a repeating time held for the user\'s OK is no next step; the wake-up still is', async () => {
     const check = async (id: string, schedule: Record<string, unknown>) => {
-      const w = setup({ t1: { id: 't1', status: 'active', properties: { delegate: 'atlas', delegation: { agent: 'atlas' }, schedule } } }, { scheduleFacts: { cursor: '2026-11-19T10:00:00.000Z', needsOk: true } })
+      const w = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous', schedule } } }, { scheduleFacts: { cursor: '2026-11-19T10:00:00.000Z', needsOk: true } })
       w.ledger.recordSpawn(id, null, 'bp-eml', 'claude', true, 't1')
       await w.check.turnEnded(id)
       return w.delivered.length
@@ -167,7 +167,7 @@ describe('next-step check', () => {
   })
 
   it('flags at once when the prompt does not arrive', async () => {
-    const { ledger, brain, check } = setup({ t1: { id: 't1', status: 'active', properties: { delegate: 'atlas' } } }, { delivers: false })
+    const { ledger, brain, check } = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' } } }, { delivers: false })
     ledger.recordSpawn('w1-2', null, 'bp-eml', 'claude', true, 't1')
     await check.turnEnded('w1-2')
     expect(brain.posts[0].body.waits).toEqual([expect.objectContaining({ why: mod.NO_NEXT_STEP })])
@@ -175,14 +175,14 @@ describe('next-step check', () => {
 
   it('adds its stopped wait next to another session\'s wait on the task', async () => {
     const other = { id: 'u1', who: 'kim', kind: 'outside', why: 'reply to the offer', since: '2026-11-19T09:00:00.000Z', session_id: 'u1' }
-    const { ledger, brain, check } = setup({ t1: { id: 't1', status: 'active', properties: { delegate: 'atlas', waits: [other] } } }, { delivers: false })
+    const { ledger, brain, check } = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous', waits: [other] } } }, { delivers: false })
     ledger.recordSpawn('w1-x', null, 'bp-eml', 'claude', true, 't1')
     await check.turnEnded('w1-x')
     expect(brain.posts[0].body.waits).toEqual([other, expect.objectContaining({ id: 'w1-x', kind: 'stopped' })])
   })
 
   it('leaves a worker alone whose task has a next step after the prompt', async () => {
-    const tasks = { t1: { id: 't1', status: 'active', properties: { delegate: 'atlas' } as Record<string, unknown> } }
+    const tasks = { t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' } as Record<string, unknown> } }
     const { ledger, brain, check, delivered } = setup(tasks)
     ledger.recordSpawn('w1-3', null, 'bp-eml', 'claude', true, 't1')
     await check.turnEnded('w1-3')
@@ -193,7 +193,7 @@ describe('next-step check', () => {
   })
 
   it('checks this cockpit\'s own workers in a shared space too', async () => {
-    const { ledger, brain, check, delivered } = setup({ t1: { id: 't1', status: 'active', properties: { delegate: 'atlas' } } }, { space: { shared: true } })
+    const { ledger, brain, check, delivered } = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' } } }, { space: { shared: true } })
     ledger.recordSpawn('w1-4', null, 'bp-eml', 'claude', true, 't1')
     await check.turnEnded('w1-4')
     expect(delivered).toEqual([`w1-4: ${NEXT}`])
@@ -209,7 +209,7 @@ describe('next-step check', () => {
   })
 
   it('counts the user\'s own session on the task as a next step', async () => {
-    const { ledger, check, delivered } = setup({ t1: { id: 't1', status: 'active', properties: { delegate: 'atlas' } } })
+    const { ledger, check, delivered } = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' } } })
     ledger.recordSpawn('own-6', null, 'bp-eml', 'claude', false, 't1')
     ledger.recordSpawn('w1-6', null, 'bp-eml', 'claude', true, 't1')
     await check.turnEnded('w1-6')
@@ -217,7 +217,7 @@ describe('next-step check', () => {
   })
 
   it('puts the check off while the user has the worker open, and runs it on the tick once they left', async () => {
-    const { ledger, check, delivered, state } = setup({ t1: { id: 't1', status: 'active', properties: { delegate: 'atlas' } } }, { watched: true })
+    const { ledger, check, delivered, state } = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' } } }, { watched: true })
     ledger.recordSpawn('w1-7', null, 'bp-eml', 'claude', true, 't1')
     await check.turnEnded('w1-7')
     await check.tick()
@@ -228,7 +228,7 @@ describe('next-step check', () => {
   })
 
   it('archives a job worker that rescheduled quietly, and keeps one that asks the user', async () => {
-    const tasks = { t1: { id: 't1', status: 'active', properties: { delegate: 'atlas', delegation: { agent: 'atlas' }, schedule: { at: '2026-11-20T10:00:00.000Z' } } as Record<string, unknown> } }
+    const tasks = { t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous', schedule: { at: '2026-11-20T10:00:00.000Z' } } as Record<string, unknown> } }
     const { ledger, check, delivered, quiet } = setup(tasks)
     ledger.recordSpawn('j1-8', null, 'bp-eml', 'claude', true, 't1')
     ledger.setJobId('j1-8', 'job-1')
@@ -251,7 +251,7 @@ describe('next-step check', () => {
     const quietOf = async (props: (id: string) => Record<string, unknown>, scheduleFacts?: { needsOk?: boolean; waitingRunDueAt?: string }) => {
       // A session of its own per case: what an earlier one put away is skipped.
       const id = `j3-${++run}`
-      const w = setup({ t1: { id: 't1', status: 'active', properties: { delegate: 'atlas', ...props(id) } } }, scheduleFacts ? { scheduleFacts } : {})
+      const w = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous', ...props(id) } } }, scheduleFacts ? { scheduleFacts } : {})
       w.ledger.recordSpawn(id, null, 'bp-eml', 'claude', true, 't1')
       w.ledger.setJobId(id, 'job-1')
       w.ledger.setAttention(id, { kind: 'done', reason: 'Mail sent' })
@@ -283,8 +283,8 @@ describe('next-step check', () => {
 
   it('counts a runnable step and not one whose dependency was dropped', async () => {
     const tasks: Record<string, Record<string, unknown>> = {
-      p: { id: 'p', status: 'active', properties: { delegate: 'atlas' }, relations: [{ source_id: 's1', target_id: 'p', relation: 'part_of' }] },
-      s1: { id: 's1', status: 'planned', properties: { checkpoint: 'after', delegate: 'atlas', depends_on: ['d'] } },
+      p: { id: 'p', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' }, relations: [{ source_id: 's1', target_id: 'p', relation: 'part_of' }] },
+      s1: { id: 's1', status: 'planned', properties: { checkpoint: 'after', agent: 'atlas', mode: 'autonomous', depends_on: ['d'] } },
       d: { id: 'd', status: 'invalidated', properties: {} },
     }
     const dropped = setup(tasks)
@@ -292,24 +292,24 @@ describe('next-step check', () => {
     await dropped.check.turnEnded('w1-9')
     expect(dropped.delivered).toHaveLength(1)
 
-    tasks.d = { id: 'd', status: 'active', properties: { delegate: 'atlas' } }
+    tasks.d = { id: 'd', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' } }
     const open = setup(tasks)
     open.ledger.recordSpawn('w2-9', null, 'bp-eml', 'claude', true, 'p')
     await open.check.turnEnded('w2-9')
     expect(open.delivered).toEqual([])
 
-    // A step without a delegate is nobody's to start: no trigger.
+    // A step with its owner is nobody's to start: no trigger.
     tasks.s1 = { id: 's1', status: 'planned', properties: { checkpoint: 'after', depends_on: ['d'] } }
-    const undelegated = setup(tasks)
-    undelegated.ledger.recordSpawn('w3-9', null, 'bp-eml', 'claude', true, 'p')
-    await undelegated.check.turnEnded('w3-9')
-    expect(undelegated.delivered).toHaveLength(1)
+    const withOwner = setup(tasks)
+    withOwner.ledger.recordSpawn('w3-9', null, 'bp-eml', 'claude', true, 'p')
+    await withOwner.check.turnEnded('w3-9')
+    expect(withOwner.delivered).toHaveLength(1)
   })
 
   const later = (state: { now: Date }, ms: number) => { state.now = new Date(state.now.getTime() + ms) }
 
   it('checks a worker left open in a pane once its answer stays unseen, not while the user has seen it', async () => {
-    const seenOne = setup({ t1: { id: 't1', status: 'active', properties: { delegate: 'atlas' } } }, { watched: true })
+    const seenOne = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' } } }, { watched: true })
     seenOne.ledger.recordSpawn('w1-13', null, 'bp-eml', 'claude', true, 't1')
     await seenOne.check.turnEnded('w1-13')
     seenOne.state.seenAt = seenOne.state.now.toISOString()
@@ -317,7 +317,7 @@ describe('next-step check', () => {
     await seenOne.check.tick()
     expect(seenOne.delivered).toEqual([])
 
-    const unseen = setup({ t1: { id: 't1', status: 'active', properties: { delegate: 'atlas' } } }, { watched: true })
+    const unseen = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' } } }, { watched: true })
     unseen.ledger.recordSpawn('w2-13', null, 'bp-eml', 'claude', true, 't1')
     await unseen.check.turnEnded('w2-13')
     await unseen.check.tick()
@@ -328,7 +328,7 @@ describe('next-step check', () => {
   })
 
   it('checks a session by its task: one handed to an agent gets the full check, also when the user started the session', async () => {
-    const { ledger, brain, check, delivered } = setup({ t1: { id: 't1', status: 'active', properties: { delegate: 'atlas' } } })
+    const { ledger, brain, check, delivered } = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' } } })
     ledger.recordSpawn('own-15', null, 'bp-eml', 'claude', false, 't1')
     ledger.setRuntime('own-15', 'sdk')
     await check.turnEnded('own-15')
@@ -338,7 +338,7 @@ describe('next-step check', () => {
   })
 
   it('sends no reminder when the turn\'s call left a next step: a wait on another member, or a check', async () => {
-    const tasks = { t1: { id: 't1', status: 'active', properties: { delegate: 'atlas', waits: [{ id: 'w1-16', who: 'dominik', kind: 'review', why: 'check the numbers', since: '2026-11-19T09:30:00.000Z', session_id: 'w1-16' }] } } }
+    const tasks = { t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous', waits: [{ id: 'w1-16', who: 'dominik', kind: 'review', why: 'check the numbers', since: '2026-11-19T09:30:00.000Z', session_id: 'w1-16' }] } } }
     const waited = setup(tasks)
     waited.ledger.recordSpawn('w1-16', null, 'bp-eml', 'claude', true, 't1')
     await waited.check.turnEnded('w1-16', { endedAt: waited.state.now.toISOString(), call: { result: 'Numbers are with Dominik', next: { who: 'dominik', what: 'check the numbers' } } })
@@ -346,7 +346,7 @@ describe('next-step check', () => {
     expect(waited.brain.posts).toEqual([])
 
     // next names the agent itself with a time: the check is the task's wake-up by the time the turn ends.
-    const scheduled = setup({ t1: { id: 't1', status: 'active', properties: { delegate: 'atlas', delegation: { agent: 'atlas' }, schedule: { at: '2026-11-27T10:00:00.000Z' } } } })
+    const scheduled = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous', schedule: { at: '2026-11-27T10:00:00.000Z' } } } })
     scheduled.ledger.recordSpawn('w2-16', null, 'bp-eml', 'claude', true, 't1')
     await scheduled.check.turnEnded('w2-16', { endedAt: scheduled.state.now.toISOString(), call: { result: 'No answer yet', next: { who: 'atlas', what: 'look again', when: '2026-11-27T10:00' } } })
     expect(scheduled.delivered).toEqual([])
@@ -354,7 +354,7 @@ describe('next-step check', () => {
   })
 
   it('sends no second reminder to a turn the chat already sent back: the task waits on the user at once', async () => {
-    const { ledger, brain, check, delivered, waited, state } = setup({ t1: { id: 't1', status: 'active', properties: { delegate: 'atlas' } } })
+    const { ledger, brain, check, delivered, waited, state } = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' } } })
     ledger.recordSpawn('w1-17', null, 'bp-eml', 'claude', true, 't1')
     await check.turnEnded('w1-17', { endedAt: state.now.toISOString(), call: { result: 'Half done' }, reminded: true })
     expect(delivered).toEqual([])
@@ -363,7 +363,7 @@ describe('next-step check', () => {
   })
 
   it('puts the task on the user as stopped when a worker stayed silent after its reminder: the chat\'s review flag is no next step', async () => {
-    const { ledger, brain, check, delivered, state } = setup({ t1: { id: 't1', status: 'active', properties: { delegate: 'atlas' } } })
+    const { ledger, brain, check, delivered, state } = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' } } })
     ledger.recordSpawn('w1-19', null, 'bp-eml', 'claude', true, 't1')
     // What the chat leaves on a worker that said nothing (attentionAfterTurn); the router put no wait on the task for it.
     ledger.setAttention('w1-19', { kind: 'review', reason: null })
@@ -374,7 +374,7 @@ describe('next-step check', () => {
   })
 
   it('sends nothing when the task was closed after the turn ended, while the check was put off', async () => {
-    const tasks = { t1: { id: 't1', status: 'active', properties: { delegate: 'atlas' } } }
+    const tasks = { t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' } } }
     const { ledger, brain, check, delivered, state } = setup(tasks, { watched: true })
     ledger.recordSpawn('w1-19', null, 'bp-eml', 'claude', true, 't1')
     await check.turnEnded('w1-19')
@@ -386,7 +386,7 @@ describe('next-step check', () => {
   })
 
   it('tells a chat session to call; an archived session gets nothing', async () => {
-    const { ledger, check, delivered } = setup({ t1: { id: 't1', status: 'active', properties: { delegate: 'atlas' } } })
+    const { ledger, check, delivered } = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' } } })
     ledger.recordSpawn('w1-20', null, 'bp-eml', 'claude', true, 't1')
     ledger.recordSpawn('w2-20', null, 'bp-eml', 'claude', true, 't1')
     ledger.setRuntime('w1-20', 'sdk')
@@ -396,7 +396,7 @@ describe('next-step check', () => {
   })
 
   it('tells a chat session without the end_turn tool just what is missing: no Handoff block any more', async () => {
-    const { ledger, check, delivered } = setup({ t1: { id: 't1', status: 'active', properties: { delegate: 'atlas' } } }, { tool: false })
+    const { ledger, check, delivered } = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' } } }, { tool: false })
     ledger.recordSpawn('w1-21', null, 'bp-eml', 'codex', true, 't1')
     ledger.setRuntime('w1-21', 'sdk')
     await check.turnEnded('w1-21')
@@ -417,18 +417,18 @@ describe('next-step check', () => {
     expect(ledger.get('own-10')!.attention).toBeNull()
   })
 
-  it('leaves a runner\'s worker alone once its task was taken back: it is the user\'s conversation', async () => {
-    const tasks = { t1: { id: 't1', status: 'active', properties: { delegate: 'atlas' } as Record<string, unknown> } }
+  it('leaves a runner\'s worker alone once its task is with its owner: it is the user\'s conversation', async () => {
+    const tasks = { t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' } as Record<string, unknown> } }
     const { ledger, brain, check, delivered } = setup(tasks)
     ledger.recordSpawn('w1-30', null, 'bp-eml', 'claude', true, 't1')
-    // Work on it now took the delegation off while the session was open.
-    delete tasks.t1.properties.delegate
+    // The owner switched it to with you while the session was open.
+    tasks.t1.properties.mode = 'with_you'
     await check.turnEnded('w1-30')
     await check.turnEnded('w1-30')
     expect(delivered).toEqual([])
     expect(brain.posts).toEqual([])
-    // Handed over again: the same session is checked again.
-    tasks.t1.properties.delegate = 'atlas'
+    // Autonomous again: the same session is checked again.
+    tasks.t1.properties.mode = 'autonomous'
     await check.turnEnded('w1-30')
     expect(delivered).toEqual([`w1-30: ${NEXT}`])
   })

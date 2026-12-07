@@ -1,10 +1,11 @@
 import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { BrainSpace } from '../brain-space.js'
 import type { OwnSessionView } from './continue-session.js'
-import { planHandOver } from '../domain/hand-over.js'
+import { modeFieldsOf, planModeSwitch } from '../domain/mode-switch.js'
+import { ownerOf } from '../domain/task-owner.js'
 import { holdsSlot, isStandaloneRunnerTask, newestStart, runnerBlock, type GateTask, type RunnerBlock } from '../domain/runner-gate.js'
 import { isStale, liveFactsOf, openRunsByTask, runsOf, sessionOfRun, type RunFacts } from '../domain/runs.js'
-import { lastStartsOf, requestOpen, type DelegationFields, type ScheduleFields } from '../domain/delegation.js'
+import { lastStartsOf, requestOpen, type ModeFields, type ScheduleFields, type TaskMode } from '../domain/task-mode.js'
 import { runComingAt, scheduleOf, type ScheduleFacts } from '../domain/task-schedule.js'
 import { JOB_LIMITS } from '../domain/job.js'
 import { reviewsOn, urgentWaitOf, waitFor, waitsOf, withoutReviewsOn, withoutWaits } from '../domain/task-waits.js'
@@ -64,8 +65,12 @@ export interface BoardTask {
   /** How many steps below it its agent reads with its next message. */
   reads?: number
   status: string
+  /** The person who owns it: the first of assignee_ids, else its author (domain/task-owner.ts ownerOf). */
   owner?: string
-  delegate?: string
+  /** Its agent (brain schema 27), in either mode. */
+  agent?: string
+  /** autonomous: its agent works on it on its own · with_you: with its owner. */
+  mode: TaskMode
   checkpoint?: string
   priority?: string
   due?: string
@@ -81,12 +86,12 @@ export interface BoardTask {
   turn: Turn | null
   /** Where Now shows it instead of Needs you: nobody started it, or nobody is on it (domain/task-turn.ts placeOf). */
   place?: Place
-  /** Its delegation has an open request: the runner is to start its delegate. */
+  /** It is autonomous with an open start request: the runner is to start its agent. */
   requested?: true
   group?: TurnGroup
   reason?: NobodyReason
   /**
-   * A planned delegated task the runner does not start: why (domain/runner-gate.ts, the runner's own checks). A wait
+   * A planned autonomous task the runner does not start: why (domain/runner-gate.ts, the runner's own checks). A wait
    * on a step names where that step stands, so the card can say "waits for your review of …".
    */
   runner?: BoardRunnerBlock
@@ -109,10 +114,8 @@ export interface BoardTask {
    * then the channel does not wake it. The card and the Plan row say so; the OK is given in the panel's Schedule section.
    */
   needsOk?: true
-  /** Work on it now ended and released this agent: the board offers "Hand to <agent>". Only while nobody is delegated. */
-  handTo?: string
   /**
-   * The task's own open session (domain/own-session.ts): Take over opens it, and Delegate continues it when `continues`
+   * The task's own open session (domain/own-session.ts): with you opens it, and autonomous continues it when `continues`
    * (else, or with Start fresh, a new session starts).
    */
   ownSession?: OwnSessionView
@@ -137,7 +140,8 @@ export interface StepState {
   group?: TurnGroup
   reason?: NobodyReason
   owner?: string
-  delegate?: string
+  agent?: string
+  mode?: TaskMode
   waitingOn?: WaitingOn
 }
 
@@ -158,7 +162,8 @@ export interface ClosedTask {
   closedAt: string | null
   outcome?: string
   owner?: string
-  delegate?: string
+  agent?: string
+  mode: TaskMode
   checkpoint?: string
   stage?: string
   parentId: string | null
@@ -229,9 +234,7 @@ export interface TaskBoardDeps {
   sessionsOn(taskId: string): Array<{ sessionId: string; working: boolean; commands?: RunningCommand[] }>
   snoozes(): Snooze[]
   pendingCommands(): TaskCommand[]
-  /** The agent released when Work on it now on the task ended (application/task-commands.ts releasedAgent). */
-  releasedAgent?(taskId: string): string | null
-  /** The task's own open session, and whether a delegation would continue it (domain/own-session.ts). */
+  /** The task's own open session, and whether a switch to autonomous would continue it (domain/own-session.ts). */
   ownSessionOf?(taskId: string): OwnSessionView | null
   /** The items the task's latest board reopen listed for the chat (application/task-commands.ts reopenedWith). */
   reopenedWith?(taskId: string): ReopenItem[]
@@ -241,7 +244,7 @@ export interface TaskBoardDeps {
   askedAt(sessionId: string): string | null
   /** The runner's busy check: a session works on the task already, here or in another member's run (index.ts shares it with the runner). */
   runnerBusy?(taskId: string, runs?: readonly RunFacts[]): boolean
-  /** The runner's held check: an undoable hand-over, the owner works on it with the agent, or a worker is about to start on it. */
+  /** The runner's held check: an undoable mode switch, the owner works on it with the agent, or a worker is about to start on it. */
   runnerHeld?(taskId: string, requestedAt?: string | null): boolean
   /** When the runner last started the task (application/task-runner.ts startedAt), before its run is in the brain. */
   runnerStartedAt?(taskId: string): number | null
@@ -328,9 +331,11 @@ interface Row {
   properties?: {
     display_title?: string
     assignee_ids?: string[]
-    delegate?: string
+    agent?: string
+    mode?: string
     checkpoint?: string
-    delegation?: DelegationFields; schedule?: ScheduleFields | null
+    requested_at?: string
+    schedule?: ScheduleFields | null
     goal?: string
     priority?: string
     due_date?: string
@@ -576,21 +581,23 @@ export function createTaskBoard(deps: TaskBoardDeps) {
       const { waiting_on: _wait, outcome: _outcome, ...props } = row.properties ?? {}
       return { ...row, status: 'active', properties: props }
     }
-    if (command.kind === 'hand_over' && command.handOver) {
+    if (command.kind === 'mode' && command.switchTo) {
       const props = row.properties ?? {}
       // Planned as the command will be applied (application/task-commands.ts): with the task's name and goal.
-      const planned = planHandOver({
+      const planned = planModeSwitch({
         id: row.id, status: row.status, title: row.title, ...(props.display_title ? { displayTitle: props.display_title } : {}), ...(props.goal ? { goal: props.goal } : {}),
-        owner: props.assignee_ids?.[0], delegate: props.delegate, checkpoint: props.checkpoint, waits: waitsOf(props), ...(props.delegation ? { delegation: props.delegation } : {}),
+        owner: ownerOf(row) ?? undefined, ...modeFieldsOf(props), waits: waitsOf(props),
         ...(props.schedule ? { schedule: props.schedule } : {}),
-      }, command.handOver, { agents, now: command.createdAt || new Date(deps.now()).toISOString() })
+      }, command.switchTo, { agents, now: command.createdAt || new Date(deps.now()).toISOString() })
       if (!planned.ok) return row
-      const { status, waits, delegation, schedule, goal, display_title } = planned.plan.patch
+      const { status, waits, agent, mode, checkpoint, schedule, goal, display_title, start } = planned.plan.patch
       const next = { ...props, ...(goal ? { goal } : {}), ...(display_title ? { display_title } : {}) } as NonNullable<Row['properties']>
       if (schedule !== undefined) next.schedule = schedule
-      // The flat fields follow the delegation, as core keeps them (packages/core task-state.ts).
-      if (delegation === null) { delete next.delegation; delete next.delegate; delete next.checkpoint }
-      if (delegation) { next.delegation = delegation; next.delegate = delegation.agent; if (delegation.checkpoint) next.checkpoint = delegation.checkpoint; else delete next.checkpoint }
+      // As core settles them (packages/core task-state.ts): autonomous gets its request, with_you loses it.
+      if (agent) next.agent = agent
+      if (checkpoint) next.checkpoint = checkpoint
+      if (mode === 'autonomous' || start) { next.mode = 'autonomous'; if (!schedule) next.requested_at = command.createdAt || new Date(deps.now()).toISOString() }
+      if (mode === 'with_you') { next.mode = mode; delete next.requested_at }
       if (waits !== undefined) {
         next.waits = waits ?? undefined
         next.waiting_on = urgentWaitOf({ waits: waits ?? [] })
@@ -609,8 +616,9 @@ export function createTaskBoard(deps: TaskBoardDeps) {
       ...(props.display_title ? { displayTitle: props.display_title } : {}),
       status: row.status, closedAt: row.updated_at ?? null,
       ...(props.outcome ? { outcome: props.outcome } : {}),
-      ...(props.assignee_ids?.[0] ? { owner: props.assignee_ids[0] } : {}),
-      ...(props.delegate ? { delegate: props.delegate } : {}),
+      ...(ownerOf(row) ? { owner: ownerOf(row)! } : {}),
+      ...(props.agent ? { agent: props.agent } : {}),
+      mode: props.mode === 'autonomous' ? 'autonomous' : 'with_you',
       ...(props.checkpoint ? { checkpoint: props.checkpoint } : {}),
       ...(props.stage ? { stage: props.stage } : {}),
       parentId: row.parent_id ?? null, originId: row.origin_task_id ?? null,
@@ -659,8 +667,8 @@ export function createTaskBoard(deps: TaskBoardDeps) {
       if (superseded.length > 0) deps.replaced?.(superseded.map((r) => r.id))
       // Synced runs that are not ended: sessions on other members' cockpits too (domain/runs.ts).
       const runs = openRunsByTask(runsOf(await objects(brain, 'run')))
-      // When each task's newest run started: a delegation request is open while none started after it (domain/delegation.ts).
-      // The newest runs of each task: the first is what a delegation request is checked against, the ended ones are its earlier sessions.
+      // When each task's newest run started: a start request is open while none started after it (domain/task-mode.ts).
+      // The newest runs of each task: the first is what a start request is checked against, the ended ones are its earlier sessions.
       const latestRuns = ((await orWhenRefused(brain.get('/object/run', { latest: String(EARLIER_RUNS + 1) }), { objects: [] })) as { objects?: Array<Record<string, unknown>> }).objects ?? []
       const lastStarts = lastStartsOf(latestRuns)
       const earlier = earlierRunsByTask(latestRuns, deps.viewer)
@@ -674,7 +682,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
         if (!fetched.has(id)) fetched.set(id, orWhenRefused(brain.get(`/engram/${encodeURIComponent(id)}`) as Promise<GateTask & { type?: string }>, null).then((t) => t ?? null))
         return fetched.get(id)!
       }
-      // The runner's cap groups: a parent's steps, and the space's standalone delegated tasks, that hold a slot, counted as
+      // The runner's cap groups: a parent's steps, and the space's standalone autonomous tasks, that hold a slot, counted as
       // the runner counts them (domain/runner-gate.ts holdsSlot).
       // Counted once per space: per parent, and under null for the standalone group.
       const slots = new Map<string | null, number>()
@@ -696,7 +704,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
           deps: await Promise.all((row.properties?.depends_on ?? []).map(async (id) => ({ id, task: await gateTask(id) }))),
           running: runningIn(parentId),
           shared: space.shared, me: deps.viewer,
-          busy: deps.runnerBusy?.(row.id, runs.get(row.id) ?? []) ?? false, lastRunStartedAt: lastStarts.get(row.id) ?? null, held: deps.runnerHeld?.(row.id, row.properties?.delegation?.requested_at ?? null) ?? false, scheduled: Boolean(nextRunOfRow(row, now)),
+          busy: deps.runnerBusy?.(row.id, runs.get(row.id) ?? []) ?? false, lastRunStartedAt: lastStarts.get(row.id) ?? null, held: deps.runnerHeld?.(row.id, row.properties?.requested_at ?? null) ?? false, scheduled: Boolean(nextRunOfRow(row, now)),
         })
       }
 
@@ -721,8 +729,9 @@ export function createTaskBoard(deps: TaskBoardDeps) {
         const sessions = deps.sessionsOn(row.id)
         const facts: TaskFacts = {
           status: row.status,
-          owner: props.assignee_ids?.[0],
-          delegate: props.delegate,
+          owner: ownerOf(row) ?? undefined,
+          ...(props.agent ? { agent: props.agent } : {}),
+          autonomous: props.mode === 'autonomous',
           checkpoint: props.checkpoint,
           waitingOn: waitFor(props, deps.viewer, now, (openSteps.get(row.id) ?? []).length > 0 && OPEN_STATUSES.has(row.status)),
           priority: props.priority,
@@ -743,7 +752,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
           stepFacts.push({
             id: child.id, name: child.properties?.display_title ?? child.title ?? child.id,
             turn: step?.turn ?? { turn: 'needs_you', group: 'nobody' },
-            ...(child.properties?.delegate ? { delegate: child.properties.delegate } : {}),
+            ...(child.properties?.agent ? { agent: child.properties.agent } : {}),
             // A review held back is nobody's move: it is no wait on someone.
             ...(step?.facts.waitingOn && !isHeldReview(step.facts, deps.viewer) ? { waitingOn: step.facts.waitingOn } : {}),
             nextRunAt: step?.live.nextRunAt ?? null,
@@ -798,7 +807,8 @@ export function createTaskBoard(deps: TaskBoardDeps) {
           rel: parentId ? 'sub' : originId ? 'spun' : null,
           updatedAt: row.updated_at ?? null,
           ...(facts.owner ? { owner: facts.owner } : {}),
-          ...(facts.delegate ? { delegate: facts.delegate } : {}),
+          ...(facts.agent ? { agent: facts.agent } : {}),
+          mode: facts.autonomous ? 'autonomous' : 'with_you',
           ...(facts.requested ? { requested: true as const } : {}),
           ...(facts.checkpoint ? { checkpoint: facts.checkpoint } : {}),
           ...(facts.priority ? { priority: facts.priority } : {}),
@@ -836,12 +846,6 @@ export function createTaskBoard(deps: TaskBoardDeps) {
           })(),
           ...(earlier.get(row.id)?.length ? { earlierRuns: earlier.get(row.id) } : {}),
           ...(() => {
-            // Work on it now released an agent, or a delegation was never handed over (v0.23: no request, no schedule).
-            const agent = !facts.delegate && row.status !== 'resolved' ? deps.releasedAgent?.(row.id)
-              : turn.reason === 'not_handed_over' ? facts.delegate : null
-            return agent ? { handTo: agent } : {}
-          })(),
-          ...(() => {
             const own = CLOSED_STATUSES.has(row.status) ? null : deps.ownSessionOf?.(row.id) ?? null
             return own ? { ownSession: own } : {}
           })(),
@@ -876,7 +880,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
           t.runner = { ...t.runner, step: {
             turn: step.turn,
             ...(step.group ? { group: step.group } : {}), ...(step.reason ? { reason: step.reason } : {}),
-            ...(step.owner ? { owner: step.owner } : {}), ...(step.delegate ? { delegate: step.delegate } : {}),
+            ...(step.owner ? { owner: step.owner } : {}), ...(step.agent ? { agent: step.agent } : {}), mode: step.mode,
             ...(step.waitingOn ? { waitingOn: step.waitingOn } : {}),
           } }
         }
@@ -1048,14 +1052,14 @@ export function createTaskBoard(deps: TaskBoardDeps) {
       return steps ? { open: steps.open.length, covered: steps.covered } : null
     },
 
-    /** The task's delegation has an open request, from the last board; true while that does not say (not built yet, or without the task). */
+    /** The task, autonomous, has an open start request, from the last board; true while that does not say (not built yet, or without the task). */
     requested(taskId: string): boolean {
       const task = current?.tasks.find((t) => t.id === taskId)
       return task ? task.requested === true : true
     },
 
     /**
-     * What holds the task's requested start back, as the last board says (domain/task-turn.ts): null when its delegate
+     * What holds the task's requested start back, as the last board says (domain/task-turn.ts): null when its agent
      * is next in line (the runner or its schedule starts it) or the board does not say; else why nothing starts it.
      */
     startHold(taskId: string): string | null {
@@ -1073,10 +1077,10 @@ export function createTaskBoard(deps: TaskBoardDeps) {
       return current?.tasks.some((t) => t.id === taskId) ? this.stepsOf(taskId) : undefined
     },
 
-    /** Whether the task is handed to an agent (it names a delegate), from the last board; null when it holds no such task. */
-    delegated(taskId: string): boolean | null {
+    /** Whether the task is autonomous, from the last board; null when it holds no such task. */
+    autonomous(taskId: string): boolean | null {
       const task = current?.tasks.find((t) => t.id === taskId) ?? current?.closed.find((t) => t.id === taskId)
-      return task ? Boolean(task.delegate) : null
+      return task ? task.mode === 'autonomous' : null
     },
 
     onChange(listener: (events: BoardEvent[]) => void): () => void {
@@ -1210,7 +1214,7 @@ function signature(board: Board): string {
 export type TaskBoard = ReturnType<typeof createTaskBoard>
 
 /**
- * Why nothing starts a task's requested delegate (TaskBoard.startHold), or null when it is next in line or not requested.
+ * Why nothing starts a task's requested agent (TaskBoard.startHold), or null when it is next in line or not requested.
  * The runner's own reason comes first (domain/runner-gate.ts): it holds also where the turn names another wait.
  */
 export function startHoldOf(task: Pick<BoardTask, 'requested' | 'turn' | 'group' | 'reason' | 'waitingOn' | 'runner'>): string | null {

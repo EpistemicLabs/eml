@@ -2,7 +2,7 @@ import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { BrainSpace } from '../brain-space.js'
 import { MAX_RUNNING, MAX_STANDALONE, holdsSlot, isStandaloneRunnerTask, newestStart, runnerBlock } from '../domain/runner-gate.js'
 import { openRunsByTask, runsOf, type RunFacts } from '../domain/runs.js'
-import { lastStartsOf, requestOpen, type DelegationFields, type ScheduleFields } from '../domain/delegation.js'
+import { lastStartsOf, requestOpen, type ScheduleFields } from '../domain/task-mode.js'
 import { runComingAt, type ScheduleFacts } from '../domain/task-schedule.js'
 import { JOB_LIMITS } from '../domain/job.js'
 import { childrenOf, parentOf } from '../domain/task-relations.js'
@@ -18,14 +18,14 @@ import type { SignInGap } from '../domain/sign-in-gate.js'
  * starts the plan steps that are ready, each in a session of its own.
  *
  * A task is ready when:
- *   - it has a delegation with a checkpoint (before · after · none) and an
- *     open request: no run on it started after delegation.requested_at
- *     (domain/delegation.ts). Its status is planned or active: it never goes
+ *   - it is autonomous, with a checkpoint (before · after · none) and an
+ *     open request: no run on it started after its requested_at
+ *     (domain/task-mode.ts). Its status is planned or active: it never goes
  *     back to planned to start again;
  *   - as a step (a sub-task), its parent task is active (a parked plan does
  *     not run); a standalone task with a checkpoint needs no parent;
  *   - every task in its depends_on is resolved;
- *   - nobody is waited on, except someone outside (domain/runner-gate.ts), its hand-over can no longer be undone,
+ *   - nobody is waited on, except someone outside (domain/runner-gate.ts), its switch to autonomous can no longer be undone,
  *     and its schedule has no run coming up that will start it;
  *   - no session works on it already (a worker someone started on it);
  *   - in a shared space, this cockpit's member owns it (domain/task-owner.ts):
@@ -59,7 +59,7 @@ export interface TaskRunnerDeps {
   /** A session works on this task right now: one of this cockpit's sessions is in a turn, or another cockpit's run on it is working. */
   working?(taskId: string, runs: readonly RunFacts[]): boolean
   /**
-   * Its hand-over can still be undone (nothing starts until the undo window is over), or a worker is about to start on
+   * Its mode switch can still be undone (nothing starts until the undo window is over), or a worker is about to start on
    * it (application/worker-task.ts, keyed on its request's time until its id is known).
    */
   held?(taskId: string, requestedAt?: string | null): boolean
@@ -68,9 +68,9 @@ export interface TaskRunnerDeps {
    * run that waits to start. With it a time that is due and not fired yet holds the runner off too.
    */
   scheduleFacts?(taskId: string): ScheduleFacts
-  /** What the delegate reads first, e.g. an open question carried over in the hand-over. */
+  /** What its agent reads first, e.g. an open question carried over when it was set autonomous. */
   brief?(taskId: string, lastRunStartedAt?: string | null): string | undefined
-  /** The open question the hand-over carried, for a continued session's own brief. */
+  /** The open question the switch to autonomous carried, for a continued session's own brief. */
   question?(taskId: string): string | undefined
   /** Start a session on the step; an error text when it cannot. */
   start(space: BrainSpace, step: RunnerStep): string | null
@@ -104,7 +104,7 @@ export interface TaskRunnerDeps {
   log(line: string): void
 }
 
-/** `question`: an open question the hand-over carried; a continued session reads its own brief about it (application/continue-session.ts). */
+/** `question`: an open question the switch to autonomous carried; a continued session reads its own brief about it (application/continue-session.ts). */
 /** provider: the agent CLI the task names for its runs (brain schema 26), absent for the cockpit's default. */
 export interface RunnerStep { id: string; title: string; content: string; projectId: string; checkpoint: string; brief?: string; question?: string; provider?: string }
 
@@ -115,7 +115,7 @@ interface Task {
   status: string
   scope: string
   ingested_by?: string | null
-  properties?: { checkpoint?: string; depends_on?: string[]; assignee_ids?: string[]; delegate?: string; delegation?: DelegationFields; schedule?: ScheduleFields | null; waiting_on?: Record<string, string>; provider?: string }
+  properties?: { checkpoint?: string; depends_on?: string[]; assignee_ids?: string[]; agent?: string; mode?: string; requested_at?: string; schedule?: ScheduleFields | null; waiting_on?: Record<string, string>; provider?: string }
   relations?: Array<{ source_id: string; target_id: string; relation: string }>
 }
 
@@ -143,7 +143,7 @@ export function stepPrompt(step: { id: string; title: string; content: string; b
   return [
     // A session that already works on the task (domain/own-session.ts) carries on; any other one starts on it.
     step.continued
-      ? `The owner delegated "${step.title}" (task ${step.id}) to you: carry on with it on your own from where this conversation stands.`
+      ? `The owner set "${step.title}" (task ${step.id}) autonomous: carry on with it on your own from where this conversation stands.`
       : `${step.startedBy ?? 'The task runner'} started you for "${step.title}" (task ${step.id}).`,
     ...(step.brief ? [step.brief] : []),
     step.content,
@@ -170,7 +170,7 @@ export function createTaskRunner(deps: TaskRunnerDeps): TaskRunner {
   const startedFor = new Map<string, string>()
   /** Per task, when this runner started its session. */
   const startedAt = new Map<string, number>()
-  const requestOf = (t: Task) => t.properties?.delegation?.requested_at ?? `planned:${t.id}`
+  const requestOf = (t: Task) => t.properties?.requested_at ?? `planned:${t.id}`
 
   const runSpace = async (space: BrainSpace, brain: Pick<EmlApi, 'get' | 'post'>) => {
     const tasks = new Map<string, Promise<Task | null>>()
@@ -178,14 +178,14 @@ export function createTaskRunner(deps: TaskRunnerDeps): TaskRunner {
       if (!tasks.has(id)) tasks.set(id, (brain.get(`/engram/${id}`, { with_relations: 'true' }) as Promise<Task>).catch(() => null))
       return tasks.get(id)!
     }
-    // A delegation's request starts a task whatever its status (domain/delegation.ts): planned and active ones are candidates.
+    // A start request starts an autonomous task whatever its status (domain/task-mode.ts): planned and active ones are candidates.
     const [planned, active] = await Promise.all(['planned', 'active'].map((status) => brain.get('/list', { type: 'task', status, limit: 200 }) as Promise<{ engrams?: Task[] }>))
     const listed = { engrams: [...(planned.engrams ?? []), ...(active.engrams ?? [])] }
     const lastStarts = lastStartsOf(((await brain.get('/object/run', { latest: 'true' }).catch(() => ({ objects: [] }))) as { objects?: Array<Record<string, unknown>> }).objects ?? [])
     // The space's open runs, read once per tick: a working run of another member's session holds its task (domain/runs.ts).
     const runs = openRunsByTask(runsOf(((await brain.get('/object/run').catch(() => ({ objects: [] }))) as { objects?: Array<Record<string, unknown>> }).objects ?? []))
     // A request counts as started once a session was continued for it, as the ledger keeps it, before its run is written.
-    const continued = (t: Task) => Boolean(t.properties?.delegation?.requested_at && deps.continuedFor?.(t.id, t.properties.delegation.requested_at))
+    const continued = (t: Task) => Boolean(t.properties?.requested_at && deps.continuedFor?.(t.id, t.properties.requested_at))
     const candidates = (listed.engrams ?? []).filter((t) => requestOpen(t, lastStarts.get(t.id) ?? null) && startedFor.get(t.id) !== requestOf(t) && !continued(t))
     const started = new Map<string, number>()
     const now = Date.now()
@@ -211,7 +211,7 @@ export function createTaskRunner(deps: TaskRunnerDeps): TaskRunner {
         }
       }
       const parentId = parentOf(step)
-      // A standalone task with a checkpoint runs on its own; its cap is per space.
+      // A standalone autonomous task runs on its own; its cap is per space.
       const group = parentId ?? STANDALONE
       const parent = parentId ? await get(parentId) : undefined
       if (!started.has(group)) {
@@ -231,7 +231,7 @@ export function createTaskRunner(deps: TaskRunnerDeps): TaskRunner {
         running: started.get(group) ?? 0,
         shared: space.shared, me: deps.me,
         lastRunStartedAt: lastStarts.get(step.id) ?? null,
-        busy: deps.busy?.(step.id, runs.get(step.id) ?? []), held: deps.held?.(step.id, step.properties?.delegation?.requested_at ?? null),
+        busy: deps.busy?.(step.id, runs.get(step.id) ?? []), held: deps.held?.(step.id, step.properties?.requested_at ?? null),
         // Its schedule starts it at its time: one ahead, one due now, or a run that waits to start (domain/task-schedule.ts).
         scheduled: Boolean(runComingAt(step.properties?.schedule, deps.scheduleFacts?.(step.id) ?? {}, Date.now(), JOB_LIMITS.lateLimitMs)),
       })

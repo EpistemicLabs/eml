@@ -1,5 +1,5 @@
 // The input next to an open task without a session: sending starts one of the space's agent with the text, the open
-// asks and the task's journal, and sets no delegate. The text stays until the host has it: a refusal keeps it, and so
+// asks and the task's journal, and sets no agent or mode. The text stays until the host has it: a refusal keeps it, and so
 // does closing the panel or a session that appears meanwhile.
 import { useEffect, useState } from 'react';
 

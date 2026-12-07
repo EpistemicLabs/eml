@@ -10,7 +10,7 @@ import type { AllSession } from '@/components/sidebar/allSessions';
 import { useAllSessions } from '@/components/sidebar/useAllSessions';
 import { projectIdOfBrain } from '@/lib/project-lead';
 import { markSessionRead, restoreSessionRead } from '@/lib/session-actions';
-import { agentName, ownAgent, acceptReview, askKey, newOpId, resolveFilter, type Board, type BoardTask, type InboxItem, type Keep, changeRecord, closeTask, closedAsTask, type ContinueHow, continueTask, endSchedule, gotIt, markDone, removeWake, repeats, rescheduleWake, setWake, reopenTask, type CommandAnswer, type HandOverMode, PARK_WAIT_ID, parkTask, pauseSchedule, removeTime, removeWait, resumeSchedule, reviewDone, reviewOutcome, runNow, type ScheduleAction, scheduleDone, snooze, takeTask, taskName, tell, type Telling, undo, useTaskBoard, when, BOARD_KEY } from '@/lib/task-board';
+import { agentName, ownAgent, acceptReview, askKey, newOpId, resolveFilter, type Board, type BoardTask, type InboxItem, type Keep, changeRecord, closeTask, closedAsTask, type ContinueHow, continueTask, endSchedule, gotIt, markDone, removeWake, repeats, rescheduleWake, setWake, reopenTask, type CommandAnswer, type ModeStart, PARK_WAIT_ID, parkTask, pauseSchedule, removeTime, removeWait, resumeSchedule, reviewDone, reviewOutcome, runNow, type ScheduleAction, scheduleDone, snooze, takeTask, taskName, tell, type Telling, undo, useTaskBoard, when, BOARD_KEY } from '@/lib/task-board';
 import { durationMs } from '@/lib/time';
 import { useTimeZone } from '@/lib/time-zone';
 import { answerTime, readBefore, unreadAnswers, unreadFoldOpen } from '@/lib/unread-answers';
@@ -258,11 +258,11 @@ export function TaskBoard() {
     return answer.ok;
   }, [refetch, say]);
 
-  // Start, Hand over… and add time open the New task window on the task (lib/new-task.ts); it hands over itself.
-  const startTask = useCallback((t: BoardTask, mode: HandOverMode) => {
+  // Start, Autonomous… and add time open the New task window on the task (lib/new-task.ts); it switches the mode itself.
+  const startTask = useCallback((t: BoardTask, mode: ModeStart) => {
     openNewTask({ existing: {
       taskId: t.id, spaceId: t.spaceId, task: t,
-      ...(mode === 'schedule' ? { mode: 'alone', when: 'schedule' } : mode === 'together' ? { mode: 'with_me' } : { mode: 'alone' }),
+      ...(mode === 'schedule' ? { mode: 'alone', when: 'schedule' } : mode === 'with_you' ? { mode: 'with_me' } : { mode: 'alone' }),
       onAnswerFirst: () => { if (compact && view === 'inbox') showReply(); else window.requestAnimationFrame(focusReply); },
     } });
   }, [compact, view]);
@@ -300,7 +300,7 @@ export function TaskBoard() {
   }, [refetch, say]);
 
   const tellAgent = useCallback(async (t: BoardTask, telling: Telling, opId: string) => {
-    const agent = agentName(t.delegate ?? ownAgent(board?.spaces.find((s) => s.id === t.spaceId)));
+    const agent = agentName(t.agent ?? ownAgent(board?.spaces.find((s) => s.id === t.spaceId)));
     const done = telling.how === 'decide' ? `${agent} is told to decide and goes on.` : telling.how === 'again' ? `${agent} tries again.` : `Sent: ${agent} starts with it.`;
     // A written message is free again as soon as the host has it: its box does not act on the ask shown.
     return atOnce(await tell(t, telling, opId), done, telling.how !== 'message');
@@ -308,7 +308,7 @@ export function TaskBoard() {
 
   /** The panel's bar, on the viewer's own ask. After what takes a row out of the Inbox, the panel stays on the task. */
   const onBar = useCallback(async (t: BoardTask, action: BarAction, item: InboxItem | null) => {
-    if (action.kind === 'start') startTask(t, 'now');
+    if (action.kind === 'start') startTask(t, 'autonomous');
     else if (action.kind === 'accept_review') {
       const outcome = reviewOutcome(t);
       const done = outcome === 'run' ? 'Run approved. The task stays open.' : outcome === 'check' ? `Approved. The check ${when(t.schedule?.at, Date.now())} stays.` : 'Closed as done.';
@@ -324,8 +324,8 @@ export function TaskBoard() {
     else if (action.kind === 'got_it') await atOnce(await gotIt(item), 'Got it: out of your Inbox, the task stays open.');
     else if (action.kind === 'done') {
       const by = item.checkBack?.by && item.checkBack.by !== board?.viewer ? item.checkBack.by : undefined;
-      const agent = t.delegate ?? by;
-      await atOnce(await markDone(item), item.sessionId || t.delegate ? `Done: ${agent ? agentName(agent) : 'the agent'} is told.` : 'Done: the reminder is off.');
+      const agent = (t.mode === 'autonomous' ? t.agent : undefined) ?? by;
+      await atOnce(await markDone(item), item.sessionId || t.mode === 'autonomous' ? `Done: ${agent ? agentName(agent) : 'the agent'} is told.` : 'Done: the reminder is off.');
     } else await tellAgent(t, { how: action.kind, waitId: item.waitId ?? '' }, newOpId());
   }, [closing, park, parkWhole, atOnce, tellAgent, board?.viewer]);
 
@@ -425,7 +425,7 @@ export function TaskBoard() {
       sessionId={open?.sessionId}
       ask={open?.ask}
       onOpenTask={(t) => openTask(t)}
-      onHandOver={startTask}
+      onSwitchMode={startTask}
       acting={acting.has(task.id)}
       openedAt={open}
       onBar={(t, action, item) => oneAtATime(t.id, () => onBar(t, action, item))}

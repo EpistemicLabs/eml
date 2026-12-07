@@ -14,7 +14,7 @@ const now = Date.parse('2026-02-01T12:00:00.000Z');
 const task = (patch: Partial<BoardTask> = {}): BoardTask => ({
   id: 't', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'rescue-acme', displayTitle: 'Rescue Acme', status: 'active', parentId: null, updatedAt: '2026-02-01T11:00:00.000Z',
   turn: 'agent_scheduled', group: 'at_time', coverage: { ok: true, how: 'at_time' }, urgency: 0, important: false, sessionIds: [], working: false,
-  nextRunAt: '2026-02-01T17:00:00.000Z', hasSchedule: false, owner: 'lara', delegate: 'atlas', ...patch,
+  nextRunAt: '2026-02-01T17:00:00.000Z', hasSchedule: false, owner: 'lara', agent: 'atlas', mode: 'autonomous', ...patch,
 });
 const board = (...tasks: BoardTask[]): Board => ({
   at: '2026-02-01T12:00:00.000Z', viewer: 'lara',
@@ -51,7 +51,7 @@ describe('a task card', () => {
   });
 
   it('shows no status line, the name on up to two lines, last activity, and the red ! when nobody owns it', () => {
-    show(board(task({ owner: undefined, delegate: undefined, turn: 'needs_you', group: 'nobody', reason: 'no_owner', place: 'nobody', nextRunAt: null, coverage: { ok: false, group: 'idle' }, statusLine: { now: 'Draft is half done.', next: null, at: '' } })));
+    show(board(task({ owner: undefined, agent: undefined, mode: 'with_you', turn: 'needs_you', group: 'nobody', reason: 'no_owner', place: 'nobody', nextRunAt: null, coverage: { ok: false, group: 'idle' }, statusLine: { now: 'Draft is half done.', next: null, at: '' } })));
     const c = within(card('Rescue Acme'));
     expect(c.queryByText('Draft is half done.')).toBeNull();
     expect(c.getByText('Rescue Acme').className).toContain('line-clamp-2');
@@ -60,7 +60,7 @@ describe('a task card', () => {
   });
 
   it('never names the viewer as who works on it, and leaves their own unstarted task without a red !', () => {
-    show(board(task({ delegate: undefined, turn: 'needs_you', group: 'own', place: 'not_started', nextRunAt: null })));
+    show(board(task({ agent: undefined, mode: 'with_you', turn: 'needs_you', group: 'own', place: 'not_started', nextRunAt: null })));
     const c = within(card('Rescue Acme'));
     expect(c.queryByText(/Lara|You/)).toBeNull();
     expect(c.queryByText('!')).toBeNull();

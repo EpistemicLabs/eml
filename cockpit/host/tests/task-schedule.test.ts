@@ -4,7 +4,7 @@ import {
   scheduleText, setCrons, setEndsAt, setPaused, setWake, storedSchedule,
   isReminder, wakeOwnerText,
 } from '../src/domain/task-schedule.js'
-import type { ScheduleFields } from '../src/domain/delegation.js'
+import type { ScheduleFields } from '../src/domain/task-mode.js'
 
 const at = (text: string) => Date.parse(text)
 const LATE = 6 * 60 * 60_000

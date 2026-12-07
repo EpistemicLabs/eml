@@ -337,7 +337,7 @@ export function recordKeeping(
     // A waiting run is skipped with the listening; one a session has goes on and keeps the record until it ends.
     return { stopListening: listens || runs.some((run) => run.status === 'waiting'), remove: !runs.some((run) => run.status === 'starting' || run.status === 'started') }
   }
-  // What the task's runs need is kept like a limit: a delegated task without a schedule names it here too.
+  // What the task's runs need is kept like a limit: an autonomous task without a schedule names it here too.
   const limits = record.limited === true || record.toolProfile !== null || (record.needs?.length ?? 0) > 0
   return { stopListening: false, remove: record.triggers.length === 0 && !limits && !runs.some(isOpenRun) }
 }

@@ -35,10 +35,10 @@ const deps = {
       // Done and the wake-up's controls act at once: applied, with no undo window
       if (input.kind === 'done' || input.kind === 'remove_wake' || input.kind === 'reschedule_wake') return { ok: true, command: { ...input, state: 'applied', undoUntil: '2026-11-19T10:00:00.000Z', createdAt: '2026-11-19T10:00:00.000Z' } }
       if (input.taskId === 'theirs') return { ok: false, refusal: 'not_owner', message: 'Only its owner (dominik) can reopen this task.' }
-      if (input.taskId === 'gone') return { ok: false, refusal: 'no_session' }
       if (input.taskId === 'placeholder') return { ok: false, refusal: 'not_ready' }
+      if (input.taskId === 'bare') return { ok: false, refusal: 'needs_goal', message: 'An autonomous task needs a goal: what has to be true for it to be done.' }
       if (input.kind === 'run_now' && RUN_NOW_REFUSALS.includes(input.taskId as never)) return { ok: false, refusal: input.taskId }
-      return { ok: true, command: { ...input, state: input.handOver?.mode === 'together' ? 'applied' : 'pending', undoUntil: '2026-11-19T10:00:08.000Z', createdAt: '', ...(input.taskId === 'asked' ? { carriedQuestion: 'Which list?' } : {}), ...(input.taskId === 'solo' ? { tookOver: 's1' } : {}) } }
+      return { ok: true, command: { ...input, state: input.switchTo?.mode === 'with_you' ? 'applied' : 'pending', undoUntil: '2026-11-19T10:00:08.000Z', createdAt: '', ...(input.taskId === 'asked' ? { carriedQuestion: 'Which list?' } : {}), ...(input.taskId === 'solo' ? { tookOver: 's1' } : {}) } }
     },
     bound: async (spaceId: string, taskId: string) => (spaceId === 'main' ? [{ id: `d-${taskId}`, type: 'decision', title: 'fresh-session-per-day' }] : null),
     undo: async (opId: string) => (opId === 'late' ? { ok: false, refusal: 'undo_expired' } : { ok: true }),
@@ -47,7 +47,7 @@ const deps = {
     submit: async (input: Record<string, unknown>) => {
       splits.push(input)
       if (input.relation === 'sub') return { ok: false, refusal: 'sub_needs_task' }
-      if (input.handOver && input.title === 'No goal') return { ok: false, refusal: 'not_ready' }
+      if (input.switchTo && input.title === 'No goal') return { ok: false, refusal: 'needs_goal' }
       // A split onto a task the lease refuses: the title names the refusal, the brief its message.
       if (String(input.title).startsWith('task_')) return { ok: false, refusal: input.title, message: input.brief, ...(input.title === 'task_held' ? { retry: input.projectId === 'busy' } : {}) }
       if (input.existingTaskId === 't-held') return { ok: true, command: { opId: input.opId, state: 'applied', undoUntil: '2026-11-22T10:05:00.000Z', split: { createdTaskId: null, existingTaskId: 't-held', spawnedSessionId: 's-task', routed: true } } }
@@ -118,36 +118,41 @@ describe('task board routes', () => {
     expect((await get('spaceId=main&project=acme&limit=0')).status).toBe(400)
   })
 
-  it('hands a task over and answers with the undo deadline and a carried question', async () => {
-    const r = await post('/api/v1/tasks/asked/hand-over', { opId: 'op-1', spaceId: 'main', mode: 'schedule', delegate: 'atlas', checkpoint: 'after', schedule: { at: '2026-11-20T09:00', timeZone: 'Asia/Singapore' } })
+  it('sets a task autonomous and answers with the undo deadline and a carried question', async () => {
+    const r = await post('/api/v1/tasks/asked/mode', { opId: 'op-1', spaceId: 'main', mode: 'autonomous', agent: 'atlas', checkpoint: 'after', schedule: { at: '2026-11-20T09:00', timeZone: 'Asia/Singapore' } })
     expect(r).toEqual({ status: 202, body: { opId: 'op-1', state: 'pending', undoUntil: '2026-11-19T10:00:08.000Z', carriedQuestion: 'Which list?' } })
     // one time is read in its zone and handed on as an instant
-    expect(submitted.at(-1)).toEqual({ opId: 'op-1', spaceId: 'main', kind: 'hand_over', taskId: 'asked', handOver: { mode: 'schedule', delegate: 'atlas', checkpoint: 'after', schedule: { at: '2026-11-20T01:00:00.000Z', timeZone: 'Asia/Singapore' }, desk: undefined } })
+    expect(submitted.at(-1)).toEqual({ opId: 'op-1', spaceId: 'main', kind: 'mode', taskId: 'asked', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after', schedule: { at: '2026-11-20T01:00:00.000Z', timeZone: 'Asia/Singapore' } } })
+    // no agent named: the host takes the task's, else the space's
+    await post('/api/v1/tasks/asked/mode', { opId: 'op-1b', spaceId: 'main', mode: 'with_you' })
+    expect(submitted.at(-1)).toEqual({ opId: 'op-1b', spaceId: 'main', kind: 'mode', taskId: 'asked', switchTo: { mode: 'with_you', agent: '' } })
     expect(refreshed).toBeGreaterThan(0)
   })
 
-  it('carries Start fresh, answers a Take over with the session it took over, and names why a hand-over cannot happen', async () => {
-    await post('/api/v1/tasks/t1/hand-over', { opId: 'op-fresh', spaceId: 'main', mode: 'now', delegate: 'atlas', checkpoint: 'after', fresh: true })
-    expect(submitted.at(-1)!.handOver).toMatchObject({ mode: 'now', fresh: true })
+  it('carries Start fresh, answers with you with the session it took over, and names why a switch cannot happen', async () => {
+    await post('/api/v1/tasks/t1/mode', { opId: 'op-fresh', spaceId: 'main', mode: 'autonomous', agent: 'atlas', checkpoint: 'after', fresh: true })
+    expect(submitted.at(-1)!.switchTo).toMatchObject({ mode: 'autonomous', fresh: true })
     // only true counts
-    await post('/api/v1/tasks/t1/hand-over', { opId: 'op-keep', spaceId: 'main', mode: 'now', delegate: 'atlas', checkpoint: 'after', fresh: 'yes' })
-    expect(submitted.at(-1)!.handOver).not.toHaveProperty('fresh')
-    expect(await post('/api/v1/tasks/solo/hand-over', { opId: 'op-take', spaceId: 'main', mode: 'together', delegate: 'atlas' }))
+    await post('/api/v1/tasks/t1/mode', { opId: 'op-keep', spaceId: 'main', mode: 'autonomous', agent: 'atlas', checkpoint: 'after', fresh: 'yes' })
+    expect(submitted.at(-1)!.switchTo).not.toHaveProperty('fresh')
+    expect(await post('/api/v1/tasks/solo/mode', { opId: 'op-take', spaceId: 'main', mode: 'with_you', agent: 'atlas' }))
       .toEqual({ status: 202, body: { opId: 'op-take', state: 'applied', undoUntil: '2026-11-19T10:00:08.000Z', sessionId: 's1' } })
-    expect((await post('/api/v1/tasks/gone/hand-over', { opId: 'op-gone', spaceId: 'main', mode: 'together', delegate: 'atlas' })).body.error)
-      .toMatchObject({ code: 'no_session', message: 'The task has no open session to take over: pick a desk to start one.' })
-    expect((await post('/api/v1/tasks/placeholder/hand-over', { opId: 'op-ph', spaceId: 'main', mode: 'now', delegate: 'atlas', checkpoint: 'after' })).body.error)
+    expect((await post('/api/v1/tasks/placeholder/mode', { opId: 'op-ph', spaceId: 'main', mode: 'autonomous', agent: 'atlas', checkpoint: 'after' })).body.error)
       .toMatchObject({ code: 'not_ready' })
+    expect((await post('/api/v1/tasks/bare/mode', { opId: 'op-bare', spaceId: 'main', mode: 'autonomous' })).body.error)
+      .toMatchObject({ code: 'needs_goal', message: 'An autonomous task needs a goal: what has to be true for it to be done.' })
+    // a schedule starts an autonomous task only
+    expect((await post('/api/v1/tasks/t1/mode', { opId: 'op-ws', spaceId: 'main', mode: 'with_you', schedule: { cron: '0 9 * * 1', timeZone: 'UTC' } })).body.error.code).toBe('invalid')
   })
 
-  it('carries a hand-over\'s schedule: one time or a repeat rule; the session choice and until the goal of before are gone; says what is wrong with one', async () => {
-    await post('/api/v1/tasks/asked/hand-over', { opId: 'op-goal', spaceId: 'main', mode: 'schedule', delegate: 'atlas', checkpoint: 'after', schedule: { at: '2026-11-20T09:00', timeZone: 'UTC', session: 'resume', untilGoal: true } })
-    expect(submitted.at(-1)!.handOver!.schedule).toEqual({ at: '2026-11-20T09:00:00.000Z', timeZone: 'UTC' })
-    await post('/api/v1/tasks/asked/hand-over', { opId: 'op-routine', spaceId: 'main', mode: 'schedule', delegate: 'atlas', checkpoint: 'after', schedule: { cron: '0 9 * * 1-5', timeZone: 'UTC', session: 'new' } })
-    expect(submitted.at(-1)!.handOver!.schedule).toEqual({ cron: '0 9 * * 1-5', timeZone: 'UTC' })
-    expect(await post('/api/v1/tasks/asked/hand-over', { opId: 'op-bad', spaceId: 'main', mode: 'schedule', delegate: 'atlas', schedule: { at: '2026-11-19T09:00', timeZone: 'UTC' } }))
+  it('carries a switch\'s schedule: one time or a repeat rule; the session choice and until the goal of before are gone; says what is wrong with one', async () => {
+    await post('/api/v1/tasks/asked/mode', { opId: 'op-goal', spaceId: 'main', mode: 'autonomous', agent: 'atlas', checkpoint: 'after', schedule: { at: '2026-11-20T09:00', timeZone: 'UTC', session: 'resume', untilGoal: true } })
+    expect(submitted.at(-1)!.switchTo!.schedule).toEqual({ at: '2026-11-20T09:00:00.000Z', timeZone: 'UTC' })
+    await post('/api/v1/tasks/asked/mode', { opId: 'op-routine', spaceId: 'main', mode: 'autonomous', agent: 'atlas', checkpoint: 'after', schedule: { cron: '0 9 * * 1-5', timeZone: 'UTC', session: 'new' } })
+    expect(submitted.at(-1)!.switchTo!.schedule).toEqual({ cron: '0 9 * * 1-5', timeZone: 'UTC' })
+    expect(await post('/api/v1/tasks/asked/mode', { opId: 'op-bad', spaceId: 'main', mode: 'autonomous', agent: 'atlas', schedule: { at: '2026-11-19T09:00', timeZone: 'UTC' } }))
       .toMatchObject({ status: 400, body: { error: { code: 'invalid', message: expect.stringMatching(/^schedule: at: .* has passed$/) } } })
-    expect((await post('/api/v1/tasks/asked/hand-over', { opId: 'op-bad1', spaceId: 'main', mode: 'schedule', delegate: 'atlas', schedule: { cron: '* * * * *', timeZone: 'UTC' } })).body.error.message)
+    expect((await post('/api/v1/tasks/asked/mode', { opId: 'op-bad1', spaceId: 'main', mode: 'autonomous', agent: 'atlas', schedule: { cron: '* * * * *', timeZone: 'UTC' } })).body.error.message)
       .toBe('schedule: that cron fires every 1 min; at most every 5 min')
   })
 
@@ -229,7 +234,7 @@ describe('task board routes', () => {
 
     expect(await post('/api/v1/tasks/closed/review', { opId: 'op-5', spaceId: 'main' }))
       .toEqual({ status: 409, body: { error: { code: 'task_closed', message: 'The task is closed.', retry: false } } })
-    expect((await post('/api/v1/tasks/t1/hand-over', { spaceId: 'main', mode: 'later', delegate: 'atlas' })).body.error.code).toBe('invalid')
+    expect((await post('/api/v1/tasks/t1/mode', { spaceId: 'main', mode: 'later', agent: 'atlas' })).body.error.code).toBe('invalid')
     expect((await post('/api/v1/tasks/t1/snooze', { spaceId: 'main' })).body.error.code).toBe('invalid')
   })
 
@@ -328,12 +333,12 @@ describe('task board routes', () => {
     expect(await sent('tell', { how: 'message', message: 'Hi' })).toMatchObject({ tell: 'message', message: 'Hi' })
     expect(await sent('take', {})).toMatchObject({ kind: 'take', taskId: 't1' })
     expect(await sent('add-step', { title: 'Sign' })).toMatchObject({ kind: 'add_step', title: 'Sign' })
-    expect(await sent('hand-over', { mode: 'now', delegate: 'atlas', checkpoint: 'after', goal: 'Listed', name: 'OMR' })).toMatchObject({ handOver: { goal: 'Listed', name: 'OMR' } })
+    expect(await sent('mode', { mode: 'autonomous', agent: 'atlas', checkpoint: 'after', goal: 'Listed', name: 'OMR' })).toMatchObject({ switchTo: { goal: 'Listed', name: 'OMR' } })
     expect((await post('tell', { how: 'shout' })).status).toBe(400)
     expect(await sent('set-wake', { at: '2026-11-21T01:00:00Z' })).toMatchObject({ kind: 'set_wake' })
     expect((await post('approve', { keep: ['d1'] })).status).toBe(400)
-    expect((await post('hand-over', { mode: 'now', delegate: 'atlas', name: 'x'.repeat(81) })).status).toBe(400)
-    expect((await post('hand-over', { mode: 'now', delegate: 'atlas', checkpoint: 'after', goal: 'x'.repeat(501) })).status).toBe(400)
+    expect((await post('mode', { mode: 'autonomous', agent: 'atlas', name: 'x'.repeat(81) })).status).toBe(400)
+    expect((await post('mode', { mode: 'autonomous', agent: 'atlas', checkpoint: 'after', goal: 'x'.repeat(501) })).status).toBe(400)
     expect((await post('approve', { keep: 'all' })).status).toBe(400)
   })
 
@@ -348,7 +353,7 @@ describe('task board routes', () => {
     it('makes a task: the command gets the body as read, and the answer names the task and a with_me session', async () => {
       const r = await post('/api/v1/tasks', {
         opId: 'nt-1', spaceId: 'main', text: '  Check the export  ', projectId: 'p-ui', mode: 'with_me', name: 'Export', goal: 'It has VAT.',
-        handOver: { mode: 'together', desk: 'd-1' }, priority: 'high', dueDate: '2026-12-20', partOf: { taskId: 't-root', relation: 'sub' },
+        agentMode: { mode: 'with_you', desk: 'd-1' }, priority: 'high', dueDate: '2026-12-20', partOf: { taskId: 't-root', relation: 'sub' },
         derivedFrom: 'e-1', dependsOn: ['t-a'], provider: 'claude', model: 'claude-opus-5-5', deskId: 'd-1', sameSession: false,
       })
       expect(r).toEqual({ status: 202, body: { opId: 'nt-1', state: 'applied', undoUntil: '2026-11-19T10:00:08.000Z', taskId: 't-made', sessionId: 's-me' } })
@@ -356,7 +361,7 @@ describe('task board routes', () => {
         opId: 'nt-1', spaceId: 'main', kind: 'create',
         create: {
           text: 'Check the export', projectId: 'p-ui', mode: 'with_me', name: 'Export', goal: 'It has VAT.',
-          handOver: { mode: 'together', delegate: '', checkpoint: undefined, schedule: undefined, desk: 'd-1' },
+          switchTo: { mode: 'with_you', agent: '', desk: 'd-1' },
           priority: 'high', dueDate: '2026-12-20', partOf: { taskId: 't-root', relation: 'sub' }, derivedFrom: 'e-1', dependsOn: ['t-a'],
           provider: 'claude', model: 'claude-opus-5-5', deskId: 'd-1', sameSession: false,
         },
@@ -366,16 +371,16 @@ describe('task board routes', () => {
       expect(only.body).not.toHaveProperty('sessionId')
     })
 
-    it('reads an alone hand-over\'s schedule as the hand-over route does', async () => {
-      await post('/api/v1/tasks', { opId: 'nt-3', spaceId: 'main', text: 'Weekly', projectId: 'p-ui', mode: 'alone', goal: 'g', handOver: { mode: 'schedule', delegate: 'atlas', schedule: { cron: '0 9 * * 1', timeZone: 'UTC' } } })
-      expect(submitted.at(-1)!.create!.handOver).toMatchObject({ mode: 'schedule', delegate: 'atlas', schedule: { cron: '0 9 * * 1', timeZone: 'UTC' } })
+    it('reads an alone task\'s agentMode and its schedule as the mode route does', async () => {
+      await post('/api/v1/tasks', { opId: 'nt-3', spaceId: 'main', text: 'Weekly', projectId: 'p-ui', mode: 'alone', goal: 'g', agentMode: { mode: 'autonomous', agent: 'atlas', schedule: { cron: '0 9 * * 1', timeZone: 'UTC' } } })
+      expect(submitted.at(-1)!.create!.switchTo).toMatchObject({ mode: 'autonomous', agent: 'atlas', schedule: { cron: '0 9 * * 1', timeZone: 'UTC' } })
     })
 
     it('says what is wrong with a body before anything is submitted, and passes a refusal on', async () => {
       const count = submitted.length
       const bad = async (body: Record<string, unknown>) => (await post('/api/v1/tasks', { opId: 'nt-bad', spaceId: 'main', text: 'x', projectId: 'p-ui', mode: 'only', ...body }))
       for (const body of [{ text: ' ' }, { projectId: undefined }, { mode: 'later' }, { priority: 'asap' }, { dueDate: 'Friday' }, { partOf: { taskId: 't1', relation: 'unrelated' } },
-        { dependsOn: 't-a' }, { provider: 'gpt' }, { model: 'a b' }, { sameSession: 'yes' }, { handOver: { mode: 'soon' } }, { handOver: { mode: 'schedule', schedule: { at: 'never', timeZone: 'UTC' } } }]) {
+        { dependsOn: 't-a' }, { provider: 'gpt' }, { model: 'a b' }, { sameSession: 'yes' }, { agentMode: { mode: 'soon' } }, { agentMode: 'autonomous' }, { agentMode: { mode: 'autonomous', schedule: { at: 'never', timeZone: 'UTC' } } }]) {
         const r = await bad(body)
         expect(r.status, JSON.stringify(body)).toBe(400)
         expect(r.body.error.code).toBe('invalid')
@@ -392,12 +397,12 @@ describe('task board routes', () => {
       expect((await post('/api/v1/tasks/t1/start', { spaceId: 'main', provider: 'gpt' })).status).toBe(400)
     })
 
-    it('a split carries a hand-over, and a hand-over\'s refusal comes back as the hand-over route says it', async () => {
-      await post('/api/v1/sessions/s1/split', { opId: 'split-h', title: 'Media viewer', brief: 'Goal: files.', relation: 'spun', when: 'now', projectId: 'p-ui', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after', goal: 'Files open.' } })
-      expect(splits.at(-1)!.handOver).toMatchObject({ mode: 'now', delegate: 'atlas', checkpoint: 'after', goal: 'Files open.' })
-      const refused = await post('/api/v1/sessions/s1/split', { opId: 'split-ng', title: 'No goal', brief: 'b', relation: 'spun', when: 'now', projectId: 'p-ui', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } })
-      expect(refused).toMatchObject({ status: 400, body: { error: { code: 'not_ready', message: expect.stringContaining('a name and a goal') } } })
-      expect((await post('/api/v1/sessions/s1/split', { opId: 'split-bad', title: 'T', brief: 'b', relation: 'spun', when: 'now', projectId: 'p-ui', handOver: { mode: 'now' } })).body.error.code).toBe('invalid')
+    it('a split carries its agentMode, and a switch\'s refusal comes back as the mode route says it', async () => {
+      await post('/api/v1/sessions/s1/split', { opId: 'split-h', title: 'Media viewer', brief: 'Goal: files.', relation: 'spun', when: 'now', projectId: 'p-ui', agentMode: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after', goal: 'Files open.' } })
+      expect(splits.at(-1)!.switchTo).toMatchObject({ mode: 'autonomous', agent: 'atlas', checkpoint: 'after', goal: 'Files open.' })
+      const refused = await post('/api/v1/sessions/s1/split', { opId: 'split-ng', title: 'No goal', brief: 'b', relation: 'spun', when: 'now', projectId: 'p-ui', agentMode: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } })
+      expect(refused).toMatchObject({ status: 400, body: { error: { code: 'needs_goal', message: 'An autonomous task needs a goal: what has to be true for it to be done.' } } })
+      expect((await post('/api/v1/sessions/s1/split', { opId: 'split-bad', title: 'T', brief: 'b', relation: 'spun', when: 'now', projectId: 'p-ui', agentMode: { mode: 'later' } })).body.error.code).toBe('invalid')
     })
   })
 })

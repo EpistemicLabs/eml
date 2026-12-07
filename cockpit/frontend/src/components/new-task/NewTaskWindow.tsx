@@ -1,8 +1,8 @@
 // The New task window (note new-task-window-change-list; mockups row "New task v3.1": NT31WithMe, NT31Alone,
-// NT31Later, NT31Create, NT31Existing, NT31Split). One window makes a task and starts it: With me (a session of your
-// own, now), Agent alone (now or at a time) or Only create. It opens from every place that makes or starts a task,
+// NT31Later, NT31Create, NT31Existing, NT31Split). One window makes a task and starts it: With you (a session of your
+// own, now), Autonomous (now or at a time) or Only create. It opens from every place that makes or starts a task,
 // each filling in what it knows (openNewTask in lib/new-task.ts): the sidebar, the empty pane, the Brain, a task's
-// Start · Hand over… · add time · Advance task · + Add step, Review's + New task, a follow-up and a split.
+// Start · Autonomous… · add time · Advance task · + Add step, Review's + New task, a follow-up and a split.
 // A field that must be filled in is always in view; More holds only Part of and After. The owner is always you and is
 // not shown. Space and Mission sit at the top. What it sends: lib/new-task.ts.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -12,7 +12,7 @@ import { useAgentChoice } from '@/components/agent-picker/AgentPicker';
 import { choiceValue, entryOf, parseChoice } from '@/components/agent-picker/agent-options';
 import { tellStartProblem } from '@/components/command-palette/openTask';
 import {
-  actionLabel, CHECKPOINTS, createBody, type Checkpoint, doneText, type Draft, existingHandOver, fieldsFor, kindOf, missing,
+  actionLabel, CHECKPOINTS, createBody, type Checkpoint, doneText, type Draft, existingMode, fieldsFor, kindOf, missing,
   modeLine, modesFor, NEW_TASK_EVENT, type NewTaskMode, type NewTaskPrefill, type Picked, PRIORITIES, type Priority, RELATION_WORD,
   type Relation, repeating, scheduleOf, shortName, TITLES, type When,
 } from '@/lib/new-task';
@@ -20,7 +20,7 @@ import { projectIdOfBrain } from '@/lib/project-lead';
 import { SPACE_HEADER } from '@/lib/space-fetch';
 import { draftSplit, splitContext, splitOff, type SplitContext, type SplitRelation } from '@/lib/split';
 import {
-  agentName, type BoardTask, createTask, handOver, newOpId, OPEN_STATUSES, ownAgent, snoozeLabel, snoozeTimes, startTaskSession,
+  agentName, autonomousDone, autonomousLaterDone, type BoardTask, createTask, setMode as switchMode, newOpId, OPEN_STATUSES, ownAgent, snoozeLabel, snoozeTimes, startTaskSession,
   stateName, TASK_GOAL_MAX, TASK_NAME_MAX, TASK_PROVIDERS, taskName, undo, useTaskBoard, BOARD_KEY,
 } from '@/lib/task-board';
 import { durationMs } from '@/lib/time';
@@ -38,7 +38,7 @@ import type { Project } from '@/types/app';
 
 const LAST_PROJECT_KEY = 'cockpit-new-session-project';
 const NEW_DESK = '__new';
-/** How long the page waits for a With me session's pane before it gives up making room for it. */
+/** How long the page waits for a With you session's pane before it gives up making room for it. */
 const PANE_WAIT_MS = 30_000;
 
 const readLast = (spaceId: string): string | null => { try { return localStorage.getItem(`${LAST_PROJECT_KEY}:${spaceId}`); } catch { return null; } };
@@ -158,14 +158,14 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
   // ── who and on what ──
   const agents = useMemo(() => {
     const list = boardSpace?.agents ?? [];
-    const first = existing?.delegate ?? existing?.handTo;
+    const first = existing?.agent;
     return first && list.includes(first) ? [first, ...list.filter((a) => a !== first)] : list;
   }, [boardSpace, existing]);
   const own = ownAgent(boardSpace);
-  const [delegate, setDelegate] = useState('');
-  // An existing task keeps its agent, or the one Work on it now released (handTo); else the space's own agent.
-  const preferred = existing?.delegate ?? existing?.handTo;
-  const agent = delegate || (preferred && agents.includes(preferred) ? preferred : own && agents.includes(own) ? own : agents[0] ?? '');
+  const [chosenAgent, setChosenAgent] = useState('');
+  // An existing task keeps its agent; else the space's own agent.
+  const preferred = existing?.agent;
+  const agent = chosenAgent || (preferred && agents.includes(preferred) ? preferred : own && agents.includes(own) ? own : agents[0] ?? '');
   const agentWord = agentName(agent || undefined);
 
   const [mode, setMode] = useState<NewTaskMode>(prefill.mode ?? prefill.existing?.mode ?? (prefill.existing ? 'alone' : 'with_me'));
@@ -180,7 +180,7 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
   const [priority, setPriority] = useState<Priority>('normal');
   const [due, setDue] = useState('');
 
-  // ── desk (With me) ──
+  // ── desk (With you) ──
   const fromPane = prefill.paneId ?? null;
   const spaceDesks = desks.filter((d) => d.spaceId === (space ? paneSpaceKey(space) : null));
   const [deskId, setDeskId] = useState(prefill.deskId ?? (spaceDesks.some((d) => d.id === activeDeskId) ? activeDeskId : spaceDesks[0]?.id ?? NEW_DESK));
@@ -249,7 +249,7 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
   const fields = fieldsFor(mode, when);
   // Advance task alone runs the task-run skill on the host at once: no time and no checkpoint to pick.
   const advanceAlone = Boolean(advance) && mode === 'alone';
-  // Onto a task that exists: its brief goes there now (With me) or into its journal (Only create); it is handed over from the task.
+  // Onto a task that exists: its brief goes there now (With you) or into its journal (Only create); its mode is switched from the task.
   const modes = onto ? modesFor('split').filter(([m]) => m !== 'alone') : modesFor(kind);
   const takeOver = Boolean(existing?.ownSession);
   const continuable = existing?.ownSession?.continues === true;
@@ -260,7 +260,7 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
     : kind === 'split' && !onto && !brief.trim() ? (drafting ? 'The brief is being written…' : 'Write the brief: what the new session needs to know.') : missing(kind, { text, goal, projectId: projectId || (kind === 'split' ? 'chat' : ''), mode: onto ? 'with_me' : mode });
   const ready = !lacking && !sending && (mode === 'only' || Boolean(agent) || mode === 'with_me') && (kind !== 'existing' || Boolean(existing));
 
-  /** Make room for a With me session: the empty pane it was asked from (or a new desk's starter pane) goes once it shows. */
+  /** Make room for a With you session: the empty pane it was asked from (or a new desk's starter pane) goes once it shows. */
   const makeRoom = (sessionId: string, emptyPaneId: string | null) => {
     if (!emptyPaneId) return;
     const until = Date.now() + PANE_WAIT_MS;
@@ -274,7 +274,7 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
     }, 250);
   };
 
-  /** The desk a With me session opens on: the one picked, or a new one named after the task. */
+  /** The desk a With you session opens on: the one picked, or a new one named after the task. */
   const deskFor = (name: string): { id: string; starter: string | null } => {
     if (deskId !== NEW_DESK) return { id: deskId, starter: fromPane };
     const id = ensureDeskBySlug(`task-${name}`, { name });
@@ -283,7 +283,7 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
   };
 
   const draft = (deskIdNow: string): Draft => ({
-    text, goal, spaceId: sid, projectId, mode, delegate: agent, deskId: deskIdNow, when, schedule, checkpoint, sameSession,
+    text, goal, spaceId: sid, projectId, mode, agent, deskId: deskIdNow, when, schedule, checkpoint, sameSession,
     provider: mode === 'with_me' ? agentChoice.choice?.provider ?? '' : provider,
     model: mode === 'with_me' ? agentChoice.choice?.model ?? '' : '',
     priority, due,
@@ -331,21 +331,21 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
       return true;
     }
     const deskName = deskId === NEW_DESK ? name : desk?.name ?? 'Main';
-    const input = existingHandOver(task, draft(''), { fresh, deskName });
-    const answer = await handOver(task, input, opId);
+    const input = existingMode(task, draft(''), { fresh, deskName });
+    const answer = await switchMode(task, input, opId);
     if (!answer.ok) { setError(answer.message); return false; }
-    if (input.mode !== 'together') {
+    if (input.mode === 'autonomous') {
       const carried = answer.carriedQuestion ? ' The open question went with it.' : '';
-      say(`${input.mode === 'now' ? `Handed to ${agentWord} with checkpoint ${input.checkpoint}. You stay the owner.` : `Scheduled: ${agentWord} starts then.`}${carried}`, answer.opId, answer.undoUntil);
+      say(`${!input.schedule ? autonomousDone(agent, input.checkpoint ?? 'after') : autonomousLaterDone(agent, input.schedule.at ? input.schedule.at.replace('T', ' ') : 'its set times')}${carried}`, answer.opId, answer.undoUntil);
       return true;
     }
-    // Work on it now: a session opens on the desk with the brief the host answered with. Take over: its own session.
+    // With you: a session opens on the desk with the brief the host answered with, or the task's own session.
     const target = deskFor(name);
     const projectOf = task.project ? projectIdOfBrain(task.project) : null;
     if (answer.sessionId) {
       const pane = addPaneToDesk(target.id, { sessionId: answer.sessionId, projectId: projectOf, paneView: 'chat' });
       showSession(target.id);
-      say(`Taken over: its session is open in desk ${deskName}.`, answer.opId, answer.undoUntil, () => removePane(pane));
+      say(`With you: its session is open in desk ${deskName}.`, answer.opId, answer.undoUntil, () => removePane(pane));
       return true;
     }
     const pane = projectOf ? addWorkerPane({
@@ -368,7 +368,7 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
     const answer = await splitOff(split.sessionId, {
       title, brief: brief.trim(), relation, when: mode === 'with_me' ? 'now' : 'park', projectId: projectId || split.projectId,
       ...(onto ? { existingTaskId: onto } : {}),
-      ...(handing ? { handOver: { mode: when === 'now' ? 'now' : 'schedule', delegate: agent, checkpoint, ...(schedule ? { schedule } : {}), ...(provider ? { provider } : {}) } } : {}),
+      ...(handing ? { agentMode: { mode: 'autonomous', agent, checkpoint, ...(schedule ? { schedule } : {}), ...(provider ? { provider } : {}) } } : {}),
       // Done when, Priority and Due go onto the task the split makes (not onto an existing one).
       ...(!onto && goal.trim() ? { goal: goal.trim() } : {}),
       ...(!onto && mode === 'only' && priority !== 'normal' ? { priority } : {}),
@@ -422,7 +422,7 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
     : mode === 'with_me' ? '⌘↵ to start'
       : mode === 'alone' ? (advanceAlone || when === 'now' ? 'Starts now' : repeating(when) ? `Runs ${whenText.toLowerCase()}` : `First run ${whenText}`)
         : null;
-  const primary = kind === 'split' && onto ? 'Add to the task' : kind === 'existing' && mode === 'with_me' && takeOver && !advance ? 'Take over' : actionLabel(kind, mode, when, agentWord);
+  const primary = kind === 'split' && onto ? 'Add to the task' : kind === 'existing' && mode === 'with_me' && takeOver && !advance ? 'Switch to with you' : actionLabel(kind, mode, when, agentWord);
 
   return (
     <div
@@ -495,7 +495,7 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
 
       {question && (
         <div className="mx-5 mt-3 flex flex-col gap-2 rounded-xl border border-status-you/40 bg-status-you/10 px-3 py-2.5 text-ui">
-          <span><b className="text-you-ink">{agentName(existing?.delegate)} asked you something that is still open:</b> {question}</span>
+          <span><b className="text-you-ink">{agentName(existing?.agent)} asked you something that is still open:</b> {question}</span>
           <span>Answer it first, or go on anyway: the question goes into the brief and stays in the journal.</span>
           {prefill.existing?.onAnswerFirst && <span><button type="button" className={BUTTON} onClick={() => { onClose(); prefill.existing?.onAnswerFirst?.(); }}>Answer first</button></span>}
         </div>
@@ -504,7 +504,7 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
       {/* Where and who */}
       <div className="flex flex-wrap items-center gap-2 px-5 pt-3.5">
         {kind === 'new' && spaces.length > 1
-          ? <PickChip label="Space" value={space?.name ?? '…'} items={spaces.map((s) => ({ label: s.name, checked: s.id === space?.id, onSelect: () => { setSpaceId(s.id); setDelegate(''); setPartOf(prefill.partOf ?? null); setDependsOn([]); } }))} />
+          ? <PickChip label="Space" value={space?.name ?? '…'} items={spaces.map((s) => ({ label: s.name, checked: s.id === space?.id, onSelect: () => { setSpaceId(s.id); setChosenAgent(''); setPartOf(prefill.partOf ?? null); setDependsOn([]); } }))} />
           : <StaticChip label="Space" value={space?.name ?? '…'} />}
         {kind === 'new'
           ? <PickChip label="Mission" value={missionName} items={missionItems} icon={<Folder aria-hidden className="size-3.5 text-muted-foreground" />} />
@@ -512,7 +512,7 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
             ? <PickChip label="Mission" value={missionName} items={splitMissionItems} icon={<Folder aria-hidden className="size-3.5 text-muted-foreground" />} />
             : <StaticChip label="Mission" value={kind === 'existing' ? (existing?.project ? board?.projects.find((p) => p.id === existing.project)?.name ?? existing.project : 'none') : missionName} icon={<Folder aria-hidden className="size-3.5 text-muted-foreground" />} />}
         {fields.agent && !(kind === 'split' && onto) && (agents.length > 1
-          ? <PickChip label="with" value={agentWord} items={agents.map((a) => ({ label: agentName(a), checked: a === agent, onSelect: () => setDelegate(a) }))} />
+          ? <PickChip label="with" value={agentWord} items={agents.map((a) => ({ label: agentName(a), checked: a === agent, onSelect: () => setChosenAgent(a) }))} />
           : <StaticChip label="with" value={agents.length ? agentWord : 'no agent in this space'} />)}
         {fields.runsOn === 'model' && agentChoice.choice && (
           <PickChip label="Runs on" value={`${agentChoice.groups.find((g) => g.provider === agentChoice.choice?.provider)?.label ?? agentChoice.choice.provider} · ${modelEntry?.label ?? agentChoice.choice.model ?? 'default'}`} items={modelItems} />
@@ -545,7 +545,7 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
         </div>
         <p className="m-0 text-ui text-muted-foreground">
           {advanceAlone ? 'It runs on the host now and advances the task stage by stage, stopping at each checkpoint.'
-            : kind === 'existing' && mode === 'with_me' && takeOver ? `The task's session opens on that desk, and ${agentName(existing?.delegate)} no longer works on it alone.`
+            : kind === 'existing' && mode === 'with_me' && takeOver ? `The task's session opens on that desk, and ${agentName(existing?.agent)} works on it with you.`
               : split && onto ? (mode === 'with_me' ? 'The brief goes to that task; its session opens, or a new one starts.' : 'The brief goes into that task; nothing starts.')
                 : modeLine(mode, agentWord)}
         </p>

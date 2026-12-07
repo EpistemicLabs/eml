@@ -81,7 +81,7 @@ describe('a session called by its task', () => {
           return true
         },
       },
-      tasks: { board: { nameOf: (taskId: string) => names.get(taskId) ?? null, delegated: (taskId: string) => delegated.get(taskId) ?? null, waitsSeen: (_spaceId: string | null, taskId: string) => seen.get(taskId) ?? null, refresh: async () => { refreshes += 1 } } },
+      tasks: { board: { nameOf: (taskId: string) => names.get(taskId) ?? null, autonomous: (taskId: string) => delegated.get(taskId) ?? null, waitsSeen: (_spaceId: string | null, taskId: string) => seen.get(taskId) ?? null, refresh: async () => { refreshes += 1 } } },
     }
     server = createHostServer(Object.assign(deps, { accountGate: openAccountGate }) as never, ['http://cockpit.test'])
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))

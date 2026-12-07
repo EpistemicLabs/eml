@@ -3,7 +3,7 @@ import { createSessionKind } from '../src/application/session-kind.js'
 
 type Entry = { taskId: string | null; spaceId: string | null; worker: boolean; parentSessionId: string | null; jobId: string | null }
 
-function setup(entries: Record<string, Partial<Entry>>, tasks: Record<string, { delegate?: string } | Error>, brain = true) {
+function setup(entries: Record<string, Partial<Entry>>, tasks: Record<string, { mode?: string } | Error>, brain = true) {
   const full = (e: Partial<Entry>): Entry => ({ taskId: null, spaceId: null, worker: false, parentSessionId: null, jobId: null, ...e })
   return createSessionKind({
     ledger: { get: (id: string) => (entries[id] ? full(entries[id]!) : undefined) } as never,
@@ -19,17 +19,17 @@ function setup(entries: Record<string, Partial<Entry>>, tasks: Record<string, { 
 }
 
 describe('session kind', () => {
-  it('reads the task as it stands now: handed over, the session works on its own, also one the user started', async () => {
-    const tasks: Record<string, { delegate?: string }> = { t1: {} }
+  it('reads the task as it stands now: autonomous, the session works on its own, also one the user started', async () => {
+    const tasks: Record<string, { mode?: string }> = { t1: {} }
     const kind = setup({ own: { taskId: 't1' }, runner: { taskId: 't1', worker: true } }, tasks)
     expect(await kind.worksAlone('own')).toBe(false)
     expect(await kind.worksAlone('runner')).toBe(false)
-    tasks.t1!.delegate = 'atlas'
+    tasks.t1!.mode = 'autonomous'
     expect(await kind.worksAlone('own')).toBe(true)
     expect(await kind.worksAlone('runner')).toBe(true)
   })
 
-  it('keeps a worker a session or a job started on its own on a task that is not handed over', async () => {
+  it('keeps a worker a session or a job started on its own on a task that is with its owner', async () => {
     const kind = setup({ spawned: { taskId: 't1', worker: true, parentSessionId: 'main' }, job: { taskId: 't1', worker: true, jobId: 'j1' } }, { t1: {} })
     expect(await kind.worksAlone('spawned')).toBe(true)
     expect(await kind.worksAlone('job')).toBe(true)

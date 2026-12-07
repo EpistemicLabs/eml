@@ -70,8 +70,8 @@ describe('a stalled step', () => {
 describe('the open steps of a main task', () => {
   it('lists the working ones first, and is covered when every step is', () => {
     const summary = stepsSummary([
-      step({ turn: 'waiting_on_others', group: 'mission' }, { id: 'a', name: 'A', delegate: 'atlas', nextRunAt: '2026-12-04T03:00:00Z' }),
-      step({ turn: 'agent_working' }, { id: 'b', name: 'B', delegate: 'atlas' }),
+      step({ turn: 'waiting_on_others', group: 'mission' }, { id: 'a', name: 'A', agent: 'atlas', nextRunAt: '2026-12-04T03:00:00Z' }),
+      step({ turn: 'agent_working' }, { id: 'b', name: 'B', agent: 'atlas' }),
       step({ turn: 'waiting_on_others' }, { id: 'c', name: 'C', waitingOn: { who: 'outside:Kim' } }),
     ], NOW)!
     expect(summary.covered).toBe(true)

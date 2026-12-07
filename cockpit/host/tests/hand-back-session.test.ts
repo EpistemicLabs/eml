@@ -10,7 +10,7 @@ const call = { result: 'x', for_parent: [{ kind: 'fact' as const, text: 'y' }] }
 
 describe('the start context', () => {
   it('lists the open steps, then the closed ones with their outcome', () => {
-    const text = stepsContext([step('done', 'resolved', { outcome: 'Shipped.' }), step('open', 'active', { delegate: 'atlas' })]).join('\n')
+    const text = stepsContext([step('done', 'resolved', { outcome: 'Shipped.' }), step('open', 'active', { agent: 'atlas', mode: 'autonomous' })]).join('\n')
     const order = ['updates wake nobody', 'open (open): active, atlas works on it', 'done (done): done: Shipped.'].map((part) => text.indexOf(part))
     expect(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1]))).toBe(true)
   })

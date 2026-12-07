@@ -4,11 +4,9 @@ import { MAX_RUNNING, MAX_STANDALONE, START_GRACE_MS, holdsSlot, isStandaloneRun
 const t = (id: string, status: string, props: GateTask['properties'] = {}, extra: Partial<GateTask> = {}): GateTask =>
   ({ id, status, scope: 'project.eml', title: id, properties: props, ...extra })
 const REQUESTED = '2026-11-24T10:00:00.000Z'
-/** A planned step handed over: its delegation follows delegate and checkpoint (as core mirrors them), with a request. */
-const ready = (props: GateTask['properties'] = {}) => {
-  const p = { delegate: 'atlas', checkpoint: 'after', assignee_ids: ['lara'], ...props }
-  return t('step', 'planned', { ...p, ...(p.delegate ? { delegation: { agent: p.delegate, ...(p.checkpoint ? { checkpoint: p.checkpoint } : {}), requested_at: REQUESTED } } : {}) })
-}
+/** A planned autonomous step with its checkpoint and a start request (as core settles them). */
+const ready = (props: GateTask['properties'] = {}) =>
+  t('step', 'planned', { agent: 'atlas', mode: 'autonomous', checkpoint: 'after', requested_at: REQUESTED, assignee_ids: ['lara'], ...props })
 const gate = (patch: Partial<GateInput> = {}) => runnerBlock({ task: ready(), deps: [], running: 0, shared: false, me: 'lara', ...patch })
 
 describe('the runner gate', () => {
@@ -17,13 +15,13 @@ describe('the runner gate', () => {
     expect(gate({ parent: { id: 'plan', task: t('plan', 'active') }, deps: [{ id: 'a', task: t('a', 'resolved') }] })).toBeNull()
   })
 
-  it('is not runner work when closed, without a delegate or a checkpoint, or without an open request; an active one with a request is (v0.23)', () => {
+  it('is not runner work when closed, with its owner or without a checkpoint, or without an open request; an active one with a request is (v0.23)', () => {
     expect(gate({ task: { ...ready(), status: 'active' } })).toBeNull()
     expect(gate({ task: { ...ready(), status: 'resolved' } })).toEqual({ kind: 'not_runner_work' })
     expect(gate({ lastRunStartedAt: '2026-11-24T10:00:01.000Z' })).toEqual({ kind: 'not_runner_work' })
     expect(gate({ lastRunStartedAt: '2026-11-24T09:00:00.000Z' })).toBeNull()
-    expect(gate({ task: t('step', 'planned', { delegate: 'atlas', checkpoint: 'after' }) })).toEqual({ kind: 'not_runner_work' })
-    expect(gate({ task: ready({ delegate: undefined }) })).toEqual({ kind: 'not_runner_work' })
+    expect(gate({ task: t('step', 'planned', { agent: 'atlas', mode: 'autonomous', checkpoint: 'after' }) })).toEqual({ kind: 'not_runner_work' })
+    expect(gate({ task: ready({ mode: 'with_you' }) })).toEqual({ kind: 'not_runner_work' })
     expect(gate({ task: ready({ checkpoint: undefined }) })).toEqual({ kind: 'not_runner_work' })
   })
 
@@ -125,8 +123,8 @@ describe('holdsSlot', () => {
   it('reads the newest start and the standalone group', () => {
     expect(newestStart(null, undefined)).toBeNull()
     expect(newestStart(now - 5, new Date(now).toISOString(), 'not a date')).toBe(now)
-    expect(isStandaloneRunnerTask({ properties: { checkpoint: 'after', delegate: 'atlas' } })).toBe(true)
-    expect(isStandaloneRunnerTask({ parent_id: 'plan', properties: { checkpoint: 'after', delegate: 'atlas' } })).toBe(false)
-    expect(isStandaloneRunnerTask({ properties: { delegate: 'atlas' } })).toBe(false)
+    expect(isStandaloneRunnerTask({ properties: { mode: 'autonomous' } })).toBe(true)
+    expect(isStandaloneRunnerTask({ parent_id: 'plan', properties: { mode: 'autonomous' } })).toBe(false)
+    expect(isStandaloneRunnerTask({ properties: { mode: 'with_you' } })).toBe(false)
   })
 })

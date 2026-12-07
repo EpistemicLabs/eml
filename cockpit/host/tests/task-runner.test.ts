@@ -14,10 +14,22 @@ type Mod = typeof import('../src/application/task-runner.js')
 
 type T = { id: string; status: string; goal?: string; author?: string; title?: string; scope?: string; checkpoint?: string; depends_on?: string[]; assignee_ids?: string[]; delegate?: string; delegation?: Record<string, unknown>; schedule?: Record<string, unknown>; waiting_on?: Record<string, string>; waits?: unknown[]; parent?: string; provider?: string }
 const DAILY = { crons: ['0 9 * * *'], time_zone: 'UTC' }
-/** The task's delegation: as given, else requested when planned with a delegate and a checkpoint; its schedule is a field of its own beside it. */
-const delegationOf = (t: T): { delegation?: Record<string, unknown>; schedule?: Record<string, unknown> } => {
-  const base = t.delegation ?? (t.status === 'planned' && t.delegate && t.checkpoint ? { agent: t.delegate, checkpoint: t.checkpoint, requested_at: '2026-01-01T00:00:00.000Z' } : null)
-  return { ...(base ? { delegation: base } : {}), ...(t.schedule ? { schedule: t.schedule } : {}) }
+/**
+ * The task's agent, mode and request as the brain holds them (schema 27), from the tests' words: a delegate (or a
+ * delegation) is an autonomous task's agent; its request as given, else one when planned with a checkpoint. Its
+ * schedule is a field of its own beside it.
+ */
+const delegationOf = (t: T): Record<string, unknown> => {
+  const given = t.delegation as { agent?: string; checkpoint?: string; requested_at?: string } | undefined
+  const agent = given?.agent ?? t.delegate
+  const checkpoint = given ? given.checkpoint : t.checkpoint
+  const requested = given ? given.requested_at : t.status === 'planned' && t.delegate && t.checkpoint ? '2026-01-01T00:00:00.000Z' : undefined
+  return {
+    ...(agent ? { agent, mode: 'autonomous' } : {}),
+    ...(checkpoint ? { checkpoint } : {}),
+    ...(agent && requested ? { requested_at: requested } : {}),
+    ...(t.schedule ? { schedule: t.schedule } : {}),
+  }
 }
 
 /** A brain with tasks and their part_of relations, as GET /engram?with_relations and /list give them. */
@@ -25,7 +37,7 @@ function brainOf(list: T[], runs: Array<Record<string, unknown>> = []) {
   const byId = new Map(list.map((t) => [t.id, t]))
   const view = (t: T) => ({
     id: t.id, title: t.title ?? t.id, content: `do ${t.id}`, status: t.status, scope: t.scope ?? 'project.eml', parent_id: t.parent ?? null, ingested_by: t.author ?? null,
-    properties: { ...(t.goal ? { goal: t.goal } : {}), ...(t.checkpoint ? { checkpoint: t.checkpoint } : {}), ...(t.depends_on ? { depends_on: t.depends_on } : {}), ...(t.assignee_ids ? { assignee_ids: t.assignee_ids } : {}), ...(t.delegate ? { delegate: t.delegate } : {}), ...delegationOf(t), ...(t.waiting_on ? { waiting_on: t.waiting_on } : {}), ...(t.waits ? { waits: t.waits } : {}), ...(t.provider ? { provider: t.provider } : {}) },
+    properties: { ...(t.goal ? { goal: t.goal } : {}), ...(t.checkpoint ? { checkpoint: t.checkpoint } : {}), ...(t.depends_on ? { depends_on: t.depends_on } : {}), ...(t.assignee_ids ? { assignee_ids: t.assignee_ids } : {}), ...delegationOf(t), ...(t.waiting_on ? { waiting_on: t.waiting_on } : {}), ...(t.waits ? { waits: t.waits } : {}), ...(t.provider ? { provider: t.provider } : {}) },
     relations: list.filter((o) => o.parent === t.id || t.parent === o.id).map((o) => (o.parent === t.id
       ? { source_id: o.id, target_id: t.id, relation: 'part_of' }
       : { source_id: t.id, target_id: o.id, relation: 'part_of' })),
@@ -173,7 +185,7 @@ describe('task runner', () => {
 
   it('tells a continued session to carry on alone; a new one that the runner started it', () => {
     const step = { id: 't1', title: 'Fix it', content: 'do it' }
-    expect(mod.stepPrompt({ ...step, continued: true }, 'after').split('\n')[0]).toBe('The owner delegated "Fix it" (task t1) to you: carry on with it on your own from where this conversation stands.')
+    expect(mod.stepPrompt({ ...step, continued: true }, 'after').split('\n')[0]).toBe('The owner set "Fix it" (task t1) autonomous: carry on with it on your own from where this conversation stands.')
     expect(mod.stepPrompt(step, 'after').split('\n')[0]).toBe('The task runner started you for "Fix it" (task t1).')
   })
 
@@ -424,7 +436,7 @@ describe('task runner', () => {
 
 describe('the newest start per task', () => {
   it('keeps the newest run of each task when several come newest first', async () => {
-    const { lastStartsOf } = await import('../src/domain/delegation.js')
+    const { lastStartsOf } = await import('../src/domain/task-mode.js')
     const starts = lastStartsOf([
       { task_id: 't', started_at: '2026-11-24T10:00:00.000Z' }, { task_id: 't', started_at: '2026-11-23T10:00:00.000Z' },
       { task_id: 'u', started_at: '2026-11-20T10:00:00.000Z' },
@@ -478,14 +490,14 @@ describe('the delegation request (v0.23)', () => {
   })
 })
 
-describe('the owner\'s own session and Delegate now (B3)', () => {
+describe('the owner\'s own session and a switch to autonomous (B3)', () => {
   type Busy = typeof import('../src/domain/runner-busy.js')
   let busy: Busy
   beforeAll(async () => { busy = await import('../src/domain/runner-busy.js') })
 
   const at = (iso: string, more: Partial<{ archived: boolean; working: boolean }> = {}) => ({ createdAt: iso, archived: false, working: false, ...more })
 
-  it('an idle session from before Delegate now does not block; a later, a working or an un-delegated one does', () => {
+  it('an idle session from before the switch to autonomous does not block; a later, a working or one without a switch does', () => {
     const delegated = '2026-11-23T10:00:00.000Z'
     expect(busy.sessionsBlockRunner([at('2026-11-23T09:00:00.000Z')], delegated, false)).toBe(false)
     expect(busy.sessionsBlockRunner([at('2026-11-23T09:00:00.000Z', { working: true })], delegated, false)).toBe(true)
@@ -500,26 +512,30 @@ describe('the owner\'s own session and Delegate now (B3)', () => {
     expect(busy.sessionsBlockRunner([], null, false)).toBe(false)
   })
 
-  it('reproduced: Delegate now on an active task while the owner\'s idle session on it is open starts the delegate', async () => {
+  it('reproduced: autonomous on an active task while the owner\'s idle session on it is open starts its agent', async () => {
     const { createTaskCommands, TaskCommandStore, UNDO_WINDOW_MS } = await import('../src/application/task-commands.js')
     const { SessionLedger } = await import('../src/session-ledger.js')
     const list: T[] = [{ id: 'own-task', status: 'active', assignee_ids: ['lara'], goal: 'Done' }]
     const brain = brainOf(list)
-    // The owner's own session on the task, open and idle, from before the hand-over.
+    // The owner's own session on the task, open and idle, from before the switch.
     const ledger = new SessionLedger()
     ledger.recordSpawn('own', null, 'bp-eml', 'claude', false, 'own-task')
     let now = Date.now() + 60_000
     const commands = createTaskCommands({
       store: new TaskCommandStore(join(home, 'b3-commands.json')), space: () => ({ id: 'main', name: 'Main', shared: false }) as never,
       brain: () => ({ get: brain.get, post: async (path: string, body: Record<string, unknown>) => {
-        // As core mirrors it: the delegation sets the flat fields too.
-        const t = list[0]; const d = body.delegation as { agent: string; checkpoint?: string } | undefined
-        if (d) { t.delegation = d; t.delegate = d.agent; t.checkpoint = d.checkpoint }
+        // As core settles it: autonomous gets its checkpoint and a start request at the write's time.
+        const t = list[0]
+        if (body.mode === 'autonomous') {
+          const agent = (body.agent as string | undefined) ?? t.delegate ?? 'atlas'
+          t.delegate = agent; t.checkpoint = (body.checkpoint as string | undefined) ?? t.checkpoint ?? 'after'
+          t.delegation = { agent, checkpoint: t.checkpoint, requested_at: new Date(now).toISOString() }
+        }
         return brain.post(path, body)
       } }),
       agentsOf: async () => ['atlas'], changed: () => {}, now: () => now, log: () => {},
     })
-    await commands.submit({ opId: 'op-b3', kind: 'hand_over', spaceId: 'main', taskId: 'own-task', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } })
+    await commands.submit({ opId: 'op-b3', kind: 'mode', spaceId: 'main', taskId: 'own-task', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } })
     now += UNDO_WINDOW_MS + 1
     await commands.tick()
     // the status stays active (it moves forward only); the request starts it
@@ -530,7 +546,7 @@ describe('the owner\'s own session and Delegate now (B3)', () => {
     const runner = createTaskRunner({ stepQuestions: { check: async () => {} },
       spaces: { list: () => [{ shared: false, name: 'Main' } as never] }, brain: () => brain, me: 'lara', log: () => {},
       // As index.ts wires it.
-      busy: (id) => busy.sessionsBlockRunner(ledger.list().filter((e) => e.taskId === id).map((e) => ({ createdAt: e.createdAt, archived: Boolean(e.archivedAt), working: false })), commands.delegatedAt(id), false),
+      busy: (id) => busy.sessionsBlockRunner(ledger.list().filter((e) => e.taskId === id).map((e) => ({ createdAt: e.createdAt, archived: Boolean(e.archivedAt), working: false })), commands.autonomousAt(id), false),
       held: (id) => commands.held(id) || commands.together(id),
       start: (_space, step) => { started.push(step.id); return null },
     })

@@ -1,8 +1,8 @@
 import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { BrainSpace } from '../brain-space.js'
 import { planSplit, type SplitRefusal, type SplitRelation, type SplitWhen } from '../domain/split.js'
-import { innerHandOver, type CommandRefusal, type Submitted, type TaskCommand, type TaskCommandStore } from './task-commands.js'
-import type { HandOverRefusal, HandOverRequest } from '../domain/hand-over.js'
+import { innerModeSwitch, type CommandRefusal, type Submitted, type TaskCommand, type TaskCommandStore } from './task-commands.js'
+import type { ModeRefusal, ModeRequest } from '../domain/mode-switch.js'
 import type { DeliveryOutcome } from '../domain/session-delivery.js'
 import { retryHelps } from './task-lease.js'
 import { ownersFor, projectScope, type OwnedTask } from '../domain/task-owner.js'
@@ -18,8 +18,8 @@ import { ownersFor, projectScope, type OwnedTask } from '../domain/task-owner.js
  * starts none. The brief goes to that session as a message and the page opens it (`routed`); Undo then leaves that
  * session alone. A holder that cannot take the message, or a session still starting on the task, refuses the split.
  *
- * A split always makes a task (or goes onto one). With a hand-over (now or at a time) the new task goes to an agent
- * alone: it stays planned, no session starts here, and the hand-over runs as one inside the split (its opId plus
+ * A split always makes a task (or goes onto one). Set autonomous (now or at a time), the new task's agent works on it
+ * on its own: it stays planned, no session starts here, and the switch runs as one inside the split (its opId plus
  * ":hand", application/task-commands.ts), checked before anything is written. Undo drops it with the task.
  */
 
@@ -36,8 +36,8 @@ export interface SplitInput {
   projectId: string
   /** An open task to split onto instead of making a new one. */
   existingTaskId?: string
-  /** Hand the new task to an agent alone: mode now or schedule, as the hand-over route takes it. */
-  handOver?: HandOverRequest
+  /** Set the new task autonomous (now or at a time), as the mode route takes it. */
+  switchTo?: ModeRequest
   /** Set on the new task (the New task window): Done when, priority, due date (YYYY-MM-DD). */
   goal?: string
   priority?: string
@@ -73,17 +73,17 @@ export interface SplitSessionDeps {
   log(line: string): void
   /** This cockpit's member: the new task's owner when the session's task names none. */
   me: string
-  /** The task commands (application/task-commands.ts), for a split's hand-over. Without them a split with one is refused. */
+  /** The task commands (application/task-commands.ts), for a split's switch to autonomous. Without them a split with one is refused. */
   handOvers?: {
-    checkHandOver(spaceId: string, draft: { title: string; goal?: string }, req: HandOverRequest): Promise<{ ok: true } | { ok: false; refusal: CommandRefusal; message?: string }>
-    submit(input: { opId: string; kind: 'hand_over'; spaceId: string; taskId: string; handOver: HandOverRequest }): Promise<Submitted>
+    checkModeSwitch(spaceId: string, draft: { title: string; goal?: string }, req: ModeRequest): Promise<{ ok: true } | { ok: false; refusal: CommandRefusal; message?: string }>
+    submit(input: { opId: string; kind: 'mode'; spaceId: string; taskId: string; switchTo: ModeRequest }): Promise<Submitted>
     withdraw(opId: string): void
   }
 }
 
 export type SplitAnswer =
   | { ok: true; command: TaskCommand }
-  | { ok: false; refusal: SplitRefusal | HandOverRefusal | 'unknown_session' | 'unknown_project' | 'unknown_task' | 'no_brain' | 'unknown_command' | 'undo_expired' | 'in_flight' | 'task_starting' | 'task_held_by_you' | 'task_held'; message?: string; retry?: boolean }
+  | { ok: false; refusal: SplitRefusal | ModeRefusal | 'unknown_session' | 'unknown_project' | 'unknown_task' | 'no_brain' | 'unknown_command' | 'undo_expired' | 'in_flight' | 'task_starting' | 'task_held_by_you' | 'task_held'; message?: string; retry?: boolean }
 
 /** The first message of the new session: the brief, not the chat it came from. */
 export function splitPrompt(input: { title: string; brief: string; fromTitle: string; taskId: string | null; existing?: boolean }): string {
@@ -136,11 +136,11 @@ export function createSplitSession(deps: SplitSessionDeps) {
         if (!found || (found.status !== 'planned' && found.status !== 'active')) return { ok: false, refusal: 'unknown_task' }
         existingTask = { id: input.existingTaskId, title: found.title ?? input.existingTaskId }
       }
-      const handOver = input.handOver
+      const handOver = input.switchTo
       if (handOver) {
-        if (existingTask) return { ok: false, refusal: 'invalid', message: 'A split onto an open task keeps that task as it is: hand it over from the task.' }
-        if (handOver.mode !== 'now' && handOver.mode !== 'schedule') return { ok: false, refusal: 'invalid', message: 'A split hands its task to an agent alone, now or at a time; when now starts a session with you.' }
-        if (!deps.handOvers) return { ok: false, refusal: 'invalid', message: 'This cockpit cannot hand a split over.' }
+        if (existingTask) return { ok: false, refusal: 'invalid', message: 'A split onto an open task keeps that task as it is: set it autonomous from the task.' }
+        if (handOver.mode !== 'autonomous') return { ok: false, refusal: 'invalid', message: 'A split sets its task autonomous, now or at a time; when now starts a session with you.' }
+        if (!deps.handOvers) return { ok: false, refusal: 'invalid', message: 'This cockpit cannot set a split autonomous.' }
       }
       const planned = planSplit(
         { sessionId: input.sessionId, sessionTitle: facts.title, taskId: sourceTask, taskTitle: source?.title ?? null },
@@ -148,10 +148,10 @@ export function createSplitSession(deps: SplitSessionDeps) {
           ...(input.goal ? { goal: input.goal } : {}), ...(input.priority ? { priority: input.priority } : {}), ...(input.dueDate ? { dueDate: input.dueDate } : {}) },
       )
       if (!planned.ok) return planned
-      // What the hand-over would refuse is refused before anything is written.
+      // What the switch to autonomous would refuse is refused before anything is written.
       if (handOver && !existing?.split?.createdTaskId) {
-        const checked = await deps.handOvers!.checkHandOver(space.id, { title: input.title, goal: handOver.goal ?? input.goal }, handOver)
-        if (!checked.ok) return { ok: false, refusal: checked.refusal as HandOverRefusal, ...(checked.message ? { message: checked.message } : {}) }
+        const checked = await deps.handOvers!.checkModeSwitch(space.id, { title: input.title, goal: handOver.goal ?? input.goal }, handOver)
+        if (!checked.ok) return { ok: false, refusal: checked.refusal as ModeRefusal, ...(checked.message ? { message: checked.message } : {}) }
       }
       const { plan } = planned
       if ((plan.task || plan.journal.source || plan.journal.existing) && !brain) return { ok: false, refusal: 'no_brain' }
@@ -189,7 +189,8 @@ export function createSplitSession(deps: SplitSessionDeps) {
         record({ journaled: { ...command.split!.journaled, existing: true } })
       }
       if (plan.task && !createdTaskId) {
-        createdTaskId = (await brain!.post('/engram/task', plan.task) as { id: string }).id
+        // its agent, named: the space's (the mode is the switch's, inside the split)
+        createdTaskId = (await brain!.post('/engram/task', { ...plan.task, ...(space.agent ? { agent: space.agent } : {}) }) as { id: string }).id
         record({ createdTaskId })
       }
       if (createdTaskId && plan.originLink && !command.split!.linked) {
@@ -206,8 +207,8 @@ export function createSplitSession(deps: SplitSessionDeps) {
       }
       if (handOver && createdTaskId && !command.split!.handedOver) {
         // The goal goes with it: the task the split made has none of its own.
-        const handed = await deps.handOvers!.submit({ opId: innerHandOver(input.opId), kind: 'hand_over', spaceId: space.id, taskId: createdTaskId, handOver })
-        if (!handed.ok) throw new Error(handed.message ?? `its hand-over was refused (${handed.refusal})`)
+        const handed = await deps.handOvers!.submit({ opId: innerModeSwitch(input.opId), kind: 'mode', spaceId: space.id, taskId: createdTaskId, switchTo: handOver })
+        if (!handed.ok) throw new Error(handed.message ?? `its switch to autonomous was refused (${handed.refusal})`)
         record({ handedOver: true })
       }
       let spawnedSessionId = command.split!.spawnedSessionId
@@ -247,7 +248,7 @@ export function createSplitSession(deps: SplitSessionDeps) {
         await brain!.post(`/task/${createdTaskId}/track`, { status: 'invalidated', outcome: 'Split undone', text: 'The split was undone in the chat it came from.' })
       }
       if (sourceTaskId && createdTaskId) await brain!.post(`/task/${sourceTaskId}/track`, { text: `The split of ${title} was undone.` })
-      deps.handOvers?.withdraw(innerHandOver(opId))
+      deps.handOvers?.withdraw(innerModeSwitch(opId))
       const undone: TaskCommand = { ...command, state: 'undone' }
       deps.store.put(undone, deps.now())
       deps.changed()

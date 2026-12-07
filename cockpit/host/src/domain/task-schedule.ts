@@ -1,15 +1,15 @@
 import { nextCronTime, parseCron, shortestGap, type CronSpec } from './schedule.js'
-import type { ScheduleFields } from './delegation.js'
+import type { ScheduleFields } from './task-mode.js'
 
 /**
  * A task's schedule (decision task-schedules-live-in-the-brain): the task's schedule field is the only place a schedule
- * lives, apart from its delegation: who works on a task and when someone looks again are separate. It holds repeating
+ * lives, apart from its agent and mode: who works on a task and when someone looks again are separate. It holds repeating
  * times (crons, read in time_zone) and at most one wake-up (at, with its reason why, who it is for, by, and
  * the session that set it, by_session). paused holds for the whole schedule; ends_at ends the repeating times and
  * leaves the wake-up alone, which fires at its own time. The next run is computed from it, never stored, and the
  * task's text says what each time is for.
  *
- * Only firing, an explicit removal or the task closing ends a wake-up: a hand-over never does.
+ * Only firing, an explicit removal or the task closing ends a wake-up: a mode switch never does.
  *
  * The cockpit of the task's owner fires it. What only that machine needs it keeps in a local record per task
  * (domain/job.ts): among it the cursor the crons are due after and the wake-up it fired last.
@@ -317,7 +317,7 @@ export function addCron(schedule: ScheduleFields | null | undefined, cron: strin
  * The zone a cron must be written in to join the schedule, when `zone` is another one: a task's repeating times are
  * read in ONE zone, so a cron written elsewhere would join it at other hours than its writer meant. Null when the
  * cron can be added as it is (the schedule has no repeating time yet, or theirs is this zone). The one rule for every
- * way a repeating time is added: the schedule tool and the page's hand-over.
+ * way a repeating time is added: the schedule tool and the page's switch to autonomous.
  */
 export function cronZoneRefusal(schedule: ScheduleFields | null | undefined, zone: string): string | null {
   // Repeating times that name no zone are read in UTC (nextRunOfSchedule, dueOf).
@@ -371,7 +371,7 @@ export interface WakePeople {
 
 /**
  * The wake-up is a person's reminder: its by is this cockpit's member or one of the task's owners. Any other by is an
- * agent's, and a wake-up that names nobody is the delegated agent's: both fire as a run on the task.
+ * agent's, and a wake-up that names nobody is the task's agent's: both fire as a run on the task.
  */
 export function isReminder(by: string | null | undefined, people: WakePeople): boolean {
   return Boolean(by) && (by === people.me || (people.owners ?? []).includes(by!))

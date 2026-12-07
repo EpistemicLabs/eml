@@ -32,7 +32,7 @@ export interface RunFacts {
 }
 
 /**
- * A run's id is its session's id. A later run of the same session (a delegation that continued it, see
+ * A run's id is its session's id. A later run of the same session (a switch to autonomous that continued it, see
  * runIdOf) adds when it started after RUN_SEPARATOR; session ids never contain it.
  */
 export const RUN_SEPARATOR = '_'
@@ -114,7 +114,7 @@ export function runStateOf(turn: TurnState | undefined): Exclude<RunState, 'ende
 
 /**
  * Who started a session's run and who drives it, from its ledger entry. A later run (runStartedAt) is the runner's:
- * it gave the session its task's start prompt when the task was delegated.
+ * it gave the session its task's start prompt when the task was set autonomous.
  */
 export function runOriginOf(entry: { jobId: string | null; worker: boolean; parentSessionId: string | null; runStartedAt?: string | null }): { origin: RunOrigin; driver: RunDriver } {
   if (entry.runStartedAt) return { origin: 'runner', driver: 'agent' }

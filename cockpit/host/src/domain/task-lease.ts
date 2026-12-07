@@ -12,10 +12,10 @@ import type { SpawnRequest } from './spawn-request.js'
  *   - else the task's newest session that is not put away and is not a scheduled run. Idle and stopped sessions hold
  *     it too: a message to a stopped session resumes it (application/deliver-message.ts).
  *
- * Helpers count here, unlike the task's own session that a hand-over continues (domain/own-session.ts ownSessionOf,
+ * Helpers count here, unlike the task's own session that a switch to autonomous continues (domain/own-session.ts ownSessionOf,
  * which skips sessions with a parent session or a job). A worker a session started with --task on a task that had no
  * holder is still a helper (it shows under its parent), yet it is the one session on the task: if the lease skipped
- * it, the next start would add a second session. Delegate continues only the own session (ownSessionOf).
+ * it, the next start would add a second session. Autonomous continues only the own session (ownSessionOf).
  *
  * Scheduled runs (origin 'job', a jobId) keep a session per run: they never hold the lease, are never revoked and
  * never redirected.
@@ -122,7 +122,7 @@ export function decideAdd<R extends LeaseRequest>(incoming: Pick<SpawnRequest, '
 export interface StaleFacts {
   /** The owner works on it now or took it over (application/task-commands.ts together). */
   together: boolean
-  /** A hand-over of it can still be undone, or one was undone after the request was queued. */
+  /** A mode switch of it can still be undone, or one was undone after the request was queued. */
   held: boolean
   /** The task was closed since the request was made. */
   closed?: boolean
@@ -138,7 +138,7 @@ export function staleRunnerRequest(request: Pick<SpawnRequest, 'id' | 'origin' |
   if (request.origin !== 'runner') return null
   if (facts.closed) return 'its task was closed'
   if (facts.together) return 'the owner works on the task now'
-  if (facts.held) return 'its hand-over was changed or undone'
+  if (facts.held) return 'its mode switch was changed or undone'
   const session = facts.session
   if (session && session.sessionId !== request.id && Date.parse(session.createdAt) >= Date.parse(request.createdAt)) {
     return `session ${session.sessionId.slice(0, 8)} started on the task meanwhile`
