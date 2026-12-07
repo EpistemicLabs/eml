@@ -151,8 +151,8 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
         <span className="flex-1" />
         <SpaceFilter spaceId={spaceId} spaces={board.spaces} onChange={onSpace} />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">{items}</div>
-      <UnreadFold {...unread} now={now} openSessionId={openSessionId} />
+      {/* Unread answers ends the list and scrolls with it: nothing to do, so it is not pinned (Dominik 2026-12-07). */}
+      <div className="min-h-0 flex-1 overflow-y-auto">{items}<UnreadFold {...unread} now={now} openSessionId={openSessionId} inList /></div>
       <Running {...running} foldable />
       <NextRuns {...next} now={now} onAllSchedules={onAllSchedules} foldable />
     </nav>
