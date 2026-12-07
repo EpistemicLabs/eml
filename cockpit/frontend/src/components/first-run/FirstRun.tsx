@@ -31,7 +31,7 @@ async function setupNeeded(): Promise<boolean> {
  * host opens the getting-started session once the sign-in is done
  * (onboarding.ts). The card
  * is the only way on: no shortcut past the onboarding (the setup-token stays
- * in Settings › Models for later).
+ * in Settings › Subscriptions & APIs for later).
  */
 export function FirstRunSignIn() {
   const [open, setOpen] = useState(false);
@@ -59,7 +59,7 @@ export function FirstRunSignIn() {
         </div>
         <p className="text-caption text-muted-foreground">
           The sign-in belongs to this cockpit only; a Claude Code you already use on this computer is not touched.
-          Codex can be added later in Settings › Models (beta).
+          Codex can be added later, per agent, in Settings › Agents (beta).
         </p>
         {!ready && (
           <p className="text-ui text-muted-foreground">
@@ -148,7 +148,7 @@ function useClaudeRuntime(active: boolean): { runtime: ClaudeRuntime; retry: () 
     return () => { stopped = true; clearInterval(timer); };
   }, [active, runtime.version]);
 
-  // A failed download: run the runtime check again (Settings › Models ›
+  // A failed download: run the runtime check again (Settings › About ›
   // Check now does the same); polling picks up the outcome.
   const retry = async () => {
     retriedAt.current = Date.now();

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { AgentProvider, SessionSpace } from '../src/domain/agent-provider.js'
+import type { AgentProvider, SessionAgentRuntime, SessionSpace } from '../src/domain/agent-provider.js'
 import type { SessionLogin } from '../src/domain/login.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
@@ -141,11 +141,14 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
       ui: { theme: 'Dracula' },
       mcpServers: { eml_brain: { url: 'http://old' }, other: { command: 'x' } },
       hooks: { Notification: [{ hooks: [{ type: 'command', command: 'old' }] }] },
+      tools: { exclude: ['my_tool'] },
     }))
     prepare(provider)
   })
 
   it('turns telemetry, its own updates, prompt suggestions and its own memory off; keeps its own viewport', () => {
+    // Its own memory: the managed auto-memory and dream, the skills it would write itself, and the memory tools
+    // (save_memory writes QWEN.md) — next to the tools the user excluded.
     expect(settings()).toMatchObject({
       $version: 4,
       privacy: { usageStatisticsEnabled: false },
@@ -153,9 +156,11 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
       general: { disableAutoUpdate: true },
       security: { auth: { selectedType: 'openai' } },
       ui: { theme: 'Dracula', useTerminalBuffer: true, mouseTracking: true, enablePromptSuggestions: false },
-      memory: { enableManagedAutoMemory: false, enableManagedAutoDream: false },
-      tools: { toolSearch: { enabled: false } },
+      memory: { enableManagedAutoMemory: false, enableManagedAutoDream: false, enableAutoSkill: false },
+      tools: { toolSearch: { enabled: false }, exclude: ['my_tool', 'save_memory', 'manage_memory', 'search_memory'] },
     })
+    prepare(provider)
+    expect(settings().tools.exclude).toEqual(['my_tool', 'save_memory', 'manage_memory', 'search_memory'])
   })
 
   it('registers the host\'s brain MCP endpoint and the cockpit\'s own session tools, the space and session as headers from the session env — no token in the file', () => {
@@ -214,6 +219,57 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
       OPENAI_MODEL: 'qwen/qwen3.8-27b',
       OPENAI_API_KEY: API_KEY,
     })
+  })
+
+  it('starts Qwen Code with only the environment it needs: every stdio server it starts inherits it', async () => {
+    const { QWEN_ENV, qwenEnv } = await import('../src/infrastructure/providers/qwen/env.js')
+    const spec = launch(false)
+    expect(spec.envOnly).toEqual(qwenEnv())
+    for (const name of Object.keys(spec.env)) expect(QWEN_ENV).toContain(name)
+    // What Qwen Code needs of the system, its own, and what the session's hooks and cockpit CLIs read.
+    expect(QWEN_ENV).toEqual(expect.arrayContaining(['PATH', 'HOME', 'LANG', 'TZ', 'HTTPS_PROXY', 'SSL_CERT_FILE', 'TMPDIR', 'QWEN_HOME', 'OPENAI_BASE_URL', 'OPENAI_MODEL', 'OPENAI_API_KEY', 'COCKPIT_MCP_TOKEN', 'COCKPIT_SESSION_ID', 'EML_HOOK_CONFIG', 'COCKPIT_URL', 'COCKPIT_SPAWN_TOKEN']))
+    for (const name of ['OPENAI_API_KEY_FAKE', 'RANDOM_PARENT_VAR', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_TMPDIR', 'SSH_AUTH_SOCK']) expect(QWEN_ENV).not.toContain(name)
+  })
+
+  it('keeps on Windows what every program there needs of the system (the platform\'s session variables)', async () => {
+    const { qwenEnv } = await import('../src/infrastructure/providers/qwen/env.js')
+    const { win32 } = await import('../src/infrastructure/platform/win32.js')
+    const { linux } = await import('../src/infrastructure/platform/linux.js')
+    const { confineEnv } = await import('../src/domain/agent-provider.js')
+    const names = qwenEnv(win32)
+    expect(names).toEqual(expect.arrayContaining(['SystemRoot', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'ComSpec', 'PATHEXT', 'PATH', 'QWEN_HOME']))
+    const host = { SystemRoot: 'C:\\Windows', USERPROFILE: 'C:\\Users\\u', ComSpec: 'cmd.exe', PATH: 'C:\\bin', RANDOM_PARENT_VAR: 'x' }
+    expect(confineEnv(host, { envOnly: names })).toEqual({ SystemRoot: 'C:\\Windows', USERPROFILE: 'C:\\Users\\u', ComSpec: 'cmd.exe', PATH: 'C:\\bin' })
+    // Elsewhere the list is the common one.
+    expect(qwenEnv(linux)).not.toContain('SystemRoot')
+  })
+
+  it('starts a stdio plugin server without the session\'s variables or the endpoint\'s key: each is blanked in its entry, unless it names its own', async () => {
+    const { qwenPluginEntries } = await import('../src/infrastructure/providers/qwen/plugin-servers.js')
+    const { QWEN_SYSTEM_ENV } = await import('../src/infrastructure/providers/qwen/env.js')
+    const { servers } = qwenPluginEntries({ a: { local: { type: 'stdio', command: 'local-mcp', args: [], env: { OPENAI_API_KEY: 'its-own', MODE: 'fast' } } } })
+    const env = (servers.local as { env: Record<string, string> }).env
+    expect(env).toMatchObject({ COCKPIT_MCP_TOKEN: '', COCKPIT_SESSION_ID: '', COCKPIT_SPAWN_TOKEN: '', COCKPIT_URL: '', EML_HOOK_CONFIG: '', QWEN_HOME: '', OPENAI_BASE_URL: '', OPENAI_API_KEY: 'its-own', MODE: 'fast' })
+    // The session's heap cap is Qwen Code's, not the server's.
+    expect(env.NODE_OPTIONS).toBe('')
+    const { servers: own } = qwenPluginEntries({ a: { capped: { type: 'stdio', command: 'capped-mcp', args: [], env: { NODE_OPTIONS: '--max-old-space-size=256' } } } })
+    expect((own.capped as { env: Record<string, string> }).env.NODE_OPTIONS).toBe('--max-old-space-size=256')
+    // The system's stay: PATH, HOME, locale, proxies.
+    for (const name of Object.keys(QWEN_SYSTEM_ENV)) expect(env).not.toHaveProperty(name)
+  })
+
+  it('runs an agent\'s sessions on the API its record names, asking or not as it says', () => {
+    const runtime: SessionAgentRuntime = {
+      id: 'nova', configDirs: { qwen: qwenHome }, tempDir: join(home, 'agents', 'nova', 'tmp'), chrome: false, ask: false,
+      credential: () => ({ kind: 'api', baseUrl: 'https://maas.example.com/v1', model: 'qwen3', apiKey: null }),
+      problem: () => null, setProblem: () => {},
+    }
+    const own = provider.launch({ sessionId: 'c-2', address: 'x-c2', space: { ...space, runtime }, providerSessionId: null, resume: false, initialPrompt: null, unattended: false })
+    expect(own.env).toMatchObject({ OPENAI_BASE_URL: 'https://maas.example.com/v1', OPENAI_MODEL: 'qwen3' })
+    expect(own.env).not.toHaveProperty('OPENAI_API_KEY')
+    expect(own.args).toEqual(expect.arrayContaining(['--approval-mode', 'yolo']))
+    const asking = provider.launch({ sessionId: 'c-3', address: 'x-c3', space: { ...space, runtime: { ...runtime, ask: true } }, providerSessionId: null, resume: false, initialPrompt: null, unattended: false })
+    expect(asking.args).toEqual(expect.arrayContaining(['--approval-mode', 'auto']))
   })
 
   it('follows the user\'s permission settings — except where nobody is watching', () => {
@@ -292,7 +348,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
       expect(settings().mcpServers.lookup).toMatchObject({ command: 'lookup-mcp' })
       expect(workSettings().mcpServers.lookup).toMatchObject({ command: 'lookup-mcp' })
       const later: SessionLogin = { id: 'later', label: 'Later', configDirs: { claude: join(home, 'logins', 'later', 'claude-config'), codex: join(home, 'logins', 'later', 'codex-config'), qwen: join(home, 'logins', 'later', 'qwen-config') } }
-      provider.prepareLogin(later)
+      provider.prepareFolderSet(later)
       const laterSettings = JSON.parse(readFileSync(join(later.configDirs.qwen, 'settings.json'), 'utf8'))
       expect(laterSettings.mcpServers.eml_brain.httpUrl).toBe(MCP_URL)
       expect(laterSettings.mcpServers.lookup).toMatchObject({ command: 'lookup-mcp' })
@@ -327,6 +383,97 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')('Q
       expect(await provider.chatRuntime.history(session)).toEqual([{ kind: 'history_end' }])
       provider.deleteTranscript({ ...session, login: WORK })
       expect(existsSync(join(chats, 'c-6.jsonl'))).toBe(false)
+    })
+  })
+
+  describe('an agent\'s own runtime', () => {
+    const ownRuntime = (id: string, clis: Array<'claude' | 'codex' | 'qwen'>) => ({
+      id,
+      configDirs: Object.fromEntries(clis.map((cli) => [cli, join(home, 'agents', id, `${cli}-config`)])) as Partial<Record<'claude' | 'codex' | 'qwen', string>>,
+      tempDir: join(home, 'agents', id, 'tmp'), chrome: true, problem: () => null, setProblem: () => {},
+    })
+    const nova = ownRuntime('nova', ['claude', 'codex', 'qwen'])
+    const mira = ownRuntime('mira', ['claude', 'codex', 'qwen'])
+    const novaHome = nova.configDirs.qwen as string
+    const miraHome = mira.configDirs.qwen as string
+    const novaSpace: SessionSpace = { ...space, id: 'space-nova', runtime: nova, tempDir: nova.tempDir }
+    const ownSettings = (qwenHome: string) => JSON.parse(readFileSync(join(qwenHome, 'settings.json'), 'utf8'))
+    const launchIn = (session: SessionSpace) => provider.launch({ sessionId: 'c-7', address: 'x-c7', space: session, providerSessionId: null, resume: false, initialPrompt: null, unattended: false })
+
+    it('offers a new chat the model of the API its agent runs on, not the home\'s', async () => {
+      const onApi: SessionSpace = { ...novaSpace, runtime: { ...nova, credential: () => ({ kind: 'api', baseUrl: 'https://api.example.com/v1', model: 'agent-model', apiKey: null }) } }
+      expect((await provider.chatModels?.(onApi))?.map((m) => m.id)).toEqual(['agent-model'])
+    })
+
+    it('writes its Qwen Code files into the folder its record names, memory off, and leaves a folder that is not there alone', () => {
+      for (const dir of [novaHome, miraHome]) mkdirSync(dir, { recursive: true })
+      provider.prepareRuntime?.(nova)
+      provider.prepareRuntime?.(mira)
+      expect(ownSettings(novaHome).mcpServers.eml_brain.httpUrl).toBe(MCP_URL)
+      expect(ownSettings(novaHome).memory).toEqual({ enableManagedAutoMemory: false, enableManagedAutoDream: false, enableAutoSkill: false })
+      expect(readdirSync(join(novaHome, 'skills'))).toContain('consolidate')
+      if (process.platform !== 'win32') expect(statSync(join(novaHome, 'settings.json')).mode & 0o777).toBe(0o600)
+      const gone = ownRuntime('lumo', ['claude', 'qwen'])
+      provider.prepareRuntime?.(gone)
+      expect(existsSync(gone.configDirs.qwen as string)).toBe(false)
+    })
+
+    it('launches in its own Qwen home with its own temp folder, owner-only; a space on a login keeps the login\'s home', () => {
+      const own = launchIn(novaSpace)
+      expect(own.env.QWEN_HOME).toBe(novaHome)
+      expect(own.env).toMatchObject({ TMPDIR: nova.tempDir, TMP: nova.tempDir, TEMP: nova.tempDir })
+      if (process.platform !== 'win32') expect(statSync(nova.tempDir).mode & 0o777).toBe(0o700)
+      const motti = join(home, 'agents', 'motti', 'tmp')
+      const onLogin = launchIn({ ...space, tempDir: motti })
+      expect(onLogin.env.QWEN_HOME).toBe(qwenHome)
+      expect(onLogin.env.TMPDIR).toBe(motti)
+      if (process.platform !== 'win32') expect(statSync(motti).mode & 0o777).toBe(0o700)
+      expect(launchIn(space).env.TMPDIR).toBeUndefined()
+    })
+
+    it('reads its endpoint and key from the login its record names (the space it runs in carries that login), in its own home', () => {
+      // brain-space.ts sessionSpaceOf hands the provider the record's login for an own runtime, whatever login the space names.
+      const spec = launchIn({ ...novaSpace, login: WORK })
+      expect(spec.env).toMatchObject({ QWEN_HOME: novaHome, OPENAI_BASE_URL: 'http://127.0.0.1:11434/v1', OPENAI_MODEL: 'qwen3.8:9b', OPENAI_API_KEY: WORK_KEY })
+      expect(launchIn(novaSpace).env.OPENAI_API_KEY).not.toBe(WORK_KEY)
+    })
+
+    it('holds only the plugin servers of its own agent\'s spaces, and a login\'s home none of them', async () => {
+      const { writeQwenPluginServers } = await import('../src/infrastructure/providers/qwen/index.js')
+      const stdio = (command: string) => ({ type: 'stdio' as const, command, args: [], env: {} })
+      const kai = ownRuntime('kai', ['qwen'])
+      mkdirSync(kai.configDirs.qwen as string, { recursive: true })
+      writeQwenPluginServers(
+        { 'space-1': { lookup: stdio('lookup-mcp') }, 'space-nova': { notes: stdio('notes-mcp') }, 'space-mira': { mail: stdio('mail-mcp') }, 'space-kai': { files: stdio('files-mcp') } },
+        { 'space-nova': nova, 'space-mira': mira, 'space-kai': kai },
+      )
+      const names = (qwenHome: string) => Object.keys(ownSettings(qwenHome).mcpServers).sort()
+      expect(names(novaHome)).toEqual(['cockpit', 'eml_brain', 'notes'])
+      expect(names(miraHome)).toEqual(['cockpit', 'eml_brain', 'mail'])
+      for (const login of [qwenHome, WORK.configDirs.qwen]) {
+        expect(names(login)).toContain('lookup')
+        for (const name of ['notes', 'mail', 'files']) expect(names(login)).not.toContain(name)
+      }
+      expect(launchIn(novaSpace).args).toEqual(expect.arrayContaining(['--allowed-mcp-server-names', 'eml_brain', 'cockpit', 'notes']))
+      // A runtime written after the servers gets its own spaces' servers with its files.
+      provider.prepareRuntime?.(kai)
+      expect(names(kai.configDirs.qwen as string)).toEqual(['cockpit', 'eml_brain', 'files'])
+      writeQwenPluginServers({})
+      expect(names(novaHome)).toEqual(['cockpit', 'eml_brain'])
+    })
+
+    it('gives a login\'s home the servers of an agent whose own folder it is, so the launch can start them', async () => {
+      const { writeQwenPluginServers } = await import('../src/infrastructure/providers/qwen/index.js')
+      const stdio = (command: string) => ({ type: 'stdio' as const, command, args: [], env: {} })
+      const workHome = WORK.configDirs.qwen as string
+      const luz = { ...ownRuntime('luz', []), configDirs: { qwen: workHome } }
+      provider.prepareRuntime?.(luz)
+      writeQwenPluginServers({ 'space-1': { lookup: stdio('lookup-mcp') }, 'space-luz': { tickets: stdio('tickets-mcp') } }, { 'space-luz': luz })
+      const names = (qwenHome: string) => Object.keys(ownSettings(qwenHome).mcpServers).sort()
+      expect(names(workHome)).toEqual(expect.arrayContaining(['lookup', 'tickets']))
+      expect(names(qwenHome)).not.toContain('tickets')
+      expect(launchIn({ ...space, id: 'space-luz', runtime: luz }).args).toEqual(expect.arrayContaining(['--allowed-mcp-server-names', 'eml_brain', 'cockpit', 'tickets']))
+      writeQwenPluginServers({})
     })
   })
 

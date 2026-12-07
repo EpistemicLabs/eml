@@ -23,9 +23,10 @@ pnpm run cockpit          # builds everything, starts the cockpit, opens a brows
   and brain listen on `127.0.0.1` only.
 - Create a project (sidebar **+**) and click **New Session**. Without a folder of its own, a project's
   sessions run in `~/.eml-cockpit/workspaces/<project>`; point it at a real repo via the folder action.
-  Sign in to Claude on the first-run card (later: Settings › Models › Claude Code): open Claude's sign-in page and paste
+  Sign in to Claude on the first-run card (later: per agent, in Settings › Agents): open Claude's sign-in page and paste
   the code it shows; the host hands it to `claude auth login`. The cockpit keeps its own Claude config, so your normal
-  `~/.claude` login and settings are untouched. Settings › Models also takes a `claude setup-token` instead.
+  `~/.claude` login and settings are untouched. A Claude Code subscription added once in Settings › Subscriptions & APIs
+  (the host runs `claude setup-token` for you) serves any number of agents.
 - The terminal prints the cockpit URL. The port is random unless you set `COCKPIT_PORT=4317`.
 
 ## Install as an app (with updates)
@@ -250,8 +251,7 @@ skill list. A space without one behaves as described above; the main space keeps
 <home>/agents/<id>/claude-config/     generated files, transcripts, and the login Claude Code keeps there
 ```
 
-Stop the cockpit, then set one up. Start it again and sign in once with the space active (Settings › Models ›
-Claude Code › Sign in):
+Stop the cockpit, then set one up. Start it again and sign the agent in once (Settings › Agents › its Claude Code row):
 
 ```bash
 eml-cockpit agent create <id> --space <name|brain id> \
@@ -267,8 +267,8 @@ eml-cockpit agent sync-skills <id>     # copy the listed skills in again
   whatever is added to the shared config, and claude.ai connectors are off. MCP servers get only the environment
   their definition names, plus a few basics (`CLAUDE_CODE_MCP_ALLOWLIST_ENV`).
 - **Skills:** exactly the list plus the cockpit's managed ones, as copies. On every start the host removes anything else.
-- **Browser:** sessions on the shared config get Claude in Chrome unless it is turned off (Settings › Models › Claude Code, or `/chrome`). An agent with a runtime of its own gets none unless its `agent.json` says `"chrome": true`. Chrome reaches every site the browser is signed in to, so give an agent its own browser profile.
-- **Login:** one sign-in per folder (Settings › Models with the space active). The cockpit does not store or
+- **Browser:** Claude in Chrome is switched per agent (Settings › Agents, `"chrome"` in its `agent.json`); a new agent has it on. An agent that has not moved to its own runtime yet keeps what its login folder holds (on unless turned off with `/chrome`) until the migration carries that into its record. Chrome reaches every site the browser is signed in to, so give an agent its own browser profile.
+- **Login:** one sign-in per folder (Settings › Agents, per agent and CLI). The cockpit does not store or
   pass Claude tokens for this, and Settings › Models' setup-token mode does not apply to these sessions.
 - **How long sessions run** is one rule (`domain/session-lifecycle.ts`). A session nobody looks at stops one hour
   after its last activity (Settings › Preferences › Sessions), a worker too; one with a window open after 2 hours, one
@@ -412,7 +412,7 @@ eml-cockpit agent sync-skills <id>     # copy the listed skills in again
   ends at its time or when the task's session reports done, and the host restarts the session to pick it up.
 - **Tool limits:** `--deny-tools` and `--mcp-servers` on a worker hold for its whole life in both views.
 - **Chat and the terminal fallback** both start from the same space (`sessionSpaceOf`), so an agent's chat session gets the same
-  folder, MCP allowlist, environment and refusal. Settings › Models signs in without a session.
+  folder, MCP allowlist, environment and refusal. Settings › Agents signs in without a session.
 - **Failure:** the space's entry in the cockpit config names the agent. If its record, config folder or an MCP file is
   missing, or the record does not fit, the session does not start and the pane says why. It never falls back to the
   shared folder, and nothing recreates the folder.
@@ -426,7 +426,39 @@ eml-cockpit agent sync-skills <id>     # copy the listed skills in again
 agent's folder and login, every brain file and token, and can reach the cockpit's local API. Use it to keep context,
 tools and provenance apart, not to contain an agent you do not trust; that takes separate OS users.
 
+## Subscriptions & APIs
+
+What each agent's sessions run on, per agent CLI (`domain/subscription.ts`, decision sign-in-once-per-account):
+
+- **A Claude Code subscription** is signed in once (Settings › Subscriptions & APIs › Add): the host drives
+  `claude setup-token` in a pseudo-terminal in a scratch folder, the page opens its link and pastes the code back, and
+  the long-lived token it prints is held until the page names the subscription, then kept. Every agent on it gets it
+  as `CLAUDE_CODE_OAUTH_TOKEN`; its own folder still keeps its transcripts and settings. A token can also be pasted.
+- **A name** the user gives each one when adding it (what the agent pickers show), pre-filled with plan and email when
+  the CLI reports them (`claude auth status --json` with the token in a scratch folder, else Anthropic's profile;
+  Claude Code 2.1 reports neither for a setup-token), an API's model and host; renamable in place.
+- **A Qwen Code API** is an OpenAI-compatible endpoint with its model and key, shared the same way.
+- **Codex** is signed in per agent only (decision codex-sign-in-per-agent): a ChatGPT sign-in can't be shared between
+  folders (its refresh tokens are single-use). The page lists each ChatGPT account with the agents signed in to it.
+- **An agent's own sign-in** ('own'): the sign-in in its own folder, as before; shown as that agent's own.
+- **Kept** in `<home>/subscriptions.json` (0600) with their tokens and keys; no answer to the page carries one.
+  One is removed only when no agent runs on it.
+- **Per agent** (agent.json v2): `use` (per CLI a subscription's id, `own` or null), `start` (the CLI its new
+  sessions start with), `ask` (Ask before risky actions: Claude Code auto/bypassPermissions, Codex and Qwen Code
+  auto/off; workers always auto) and `codex` (its network in the sandbox and the reasoning effort a chat starts with,
+  Settings › Agents › How it works). A CLI that names nothing, or a subscription that is gone, starts no session and
+  says why. The boot, the migration and the first run fill them from the settings of before (the default CLI, the
+  permission mode, Codex's network and effort, the home login's setup-token, each login's Qwen Code endpoint), once.
+- **An agent without its own environment** (the move not applied, held or undone) runs on the sign-ins of its spaces'
+  folders and on the cockpit-wide start, permission modes and Codex settings. Settings › Agents shows them for it:
+  Sign in per CLI into those folders, Qwen Code's endpoint, and How it works, which holds for every such agent.
+- **Routes:** `GET`/`POST /api/subscriptions`, `PATCH`/`DELETE /api/subscriptions/:id`,
+  `/api/subscriptions/claude/sign-in…` (the setup-token attempt), and `PATCH /api/agents/:id {use, start, ask, codex}`.
+
 ## Logins
+
+Internal since Subscriptions & APIs: the screens show no login; an agent's record keeps the one it was made on for
+the migration and its undo, and a space whose agent has no runtime of its own still runs on its login's folders.
 
 A login is one config folder per agent CLI, each holding that CLI's own sign-in: one Claude Code
 subscription, one ChatGPT account for Codex, one Qwen Code endpoint (`domain/login.ts`).
@@ -447,8 +479,9 @@ subscription, one ChatGPT account for Codex, one Qwen Code endpoint (`domain/log
 - **An agent's own runtime** keeps its own folders and sign-ins, whatever login its space names.
 - **Routes:** `GET`/`POST /api/logins`, `PATCH`/`DELETE /api/logins/:id` (label, `default: true`; an unknown id
   is 404), a space's login with `PATCH /api/spaces/:id {login}` or `POST /api/spaces {login}`, and `?login=<id>`
-  on the Settings › Models routes (`/api/providers…`, `/api/agents/login`) to read, sign in to or set up a login
-  other than the request's space's.
+  on the Settings › Models routes (`/api/providers…`, `/api/agents/login`) to read or set up a login other than the
+  request's space's (Qwen Code's endpoint, the setup-token); `?agent=<id>` signs an agent in, into its own folders
+  (Settings › Agents, the only place the UI signs in).
 
 ## Projects and sessions
 
@@ -734,8 +767,8 @@ the launchers starts a chat with either). The cockpit owns its copy the same way
 - **Own home, one per login:** `~/.eml-cockpit/codex-config` for the home login and
   `~/.eml-cockpit/logins/<id>/codex-config` for another (`CODEX_HOME`, see Logins): sign-in, `config.toml`, hooks,
   sessions, skills — separate from your `~/.codex`. Codex's own update check is off there.
-- **Sign-in:** Settings › Models › Codex › *Sign in with ChatGPT* runs ChatGPT's device-code sign-in through a
-  `codex app-server` of its own in the home of the login it signs in to (`account/login/start`): the page shows OpenAI's verification link and a
+- **Sign-in:** Settings › Agents › the agent's Codex row › *Sign in to Codex* runs ChatGPT's device-code sign-in through a
+  `codex app-server` of its own in the agent's own Codex home (`account/login/start`): the page shows OpenAI's verification link and a
   one-time code to enter there, and the sign-in finishes by itself. Whether Codex is signed in comes from
   `account/read`, cached until a sign-in or a Codex session ends (`providers/codex/account.ts`).
 - **One home per login, every brain space on it:** nothing in a home names a brain. A session gets its space
@@ -750,8 +783,8 @@ the launchers starts a chat with either). The cockpit owns its copy the same way
   Auto-review) and allows what the user asked for, the rest comes to the user; **Ask** — every such
   request comes to the user; **Off** — no sandbox and no questions. The reviewer judges a request
   against what the user asked for; it is not a barrier against the user's own instructions.
-  *Network in the sandbox* opens the network for commands. Worker sessions and task runs always run
-  in Auto.
+  *Network in the sandbox* (per agent, Settings › Agents › How it works) opens the network for commands. Worker
+  sessions and task runs always run in Auto.
 - **Hook trust:** Codex runs a hook from its home's `hooks.json` only once its current text is trusted
   (`hooks.state."<path>:<event>:<i>:<j>".trusted_hash` in `config.toml`, which Codex's terminal writes on "Trust
   all"). The cockpit trusts its own hooks itself whenever it writes them, at every boot: one entry per hook of its
@@ -761,7 +794,7 @@ the launchers starts a chat with either). The cockpit owns its copy the same way
 - **Chat:** on `codex app-server` (`chat-runtime.ts`). What a chat runtime offers beside the
   basics it names in `capabilities.features` (domain `RuntimeFeature`), and the view shows only those controls.
   A Codex chat has no `/` commands, stops a subagent by interrupting its thread's turn, takes a reasoning effort
-  per session (Settings › Models › Codex: the default), reconnects its tool servers by reloading their
+  per session (the agent's reasoning effort in Settings › Agents › How it works: the default), reconnects its tool servers by reloading their
   configuration (no per-server on/off) and signs in to a web tool server over OAuth from the MCP panel. A
   subagent's thread is kept apart from the session's: its calls show on its agent card. Workers and task runs
   start in the chat too (in Auto), a session in the chat can be sent a message — a stopped
@@ -830,7 +863,7 @@ a session that starts again gets its folder back. On macOS and Windows the cockp
 Each brain file also holds its op log: every write since brain schema 21, in order and hash-chained, and
 a snapshot of the brain as it was when the log began (once, roughly a quarter of the brain's size). The log
 is never rewritten — a secret that lands in a brain stays in its history, so rotate the secret.
-Claude sign-in (Settings › Models): by default the regular Claude Code login, which the host runs with
+Claude sign-in (Settings › Agents, per agent): by default the regular Claude Code login, which the host runs with
 `claude auth login` from the page (`providers/claude/sign-in.ts`: the page shows the link, the code the user pastes goes
 to the CLI's stdin and nowhere else), and which Claude Code keeps per config dir — separate from your own Claude login. Optionally a `claude setup-token` for
 runtimes without a browser: stored as `claude-login` (chmod 600, write-only from the browser) and injected via

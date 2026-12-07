@@ -74,7 +74,7 @@ export const DATA_DIR = path.join(COCKPIT_HOME, 'data')          // control.db +
 export const BACKUPS_DIR = path.join(COCKPIT_HOME, 'backups')    // manual backups; pre-migration/ from the brain server
 export const MIGRATION_REPORTS_DIR = path.join(DATA_DIR, 'migration-reports') // one JSON per attempted brain migration
 export const CONFIG_DIR = path.join(COCKPIT_HOME, 'claude-config') // isolated CLAUDE_CONFIG_DIR
-// A space's own agent (agent-runtime.ts): <AGENTS_DIR>/<agent id>/agent.json and what it names.
+// A space's own agent (domain/agent-runtime.ts): <AGENTS_DIR>/<agent id>/agent.json and what it names.
 export const AGENTS_DIR = path.join(COCKPIT_HOME, 'agents')
 export const CODEX_CONFIG_DIR = path.join(COCKPIT_HOME, 'codex-config') // isolated CODEX_HOME
 // The cockpit's own Codex CLI + its versions (providers/codex/runtime.ts).
@@ -135,9 +135,12 @@ export const HOOK_LIST_AGENTS_JS = stableAppPath(path.join(HOST_ROOT, 'dist', 'l
 export const HOOK_TASK_JS = stableAppPath(path.join(HOST_ROOT, 'dist', 'task-hook.js'))
 export const HOOK_NODE = path.join(COCKPIT_HOME, 'bin', 'node')
 export const CONFIG_FILE = path.join(COCKPIT_HOME, 'config')     // { token } chmod 600 (local loopback token)
-// Optional setup-token (Settings › Models › Advanced), injected per session only
-// in token mode. chmod 600, never sent back to the browser.
+// Optional setup-token of the home login, injected in token mode into the sessions of an
+// agent without a runtime of its own (an agent's own runs on its subscriptions). chmod 600, never sent back to the browser.
 export const CLAUDE_LOGIN_FILE = path.join(COCKPIT_HOME, 'claude-login')
+// The subscriptions and APIs agents run on (domain/subscription.ts), with their tokens and keys: chmod 600, never
+// sent to the page (infrastructure/subscription-store.ts).
+export const SUBSCRIPTIONS_FILE = path.join(COCKPIT_HOME, 'subscriptions.json')
 // Agent settings (sign-in mode: Claude Code login by default, or the setup-token).
 export const AGENTS_FILE = path.join(COCKPIT_HOME, 'agents.json')
 // The models each agent's last chat offered, for the launchers' picker (reported-models.ts).

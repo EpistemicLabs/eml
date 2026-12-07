@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { sessionMessaging, type AgentProvider, type SessionSpace } from '../src/domain/agent-provider.js'
@@ -21,6 +21,8 @@ const HOOK_TOKEN = '0123456789abcdef'
 const MCP_TOKEN = 'f'.repeat(64)
 const MCP_URL = 'http://127.0.0.1:60001/mcp'
 const COCKPIT_MCP_URL = 'http://127.0.0.1:60001/mcp/cockpit'
+// Codex's own memories (features.memories) stay off in every session: the brain is the memory.
+const MEMORY_OFF = ['--config', 'features.memories=false']
 
 describe('config.toml tables', () => {
   it('replaces managed tables and leaves everything else as Codex wrote it', () => {
@@ -214,7 +216,7 @@ describe('Codex provider', () => {
     const launch = provider.launch({ sessionId: 'c-1', address: 'x-c1', space, providerSessionId: null, resume: false, initialPrompt: 'hello', unattended: false })
     expect(launch.bin).toBe(platform.linksFiles ? join(home, 'codex', 'bin', 'codex') : join(home, 'codex', 'current', 'bin', 'codex.exe'))
     expect(launch.args).toEqual([
-      '--no-daemon', '--no-alt-screen', '--ask-for-approval', 'on-request', '--sandbox', 'workspace-write',
+      '--no-daemon', '--no-alt-screen', ...MEMORY_OFF, '--ask-for-approval', 'on-request', '--sandbox', 'workspace-write',
       '--config', 'approvals_reviewer="auto_review"', 'hello',
     ])
     expect(launch.env.CODEX_HOME).toBe(codexHome)
@@ -231,14 +233,14 @@ describe('Codex provider', () => {
     expect(env.EML_API_TOKEN).toBeUndefined()
   })
 
-  const unattended = ['--no-daemon', '--no-alt-screen', '--ask-for-approval', 'on-request', '--sandbox', 'workspace-write', '--config', 'approvals_reviewer="auto_review"']
+  const unattended = ['--no-daemon', '--no-alt-screen', ...MEMORY_OFF, '--ask-for-approval', 'on-request', '--sandbox', 'workspace-write', '--config', 'approvals_reviewer="auto_review"']
 
   it('runs an unattended session in the sandbox with the reviewer', () => {
     expect(launchArgs(true)).toEqual(unattended)
   })
 
   it('follows the user\'s permission settings — except where nobody is watching', () => {
-    const sandboxed = ['--no-daemon', '--no-alt-screen', '--ask-for-approval', 'on-request', '--sandbox', 'workspace-write']
+    const sandboxed = ['--no-daemon', '--no-alt-screen', ...MEMORY_OFF, '--ask-for-approval', 'on-request', '--sandbox', 'workspace-write']
     const network = ['--config', 'sandbox_workspace_write.network_access=true']
     expect(provider.settings?.read()).toEqual({ permissionMode: 'auto', sandboxNetwork: false, reasoningEffort: 'default' })
 
@@ -249,7 +251,7 @@ describe('Codex provider', () => {
     expect(launchArgs(false)).toEqual([...sandboxed, '--config', 'approvals_reviewer="auto_review"', ...network])
 
     expect(provider.settings?.write({ permissionMode: 'off' })).toBeNull()
-    expect(launchArgs(false)).toEqual(['--no-daemon', '--no-alt-screen', '--dangerously-bypass-approvals-and-sandbox'])
+    expect(launchArgs(false)).toEqual(['--no-daemon', '--no-alt-screen', ...MEMORY_OFF, '--dangerously-bypass-approvals-and-sandbox'])
     // A worker keeps the sandbox and the reviewer whatever the user chose for their own sessions.
     expect(launchArgs(true)).toEqual([...unattended, ...network])
 
@@ -353,7 +355,7 @@ describe('Codex provider', () => {
         .toEqual([...unattended, '--config', 'mcp_servers.notes.enabled=true'])
 
       const later: SessionLogin = { id: 'later', label: 'Later', configDirs: { claude: join(home, 'logins', 'later', 'claude-config'), codex: join(home, 'logins', 'later', 'codex-config'), qwen: join(home, 'logins', 'later', 'qwen-config') } }
-      provider.prepareLogin(later)
+      provider.prepareFolderSet(later)
       const laterConfig = readFileSync(join(later.configDirs.codex, 'config.toml'), 'utf8')
       expect(laterConfig).toContain(`[mcp_servers.eml_brain]\nurl = "${MCP_URL}"`)
       expect(laterConfig).toContain('[mcp_servers.notes]')
@@ -394,6 +396,117 @@ describe('Codex provider', () => {
       expect(existsSync(file)).toBe(true)
       provider.deleteTranscript({ ...session, login: WORK })
       expect(existsSync(file)).toBe(false)
+    })
+  })
+
+  describe('an agent\'s own runtime', () => {
+    const ownRuntime = (id: string, clis: Array<'claude' | 'codex' | 'qwen'>) => ({
+      id,
+      configDirs: Object.fromEntries(clis.map((cli) => [cli, join(home, 'agents', id, `${cli}-config`)])) as Partial<Record<'claude' | 'codex' | 'qwen', string>>,
+      tempDir: join(home, 'agents', id, 'tmp'), chrome: true, problem: () => null, setProblem: () => {},
+    })
+    const nova = ownRuntime('nova', ['claude', 'codex', 'qwen'])
+    const mira = ownRuntime('mira', ['claude', 'codex', 'qwen'])
+    const novaHome = nova.configDirs.codex as string
+    const miraHome = mira.configDirs.codex as string
+    const novaSpace: SessionSpace = { ...space, id: 'space-nova', runtime: nova, tempDir: nova.tempDir }
+    const ownConfig = (codexHome: string) => readFileSync(join(codexHome, 'config.toml'), 'utf8')
+    const launch = (session: SessionSpace) => provider.launch({ sessionId: 'c-7', address: 'x-c7', space: session, providerSessionId: null, resume: false, initialPrompt: null, unattended: false })
+
+    it('follows its agent\'s "Ask before risky actions": auto when on, no sandbox when off; a worker always auto', () => {
+      const args = (ask: boolean, unattended = false) => provider.launch({ sessionId: 'c-8', address: 'x-c8', space: { ...novaSpace, runtime: { ...nova, ask } }, providerSessionId: null, resume: false, initialPrompt: null, unattended }).args
+      expect(args(true)).toEqual(expect.arrayContaining(['--sandbox', 'workspace-write', '--config', 'approvals_reviewer="auto_review"']))
+      expect(args(false)).toContain('--dangerously-bypass-approvals-and-sandbox')
+      expect(args(false, true)).not.toContain('--dangerously-bypass-approvals-and-sandbox')
+    })
+
+    it('opens the sandbox\'s network by its agent\'s Codex setting, not the cockpit-wide one', () => {
+      const network = ['--config', 'sandbox_workspace_write.network_access=true']
+      const args = (sandboxNetwork: boolean) => provider.launch({ sessionId: 'c-9', address: 'x-c9', space: { ...novaSpace, runtime: { ...nova, ask: true, codex: { sandboxNetwork, reasoningEffort: 'default' } } }, providerSessionId: null, resume: false, initialPrompt: null, unattended: false }).args.join(' ')
+      expect(provider.settings?.write({ sandboxNetwork: true })).toBeNull()
+      try {
+        expect(args(false)).not.toContain(network.join(' '))
+      } finally {
+        provider.settings?.write({ sandboxNetwork: false })
+      }
+      expect(args(true)).toContain(network.join(' '))
+    })
+
+    it('writes its Codex files into the folder its record names, and leaves a folder that is not there alone', () => {
+      for (const dir of [novaHome, miraHome]) mkdirSync(dir, { recursive: true })
+      provider.prepareRuntime?.(nova)
+      provider.prepareRuntime?.(mira)
+      expect(ownConfig(novaHome)).toContain(`[mcp_servers.eml_brain]\nurl = "${MCP_URL}"`)
+      expect(readFileSync(join(novaHome, 'turn-hook.json'), 'utf8')).toContain(HOOK_TOKEN)
+      expect(readdirSync(join(novaHome, 'skills'))).toContain('consolidate')
+      if (process.platform !== 'win32') expect(statSync(join(novaHome, 'config.toml')).mode & 0o777).toBe(0o600)
+      // A login's home is not where an agent's own runtime runs: none of its folders become one.
+      expect(config()).not.toContain(novaHome)
+
+      const gone = ownRuntime('lumo', ['claude', 'codex'])
+      provider.prepareRuntime?.(gone)
+      provider.trustProject('/work/lumo', { ...space, runtime: { ...gone, problem: () => 'its config folder is missing' } })
+      expect(existsSync(gone.configDirs.codex as string)).toBe(false)
+    })
+
+    it('launches in its own Codex home with its own temp folder, owner-only; a space on a login keeps the login\'s home', () => {
+      const own = launch(novaSpace)
+      expect(own.env.CODEX_HOME).toBe(novaHome)
+      expect(own.env).toMatchObject({ TMPDIR: nova.tempDir, TMP: nova.tempDir, TEMP: nova.tempDir })
+      if (process.platform !== 'win32') expect(statSync(nova.tempDir).mode & 0o777).toBe(0o700)
+      // A space whose agent runs on its login ('home'): the login's Codex home, the agent's temp folder in the cockpit's home.
+      const motti = join(home, 'agents', 'motti', 'tmp')
+      // There already and open to others: it becomes owner-only.
+      mkdirSync(motti, { recursive: true })
+      chmodSync(motti, 0o755)
+      const onLogin = launch({ ...space, tempDir: motti })
+      expect(onLogin.env.CODEX_HOME).toBe(codexHome)
+      expect(onLogin.env.TMPDIR).toBe(motti)
+      if (process.platform !== 'win32') expect(statSync(motti).mode & 0o777).toBe(0o700)
+      // A space without an agent keeps the temp its session is given.
+      expect(launch(space).env.TMPDIR).toBeUndefined()
+    })
+
+    it('holds only the plugin servers of its own agent\'s spaces, and a login\'s home none of them', async () => {
+      const { writeCodexPluginServers } = await import('../src/infrastructure/providers/codex/index.js')
+      const { tableLines } = await import('../src/infrastructure/providers/codex/toml.js')
+      const stdio = (command: string) => ({ type: 'stdio' as const, command, args: [], env: { API_URL: 'https://example.test' } })
+      const kai = ownRuntime('kai', ['codex'])
+      mkdirSync(kai.configDirs.codex as string, { recursive: true })
+      writeCodexPluginServers(
+        { 'space-1': { lookup: stdio('lookup-mcp') }, 'space-nova': { notes: stdio('notes-mcp') }, 'space-mira': { mail: stdio('mail-mcp') }, 'space-kai': { files: stdio('files-mcp') } },
+        { 'space-nova': nova, 'space-mira': mira, 'space-kai': kai },
+      )
+      expect(ownConfig(novaHome)).toContain('[mcp_servers.notes]\ncommand = "notes-mcp"')
+      expect(ownConfig(miraHome)).toContain('[mcp_servers.mail]\ncommand = "mail-mcp"')
+      for (const [text, others] of [[ownConfig(novaHome), ['lookup', 'mail', 'files']], [ownConfig(miraHome), ['lookup', 'notes', 'files']], [config(), ['notes', 'mail', 'files']], [readFileSync(join(workHome, 'config.toml'), 'utf8'), ['notes', 'mail', 'files']]] as const) {
+        for (const name of others) expect(text).not.toContain(`[mcp_servers.${name}]`)
+      }
+      expect(config()).toContain('[mcp_servers.lookup]')
+      expect(launch(novaSpace).args).toEqual(expect.arrayContaining(['--config', 'mcp_servers.notes.enabled=true']))
+      // Codex hands a stdio server a small env of its own (HOME, LANG, PATH) and its entry's: nothing of the session.
+      expect(tableLines(ownConfig(novaHome), 'mcp_servers.notes')?.filter(Boolean)).toEqual(['command = "notes-mcp"', 'args = []', 'env = { "API_URL" = "https://example.test" }', 'enabled = false'])
+      // A runtime written after the servers gets its own spaces' servers with its files.
+      expect(existsSync(join(kai.configDirs.codex as string, 'config.toml'))).toBe(false)
+      provider.prepareRuntime?.(kai)
+      expect(ownConfig(kai.configDirs.codex as string)).toContain('[mcp_servers.files]')
+      expect(ownConfig(kai.configDirs.codex as string)).not.toContain('[mcp_servers.notes]')
+      writeCodexPluginServers({})
+      expect(ownConfig(novaHome)).not.toContain('[mcp_servers.notes]')
+    })
+
+    it('gives a login\'s home the servers of an agent whose own folder it is, so the launch can switch them on', async () => {
+      const { writeCodexPluginServers } = await import('../src/infrastructure/providers/codex/index.js')
+      const stdio = (command: string) => ({ type: 'stdio' as const, command, args: [], env: {} })
+      const luz = { ...ownRuntime('luz', []), configDirs: { codex: workHome } }
+      provider.prepareRuntime?.(luz)
+      writeCodexPluginServers({ 'space-1': { lookup: stdio('lookup-mcp') }, 'space-luz': { tickets: stdio('tickets-mcp') } }, { 'space-luz': luz })
+      const work = readFileSync(join(workHome, 'config.toml'), 'utf8')
+      expect(work).toContain('[mcp_servers.tickets]')
+      expect(work).toContain('[mcp_servers.lookup]')
+      expect(config()).not.toContain('[mcp_servers.tickets]')
+      expect(launch({ ...space, id: 'space-luz', runtime: luz }).args).toEqual(expect.arrayContaining(['--config', 'mcp_servers.tickets.enabled=true']))
+      writeCodexPluginServers({})
     })
   })
 })

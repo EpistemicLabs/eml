@@ -5,9 +5,9 @@ import type { ComponentType } from 'react';
 import {
   Bot,
   Brain,
-  Cpu,
   Database,
   Info,
+  KeyRound,
   Puzzle,
   SlidersHorizontal,
   UserRound,
@@ -30,7 +30,7 @@ export type SettingsMainTabMeta = {
   keywords: string;
   icon: ComponentType<{ className?: string }>;
   blurb: string;
-  /** The nav's group: [Account, Agents] [Models, Spaces, EML Plugins] [Preferences] [Data, Advanced, About]. */
+  /** The nav's group: [Account, Agents] [Subscriptions & APIs, Spaces, EML Plugins] [Preferences] [Data, Advanced, About]. */
   group: 1 | 2 | 3 | 4;
 };
 
@@ -46,17 +46,17 @@ export const SETTINGS_MAIN_TABS: SettingsMainTabMeta[] = [
   {
     id: 'agents',
     label: 'Agents',
-    keywords: 'agent agents identity persona profile rules always on people',
+    keywords: 'agent agents identity persona profile rules always on people subscription starts with default cli permissions ask risky actions chrome skills',
     icon: Bot,
     blurb: 'Each agent has its own brain with its persona, rules and learnings. To change any of this, ask your agent in a session.',
     group: 1,
   },
   {
-    id: 'models',
-    label: 'Models',
-    keywords: 'models claude codex qwen openrouter endpoint api key login sign in subscription permissions version update setup-token default',
-    icon: Cpu,
-    blurb: 'The agent CLIs your sessions run with: sign-in, permissions and version.',
+    id: 'subscriptions',
+    label: 'Subscriptions & APIs',
+    keywords: 'subscriptions apis models claude codex qwen chatgpt openrouter endpoint api key login sign in subscription setup-token token',
+    icon: KeyRound,
+    blurb: "What your agents' sessions run on. A Claude Code subscription or a Qwen Code API is added once, and any number of agents can use it; pick it per agent in Agents.",
     group: 2,
   },
   {
@@ -102,9 +102,9 @@ export const SETTINGS_MAIN_TABS: SettingsMainTabMeta[] = [
   {
     id: 'about',
     label: 'About',
-    keywords: 'about version info updates license',
+    keywords: 'about version info updates license claude code codex qwen cli check now reasoning effort sandbox network',
     icon: Info,
-    blurb: 'Versions and updates.',
+    blurb: 'Versions and updates, of the cockpit and of the agent CLIs it runs.',
     group: 4,
   },
 ];

@@ -43,9 +43,12 @@ beforeEach(async () => {
       : url === '/api/plugins/google/client' ? { configured: method === 'PUT', fromSignIns: [{ id: 'work', label: 'Work mailbox' }] }
       : url === '/api/plugins/connections' ? { connection: { id: 'lookup-1', plugin: 'lookup', label: 'Settings', secrets: ['API_KEY'] } }
       : url.startsWith('/api/plugins/custom') ? { plugin: {} }
-      : url.startsWith('/api/plugins/outside') ? { servers: [{ name: 'claude.ai Slack', kind: 'connector', off: ['other-id'] }, { name: 'plugin:pay:pay', kind: 'claude-plugin', off: [], signIn: 'needs-sign-in' }] }
+      : url.startsWith('/api/plugins/outside') ? { servers: [{ name: 'claude.ai Slack', kind: 'connector', on: ['main-id'], off: ['other-id'] }, { name: 'plugin:pay:pay', kind: 'claude-plugin', on: ['main-id', 'other-id'], off: [], signIn: 'needs-sign-in' }, { name: 'claude.ai Drive', kind: 'connector', on: [], off: [] }, { name: 'lookup', kind: 'claude-server', on: [], off: [] }] }
       : url.startsWith('/api/plugins') ? { plugins: PLUGINS, importNotice: { count: 1 } }
       : {};
+    if (url === '/api/plugins/outside' && method === 'PATCH' && (calls[calls.length - 1].body as { server?: string }).server === 'lookup') {
+      return new Response(JSON.stringify({ error: { code: 'SERVER_UNKNOWN', message: "Claude Code names no address for lookup in this space's folder." } }), { status: 422 });
+    }
     return new Response(JSON.stringify(body), { status: url.startsWith('/api/plugins/custom') && method === 'POST' ? 201 : 200 });
   }));
   await loadSpaces();
@@ -116,6 +119,38 @@ describe('Settings › Plugins', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
     expect((await screen.findByRole('switch', { name: 'claude.ai Slack in Main' })).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByRole('switch', { name: 'claude.ai Slack in Other' }).getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('reads a connector\'s switch from the spaces it is on in: a new one is off everywhere', async () => {
+    renderTab();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
+    expect((await screen.findByRole('switch', { name: 'claude.ai Drive in Main' })).getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByRole('switch', { name: 'claude.ai Drive in Other' }).getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(screen.getByRole('switch', { name: 'claude.ai Drive in Main' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ space: 'main-id', server: 'claude.ai Drive', enabled: true }));
+  });
+
+  it('names a server added to Claude Code by hand as such, and says at its switch why it could not be switched on', async () => {
+    renderTab();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
+    const lookup = await screen.findByRole('switch', { name: 'lookup in Main' });
+    expect(screen.getByText('Added to Claude Code')).toBeTruthy();
+    fireEvent.click(lookup);
+    expect(await screen.findByText("Claude Code names no address for lookup in this space's folder.")).toBeTruthy();
+  });
+
+  it('offers the connector switch in a space whose agent has its own environment', async () => {
+    const other = SPACES[1];
+    SPACES[1] = { ...other, ownRuntime: true } as typeof other;
+    try {
+      await loadSpaces();
+      renderTab();
+      fireEvent.click(await screen.findByRole('tab', { name: 'Spaces' }));
+      expect((await screen.findByRole('switch', { name: 'plugin:pay:pay in Other' })).getAttribute('aria-checked')).toBe('true');
+      expect(screen.getByRole('switch', { name: 'claude.ai Slack in Other' }).getAttribute('aria-checked')).toBe('false');
+    } finally {
+      SPACES[1] = other;
+    }
   });
 
   it('tells of the imported servers until done, and filters the list to them', async () => {

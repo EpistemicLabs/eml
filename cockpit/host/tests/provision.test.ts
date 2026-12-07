@@ -1,5 +1,5 @@
 import { describe, it, expect, afterAll } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -31,6 +31,20 @@ describe('provisioning a home', () => {
     expect(config?.agents).toHaveLength(1)
     expect(config?.agents?.[0].id).toBe('juno')
     expect(config?.agents?.[0].token).not.toBe(main.token)
+    // The first agent runs in a runtime of its own from the start: a v2 record on the home login, its own folders.
+    expect(config?.agents?.[0].runtime).toBe(true)
+    const agentFolder = join(home, 'agents', 'juno')
+    expect(JSON.parse(readFileSync(join(agentFolder, 'agent.json'), 'utf8'))).toEqual({
+      version: 2, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, agentId: 'juno', login: 'home', skills: 'all', chrome: true, tempDir: join(agentFolder, 'tmp'),
+      harnesses: { claude: { configDir: join(agentFolder, 'claude-config') }, codex: { configDir: join(agentFolder, 'codex-config') }, qwen: { configDir: join(agentFolder, 'qwen-config') } },
+    })
+    for (const folder of ['claude-config', 'codex-config', 'qwen-config', 'tmp']) {
+      expect(existsSync(join(agentFolder, folder))).toBe(true)
+      // Windows has no owner-only mode bits.
+      if (process.platform !== 'win32') expect(statSync(join(agentFolder, folder)).mode & 0o777).toBe(0o700)
+    }
+    // No shared config folders at the home root for its sessions.
+    for (const shared of ['claude-config', 'codex-config', 'qwen-config']) expect(existsSync(join(home, shared))).toBe(false)
 
     const life = await provisionSpace('Life', { id: 'juno', name: 'Juno' }, { handle: 'alex', name: 'Alex Doe' }, core)
     expect((await readCockpitConfig())?.spaces).toEqual([{ token: life.token, name: 'Life', agent: 'juno' }])
@@ -63,9 +77,10 @@ describe('provisioning a home', () => {
     // Loaded back: the agent brain by its token, checked against the brain's name.
     const lines: string[] = []
     const agents = loadAgentBrains(await readCockpitConfig(), 'http://127.0.0.1:1', (l) => lines.push(l))
-    expect(agents.list()).toEqual([{ id: 'juno', brainId: brains[0].id, url: 'http://127.0.0.1:1', token: config?.agents?.[0].token }])
+    expect(agents.list()).toEqual([{ id: 'juno', brainId: brains[0].id, url: 'http://127.0.0.1:1', token: config?.agents?.[0].token, runtime: true }])
     expect(lines).toEqual([])
-    expect(agents.expectsRuntime('juno')).toBe(false)
+    expect(agents.expectsRuntime('juno')).toBe(true)
+    expect(loadAgentBrains({ token: 't', agents: [{ id: 'juno', token: config?.agents?.[0].token ?? '' }] }, 'http://127.0.0.1:1', () => {}).expectsRuntime('juno')).toBe(false)
     expect(agents.expectsRuntime('unknown-id')).toBe(true)
     expect(agents.expectsRuntime(null)).toBe(false)
     const withRuntime = loadAgentBrains({ token: 't', agents: [{ id: 'juno', token: 'no-such-token', runtime: true }] }, 'http://127.0.0.1:1', () => {})

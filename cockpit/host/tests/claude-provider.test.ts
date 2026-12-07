@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import type { AgentProvider, SessionAgentRuntime, SessionSpace } from '../src/domain/agent-provider.js'
 import type { SessionLogin } from '../src/domain/login.js'
+import type { AgentPatch } from '../src/infrastructure/providers/claude/login.js'
 import { platform } from '../src/infrastructure/platform/index.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
@@ -81,24 +82,21 @@ describe('Claude Code provider', () => {
       }
     })
 
-    it('the switch writes an off, goes back to the default, and keeps everything else', async () => {
-      const { writeAgentPatch } = await import('../src/infrastructure/providers/claude/login.js')
+    it('nothing in the cockpit writes it any more: Chrome is switched per agent', async () => {
+      const { claudeLoginStatus, writeAgentPatch } = await import('../src/infrastructure/providers/claude/login.js')
       mkdirSync(configDir, { recursive: true })
-      writeFileSync(file(), '{"theme":"light"}')
-      expect(writeAgentPatch({ chrome: false })).toBeNull()
-      expect(JSON.parse(readFileSync(file(), 'utf8'))).toEqual({ theme: 'light', claudeInChromeDefaultEnabled: false })
-      expect(start(false).args).not.toContain('--chrome')
-      expect(writeAgentPatch({ chrome: true })).toBeNull()
-      expect(JSON.parse(readFileSync(file(), 'utf8'))).toEqual({ theme: 'light' })
-      expect(writeAgentPatch({ chrome: 'yes' })).toContain('true or false')
+      writeFileSync(file(), '{"theme":"light","claudeInChromeDefaultEnabled":false}')
+      // What a browser from before the change still sends.
+      const fromOlderBrowser: AgentPatch = JSON.parse('{"chrome":true}')
+      expect(writeAgentPatch(fromOlderBrowser)).toBe('Nothing to change.')
+      expect(readFileSync(file(), 'utf8')).toBe('{"theme":"light","claudeInChromeDefaultEnabled":false}')
+      expect(await claudeLoginStatus()).not.toHaveProperty('chrome')
     })
 
-    it('neither the switch, a host start nor a trusted project writes over a file that cannot be read', async () => {
-      const { writeAgentPatch } = await import('../src/infrastructure/providers/claude/login.js')
+    it('neither a host start nor a trusted project writes over a file that cannot be read', async () => {
       const { ensureProjectTrusted, writeIsolationFiles } = await import('../src/infrastructure/providers/claude/isolation.js')
       mkdirSync(configDir, { recursive: true })
       writeFileSync(file(), '{"claudeInChromeDefaultEnabled":false,')
-      expect(writeAgentPatch({ chrome: true })).toContain('cannot be read')
       ensureProjectTrusted('/work')
       writeIsolationFiles('http://127.0.0.1:1/hook', 'token')
       expect(readFileSync(file(), 'utf8')).toBe('{"claudeInChromeDefaultEnabled":false,')
@@ -108,6 +106,7 @@ describe('Claude Code provider', () => {
   it('gives a limited session browser control only when it was lent for now', () => {
     mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
     writeFileSync(space.files.mcpConfig, JSON.stringify({ mcpServers: { eml_brain: { type: 'http', url: 'http://127.0.0.1:60000/mcp' } } }))
+    writeFileSync(space.files.settings, JSON.stringify({ allowedMcpServers: [{ serverUrl: 'http://127.0.0.1:60000/mcp' }] }))
     const limited = { sessionId: 'job-1', address: 'eml-job1', space, providerSessionId: null, resume: false, initialPrompt: null, unattended: true,
       toolProfile: { deniedTools: ['Bash'], mcpServers: [] } }
     const without = provider.launch(limited)
@@ -208,9 +207,9 @@ describe('Claude Code provider', () => {
       expect(existsSync(join(workDir, 'turn-hook.json'))).toBe(false)
     })
 
-    it('prepareLogin seeds a login added later', () => {
+    it('prepareFolderSet seeds a login added later', () => {
       const lateDir = join(home, 'logins', 'late', 'claude-config')
-      provider.prepareLogin(loginOf('late', lateDir))
+      provider.prepareFolderSet(loginOf('late', lateDir))
       expect(claudeJson(lateDir).hasCompletedOnboarding).toBe(true)
       if (process.platform !== 'win32') expect(statSync(lateDir).mode & 0o777).toBe(0o700)
     })
@@ -242,25 +241,36 @@ describe('Claude Code provider', () => {
       }
     })
 
+    it('gives an agent the token of the subscription its record names, and its "Ask before risky actions"', () => {
+      const fakeToken = `sk-ant-oat01-${'s'.repeat(40)}`
+      mkdirSync(rtDir, { recursive: true })
+      const onSub: SessionAgentRuntime = { ...runtime, ask: false, credential: () => ({ kind: 'token', token: fakeToken }) }
+      expect(start(spaceOn(workLogin, onSub)).env.CLAUDE_CODE_OAUTH_TOKEN).toBe(fakeToken)
+      const onOwn: SessionAgentRuntime = { ...runtime, ask: true, credential: () => ({ kind: 'own' }) }
+      expect(start(spaceOn(workLogin, onOwn)).env).not.toHaveProperty('CLAUDE_CODE_OAUTH_TOKEN')
+      const mode = (own: SessionAgentRuntime, unattended = false) => {
+        const args = provider.launch({ sessionId: 's-9', address: 'x-s9', space: spaceOn(workLogin, own), providerSessionId: null, resume: false, initialPrompt: null, unattended }).args
+        return args[args.indexOf('--permission-mode') + 1]
+      }
+      expect(mode(onSub)).toBe('bypassPermissions')
+      expect(mode(onOwn)).toBe('auto')
+      expect(mode(onSub, true)).toBe('auto')
+    })
+
     it('trusts a project in the folder the space\'s sessions use', () => {
       provider.trustProject('/work/login-project', spaceOn(workLogin))
       expect((claudeJson(workDir).projects as Record<string, { hasTrustDialogAccepted?: boolean }>)['/work/login-project']?.hasTrustDialogAccepted).toBe(true)
       expect((claudeJson(configDir).projects as Record<string, unknown> | undefined)?.['/work/login-project']).toBeUndefined()
     })
 
-    it('keeps Claude in Chrome\'s default per login, the sign-in mode with the home login', async () => {
-      const { claudeLoginStatus, writeAgentPatch } = await import('../src/infrastructure/providers/claude/login.js')
-      expect(writeAgentPatch({ chrome: false }, workLogin)).toBeNull()
+    it('a home space follows its login\'s own Chrome value until the migration carries it into the record', () => {
+      const before = claudeJson(workDir)
+      writeFileSync(join(workDir, '.claude.json'), JSON.stringify({ ...before, claudeInChromeDefaultEnabled: false }))
       try {
-        expect(claudeJson(workDir).claudeInChromeDefaultEnabled).toBe(false)
         expect(start(spaceOn(workLogin)).args).not.toContain('--chrome')
         expect(start(spaceOn(homeLogin)).args).toContain('--chrome')
-        expect((await claudeLoginStatus({ login: workLogin })).chrome).toBe(false)
-        expect((await claudeLoginStatus({ login: homeLogin })).chrome).toBe(true)
-        expect(writeAgentPatch({ mode: 'login', chrome: true }, workLogin)).toContain('home login')
-        expect(claudeJson(workDir).claudeInChromeDefaultEnabled).toBe(false)
       } finally {
-        writeAgentPatch({ chrome: true }, workLogin)
+        writeFileSync(join(workDir, '.claude.json'), JSON.stringify(before))
       }
     })
 
@@ -330,6 +340,78 @@ describe('Claude Code provider', () => {
       const atHome = await runtimes.history({ ...ref, login: homeLogin })
       expect(atHome.some((e) => e.kind === 'user_message')).toBe(false)
       expect(process.env.CLAUDE_CONFIG_DIR).toBe(before)
+    })
+  })
+
+  describe('one launch model for every space', () => {
+    const rtRoot = join(home, 'agents', 'vega')
+    const rtDir = join(rtRoot, 'claude-config')
+    const own: SessionAgentRuntime = { id: 'vega', configDirs: { claude: rtDir }, tempDir: join(rtRoot, 'tmp'), chrome: false, problem: () => null, setProblem: () => {} }
+    const ownSpace: SessionSpace = {
+      ...space, runtime: own,
+      files: { mcpConfig: join(rtDir, 'spaces', 'space-1', 'mcp.json'), settings: join(rtDir, 'spaces', 'space-1', 'settings.json'), emlConfig: space.files.emlConfig },
+    }
+    const req = (s: SessionSpace, extra: Record<string, unknown> = {}) => ({ sessionId: 'model-1', address: 'eml-model1', space: s, providerSessionId: null, resume: false, initialPrompt: null, unattended: false, ...extra })
+    const homeTemp = join(configDir, 'spaces', 'space-1', 'tmp')
+    const writeSpace = async (s: SessionSpace) => {
+      mkdirSync(dirname(s.files.mcpConfig), { recursive: true })
+      writeFileSync(s.files.mcpConfig, JSON.stringify({ mcpServers: { eml_brain: { type: 'http', url: 'http://127.0.0.1:60001/mcp', headers: {} }, lookup: { type: 'stdio', command: 'lookup-mcp', args: [], env: {} } } }))
+      writeFileSync(s.files.settings, JSON.stringify({ allowedMcpServers: [{ serverUrl: 'http://127.0.0.1:60001/mcp' }, { serverName: 'lookup' }], hooks: {} }))
+    }
+
+    it.each<[string, () => SessionSpace, string]>([
+      ['a home space without an agent', () => space, homeTemp],
+      ['a home space with an agent', () => ({ ...space, tempDir: join(home, 'agents', 'motti', 'tmp') }), join(home, 'agents', 'motti', 'tmp')],
+      ['a space on another login', () => ({ ...space, login: workLogin }), homeTemp],
+      ['a space with its agent\'s own runtime', () => ownSpace, join(rtRoot, 'tmp')],
+    ])('%s: not strict, connectors not switched off wholesale, the env switches and its own temp folder', async (_name, of, temp) => {
+      const { claudeStartOptions } = await import('../src/infrastructure/providers/claude/sdk-runtime.js')
+      mkdirSync(rtDir, { recursive: true })
+      const s = of()
+      await writeSpace(s)
+      // A temp folder that is there already, open to others, becomes owner-only.
+      mkdirSync(temp, { recursive: true })
+      chmodSync(temp, 0o755)
+      const launch = provider.launch(req(s))
+      expect(launch.args).not.toContain('--strict-mcp-config')
+      expect(launch.args.slice(0, 2)).toEqual(['--mcp-config', s.files.mcpConfig])
+      expect(launch.args[launch.args.indexOf('--settings') + 1]).toBe(s.files.settings)
+      expect(launch.env).not.toHaveProperty('ENABLE_CLAUDEAI_MCP_SERVERS')
+      expect(launch.env).toMatchObject({ CLAUDE_CODE_MCP_ALLOWLIST_ENV: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_TMPDIR: temp, TMPDIR: temp })
+      expect(existsSync(temp)).toBe(true)
+      if (process.platform !== 'win32') expect(statSync(temp).mode & 0o777).toBe(0o700)
+      // The chat runs the same: same files, not strict, the launch's env.
+      const chat = claudeStartOptions({ env: launch.env, launch, space: s })
+      expect(chat).toMatchObject({ strictMcp: false, files: { mcpConfig: s.files.mcpConfig, settings: s.files.settings } })
+      expect(chat.env).toMatchObject({ CLAUDE_CODE_MCP_ALLOWLIST_ENV: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_TMPDIR: temp, TMPDIR: temp })
+    })
+
+    it('an own runtime takes browser control from its record, a home space from its login\'s default', () => {
+      mkdirSync(rtDir, { recursive: true })
+      expect(provider.launch(req(ownSpace)).args).not.toContain('--chrome')
+      expect(provider.launch(req({ ...ownSpace, runtime: { ...own, chrome: true } })).args).toContain('--chrome')
+      expect(provider.launch(req({ ...ownSpace, runtime: { ...own, chrome: true } })).chrome).toBe(true)
+      expect(provider.launch(req(space)).args).toContain('--chrome')
+    })
+
+    it('a tool-profile session stays strict, connectors off, with the same switches, and its settings allow its extra servers', async () => {
+      const { claudeStartOptions } = await import('../src/infrastructure/providers/claude/sdk-runtime.js')
+      await writeSpace(space)
+      const bridge = { type: 'stdio' as const, command: 'node', args: ['bridge.cjs'], env: {} }
+      const launch = provider.launch(req(space, { sessionId: 'job-9', unattended: true, toolProfile: { deniedTools: [], mcpServers: [] }, extraMcpServers: { channel_bridge: bridge } }))
+      expect(launch.args).toContain('--strict-mcp-config')
+      expect(launch.env).toMatchObject({ ENABLE_CLAUDEAI_MCP_SERVERS: 'false', CLAUDE_CODE_MCP_ALLOWLIST_ENV: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', TMPDIR: homeTemp })
+      const mcpConfig = launch.args[launch.args.indexOf('--mcp-config') + 1]
+      const settings = launch.args[launch.args.indexOf('--settings') + 1]
+      expect(Object.keys(JSON.parse(readFileSync(mcpConfig, 'utf8')).mcpServers).sort()).toEqual(['channel_bridge', 'eml_brain'])
+      expect(settings).toBe(join(configDir, 'spaces', 'space-1', 'settings-job-9.json'))
+      const written = JSON.parse(readFileSync(settings, 'utf8')) as { allowedMcpServers: unknown[]; hooks: unknown }
+      expect(written.allowedMcpServers).toEqual([{ serverUrl: 'http://127.0.0.1:60001/mcp' }, { serverName: 'lookup' }, { serverName: 'channel_bridge' }])
+      expect(written.hooks).toEqual({})
+      if (process.platform !== 'win32') expect(statSync(settings).mode & 0o777).toBe(0o600)
+      expect(launch.limits).toEqual({ mcpConfig, deniedTools: [] })
+      expect(launch.settings).toBe(settings)
+      expect(claudeStartOptions({ env: launch.env, launch, space })).toMatchObject({ strictMcp: true, files: { mcpConfig, settings } })
     })
   })
 

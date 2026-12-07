@@ -80,18 +80,35 @@ export async function importMcpServers(
   for (const agent of source.agents) {
     if (done.has(agentStep(agent.id))) continue
     const own = spaces.filter((space) => space.ownRuntime && space.agent === agent.id).map((space) => space.id)
-    for (const serverName of agent.allowed) {
-      const definition = agent.definitions?.[serverName]
-      if (definition === undefined) {
-        result.skipped.push({ serverName, reason: `agent ${agent.id} lists it without a definition` })
-        continue
-      }
-      const outcome = await importOne(serverName, definition, own, `agent-${agent.id}`, deps)
-      if (outcome.ok) result.imported.push(outcome.entry)
-      else result.skipped.push({ serverName, reason: outcome.reason })
-    }
-    await deps.store.updateSpaces((state) => markDone(state, agentStep(agent.id)))
+    const imported = await importAgentMcpServers(agent, own, deps)
+    result.imported.push(...imported.imported)
+    result.skipped.push(...imported.skipped)
   }
+  return result
+}
+
+/**
+ * An agent's MCP servers (its allowed names and their definitions) become custom MCP plugins switched on in the
+ * given spaces, the step recorded as done for the agent: the boot import of a v1 record's list, and `eml-cockpit
+ * agent create --mcp`, whose list never goes into the record.
+ */
+export async function importAgentMcpServers(
+  agent: ImportSource['agents'][number],
+  spaceIds: string[],
+  deps: { registry: PluginRegistry; store: PluginStore },
+): Promise<Pick<ImportResult, 'imported' | 'skipped'>> {
+  const result: Pick<ImportResult, 'imported' | 'skipped'> = { imported: [], skipped: [] }
+  for (const serverName of agent.allowed) {
+    const definition = agent.definitions?.[serverName]
+    if (definition === undefined) {
+      result.skipped.push({ serverName, reason: `agent ${agent.id} lists it without a definition` })
+      continue
+    }
+    const outcome = await importOne(serverName, definition, spaceIds, `agent-${agent.id}`, deps)
+    if (outcome.ok) result.imported.push(outcome.entry)
+    else result.skipped.push({ serverName, reason: outcome.reason })
+  }
+  await deps.store.updateSpaces((state) => markDone(state, agentStep(agent.id)))
   return result
 }
 

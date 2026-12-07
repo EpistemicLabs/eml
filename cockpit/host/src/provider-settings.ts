@@ -3,7 +3,7 @@ import { AGENTS_FILE, COCKPIT_HOME } from './paths.js'
 import { PROVIDER_IDS, type ProviderId } from './domain/agent-provider.js'
 
 /**
- * agents.json: which agent CLI new sessions start with (Settings › Models),
+ * agents.json: which agent CLI new sessions start with (Settings › Agents),
  * next to the providers' own settings. Read on every use, so a change applies
  * to the next session without a restart.
  */

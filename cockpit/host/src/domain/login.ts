@@ -1,9 +1,14 @@
-import type { ProviderId } from './agent-provider.js'
+import type { ProviderId, SessionSpace } from './agent-provider.js'
+import type { FolderSet } from './folder-set.js'
 
 /**
  * A login: one subscription per agent CLI, kept once in the cockpit and picked
- * by any number of spaces (decision cockpit-login-profiles). It is a set of
- * config folders, one per agent CLI, each holding that CLI's own sign-in.
+ * by any number of agents (decision cockpit-login-profiles; one subscription per
+ * agent across all its spaces). An agent with a runtime of its own names its login
+ * in its record and keeps that login's sign-in in its own folders; the login says
+ * which subscription it is. A space whose agent has no runtime of its own yet
+ * (until the migration gives it one) still names the login it runs on. It is a folder set
+ * (domain/folder-set.ts), one config folder per agent CLI, each holding that CLI's own sign-in.
  * The home login uses the home's own config folders; it is the default until
  * the user makes another one the default, and it can't be removed.
  *
@@ -29,7 +34,7 @@ export function isLoginId(value: unknown): value is string {
 }
 
 /** A login as sessions and providers see it. */
-export interface SessionLogin {
+export interface SessionLogin extends FolderSet {
   id: string
   /** What the user recognises it by ("Work", "Private"); never a secret. */
   label: string
@@ -44,21 +49,12 @@ export interface LoginAccount {
   plan: string | null
 }
 
-/** Where a session's files of one CLI live: its agent's own runtime folder when it has one, else its login's. */
-export function folderFor(
-  owner: { login: SessionLogin; runtime?: { configDirs: Partial<Record<ProviderId, string>> } | null },
-  provider: ProviderId,
-): string | null {
-  if (owner.runtime) return owner.runtime.configDirs[provider] ?? null
-  return owner.login.configDirs[provider]
-}
-
 /**
  * Whether an agent CLI is offered, and may start, in a space: only when it is signed in on the space's login, so
  * a space never falls back to another login's sign-in. An agent's own runtime keeps its sign-ins apart from the
  * logins, so it is always offered there.
  */
-export function offeredOn(space: { runtime?: unknown }, signedInOnLogin: boolean): boolean {
+export function offeredOn(space: Pick<SessionSpace, 'runtime'>, signedInOnLogin: boolean): boolean {
   return Boolean(space.runtime) || signedInOnLogin
 }
 
@@ -106,9 +102,35 @@ export interface LoginSpace {
   ownRuntime: boolean
 }
 
-/** The spaces that run on a login: those naming it, and those naming none while it is the default. */
+/**
+ * The spaces that run on a login: those naming it, and those naming none while it is the default. A space whose
+ * agent has a runtime of its own runs on its agent's login (agentsOn), whatever it names.
+ */
 export function spacesOn<S extends Pick<LoginSpace, 'named' | 'ownRuntime'>>(id: string, defaultId: string, spaces: S[]): S[] {
-  return spaces.filter((s) => s.named === id || (s.named === null && !s.ownRuntime && defaultId === id))
+  return spaces.filter((s) => !s.ownRuntime && (s.named === id || (s.named === null && defaultId === id)))
+}
+
+/** An agent as the logins see it. */
+export interface LoginAgent {
+  id: string
+  name: string
+  /** The login its record names; null for an agent without a runtime of its own (its spaces name theirs). */
+  login: string | null
+}
+
+/**
+ * Whether the accounts reported for one login are one account: a login is one subscription, so the agents on it (and
+ * its own sign-in) should all report the same. Told apart by email (case aside), an endpoint by its host; an account
+ * that names neither contradicts none.
+ */
+export function accountsAgree(accounts: LoginAccount[]): boolean {
+  const keys = new Set(accounts.map((a) => a.email?.toLowerCase() ?? a.plan).filter((key): key is string => !!key))
+  return keys.size <= 1
+}
+
+/** The agents that run on a login: those whose record names it. */
+export function agentsOn<A extends Pick<LoginAgent, 'login'>>(id: string, agents: A[]): A[] {
+  return agents.filter((a) => a.login === id)
 }
 
 /**
@@ -123,11 +145,20 @@ export function spacesToPin<S extends Pick<LoginSpace, 'named' | 'ownRuntime'>>(
 
 export type RemovalProblemCode = 'HOME_LOGIN' | 'LOGIN_IS_DEFAULT' | 'LOGIN_IN_USE'
 
-/** Why a login can't be removed, or null when it can; `usedBySpaces` are the names of the spaces on it. */
-export function removalProblem(id: string, defaultId: string, usedBySpaces: string[]): { code: RemovalProblemCode; message: string } | null {
+/**
+ * Why a login can't be removed, or null when it can; `usedBySpaces` are the names of the spaces on it, `usedByAgents`
+ * the names of the agents on it.
+ */
+export function removalProblem(id: string, defaultId: string, usedBySpaces: string[], usedByAgents: string[] = []): { code: RemovalProblemCode; message: string } | null {
   if (id === HOME_LOGIN_ID) return { code: 'HOME_LOGIN', message: "The home login can't be removed." }
   if (id === defaultId) return { code: 'LOGIN_IS_DEFAULT', message: "The default login can't be removed; make another login the default first." }
-  if (usedBySpaces.length > 0) return { code: 'LOGIN_IN_USE', message: `The login is used by ${usedBySpaces.join(', ')}; give those spaces another login first.` }
+  // The card names a login's agents beside it ("Used by …"): a reason that is only them does not name them again.
+  if (usedBySpaces.length === 0 && usedByAgents.length > 0) return { code: 'LOGIN_IN_USE', message: 'To remove it, give its agents another login first.' }
+  if (usedBySpaces.length > 0) {
+    const users = [usedBySpaces.join(', '), ...(usedByAgents.length ? [`${usedByAgents.length === 1 ? 'agent' : 'agents'} ${usedByAgents.join(', ')}`] : [])]
+    const what = usedByAgents.length ? 'those spaces and agents' : 'those spaces'
+    return { code: 'LOGIN_IN_USE', message: `The login is used by ${users.join(' and ')}; give ${what} another login first.` }
+  }
   return null
 }
 

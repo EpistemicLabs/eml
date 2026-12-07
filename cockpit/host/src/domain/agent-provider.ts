@@ -1,6 +1,8 @@
 import type { ModelOption, SessionRuntimeFactory, SessionRuntimeKind } from './session-runtime.js'
 import type { ToolProfile, McpServerSpec } from './tool-profile.js'
 import type { LoginAccount, SessionLogin } from './login.js'
+import type { FolderSet } from './folder-set.js'
+import type { CodexChoices } from './agent-runtime.js'
 
 /**
  * The agent CLI a cockpit session runs, as the host sees it (ARCHITECTURE.md,
@@ -61,6 +63,11 @@ export interface SessionSpace {
   login: SessionLogin
   /** The bound agent's runtime (agent-runtime.ts); absent = the folders of its login. */
   runtime?: SessionAgentRuntime | null
+  /**
+   * The bound agent's temp folder, for a provider that points its sessions at it: its own runtime's, else the one
+   * under the home's folder of the agent (brain-space.ts sessionSpaceOf); absent for a space without an agent.
+   */
+  tempDir?: string
   files: {
     /** The brain MCP server for this space, as Claude Code's --mcp-config takes it. */
     mcpConfig: string
@@ -73,9 +80,9 @@ export interface SessionSpace {
 
 /**
  * An agent's runtime as a session sees it: everything the session keeps goes
- * into this runtime's folders, never into the shared config.
+ * into this runtime's folders (a folder set, domain/folder-set.ts), never into the shared config.
  */
-export interface SessionAgentRuntime {
+export interface SessionAgentRuntime extends FolderSet {
   id: string
   /** The agent's config folder per agent CLI, as stored in its record. A CLI not named here cannot run this agent. */
   configDirs: Partial<Record<ProviderId, string>>
@@ -83,11 +90,32 @@ export interface SessionAgentRuntime {
   tempDir: string
   /** Its sessions get browser control (Claude in Chrome). */
   chrome: boolean
+  /**
+   * Its sessions ask before risky actions (each CLI's ask/auto mode), or act without asking (its full-access mode).
+   * Absent: the cockpit-wide setting of before (a runtime without a v2 record). Unattended sessions always run in auto.
+   */
+  ask?: boolean
+  /** The agent CLI its new sessions start with; absent: the cockpit's default. */
+  start?: ProviderId
+  /** How its Codex sessions run (network, reasoning effort); absent: the cockpit-wide settings of before. */
+  codex?: CodexChoices
+  /**
+   * What a session of this CLI signs in with, read when it launches (domain/subscription.ts): its own folder's
+   * sign-in, a shared subscription's token, or an API. Null when it names none or the subscription is gone (then
+   * `problem` says why). Absent: its own folder's sign-in.
+   */
+  credential?(provider: ProviderId): AgentCredential | null
   /** Why a session of this CLI must not start right now, or null. Looks at the files on every call. */
   problem(provider: ProviderId): string | null
   /** Record what the boot found wrong; from then on `problem` answers with it. */
   setProblem(why: string): void
 }
+
+/** What a session signs in with (SessionAgentRuntime.credential). The token and the key are secrets: never logged, never sent to the page. */
+export type AgentCredential =
+  | { kind: 'own' }
+  | { kind: 'token'; token: string }
+  | { kind: 'api'; baseUrl: string; model: string; apiKey: string | null }
 
 export interface LaunchRequest {
   /** The cockpit's id of the session; a provider that takes its ids from the caller starts under it. */
@@ -119,8 +147,22 @@ export interface LaunchSpec {
   env: Record<string, string>
   /** It gets browser control (Claude in Chrome), for a runtime that doesn't use `args`. */
   chrome?: boolean
+  /** The settings file it starts with, for a runtime that doesn't use `args` (a limited session's own copy); absent: its space's. */
+  settings?: string
   /** The session's limits from its tool profile, for a runtime that doesn't use `args`. */
   limits?: { mcpConfig: string | null; deniedTools: string[] }
+  /**
+   * The only variables the session's process may get, for a CLI that hands its whole environment on (Qwen Code to its
+   * stdio MCP servers): whatever else the host adds is left out (confineEnv). Absent: all of it.
+   */
+  envOnly?: readonly string[]
+}
+
+/** The environment a session's process starts with: `env` as the host built it, narrowed to the launch's envOnly. */
+export function confineEnv(env: Record<string, string>, launch: Pick<LaunchSpec, 'envOnly'>): Record<string, string> {
+  const only = launch.envOnly
+  if (!only) return env
+  return Object.fromEntries(Object.entries(env).filter(([name]) => only.includes(name)))
 }
 
 export interface SessionRef {
@@ -212,14 +254,14 @@ export interface AgentRuntime {
   lastError(): string | null
   scheduleUpdates(): void
   state(): RuntimeState
-  /** Install it, or look for a newer version (Settings › Models › "Check now" / "Set up now"). */
+  /** Install it, or look for a newer version (Settings › About › "Check now" / "Set up now"). */
   check(): Promise<RuntimeState>
   /** Back to the previous version; rejects when there is none. */
   rollback(): Promise<RuntimeState>
   setAutoUpdate(autoUpdate: boolean): RuntimeState
 }
 
-/** A provider's own user settings (Settings › Models), as a flat record. */
+/** A provider's own user settings (Settings › Agents), as a flat record. */
 export interface AgentSettings {
   /** The settings as they stand for this login (absent: the default login); a setting kept for the whole cockpit reads the same in every login. */
   read(login?: SessionLogin): Record<string, boolean | string>
@@ -246,7 +288,7 @@ export type LoginTarget = Pick<SessionSpace, 'login' | 'runtime'>
 
 /**
  * A sign-in the host runs with the provider's CLI on the user's behalf, so the
- * user never needs a terminal for it (Settings › Models, the first-run card).
+ * user never needs a terminal for it (Settings › About, the first-run card).
  * The page shows `url`; the user signs in there, and either types `userCode`
  * on that page (a device code) or brings back the code the page shows and
  * pastes it here (`takesCode`), which the host hands to the CLI.
@@ -269,7 +311,7 @@ export interface SignInAttempt {
 
 export interface AgentSignIn {
   /**
-   * Starts a sign-in into the folder the target's sessions use (domain/login.ts
+   * Starts a sign-in into the folder the target's sessions use (domain/folder-set.ts
    * folderFor), and ends one still open. Rejects with a message for the UI when
    * the CLI cannot start it.
    */
@@ -314,11 +356,11 @@ export interface AgentProvider {
   /** The provider's sessions in the chat, where every session runs; a terminal is only the fallback (terminal-fallback.ts). */
   readonly chatRuntime: SessionRuntimeFactory
   /**
-   * The models a new chat of this provider can start with, asked without a session (the launchers' agent picker,
-   * GET /api/providers/models). Resolves, never rejects: empty when it cannot say. Absent: the provider lists its
-   * models only from a running chat, and the host offers the ones its last chat reported (application/chat-models.ts).
+   * The models a new chat of this provider can start with in `space`, asked without a session (the launchers' agent
+   * picker, GET /api/providers/models). Resolves, never rejects: empty when it cannot say. Absent: the provider lists
+   * its models only from a running chat, and the host offers the ones its last chat reported (application/chat-models.ts).
    */
-  chatModels?(): Promise<ModelOption[]>
+  chatModels?(space?: SessionSpace): Promise<ModelOption[]>
   readonly runtime: AgentRuntime
   readonly auth: AgentAuth
   /** A sign-in without a terminal; absent for a provider that signs in some other way (Qwen: an endpoint). */
@@ -326,12 +368,20 @@ export interface AgentProvider {
   /** Settings of this provider the generic settings UI can show; absent when it has none there. */
   readonly settings?: AgentSettings
   /**
-   * Write the isolated config into each login's folder: brain MCP, session hooks, EML hooks, skills. Once per boot,
-   * before any launch, with every login of the home.
+   * Write the isolated config into this provider's folder of each folder set (domain/folder-set.ts): brain MCP,
+   * session hooks, EML hooks, skills. Once per boot, before any launch, with the folder set of every login of the home.
+   * A set without a folder for this provider is left alone.
    */
-  prepare(ctx: IsolationContext, logins: SessionLogin[]): void
-  /** The same for a login added after the boot, into its folder; after prepare. */
-  prepareLogin(login: SessionLogin): void
+  prepare(ctx: IsolationContext, folderSets: FolderSet[]): void
+  /** The same for a folder set added after the boot (a new login), into its folder; after prepare. */
+  prepareFolderSet(folderSet: FolderSet): void
+  /**
+   * The same into an agent's own runtime: its folder for this provider, when its record names one and it is there
+   * (a missing folder stays missing; the runtime's problem says so), with the plugin servers of that agent's spaces
+   * only. After prepare, for each space's runtime as it opens. Absent: the provider writes a runtime's files per space
+   * itself (Claude Code, brain-space.ts writeRuntimeFiles).
+   */
+  prepareRuntime?(runtime: SessionAgentRuntime): void
   /** Let sessions open this folder without the provider's trust prompt. Idempotent. */
   trustProject(projectPath: string, space?: SessionSpace): void
   /**

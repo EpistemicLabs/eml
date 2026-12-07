@@ -9,6 +9,7 @@ import {
   formatEntry, formatShort, LIST_BUDGET, listAgentsContext, recentSessions, searchResult, searchSessions, when, type DirectoryEntry,
 } from '../src/domain/session-directory.js'
 import { openAccountGate } from './helpers/account-gate.js'
+import { withRuntime } from './helpers/space-runtime.js'
 
 // paths.ts reads the home at import time — set it before loading the host modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-session-directory-test-'))
@@ -145,8 +146,9 @@ describe('the session directory endpoint', () => {
     ledger.setRuntime('codex-chat', 'sdk')
     ledger.recordSpawn('codex-terminal', null, 'p1', 'codex')
     ledger.setRuntime('codex-terminal', 'terminal')
-    const space = (id: string, agentId: string | null) => ({
+    const space = (id: string, agentId: string | null) => withRuntime({
       id, name: id, main: id === 'main', agent: agentId ?? null, ledgerKey: id === 'main' ? null : id,
+      login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } }, loginProblem: null,
       url: 'http://127.0.0.1:1', token: 'secret',
       registry: { get: (projectId: string) => ({ projectId, path: `/work/${projectId}`, displayName: 'Shop', customName: null }) },
       notes: { subscribe: () => () => {} },

@@ -3,9 +3,11 @@ import * as path from 'node:path'
 import { CONFIG_DIR } from '../../../paths.js'
 
 /**
- * Claude in Chrome for the sessions on the shared config: on unless the user turned it off, in
- * Settings › Models or with /chrome. It is Claude Code's own "Enabled by default" key, which Claude
- * Code takes as off when missing, so every start gets the flag.
+ * Claude in Chrome as a login folder holds it today: Claude Code's own "Enabled by default" key,
+ * set off with /chrome or the per-login switch the cockpit once had. Claude in Chrome is switched
+ * per agent now (its record), so the cockpit only reads this key: for a space whose agent has not
+ * moved to its own runtime yet, and once in the migration, which carries it into the agent's record.
+ * Claude Code takes the key as off when missing, so every start that wants Chrome gets the flag.
  */
 const KEY = 'claudeInChromeDefaultEnabled'
 
@@ -31,14 +33,4 @@ export function chromeByDefault(configDir: string = CONFIG_DIR): boolean {
   const config = readClaudeJson(configDir)
   if (config === null) return false
   return config[KEY] === undefined || config[KEY] === true
-}
-
-/** The switch in Settings: on goes back to the default. Returns an error message for the UI, or null on success. */
-export function writeChromeByDefault(raw: unknown, configDir: string = CONFIG_DIR): string | null {
-  if (typeof raw !== 'boolean') return 'chrome is true or false.'
-  const config = readClaudeJson(configDir)
-  if (config === null) return `${claudeJsonIn(configDir)} cannot be read. Claude in Chrome stays off until it is repaired.`
-  const { [KEY]: _choice, ...rest } = config
-  writeClaudeJson(configDir, raw ? rest : { ...rest, [KEY]: false })
-  return null
 }

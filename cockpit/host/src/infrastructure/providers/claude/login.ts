@@ -1,13 +1,15 @@
 import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
 import { execFile } from 'node:child_process'
-import type { LoginTarget } from '../../../domain/agent-provider.js'
-import { HOME_LOGIN_ID, folderFor, type LoginAccount, type SessionLogin } from '../../../domain/login.js'
+import type { LoginTarget, SessionAgentRuntime } from '../../../domain/agent-provider.js'
+import { HOME_LOGIN_ID, type LoginAccount, type SessionLogin } from '../../../domain/login.js'
+import { folderFor } from '../../../domain/folder-set.js'
 import { AGENTS_FILE, CLAUDE_LOGIN_FILE, COCKPIT_HOME, CONFIG_DIR, loginById } from '../../../paths.js'
-import { chromeByDefault, writeChromeByDefault } from './chrome-default.js'
 import { CLAUDE_BIN } from './runtime.js'
 
 /**
- * How cockpit sessions sign in to Claude (Settings › Models). Two modes:
+ * How cockpit sessions sign in to Claude (Settings › Agents). Two modes:
  *
  *   - `login` (default): the regular Claude Code sign-in (/login), kept in the
  *     app's own CLAUDE_CONFIG_DIR — Claude Code stores it per config dir, so the
@@ -24,8 +26,8 @@ import { CLAUDE_BIN } from './runtime.js'
  * always use the sign-in in their folder.
  *
  * Of the settings, the sign-in mode and the token belong to the home login,
- * the permission mode to the whole cockpit, and Claude in Chrome's default to
- * each login: Claude Code keeps it in the folder's .claude.json.
+ * the permission mode to the whole cockpit. Claude in Chrome is switched per
+ * agent (its record), not here.
  */
 
 export type LoginMode = 'login' | 'token'
@@ -55,8 +57,6 @@ export interface ClaudeLoginStatus {
   /** The setup-token mode does not reach these sessions: they run on an added login or the space's own agent. */
   ownLogin: boolean
   permissionMode: PermissionMode
-  /** Sessions of this login get Claude in Chrome. */
-  chrome: boolean
   token: { set: boolean; prefix: string | null }
   account: ClaudeAccount | null
 }
@@ -119,6 +119,15 @@ export function readPermissionMode(): PermissionMode {
   return readAgentSettings().permissionMode === 'bypassPermissions' ? 'bypassPermissions' : 'auto'
 }
 
+/**
+ * The mode a session of an agent starts in: its record's "Ask before risky actions" (on: auto, off: bypassPermissions);
+ * the cockpit-wide setting of before for a space whose agent has no v2 record.
+ */
+export function permissionModeOf(runtime: Pick<SessionAgentRuntime, 'ask'> | null | undefined): PermissionMode {
+  if (runtime?.ask === undefined) return readPermissionMode()
+  return runtime.ask ? 'auto' : 'bypassPermissions'
+}
+
 /** Whether the one-time switch of Claude Code's theme to `auto` has run (isolation.ts). */
 export function claudeThemeMigrated(): boolean {
   return readAgentSettings().claudeThemeAuto === true
@@ -143,25 +152,21 @@ export function writePermissionMode(raw: unknown): string | null {
   return null
 }
 
-export interface AgentPatch { mode?: unknown; permissionMode?: unknown; chrome?: unknown }
+export interface AgentPatch { mode?: unknown; permissionMode?: unknown }
 
 /**
- * PATCH body of /api/agents/login: { mode?, permissionMode?, chrome? }, for a login (absent: the home login).
- * Stored keys of settings that are gone (chatView, renderer, remoteControl) are ignored.
+ * PATCH body of /api/agents/login: { mode?, permissionMode? }, for a login (absent: the home login).
+ * Stored keys of settings that are gone (chatView, renderer, remoteControl) are ignored, and so is a
+ * chrome an older browser still sends: Claude in Chrome is switched per agent.
  */
 export function writeAgentPatch(body: AgentPatch | null, login: SessionLogin = loginById(HOME_LOGIN_ID)): string | null {
-  if (body?.mode === undefined && body?.permissionMode === undefined && body?.chrome === undefined) return 'Nothing to change.'
-  const configDir = login.configDirs.claude
-  if (body.mode !== undefined && configDir !== CONFIG_DIR) return 'The sign-in mode belongs to the home login; this login always uses its own sign-in.'
+  if (body?.mode === undefined && body?.permissionMode === undefined) return 'Nothing to change.'
+  if (body.mode !== undefined && login.configDirs.claude !== CONFIG_DIR) return 'The sign-in mode belongs to the home login; this login always uses its own sign-in.'
   if (body.mode !== undefined) {
     const error = writeLoginMode(body.mode)
     if (error) return error
   }
-  if (body.permissionMode !== undefined) {
-    const error = writePermissionMode(body.permissionMode)
-    if (error) return error
-  }
-  return body.chrome !== undefined ? writeChromeByDefault(body.chrome, configDir) : null
+  return body.permissionMode !== undefined ? writePermissionMode(body.permissionMode) : null
 }
 
 /** The token a session in this folder gets injected: only in token mode, only in the home login's folder. */
@@ -217,10 +222,9 @@ export function invalidateAccountCache(configDir?: string): void {
 }
 
 /**
- * Settings › Models' Claude sign-in for a login or a space (absent: the home
+ * Settings › Agents Claude sign-in for a login or a space (absent: the home
  * login). The account is the one in the folder its sessions use, the space's
- * own agent's when it has one (null for an agent without a Claude Code folder);
- * Claude in Chrome is the login's.
+ * own agent's when it has one (null for an agent without a Claude Code folder).
  */
 export async function claudeLoginStatus(target: LoginTarget = { login: loginById(HOME_LOGIN_ID) }): Promise<ClaudeLoginStatus> {
   const configDir = folderFor(target, 'claude')
@@ -229,8 +233,75 @@ export async function claudeLoginStatus(target: LoginTarget = { login: loginById
     mode: readLoginMode(),
     ownLogin: configDir !== CONFIG_DIR,
     permissionMode: readPermissionMode(),
-    chrome: chromeByDefault(target.login.configDirs.claude),
     token: { set: token !== null, prefix: token ? `${token.slice(0, 16)}…` : null },
     account: configDir ? await readClaudeAccount(configDir) : null,
   }
+}
+
+// --- a subscription's token (Settings › Subscriptions & APIs) -----------------
+
+const PROFILE_URL = 'https://api.anthropic.com/api/oauth/profile'
+
+/** Runs Claude Code with these arguments and environment; its standard output (rejects when it can't run). */
+export type RunClaude = (args: string[], env: Record<string, string>) => Promise<string>
+
+const runClaude: RunClaude = (args, env) => new Promise((resolve, reject) => {
+  execFile(CLAUDE_BIN, args, { env, timeout: 10_000 }, (err, stdout) => (stdout ? resolve(stdout) : reject(err ?? new Error('no output'))))
+})
+
+/**
+ * Who a Claude Code token belongs to as Claude Code itself says (`claude auth status --json`), run in a scratch config
+ * folder made for the question and removed after it, with the token and a bare environment only (PATH, HOME): nothing
+ * of this process, its sessions or a sign-in of the user's. Null when it names neither plan nor email (Claude Code
+ * 2.1 says neither for a setup-token), or can't run. Never rejects.
+ */
+export async function tokenAuthStatus(token: string, run: RunClaude = runClaude, source: NodeJS.ProcessEnv = process.env): Promise<LoginAccount | null> {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'eml-token-status-'))
+  try {
+    const env: Record<string, string> = { CLAUDE_CONFIG_DIR: folder, DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_OAUTH_TOKEN: token }
+    for (const key of ['PATH', 'HOME']) {
+      const value = source[key]
+      if (value !== undefined) env[key] = value
+    }
+    const parsed = JSON.parse(await run(['auth', 'status', '--json'], env)) as Record<string, unknown>
+    const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
+    const email = str(parsed.email)
+    const plan = str(parsed.subscriptionType)
+    return email || plan ? { email, plan } : null
+  } catch {
+    return null
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true })
+  }
+}
+
+/** Who a token belongs to as Anthropic's profile endpoint says (the token goes to Anthropic only, in the header); null when it can't say. */
+async function profileOf(token: string, fetcher: typeof fetch): Promise<LoginAccount | null> {
+  try {
+    const res = await fetcher(PROFILE_URL, {
+      headers: { Authorization: `Bearer ${token}`, 'anthropic-beta': 'oauth-2025-04-20', Accept: 'application/json' },
+      signal: AbortSignal.timeout(5_000),
+    })
+    if (!res.ok) return null
+    const body = await res.json() as { account?: Record<string, unknown>; organization?: Record<string, unknown> }
+    const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
+    const email = str(body.account?.email_address) ?? str(body.account?.email)
+    const plan = str(body.organization?.organization_type) ?? (body.account?.has_claude_max === true ? 'max' : body.account?.has_claude_pro === true ? 'pro' : null)
+    return email || plan ? { email, plan } : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Who a Claude Code token belongs to and on which plan: Claude Code's own word first (tokenAuthStatus), else
+ * Anthropic's profile endpoint (a setup-token without the profile scope is refused there); null when neither says.
+ * Best effort, never rejects.
+ */
+export async function claudeTokenProfile(
+  token: string,
+  ways: { status?: (token: string) => Promise<LoginAccount | null>; fetcher?: typeof fetch } = {},
+): Promise<LoginAccount | null> {
+  const status = await (ways.status ?? tokenAuthStatus)(token).catch(() => null)
+  return status ?? profileOf(token, ways.fetcher ?? fetch)
 }

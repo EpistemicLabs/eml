@@ -22,7 +22,7 @@ const CHAT: Capability = { supported: true }
 const NO_CHAT: Capability = { supported: false, reason: 'Terminal only.' }
 
 /** A provider as chatModels reads it: its chat capability, whether it is set up, and maybe a list of its own. */
-function provider(id: string, opts: { chat?: Capability; version?: string | null; list?: () => Promise<ModelOption[]> } = {}): AgentProvider {
+function provider(id: string, opts: { chat?: Capability; version?: string | null; list?: (...args: unknown[]) => Promise<ModelOption[]> } = {}): AgentProvider {
   return {
     id,
     capabilities: { chat: opts.chat ?? CHAT },
@@ -64,6 +64,15 @@ describe('chatModels', () => {
       timeoutMs: 20,
     })
     expect(answer.map((one) => one.models)).toEqual([[model('remembered')], [model('remembered')], [model('remembered')]])
+  })
+})
+
+describe('chatModels for a space', () => {
+  it('asks each provider for the models of the space the picker is in', async () => {
+    const asked: unknown[] = []
+    const space = { id: 'space-1' }
+    await chatModels({ providers: [provider('beta', { list: async (...args: unknown[]) => { asked.push(args[0]); return [] } })], reported: () => [], space: space as never })
+    expect(asked).toEqual([space])
   })
 })
 

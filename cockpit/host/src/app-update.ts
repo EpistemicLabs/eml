@@ -453,13 +453,46 @@ export async function applyUpdate(version: unknown): Promise<{ restarting: boole
   return { restarting, status: readAppUpdateStatus() }
 }
 
-/** Switch back to the previous version (same schema minor only) and restart. */
-export async function rollbackUpdate(): Promise<{ restarting: boolean; status: AppUpdateStatus }> {
+/** The agent runtime migration as the way back sees it (application/runtime-migration.ts). */
+export interface MigrationRollbackGuard {
+  /** clean: nothing of it is in force; applied: it is; unfinished: a run or an undo was cut off. */
+  state(): 'clean' | 'applied' | 'unfinished'
+  undo(): Promise<unknown>
+}
+
+/** Whether installed v<version> knows the agents' own runtimes: it ships the runtime migration. */
+export function knowsAgentRuntimes(version: string): boolean {
+  return fs.existsSync(path.join(VERSIONS_DIR, version, 'node_modules', 'eml-cockpit', 'dist', 'domain', 'runtime-migration.js'))
+}
+
+/**
+ * Before going back to v<previous>: a version without the runtime model would run the agents on login folders that
+ * are gone. It may run only on a home the migration left clean: an applied migration is undone first (for the way
+ * back: the next start of a version that knows the model applies it again), one cut off mid-run refuses.
+ */
+export async function beforeRollback(previous: string, guard: MigrationRollbackGuard | undefined): Promise<void> {
+  if (knowsAgentRuntimes(previous)) return
+  const refusal = `v${previous} does not know the agents' own runtimes`
+  if (!guard) throw new Error(`${refusal}; undo the runtime migration first.`)
+  const state = guard.state()
+  if (state === 'clean') return
+  if (state === 'unfinished') throw new Error(`${refusal}, and the runtime migration is in the middle of a run; start the cockpit once so it finishes, then go back.`)
+  try {
+    await guard.undo()
+  } catch (err) {
+    throw new Error(`${refusal}, and the runtime migration could not be undone: ${(err as Error).message}`)
+  }
+  if (guard.state() !== 'clean') throw new Error(`${refusal}, and the runtime migration could not be undone completely; start the cockpit once, then try again.`)
+}
+
+/** Switch back to the previous version (same schema minor only) and restart; the runtime migration is undone first where it must be. */
+export async function rollbackUpdate(guard?: MigrationRollbackGuard): Promise<{ restarting: boolean; status: AppUpdateStatus }> {
   const status = readAppUpdateStatus()
   if (!status.managed) throw new Error('This cockpit runs from source — nothing to roll back.')
   if (!status.previous) throw new Error('No previous version to go back to.')
   if (status.rollbackBlocked) throw new Error(status.rollbackBlocked)
   const previous = status.previous
+  await beforeRollback(previous, guard)
   await withLock(async () => {
     switchCurrent(previous)
     writeState({ previous: status.current, skipVersion: status.current, lastResult: { at: new Date().toISOString(), outcome: 'rolled_back', from: status.current, to: previous } })

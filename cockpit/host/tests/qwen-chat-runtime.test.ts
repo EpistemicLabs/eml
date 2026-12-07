@@ -549,7 +549,7 @@ describe('Qwen Code chat helpers', () => {
   })
 
   it('lists the endpoint\'s models, else the one set', () => {
-    expect(modelsOf({ models: [] }, 'm1')).toEqual([{ id: 'm1', label: 'm1', description: 'Set in Settings › Models › Qwen Code', resolved: 'm1' }])
+    expect(modelsOf({ models: [] }, 'm1')).toEqual([{ id: 'm1', label: 'm1', description: 'The model of its Qwen Code API', resolved: 'm1' }])
     expect(modelsOf({ models: [{ id: 'm2', label: 'Model 2' }] }, '').map((model) => model.id)).toEqual(['m2'])
   })
 

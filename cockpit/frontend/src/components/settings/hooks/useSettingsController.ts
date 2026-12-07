@@ -20,6 +20,8 @@ type UseSettingsControllerArgs = {
 const normalizeMainTab = (tab: string): SettingsMainTab => {
   // Older callers say "appearance", "theme" or "notifications" — all live in Preferences now.
   if (tab === 'appearance' || tab === 'theme' || tab === 'notifications') return 'preferences';
+  // Models became Subscriptions & APIs.
+  if (tab === 'models') return 'subscriptions';
   return KNOWN_MAIN_TABS.includes(tab as SettingsMainTab) ? (tab as SettingsMainTab) : DEFAULT_SETTINGS_TAB;
 };
 

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SessionLogin } from '../src/domain/login.js'
+import { withRuntime } from './helpers/space-runtime.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-login-store-test-'))
@@ -11,10 +12,10 @@ process.env.EML_COCKPIT_HOME = home
 const configDirs = (id: string) => ({ claude: `/l/${id}/claude`, codex: `/l/${id}/codex`, qwen: `/l/${id}/qwen` })
 const loginOf = (id: string, label = id): SessionLogin => ({ id, label, configDirs: configDirs(id) })
 
-const fakeSpace = (id: string, opts: { main?: boolean; runtime?: unknown; login?: SessionLogin; loginProblem?: string | null } = {}) => ({
+const fakeSpace = (id: string, opts: { main?: boolean; runtime?: object; login?: SessionLogin; loginProblem?: string | null } = {}) => withRuntime({
   id, name: id, main: opts.main ?? false, agent: null, upgrade: null, shared: false, color: 'slate', token: `token-${id}`, ledgerKey: opts.main ? null : id,
-  runtime: opts.runtime ?? null, login: opts.login ?? loginOf('home', 'My login'), loginProblem: opts.loginProblem ?? null,
-})
+  login: opts.login ?? loginOf('home', 'My login'), loginProblem: opts.loginProblem ?? null,
+}, opts.runtime)
 
 describe('logins in the cockpit config', () => {
   let config: typeof import('../src/config.js')

@@ -19,6 +19,7 @@ import type { ImageInput, PermissionAnswer, RunningCommand, RuntimeEvent, Sessio
 import { claudeStartOptions, type ClaudeStartOptions } from '../src/infrastructure/providers/claude/sdk-runtime.js'
 import { createCodexChatRuntimes } from '../src/infrastructure/providers/codex/chat-runtime.js'
 import { FakeAppServer, fakeSpawn } from './helpers/fake-app-server.js'
+import { withRuntime } from './helpers/space-runtime.js'
 
 /**
  * The bridge against a harness that has nothing to do with Claude: no message ids,
@@ -92,7 +93,7 @@ class FakeSocket extends EventEmitter {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve))
 
-function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; launchEnv?: Record<string, string> } = {}) {
+function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string> } = {}) {
   const runtimes: FakeRuntime[] = []
   const factory: SessionRuntimeFactory = {
     workerMode: 'auto',
@@ -113,15 +114,15 @@ function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRunti
     runtime: { problem: () => null, problemHint: '' },
     canResume: () => opts.transcript === true,
     trustProject: () => {},
-    launch: () => ({ bin: 'x', args: [], env: { PROVIDER_VAR: '1', CLAUDE_CODE_OAUTH_TOKEN: 'fake-setup-token', ...opts.launchEnv } }),
+    launch: () => ({ bin: 'x', args: [], env: { PROVIDER_VAR: '1', CLAUDE_CODE_OAUTH_TOKEN: 'fake-setup-token', ...opts.launchEnv }, ...(opts.envOnly ? { envOnly: opts.envOnly } : {}) }),
   }
-  const space = {
+  const space = withRuntime({
     id: 'main', url: 'u', token: 't', ledgerKey: null, agent: opts.agent ?? null,
-    login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } }, loginProblem: null,
+    login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } }, loginProblem: null as string | null,
     files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' },
     registry: { get: () => ({ projectId: 'p1', path: '/work' }) },
     projects: { cached: () => [] },
-  }
+  })
   const turns: Array<[string, string] | [string, string, number]> = []
   const helpers: number[] = []
   const workflows: WorkflowWait[][] = []
@@ -155,7 +156,7 @@ function setup(opts: { provider?: 'claude' | 'codex'; chatRuntime?: SessionRunti
     },
     providers: { get: () => provider, forSession: () => provider, default: () => provider },
     spaces: { get: () => space, main: space, resolve: () => space, movedAway: (ledgerSpaceId?: string | null) => (ledgerSpaceId ? `This session moved to ${ledgerSpaceId}. Open it there.` : null) },
-    sessionEnv: { COCKPIT_URL: 'http://host' },
+    sessionEnv: opts.sessionEnv ?? { COCKPIT_URL: 'http://host' },
     events: new InMemoryEventStore(),
     onTurn: (id: string, state: 'working' | 'done' | 'waiting', settleMs?: number) => {
       turns.push(settleMs ? [id, state, settleMs] : [id, state])
@@ -1941,6 +1942,28 @@ describe('ChatBridge', () => {
     connect(bridge)
     await flush()
     expect(runtimes[0].start.env).toMatchObject({ TMPDIR: '/runtime/tmp', CLAUDE_CODE_TMPDIR: '/runtime/tmp' })
+  })
+
+  it('starts Qwen Code with only the names its launch allows: nothing of the host, nothing else the session gets', async () => {
+    const { QWEN_ENV } = await import('../src/infrastructure/providers/qwen/env.js')
+    process.env.RANDOM_PARENT_VAR = 'parent'
+    process.env.OPENAI_API_KEY_FAKE = 'parent-key'
+    try {
+      const { bridge, runtimes } = setup({
+        launchEnv: { QWEN_HOME: '/agents/nova/qwen-config', OPENAI_API_KEY: 'endpoint-key', OPENAI_API_KEY_FAKE: 'launch-key' },
+        sessionEnv: { COCKPIT_URL: 'http://host', COCKPIT_SPAWN_TOKEN: 'spawn-token', RANDOM_PARENT_VAR: 'session' },
+        envOnly: QWEN_ENV,
+      })
+      connect(bridge)
+      await flush()
+      const { env } = runtimes[0].start
+      for (const name of Object.keys(env)) expect(QWEN_ENV).toContain(name)
+      expect(env).toMatchObject({ QWEN_HOME: '/agents/nova/qwen-config', OPENAI_API_KEY: 'endpoint-key', COCKPIT_URL: 'http://host', COCKPIT_SPAWN_TOKEN: 'spawn-token', COCKPIT_SESSION_ID: 's1' })
+      for (const name of ['RANDOM_PARENT_VAR', 'OPENAI_API_KEY_FAKE', 'PROVIDER_VAR', 'CLAUDE_CODE_OAUTH_TOKEN']) expect(env).not.toHaveProperty(name)
+    } finally {
+      delete process.env.RANDOM_PARENT_VAR
+      delete process.env.OPENAI_API_KEY_FAKE
+    }
   })
 
   it('leaves the host\'s own environment out', async () => {

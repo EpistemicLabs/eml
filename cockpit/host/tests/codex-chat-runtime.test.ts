@@ -52,7 +52,8 @@ const hiddenText = (words: string) => text(`<cockpit-context>\n${words}\n</cockp
 describe('the Codex chat runtime, a start', () => {
   it('runs one app-server in the session\'s folder, with the session\'s environment and nothing else', async () => {
     const { runtime, server, spawned } = start()
-    expect(server.spawned).toEqual({ bin: codexRuntime.bin, args: ['app-server'], cwd: '/work', env: ENV })
+    // Codex's own memories stay off: the brain is the memory.
+    expect(server.spawned).toEqual({ bin: codexRuntime.bin, args: ['app-server', '--config', 'features.memories=false'], cwd: '/work', env: ENV })
     expect(spawned).toEqual([4242])
     await runtime.close()
   })
@@ -758,6 +759,16 @@ describe('the Codex chat runtime, reasoning effort', () => {
     } finally {
       codexSettings.write({ reasoningEffort: 'default' })
     }
+  })
+})
+
+describe('the Codex chat runtime, per agent', () => {
+  it('starts with its agent\'s reasoning effort and sandbox network, not the cockpit-wide ones', async () => {
+    const runtime = { id: 'nova', configDirs: {}, tempDir: '/t', chrome: false, ask: true, codex: { sandboxNetwork: true, reasoningEffort: 'high' }, problem: () => null, setProblem: () => {} }
+    const set = start({ space: { id: 'space', mcpToken: 't', login: WORK, runtime, files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' } } })
+    await flush()
+    expect(set.server.requestsOf('thread/start')[0]).toMatchObject({ config: { model_reasoning_effort: 'high', 'sandbox_workspace_write.network_access': true } })
+    await set.runtime.close()
   })
 })
 

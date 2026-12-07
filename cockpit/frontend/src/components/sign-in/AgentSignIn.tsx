@@ -2,13 +2,14 @@
 // /api/providers/:id/sign-in, domain AgentSignIn). The user opens the sign-in
 // page in a tab of their own; Claude Code's page ends with a code the user
 // pastes here, Codex's page asks for the code shown here and finishes by
-// itself. Settings › Models and the first-run card both use it.
+// itself. Settings › Agents (into an agent's own folders), Settings ›
+// Subscriptions & APIs (a Claude Code subscription signed in once, `path`)
+// and the first-run card use it.
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 
 import { Button, Input, LINK } from '@/shared/view/ui';
-import { withLogin } from '@/utils/api';
 
 export type SignInAttempt = {
   id: string;
@@ -17,6 +18,8 @@ export type SignInAttempt = {
   userCode: string | null;
   takesCode: boolean;
   error: string | null;
+  /** A subscription's sign-in, once done: the name Claude Code's word on the token suggests; null for none. */
+  suggestedName?: string | null;
 };
 
 // How often an open attempt is read again: it can end without this page (Codex
@@ -30,6 +33,15 @@ async function call(path: string, init?: RequestInit): Promise<SignInAttempt> {
   return body as SignInAttempt;
 }
 
+/**
+ * The query that says whose sign-in it is: the agent's (its own folders), the sign-ins a space without an agent of its
+ * own runs on (`login`), else the open space's (the first run's).
+ */
+const signInPath = (path: string, agent?: string, login?: string): string => {
+  const query = agent ? `agent=${encodeURIComponent(agent)}` : login ? `login=${encodeURIComponent(login)}` : '';
+  return query ? `${path}${path.includes('?') ? '&' : '?'}${query}` : path;
+};
+
 const post = (body?: unknown): RequestInit => ({
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
@@ -42,19 +54,35 @@ export default function AgentSignIn({
   disabled = false,
   onDone,
   wide = false,
+  agent,
+  quiet = false,
+  path,
+  onOpenChange,
   login,
+  ariaLabel,
 }: {
   provider: 'claude' | 'codex';
   label?: string;
   disabled?: boolean;
-  /** The sign-in is stored: read the status again. */
-  onDone: () => void;
+  /** The sign-in is stored (a subscription's: its token is held for a name): read the status again. */
+  onDone: (attempt: SignInAttempt) => void;
   /** The start button takes the full width (the first-run card). */
   wide?: boolean;
-  /** The login to sign in; without it the open space's. */
+  /** The agent to sign in, into its own folders (Settings › Agents); without it the open space's agent (the first run). */
+  agent?: string;
+  /** An outlined start button, where several sign-ins share a view and none is its one main action. */
+  quiet?: boolean;
+  /** The host's route for the attempt, in place of the provider's own sign-in (a subscription's sign-in). */
+  path?: string;
+  /** Whether a sign-in is open (its own Cancel shows), so the view around it can leave out one of its own. */
+  onOpenChange?: (open: boolean) => void;
+  /** The sign-ins of a space whose agent has no runtime of its own (Settings › Agents); internal, never shown. */
   login?: string;
+  /** The start button's name for screen readers, where its label alone does not say what it signs in. */
+  ariaLabel?: string;
 }) {
-  const base = `/api/providers/${provider}/sign-in`;
+  const base = path ?? `/api/providers/${provider}/sign-in`;
+  const target = (path: string) => signInPath(path, agent, login);
   const [attempt, setAttempt] = useState<SignInAttempt | null>(null);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -65,24 +93,27 @@ export default function AgentSignIn({
   doneRef.current = onDone;
 
   const open = attempt !== null && (attempt.state === 'waiting' || attempt.state === 'checking');
+  const openRef = useRef(onOpenChange);
+  openRef.current = onOpenChange;
+  useEffect(() => { openRef.current?.(open); }, [open]);
 
   useEffect(() => {
     if (!attempt || attempt.state !== 'waiting') return;
     const timer = window.setInterval(() => {
-      call(withLogin(`${base}/${attempt.id}`, login))
+      call(signInPath(`${base}/${attempt.id}`, agent, login))
         .then((next) => { if (next.state !== 'waiting') setAttempt((now) => (now?.id === next.id && now.state === 'waiting' ? next : now)); })
         .catch(() => { /* the host is away for a moment; the next read tells */ });
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [attempt, base, login]);
+  }, [attempt, base, agent, login]);
 
   useEffect(() => {
     if (attempt?.state !== 'done') return;
     // Every place that shows whether a provider is signed in (the host forgot its cached answer).
     void qc.invalidateQueries({ queryKey: ['agent-providers'] });
-    void qc.invalidateQueries({ queryKey: ['logins'] });
-    doneRef.current();
-  }, [attempt?.state, qc]);
+    void qc.invalidateQueries({ queryKey: ['subscriptions'] });
+    doneRef.current(attempt);
+  }, [attempt, qc]);
 
   const run = async (request: () => Promise<SignInAttempt>) => {
     setBusy(true);
@@ -96,11 +127,11 @@ export default function AgentSignIn({
     }
   };
 
-  const start = () => { setCode(''); setCopied(false); void run(() => call(withLogin(base, login), post())); };
-  const submit = () => { if (attempt) void run(() => call(withLogin(`${base}/${attempt.id}/code`, login), post({ code }))).then(() => setCode('')); };
+  const start = () => { setCode(''); setCopied(false); void run(() => call(target(base), post())); };
+  const submit = () => { if (attempt) void run(() => call(target(`${base}/${attempt.id}/code`), post({ code }))).then(() => setCode('')); };
   const cancel = () => {
     if (!attempt) return;
-    void fetch(withLogin(`${base}/${attempt.id}`, login), { method: 'DELETE' }).catch(() => {});
+    void fetch(target(`${base}/${attempt.id}`), { method: 'DELETE' }).catch(() => {});
     setAttempt(null);
     setCode('');
     setError(null);
@@ -115,7 +146,7 @@ export default function AgentSignIn({
     const failed = attempt?.state === 'failed' ? attempt.error ?? 'The sign-in did not finish.' : null;
     return (
       <div className="space-y-2">
-        <Button size={wide ? 'default' : 'sm'} className={wide ? 'w-full' : undefined} disabled={busy || disabled} onClick={start}>
+        <Button size={wide ? 'default' : 'sm'} variant={quiet ? 'outline' : undefined} className={wide ? 'w-full' : undefined} disabled={busy || disabled} onClick={start} aria-label={!busy && !failed ? ariaLabel : undefined}>
           {busy ? 'Starting…' : failed ? 'Try again' : label}
         </Button>
         {(failed || error) && <p className="text-body text-stopped-ink">{failed ?? error}</p>}

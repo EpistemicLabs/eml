@@ -5,6 +5,7 @@ import type { Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openAccountGate } from './helpers/account-gate.js'
+import { withRuntime } from './helpers/space-runtime.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-tasks-run-lease-test-'))
@@ -37,10 +38,11 @@ describe('a task run without a desk', () => {
     const { createRecentOperations, RECENT_OPERATIONS } = await import('../src/application/recent-operations.js')
     ledger = new SessionLedger()
     spawns = new SpawnQueue()
-    const space = {
-      id: 'main', name: 'Main', main: true, agent: null, runtime: null, ledgerKey: null, url: 'http://127.0.0.1:1', token: 'x',
+    const space = withRuntime({
+      id: 'main', name: 'Main', main: true, agent: null, ledgerKey: null, url: 'http://127.0.0.1:1', token: 'x',
+      login: { id: 'home', label: 'My login', configDirs: { claude: '/c', codex: '/x', qwen: '/q' } }, loginProblem: null,
       registry: { get: (projectId: string) => ({ projectId, path: `/projects/${projectId}` }) }, notes: { subscribe: () => () => {} },
-    }
+    })
     const deps = {
       spaces: new BrainSpaces(space as never),
       turns: new TurnTracker(),
