@@ -542,6 +542,8 @@ export async function fetchBound(task: Pick<BoardTask, 'id' | 'spaceId'>, signal
 export function useBound(task: Pick<BoardTask, 'id' | 'spaceId'>, enabled: boolean, fresh = false) {
   return useQuery({ ...(fresh ? { refetchOnMount: 'always' as const } : {}), queryKey: ['task-bound', task.spaceId, task.id] as const, queryFn: ({ signal }) => fetchBound(task, signal), enabled });
 }
+/** The id of the step parking a task without waits adds (host domain/task-waits.ts PARK_WAIT_ID). */
+export const PARK_WAIT_ID = 'parked';
 /** Parks the whole task (every wait on it; one without waits gets a parked "Pick this up again" step) until an instant or 'open'; 'now' brings it back. */
 export const parkTask = (task: Pick<BoardTask, 'id' | 'spaceId'>, until: string, opId = newOpId()) =>
   post(`/api/v1/tasks/${encodeURIComponent(task.id)}/park`, { opId, spaceId: task.spaceId, until });
@@ -1714,7 +1716,8 @@ export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolea
   const park = task.owner === viewer && task.turn !== 'agent_working' ? { later: true, noDate: true } : {};
   if (notStarted(task)) return bar('start', 'Asks for the goal, then who works on it.', park);
   if (task.place === 'nobody') return bar(null, 'Nobody is on it. Write in its chat or hand it over to go on.', park);
-  return bar(null, 'Nothing to do.', park);
+  // Park alone is no next step: the activity box keeps its own Next line.
+  return bar(null, park.later ? '' : 'Nothing to do.', park);
 }
 
 /**

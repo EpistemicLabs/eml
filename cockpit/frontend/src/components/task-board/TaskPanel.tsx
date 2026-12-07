@@ -20,7 +20,7 @@ import { sessionDisplayName } from '@/components/sidebar/utils';
 import { useEngramPanel } from '@/lib/engram-panel';
 import { projectNameOf } from '@/lib/open-task';
 import { useEngram } from '@/lib/queries';
-import { agentName, askKey, ownAgent, type Board, type BoardTask, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, type HandOverMode, hasOpenSteps, type InboxItem, type Telling, repeats, type ScheduleAction, readable, taskName, useBound, when, parkedUntil } from '@/lib/task-board';
+import { agentName, askKey, ownAgent, type Board, type BoardTask, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, type HandOverMode, hasOpenSteps, type InboxItem, type Telling, repeats, type ScheduleAction, readable, snoozeLabel, snoozeTimes, taskName, useBound, when, parkedUntil } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { commandsNote } from '@/lib/working-now';
 import { answerLine, answerTime } from '@/lib/unread-answers';
@@ -76,7 +76,7 @@ export function showReply(): void {
 }
 
 
-export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, spaces, sessionId, ask: openedAsk, openedAt, acting = false, phone = false, onClose, onOpenTask, onHandOver, onBar, onTell, onTake, onRemoveWait, onAddStep, desk, onCloseDone, onDrop, onEndSchedule, onSchedule, onReopen, onContinue }: {
+export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, spaces, sessionId, ask: openedAsk, openedAt, acting = false, phone = false, onClose, onOpenTask, onHandOver, onBar, onTell, onTake, onRemoveWait, onPark, onAddStep, desk, onCloseDone, onDrop, onEndSchedule, onSchedule, onReopen, onContinue }: {
   task: BoardTask;
   board: Board;
   now: number;
@@ -102,6 +102,8 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   onBar: (task: BoardTask, action: BarAction, item: InboxItem | null) => Promise<void>;
   /** Its owner takes a wait on someone outside off the task. */
   onRemoveWait?: (task: BoardTask, waitId: string) => void;
+  /** Its owner parks the whole task until an instant or 'open', or brings it back ('now'). */
+  onPark?: (task: BoardTask, until: string) => void;
   /** Write on a task without a session: one starts with the text. True once it is on its way. */
   onTell: (task: BoardTask, telling: Telling, opId: string) => Promise<boolean>;
   /** Become the owner of a task nobody owns. */
@@ -217,6 +219,17 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
     { label: 'Hand over…', onSelect: () => onHandOver(task, 'now') },
     { label: 'Close as done', disabled: cannotClose || acting, onSelect: () => onCloseDone(task) },
     { label: 'Not needed', disabled: cannotClose || acting, onSelect: () => onDrop(task), destructive: true },
+    // Park the whole task, whatever it waits on: its owner's, not while its agent works on it.
+    ...(onPark && task.owner === board.viewer ? (task.turn === 'parked'
+      ? [{ label: 'Bring back', disabled: acting, onSelect: () => onPark(task, 'now') }]
+      : task.turn === 'agent_working' ? [] : (() => {
+        const times = snoozeTimes(now);
+        return [
+          { label: `Park until ${snoozeLabel('tomorrow', times.tomorrow)}`, disabled: acting, onSelect: () => onPark(task, times.tomorrow) },
+          { label: `Park until ${snoozeLabel('monday', times.monday)}`, disabled: acting, onSelect: () => onPark(task, times.monday) },
+          { label: 'Park with no date', disabled: acting, onSelect: () => onPark(task, 'open') },
+        ];
+      })()) : []),
     // A wait on someone outside that no longer holds (an old blocker, say): its owner takes it off.
     ...(onRemoveWait && task.owner === board.viewer ? (task.outsideWaits ?? []).map((w) => ({
       label: `Remove wait: ${w.why?.trim() || w.who}`, disabled: acting, onSelect: () => onRemoveWait(task, w.id),

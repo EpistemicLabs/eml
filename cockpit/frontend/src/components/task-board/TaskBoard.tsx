@@ -10,7 +10,7 @@ import type { AllSession } from '@/components/sidebar/allSessions';
 import { useAllSessions } from '@/components/sidebar/useAllSessions';
 import { projectIdOfBrain } from '@/lib/project-lead';
 import { markSessionRead, restoreSessionRead } from '@/lib/session-actions';
-import { addStep, agentName, ownAgent, approve, askKey, newOpId, resolveFilter, type Board, type BoardTask, type InboxItem, type Keep, changeRecord, closeTask, closedAsTask, type ContinueHow, continueTask, endSchedule, followUpTask, gotIt, markDone, removeWake, repeats, rescheduleWake, setWake, reopenTask, type CommandAnswer, handOver, type HandOverInput, type HandOverMode, parkTask, pauseSchedule, removeTime, removeWait, resumeSchedule, reviewDone, runNow, type ScheduleAction, scheduleDone, snooze, takeTask, taskName, tell, type Telling, undo, useTaskBoard, when, BOARD_KEY } from '@/lib/task-board';
+import { addStep, agentName, ownAgent, approve, askKey, newOpId, resolveFilter, type Board, type BoardTask, type InboxItem, type Keep, changeRecord, closeTask, closedAsTask, type ContinueHow, continueTask, endSchedule, followUpTask, gotIt, markDone, removeWake, repeats, rescheduleWake, setWake, reopenTask, type CommandAnswer, handOver, type HandOverInput, type HandOverMode, PARK_WAIT_ID, parkTask, pauseSchedule, removeTime, removeWait, resumeSchedule, reviewDone, runNow, type ScheduleAction, scheduleDone, snooze, takeTask, taskName, tell, type Telling, undo, useTaskBoard, when, BOARD_KEY } from '@/lib/task-board';
 import { durationMs } from '@/lib/time';
 import { useTimeZone } from '@/lib/time-zone';
 import { answerTime, readBefore, unreadAnswers, unreadFoldOpen } from '@/lib/unread-answers';
@@ -347,8 +347,8 @@ export function TaskBoard() {
       const check = t.schedule?.at;
       await closing(t, (k) => approve(t, item?.waitId, k), repeats(t) ? 'Run approved. The task stays open.' : check ? `Approved. The check ${when(check, Date.now())} stays.` : 'Approved: closed as done.');
     } else if (action.kind === 'bring_back') {
-      // A task its owner parked as a whole comes back as a whole; a parked ask alone, by itself.
-      if (t.turn === 'parked' && t.owner === board?.viewer) await parkWhole(t, 'now');
+      // A task its owner parked as a whole (no ask of theirs, or the step parking added) comes back as a whole; a parked ask by itself.
+      if (t.turn === 'parked' && t.owner === board?.viewer && (!item || item.waitId === PARK_WAIT_ID)) await parkWhole(t, 'now');
       else await park(item ?? { key: `task:${t.id}@`, kind: 'question', space: t.spaceId, title: t.title, text: '', since: '', taskId: t.id }, 'now');
     } else if (!item) {
       if (action.kind === 'later') await parkWhole(t, action.until);
@@ -464,6 +464,7 @@ export function TaskBoard() {
       onBar={(t, action, item) => oneAtATime(t.id, () => onBar(t, action, item))}
       onTell={tellAgent}
       onTake={async (t) => { await atOnce(await takeTask(t), 'It is yours now.'); }}
+      onPark={(t, until) => void oneAtATime(t.id, () => parkWhole(t, until))}
       onRemoveWait={(t, waitId) => void oneAtATime(t.id, async () => { await atOnce(await removeWait(t, waitId), 'The wait is removed.'); })}
       onAddStep={async (t, title, opId) => atOnce(await addStep(t, title, opId), `Step added: ${title}`, false)}
       desk={deskActions}

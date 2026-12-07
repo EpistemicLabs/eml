@@ -390,15 +390,31 @@ describe('each main button, by what it sends', () => {
     ['its steps', { turn: 'agent_scheduled', group: 'steps', steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working' }] } }],
     ['its check', { turn: 'agent_scheduled', group: 'mission', hasSchedule: true, nextRunAt: CHECK, schedule: { at: CHECK, by: 'atlas' } }],
     ['someone outside', { turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'outside:Kevin', kind: 'outside' } }],
-  ])('what waits on %s has no row and no button', async (_, patch) => {
+  ])('what waits on %s has no row; its owner can only park it, someone else has no button', async (_, patch) => {
     serve(task(patch), []);
     setTaskView('mine');
     fireEvent.click(await screen.findByText('The task'));
-    // The grey activity box says what goes on; with nothing to do there is no bar and no "Nothing to do." line.
+    // The grey activity box says what goes on; with nothing else to do there is only Park, and no "Nothing to do." line.
     const box = within(await screen.findByRole('region', { name: 'Activity' }));
-    expect(box.queryAllByRole('button')).toEqual([]);
-    expect(screen.queryByRole('group', { name: 'What to do' })).toBeNull();
+    expect(box.queryAllByRole('button').map((b) => b.textContent)).toEqual(['Park ▾']);
     expect(screen.queryByText('Nothing to do.')).toBeNull();
+    pick('Park', 'No date');
+    await sent('park', { until: 'open' });
+  });
+
+  it('the task menu parks the whole task, also one with an ask', async () => {
+    serve(task(), [item('question')]);
+    await open();
+    pick('More task actions', 'Park with no date');
+    await sent('park', { until: 'open' });
+  });
+
+  it('a task parked as a whole comes back as a whole', async () => {
+    serve(task({ turn: 'parked', group: undefined, waitingOn: { who: 'outside:Kevin', kind: 'outside' } }), []);
+    setTaskView('mine');
+    fireEvent.click(within(await screen.findByRole('region', { name: 'Parked' })).getByText('The task'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Bring back' }));
+    await sent('park', { until: 'now' });
   });
 });
 
@@ -447,7 +463,7 @@ describe('the quiet buttons', () => {
     pick('Park', 'Pick a date…');
     fireEvent.keyDown(screen.getByLabelText('Date'), { key: 'Escape' });
     expect(screen.queryByRole('group', { name: 'Park until: pick a date' })).toBeNull();
-    expect(document.activeElement?.textContent).toBe('Later ▾');
+    expect(document.activeElement?.textContent).toBe('Park ▾');
     expect(screen.getByRole('region', { name: 'Task' })).toBeTruthy();
   });
 
