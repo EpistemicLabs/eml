@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Mission } from '@/lib/missions';
@@ -40,11 +40,30 @@ vi.mock('@/lib/missions', async (importOriginal) => ({
   useEarlierUpdates: () => ({ data: [], isPending: false, isError: false }),
 }));
 
+import { ADD_PROJECT_EVENT, type AddProjectRequest } from '@/components/projects/useProjectActions';
+import { setTaskFilter } from '@/stores/useTaskFilterStore';
+
 import { MissionsPage, openMission } from './MissionsPage';
 
 afterEach(() => { cleanup(); openMission(null); });
 
 describe('the Missions overview', () => {
+  it('opens the add dialog as a mission, in the space the page is filtered to', () => {
+    const asked: Array<AddProjectRequest | null> = [];
+    const listen = (e: Event) => asked.push((e as CustomEvent<AddProjectRequest>).detail);
+    window.addEventListener(ADD_PROJECT_EVENT, listen);
+    try {
+      render(<MissionsPage />);
+      fireEvent.click(screen.getByRole('button', { name: 'New mission' }));
+      act(() => { setTaskFilter({ spaceId: 's1' }); });
+      fireEvent.click(screen.getByRole('button', { name: 'New mission' }));
+    } finally {
+      window.removeEventListener(ADD_PROJECT_EVENT, listen);
+      act(() => { setTaskFilter({ spaceId: null }); });
+    }
+    expect(asked).toEqual([{ space: undefined, mission: true }, { space: 's1', mission: true }]);
+  });
+
   it('shows a row per mission, sub-missions under their parent, with KPI, update and counts', () => {
     render(<MissionsPage />);
     const rows = within(screen.getByRole('table', { name: 'Missions' })).getAllByRole('row').slice(1);

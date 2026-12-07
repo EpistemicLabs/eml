@@ -13,7 +13,7 @@ export function ProjectModals({ actions }: { actions: ProjectActions }) {
   const sessions = removing?.sessions?.length ?? 0;
   return (
     <>
-      {actions.adding && <ProjectCreationWizard onClose={actions.endAdd} onProjectCreated={() => { actions.endAdd(); actions.refresh(); }} />}
+      {actions.adding && <ProjectCreationWizard space={actions.adding.space} mission={actions.adding.mission} onClose={actions.endAdd} onProjectCreated={() => { actions.endAdd(); actions.refresh(); }} />}
       {actions.linking && <ProjectFolderDialog project={actions.linking} onClose={actions.endLink} onSaved={() => actions.refresh()} />}
       {actions.joining && <LinkProjectDialog project={actions.joining} onClose={actions.endJoin} onLinked={() => actions.refresh()} />}
       {removing && (

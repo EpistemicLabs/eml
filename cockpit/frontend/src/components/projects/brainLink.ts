@@ -26,6 +26,8 @@ export const uniqueId = (slug: string, taken: ReadonlySet<string>) => {
 export function invalidateBrainProjects(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: ['projects'] });
   void queryClient.invalidateQueries({ queryKey: ['stats'] });
+  // The Missions page reads each space's projects under its own key.
+  void queryClient.invalidateQueries({ queryKey: ['missions'] });
 }
 
 /**
@@ -33,7 +35,7 @@ export function invalidateBrainProjects(queryClient: QueryClient) {
  * now (all statuses); `taken` skips that read when the caller has them.
  */
 export async function createBrainProject(
-  fields: { name: string; goal?: string; description?: string },
+  fields: { name: string; goal?: string; description?: string; metadata?: Record<string, string> },
   options: { space?: string; taken?: ReadonlySet<string> } = {},
 ): Promise<{ id: string; project: Record<string, unknown> }> {
   const name = fields.name.trim();
@@ -49,6 +51,7 @@ export async function createBrainProject(
     goal: fields.goal?.trim() || undefined,
     description: fields.description?.trim() || undefined,
     status: 'active',
+    metadata: fields.metadata && Object.keys(fields.metadata).length > 0 ? fields.metadata : undefined,
   }, options.space);
   return { id, project: object };
 }
