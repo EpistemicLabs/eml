@@ -39,12 +39,11 @@ export interface RewindDeps {
   rewindPoint(messageId: string): Promise<RewindPoint | null>
   /** Keeps the rewind for every start until the next message lands (the ledger); null clears it. */
   setPending(pending: PendingRewind | null): void
-  /**
-   * Closes the session's process and starts it again at the rewind point, or plainly (null). `refused`: the agent CLI
-   * refused the point; `failed`: it did not start.
-   */
-  restart(rewind: RewindPoint | null): Promise<'started' | 'refused' | 'failed'>
-  /** Every view of the session starts over from the stored conversation. */
+  /** Closes the session's process; resolves once it has exited. */
+  close(): Promise<void>
+  /** Starts the session's process at the rewind point, or plainly (null). `refused`: the agent CLI refused the point; `failed`: it did not start. */
+  start(rewind: RewindPoint | null): Promise<'started' | 'refused' | 'failed'>
+  /** Every view of the session starts over from the stored conversation. Before a start, so what the new process says comes after it. */
   replay(): Promise<void>
   /** A line in the chat, for everyone on it. */
   notice(text: string): void
@@ -137,15 +136,17 @@ export async function rewindSession(deps: RewindDeps, request: RewindRequest): P
     // Only the take-back names the turn it drops: the agent CLI then checks that nothing else goes with it.
     const point: RewindPoint = found.at !== null && request.onlyUnanswered ? { at: found.at, dropsTurn: messageId } : found
     deps.setPending({ messageId, point })
-    const started = await deps.restart(point)
+    await deps.close()
+    await deps.replay()
+    const started = await deps.start(point)
     if (started !== 'started') {
       // The whole conversation stays: a refusal is final for this point, and a failed start is tried again by the user.
       deps.setPending(null)
-      if (started === 'refused') await deps.restart(null)
+      await deps.close()
       await deps.replay()
+      if (started === 'refused') await deps.start(null)
       return refuse(started === 'refused' ? 'refused' : 'start_failed', code)
     }
-    await deps.replay()
     deps.notice(rewoundNotice(time, true, files))
     return { ok: true, restored: restoredOf(message), ...(code ? { code } : {}) }
   } finally {

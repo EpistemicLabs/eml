@@ -1674,7 +1674,8 @@ export class ChatBridge {
         ? runtimes.rewindPoint(this.ctx.ledger.ref(sessionId, entry.projectPath, ownRuntimeOf(space)), messageId)
         : null),
       setPending: (pending) => this.ctx.ledger.setPendingRewind(sessionId, pending),
-      restart: (point) => this.restartAt(entry, point),
+      close: () => this.closeForRewind(entry),
+      start: (point) => this.startAt(entry, point),
       replay: async () => { if (provider && space) await this.replay(entry, provider, space, true) },
       notice: (notice) => this.emit(entry, { kind: 'notice', text: notice }),
       tellAgent: (note) => { entry.liftNote = entry.liftNote ? `${entry.liftNote}\n\n${note}` : note },
@@ -1706,11 +1707,8 @@ export class ChatBridge {
     send(ws, { type: 'rewind_result', opId, ...answer })
   }
 
-  /**
-   * The session's process closes and starts again, at the rewind point (null: plainly). What the agent was given and
-   * had not read went with the conversation it was in. `refused`: the agent CLI refused the point.
-   */
-  private async restartAt(entry: ChatEntry, point: RewindPoint | null): Promise<'started' | 'refused' | 'failed'> {
+  /** The session's process closes for a rewind. What the agent was given and had not read goes with the conversation it was in. */
+  private async closeForRewind(entry: ChatEntry): Promise<void> {
     const runtime = entry.runtime
     if (runtime) {
       // Closing for the moment: a message now is refused rather than lost with the old process.
@@ -1724,13 +1722,17 @@ export class ChatBridge {
       this.ctx.memory?.release(entry.sessionId)
       this.ctx.ledger.setTurnInFlight(entry.sessionId, false)
     }
-    if (entry.closed || this.entries.get(entry.sessionId) !== entry) return 'failed'
     entry.prompts = []
     entry.unread = []
     entry.reading = null
     entry.taken = null
     entry.answerEndsRewind = false
     this.ctx.stepReads.forget(entry.sessionId)
+  }
+
+  /** The session's process starts at the rewind point (null: plainly). `refused`: the agent CLI refused the point. */
+  private async startAt(entry: ChatEntry, point: RewindPoint | null): Promise<'started' | 'refused' | 'failed'> {
+    if (entry.closed || this.entries.get(entry.sessionId) !== entry) return 'failed'
     const refused = point
       ? new Promise<boolean>((resolve) => {
         entry.onRefusal = () => resolve(true)

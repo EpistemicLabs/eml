@@ -63,7 +63,8 @@ function setup(over: {
       restoreFiles: async (id) => { fake.steps.push(`restore ${id}`); return over.restore ? over.restore(id) : NONE },
       rewindPoint: async (id) => { fake.steps.push(`point ${id}`); return over.point !== undefined ? over.point : { at: 'a1' } },
       setPending: (pending) => { fake.steps.push(pending ? 'pending' : 'pending cleared'); fake.pending = pending },
-      restart: async (rewind) => { fake.steps.push(rewind ? 'restart at point' : 'restart'); fake.restarts.push(rewind); return starts.shift() ?? 'started' },
+      close: async () => { fake.steps.push('close') },
+      start: async (rewind) => { fake.steps.push(rewind ? 'start at point' : 'start'); fake.restarts.push(rewind); return starts.shift() ?? 'started' },
       replay: async () => { fake.steps.push('replay'); fake.replays.push(fake.pending) },
       notice: (text) => { fake.notices.push(text) },
       tellAgent: (note) => { fake.notes.push(note) },
@@ -80,7 +81,7 @@ describe('rewinding a chat', () => {
   it('stops a running turn first, restores the files before the conversation, and gives the message back', async () => {
     const fake = setup({ running: true })
     const answer = await rewindSession(fake.deps, both)
-    expect(fake.steps).toEqual(['interrupt', `point ${U2}`, `preview ${U2}`, `restore ${U2}`, 'pending', 'restart at point', 'replay'])
+    expect(fake.steps).toEqual(['interrupt', `point ${U2}`, `preview ${U2}`, `restore ${U2}`, 'pending', 'close', 'replay', 'start at point'])
     expect(fake.pending).toEqual({ messageId: U2, point: { at: 'a1' } })
     expect(fake.restarts).toEqual([{ at: 'a1' }])
     expect(fake.notices).toEqual(['Rewound to before 08:21 · 2 files restored'])
@@ -90,7 +91,7 @@ describe('rewinding a chat', () => {
   it('restores the conversation alone, without touching the files', async () => {
     const fake = setup()
     const answer = await rewindSession(fake.deps, { messageId: U2, conversation: true, code: false })
-    expect(fake.steps).toEqual([`point ${U2}`, 'pending', 'restart at point', 'replay'])
+    expect(fake.steps).toEqual([`point ${U2}`, 'pending', 'close', 'replay', 'start at point'])
     expect(fake.notices).toEqual(['Rewound to before 08:21'])
     expect(answer).toMatchObject({ ok: true, restored: { text: 'second' } })
     expect(answer).not.toHaveProperty('code')
@@ -126,9 +127,9 @@ describe('rewinding a chat', () => {
   it('a refusal of the rewind point clears the pending rewind, starts plainly and shows the whole conversation again', async () => {
     const fake = setup({ starts: ['refused'] })
     const answer = await rewindSession(fake.deps, { messageId: U2, conversation: true, code: false })
-    expect(fake.steps).toEqual([`point ${U2}`, 'pending', 'restart at point', 'pending cleared', 'restart', 'replay'])
+    expect(fake.steps).toEqual([`point ${U2}`, 'pending', 'close', 'replay', 'start at point', 'pending cleared', 'close', 'replay', 'start'])
     expect(fake.restarts).toEqual([{ at: 'a1' }, null])
-    expect(fake.replays).toEqual([null])
+    expect(fake.replays).toEqual([{ messageId: U2, point: { at: 'a1' } }, null])
     expect(answer).toMatchObject({ ok: false, reason: 'refused', retryable: false })
     expect(fake.notices).toEqual([])
   })
@@ -143,7 +144,7 @@ describe('rewinding a chat', () => {
     const answer = await rewindSession(fake.deps, { messageId: U2, conversation: true, code: false })
     expect(answer).toMatchObject({ ok: false, reason: 'start_failed', retryable: true })
     expect(fake.pending).toBeNull()
-    expect(fake.replays).toEqual([null])
+    expect(fake.replays.at(-1)).toBeNull()
   })
 
   it('to before the first message is a new conversation, without a resume', async () => {
@@ -185,7 +186,7 @@ describe('taking back the message of a turn that has produced nothing yet', () =
   it('stops the turn and drops it, naming the turn it drops', async () => {
     const fake = setup({ events: unanswered, running: true })
     const answer = await rewindSession(fake.deps, { messageId: U2, conversation: true, code: false, onlyUnanswered: true })
-    expect(fake.steps).toEqual(['interrupt', `point ${U2}`, 'pending', 'restart at point', 'replay'])
+    expect(fake.steps).toEqual(['interrupt', `point ${U2}`, 'pending', 'close', 'replay', 'start at point'])
     expect(fake.restarts).toEqual([{ at: 'a1', dropsTurn: U2 }])
     expect(answer).toMatchObject({ ok: true, restored: { text: 'check December too' } })
   })

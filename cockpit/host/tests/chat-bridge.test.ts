@@ -38,7 +38,9 @@ class FakeRuntime implements SessionRuntime {
   /** The request, and over it what Claude Code's runtime makes of its launch and space: the limits and the environment its CLI gets. */
   readonly start: SessionRuntimeStart & ClaudeStartOptions
   constructor(request: SessionRuntimeStart) { this.start = { ...request, ...claudeStartOptions(request) } }
-  emit(event: RuntimeEvent): void { this.start.onEvent(event) }
+  /** Its process ended: it says nothing more. */
+  exited = false
+  emit(event: RuntimeEvent): void { if (event.kind === 'runtime_exit') this.exited = true; this.start.onEvent(event) }
   marked: boolean[] = []
   notedAtSend: boolean[] = []
   onSend?: (id: string) => void
@@ -106,13 +108,25 @@ const REFUSAL_MS = 20
 /** Long enough for a rewind to have started its session again and taken it. */
 const rewound = () => new Promise((resolve) => setTimeout(resolve, REFUSAL_MS * 3))
 
-function setup(opts: { rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string> } = {}) {
+function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string> } = {}) {
   const runtimes: FakeRuntime[] = []
   const factory: SessionRuntimeFactory = {
     workerMode: 'auto',
     ...(opts.reportsTurns ? { reportsTurns: true } : {}),
     ...(opts.forgetsUnseen ? { forgetsUnseen: true } : {}),
-    start: (request) => { const runtime = new FakeRuntime(request); runtimes.push(runtime); return runtime },
+    start: (request) => {
+      const runtime = new FakeRuntime(request)
+      runtimes.push(runtime)
+      // A moment after the start, as a process says what it offers.
+      if (opts.announce) {
+        setTimeout(() => {
+          if (runtime.exited) return
+          runtime.emit({ kind: 'capabilities', models: [], modes: [], features: ['commands', 'rewind'] })
+          runtime.emit({ kind: 'commands', commands: [{ name: 'review', description: '', argumentHint: '', aliases: [] }] })
+        }, 0)
+      }
+      return runtime
+    },
     history: async () => opts.history ?? [{ kind: 'history_end' }],
     rewindPoint: async (_session, messageId) => (opts.rewindPoint ? opts.rewindPoint(messageId) : { at: `before-${messageId}` }),
   }
@@ -2910,13 +2924,30 @@ describe('rewinding a chat', () => {
     expect(runtimes[1].start.rewind).toEqual({ at: `before-${U2}` })
     expect(ledgerEntries.get('s1')!.pendingRewind).toEqual({ messageId: U2, point: { at: `before-${U2}` } })
     for (const ws of [asker, other]) {
-      expect(shown(ws)).toEqual([mine(U1, 'first'), reply('a1'), { kind: 'history_end' }, { kind: 'notice', text: 'Rewound to before your message · 1 file restored' }])
+      expect(shown(ws)).toEqual([mine(U1, 'first'), reply('a1'), { kind: 'history_end' }, { kind: 'process', state: 'starting' }, { kind: 'notice', text: 'Rewound to before your message · 1 file restored' }])
     }
     expect(framesOf(asker, 'rewind_result')).toEqual([{
       type: 'rewind_result', opId: 'op-1', ok: true, restored: { text: 'second', files: [], images: 0 },
       code: { state: 'changes', files: ['/work/a.ts'], insertions: 4, deletions: 1 },
     }])
     expect(framesOf(other, 'rewind_result')).toEqual([])
+  })
+
+  it('the views still know what the session\'s new process offers, after a rewind and after a refused one', async () => {
+    const { bridge, runtimes } = setup({ transcript: true, runtimeOf: 'sdk', history, announce: true })
+    const ws = connect(bridge)
+    await rewound()
+    const offers = () => shown(ws).filter((event) => event.kind === 'capabilities' || event.kind === 'commands').map((event) => event.kind)
+    ws.client({ type: 'rewind', opId: 'op-1', messageId: U2, conversation: true, code: false })
+    await rewound()
+    expect(offers()).toEqual(['capabilities', 'commands'])
+    ws.client({ type: 'rewind', opId: 'op-2', messageId: U1, conversation: true, code: false })
+    await flush()
+    runtimes.at(-1)!.emit({ kind: 'rewind_refused', detail: 'no' })
+    runtimes.at(-1)!.emit({ kind: 'runtime_exit', expected: true })
+    await rewound()
+    expect(framesOf(ws, 'rewind_result').at(-1)).toMatchObject({ ok: false, reason: 'refused' })
+    expect(offers()).toEqual(['capabilities', 'commands'])
   })
 
   it('names when a message sent here was sent', async () => {
@@ -2964,7 +2995,7 @@ describe('rewinding a chat', () => {
     await rewound()
     expect(runtimes[2].start.rewind).toBeUndefined()
     expect(ledgerEntries.get('s1')!.pendingRewind).toBeUndefined()
-    expect(shown(ws)).toEqual(history)
+    expect(shown(ws)).toEqual([...history, { kind: 'process', state: 'starting' }])
     expect(ws.events().map((event) => event.kind)).not.toContain('rewind_refused')
     expect(framesOf(ws, 'rewind_result')).toMatchObject([{ ok: false, reason: 'refused', retryable: false }])
   })
