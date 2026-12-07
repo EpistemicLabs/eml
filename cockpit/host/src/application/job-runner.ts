@@ -8,7 +8,7 @@ import {
 } from '../domain/job.js'
 import type { InLine } from '../domain/waiting-line.js'
 import type { Place } from './start-line.js'
-import { delegationOf, type DelegationFields, type ScheduleFields } from '../domain/delegation.js'
+import type { ScheduleFields } from '../domain/task-mode.js'
 import type { ToolProfile } from '../domain/tool-profile.js'
 import { LONG_CONTEXT_TOKENS } from '../domain/own-session.js'
 import { decideFiring, type Fired, type FiringFacts } from '../domain/firing-order.js'
@@ -108,8 +108,7 @@ export interface RunnerTask {
   ingested_by?: string | null
   properties?: {
     assignee_ids?: string[]
-    delegation?: DelegationFields | null; schedule?: ScheduleFields | null
-    delegate?: string
+    schedule?: ScheduleFields | null
     checkpoint?: string
     display_title?: string
     waits?: unknown
@@ -1155,7 +1154,7 @@ export class JobRunner {
         // A new session: its id is named before the start, so a restart in between finds it (recover).
         const sessionId = randomUUID()
         this.update(run, { status: 'starting', attempts: this.current(run).attempts + 1, sessionId, newSession: true, saidWake })
-        const checkpoint = delegationOf(task)?.checkpoint ?? 'none'
+        const checkpoint = task.properties?.checkpoint ?? 'none'
         const prompt = stepPrompt({ id: task.id, title: name, content: task.content ?? '', startedBy: startedBy(run), ofJob: true }, checkpoint)
         let problem: string | null = 'it did not start'
         try {

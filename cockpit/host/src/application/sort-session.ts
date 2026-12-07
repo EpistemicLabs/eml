@@ -4,7 +4,7 @@ import { planSort, type SortRow } from '../domain/sort.js'
 import type { SessionFacts } from './split-session.js'
 import type { TaskCommand, TaskCommandStore } from './task-commands.js'
 import { ownersFor, projectScope, type OwnedTask } from '../domain/task-owner.js'
-import type { DelegationFields, ScheduleFields } from '../domain/delegation.js'
+import type { ScheduleFields } from '../domain/task-mode.js'
 
 /**
  * Apply a sort of a drifted session (domain/sort.ts plans it): link, create and close as the rows say,
@@ -28,7 +28,7 @@ export interface SortSessionDeps {
   scheduled?(task: ScheduledTask): boolean
 }
 
-type ScheduledTask = { id: string; properties?: { assignee_ids?: string[]; delegation?: DelegationFields; schedule?: ScheduleFields | null } }
+type ScheduledTask = { id: string; properties?: { assignee_ids?: string[]; agent?: string; mode?: string; schedule?: ScheduleFields | null } }
 
 export type SortAnswer =
   | { ok: true; command: TaskCommand }
@@ -94,6 +94,8 @@ export function createSortSession(deps: SortSessionDeps) {
           if (!progress.created[key]) {
             progress.created[key] = (await brain.post('/engram/task', {
               title: action.title, ...(action.displayTitle ? { display_title: action.displayTitle } : {}), content: action.content, scope, assignee_ids: owners, status: 'planned',
+              // its agent, named: the space's; it works with its owner
+              ...(space.agent ? { agent: space.agent } : {}),
               ...(action.parent ? { parent_id: sourceId } : {}),
             }) as { id: string }).id
             save({ sortProgress: progress })

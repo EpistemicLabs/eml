@@ -168,12 +168,13 @@ with any MCP client.
       words what you stored and what it is for, e.g. "a log: a short summary of
       this session, which the next session reads to pick up where we left off".
       If consolidate left a question, ask it in plain words.
-   3. **Hand over.** Create a task in the project (`eml_create_task`,
-      scope `project.<id>`, the user as owner, your agent handle as
-      `delegate`, `checkpoint: "before"`) with this content: "Load the brain
-      for project <id> (eml_show project.<id>). Say in a few lines where we
-      stand and which tasks are open, then ask which one to start with."
-      The cockpit starts it in a session of its own.
+   3. **Start the next session.** Create a task in the project
+      (`eml_create_task`, scope `project.<id>`, the user as owner,
+      `mode: "autonomous"`, `checkpoint: "before"`, goal "the user has picked
+      the task to start with") with this content: "Load the brain for project
+      <id> (eml_show project.<id>). Say in a few lines where we stand and which
+      tasks are open, then ask which one to start with." The cockpit starts it
+      in a session of its own.
    4. Tell them the new session shows in the sidebar under that task and the
       work goes on there; this one can be closed.
 

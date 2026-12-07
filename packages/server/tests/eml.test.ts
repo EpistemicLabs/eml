@@ -753,6 +753,7 @@ describe('EML v0.2', () => {
         assignee_ids: ['alice'],
         priority: 'high',
         context: 'Blocks assistant dogfooding of v0.3 features',
+        mode: 'with_you',
       })
     })
 
@@ -774,7 +775,7 @@ describe('EML v0.2', () => {
         content: 'Someone should clean up the docs',
         scope: 'project.eml',
       }))
-      expect(engram.properties).toEqual({})
+      expect(engram.properties).toEqual({ mode: 'with_you' })
     })
   })
 

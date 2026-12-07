@@ -1,4 +1,4 @@
-import type { DelegationFields, ScheduleFields } from './delegation.js'
+import type { ModeFields, ScheduleFields } from './task-mode.js'
 import { activeGrants, isOpenRun, type ChannelTrigger, type Job, type JobRun } from './job.js'
 import { formatInZone, parseAt } from './schedule.js'
 import { clearWake, hasSchedule, nextRunOfSchedule, scheduleOf, whileHeldForOk } from './task-schedule.js'
@@ -32,10 +32,8 @@ export interface ToolTask {
     display_title?: string
     goal?: string
     assignee_ids?: string[]
-    delegation?: DelegationFields | null; schedule?: ScheduleFields | null
-    delegate?: string
-    checkpoint?: string
-  } | null
+    schedule?: ScheduleFields | null
+  } & ModeFields | null
 }
 
 const OPEN = new Set(['planned', 'active'])

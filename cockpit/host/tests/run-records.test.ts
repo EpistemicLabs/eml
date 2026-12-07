@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { STALE_MS, isStale, liveFactsOf, openRunsByTask, runIdOf, runOriginOf, runStateOf, runsBlockRunner, sessionOfRun } from '../src/domain/runs.js'
 import { createRunRecords, type RunSession } from '../src/application/run-records.js'
-import { lastStartsOf, requestOpen } from '../src/domain/delegation.js'
+import { lastStartsOf, requestOpen } from '../src/domain/task-mode.js'
 import type { TurnState } from '../src/domain/agent-provider.js'
 
 // paths.ts reads the home at import time — set it before loading the modules that use it.
@@ -178,14 +178,14 @@ describe('run records', () => {
     expect(brain.writes.at(-1)).toEqual({ method: 'PUT', path: '/object/run/s2', body: { state: 'ended', end_reason: 'finished' } })
   })
 
-  it('a session a delegation continued gets a new run from then: the earlier one ends, and the new run closes the request', async () => {
+  it('a session a switch to autonomous continued gets a new run from then: the earlier one ends, and the new run closes the request', async () => {
     const brain = brainOf()
     const sessions = [session('s1', 't1')]
     const { records, turns, processes } = setup(brain, sessions)
     processes.add('s1')
     await records.sync()
     const requested = '2026-11-24T11:00:00.000Z'
-    const task = { status: 'active', properties: { delegation: { agent: 'atlas', checkpoint: 'after', requested_at: requested } } }
+    const task = { status: 'active', properties: { agent: 'atlas', mode: 'autonomous', checkpoint: 'after', requested_at: requested } }
     const latest = () => lastStartsOf([...brain.runs.values()].sort((a, b) => String(b.started_at).localeCompare(String(a.started_at))))
     expect(requestOpen(task, latest().get('t1') ?? null)).toBe(true)
 

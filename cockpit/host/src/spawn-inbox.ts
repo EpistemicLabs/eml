@@ -48,7 +48,7 @@ async function handle(deps: InboxDeps, id: string): Promise<void> {
         ? await requestMessage(deps, 'session', body.target, body)
         : body.kind === 'schedule' && deps.jobs
           ? await requestJobs(deps.jobs, body)
-          : { status: 400, payload: { error: { code: 'UNKNOWN_KIND', message: 'Sessions do not start sessions: hand the work out as a task (eml_create_task with delegate and checkpoint)' } } }
+          : { status: 400, payload: { error: { code: 'UNKNOWN_KIND', message: 'Sessions do not start sessions: hand the work out as a task (eml_create_task with mode autonomous, a goal and a checkpoint)' } } }
   const result = path.join(SPAWN_INBOX_DIR, `${id}.result.json`)
   fs.writeFileSync(`${result}.tmp`, JSON.stringify(outcome), { mode: 0o600 })
   fs.renameSync(`${result}.tmp`, result)

@@ -63,28 +63,34 @@ describe('task system fields', () => {
     expect(changes(t.id).at(-1)).toBe('goal cleared')
   })
 
-  it('delegate names the one agent that works on the task, journalled, and the owner stays', () => {
+  it('agent names the one agent that works on the task, journalled, and the owner stays; it cannot be cleared', () => {
     const t = writes(eml).store(validTask({ scope: 'project.eml', properties: { assignee_ids: ['lara'] } }))
-    writes(eml).trackTask(t.id, { delegate: 'atlas', checkpoint: 'after' })
-    expect(props(t.id).delegate).toBe('atlas')
+    writes(eml).trackTask(t.id, { agent: 'atlas' })
+    expect(props(t.id).agent).toBe('atlas')
     expect(props(t.id).assignee_ids).toEqual(['lara'])
-    expect(changes(t.id)).toContain('delegate none → atlas')
-    writes(eml).trackTask(t.id, { delegate: 'motti' })
-    expect(changes(t.id).at(-1)).toBe('delegate atlas → motti')
-    writes(eml).trackTask(t.id, { delegate: null })
-    expect(props(t.id).delegate).toBeUndefined()
-    expect(changes(t.id).at(-1)).toBe('delegate motti → none')
+    expect(changes(t.id)).toContain('agent none → atlas')
+    writes(eml).trackTask(t.id, { agent: 'motti' })
+    expect(changes(t.id).at(-1)).toBe('agent atlas → motti')
+    expect(() => writes(eml).trackTask(t.id, { agent: null })).toThrow(/always has an agent/)
   })
 
-  it('delegate is one handle, not a list', () => {
-    expect(() => writes(eml).store(validTask({ scope: 'project.eml', properties: { delegate: ['atlas', 'motti'] } })))
-      .toThrow(/delegate/)
+  it('agent is one handle, not a list; mode is autonomous or with_you', () => {
+    expect(() => writes(eml).store(validTask({ scope: 'project.eml', properties: { agent: ['atlas', 'motti'] } })))
+      .toThrow(/agent/)
+    expect(() => writes(eml).store(validTask({ scope: 'project.eml', properties: { mode: 'alone' } })))
+      .toThrow(/mode must be one of autonomous, with_you/)
   })
 
-  it('lists the tasks delegated to one agent', () => {
-    const mine = writes(eml).store(validTask({ scope: 'project.eml', title: 'atlas does it', properties: { delegate: 'atlas' } }))
+  it('refuses delegate and delegation: schema 27 names the agent and the mode', () => {
+    expect(() => writes(eml).store(validTask({ scope: 'project.eml', properties: { delegate: 'atlas' } as never }))).toThrow(/unknown field delegate/)
+    const t = writes(eml).store(validTask({ scope: 'project.eml' }))
+    expect(() => writes(eml).trackTask(t.id, { delegation: null } as never)).toThrow(/unknown field delegation/)
+  })
+
+  it('lists the tasks one agent works on', () => {
+    const mine = writes(eml).store(validTask({ scope: 'project.eml', title: 'atlas does it', properties: { agent: 'atlas' } }))
     writes(eml).store(validTask({ scope: 'project.eml', title: 'nobody does it' }))
-    expect(eml.engrams.query({ type: 'task', delegate: 'atlas' }).map(e => e.id)).toEqual([mine.id])
+    expect(eml.engrams.query({ type: 'task', task_agent: 'atlas' }).map(e => e.id)).toEqual([mine.id])
   })
 
   it('lists the tasks whose turn it is for one handle', () => {

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { EmlApi } from '@engramprotocol/mcp-server'
 import type { ProviderId } from '../domain/agent-provider.js'
-import type { ScheduleFields } from '../domain/delegation.js'
+import type { ScheduleFields } from '../domain/task-mode.js'
 import { JOB_LIMITS, mailKeys, newRecord, type ChannelTrigger, type Job, type JobNotify, type JobRun, type GrantTool, type RunNowRefusal } from '../domain/job.js'
 import { isTimeZone, parseAt, unknownTimeZone } from '../domain/schedule.js'
 import {
@@ -80,7 +80,7 @@ export interface JobsDeps {
   me: string
   /** The brain of the space; null: none to ask. */
   brain(spaceId: string | null): Pick<EmlApi, 'get' | 'post'> | null
-  /** The space's agent: it holds the schedule of a task that is not delegated yet. */
+  /** The space's agent: it holds the schedule of a task that names no agent yet. */
   agent(spaceId: string | null): string | null
   engine: ScheduleEngine
   /** The task still has jobs of before brain schema 24 that are moving onto it: its schedule is not written until they have. */

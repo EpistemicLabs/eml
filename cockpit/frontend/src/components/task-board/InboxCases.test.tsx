@@ -24,7 +24,7 @@ const DAY = 24 * 3600_000;
 const CHECK = new Date(NOW + 2 * DAY).toISOString();
 const task = (patch: Partial<BoardTask> = {}): BoardTask => ({
   id: 't', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'the-task', status: 'active', parentId: null, updatedAt: new Date(NOW).toISOString(),
-  turn: 'needs_you', group: 'asked', coverage: { ok: false, group: 'ask' }, urgency: 0, important: false, sessionIds: [], working: false, nextRunAt: null, hasSchedule: false, owner: 'lara', delegate: 'atlas', goal: 'Done', ...patch,
+  turn: 'needs_you', group: 'asked', coverage: { ok: false, group: 'ask' }, urgency: 0, important: false, sessionIds: [], working: false, nextRunAt: null, hasSchedule: false, owner: 'lara', agent: 'atlas', mode: 'autonomous', goal: 'Done', ...patch,
 });
 const item = (kind: InboxItem['kind'], patch: Partial<InboxItem> = {}): InboxItem => ({ key: 'task:t@x', kind, space: 'main', title: 'the-task', text: 'What it asks', since: new Date(NOW - 60_000).toISOString(), taskId: 't', waitId: 'w1', ...patch });
 
@@ -205,17 +205,17 @@ describe('each main button, by what it sends', () => {
   });
 
   it('a stalled step: Start asks for the goal and hands it over; Later puts it off', async () => {
-    serve(task({ group: 'nobody', delegate: undefined, goal: undefined }), [item('stalled', { key: 'stall:t@x', waitId: undefined })]);
+    serve(task({ group: 'nobody', agent: undefined, mode: 'with_you', goal: undefined }), [item('stalled', { key: 'stall:t@x', waitId: undefined })]);
     await open();
     pick('Park', MONDAY());
     await sent('snooze', { key: 'stall:t@x' });
     posts = [];
     await waitFor(() => expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(false));
     click('Start');
-    // The New task window opens on the task, Agent alone: Done when is needed before it hands over.
+    // The New task window opens on the task, Autonomous: Done when is needed before it switches.
     fireEvent.change(await screen.findByRole('textbox', { name: 'Done when' }), { target: { value: 'Listed' } });
-    click('Hand to Atlas');
-    await sent('hand-over', { mode: 'now', delegate: 'atlas', goal: 'Listed' });
+    click('Switch to autonomous');
+    await sent('mode', { mode: 'autonomous', agent: 'atlas', goal: 'Listed' });
   });
 
   it('with two asks on it, the panel acts on the row that was opened', async () => {
@@ -375,7 +375,7 @@ describe('each main button, by what it sends', () => {
   });
 
   it('a task nobody started: Start, and Take it makes it yours', async () => {
-    serve(task({ status: 'planned', place: 'not_started', group: 'nobody', owner: undefined, delegate: undefined, goal: undefined }), []);
+    serve(task({ status: 'planned', place: 'not_started', group: 'nobody', owner: undefined, agent: undefined, mode: 'with_you', goal: undefined }), []);
     setTaskView('mine');
     const column = await screen.findByRole('region', { name: 'Open' });
     fireEvent.click(within(column).getByText('The task'));

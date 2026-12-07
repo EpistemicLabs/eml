@@ -89,9 +89,9 @@ describe('fencing a queued runner request', () => {
     expect(staleRunnerRequest(runner, { ...quiet, session: { sessionId: 'older', createdAt: '2026-11-25T09:00:00.000Z' } })).toBeNull()
   })
 
-  it('drops it when the owner works on the task, a hand-over changed, or a session started on it since', () => {
+  it('drops it when the owner works on the task, a mode switch changed, or a session started on it since', () => {
     expect(staleRunnerRequest(runner, { ...quiet, together: true })).toMatch(/works on the task/)
-    expect(staleRunnerRequest(runner, { ...quiet, held: true })).toMatch(/hand-over/)
+    expect(staleRunnerRequest(runner, { ...quiet, held: true })).toMatch(/mode switch/)
     expect(staleRunnerRequest(runner, { ...quiet, session: { sessionId: 'newer-session', createdAt: '2026-11-25T10:00:01.000Z' } })).toMatch(/newer-se/)
   })
 

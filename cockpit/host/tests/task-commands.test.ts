@@ -11,8 +11,21 @@ type Task = { id: string; status: string; scope?: string; title?: string; proper
 
 const baseWorld = world
 /** `agent`: the one this home binds in the space, whose agents are [atlas, motti] in brain order. */
+/**
+ * The tests' words for a task an agent works on alone (a delegate, a delegation) as the brain holds it since schema 27:
+ * its agent, mode autonomous, its checkpoint and its request.
+ */
+function schema27(t: Task): Task {
+  const { delegate, delegation, ...p } = t.properties as Record<string, unknown> & { delegate?: string; delegation?: { agent?: string; checkpoint?: string; requested_at?: string } }
+  const agent = delegation?.agent ?? delegate
+  if (!agent) return t
+  const checkpoint = delegation?.checkpoint ?? (p.checkpoint as string | undefined)
+  t.properties = { ...p, agent, mode: 'autonomous', ...(checkpoint ? { checkpoint } : {}), ...(delegation?.requested_at ? { requested_at: delegation.requested_at } : {}) }
+  return t
+}
+
 function world(tasks: Task[], opts: { bound?: string[]; candidates?: Array<{ id: string; type: string; title: string | null; status: string }>; agent?: string } = {}) {
-  const byId = new Map(tasks.map((t) => [t.id, t]))
+  const byId = new Map(tasks.map((t) => [t.id, schema27(t)]))
   const posts: Array<{ path: string; body: Record<string, unknown> }> = []
   const brain = {
     async get(path: string, query?: Record<string, unknown>) {
@@ -31,12 +44,20 @@ function world(tasks: Task[], opts: { bound?: string[]; candidates?: Array<{ id:
         return made
       }
       const t = byId.get(/^\/task\/([^/]+)\/track$/.exec(path)![1])!
+      const was = t.properties.mode
       for (const [k, v] of Object.entries(body)) {
-        if (k === 'text' || k === 'outcome') continue
+        if (k === 'text' || k === 'outcome' || k === 'start') continue
         if (k === 'status') t.status = v as string
         else if (v === null) delete t.properties[k]
         else t.properties[k] = v
       }
+      // As core settles them (packages/core task-state.ts): autonomous gets its checkpoint and a request, with_you loses it.
+      if (body.mode === 'autonomous' && was !== 'autonomous') {
+        t.properties.checkpoint ??= 'after'
+        if (!('requested_at' in body) && !body.schedule) t.properties.requested_at = new Date(clock.now).toISOString()
+      }
+      if (body.mode === 'with_you') delete t.properties.requested_at
+      if (body.start === true) t.properties.requested_at = new Date(clock.now).toISOString()
       return body.status === 'active' && opts.candidates ? { ...t, reopen_candidates: opts.candidates } : t
     },
   }
@@ -63,9 +84,9 @@ function world(tasks: Task[], opts: { bound?: string[]; candidates?: Array<{ id:
 const owned = (id: string, props: Record<string, unknown> = {}, status = 'planned'): Task => ({ id, status, properties: { assignee_ids: ['lara'], goal: 'Done', ...props } })
 
 describe('hand over', () => {
-  it('waits out the undo window, then writes the delegation with its request and the journal once', async () => {
+  it('waits out the undo window, then writes the mode and checkpoint (core adds the request) and the journal once', async () => {
     const w = world([owned('t1')])
-    const r = await w.commands.submit({ opId: 'op-1', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } })
+    const r = await w.commands.submit({ opId: 'op-1', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } })
     expect(r).toMatchObject({ ok: true, command: { state: 'pending', undoUntil: new Date(w.clock.now + UNDO_WINDOW_MS).toISOString() } })
     await w.commands.tick()
     expect(w.posts).toEqual([])
@@ -75,26 +96,27 @@ describe('hand over', () => {
     await w.commands.tick()
     await w.commands.tick()
     // requested when it is applied: the runner's trigger; the status is left alone
-    expect(w.posts).toEqual([{ path: '/task/t1/track', body: { delegation: { agent: 'atlas', checkpoint: 'after', requested_at: new Date(w.clock.now).toISOString() }, text: 'Handed to atlas with checkpoint after; the owner stays.' } }])
+    expect(w.posts).toEqual([{ path: '/task/t1/track', body: { agent: 'atlas', mode: 'autonomous', checkpoint: 'after', text: 'Autonomous: atlas works on it on its own, checkpoint after; the owner stays.' } }])
+    expect(w.byId.get('t1')!.properties.requested_at).toBe(new Date(w.clock.now).toISOString())
     expect(w.commands.held('t1')).toBe(false)
     expect(w.changed).toContain('main')
   })
 
-  it('Start fresh is the latest Delegate now\'s choice: its delegate starts in a new session, and the journal says so', async () => {
+  it('Start fresh is the latest switch to autonomous\'s choice: its agent starts in a new session, and the journal says so', async () => {
     const w = world([owned('t1')])
-    await w.commands.submit({ opId: 'op-f', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after', fresh: true } })
+    await w.commands.submit({ opId: 'op-f', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after', fresh: true } })
     expect(w.commands.startFresh('t1')).toBe(true)
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
-    expect(w.posts[0].body.text).toBe('Handed to atlas with checkpoint after; the owner stays. It starts in a new session (Start fresh).')
+    expect(w.posts[0].body.text).toBe('Autonomous: atlas works on it on its own, checkpoint after; the owner stays. It starts in a new session (Start fresh).')
     w.later(1000)
-    await w.commands.submit({ opId: 'op-c', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } })
+    await w.commands.submit({ opId: 'op-c', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } })
     expect(w.commands.startFresh('t1')).toBe(false)
   })
 
   it('does the work once for the same operation id', async () => {
     const w = world([owned('t1')])
-    const input = { opId: 'op-twice', kind: 'hand_over' as const, spaceId: 'main', taskId: 't1', handOver: { mode: 'now' as const, delegate: 'atlas', checkpoint: 'after' } }
+    const input = { opId: 'op-twice', kind: 'mode' as const, spaceId: 'main', taskId: 't1', switchTo: { mode: 'autonomous' as const, agent: 'atlas', checkpoint: 'after' } }
     const first = await w.commands.submit(input)
     const second = await w.commands.submit(input)
     expect(second).toEqual(first)
@@ -105,13 +127,13 @@ describe('hand over', () => {
 
   it('undo inside the window leaves no trace; after it, undo is refused', async () => {
     const w = world([owned('t1'), owned('t2')])
-    await w.commands.submit({ opId: 'op-u', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } })
+    await w.commands.submit({ opId: 'op-u', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } })
     expect(await w.commands.undo('op-u')).toEqual({ ok: true })
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
     expect(w.posts).toEqual([])
 
-    await w.commands.submit({ opId: 'op-late', kind: 'hand_over', spaceId: 'main', taskId: 't2', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } })
+    await w.commands.submit({ opId: 'op-late', kind: 'mode', spaceId: 'main', taskId: 't2', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } })
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
     expect(await w.commands.undo('op-late')).toEqual({ ok: false, refusal: 'undo_expired' })
@@ -119,34 +141,35 @@ describe('hand over', () => {
   })
 
   it('carries an open question into the journal and the brief, then clears the wait', async () => {
-    const w = world([owned('t1', { delegate: 'atlas', waiting_on: { who: 'lara', kind: 'question', why: 'Count it?' } }, 'active')])
-    const r = await w.commands.submit({ opId: 'op-q', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } })
+    const w = world([owned('t1', { agent: 'atlas', mode: 'autonomous', waiting_on: { who: 'lara', kind: 'question', why: 'Count it?' } }, 'active')])
+    const r = await w.commands.submit({ opId: 'op-q', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } })
     expect(r).toMatchObject({ ok: true, command: { carriedQuestion: 'Count it?' } })
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
     expect(w.posts[0].body).toMatchObject({ waits: null })
     expect(w.posts[0].body).not.toHaveProperty('status')
-    expect(w.posts[0].body.text).toContain('Handed over with the open question: "Count it?"')
+    expect(w.posts[0].body.text).toContain('The open question goes along: "Count it?"')
     expect(w.commands.briefOf('t1')).toContain('Count it?')
     expect(w.commands.questionOf('t1')).toBe('Count it?')
   })
 
-  it('schedule writes the task\'s schedule and the delegation in one write when the window is over: no job', async () => {
-    const w = world([owned('t1'), owned('t2', { delegation: { agent: 'motti', checkpoint: 'none' }, schedule: { crons: ['0 8 * * *'], time_zone: 'UTC' } }, 'active')])
-    await w.commands.submit({ opId: 'op-s', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: { mode: 'schedule', delegate: 'atlas', checkpoint: 'after', schedule: { at: '2026-11-20T01:00:00.000Z', timeZone: 'Asia/Singapore' } } })
-    await w.commands.submit({ opId: 'op-c', kind: 'hand_over', spaceId: 'main', taskId: 't2', handOver: { mode: 'schedule', delegate: 'atlas', checkpoint: 'after', schedule: { cron: '0 18 * * *', timeZone: 'UTC' } } })
+  it('autonomous at a time writes the task\'s schedule and its mode in one write when the window is over: no job, no request', async () => {
+    const w = world([owned('t1'), owned('t2', { agent: 'motti', mode: 'autonomous', checkpoint: 'none', schedule: { crons: ['0 8 * * *'], time_zone: 'UTC' } }, 'active')])
+    await w.commands.submit({ opId: 'op-s', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after', schedule: { at: '2026-11-20T01:00:00.000Z', timeZone: 'Asia/Singapore' } } })
+    await w.commands.submit({ opId: 'op-c', kind: 'mode', spaceId: 'main', taskId: 't2', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after', schedule: { cron: '0 18 * * *', timeZone: 'UTC' } } })
     expect(w.posts).toEqual([])
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
     expect(w.posts).toEqual([
       // one time: the task's wake-up, for the delegate (a run of it); no request for the runner. The schedule is the
       // task's own field, never part of the delegation (brain schema 25).
-      { path: '/task/t1/track', body: { delegation: { agent: 'atlas', checkpoint: 'after' }, schedule: { at: '2026-11-20T01:00:00.000Z', by: 'atlas', time_zone: 'Asia/Singapore' }, text: expect.stringMatching(/^Scheduled atlas for Fri 20 Nov( 2026)? 09:00 \(Asia\/Singapore\) with checkpoint after; the owner stays\.$/) } },
+      { path: '/task/t1/track', body: { agent: 'atlas', mode: 'autonomous', checkpoint: 'after', schedule: { at: '2026-11-20T01:00:00.000Z', by: 'atlas', time_zone: 'Asia/Singapore' }, text: expect.stringMatching(/^Autonomous, scheduled: atlas works on it on its own from Fri 20 Nov( 2026)? 09:00 \(Asia\/Singapore\), checkpoint after; the owner stays\.$/) } },
       // a repeat rule joins the repeating times the task has
-      { path: '/task/t2/track', body: { delegation: { agent: 'atlas', checkpoint: 'after' }, schedule: { crons: ['0 8 * * *', '0 18 * * *'], time_zone: 'UTC' }, text: 'Scheduled atlas every day at 18:00 (UTC) with checkpoint after; the owner stays.' } },
+      { path: '/task/t2/track', body: { agent: 'atlas', checkpoint: 'after', schedule: { crons: ['0 8 * * *', '0 18 * * *'], time_zone: 'UTC' }, text: 'Autonomous, scheduled: atlas works on it on its own every day at 18:00 (UTC), checkpoint after; the owner stays.' } },
     ])
     expect(w.store.get('op-s')).toMatchObject({ state: 'applied' })
     expect(w.store.get('op-s')!.effects).toBeUndefined()
+    expect(w.byId.get('t1')!.properties.requested_at).toBeUndefined()
   })
 
   it('a scheduled hand-over is an explicit act on this machine: the cockpit keeps a record for the task; a hand-over now makes none', async () => {
@@ -156,8 +179,8 @@ describe('hand over', () => {
     w.deps.keepRecord = (spaceId, taskId) => { kept.push(`${spaceId}:${taskId}`); scheduledAtKeep.push(w.byId.get(taskId)!.properties.schedule ?? null) }
     const scheduledAtKeep: unknown[] = []
     const commands = createTaskCommands(w.deps)
-    await commands.submit({ opId: 'op-s', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: { mode: 'schedule', delegate: 'atlas', checkpoint: 'after', schedule: { at: '2026-11-20T01:00:00.000Z', timeZone: 'Asia/Singapore' } } })
-    await commands.submit({ opId: 'op-n', kind: 'hand_over', spaceId: 'main', taskId: 't2', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } })
+    await commands.submit({ opId: 'op-s', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after', schedule: { at: '2026-11-20T01:00:00.000Z', timeZone: 'Asia/Singapore' } } })
+    await commands.submit({ opId: 'op-n', kind: 'mode', spaceId: 'main', taskId: 't2', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } })
     expect(kept).toEqual([])
     w.later(UNDO_WINDOW_MS + 1)
     await commands.tick()
@@ -166,8 +189,8 @@ describe('hand over', () => {
   })
 
   it('refuses a repeating time given in another zone than the task\'s repeating times, and says theirs', async () => {
-    const w = world([owned('t2', { delegation: { agent: 'motti', checkpoint: 'none' }, schedule: { crons: ['0 8 * * *'], time_zone: 'UTC' } }, 'active')])
-    const r = await w.commands.submit({ opId: 'op-z', kind: 'hand_over', spaceId: 'main', taskId: 't2', handOver: { mode: 'schedule', delegate: 'atlas', checkpoint: 'after', schedule: { cron: '0 18 * * *', timeZone: 'Asia/Singapore' } } })
+    const w = world([owned('t2', { agent: 'motti', mode: 'autonomous', checkpoint: 'none', schedule: { crons: ['0 8 * * *'], time_zone: 'UTC' } }, 'active')])
+    const r = await w.commands.submit({ opId: 'op-z', kind: 'mode', spaceId: 'main', taskId: 't2', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after', schedule: { cron: '0 18 * * *', timeZone: 'Asia/Singapore' } } })
     expect(r).toEqual({ ok: false, refusal: 'schedule_zone', message: 'Times of this task are in UTC, and this one was given in Asia/Singapore: give it in UTC.' })
     expect(w.store.get('op-z')).toBeUndefined()
     w.later(UNDO_WINDOW_MS + 1)
@@ -175,52 +198,54 @@ describe('hand over', () => {
     expect(w.posts).toEqual([])
   })
 
-  it('delegate now on a task with a schedule writes only the delegation: the schedule is the task\'s and stays', async () => {
+  it('autonomous now on a task with a schedule writes only agent and checkpoint: the schedule is the task\'s and stays', async () => {
     const schedule = { crons: ['0 8 * * *'], time_zone: 'UTC' }
-    const w = world([owned('t1', { delegate: 'motti', checkpoint: 'none', delegation: { agent: 'motti', checkpoint: 'none' }, schedule }, 'active')])
-    await w.commands.submit({ opId: 'op-n', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } })
+    const w = world([owned('t1', { checkpoint: 'none', agent: 'motti', mode: 'autonomous', checkpoint: 'none', schedule }, 'active')])
+    await w.commands.submit({ opId: 'op-n', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } })
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
-    expect(w.posts[0].body.delegation).toEqual({ agent: 'atlas', checkpoint: 'after', requested_at: new Date(w.clock.now).toISOString() })
+    // it runs on its repeating times: they start it, so no start request
+    expect(w.posts[0].body).toEqual({ agent: 'atlas', checkpoint: 'after', text: expect.any(String) })
     expect(w.posts[0].body).not.toHaveProperty('schedule')
     expect(w.byId.get('t1')!.properties.schedule).toEqual(schedule)
   })
 
-  it('work on it now on a task with a schedule takes the delegation off and leaves the schedule; undo puts both back as they were', async () => {
+  it('with you on a task with a schedule switches the mode and leaves the schedule; undo puts both back as they were', async () => {
     const schedule = { crons: ['0 8 * * *'], time_zone: 'UTC' }
-    const w = world([owned('t1', { delegate: 'atlas', delegation: { agent: 'atlas', checkpoint: 'after' }, schedule }, 'active')])
-    await w.commands.submit({ opId: 'op-t', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: { mode: 'together', delegate: 'atlas', checkpoint: 'after', desk: 'Main' } })
-    expect(w.posts[0].body).toMatchObject({ delegation: null })
+    const w = world([owned('t1', { agent: 'atlas', mode: 'autonomous', checkpoint: 'after', schedule }, 'active')])
+    await w.commands.submit({ opId: 'op-t', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: { mode: 'with_you', agent: 'atlas', checkpoint: 'after', desk: 'Main' } })
+    expect(w.posts[0].body).toMatchObject({ mode: 'with_you' })
     expect(w.posts[0].body).not.toHaveProperty('schedule')
     expect(w.byId.get('t1')!.properties.schedule).toEqual(schedule)
     expect(await w.commands.undo('op-t')).toEqual({ ok: true })
-    expect(w.posts[1].body).toMatchObject({ delegation: { agent: 'atlas', checkpoint: 'after' }, schedule })
+    expect(w.posts[1].body).toMatchObject({ agent: 'atlas', mode: 'autonomous', checkpoint: 'after', schedule })
   })
 
-  it('work on it now happens at once, writes no delegation, with the brief for the session the page opens; undo puts the task back', async () => {
+  it('with you in a desk happens at once, with the brief for the session the page opens; undo puts the task back', async () => {
     const w = world([owned('t1', { waiting_on: { who: 'lara', kind: 'question', why: 'Which list?' } })])
-    const r = await w.commands.submit({ opId: 'op-t', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: { mode: 'together', delegate: 'atlas', checkpoint: 'after', desk: 'Customers' } })
+    const r = await w.commands.submit({ opId: 'op-t', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: { mode: 'with_you', agent: 'atlas', checkpoint: 'after', desk: 'Customers' } })
     expect(r).toMatchObject({ ok: true, command: { state: 'applied', brief: expect.stringContaining('Which list?') } })
-    expect(w.posts[0].body).toMatchObject({ status: 'active', waits: null })
-    expect(w.posts[0].body).not.toHaveProperty('delegation')
-    expect(w.posts[0].body.text).toMatch(/^Working on it with atlas in desk Customers; the owner stays\./)
+    expect(w.posts[0].body).toMatchObject({ agent: 'atlas', status: 'active', waits: null })
+    expect(w.posts[0].body).not.toHaveProperty('mode')
+    expect(w.posts[0].body.text).toMatch(/^With its owner: working on it with atlas in desk Customers\./)
     expect(await w.commands.undo('op-t')).toEqual({ ok: true })
-    expect(w.posts[1].body).toEqual({ delegation: null, schedule: null, waits: [{ id: 'waiting_on', who: 'lara', kind: 'question', why: 'Which list?' }], status: 'planned', text: 'Hand-over undone; the task is back as it was.' })
+    expect(w.posts[1].body).toEqual({ mode: 'with_you', checkpoint: null, schedule: null, waits: [{ id: 'waiting_on', who: 'lara', kind: 'question', why: 'Which list?' }], status: 'planned', text: 'Mode switch undone; the task is back as it was.' })
   })
 
-  it('refuses what cannot be handed over, with a reason', async () => {
-    const w = world([owned('t1'), owned('done', {}, 'resolved')])
-    const go = (taskId: string, delegate = 'atlas') => w.commands.submit({ opId: `op-${taskId}-${delegate}`, kind: 'hand_over', spaceId: 'main', taskId, handOver: { mode: 'now', delegate, checkpoint: 'after' } })
+  it('refuses what cannot be switched, with a reason', async () => {
+    const w = world([owned('t1'), owned('done', {}, 'resolved'), owned('bare', { goal: undefined })])
+    const go = (taskId: string, agent = 'atlas') => w.commands.submit({ opId: `op-${taskId}-${agent}`, kind: 'mode', spaceId: 'main', taskId, switchTo: { mode: 'autonomous', agent, checkpoint: 'after' } })
     expect(await go('missing')).toEqual({ ok: false, refusal: 'unknown_task' })
     expect(await go('done')).toEqual({ ok: false, refusal: 'task_closed' })
-    expect(await go('t1', 'scout')).toEqual({ ok: false, refusal: 'delegate_not_in_space' })
-    expect(await w.commands.submit({ opId: 'y', kind: 'hand_over', spaceId: 'other', taskId: 't1', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } }))
+    expect(await go('t1', 'scout')).toEqual({ ok: false, refusal: 'agent_not_in_space' })
+    expect(await go('bare')).toEqual({ ok: false, refusal: 'needs_goal', message: 'An autonomous task needs a goal: what has to be true for it to be done.' })
+    expect(await w.commands.submit({ opId: 'y', kind: 'mode', spaceId: 'other', taskId: 't1', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } }))
       .toEqual({ ok: false, refusal: 'unknown_space' })
   })
 
   it('a pending command survives a restart and is applied by the next host', async () => {
     const w = world([owned('t1')])
-    await w.commands.submit({ opId: 'op-r', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } })
+    await w.commands.submit({ opId: 'op-r', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } })
     const reopened = createTaskCommands({ ...w.deps, store: new TaskCommandStore((w.store as unknown as { file: string }).file) })
     w.later(UNDO_WINDOW_MS + 1)
     await reopened.tick()
@@ -230,7 +255,7 @@ describe('hand over', () => {
 
 describe('close as done, snooze, close', () => {
   it('Close as done closes the task after the window; a task with bound decisions or notes is closed in chat', async () => {
-    const w = world([owned('t1', { delegate: 'atlas', waiting_on: { who: 'lara', kind: 'review' } }, 'active')])
+    const w = world([owned('t1', { agent: 'atlas', mode: 'autonomous', waiting_on: { who: 'lara', kind: 'review' } }, 'active')])
     await w.commands.submit({ opId: 'op-ok', kind: 'review', spaceId: 'main', taskId: 't1' })
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
@@ -408,7 +433,7 @@ describe('close as done, snooze, close', () => {
   })
 
   it('close drops a task not needed after the window; undo inside it leaves the task as it was', async () => {
-    const w = world([owned('t1', { delegate: 'atlas' }, 'active'), owned('t2')])
+    const w = world([owned('t1', { agent: 'atlas', mode: 'autonomous' }, 'active'), owned('t2')])
     await w.commands.submit({ opId: 'op-c1', kind: 'close', spaceId: 'main', taskId: 't1' })
     await w.commands.submit({ opId: 'op-c2', kind: 'close', spaceId: 'main', taskId: 't2' })
     // Nothing starts on a task its owner is closing, for as long as they can undo it.
@@ -438,7 +463,7 @@ describe('Close as done on a task with open steps', () => {
   it('is refused at the click, not after the undo window, as Close is', async () => {
     const steps = { relations: [{ source_id: 's1', target_id: 'p1', relation: 'part_of' }] }
     const review = { id: 'r1', who: 'lara', kind: 'review', why: 'Review: done', since: '2026-11-19T08:00:00.000Z' }
-    const w = world([{ ...owned('p1', { delegate: 'atlas', waits: [review] }, 'active'), ...steps }, owned('s1', {}, 'active')])
+    const w = world([{ ...owned('p1', { agent: 'atlas', mode: 'autonomous', waits: [review] }, 'active'), ...steps }, owned('s1', {}, 'active')])
     expect(await w.commands.submit({ opId: 'op-r', kind: 'review', spaceId: 'main', taskId: 'p1' })).toMatchObject({ ok: false, refusal: 'open_steps' })
     expect(w.store.get('op-r')).toBeUndefined()
     w.byId.get('s1')!.status = 'resolved'
@@ -452,7 +477,7 @@ describe('Got it', () => {
   const outside = { id: 'kim', who: 'kim', kind: 'outside', why: 'reply', since: '2026-11-19T07:00:00.000Z' }
 
   it('takes off the review at once, without closing the task or waking anyone, and says so in the journal', async () => {
-    const w = world([owned('t1', { delegate: 'atlas', waits: [review, question, outside] }, 'active')])
+    const w = world([owned('t1', { agent: 'atlas', mode: 'autonomous', waits: [review, question, outside] }, 'active')])
     const r = await w.commands.submit({ opId: 'op-g', kind: 'got_it', spaceId: 'main', taskId: 't1', waitId: 's1' })
     expect(r).toMatchObject({ ok: true, command: { kind: 'got_it', state: 'applied' } })
     expect(w.byId.get('t1')!.status).toBe('active')
@@ -475,17 +500,18 @@ describe('Got it', () => {
 })
 
 describe('reopen', () => {
-  it('a reopen drops a delegation request, so nothing starts without a new Delegate now (v0.23)', async () => {
+  it('a reopen drops a start request, so nothing starts without a new switch to autonomous (v0.23)', async () => {
     const delegation = { agent: 'atlas', checkpoint: 'after', requested_at: '2026-11-19T09:00:00.000Z' }
-    const w = world([owned('t1', { delegate: 'atlas', checkpoint: 'after', delegation }, 'resolved')])
+    const w = world([owned('t1', { agent: 'atlas', mode: 'autonomous', checkpoint: 'after', delegation }, 'resolved')])
     await w.commands.submit({ opId: 'op-rq', kind: 'reopen', spaceId: 'main', taskId: 't1' })
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
-    expect(w.posts[0].body).toEqual({ status: 'active', waits: null, delegation: { agent: 'atlas', checkpoint: 'after' }, text: 'Reopened on the task board by the owner.' })
+    expect(w.posts[0].body).toEqual({ status: 'active', waits: null, requested_at: null, text: 'Reopened on the task board by the owner.' })
+    expect(w.byId.get('t1')!.properties).toMatchObject({ agent: 'atlas', mode: 'autonomous', checkpoint: 'after' })
   })
 
-  it('reopens a closed task as active after the window: wait cleared, delegate and checkpoint kept, nothing started', async () => {
-    const w = world([owned('t1', { delegate: 'atlas', checkpoint: 'after', waiting_on: { who: 'lara', kind: 'review' } }, 'resolved')])
+  it('reopens a closed task as active after the window: wait cleared, agent, mode and checkpoint kept, nothing started', async () => {
+    const w = world([owned('t1', { agent: 'atlas', mode: 'autonomous', checkpoint: 'after', waiting_on: { who: 'lara', kind: 'review' } }, 'resolved')])
     const r = await w.commands.submit({ opId: 'op-r', kind: 'reopen', spaceId: 'main', taskId: 't1', reason: 'Lara found a bug' })
     expect(r).toMatchObject({ ok: true, command: { state: 'pending', kind: 'reopen' } })
     await w.commands.tick()
@@ -493,7 +519,7 @@ describe('reopen', () => {
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
     expect(w.posts).toEqual([{ path: '/task/t1/track', body: { status: 'active', waits: null, text: 'Reopened on the task board by the owner. Why: Lara found a bug' } }])
-    expect(w.byId.get('t1')).toMatchObject({ status: 'active', properties: { delegate: 'atlas', checkpoint: 'after' } })
+    expect(w.byId.get('t1')).toMatchObject({ status: 'active', properties: { agent: 'atlas', mode: 'autonomous', checkpoint: 'after' } })
     // waits: null clears the wait; core clears waiting_on with it (packages/core task-state.ts)
   })
 
@@ -558,7 +584,7 @@ describe('reopen', () => {
   })
 })
 
-describe('work on it now ends (B2)', () => {
+describe('with you in a session ends (B2)', () => {
   /** A world whose sessions on the task are listed by `sessions` (createdAt, archived). */
   const together = (props: Record<string, unknown> = {}, status = 'planned') => {
     const w = world([owned('t1', props, status)])
@@ -573,13 +599,12 @@ describe('work on it now ends (B2)', () => {
     const open = () => { sessions.push({ createdAt: new Date(w.clock.now + 1000).toISOString(), archived: false }); return sessions.at(-1)! }
     return { ...w, commands, sessions, open }
   }
-  const workOnItNow = { mode: 'together' as const, delegate: 'atlas', checkpoint: 'after', desk: 'Main' }
+  const workOnItNow = { mode: 'with_you' as const, agent: 'atlas', checkpoint: 'after', desk: 'Main' }
 
-  it('holds the runner off while the session is open, then records the release once it is put away (no delegation to clear)', async () => {
+  it('holds the runner off while the session is open, then records the end once it is put away (the task stays with you)', async () => {
     const w = together()
-    await w.commands.submit({ opId: 'op-tg', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: workOnItNow })
-    expect(w.byId.get('t1')!.properties.delegate).toBeUndefined()
-    expect(w.byId.get('t1')!.properties.delegation).toBeUndefined()
+    await w.commands.submit({ opId: 'op-tg', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: workOnItNow })
+    expect(w.byId.get('t1')!.properties.mode).not.toBe('autonomous')
     expect(w.commands.together('t1')).toBe(true)
     // Before the page opened the pane, and while it is open: nothing is released.
     await w.commands.tick()
@@ -591,44 +616,44 @@ describe('work on it now ends (B2)', () => {
 
     pane.archived = true
     await w.commands.tick()
-    // Work on it now wrote no delegation, so nothing is written on its end; the board offers "Hand to atlas".
+    // The task stays with its owner: nothing is written on its end.
     expect(w.posts).toHaveLength(1)
     expect(w.commands.together('t1')).toBe(false)
-    expect(w.commands.releasedAgent('t1')).toBe('atlas')
     await w.commands.tick()
     expect(w.posts).toHaveLength(1)
   })
 
-  it('work on it now and take over revoke a runner request still queued for the task, before the write', async () => {
+  it('with you revokes a runner request still queued for the task, before the write', async () => {
     const base = together()
     const superseded: Array<[string, number]> = []
     const commands = createTaskCommands({ ...base.deps, supersedeRunner: (taskId) => superseded.push([taskId, base.posts.length]) })
-    await commands.submit({ opId: 'op-now', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: workOnItNow })
+    await commands.submit({ opId: 'op-now', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: workOnItNow })
     expect(superseded).toEqual([['t1', 0]])
-    // Delegate now leaves a queued request alone: it is what the runner is to start.
-    await commands.submit({ opId: 'op-del', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } })
+    // Autonomous leaves a queued request alone: it is what the runner is to start.
+    await commands.submit({ opId: 'op-del', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } })
     expect(superseded).toHaveLength(1)
   })
 
-  it('a hand-over undone after a request was queued says so', async () => {
+  it('a mode switch undone after a request was queued says so', async () => {
     const w = together()
     const since = new Date(w.clock.now).toISOString()
-    await w.commands.submit({ opId: 'op-u', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } })
+    await w.commands.submit({ opId: 'op-u', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } })
     expect(w.commands.undoneSince('t1', since)).toBe(false)
     await w.commands.undo('op-u')
     expect(w.commands.undoneSince('t1', since)).toBe(true)
     expect(w.commands.undoneSince('t1', new Date(w.clock.now + 1).toISOString())).toBe(false)
   })
 
-  it('take over opens the task\'s own session: no desk needed, the delegation goes, and it lasts while that session is open', async () => {
+  it('with you opens the task\'s own session: no desk needed, the mode goes to with_you, and it lasts while that session is open', async () => {
     const delegation = { agent: 'atlas', checkpoint: 'after', requested_at: '2026-11-19T09:00:00.000Z' }
     const base = together({ delegate: 'atlas', delegation }, 'active')
     let open = true
     const commands = createTaskCommands({ ...base.deps, ownSession: (id) => (id === 't1' ? 'desk-1' : null), sessionOpen: (id) => id === 'desk-1' && open })
-    const r = await commands.submit({ opId: 'op-take', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: { mode: 'together', delegate: 'atlas' } })
+    const r = await commands.submit({ opId: 'op-take', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: { mode: 'with_you', agent: 'atlas' } })
     expect(r).toMatchObject({ ok: true, command: { state: 'applied', tookOver: 'desk-1' } })
-    expect(base.posts[0].body).toMatchObject({ delegation: null })
-    expect(base.posts[0].body.text).toBe('Taken over by the owner in its session. atlas is no longer delegated, so it does not go on alone; a turn it is in finishes first.')
+    expect(base.posts[0].body).toMatchObject({ mode: 'with_you' })
+    expect(base.posts[0].body.text).toBe('With its owner: taken over in its session. atlas no longer works on it on its own; a turn it is in finishes first.')
+    expect(base.byId.get('t1')!.properties.requested_at).toBeUndefined()
     expect(commands.together('t1')).toBe(true)
     // no session opened since, but the one it took over is open: it outlasts the grace time
     base.later(TOGETHER_GRACE_MS + 1000)
@@ -637,62 +662,62 @@ describe('work on it now ends (B2)', () => {
     open = false
     await commands.tick()
     expect(commands.together('t1')).toBe(false)
-    expect(commands.releasedAgent('t1')).toBe('atlas')
   })
 
-  it('work on it now on a task without an own session still needs a desk: without one it is refused as no_session', async () => {
-    const w = together()
+  it('with you on a task without an own session and without a desk only switches the mode: nothing starts', async () => {
+    const w = together({ delegate: 'atlas', checkpoint: 'after' }, 'active')
     const commands = createTaskCommands({ ...w.deps, ownSession: () => null })
-    expect(await commands.submit({ opId: 'op-nodesk', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: { mode: 'together', delegate: 'atlas' } }))
-      .toEqual({ ok: false, refusal: 'no_session' })
+    const r = await commands.submit({ opId: 'op-nodesk', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: { mode: 'with_you', agent: 'atlas' } })
+    expect(r).toMatchObject({ ok: true, command: { state: 'applied' } })
+    expect(r.ok && r.command.tookOver).toBeUndefined()
+    expect(w.posts[0].body).toEqual({ mode: 'with_you', text: 'With its owner. atlas no longer works on it on its own; a turn it is in finishes first.' })
   })
 
   it('releases it when no session ever opened, after the grace time', async () => {
     const w = together()
-    await w.commands.submit({ opId: 'op-tg2', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: workOnItNow })
+    await w.commands.submit({ opId: 'op-tg2', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: workOnItNow })
     w.later(TOGETHER_GRACE_MS - 1000)
     await w.commands.tick()
     expect(w.commands.together('t1')).toBe(true)
     w.later(2000)
     await w.commands.tick()
     expect(w.commands.together('t1')).toBe(false)
-    expect(w.byId.get('t1')!.properties.delegate).toBeUndefined()
+    expect(w.byId.get('t1')!.properties.mode).not.toBe('autonomous')
   })
 
-  it('a later Delegate now replaces it: the agent is not released and the runner may start it', async () => {
+  it('a later switch to autonomous replaces it: the runner may start the agent', async () => {
     const w = together()
-    await w.commands.submit({ opId: 'op-tg3', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: workOnItNow })
+    await w.commands.submit({ opId: 'op-tg3', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: workOnItNow })
     const pane = w.open()
     w.later(60_000)
-    await w.commands.submit({ opId: 'op-now', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } })
+    await w.commands.submit({ opId: 'op-now', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } })
     expect(w.commands.together('t1')).toBe(false)
     w.later(UNDO_WINDOW_MS + 1)
     pane.archived = true
     await w.commands.tick()
-    expect(w.byId.get('t1')!.properties.delegation).toMatchObject({ agent: 'atlas', checkpoint: 'after' })
-    expect(w.posts.some((p) => p.body.delegation === null || p.body.delegate === null)).toBe(false)
-    expect(w.commands.delegatedAt('t1')).toBe(new Date(Date.parse('2026-11-19T10:00:00Z') + 60_000).toISOString())
-    expect(w.commands.releasedAgent('t1')).toBeNull()
+    expect(w.byId.get('t1')!.properties).toMatchObject({ agent: 'atlas', mode: 'autonomous', checkpoint: 'after' })
+    expect(w.posts.some((p) => p.body.mode === 'with_you')).toBe(false)
+    expect(w.commands.autonomousAt('t1')).toBe(new Date(Date.parse('2026-11-19T10:00:00Z') + 60_000).toISOString())
   })
 
-  it('leaves a task whose delegate changed meanwhile, or that was undone, as it is', async () => {
+  it('leaves a task whose agent changed meanwhile, or that was undone, as it is', async () => {
     const w = together()
-    await w.commands.submit({ opId: 'op-tg4', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: workOnItNow })
-    w.byId.get('t1')!.properties.delegate = 'motti'
+    await w.commands.submit({ opId: 'op-tg4', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: workOnItNow })
+    w.byId.get('t1')!.properties.agent = 'motti'
     w.open().archived = true
     await w.commands.tick()
-    expect(w.byId.get('t1')!.properties.delegate).toBe('motti')
+    expect(w.byId.get('t1')!.properties.agent).toBe('motti')
     expect(w.commands.together('t1')).toBe(false)
 
     const u = together()
-    await u.commands.submit({ opId: 'op-tg5', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: workOnItNow })
+    await u.commands.submit({ opId: 'op-tg5', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: workOnItNow })
     expect(await u.commands.undo('op-tg5')).toEqual({ ok: true })
     expect(u.commands.together('t1')).toBe(false)
   })
 
-  it('keeps an open Work on it now past the week other commands are kept', async () => {
+  it('keeps an open with-you session past the week other commands are kept', async () => {
     const w = together()
-    await w.commands.submit({ opId: 'op-tg6', kind: 'hand_over', spaceId: 'main', taskId: 't1', handOver: workOnItNow })
+    await w.commands.submit({ opId: 'op-tg6', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: workOnItNow })
     w.open()
     w.later(8 * 24 * 60 * 60 * 1000)
     await w.commands.submit({ opId: 'op-snooze', kind: 'snooze', spaceId: 'main', snooze: { key: 'x', until: new Date(w.clock.now + 60_000).toISOString() } })
@@ -715,7 +740,7 @@ describe('send in a closed task\'s chat', () => {
   }
 
   it('reopens after the undo window, then gives the message to the newest session', async () => {
-    const w = chatWorld([owned('t1', { delegate: 'atlas', checkpoint: 'before' }, 'resolved')])
+    const w = chatWorld([owned('t1', { agent: 'atlas', mode: 'autonomous', checkpoint: 'before' }, 'resolved')])
     const r = await w.commands.submit({ opId: 'op-s', kind: 'reopen', spaceId: 'main', taskId: 't1', message: 'One more thing:\nthe badge is off' })
     expect(r).toMatchObject({ ok: true, command: { state: 'pending' } })
     await w.commands.tick()
@@ -779,8 +804,8 @@ describe('send in a closed task\'s chat', () => {
 })
 
 describe('as follow-up', () => {
-  it('makes a planned task in the same project with owner, delegate and checkpoint, linked to the one it follows', async () => {
-    const w = world([{ ...owned('t1', { delegate: 'atlas', checkpoint: 'before', display_title: 'Build the fold' }, 'resolved'), scope: 'project.ui', title: 'build-fold' }])
+  it('makes a planned task in the same project with owner, agent and checkpoint, linked to the one it follows', async () => {
+    const w = world([{ ...owned('t1', { agent: 'atlas', mode: 'autonomous', checkpoint: 'before', display_title: 'Build the fold' }, 'resolved'), scope: 'project.ui', title: 'build-fold' }])
     const r = await w.commands.submit({ opId: 'op-f', kind: 'follow_up', spaceId: 'main', taskId: 't1', message: 'Now the phone layout' })
     expect(r).toMatchObject({ ok: true, command: { state: 'pending', kind: 'follow_up' } })
     w.later(UNDO_WINDOW_MS + 1)
@@ -788,7 +813,7 @@ describe('as follow-up', () => {
     const created = w.posts.find((p) => p.path === '/engram/task')!.body
     expect(created).toEqual({
       title: 'follow-up-build-fold', display_title: 'Follow-up: Build the fold', content: 'Now the phone layout', scope: 'project.ui', status: 'planned',
-      assignee_ids: ['lara'], delegate: 'atlas', checkpoint: 'before',
+      assignee_ids: ['lara'], agent: 'atlas', checkpoint: 'before',
     })
     const id = w.store.get('op-f')!.followUp!.taskId
     expect(w.posts.find((p) => p.path === '/relate')!.body).toMatchObject({ source_id: id, target_id: 't1', relation: 'derived_from' })
@@ -854,7 +879,7 @@ describe('a task whose schedule is still on', () => {
   const mirrored = { crons: ['0 8 * * *'], time_zone: 'UTC' }
 
   it('accepting the review approves that one run: the owner\'s review is answered, other waits stay, the task stays open', async () => {
-    const w = scheduledWorld([owned('daily', { delegate: 'atlas', waits: [review, question, outside] }, 'active')], { daily: job() }, { bound: ['d1'] })
+    const w = scheduledWorld([owned('daily', { agent: 'atlas', mode: 'autonomous', waits: [review, question, outside] }, 'active')], { daily: job() }, { bound: ['d1'] })
     // What would stop a close (bound decisions) does not stop a review that closes nothing.
     expect(await w.commands.submit({ opId: 'op-r', kind: 'review', spaceId: 'main', taskId: 'daily' }))
       .toMatchObject({ ok: true, command: { runOnly: true, approves: [{ id: 's1', since: review.since }] } })
@@ -980,7 +1005,7 @@ describe('a task whose schedule is still on', () => {
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
     await w.commands.tick()
-    // The schedule is cleared on its own; the delegation is not written: agent, checkpoint and request stay.
+    // The schedule is cleared on its own; agent, mode, checkpoint and request are not written: they stay.
     expect(w.posts).toEqual([{ path: '/task/daily/track', body: {
       status: 'resolved', outcome: 'Schedule ended and task closed by the owner', waits: null, schedule: null,
       text: 'The owner ended its schedule (0 8 * * *; 0 18 * * * (UTC), wake-up 2026-11-20T02:00:00.000Z) and closed the task.',
@@ -988,7 +1013,7 @@ describe('a task whose schedule is still on', () => {
     expect(w.ended).toEqual(['daily'])
     expect(w.byId.get('daily')!.status).toBe('resolved')
     expect(w.byId.get('daily')!.properties.schedule).toBeUndefined()
-    expect(w.byId.get('daily')!.properties.delegation).toEqual(delegation)
+    expect(w.byId.get('daily')!.properties).toMatchObject({ agent: 'atlas', mode: 'autonomous', checkpoint: 'after', requested_at: delegation.requested_at })
     expect(w.byId.get('other')!.properties.schedule).toEqual(REPEATS)
     expect(w.store.get('op-e')).toMatchObject({ state: 'applied' })
     expect(await w.commands.undo('op-e')).toEqual({ ok: false, refusal: 'undo_expired' })
@@ -1026,7 +1051,7 @@ describe('a task whose schedule is still on', () => {
   })
 
   it('End schedule takes a task whose schedule is paused: no run is coming up, but it could be resumed', async () => {
-    const w = scheduledWorld([owned('paused', { delegation: { agent: 'atlas' }, schedule: { ...REPEATS, paused: true } }, 'active')])
+    const w = scheduledWorld([owned('paused', { agent: 'atlas', mode: 'autonomous', schedule: { ...REPEATS, paused: true } }, 'active')])
     // It has a schedule, so it is not closed any other way.
     expect(await w.commands.submit({ opId: 'op-c', kind: 'close', spaceId: 'main', taskId: 'paused' })).toMatchObject({ ok: false, refusal: 'scheduled' })
     expect(await w.commands.submit({ opId: 'op-p', kind: 'end_schedule', spaceId: 'main', taskId: 'paused' })).toMatchObject({ ok: true })
@@ -1035,7 +1060,7 @@ describe('a task whose schedule is still on', () => {
     expect(w.ended).toEqual(['paused'])
     expect(w.byId.get('paused')!.status).toBe('resolved')
     expect(w.byId.get('paused')!.properties.schedule).toBeUndefined()
-    expect(w.byId.get('paused')!.properties.delegation).toEqual({ agent: 'atlas' })
+    expect(w.byId.get('paused')!.properties).toMatchObject({ agent: 'atlas', mode: 'autonomous' })
   })
 
   it('refuses End schedule for a task without a schedule, a closed one, another owner\'s, and what stops a close', async () => {
@@ -1076,33 +1101,34 @@ describe('a task whose schedule is still on', () => {
     expect(await w.commands.submit({ opId: 'op-e', kind: 'end_schedule', spaceId: 'main', taskId: 'theirs' })).toMatchObject({ ok: false, refusal: 'not_owner' })
   })
 
-  it('a reopened task keeps its schedule: the delegation loses only a request that never ran', async () => {
+  it('a reopened task keeps its schedule, its agent and mode: it loses only a start request that never ran', async () => {
     const delegation = { agent: 'atlas', checkpoint: 'after', requested_at: '2026-11-18T09:00:00.000Z' }
-    const w = scheduledWorld([owned('board', { delegation, schedule: mirrored }, 'resolved'), owned('run', { delegation, schedule: mirrored }, 'resolved'), owned('written', { delegation: { agent: 'atlas' }, schedule: mirrored }, 'resolved')])
+    const w = scheduledWorld([owned('board', { delegation, schedule: mirrored }, 'resolved'), owned('run', { delegation, schedule: mirrored }, 'resolved'), owned('written', { agent: 'atlas', mode: 'autonomous', schedule: mirrored }, 'resolved')])
     await w.commands.submit({ opId: 'op-1', kind: 'reopen', spaceId: 'main', taskId: 'board' })
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
-    // The schedule is the task's own field: a reopen writes the delegation without its request and leaves the schedule.
-    expect(w.posts[0].body).toEqual({ status: 'active', waits: null, delegation: { agent: 'atlas', checkpoint: 'after' }, text: 'Reopened on the task board by the owner.' })
-    expect(w.byId.get('board')!.properties.delegation).toEqual({ agent: 'atlas', checkpoint: 'after' })
+    // The schedule is the task's own field: a reopen clears the request and leaves the schedule.
+    expect(w.posts[0].body).toEqual({ status: 'active', waits: null, requested_at: null, text: 'Reopened on the task board by the owner.' })
+    expect(w.byId.get('board')!.properties).toMatchObject({ agent: 'atlas', mode: 'autonomous', checkpoint: 'after' })
+    expect(w.byId.get('board')!.properties.requested_at).toBeUndefined()
     expect(w.byId.get('board')!.properties.schedule).toEqual(mirrored)
     // Open again with its schedule, it is not closed: End schedule and close is the way.
     expect(await w.commands.submit({ opId: 'op-2', kind: 'close', spaceId: 'main', taskId: 'board' })).toMatchObject({ ok: false, refusal: 'scheduled' })
 
-    // Writing in its chat reopens it by the same rules; a delegation without a request is not written at all.
+    // Writing in its chat reopens it by the same rules; a task without a request has none to clear.
     const before = w.posts.length
     expect(await w.commands.reopenByWriting('main', 'written')).toBe('reopened')
-    expect(w.posts[before].body).not.toHaveProperty('delegation')
-    expect(w.byId.get('written')!.properties.delegation).toEqual({ agent: 'atlas' })
+    expect(w.posts[before].body).not.toHaveProperty('requested_at')
+    expect(w.byId.get('written')!.properties).toMatchObject({ agent: 'atlas', mode: 'autonomous' })
     expect(w.byId.get('written')!.properties.schedule).toEqual(mirrored)
   })
 
-  it('writing in the chat of a closed task reopens it, with what a reopen takes off a delegation', async () => {
+  it('writing in the chat of a closed task reopens it, with what a reopen takes off: a start request', async () => {
     const delegation = { agent: 'atlas', checkpoint: 'after', requested_at: '2026-11-18T09:00:00.000Z' }
     const w = world([owned('closed', { delegation, waits: [review] }, 'resolved'), owned('dropped', {}, 'invalidated'), owned('open', {}, 'active')])
     expect(await w.commands.reopenByWriting('main', 'closed')).toBe('reopened')
     expect(w.posts).toEqual([{ path: '/task/closed/track', body: {
-      status: 'active', waits: null, delegation: { agent: 'atlas', checkpoint: 'after' },
+      status: 'active', waits: null, requested_at: null,
       text: 'Reopened by writing in its chat.',
     } }])
     expect(w.changed).toContain('main')
@@ -1151,7 +1177,7 @@ describe('a task whose schedule is still on', () => {
 describe('the schedule\'s controls on the task: pause, resume, run now, remove one repeating time', () => {
   const DAILY = { crons: ['0 8 * * 1-5', '0 18 * * 1-5'], time_zone: 'Europe/Berlin' }
   const scheduled = (id: string, schedule: Record<string, unknown> = DAILY, props: Record<string, unknown> = {}, status = 'active') =>
-    owned(id, { delegate: 'atlas', delegation: { agent: 'atlas', checkpoint: 'after' }, schedule, ...props }, status)
+    owned(id, { agent: 'atlas', mode: 'autonomous', checkpoint: 'after', schedule, ...props }, status)
   const scheduleOf = (w: ReturnType<typeof world>, id: string) => w.byId.get(id)!.properties.schedule as Record<string, unknown> | undefined
   /** A world whose engine records what the commands tell it. */
   const withEngine = (tasks: Task[], engine: { runNow?: 'started' | 'run_open' | 'task_working' | 'needs_approval' | 'no_project' | 'unknown_space'; listens?: string[]; held?: string[] } = {}) => {
@@ -1168,12 +1194,12 @@ describe('the schedule\'s controls on the task: pause, resume, run now, remove o
     return { ...w, commands: createTaskCommands(w.deps), told }
   }
 
-  it('pauses the whole schedule at once, with no undo window, and tells the engine; the delegation is not written', async () => {
+  it('pauses the whole schedule at once, with no undo window, and tells the engine; agent and mode are not written', async () => {
     const w = withEngine([scheduled('daily')])
     const r = await w.commands.submit({ opId: 'op-p', kind: 'pause_schedule', spaceId: 'main', taskId: 'daily' })
     expect(r).toMatchObject({ ok: true, command: { state: 'applied', undoUntil: new Date(w.clock.now).toISOString() } })
     expect(w.posts).toEqual([{ path: '/task/daily/track', body: { schedule: { ...DAILY, paused: true }, text: 'The owner paused its schedule.' } }])
-    expect(w.byId.get('daily')!.properties.delegation).toEqual({ agent: 'atlas', checkpoint: 'after' })
+    expect(w.byId.get('daily')!.properties).toMatchObject({ agent: 'atlas', mode: 'autonomous', checkpoint: 'after' })
     expect(w.told).toEqual(['paused:daily'])
     expect(w.byId.get('daily')!.status).toBe('active')
     // it happened: nothing to undo, and the same opId again does nothing more
@@ -1218,7 +1244,7 @@ describe('the schedule\'s controls on the task: pause, resume, run now, remove o
     await w.commands.submit({ opId: 'op-1', kind: 'remove_time', spaceId: 'main', taskId: 'one', cron: '0 8 * * *' })
     expect(scheduleOf(w, 'one')).toBeUndefined()
     expect(w.posts[0].body).toMatchObject({ schedule: null })
-    expect(w.byId.get('one')!.properties.delegation).toEqual({ agent: 'atlas', checkpoint: 'after' })
+    expect(w.byId.get('one')!.properties).toMatchObject({ agent: 'atlas', mode: 'autonomous', checkpoint: 'after' })
     expect(w.byId.get('one')!.status).toBe('active')
     expect(w.posts[0].body.text).toBe('The owner removed the repeating time "0 8 * * *". It was its only time: the task has no schedule any more and stays open.')
     await w.commands.submit({ opId: 'op-2', kind: 'remove_time', spaceId: 'main', taskId: 'wake', cron: '0 8 * * *' })
@@ -1309,7 +1335,7 @@ describe('a task with a wake-up alone', () => {
   }
 
   it('Close as done closes it and ends the wake-up: the schedule goes in the same write, the journal says whose check-back ended, and this cockpit\'s record ends', async () => {
-    const w = ending([owned('t1', { delegate: 'atlas', waits: [review], schedule: WAKE }, 'active'), owned('anon', { waits: [review], schedule: { at: WAKE.at } }, 'active'), owned('plain', { waits: [review] }, 'active')])
+    const w = ending([owned('t1', { agent: 'atlas', mode: 'autonomous', waits: [review], schedule: WAKE }, 'active'), owned('anon', { waits: [review], schedule: { at: WAKE.at } }, 'active'), owned('plain', { waits: [review] }, 'active')])
     const r = await w.commands.submit({ opId: 'op-1', kind: 'review', spaceId: 'main', taskId: 't1' })
     expect(r).toMatchObject({ ok: true, command: { state: 'pending' } })
     expect(w.store.get('op-1')!.runOnly).toBeUndefined()
@@ -1330,7 +1356,7 @@ describe('a task with a wake-up alone', () => {
   })
 
   it('accepting the review of a routine approves that one run: the task, its repeating times and its wake-up stay, nothing ends', async () => {
-    const w = ending([owned('daily', { delegate: 'atlas', waits: [review, question], schedule: ROUTINE }, 'active')])
+    const w = ending([owned('daily', { agent: 'atlas', mode: 'autonomous', waits: [review, question], schedule: ROUTINE }, 'active')])
     expect(await w.commands.submit({ opId: 'op-r', kind: 'review', spaceId: 'main', taskId: 'daily' })).toMatchObject({ ok: true, command: { runOnly: true } })
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
@@ -1341,7 +1367,7 @@ describe('a task with a wake-up alone', () => {
   })
 
   it('Close takes a task with a wake-up alone and ends the wake-up with it; with repeating times it is refused', async () => {
-    const w = ending([owned('once', { delegate: 'atlas', schedule: WAKE }, 'active'), owned('daily', { schedule: ROUTINE }, 'active'), owned('kept', { schedule: WAKE }, 'active')])
+    const w = ending([owned('once', { agent: 'atlas', mode: 'autonomous', schedule: WAKE }, 'active'), owned('daily', { schedule: ROUTINE }, 'active'), owned('kept', { schedule: WAKE }, 'active')])
     expect(await w.commands.submit({ opId: 'op-r', kind: 'close', spaceId: 'main', taskId: 'daily' })).toEqual({ ok: false, refusal: 'scheduled', message: SCHEDULE_ON })
     expect(await w.commands.submit({ opId: 'op-1', kind: 'close', spaceId: 'main', taskId: 'once' })).toMatchObject({ ok: true, command: { state: 'pending' } })
     // undone inside the window: the wake-up stays and nothing ends
@@ -1399,7 +1425,7 @@ describe('done on a do wait', () => {
     w.commands.submit({ opId, kind: 'done', spaceId: 'main', taskId, waitId })
 
   it('takes off that do wait at once with "<who> marked done: <what>" and wakes the session that asked; the check-back and other waits stay, and there is no undo', async () => {
-    const w = doneWorld([owned('t1', { delegate: 'atlas', waits: [question, ask], schedule: CHECK_BACK }, 'active')])
+    const w = doneWorld([owned('t1', { agent: 'atlas', mode: 'autonomous', waits: [question, ask], schedule: CHECK_BACK }, 'active')])
     const r = await done(w, 't1', 'w-do', 'op-d')
     expect(r).toMatchObject({ ok: true, command: { kind: 'done', state: 'applied', continued: { sessionId: 's-ask', how: 'delivered' } } })
     if (!r.ok) throw new Error('refused')
@@ -1423,7 +1449,7 @@ describe('done on a do wait', () => {
   })
 
   it('wakes nobody when the wait was taken off between the read and the write: only the call that took it off wakes', async () => {
-    const w = doneWorld([owned('t1', { delegate: 'atlas', waits: [question, ask] }, 'active')])
+    const w = doneWorld([owned('t1', { agent: 'atlas', mode: 'autonomous', waits: [question, ask] }, 'active')])
     // the owner's other device answers the same step while this call is on its way to the write
     const get = w.deps.brain(null as never)!.get
     let reads = 0
@@ -1441,7 +1467,7 @@ describe('done on a do wait', () => {
   })
 
   it('a retry with the same opId while the first call still runs gets its answer and does not run Done twice', async () => {
-    const w = doneWorld([owned('t1', { delegate: 'atlas', waits: [ask] }, 'active')])
+    const w = doneWorld([owned('t1', { agent: 'atlas', mode: 'autonomous', waits: [ask] }, 'active')])
     const [a, b] = await Promise.all([done(w, 't1', 'w-do', 'op-twice'), done(w, 't1', 'w-do', 'op-twice')])
     expect(a).toEqual(b)
     expect(a).toMatchObject({ ok: true, command: { state: 'applied', continued: { sessionId: 's-ask', how: 'delivered' } } })
@@ -1450,14 +1476,14 @@ describe('done on a do wait', () => {
   })
 
   it('a brain write that fails answers no_brain, wakes nobody and keeps the Done pending; the retry finishes it once', async () => {
-    const w = doneWorld([owned('t1', { delegate: 'atlas', waits: [ask] }, 'active')])
+    const w = doneWorld([owned('t1', { agent: 'atlas', mode: 'autonomous', waits: [ask] }, 'active')])
     const brain = w.deps.brain(null as never) as { post: (path: string, body: Record<string, unknown>) => Promise<unknown> }
     const post = brain.post
     brain.post = async () => { throw new Error('the brain does not answer') }
     expect(await done(w, 't1', 'w-do', 'op-fail')).toEqual({ ok: false, refusal: 'no_brain', message: 'The task could not be written (the brain does not answer); try again.' })
     expect(w.byId.get('t1')!.properties.waits).toEqual([ask])
     expect(w.tried).toEqual([])
-    expect(w.store.get('op-fail')).toMatchObject({ kind: 'done', state: 'pending', done: { wait: { who: 'dev-user', why: 'Sign the contract', session_id: 's-ask', delegated: true } } })
+    expect(w.store.get('op-fail')).toMatchObject({ kind: 'done', state: 'pending', done: { wait: { who: 'dev-user', why: 'Sign the contract', session_id: 's-ask', autonomous: true } } })
     brain.post = post
     expect(await done(w, 't1', 'w-do', 'op-fail')).toMatchObject({ ok: true, command: { state: 'applied', continued: { how: 'delivered' } } })
     expect(w.byId.get('t1')!.properties.waits).toBeUndefined()
@@ -1465,11 +1491,11 @@ describe('done on a do wait', () => {
   })
 
   it('after a crash between taking the wait off and saving, a retry with the same opId (or the tick) still wakes the agent, once', async () => {
-    const w = doneWorld([owned('t1', { delegate: 'atlas', waits: [ask] }, 'active')])
+    const w = doneWorld([owned('t1', { agent: 'atlas', mode: 'autonomous', waits: [ask] }, 'active')])
     // what the first call left: its pending command, and the wait gone from the task with its journal line
     w.store.put({
       opId: 'op-crash', kind: 'done', spaceId: 'main', taskId: 't1', waitId: 'w-do', createdAt: new Date(w.clock.now).toISOString(), undoUntil: new Date(w.clock.now).toISOString(),
-      state: 'pending', done: { wait: { who: 'dev-user', why: 'Sign the contract', session_id: 's-ask', delegated: true } },
+      state: 'pending', done: { wait: { who: 'dev-user', why: 'Sign the contract', session_id: 's-ask', autonomous: true } },
     }, w.clock.now)
     const t = w.byId.get('t1')!
     delete t.properties.waits
@@ -1483,10 +1509,10 @@ describe('done on a do wait', () => {
   })
 
   it('the tick finishes a Done left pending', async () => {
-    const w = doneWorld([owned('t1', { delegate: 'atlas', waits: [ask] }, 'active')])
+    const w = doneWorld([owned('t1', { agent: 'atlas', mode: 'autonomous', waits: [ask] }, 'active')])
     w.store.put({
       opId: 'op-left', kind: 'done', spaceId: 'main', taskId: 't1', waitId: 'w-do', createdAt: new Date(w.clock.now).toISOString(), undoUntil: new Date(w.clock.now).toISOString(),
-      state: 'pending', done: { wait: { who: 'dev-user', why: 'Sign the contract', session_id: 's-ask', delegated: true } },
+      state: 'pending', done: { wait: { who: 'dev-user', why: 'Sign the contract', session_id: 's-ask', autonomous: true } },
     }, w.clock.now)
     w.later(1)
     await w.commands.tick()
@@ -1496,19 +1522,19 @@ describe('done on a do wait', () => {
   })
 
   it('falls back to the task\'s newest session when the asking one cannot take it, else starts one on the task', async () => {
-    const newest = doneWorld([owned('t1', { delegate: 'atlas', waits: [ask] }, 'active')], { takes: ['s-newest'] })
+    const newest = doneWorld([owned('t1', { agent: 'atlas', mode: 'autonomous', waits: [ask] }, 'active')], { takes: ['s-newest'] })
     expect(await done(newest, 't1', 'w-do')).toMatchObject({ ok: true, command: { continued: { sessionId: 's-newest', how: 'delivered' } } })
     expect(newest.tried.map((t) => t.sessionId)).toEqual(['s-ask', 's-newest'])
     expect(newest.started).toEqual([])
 
     // a do wait no session asked for, on a delegated task without a session: a new one starts with the text
-    const fresh = doneWorld([owned('t1', { delegate: 'atlas', waits: [reminder] }, 'active')], { newest: null })
+    const fresh = doneWorld([owned('t1', { agent: 'atlas', mode: 'autonomous', waits: [reminder] }, 'active')], { newest: null })
     expect(await done(fresh, 't1', 'w-rem')).toMatchObject({ ok: true, command: { continued: { sessionId: 's-started', how: 'started' } } })
     expect(fresh.tried).toEqual([])
     expect(fresh.started).toEqual([{ taskId: 't1', prompt: 'dev-user marked done: Call the bank. See where the task stands and go on.' }])
 
     // nobody could be woken: the wait is gone all the same, and the command says so
-    const none = doneWorld([owned('t1', { delegate: 'atlas', waits: [ask] }, 'active')], { takes: [], starts: null })
+    const none = doneWorld([owned('t1', { agent: 'atlas', mode: 'autonomous', waits: [ask] }, 'active')], { takes: [], starts: null })
     expect(await done(none, 't1', 'w-do')).toMatchObject({ ok: true, command: { state: 'applied', continued: { how: 'failed' } } })
     expect(none.byId.get('t1')!.properties.waits).toBeUndefined()
   })
@@ -1525,7 +1551,7 @@ describe('done on a do wait', () => {
   })
 
   it('refuses a wait that is not open, not a do wait, someone else\'s, none named, and a closed or unknown task', async () => {
-    const w = doneWorld([owned('t1', { delegate: 'atlas', waits: [question, theirs, ask] }, 'active'), owned('closed', { waits: [ask] }, 'resolved')])
+    const w = doneWorld([owned('t1', { agent: 'atlas', mode: 'autonomous', waits: [question, theirs, ask] }, 'active'), owned('closed', { waits: [ask] }, 'resolved')])
     const gone = { ok: false, refusal: 'unknown_wait', message: 'That step is not open on the task any more.' }
     expect(await done(w, 't1', 'w-nope')).toEqual(gone)
     expect(await done(w, 't1', 's2')).toEqual(gone)
@@ -1695,7 +1721,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
   })
 
   it('Try again sends the stopped agent on in its session and is told what failed', async () => {
-    const w = talking([owned('t', { waits: [STOPPED], delegate: 'atlas' }, 'active')], ['s3'])
+    const w = talking([owned('t', { waits: [STOPPED], agent: 'atlas', mode: 'autonomous' }, 'active')], ['s3'])
     await w.tell('again', { waitId: 's3' })
     expect(w.told).toEqual([['s3', expect.stringContaining('permission denied')]])
     expect(w.byId.get('t')!.properties.waits).toBeUndefined()
@@ -1726,7 +1752,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     const w = talking([owned('t', { waits: [QUESTION] }, 'active')], ['s2'])
     w.state.busy = ['s2']
     expect(await w.tell('decide', { waitId: 's2' })).toMatchObject({ ok: false, refusal: 'not_delivered' })
-    const next = talking([owned('t', { delegate: 'atlas' })], [])
+    const next = talking([owned('t', { agent: 'atlas', mode: 'autonomous' })], [])
     next.state.requested = true
     expect(await next.tell('message', { message: 'Hi' })).toMatchObject({ ok: true, command: { state: 'applied', continued: { sessionId: null, how: 'started' } } })
     expect([...w.started, ...next.started, ...w.posts]).toEqual([])
@@ -1735,7 +1761,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
 
   it('a message on a handed-over task that waits on someone outside goes to its delegate\'s start: the journal and the start brief carry it', async () => {
     const OUTSIDE = { id: 'waiting_on', who: 'lara', kind: 'outside', why: 'Final balances depend on the accountant', since: '2026-11-24T08:00:00.000Z' }
-    const w = talking([owned('t', { delegate: 'sachi', checkpoint: 'after', waits: [OUTSIDE], delegation: { agent: 'sachi', checkpoint: 'after', requested_at: '2026-11-19T09:00:00.000Z' } }, 'active')], [])
+    const w = talking([owned('t', { agent: 'sachi', mode: 'autonomous', checkpoint: 'after', waits: [OUTSIDE], agent: 'sachi', mode: 'autonomous', checkpoint: 'after', requested_at: '2026-11-19T09:00:00.000Z' }, 'active')], [])
     w.state.requested = true
     expect(await w.tell('message', { message: 'schedule next check' })).toMatchObject({ ok: true, command: { state: 'applied', continued: { sessionId: null, how: 'started' } } })
     // No second session beside the request: the runner starts the delegate.
@@ -1751,7 +1777,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
   })
 
   it('a message on a handed-over task whose start something else holds back is refused with the reason, and nothing changes', async () => {
-    const w = talking([owned('t', { delegate: 'sachi', checkpoint: 'after' }, 'active')], [])
+    const w = talking([owned('t', { agent: 'sachi', mode: 'autonomous', checkpoint: 'after' }, 'active')], [])
     w.state.requested = true
     w.state.hold = 'its parent task is not in progress'
     expect(await w.tell('message', { message: 'Hi' })).toMatchObject({ ok: false, refusal: 'not_delivered', message: expect.stringContaining('its parent task is not in progress') })
@@ -1774,7 +1800,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
   })
 
   it('an ask that keeps a requested delegate from starting comes off, and no second session starts', async () => {
-    const w = talking([owned('t', { waits: [STOPPED], delegate: 'atlas' }, 'active')], [])
+    const w = talking([owned('t', { waits: [STOPPED], agent: 'atlas', mode: 'autonomous' }, 'active')], [])
     w.state.requested = true
     expect(await w.tell('again', { waitId: 's3' })).toMatchObject({ ok: true, command: { state: 'applied' } })
     expect(w.started).toEqual([])
@@ -1877,7 +1903,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
   })
 
   it('a next look without a delegate is set for the agent this home binds in a shared space, not the space\'s first one', async () => {
-    const w = world([owned('t', { delegate: 'atlas' }, 'active'), owned('u', {}, 'active')], { agent: 'motti' })
+    const w = world([owned('t', { agent: 'atlas', mode: 'autonomous' }, 'active'), owned('u', {}, 'active')], { agent: 'motti' })
     const set = (taskId: string) => w.commands.submit({ opId: `w-${taskId}`, kind: 'set_wake', spaceId: 'main', taskId, at: '2026-11-21T01:00:00Z' })
     expect(await set('t')).toMatchObject({ ok: true })
     expect(await set('u')).toMatchObject({ ok: true })
@@ -1886,7 +1912,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
   })
 
   it('a next look is set for the task\'s agent, else the space\'s, and only ahead', async () => {
-    const w = world([owned('t', { delegate: 'motti' }, 'active'), owned('u', {}, 'active')])
+    const w = world([owned('t', { agent: 'motti', mode: 'autonomous' }, 'active'), owned('u', {}, 'active')])
     const set = (taskId: string, at: string) => w.commands.submit({ opId: `w-${taskId}-${at}`, kind: 'set_wake', spaceId: 'main', taskId, at })
     expect(await set('t', '2026-11-21T01:00:00Z')).toMatchObject({ ok: true })
     expect(await set('u', '2026-11-21T01:00:00Z')).toMatchObject({ ok: true })
@@ -1913,7 +1939,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
 
   it('Start on a session\'s placeholder task needs a name too, and gives it', async () => {
     const w = world([{ id: 'p', status: 'planned', title: 'session-2026-11-25-2ee4035f', properties: { goal: 'Synced' } }])
-    const go = (name?: string) => w.commands.submit({ opId: `n-${name}`, kind: 'hand_over', spaceId: 'main', taskId: 'p', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after', ...(name ? { name } : {}) } })
+    const go = (name?: string) => w.commands.submit({ opId: `n-${name}`, kind: 'mode', spaceId: 'main', taskId: 'p', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after', ...(name ? { name } : {}) } })
     expect(await go()).toMatchObject({ ok: false, refusal: 'not_ready' })
     await go('Fix the sync')
     await passed(w)
@@ -1934,14 +1960,14 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     expect(w.posts).toEqual([])
   })
 
-  it('Start on a task without a goal sets it with the hand-over, and never rewrites one it has', async () => {
+  it('Start on a task without a goal sets it with the switch to autonomous, and never rewrites one it has', async () => {
     const w = world([{ id: 'n', status: 'planned', title: 'List on OMR', properties: { assignee_ids: ['lara'] } }, owned('has')])
-    const go = (taskId: string, goal?: string) => w.commands.submit({ opId: `h-${taskId}-${goal}`, kind: 'hand_over', spaceId: 'main', taskId, handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after', ...(goal ? { goal } : {}) } })
-    expect(await go('n')).toMatchObject({ ok: false, refusal: 'not_ready' })
+    const go = (taskId: string, goal?: string) => w.commands.submit({ opId: `h-${taskId}-${goal}`, kind: 'mode', spaceId: 'main', taskId, switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after', ...(goal ? { goal } : {}) } })
+    expect(await go('n')).toMatchObject({ ok: false, refusal: 'needs_goal' })
     expect(await go('n', 'It is listed.')).toMatchObject({ ok: true })
     await go('has', 'Other')
     await passed(w)
-    expect(w.byId.get('n')!.properties).toMatchObject({ goal: 'It is listed.', delegation: { agent: 'atlas' } })
+    expect(w.byId.get('n')!.properties).toMatchObject({ goal: 'It is listed.', agent: 'atlas', mode: 'autonomous' })
     expect(w.byId.get('has')!.properties.goal).toBe('Done')
   })
 })
@@ -1986,28 +2012,29 @@ describe('create (the New task window)', () => {
     expect(await w.commands.submit(create('op-x1', { text: '  ' }))).toMatchObject({ ok: false, refusal: 'invalid' })
     expect(await w.commands.submit(create('op-x2', { projectId: 'p-nope' }))).toMatchObject({ ok: false, refusal: 'invalid' })
     expect(await w.commands.submit(create('op-x3', { projectId: 'p-folder' }))).toMatchObject({ ok: false, refusal: 'no_project' })
-    expect(await w.commands.submit(create('op-x4', { mode: 'alone', handOver: { mode: 'now', delegate: 'atlas' } }))).toMatchObject({ ok: false, refusal: 'not_ready' })
-    expect(await w.commands.submit(create('op-x5', { mode: 'alone', goal: 'g', handOver: { mode: 'now', delegate: 'nobody' } }))).toMatchObject({ ok: false, refusal: 'delegate_not_in_space' })
+    expect(await w.commands.submit(create('op-x4', { mode: 'alone', switchTo: { mode: 'autonomous', agent: 'atlas' } }))).toMatchObject({ ok: false, refusal: 'needs_goal' })
+    expect(await w.commands.submit(create('op-x5', { mode: 'alone', goal: 'g', switchTo: { mode: 'autonomous', agent: 'nobody' } }))).toMatchObject({ ok: false, refusal: 'agent_not_in_space' })
     expect(await w.commands.submit(create('op-x6', { mode: 'alone', goal: 'g' }))).toMatchObject({ ok: false, refusal: 'invalid' })
     expect(await w.commands.submit(create('op-x7', { mode: 'with_me' }))).toMatchObject({ ok: false, refusal: 'invalid' })
     expect(await w.commands.submit(create('op-x8', { partOf: { taskId: 'gone', relation: 'sub' } }))).toMatchObject({ ok: false, refusal: 'unknown_task' })
     expect(w.posts).toHaveLength(before)
   })
 
-  it('alone now: the hand-over inside it goes the hand-over\'s own way, checkpoint after and the provider with it', async () => {
+  it('alone now: the switch to autonomous inside it goes its own way, checkpoint after and the provider with it', async () => {
     const w = createWorld()
-    const r = await w.commands.submit(create('op-alone', { mode: 'alone', goal: 'The export has the VAT line.', provider: 'codex', handOver: { mode: 'now', delegate: 'atlas' } }))
+    const r = await w.commands.submit(create('op-alone', { mode: 'alone', goal: 'The export has the VAT line.', provider: 'codex', switchTo: { mode: 'autonomous', agent: 'atlas' } }))
     expect(r).toMatchObject({ ok: true, command: { state: 'applied', created: { taskId: 'new-0', handedOver: true } } })
-    expect(w.store.get('op-alone:hand')).toMatchObject({ kind: 'hand_over', state: 'pending', taskId: 'new-0', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after', provider: 'codex' } })
+    expect(w.store.get('op-alone:hand')).toMatchObject({ kind: 'mode', state: 'pending', taskId: 'new-0', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after', provider: 'codex' } })
     expect(w.commands.held('new-0')).toBe(true)
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
-    expect(w.posts.at(-1)).toEqual({ path: '/task/new-0/track', body: { provider: 'codex', delegation: { agent: 'atlas', checkpoint: 'after', requested_at: new Date(w.clock.now).toISOString() }, text: 'Handed to atlas with checkpoint after; the owner stays. Its runs use codex.' } })
+    expect(w.posts.at(-1)).toEqual({ path: '/task/new-0/track', body: { provider: 'codex', mode: 'autonomous', checkpoint: 'after', text: 'Autonomous: atlas works on it on its own, checkpoint after; the owner stays. Its runs use codex.' } })
+    expect(w.byId.get('new-0')!.properties).toMatchObject({ agent: 'atlas', mode: 'autonomous', requested_at: new Date(w.clock.now).toISOString() })
   })
 
   it('alone on a repeating time: "each run" goes to the task\'s record once the hand-over is written', async () => {
     const w = createWorld()
-    await w.commands.submit(create('op-routine', { mode: 'alone', goal: 'g', sameSession: true, handOver: { mode: 'schedule', delegate: 'atlas', checkpoint: 'none', schedule: { cron: '0 9 * * 1', timeZone: 'UTC' } } }))
+    await w.commands.submit(create('op-routine', { mode: 'alone', goal: 'g', sameSession: true, switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'none', schedule: { cron: '0 9 * * 1', timeZone: 'UTC' } } }))
     expect(w.same).toEqual([])
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
@@ -2019,7 +2046,7 @@ describe('create (the New task window)', () => {
     const r = await w.commands.submit(create('op-me', { mode: 'with_me', deskId: 'd-2', provider: 'claude', model: 'claude-opus-5-5' }))
     expect(r).toMatchObject({ ok: true, command: { state: 'applied', created: { taskId: 'new-0', handedOver: true, sessionId: 's-with-me' } } })
     // The space's agent works on it with the owner; the task is active from its first write after it was made.
-    expect(w.store.get('op-me:hand')).toMatchObject({ state: 'applied', handOver: { mode: 'together', delegate: 'atlas', desk: 'd-2' } })
+    expect(w.store.get('op-me:hand')).toMatchObject({ state: 'applied', switchTo: { mode: 'with_you', agent: 'atlas', desk: 'd-2' } })
     expect(w.byId.get('new-0')!.status).toBe('active')
     expect(w.starts).toEqual([{ spaceId: 'main', taskId: 'new-0', promptBy: 'user', prompt: expect.stringContaining('Check the invoice export'), opts: { projectId: 'p-ui', deskId: 'd-2', title: 'Check the invoice export', provider: 'claude', model: 'claude-opus-5-5' } }])
     expect(w.commands.together('new-0')).toBe(true)
@@ -2059,7 +2086,7 @@ describe('create (the New task window)', () => {
 
   it('undo inside the window drops the task first, then the hand-over inside it (never written) and the session it opened', async () => {
     const w = createWorld()
-    await w.commands.submit(create('op-u1', { mode: 'alone', goal: 'g', handOver: { mode: 'now', delegate: 'atlas' } }))
+    await w.commands.submit(create('op-u1', { mode: 'alone', goal: 'g', switchTo: { mode: 'autonomous', agent: 'atlas' } }))
     expect(await w.commands.undo('op-u1')).toEqual({ ok: true })
     expect(w.byId.get('new-0')!.status).toBe('invalidated')
     expect(w.store.get('op-u1:hand')!.state).toBe('undone')

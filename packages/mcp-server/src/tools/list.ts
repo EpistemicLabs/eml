@@ -42,8 +42,8 @@ export function registerListTool(server: McpServer, http: EmlApi): void {
         waiting_on: z.string().optional().describe(
           'Tasks whose turn it is for this handle (task system): waiting_on=alice lists what waits for Alice.',
         ),
-        delegate: z.string().optional().describe(
-          'Tasks an agent works on (task system): delegate=scout lists what the agent scout was handed.',
+        agent: z.string().optional().describe(
+          'Tasks an agent works on (task system): agent=scout lists the tasks whose agent is scout.',
         ),
         review_due: z.boolean().optional().describe(
           'true = due for a review: a standing decision, rule or profile past its review_due_at, or an active task ' +

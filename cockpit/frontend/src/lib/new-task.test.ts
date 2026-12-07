@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest';
 
-import { actionLabel, createBody, type Draft, existingHandOver, fieldsFor, kindOf, missing, modesFor, scheduleOf } from './new-task';
+import { actionLabel, createBody, type Draft, existingMode, fieldsFor, kindOf, missing, modesFor, scheduleOf } from './new-task';
 
 const draft = (patch: Partial<Draft> = {}): Draft => ({
-  text: ' Write the release notes ', goal: '', spaceId: 'main', projectId: 'bp-eml', mode: 'only', delegate: '', provider: '', model: '',
+  text: ' Write the release notes ', goal: '', spaceId: 'main', projectId: 'bp-eml', mode: 'only', agent: '', provider: '', model: '',
   deskId: '', when: 'now', checkpoint: 'after', sameSession: false, priority: 'normal', due: '', partOf: null, derivedFrom: null, dependsOn: [],
   ...patch,
 });
 const times = { tomorrow: { date: '2026-12-08', time: '09:00' }, monday: { date: '2026-12-14', time: '09:00' } };
 
 describe('the New task window: fields per mode (mockups NT31*)', () => {
-  it('With me: agent, agent CLI with model, desk; no when, no checkpoint, no priority', () => {
+  it('With you: agent, agent CLI with model, desk; no when, no checkpoint, no priority', () => {
     expect(fieldsFor('with_me', 'now')).toEqual({ agent: true, runsOn: 'model', desk: true, when: false, checkpoint: false, eachRun: false, priority: false, due: false, goalRequired: false });
   });
 
-  it('Agent alone: agent CLI only, When and Check with me; Each run only once When repeats; Done when required', () => {
+  it('Autonomous: agent CLI only, When and Check with me; Each run only once When repeats; Done when required', () => {
     expect(fieldsFor('alone', 'now')).toMatchObject({ runsOn: 'provider', desk: false, when: true, checkpoint: true, eachRun: false, goalRequired: true });
     expect(fieldsFor('alone', 'tomorrow').eachRun).toBe(false);
     expect(fieldsFor('alone', 'pick').eachRun).toBe(false);
@@ -36,7 +36,8 @@ describe('the New task window: fields per mode (mockups NT31*)', () => {
 
   it('names the button by what happens', () => {
     expect(actionLabel('new', 'with_me', 'now', 'Motti')).toBe('Start');
-    expect(actionLabel('new', 'alone', 'now', 'Motti')).toBe('Hand to Motti');
+    expect(actionLabel('new', 'alone', 'now', 'Motti')).toBe('Start autonomous');
+    expect(actionLabel('existing', 'alone', 'now', 'Motti')).toBe('Switch to autonomous');
     expect(actionLabel('new', 'alone', 'weekdays', 'Motti')).toBe('Schedule for Motti');
     expect(actionLabel('new', 'only', 'now', 'Motti')).toBe('Create');
   });
@@ -49,7 +50,7 @@ describe('what is missing before it can send', () => {
     expect(missing('new', { text: 'x', goal: '', projectId: 'p', mode: 'with_me' })).toBeNull();
   });
 
-  it('Agent alone needs Done when, unless the task has a goal already', () => {
+  it('Autonomous needs Done when, unless the task has a goal already', () => {
     expect(missing('new', { text: 'x', goal: '', projectId: 'p', mode: 'alone' })).toMatch(/Done when/);
     expect(missing('new', { text: 'x', goal: 'Shipped', projectId: 'p', mode: 'alone' })).toBeNull();
     expect(missing('existing', { text: '', goal: '', projectId: '', mode: 'alone' }, 'Shipped')).toBeNull();
@@ -64,26 +65,26 @@ describe('the request it sends (POST /api/v1/tasks)', () => {
       .toEqual({ opId: 'op', spaceId: 'main', text: 'Write the release notes', projectId: 'bp-eml', mode: 'only', goal: 'Out', priority: 'high', dueDate: '2026-12-24', partOf: { taskId: 'p1', relation: 'sub' }, derivedFrom: 'e1', dependsOn: ['a'] });
   });
 
-  it('Agent alone: the hand-over, the agent CLI, and Each run only for a repeating time', () => {
-    const now = createBody(draft({ mode: 'alone', goal: 'Done', delegate: 'motti', provider: 'codex', priority: 'high', due: '2026-12-24' }), 'op');
-    expect(now).toMatchObject({ mode: 'alone', goal: 'Done', provider: 'codex', handOver: { mode: 'now', delegate: 'motti', checkpoint: 'after' } });
+  it('Autonomous: the mode, the agent CLI, and Each run only for a repeating time', () => {
+    const now = createBody(draft({ mode: 'alone', goal: 'Done', agent: 'motti', provider: 'codex', priority: 'high', due: '2026-12-24' }), 'op');
+    expect(now).toMatchObject({ mode: 'alone', goal: 'Done', provider: 'codex', agentMode: { mode: 'autonomous', agent: 'motti', checkpoint: 'after' } });
     // Priority and due belong to Only create.
     expect(now).not.toHaveProperty('priority');
     expect(now).not.toHaveProperty('sameSession');
     const cron = { cron: '0 7 * * 1-5', timeZone: 'Asia/Bangkok' };
     const repeat = createBody(draft({ mode: 'alone', goal: 'Done', when: 'weekdays', schedule: cron, sameSession: true }), 'op');
-    expect(repeat).toMatchObject({ handOver: { mode: 'schedule', schedule: cron }, sameSession: true });
-    // An empty delegate is the space's own agent: the host fills it in.
-    expect((repeat.handOver as Record<string, unknown>).delegate).toBeUndefined();
+    expect(repeat).toMatchObject({ agentMode: { mode: 'autonomous', schedule: cron }, sameSession: true });
+    // An empty agent is the space's own agent: the host fills it in.
+    expect((repeat.agentMode as Record<string, unknown>).agent).toBeUndefined();
   });
 
-  it('With me: the desk, a together hand-over to the agent picked, and agent CLI with model', () => {
-    expect(createBody(draft({ mode: 'with_me', deskId: 'd1', delegate: 'motti', provider: 'claude', model: 'opus' }), 'op'))
-      .toMatchObject({ mode: 'with_me', deskId: 'd1', handOver: { mode: 'together', delegate: 'motti' }, provider: 'claude', model: 'opus' });
+  it('With you: the desk, the agent picked with you, and agent CLI with model', () => {
+    expect(createBody(draft({ mode: 'with_me', deskId: 'd1', agent: 'motti', provider: 'claude', model: 'opus' }), 'op'))
+      .toMatchObject({ mode: 'with_me', deskId: 'd1', agentMode: { mode: 'with_you', agent: 'motti' }, provider: 'claude', model: 'opus' });
   });
 });
 
-describe('the schedule of a hand-over', () => {
+describe('the schedule of a switch to autonomous', () => {
   it('Now has none; a time is a wake-up; Every weekday or Monday is a repeating time at the picked time', () => {
     const picked = { date: '2026-12-20', time: '07:30' };
     expect(scheduleOf('now', times, picked, 'UTC')).toBeUndefined();
@@ -95,13 +96,16 @@ describe('the schedule of a hand-over', () => {
   });
 });
 
-describe('an existing task\'s hand-over', () => {
-  it('With me works on it together on the desk named; Agent alone sends a goal only when the task has none', () => {
-    expect(existingHandOver({}, draft({ mode: 'with_me', delegate: 'atlas' }), { fresh: false, deskName: 'Main' }))
-      .toEqual({ mode: 'together', delegate: 'atlas', checkpoint: 'after', desk: 'Main' });
-    expect(existingHandOver({ goal: 'Shipped' }, draft({ mode: 'alone', delegate: 'atlas', goal: 'ignored' }), { fresh: true, deskName: '' }))
-      .toEqual({ mode: 'now', delegate: 'atlas', checkpoint: 'after', fresh: true });
-    expect(existingHandOver({ provider: 'claude' }, draft({ mode: 'alone', delegate: 'atlas', goal: 'Listed', provider: '' }), { fresh: false, deskName: '' }))
-      .toEqual({ mode: 'now', delegate: 'atlas', checkpoint: 'after', goal: 'Listed', provider: null });
+describe('an existing task\'s mode switch', () => {
+  it('With you works on it on the desk named; Autonomous sends a goal only when the task has none', () => {
+    expect(existingMode({}, draft({ mode: 'with_me', agent: 'atlas' }), { fresh: false, deskName: 'Main' }))
+      .toEqual({ mode: 'with_you', agent: 'atlas', desk: 'Main' });
+    expect(existingMode({ goal: 'Shipped' }, draft({ mode: 'alone', agent: 'atlas', goal: 'ignored' }), { fresh: true, deskName: '' }))
+      .toEqual({ mode: 'autonomous', agent: 'atlas', checkpoint: 'after', fresh: true });
+    expect(existingMode({ provider: 'claude' }, draft({ mode: 'alone', agent: 'atlas', goal: 'Listed', provider: '' }), { fresh: false, deskName: '' }))
+      .toEqual({ mode: 'autonomous', agent: 'atlas', checkpoint: 'after', goal: 'Listed', provider: null });
+    const at = { at: '2026-12-08T09:00', timeZone: 'UTC' };
+    expect(existingMode({}, draft({ mode: 'alone', agent: 'atlas', goal: 'Later', when: 'tomorrow', schedule: at }), { fresh: true, deskName: '' }))
+      .toEqual({ mode: 'autonomous', agent: 'atlas', checkpoint: 'after', schedule: at, goal: 'Later' });
   });
 });

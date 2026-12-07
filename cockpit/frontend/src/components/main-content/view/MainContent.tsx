@@ -185,7 +185,7 @@ function MainContent({
               paneLabel={paneLabel}
               renameRequest={renameRequest}
               badge={paneView === 'chat' && sessionId ? (
-                // Who works on the task and its mode (with you / works alone), with the one action that switches it.
+                // Who works on the task and its mode (autonomous / with you), with the one action that switches it.
                 <span className="flex items-center gap-1"><ModeChip taskId={selectedSession?.taskId as string | null | undefined} sessionId={sessionId} withAgent /><LimitsBadge sessionId={sessionId} /></span>
               ) : null}
             />

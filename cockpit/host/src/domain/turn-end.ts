@@ -624,7 +624,7 @@ export const COCKPIT_ROUTES = 'Whose move it is you say only when you end a turn
 export const NEW_WORK_AT_STOP = 'Name it when you end the turn, as a question for the user.'
 
 /**
- * The section of the start context for a task handed to an agent: what every
+ * The section of the start context for an autonomous task: what every
  * wake-up does until the goal is reached.
  */
 export function untilDoneRules(checkpoint?: string): string {

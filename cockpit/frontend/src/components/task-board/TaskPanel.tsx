@@ -1,9 +1,9 @@
 // A task opened from the board: the task on the left, its session's chat on the right, two flat columns with a
 // one-row header each (decision 5b787b23): the task's mission (no parent) and its ⋯ menu; the chat's partner, mode,
-// session switcher, Open on desk and ×. The task column (change list 207bf82e): the full title, Owner and Delegate,
+// session switcher, Open on desk and ×. The task column (change list 207bf82e): the full title, Owner · Agent · mode,
 // one activity box (ActivityBox: what is asked with the few buttons the task calls for, panelBar decides; else what
 // happened, now and next), the task tree, and the folds (TaskFolds). The chat's mode is the same ModeChip as on a
-// desk pane. The ⋯ menu has the rest: Hand over…, Close as done, Not needed. Answering, asking for changes and going
+// desk pane. The ⋯ menu has the rest: Autonomous…, Close as done, Not needed. Answering, asking for changes and going
 // on are writing in the chat; without a session the message box starts one. When someone looks again is edited in
 // Details (NextLook), the owner by Take it. A closed task keeps its chat: writing there reopens it or starts a
 // follow-up, and Reopen still reopens without a message. On a phone (mockup v4) the task and its chat are two full
@@ -20,7 +20,7 @@ import { sessionDisplayName } from '@/components/sidebar/utils';
 import { useEngramPanel } from '@/lib/engram-panel';
 import { projectNameOf } from '@/lib/open-task';
 import { useEngram } from '@/lib/queries';
-import { agentName, askKey, ownAgent, type Board, type BoardTask, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, type HandOverMode, hasOpenSteps, type InboxItem, type Telling, repeats, type ScheduleAction, readable, snoozeLabel, snoozeTimes, taskName, useBound, when, parkedUntil } from '@/lib/task-board';
+import { agentName, askKey, ownAgent, type Board, type BoardTask, earlierRunLine, messageHint, ownItem, panelBar, SESSION_ORDER, sessionState, CLOSED_STATUSES, closedAsTask, type ContinueHow, continueMode, type ModeStart, hasOpenSteps, modeWords, type InboxItem, type Telling, repeats, type ScheduleAction, readable, snoozeLabel, snoozeTimes, taskName, useBound, when, parkedUntil } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { commandsNote } from '@/lib/working-now';
 import { answerLine, answerTime } from '@/lib/unread-answers';
@@ -76,7 +76,7 @@ export function showReply(): void {
 }
 
 
-export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, spaces, sessionId, ask: openedAsk, openedAt, acting = false, phone = false, onClose, onOpenTask, onHandOver, onBar, onTell, onTake, onRemoveWait, onPark, onAddStep, desk, onCloseDone, onDrop, onEndSchedule, onSchedule, onReopen, onContinue }: {
+export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, spaces, sessionId, ask: openedAsk, openedAt, acting = false, phone = false, onClose, onOpenTask, onSwitchMode, onBar, onTell, onTake, onRemoveWait, onPark, onAddStep, desk, onCloseDone, onDrop, onEndSchedule, onSchedule, onReopen, onContinue }: {
   task: BoardTask;
   board: Board;
   now: number;
@@ -97,7 +97,8 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   /** Closes the task: the × in the chat's toolbar, as on a desk pane. */
   onClose: () => void;
   onOpenTask: (task: BoardTask) => void;
-  onHandOver: (task: BoardTask, mode: HandOverMode) => void;
+  /** Open the New task window on it to switch its mode: Autonomous… (now or at a time) or with you. */
+  onSwitchMode: (task: BoardTask, mode: ModeStart) => void;
   /** The bar's buttons, on the viewer's own ask (none on a task that asks nothing). */
   onBar: (task: BoardTask, action: BarAction, item: InboxItem | null) => Promise<void>;
   /** Its owner takes a wait on someone outside off the task. */
@@ -217,7 +218,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   // What the host would refuse at the click is not offered to click: open steps, and ending someone else's routine.
   const cannotClose = held || (scheduled && Boolean(task.owner) && task.owner !== board.viewer);
   const menu: MenuItem[] = closed ? [] : [
-    { label: 'Hand over…', onSelect: () => onHandOver(task, 'now') },
+    { label: 'Autonomous…', onSelect: () => onSwitchMode(task, 'autonomous') },
     { label: 'Close as done', disabled: cannotClose || acting, onSelect: () => onCloseDone(task) },
     { label: 'Not needed', disabled: cannotClose || acting, onSelect: () => onDrop(task), destructive: true },
     // Park the whole task, whatever it waits on: its owner's, not while its agent works on it.
@@ -260,7 +261,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
         </form>
       )}
       {!blocked && mine && (
-        <span className="text-caption text-muted-foreground">It comes back as active with its owner{task.delegate ? `, delegate ${agentName(task.delegate)}` : ''}{task.checkpoint ? ` and checkpoint ${task.checkpoint}` : ''}. No agent starts; you can undo for 8 s.</span>
+        <span className="text-caption text-muted-foreground">It comes back as active with its owner{task.agent ? `, agent ${agentName(task.agent)}` : ''}{task.checkpoint ? ` and checkpoint ${task.checkpoint}` : ''}. No agent starts; you can undo for 8 s.</span>
       )}
     </div>
   );
@@ -275,16 +276,16 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   );
 
   // The chat's header: who the viewer talks to, how the task runs, which session is shown.
-  const partner = (current ? runOf(current.id)?.agent : null) ?? task.delegate ?? ownSpaceAgent;
+  const partner = (current ? runOf(current.id)?.agent : null) ?? task.agent ?? ownSpaceAgent;
   // The tile pulses while the shown session's agent works: its live turn, else what the board knows of its run.
   const liveTurn = useTurnStore().turns[current?.id ?? '']?.state;
   const partnerWorks = current ? liveTurn === 'working' || (liveTurn === undefined && stateOf(current.id) === 'working') : false;
-  const sessionLabel = (id: string) => `${agentName(task.runs?.find((r) => r.id === id)?.agent ?? task.delegate)} · ${stateOf(id)}`;
+  const sessionLabel = (id: string) => `${agentName(task.runs?.find((r) => r.id === id)?.agent ?? task.agent)} · ${stateOf(id)}`;
   const earlierShown = current && !own.some((s) => s.id === current.id) ? earlier.find((r) => r.id === current.id) : undefined;
   const sessionItems: MenuItem[] = [
     ...own.map((s) => ({ label: sessionLabel(s.id), icon: s.id === current?.id ? Check : undefined, onSelect: () => setPick(s.id) })),
     // Another member's session: seen here, opened only on that member's cockpit.
-    ...remote.map((r) => ({ label: `${agentName(r.agent ?? task.delegate)} · ${sessionState(task, r.id, false, r)} · ${agentName(r.member)}'s cockpit`, disabled: true, onSelect: () => {} })),
+    ...remote.map((r) => ({ label: `${agentName(r.agent ?? task.agent)} · ${sessionState(task, r.id, false, r)} · ${agentName(r.member)}'s cockpit`, disabled: true, onSelect: () => {} })),
     ...earlier.map((r) => {
       const opens = r.here && sessions.some((s) => s.id === r.id);
       return { label: `${earlierRunLine(r, now)}${r.here ? '' : ` · on ${agentName(r.member)}'s cockpit`}`, icon: current?.id === r.id ? Check : undefined, disabled: !opens,
@@ -310,18 +311,21 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
   const taskBody = (
     <>
       <h2 id={TASK_TITLE_ID} tabIndex={-1} data-autofocus className={cn('m-0 text-title font-semibold tracking-title text-balance break-words', FOCUS)}>{taskName(task)}</h2>
-      <div aria-label="Owner and delegate" className="-mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-ui text-muted-foreground">
+      <div aria-label="Owner, agent and mode" className="-mt-1.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-1 text-ui text-muted-foreground">
         <span className="flex flex-wrap items-baseline gap-x-1.5">
           Owner{' '}
           {task.owner
             ? <b className="font-medium text-foreground">{task.owner === board.viewer ? 'You' : task.owner}</b>
             : <>nobody{!closed && <button type="button" className={LINK} onClick={() => onTake(task)}>Take it</button>}</>}
         </span>
-        <span className="flex flex-wrap items-center gap-x-1.5">
-          {task.delegate ? <>Delegate <b className="font-medium text-foreground">{agentName(task.delegate)}</b></> : 'Not delegated'}
-          {/* Alpha's Delegate row said it; a grey box's now line says it already. */}
-          {task.group === 'mission' && ask && !ask.parked && <span>· until the goal is reached</span>}
+        <span aria-hidden>·</span>
+        <span className="flex flex-wrap items-baseline gap-x-1.5">
+          Agent <b className="font-medium text-foreground">{task.agent ? agentName(task.agent) : '—'}</b>
         </span>
+        <span aria-hidden>·</span>
+        {/* The mode with the one action that switches it (ModeChip); a closed task only says it. */}
+        {closed ? <span>{modeWords(task)}</span> : <ModeChip taskId={task.id} sessionId={current?.id ?? null} bare board={board} task={task} />}
+        {task.group === 'mission' && ask && !ask.parked && <span>· until the goal is reached</span>}
       </div>
       <ActivityBox task={closed ? { ...task, closedAt: task.closedAt ?? closedEntry?.closedAt ?? null, outcome: task.outcome ?? closedEntry?.outcome } : task}
         viewer={board.viewer} now={now} ask={closed ? null : ask} bar={bar} busy={acting} onAct={(action) => onBar(task, action, ask?.item ?? null)}
@@ -340,8 +344,8 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
           journal's: siblings sharing a key make React leave copies of the block behind. */}
       <TaskRelated key={`related-${task.id}`} task={task} board={board} onOpen={(r) => (r.task ? onOpenTask(r.task) : go(r.id))} {...(!closed && onAddStep ? { onAddStep: () => onAddStep(task) } : {})} />
       <TaskFolds key={`folds-${task.id}`} task={task} engram={engram.data} projectName={project?.name} now={now} relationHref={hrefFor} broughtBack={broughtBack || null}
-        nextLook={!closed && onSchedule ? <NextLook key={`look-${task.id}`} mine={!task.owner || task.owner === board.viewer} cannotClose={cannotClose || acting} task={task} viewer={board.viewer} now={now} onAct={(a) => onSchedule(task, a)} onEndSchedule={() => onEndSchedule(task)} canSet={Boolean(task.delegate) || spaceAgents.length > 0} /> : null}
-        schedule={!closed && onSchedule ? <ScheduleSection task={task} now={now} onAct={onSchedule} onAddTime={(t) => onHandOver(t, 'schedule')} /> : null} />
+        nextLook={!closed && onSchedule ? <NextLook key={`look-${task.id}`} mine={!task.owner || task.owner === board.viewer} cannotClose={cannotClose || acting} task={task} viewer={board.viewer} now={now} onAct={(a) => onSchedule(task, a)} onEndSchedule={() => onEndSchedule(task)} canSet={Boolean(task.agent) || spaceAgents.length > 0} /> : null}
+        schedule={!closed && onSchedule ? <ScheduleSection task={task} now={now} onAct={onSchedule} onAddTime={(t) => onSwitchMode(t, 'schedule')} /> : null} />
     </>
   );
   const deskTool = current && <DeskTool onDesk={onDesk} onOpen={() => desk.open(current)} onBack={() => desk.back(current.id)} />;
@@ -351,10 +355,10 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
     <>
     <div aria-label="No session" className="m-4 mb-auto flex flex-col gap-2 rounded-lg bg-(--color-v2-band) p-3 text-ui text-muted-foreground">
       <b className="text-body font-semibold text-foreground">{sessionEnded ? 'This session has ended' : closed ? 'No session on this task.' : remote.length > 0 ? 'Its session runs on another cockpit.' : 'No session on this task.'}</b>
-      {sessionEnded ? `Its question is still open. Answer below: ${agentName(task.delegate ?? ownSpaceAgent)} starts a new session with the task's journal and your answer.`
+      {sessionEnded ? `Its question is still open. Answer below: ${agentName(task.agent ?? ownSpaceAgent)} starts a new session with the task's journal and your answer.`
         : closed ? (goOn?.primary === 'reopen' ? 'Write below to reopen it: a session starts with your message.' : null)
           : remote.length > 0 ? 'Only the member it runs for can write in it.'
-            : `Write below: ${agentName(task.delegate ?? ownSpaceAgent)} starts with your message${ask ? ', what it asks' : ''} and the journal.`}
+            : `Write below: ${agentName(task.agent ?? ownSpaceAgent)} starts with your message${ask ? ', what it asks' : ''} and the journal.`}
     </div>
     {composer}
     {!closed && remote.length === 0 && (sessionsLoaded || task.sessionIds.length === 0) && <MessageBox key={`message-${task.id}`} taskId={task.id} placeholder={hint} onSend={(message, opId) => onTell(task, { how: 'message', message }, opId)} />}
@@ -408,7 +412,7 @@ export function TaskPanel({ task, board, now, sessions, sessionsLoaded = true, s
           <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pl-4 pr-2">
             <AgentTile name={agentName(partner)} working={partnerWorks} />
             <span className="truncate text-body font-semibold">{agentName(partner)}</span>
-            {/* The same mode chip as on a desk pane, with Take over / Delegate (mockup ChatHeaderVariants). */}
+            {/* The same mode chip as on a desk pane, with its one switch (mockup ChatHeaderVariants). */}
             <ModeChip taskId={task.id} sessionId={current?.id ?? null} />
             {switcher && (
               <Menu label="Sessions on it" items={sessionItems} align="start"

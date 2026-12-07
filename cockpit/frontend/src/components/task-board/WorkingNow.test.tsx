@@ -75,14 +75,14 @@ describe('Running', () => {
 const task = (patch: Partial<BoardTask> = {}): BoardTask => ({
   id: 't', spaceId: 'main', spaceName: 'Main', project: 'ops', title: 'mail-ops-start-day', status: 'active', parentId: null, updatedAt: '2026-02-01T08:00:00.000Z',
   turn: 'agent_scheduled', group: 'scheduled', coverage: { ok: true, group: 'scheduled' }, urgency: 0, important: false, sessionIds: [], working: false,
-  nextRunAt: '2026-02-01T13:00:00.000Z', hasSchedule: true, schedule: { crons: ['0 13 * * *'] }, owner: 'dev-user', delegate: 'atlas', ...patch,
+  nextRunAt: '2026-02-01T13:00:00.000Z', hasSchedule: true, schedule: { crons: ['0 13 * * *'] }, owner: 'dev-user', agent: 'atlas', mode: 'autonomous', ...patch,
 } as BoardTask);
 
 describe('runLine', () => {
   it('says when and which agent: the time today, the date and time on another day, only the time without an agent', () => {
     expect(runLine(task(), now)).toBe('13:00 · Atlas');
-    expect(runLine(task({ nextRunAt: '2026-02-02T08:00:00.000Z', delegate: 'otto' }), now)).toBe('2 Feb 08:00 · Otto');
-    expect(runLine(task({ delegate: undefined }), now)).toBe('13:00');
+    expect(runLine(task({ nextRunAt: '2026-02-02T08:00:00.000Z', agent: 'otto', mode: 'autonomous' }), now)).toBe('2 Feb 08:00 · Otto');
+    expect(runLine(task({ agent: undefined, mode: 'with_you' }), now)).toBe('13:00');
   });
 });
 

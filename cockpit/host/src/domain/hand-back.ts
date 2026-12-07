@@ -159,8 +159,8 @@ export interface BatchText {
 
 const GOAL = 'No step of your task is open any more: check its goal now and end your turn with what you found (a review when it is reached).'
 
-/** How far a session goes that the cockpit started on a main task without an agent. */
-const GOAL_ONLY = 'This task has no agent, and you do not become it: never set its delegate. You only check the goal. Reached: ask its owner for the review. Something missing that an agent can do: add one step for it (eml_create_task with parent_id, checkpoint after and delegate), say in your result what it is, and stop. Otherwise ask the owner. Read whatever you need, but change, send, publish and start nothing else.'
+/** How far a session goes that the cockpit started on a main task that works with its owner. */
+const GOAL_ONLY = 'This task works with its owner, and you do not take it over: never set it autonomous. You only check the goal. Reached: ask its owner for the review. Something missing that an agent can do: add one step for it (eml_create_task with parent_id, mode autonomous, a goal and checkpoint after), say in your result what it is, and stop. Otherwise ask the owner. Read whatever you need, but change, send, publish and start nothing else.'
 
 /** The message that starts a turn of its own. */
 export function batchMessage(batch: BatchText): string {

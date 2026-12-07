@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { createTurnWake, NO_TASK, scheduleAfterTurn, TASK_CLOSED, turnWakeNote } from '../src/application/turn-wake.js'
 import type { ScheduledTask } from '../src/application/task-schedule-write.js'
-import type { ScheduleFields } from '../src/domain/delegation.js'
+import type { ScheduleFields } from '../src/domain/task-mode.js'
 import { newRecord } from '../src/domain/job.js'
 import { formatInZone } from '../src/domain/schedule.js'
 import type { ToolProfile } from '../src/domain/tool-profile.js'

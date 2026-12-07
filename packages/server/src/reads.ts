@@ -78,7 +78,7 @@ function list(eml: EML, { q, reviewDue }: { q: Query, reviewDue: boolean | undef
     session_id: q.session_id,
     learning_state: q.state as 'collecting' | 'ripe' | 'unclear' | 'paused' | undefined,
     waiting_on: q.waiting_on,
-    delegate: q.delegate,
+    task_agent: q.agent,
   })
   // with_parent=true: a task names its parent task (parent_id), so a list shows plans without a call per task.
   // with_origin=true: a task names the task it was spun off from (origin_task_id, a derived_from link to a task),

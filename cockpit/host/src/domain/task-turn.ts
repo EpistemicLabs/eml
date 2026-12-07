@@ -3,7 +3,7 @@ import { isParked } from './task-waits.js'
 
 /**
  * Whose turn a task is, derived and never stored (decision whose-turn-derived-in-cockpit-host).
- * The brain holds the inputs (status, owner in assignee_ids, delegate, checkpoint, waiting_on);
+ * The brain holds the inputs (status, owner in assignee_ids, agent, mode, checkpoint, waiting_on);
  * the host knows the rest (a session working on it, a job's next run, the runner). Every view
  * and count reads turnOf, so "Needs you" means the same thing everywhere.
  *
@@ -24,7 +24,7 @@ export const WAIT_KINDS: readonly WaitKind[] = ['question', 'go', 'review', 'sto
  */
 export type TurnGroup = 'asked' | 'failed' | 'own' | 'nobody' | 'steps' | 'depends' | 'mission' | 'routine' | 'at_time' | 'runner' | 'blocked' | 'stale'
 
-export type NobodyReason = 'stopped' | 'idle' | 'no_checkpoint' | 'not_handed_over' | 'no_owner' | 'no_project' | 'step_dropped'
+export type NobodyReason = 'stopped' | 'idle' | 'no_owner' | 'no_project' | 'step_dropped'
 
 export interface WaitingOn {
   who: string
@@ -41,9 +41,12 @@ export interface WaitingOn {
 /** What the brain says about a task, read tolerantly. */
 export interface TaskFacts {
   status: string
-  /** The person who owns it: the first person in assignee_ids. */
+  /** The person who owns it: the first person in assignee_ids, else its author. */
   owner?: string
-  delegate?: string
+  /** Its agent (brain schema 27), in either mode. */
+  agent?: string
+  /** Its agent works on it on its own (mode autonomous). */
+  autonomous?: boolean
   checkpoint?: string
   waitingOn?: WaitingOn
   priority?: string
@@ -55,10 +58,10 @@ export interface TaskFacts {
    * started" (decision runner-starts-steps-regardless-of-parent). Derived, never written to the brain.
    */
   stepStarted?: boolean
-  /** Its delegation has an open request (domain/delegation.ts): the runner is to start it, whatever its status. */
+  /** It is autonomous with an open start request (domain/task-mode.ts): the runner is to start it, whatever its status. */
   requested?: boolean
   /**
-   * For a planned delegated task: why the runner does not start it (domain/runner-gate.ts runnerBlock), null when it
+   * For a planned autonomous task: why the runner does not start it (domain/runner-gate.ts runnerBlock), null when it
    * would. Left out, the task counts as next in line.
    */
   runner?: RunnerBlock | null
@@ -150,33 +153,32 @@ export function turnOf(task: TaskFacts, live: LiveFacts, viewer: string, now: nu
   // check-back is set (its card adds when). Agent scheduled keeps routines, start times someone set, and the runner.
   // Nothing on it waits on the viewer, and every open step is covered: it waits on its steps.
   if (openSteps && task.steps!.covered) return { turn: 'waiting_on_others', group: 'steps' }
-  const routine = Boolean(task.delegate && live.nextRunAt && isRoutine(live))
+  const routine = Boolean(task.autonomous && live.nextRunAt && isRoutine(live))
   // Someone outside has the next move, whether or not someone checks back on it.
   if (kind === 'outside') {
     if (routine) return { turn: 'agent_scheduled', group: 'routine' }
-    // Handed over to start (an open request, no check-back): an outside wait does not hold the runner back
+    // Autonomous, to start (an open request, no check-back): an outside wait does not hold the runner back
     // (domain/runner-gate.ts), so the runner starts the agent to work on it.
-    if (task.delegate && !live.nextRunAt && task.checkpoint && task.requested) return runnerTurn(task.runner ?? null)
+    if (task.autonomous && !live.nextRunAt && task.requested) return runnerTurn(task.runner ?? null)
     return { turn: 'waiting_on_others' }
   }
   if (wait && wait.who) return { turn: 'waiting_on_others' }
   if (routine) return { turn: 'agent_scheduled', group: 'routine' }
   // A session set a check-back on it and nothing else waits: it waits for what that session checks then. A task of the
   // viewer's own that nobody is on is theirs to move otherwise; no owner comes first.
-  if (checksBack(live) && (task.delegate || task.owner === viewer)) return { turn: 'waiting_on_others', group: 'mission' }
-  if (task.delegate) {
+  if (checksBack(live) && (task.autonomous || task.owner === viewer)) return { turn: 'waiting_on_others', group: 'mission' }
+  if (task.autonomous) {
     if (live.nextRunAt) return { turn: 'agent_scheduled', group: 'at_time' }
-    if (!task.checkpoint) return { turn: 'needs_you', group: 'nobody', reason: 'no_checkpoint' }
-    // The runner starts planned tasks only. One in progress that no session works on is the owner's to move on:
+    // The runner starts a task once per request. One in progress that no session works on is the owner's to move on:
     // its session is open but idle (between its turns, nothing asked, nothing scheduled), or it is gone. Only a
     // working session makes it Agent working (above). Sessions are only known on this machine: in a shared space
-    // the delegate may work on the owner's machine, so for anyone else it is the owner's.
+    // the agent may work on the owner's machine, so for anyone else it is the owner's.
     if (task.status === 'active' && !task.requested) {
       if (task.owner && task.owner !== viewer) return { turn: 'waiting_on_others' }
       return { turn: 'needs_you', group: 'nobody', reason: live.sessions > 0 ? 'idle' : 'stopped' }
     }
-    // v0.23: delegated but never handed over (no request, no schedule): nothing starts it until the owner does.
-    if (!task.requested) return { turn: 'needs_you', group: 'nobody', reason: 'not_handed_over' }
+    // Autonomous without a request or a time (one that never ran, or its schedule ended): the owner's to start again.
+    if (!task.requested) return task.owner && task.owner !== viewer ? { turn: 'waiting_on_others' } : { turn: 'needs_you', group: 'own' }
     return runnerTurn(task.runner ?? null)
   }
   if (!task.owner) return { turn: 'needs_you', group: 'nobody', reason: 'no_owner' }
@@ -198,7 +200,7 @@ export function placeOf(task: Pick<TaskFacts, 'status' | 'stepStarted'>, turn: T
   return task.status === 'planned' && !task.stepStarted ? 'not_started' : 'nobody'
 }
 
-/** A planned delegated task's turn from the runner's reason not to start it (or none). */
+/** A planned autonomous task's turn from the runner's reason not to start it (or none). */
 function runnerTurn(block: RunnerBlock | null): TurnResult {
   if (!block || block.kind === 'other_member') return { turn: 'agent_scheduled', group: 'runner' }
   if (block.kind === 'no_project') return { turn: 'needs_you', group: 'nobody', reason: 'no_project' }
@@ -239,13 +241,14 @@ export function coverageOf(task: TaskFacts, live: LiveFacts, viewer: string, now
   if (t?.turn === 'review') return { ok: false, group: 'review' }
   if (t?.reason === 'stopped' || t?.reason === 'idle') return { ok: false, group: 'stopped', reason: t.reason }
   const othersMove = Boolean(task.waitingOn?.who) && !isViewersMove(task.waitingOn, viewer)
-  // Waits on someone outside but its delegate is next in line to start: the runner moves it.
-  if (!live.nextRunAt && othersMove && task.delegate && task.requested && t?.turn === 'agent_scheduled') return { ok: true, how: 'runner' }
+  // Waits on someone outside but its agent is next in line to start: the runner moves it.
+  if (!live.nextRunAt && othersMove && task.autonomous && task.requested && t?.turn === 'agent_scheduled') return { ok: true, how: 'runner' }
   // A wait with a check-back checks back; a time without a wait starts it, unless a session set it to check back.
   if (live.nextRunAt) return othersMove || t?.group === 'mission' ? { ok: true, how: 'checks_back', at: live.nextRunAt } : { ok: true, how: 'at_time', at: live.nextRunAt }
   if (othersMove) return { ok: false, group: 'nofollow' }
-  if (task.delegate) {
+  if (task.autonomous) {
     if (t?.group === 'nobody') return { ok: false, group: 'idle', reason: t.reason }
+    if (t?.group === 'own') return { ok: false, group: 'mine' }
     return { ok: true, how: 'runner' }
   }
   if (!task.owner) return { ok: false, group: 'owner', reason: 'no_owner' }

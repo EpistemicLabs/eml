@@ -12,7 +12,7 @@ const mission = (id: string, o: Partial<Mission> = {}): Mission => ({
 const task = (id: string, project: string, o: Partial<BoardTask> = {}): BoardTask => ({
   id, spaceId: 's1', spaceName: 'EML', project, title: id, status: 'active', parentId: null, updatedAt: new Date().toISOString(),
   turn: 'agent_working', coverage: {} as BoardTask['coverage'], urgency: 0, important: false, sessionIds: [], working: true,
-  nextRunAt: null, hasSchedule: false, delegate: 'atlas', owner: 'dominik', ...o,
+  nextRunAt: null, hasSchedule: false, agent: 'atlas', mode: 'autonomous', owner: 'dominik', ...o,
 });
 
 const board: Board = {

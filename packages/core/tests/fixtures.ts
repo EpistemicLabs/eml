@@ -188,7 +188,7 @@ export function writeEverything(eml: EML): void {
 
   const scope = 'project.p'
   const parent = writes(eml).store(validTask({ scope, title: 'parent', status: 'active' }), juno)
-  const child = writes(eml).store(validTask({ scope, title: 'child', parent_id: parent.id, properties: { display_title: 'Build the child step of the parent', goal: 'the child step is built', delegate: 'assistant', checkpoint: 'after', depends_on: [parent.id] } }), juno)
+  const child = writes(eml).store(validTask({ scope, title: 'child', parent_id: parent.id, properties: { display_title: 'Build the child step of the parent', goal: 'the child step is built', agent: 'assistant', mode: 'autonomous', checkpoint: 'after', depends_on: [parent.id] } }), juno)
   const bound = writes(eml).store(validDecision({ scope, title: 'bound', task_id: parent.id, properties: { binding: 'task' } }), juno)
   const kept = writes(eml).store(validNote({ scope, title: 'kept', task_id: parent.id, properties: { binding: 'task' } }), juno)
   const note = writes(eml).store(validNote({ scope, title: 'note', content: 'see [[bound]] and [[nowhere]]', tags: ['ops'], subjects: ['launch'] }), ada)
@@ -208,9 +208,10 @@ export function writeEverything(eml: EML): void {
   const successor = writes(eml).store(validTask({ scope, title: 'successor', supersedes: [parent.id] }), juno)
   writes(eml).trackTask(successor.id, { subjects: ['launch'], priority: 'high' }, juno)
   writes(eml).trackTask(successor.id, { display_title: 'Launch the successor', text: 'named for the list' }, juno)
-  // v0.23: the hand-over as one value and the flat fields that mirror it, the waits and waiting_on, a run on the task
-  writes(eml).trackTask(successor.id, { delegation: { agent: 'juno', checkpoint: 'after', requested_at: '2026-11-19T09:00:00Z' }, text: 'handed over' }, ada)
+  // v0.27: the agent and the mode; autonomous brings its checkpoint and start request; the waits and waiting_on, a run on the task
+  writes(eml).trackTask(successor.id, { agent: 'juno', mode: 'autonomous', goal: 'the successor is launched', requested_at: '2026-11-19T09:00:00Z', text: 'autonomous' }, ada)
   writes(eml).trackTask(successor.id, { checkpoint: 'before' }, ada)
+  writes(eml).trackTask(successor.id, { start: true, text: 'start it again' }, ada)
   // v0.24: the schedule holds the repeating times and the one wake-up; why and by_session go with the wake-up
   // v0.25: the schedule is the task's own field, and the wake-up names who it is for (by)
   writes(eml).trackTask(successor.id, { schedule: { crons: ['0 8 * * 1-5', ' 0 18,22 * * 1-5 '], time_zone: 'Europe/Berlin' } }, ada)
@@ -228,13 +229,13 @@ export function writeEverything(eml: EML): void {
   ] }, juno)
   writes(eml).trackTask(successor.id, { waiting_on: { who: 'ada', kind: 'go', why: 'go ahead?', since: '2026-11-19T09:07:00.000Z', session_id: 's3' } }, juno)
   writes(eml).trackTask(successor.id, { waits: [] }, juno)
-  writes(eml).trackTask(successor.id, { delegate: 'assistant' }, ada)
-  writes(eml).trackTask(successor.id, { delegation: null, text: 'taken back; the schedule stays' }, ada)
-  // v0.26: the agent CLI the task's runs use; a hand-over leaves it, null clears it
+  writes(eml).trackTask(successor.id, { agent: 'assistant' }, ada)
+  writes(eml).trackTask(successor.id, { mode: 'with_you', text: 'with its owner; the schedule and the agent stay' }, ada)
+  // v0.26: the agent CLI the task's runs use; a change of mode leaves it, null clears it
   writes(eml).trackTask(successor.id, { provider: 'codex', text: 'runs on Codex' }, ada)
   writes(eml).trackTask(child.id, { provider: 'qwen' }, juno)
   writes(eml).trackTask(child.id, { provider: null }, juno)
-  writes(eml).trackTask(child.id, { delegation: null, text: 'taken back' }, ada)
+  writes(eml).trackTask(child.id, { mode: 'with_you', text: 'with its owner' }, ada)
   createObject(eml, 'run', { id: 'session-1', task_id: successor.id, member: 'juno', agent: 'juno', origin: 'runner', driver: 'agent' }, juno)
   updateObject(eml, 'run', 'session-1', { state: 'idle', result: 'Draft ready for review.' }, juno)
   updateObject(eml, 'run', 'session-1', { state: 'ended', end_reason: 'finished' }, juno)
@@ -350,4 +351,17 @@ export function createV20Brain(file: string): void {
   db.prepare(`INSERT INTO engram_subjects (engram_id, subject_id, created_at) VALUES ('t-1', 'launch', ?)`).run(at)
   db.prepare(`INSERT INTO entries (id, engram_id, kind, at, text) VALUES ('e-1', 't-1', 'change', ?, 'created (planned)')`).run(at)
   db.close()
+}
+
+/**
+ * A state dump as it was before schema 27, for a brain whose tasks had no delegate: schema 27 gives every task its
+ * mode (with_you), appended to its properties. Older migration tests compare checkpoints from before 27 with it.
+ */
+export function before27<T extends Record<string, Array<Record<string, unknown>>>>(dump: T): T {
+  const engrams = (dump.engrams ?? []).map(row => {
+    if (row.type !== 'task' || typeof row.properties !== 'string') return row
+    const { mode: _mode, ...rest } = JSON.parse(row.properties) as Record<string, unknown>
+    return { ...row, properties: JSON.stringify(rest) }
+  })
+  return { ...dump, engrams }
 }

@@ -241,26 +241,29 @@ describe('eml-mcp-server E2E (built server + MCP client via stdio)', () => {
       expect(jsonOf(second).superseded).toHaveLength(1)
     })
 
-    it('task system: eml_track_task hands a task to an agent and eml_list finds it by delegate', async () => {
+    it('task system: a task gets its agent; mode autonomous starts it, with_you takes it back; eml_list finds it by agent', async () => {
       const t = jsonOf(await call('eml_create_task', validTaskArgs({ scope: 'project.eml', title: 'hand-me-over' })))
-      const handed = await call('eml_track_task', { task_id: t.id, delegate: 'mcp', checkpoint: 'after', text: 'handed to the agent' })
-      expect(handed.isError).toBeFalsy()
-      expect(jsonOf(handed).properties.delegate).toBe('mcp')
-      // v0.23: completing delegate + checkpoint hands the task over: the delegation carries the request
-      expect(jsonOf(handed).properties.delegation).toMatchObject({ agent: 'mcp', checkpoint: 'after' })
-      expect(jsonOf(handed).properties.delegation.requested_at).toMatch(/^\d{4}-\d{2}-\d{2}T/)
-      const requested = jsonOf(handed).properties.delegation.requested_at
-      // changing only the checkpoint of a handed-over task keeps the request as it was
-      const tightened = await call('eml_track_task', { task_id: t.id, checkpoint: 'before' })
-      expect(jsonOf(tightened).properties.delegation).toEqual({ agent: 'mcp', checkpoint: 'before', requested_at: requested })
-      // a delegate without a checkpoint is no hand-over
-      const half = jsonOf(await call('eml_create_task', validTaskArgs({ scope: 'project.eml', title: 'half-handed' })))
-      expect(jsonOf(await call('eml_track_task', { task_id: half.id, delegate: 'mcp' })).properties.delegation).toEqual({ agent: 'mcp' })
-      const other = jsonOf(await call('eml_create_task', validTaskArgs({ scope: 'project.eml', title: 'not-handed-over' })))
-      const listed = textOf(await call('eml_list', { type: 'task', delegate: 'mcp' }))
-      expect(listed).toContain(t.id)
-      expect(listed).not.toContain(other.id)
-      const unknown = await call('eml_track_task', { task_id: t.id, delegate: 'nobody', text: 'typo' })
+      // the writer's own agent is filled in; a new task works with its owner
+      expect(t.properties).toMatchObject({ agent: 'mcp', mode: 'with_you' })
+      const noGoal = await call('eml_track_task', { task_id: t.id, mode: 'autonomous' })
+      expect(noGoal.isError).toBe(true)
+      expect(textOf(noGoal)).toContain('mode autonomous needs a goal')
+      const handed = jsonOf(await call('eml_track_task', { task_id: t.id, mode: 'autonomous', goal: 'it is done', text: 'the agent works on it on its own' }))
+      expect(handed.properties).toMatchObject({ agent: 'mcp', mode: 'autonomous', checkpoint: 'after' })
+      const requested = handed.properties.requested_at
+      expect(requested).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+      // changing only the checkpoint keeps the request as it was; start=true is a new one
+      expect(jsonOf(await call('eml_track_task', { task_id: t.id, checkpoint: 'before' })).properties.requested_at).toBe(requested)
+      const again = jsonOf(await call('eml_track_task', { task_id: t.id, start: true, text: 'one more round' }))
+      expect(again.properties.requested_at >= requested).toBe(true)
+      const back = jsonOf(await call('eml_track_task', { task_id: t.id, mode: 'with_you', text: 'with its owner' }))
+      expect(back.properties).toMatchObject({ agent: 'mcp', mode: 'with_you', checkpoint: 'before' })
+      expect(back.properties.requested_at).toBeUndefined()
+      const notAutonomous = await call('eml_track_task', { task_id: t.id, start: true })
+      expect(textOf(notAutonomous)).toContain('set mode autonomous')
+      expect(textOf(await call('eml_list', { type: 'task', agent: 'mcp' }))).toContain(t.id)
+      expect(textOf(await call('eml_list', { type: 'task', agent: 'nobody' }))).not.toContain(t.id)
+      const unknown = await call('eml_track_task', { task_id: t.id, agent: 'nobody', text: 'typo' })
       expect(unknown.isError).toBe(true)
       expect(textOf(unknown)).toContain('is not an agent of this brain')
     })

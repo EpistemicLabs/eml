@@ -15,7 +15,7 @@ export type Turn = 'needs_you' | 'review' | 'agent_working' | 'agent_scheduled' 
 export type TurnGroup = 'asked' | 'failed' | 'own' | 'nobody' | 'steps' | 'depends' | 'mission' | 'routine' | 'at_time' | 'runner' | 'blocked' | 'stale';
 /** A task in Needs you that asks nothing: nobody started it, or nobody is on it any more. */
 export type Place = 'not_started' | 'nobody';
-export type NobodyReason = 'stopped' | 'idle' | 'no_checkpoint' | 'not_handed_over' | 'no_owner' | 'no_project' | 'step_dropped';
+export type NobodyReason = 'stopped' | 'idle' | 'no_owner' | 'no_project' | 'step_dropped';
 export type CoverageGroup = 'ask' | 'review' | 'due' | 'high' | 'idle' | 'nofollow' | 'stopped' | 'owner' | 'mine';
 export type Coverage =
   | { ok: true; how: 'working' | 'at_time' | 'checks_back' | 'runner' | 'parked' | 'steps'; at?: string }
@@ -61,9 +61,9 @@ export interface StepCover {
 }
 
 /** Where a step another task waits for stands (host StepState). */
-export interface StepState { turn: Turn | null; group?: TurnGroup; reason?: NobodyReason; owner?: string; delegate?: string; waitingOn?: WaitingOn }
+export interface StepState { turn: Turn | null; group?: TurnGroup; reason?: NobodyReason; owner?: string; agent?: string; mode?: TaskMode; waitingOn?: WaitingOn }
 
-/** Why the runner does not start a planned delegated task: the runner's own check (host domain/runner-gate.ts). */
+/** Why the runner does not start a planned autonomous task: the runner's own check (host domain/runner-gate.ts). */
 export type RunnerBlock =
   | { kind: 'waiting'; who: string }
   | { kind: 'scheduled' }
@@ -89,8 +89,13 @@ export interface BoardTask {
   /** How many steps below it its agent reads with its next message; missing for none. */
   reads?: number;
   status: string;
+  /** Its owner, a person: always set by the host. */
   owner?: string;
-  delegate?: string;
+  /** The agent that works on it, one of its owner's agents; missing when none is known yet. */
+  agent?: string;
+  /** autonomous: its agent works on it on its own (the runner starts it, it stops at the checkpoint); with_you: with its owner. */
+  mode?: TaskMode;
+  /** Where an autonomous agent stops for its owner: before · after · none. */
   checkpoint?: string;
   /** The agent CLI the task's runs use (claude · codex · qwen); missing: the cockpit's default. */
   provider?: string;
@@ -112,7 +117,7 @@ export interface BoardTask {
   stepStarted?: true;
   group?: TurnGroup;
   reason?: NobodyReason;
-  /** A planned delegated task the runner does not start: why. Missing when it is next in line, or from an older host. */
+  /** A planned autonomous task the runner does not start: why. Missing when it is next in line, or from an older host. */
   runner?: RunnerBlock;
   coverage: Coverage;
   urgency: number;
@@ -130,10 +135,8 @@ export interface BoardTask {
   hasSchedule: boolean;
   /** New channel addresses of the task wait for the user's OK on this cockpit; given in the panel's Schedule section. */
   needsOk?: boolean;
-  /** Work on it now ended and released this agent: offer "Hand to <agent>". */
-  handTo?: string;
   /**
-   * The task's own open session (host domain/own-session.ts): Take over opens it, and Delegate continues it when
+   * The task's own open session (host domain/own-session.ts): Switch to with you opens it, and Switch to autonomous continues it when
    * `continues` (else, or with Start fresh, a new session starts). Missing when it has none, or from an older host.
    */
   ownSession?: { sessionId: string; continues: boolean; why?: 'terminal' | 'long_context' };
@@ -181,7 +184,8 @@ export interface ClosedTask {
   closedAt: string | null;
   outcome?: string;
   owner?: string;
-  delegate?: string;
+  agent?: string;
+  mode?: TaskMode;
   checkpoint?: string;
   stage?: string;
   parentId: string | null;
@@ -420,7 +424,7 @@ export function useClosedTasks(projects: Array<{ spaceId: string; project: strin
 }
 
 export type CommandAnswer =
-  /** sessionId: the task's own session a Take over opens. */
+  /** sessionId: the task's own session a Switch to with you opens. */
   | { ok: true; opId: string; state: string; undoUntil: string; carriedQuestion?: string; brief?: string; sessionId?: string; taskId?: string }
   | { ok: false; code: string; message: string; retry: boolean };
 
@@ -438,7 +442,6 @@ async function post(path: string, body: unknown): Promise<CommandAnswer> {
   }
 }
 
-export type HandOverMode = 'now' | 'schedule' | 'together';
 /**
  * A task's schedule (the host's task schedule field): repeating times (crons, read in time_zone) and at
  * most one wake-up (at) with its reason (why) and the session that set it (by_session). paused holds for the whole
@@ -488,41 +491,52 @@ export function earlierRunLine(run: EarlierRun, now: number): string {
   return [agentName(run.agent ?? undefined), when(run.startedAt, now), ENDED_HOW[run.endReason ?? ''] ?? 'ended', run.result].filter(Boolean).join(' · ');
 }
 
-export interface HandOverInput {
-  mode: HandOverMode;
-  delegate: string;
-  checkpoint: 'before' | 'after' | 'none';
+/**
+ * A switch of the task's mode (POST /api/v1/tasks/<id>/mode, decision task-agent-and-mode-fields). autonomous without a
+ * schedule: the runner starts the agent now (in the task's own session when it can, a new one with fresh); with a
+ * schedule: at that time or on that rhythm. with_you: the agent works with its owner; the task's own session becomes
+ * theirs after the turn it is in (the answer names it), else with a desk a session starts there.
+ */
+export interface ModeInput {
+  mode: TaskMode;
+  /** The agent, one of the owner's agents; missing keeps the task's (the host fills in the space's when it has none). */
+  agent?: string;
+  checkpoint?: 'before' | 'after' | 'none';
   /** at: the task's wake-up (it replaces the one it has); cron: one more repeating time. */
   schedule?: { at?: string; cron?: string; timeZone: string };
   desk?: string;
-  /** Delegate now: start a new session even when the task has its own session to continue (Start fresh). */
+  /** autonomous now: start a new session even when the task has its own session to continue (Start fresh). */
   fresh?: boolean;
-  /** Set with the hand-over on a task that has none: an agent alone needs to know what done means. */
+  /** Set with the switch on a task that has none: an agent on its own needs to know what done means. */
   goal?: string;
   name?: string;
   /** The agent CLI the task's runs use; null: the cockpit's default. Sent only when it changes. */
   provider?: string | null;
 }
 
-/** The agent CLIs a task can name for its runs (brain schema 26), as the hand-over offers them. */
+/** The agent CLIs a task can name for its runs (brain schema 26), as the Autonomous dialog offers them. */
 export const TASK_PROVIDERS: ReadonlyArray<[string, string]> = [['claude', 'Claude Code'], ['codex', 'Codex'], ['qwen', 'Qwen Code']];
 
-export const handOver = (task: Pick<BoardTask, 'id' | 'spaceId'>, input: HandOverInput, opId = newOpId()) =>
-  post(`/api/v1/tasks/${encodeURIComponent(task.id)}/hand-over`, { opId, spaceId: task.spaceId, ...input });
+/** How the board opens the New task window on a task: Switch to autonomous… now, autonomous at a time, or with you. */
+export type ModeStart = 'autonomous' | 'schedule' | 'with_you';
+export const setMode = (task: Pick<BoardTask, 'id' | 'spaceId'>, input: ModeInput, opId = newOpId()) =>
+  post(`/api/v1/tasks/${encodeURIComponent(task.id)}/mode`, { opId, spaceId: task.spaceId, ...input });
 /**
- * Make a task in the New task window (POST /api/v1/tasks, host tasks-api.ts readCreate): only, alone or with_me.
+ * Make a task in the New task window (POST /api/v1/tasks, host tasks-api.ts readCreate): only, alone (autonomous) or with_me (with you).
  * Answers with the new task's id, and for with_me the session the host started (it opens in the desk named).
  * The same opId again resumes a create that failed part-way.
  */
 export const createTask = (body: Record<string, unknown>) => post('/api/v1/tasks', body);
 /**
- * Take over a task the agent works on alone: its delegation goes and its own session is the owner's from the end of
- * the turn it is in. It opens where it is shown (the panel's chat, its pane), so no desk is named.
+ * Switch to with you: the agent works on it with its owner, and its own session is the owner's from the end of the turn
+ * it is in. It opens where it is shown (the panel's chat, its pane), so no desk is named.
  */
-/** What the page says once a Take over went through. */
-export const takeOverDone = (agent: string | undefined): string => `Taken over: ${agentName(agent)} finishes the turn it is in, then the session is yours.`;
-export const takeOver = (task: Pick<BoardTask, 'id' | 'spaceId' | 'delegate' | 'checkpoint'>, opId = newOpId()) =>
-  handOver(task, { mode: 'together', delegate: task.delegate ?? '', checkpoint: (task.checkpoint as HandOverInput['checkpoint'] | undefined) ?? 'after' }, opId);
+export const withYou = (task: Pick<BoardTask, 'id' | 'spaceId'>, opId = newOpId()) => setMode(task, { mode: 'with_you' }, opId);
+/** What the page says once a switch went through. */
+export const withYouDone = (agent: string | undefined): string => `With you: ${agentName(agent)} finishes the turn it is in, then the session is yours.`;
+export const autonomousDone = (agent: string | undefined, checkpoint: string): string =>
+  `Autonomous: ${agentName(agent)} works on it on its own (checkpoint ${checkpoint}). You stay the owner.`;
+export const autonomousLaterDone = (agent: string | undefined, at: string): string => `Autonomous from ${at}: ${agentName(agent)} starts then.`;
 /** Close as done (the ⋯ menu): closes the task as done, after the undo window. On a scheduled task it approves that run only and the task stays open. */
 export const reviewDone = (task: Pick<BoardTask, 'id' | 'spaceId'>, keep?: Keep, opId = newOpId()) =>
   post(`/api/v1/tasks/${encodeURIComponent(task.id)}/review`, { opId, spaceId: task.spaceId, ...keep });
@@ -546,7 +560,7 @@ export const addStep = (task: Pick<BoardTask, 'id' | 'spaceId'>, title: string, 
   post(`/api/v1/tasks/${encodeURIComponent(task.id)}/add-step`, { opId, spaceId: task.spaceId, title });
 /** The longest name a person gives a task here (host task-commands.ts TASK_NAME_MAX). */
 export const TASK_NAME_MAX = 80;
-/** The longest goal a hand-over sets (host task-commands.ts TASK_GOAL_MAX). */
+/** The longest goal a mode switch sets (host task-commands.ts TASK_GOAL_MAX). */
 export const TASK_GOAL_MAX = 500;
 
 /** The decisions and notes bound to a task: they close with it, except those the owner keeps. */
@@ -808,7 +822,7 @@ export const TURN_META: Record<Turn, { name: string; rule: string; hue: Hue }> =
   needs_you: { name: 'Needs you', rule: 'You have the next move: answer an agent, do your own task, or decide what happens.', hue: 'you' },
   review: { name: 'Review', rule: 'An agent finished. Stays until you looked at it.', hue: 'review' },
   agent_working: { name: 'Agent working', rule: 'An agent session works on it right now.', hue: 'agent' },
-  agent_scheduled: { name: 'Agent scheduled', rule: 'Delegated and waiting on nothing: an agent picks it up at a set time or when the runner has a free slot.', hue: 'scheduled' },
+  agent_scheduled: { name: 'Agent scheduled', rule: 'Autonomous and waiting on nothing: its agent picks it up at a set time or when the runner has a free slot.', hue: 'scheduled' },
   waiting_on_others: { name: 'Waiting', rule: 'Someone or something else has the next move: a person, its own steps, a step it depends on, or what an agent checks back on. It says on what, and when an agent checks back.', hue: 'waiting' },
   parked: { name: 'Parked', rule: 'Its wait is snoozed: it comes back by itself at the date, on every device. Nothing runs meanwhile.', hue: 'waiting' },
   done: { name: 'Done · 24 h', rule: 'Reviewed by you, or closed in the last 24 hours.', hue: 'done' },
@@ -906,7 +920,7 @@ export const dayTime = (iso: string, zone: string = userTimeZone(), now: number 
 };
 
 /**
- * A snooze choice in a menu (Later, Next look, Hand over): the day word, then the date and time, "Tomorrow · 6 Dec 09:00",
+ * A snooze choice in a menu (Later, Next look, Autonomous): the day word, then the date and time, "Tomorrow · 6 Dec 09:00",
  * "Monday · 8 Dec 09:00" (Lasse 2026-12-05, refining decision ui-time-formats rule 5). Only these menu choices carry a word.
  */
 export const snoozeLabel = (which: 'tomorrow' | 'monday', iso: string, zone: string = userTimeZone(), now: number = Date.now()): string =>
@@ -965,10 +979,8 @@ export function nextRunText(iso: string | null | undefined, now: number, word = 
 const NOBODY: Record<NobodyReason, string> = {
   stopped: 'Agent stopped without a next step: continue or close.',
   idle: 'Its session is open but idle: nothing asked, nothing scheduled. Write to it or close the task.',
-  no_checkpoint: 'Delegated without a checkpoint, so nothing will start it.',
-  not_handed_over: 'Delegated but not handed over yet, so nothing starts it: hand it over to let the agent start.',
   no_owner: 'Nobody owns it: claim it or drop it.',
-  no_project: 'Delegated outside a project, so the runner has nowhere to start it: move it into a project.',
+  no_project: 'Autonomous outside a project, so the runner has nowhere to start it: move it into a project.',
   step_dropped: 'Waits for a step that will never finish: change the plan.',
 };
 
@@ -989,13 +1001,13 @@ function stepLine(block: Extract<RunnerBlock, { kind: 'depends' }>): string {
   if (step.group === 'asked') return `your ${step.waitingOn?.kind === 'go' ? 'go' : step.waitingOn?.kind === 'do' ? 'move' : 'answer'} on ${name}`;
   if (step.group === 'own') return `your task ${name}`;
   if (step.group === 'nobody') return `${name}, which nobody is on`;
-  if (step.turn === 'agent_working') return `${name}, which ${agentName(step.delegate)} is working on`;
+  if (step.turn === 'agent_working') return `${name}, which ${agentName(step.agent)} is working on`;
   if (step.group === 'at_time') return `${name}, which starts at a set time`;
   if (step.group === 'runner') return `${name}, next in line for the runner`;
   if (step.group === 'blocked') return `${name}, which waits itself`;
   if (step.group === 'depends') return `${name}, which waits for another step`;
   if (step.group === 'steps') return `${name}, which waits on its own steps`;
-  if (step.group === 'mission') return `${name}, which ${agentName(step.delegate)} checks back on`;
+  if (step.group === 'mission') return `${name}, which ${agentName(step.agent)} checks back on`;
   if (step.turn === 'waiting_on_others') return keptOutside(step.waitingOn, [step.owner]) && step.waitingOn?.why
     ? `${name}, which waits: ${step.waitingOn.why.replace(/\.$/, '')}`
     : `${name}, which waits on ${keptOutside(step.waitingOn, [step.owner]) ? 'someone outside' : step.waitingOn?.who ?? step.owner ?? 'someone'}`;
@@ -1003,14 +1015,14 @@ function stepLine(block: Extract<RunnerBlock, { kind: 'depends' }>): string {
 }
 
 /** Why the runner does not start the task, in words; null when nothing holds it. */
-export function runnerLine(task: Pick<BoardTask, 'runner' | 'delegate'>): string | null {
+export function runnerLine(task: Pick<BoardTask, 'runner' | 'agent'>): string | null {
   const b = task.runner;
-  const agent = agentName(task.delegate);
+  const agent = agentName(task.agent);
   if (!b) return null;
   if (b.kind === 'depends') return `Waits for ${stepLine(b)}${b.more > 0 ? ` (and ${b.more} more step${b.more === 1 ? '' : 's'})` : ''}.`;
-  if (b.kind === 'cap') return `Waits for a free slot: ${b.running} of ${b.max} ${b.standalone ? 'delegated tasks' : 'steps of its parent'} run.`;
+  if (b.kind === 'cap') return `Waits for a free slot: ${b.running} of ${b.max} ${b.standalone ? 'autonomous tasks' : 'steps of its parent'} run.`;
   if (b.kind === 'busy') return 'A session is open on it, so the runner leaves it to that session.';
-  if (b.kind === 'held') return `Just handed over, or you work on it with ${agent}: the runner leaves it alone for now.`;
+  if (b.kind === 'held') return `Just switched to autonomous, or you work on it with ${agent}: the runner leaves it for now.`;
   if (b.kind === 'no_project') return NOBODY.no_project;
   if (b.kind === 'other_member') return `${agent} is next in line on ${b.owner ? `${agentName(b.owner)}'s` : 'its owner\'s'} cockpit.`;
   if (b.kind === 'waiting') return `Waiting on ${b.who}.`;
@@ -1083,10 +1095,10 @@ export function checkWhy(schedule: Pick<TaskSchedule, 'at' | 'why'> | undefined)
 }
 
 function cardText(task: BoardTask, now: number): string {
-  const agent = agentName(task.delegate);
+  const agent = agentName(task.agent);
   // A run whose time has come is due, not a time in the past the agent "starts" at.
   const runs = (verb: string) => (isDue(task.nextRunAt, now) ? `${agent}'s run is due since ${when(task.nextRunAt, now)}` : `${agent} ${verb} ${when(task.nextRunAt, now)}`);
-  if (task.pending?.kind === 'hand_over') return `Handed to ${agent}. You can undo this for a few seconds.`;
+  if (task.pending?.kind === 'mode') return `${task.mode === 'autonomous' ? `Autonomous: ${agent} works on it on its own` : `With you: ${agent} works on it with you`}. You can undo this for a few seconds.`;
   // A review of a task whose schedule is on closes nothing: the host shows the task as still open.
   if (task.pending?.kind === 'review') return `${CLOSED_STATUSES.has(task.status) ? 'Closing as reviewed.' : 'Run approved.'} You can undo this for a few seconds.`;
   if (task.pending?.kind === 'end_schedule') return 'Ending its schedule and closing. You can undo this for a few seconds.';
@@ -1103,7 +1115,7 @@ function cardText(task: BoardTask, now: number): string {
   if (task.group === 'steps') return `${stepsLine(task, now)}${checks}`;
   if (task.group === 'mission') {
     const why = checkWhy(task.schedule);
-    const by = agentName(task.schedule?.by ?? task.delegate);
+    const by = agentName(task.schedule?.by ?? task.agent);
     const at = isDue(task.nextRunAt, now) ? `${by}'s check is due since ${when(task.nextRunAt, now)}` : `${by} checks back ${when(task.nextRunAt, now)}`;
     return why ? `${at}: ${why.replace(/\.$/, '')}.` : `${at}.`;
   }
@@ -1117,7 +1129,6 @@ function cardText(task: BoardTask, now: number): string {
   if (task.group === 'at_time') return `${sentence(runs('starts'))}.`;
   if (task.group === 'runner') return runnerLine(task) ?? `${agent} is next in line for the runner.`;
   if (task.turn === 'done') return 'Closed.';
-  if (task.handTo) return `You worked on it with ${agentName(task.handTo)}. Hand it to ${agentName(task.handTo)} to let it go on alone.`;
   return task.status === 'active' ? 'Your task, in progress.' : 'Your task.';
 }
 
@@ -1146,13 +1157,13 @@ export function blockingTask(why: string | undefined, self: Pick<BoardTask, 'id'
 export function nowLine(task: BoardTask, viewer: string, now: number, parkedAt: string | null = null, tasks: readonly BoardTask[] = []): NowLine {
   const ended = ENDED[task.status];
   if (ended) return { text: ended, time: task.closedAt ? when(task.closedAt, now) : null };
-  const agent = agentName(task.delegate);
+  const agent = agentName(task.agent);
   // A wake-up said beside the state; the sentences of some groups already say their next run.
   const wake = task.schedule?.at ? checkBackText({ at: task.schedule.at, by: task.schedule.by ?? null }, viewer, now) : undefined;
   if (task.pending) return { text: sentence(cardText(task, now)), time: null };
   if (task.turn === 'agent_working') {
     const run = task.runs?.find((r) => r.state === 'running') ?? task.runs?.[0];
-    const who = agentName(run?.agent ?? task.delegate);
+    const who = agentName(run?.agent ?? task.agent);
     if (task.group === 'stale' && run) return { text: `${who} has gone silent`, time: `since ${when(run.lastActivityAt, now)}`, note: 'It may have crashed: open it or run it again.', look: wake };
     if (run && !run.here) return { text: `${who} is working on it`, time: `on ${agentName(run.member)}'s cockpit`, look: wake };
     return { text: `${who} is working on it`, time: null, look: wake };
@@ -1176,7 +1187,7 @@ export function nowLine(task: BoardTask, viewer: string, now: number, parkedAt: 
       ? (isDue(task.nextRunAt, now) ? `${agent}'s check is due since ${when(task.nextRunAt, now)}` : `${agent} checks back ${when(task.nextRunAt, now)}`)
       : undefined;
     return {
-      text: blocking ? 'Waits on' : kept ? (why ? `Waits: ${why}` : 'Waiting on someone outside') : task.delegate ? `${agent} waits on ${whom}` : `Waiting on ${whom}`,
+      text: blocking ? 'Waits on' : kept ? (why ? `Waits: ${why}` : 'Waiting on someone outside') : task.mode === 'autonomous' ? `${agent} waits on ${whom}` : `Waiting on ${whom}`,
       ...(blocking ? { blocking } : {}),
       time: w.since ? `since ${when(w.since, now)}` : null,
       ...(note ? { note: `${note}.` } : {}),
@@ -1185,7 +1196,7 @@ export function nowLine(task: BoardTask, viewer: string, now: number, parkedAt: 
   }
   if (task.group === 'mission' && task.nextRunAt) {
     const why = checkWhy(task.schedule);
-    const by = agentName(task.schedule?.by ?? task.delegate);
+    const by = agentName(task.schedule?.by ?? task.agent);
     return {
       text: isDue(task.nextRunAt, now) ? `${by}'s check is due` : `${by} checks back`,
       time: isDue(task.nextRunAt, now) ? `since ${when(task.nextRunAt, now)}` : when(task.nextRunAt, now),
@@ -1205,7 +1216,7 @@ export function nextLine(task: Pick<BoardTask, 'statusLine'>, look: string | und
 /** Who works on it and where: this cockpit's session, another member's, or one gone silent. */
 function workingLine(task: BoardTask, now: number): string {
   const run = task.runs?.find((r) => r.state === 'running') ?? task.runs?.[0];
-  const who = agentName(run?.agent ?? task.delegate);
+  const who = agentName(run?.agent ?? task.agent);
   if (task.group === 'stale' && run) return `${who} has been silent since ${when(run.lastActivityAt, now)}. It may have crashed: open it or run it again.`;
   if (run && !run.here) return `${who} is working on it, on ${agentName(run.member)}'s cockpit.`;
   return `${who} is working on it.`;
@@ -1342,12 +1353,12 @@ export const resolveFilter = (f: TaskFilter, spaces: Board['spaces']): TaskFilte
 /** Mine: the viewer's own tasks and those nobody owns (they carry "No owner"). */
 export const isMine = (task: Pick<BoardTask, 'owner'>, viewer: string): boolean => !task.owner || task.owner === viewer;
 
-/** Who a task involves: its owner, its delegate, and whoever runs a session on it (member and agent). */
-const peopleOn = (task: Pick<BoardTask, 'owner' | 'delegate' | 'runs'>): string[] =>
-  [task.owner, task.delegate, ...(task.runs ?? []).flatMap((r) => [r.member, r.agent ?? undefined])].filter((p): p is string => Boolean(p));
+/** Who a task involves: its owner, its agent, and whoever runs a session on it (member and agent). */
+const peopleOn = (task: Pick<BoardTask, 'owner' | 'agent' | 'runs'>): string[] =>
+  [task.owner, task.agent, ...(task.runs ?? []).flatMap((r) => [r.member, r.agent ?? undefined])].filter((p): p is string => Boolean(p));
 
 /** The people filter: everyone (null), or a task that involves one of the picked. */
-export const inPeople = (task: Pick<BoardTask, 'owner' | 'delegate' | 'runs'>, people: string[] | null): boolean =>
+export const inPeople = (task: Pick<BoardTask, 'owner' | 'agent' | 'runs'>, people: string[] | null): boolean =>
   people === null || peopleOn(task).some((p) => people.includes(p));
 
 /** A task the tab and the filter keep: Mine by owner, Team and Routines by the people picked; in one space or all. */
@@ -1357,7 +1368,7 @@ export const inFilter = (task: BoardTask, viewer: string, f: TaskFilter, tab: Ta
 /** Everyone the people filter can pick, people first, then agents, by name; the viewer is "You". */
 export function peopleOf(board: Pick<Board, 'tasks' | 'spaces' | 'viewer'>): Array<{ id: string; kind: 'person' | 'agent' }> {
   const agents = new Set(board.spaces.flatMap((s) => s.agents));
-  for (const t of board.tasks) { if (t.delegate) agents.add(t.delegate); for (const r of t.runs ?? []) if (r.agent) agents.add(r.agent); }
+  for (const t of board.tasks) { if (t.agent) agents.add(t.agent); for (const r of t.runs ?? []) if (r.agent) agents.add(r.agent); }
   const people = new Set<string>([board.viewer]);
   for (const t of board.tasks) { if (t.owner && !agents.has(t.owner)) people.add(t.owner); for (const r of t.runs ?? []) if (!agents.has(r.member)) people.add(r.member); }
   const byName = (a: string, b: string) => a.localeCompare(b);
@@ -1516,7 +1527,7 @@ export function cardWaiting(task: BoardTask, viewer: string, now: number = Date.
   if (!w) {
     if (task.turn === 'review') return { text: 'Review', you: isMine(task, viewer) };
     if (task.group === 'depends') return { text: task.runner?.kind === 'depends' ? `Step ${quoted(task.runner.title)}` : 'A step it depends on', you: false };
-    if (task.group === 'mission') return { text: checkWhy(task.schedule) ?? `${agentName(task.schedule?.by ?? task.delegate)}'s check`, you: false };
+    if (task.group === 'mission') return { text: checkWhy(task.schedule) ?? `${agentName(task.schedule?.by ?? task.agent)}'s check`, you: false };
     if (task.turn === 'waiting_on_others' && task.owner && task.owner !== viewer) return { text: `${agentName(task.owner)}'s move`, you: false };
     return null;
   }
@@ -1527,14 +1538,13 @@ export function cardWaiting(task: BoardTask, viewer: string, now: number = Date.
 }
 
 /**
- * The red "!" on a card (decisions 7e319142, b4bcdaad): nobody owns it ("No owner"), its agent stopped, it is
- * delegated but nothing will start it, or nobody is on it ("Nobody on it": in progress, no agent, no check).
+ * The red "!" on a card (decisions 7e319142, b4bcdaad): nobody owns it ("No owner"), its agent stopped, or nobody is
+ * on it ("Nobody on it": in progress, no agent, no check).
  * Never on the viewer's own task nobody started. stuckHelp says what each means.
  */
 const STUCK = {
   no_owner: { note: 'No owner', help: 'No person owns this task (its assignee_ids are empty): open it and set an owner, or drop it.' },
   failed: { note: 'Agent stopped', help: NOBODY.stopped },
-  idle: { note: 'Delegated, but nothing will start it', help: 'Delegated to an agent, but it has no checkpoint or is not handed over, so the runner will not start it.' },
   nobody: { note: 'Nobody on it', help: PLACE_META.nobody.rule },
 } as const;
 type Stuck = (typeof STUCK)[keyof typeof STUCK];
@@ -1543,7 +1553,6 @@ function stuckOf(task: BoardTask): Stuck | null {
   if (CLOSED_STATUSES.has(task.status) || task.turn === 'done') return null;
   if (!task.owner) return STUCK.no_owner;
   if (task.group === 'failed') return STUCK.failed;
-  if (!task.coverage.ok && task.coverage.group === 'idle') return STUCK.idle;
   if (task.group === 'nobody') return STUCK.nobody;
   return null;
 }
@@ -1567,16 +1576,16 @@ export const readableTimes = (text: string, now: number): string =>
  * Who works on it, on a card (decisions ac617fee, 7e319142): another person first (its owner or whoever runs a
  * session on it), else its agent; never the viewer. Null: the viewer's own work, or nobody.
  */
-export function workerOf(task: Pick<BoardTask, 'owner' | 'delegate' | 'runs'>, viewer: string, agents: ReadonlySet<string>): { id: string; kind: 'person' | 'agent' } | null {
+export function workerOf(task: Pick<BoardTask, 'owner' | 'agent' | 'runs'>, viewer: string, agents: ReadonlySet<string>): { id: string; kind: 'person' | 'agent' } | null {
   const person = [task.owner, ...(task.runs ?? []).map((r) => r.member)].find((p) => p && p !== viewer && !agents.has(p));
   if (person) return { id: person, kind: 'person' };
-  const agent = task.delegate ?? (task.runs ?? []).find((r) => r.agent)?.agent ?? (task.owner && agents.has(task.owner) ? task.owner : undefined);
+  const agent = task.agent ?? (task.runs ?? []).find((r) => r.agent)?.agent ?? (task.owner && agents.has(task.owner) ? task.owner : undefined);
   return agent ? { id: agent, kind: 'agent' } : null;
 }
 
-/** The agents a board knows: every space's, and every delegate. */
+/** The agents a board knows: every space's, and every task's agent. */
 export const agentsOf = (board: Pick<Board, 'spaces' | 'tasks'>): ReadonlySet<string> =>
-  new Set([...board.spaces.flatMap((s) => s.agents), ...board.tasks.map((t) => t.delegate).filter((d): d is string => Boolean(d))]);
+  new Set([...board.spaces.flatMap((s) => s.agents), ...board.tasks.map((t) => t.agent).filter((d): d is string => Boolean(d))]);
 
 /**
  * The time on a card (decision 4da160c0): when anything last happened, as one short word; on a Scheduled card when
@@ -1617,8 +1626,8 @@ export function routineRows(board: Pick<Board, 'tasks' | 'viewer'>, f: TaskFilte
   }).sort((a, b) => a.at - b.at || taskName(a.task).localeCompare(taskName(b.task)));
 }
 
-/** Results that needed nobody: done in the last day, delegated with checkpoint none. */
-export const fyi = (tasks: BoardTask[]) => tasks.filter((t) => t.turn === 'done' && t.delegate && t.checkpoint === 'none');
+/** Results that needed nobody: done in the last day, autonomous with checkpoint none. */
+export const fyi = (tasks: BoardTask[]) => tasks.filter((t) => t.turn === 'done' && t.mode === 'autonomous' && t.checkpoint === 'none');
 
 /** Snooze times the Inbox offers: tomorrow 09:00 and next Monday 09:00, in the user's time zone. */
 export function snoozeTimes(now: number, zone: string = userTimeZone()): { tomorrow: string; monday: string } {
@@ -1678,28 +1687,28 @@ export function waitingLine(task: BoardTask, viewer: string): string {
   if (keptOutside(w, [viewer, task.owner])) return w.why ? `Outside · ${w.why}` : 'Outside';
   const who = w.who === viewer ? 'You' : w.who;
   const parts = (w.why ?? '').split(' · ').filter(Boolean);
-  if (w.who === viewer && w.kind === 'question' && parts.length > 1) return `${who} · ${parts.length} questions from ${agentName(task.delegate)}`;
+  if (w.who === viewer && w.kind === 'question' && parts.length > 1) return `${who} · ${parts.length} questions from ${agentName(task.agent)}`;
   if (w.who === viewer && w.kind === 'review') return `${who} · a result to review`;
   if (w.who === viewer && w.kind === 'do') return w.why ? `Your move · ${w.why}` : 'Your move';
   return w.why ? `${who} · ${w.why}` : who;
 }
 
 /**
- * A task's mode (decision session-kind-follows-task-delegate): handed to an agent (it names a delegate), the agent
- * works on it alone; else it is with its owner. Only Delegate and Take over change it.
+ * A task's mode (decisions task-mode-term-autonomous-with-you, task-agent-and-mode-fields): autonomous, its agent works on
+ * it on its own (the runner starts it and it stops at the checkpoint); with you, the agent works on it with its owner.
+ * One action switches it: Switch to autonomous… or Switch to with you.
  */
-export type TaskMode = 'alone' | 'with_you';
-export const taskMode = (task: Pick<BoardTask, 'delegate'>): TaskMode => (task.delegate ? 'alone' : 'with_you');
+export type TaskMode = 'autonomous' | 'with_you';
+export const taskMode = (task: Pick<BoardTask, 'mode'>): TaskMode => (task.mode === 'autonomous' ? 'autonomous' : 'with_you');
 
-/** The mode in a few words, for the chip in a chat's header next to who works on it: "with you" or "works alone". */
-export const modeWords = (task: Pick<BoardTask, 'delegate'>): string => (taskMode(task) === 'alone' ? 'works alone' : 'with you');
+/** The mode in words, for the chip next to who works on it: "autonomous" or "with you". */
+export const modeWords = (task: Pick<BoardTask, 'mode'>): string => (taskMode(task) === 'autonomous' ? 'autonomous' : 'with you');
 
 /** The name a session's task has until the work is clear (host domain/task-title.ts PLACEHOLDER_TITLE). */
 const PLACEHOLDER_TITLE = /^session-\d{4}-\d{2}-\d{2}-[0-9a-f]{8}$/;
 
-/** Delegate is offered only on a task with a name and a goal: an agent alone needs to know what done means. */
-export const canDelegate = (task: Pick<BoardTask, 'title' | 'displayTitle' | 'goal'>): boolean =>
-  Boolean(task.goal?.trim()) && hasName(task);
+/** Switch to autonomous is offered on a task with a name; a goal it lacks is given in the Autonomous dialog. */
+export const canGoAutonomous = (task: Pick<BoardTask, 'title' | 'displayTitle'>): boolean => hasName(task);
 /** The task has a name of its own, not the one a session's task starts with. */
 export function hasName(task: Pick<BoardTask, 'title' | 'displayTitle'>): boolean {
   return !PLACEHOLDER_TITLE.test(task.title) || Boolean(task.displayTitle?.trim());
@@ -1767,7 +1776,7 @@ function reviewButton(task: BoardTask, viewer: string, now: number, bound: numbe
  * live asks on it; `elsewhere`: its session runs on another member's cockpit, so nothing here can speak to it.
  */
 export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolean } | null, viewer: string, now: number, facts: { bound?: number; others?: number; elsewhere?: boolean } = {}): PanelBar {
-  const agent = agentName(task.delegate);
+  const agent = agentName(task.agent);
   const bar = (main: FixedMain | null, effect: string, rest: Partial<PanelBar> = {}): PanelBar =>
     ({ main, label: main ? MAIN_LABEL[main] : '', decide: false, gotIt: false, later: false, noDate: false, effect, ...rest });
   if (own?.parked) return bar('bring_back', 'Puts it back into your Inbox.');
@@ -1775,7 +1784,7 @@ export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolea
     const { item } = own;
     const asks = { gotIt: Boolean(item.waitId), later: true, noDate: true };
     if (facts.elsewhere && item.kind !== 'review' && item.kind !== 'stalled') return bar(null, 'Its session runs on another cockpit: answer it there.', item.kind === 'stopped' ? { later: true } : asks);
-    if (item.kind === 'do') return bar(item.waitId ? 'done' : null, item.sessionId || task.delegate ? `Tells ${agent} you did it, and ${task.delegate ? agent : 'the agent'} goes on. The task stays open.` : 'Clears the reminder. No agent is on this task, so it stays with you.', asks);
+    if (item.kind === 'do') return bar(item.waitId ? 'done' : null, item.sessionId || task.mode === 'autonomous' ? `Tells ${agent} you did it, and ${task.mode === 'autonomous' ? agent : 'the agent'} goes on. The task stays open.` : 'Clears the reminder. No agent is on this task, so it stays with you.', asks);
     if (item.kind === 'review') {
       if (hasOpenSteps(task)) return bar(null, 'The review waits for its open steps.', asks);
       const { label, effect } = reviewButton(task, viewer, now, facts.bound ?? 0, facts.others ?? 0);
@@ -1804,8 +1813,8 @@ export function ownAgent(space: Pick<Board['spaces'][number], 'agents' | 'agent'
 }
 
 /** What the message box next to an open task says, by what the task needs of the viewer. */
-export function messageHint(task: Pick<BoardTask, 'delegate'>, own: { item: InboxItem; parked: boolean } | null, spaceAgent?: string): string {
-  const agent = agentName(task.delegate ?? spaceAgent);
+export function messageHint(task: Pick<BoardTask, 'agent'>, own: { item: InboxItem; parked: boolean } | null, spaceAgent?: string): string {
+  const agent = agentName(task.agent ?? spaceAgent);
   const kind = own && !own.parked ? own.item.kind : null;
   if (kind === 'question') return `Answer ${agent}…`;
   if (kind === 'review') return 'Ask for changes…';

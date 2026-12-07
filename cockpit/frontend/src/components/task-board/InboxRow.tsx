@@ -11,7 +11,7 @@ const KIND: Record<InboxItem['kind'], { glyph: string; tone: KindTone; need: str
   do: { glyph: '→', tone: 'neutral', need: 'Start it or hand it to an agent' },
   review: { glyph: '✓', tone: 'neutral', need: 'Check the result and close it' },
   stopped: { glyph: '!', tone: 'stopped', need: 'Look at why the agent stopped' },
-  stalled: { glyph: '!', tone: 'stopped', need: 'Restart, hand over or close the step' },
+  stalled: { glyph: '!', tone: 'stopped', need: 'Restart, switch to autonomous or close the step' },
   contact: { glyph: '+', tone: 'neutral', need: 'Create a task, add it to one or ignore it' },
 };
 /** A kind this build does not know (a newer host) reads as a question: it is the viewer's turn either way. */

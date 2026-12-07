@@ -69,7 +69,7 @@ import { createHandBacks, type HandBacks } from './application/hand-backs.js'
 import { createStepReads } from './application/step-reads.js'
 import { createStepQuestions } from './application/step-questions.js'
 import { StepsReadStore } from './steps-read-store.js'
-import type { ScheduleFields } from './domain/delegation.js'
+import type { ScheduleFields } from './domain/task-mode.js'
 import { JOB_LIMITS } from './domain/job.js'
 import { runComingAt } from './domain/task-schedule.js'
 import { HandBackStore } from './hand-back-store.js'
@@ -694,7 +694,7 @@ async function main() {
   const workerHolds = createWorkerTaskHolds(Date.now, () => spawns.list())
   const sessionTask = createSessionTask({
     ledger, spaces, brain: taskBrain, jobTask: (jobId) => jobStore.get(jobId)?.taskId ?? null, me: owner, endTurnTool,
-    workerDelegate: (spaceId) => spaces.resolve(spaceId).agent ?? null, workerHolds, zone: () => zoneLabel(userTimeZone()),
+    spaceAgent: (spaceId) => spaces.resolve(spaceId).agent ?? null, workerHolds, zone: () => zoneLabel(userTimeZone()),
   })
   /** The task's newest open session, a helper's too. */
   const openSessionOn = (taskId: string): string | null =>
@@ -782,7 +782,7 @@ async function main() {
     return null
   }
   // The runner: the plan steps that are ready start in sessions of their own (application/task-runner.ts).
-  // The owner's own idle session from before Delegate now does not hold it up (domain/runner-busy.ts).
+  // The owner's own idle session from before the switch to autonomous does not hold it up (domain/runner-busy.ts).
   // The task board asks the same two checks, so it names the reason the runner skips a task.
   // A working run of a session this cockpit does not have holds it too: someone works on it elsewhere (domain/runs.ts).
   // A request still queued for the task holds it too (domain/task-lease.ts): the runner never queues a second one.
@@ -790,11 +790,11 @@ async function main() {
     const own = ledger.list().filter((e) => e.taskId === taskId)
     return sessionsBlockRunner(
       own.map((e) => ({ createdAt: e.createdAt, archived: Boolean(e.archivedAt), working: turns.get(e.sessionId)?.state === 'working' })),
-      taskCommands?.delegatedAt(taskId) ?? null,
+      taskCommands?.autonomousAt(taskId) ?? null,
       spawns.pendingFor(taskId) !== null,
     ) || runsBlockRunner(runs, new Set(own.map((e) => e.sessionId)), Date.now())
   }
-  // An undoable hand-over, or Work on it now: the owner works with the agent, which never goes on alone.
+  // An undoable mode switch, or with you in a session: the owner works with the agent, which never goes on alone.
   const lastResults = new Map<string, string>()
   // Set once the turns and the session runtimes exist; turnEnded pokes it.
   let runRecords: RunRecords = { sync: async () => {}, poke: () => {}, every: () => () => {} }
@@ -804,7 +804,7 @@ async function main() {
   // The board also reads the commands each one still runs.
   const taskSessions = (taskId: string) => ledger.list().filter((e) => e.taskId === taskId && !e.archivedAt)
     .map((e) => ({ sessionId: e.sessionId, working: turns.get(e.sessionId)?.state === 'working', commands: turns.get(e.sessionId)?.commands ?? [] }))
-  // The task's own open session (domain/own-session.ts): Delegate continues it, Take over opens it. Its context is read
+  // The task's own open session (domain/own-session.ts): autonomous continues it, with you opens it. Its context is read
   // from the provider's summary for that one session only.
   const contextTokensOf = (sessionId: string) => {
     const entry = ledger.get(sessionId)
@@ -881,13 +881,13 @@ async function main() {
     stepQuestions,
     handBacks,
     // A main task whose last step closed comes back to its owner for review (application/steps-done.ts).
-    stepsDone: createStepsDone({ me: owner, takesOver: (spaceId, parentId, closedAt, delegate) => handBacks.takesOver(spaceId, parentId, closedAt, delegate), working: (taskId) => liveFactsOf(taskSessions(taskId), [], null, Date.now()).working, scheduleFacts: (taskId) => scheduleFacts(taskId), now: () => Date.now(), log }),
+    stepsDone: createStepsDone({ me: owner, takesOver: (spaceId, parentId, closedAt, autonomous) => handBacks.takesOver(spaceId, parentId, closedAt, autonomous), working: (taskId) => liveFactsOf(taskSessions(taskId), [], null, Date.now()).working, scheduleFacts: (taskId) => scheduleFacts(taskId), now: () => Date.now(), log }),
   })
   taskRunner.every(RUNNER_TICK_MS)
   setInterval(() => { void handBacks.tick() }, HAND_BACK_TICK_MS).unref?.()
   // Agent session or the user's conversation, by the session's task as it stands now (application/session-kind.ts).
   const sessionKind = createSessionKind({ ledger, spaces, brain: taskBrain })
-  // The next-step check: a delegated task always has a next trigger (application/next-step.ts).
+  // The next-step check: an autonomous task always has a next trigger (application/next-step.ts).
   const nextStep = createNextStepCheck({
     ledger, spaces, brain: taskBrain, owner, log, endTurnTool,
     // The task's record here: its channels and a run waiting to start. Its next run is the task's schedule's, read with
@@ -1497,7 +1497,6 @@ async function main() {
     sessionsOn: taskSessions,
     snoozes: () => taskCommands?.snoozes() ?? [],
     pendingCommands: () => taskCommands?.pending() ?? [],
-    releasedAgent: (taskId) => taskCommands?.releasedAgent(taskId) ?? null,
     ownSessionOf: (taskId) => continueSession.boardView(taskId),
     reopenedWith: (taskId) => taskCommands?.reopenedWith(taskId) ?? [],
     ledgerSessionsOn: (taskId) => ledger.list().filter((e) => e.taskId === taskId).map((e) => e.sessionId),
@@ -1598,7 +1597,7 @@ async function main() {
     hasOpenSteps: (taskId) => (taskBoard.stepsOf(taskId)?.open ?? 0) > 0,
     // End schedule: the task's record here ends with its schedule (application/end-task-record.ts).
     endRecord: (_spaceId, taskId) => endTaskRecord(jobStore, taskId, Date.now(), onGrantEnd),
-    // A scheduled hand-over is an explicit act here: this cockpit keeps the task's record from now on.
+    // A switch to autonomous at a time is an explicit act here: this cockpit keeps the task's record from now on.
     keepRecord: (spaceId, taskId) => {
       const space = spaces.get(spaceId)
       if (space) keepRecord(jobStore, { id: taskId, spaceId: space.main ? null : space.id }, new Date().toISOString())
@@ -1745,7 +1744,7 @@ async function main() {
     now: () => Date.now(),
     log,
     me: owner,
-    // A split handed to an agent alone: its hand-over runs as a task command inside it.
+    // A split set autonomous: its mode switch runs as a task command inside it.
     handOvers: taskCommands,
   })
 

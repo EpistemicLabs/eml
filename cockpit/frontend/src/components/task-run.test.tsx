@@ -7,8 +7,8 @@ import type { NewTaskPrefill } from '@/lib/new-task';
 import type { Engram } from '@/lib/types';
 import type { Project } from '@/types/app';
 
-// Advance task opens the New task window on the task (lib/new-task.ts), with the task-run prompt: Agent alone
-// in the Tasks view (it runs on the host), With me elsewhere. The window sends it (NewTaskWindow.test.tsx).
+// Advance task opens the New task window on the task (lib/new-task.ts), with the task-run prompt: Autonomous
+// in the Tasks view (it runs on the host), With you elsewhere. The window sends it (NewTaskWindow.test.tsx).
 
 vi.mock('@/stores/usePaneStore', () => ({ openInPane: vi.fn() }));
 vi.mock('@/stores/useTeamStore', () => ({ useWritable: () => ({ writable: true, reason: null }) }));
@@ -27,7 +27,7 @@ describe('the task run card', () => {
   beforeEach(() => { opened.length = 0; window.addEventListener(NEW_TASK_EVENT, listen); });
   afterEach(() => { cleanup(); window.removeEventListener(NEW_TASK_EVENT, listen); });
 
-  it('in the Tasks view opens the window on Agent alone, with the task-run prompt and the task\'s project', () => {
+  it('in the Tasks view opens the window on Autonomous, with the task-run prompt and the task\'s project', () => {
     render(<TaskRunCard engram={engram} projects={projects} background />);
     fireEvent.click(screen.getByText('Advance task'));
     expect(opened).toHaveLength(1);
@@ -37,7 +37,7 @@ describe('the task run card', () => {
     });
   });
 
-  it('elsewhere opens it on With me, and every Advance names a new operation', () => {
+  it('elsewhere opens it on With you, and every Advance names a new operation', () => {
     const started = vi.fn();
     render(<TaskRunCard engram={engram} projects={projects} onStarted={started} />);
     fireEvent.click(screen.getByText('Advance task'));

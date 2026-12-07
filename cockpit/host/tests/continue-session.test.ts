@@ -62,7 +62,7 @@ describe('continuing the task\'s own session', () => {
     expect(setup([entry('own', { runtime: 'terminal' })]).continueSession.boardView('t1')).toEqual({ sessionId: 'own', continues: false, why: 'terminal' })
     expect(setup([entry('own', { runtime: 'terminal' })]).continueSession.toContinue('t1')).toBeNull()
     expect(setup([entry('own')], { fresh: true }).continueSession.toContinue('t1')).toBeNull()
-    // Start fresh is the delegation's choice: the board still names the session Take over opens
+    // Start fresh is the switch's choice: the board still names the session with you opens
     expect(setup([entry('own')], { fresh: true }).continueSession.boardView('t1')).toEqual({ sessionId: 'own', continues: true })
   })
 
@@ -70,7 +70,7 @@ describe('continuing the task\'s own session', () => {
     const { continueSession, delivered, runs, entries } = setup([entry('own')])
     expect(await continueSession.resume('own', step)).toEqual({ kind: 'continued' })
     expect(delivered).toHaveLength(1)
-    expect(delivered[0].text.split('\n')[0]).toBe('The owner delegated "Fix it" (task t1) to you: carry on with it on your own from where this conversation stands.')
+    expect(delivered[0].text.split('\n')[0]).toBe('The owner set "Fix it" (task t1) autonomous: carry on with it on your own from where this conversation stands.')
     expect(entries[0].runStartedAt).toBe('2026-11-25T10:00:00.000Z')
     expect(runs()).toBe(1)
   })
@@ -78,7 +78,7 @@ describe('continuing the task\'s own session', () => {
   it('tells a continued session that a carried question was its own, not that the owner had asked it', async () => {
     const { continueSession, delivered } = setup([entry('own')])
     await continueSession.resume('own', { ...step, brief: 'The owner had an open question when this task was handed to you. Answer or settle it first: "Count it?"', question: 'Count it?' })
-    expect(delivered[0].text).toContain('Your question was still open when the owner delegated this task: "Count it?".')
+    expect(delivered[0].text).toContain('Your question was still open when the owner set this task autonomous: "Count it?".')
     expect(delivered[0].text).not.toContain('The owner had an open question')
   })
 
@@ -86,7 +86,7 @@ describe('continuing the task\'s own session', () => {
     const { continueSession } = setup([entry('own', { runStartedAt: '2026-11-25T10:00:05.000Z' }), entry('other', { taskId: 't2' })])
     expect(continueSession.continuedFor('t1', '2026-11-25T10:00:00.000Z')).toBe(true)
     expect(continueSession.continuedFor('t1', '2026-11-25T10:00:05.000Z')).toBe(true)
-    // a later delegation is a new request
+    // a later switch to autonomous is a new request
     expect(continueSession.continuedFor('t1', '2026-11-25T11:00:00.000Z')).toBe(false)
     expect(continueSession.continuedFor('t2', '2026-11-25T10:00:00.000Z')).toBe(false)
   })

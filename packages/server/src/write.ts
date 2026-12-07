@@ -16,7 +16,7 @@ export async function applyWrite<N extends CommandName>(eml: EML, command: { nam
   if (moving) throw busy()
   if (sync instanceof Error) throw readOnly(`it stopped: its team file cannot be used (${sync.message})`, true)
   checkAssignees(eml, command, env, sync)
-  checkDelegate(eml, command, env, sync)
+  settleTaskAgent(eml, command, env, sync)
   checkAgentTask(eml, command, env, sync)
   if (sync) return await sync.write(command, env) as CommandMap[N][1]
   // a brain with a sync is shared even before its genesis arrived from the relay
@@ -86,7 +86,7 @@ function checkAssignees(eml: EML, command: { name: CommandName, input: unknown }
 /**
  * A task an agent writes has a project and an owner: its scope is project.<id>, and its
  * assignee_ids name at least one person of the brain (spacePeople's users, or the writer's
- * own handle) and no agent — an agent works on a task as its delegate, never as its owner
+ * own handle) and no agent — an agent works on a task as its agent, never as its owner
  * (decision task-assignee-owner-and-agent-delegate). Applies to a create, and to a track that
  * moves the task or replaces its owners. Checked where the write is authored, like
  * assignee_ids, never on replay: what older ops wrote stays, and a person's own writes are free.
@@ -106,7 +106,7 @@ function checkAgentTask(eml: EML, command: { name: CommandName, input: unknown }
   const { people, agentIds } = taskOwnerPeople(eml, env, sync, env.actor.handle)
   const asAgents = handles.filter(h => agentIds.has(h) && !people.has(h))
   if (asAgents.length > 0) {
-    throw new CommandError('INVALID', `Invalid engram: assignee_ids names the agent ${asAgents.map(h => `"${h}"`).join(', ')} — assignee_ids is the task's owner, a person; an agent working on it is its delegate.`)
+    throw new CommandError('INVALID', `Invalid engram: assignee_ids names the agent ${asAgents.map(h => `"${h}"`).join(', ')} — assignee_ids is the task's owner, a person; the agent working on it is the task's agent (agent).`)
   }
   if (!handles.some(h => people.has(h))) {
     throw new CommandError('INVALID', `Invalid engram: a task an agent ${create ? 'creates' : 'changes'} has an owner — assignee_ids names at least one person (${[...people].sort().join(', ') || 'none'}). Take the parent task's owner for a sub-task, else ${env.actor.handle ?? 'the person you work for'}.`)
@@ -168,20 +168,64 @@ export function defaultAgentTaskOwner(eml: EML, command: { name: CommandName, in
 }
 
 /**
- * A task's delegate is one agent of the brain (spacePeople's agents, or the writer's own
- * agent), whether written flat (delegate) or as delegation.agent (v0.23). Checked where the
- * write is authored, like assignee_ids, never on replay.
+ * v0.27 (decision task-agent-and-mode-fields): a task's agent is one of its owner's agents, and only its owner — or
+ * their agent — sets it autonomous, so no agent works on its own for someone who did not say so. Checked where the
+ * write is authored, like assignee_ids, never on replay. The agent a write leaves out is filled in here, into the
+ * command's input, so the logged op carries it: on a new task, on a task that has none yet, and when the owner
+ * changes to someone their agent does not work for — the writer's own agent when they own the task, else the one
+ * agent that works for the owner, else in a private brain its one agent (none when there are several: then the
+ * write names it).
+ *
+ * Whom an agent works for: the handles it has written for (spacePeople's works_for), and an agent that has written
+ * nothing yet counts for the owner who names it. A private brain has one person, so there the agent is only checked
+ * to be an agent of the brain and the owner check does not apply (its tasks may name an owner that is not its
+ * token's handle).
  */
-function checkDelegate(eml: EML, command: { name: CommandName, input: unknown }, env: Env, sync: Sync | undefined): void {
+function settleTaskAgent(eml: EML, command: { name: CommandName, input: unknown }, env: Env, sync: Sync | undefined): void {
   const input = command.input as Record<string, unknown> | null
-  const fields = command.name === 'engram.create' ? input?.properties as Record<string, unknown> | undefined
-    : command.name === 'task.track' ? input ?? undefined
-    : undefined
-  const delegation = fields?.delegation as Record<string, unknown> | null | undefined
-  const delegate = fields?.delegate ?? (delegation && typeof delegation === 'object' ? delegation.agent : undefined)
-  if (typeof delegate !== 'string') return
-  const agents = new Set(spacePeople(eml, spaceMembers(sync)).agents.map(a => a.id))
-  if (env.actor.agent) agents.add(env.actor.agent)
-  if (agents.has(delegate)) return
-  throw new CommandError('INVALID', `Invalid engram: delegate names "${delegate}", who is not an agent of this brain. Agents: ${[...agents].sort().join(', ') || 'none'} (eml_read_object object=agent).`)
+  if (!input) return
+  const create = command.name === 'engram.create' && input.type === 'task'
+  if (!create && command.name !== 'task.track') return
+  const old = create ? null : eml.engrams.getRaw(String(input.id ?? ''))
+  if (!create && old?.type !== 'task') return
+  const oldProps = (old?.properties ?? {}) as Record<string, unknown>
+  if (create && (input.properties === undefined || input.properties === null)) input.properties = {}
+  const fields = (create ? input.properties : input) as Record<string, unknown>
+
+  const shared = sync !== undefined
+  const writer = (shared ? sync.ownHandle() : null) ?? env.actor.handle ?? null
+  const named = (v: unknown) => (Array.isArray(v) && typeof v[0] === 'string' ? v[0] : undefined)
+  const oldOwner = old ? named(oldProps.assignee_ids) ?? old.ingested_by ?? null : null
+  const owner = named(fields.assignee_ids) ?? (create ? writer : oldOwner)
+  const ownerChanged = !create && fields.assignee_ids !== undefined && owner !== oldOwner
+
+  const { agents } = spacePeople(eml, spaceMembers(sync))
+  const all = new Set(agents.map(a => a.id))
+  if (env.actor.agent) all.add(env.actor.agent)
+  const ownersAgents = new Set(agents.filter(a => owner !== null && a.works_for.includes(owner)).map(a => a.id))
+  if (env.actor.agent && writer !== null && writer === owner) ownersAgents.add(env.actor.agent)
+  const newAgents = new Set(agents.filter(a => a.works_for.length === 0).map(a => a.id))
+  const works = (agent: string) => !shared ? all.has(agent) : ownersAgents.has(agent) || (writer === owner && newAgents.has(agent))
+
+  if (typeof fields.agent === 'string') {
+    if (!all.has(fields.agent)) {
+      throw new CommandError('INVALID', `Invalid engram: agent names "${fields.agent}", who is not an agent of this brain. Agents: ${[...all].sort().join(', ') || 'none'} (eml_read_object object=agent).`)
+    }
+    if (!works(fields.agent)) {
+      throw new CommandError('INVALID', `Invalid engram: agent "${fields.agent}" does not work for the task's owner ${owner ?? '(none)'} — a task's agent is one of its owner's agents (${[...ownersAgents].sort().join(', ') || 'none yet'}). To have another member's agent do it, make that member the owner.`)
+    }
+  } else if (fields.agent === undefined) {
+    const current = typeof oldProps.agent === 'string' ? oldProps.agent : undefined
+    if (create || current === undefined || (ownerChanged && !works(current))) {
+      const own = env.actor.agent && (!shared || writer === owner) ? env.actor.agent : undefined
+      const one = (set: Set<string>) => (set.size === 1 ? [...set][0] : undefined)
+      const pick = own ?? one(ownersAgents) ?? (!shared ? one(all) : undefined)
+      if (pick !== undefined) fields.agent = pick
+    }
+  }
+
+  const autonomous = fields.mode === 'autonomous' || fields.start === true || typeof fields.requested_at === 'string'
+  if (shared && autonomous && owner !== writer) {
+    throw new CommandError('INVALID', `Invalid engram: only the task's owner (${owner ?? 'none'}) or their agent sets it autonomous — their agent then works on it on its own. Leave it with_you; ${owner ?? 'the owner'} switches it when they want.`)
+  }
 }

@@ -324,7 +324,7 @@ describe('a shared brain through the server', () => {
     const task = (assignee_ids: string[]) => request('POST', `${baseUrl}/engram/task`, asPilot, JSON.stringify(flat(validTask({ title: `t-for-${assignee_ids.join('-')}`, scope: 'project.shared-work', properties: { assignee_ids } })).body))
     expect(await task(['lara'])).toMatchObject({ status: 201, body: { properties: { assignee_ids: ['lara'] }, ingested_by: 'juno' } })
     // a member is a person: an agent's task may name any member as its owner, never only an agent
-    expect((await task(['pilot'])).body.error).toBe('Invalid engram: assignee_ids names the agent "pilot" — assignee_ids is the task\'s owner, a person; an agent working on it is its delegate.')
+    expect((await task(['pilot'])).body.error).toBe('Invalid engram: assignee_ids names the agent "pilot" — assignee_ids is the task\'s owner, a person; the agent working on it is the task\'s agent (agent).')
     const typo = await task(['lase', 'juno'])
     expect(typo).toMatchObject({ status: 400 })
     expect(typo.body.error).toBe('Invalid engram: assignee_ids names "lase", who does not work in this brain. Known handles: juno, lara, pilot (eml_read_object object=user · agent).')
@@ -345,9 +345,32 @@ describe('a shared brain through the server', () => {
       'Members:',
       '- juno · agents: pilot (you)',
       '- lara',
-      "A task's owner (assignee_ids) is a member; an agent works on it as its delegate. eml_read_object object=user · agent lists them.",
+      "A task's owner (assignee_ids) is a member; its agent (one of the owner's agents) works on it, autonomous or with them. eml_read_object object=user · agent lists them.",
     ].join('\n'))
     expect((await post(OTHER, '/boot', { part: 'system' })).body.markdown).not.toContain('## Shared space')
+  })
+
+  it('a task\'s agent is one of its owner\'s agents, and only the owner (or their agent) sets it autonomous', async () => {
+    const asPilot = { Authorization: `Bearer ${tokens[BRAIN]}`, 'x-eml-agent': 'pilot' }
+    expect((await post(BRAIN, '/object/project', { id: 'agent-mode', name: 'Agent and mode' })).status).toBe(201)
+    const create = (title: string, properties: Record<string, unknown>) => request('POST', `${baseUrl}/engram/task`, asPilot,
+      JSON.stringify(flat(validTask({ title, scope: 'project.agent-mode', properties })).body))
+    // the writer owns it: its own agent is filled in, and it may be autonomous
+    const own = await create('mine', { assignee_ids: ['juno'], mode: 'autonomous', goal: 'it is done' })
+    expect(own).toMatchObject({ status: 201, body: { properties: { agent: 'pilot', mode: 'autonomous', checkpoint: 'after' } } })
+    // another member's task: no agent works for lara yet, so none is filled in; it works with her
+    const hers = await create('hers', { assignee_ids: ['lara'] })
+    expect(hers).toMatchObject({ status: 201, body: { properties: { mode: 'with_you' } } })
+    expect(hers.body.properties.agent).toBeUndefined()
+    expect((await create('hers-autonomous', { assignee_ids: ['lara'], mode: 'autonomous', goal: 'it is done' })).body.error)
+      .toBe('Invalid engram: only the task\'s owner (lara) or their agent sets it autonomous — their agent then works on it on its own. Leave it with_you; lara switches it when they want.')
+    expect((await create('hers-by-pilot', { assignee_ids: ['lara'], agent: 'pilot' })).body.error)
+      .toBe('Invalid engram: agent "pilot" does not work for the task\'s owner lara — a task\'s agent is one of its owner\'s agents (none yet). To have another member\'s agent do it, make that member the owner.')
+    const start = await request('POST', `${baseUrl}/task/${hers.body.id}/track`, asPilot, JSON.stringify({ start: true }))
+    expect(start.body.error).toContain('only the task\'s owner (lara)')
+    // handing her own task to lara: the mode goes back to with_you
+    const moved = await request('POST', `${baseUrl}/task/${own.body.id}/track`, asPilot, JSON.stringify({ assignee_ids: ['lara'] }))
+    expect(moved).toMatchObject({ status: 200, body: { properties: { assignee_ids: ['lara'], mode: 'with_you' } } })
   })
 
   it('who works in a private brain: its user and agent objects; assignee_ids names only them, the writer or its agent', async () => {

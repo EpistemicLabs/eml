@@ -398,8 +398,8 @@ const TASK_CHECKS: readonly HygieneCheck[] = [
     kind: 'review',
     decides: 'user',
     what:
-      'An open task belongs to a project (scope project.<id>) and has an owner: a person in assignee_ids. An agent ' +
-      'working on it is its delegate, never its owner.',
+      'An open task belongs to a project (scope project.<id>) and has an owner: a person in assignee_ids. The agent ' +
+      'working on it is its agent (the task field agent), never its owner.',
     how:
       'Propose for every task, in one list: the owner — the parent task\'s owner for a sub-task, else the person who ' +
       'wrote it (ingested_by) — and the project — the parent\'s for a sub-task, else the project its content is ' +
@@ -416,6 +416,48 @@ const TASK_CHECKS: readonly HygieneCheck[] = [
           const problems = [
             ...(owners.length === 0 ? ['no owner'] : owners.every(h => agents.has(h)) ? [`only an agent as owner (${owners.join(', ')})`] : []),
             ...(c.scope.startsWith('project.') ? [] : [`no project (scope ${c.scope})`]),
+          ]
+          return problems.length > 0 ? finding(c, `an open task with ${problems.join(' and ')}.`) : null
+        })
+        .filter((f): f is HygieneFinding => f !== null)
+    },
+  },
+]
+
+// --- Schema 27: a task's agent and mode (migration) ------------------------------
+//
+// Schema 27 gives every task an agent, one of its owner's agents, and a mode
+// (decision task-agent-and-mode-fields). The migrate step sets the mode and takes
+// the agent from the delegate, or from the one agent that wrote for the owner.
+// What it cannot decide is left here: a task whose owner has no agent or several,
+// a delegate that works for another member, and an autonomous task without a goal.
+
+const SCHEMA_27_CHECKS: readonly HygieneCheck[] = [
+  {
+    id: 'task-agent-and-mode',
+    kind: 'migration',
+    decides: 'user',
+    since_schema: 27,
+    what:
+      "An open task has an agent, one of its owner's agents (the task field agent), and a mode: autonomous (the agent " +
+      'works on its own) or with_you. An autonomous task has a goal.',
+    how:
+      "Propose for every task, in one list: the agent — the owner's agent that works on it (eml_read_object " +
+      "object=agent lists whom each works for); for an agent that works for another member, either the owner's own " +
+      'agent or that member as the new owner (the task then works with them until they set it autonomous) — and, ' +
+      'for an autonomous task without a goal, a goal in one checkable sentence, or mode with_you. Ask the user to ' +
+      'confirm or change the list; then one eml_track_task per confirmed task, without text.',
+    detect(eml) {
+      const { agents } = spacePeople(eml)
+      const worksFor = new Map(agents.map(a => [a.id, new Set(a.works_for)]))
+      return OPEN_TASKS(eml)
+        .map(c => {
+          const p = c.properties ?? {}
+          const owner = (p.assignee_ids as string[] | undefined)?.[0] ?? c.ingested_by ?? null
+          const agent = typeof p.agent === 'string' ? p.agent : null
+          const problems = [
+            ...(agent === null ? ['no agent'] : owner !== null && !worksFor.get(agent)?.has(owner) ? [`an agent (${agent}) that does not work for its owner ${owner}`] : []),
+            ...(p.mode === 'autonomous' && (typeof p.goal !== 'string' || p.goal.trim() === '') ? ['mode autonomous without a goal'] : []),
           ]
           return problems.length > 0 ? finding(c, `an open task with ${problems.join(' and ')}.`) : null
         })
@@ -570,6 +612,7 @@ export const HYGIENE_CHECKS: readonly HygieneCheck[] = [
   ...SCHEMA_19_CHECKS,
   ...SCHEMA_21_CHECKS,
   ...SCHEMA_22_CHECKS,
+  ...SCHEMA_27_CHECKS,
   ...SCHEMA_18_CHECKS.filter(c => c.kind === 'review'),
   ...TASK_CHECKS,
   ...LEARNING_CHECKS,

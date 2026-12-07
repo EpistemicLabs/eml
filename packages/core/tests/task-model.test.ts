@@ -49,7 +49,7 @@ describe('task model', () => {
 
     it('is optional — a task without stage works as before', () => {
       const t = task('plain')
-      expect(t.properties).toEqual({})
+      expect(t.properties).toEqual({ mode: 'with_you' })
       expect(writes(eml).trackTask(t.id, { status: 'active' })!.status).toBe('active')
     })
 
@@ -75,7 +75,7 @@ describe('task model', () => {
     it('is an optional free text, on create and on track', () => {
       const t = task('why', { properties: { intent: 'Users see X; we notice by Y' } })
       expect(propsOf(t.id).intent).toBe('Users see X; we notice by Y')
-      expect(task('plain-intent').properties).toEqual({})
+      expect(task('plain-intent').properties).toEqual({ mode: 'with_you' })
       expect(() => task('bad-intent', { properties: { intent: 42 as never } })).toThrow(/intent/)
     })
 

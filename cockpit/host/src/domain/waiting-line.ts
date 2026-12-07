@@ -2,7 +2,7 @@
  * The one line of everything the cockpit starts on its own: new workers and task runs, scheduled runs and wake-ups,
  * channel messages, and messages from one session to a stopped one. Whoever became ready first starts first; there
  * are no priorities, every place is the same size. The user's own messages and their own sessions do not wait in it;
- * what they hand to an agent does, like a task they delegate, a task run or a run by hand.
+ * what they hand to an agent does, like a task they set autonomous, a task run or a run by hand.
  */
 
 /** Why nothing starts right now; null: there is room. */

@@ -5,7 +5,7 @@ import type { SessionLedger } from '../session-ledger.js'
 import { LEAD_HANDOFF } from '../domain/project-lead.js'
 import { MAX_RUNNING, MAX_STANDALONE } from '../domain/runner-gate.js'
 import { childrenOf, parentOf } from '../domain/task-relations.js'
-import { workerDelegation, type WorkerTaskHolds } from './worker-task.js'
+import { workerMode, type WorkerTaskHolds } from './worker-task.js'
 import { ownersFor, projectScope, type OwnedTask } from '../domain/task-owner.js'
 import { DISPLAY_TITLE_MAX, displayTitleOf, kebabTitle, PLACEHOLDER_TITLE } from '../domain/task-title.js'
 import { waitsOf } from '../domain/task-waits.js'
@@ -44,10 +44,11 @@ export interface SessionTaskDeps {
   /** The user's time zone as a session is told it, "Asia/Bangkok (UTC+7)" (domain/schedule.ts zoneLabel). */
   zone?: () => string
   /**
-   * The agent a spawned worker's new task is handed to (the space's agent), or null: then it gets no delegate. With it,
-   * the hold that keeps the runner off the task until the worker is on it (application/worker-task.ts).
+   * The space's agent: the agent of every task the cockpit makes for a session, and the one a spawned worker's new
+   * task is set autonomous for; null: none known, the task names no agent. With it, the hold that keeps the runner off
+   * a worker's task until the worker is on it (application/worker-task.ts).
    */
-  workerDelegate?(spaceId: string | null): string | null
+  spaceAgent?(spaceId: string | null): string | null
   workerHolds?: Pick<WorkerTaskHolds, 'start'>
   now?: () => Date
 }
@@ -57,7 +58,7 @@ interface Task {
   title: string | null
   content: string
   status: string
-  properties?: { stage?: string; checkpoint?: string; depends_on?: string[]; goal?: string; delegate?: string; display_title?: string; outcome?: string; waits?: unknown; waiting_on?: unknown }
+  properties?: { stage?: string; checkpoint?: string; depends_on?: string[]; goal?: string; agent?: string; mode?: string; display_title?: string; outcome?: string; waits?: unknown; waiting_on?: unknown }
   relations?: Array<{ relation: string; source_id: string; target_id: string }>
 }
 
@@ -70,7 +71,7 @@ export const SPLIT_RULES = [
   '- One session does this task from start to end. Work with several parts stays here and you do them in order: sequential work, and work that touches the same files as yours or needs your results along the way.',
   '- Make a sub-task (eml_create_task with parent_id) only for truly separate work: it has its own goal, its own result that can be checked without the rest, and ideally files that no other open step touches. If that does not hold, keep the work here.',
   '- Two steps that would change the same files do not run in parallel: chain them (depends_on) or make them one step.',
-  '- A sub-task stands on its own, because a fresh session reads only the sub-task: a goal (one checkable sentence), and content in the brief shape (Came up in · Decided so far · Open questions · Files, links, ids · Not to redo), plus depends_on, checkpoint and delegate.',
+  '- A sub-task stands on its own, because a fresh session reads only the sub-task: a goal (one checkable sentence), and content in the brief shape (Came up in · Decided so far · Open questions · Files, links, ids · Not to redo), plus depends_on, mode autonomous and a checkpoint.',
   `- At most ${MAX_RUNNING} steps of one task run at the same time, and ${MAX_STANDALONE} tasks without a parent per space; further ones wait. Plan a few steps that are each worth a session, not many small ones.`,
 ]
 
@@ -79,7 +80,7 @@ export const SPLIT_RULES = [
  * How an agent hands out work (decision agents-start-tasks-not-sessions): never as a session of its own, always as a
  * task the runner starts. A session that already works on the task gets a message instead.
  */
-export const HAND_OUT_WORK_RULE = 'Handing out work: you never start a session; work for an agent is a task the runner starts. Part of this task\'s own work: a step (eml_create_task with parent_id). Otherwise find the open task it belongs to (eml_list, eml_recall) and start its agent on it (eml_track_task with start=true, delegate and checkpoint when it has none yet, and in text what is new and what needs doing: the agent starts from the task and its journal); when there is none, create it in the customer\'s or topic\'s project (eml_create_task with delegate and checkpoint and a content that stands on its own). A session already works on that task: send it a message (SendMessage) instead.'
+export const HAND_OUT_WORK_RULE = 'Handing out work: you never start a session; work for an agent is a task the runner starts. Part of this task\'s own work: a step (eml_create_task with parent_id). Otherwise find the open task it belongs to (eml_list, eml_recall) and start its agent on it (eml_track_task with mode autonomous — it needs a goal and keeps or gets a checkpoint — or start=true when it is autonomous already, and in text what is new and what needs doing: the agent starts from the task and its journal); when there is none, create it in the customer\'s or topic\'s project (eml_create_task with mode autonomous, a goal, a checkpoint and a content that stands on its own). A session already works on that task: send it a message (SendMessage) instead.'
 
 export const WORKER_NEW_WORK_RULE = `- New work that is not part of this task: do not start it and do not create a task for it. ${NEW_WORK_AT_STOP}`
 
@@ -106,7 +107,7 @@ export function stepsContext(steps: readonly Task[], chat = true): string[] {
   const rank = (s: Task) => (isOpen(s) ? 0 : 1)
   const line = (s: Task) => {
     const other = waitsOf(s.properties)[0]
-    const state = isOpen(s) ? (other ? `${s.status}, waits on ${other.who}: ${other.why ?? ''}` : `${s.status}${s.properties?.delegate ? `, ${s.properties.delegate} works on it` : ''}`)
+    const state = isOpen(s) ? (other ? `${s.status}, waits on ${other.who}: ${other.why ?? ''}` : `${s.status}${s.properties?.mode === 'autonomous' && s.properties.agent ? `, ${s.properties.agent} works on it` : ''}`)
         : `${s.status === 'resolved' ? 'done' : s.status === 'invalidated' ? 'dropped' : 'replaced'}${s.properties?.outcome ? `: ${s.properties.outcome}` : ''}`
     return `- ${s.properties?.display_title ?? s.title ?? s.id} (${s.id}): ${state}`
   }
@@ -132,11 +133,11 @@ export interface TurnParty {
 
 /**
  * What the session reads at every start: its task, the rules of the task system and how it ends a turn.
- * `unattended`: a worker, with nobody to offer a split to. What a task handed to an agent does until it
- * is done goes by the task's delegate, whoever started the session.
+ * `unattended`: a worker, with nobody to offer a split to. What an autonomous task does until it is done goes
+ * by the task's mode, whoever started the session.
  */
 export function taskContext(task: Task, placeholder: boolean, turn: TurnParty, unattended = false, parent: Parent | null = null, steps: string[] = []): string {
-  const state = [task.status, task.properties?.stage, task.properties?.checkpoint ? `checkpoint ${task.properties.checkpoint}` : null, task.properties?.delegate ? `delegate ${task.properties.delegate}` : null].filter(Boolean).join(' · ')
+  const state = [task.status, task.properties?.stage, task.properties?.checkpoint ? `checkpoint ${task.properties.checkpoint}` : null, task.properties?.agent ? `agent ${task.properties.agent}` : null, task.properties?.mode === 'autonomous' ? 'autonomous' : 'with you'].filter(Boolean).join(' · ')
   return [
     '# Your task (cockpit task system)',
     task.properties?.display_title
@@ -161,13 +162,13 @@ export function taskContext(task: Task, placeholder: boolean, turn: TurnParty, u
     '## Rules',
     '- Progress, plans and decisions of this session go to this task: eml_track_task, eml_note / eml_decide with task_id.',
     `- ${HAND_OUT_WORK_RULE}`,
-    '- A task has an owner and may have a delegate: assignee_ids names the person who owns it, delegate the one agent that works on it. Handing work to an agent sets delegate; the owner stays. Never put an agent into assignee_ids.',
-    '- Planned steps of this task: eml_create_task with parent_id, depends_on, checkpoint (before · after · none) and delegate (your agent handle); the runner starts them.',
-    '- A task you create that an agent can do gets a checkpoint (default after; before when it needs the user\'s OK first) and a delegate: the runner starts it, also as a standalone task. Leave both out only when the person does it themselves or the user says so. Name the checkpoint and delegate you set in your reply.',
+    '- A task has an owner and an agent: assignee_ids names the person who owns it, agent the one of their agents that works on it, and mode says how — autonomous (the agent works on its own; the runner starts it) or with_you (with its owner in the chat). Only the owner, or their agent, sets autonomous. Never put an agent into assignee_ids.',
+    '- Planned steps of this task: eml_create_task with parent_id, depends_on, mode autonomous, a goal and a checkpoint (before · after · none); the runner starts them.',
+    '- A task you create that an agent can do gets mode autonomous, a goal and a checkpoint (default after; before when it needs the user\'s OK first): the runner starts it, also as a standalone task. Leave it with_you only when the person does it themselves or the user says so. Name the mode and checkpoint you set in your reply.',
     '- A step is done when it is closed: eml_track_task with status resolved and the outcome. The runner then starts the steps that depend on it; a step with checkpoint none starts on its own, so plan with care.',
     `- ${STEPS_HOLD_REVIEW}. A turn needs no check when it ${STEPS_COVER}.`,
     '- Never suggest closing a step that has a wake-up or a schedule: its check-back is still to come.',
-    `- Closing: a task with checkpoint before or after you never close on your own. ${FOR_REVIEW[0].toUpperCase()}${FOR_REVIEW.slice(1)}; its owner closes it, or tells you explicitly in the chat to close it, and only then you do. Code work is ready for review only once it runs in the user's cockpit (merged, released and installed), not when its PR is open or merged. A task with checkpoint none, or one an agent owns, you close yourself when it is done. A task with repeating times (a routine) no run closes, whatever its checkpoint: once its goal is reached, ${END_SCHEDULE_FIRST}; its owner closes it. A wake-up (a check-back) keeps no task open: it ends when the task closes.`,
+    `- Closing: a task with checkpoint before or after you never close on your own. ${FOR_REVIEW[0].toUpperCase()}${FOR_REVIEW.slice(1)}; its owner closes it, or tells you explicitly in the chat to close it, and only then you do. Code work is ready for review only once it runs in the user's cockpit (merged, released and installed), not when its PR is open or merged. A task with checkpoint none you close yourself when it is done. A task with repeating times (a routine) no run closes, whatever its checkpoint: once its goal is reached, ${END_SCHEDULE_FIRST}; its owner closes it. A wake-up (a check-back) keeps no task open: it ends when the task closes.`,
     '- Outputs (texts, drafts, results) go into the brain only when the task asks for it.',
     `- ${COCKPIT_ROUTES}`,
     '- When the work drifts from the task\'s name (the scope changed), rename it: eml_track_task display_title, with text saying why. The journal keeps the old name; the kebab title stays.',
@@ -180,7 +181,7 @@ export function taskContext(task: Task, placeholder: boolean, turn: TurnParty, u
     ...SPLIT_RULES,
     // Only a step leaves something for a main task; a session without end_turn has nothing to say it with.
     ...(parent && turn.tool !== false ? ['', FOR_PARENT_RULES] : []),
-    ...(task.properties?.delegate ? ['', untilDoneRules(task.properties.checkpoint)] : []),
+    ...(task.properties?.mode === 'autonomous' ? ['', untilDoneRules(task.properties.checkpoint)] : []),
     // A session without end_turn (Claude Code in the terminal fallback) has no turn routing: only the time zone.
     ...(turn.tool !== false ? ['', turnEndRules({ ...turn, tool: turn.tool })] : turn.zone ? ['', userZoneLine(turn.zone)] : []),
   ].join('\n')
@@ -234,17 +235,21 @@ export function createSessionTask(deps: SessionTaskDeps): SessionTask {
     // session's own project is not one of the brain (a folder-only project, or one the brain does not know).
     const originId = parentTask ?? requester?.taskId ?? null
     const origin = originId ? await brain.get(`/engram/${originId}`).catch(() => null) as (OwnedTask & { scope?: string }) | null : null
-    // A worker a session started works on its new task alone (application/worker-task.ts workerDelegation). Its
-    // session exists already, so the request is its creation: the run it writes, started then, closes the request.
-    const delegate = entry.worker && entry.parentSessionId && !entry.jobId ? deps.workerDelegate?.(entry.spaceId) ?? null : null
-    const handed = delegate ? workerDelegation(deps.workerHolds, delegate, entry.createdAt) : null
+    // Every task the cockpit makes names its agent: the space's, the agent of this session.
+    const agent = deps.spaceAgent?.(entry.spaceId) ?? null
+    // A worker a session started works on its new task on its own (application/worker-task.ts workerMode). Its
+    // session exists already, so the request is its creation: the run it writes, started then, closes the request. It
+    // runs here, with this member's agent, so its owner is this member: in a shared space only the owner sets a task
+    // autonomous.
+    const worker = entry.worker && entry.parentSessionId && !entry.jobId
+    const handed = worker && agent ? workerMode(deps.workerHolds, agent, entry.createdAt) : null
     const body = {
       title: placeholderTitle(sessionId, now()),
       content: `The work of cockpit session ${sessionId}; the task gets its name once the work is clear.${from}`,
       status: 'active',
-      assignee_ids: ownersFor(origin, deps.me),
+      assignee_ids: handed ? [deps.me] : ownersFor(origin, deps.me),
       ...(parentTask ? { parent_id: parentTask } : {}),
-      ...(handed ? { delegation: handed.delegation } : {}),
+      ...(handed ? handed.fields : agent ? { agent, mode: 'with_you' } : {}),
     }
     const post = (scope: string) => brain.post('/engram/task', { ...body, scope }) as Promise<Task>
     const own = brainId ? `project.${brainId}` : null

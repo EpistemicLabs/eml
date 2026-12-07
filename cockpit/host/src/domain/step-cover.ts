@@ -54,7 +54,7 @@ export interface StepFacts {
   id: string
   name: string
   turn: TurnResult
-  delegate?: string
+  agent?: string
   waitingOn?: { who?: string }
   nextRunAt: string | null
   due?: string
@@ -114,7 +114,7 @@ export function stepsSummary(steps: readonly StepFacts[], now: number): StepsSum
     const stall = stallOf(s, now)
     if (stall) stalls.push(stall)
     const how = stall ? null : coverOf(s, now)
-    const who = how === 'waits' ? s.waitingOn?.who : how === 'working' || how === 'checks_back' || how === 'runner' ? s.delegate : undefined
+    const who = how === 'waits' ? s.waitingOn?.who : how === 'working' || how === 'checks_back' || how === 'runner' ? s.agent : undefined
     return { id: s.id, name: s.name, how, ...(how === 'checks_back' && s.nextRunAt ? { at: s.nextRunAt } : {}), ...(who ? { who } : {}) }
   })
   const rank = (c: StepCover) => (c.how === null ? ORDER.length : ORDER.indexOf(c.how))

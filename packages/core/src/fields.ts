@@ -53,6 +53,12 @@ export const CHECKPOINTS = ['before', 'after', 'none'] as const
 /** v0.26: the agent CLI a task's runs use (claude · codex · qwen); absent: the cockpit's default. */
 export const TASK_PROVIDERS = ['claude', 'codex', 'qwen'] as const
 /**
+ * v0.27: how a task's agent works on it — on its own (the runner starts it and it stops at the task's checkpoint)
+ * or with its owner in the chat (decision task-agent-and-mode-fields).
+ */
+export const TASK_MODES = ['autonomous', 'with_you'] as const
+export type TaskMode = typeof TASK_MODES[number]
+/**
  * v0.23: what a wait is for, most urgent first — the order core picks waiting_on
  * from a task's waits by (task-state.ts). A question, a go or a failed run block
  * the agent and sort above the rest. v0.25: do (a step the person does themself,
@@ -130,33 +136,29 @@ export const TYPE_FIELDS: Record<EngramType, Record<string, FieldSpec>> = {
     // What has to be true for the task to be done; the agent proposes it and
     // checks it at every wake-up (decision agent-schedules-own-follow-ups).
     goal: text(),
-    // The one agent that works on the task; the owner stays in assignee_ids
-    // (decision task-delegate-one-agent).
-    delegate: text(),
+    // v0.27: the agent that works on the task, one of its owner's agents (the
+    // server checks it where the write is authored); the owner stays in
+    // assignee_ids. It stays when the mode changes (decision task-agent-and-mode-fields).
+    agent: text({ notBlank: true }),
+    // v0.27: autonomous (the agent works on its own) · with_you (it works with
+    // its owner). Setting autonomous makes the task ready for it in the same
+    // write (task-state.ts settleTaskMode).
+    mode: oneOf(TASK_MODES),
+    // v0.27: the runner's trigger — a request is open while no run on the task
+    // started at or after it. Only an autonomous task has one.
+    requested_at: date(),
     // v0.22: the task's name as a person reads it in a list (verb + object + scope,
     // about 60 characters). The kebab title stays the recall anchor and is not shown.
     display_title: text({ max: 80, notBlank: true }),
     // v0.26: the agent CLI the runner starts the task's sessions with (claude ·
-    // codex · qwen); absent, the cockpit's default. Its own field: taking the
-    // task back from its agent leaves it.
+    // codex · qwen); absent, the cockpit's default. Its own field: a change of
+    // agent or mode leaves it.
     provider: oneOf(TASK_PROVIDERS),
-    // v0.23: the hand-over to one agent as one value — the agent works on its
-    // own. requested_at is the runner's trigger (a request is open while no run
-    // started after it). delegate and checkpoint stay, and core keeps the three
-    // mirrored on every write (task-state.ts).
-    delegation: {
-      kind: 'map',
-      keys: {
-        agent: text({ required: true, notBlank: true }),
-        checkpoint: oneOf(CHECKPOINTS),
-        requested_at: date(),
-      },
-    },
     // The task's schedule — its repeating times (crons, five-field, read in
     // time_zone) and at most one wake-up (at, with why it was set); paused and
     // ends_at hold for the whole schedule. The next run time is computed, not
-    // stored. It is a field of the task, not of its delegation (who works on a
-    // task and when someone looks again are separate), and the wake-up names who
+    // stored. It is a field of the task, apart from its agent and mode (who works
+    // on a task and when someone looks again are separate), and the wake-up names who
     // it is for: by, a handle (an agent: a run on the task; a person: a
     // reminder), and by_session, the session that set it.
     // task-state.ts checks that it has a time and brings it to its stored form.

@@ -209,23 +209,23 @@ describe('splitting off from a session', () => {
     const handOvers = (refusal?: 'not_ready') => {
       const calls: { checked: unknown[]; submitted: unknown[]; withdrawn: string[] } = { checked: [], submitted: [], withdrawn: [] }
       const fake: HandOvers = {
-        async checkHandOver(spaceId, draft, req) { calls.checked.push({ spaceId, draft, req }); return refusal ? { ok: false, refusal } : { ok: true } },
+        async checkModeSwitch(spaceId, draft, req) { calls.checked.push({ spaceId, draft, req }); return refusal ? { ok: false, refusal } : { ok: true } },
         async submit(input) { calls.submitted.push(input); return { ok: true, command: { ...input, createdAt: '', undoUntil: '', state: 'pending' } } },
         withdraw(opId) { calls.withdrawn.push(opId) },
       }
       return { fake, calls }
     }
-    const alone = { mode: 'now' as const, delegate: 'motti', checkpoint: 'after', goal: 'The viewer opens PDFs.' }
+    const alone = { mode: 'autonomous' as const, agent: 'motti', checkpoint: 'after', goal: 'The viewer opens PDFs.' }
 
     it('makes a planned task, starts no session, and hands it over inside the split; Undo drops the hand-over', async () => {
       const { fake, calls } = handOvers()
       const { split, posts, spawned } = setup({ handOvers: fake })
-      const answer = await split.submit(input({ handOver: alone }))
+      const answer = await split.submit(input({ switchTo: alone }))
       expect(answer.ok && answer.command.split).toMatchObject({ createdTaskId: 't-new', spawnedSessionId: null, handedOver: true })
       expect(posts[0][1]).toMatchObject({ status: 'planned' })
       expect(spawned).toEqual([])
       expect(calls.checked).toEqual([{ spaceId: 'main', draft: { title: 'Media viewer', goal: 'The viewer opens PDFs.' }, req: alone }])
-      expect(calls.submitted).toEqual([{ opId: 'op-1:hand', kind: 'hand_over', spaceId: 'main', taskId: 't-new', handOver: alone }])
+      expect(calls.submitted).toEqual([{ opId: 'op-1:hand', kind: 'mode', spaceId: 'main', taskId: 't-new', switchTo: alone }])
       await split.undo('op-1')
       expect(calls.withdrawn).toEqual(['op-1:hand'])
     })
@@ -233,8 +233,8 @@ describe('splitting off from a session', () => {
     it('checks the hand-over against the Done when the split sets on the task, and writes it there', async () => {
       const { fake, calls } = handOvers()
       const { split, posts } = setup({ handOvers: fake })
-      const bare = { mode: 'now' as const, delegate: 'motti', checkpoint: 'after' }
-      await split.submit(input({ handOver: bare, goal: 'The viewer opens PDFs.', priority: 'high', dueDate: '2026-12-24' }))
+      const bare = { mode: 'autonomous' as const, agent: 'motti', checkpoint: 'after' }
+      await split.submit(input({ switchTo: bare, goal: 'The viewer opens PDFs.', priority: 'high', dueDate: '2026-12-24' }))
       expect(calls.checked).toEqual([{ spaceId: 'main', draft: { title: 'Media viewer', goal: 'The viewer opens PDFs.' }, req: bare }])
       expect(posts[0][1]).toMatchObject({ goal: 'The viewer opens PDFs.', priority: 'high', due_date: '2026-12-24' })
     })
@@ -242,15 +242,15 @@ describe('splitting off from a session', () => {
     it('refuses what the hand-over would refuse before anything is written', async () => {
       const { fake } = handOvers('not_ready')
       const { split, posts } = setup({ handOvers: fake })
-      expect(await split.submit(input({ handOver: { ...alone, goal: undefined } }))).toEqual({ ok: false, refusal: 'not_ready' })
+      expect(await split.submit(input({ switchTo: { ...alone, goal: undefined } }))).toEqual({ ok: false, refusal: 'not_ready' })
       expect(posts).toEqual([])
     })
 
-    it('refuses together, a split onto an existing task, and a cockpit without task commands', async () => {
+    it('refuses with you, a split onto an existing task, and a cockpit without task commands', async () => {
       const { fake } = handOvers()
-      expect(await setup({ handOvers: fake }).split.submit(input({ handOver: { mode: 'together', delegate: 'motti', desk: 'd1' } }))).toMatchObject({ ok: false, refusal: 'invalid' })
-      expect(await setup({ handOvers: fake }).split.submit(input({ existingTaskId: 't-open', handOver: alone }))).toMatchObject({ ok: false, refusal: 'invalid' })
-      expect(await setup().split.submit(input({ handOver: alone }))).toMatchObject({ ok: false, refusal: 'invalid' })
+      expect(await setup({ handOvers: fake }).split.submit(input({ switchTo: { mode: 'with_you', agent: 'motti', desk: 'd1' } }))).toMatchObject({ ok: false, refusal: 'invalid' })
+      expect(await setup({ handOvers: fake }).split.submit(input({ existingTaskId: 't-open', switchTo: alone }))).toMatchObject({ ok: false, refusal: 'invalid' })
+      expect(await setup().split.submit(input({ switchTo: alone }))).toMatchObject({ ok: false, refusal: 'invalid' })
     })
   })
 })

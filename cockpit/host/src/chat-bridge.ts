@@ -849,7 +849,7 @@ export class ChatBridge {
     // A new chat from the launcher brings its first message (and model); a known session never does.
     const prompt = isNew ? text(data.prompt).trim() || null : null
     const model = isNew && SAFE_MODEL.test(text(data.model)) ? text(data.model) : null
-    // A new session opened on a task (Work on it now, a task run with a desk) works on it, as the terminal's did.
+    // A new session opened on a task (with you in a desk, a task run with a desk) works on it, as the terminal's did.
     const taskId = isNew && SAFE_ID.test(text(data.taskId)) ? text(data.taskId) : null
     const greeting = greetingFor({ resume: !isNew, initialPrompt: prompt, greet: data.greet === true, worker: false })
     const handoff = this.handoff()
@@ -1299,7 +1299,7 @@ export class ChatBridge {
         })
       },
       onDropped: (text) => {
-        // Read for, still waiting, or just handed over: a runtime may stop it in each.
+        // Read for, still waiting, or just switched: a runtime may stop it in each.
         const taken = entry.reading ?? (entry.taken?.prompt === text ? entry.taken : null)
         if (taken) return this.dropped(entry, taken)
         const prompt = takePrompt(entry.prompts, text)
@@ -1312,7 +1312,7 @@ export class ChatBridge {
         ...(this.ctx.turnWake ? { turnWake: this.ctx.turnWake } : {}),
       }, entry.sessionId, call),
       onTurnEnding: async () => {
-        // Read now: its task may have been handed over or taken back during the turn. The turn's end reads it from here.
+        // Read now: its task may have been switched to autonomous or with you during the turn. The turn's end reads it from here.
         entry.alone = await this.worksAlone(entry.sessionId)
         // Its subagents or workflow runs still run: they wake it again, and that turn says how it stands.
         if (stillRunning({ agents: helperCount(entry), status: entry.status })) return null

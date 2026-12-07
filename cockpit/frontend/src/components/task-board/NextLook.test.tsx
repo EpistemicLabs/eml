@@ -10,7 +10,7 @@ import { NextLook } from './NextLook';
 const NOW = Date.parse('2026-11-19T03:35:00Z');
 const task: BoardTask = {
   id: 'daily', spaceId: 'main', spaceName: 'Main', project: 'acme', title: 'daily-brief', status: 'active', parentId: null, updatedAt: null,
-  turn: 'agent_scheduled', group: 'routine', delegate: 'atlas', coverage: { ok: true, how: 'at_time' }, urgency: 0, important: false, sessionIds: [], working: false,
+  turn: 'agent_scheduled', group: 'routine', agent: 'atlas', mode: 'autonomous', coverage: { ok: true, how: 'at_time' }, urgency: 0, important: false, sessionIds: [], working: false,
   nextRunAt: '2026-11-19T03:00:00.000Z', hasSchedule: true, owner: 'member', schedule: { crons: ['0 8 * * 1-5'], time_zone: 'Asia/Bangkok' },
 };
 const waiting = (note: string): TaskRun => ({ id: 'r', number: 1, trigger: 'schedule', dueAt: '2026-11-19T03:00:00.000Z', status: 'waiting', sessionId: null, startedAt: null, finishedAt: null, outcome: null, note, session: null });

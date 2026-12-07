@@ -22,14 +22,14 @@ afterEach(cleanup);
 describe('nowLine', () => {
   it('says who works on it and where; a silent run since when', () => {
     const run = { id: 'r', member: 'lasse', agent: 'atlas', state: 'running' as const, lastActivityAt: ago(5), here: true };
-    expect(nowLine(task({ turn: 'agent_working', delegate: 'nova', runs: [run] }), 'dominik', NOW)).toMatchObject({ text: 'Atlas is working on it', time: null });
+    expect(nowLine(task({ turn: 'agent_working', agent: 'nova', mode: 'autonomous', runs: [run] }), 'dominik', NOW)).toMatchObject({ text: 'Atlas is working on it', time: null });
     expect(nowLine(task({ turn: 'agent_working', runs: [{ ...run, here: false }] }), 'dominik', NOW)).toMatchObject({ text: 'Atlas is working on it', time: "on Lasse's cockpit" });
     expect(nowLine(task({ turn: 'agent_working', group: 'stale', runs: [{ ...run, state: 'stale' }] }), 'dominik', NOW))
       .toMatchObject({ text: 'Atlas has gone silent', time: 'since 11:55', note: 'It may have crashed: open it or run it again.' });
   });
 
   it('says whom a wait is on, since when, and puts the check-back into next', () => {
-    const t = task({ turn: 'waiting_on_others', delegate: 'atlas', nextRunAt: '2026-12-05T02:00:00Z', waitingOn: { who: 'lasse', kind: 'question', why: 'Skip test 0.2?', since: '2026-12-03T06:23:00Z' } });
+    const t = task({ turn: 'waiting_on_others', agent: 'atlas', mode: 'autonomous', nextRunAt: '2026-12-05T02:00:00Z', waitingOn: { who: 'lasse', kind: 'question', why: 'Skip test 0.2?', since: '2026-12-03T06:23:00Z' } });
     const now = nowLine(t, 'dominik', NOW);
     expect(now).toEqual({ text: 'Atlas waits on lasse', time: 'since 3 Dec 13:23', note: 'Skip test 0.2?.', look: 'Atlas checks back 5 Dec 09:00' });
     expect(nextLine({ statusLine: { now: 'Ready', next: 'Dominik: say yes', at: ago(60) } }, now.look)).toBe('Dominik: say yes · Atlas checks back 5 Dec 09:00');
@@ -39,7 +39,7 @@ describe('nowLine', () => {
 
   it('heads a kept wait that names another task with that task, the why under it', () => {
     const blocker = task({ id: 'b', title: 'pin-op-log-replay-before-schema-22' });
-    const t = task({ turn: 'waiting_on_others', delegate: 'motti', owner: 'dominik', waitingOn: { who: 'dominik', kind: 'outside', why: 'PHASE 2 only: pin-op-log-replay-before-schema-22 must land first' } });
+    const t = task({ turn: 'waiting_on_others', agent: 'motti', mode: 'autonomous', owner: 'dominik', waitingOn: { who: 'dominik', kind: 'outside', why: 'PHASE 2 only: pin-op-log-replay-before-schema-22 must land first' } });
     const line = nowLine(t, 'dominik', NOW, null, [t, blocker]);
     expect(line).toMatchObject({ text: 'Waits on', blocking: expect.objectContaining({ id: 'b' }), note: 'PHASE 2 only: pin-op-log-replay-before-schema-22 must land first.' });
     expect(line.text).not.toContain('someone outside');
@@ -55,10 +55,10 @@ describe('nowLine', () => {
     expect(nowLine(task({ status: 'superseded' }), 'dominik', NOW)).toEqual({ text: 'Replaced', time: null });
   });
 
-  it('says the board\'s sentence otherwise: an undo while handing over, a routine, its steps', () => {
-    expect(nowLine(task({ delegate: 'nova', pending: { opId: 'o', kind: 'hand_over', undoUntil: ago(-1) } }), 'dominik', NOW).text).toBe('Handed to Nova. You can undo this for a few seconds');
+  it('says the board\'s sentence otherwise: an undo while switching the mode, a routine, its steps', () => {
+    expect(nowLine(task({ agent: 'nova', mode: 'autonomous', pending: { opId: 'o', kind: 'mode', undoUntil: ago(-1) } }), 'dominik', NOW).text).toBe('Autonomous: Nova works on it on its own. You can undo this for a few seconds');
     expect(nowLine(task({ turn: 'agent_scheduled', group: 'steps', steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working', who: 'atlas' }] } }), 'dominik', NOW).text).toBe('Waiting on step “A” · Atlas working');
-    const routine = nowLine(task({ turn: 'agent_scheduled', group: 'routine', delegate: 'otto', hasSchedule: true, schedule: { crons: ['0 8 * * 1-5'], at: '2026-12-05T01:00:00Z' }, nextRunAt: '2026-12-05T01:00:00Z' }), 'dominik', NOW);
+    const routine = nowLine(task({ turn: 'agent_scheduled', group: 'routine', agent: 'otto', mode: 'autonomous', hasSchedule: true, schedule: { crons: ['0 8 * * 1-5'], at: '2026-12-05T01:00:00Z' }, nextRunAt: '2026-12-05T01:00:00Z' }), 'dominik', NOW);
     // Its sentence says the next run: no second time in next.
     expect(routine.text).toMatch(/^Repeats/);
     expect(routine.look).toBeUndefined();
@@ -89,7 +89,7 @@ describe('the activity box', () => {
   const points = (region: HTMLElement) => [...region.querySelector('ol')!.children].map((li) => li.textContent);
 
   it('is green with what is asked and the buttons on the now step; what the main one does is the next step', () => {
-    const { region } = box(task({ delegate: 'atlas', group: 'asked', turn: 'needs_you', statusLine: { now: 'Test 0.1 passed.', next: '', at: ago(30) } }), { item: item({ text: 'Refund, or a new tent?' }), parked: false });
+    const { region } = box(task({ agent: 'atlas', mode: 'autonomous', group: 'asked', turn: 'needs_you', statusLine: { now: 'Test 0.1 passed.', next: '', at: ago(30) } }), { item: item({ text: 'Refund, or a new tent?' }), parked: false });
     expect(tone(region)).toBe('you');
     expect(region.className).toContain('bg-(--color-v2-you-tint)');
     expect(region.className).not.toContain('border');
@@ -111,7 +111,7 @@ describe('the activity box', () => {
   });
 
   it('is red when the agent stopped: the stopped tint, its ink and icon, not the green of waits for you', () => {
-    const t = task({ delegate: 'otto', group: 'failed', turn: 'needs_you', waitingOn: { who: 'dominik', kind: 'stopped' } });
+    const t = task({ agent: 'otto', mode: 'autonomous', group: 'failed', turn: 'needs_you', waitingOn: { who: 'dominik', kind: 'stopped' } });
     const { region } = box(t, { item: item({ kind: 'stopped', text: 'Stopped while fetching stock: API timeout.' }), parked: false });
     expect(tone(region)).toBe('stopped');
     expect(region.className).toContain('bg-(--color-v2-stopped-tint)');
@@ -145,7 +145,7 @@ describe('the activity box', () => {
   });
 
   it('is green while a channel waits for the OK; Approve stays in the schedule section', () => {
-    const { region } = box(task({ turn: 'agent_scheduled', group: 'routine', delegate: 'otto', hasSchedule: true, needsOk: true }), null);
+    const { region } = box(task({ turn: 'agent_scheduled', group: 'routine', agent: 'otto', mode: 'autonomous', hasSchedule: true, needsOk: true }), null);
     expect(tone(region)).toBe('you');
     expect(within(region).getByText('Waiting for your OK')).toBeTruthy();
     expect(within(region).getByText(/until you approve them under Schedule\.$/)).toBeTruthy();
@@ -161,13 +161,13 @@ describe('the activity box', () => {
   });
 
   it('draws happened, now and next; a task without a handoff has no happened point', () => {
-    const t = task({ turn: 'agent_working', delegate: 'nova', runs: [{ id: 'r', member: 'dominik', agent: 'nova', state: 'running', lastActivityAt: ago(1), here: true }],
+    const t = task({ turn: 'agent_working', agent: 'nova', mode: 'autonomous', runs: [{ id: 'r', member: 'dominik', agent: 'nova', state: 'running', lastActivityAt: ago(1), here: true }],
       statusLine: { now: 'Day 6 of 14, split even.', next: 'Nova: report on 12 Dec', at: ago(80) } });
     const { region } = box(t, null, { commandNote: 'A command is still running (export, 4 min); the session continues when it finishes.' });
     expect(points(region)).toEqual(['10:40 · Day 6 of 14, split even.', 'Nova is working on itA command is still running (export, 4 min); the session continues when it finishes.', 'Next · Nova: report on 12 Dec']);
     expect(region.querySelector('[aria-current="step"] svg')?.getAttribute('data-kind')).toBe('working');
     cleanup();
-    const quiet = box(task({ turn: 'agent_working', delegate: 'nova' }), null).region;
+    const quiet = box(task({ turn: 'agent_working', agent: 'nova', mode: 'autonomous' }), null).region;
     expect(points(quiet)).toHaveLength(1);
   });
 

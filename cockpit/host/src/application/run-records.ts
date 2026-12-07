@@ -14,9 +14,9 @@ import { runIdOf, runOriginOf, runStateOf, runsOf, sessionOfRun, type RunEndReas
  *   - ended put_away when the session is put away, finished when it leaves the ledger;
  *   - ended crashed when the host starts and finds one of its member's open runs without a live session;
  *   - an ended run whose session runs again is resumed (the same run: it is the same session);
- *   - a session a delegation continued (application/task-runner.ts) gets a new run from then: the earlier one ends
+ *   - a session a switch to autonomous continued (application/task-runner.ts) gets a new run from then: the earlier one ends
  *     finished, and the new one has an id and a start of its own (domain/runs.ts runIdOf), so its start closes the
- *     delegation's request as a new session's run would.
+ *     task's start request as a new session's run would.
  * Sync compares this host's sessions with what it wrote and writes the difference; with nothing changed it writes
  * nothing. The brain is read once per space, at the first sync after the host started. A run's task is fixed: a session
  * moved to another task ends its run and is left to the ledger. A write the brain refuses (no such task in it, another
@@ -33,7 +33,7 @@ export interface RunSession {
   jobId: string | null
   worker: boolean
   parentSessionId: string | null
-  /** When its current run started, when later than the session (a delegation continued it); null: its first run. */
+  /** When its current run started, when later than the session (a switch to autonomous continued it); null: its first run. */
   runStartedAt: string | null
 }
 
@@ -147,11 +147,11 @@ export function createRunRecords(deps: RunRecordsDeps, opts: { pokeMs?: number }
     for (const s of sessions) {
       const runId = runIdOf(s.sessionId, s.runStartedAt)
       if (!s.taskId || refused.get(s.sessionId) === runId) continue
-      // A refusal covers the run it was for; the session's later run (a delegation continued it) is written again.
+      // A refusal covers the run it was for; the session's later run (a switch to autonomous continued it) is written again.
       refused.delete(s.sessionId)
       try {
         let prev = written.get(s.sessionId)
-        // A delegation continued the session: its earlier run ends, and the new one is written as any first run is.
+        // A switch to autonomous continued the session: its earlier run ends, and the new one is written as any first run is.
         if (prev && prev.runId !== runId && !s.archived) {
           if (prev.state !== 'ended') await put(brain, s.sessionId, prev, { state: 'ended', end_reason: 'finished' })
           written.delete(s.sessionId)

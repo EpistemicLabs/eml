@@ -1,4 +1,4 @@
-import type { DelegationFields, ScheduleFields } from '../domain/delegation.js'
+import type { ScheduleFields } from '../domain/task-mode.js'
 import { clearWake, runComingAt, type ScheduleFacts } from '../domain/task-schedule.js'
 import { JOB_LIMITS } from '../domain/job.js'
 import type { EmlApi } from '@engramprotocol/mcp-server'
@@ -12,7 +12,7 @@ import { trackWaits } from './task-waits.js'
 /**
  * The next-step check (decision agent-schedules-own-follow-ups-cockpit-guarantees):
  * the agent decides whether and when to check again; the cockpit only makes
- * sure no task handed to an agent goes silent. When a session's turn ended and
+ * sure no autonomous task goes silent. When a session's turn ended and
  * its task is still open, the task needs at least one next trigger:
  *
  *   - a wait this session set since its run began, on whomever (the user, another
@@ -25,7 +25,7 @@ import { trackWaits } from './task-waits.js'
  *   - another session on the task that is working, or one of the user's own
  *     (not a worker): the task is in their conversation;
  *   - a step of the task the runner can move: active, or planned with a
- *     checkpoint and a delegate, and dependencies that can still resolve,
+ *     checkpoint and autonomous, and dependencies that can still resolve,
  *     under an active task.
  *
  * None: the session gets the one reminder of its stop (domain/turn-end.ts,
@@ -35,7 +35,7 @@ import { trackWaits } from './task-waits.js'
  * the task waits on the user at once.
  *
  * Who is checked: a session that works on its own (domain/session-attention.ts
- * worksAlone): its task is handed to an agent (the task names a delegate),
+ * worksAlone): its task is autonomous,
  * whoever started the session, or a session or a job started it as a worker.
  *
  * Watching is seeing: a session open in a pane counts as watched only once the
@@ -51,7 +51,7 @@ import { trackWaits } from './task-waits.js'
  *
  * A job's worker that ended done with only its next run ahead rescheduled
  * quietly: it leaves the lists (quiet), its handoff is the journal entry.
- * The task is read anew at every check, so one closed or handed over while the
+ * The task is read anew at every check, so one closed or switched while the
  * session was in its turn is seen as it is now. The marks are in memory: a
  * restart forgets them, and the next turn starts over.
  */
@@ -78,8 +78,8 @@ export interface JobFacts {
 export interface StepFacts {
   status: string
   checkpoint?: string
-  /** An agent is its delegate: the runner may start it. */
-  delegated: boolean
+  /** Its agent works on it on its own: the runner may start it. */
+  autonomous: boolean
   /** Every dependency is open or resolved (an invalidated one never resolves). */
   depsCanResolve: boolean
 }
@@ -87,7 +87,7 @@ export interface StepFacts {
 interface Task {
   id: string
   status: string
-  properties?: { checkpoint?: string; depends_on?: string[]; assignee_ids?: string[]; delegate?: string; delegation?: DelegationFields; schedule?: ScheduleFields | null; waits?: unknown; waiting_on?: unknown }
+  properties?: { checkpoint?: string; depends_on?: string[]; assignee_ids?: string[]; agent?: string; mode?: string; schedule?: ScheduleFields | null; waits?: unknown; waiting_on?: unknown }
   relations?: Array<{ source_id: string; target_id: string; relation: string }>
 }
 
@@ -112,7 +112,7 @@ export function nextTriggers(facts: {
   if (facts.nextRunAt !== null || facts.jobs.some((j) => !j.held && (j.channel || j.runWaiting))) found.push('job')
   if (facts.otherSession) found.push('session')
   const runnable = (s: StepFacts) => s.status === 'active'
-    || (s.status === 'planned' && Boolean(s.checkpoint) && s.delegated && s.depsCanResolve)
+    || (s.status === 'planned' && Boolean(s.checkpoint) && s.autonomous && s.depsCanResolve)
   if (facts.steps.some(runnable)) found.push('step')
   return found
 }
@@ -185,7 +185,7 @@ export function createNextStepCheck(deps: NextStepDeps): NextStepCheck {
     const space = deps.spaces.resolve(entry.spaceId)
     const brain = deps.brain(space)
     if (!brain) return
-    // Read now, not kept from the turn's end: another session may have closed the task or handed it over since.
+    // Read now, not kept from the turn's end: another session may have closed the task or switched its mode since.
     const task = await brain.get(`/engram/${entry.taskId}`, { with_relations: 'true' }) as Task
     if (task.status !== 'planned' && task.status !== 'active') {
       nudged.delete(sessionId)
@@ -193,7 +193,7 @@ export function createNextStepCheck(deps: NextStepDeps): NextStepCheck {
       return
     }
     // The user's conversation: nothing is required of it.
-    if (!worksAlone({ delegated: Boolean(task.properties?.delegate), worker: entry.worker, spawned: wasSpawned(entry) })) {
+    if (!worksAlone({ autonomous: task.properties?.mode === 'autonomous', worker: entry.worker, spawned: wasSpawned(entry) })) {
       nudged.delete(sessionId)
       later.delete(sessionId)
       return
@@ -217,7 +217,7 @@ export function createNextStepCheck(deps: NextStepDeps): NextStepCheck {
       steps.push({
         status: child.status,
         checkpoint: child.properties?.checkpoint,
-        delegated: Boolean(child.properties?.delegate),
+        autonomous: child.properties?.mode === 'autonomous',
         depsCanResolve: depTasks.every((d) => d !== null && ['planned', 'active', 'resolved'].includes(d.status)),
       })
     }

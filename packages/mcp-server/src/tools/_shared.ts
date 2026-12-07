@@ -11,6 +11,8 @@ export const STAGES = ['ideation', 'planning', 'ready', 'implementation'] as con
 export const PRIORITIES = ['urgent', 'high', 'normal', 'low'] as const
 /** v0.22 task system: where a step stops for its person (core CHECKPOINTS). */
 export const CHECKPOINTS = ['before', 'after', 'none'] as const
+/** v0.27: how a task's agent works on it (core TASK_MODES). */
+export const MODES = ['autonomous', 'with_you'] as const
 /** v0.26: the agent CLI a task's runs use (core TASK_PROVIDERS). */
 export const PROVIDERS = ['claude', 'codex', 'qwen'] as const
 export const BINDINGS = ['task', 'standing'] as const

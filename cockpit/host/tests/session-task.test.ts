@@ -63,7 +63,7 @@ describe('session task', () => {
   }
   const id = (n: number) => `0000000${n}-aaaa-bbbb-cccc-dddddddddddd`
 
-  it('hands a spawned worker\'s new task to the space\'s agent with checkpoint none, held off the runner until the worker has it', async () => {
+  it('makes a spawned worker\'s new task autonomous for the space\'s agent with checkpoint none, its member as owner, held off the runner until the worker has it', async () => {
     const { createWorkerTaskHolds } = await import('../src/application/worker-task.js')
     const ledger = new mods.SessionLedger()
     const [starter, worker, own] = ['f0000001', 'f0000002', 'f0000003'].map((p) => `${p}-aaaa-bbbb-cccc-dddddddddddd`)
@@ -71,33 +71,34 @@ describe('session task', () => {
     const holds = createWorkerTaskHolds()
     const tasks = mods.createSessionTask({
       ledger, spaces: { resolve: () => ({ shared: false }) as never }, brain: () => brain, me: 'lara', endTurnTool: () => false,
-      now: () => new Date('2026-11-17T10:00:00Z'), workerDelegate: () => 'atlas', workerHolds: holds,
+      now: () => new Date('2026-11-17T10:00:00Z'), spaceAgent: () => 'atlas', workerHolds: holds,
     })
     ledger.expectParent(worker, starter)
     ledger.recordSpawn(worker, null, 'bp-eml', 'claude', true)
     await tasks.context(worker)
     // requested at the session's creation, not at its first hook: the run it writes (started then) closes the request
     const createdAt = ledger.get(worker)!.createdAt
-    expect(brain.posts[0].body).toMatchObject({ delegation: { agent: 'atlas', checkpoint: 'none', requested_at: createdAt } })
-    const { requestOpen } = await import('../src/domain/delegation.js')
-    const posted = { status: 'active', properties: { delegation: brain.posts[0].body.delegation as never } }
+    expect(brain.posts[0].body).toMatchObject({ assignee_ids: ['lara'], agent: 'atlas', mode: 'autonomous', checkpoint: 'none', requested_at: createdAt, goal: 'The work the starting session asked for is done and reported back to it.' })
+    const { requestOpen } = await import('../src/domain/task-mode.js')
+    const { assignee_ids: _owner, ...fields } = brain.posts[0].body as Record<string, never>
+    const posted = { status: 'active', properties: fields }
     expect(requestOpen(posted, null)).toBe(true)
     expect(requestOpen(posted, createdAt)).toBe(false)
     expect(holds.holds(ledger.get(worker)!.taskId!)).toBe(true)
-    // the user's own session, a worker the runner started (no parent) and a job's run get no delegate from here
+    // the user's own session, a worker the runner started (no parent) and a job's run work with the owner: agent, mode with_you
     ledger.recordSpawn(own, null, 'bp-eml', 'claude')
     await tasks.context(own)
-    expect(brain.posts.at(-1)!.body).not.toHaveProperty('delegation')
+    expect(brain.posts.at(-1)!.body).toMatchObject({ agent: 'atlas', mode: 'with_you' })
     const [runnerWorker, jobRun] = ['f0000004', 'f0000005'].map((p) => `${p}-aaaa-bbbb-cccc-dddddddddddd`)
     ledger.recordSpawn(runnerWorker, null, 'bp-eml', 'claude', true)
     await tasks.context(runnerWorker)
-    expect(brain.posts.at(-1)!.body).not.toHaveProperty('delegation')
+    expect(brain.posts.at(-1)!.body).toMatchObject({ mode: 'with_you' })
     ledger.expectParent(jobRun, starter)
     ledger.recordSpawn(jobRun, null, 'bp-eml', 'claude', true)
     ledger.setJobId(jobRun, 'job-1')
     const before = brain.posts.length
     await tasks.context(jobRun)
-    expect(brain.posts.slice(before).filter((p) => p.path === '/engram/task').every((p) => !('delegation' in p.body))).toBe(true)
+    expect(brain.posts.slice(before).filter((p) => p.path === '/engram/task').every((p) => p.body.mode !== 'autonomous')).toBe(true)
   })
 
   it('gives a session without a task a placeholder task in its project, once', async () => {
@@ -108,7 +109,7 @@ describe('session task', () => {
     expect(brain.posts[0].body).toMatchObject({ scope: 'project.eml', status: 'active', title: 'session-2026-11-17-00000001', assignee_ids: ['lara'] })
     expect(ledger.get(id(1))).toMatchObject({ taskId: 't1', taskAuto: true })
     expect(first).toBe(second)
-    expect(first).toContain('**session-2026-11-17-00000001** · t1 [active]')
+    expect(first).toContain('**session-2026-11-17-00000001** · t1 [active · with you]')
     expect(first).toContain('give it its name as above')
     expect(first).toContain('calls this session by its task\'s name')
   })
@@ -150,7 +151,7 @@ describe('session task', () => {
     ledger.recordSpawn(id(14), null, 'bp-eml', 'claude', false, 'given')
     const text = await tasks.context(id(14))
     expect(brain.posts).toHaveLength(0)
-    expect(text).toContain('**homepage-v4b** · given [active · implementation]')
+    expect(text).toContain('**homepage-v4b** · given [active · implementation · with you]')
     expect(text).not.toContain('takes the session\'s name')
     expect(ledger.get(id(14))!.taskAuto).toBeUndefined()
   })
@@ -292,9 +293,9 @@ describe('session task', () => {
     }
   })
 
-  it('shows the task\'s goal, asks for one when it is missing, and gives the follow-up rules by the task\'s delegate', async () => {
+  it('shows the task\'s goal, asks for one when it is missing, and gives the follow-up rules by the task\'s mode', async () => {
     const brain = fakeBrain()
-    brain.tasks.set('t-dw', { id: 't-dw', title: 'acme-rescue', content: 'Win Acme back.', status: 'active', properties: { goal: 'Kim confirmed the cancellation is withdrawn', delegate: 'atlas' } })
+    brain.tasks.set('t-dw', { id: 't-dw', title: 'acme-rescue', content: 'Win Acme back.', status: 'active', properties: { goal: 'Kim confirmed the cancellation is withdrawn', agent: 'atlas', mode: 'autonomous' } })
     brain.tasks.set('t-none', { id: 't-none', title: 'other', content: 'Other work.', status: 'active', properties: {} })
     const { ledger, tasks } = setup({ shared: false }, brain)
     ledger.recordSpawn('worker-dw', null, 'bp-eml', 'claude', true, 't-dw')

@@ -199,17 +199,21 @@ export interface TrackTaskInput {
   subjects?: string[]
   /** v0.22 task system: steps that must be done first; null clears. */
   depends_on?: string[] | null
-  /** v0.22 task system: before · after · none; null clears. */
+  /** v0.22 task system: where an autonomous agent stops for its owner — before · after · none; null clears (not while autonomous). */
   checkpoint?: string | null
   /** v0.22 task system: who acts next, set by the cockpit's router; null clears. */
   waiting_on?: Record<string, string> | null
   /** v0.22 task system: what has to be true for the task to be done; null clears. */
   goal?: string | null
-  /** v0.22 task system: the one agent that works on the task (the owner stays in assignee_ids); null clears. */
-  delegate?: string | null
+  /** v0.27: the agent that works on the task, one of its owner's agents; it cannot be cleared. */
+  agent?: string | null
+  /** v0.27: autonomous · with_you (task-state.ts settleTaskMode). */
+  mode?: string | null
+  /** v0.27: the start request (the runner's trigger); only on an autonomous task, null clears. */
+  requested_at?: string | null
+  /** v0.27: true = a new start request now (requested_at = the write's time); needs an autonomous task without a schedule. */
+  start?: boolean
   display_title?: string | null
-  /** v0.23: the hand-over as one value ({ agent, checkpoint?, requested_at? }, see task-state.ts); mirrors delegate and checkpoint; null clears all three. */
-  delegation?: Record<string, unknown> | null
   /** v0.25: the task's schedule ({ crons?, at?, why?, by?, by_session?, time_zone?, paused?, ends_at? }, see task-state.ts); null ends it. */
   schedule?: Record<string, unknown> | null
   /** v0.26: the agent CLI the task's runs use (claude · codex · qwen); null clears (the cockpit's default). */
@@ -531,9 +535,9 @@ export class EngramStore {
       conditions.push("json_extract(c.properties, '$.waiting_on.who') = ?")
       params.push(q.waiting_on)
     }
-    if (q.delegate) {
-      conditions.push("json_extract(c.properties, '$.delegate') = ?")
-      params.push(q.delegate)
+    if (q.task_agent) {
+      conditions.push("json_extract(c.properties, '$.agent') = ?")
+      params.push(q.task_agent)
     }
     if (q.change_type) {
       conditions.push("json_extract(c.properties, '$.change_type') = ?")

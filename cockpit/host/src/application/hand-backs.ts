@@ -22,8 +22,8 @@ import { answeredSince, closedAtOf, type TakesOver } from './steps-done.js'
  *
  * In a shared space a row is delivered only where the main task's owner works.
  *
- * A main task that has neither an open session here nor a delegate gets a session of the space's agent started once its
- * last step closed. It only checks the goal, adds one step or asks the owner, and does not become the delegate (goalOnly).
+ * A main task that has neither an open session here nor is autonomous gets a session of the space's agent started once its
+ * last step closed. It only checks the goal, adds one step or asks the owner, and does not set the task autonomous (goalOnly).
  */
 
 type Brain = Pick<EmlApi, 'get' | 'post'>
@@ -34,7 +34,7 @@ interface Task extends TaskRelations {
   scope?: string
   updated_at?: string
   entries?: Array<{ kind?: string; at?: string; text?: string | null }>
-  properties?: { display_title?: string; outcome?: string; assignee_ids?: string[]; delegate?: string; waits?: unknown; waiting_on?: unknown }
+  properties?: { display_title?: string; outcome?: string; assignee_ids?: string[]; mode?: string; waits?: unknown; waiting_on?: unknown }
 }
 
 export interface HandBacksDeps {
@@ -80,7 +80,7 @@ export interface HandBacks {
   /** Finds the main tasks of this member whose last step closed, and tries again what is not journaled. */
   check(space: BrainSpace, brain: Brain): Promise<void>
   /** The main task's agent checks the goal after its last step closed, so the owner is not asked (application/steps-done.ts). */
-  takesOver(spaceId: string, parentId: string, closedAt: string, delegate: string | undefined): TakesOver
+  takesOver(spaceId: string, parentId: string, closedAt: string, autonomous: boolean): TakesOver
   /** Delivers what is due. Never throws. */
   tick(): Promise<void>
   /**
@@ -253,7 +253,7 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
     if (now.length === 0) return true
     if (deps.sessionOn(parentId) !== sessionId || !deps.reachable(sessionId) || deps.running(sessionId) || !go()) return false
     const openAsk = waitsOf(parent.properties).find((w) => (w.session_id ?? w.id) === sessionId && w.kind !== 'outside')?.why ?? null
-    const goalOnly = !parent.properties?.delegate && store.isGoalSession(sessionId)
+    const goalOnly = parent.properties?.mode !== 'autonomous' && store.isGoalSession(sessionId)
     given(now, sessionId)
     const outcome = await deps.deliver(sessionId, batchMessage({ rows: now, openAsk, goalOnly })).catch((err: Error) => {
       once(`send ${parentId}`, `[hand-back] to ${sessionId.slice(0, 8)} failed: ${err.message}`)
@@ -292,7 +292,7 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
     return owner !== undefined && !deps.runComing(parent) && !answeredSince(parent, owner, closedAt)
   }
 
-  /** Nobody has the main task open: a session is started with the batch. Without a delegate only for the goal check. */
+  /** Nobody has the main task open: a session is started with the batch. On a task with its owner only for the goal check. */
   const start = async (rows: readonly HandBack[]): Promise<boolean> => {
     const { parentId, spaceId } = rows[0]
     const space = deps.space(spaceId)
@@ -306,7 +306,7 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
     if (deps.sessionOn(parentId) || deps.starting(parentId)) return false
     const now = rows.map((r) => store.get(r.id)).filter((r): r is HandBack => r !== undefined && isUnread(r))
     if (now.length === 0) return true
-    const goalOnly = !parent.properties?.delegate
+    const goalOnly = parent.properties?.mode !== 'autonomous'
     const closedAt = await stillLast(brain, parent, now)
     if (closedAt === null || (goalOnly && !goalUnseen(parent, closedAt))) {
       notTheGoal(now)
@@ -393,14 +393,14 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
   return {
     check,
 
-    takesOver(spaceId, parentId, closedAt, delegate) {
+    takesOver(spaceId, parentId, closedAt, autonomous) {
       const failedAt = unread.get(parentId)
       if (failedAt !== undefined && deps.now() - failedAt < REDELIVER_MS) return 'for_now'
       const row = store.rows().find((r) => r.parentId === parentId && r.lastStep && r.id === handBackId(r.stepId, `closed:${closedAt}`))
       // Closed after the closes were last read: its row comes with the next look.
       if (!row) return Date.parse(closedAt) >= (checkedAt.get(spaceId) ?? Infinity) ? 'for_now' : 'no'
       const at = row.deliveredTo ?? deps.sessionOn(parentId)
-      const goal = !delegate && store.isGoalSession(at) ? at : null
+      const goal = !autonomous && store.isGoalSession(at) ? at : null
       // Nobody looks after a session that only checks the goal: what it asked is known once its turn is routed.
       if (goal && row.state !== 'delivered' && deps.running(goal)) return 'for_now'
       const ended: TakesOver = goal ? { unlessAskedBy: goal } : 'no'

@@ -1,10 +1,10 @@
 import { ownerOf, runsHere, type OwnedTask } from './task-owner.js'
-import { requestOpen, type DelegationFields, type ScheduleFields } from './delegation.js'
+import { requestOpen, type ModeFields, type ScheduleFields } from './task-mode.js'
 import { mostUrgent, waitsOf } from './task-waits.js'
 import { waitKind } from './task-turn.js'
 
 /**
- * Whether the runner (application/task-runner.ts) starts a delegated task now, and if not, why. The runner and the
+ * Whether the runner (application/task-runner.ts) starts an autonomous task now, and if not, why. The runner and the
  * task board both ask this one function, so the board never says "next in line" for a task the runner skips.
  *
  * The checks come in the order a person needs the reason: something that is not runner work at all first, then a
@@ -15,7 +15,7 @@ import { waitKind } from './task-turn.js'
 
 /** At most this many steps of one parent hold a slot at the same time. */
 export const MAX_RUNNING = 5
-/** At most this many standalone tasks (no parent, a delegate with a checkpoint) hold a slot per space at the same time. */
+/** At most this many standalone tasks (no parent, autonomous) hold a slot per space at the same time. */
 export const MAX_STANDALONE = 8
 
 /**
@@ -49,9 +49,9 @@ export function newestStart(...starts: Array<number | string | null | undefined>
   return ms.length ? Math.max(...ms) : null
 }
 
-/** A task in the space's standalone cap group: no parent, and a delegate with a checkpoint (steps count per parent). */
-export const isStandaloneRunnerTask = (task: { parent_id?: string | null; properties?: { checkpoint?: string; delegate?: string } | null }): boolean =>
-  !task.parent_id && Boolean(task.properties?.checkpoint && task.properties.delegate)
+/** A task in the space's standalone cap group: no parent, and autonomous (steps count per parent). */
+export const isStandaloneRunnerTask = (task: { parent_id?: string | null; properties?: { mode?: string } | null }): boolean =>
+  !task.parent_id && task.properties?.mode === 'autonomous'
 
 /** A task one of the runner's checks reads: the task and its depends_on steps as the brain has them. */
 export interface GateTask extends OwnedTask {
@@ -59,10 +59,8 @@ export interface GateTask extends OwnedTask {
   status: string
   scope: string
   title?: string | null
-  properties?: (OwnedTask['properties'] & {
-    checkpoint?: string
-    delegate?: string
-    delegation?: DelegationFields | null; schedule?: ScheduleFields | null
+  properties?: (OwnedTask['properties'] & ModeFields & {
+    schedule?: ScheduleFields | null
     display_title?: string
     waiting_on?: { who?: string; kind?: string; why?: string } | Record<string, string>
     waits?: unknown
@@ -78,7 +76,7 @@ export interface GateInput {
   parentId?: string
   /** Its depends_on steps in order; null for one the brain could not give. */
   deps: Array<{ id: string; task: GateTask | null }>
-  /** Tasks in its cap group (its parent's steps, or the space's standalone delegated tasks) that hold a slot (holdsSlot). */
+  /** Tasks in its cap group (its parent's steps, or the space's standalone autonomous tasks) that hold a slot (holdsSlot). */
   running: number
   /** In a shared space (or one whose sharing is not confirmed yet), each member's cockpit starts only its member's tasks. */
   shared: boolean | null
@@ -86,7 +84,7 @@ export interface GateInput {
   me: string
   /** A session works on it already. */
   busy?: boolean
-  /** Its hand-over can still be undone, or the owner works on it with the agent (Work on it now). */
+  /** Its switch to autonomous can still be undone, or the owner works on it with the agent (with you, in a desk). */
   held?: boolean
   /** Its schedule has a run coming up that will start it: a time ahead, one due now, or a run waiting to start (domain/task-schedule.ts runComingAt). */
   scheduled?: boolean
@@ -95,7 +93,7 @@ export interface GateInput {
 }
 
 export type RunnerBlock =
-  /** Not runner work: closed, without a delegation with a checkpoint, or no open request (domain/delegation.ts). */
+  /** Not runner work: closed, not autonomous, or no open request (domain/task-mode.ts). */
   | { kind: 'not_runner_work' }
   | { kind: 'waiting'; who: string }
   | { kind: 'scheduled' }
@@ -117,8 +115,8 @@ export function runnerBlock(input: GateInput): RunnerBlock | null {
   const props = task.properties ?? {}
   if (!requestOpen(task, input.lastRunStartedAt ?? null)) return { kind: 'not_runner_work' }
   // A wait on someone outside does not hold an open request back: the agent is not waiting for an answer it needs to
-  // start, and the request is someone's explicit word to start it (Delegate now, eml_track_task start, a task created
-  // with a delegate and a checkpoint). Any other wait (a question, a go, a do, a review) still does: its answer comes first.
+  // start, and the request is someone's explicit word to start it (setting it autonomous, eml_track_task start, a task
+  // created autonomous). Any other wait (a question, a go, a do, a review) still does: its answer comes first.
   const who = mostUrgent(waitsOf(props).filter((w) => waitKind(w) !== 'outside'))?.who
   if (who) return { kind: 'waiting', who }
   if (input.scheduled) return { kind: 'scheduled' }

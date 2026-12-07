@@ -66,10 +66,10 @@ const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const enabled = (name: string) => waitFor(() => expect((button(name) as HTMLButtonElement).disabled).toBe(false));
 
 describe('the New task window', () => {
-  it('from the sidebar: empty, With me, the mission picked from the space; Start waits for the text', async () => {
+  it('from the sidebar: empty, With you, the mission picked from the space; Start waits for the text', async () => {
     open();
     expect(screen.getByRole('heading', { name: 'New task' })).toBeTruthy();
-    expect(screen.getByRole('radio', { name: 'With me' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('radio', { name: 'With you' }).getAttribute('aria-checked')).toBe('true');
     expect((screen.getByRole('textbox', { name: 'What should happen?' }) as HTMLTextAreaElement).value).toBe('');
     await screen.findByRole('button', { name: 'Mission: EML UI/UX' });
     expect(screen.getByText(/Desk 1/)).toBeTruthy();
@@ -128,26 +128,26 @@ describe('the New task window', () => {
     expect(posts[1].body.opId).not.toBe(posts[0].body.opId);
   });
 
-  it('Agent alone needs Done when before it hands over', async () => {
+  it('Autonomous needs Done when before it starts', async () => {
     open({ text: 'List the paths', projectId: 'bp-eml', mode: 'alone' });
     await screen.findByRole('button', { name: 'Mission: EML UI/UX' });
-    expect((button('Hand to Atlas') as HTMLButtonElement).disabled).toBe(true);
+    expect((button('Start autonomous') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByRole('textbox', { name: 'Done when' }), { target: { value: 'A table' } });
-    await enabled('Hand to Atlas');
-    fireEvent.click(button('Hand to Atlas'));
-    await waitFor(() => expect(posts[0]?.body).toMatchObject({ mode: 'alone', goal: 'A table', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } }));
+    await enabled('Start autonomous');
+    fireEvent.click(button('Start autonomous'));
+    await waitFor(() => expect(posts[0]?.body).toMatchObject({ mode: 'alone', goal: 'A table', agentMode: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } }));
   });
 
-  it('an existing task (Start): its name and goal instead of fields, no Only create; it hands over', async () => {
-    live.board = board([task({ goal: 'Lasse picked a way', delegate: 'atlas' })]);
+  it('an existing task (Start): its name and goal instead of fields, no Only create; it switches to autonomous', async () => {
+    live.board = board([task({ goal: 'Lasse picked a way', agent: 'atlas', mode: 'with_you' })]);
     open({ existing: { taskId: 't1', spaceId: 'main' } });
     expect(screen.getByRole('heading', { name: 'Start task' })).toBeTruthy();
     expect(screen.getByText('Phone menu')).toBeTruthy();
     expect(screen.getByText('Lasse picked a way')).toBeTruthy();
     expect(screen.queryByRole('radio', { name: 'Only create' })).toBeNull();
-    fireEvent.click(button('Hand to Atlas'));
-    await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/t1/hand-over'));
-    expect(posts[0].body).toMatchObject({ spaceId: 'main', mode: 'now', delegate: 'atlas', checkpoint: 'after' });
+    fireEvent.click(button('Switch to autonomous'));
+    await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/tasks/t1/mode'));
+    expect(posts[0].body).toMatchObject({ spaceId: 'main', mode: 'autonomous', agent: 'atlas', checkpoint: 'after' });
     expect(posts[0].body).not.toHaveProperty('goal');
   });
 
@@ -156,11 +156,11 @@ describe('the New task window', () => {
     open({ existing: { taskId: 't1', spaceId: 'main', mode: 'alone', advance: { prompt: 'Use the task-run skill for task t1.', projectId: 'bp-eml', title: 'phone-menu', promptByUser: false, opId: 'run-1' } } });
     expect(screen.queryByRole('button', { name: /^When/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Check with me/ })).toBeNull();
-    fireEvent.click(button('Hand to Atlas'));
+    fireEvent.click(button('Switch to autonomous'));
     await waitFor(() => expect(posts[0]).toEqual({ url: '/api/tasks/run', body: { opId: 'run-1', projectId: 'bp-eml', prompt: 'Use the task-run skill for task t1.', promptByUser: false, title: 'phone-menu', taskId: 't1' } }));
   });
 
-  it('the empty pane: With me opens in this pane, on this desk', async () => {
+  it('the empty pane: With you opens in this pane, on this desk', async () => {
     open({ mode: 'with_me', paneId: 'p1', deskId: 'd1', spaceId: 'main' });
     expect(screen.getByText('Desk 1 · this pane')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Desk:/ })).toBeNull();
@@ -171,20 +171,20 @@ describe('the New task window', () => {
     await waitFor(() => expect(posts[0]?.body).toMatchObject({ mode: 'with_me', deskId: 'd1', text: 'Mock the window', projectId: 'bp-eml' }));
   });
 
-  it('a split: drafted from the chat, Agent alone goes through the split route with a hand-over', async () => {
+  it('a split: drafted from the chat, Autonomous goes through the split route with its mode', async () => {
     const onDone = vi.fn();
     open({ split: { sessionId: 's1', projectId: 'bp-eml', onDone } });
     expect(screen.getByRole('heading', { name: 'Split off as a task' })).toBeTruthy();
     await waitFor(() => expect((screen.getByRole('textbox', { name: 'Title' }) as HTMLTextAreaElement).value).toBe('Phone menu'));
     expect((screen.getByRole('textbox', { name: 'Brief' }) as HTMLTextAreaElement).value).toBe('Came up in: phone round.');
-    fireEvent.click(screen.getByRole('radio', { name: 'Agent alone' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Autonomous' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Done when' }), { target: { value: 'Lasse picked' } });
-    await enabled('Hand to Atlas');
-    fireEvent.click(button('Hand to Atlas'));
+    await enabled('Start autonomous');
+    fireEvent.click(button('Start autonomous'));
     await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/sessions/s1/split'));
-    // Done when goes onto the task the split makes; the hand-over carries no goal of its own.
-    expect(posts[0].body).toMatchObject({ title: 'Phone menu', brief: 'Came up in: phone round.', relation: 'spun', when: 'park', projectId: 'bp-eml', goal: 'Lasse picked', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } });
-    expect((posts[0].body.handOver as Record<string, unknown>).goal).toBeUndefined();
+    // Done when goes onto the task the split makes; its mode carries no goal of its own.
+    expect(posts[0].body).toMatchObject({ title: 'Phone menu', brief: 'Came up in: phone round.', relation: 'spun', when: 'park', projectId: 'bp-eml', goal: 'Lasse picked', agentMode: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } });
+    expect((posts[0].body.agentMode as Record<string, unknown>).goal).toBeUndefined();
     await waitFor(() => expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ title: 'Phone menu', parked: true })));
   });
 
@@ -200,7 +200,7 @@ describe('the New task window', () => {
     fireEvent.click(button('Create'));
     await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/sessions/s1/split'));
     expect(posts[0].body).toMatchObject({ when: 'park', goal: 'Lasse picked', priority: 'high', dueDate: '2099-12-24' });
-    expect(posts[0].body.handOver).toBeUndefined();
+    expect(posts[0].body.agentMode).toBeUndefined();
     expect(posts.some((p) => p.url.includes('/api/brain/'))).toBe(false);
   });
 });

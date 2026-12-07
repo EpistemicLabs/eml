@@ -84,13 +84,15 @@ describe('v0.25 migration — the schedule is the task\'s own field', () => {
 
   it('moves repeating times out of the delegation; without a wake-up there is no by', () => {
     expect(props('crons-only').schedule).toEqual({ crons: ['0 8 * * 1-5'], time_zone: 'Europe/Berlin' })
-    expect(props('crons-only').delegation).toEqual({ agent: 'atlas' })
+    // (schema 27: a delegate that runs on its repeating times is autonomous, with no start request)
+    expect(props('crons-only')).toMatchObject({ agent: 'atlas', mode: 'autonomous', checkpoint: 'after' })
+    expect(props('crons-only').requested_at).toBeUndefined()
     expect(props('paused-crons').schedule).toEqual({ crons: ['0 8 * * *'], paused: true })
   })
 
   it('a wake-up keeps why and by_session and gets by = the delegation\'s agent', () => {
     expect(props('wake-up').schedule).toEqual({ at: WAKE, why: 'check whether the vendor answered', by: 'atlas', by_session: 'sess-1' })
-    expect(props('wake-up').delegation).toEqual({ agent: 'atlas', checkpoint: 'after', requested_at: AT })
+    expect(props('wake-up')).toMatchObject({ agent: 'atlas', mode: 'autonomous', checkpoint: 'after', requested_at: AT })
   })
 
   it('keeps every key, in the stored order of schema 25', () => {
@@ -100,18 +102,16 @@ describe('v0.25 migration — the schedule is the task\'s own field', () => {
     expect(after['task-everything'].properties).toContain('"paused":false')
   })
 
-  it('changes nothing else: the other fields and their order, rev and updated_at', () => {
+  it('changes nothing else: the other fields, rev and updated_at', () => {
+    // (schema 27 turns each delegation into the task's agent and mode)
+    const SETTLED = ['delegate', 'delegation', 'schedule', 'agent', 'mode', 'requested_at', 'checkpoint']
+    const rest = (p: Props) => Object.fromEntries(Object.entries(p).filter(([k]) => !SETTLED.includes(k)))
     for (const title of Object.keys(TASKS)) {
-      const now = props(title)
-      const { schedule: _s, ...delegationBefore } = TASKS[title].delegation ?? {}
-      if (TASKS[title].delegation) expect(now.delegation, title).toEqual(delegationBefore)
-      expect(Object.keys(now).filter(k => k !== 'schedule'), title).toEqual(Object.keys(TASKS[title]))
-      expect({ ...now, delegation: undefined, schedule: undefined }, title).toEqual({ ...TASKS[title], delegation: undefined })
+      expect(rest(props(title)), title).toEqual(rest(TASKS[title]))
       expect([after[`task-${title}`].rev, after[`task-${title}`].updated_at], title).toEqual([3, AT])
     }
-    expect(props('no-schedule').schedule).toBeUndefined()
-    expect(after['task-no-schedule'].properties).toBe(JSON.stringify(TASKS['no-schedule']))
-    expect(after['task-no-delegation'].properties).toBe(JSON.stringify(TASKS['no-delegation']))
+    expect(props('no-schedule')).toEqual({ checkpoint: 'before', agent: 'atlas', mode: 'autonomous', requested_at: AT })
+    expect(props('no-delegation')).toEqual({ ...TASKS['no-delegation'], mode: 'with_you' })
   })
 
   it('an engram that is no task is not touched', () => {
@@ -150,9 +150,9 @@ describe('v0.25 migration — the schedule is the task\'s own field', () => {
   it('the checkpoint of schema 25 names the migrated state; the log verifies and goes on', () => {
     const log = db.prepare('SELECT seq, payload FROM op_log ORDER BY seq').all() as Array<{ seq: number, payload: string }>
     const payloads = log.map(e => JSON.parse(e.payload))
-    expect(payloads.find(p => p.schema === 25 && p.call === 'brain.checkpoint')).toMatchObject({ args: { state_hash: stateHash(stateDump(db)) } })
-    // (schema 26 changes no row: its checkpoint, the last one, names the same state)
-    expect(payloads[payloads.length - 1]).toMatchObject({ schema: 26, call: 'brain.checkpoint', args: { state_hash: stateHash(stateDump(db)) } })
+    expect(payloads.find(p => p.schema === 25 && p.call === 'brain.checkpoint')).toMatchObject({ schema: 25, call: 'brain.checkpoint' })
+    // (schema 27 rewrites every task: its checkpoint, the last one, names the state now)
+    expect(payloads[payloads.length - 1]).toMatchObject({ schema: CURRENT_BRAIN_SCHEMA_VERSION, call: 'brain.checkpoint', args: { state_hash: stateHash(stateDump(db)) } })
     writes(eml).store(validNote({ scope: 'global', title: 'after-25' }), eml.env({ handle: 'juno' }))
     expect(verify(db)).toMatchObject({ ok: true, entries: log.length + 1 })
   })

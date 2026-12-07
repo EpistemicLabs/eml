@@ -1,4 +1,4 @@
-import type { HandOverInput } from '@/lib/task-board';
+import type { ModeInput } from '@/lib/task-board';
 // Splitting a topic off a session: the host's routes (cockpit/host/src/tasks-api.ts) and the shapes
 // the split dialog works with.
 export type SplitRelation = 'spun' | 'sub' | 'unrelated';
@@ -36,8 +36,8 @@ export interface SplitInput {
   projectId: string;
   /** Split onto this open task instead of making a new one. */
   existingTaskId?: string;
-  /** Hand the new task to an agent alone, now or at a time (the hand-over route's body): no session starts here. */
-  handOver?: Omit<HandOverInput, 'mode' | 'delegate'> & { mode: 'now' | 'schedule'; delegate: string };
+  /** The new task autonomous, now or at a time (the mode route's body): no session starts here. */
+  agentMode?: ModeInput & { mode: 'autonomous' };
   /** Set on the new task (not on an existing one): Done when, priority, due date (YYYY-MM-DD). */
   goal?: string;
   priority?: string;

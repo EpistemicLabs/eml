@@ -1,5 +1,5 @@
 // The empty pane: a desk pane without a session. A new session starts from the New task window (note
-// new-task-window-change-list, section 3): its button opens the window with this desk and pane filled in, so a With me
+// new-task-window-change-list, section 3): its button opens the window with this desk and pane filled in, so a With you
 // session opens right here. Under it, the space's sessions to continue. Tokens v2; colour only for "waits for you".
 import { useSyncExternalStore } from 'react';
 import { Plus } from 'lucide-react';

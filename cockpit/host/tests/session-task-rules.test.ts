@@ -10,17 +10,19 @@ process.env.EML_COCKPIT_HOME = mkdtempSync(join(tmpdir(), 'cockpit-task-rules-')
 const WHO = { owner: 'kim', agent: 'atlas', tool: true }
 
 describe('what a session reads about its task', () => {
-  it('names the delegate and says the owner stays a person', async () => {
+  it('names the agent and the mode and says the owner stays a person', async () => {
     const { taskContext } = await import('../src/application/session-task.js')
-    const text = taskContext({ id: 't1', title: 'acme-rescue', content: 'Keep Acme.', status: 'active', properties: { checkpoint: 'after', delegate: 'atlas' } } as never, false, WHO)
-    expect(text).toContain('[active · checkpoint after · delegate atlas]')
+    const text = taskContext({ id: 't1', title: 'acme-rescue', content: 'Keep Acme.', status: 'active', properties: { checkpoint: 'after', agent: 'atlas', mode: 'autonomous' } } as never, false, WHO)
+    expect(text).toContain('[active · checkpoint after · agent atlas · autonomous]')
+    expect(taskContext({ id: 't1', title: 'acme-rescue', content: 'Keep Acme.', status: 'active', properties: { agent: 'atlas' } } as never, false, WHO)).toContain('[active · agent atlas · with you]')
     expect(text).toContain('Never put an agent into assignee_ids.')
-    expect(text).toContain('a checkpoint (default after; before when it needs the user\'s OK first) and a delegate')
+    expect(text).toContain('Only the owner, or their agent, sets autonomous.')
+    expect(text).toContain('gets mode autonomous, a goal and a checkpoint (default after; before when it needs the user\'s OK first)')
   })
 
   it('tells the session to hand finished work over for review and close only on the owner\'s word', async () => {
     const { taskContext } = await import('../src/application/session-task.js')
-    const text = taskContext({ id: 't1', title: 'acme-rescue', content: 'Keep Acme.', status: 'active', properties: { checkpoint: 'before', delegate: 'atlas' } } as never, false, WHO)
+    const text = taskContext({ id: 't1', title: 'acme-rescue', content: 'Keep Acme.', status: 'active', properties: { checkpoint: 'before', agent: 'atlas', mode: 'autonomous' } } as never, false, WHO)
     expect(text).toContain('a task with checkpoint before or after you never close on your own')
     expect(text).toContain('tells you explicitly in the chat to close it')
     expect(text).toContain('not when its PR is open or merged')
@@ -62,7 +64,7 @@ describe('what a session reads about its task', () => {
 
   it('tells a session on a task handed to an agent what to do until it is done, whoever started it', async () => {
     const { taskContext } = await import('../src/application/session-task.js')
-    const handed = { id: 't1', title: 'acme-rescue', content: 'Keep Acme.', status: 'active', properties: { checkpoint: 'after', delegate: 'atlas' } } as never
+    const handed = { id: 't1', title: 'acme-rescue', content: 'Keep Acme.', status: 'active', properties: { checkpoint: 'after', agent: 'atlas', mode: 'autonomous' } } as never
     const own = { id: 't2', title: 'acme-notes', content: 'Notes.', status: 'active', properties: {} } as never
     for (const worker of [false, true]) {
       const text = taskContext(handed, false, WHO, worker)
@@ -77,7 +79,7 @@ describe('what a session reads about its task', () => {
 
   it('a task handed over with checkpoint none is closed by its agent once its goal is reached, not handed over for review', async () => {
     const { taskContext } = await import('../src/application/session-task.js')
-    const text = taskContext({ id: 't1', title: 'acme-sync', content: 'Sync.', status: 'active', properties: { checkpoint: 'none', delegate: 'atlas' } } as never, false, WHO, true)
+    const text = taskContext({ id: 't1', title: 'acme-sync', content: 'Sync.', status: 'active', properties: { checkpoint: 'none', agent: 'atlas', mode: 'autonomous' } } as never, false, WHO, true)
     expect(text).toContain('- Reached: close it yourself (eml_track_task with status resolved and the outcome), unless its schedule is still on (see Closing).')
     expect(text).not.toContain('Do not close it yourself.')
   })
@@ -85,9 +87,9 @@ describe('what a session reads about its task', () => {
   it('tells every session that no run closes a task whose schedule is still on, also one without a checkpoint', async () => {
     const { taskContext } = await import('../src/application/session-task.js')
     for (const checkpoint of ['after', 'none']) {
-      const text = taskContext({ id: 't1', title: 'daily-brief', content: 'Write it.', status: 'active', properties: { checkpoint, delegate: 'atlas' } } as never, false, WHO, true)
+      const text = taskContext({ id: 't1', title: 'daily-brief', content: 'Write it.', status: 'active', properties: { checkpoint, agent: 'atlas', mode: 'autonomous' } } as never, false, WHO, true)
       const closing = text.split('\n').find((line) => line.startsWith('- Closing:'))!
-      expect(closing).toContain('A task with checkpoint none, or one an agent owns, you close yourself when it is done.')
+      expect(closing).toContain('A task with checkpoint none you close yourself when it is done.')
       expect(closing).toContain('A task with repeating times (a routine) no run closes, whatever its checkpoint: once its goal is reached, end its repeating times first with the schedule tool (action finish), then hand the result over for review (an ask for the owner, kind review); a wake-up needs no step of yours: it ends when the task closes; its owner closes it.')
       // A wake-up alone keeps no task open; a hand-over does not clear it, the task's end does.
       expect(closing.endsWith('A wake-up (a check-back) keeps no task open: it ends when the task closes.')).toBe(true)

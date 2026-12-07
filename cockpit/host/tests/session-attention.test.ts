@@ -86,26 +86,26 @@ describe('stillRunning', () => {
 
 describe('worksAlone', () => {
   it('goes by the task: handed to an agent, the session works on its own, whoever started it', () => {
-    expect(worksAlone({ delegated: true, worker: false, spawned: false })).toBe(true)
-    expect(worksAlone({ delegated: true, worker: true, spawned: false })).toBe(true)
+    expect(worksAlone({ autonomous: true, worker: false, spawned: false })).toBe(true)
+    expect(worksAlone({ autonomous: true, worker: true, spawned: false })).toBe(true)
   })
 
   it('takes the user\'s own session on a task that is not handed over as their conversation', () => {
-    expect(worksAlone({ delegated: false, worker: false, spawned: false })).toBe(false)
-    expect(worksAlone({ delegated: null, worker: false, spawned: false })).toBe(false)
+    expect(worksAlone({ autonomous: false, worker: false, spawned: false })).toBe(false)
+    expect(worksAlone({ autonomous: null, worker: false, spawned: false })).toBe(false)
   })
 
-  it('takes a runner\'s worker whose task lost its delegate as the user\'s conversation', () => {
-    expect(worksAlone({ delegated: false, worker: true, spawned: false })).toBe(false)
+  it('takes a runner\'s worker whose task is with its owner now as the user\'s conversation', () => {
+    expect(worksAlone({ autonomous: false, worker: true, spawned: false })).toBe(false)
   })
 
   it('keeps a worker a session or a job started on its own, also on a task that is not handed over', () => {
-    expect(worksAlone({ delegated: false, worker: true, spawned: true })).toBe(true)
+    expect(worksAlone({ autonomous: false, worker: true, spawned: true })).toBe(true)
   })
 
   it('goes by how the session was started when it has no task, or the task cannot be read', () => {
-    expect(worksAlone({ delegated: null, worker: true, spawned: false })).toBe(true)
-    expect(worksAlone({ delegated: null, worker: true, spawned: true })).toBe(true)
+    expect(worksAlone({ autonomous: null, worker: true, spawned: false })).toBe(true)
+    expect(worksAlone({ autonomous: null, worker: true, spawned: true })).toBe(true)
   })
 
   it('counts a parent session or a job as having started it', () => {

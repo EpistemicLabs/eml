@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { conflictBanner, closedSubjectBanner, unresolvedLinksBanner, openSubtasksBanner, statusTracksBanner, boundItemsBanner, writeBanner, handOverBanner, handOver, ownerSetBanner, startRequest, goalBanner, CONFLICT_ESCALATION_COVERAGE } from '../src/tools/_helpers'
+import { conflictBanner, closedSubjectBanner, unresolvedLinksBanner, openSubtasksBanner, statusTracksBanner, boundItemsBanner, writeBanner, ownerSetBanner, goalBanner, CONFLICT_ESCALATION_COVERAGE } from '../src/tools/_helpers'
 
 // v0.10.9 write-time conflict guardrail — rendering layer. conflictBanner turns the
 // store response's advisory `potential_conflicts` into the banner prepended to the
@@ -224,53 +224,6 @@ describe('ownerSetBanner', () => {
   })
 })
 
-describe('handOverBanner', () => {
-  it('says what is missing when a task is half handed to an agent, and nothing otherwise', () => {
-    expect(handOverBanner({ checkpoint: 'after' })).toContain('no delegate')
-    expect(handOverBanner({ delegate: 'atlas' })).toContain('no checkpoint')
-    expect(handOverBanner({ delegate: 'atlas', checkpoint: 'after' })).toBeNull()
-    expect(handOverBanner({})).toBeNull()
-  })
-})
-
-describe('handOver — an agent completing delegate + checkpoint hands the task over', () => {
-  const NOW = new Date('2026-11-26T08:00:00.000Z')
-  const request = { requested_at: '2026-11-26T08:00:00.000Z' }
-
-  it('writes the delegation with a request when the call completes the pair', () => {
-    expect(handOver({ status: 'active', properties: {} }, { delegate: 'atlas', checkpoint: 'after' }, NOW)).toEqual({ agent: 'atlas', checkpoint: 'after', ...request })
-    expect(handOver({ status: 'planned', properties: { delegate: 'atlas' } }, { checkpoint: 'before' }, NOW)).toEqual({ agent: 'atlas', checkpoint: 'before', ...request })
-  })
-  it('hands a task over to a new agent', () => {
-    const before = { status: 'active', properties: { delegate: 'atlas', checkpoint: 'after', delegation: { requested_at: '2026-11-20T08:00:00.000Z' } } }
-    expect(handOver(before, { delegate: 'motti' }, NOW)).toEqual({ agent: 'motti', checkpoint: 'after', ...request })
-  })
-  it('leaves the fields as given for half a pair, a pair that was already there, a closed or unknown task', () => {
-    expect(handOver({ status: 'active', properties: {} }, { delegate: 'atlas' }, NOW)).toBeNull()
-    expect(handOver({ status: 'active', properties: { delegate: 'atlas', checkpoint: 'after' } }, { checkpoint: 'before' }, NOW)).toBeNull()
-    expect(handOver({ status: 'resolved', properties: {} }, { delegate: 'atlas', checkpoint: 'after' }, NOW)).toBeNull()
-    expect(handOver(null, { delegate: 'atlas', checkpoint: 'after' }, NOW)).toBeNull()
-  })
-  it('leaves an open request of the same agent as it is', () => {
-    const before = { status: 'active', properties: { delegate: 'atlas', delegation: { requested_at: '2026-11-20T08:00:00.000Z' } } }
-    expect(handOver(before, { checkpoint: 'after' }, NOW)).toBeNull()
-  })
-  it('never hands over a task that has a schedule: the flat write keeps the schedule', () => {
-    const schedule = { crons: ['0 8 * * 1-5'] }
-    // the schedule as the task's own field
-    expect(handOver({ status: 'active', properties: { delegate: 'atlas', delegation: {}, schedule } }, { checkpoint: 'after' }, NOW)).toBeNull()
-    expect(handOver({ status: 'active', properties: { delegate: 'atlas', checkpoint: 'after', schedule } }, { delegate: 'motti' }, NOW)).toBeNull()
-  })
-  it('never hands over a task whose schedule a server of an older schema keeps in the delegation', () => {
-    const schedule = { crons: ['0 8 * * 1-5'] }
-    expect(handOver({ status: 'active', properties: { delegate: 'atlas', delegation: { schedule } } }, { checkpoint: 'after' }, NOW)).toBeNull()
-    expect(handOver({ status: 'active', properties: { delegate: 'atlas', checkpoint: 'after', delegation: { schedule } } }, { delegate: 'motti' }, NOW)).toBeNull()
-  })
-  it('hands over a task without a schedule in either place', () => {
-    expect(handOver({ status: 'active', properties: { delegate: 'atlas', delegation: {} } }, { checkpoint: 'after' }, NOW)).toMatchObject({ agent: 'atlas', checkpoint: 'after' })
-  })
-})
-
 describe('goalBanner', () => {
   it('warns when a checkpointed task\'s goal ends at an open or merged PR', () => {
     expect(goalBanner({ goal: 'Tests green; PR open against alpha.', checkpoint: 'before' })).toContain('ends at "PR open against alpha"')
@@ -284,25 +237,5 @@ describe('goalBanner', () => {
     expect(goalBanner({ goal: 'PR open against alpha', checkpoint: 'none' })).toBeNull()
     expect(goalBanner({ goal: 'PR open against alpha' })).toBeNull()
     expect(goalBanner({ checkpoint: 'after' })).toBeNull()
-  })
-})
-
-describe('startRequest — eml_track_task start=true opens a new request so the runner starts the agent again', () => {
-  const NOW = new Date('2026-12-02T08:00:00.000Z')
-  const request = { requested_at: '2026-12-02T08:00:00.000Z' }
-
-  it('opens a new request on a task an agent already ran on, keeping its delegate and checkpoint', () => {
-    const before = { status: 'active', properties: { delegate: 'atlas', checkpoint: 'after', delegation: { requested_at: '2026-11-20T08:00:00.000Z' } } }
-    expect(startRequest(before, {}, NOW)).toEqual({ agent: 'atlas', checkpoint: 'after', ...request })
-  })
-  it('takes a delegate and checkpoint given in the same call', () => {
-    expect(startRequest({ status: 'planned', properties: {} }, { delegate: 'atlas', checkpoint: 'before' }, NOW)).toEqual({ agent: 'atlas', checkpoint: 'before', ...request })
-  })
-  it('refuses a closed or unknown task, one without delegate or checkpoint, and one with a schedule', () => {
-    expect(startRequest(null, {}, NOW)).toHaveProperty('error')
-    expect(startRequest({ status: 'resolved', properties: { delegate: 'atlas', checkpoint: 'after' } }, {}, NOW)).toHaveProperty('error')
-    expect(startRequest({ status: 'active', properties: { checkpoint: 'after' } }, {}, NOW)).toHaveProperty('error')
-    expect(startRequest({ status: 'active', properties: { delegate: 'atlas' } }, {}, NOW)).toHaveProperty('error')
-    expect(startRequest({ status: 'active', properties: { delegate: 'atlas', checkpoint: 'after', schedule: { crons: ['0 8 * * 1-5'] } } }, {}, NOW)).toHaveProperty('error')
   })
 })
