@@ -109,3 +109,87 @@ describe('a Claude Code subscription signed in once', () => {
     expect(plainText(`\x1b[1mtoken: ${TOKEN}\x1b[0m`)).toBe('token: …')
   })
 })
+
+/** A Claude Code that does as told: shows its link or not, ends on a kill or not, and records what it was sent. */
+function scriptedTerminal(script: { showUrl?: boolean; exitOnKill?: boolean; exitAfterMs?: number }) {
+  const runs: Array<{ folder: string; kills: Array<string | undefined>; exit: () => void }> = []
+  const spawn = (_bin: string, _args: string[], env: Record<string, string>) => {
+    let data: (chunk: string) => void = () => undefined
+    let onExit: (e: { exitCode: number }) => void = () => undefined
+    let over = false
+    const exit = () => { if (!over) { over = true; onExit({ exitCode: 1 }) } }
+    const run = { folder: env.CLAUDE_CONFIG_DIR, kills: [] as Array<string | undefined>, exit }
+    runs.push(run)
+    const terminal: TokenTerminal = {
+      onData: (l) => { data = l },
+      onExit: (l) => { onExit = l },
+      write: () => undefined,
+      kill(signal) { run.kills.push(signal); if (script.exitOnKill !== false || signal === 'SIGKILL') setTimeout(exit, 1) },
+    }
+    if (script.showUrl !== false) setTimeout(() => data(`Use the URL below\r\n${URL}\r\nPaste code here if prompted >`), 1)
+    if (script.exitAfterMs !== undefined) setTimeout(exit, script.exitAfterMs)
+    return terminal
+  }
+  return { spawn, runs }
+}
+
+const until = async (check: () => boolean) => { for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 5)) }
+
+describe('a setup-token sign-in that does not go through', () => {
+  it('says so when Claude Code shows no link in time, and removes its scratch folder', async () => {
+    const { spawn, runs } = scriptedTerminal({ showUrl: false })
+    const signIn = new SetupTokenSignIn({ spawn, nameFor: async () => null, urlTimeoutMs: 20 })
+    await expect(signIn.start()).rejects.toThrow('did not show a sign-in link')
+    await until(() => !existsSync(runs[0].folder))
+    expect(existsSync(runs[0].folder)).toBe(false)
+  })
+
+  it('says so when Claude Code ends before its link, and removes its scratch folder', async () => {
+    const { spawn, runs } = scriptedTerminal({ showUrl: false, exitAfterMs: 5 })
+    const signIn = new SetupTokenSignIn({ spawn, nameFor: async () => null })
+    await expect(signIn.start()).rejects.toThrow('ended before it showed a sign-in link')
+    await until(() => !existsSync(runs[0].folder))
+    expect(existsSync(runs[0].folder)).toBe(false)
+  })
+
+  it('fails when no token comes in time after the code, and removes its scratch folder', async () => {
+    const { spawn, runs } = scriptedTerminal({})
+    const signIn = new SetupTokenSignIn({ spawn, nameFor: async () => null, codeTimeoutMs: 20 })
+    const attempt = await signIn.start()
+    const failed = await signIn.submitCode(attempt.id, 'abc')
+    expect(failed.state).toBe('failed')
+    expect(existsSync(runs[0].folder)).toBe(false)
+  })
+
+  it('ends a sign-in left open too long', async () => {
+    const { spawn, runs } = scriptedTerminal({})
+    const signIn = new SetupTokenSignIn({ spawn, nameFor: async () => null, attemptTtlMs: 20 })
+    const attempt = await signIn.start()
+    await until(() => signIn.read(attempt.id)?.state === 'cancelled')
+    expect(signIn.read(attempt.id)?.state).toBe('cancelled')
+    expect(existsSync(runs[0].folder)).toBe(false)
+  })
+
+  it('ends a sign-in still waiting for its link when another starts', async () => {
+    const { spawn, runs } = scriptedTerminal({ showUrl: false })
+    const signIn = new SetupTokenSignIn({ spawn, nameFor: async () => null })
+    const first = signIn.start()
+    const firstFailed = expect(first).rejects.toThrow()
+    await until(() => runs.length === 1)
+    const second = signIn.start()
+    await firstFailed
+    expect(runs[0].kills.length).toBeGreaterThan(0)
+    expect(existsSync(runs[0].folder)).toBe(false)
+    runs[1].exit()
+    await expect(second).rejects.toThrow()
+  })
+
+  it('stops waiting for a Claude Code that does not end on cancel, and kills it hard', async () => {
+    const { spawn, runs } = scriptedTerminal({ exitOnKill: false })
+    const signIn = new SetupTokenSignIn({ spawn, nameFor: async () => null, killWaitMs: 20 })
+    const attempt = await signIn.start()
+    expect(await signIn.cancel(attempt.id)).toMatchObject({ state: 'cancelled' })
+    expect(runs[0].kills).toEqual([undefined, 'SIGKILL'])
+    expect(existsSync(runs[0].folder)).toBe(false)
+  })
+})

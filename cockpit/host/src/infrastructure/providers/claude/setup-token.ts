@@ -41,6 +41,8 @@ export interface SetupTokenDeps {
   urlTimeoutMs?: number
   codeTimeoutMs?: number
   attemptTtlMs?: number
+  /** How long a cancel waits for Claude Code to end before it kills it hard. */
+  killWaitMs?: number
 }
 
 // The link as a terminal hyperlink (OSC 8), else as text.
@@ -54,6 +56,7 @@ const CODE_SHAPE = /^[\x21-\x7e]{1,2048}$/
 const URL_TIMEOUT_MS = 30_000
 const CODE_TIMEOUT_MS = 60_000
 const ATTEMPT_TTL_MS = 10 * 60_000
+const KILL_WAIT_MS = 5_000
 
 const require = createRequire(import.meta.url)
 
@@ -97,7 +100,8 @@ export class SetupTokenSignIn {
   }
 
   async start(): Promise<SetupTokenAttempt> {
-    await this.cancel(this.current?.attempt.id ?? '')
+    // One sign-in at a time: a new one ends the one before, also while that one still waits for its link.
+    if (this.current) await this.cancel(this.current.attempt.id)
     this.finished = null
     this.drop()
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'eml-setup-token-'))
@@ -111,38 +115,38 @@ export class SetupTokenSignIn {
     }
     let markExited: () => void = () => undefined
     const exited = new Promise<void>((resolve) => { markExited = resolve })
-    let output = ''
-    let running: Running | null = null
-    let onUrl: ((url: string) => void) | null = null
-    terminal.onData((chunk) => {
-      output += chunk
-      if (running) running.output = output.slice(-20_000)
-      const url = OSC8_URL.exec(output)?.[1] ?? TEXT_URL.exec(output.replace(ANSI, ''))?.[1]
-      if (url && onUrl) { onUrl(url); onUrl = null }
-      const token = tokenIn(output, false)
-      if (token && running && running.attempt.state === 'checking' && !running.saving) running.saving = this.took(running, token)
-    })
-    terminal.onExit(() => {
-      const token = tokenIn(output, true)
-      if (token && running && running.attempt.state === 'checking' && !running.saving) running.saving = this.took(running, token)
-      markExited()
-    })
-    const url = await new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => { terminal.kill(); reject(new Error('Claude Code did not show a sign-in link. Try again.')) }, this.deps.urlTimeoutMs ?? URL_TIMEOUT_MS)
-      onUrl = (found) => { clearTimeout(timer); resolve(found) }
-      void exited.then(() => { clearTimeout(timer); reject(new Error('Claude Code ended before it showed a sign-in link. Is it set up (Settings › About)?')) })
-    }).catch((err: Error) => {
-      fs.rmSync(folder, { recursive: true, force: true })
-      throw err
-    })
-    const attempt: SetupTokenAttempt = { id: randomUUID(), state: 'waiting', url, userCode: null, takesCode: true, error: null, suggestedName: null }
-    running = {
-      attempt, terminal, folder, output, exited, codeTimer: null, saving: null,
+    const attempt: SetupTokenAttempt = { id: randomUUID(), state: 'waiting', url: '', userCode: null, takesCode: true, error: null, suggestedName: null }
+    const running: Running = {
+      attempt, terminal, folder, output: '', exited, codeTimer: null, saving: null,
       expiry: setTimeout(() => void this.cancel(attempt.id), this.deps.attemptTtlMs ?? ATTEMPT_TTL_MS),
     }
     this.current = running
-    const self = running
-    void exited.then(async () => { await self.saving; this.ended(self) })
+    let onUrl: ((url: string) => void) | null = null
+    terminal.onData((chunk) => {
+      running.output = (running.output + chunk).slice(-20_000)
+      const url = OSC8_URL.exec(running.output)?.[1] ?? TEXT_URL.exec(running.output.replace(ANSI, ''))?.[1]
+      if (url && onUrl) { onUrl(url); onUrl = null }
+      const token = tokenIn(running.output, false)
+      if (token && running.attempt.state === 'checking' && !running.saving) running.saving = this.took(running, token)
+    })
+    terminal.onExit(() => {
+      const token = tokenIn(running.output, true)
+      if (token && running.attempt.state === 'checking' && !running.saving) running.saving = this.took(running, token)
+      markExited()
+    })
+    // Every way it ends (a failure, a timeout, the token, a cancel) ends here: the scratch folder goes with it.
+    void exited.then(async () => { await running.saving; this.ended(running) })
+    const url = await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => { stop(terminal); reject(new Error('Claude Code did not show a sign-in link. Try again.')) }, this.deps.urlTimeoutMs ?? URL_TIMEOUT_MS)
+      onUrl = (found) => { clearTimeout(timer); resolve(found) }
+      void exited.then(() => {
+        clearTimeout(timer)
+        reject(new Error(running.attempt.state === 'cancelled'
+          ? 'A new sign-in replaced this one.'
+          : 'Claude Code ended before it showed a sign-in link. Is it set up (Settings › About)?'))
+      })
+    })
+    attempt.url = url
     return { ...attempt }
   }
 
@@ -165,7 +169,7 @@ export class SetupTokenSignIn {
     // Typed, then Enter: the terminal UI takes a paste as keys.
     running.terminal.write(code)
     running.terminal.write('\r')
-    running.codeTimer = setTimeout(() => running.terminal.kill(), this.deps.codeTimeoutMs ?? CODE_TIMEOUT_MS)
+    running.codeTimer = setTimeout(() => stop(running.terminal), this.deps.codeTimeoutMs ?? CODE_TIMEOUT_MS)
     await running.exited
     await running.saving
     return this.read(id) ?? { ...running.attempt }
@@ -184,8 +188,13 @@ export class SetupTokenSignIn {
     const running = this.current
     if (!running || running.attempt.id !== id) return this.read(id)
     running.attempt.state = 'cancelled'
-    running.terminal.kill()
-    await running.exited
+    stop(running.terminal)
+    // Bounded: a Claude Code that does not end on the signal is killed hard, and the sign-in ends all the same.
+    let hard: NodeJS.Timeout | undefined
+    await Promise.race([running.exited, new Promise<void>((resolve) => {
+      hard = setTimeout(() => { stop(running.terminal, 'SIGKILL'); resolve() }, this.deps.killWaitMs ?? KILL_WAIT_MS)
+    })])
+    clearTimeout(hard)
     this.finish(running)
     return { ...running.attempt }
   }
@@ -197,7 +206,7 @@ export class SetupTokenSignIn {
     const attemptId = running.attempt.id
     this.held = { attemptId, token, expiry: setTimeout(() => { if (this.held?.attemptId === attemptId) this.drop() }, this.deps.attemptTtlMs ?? ATTEMPT_TTL_MS) }
     running.attempt.state = 'done'
-    running.terminal.kill()
+    stop(running.terminal)
   }
 
   private drop(): void {
@@ -206,9 +215,8 @@ export class SetupTokenSignIn {
   }
 
   private ended(running: Running): void {
-    if (this.current !== running) return
     const attempt = running.attempt
-    if (attempt.state === 'checking' || attempt.state === 'waiting') {
+    if (this.current === running && (attempt.state === 'checking' || attempt.state === 'waiting')) {
       attempt.state = 'failed'
       attempt.error = lastLine(running.output) ?? 'Claude Code did not accept the sign-in. Start it again.'
     }
@@ -223,6 +231,15 @@ export class SetupTokenSignIn {
       this.current = null
       this.finished = running.attempt
     }
+  }
+}
+
+/** Ends Claude Code; one that already ended is left as it is. */
+function stop(terminal: TokenTerminal, signal?: string): void {
+  try {
+    terminal.kill(signal)
+  } catch {
+    // It ended already.
   }
 }
 
