@@ -15,13 +15,15 @@ const answeredAt = (session: AllSession) => session.attention?.at ?? session.res
  * The sessions for the Unread fold, newest answer first: the ones the sidebar marks as an unread
  * result. Left out are archived and snoozed ones, workers that still work on their own (their answer
  * goes to their task or to the session that started them; one whose task the owner took back is the
- * owner's conversation and shows), and any session the Inbox already lists, by its own item or its task's.
+ * owner's conversation and shows), and any session the Inbox already lists, by its own item or its task's. Only the
+ * picked space's sessions, or every space's (null), as the Inbox's list.
  */
 export function unreadAnswers(
   sessions: readonly AllSession[],
   board: Pick<Board, 'inbox' | 'snoozed'>,
   turns: Record<string, TurnInfo>,
   now: number,
+  spaceId: string | null,
 ): AllSession[] {
   // An older host or a board still loading may lack the lists.
   const listed = [...(board.inbox ?? []), ...(board.snoozed ?? [])];
@@ -29,7 +31,8 @@ export function unreadAnswers(
   const inboxTasks = new Set(listed.map((item) => item.taskId).filter(Boolean));
   return sessions
     .filter((session) =>
-      !session.archivedAt
+      (!spaceId || session.spaceId === spaceId)
+      && !session.archivedAt
       && !(session.worker && session.alone !== false)
       && !inboxSessions.has(session.id)
       && !(session.taskId && inboxTasks.has(session.taskId))

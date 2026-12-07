@@ -672,6 +672,22 @@ describe('Working now', () => {
     expect(within(box).queryByRole('button', { name: /^(Hide|Show) running$/ })).toBeNull();
   });
 
+  it('shows only the picked space\'s running sessions and next runs', async () => {
+    live.sessions = [{ id: 'w1', spaceId: 'main', summary: 'w1', state: 'running', turnState: 'working', turnSince: iso(4), worker: true, taskId: 'running' }];
+    withRunning();
+    setTaskFilter({ spaceId: 'ebisu' });
+    setTaskView('inbox');
+    mount();
+    const column = await screen.findByRole('complementary', { name: 'Running' });
+    expect(within(column).getByText('No agent is working')).toBeTruthy();
+    const next = screen.getByRole('complementary', { name: 'Next runs' });
+    expect(within(next).getByText('Nothing scheduled')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Space: Ebisu' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Main' }));
+    expect(await within(column).findByText('Kit v4 rollout')).toBeTruthy();
+    expect(within(next).getByText('Weekly report')).toBeTruthy();
+  });
+
   it('says so when no agent is working, and keeps the next runs in their own fold', async () => {
     withRunning();
     setTaskView('inbox');
@@ -761,6 +777,34 @@ describe('the Unread fold', () => {
     // One line: the name, the answer and the time; no letter, desk or task line.
     expect(screen.getByText('Answer of s2').closest('button')!.textContent).toMatch(/^Session s2Answer of s2/);
     expect(screen.queryByText('no task')).toBeNull();
+  });
+
+  it('holds only the picked space\'s answers, counts them, and opens by itself when that space\'s Inbox is empty', async () => {
+    live.sessions = [answer('s2', 3), answer('e1', 4, { spaceId: 'ebisu', __projectId: undefined }), answer('e2', 6, { spaceId: 'ebisu', __projectId: undefined })];
+    withBoard({});
+    setTaskFilter({ spaceId: 'ebisu' });
+    setTaskView('inbox');
+    mount();
+    expect(await screen.findByRole('button', { name: /^Unread answers/, expanded: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Unread answers/ }).textContent).toBe('Unread answers2');
+    expect(screen.getByText('Answer of e1')).toBeTruthy();
+    expect(screen.queryByText('Answer of s2')).toBeNull();
+    // Main has an item waiting: its fold is folded, with its one answer.
+    fireEvent.click(screen.getByRole('button', { name: 'Space: Ebisu' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Main' }));
+    expect(await screen.findByRole('button', { name: /^Unread answers/, expanded: false })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Unread answers/ }).textContent).toBe('Unread answers1');
+  });
+
+  it('Mark all read reads only the answers of the picked space', async () => {
+    live.sessions = [answer('s2', 3), answer('e1', 4, { spaceId: 'ebisu', __projectId: undefined })];
+    withBoard({ inbox: [], counts: { needsYou: 0, inbox: 0 } });
+    setTaskFilter({ spaceId: 'ebisu' });
+    setTaskView('inbox');
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark all read' }));
+    await waitFor(() => expect(posts.filter((p) => p.url.endsWith('/read'))).toHaveLength(1));
+    expect(posts.filter((p) => p.url.endsWith('/read')).map((p) => p.url)).toEqual(['/api/sessions/e1/read']);
   });
 
   it('opening a row reads it: the row leaves and the host is told', async () => {

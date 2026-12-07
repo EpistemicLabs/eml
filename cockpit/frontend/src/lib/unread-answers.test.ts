@@ -19,9 +19,17 @@ const session = (id: string, fields: Partial<AllSession> = {}): AllSession => ({
 const item = (fields: Partial<InboxItem>): InboxItem => ({ key: 'k', kind: 'question', space: 'space', title: 't', text: '', since: LATE, ...fields });
 const empty = { inbox: [] as InboxItem[], snoozed: [] as InboxItem[] };
 const ids = (list: AllSession[]) => list.map((s) => s.id);
-const pick = (sessions: AllSession[], board = empty, turns: Record<string, TurnInfo> = {}) => ids(unreadAnswers(sessions, board, turns, NOW));
+const pick = (sessions: AllSession[], board = empty, turns: Record<string, TurnInfo> = {}, spaceId: string | null = null) => ids(unreadAnswers(sessions, board, turns, NOW, spaceId));
 
 describe('unreadAnswers', () => {
+  it('lists only the picked space\'s answers, and every space\'s with none picked', () => {
+    const sessions = [session('here', { spaceId: 'work' }), session('there', { spaceId: 'home' })];
+    expect(pick(sessions, empty, {}, 'work')).toEqual(['here']);
+    expect(pick(sessions, empty, {}, 'home')).toEqual(['there']);
+    expect(pick(sessions, empty, {}, null)).toEqual(['here', 'there']);
+    expect(pick(sessions, empty, {}, 'shop')).toEqual([]);
+  });
+
   it('lists a session whose answer nobody opened, and drops it once read', () => {
     expect(pick([session('a')])).toEqual(['a']);
     expect(pick([session('a', { readAt: READ })])).toEqual([]);

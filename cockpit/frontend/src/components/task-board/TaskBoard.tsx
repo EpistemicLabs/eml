@@ -330,8 +330,8 @@ export function TaskBoard() {
   }, [closing, park, parkWhole, atOnce, tellAgent, board?.viewer]);
 
   const unreadSessions = useMemo(
-    () => (board && sessions ? unreadAnswers(sessions, board, turns, now).filter((s) => !readHere.has(readKey(s))) : []),
-    [board, sessions, turns, now, readHere],
+    () => (board && sessions ? unreadAnswers(sessions, board, turns, now, inboxSpace).filter((s) => !readHere.has(readKey(s))) : []),
+    [board, sessions, turns, now, readHere, inboxSpace],
   );
 
   /** Opening an unread answer reads it, and it opens as the Inbox opens its items: with its task, or on its own. */
@@ -345,9 +345,9 @@ export function TaskBoard() {
     setOpen({ sessionId: session.id });
   }, [byId, openTask, spaces]);
 
-  // Working now: this cockpit's working sessions (live turn state) and other members' runs from the board.
-  const working = useMemo(() => (board ? workingNow(sessions ?? [], turns, board, spaces) : []), [board, sessions, turns, spaces]);
-  const upcoming = useMemo(() => (board ? nextRuns(board) : []), [board]);
+  // Working now: this cockpit's working sessions (live turn state) and other members' runs from the board, in the picked space.
+  const working = useMemo(() => (board ? workingNow(sessions ?? [], turns, board, spaces, inboxSpace) : []), [board, sessions, turns, spaces, inboxSpace]);
+  const upcoming = useMemo(() => (board ? nextRuns(board, inboxSpace) : []), [board, inboxSpace]);
 
   /** A working row opens as an Inbox item does: with its task when the task lists the session, else the session on its own. */
   const openWorking = useCallback((row: WorkingRow) => {
@@ -397,8 +397,8 @@ export function TaskBoard() {
   };
   const unread: UnreadProps = {
     sessions: unreadSessions,
-    open: unreadFoldOpen(unreadPicked, board.inbox.length),
-    onToggle: () => setFold('unread', !unreadFoldOpen(unreadPicked, board.inbox.length)),
+    open: unreadFoldOpen(unreadPicked, rows.length),
+    onToggle: () => setFold('unread', !unreadFoldOpen(unreadPicked, rows.length)),
     onOpen: openUnread,
     onMarkAllRead: markAllRead,
   };
