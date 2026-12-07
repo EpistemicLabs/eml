@@ -249,7 +249,8 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
   const fields = fieldsFor(mode, when);
   // Advance task alone runs the task-run skill on the host at once: no time and no checkpoint to pick.
   const advanceAlone = Boolean(advance) && mode === 'alone';
-  const modes = onto ? modesFor('existing') : modesFor(kind);
+  // Onto a task that exists: its brief goes there now (With me) or into its journal (Only create); it is handed over from the task.
+  const modes = onto ? modesFor('split').filter(([m]) => m !== 'alone') : modesFor(kind);
   const takeOver = Boolean(existing?.ownSession);
   const continuable = existing?.ownSession?.continues === true;
   const question = existing?.group === 'asked' ? existing.waitingOn?.why : undefined;

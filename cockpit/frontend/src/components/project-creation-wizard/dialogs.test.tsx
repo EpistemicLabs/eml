@@ -14,7 +14,7 @@ vi.mock('@/utils/api', () => ({ api: { setProjectPath } }));
 vi.mock('@/stores/useTeamStore', () => ({ useWritable: () => ({ writable: true, reason: null }) }));
 vi.mock('./data/folderApi', () => ({ fetchFolderListing: async () => ({ path: '/', suggestions: [] }) }));
 
-import ProjectCreationWizard from './ProjectCreationWizard';
+import ProjectCreationWizard, { kpiMetadata } from './ProjectCreationWizard';
 import ProjectFolderDialog from './ProjectFolderDialog';
 
 afterEach(() => {
@@ -83,7 +83,45 @@ describe('add-project dialog', () => {
     typeFolder('/work/beacon');
     fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
     await waitFor(() => expect(onProjectCreated).toHaveBeenCalled());
-    expect(setProjectPath).toHaveBeenCalledWith('bp-beacon', '/work/beacon');
+    expect(setProjectPath).toHaveBeenCalledWith('bp-beacon', '/work/beacon', undefined);
+  });
+
+  it('from Missions: speaks of a mission, makes it in the given space and saves its KPI', async () => {
+    brainPost.mockResolvedValue({ object: { id: 'beacon' }, created: true });
+    const onProjectCreated = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ProjectCreationWizard space="team" mission onClose={vi.fn()} onProjectCreated={onProjectCreated} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole('dialog', { name: 'New mission' })).toBeTruthy();
+    typeName('Beacon');
+    fireEvent.change(screen.getByLabelText('KPI name'), { target: { value: 'Paying customers' } });
+    fireEvent.change(screen.getByLabelText('KPI current value'), { target: { value: '12' } });
+    fireEvent.change(screen.getByLabelText('KPI target'), { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create mission' }));
+    await waitFor(() => expect(onProjectCreated).toHaveBeenCalled());
+    expect(brainPost).toHaveBeenCalledWith('/object/project', expect.objectContaining({
+      name: 'Beacon', metadata: { kpi_label: 'Paying customers', kpi_start: '0', kpi_value: '12', kpi_target: '100' },
+    }), 'team');
+  });
+
+  it('from Missions: a KPI without a target is not saved and says why', async () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ProjectCreationWizard mission onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    typeName('Beacon');
+    fireEvent.change(screen.getByLabelText('KPI name'), { target: { value: 'Installs' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create mission' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('A KPI needs a target.');
+    expect(brainPost).not.toHaveBeenCalled();
+  });
+
+  it('shows no KPI fields when opened as a project', () => {
+    wizard();
+    expect(screen.queryByLabelText('KPI target')).toBeNull();
   });
 
   it('says the project exists when its folder was not taken', async () => {
@@ -123,5 +161,18 @@ describe('link-folder dialog', () => {
     render(<ProjectFolderDialog project={project} onClose={onClose} onSaved={() => {}} />);
     escape();
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('kpiMetadata', () => {
+  it('is empty when nothing is typed', () => {
+    expect(kpiMetadata({ label: ' ', unit: '', start: '', value: '', target: '' })).toEqual({});
+  });
+  it('defaults the start to 0 and the current value to the start', () => {
+    expect(kpiMetadata({ label: '', unit: '%', start: '20', value: '', target: '80' }).metadata)
+      .toEqual({ kpi_unit: '%', kpi_start: '20', kpi_value: '20', kpi_target: '80' });
+  });
+  it('refuses a number the Missions page cannot read', () => {
+    expect(kpiMetadata({ label: '', unit: '', start: '', value: '1,500', target: '2000' }).error).toBe('Current value must be a plain number, like 40 or 99.5.');
   });
 });

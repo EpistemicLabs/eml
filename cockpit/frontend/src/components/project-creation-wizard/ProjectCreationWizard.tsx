@@ -9,12 +9,16 @@
 // projects, not typed. A given folder is set after the project is made
 // (PATCH /api/projects/bp-<id> { path }); without one the cockpit makes a
 // folder on the first session.
+// From the Missions page ("New mission") it speaks of a mission, makes it in
+// the space the page is filtered to, and takes an optional KPI, kept in the
+// project's metadata as the Missions page reads it (lib/missions kpiOf).
 import { useCallback, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Brain, X } from 'lucide-react';
 
 import { Button, Dialog, DialogContent, DialogTitle, HUE, Input, Textarea } from '@/shared/view/ui';
 import { brainGet } from '@/lib/api';
+import { kpiNumber } from '@/lib/missions';
 import { hostErrorMessage } from '@/lib/host-error';
 import { projectIdOfBrain } from '@/lib/project-lead';
 import { useWritable } from '@/stores/useTeamStore';
@@ -26,26 +30,55 @@ import { createBrainProject, errorText, invalidateBrainProjects, slugify, unique
 import FolderPathField from './components/FolderPathField';
 
 type ProjectCreationWizardProps = {
+  /** The space the project is made in; the active space when unset. */
+  space?: string;
+  /** Opened from the Missions page: mission words and the KPI fields. */
+  mission?: boolean;
   onClose: () => void;
   onProjectCreated?: (project?: Record<string, unknown>) => void;
 };
 
-export default function ProjectCreationWizard({ onClose, onProjectCreated }: ProjectCreationWizardProps) {
+/** The KPI fields as typed: label, unit, start, current value, target. */
+type KpiFields = { label: string; unit: string; start: string; value: string; target: string };
+const NO_KPI: KpiFields = { label: '', unit: '', start: '', value: '', target: '' };
+
+/**
+ * The KPI as project metadata, or an error. Nothing typed: no KPI. A KPI needs a target; start defaults to 0 and the
+ * current value to the start. Every number must be one the Missions page can read.
+ */
+export function kpiMetadata(kpi: KpiFields): { metadata?: Record<string, string>; error?: string } {
+  const t = { label: kpi.label.trim(), unit: kpi.unit.trim(), start: kpi.start.trim(), value: kpi.value.trim(), target: kpi.target.trim() };
+  if (!t.label && !t.unit && !t.start && !t.value && !t.target) return {};
+  if (!t.target) return { error: 'A KPI needs a target.' };
+  for (const [name, raw] of [['Start', t.start], ['Current value', t.value], ['Target', t.target]] as const) {
+    if (raw && kpiNumber(raw) === null) return { error: `${name} must be a plain number, like 40 or 99.5.` };
+  }
+  const start = t.start || '0';
+  const metadata: Record<string, string> = { kpi_start: start, kpi_value: t.value || start, kpi_target: t.target };
+  if (t.label) metadata.kpi_label = t.label;
+  if (t.unit) metadata.kpi_unit = t.unit;
+  return { metadata };
+}
+
+export default function ProjectCreationWizard({ space, mission = false, onClose, onProjectCreated }: ProjectCreationWizardProps) {
+  const noun = mission ? 'mission' : 'project';
   const queryClient = useQueryClient();
 
   const [brainName, setBrainName] = useState('');
   const [brainGoal, setBrainGoal] = useState('');
   const [brainDescription, setBrainDescription] = useState('');
   const [folderPath, setFolderPath] = useState('');
+  const [kpi, setKpi] = useState<KpiFields>(NO_KPI);
+  const setKpiField = (field: keyof KpiFields) => (event: React.ChangeEvent<HTMLInputElement>) => setKpi((k) => ({ ...k, [field]: event.target.value }));
   // Ids the brain already has (all statuses) — the minted id steps around them.
   const [takenIds, setTakenIds] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
     let cancelled = false;
-    brainGet<ProjectsResponse>('/projects')
+    brainGet<ProjectsResponse>('/projects', undefined, space)
       .then((res) => { if (!cancelled) setTakenIds(new Set(res.projects.map((p) => p.id))); })
       .catch(() => { /* unreachable brain: the server's 400 ("already exists") still guards the id */ });
     return () => { cancelled = true; };
-  }, []);
+  }, [space]);
   const brainId = uniqueId(slugify(brainName), takenIds);
 
   const [isCreating, setIsCreating] = useState(false);
@@ -63,18 +96,23 @@ export default function ProjectCreationWizard({ onClose, onProjectCreated }: Pro
     setError(null);
     const name = brainName.trim();
     if (!name || !brainId) {
-      setError('Please provide a project name.');
+      setError(`Please provide a ${noun} name.`);
+      return;
+    }
+    const kpiResult = mission ? kpiMetadata(kpi) : {};
+    if (kpiResult.error) {
+      setError(kpiResult.error);
       return;
     }
     setIsCreating(true);
     let made: { id: string; project: Record<string, unknown> } | null = null;
     try {
       // v0.19: projects are created through the object routes (core objects.ts).
-      made = await createBrainProject({ name, goal: brainGoal, description: brainDescription }, { taken: takenIds });
+      made = await createBrainProject({ name, goal: brainGoal, description: brainDescription, metadata: kpiResult.metadata }, { space, taken: takenIds });
       invalidateBrainProjects(queryClient);
       const folder = folderPath.trim();
       if (folder) {
-        const response = await api.setProjectPath(projectIdOfBrain(made.id), folder);
+        const response = await api.setProjectPath(projectIdOfBrain(made.id), folder, space);
         if (!response.ok) throw new Error(await hostErrorMessage(response));
       }
       onProjectCreated?.(made.project);
@@ -84,15 +122,15 @@ export default function ProjectCreationWizard({ onClose, onProjectCreated }: Pro
         setCreated(made.project);
         setError(`${name} was created, but its folder was not set: ${errorText(createError, 'the host did not answer')}. Set it later with “Link a folder”.`);
       } else {
-        setError(errorText(createError, 'Failed to create the brain project'));
+        setError(errorText(createError, `Failed to create the ${noun}`));
       }
     } finally {
       setIsCreating(false);
     }
-  }, [brainDescription, brainGoal, brainId, brainName, close, created, folderPath, onClose, onProjectCreated, queryClient, takenIds]);
+  }, [brainDescription, brainGoal, brainId, brainName, close, created, folderPath, kpi, mission, noun, onClose, onProjectCreated, queryClient, space, takenIds]);
 
   // A brain project is a write; a shared brain that is not live takes none (useTeamStore).
-  const brain = useWritable();
+  const brain = useWritable(space);
   const canCreate = Boolean(created) || (Boolean(brainId) && brain.writable);
   const locked = isCreating || Boolean(created);
   const submitOnEnter = (event: React.KeyboardEvent) => {
@@ -111,7 +149,7 @@ export default function ProjectCreationWizard({ onClose, onProjectCreated }: Pro
             <div className="flex size-8 items-center justify-center rounded-lg bg-muted">
               <Brain aria-hidden className="size-4 text-foreground" />
             </div>
-            <DialogTitle id="add-project-title" className="not-sr-only text-title font-semibold text-foreground">Add project</DialogTitle>
+            <DialogTitle id="add-project-title" className="not-sr-only text-title font-semibold text-foreground">{mission ? 'New mission' : 'Add project'}</DialogTitle>
           </div>
           <Button variant="ghost" size="icon" onClick={close} disabled={isCreating} aria-label="Close">
             <X aria-hidden />
@@ -142,7 +180,7 @@ export default function ProjectCreationWizard({ onClose, onProjectCreated }: Pro
               type="text"
               value={brainGoal}
               onChange={(event) => setBrainGoal(event.target.value)}
-              placeholder="What this project is for"
+              placeholder={`What this ${noun} is for`}
               disabled={locked}
               onKeyDown={submitOnEnter}
             />
@@ -173,6 +211,24 @@ export default function ProjectCreationWizard({ onClose, onProjectCreated }: Pro
             </p>
           </div>
 
+          {mission && (
+            <fieldset className="m-0 min-w-0 space-y-1.5 border-0 p-0">
+              <legend className="p-0 text-ui font-medium text-foreground">KPI (optional)</legend>
+              <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-2">
+                <Input aria-label="KPI name" type="text" value={kpi.label} onChange={setKpiField('label')} placeholder="e.g. Paying customers" disabled={locked} onKeyDown={submitOnEnter} />
+                <Input aria-label="KPI unit" type="text" value={kpi.unit} onChange={setKpiField('unit')} placeholder="Unit, e.g. % or k€" disabled={locked} onKeyDown={submitOnEnter} />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <Input aria-label="KPI start" type="text" inputMode="decimal" value={kpi.start} onChange={setKpiField('start')} placeholder="Start (0)" disabled={locked} onKeyDown={submitOnEnter} />
+                <Input aria-label="KPI current value" type="text" inputMode="decimal" value={kpi.value} onChange={setKpiField('value')} placeholder="Now (= start)" disabled={locked} onKeyDown={submitOnEnter} />
+                <Input aria-label="KPI target" type="text" inputMode="decimal" value={kpi.target} onChange={setKpiField('target')} placeholder="Target" disabled={locked} onKeyDown={submitOnEnter} />
+              </div>
+              <p className="text-ui text-muted-foreground">
+                Saved only with a target. It shows on the mission; an agent keeps the current value up to date.
+              </p>
+            </fieldset>
+          )}
+
           {error && (
             <div role="alert" className={cn('rounded-lg border px-3 py-2 text-body', HUE.stopped.tint, HUE.stopped.edge, HUE.stopped.ink)}>
               {error}
@@ -187,7 +243,7 @@ export default function ProjectCreationWizard({ onClose, onProjectCreated }: Pro
             </Button>
           )}
           <Button onClick={() => void handleCreate()} loading={isCreating} disabled={!canCreate} title={created ? undefined : brain.reason ?? undefined}>
-            {created ? 'Done' : 'Create project'}
+            {created ? 'Done' : mission ? 'Create mission' : 'Create project'}
           </Button>
         </div>
       </DialogContent>

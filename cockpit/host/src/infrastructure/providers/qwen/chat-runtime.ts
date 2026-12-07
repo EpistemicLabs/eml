@@ -9,6 +9,7 @@ import type {
   ToolServer, ToolServerSignIn,
 } from '../../../domain/session-runtime.js'
 import type { SessionRef } from '../../../domain/agent-provider.js'
+import type { FileRestore } from '../../../domain/rewind.js'
 import { findChat, readChatRecords } from './chats.js'
 import { folderFor } from '../../../domain/folder-set.js'
 import { qwenRuntime } from './runtime.js'
@@ -47,6 +48,7 @@ const MODES: ModeOption[] = [
 
 /** Nothing beyond the basics yet: no commands list (Qwen names its commands without descriptions), no per-server controls. */
 const FEATURES: RuntimeFeature[] = []
+const NO_REWIND = 'Qwen Code sessions in the chat cannot be rewound.'
 
 // Terminal settings (Settings › Agents) as the chat's modes.
 const MODE_OF_SETTING: Record<QwenPermissionMode, PermissionMode> = { auto: 'auto', ask: 'default', off: 'yolo' }
@@ -824,6 +826,18 @@ class QwenChatRuntime implements SessionRuntime {
 
   async finishToolServerSignIn(): Promise<void> {
     throw new Error('Qwen Code cannot sign in to a tool server from the chat.')
+  }
+
+  async previewFileRestore(): Promise<FileRestore> {
+    throw new Error(NO_REWIND)
+  }
+
+  async restoreFiles(): Promise<FileRestore> {
+    throw new Error(NO_REWIND)
+  }
+
+  async withdraw(): Promise<boolean> {
+    throw new Error(NO_REWIND)
   }
 
   async close(): Promise<void> {

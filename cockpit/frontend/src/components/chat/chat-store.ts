@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react';
 
 import type { SentFile } from './attachments';
+import type { Restored } from './rewind';
 import { EMPTY_CHAT, reduceChat, withoutRefused, type ChatEvent, type ChatState, type ToolServer, type ToolServerSignIn } from './chat-state';
 
 export type Connection = 'connecting' | 'open' | 'closed' | 'superseded';
@@ -25,6 +26,8 @@ export interface ChatSnapshot {
   limits: SessionLimits | null;
   /** Messages the host refused, or that never went out, taken back out of the chat in order; the box takes them once (takeRefused). */
   refused: Array<{ id: string; text: string }>;
+  /** What a rewind gave back for the box; it takes it once (takeRestored). */
+  restored: Restored | null;
 }
 
 /** A session's limits: tools it may not use, MCP servers it is held to, and whether the user can lift them here. */
@@ -46,7 +49,7 @@ interface SessionStore {
 }
 
 const NO_REFUSALS: Array<{ id: string; text: string }> = [];
-const INITIAL: ChatSnapshot = { chat: EMPTY_CHAT, connection: 'connecting', switching: null, problem: null, terminalBusy: null, toolServers: null, toolServersError: null, toolServerSignIns: {}, limits: null, refused: NO_REFUSALS };
+const INITIAL: ChatSnapshot = { chat: EMPTY_CHAT, connection: 'connecting', switching: null, problem: null, terminalBusy: null, toolServers: null, toolServersError: null, toolServerSignIns: {}, limits: null, refused: NO_REFUSALS, restored: null };
 // requestAnimationFrame stops in a hidden tab; the events must still arrive.
 const HIDDEN_FLUSH_MS = 250;
 
@@ -123,6 +126,19 @@ export function takeRefused(sessionId: string): Array<{ id: string; text: string
   const { refused } = store.snapshot;
   if (refused.length > 0) publish(store, { refused: NO_REFUSALS });
   return refused;
+}
+
+/** A rewind gave a message back: the session's box takes it. */
+export function restoreToBox(sessionId: string, restored: Restored): void {
+  publish(storeOf(sessionId), { restored });
+}
+
+/** What a rewind gave back, handed over once. */
+export function takeRestored(sessionId: string): Restored | null {
+  const store = storeOf(sessionId);
+  const { restored } = store.snapshot;
+  if (restored) publish(store, { restored: null });
+  return restored;
 }
 
 export function setConnection(sessionId: string, connection: Connection): void {

@@ -19,7 +19,8 @@ export const missionKey = (m: Pick<Mission, 'spaceId' | 'id'>): string => `${m.s
  */
 export interface Kpi { label: string; value: string; target: string; start: string | null; pct: number }
 
-const num = (raw: unknown): number | null => {
+/** A KPI number as the mission reads it: plain digits with one decimal point or comma; anything else is no number. */
+export const kpiNumber = (raw: unknown): number | null => {
   if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
   if (typeof raw !== 'string' || !raw.trim()) return null;
   // Plain digits with one decimal point or one decimal comma ("1.5", "1,5"); no thousands separators.
@@ -40,10 +41,10 @@ export function withUnit(n: number, unit: string): string {
 
 export function kpiOf(metadata: Record<string, unknown> | null | undefined): Kpi | null {
   if (!metadata) return null;
-  const value = num(metadata.kpi_value);
-  const target = num(metadata.kpi_target);
+  const value = kpiNumber(metadata.kpi_value);
+  const target = kpiNumber(metadata.kpi_target);
   if (value === null || target === null) return null;
-  const start = num(metadata.kpi_start);
+  const start = kpiNumber(metadata.kpi_start);
   const unit = typeof metadata.kpi_unit === 'string' ? metadata.kpi_unit.trim() : '';
   const label = typeof metadata.kpi_label === 'string' && metadata.kpi_label.trim() ? metadata.kpi_label.trim() : 'KPI';
   const from = start ?? 0;

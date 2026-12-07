@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { backgroundLabel, effortChoice, hasFeature, nextCycleMode, latestUserMessageId, wasAtBottom, workflowDetail, EMPTY_CHAT, currentModelOption, editDiff, foldSummary, groupItems, outputPreview, keysToReveal, latestToolId, matchCommands, reduceChat, searchItems, sentMessages, statusLine, stepHistory, type ChatEvent, type ChatState } from './chat-state';
+import { backgroundLabel, effortChoice, hasFeature, nextCycleMode, latestUserMessageId, wasAtBottom, workflowDetail, EMPTY_CHAT, currentModelOption, editDiff, foldSummary, groupItems, outputPreview, keysToReveal, latestToolId, matchCommands, reduceChat, searchItems, sentMessages, statusLine, stepHistory, takeBackTarget, withPaneCommands, type ChatEvent, type ChatState } from './chat-state';
 
 const fold = (events: ChatEvent[], from: ChatState = EMPTY_CHAT): ChatState =>
   events.reduce((state, event, index) => reduceChat(state, event, index + 1), from);
@@ -488,5 +488,33 @@ describe('streamed tool output', () => {
   it('keeps on a permission card that refusing ends the turn', () => {
     const chat = fold([{ kind: 'permission_request', requestId: 'r1', toolId: null, toolName: 'Shell', title: 'Run x', input: {}, reason: null, alwaysScope: null, denyStopsTurn: true }]);
     expect(chat.items[0]).toMatchObject({ type: 'permission', denyStopsTurn: true });
+  });
+});
+
+describe('rewinding', () => {
+  const mine = (id: string, queued = false): ChatEvent => ({ kind: 'user_message', id, text: id, queued });
+
+  it('a withdrawn message leaves the chat', () => {
+    const state = fold([mine('u1'), { kind: 'text', blockId: 'a1', text: 'Done.' }, mine('q1', true), { kind: 'message_withdrawn', id: 'q1' }]);
+    expect(state.items.map((item) => item.id)).toEqual(['u1', 'a1']);
+    expect(fold([mine('u1'), { kind: 'message_withdrawn', id: 'gone' }]).items.map((item) => item.id)).toEqual(['u1']);
+  });
+
+  it('takes back the message of a turn that has produced nothing yet, past what waits after it', () => {
+    expect(takeBackTarget(fold([mine('u1'), { kind: 'text', blockId: 'a1', text: 'Done.' }, mine('u2')]).items)).toBe('u2');
+    expect(takeBackTarget(fold([mine('u2'), { kind: 'steps_read', id: 'u2', at: 1, count: 1, same: false, lines: ['x'] }, mine('q1', true)]).items)).toBe('u2');
+  });
+
+  it('takes back nothing once the turn produced something, or while only queued messages are there', () => {
+    expect(takeBackTarget(fold([mine('u1'), { kind: 'thinking_delta', blockId: 't1', delta: 'hm' }]).items)).toBeNull();
+    expect(takeBackTarget(fold([mine('u1'), tool('t1')]).items)).toBeNull();
+    expect(takeBackTarget(fold([mine('q1', true)]).items)).toBeNull();
+    expect(takeBackTarget(fold([{ kind: 'user_message', id: 'c1', text: 'brief', queued: false, origin: { kind: 'brief', at: 1 } }]).items)).toBeNull();
+    expect(takeBackTarget([])).toBeNull();
+  });
+
+  it('lists /rewind among the pane\'s commands only for a runtime that rewinds', () => {
+    expect(withPaneCommands([], false).map((command) => command.name)).toEqual(['split']);
+    expect(withPaneCommands([], true).map((command) => command.name)).toEqual(['split', 'rewind']);
   });
 });
