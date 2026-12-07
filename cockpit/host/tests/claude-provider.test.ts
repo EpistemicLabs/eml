@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import type { AgentProvider, SessionAgentRuntime, SessionSpace } from '../src/domain/agent-provider.js'
 import type { SessionLogin } from '../src/domain/login.js'
+import type { AgentPatch } from '../src/infrastructure/providers/claude/login.js'
 import { platform } from '../src/infrastructure/platform/index.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
@@ -81,24 +82,21 @@ describe('Claude Code provider', () => {
       }
     })
 
-    it('the switch writes an off, goes back to the default, and keeps everything else', async () => {
-      const { writeAgentPatch } = await import('../src/infrastructure/providers/claude/login.js')
+    it('nothing in the cockpit writes it any more: Chrome is switched per agent', async () => {
+      const { claudeLoginStatus, writeAgentPatch } = await import('../src/infrastructure/providers/claude/login.js')
       mkdirSync(configDir, { recursive: true })
-      writeFileSync(file(), '{"theme":"light"}')
-      expect(writeAgentPatch({ chrome: false })).toBeNull()
-      expect(JSON.parse(readFileSync(file(), 'utf8'))).toEqual({ theme: 'light', claudeInChromeDefaultEnabled: false })
-      expect(start(false).args).not.toContain('--chrome')
-      expect(writeAgentPatch({ chrome: true })).toBeNull()
-      expect(JSON.parse(readFileSync(file(), 'utf8'))).toEqual({ theme: 'light' })
-      expect(writeAgentPatch({ chrome: 'yes' })).toContain('true or false')
+      writeFileSync(file(), '{"theme":"light","claudeInChromeDefaultEnabled":false}')
+      // What a browser from before the change still sends.
+      const fromOlderBrowser: AgentPatch = JSON.parse('{"chrome":true}')
+      expect(writeAgentPatch(fromOlderBrowser)).toBe('Nothing to change.')
+      expect(readFileSync(file(), 'utf8')).toBe('{"theme":"light","claudeInChromeDefaultEnabled":false}')
+      expect(await claudeLoginStatus()).not.toHaveProperty('chrome')
     })
 
-    it('neither the switch, a host start nor a trusted project writes over a file that cannot be read', async () => {
-      const { writeAgentPatch } = await import('../src/infrastructure/providers/claude/login.js')
+    it('neither a host start nor a trusted project writes over a file that cannot be read', async () => {
       const { ensureProjectTrusted, writeIsolationFiles } = await import('../src/infrastructure/providers/claude/isolation.js')
       mkdirSync(configDir, { recursive: true })
       writeFileSync(file(), '{"claudeInChromeDefaultEnabled":false,')
-      expect(writeAgentPatch({ chrome: true })).toContain('cannot be read')
       ensureProjectTrusted('/work')
       writeIsolationFiles('http://127.0.0.1:1/hook', 'token')
       expect(readFileSync(file(), 'utf8')).toBe('{"claudeInChromeDefaultEnabled":false,')
@@ -249,19 +247,14 @@ describe('Claude Code provider', () => {
       expect((claudeJson(configDir).projects as Record<string, unknown> | undefined)?.['/work/login-project']).toBeUndefined()
     })
 
-    it('keeps Claude in Chrome\'s default per login, the sign-in mode with the home login', async () => {
-      const { claudeLoginStatus, writeAgentPatch } = await import('../src/infrastructure/providers/claude/login.js')
-      expect(writeAgentPatch({ chrome: false }, workLogin)).toBeNull()
+    it('a home space follows its login\'s own Chrome value until the migration carries it into the record', () => {
+      const before = claudeJson(workDir)
+      writeFileSync(join(workDir, '.claude.json'), JSON.stringify({ ...before, claudeInChromeDefaultEnabled: false }))
       try {
-        expect(claudeJson(workDir).claudeInChromeDefaultEnabled).toBe(false)
         expect(start(spaceOn(workLogin)).args).not.toContain('--chrome')
         expect(start(spaceOn(homeLogin)).args).toContain('--chrome')
-        expect((await claudeLoginStatus({ login: workLogin })).chrome).toBe(false)
-        expect((await claudeLoginStatus({ login: homeLogin })).chrome).toBe(true)
-        expect(writeAgentPatch({ mode: 'login', chrome: true }, workLogin)).toContain('home login')
-        expect(claudeJson(workDir).claudeInChromeDefaultEnabled).toBe(false)
       } finally {
-        writeAgentPatch({ chrome: true }, workLogin)
+        writeFileSync(join(workDir, '.claude.json'), JSON.stringify(before))
       }
     })
 

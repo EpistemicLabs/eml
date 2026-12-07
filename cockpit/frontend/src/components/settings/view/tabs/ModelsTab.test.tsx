@@ -41,7 +41,7 @@ function host() {
     }
     if (url.startsWith('/api/logins')) return Response.json({ logins, defaultId: 'home' });
     if (url.startsWith('/api/agents/login')) {
-      return Response.json({ mode: 'login', permissionMode: 'auto', chrome: false, token: { set: false, prefix: null }, account: { loggedIn: false } });
+      return Response.json({ mode: 'login', permissionMode: 'auto', token: { set: false, prefix: null }, account: { loggedIn: false } });
     }
     if (url === '/api/agents') {
       return Response.json({ handle: 'alex', name: 'Alex', agents: [

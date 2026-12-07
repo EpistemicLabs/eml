@@ -1445,7 +1445,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
         return true
       }
       if (method === 'PUT' || method === 'PATCH') {
-        const body = (await readJson(req)) as { token?: unknown; mode?: unknown; permissionMode?: unknown; chrome?: unknown }
+        const body = (await readJson(req)) as { token?: unknown; mode?: unknown; permissionMode?: unknown }
         if (method === 'PUT' && target.login.id !== HOME_LOGIN_ID) { json(res, 409, HOME_TOKEN_ONLY); return true }
         const error = method === 'PUT' ? writeClaudeLogin(body?.token) : writeAgentPatch(body, target.login)
         if (error) { json(res, 400, { error: { code: 'INVALID_INPUT', message: error } }); return true }

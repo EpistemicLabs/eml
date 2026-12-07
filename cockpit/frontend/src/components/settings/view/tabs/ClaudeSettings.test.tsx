@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 
 import type { AgentProviderInfo } from '@/lib/providers';
 
@@ -11,7 +11,7 @@ vi.mock('@/components/sign-in/AgentSignIn', () => ({ default: () => null }));
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const status = { mode: 'login', ownLogin: false, permissionMode: 'auto', chrome: true, token: { set: false, prefix: null }, account: null };
+const status = { mode: 'login', ownLogin: false, permissionMode: 'auto', token: { set: false, prefix: null }, account: null };
 
 async function show(over: Record<string, unknown>) {
   let current: Record<string, unknown> = { ...status, ...over };
@@ -24,18 +24,11 @@ async function show(over: Record<string, unknown>) {
   return fetcher;
 }
 
-describe('Settings › Models › Claude in Chrome', () => {
-  it('shows what the host says and sends the switch', async () => {
-    const fetcher = await show({});
-    const toggle = screen.getByRole('switch', { name: 'Claude in Chrome' });
-    expect(toggle.getAttribute('aria-checked')).toBe('true');
-    await act(async () => { fireEvent.click(toggle); });
-    expect(fetcher).toHaveBeenCalledWith('/api/agents/login', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ chrome: false }) }));
-    expect(toggle.getAttribute('aria-checked')).toBe('false');
-  });
-
-  it('is not offered for a space whose agent has a runtime of its own', async () => {
-    await show({ ownLogin: true });
-    expect(screen.queryByRole('switch', { name: 'Claude in Chrome' })).toBeNull();
+describe('Settings › Models › Claude Code and Chrome', () => {
+  it.each([[false], [true]])('has no Chrome switch of its own and points to Settings › Agents (own login: %s)', async (ownLogin) => {
+    const fetcher = await show({ ownLogin });
+    expect(screen.queryByRole('switch', { name: /chrome/i })).toBeNull();
+    expect(screen.getByText('Chrome is switched per agent, in Settings › Agents.')).toBeTruthy();
+    expect(fetcher).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: 'PATCH' }));
   });
 });

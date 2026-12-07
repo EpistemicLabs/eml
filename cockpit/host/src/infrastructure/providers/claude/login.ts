@@ -4,7 +4,6 @@ import type { LoginTarget } from '../../../domain/agent-provider.js'
 import { HOME_LOGIN_ID, type LoginAccount, type SessionLogin } from '../../../domain/login.js'
 import { folderFor } from '../../../domain/folder-set.js'
 import { AGENTS_FILE, CLAUDE_LOGIN_FILE, COCKPIT_HOME, CONFIG_DIR, loginById } from '../../../paths.js'
-import { chromeByDefault, writeChromeByDefault } from './chrome-default.js'
 import { CLAUDE_BIN } from './runtime.js'
 
 /**
@@ -25,8 +24,8 @@ import { CLAUDE_BIN } from './runtime.js'
  * always use the sign-in in their folder.
  *
  * Of the settings, the sign-in mode and the token belong to the home login,
- * the permission mode to the whole cockpit, and Claude in Chrome's default to
- * each login: Claude Code keeps it in the folder's .claude.json.
+ * the permission mode to the whole cockpit. Claude in Chrome is switched per
+ * agent (its record), not here.
  */
 
 export type LoginMode = 'login' | 'token'
@@ -56,8 +55,6 @@ export interface ClaudeLoginStatus {
   /** The setup-token mode does not reach these sessions: they run on an added login or the space's own agent. */
   ownLogin: boolean
   permissionMode: PermissionMode
-  /** Sessions of this login get Claude in Chrome. */
-  chrome: boolean
   token: { set: boolean; prefix: string | null }
   account: ClaudeAccount | null
 }
@@ -144,25 +141,21 @@ export function writePermissionMode(raw: unknown): string | null {
   return null
 }
 
-export interface AgentPatch { mode?: unknown; permissionMode?: unknown; chrome?: unknown }
+export interface AgentPatch { mode?: unknown; permissionMode?: unknown }
 
 /**
- * PATCH body of /api/agents/login: { mode?, permissionMode?, chrome? }, for a login (absent: the home login).
- * Stored keys of settings that are gone (chatView, renderer, remoteControl) are ignored.
+ * PATCH body of /api/agents/login: { mode?, permissionMode? }, for a login (absent: the home login).
+ * Stored keys of settings that are gone (chatView, renderer, remoteControl) are ignored, and so is a
+ * chrome an older browser still sends: Claude in Chrome is switched per agent.
  */
 export function writeAgentPatch(body: AgentPatch | null, login: SessionLogin = loginById(HOME_LOGIN_ID)): string | null {
-  if (body?.mode === undefined && body?.permissionMode === undefined && body?.chrome === undefined) return 'Nothing to change.'
-  const configDir = login.configDirs.claude
-  if (body.mode !== undefined && configDir !== CONFIG_DIR) return 'The sign-in mode belongs to the home login; this login always uses its own sign-in.'
+  if (body?.mode === undefined && body?.permissionMode === undefined) return 'Nothing to change.'
+  if (body.mode !== undefined && login.configDirs.claude !== CONFIG_DIR) return 'The sign-in mode belongs to the home login; this login always uses its own sign-in.'
   if (body.mode !== undefined) {
     const error = writeLoginMode(body.mode)
     if (error) return error
   }
-  if (body.permissionMode !== undefined) {
-    const error = writePermissionMode(body.permissionMode)
-    if (error) return error
-  }
-  return body.chrome !== undefined ? writeChromeByDefault(body.chrome, configDir) : null
+  return body.permissionMode !== undefined ? writePermissionMode(body.permissionMode) : null
 }
 
 /** The token a session in this folder gets injected: only in token mode, only in the home login's folder. */
@@ -220,8 +213,7 @@ export function invalidateAccountCache(configDir?: string): void {
 /**
  * Settings › Models' Claude sign-in for a login or a space (absent: the home
  * login). The account is the one in the folder its sessions use, the space's
- * own agent's when it has one (null for an agent without a Claude Code folder);
- * Claude in Chrome is the login's.
+ * own agent's when it has one (null for an agent without a Claude Code folder).
  */
 export async function claudeLoginStatus(target: LoginTarget = { login: loginById(HOME_LOGIN_ID) }): Promise<ClaudeLoginStatus> {
   const configDir = folderFor(target, 'claude')
@@ -230,7 +222,6 @@ export async function claudeLoginStatus(target: LoginTarget = { login: loginById
     mode: readLoginMode(),
     ownLogin: configDir !== CONFIG_DIR,
     permissionMode: readPermissionMode(),
-    chrome: chromeByDefault(target.login.configDirs.claude),
     token: { set: token !== null, prefix: token ? `${token.slice(0, 16)}…` : null },
     account: configDir ? await readClaudeAccount(configDir) : null,
   }

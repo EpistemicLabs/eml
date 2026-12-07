@@ -123,7 +123,8 @@ class ClaudeProvider implements AgentProvider {
       : null
     // The space's allowlist holds in a limited session too: servers it is given beside the space's are allowed in its own copy.
     const settings = extra ? writeLimitedSettings(req.space.files.settings, req.sessionId, extra) : req.space.files.settings
-    // Browser control: a limited session's only when lent; an agent's own runtime as its record says; else its login's default.
+    // Browser control: a limited session's only when lent; an agent's own runtime as its record says; an agent not moved
+    // yet as its login folder still holds it (read only, until the migration carries it into the record).
     const chrome = req.chrome === true || (!limitedMcp && (runtime ? runtime.chrome : chromeByDefault(configDir)))
     const args = [
       // Every kind of space alike: the space's mcp.json (its brain and plugin servers), and its settings.json, whose

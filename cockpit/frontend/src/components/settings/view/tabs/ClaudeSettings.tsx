@@ -25,8 +25,6 @@ type LoginStatus = {
   /** The sessions sign in through their own folder (an added login or the space's own agent); the setup-token does not apply. Missing from an older host. */
   ownLogin?: boolean;
   permissionMode: PermissionMode;
-  /** Sessions of this login get Claude in Chrome. Missing from an older host. */
-  chrome?: boolean;
   token: { set: boolean; prefix: string | null };
   account: Account | null;
 };
@@ -84,7 +82,6 @@ export default function ClaudeSettings({ claude, login }: { claude: AgentProvide
   const removeToken = () => run(() => api.clearClaudeLogin(login));
   const setMode = (mode: LoginMode) => run(() => api.setLoginMode(mode, login));
   const setPermissionMode = (mode: PermissionMode) => run(() => api.setPermissionMode(mode, login));
-  const setChrome = (on: boolean) => run(() => api.setClaudeChrome(on, login));
   const bypass = status?.permissionMode === 'bypassPermissions';
 
   // The setup-token signs in the home login's sessions only, never an added login or a space's own agent.
@@ -151,20 +148,9 @@ export default function ClaudeSettings({ claude, login }: { claude: AgentProvide
           <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
             Worker sessions opened by another session always run in auto mode — nobody is watching them.
           </div>
-          {status?.ownLogin !== true && (
-            <SettingsRow
-              inline
-              label="Claude in Chrome"
-              description="Sessions, scheduled runs and workers included, can use your Chrome: every site it is signed in to on the connected browser."
-            >
-              <Switch
-                checked={status?.chrome === true}
-                onChange={(checked: boolean) => void setChrome(checked)}
-                ariaLabel="Claude in Chrome"
-                disabled={busy || status?.chrome === undefined}
-              />
-            </SettingsRow>
-          )}
+          <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
+            Chrome is switched per agent, in Settings › Agents.
+          </div>
         </SettingsCard>
       </SettingsSection>
 
