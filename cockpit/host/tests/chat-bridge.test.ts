@@ -1277,10 +1277,10 @@ describe('ChatBridge', () => {
           taskStanding: async (id) => { reads.push(id); return (standing ?? (async () => nobody))() },
           ...rest,
         })
-        connect(made.bridge, { prompt: 'Draft the mail' })
+        const ws = connect(made.bridge, { prompt: 'Draft the mail' })
         await flush()
         const runtime = made.runtimes[0]
-        return { ...made, runtime, worker: runtime.start.worker!, reads }
+        return { ...made, runtime, worker: runtime.start.worker!, reads, ws }
       }
 
       it('reminds a stop without a call that leaves the task with nobody\'s move, once', async () => {
@@ -1319,6 +1319,13 @@ describe('ChatBridge', () => {
         said.runtime.emit({ kind: 'text', blockId: 'b1', text: 'The draft is ready.' })
         expect(await said.worker.onTurnEnding()).toBeNull()
         expect(said.reads).toEqual([])
+      })
+
+      it('names the call, not the task, when the chat is closed while the task is read', async () => {
+        let ws: { emit(event: string): boolean } | undefined
+        const made = await watched({ standing: async () => { ws?.emit('close'); return { ...nobody, waits: 1 } } })
+        ws = made.ws
+        expect(await made.worker.onTurnEnding()).toBe(reminder(['call']))
       })
 
       it('reminds a session nobody has open for its call as before, without reading the task', async () => {

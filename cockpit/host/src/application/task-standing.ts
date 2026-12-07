@@ -11,8 +11,8 @@ import { comesBack, type JobFacts } from './next-step.js'
 /**
  * Where a session's task stands as its turn ends without a call (domain/turn-end.ts TaskStanding): the chat reminds a
  * session someone has open only when its task is left with nobody's move (chat-bridge.ts onTurnEnding). One read of the
- * task: open or not, its waits on anyone, whether something brings it back as the next-step check counts it
- * (application/next-step.ts comesBack), and its open steps with their cover as the board last read them.
+ * task: open or not, its waits on anyone, whether something brings it back as the next-step check's job trigger
+ * counts it (application/next-step.ts comesBack), and its open steps with their cover as the board last read them.
  *
  * No task, a project lead's session, or a task that cannot be read: null, and the chat leaves the stop alone.
  */

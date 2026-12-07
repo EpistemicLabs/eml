@@ -1324,8 +1324,10 @@ export class ChatBridge {
           ? await this.ctx.taskStanding?.(entry.sessionId).catch(() => null) ?? null
           : null
         const unmoved = standing !== null && nobodysMove(standing)
-        const ask = shouldAskForStatus({ alone: entry.alone, clients: entry.clients.size, declared: entry.declared, asked: entry.reminded, unmoved })
-        const missing: Missing[] = ask ? [watched ? 'move' : 'call'] : missingReply({ called: entry.status !== null, questions: entry.asks, reply: entry.replyText, clients: entry.clients.size })
+        // Read again after the read: a chat closed meanwhile leaves a session nobody watches, reminded for its call.
+        const clients = entry.clients.size
+        const ask = shouldAskForStatus({ alone: entry.alone, clients, declared: entry.declared, asked: entry.reminded, unmoved })
+        const missing: Missing[] = ask ? [clients > 0 ? 'move' : 'call'] : missingReply({ called: entry.status !== null, questions: entry.asks, reply: entry.replyText, clients })
         // One reminder per turn, naming everything it lacks: no call while nobody has the session open or its task is left with
         // nobody's move, unasked questions only while nobody has it open, no reply always.
         if (entry.reminded || missing.length === 0) return null
