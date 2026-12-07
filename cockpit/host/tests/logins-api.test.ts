@@ -244,6 +244,10 @@ describe('the logins API', () => {
       ownRuntimeNext = false
       const refused = await call('POST', '/api/providers/claude/sign-in?agent=kira')
       expect([refused.status, refused.body?.error.code]).toEqual([400, 'NO_SUCH_AGENT'])
+      // A step of a sign-in for an agent without a runtime of its own (any more) is no longer open.
+      const notFound = { error: { code: 'NOT_FOUND', message: 'This sign-in is no longer open.' } }
+      expect(await call('GET', '/api/providers/claude/sign-in/attempt-1?agent=kira')).toEqual({ status: 404, body: notFound })
+      expect(await call('POST', '/api/providers/claude/sign-in/attempt-1/code?agent=kira', { code: 'fake-code' })).toEqual({ status: 404, body: notFound })
     } finally {
       ownRuntimeNext = false
     }

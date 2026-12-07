@@ -213,6 +213,17 @@ describe('ClaudeSignIn', () => {
     }
   })
 
+  it('logs a failure\'s reason without a link the CLI repeats in it', async () => {
+    const { signIn, processes, lines } = setup()
+    const { id } = await signIn.start(SPACE)
+    processes[0].exit(1, "Couldn't log in: open https://claude.example/oauth/authorize?state=fake again\n")
+    await until(() => signIn.read(id, SPACE)?.state === 'failed')
+    const failed = lines.find((line) => outcome(line) === 'failed')
+    expect(failed).toContain('<link>')
+    expect(failed).not.toContain('https://')
+    expect(failed).not.toContain('state=fake')
+  })
+
   it('rejects when the CLI shows no link, and logs it', async () => {
     const processes: FakeLogin[] = []
     const lines: string[] = []
