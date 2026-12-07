@@ -1453,7 +1453,7 @@ describe('done on a do wait', () => {
     // the owner's other device answers the same step while this call is on its way to the write
     const get = w.deps.brain(null as never)!.get
     let reads = 0
-    ;(w.deps.brain(null as never) as { get: typeof get }).get = async (path: string, query?: Record<string, unknown>) => {
+    ;(w.deps.brain(null as never) as { get: typeof get }).get = async (path: string, query?: Parameters<typeof get>[1]) => {
       const t = await get(path, query) as { id: string }
       if (path === '/engram/t1' && ++reads === 2) w.byId.get('t1')!.properties.waits = [question]
       return reads === 2 ? { ...t, properties: { ...w.byId.get('t1')!.properties } } : t
@@ -1898,7 +1898,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     w.deps.brain = (space) => ({ ...get(space)!, post: async () => { throw new Error('down') } })
     expect(await w.commands.submit({ opId: 'a', kind: 'take', spaceId: 'main', taskId: 'free' })).toMatchObject({ ok: false, refusal: 'no_brain' })
     let reads = 0
-    w.deps.brain = (space) => { const b = get(space)!; return { ...b, get: async (p: string, q?: Record<string, unknown>) => { if (++reads === 2) w.byId.get('free')!.properties.assignee_ids = ['dominik']; return b.get(p, q) } } as never }
+    w.deps.brain = (space) => { const b = get(space)!; return { ...b, get: async (p: string, q?: Parameters<typeof b.get>[1]) => { if (++reads === 2) w.byId.get('free')!.properties.assignee_ids = ['dominik']; return b.get(p, q) } } as never }
     expect(await w.commands.submit({ opId: 'b', kind: 'take', spaceId: 'main', taskId: 'free' })).toMatchObject({ ok: false, refusal: 'not_owner' })
   })
 

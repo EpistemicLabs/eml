@@ -5,9 +5,11 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import type { LaunchSpec, SessionRef, SessionSpace } from '../src/domain/agent-provider.js'
-import type { RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart } from '../src/domain/session-runtime.js'
+import type { RuntimeEvent, SessionRuntimeFactory, SessionRuntimeStart } from '../src/domain/session-runtime.js'
 import type { ClaudeStartOptions } from '../src/infrastructure/providers/claude/sdk-runtime.js'
 import type { JournalWatcher, JournalWatchRequest } from '../src/infrastructure/providers/claude/workflow-journal.js'
+import { idleRuntime } from './helpers/idle-runtime.js'
+import { TEST_LOGIN } from './helpers/login.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-chat-agent-test-'))
@@ -83,7 +85,7 @@ const flush = async () => { for (let i = 0; i < 5; i += 1) await new Promise((re
 // A start request's launch and space, as the bridge passes them on. `limited`: the session has an MCP file of its own.
 const plainLaunch: LaunchSpec = { bin: 'claude', args: [], env: {} }
 const limitedLaunch: LaunchSpec = { ...plainLaunch, settings: '/limited-settings', limits: { mcpConfig: '/m', deniedTools: [] } }
-const plainSpace: SessionSpace = { id: 'space', mcpToken: 't', files: { mcpConfig: '/m', settings: '/s', emlConfig: '/e' } }
+const plainSpace: SessionSpace = { id: 'space', mcpToken: 't', login: TEST_LOGIN, files: { mcpConfig: '/m', settings: '/s', emlConfig: '/e' } }
 
 describe('the chat view in a space with its own agent', () => {
   // Each request, and over it what Claude Code's runtime makes of its launch and space (claudeStartOptions).
@@ -116,7 +118,7 @@ describe('the chat view in a space with its own agent', () => {
 
     const provider = createClaudeProvider()
     const { loginConfigDirs } = await import('../src/paths.js')
-    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', writableDirs: [] }, [{ id: 'home', label: 'Home', configDirs: loginConfigDirs('home') }])
+    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', mcpUrl: 'http://127.0.0.1:60001/mcp', cockpitMcpUrl: 'http://127.0.0.1:60001/cockpit-mcp', writableDirs: [] }, [{ configDirs: loginConfigDirs('home') }])
     Object.defineProperty(provider.runtime, 'problem', { value: () => null })
     const open = (id: string, main: boolean, agentId?: string) => openBrainSpace({
       id, name: id, agent: agentId ?? null, upgrade: null, main, url: 'http://127.0.0.1:60000', token: 'eml_testprefix_testsecret',
@@ -130,8 +132,7 @@ describe('the chat view in a space with its own agent', () => {
       workerMode: 'auto',
       start: (request) => {
         starts.push({ ...request, ...claudeStartOptions(request) })
-        const runtime: SessionRuntime = { send: () => {}, interrupt: async () => {}, answerPermission: () => {}, close: async () => {} }
-        return runtime
+        return idleRuntime()
       },
       history: async (session): Promise<RuntimeEvent[]> => {
         histories.push([session.providerSessionId ?? session.sessionId, session.runtime?.id ?? null])
@@ -140,7 +141,7 @@ describe('the chat view in a space with its own agent', () => {
     }
     // The bridge takes the provider's chat runtime: this one in place of the SDK's.
     Object.defineProperty(provider, 'chatRuntime', { value: runtimes })
-    const bridge = new ChatBridge({
+    const bridge: InstanceType<typeof ChatBridge> = new ChatBridge({
       cockpitMessages: new CockpitMessageStore(mkdtempSync(join(tmpdir(), 'cockpit-messages-'))),
       chatFiles: new ChatFileStore(mkdtempSync(join(tmpdir(), 'chat-files-'))),
       ledger, spaces, sessionEnv: {}, events: new InMemoryEventStore(), onTurn: () => {},
@@ -148,7 +149,7 @@ describe('the chat view in a space with its own agent', () => {
       stepReads: { forPrompt: async () => null, forget: () => {}, tree: async () => ({ text: '', isError: false }) }, stepsRead: { add: () => {}, insert: (_id, events) => events },
     }, () => handoff)
     const terminal = { isRunning: () => false, end: async () => {} }
-    const handoff = new SessionHandoff({ terminal, sdk: bridge })
+    const handoff: InstanceType<typeof SessionHandoff> = new SessionHandoff({ terminal, sdk: bridge })
     connect = (spaceId, sessionId) => {
       const ws = new FakeSocket()
       bridge.attach(ws as unknown as WebSocket)
@@ -208,7 +209,7 @@ describe('the chat view in a space with its own agent', () => {
 
   it('the SDK runtime passes the strict flag only when asked', () => {
     const factory = createClaudeSdkRuntimes()
-    const start = { sessionId: 's', resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: {}, address: 'a', launch: plainLaunch, space: plainSpace, onEvent: () => {} }
+    const start = { sessionId: 's', resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: {}, address: 'a', attachmentsDir: '/chat-files/s', launch: plainLaunch, space: plainSpace, onEvent: () => {} }
     factory.start({ ...start, launch: limitedLaunch })
     factory.start(start)
     const args = sdk.options.slice(-2).map((o) => o.extraArgs as Record<string, unknown>)
@@ -220,7 +221,7 @@ describe('the chat view in a space with its own agent', () => {
   })
 
   it('the user\'s messages name a person as their origin and the cockpit\'s do not, so Claude Code never makes them one', async () => {
-    const start = { sessionId: 's', resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: {}, address: 'a', launch: plainLaunch, space: plainSpace, onEvent: () => {} }
+    const start = { sessionId: 's', resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: {}, address: 'a', attachmentsDir: '/chat-files/s', launch: plainLaunch, space: plainSpace, onEvent: () => {} }
     const runtime = createClaudeSdkRuntimes().start(start)
     runtime.send('u1', 'mine')
     runtime.send('c1', 'a wake', [], true)
@@ -231,7 +232,7 @@ describe('the chat view in a space with its own agent', () => {
 
   it('the SDK runtime turns Artifact on unless the session already set it', () => {
     const factory = createClaudeSdkRuntimes()
-    const start = { sessionId: 's', resume: false, conversationId: null, mode: null, model: null, cwd: '/work', address: 'a', launch: plainLaunch, space: plainSpace, onEvent: () => {} }
+    const start = { sessionId: 's', resume: false, conversationId: null, mode: null, model: null, cwd: '/work', address: 'a', attachmentsDir: '/chat-files/s', launch: plainLaunch, space: plainSpace, onEvent: () => {} }
     factory.start({ ...start, env: { KEEP: 'x' } })
     factory.start({ ...start, env: { CLAUDE_CODE_ARTIFACT: '0' } })
     const envs = sdk.options.slice(-2).map((o) => o.env as Record<string, string>)
@@ -241,7 +242,7 @@ describe('the chat view in a space with its own agent', () => {
 
   it('the SDK runtime passes the Chrome flag when the launch says so', () => {
     const factory = createClaudeSdkRuntimes()
-    const start = { sessionId: 's', resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: {}, address: 'a', launch: plainLaunch, space: plainSpace, onEvent: () => {} }
+    const start = { sessionId: 's', resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: {}, address: 'a', attachmentsDir: '/chat-files/s', launch: plainLaunch, space: plainSpace, onEvent: () => {} }
     const chromeArg = () => (sdk.options.at(-1)?.extraArgs as Record<string, unknown>)
     for (const launch of [plainLaunch, limitedLaunch]) {
       factory.start({ ...start, launch })
@@ -332,6 +333,7 @@ describe('the chat view in a space with its own agent', () => {
   it('reads history from each session\'s own folder, one read at a time', async () => {
     const factory = createClaudeSdkRuntimes()
     const runtime = spaces.get(SPACE)?.runtime
+    if (runtime?.kind !== 'own') throw new Error('the space has no runtime of its own')
     const stored = (sessionId: string, of?: SessionRef['runtime']): SessionRef => ({ sessionId, providerSessionId: null, projectPath: '/work', greeted: null, login: { id: 'home', label: 'Home', configDirs: { claude: join(home, 'claude-config'), codex: join(home, 'codex-config'), qwen: join(home, 'qwen-config') } }, ...(of ? { runtime: of } : {}) })
     await Promise.all([
       factory.history(stored('a', runtime)),

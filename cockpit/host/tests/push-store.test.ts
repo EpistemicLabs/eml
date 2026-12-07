@@ -22,7 +22,7 @@ describe('PushStore', () => {
     const store = new PushStore(fileIn())
     const first = store.subscribe(device('https://push.example/a'))
     const again = store.subscribe({ ...device('https://push.example/a'), auth: 'new-secret' })
-    expect(again.id).toBe(first.id)
+    expect(again!.id).toBe(first!.id)
     expect(store.devices()).toHaveLength(1)
     expect(store.devices()[0].auth).toBe('new-secret')
   })

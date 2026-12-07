@@ -56,7 +56,7 @@ describe('firedWords', () => {
 
   it('names every time of one firing: the wake-up first, then each repeating time', () => {
     const fired = {
-      wake: { at: '2026-11-08T23:30:00.000Z', why: 'Check the reply.', bySession: 's1' },
+      wake: { at: '2026-11-08T23:30:00.000Z', why: 'Check the reply.', by: null, bySession: 's1' },
       crons: [{ cron: '0 8 * * 1-5', dueAt: '2026-11-09T00:00:00.000Z' }, { cron: '0 8 * * 1', dueAt: '2026-11-09T00:00:00.000Z' }],
       timeZone: 'Asia/Makassar',
     }
@@ -93,7 +93,7 @@ describe('firedText', () => {
   })
 
   it('gives the wake-up\'s reason after the line, and a channel message\'s text', () => {
-    const woken = firedText(run({ fired: { wake: { at: '2026-11-09T00:00:00.000Z', why: 'Check whether the customer answered.\nIf not, write again.', bySession: 's1' } } }), task, NOW, 'Asia/Makassar')
+    const woken = firedText(run({ fired: { wake: { at: '2026-11-09T00:00:00.000Z', why: 'Check whether the customer answered.\nIf not, write again.', by: null, bySession: 's1' } } }), task, NOW, 'Asia/Makassar')
     expect(woken.split('\n\n')).toEqual([
       expect.stringMatching(/^\[From the cockpit.*What fired: the wake-up set for Mon 9 Nov 08:00 \(Asia\/Makassar\)\. .*\]$/),
       'The wake-up\'s reason: Check whether the customer answered.\nIf not, write again.',
@@ -103,7 +103,7 @@ describe('firedText', () => {
   })
 
   it('adds no reason for a wake-up that has none', () => {
-    expect(firedText(run({ fired: { wake: { at: '2026-11-09T00:00:00.000Z', why: null, bySession: null } } }), task, NOW, 'UTC')).not.toContain('\n')
+    expect(firedText(run({ fired: { wake: { at: '2026-11-09T00:00:00.000Z', why: null, by: null, bySession: null } } }), task, NOW, 'UTC')).not.toContain('\n')
   })
 })
 

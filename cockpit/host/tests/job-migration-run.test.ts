@@ -357,7 +357,7 @@ describe('the migration of jobs.json to schedules on tasks', () => {
 
   it('a home without version 1 jobs has nothing to do', async () => {
     const file = join(mkdtempSync(join(tmpdir(), 'cockpit-job-migration-')), 'jobs.json')
-    const migration = createJobMigration({ store: new JobStore(file), spaces: () => { throw new Error('not asked') }, brain: () => null, me: 'member', moveSessions: () => {}, now: () => NOW, log: () => {} })
+    const migration = createJobMigration({ store: new JobStore(file), spaces: () => { throw new Error('not asked') }, brain: () => null, me: 'member', moveSessions: () => {}, now: () => NOW, log: () => {}, brainSchema: () => 25 })
     expect(await migration.run()).toEqual({ moved: 0, dropped: 0, left: 0, failed: [], reports: [], jobs: { moved: 0, notMoved: 0 }, leftovers: 0, arrivedPaused: 0, arrivedHeld: 0, reportFile: null, unlooked: 0 })
     expect(existsSync(file)).toBe(false)
   })

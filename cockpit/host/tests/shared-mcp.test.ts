@@ -122,7 +122,7 @@ describe('McpRelay with a shared server', () => {
     const instance = new McpRelay({
       connections: async () => connections,
       update: async () => undefined,
-      serverUrl: async () => null,
+      server: async () => null,
       oauth: new McpOAuth(),
       isLocal: () => true,
       shared: host,

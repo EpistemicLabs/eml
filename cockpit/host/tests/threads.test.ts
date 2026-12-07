@@ -110,7 +110,7 @@ describe('wakeForAnswer', () => {
       running: () => false, place: () => ({ done: () => {} }), starting: () => false, cannotStart: () => null, busy: new Set<string>(), start: (_space, _task, wake) => { started.push(wake.text); return null },
       seen: (_task, key) => keys.has(key), remember: (_task, key) => { keys.add(key) }, log: () => {}, ...over,
     }
-    return { sent, started, wake: (key = 'k-1') => wakeForAnswer(deps, { space: 'atlas', taskId: 'task-1', sessionId: 's-sender', text: 'one answer', key }) }
+    return { sent, started, wake: (key = 'k-1') => wakeForAnswer(deps, { space: 'atlas', taskId: 'task-1', sessionId: 's-sender', channel: 'slack', text: 'one answer', key }) }
   }
   it('wakes the session that wrote in the thread, once per key', async () => {
     const { sent, wake } = world()
@@ -468,7 +468,7 @@ describe('forgetThreads', () => {
 })
 
 describe('an answer and the waiting line', () => {
-  const answer = (taskId: string, key = 'k1'): AnswerWake => ({ space: 'atlas', taskId, sessionId: 's-1', text: 'An answer.', key })
+  const answer = (taskId: string, key = 'k1'): AnswerWake => ({ space: 'atlas', taskId, sessionId: 's-1', channel: 'slack', text: 'An answer.', key })
   const world = () => {
     const state = { places: 0, obstacle: false, given: [] as Array<boolean | undefined>, handed: [] as string[], now: 1 }
     const line = new StartLine({ log: () => {}, now: () => state.now, room: { reason: () => (state.places > 0 ? null : 'cap'), take: () => state.places-- > 0 } })

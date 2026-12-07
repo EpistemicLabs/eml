@@ -298,7 +298,7 @@ describe('the Codex chat runtime, messages and turns', () => {
 describe('the Codex chat runtime, what the bridge adds to a turn', () => {
   it('puts what the cockpit adds to a prompt before the user\'s words, as an item of its own', async () => {
     const notes = ['The cockpit: a tool was stopped.', null]
-    const worker = { onPrompt: () => notes.shift() ?? null, onTurnEnding: () => null, endTurn: async () => { throw new Error('not here') }, report: () => {} }
+    const worker = { onPrompt: () => notes.shift() ?? null, onTurnEnding: () => null, endTurn: async () => { throw new Error('not here') } }
     const { runtime, server } = start({ worker })
     runtime.send('m1', 'first')
     runtime.send('m2', 'second')
@@ -313,7 +313,7 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
   it('waits for what is read for a prompt and keeps the order', async () => {
     let ready = (_: string) => {}
     const added = [new Promise<string>((r) => { ready = r }), null]
-    const worker = { onPrompt: () => added.shift() ?? null, onTurnEnding: () => null, endTurn: async () => { throw new Error('not here') }, report: () => {} }
+    const worker = { onPrompt: () => added.shift() ?? null, onTurnEnding: () => null, endTurn: async () => { throw new Error('not here') } }
     const { runtime, server } = start({ worker })
     runtime.send('m1', 'first')
     runtime.send('m2', 'second')
@@ -327,7 +327,7 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
 
   it('a message sent during a turn is read for as its own turn starts, and a stop meanwhile stops the turn that runs', async () => {
     const texts = ['old', 'new']
-    const worker = { onPrompt: () => Promise.resolve(texts.shift() ?? null), onTurnEnding: () => null, endTurn: async () => { throw new Error('not here') }, report: () => {} }
+    const worker = { onPrompt: () => Promise.resolve(texts.shift() ?? null), onTurnEnding: () => null, endTurn: async () => { throw new Error('not here') } }
     const { runtime, server } = start({ worker }, (fake) => { fake.turnsEnd = false })
     runtime.send('m1', 'first')
     await flush()
@@ -344,7 +344,7 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
   const reading = () => {
     const gates: Array<(added: string | null) => void> = []
     const asked: Array<string | undefined> = []
-    const worker = { onPrompt: (prompt?: string) => { asked.push(prompt); return new Promise<string | null>((r) => { gates.push(r) }) }, onTurnEnding: async () => null as string | null, endTurn: async () => { throw new Error('not here') }, report: () => {} }
+    const worker = { onPrompt: (prompt?: string) => { asked.push(prompt); return new Promise<string | null>((r) => { gates.push(r) }) }, onTurnEnding: async () => null as string | null, endTurn: async () => { throw new Error('not here') } }
     return { worker, gates, asked }
   }
 
@@ -365,7 +365,7 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
 
   it('a stop between the answer and the turn/started of a turn stops it as it starts', async () => {
     const dropped: string[] = []
-    const { runtime, server } = start({ worker: { onDropped: (t) => { dropped.push(t) }, onTurnEnding: async () => null, endTurn: async () => { throw new Error('not here') }, report: () => {} } }, (fake) => { fake.turnsEnd = false; fake.startsLate = true })
+    const { runtime, server } = start({ worker: { onDropped: (t) => { dropped.push(t) }, onTurnEnding: async () => null, endTurn: async () => { throw new Error('not here') } } }, (fake) => { fake.turnsEnd = false; fake.startsLate = true })
     runtime.send('m1', 'first')
     await flush()
     await runtime.interrupt()
@@ -395,7 +395,7 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
   it('a stop while it is decided whether the turn goes back ends that, or else drops the message that waits', async () => {
     for (const [back, starts, ends] of [['Call end_turn.', [['first'], ['second']], ['success']], [null, [['first'], ['later']], ['success', 'interrupted']]] as const) {
       let decide = (_: string | null) => {}
-      const { runtime, server, events } = start({ worker: { onTurnEnding: () => new Promise<string | null>((r) => { decide = r }), endTurn: async () => { throw new Error('not here') }, report: () => {} } }, (fake) => { fake.turnsEnd = false })
+      const { runtime, server, events } = start({ worker: { onTurnEnding: () => new Promise<string | null>((r) => { decide = r }), endTurn: async () => { throw new Error('not here') } } }, (fake) => { fake.turnsEnd = false })
       runtime.send('m1', 'first')
       await flush()
       runtime.send('m2', 'second')
@@ -415,7 +415,7 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
   it('a stop with nothing waiting drops no message that is sent after it; one that it drops is said', async () => {
     let decide = (_: string | null) => {}
     const dropped: string[] = []
-    const { runtime, server } = start({ worker: { onDropped: (t) => { dropped.push(t) }, onTurnEnding: () => new Promise<string | null>((r) => { decide = r }), endTurn: async () => { throw new Error('not here') }, report: () => {} } }, (fake) => { fake.turnsEnd = false })
+    const { runtime, server } = start({ worker: { onDropped: (t) => { dropped.push(t) }, onTurnEnding: () => new Promise<string | null>((r) => { decide = r }), endTurn: async () => { throw new Error('not here') } } }, (fake) => { fake.turnsEnd = false })
     runtime.send('m1', 'first')
     await flush()
     server.completeTurn()
@@ -469,7 +469,7 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
 
   it('a stop as a turn ended with nothing waiting does not keep the next turn from going back', async () => {
     let decide = (_: string | null) => {}
-    const { runtime, server } = start({ worker: { onTurnEnding: () => new Promise<string | null>((r) => { decide = r }), endTurn: async () => { throw new Error('not here') }, report: () => {} } }, (fake) => { fake.turnsEnd = false })
+    const { runtime, server } = start({ worker: { onTurnEnding: () => new Promise<string | null>((r) => { decide = r }), endTurn: async () => { throw new Error('not here') } } }, (fake) => { fake.turnsEnd = false })
     runtime.send('m1', 'first')
     await flush()
     server.completeTurn()
@@ -546,7 +546,7 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
 
   it('sends nothing for a prompt whose read comes after the session closed', async () => {
     let ready = (_: string) => {}
-    const worker = { onPrompt: () => new Promise<string>((r) => { ready = r }), onTurnEnding: () => null, endTurn: async () => { throw new Error('not here') }, report: () => {} }
+    const worker = { onPrompt: () => new Promise<string>((r) => { ready = r }), onTurnEnding: () => null, endTurn: async () => { throw new Error('not here') } }
     const { runtime, server } = start({ worker })
     runtime.send('m1', 'first')
     await flush()
@@ -561,7 +561,7 @@ describe('the Codex chat runtime, what the bridge adds to a turn', () => {
     let endings = 0
     const worker = {
       onTurnEnding: async () => { endings += 1; return asked.shift() ?? null },
-      endTurn: async () => { throw new Error('not here') }, report: () => {},
+      endTurn: async () => { throw new Error('not here') },
     }
     const { runtime, events, server } = start({ worker }, (fake) => { fake.turnsEnd = false })
     runtime.send('m1', 'first')

@@ -147,7 +147,7 @@ describe('a message and the waiting line', () => {
       place: (_id: string, how: string) => { log.push(`asked ${how}`); return patch.place ? { done: (ran?: boolean) => { log.push(`done ${ran}`) } } : null },
       keep: () => { log.push('kept') },
     }
-    return { log, send: (line?: 'keep' | 'retry') => deliverMessage(deps, { target: 's1', text: 'hi', from: null, caller: 'session', ...(line ? { line } : {}) }) }
+    return { log, send: (line?: 'keep' | 'retry') => deliverMessage(deps, { target: 's1', text: 'hi', origin: 'session', from: null, caller: 'session', ...(line ? { line } : {}) }) }
   }
 
   it('a running session gets it at once, without a place', async () => {

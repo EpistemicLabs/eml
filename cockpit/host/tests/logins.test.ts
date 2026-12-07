@@ -138,7 +138,7 @@ describe('the logins of a home', () => {
       repository: { read: async () => f.book(), update: async () => { throw new Error('unreachable') } },
       folders: { configDirs: () => ({ claude: '', codex: '', qwen: '' }), create: (id) => { f.folders.add(id) }, remove: (id) => { f.folders.delete(id) } },
       spaces: { list: async () => [], assign: async () => {}, relabel: () => {} },
-      agents: { list: async () => [], assign: async () => {} },
+      agents: { list: async () => [], assign: async () => {}, accounts: async () => ({}) },
       providers: () => [{ id: 'claude', prepareFolderSet: () => { throw new Error('disk full') } } as unknown as AgentProvider],
     })
     await expect(broken.create('Work')).rejects.toThrow('disk full')

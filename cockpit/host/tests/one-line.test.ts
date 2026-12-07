@@ -91,7 +91,7 @@ class Host {
   }
 
   message(sessionId: string): void {
-    this.messages.keep(sessionId, { target: sessionId, text: 'hello', from: null, caller: 'session', line: 'keep' })
+    this.messages.keep(sessionId, { target: sessionId, text: 'hello', origin: 'session', from: null, caller: 'session', line: 'keep' })
   }
 
   /** Everyone asks, in an order that is not the line's. */
@@ -241,7 +241,7 @@ describe('one line for runs, starts and messages', () => {
   })
 
   it('a message whose session was put away wakes nothing and goes back to its sender', async () => {
-    host.messages.keep('session-1', { target: 'session-1', text: 'hello', from: 'eml-sender', caller: 'session' })
+    host.messages.keep('session-1', { target: 'session-1', text: 'hello', origin: 'session', from: 'eml-sender', caller: 'session' })
     host.states.set('session-1', 'gone')
     host.cap = 5
     await host.all()
@@ -348,7 +348,7 @@ describe('what is kept over a restart', () => {
     expect(queue.list()).toHaveLength(1)
   })
 
-  const message = { id: 'message:1', sessionId: 's1', request: { target: 's1', text: 'Secret text', from: null, caller: 'session' as const }, since: 1 }
+  const message = { id: 'message:1', sessionId: 's1', request: { target: 's1', text: 'Secret text', origin: 'session' as const, from: null, caller: 'session' as const }, since: 1 }
 
   it('a broken file is said without what it holds', () => {
     const f = file()
@@ -402,7 +402,7 @@ describe('what is kept over a restart', () => {
   it('a kept message says no line and no condition any more: its turn came', () => {
     const f = file()
     const messages = new WaitingMessages({ store: new WaitingMessageStore(f), take: () => null, state: () => 'stopped', returned: () => {}, left: () => {}, taskOf: () => null, deliver: async () => 'resumed', log: () => {} })
-    messages.keep('s1', { target: 'eml-1', text: 'hi', from: 'eml-2', caller: 'session', line: 'keep', onlyIfStoppedFor: 's2' })
-    expect(JSON.parse(readFileSync(f, 'utf8'))[0].request).toEqual({ target: 's1', text: 'hi', from: 'eml-2', caller: 'session' })
+    messages.keep('s1', { target: 'eml-1', text: 'hi', origin: 'session', from: 'eml-2', caller: 'session', line: 'keep', onlyIfStoppedFor: 's2' })
+    expect(JSON.parse(readFileSync(f, 'utf8'))[0].request).toEqual({ target: 's1', text: 'hi', origin: 'session', from: 'eml-2', caller: 'session' })
   })
 })

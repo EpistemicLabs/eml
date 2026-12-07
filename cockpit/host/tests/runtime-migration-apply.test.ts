@@ -10,7 +10,7 @@ import {
   type MigrationSummary,
   type RunFile,
 } from '../src/application/runtime-migration.js'
-import type { AgentRecordV1 } from '../src/domain/agent-runtime.js'
+import { DEFAULT_CHOICES, DEFAULT_CODEX, type AgentRecordV1 } from '../src/domain/agent-runtime.js'
 import type { HomeAgent, HomeLogin, HomeSession, HomeSpace, MigrationHome, MemoryNote } from '../src/domain/runtime-migration.js'
 
 // The runtime migration as use cases (application/runtime-migration.ts) on an in-memory home: the order it applies
@@ -20,7 +20,7 @@ const H = '/h'
 const dirsOf = (base: string) => ({ claude: `${base}/claude-config`, codex: `${base}/codex-config`, qwen: `${base}/qwen-config` })
 const homeLogin: HomeLogin = { id: 'home', label: 'My login', configDirs: dirsOf(H), signedIn: ['claude'] }
 const workLogin: HomeLogin = { id: 'work', label: 'Work', configDirs: dirsOf(`${H}/logins/work`), signedIn: ['claude'] }
-const v1 = (id: string): AgentRecordV1 => ({ version: 1, agentId: id, login: null, mcpServers: ['gmail'], skills: ['x'], chrome: true, tempDir: `${H}/agents/${id}/tmp`, harnesses: { claude: { configDir: `${H}/agents/${id}/claude-config` } } })
+const v1 = (id: string): AgentRecordV1 => ({ version: 1, ...DEFAULT_CHOICES, codex: DEFAULT_CODEX, agentId: id, login: null, mcpServers: ['gmail'], skills: ['x'], chrome: true, tempDir: `${H}/agents/${id}/tmp`, harnesses: { claude: { configDir: `${H}/agents/${id}/claude-config` } } })
 
 class Crash extends Error {}
 
@@ -305,7 +305,7 @@ describe('applying the runtime migration', () => {
   })
 
   it('a fresh home plans nothing and writes no run', async () => {
-    const fresh = { version: 2 as const, agentId: 'ada', login: 'home', skills: 'all' as const, chrome: true, tempDir: `${H}/agents/ada/tmp`, harnesses: { claude: { configDir: `${H}/agents/ada/claude-config` } } }
+    const fresh = { version: 2 as const, ...DEFAULT_CHOICES, codex: DEFAULT_CODEX, agentId: 'ada', login: 'home', skills: 'all' as const, chrome: true, tempDir: `${H}/agents/ada/tmp`, harnesses: { claude: { configDir: `${H}/agents/ada/claude-config` } } }
     const w = world({ agents: [agent('ada', { runtime: true, record: fresh })], spaces: [space('m', 'ada', { main: true })], sessions: [] })
     expect((await w.service().atStart()).state).toBe('none')
     expect(w.stored).toEqual([])

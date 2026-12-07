@@ -18,7 +18,7 @@ const DEFAULTS = { enabled: true, graceHours: 24, trashDays: 7, dataDays: 3, bud
 
 const REPORT: TempReport = {
   usage: { sessionsBytes: 2048, trashBytes: 1024, budgetBytes: 3 * 1024 ** 3, freeBytes: 10 * 1024 ** 3, measuredAt: '2026-12-06T12:00:00.000Z' },
-  kept: [{ sessionId: 's1', title: 'CI fix', taskId: 't1', bytes: 2048, reason: 'unsaved', detail: '2 changes not uploaded' }],
+  kept: [{ sessionId: 's1', folder: null, title: 'CI fix', taskId: 't1', bytes: 2048, reason: 'unsaved', detail: '2 changes not uploaded' }],
   trash: [],
   cleanup: { moves: true, why: null },
 }

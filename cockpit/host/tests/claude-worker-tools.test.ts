@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import './setup-home.js'
 import type { SessionRuntimeStart } from '../src/domain/session-runtime.js'
+import { TEST_LOGIN } from './helpers/login.js'
 
 // What a Claude Code session in the chat gets from this process: its tools, and what is added to a prompt.
 
@@ -22,7 +23,7 @@ describe('a Claude Code session in the chat', () => {
   const start = (over: Partial<SessionRuntimeStart>, worker: object = {}) => {
     create().start({
       sessionId: 's1', resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: {}, address: 'a', attachmentsDir: '/home/chat-files/s1', launch: { bin: 'claude', args: [], env: {} },
-      space: { id: 'space', mcpToken: 't', files: { mcpConfig: '/m', settings: '/s', emlConfig: '/e' } }, onEvent: () => {},
+      space: { id: 'space', mcpToken: 't', login: TEST_LOGIN, files: { mcpConfig: '/m', settings: '/s', emlConfig: '/e' } }, onEvent: () => {},
       worker: { endTurn: async () => { throw new Error('unused') }, report: () => {}, onTurnEnding: () => null, ...worker } as never, ...over,
     })
     return sdk.options.at(-1) as Options

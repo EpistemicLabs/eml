@@ -108,7 +108,7 @@ const REFUSAL_MS = 20
 /** Long enough for a rewind to have started its session again and taken it. */
 const rewound = () => new Promise((resolve) => setTimeout(resolve, REFUSAL_MS * 3))
 
-function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; taskStanding?: ChatContext['taskStanding']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string> } = {}) {
+function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; taskStanding?: ChatContext['taskStanding']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; onSessionEvent?: ChatContext['onSessionEvent']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string> } = {}) {
   const runtimes: FakeRuntime[] = []
   const factory: SessionRuntimeFactory = {
     workerMode: 'auto',
@@ -853,7 +853,7 @@ describe('ChatBridge', () => {
     const { bridge, runtimes } = setup({ handoffBeforeStop: () => 'write your handoff', turnDone: (_id, text) => done.push(text) })
     const ws = connect(bridge)
     await flush()
-    runtimes[0].emit({ kind: 'text', text: 'worked on it' })
+    runtimes[0].emit({ kind: 'text', blockId: 'b1', text: 'worked on it' })
     runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
     ws.emit('close')
     expect(bridge.sweepIdle(Date.now() + 61 * 60 * 1000)).toBe(0)
@@ -861,7 +861,7 @@ describe('ChatBridge', () => {
     expect(runtimes[0].closed).toBe(false)
     // Still writing it: no stop.
     expect(bridge.sweepIdle(Date.now() + 3 * 60 * 60 * 1000)).toBe(0)
-    runtimes[0].emit({ kind: 'text', text: '### Handoff\nResult: done' })
+    runtimes[0].emit({ kind: 'text', blockId: 'b2', text: '### Handoff\nResult: done' })
     runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
     await flush()
     expect(done.at(-1)).toBe('### Handoff\nResult: done')
@@ -1372,7 +1372,7 @@ describe('ChatBridge', () => {
       const call: EndTurn = { result: 'Draft ready', questions: ['Send it today?'] }
       runtime.emit({ kind: 'text', blockId: 'b1', text: 'Let me write the draft.' })
       // The agent CLI calls the tool on the host's endpoint: the chat shows the call, the endpoint hands it on (cockpit-mcp.ts).
-      runtime.emit({ kind: 'tool_call', toolId: 't1', name: 'mcp__cockpit__end_turn', toolKind: 'other', title: 'mcp__cockpit__end_turn', input: call })
+      runtime.emit({ kind: 'tool_call', toolId: 't1', name: 'mcp__cockpit__end_turn', toolKind: 'other', title: 'mcp__cockpit__end_turn', input: { ...call } })
       expect(bridge.said('s1', { call, ctx, derived: deriveTurn(call, ctx) })).toBe(true)
       expect(attention()).toEqual({ kind: 'question', reason: 'Send it today?' })
       // Nothing written after the call yet: the reply and its question are missing.
@@ -2290,7 +2290,7 @@ describe('ChatBridge', () => {
     expect(ws.frames.filter((f) => f.type === 'limits').at(-1)).toMatchObject({ deniedTools: [], liftable: false })
     const shown = ws.events().find((e) => e.kind === 'notice' && /lifted/.test(e.text))
     expect(shown && 'text' in shown ? shown.text : '').toContain('Gmail · Send email')
-    expect(runtimes[1].start.worker?.onPrompt()).toContain(liftNotice({ deniedTools: ['mcp__gmail__send_email'], mcpServers: null }, null))
+    expect(runtimes[1].start.worker?.onPrompt?.()).toContain(liftNotice({ deniedTools: ['mcp__gmail__send_email'], mcpServers: null }, null))
   })
 
   it('lifting for the job too clears its limits for its future runs', async () => {
@@ -2661,7 +2661,7 @@ describe('ChatBridge', () => {
     connect(bridge)
     await flush()
     expect(runtimes[0].start.attachmentsDir).toBe(chatFiles.sessionDir('s1'))
-    expect(existsSync(runtimes[0].start.attachmentsDir)).toBe(true)
+    expect(existsSync(runtimes[0].start.attachmentsDir ?? '')).toBe(true)
   })
 
   it('starts the agent without the folder when it cannot be made, and says why in the log only', async () => {

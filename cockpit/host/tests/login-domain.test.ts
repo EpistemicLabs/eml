@@ -85,7 +85,7 @@ describe('logins', () => {
     expect(offeredOn({ runtime: null }, true)).toBe(true)
     expect(offeredOn({ runtime: null }, false)).toBe(false)
     expect(offeredOn({}, false)).toBe(false)
-    expect(offeredOn({ runtime: { configDirs: {} } }, false)).toBe(true)
+    expect(offeredOn({ runtime: { id: 'own', configDirs: {}, tempDir: '/t', chrome: false, problem: () => null, setProblem: () => {} } }, false)).toBe(true)
   })
 
   it('knows a login id from a path or another value', () => {

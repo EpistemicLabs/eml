@@ -11,7 +11,7 @@ function brainOf(rows: Row[], agents = ['atlas'], projects = [{ id: 'acme', name
     rows,
     queries,
     fetched,
-    async get(path: string, query?: Record<string, unknown>) {
+    async get(path: string, query?: Record<string, unknown>): Promise<unknown> {
       if (path === '/object/agent') return { objects: agents.map((id) => ({ id, name: id })) }
       // As core answers: latest=N is the newest N runs of each task, newest first per task; else the open runs.
       if (path === '/object/run' && query?.latest) {
@@ -97,8 +97,10 @@ function setup(opts: { viewer?: string; main: Row[]; other?: Row[]; unlisted?: R
     ...(opts.inLine ? { places: () => new Map(Object.entries(opts.inLine!)) } : {}),
     ...(opts.replaced ? { replaced: (taskIds: string[]) => { opts.replaced!.push(taskIds) } } : {}),
     ...(opts.contacts ? { contacts: opts.contacts } : {}),
+    unrouted: () => opts.unrouted ?? [],
+    askedAt: opts.askedAt ?? (() => null),
   }
-  const board = createTaskBoard({ unrouted: () => opts.unrouted ?? [], askedAt: opts.askedAt ?? (() => null), ...deps })
+  const board = createTaskBoard(deps)
   return { board, brains, clock }
 }
 
@@ -225,7 +227,10 @@ describe('the task board', () => {
       },
     })
     const model = await board.refresh()
-    const next = (id: string) => [...model.tasks, ...(model.closed ?? [])].find((t) => t.id === id)?.nextRunAt
+    const next = (id: string) => {
+      const task = [...model.tasks, ...(model.closed ?? [])].find((t) => t.id === id)
+      return task && 'nextRunAt' in task ? task.nextRunAt : undefined
+    }
     expect(next('due-wake')).toBe('2026-11-19T09:58:00.000Z')
     // fired already: clearing it on the task has not arrived, and nothing else is coming
     expect(next('fired-wake')).toBeNull()
@@ -268,8 +273,8 @@ describe('the task board', () => {
     })
     const model = await board.refresh()
     const task = (id: string) => [...model.tasks, ...(model.closed ?? [])].find((t) => t.id === id)!
-    expect(task('mail').needsOk).toBe(true)
-    expect(task('scheduled').needsOk).toBe(true)
+    expect(task('mail')).toHaveProperty('needsOk', true)
+    expect(task('scheduled')).toHaveProperty('needsOk', true)
     // absent, not false: most tasks have nothing waiting
     expect(task('plain')).not.toHaveProperty('needsOk')
     // a closed task's record stops listening: nothing waits for an OK
@@ -1194,7 +1199,8 @@ describe('live updates', () => {
 
   it('refreshes soon after a space\'s log head moves, and the pages hear of it', async () => {
     let seq = 10
-    let release: (() => void) | null = null
+    // Set by the brain's head call while the board waits on it.
+    let release = null as (() => void) | null
     const head: TaskBoardDeps['head'] = async (space, after) => {
       if (space.id !== 'main' || after === null) return space.id === 'main' ? seq : 1
       if (after !== seq) return seq

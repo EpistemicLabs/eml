@@ -1774,7 +1774,7 @@ describe('the four-line order', () => {
         const run = runs('mail').find((r) => r.status === 'waiting')
         if (run && !joined) {
           joined = true
-          world.store.updateRun({ ...run, fired: { ...run.fired, wake: { at: '2026-11-09T00:30:00.000Z', why: 'Check the reply.', bySession: null } } })
+          world.store.updateRun({ ...run, fired: { ...run.fired, wake: { at: '2026-11-09T00:30:00.000Z', why: 'Check the reply.', by: null, bySession: null } } })
         }
         return false
       },

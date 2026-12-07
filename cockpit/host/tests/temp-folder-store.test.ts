@@ -5,6 +5,14 @@ import { join } from 'node:path'
 import { scanFolder } from '../src/infrastructure/temp-scan.js'
 import { assertRemovable, TempFolderStore } from '../src/infrastructure/temp-folder-store.js'
 import { appendTempLog } from '../src/infrastructure/temp-log.js'
+import type { TempLogEntry, TrashItem } from '../src/domain/temp-cleanup.js'
+
+/** Moves a folder that is there to the trash: its item, or the test fails with why it was not moved. */
+async function moved(s: TempFolderStore, ...args: Parameters<TempFolderStore['move']>): Promise<TrashItem> {
+  const item = await s.move(...args)
+  if (typeof item === 'string') throw new Error(`not moved: ${item}`)
+  return item
+}
 
 // The sessions' temp folders on disk (infrastructure/temp-scan.ts, temp-folder-store.ts, temp-log.ts), with real
 // files under the run's temp root.
@@ -114,7 +122,7 @@ describe('TempFolderStore', () => {
   it('moves a folder to the trash beside the root and back, with what it was', async () => {
     session('a1')
     const s = store()
-    const item = await s.move('a1', meta, NOW)
+    const item = await moved(s, 'a1', meta, NOW)
     expect(item).toEqual({ id: `a1-${NOW}`, folder: 'a1', movedAt: NOW, kept: false, ...meta })
     expect(existsSync(join(base, 's', 'a1'))).toBe(false)
     expect(readFileSync(join(base, 'trash', item.id, 'folder', 'note.txt'), 'utf8')).toBe('scratch')
@@ -153,7 +161,7 @@ describe('TempFolderStore', () => {
   it('does not restore over a folder that exists again', async () => {
     session('a1')
     const s = store()
-    const item = await s.move('a1', meta, NOW)
+    const item = await moved(s, 'a1', meta, NOW)
     session('a1')
     expect(await s.restore(item.id)).toBe('target_exists')
     expect(existsSync(join(base, 'trash', item.id, 'folder', 'note.txt'))).toBe(true)
@@ -194,7 +202,7 @@ describe('TempFolderStore', () => {
   it('skips an item a crash left without its folder: not listed, not restored at a start, broken when asked for', async () => {
     session('a1')
     const s = store()
-    const good = await s.move('a1', meta, NOW)
+    const good = await moved(s, 'a1', meta, NOW)
     // A crash between writing item.json and the rename: the folder stayed where it was.
     folder('trash', `a1-${NOW + 1000}`)
     writeFileSync(join(base, 'trash', `a1-${NOW + 1000}`, 'item.json'), JSON.stringify({ ...good, id: `a1-${NOW + 1000}`, movedAt: NOW + 1000 }))
@@ -213,7 +221,7 @@ describe('TempFolderStore', () => {
   it('removes an item with the remover it is given, after the guards', async () => {
     session('a1')
     const s = store()
-    const item = await s.move('a1', meta, NOW)
+    const item = await moved(s, 'a1', meta, NOW)
     const removed: string[] = []
     expect(await s.remove(item.id, async (dir) => { removed.push(dir); rmSync(dir, { recursive: true }) })).toBe('deleted')
     expect(removed).toEqual([join(base, 'trash', item.id)])
@@ -223,7 +231,7 @@ describe('TempFolderStore', () => {
   it('leaves an item the remover failed on in the trash', async () => {
     session('a1')
     const s = store()
-    const item = await s.move('a1', meta, NOW)
+    const item = await moved(s, 'a1', meta, NOW)
     await expect(s.remove(item.id, async () => { throw new Error('rm failed') })).rejects.toThrow('rm failed')
     expect(await s.items()).toEqual([item])
   })
@@ -231,10 +239,10 @@ describe('TempFolderStore', () => {
   it('restores the newest item of a folder at a session\'s start, and nothing while the folder is there', async () => {
     session('a1')
     const s = store()
-    const older = await s.move('a1', meta, NOW)
+    const older = await moved(s, 'a1', meta, NOW)
     session('a1')
     writeFileSync(join(base, 's', 'a1', 'note.txt'), 'newer')
-    const newer = await s.move('a1', meta, NOW + 1000)
+    const newer = await moved(s, 'a1', meta, NOW + 1000)
     session('b2')
     await s.move('b2', meta, NOW + 2000)
     expect(s.restoreNewestSync('a1')).toEqual(newer)
@@ -270,7 +278,7 @@ describe.skipIf(process.platform === 'win32')('assertRemovable', () => {
 describe('appendTempLog', () => {
   it('appends one owner-only JSON line per entry, ids and sizes only', async () => {
     const file = join(base, 'agent-temp-log.jsonl')
-    const entry = { at: '2026-12-06T12:00:00.000Z', op: 'trash' as const, id: 'a1-1', sessionId: 's1', bytes: 10, reason: 'task_closed', by: 'cleanup' as const }
+    const entry: TempLogEntry = { at: '2026-12-06T12:00:00.000Z', op: 'trash', id: 'a1-1', sessionId: 's1', bytes: 10, reason: 'task_closed', by: 'cleanup' }
     await appendTempLog(file, entry)
     await appendTempLog(file, { ...entry, op: 'delete' })
     expect(readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as unknown)).toEqual([entry, { ...entry, op: 'delete' }])

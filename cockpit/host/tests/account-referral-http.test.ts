@@ -35,7 +35,8 @@ const codeOf = async (res: Response) => ((await res.json()) as { error?: { code?
 
 describe('GET /api/account/referral', () => {
   it('is refused without the page: no Origin, another Origin, or a fetch from another site', async () => {
-    for (const headers of [{}, { Origin: 'http://evil.test' }, { 'Sec-Fetch-Site': 'cross-site' }, { Origin: 'http://evil.test', 'Sec-Fetch-Site': 'same-origin' }]) {
+    const refused: Array<Record<string, string>> = [{}, { Origin: 'http://evil.test' }, { 'Sec-Fetch-Site': 'cross-site' }, { Origin: 'http://evil.test', 'Sec-Fetch-Site': 'same-origin' }]
+    for (const headers of refused) {
       const res = await fetch(`${base}/api/account/referral`, { headers })
       expect([res.status, await codeOf(res)], JSON.stringify(headers)).toEqual([403, 'FORBIDDEN'])
     }
@@ -44,7 +45,8 @@ describe('GET /api/account/referral', () => {
   })
 
   it('passes with the allowlisted Origin, or as the page\'s own same-origin read, which carries no Origin', async () => {
-    for (const headers of [{ Origin: ORIGIN }, { 'Sec-Fetch-Site': 'same-origin' }]) {
+    const passing: Array<Record<string, string>> = [{ Origin: ORIGIN }, { 'Sec-Fetch-Site': 'same-origin' }]
+    for (const headers of passing) {
       const res = await fetch(`${base}/api/account/referral`, { headers })
       expect([res.status, await codeOf(res)], JSON.stringify(headers)).toEqual([401, 'NOT_SIGNED_IN'])
     }

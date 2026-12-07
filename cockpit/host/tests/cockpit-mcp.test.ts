@@ -8,6 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { MessageRequest } from '../src/application/deliver-message.js'
 import type { BrainSpace } from '../src/brain-space.js'
+import type { AgentProvider } from '../src/domain/agent-provider.js'
 import type { DirectoryEntry } from '../src/domain/session-directory.js'
 import type { EndTurn, TurnContext } from '../src/domain/turn-end.js'
 
@@ -103,10 +104,11 @@ beforeAll(async () => {
   // Codex gets the tools here, in a terminal and in the chat; Claude Code has them built into its chat.
   ledger.recordSpawn('chat-codex', null, 'bp-eml', 'codex')
   ledger.setRuntime('chat-codex', 'sdk')
-  const capabilities = {
-    codex: { terminalTools: { supported: true } },
-    claude: { terminalTools: { supported: false, reason: 'Claude Code sessions have the tools built in.' } },
-  } as Record<string, never>
+  // Only terminalTools is read (notServed).
+  const capabilities: Record<string, AgentProvider['capabilities']> = {
+    codex: { terminalTools: { supported: true } } as never,
+    claude: { terminalTools: { supported: false, reason: 'Claude Code sessions have the tools built in.' } } as never,
+  }
   const ruled = createCockpitMcpHandler({
     spaces: { byMcpToken: (token: string | undefined) => SPACES.find((s) => s.mcpToken === token) ?? null },
     ledger,

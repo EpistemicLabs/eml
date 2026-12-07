@@ -706,7 +706,7 @@ describe('task router', () => {
       const commands = createTaskCommands({
         store: new TaskCommandStore(join(home, `commands-${status}-${Math.random()}.json`)), viewer: 'lara',
         space: () => ({ id: 'main' }) as never, brain: () => s.brain, agentsOf: async () => [],
-        createJob: async () => ({ error: 'none' }), changed: () => {}, now: () => Date.now(), log: () => {},
+        changed: () => {}, now: () => Date.now(), log: () => {},
       })
       s.ledger.recordSpawn('s-run', null, 'bp-eml', 'claude', true, 't-run')
       return { ...s, commands }
