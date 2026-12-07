@@ -1,0 +1,71 @@
+import { describe, it, expect } from 'vitest'
+import { mkdtempSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { createSubscriptions, SubscriptionError, type SubscriptionAgentView } from '../src/application/subscriptions.js'
+import { fileSubscriptionStore } from '../src/infrastructure/subscription-store.js'
+
+// Settings › Subscriptions & APIs: each subscription with the agents on it, the agents' own sign-ins, adding one and
+// removing one only when no agent runs on it. The token and the key never reach a view.
+
+const TOKEN = `sk-ant-oat01-${'b'.repeat(40)}`
+
+function setup(agents: SubscriptionAgentView[], accounts: Record<string, Record<string, { email: string | null; plan: string | null } | null>> = {}) {
+  const store = fileSubscriptionStore(join(mkdtempSync(join(tmpdir(), 'cockpit-subs-uc-')), 'subscriptions.json'))
+  const subscriptions = createSubscriptions({
+    store,
+    agents: { list: async () => agents, accounts: async (id) => accounts[id] ?? {} },
+    profile: async () => ({ email: 'a@example.com', plan: 'max' }),
+  })
+  return { store, subscriptions }
+}
+
+describe('the subscriptions', () => {
+  it('adds a Claude Code subscription from a setup-token, named by who it belongs to, without the token in the view', async () => {
+    const { store, subscriptions } = setup([])
+    const made = await subscriptions.addClaudeToken(` ${TOKEN} `)
+    expect(made).toMatchObject({ cli: 'claude', kind: 'token', label: 'Claude Max', who: 'a@example.com', agents: [], removable: true })
+    expect(JSON.stringify(await subscriptions.list())).not.toContain(TOKEN)
+    expect(store.secretOf(made.id)).toEqual({ token: TOKEN })
+    await expect(subscriptions.addClaudeToken('nope')).rejects.toBeInstanceOf(SubscriptionError)
+  })
+
+  it('adds a Qwen Code API by its host and model', async () => {
+    const { subscriptions } = setup([])
+    const made = await subscriptions.addApi({ baseUrl: 'https://maas.example.com/compatible-mode/v1', model: 'qwen3', apiKey: 'sk-q' })
+    expect(made).toMatchObject({ cli: 'qwen', kind: 'api', label: 'qwen3', who: 'maas.example.com', endpoint: { baseUrl: 'https://maas.example.com/compatible-mode/v1', model: 'qwen3' } })
+    expect(JSON.stringify(made)).not.toContain('sk-q')
+    await expect(subscriptions.addApi({ baseUrl: 'x', model: 'm' })).rejects.toThrow('http(s)')
+  })
+
+  it('lists the agents on each, and removes one only when none runs on it', async () => {
+    const agents: SubscriptionAgentView[] = [{ id: 'atlas', name: 'atlas', use: { claude: null, codex: 'own', qwen: null }, start: 'claude' }]
+    const { subscriptions } = setup(agents)
+    const made = await subscriptions.addClaudeToken(TOKEN)
+    agents[0].use = { claude: made.id, codex: 'own', qwen: null }
+    const [listed] = (await subscriptions.list()).filter((s) => s.id === made.id)
+    expect(listed).toMatchObject({ agents: [{ id: 'atlas', name: 'atlas' }], removable: false })
+    await expect(subscriptions.remove(made.id)).rejects.toMatchObject({ code: 'IN_USE' })
+    agents[0].use = { claude: null, codex: 'own', qwen: null }
+    await subscriptions.remove(made.id)
+    expect(await subscriptions.list()).toEqual([])
+    await expect(subscriptions.remove(made.id)).rejects.toMatchObject({ code: 'NO_SUCH_SUBSCRIPTION' })
+  })
+
+  it('shows each agent\'s own Claude Code sign-in, and Codex sign-ins by account with the agents signed in to it', async () => {
+    const agents: SubscriptionAgentView[] = [
+      { id: 'atlas', name: 'atlas', use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude' },
+      { id: 'sachi', name: 'Sachi', use: { claude: null, codex: 'own', qwen: null }, start: 'claude' },
+      { id: 'nova', name: 'Nova', use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude' },
+    ]
+    const { subscriptions } = setup(agents, {
+      atlas: { claude: { email: 'l@example.com', plan: 'max' }, codex: { email: 'L@example.com', plan: 'go' } },
+      sachi: { claude: { email: 'x@example.com', plan: 'pro' }, codex: { email: 'l@example.com', plan: 'go' } },
+      nova: { claude: null, codex: null },
+    })
+    expect(await subscriptions.list()).toEqual([
+      { id: 'own:claude:atlas', cli: 'claude', kind: 'own', label: 'Claude Max', who: 'l@example.com', agents: [{ id: 'atlas', name: 'atlas' }], removable: false, removalProblem: expect.any(String) },
+      { id: 'own:codex:l@example.com', cli: 'codex', kind: 'own', label: 'ChatGPT Go', who: 'L@example.com', agents: [{ id: 'atlas', name: 'atlas' }, { id: 'sachi', name: 'Sachi' }], removable: false, removalProblem: expect.any(String) },
+    ])
+  })
+})

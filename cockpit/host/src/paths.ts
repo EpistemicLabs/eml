@@ -138,6 +138,9 @@ export const CONFIG_FILE = path.join(COCKPIT_HOME, 'config')     // { token } ch
 // Optional setup-token (Settings › Models › Advanced), injected per session only
 // in token mode. chmod 600, never sent back to the browser.
 export const CLAUDE_LOGIN_FILE = path.join(COCKPIT_HOME, 'claude-login')
+// The subscriptions and APIs agents run on (domain/subscription.ts), with their tokens and keys: chmod 600, never
+// sent to the page (infrastructure/subscription-store.ts).
+export const SUBSCRIPTIONS_FILE = path.join(COCKPIT_HOME, 'subscriptions.json')
 // Agent settings (sign-in mode: Claude Code login by default, or the setup-token).
 export const AGENTS_FILE = path.join(COCKPIT_HOME, 'agents.json')
 // The models each agent's last chat offered, for the launchers' picker (reported-models.ts).

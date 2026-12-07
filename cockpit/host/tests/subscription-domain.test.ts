@@ -1,0 +1,72 @@
+import { describe, it, expect } from 'vitest'
+import {
+  agentsUsing, claudePlanLabel, endpointHost, isUseValue, subscriptionRemovalProblem, usualChoices, useProblem, validApi, validClaudeToken,
+} from '../src/domain/subscription.js'
+
+// What an agent runs on per agent CLI: a shared subscription, its own folder's sign-in, or none.
+
+const TOKEN = `sk-ant-oat01-${'a'.repeat(40)}`
+
+describe('the subscriptions', () => {
+  it('takes a setup-token and refuses an API key or anything else, in the user\'s words', () => {
+    expect(validClaudeToken(` ${TOKEN}\n`)).toEqual({ token: TOKEN })
+    expect(validClaudeToken('')).toEqual({ error: 'Paste the token printed by `claude setup-token`.' })
+    expect(validClaudeToken(`sk-ant-api03-${'a'.repeat(40)}`)).toMatchObject({ error: expect.stringContaining('API key') })
+    expect(validClaudeToken('hello-world-1234567890123')).toMatchObject({ error: expect.stringContaining('sk-ant-oat') })
+  })
+
+  it('takes an API with base URL and model, the key optional', () => {
+    expect(validApi({ baseUrl: ' https://api.example.com/v1 ', model: ' qwen3 ', apiKey: ' sk-1 ' })).toEqual({ baseUrl: 'https://api.example.com/v1', model: 'qwen3', apiKey: 'sk-1' })
+    expect(validApi({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'm' })).toEqual({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'm', apiKey: null })
+    expect(validApi({ baseUrl: '', model: 'm' })).toEqual({ error: 'An API needs its base URL.' })
+    expect(validApi({ baseUrl: 'ftp://x', model: 'm' })).toEqual({ error: 'The base URL must be an http(s) URL.' })
+    expect(validApi({ baseUrl: 'https://x', model: '' })).toEqual({ error: 'An API needs the model its sessions use.' })
+    expect(validApi({ baseUrl: 'https://x', model: 'm', apiKey: 'a b' })).toEqual({ error: 'The API key has no spaces.' })
+  })
+
+  it('names a plan and a host as the user knows them', () => {
+    expect(claudePlanLabel('max')).toBe('Claude Max')
+    expect(claudePlanLabel('claude_pro')).toBe('Claude Pro')
+    expect(claudePlanLabel(null)).toBeNull()
+    expect(endpointHost('https://maas.example.com/compatible-mode/v1')).toBe('maas.example.com')
+  })
+
+  it('lets a record name a subscription for Claude Code and Qwen Code, its own sign-in only where the CLI has one', () => {
+    expect(isUseValue('claude', 'sub-abc123')).toBe(true)
+    expect(isUseValue('claude', 'own')).toBe(true)
+    expect(isUseValue('qwen', 'own')).toBe(false)
+    expect(isUseValue('qwen', 'sub-abc123')).toBe(true)
+    // Codex is signed in per agent only.
+    expect(isUseValue('codex', 'own')).toBe(true)
+    expect(isUseValue('codex', 'sub-abc123')).toBe(false)
+    expect(isUseValue('claude', null)).toBe(true)
+    expect(isUseValue('claude', '../x')).toBe(false)
+  })
+
+  it('removes a subscription only when no agent runs on it', () => {
+    const agents = [{ use: { claude: 'sub-aaaaaa', codex: 'own', qwen: null } }, { use: null }]
+    expect(agentsUsing('sub-aaaaaa', agents)).toHaveLength(1)
+    expect(subscriptionRemovalProblem([])).toBeNull()
+    expect(subscriptionRemovalProblem(['atlas'])).toBe('atlas runs on it; pick another subscription for that agent in Settings › Agents first.')
+    expect(subscriptionRemovalProblem(['atlas', 'Sachi'])).toContain('atlas, Sachi run on it')
+  })
+
+  it('gives a new agent the subscriptions most agents use, else its own sign-in, and the usual start', () => {
+    const subs = [{ id: 'sub-aaaaaa', cli: 'claude' as const, since: '1' }, { id: 'sub-bbbbbb', cli: 'claude' as const, since: '2' }]
+    const agents = [
+      { use: { claude: 'sub-bbbbbb', codex: 'own', qwen: null }, start: 'codex' as const },
+      { use: { claude: 'sub-bbbbbb', codex: 'own', qwen: null }, start: 'codex' as const },
+      { use: { claude: 'sub-aaaaaa', codex: 'own', qwen: null }, start: 'claude' as const },
+    ]
+    expect(usualChoices(subs, agents)).toEqual({ use: { claude: 'sub-bbbbbb', codex: 'own', qwen: null }, start: 'codex' })
+    expect(usualChoices([], [])).toEqual({ use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude' })
+  })
+
+  it('says why a CLI can\'t start for what the record names', () => {
+    const use = { claude: 'sub-gone00', codex: 'own', qwen: null }
+    expect(useProblem('claude', 'Claude Code', use, () => false)).toBe('its Claude Code subscription is gone; pick another one in Settings › Agents')
+    expect(useProblem('claude', 'Claude Code', use, () => true)).toBeNull()
+    expect(useProblem('codex', 'Codex', use, () => false)).toBeNull()
+    expect(useProblem('qwen', 'Qwen Code', use, () => true)).toBe('it has no Qwen Code API; pick one in Settings › Agents')
+  })
+})
