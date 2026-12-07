@@ -51,8 +51,9 @@ describe('logins', () => {
     expect(removalProblem('work', HOME_LOGIN_ID, [])).toBeNull()
   })
 
-  it('refuses to remove a login an agent runs on, naming the agents', () => {
-    expect(removalProblem('work', HOME_LOGIN_ID, [], ['Juno', 'Kira'])).toEqual({ code: 'LOGIN_IN_USE', message: expect.stringMatching(/agents? Juno, Kira/) })
+  it('refuses to remove a login an agent runs on; the agents are named beside it already ("Used by …"), not again', () => {
+    expect(removalProblem('work', HOME_LOGIN_ID, [], ['Juno', 'Kira'])).toEqual({ code: 'LOGIN_IN_USE', message: 'To remove it, give its agents another login first.' })
+    expect(removalProblem('work', HOME_LOGIN_ID, [], ['Juno'])).toEqual({ code: 'LOGIN_IN_USE', message: 'To remove it, give its agents another login first.' })
     expect(removalProblem('work', HOME_LOGIN_ID, ['Shop'], ['Juno'])).toEqual({ code: 'LOGIN_IN_USE', message: expect.stringMatching(/Shop.*Juno/) })
     expect(removalProblem('work', HOME_LOGIN_ID, [], [])).toBeNull()
   })

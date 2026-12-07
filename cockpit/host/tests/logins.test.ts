@@ -183,7 +183,7 @@ describe('the logins of a home', () => {
     await logins.create('Work')
     await logins.assignAgent('juno', 'work')
     expect(await code(logins.remove('work'))).toBe('LOGIN_IN_USE')
-    expect((await logins.list()).logins.find((l) => l.id === 'work')?.removalProblem).toMatch(/agent Juno/)
+    expect((await logins.list()).logins.find((l) => l.id === 'work')?.removalProblem).toBe('To remove it, give its agents another login first.')
     await logins.assignAgent('juno', HOME_LOGIN_ID)
     await logins.remove('work')
     expect(f.book().added).toEqual([])

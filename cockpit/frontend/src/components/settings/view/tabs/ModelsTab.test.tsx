@@ -160,7 +160,7 @@ describe('Settings › Models › Logins', () => {
   it('shows which agents use each login, and why one used by an agent can\'t be removed', async () => {
     logins = [
       { ...home, agents: ['juno'] },
-      { ...work, agents: ['juno', 'nova'], removalProblem: 'The login is used by agents Juno, Nova; give those agents another login first.' },
+      { ...work, agents: ['juno', 'nova'], removalProblem: 'To remove it, give its agents another login first.' },
     ];
     await show();
     await screen.findByRole('combobox', { name: 'Login' });
@@ -168,7 +168,9 @@ describe('Settings › Models › Logins', () => {
     expect(screen.getByText('Used by Juno')).toBeTruthy();
     const removeWork = screen.getAllByRole('button', { name: 'Remove' })[1] as HTMLButtonElement;
     expect(removeWork.disabled).toBe(true);
-    expect(screen.getByText('The login is used by agents Juno, Nova; give those agents another login first.')).toBeTruthy();
+    expect(screen.getByText('To remove it, give its agents another login first.')).toBeTruthy();
+    // The agents are named once, in "Used by".
+    expect(screen.queryByText(/Juno, Nova|Juno and Nova;/)).toBeNull();
   });
 
   it('shows a login\'s sign-in through the agent whose own folders hold it', async () => {

@@ -142,12 +142,11 @@ export type RemovalProblemCode = 'HOME_LOGIN' | 'LOGIN_IS_DEFAULT' | 'LOGIN_IN_U
 export function removalProblem(id: string, defaultId: string, usedBySpaces: string[], usedByAgents: string[] = []): { code: RemovalProblemCode; message: string } | null {
   if (id === HOME_LOGIN_ID) return { code: 'HOME_LOGIN', message: "The home login can't be removed." }
   if (id === defaultId) return { code: 'LOGIN_IS_DEFAULT', message: "The default login can't be removed; make another login the default first." }
-  if (usedBySpaces.length > 0 || usedByAgents.length > 0) {
-    const users = [
-      ...(usedBySpaces.length ? [usedBySpaces.join(', ')] : []),
-      ...(usedByAgents.length ? [`${usedByAgents.length === 1 ? 'agent' : 'agents'} ${usedByAgents.join(', ')}`] : []),
-    ]
-    const what = usedBySpaces.length && usedByAgents.length ? 'those spaces and agents' : usedByAgents.length ? (usedByAgents.length === 1 ? 'that agent' : 'those agents') : 'those spaces'
+  // The card names a login's agents beside it ("Used by …"): a reason that is only them does not name them again.
+  if (usedBySpaces.length === 0 && usedByAgents.length > 0) return { code: 'LOGIN_IN_USE', message: 'To remove it, give its agents another login first.' }
+  if (usedBySpaces.length > 0) {
+    const users = [usedBySpaces.join(', '), ...(usedByAgents.length ? [`${usedByAgents.length === 1 ? 'agent' : 'agents'} ${usedByAgents.join(', ')}`] : [])]
+    const what = usedByAgents.length ? 'those spaces and agents' : 'those spaces'
     return { code: 'LOGIN_IN_USE', message: `The login is used by ${users.join(' and ')}; give ${what} another login first.` }
   }
   return null
