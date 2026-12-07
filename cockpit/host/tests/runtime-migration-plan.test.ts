@@ -10,7 +10,7 @@ import {
   type MigrationHome,
   type MigrationOp,
 } from '../src/domain/runtime-migration.js'
-import type { AgentRecordV1, AgentRecordV2 } from '../src/domain/agent-runtime.js'
+import { DEFAULT_CHOICES, DEFAULT_CODEX, type AgentRecordV1, type AgentRecordV2 } from '../src/domain/agent-runtime.js'
 
 // The plan of the agent runtime migration (domain/runtime-migration.ts): which agent takes which login's folders by
 // rename, which gets new folders and its chats moved, which v1 record becomes v2, which space waits for an answer.
@@ -19,7 +19,7 @@ const H = '/h'
 const homeLogin: HomeLogin = { id: 'home', label: 'My login', configDirs: { claude: `${H}/claude-config`, codex: `${H}/codex-config`, qwen: `${H}/qwen-config` }, signedIn: ['claude', 'codex'] }
 const added = (id: string): HomeLogin => ({ id, label: id[0].toUpperCase() + id.slice(1), configDirs: { claude: `${H}/logins/${id}/claude-config`, codex: `${H}/logins/${id}/codex-config`, qwen: `${H}/logins/${id}/qwen-config` }, signedIn: ['claude'] })
 const v1 = (id: string, mcp: string[] = []): AgentRecordV1 => ({
-  version: 1, agentId: id, login: null, mcpServers: mcp, skills: ['x'], chrome: true, tempDir: `${H}/agents/${id}/tmp`, harnesses: { claude: { configDir: `${H}/agents/${id}/claude-config` } },
+  version: 1, ...DEFAULT_CHOICES, codex: DEFAULT_CODEX, agentId: id, login: null, mcpServers: mcp, skills: ['x'], chrome: true, tempDir: `${H}/agents/${id}/tmp`, harnesses: { claude: { configDir: `${H}/agents/${id}/claude-config` } },
 })
 const agent = (id: string, extra: Partial<HomeAgent> = {}): HomeAgent => ({ id, name: id[0].toUpperCase() + id.slice(1), runtime: false, record: null, ...extra })
 const space = (id: string, agentId: string | null, extra: Partial<HomeSpace> = {}): HomeSpace => ({ id, name: id.toUpperCase(), main: false, agent: agentId, login: null, ...extra })

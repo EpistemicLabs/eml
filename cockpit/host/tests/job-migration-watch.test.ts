@@ -18,7 +18,7 @@ function world(pendingAfter: Array<PendingSpace[]>) {
     run: async () => {
       pending = pendingAfter[Math.min(pass, pendingAfter.length - 1)] ?? []
       pass += 1
-      return { moved: 0, dropped: 0, left: 0, failed: pending.map((p) => `${p.name}: its brain did not answer`), reports: [] }
+      return { unlooked: 0 }
     },
     pending: () => pending,
     notify: (input) => { notices.push(input) },

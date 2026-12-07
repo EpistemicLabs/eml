@@ -158,7 +158,8 @@ describe('brain hygiene (cockpit offer)', () => {
     it("a further space gets its own folder, beside the main space's, and its spaceId on the request", async () => {
       const other = { id: 'brain-2', name: 'Privat', main: false, url: 'http://y', token: 'u', registry }
       const { spawns, hygiene } = make(report(1, 0))
-      await hygiene.start(other)
+      // The fields hygiene reads of a space.
+      await hygiene.start(other as never)
       expect(JSON.parse(readFileSync(join(home, 'brain-hygiene', 'brain-2', 'findings.json'), 'utf8')).space).toBe('Privat')
       expect(spawns.list()[0].spaceId).toBe('brain-2')
       expect(config().hygiene).toEqual({ 'brain-2': { offeredSchema: 18 } })

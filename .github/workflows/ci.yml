@@ -65,6 +65,8 @@ jobs:
       - run: node packages/bench/dist/cli.js check --eml .
       - run: pnpm -F @engramprotocol/cockpit-frontend build
       - run: pnpm -F eml-cockpit build
+      # The host's build type-checks its sources; this checks its tests against them too.
+      - run: pnpm -F eml-cockpit typecheck:tests
 
   # Native Windows: the same build, tests
   # and bundles. No one on the team runs Windows, so this job is how we know.

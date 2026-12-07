@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { AgentError, createAgents, recordLogins, recordSubscriptionAgents, type AgentBrainStore, type AgentRecords, type AgentSpace, type LiveAgents, type SpaceSession } from '../src/application/agents.js'
-import type { AgentRecord, AgentRecordV1 } from '../src/domain/agent-runtime.js'
+import { DEFAULT_CODEX, type AgentRecord, type AgentRecordV1 } from '../src/domain/agent-runtime.js'
 import { HOME_LOGIN_ID, type SessionLogin } from '../src/domain/login.js'
 import type { Subscription } from '../src/domain/subscription.js'
 
@@ -75,8 +75,8 @@ function fakes() {
   const subscriptionAgents = recordSubscriptionAgents({ records: store, brains, live })
   // The home's subscriptions: a Claude Code one and a Qwen Code API.
   const subs: Subscription[] = [
-    { id: 'sub-claude', cli: 'claude', kind: 'token', label: 'Claude Max', who: 'a@example.test', since: '1' },
-    { id: 'sub-qwen01', cli: 'qwen', kind: 'api', label: 'qwen3', who: 'h.example', endpoint: { baseUrl: 'https://h.example/v1', model: 'qwen3' }, since: '2' },
+    { id: 'sub-claude', cli: 'claude', kind: 'token', name: 'Claude Max', label: 'Claude Max', who: 'a@example.test', since: '1' },
+    { id: 'sub-qwen01', cli: 'qwen', kind: 'api', name: 'qwen3', label: 'qwen3', who: 'h.example', endpoint: { baseUrl: 'https://h.example/v1', model: 'qwen3' }, since: '2' },
   ]
   // What an agent without a runtime of its own runs on: the cockpit-wide choices (agents.json).
   const wide: { start: 'claude' | 'codex' | 'qwen'; ask: boolean } = { start: 'qwen', ask: true }
@@ -222,7 +222,7 @@ describe('an agent\'s login and switches', () => {
     expect(await code(f.uses.setAgentSwitches('juno', {}))).toBe('INVALID_INPUT')
     expect(await code(f.uses.setAgentSwitches('ghost', { chrome: true }))).toBe('NO_SUCH_AGENT')
     expect(await code(f.uses.setAgentSwitches('old', { chrome: true }))).toBe('NO_OWN_RUNTIME')
-    const v1: AgentRecordV1 = { version: 1, agentId: 'old', login: null, mcpServers: [], skills: [], chrome: false, tempDir: '/t', harnesses: {}, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true }
+    const v1: AgentRecordV1 = { version: 1, agentId: 'old', login: null, mcpServers: [], skills: [], chrome: false, tempDir: '/t', harnesses: {}, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true, codex: { ...DEFAULT_CODEX } }
     f.records.set('old', v1)
     f.brains.list()[1].ownRuntime = true
     expect(await code(f.uses.setAgentSwitches('old', { chrome: true }))).toBe('RECORD_V1')

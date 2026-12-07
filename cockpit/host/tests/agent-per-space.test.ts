@@ -54,7 +54,7 @@ describe('a space with its own agent', () => {
     const config = await import('../src/config.js')
     const homeLogin: SessionLogin = { id: 'home', label: 'Home', configDirs: paths.loginConfigDirs('home') }
     provider = createClaudeProvider()
-    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', writableDirs: [] }, [homeLogin])
+    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', mcpUrl: 'http://127.0.0.1:60001/mcp', cockpitMcpUrl: 'http://127.0.0.1:60001/cockpit-mcp', writableDirs: [] }, [homeLogin])
     mods = { openBrainSpace: space.openBrainSpace, space, isolation, turnHookConfig: paths.CLAUDE_TURN_HOOK_CONFIG, readSummary: summary.transcriptPathFor, readCockpitConfig: config.readCockpitConfig, sharedConfigDir: paths.CONFIG_DIR, homeLogin }
   })
   afterAll(() => rmSync(home, { recursive: true, force: true }))
@@ -329,7 +329,7 @@ describe('a space whose agent has no record of its own (not migrated) behaves as
     for (const dir of Object.values(workLogin.configDirs)) mkdirSync(dir, { recursive: true })
     turnHookConfig = paths.CLAUDE_TURN_HOOK_CONFIG
     provider = createClaudeProvider()
-    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', writableDirs: [] }, [homeLogin, workLogin])
+    provider.prepare({ hookUrl: 'http://127.0.0.1:60001/api/hook', hookToken: '0123456789abcdef', mcpUrl: 'http://127.0.0.1:60001/mcp', cockpitMcpUrl: 'http://127.0.0.1:60001/cockpit-mcp', writableDirs: [] }, [homeLogin, workLogin])
   })
 
   it.each<[string, string | null]>([['without an agent', null], ['with an agent that has no runtime', 'motti']])('on the home login, %s: the home login\'s folders, no problem, the same launch', (_name, agent) => {

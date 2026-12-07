@@ -7,7 +7,10 @@ import { JobStore } from '../src/job-store.js'
 import { Jobs, type JobCaller } from '../src/application/jobs.js'
 import { newRecord, type JobRun } from '../src/domain/job.js'
 import type { ToolTask } from '../src/domain/schedule-tool.js'
-import type { ScheduleFields } from '../src/domain/task-mode.js'
+import type { ModeFields, ScheduleFields } from '../src/domain/task-mode.js'
+
+/** The fields that say who works on a task and how (domain/task-mode.ts). */
+const MODE_KEYS: ReadonlyArray<keyof ModeFields> = ['agent', 'mode', 'checkpoint', 'requested_at']
 
 const ZONE = 'Asia/Makassar' // UTC+8
 const WEEKDAYS_8 = '0 8 * * 1-5'
@@ -60,7 +63,8 @@ class Brain {
       task.content = body.content
     }
     if (typeof body.goal === 'string') task.properties = { ...task.properties, goal: body.goal }
-    if ('delegation' in body) task.properties = { ...task.properties, delegation: body.delegation as never }
+    // Who works on the task and how, as the brain keeps them (domain/task-mode.ts).
+    for (const key of MODE_KEYS) if (key in body) task.properties = { ...task.properties, [key]: body[key] as string }
     if ('schedule' in body) task.properties = { ...task.properties, schedule: body.schedule as never }
     return {}
   }
@@ -123,9 +127,10 @@ describe('create: a repeating time', () => {
     // The task as the routine-task creation makes it: the member's, in the caller's project, the prompt as its text.
     expect(task).toMatchObject({ content: 'Write the daily brief.', scope: 'project.eml', status: 'active', properties: { display_title: 'Daily brief', assignee_ids: ['kim'] } })
     expect(task.title).toMatch(/^routine-daily-brief-[0-9a-f]{8}$/)
-    // Scheduling does not delegate: the task gets its schedule and no delegation.
+    // Scheduling hands the task to no agent: it gets its schedule, and no agent or mode.
     expect(task.properties?.schedule).toEqual({ crons: [WEEKDAYS_8], time_zone: ZONE })
-    expect(task.properties?.delegation).toBeUndefined()
+    expect(task.properties?.agent).toBeUndefined()
+    expect(task.properties?.mode).toBeUndefined()
     expect(answer.schedule).toEqual({ crons: [WEEKDAYS_8], time_zone: ZONE })
     // The prompt is the new task's text: nothing is appended to it.
     expect(world.main.posts.filter((p) => 'content' in p.body && p.path !== '/engram/task')).toEqual([])
@@ -188,12 +193,12 @@ describe('create: a repeating time', () => {
     expect(world.main.tasks.get(task.id)!.content).toBe('Write the brief.\n')
   })
 
-  it('keeps the delegation of a task as it is, and its wake-up', async () => {
-    const task = world.main.add('Mission', { at: '2026-11-13T02:00:00.000Z', why: 'Look again', by: 'atlas', by_session: 's9' }, { properties: { delegation: { agent: 'motti', checkpoint: 'after' } } })
+  it('keeps the agent and mode of a task as they are, and its wake-up', async () => {
+    const task = world.main.add('Mission', { at: '2026-11-13T02:00:00.000Z', why: 'Look again', by: 'atlas', by_session: 's9' }, { properties: { agent: 'motti', mode: 'autonomous', checkpoint: 'after' } })
     await create({ task_id: task.id, cron: WEEKDAYS_8 })
-    expect(world.main.tasks.get(task.id)!.properties?.delegation).toEqual({ agent: 'motti', checkpoint: 'after' })
+    expect(world.main.tasks.get(task.id)!.properties).toMatchObject({ agent: 'motti', mode: 'autonomous', checkpoint: 'after' })
     expect(world.main.schedule(task.id)).toEqual({ crons: [WEEKDAYS_8], at: '2026-11-13T02:00:00.000Z', why: 'Look again', by: 'atlas', by_session: 's9', time_zone: ZONE })
-    expect(world.main.posts.every((p) => !('delegation' in p.body))).toBe(true)
+    expect(world.main.posts.every((p) => MODE_KEYS.every((key) => !(key in p.body)))).toBe(true)
   })
 
   it('reads a task\'s repeating times in one zone: a cron written in another is refused, never joined at other hours', async () => {
@@ -300,12 +305,12 @@ describe('create: the wake-up', () => {
     expect(world.main.schedule(task.id)).toEqual({ crons: [WEEKDAYS_8], time_zone: ZONE })
   })
 
-  it('scheduling a task hands it to no agent: a new task and one that exists get their schedule and no delegation', async () => {
+  it('scheduling a task hands it to no agent: a new task and one that exists get their schedule and no agent or mode', async () => {
     const made = await create({ name: 'Check Acme reply', at: '2026-11-13T10:00' })
     expect(made.status, made.text).toBe(201)
-    expect(world.main.tasks.get(made.taskId!)!.properties).not.toHaveProperty('delegation')
+    for (const key of MODE_KEYS) expect(world.main.tasks.get(made.taskId!)!.properties).not.toHaveProperty(key)
     expect(world.main.schedule(made.taskId!)).toMatchObject({ at: '2026-11-13T02:00:00.000Z', by: 'atlas' })
-    expect(world.main.posts.filter((p) => 'delegation' in p.body)).toEqual([])
+    expect(world.main.posts.filter((p) => MODE_KEYS.some((key) => key in p.body))).toEqual([])
   })
 
   it('names the task with task_id before the caller\'s own; without either it makes one', async () => {
@@ -584,7 +589,8 @@ describe('update', () => {
     expect(answer.status, answer.text).toBe(200)
     // Its schedule alone: scheduling hands the task to no agent.
     expect(world.main.schedule(task.id)).toEqual({ at: '2026-11-18T01:00:00.000Z', by: 'atlas', time_zone: ZONE })
-    expect(world.main.tasks.get(task.id)!.properties?.delegation).toBeUndefined()
+    expect(world.main.tasks.get(task.id)!.properties?.agent).toBeUndefined()
+    expect(world.main.tasks.get(task.id)!.properties?.mode).toBeUndefined()
     expect(world.store.get(task.id)).toMatchObject({ createdBy: 'maker' })
   })
 
@@ -676,16 +682,16 @@ describe('pause, resume, delete and finish', () => {
   })
 
   it.each(['delete', 'finish'])('%s ends the schedule: cleared on the task, which stays open', async (action) => {
-    const task = world.main.add('Refund', { crons: [WEEKDAYS_8], at: '2026-11-13T02:00:00.000Z', by_session: 's1', time_zone: ZONE }, { properties: { delegation: { agent: 'atlas', checkpoint: 'after' } } })
+    const task = world.main.add('Refund', { crons: [WEEKDAYS_8], at: '2026-11-13T02:00:00.000Z', by_session: 's1', time_zone: ZONE }, { properties: { agent: 'atlas', mode: 'autonomous', checkpoint: 'after' } })
     const answer = await act({ action, job: 'Refund' })
     expect(answer).toMatchObject({ status: 200, schedule: null, text: 'Ended the schedule of "Refund": nothing wakes it any more. The task stays open; a new time (update with cron or at) brings its schedule back.' })
-    // The schedule is ended on its own: the delegation is not written and stays as it is.
+    // The schedule is ended on its own: the agent and mode are not written and stay as they are.
     expect(world.main.posts).toEqual([{ path: `/task/${task.id}/track`, body: {
       schedule: null,
       text: 'Its schedule (0 8 * * 1-5 (Asia/Makassar), wake-up 2026-11-13T02:00:00.000Z) was ended with the schedule tool: nothing wakes it any more. The task stays open.',
     } }])
     expect(world.main.tasks.get(task.id)!.status).toBe('active')
-    expect(world.main.tasks.get(task.id)!.properties?.delegation).toEqual({ agent: 'atlas', checkpoint: 'after' })
+    expect(world.main.tasks.get(task.id)!.properties).toMatchObject({ agent: 'atlas', mode: 'autonomous', checkpoint: 'after' })
     // Ending what has ended is safe, and a new time brings the schedule back.
     expect(await act({ action, job: task.id })).toMatchObject({ status: 200, text: '"Refund" has no schedule: nothing to end.' })
     expect((await act({ action: 'update', job: task.id, at: '2026-11-18T09:00' })).schedule).toMatchObject({ at: '2026-11-18T01:00:00.000Z' })

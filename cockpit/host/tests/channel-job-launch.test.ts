@@ -4,13 +4,14 @@ import type { AgentProvider, LaunchRequest, LaunchSpec } from '../src/domain/age
 
 function fakeProvider() {
   const launches: LaunchRequest[] = []
+  const describe = () => 'claude provider'
   const provider = {
     id: 'claude',
     label: 'Claude Code',
-    describe: () => 'claude provider',
+    describe,
     launch(req: LaunchRequest): LaunchSpec {
       launches.push(req)
-      return { bin: 'claude', args: [this.describe()], env: {} }
+      return { bin: 'claude', args: [describe()], env: {} }
     },
   } as unknown as AgentProvider
   return { provider, launches }

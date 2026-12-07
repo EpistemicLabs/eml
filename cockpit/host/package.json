@@ -28,7 +28,8 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && pnpm run typecheck:tests",
+    "typecheck:tests": "tsc -p tsconfig.test.json",
     "start": "node dist/index.js",
     "dev": "EML_COCKPIT_DEV=1 EML_COCKPIT_HOME=${EML_COCKPIT_HOME:-$HOME/.eml-cockpit-dev} COCKPIT_PORT=${COCKPIT_PORT:-4318} COCKPIT_NO_OPEN=1 tsx watch src/index.ts",
     "test": "vitest run"

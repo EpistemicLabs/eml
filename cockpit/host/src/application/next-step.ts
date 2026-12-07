@@ -6,7 +6,7 @@ import type { BrainSpace, BrainSpaces } from '../brain-space.js'
 import { needsAnswer, wasSpawned, worksAlone } from '../domain/session-attention.js'
 import { MAIN_TASK, reminder, type EndTurnAccess } from '../domain/turn-end.js'
 import { sameWaits, waitsBody, waitsOf, withSessionWait, type Wait } from '../domain/task-waits.js'
-import type { SessionLedger } from '../session-ledger.js'
+import type { LedgerEntry, SessionLedger } from '../session-ledger.js'
 import { trackWaits } from './task-waits.js'
 
 /**
@@ -91,6 +91,27 @@ interface Task {
   relations?: Array<{ source_id: string; target_id: string; relation: string }>
 }
 
+/**
+ * Something brings the task back by itself: its schedule has a run coming (`nextRunAt`), or this cockpit's record of it
+ * a channel that wakes it or a run waiting to start, unless the record is held. The job trigger, also for
+ * application/task-standing.ts.
+ */
+export function comesBack(facts: { nextRunAt: string | null; jobs: readonly JobFacts[] }): boolean {
+  return facts.nextRunAt !== null || facts.jobs.some((j) => !j.held && (j.channel || j.runWaiting))
+}
+
+/**
+ * Another session holds the task: one not put away that works on it now, or one of the user's own (not a worker), in
+ * whose conversation the task is. The session trigger, also for application/task-standing.ts.
+ */
+export function otherSessionOn(
+  entries: ReadonlyArray<{ sessionId: string } & Pick<LedgerEntry, 'taskId' | 'archivedAt' | 'worker'>>,
+  of: { sessionId: string; taskId: string },
+  working: (sessionId: string) => boolean,
+): boolean {
+  return entries.some((e) => e.sessionId !== of.sessionId && e.taskId === of.taskId && !e.archivedAt && (!e.worker || working(e.sessionId)))
+}
+
 /** The next triggers the task has after this run; empty when it has none. Pure, for the tests. */
 export function nextTriggers(facts: {
   task: Pick<Task, 'status' | 'properties'>
@@ -109,7 +130,7 @@ export function nextTriggers(facts: {
   const found: Trigger[] = []
   const counts = (w: { id: string; who: string; session_id?: string }) => w.who === facts.owner || (w.session_id ?? w.id) === facts.sessionId
   if (waitsOf(facts.task.properties).some((w) => counts(w) && (w.since ?? '') >= facts.runStartedAt)) found.push('wait')
-  if (facts.nextRunAt !== null || facts.jobs.some((j) => !j.held && (j.channel || j.runWaiting))) found.push('job')
+  if (comesBack(facts)) found.push('job')
   if (facts.otherSession) found.push('session')
   const runnable = (s: StepFacts) => s.status === 'active'
     || (s.status === 'planned' && Boolean(s.checkpoint) && s.autonomous && s.depsCanResolve)
@@ -221,8 +242,7 @@ export function createNextStepCheck(deps: NextStepDeps): NextStepCheck {
         depsCanResolve: depTasks.every((d) => d !== null && ['planned', 'active', 'resolved'].includes(d.status)),
       })
     }
-    const otherSession = deps.ledger.list().some((e) => e.sessionId !== sessionId && e.taskId === task.id && !e.archivedAt
-      && (!e.worker || deps.working(e.sessionId)))
+    const otherSession = otherSessionOn(deps.ledger.list(), { sessionId, taskId: task.id }, deps.working)
     // The task's schedule is the truth for its next run; a paused or ended one has none. A time that is due and not
     // fired yet is a run coming up too: the next pass fires it.
     const scheduleFacts = deps.scheduleFacts?.(task.id) ?? {}

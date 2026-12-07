@@ -48,7 +48,7 @@ describe('mcpServersFor', () => {
   it('passes an optional secret a connection lacks as empty, and skips a sign-in that serves other parts', () => {
     const mail = manifest({ id: 'mail', name: 'Mail', tier: 'custom', parts: { mcp: { transport: 'stdio', command: 'mail-mcp', args: [], env: { KEY: { secret: 'key' }, TOKEN: { secret: 'token', optional: true } } } } })
     const state = setPlugin(emptySpacePlugins(), 'a', 'mail', { connections: ['keyed', 'channel-only'] })
-    const connections = [
+    const connections: Connection[] = [
       { id: 'keyed', plugin: 'mail', label: 'x', values: { key: 'placeholder-key' }, parts: ['mcp' as const] },
       { id: 'channel-only', plugin: 'mail', label: 'y', values: { key: 'placeholder-2', token: 'placeholder-3' }, parts: ['channel' as const] },
     ]

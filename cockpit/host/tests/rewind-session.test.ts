@@ -167,7 +167,7 @@ describe('rewinding a chat', () => {
 
   it('without a checkpoint, the row says so and a restore of the files is refused with nothing changed', async () => {
     const fake = setup({ preview: async () => UNAVAILABLE })
-    expect((await listRewindPoints(fake.deps, null)).points.map((point) => point.code.state)).toEqual(['unavailable', 'unavailable'])
+    expect((await listRewindPoints(fake.deps, null)).points.map((point) => point.code?.state)).toEqual(['unavailable', 'unavailable'])
     const answer = await rewindSession(fake.deps, both)
     expect(answer).toMatchObject({ ok: false, reason: 'no_checkpoint', retryable: false })
     expect(fake.steps).not.toContain(`restore ${U2}`)

@@ -64,8 +64,8 @@ describe('the migration on disk', () => {
     fs.mkdirSync(path.join(root, 'agents', 'juno', 'claude-config'), { recursive: true })
     const files = diskMigrationFiles({ deviceOf: (file) => (file.startsWith(path.join(root, 'agents')) ? 2 : 1) })
     const problems = files.preflight([
-      { op: 'rename', agent: 'ada', from, to: path.join(root, 'agents', 'ada', 'claude-config') },
-      { op: 'rename', agent: 'juno', from, to: path.join(root, 'agents', 'juno', 'claude-config') },
+      { op: 'rename', agent: 'ada', login: 'home', from, to: path.join(root, 'agents', 'ada', 'claude-config') },
+      { op: 'rename', agent: 'juno', login: 'home', from, to: path.join(root, 'agents', 'juno', 'claude-config') },
     ])
     expect(problems.some((p) => p.includes('another disk'))).toBe(true)
     expect(problems.some((p) => p.includes('is there already'))).toBe(true)
@@ -129,7 +129,7 @@ describe('the migration on disk', () => {
       configFile: path.join(home, 'config'), ledgerFile: path.join(home, 'sessions.json'), spaceIdOf: () => null,
     })
     const plan = { agents: [], held: [], ops: [], orphans: [], problems: [], waits: [], notes: [] }
-    const run = runs.create({ version: 1, stamp: '20261206T100000Z', appVersion: '0.27.0', at: 'now', mainSpace: 'm', plan, decisions: {} })
+    const run = runs.create({ version: 1, stamp: '20261206T100000Z', appVersion: '0.27.0', at: 'now', mainSpace: 'm', plan, decisions: {}, kind: 'migration' })
     runs.append(run, { step: 0, at: 'now' })
     fs.appendFileSync(path.join(run.dir, 'journal.jsonl'), '{"step":1,')
     const latest = runs.latest()

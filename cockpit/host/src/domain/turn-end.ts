@@ -95,6 +95,24 @@ export const MAIN_TASK = 'main task'
 /** Every open step of the task is covered: it waits on them, and that brings it back up as a check would. */
 export const waitsOnSteps = (ctx: Pick<TurnContext, 'steps'>): boolean => (ctx.steps?.open ?? 0) > 0 && ctx.steps!.covered === true
 
+/** Where a session's task stands at a stop without a call (application/task-standing.ts). */
+export interface TaskStanding {
+  open: boolean
+  /** The task's waits, on anyone. */
+  waits: number
+  /** Something brings the task back: a run coming from its schedule, or this cockpit's record of it (application/next-step.ts). */
+  nextRun: boolean
+  /** Another session holds the task: it works on it now, or it is the user's own (application/next-step.ts otherSessionOn). */
+  otherSession: boolean
+  steps?: TurnContext['steps']
+}
+
+/**
+ * Nobody has a move on the task: it is open, waits on nobody, no other session holds it, and nothing brings it back,
+ * neither a next run nor covered open steps. A stop without a call leaves it as missingOf finds next for a call without an ask or a check.
+ */
+export const nobodysMove = (task: TaskStanding): boolean => task.open && task.waits === 0 && !task.nextRun && !task.otherSession && !waitsOnSteps(task)
+
 export interface TurnWait {
   who: string
   kind: WaitKind
@@ -122,8 +140,11 @@ export function wakeEditOf(check: EndTurn['check'] | undefined): WakeEdit {
   return { kind: 'keep' }
 }
 
-/** What a reminder can name. missingOf finds call and next (no ask or check) and when (an ask for others without a check); the chat finds reply and questions. */
-export type Missing = 'call' | 'reply' | 'questions' | 'next' | 'when'
+/**
+ * What a reminder can name. missingOf finds call and next (no ask or check) and when (an ask for others without a check);
+ * the chat finds move (no call, watched, and the task with nobody's move), reply and questions.
+ */
+export type Missing = 'call' | 'move' | 'reply' | 'questions' | 'next' | 'when'
 
 export const END_TURN_TOOL = 'end_turn'
 
@@ -414,11 +435,11 @@ const FIELD = {
   result: 'where the task stands now, in one sentence',
   who: `the handle of the user, or of another member or agent; ${OUTSIDE}<name> for someone outside the space`,
   what: 'what they do',
-  kind: 'for the user: do (a step they take themselves, outside this chat: sign, call, send, decide; their Inbox shows it as their move) or review (a result to look at; the default)',
+  kind: 'for the user: do (a step they take themselves, outside this chat: sign, call, send; their Inbox shows it as their move) or review (a finished result, with nothing left for them to decide and nothing left for you to do after their yes: approving it can close the task; the default)',
   due: `when the step is due, as ${DUE_FORMAT}`,
   when: `the time you look again, as ${WHEN_FORMAT} in the user's time zone`,
   why: 'what you will check then; you read it when the cockpit wakes you',
-  questions: 'what only the user can decide',
+  questions: 'what only the user can decide, before you go on or before the task can close. Every open decision goes here, never into a review\'s what',
   failed: 'what went wrong, in one sentence',
   checked: 'what you verified yourself',
   claimed: 'what you took over unverified',
@@ -429,7 +450,9 @@ const FIELD = {
 const whenField = (zone?: string | null) => (zone ? `${FIELD.when}: ${zone}` : FIELD.when)
 
 const STOP = 'when you stop and the stop changes who has to act or where the task stands'
-const PLAIN = 'for a turn that is plain conversation'
+/** Watched or not, an autonomous task needs the call at every stop; a task with its owner only when the stop changes something. */
+const HANDED_OVER = 'On an autonomous task, every stop needs a call unless the task already says who moves next'
+const PLAIN = 'for plain conversation on a task you work on with the user (mode with_you)'
 /** An ask for someone else needs something that brings the task back up. */
 const OTHERS_NEED_CHECK = 'An ask for anyone but the user needs a check, or a next run from the task\'s schedule'
 /** What a check does to the task's wake-up, and what leaving it out does. */
@@ -461,13 +484,13 @@ const mcpTool = (server: string) => `mcp__${server}__${END_TURN_TOOL}`
  */
 export function endTurnDescription(zone?: string | null): string {
   return [
-    `Call ${END_TURN_TOOL} once ${STOP}. Make no call ${PLAIN}.`,
+    `Call ${END_TURN_TOOL} once ${STOP}. ${HANDED_OVER}. Make no call ${PLAIN}.`,
     `Call it first, then write your reply once ${VISIBLE}, as the last thing in the turn: the user reads only that, never the call or your thinking.`,
     `result: ${FIELD.result}. It is shown under the task's name in every list.`,
     `ask: whose move it is, when it is not yours. who: ${FIELD.who}. what: ${FIELD.what}. kind: ${FIELD.kind}. due: ${FIELD.due}. ${OTHERS_NEED_CHECK}.`,
     `check: when you look again. when: ${whenField(zone)}. why: ${FIELD.why}. ${CHECK_KEEPS}.`,
     `${OPEN_NEEDS}. ${KEEP_WORKING}`,
-    `questions: ${FIELD.questions}, one entry per question. Ask them in your reply as a numbered list and copy that list here. For an either/or or a choice between a few concrete paths, give the entry as { text, options }: ${OPTIONS_MIN} to ${OPTIONS_MAX} short labels the user picks from, also named in your reply. A yes/no question needs none.`,
+    `questions: ${FIELD.questions}. One entry per question. Ask them in your reply as a numbered list and copy that list here. For an either/or or a choice between a few concrete paths, give the entry as { text, options }: ${OPTIONS_MIN} to ${OPTIONS_MAX} short labels the user picks from, also named in your reply. A yes/no question needs none.`,
     `failed: only when you could not do it: ${FIELD.failed}.`,
     `checked, claimed, decided: for whoever picks the task up next: ${FIELD.checked}, ${FIELD.claimed}, ${FIELD.decided}. They go to the task's journal, not the chat.`,
     'The answer says what the task holds after the call: its asks, its check, its repeating times and its next run. Check it against what you meant.',
@@ -477,21 +500,23 @@ export function endTurnDescription(zone?: string | null): string {
 export const END_TURN_DESCRIPTION = endTurnDescription()
 
 const CALL_WITH_NEXT = `Call ${END_TURN_TOOL} with an ask, a check, questions or failed.`
+const CALL_NOW = `Call ${END_TURN_TOOL} now.`
 
 /** What a reminder or the tool's answer says about each missing thing. */
 const MISSING: Record<Missing, string> = {
-  call: `You stopped without an ${END_TURN_TOOL} call, and nobody is watching this session. Call ${END_TURN_TOOL} now.`,
+  call: `You stopped without an ${END_TURN_TOOL} call, and nobody is watching this session. ${CALL_NOW}`,
+  move: `You stopped without an ${END_TURN_TOOL} call, and the task is still open with nothing that says who moves next: no ask, no check, and no next run from its schedule. ${CALL_NOW}`,
   reply: `No visible reply follows your call. Write it now, as text, not in thinking: what was asked, what you did, what changed.`,
   questions: `Your ${END_TURN_TOOL} call has questions, but your reply does not ask them. Write them in your reply as a numbered list.`,
   next: `The task is still open, and nothing says who moves next: no ask, no check, and no next run from its schedule. ${CALL_WITH_NEXT}`,
   when: `An ask for anyone but the user needs something that brings the task back up, and this task has no check and no next run from its schedule. Call ${END_TURN_TOOL} with check.when: ${FIELD.when}.`,
 }
 
-const MISSING_ORDER: readonly Missing[] = ['call', 'reply', 'questions', 'next', 'when']
+const MISSING_ORDER: readonly Missing[] = ['call', 'move', 'reply', 'questions', 'next', 'when']
 
 function missingText(missing: readonly Missing[]): string {
   // Without a call there is nothing an ask or a check could be missing from.
-  const named = missing.includes('call') ? missing.filter((m) => m !== 'next' && m !== 'when') : missing
+  const named = missing.includes('call') || missing.includes('move') ? missing.filter((m) => m !== 'next' && m !== 'when') : missing
   return MISSING_ORDER.filter((m) => named.includes(m)).map((m) => MISSING[m]).join(' ')
 }
 

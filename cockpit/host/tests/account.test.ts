@@ -100,7 +100,8 @@ describe('account', () => {
     expect(await mod.accountStatus()).toEqual({ signedIn: true, url: 'http://account.test', email: 'dominik@example.com', service: 'unavailable', account: null, beta: false, brains: null })
     down = false
     answers['/v1/me'] = { status: 503, body: { error: 'relay_unavailable' } }
-    expect((await mod.accountStatus()).signedIn && (await mod.accountStatus()).service).toBe('unavailable')
+    const status = await mod.accountStatus()
+    expect(status.signedIn && status.service).toBe('unavailable')
     expect(existsSync(file)).toBe(true)
   })
 

@@ -53,11 +53,12 @@ export function stillRunning(facts: { agents: number; status: WorkerStatus | nul
 }
 
 /**
- * A session that works on its own, about to end its turn without saying how it stands, is sent back.
- * `asked`: the turn already had its one reminder.
+ * A session that works on its own, about to end its turn without saying how it stands, is sent back: while nobody has
+ * it open, always; while someone does, only when it leaves its task with nobody's move (`unmoved`, domain/turn-end.ts
+ * nobodysMove). `asked`: the turn already had its one reminder.
  */
-export function shouldAskForStatus(facts: TurnFacts & { asked: boolean }): boolean {
-  return facts.alone && facts.clients === 0 && !facts.declared && !facts.asked
+export function shouldAskForStatus(facts: TurnFacts & { asked: boolean; unmoved: boolean }): boolean {
+  return facts.alone && !facts.declared && !facts.asked && (facts.clients === 0 || facts.unmoved)
 }
 
 /**

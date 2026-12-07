@@ -22,12 +22,11 @@ describe('session title', () => {
     const { SessionLedger } = await import('../src/session-ledger.js')
     const { SpawnQueue } = await import('../src/spawn-queue.js')
     const { ProjectRegistry } = await import('../src/project-registry.js')
-    const { ProviderRegistry } = await import('../src/infrastructure/providers/registry.js')
     const { BrainSpaces } = await import('../src/brain-space.js')
     const { watchSpawnInbox } = await import('../src/spawn-inbox.js')
     ledger = new SessionLedger()
     const main = { id: 'main', main: true, ledgerKey: null, registry: new ProjectRegistry(), projects: { list: async () => [] } } as unknown as BrainSpace
-    watchSpawnInbox({ spawns: new SpawnQueue(), spawnToken: TOKEN, spaces: new BrainSpaces(main), ledger, providers: new ProviderRegistry({ providers: [] }) })
+    watchSpawnInbox({ spawns: new SpawnQueue(), spawnToken: TOKEN, spaces: new BrainSpaces(main), ledger, deliver: async () => { throw new Error('no message in these tests') } })
   })
   afterAll(() => rmSync(home, { recursive: true, force: true }))
 

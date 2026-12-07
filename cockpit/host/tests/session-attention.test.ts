@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { askedAt, attentionAfterTurn, attentionShown, missingReply, shouldAskForStatus, stillRunning, wasSpawned, worksAlone } from '../src/domain/session-attention.js'
 
 describe('shouldAskForStatus', () => {
-  const quiet = { alone: true, clients: 0, declared: false, asked: false }
+  const quiet = { alone: true, clients: 0, declared: false, asked: false, unmoved: false }
 
   it('asks a session that works on its own and said nothing, once', () => {
     expect(shouldAskForStatus(quiet)).toBe(true)
@@ -15,6 +15,16 @@ describe('shouldAskForStatus', () => {
     ['it is the user\'s conversation', { alone: false }],
   ])('leaves it alone when %s', (_why, patch) => {
     expect(shouldAskForStatus({ ...quiet, ...patch })).toBe(false)
+  })
+
+  it('asks a watched session too when its task is left with nobody\'s move, once', () => {
+    const watched = { ...quiet, clients: 1, unmoved: true }
+    expect(shouldAskForStatus(watched)).toBe(true)
+    expect(shouldAskForStatus({ ...watched, asked: true })).toBe(false)
+    expect(shouldAskForStatus({ ...watched, declared: true })).toBe(false)
+    expect(shouldAskForStatus({ ...watched, alone: false })).toBe(false)
+    // Unwatched, it is asked whatever the task says.
+    expect(shouldAskForStatus({ ...quiet, unmoved: true })).toBe(true)
   })
 })
 

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterAll } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { APPROVED_CHECK_STAYS, createTaskCommands, firstLine, MESSAGE_MAX, SCHEDULE_ON, TaskCommandStore, TOGETHER_GRACE_MS, UNDO_WINDOW_MS, type TaskCommandsDeps } from '../src/application/task-commands.js'
+import { APPROVED_CHECK_STAYS, createTaskCommands, firstLine, MESSAGE_MAX, SCHEDULE_ON, TaskCommandStore, TOGETHER_GRACE_MS, UNDO_WINDOW_MS, type StartOptions, type TaskCommandsDeps } from '../src/application/task-commands.js'
 
 const dir = mkdtempSync(join(tmpdir(), 'cockpit-task-commands-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -200,7 +200,7 @@ describe('hand over', () => {
 
   it('autonomous now on a task with a schedule writes only agent and checkpoint: the schedule is the task\'s and stays', async () => {
     const schedule = { crons: ['0 8 * * *'], time_zone: 'UTC' }
-    const w = world([owned('t1', { checkpoint: 'none', agent: 'motti', mode: 'autonomous', checkpoint: 'none', schedule }, 'active')])
+    const w = world([owned('t1', { agent: 'motti', mode: 'autonomous', checkpoint: 'none', schedule }, 'active')])
     await w.commands.submit({ opId: 'op-n', kind: 'mode', spaceId: 'main', taskId: 't1', switchTo: { mode: 'autonomous', agent: 'atlas', checkpoint: 'after' } })
     w.later(UNDO_WINDOW_MS + 1)
     await w.commands.tick()
@@ -1453,7 +1453,7 @@ describe('done on a do wait', () => {
     // the owner's other device answers the same step while this call is on its way to the write
     const get = w.deps.brain(null as never)!.get
     let reads = 0
-    ;(w.deps.brain(null as never) as { get: typeof get }).get = async (path: string, query?: Record<string, unknown>) => {
+    ;(w.deps.brain(null as never) as { get: typeof get }).get = async (path: string, query?: Parameters<typeof get>[1]) => {
       const t = await get(path, query) as { id: string }
       if (path === '/engram/t1' && ++reads === 2) w.byId.get('t1')!.properties.waits = [question]
       return reads === 2 ? { ...t, properties: { ...w.byId.get('t1')!.properties } } : t
@@ -1761,7 +1761,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
 
   it('a message on a handed-over task that waits on someone outside goes to its delegate\'s start: the journal and the start brief carry it', async () => {
     const OUTSIDE = { id: 'waiting_on', who: 'lara', kind: 'outside', why: 'Final balances depend on the accountant', since: '2026-11-24T08:00:00.000Z' }
-    const w = talking([owned('t', { agent: 'sachi', mode: 'autonomous', checkpoint: 'after', waits: [OUTSIDE], agent: 'sachi', mode: 'autonomous', checkpoint: 'after', requested_at: '2026-11-19T09:00:00.000Z' }, 'active')], [])
+    const w = talking([owned('t', { agent: 'sachi', mode: 'autonomous', checkpoint: 'after', waits: [OUTSIDE], requested_at: '2026-11-19T09:00:00.000Z' }, 'active')], [])
     w.state.requested = true
     expect(await w.tell('message', { message: 'schedule next check' })).toMatchObject({ ok: true, command: { state: 'applied', continued: { sessionId: null, how: 'started' } } })
     // No second session beside the request: the runner starts the delegate.
@@ -1898,7 +1898,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
     w.deps.brain = (space) => ({ ...get(space)!, post: async () => { throw new Error('down') } })
     expect(await w.commands.submit({ opId: 'a', kind: 'take', spaceId: 'main', taskId: 'free' })).toMatchObject({ ok: false, refusal: 'no_brain' })
     let reads = 0
-    w.deps.brain = (space) => { const b = get(space)!; return { ...b, get: async (p: string, q?: Record<string, unknown>) => { if (++reads === 2) w.byId.get('free')!.properties.assignee_ids = ['dominik']; return b.get(p, q) } } as never }
+    w.deps.brain = (space) => { const b = get(space)!; return { ...b, get: async (p: string, q?: Parameters<typeof b.get>[1]) => { if (++reads === 2) w.byId.get('free')!.properties.assignee_ids = ['dominik']; return b.get(p, q) } } as never }
     expect(await w.commands.submit({ opId: 'b', kind: 'take', spaceId: 'main', taskId: 'free' })).toMatchObject({ ok: false, refusal: 'not_owner' })
   })
 
@@ -1973,7 +1973,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
 })
 
 describe('create (the New task window)', () => {
-  type StartCall = { spaceId: string; taskId: string; prompt: string; promptBy: string; opts?: Record<string, unknown> }
+  type StartCall = { spaceId: string; taskId: string; prompt: string; promptBy: string; opts?: StartOptions }
   /** A world with the New task window's deps: projects p-ui (brain project ui) and p-folder (none). */
   const createWorld = (tasks: Task[] = []) => {
     const w = world(tasks)

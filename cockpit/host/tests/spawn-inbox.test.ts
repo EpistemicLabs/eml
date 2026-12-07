@@ -34,6 +34,7 @@ describe('spawn inbox', () => {
       spawns, spawnToken: TOKEN,
       spaces: new BrainSpaces(main),
       ledger: new SessionLedger(),
+      deliver: async () => { throw new Error('no message in these tests') },
     })
   })
   afterAll(() => {

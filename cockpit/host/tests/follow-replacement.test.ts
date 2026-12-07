@@ -57,8 +57,8 @@ describe('where a replaced task goes on (domain)', () => {
   beforeAll(async () => { d = await import('../src/domain/task-replacement.js') })
 
   it('reads the tasks that replaced one from its supersedes relations, not its own or other links', () => {
-    expect(d.replacingIds({ id: 'x', status: 'superseded', relations: [supersedes('y', 'x'), supersedes('y', 'x'), supersedes('x', 'w'), { relation: 'related_to', source_id: 'z', target_id: 'x' }] })).toEqual(['y'])
-    expect(d.replacingIds({ id: 'x', status: 'superseded' })).toEqual([])
+    expect(d.replacingIds({ id: 'x', relations: [supersedes('y', 'x'), supersedes('y', 'x'), supersedes('x', 'w'), { relation: 'related_to', source_id: 'z', target_id: 'x' }] })).toEqual(['y'])
+    expect(d.replacingIds({ id: 'x' })).toEqual([])
   })
 
   it('finds the open replacement, follows a chain of replacements, and stops at a done or dropped one', async () => {

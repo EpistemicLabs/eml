@@ -14,7 +14,7 @@ import { SessionHandoff } from '../src/application/session-handoff.js'
 import { TurnTracker } from '../src/turn-state.js'
 import { PASTE_IMAGES_DIR } from '../src/paste-images.js'
 import { ChatFileStore } from '../src/chat-files.js'
-import { deriveTurn, reminder, type EndTurn } from '../src/domain/turn-end.js'
+import { deriveTurn, reminder, type EndTurn, type TaskStanding } from '../src/domain/turn-end.js'
 import type { ImageInput, PermissionAnswer, RunningCommand, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, ToolServer, ToolServerSignIn, WorkflowWait } from '../src/domain/session-runtime.js'
 import type { FileRestore, PendingRewind, RewindPoint } from '../src/domain/rewind.js'
 import { claudeStartOptions, type ClaudeStartOptions } from '../src/infrastructure/providers/claude/sdk-runtime.js'
@@ -108,7 +108,7 @@ const REFUSAL_MS = 20
 /** Long enough for a rewind to have started its session again and taken it. */
 const rewound = () => new Promise((resolve) => setTimeout(resolve, REFUSAL_MS * 3))
 
-function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string> } = {}) {
+function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => Promise<RewindPoint | null>; provider?: 'claude' | 'codex'; chatRuntime?: SessionRuntimeFactory; reportsTurns?: boolean; endTurnTool?: ChatContext['endTurnTool']; transcript?: boolean; history?: RuntimeEvent[]; runtimeOf?: string; terminalRunning?: boolean; busy?: () => 'working' | 'waiting' | null; handoffBeforeStop?: (id: string) => string | null; turnDone?: ChatContext['turnDone']; worksAlone?: ChatContext['worksAlone']; taskStanding?: ChatContext['taskStanding']; turnContext?: ChatContext['turnContext']; turnWake?: ChatContext['turnWake']; agent?: string | null; tracker?: TurnTracker; zone?: string; modelsOffered?: ChatContext['modelsOffered']; handBacks?: ChatContext['handBacks']; stepReads?: ChatContext['stepReads']; forgetsUnseen?: boolean; stepsRead?: ChatContext['stepsRead']; presence?: ChatContext['presence']; answered?: ChatContext['answered']; sessionTemp?: ChatContext['sessionTemp']; onSessionEvent?: ChatContext['onSessionEvent']; launchEnv?: Record<string, string>; envOnly?: readonly string[]; sessionEnv?: Record<string, string> } = {}) {
   const runtimes: FakeRuntime[] = []
   const factory: SessionRuntimeFactory = {
     workerMode: 'auto',
@@ -202,6 +202,7 @@ function setup(opts: { announce?: boolean; rewindPoint?: (messageId: string) => 
     handoffBeforeStop: opts.handoffBeforeStop,
     turnDone: opts.turnDone,
     worksAlone: opts.worksAlone,
+    taskStanding: opts.taskStanding,
     turnContext: opts.turnContext,
     turnWake: opts.turnWake,
     endTurnTool: opts.endTurnTool,
@@ -852,7 +853,7 @@ describe('ChatBridge', () => {
     const { bridge, runtimes } = setup({ handoffBeforeStop: () => 'write your handoff', turnDone: (_id, text) => done.push(text) })
     const ws = connect(bridge)
     await flush()
-    runtimes[0].emit({ kind: 'text', text: 'worked on it' })
+    runtimes[0].emit({ kind: 'text', blockId: 'b1', text: 'worked on it' })
     runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
     ws.emit('close')
     expect(bridge.sweepIdle(Date.now() + 61 * 60 * 1000)).toBe(0)
@@ -860,7 +861,7 @@ describe('ChatBridge', () => {
     expect(runtimes[0].closed).toBe(false)
     // Still writing it: no stop.
     expect(bridge.sweepIdle(Date.now() + 3 * 60 * 60 * 1000)).toBe(0)
-    runtimes[0].emit({ kind: 'text', text: '### Handoff\nResult: done' })
+    runtimes[0].emit({ kind: 'text', blockId: 'b2', text: '### Handoff\nResult: done' })
     runtimes[0].emit({ kind: 'turn_end', reason: 'success' })
     await flush()
     expect(done.at(-1)).toBe('### Handoff\nResult: done')
@@ -1265,6 +1266,76 @@ describe('ChatBridge', () => {
       expect(await worker.onTurnEnding()).toBeNull()
     })
 
+    describe('while someone has a session open that works on its own', () => {
+      const nobody: TaskStanding = { open: true, waits: 0, nextRun: false, otherSession: false }
+      const watched = async (opts: Parameters<typeof setup>[0] & { standing?: () => Promise<TaskStanding | null> } = {}) => {
+        const reads: string[] = []
+        const { standing, ...rest } = opts
+        const made = setup({
+          turnContext: async () => ({ ctx, task: { id: 't1', name: 'Refund', open: true } }),
+          worksAlone: async () => true,
+          taskStanding: async (id) => { reads.push(id); return (standing ?? (async () => nobody))() },
+          ...rest,
+        })
+        const ws = connect(made.bridge, { prompt: 'Draft the mail' })
+        await flush()
+        const runtime = made.runtimes[0]
+        return { ...made, runtime, worker: runtime.start.worker!, reads, ws }
+      }
+
+      it('reminds a stop without a call that leaves the task with nobody\'s move, once', async () => {
+        const { worker, runtime, reads } = await watched()
+        runtime.emit({ kind: 'text', blockId: 'b1', text: 'Did it.' })
+        expect(await worker.onTurnEnding()).toBe(reminder(['move']))
+        expect(await worker.onTurnEnding()).toBeNull()
+        expect(reads).toEqual(['s1'])
+      })
+
+      it('names the tool by its MCP name for a session that gets it there', async () => {
+        const { worker } = await watched({ endTurnTool: () => ({ mcpServer: 'cockpit' }) })
+        expect(await worker.onTurnEnding()).toBe(reminder(['move'], { tool: { mcpServer: 'cockpit' } }))
+      })
+
+      it('leaves a stop alone when the task already says who moves next', async () => {
+        for (const standing of [{ ...nobody, waits: 1 }, { ...nobody, nextRun: true }, { ...nobody, open: false }, { ...nobody, steps: { open: 1, covered: true } }, { ...nobody, otherSession: true }]) {
+          const { worker } = await watched({ standing: async () => standing })
+          expect(await worker.onTurnEnding(), JSON.stringify(standing)).toBeNull()
+        }
+      })
+
+      it('leaves a stop alone when the task cannot be read', async () => {
+        const failing = await watched({ standing: async () => { throw new Error('brain down') } })
+        expect(await failing.worker.onTurnEnding()).toBeNull()
+        const unread = await watched({ standing: async () => null })
+        expect(await unread.worker.onTurnEnding()).toBeNull()
+      })
+
+      it('does not read the task of the user\'s own conversation, or of a turn that said how it stands', async () => {
+        const desk = await watched({ worksAlone: async () => false })
+        expect(await desk.worker.onTurnEnding()).toBeNull()
+        expect(desk.reads).toEqual([])
+        const said = await watched()
+        await said.worker.endTurn({ result: 'Draft ready', ask: { who: 'lara', what: 'read it' } })
+        said.runtime.emit({ kind: 'text', blockId: 'b1', text: 'The draft is ready.' })
+        expect(await said.worker.onTurnEnding()).toBeNull()
+        expect(said.reads).toEqual([])
+      })
+
+      it('names the call, not the task, when the chat is closed while the task is read', async () => {
+        let ws: { emit(event: string): boolean } | undefined
+        const made = await watched({ standing: async () => { ws?.emit('close'); return { ...nobody, waits: 1 } } })
+        ws = made.ws
+        expect(await made.worker.onTurnEnding()).toBe(reminder(['call']))
+      })
+
+      it('reminds a session nobody has open for its call as before, without reading the task', async () => {
+        const reads: string[] = []
+        const { worker } = started({ worksAlone: async () => true, taskStanding: async (id) => { reads.push(id); return { ...nobody, waits: 1 } } })
+        expect(await worker.onTurnEnding()).toBe(reminder(['call']))
+        expect(reads).toEqual([])
+      })
+    })
+
     it('never reminds twice in one turn: the call it was asked for is not sent back for its reply', async () => {
       const { worker } = started()
       expect(await worker.onTurnEnding()).toBe(reminder(['call']))
@@ -1301,7 +1372,7 @@ describe('ChatBridge', () => {
       const call: EndTurn = { result: 'Draft ready', questions: ['Send it today?'] }
       runtime.emit({ kind: 'text', blockId: 'b1', text: 'Let me write the draft.' })
       // The agent CLI calls the tool on the host's endpoint: the chat shows the call, the endpoint hands it on (cockpit-mcp.ts).
-      runtime.emit({ kind: 'tool_call', toolId: 't1', name: 'mcp__cockpit__end_turn', toolKind: 'other', title: 'mcp__cockpit__end_turn', input: call })
+      runtime.emit({ kind: 'tool_call', toolId: 't1', name: 'mcp__cockpit__end_turn', toolKind: 'other', title: 'mcp__cockpit__end_turn', input: { ...call } })
       expect(bridge.said('s1', { call, ctx, derived: deriveTurn(call, ctx) })).toBe(true)
       expect(attention()).toEqual({ kind: 'question', reason: 'Send it today?' })
       // Nothing written after the call yet: the reply and its question are missing.
@@ -2219,7 +2290,7 @@ describe('ChatBridge', () => {
     expect(ws.frames.filter((f) => f.type === 'limits').at(-1)).toMatchObject({ deniedTools: [], liftable: false })
     const shown = ws.events().find((e) => e.kind === 'notice' && /lifted/.test(e.text))
     expect(shown && 'text' in shown ? shown.text : '').toContain('Gmail · Send email')
-    expect(runtimes[1].start.worker?.onPrompt()).toContain(liftNotice({ deniedTools: ['mcp__gmail__send_email'], mcpServers: null }, null))
+    expect(runtimes[1].start.worker?.onPrompt?.()).toContain(liftNotice({ deniedTools: ['mcp__gmail__send_email'], mcpServers: null }, null))
   })
 
   it('lifting for the job too clears its limits for its future runs', async () => {
@@ -2590,7 +2661,7 @@ describe('ChatBridge', () => {
     connect(bridge)
     await flush()
     expect(runtimes[0].start.attachmentsDir).toBe(chatFiles.sessionDir('s1'))
-    expect(existsSync(runtimes[0].start.attachmentsDir)).toBe(true)
+    expect(existsSync(runtimes[0].start.attachmentsDir ?? '')).toBe(true)
   })
 
   it('starts the agent without the folder when it cannot be made, and says why in the log only', async () => {

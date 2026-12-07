@@ -73,7 +73,8 @@ describe('who may call the WhatsApp tool routes', () => {
 
   it('no one with the plugin key alone, an assertion alone, or the spawn token', async () => {
     const assertion = signer.mint(TASK, 'whatsapp')
-    for (const headers of [{ 'x-eml-plugin-key': keys.keyFor('whatsapp') }, { 'x-eml-caller': assertion }, { 'x-cockpit-token': 'spawn-token', 'x-eml-caller': assertion }]) {
+    const alone: Array<Record<string, string>> = [{ 'x-eml-plugin-key': keys.keyFor('whatsapp') }, { 'x-eml-caller': assertion }, { 'x-cockpit-token': 'spawn-token', 'x-eml-caller': assertion }]
+    for (const headers of alone) {
       for (const tool of ['send', 'read', 'contacts', 'link']) expect((await post(`/api/v1/chats/${tool}`, { query: 'Kim', chat: 'c', to: '+49', text: 'x', fromSession: 's-task' }, headers)).status).toBe(403)
     }
     expect(calls).toEqual([])

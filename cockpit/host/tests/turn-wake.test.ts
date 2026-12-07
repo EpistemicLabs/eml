@@ -15,11 +15,11 @@ const WHY = 'See whether Acme answered'
 const local = (at: string) => `${formatInZone(Date.parse(at), ZONE)} (${ZONE})`
 
 /** A brain that keeps one task and applies each track call's schedule to it, as the real one does (brain schema 25). */
-function world(opts: { schedule?: ScheduleFields | null; status?: string; taskId?: string | null; known?: boolean; noBrain?: boolean; failing?: boolean; delegation?: boolean; moving?: boolean; profile?: ToolProfile | null; record?: ToolProfile | null; held?: boolean; waits?: unknown[] } = {}) {
+function world(opts: { schedule?: ScheduleFields | null; status?: string; taskId?: string | null; known?: boolean; noBrain?: boolean; failing?: boolean; agent?: boolean; moving?: boolean; profile?: ToolProfile | null; record?: ToolProfile | null; held?: boolean; waits?: unknown[] } = {}) {
   const task: ScheduledTask = {
     id: 't1', status: opts.status ?? 'active',
     properties: {
-      ...(opts.delegation === false ? {} : { delegation: { agent: 'atlas', checkpoint: 'after' } }),
+      ...(opts.agent === false ? {} : { agent: 'atlas', mode: 'autonomous', checkpoint: 'after' }),
       ...(opts.schedule ? { schedule: opts.schedule } : {}),
       ...(opts.waits ? { waits: opts.waits } : {}),
     },
@@ -53,8 +53,12 @@ function world(opts: { schedule?: ScheduleFields | null; status?: string; taskId
     zone: () => ZONE, now: () => NOW, log: (line) => log.push(line), changed: () => { changed += 1 },
   })
   const schedule = () => task.properties?.schedule ?? null
-  const delegation = () => task.properties?.delegation ?? null
-  return { wake, posts, log, schedule, delegation, changed: () => changed, store, writes }
+  // Who works on the task and how (domain/task-mode.ts); null when it names none of it.
+  const mode = () => {
+    const { agent, mode: how, checkpoint } = task.properties ?? {}
+    return agent || how || checkpoint ? { agent, mode: how, checkpoint } : null
+  }
+  return { wake, posts, log, schedule, mode, changed: () => changed, store, writes }
 }
 
 const set = (when: string, why = WHY, by?: string) => ({ edit: { kind: 'set' as const, when, why }, ...(by ? { by } : {}) })
@@ -106,9 +110,9 @@ describe('a turn\'s end and the wake-up of the session\'s task', () => {
       outcome: 'set', before: WEEKDAYS, after, zone: ZONE, task: { status: 'active', waits: [] },
     })
     expect(w.schedule()).toEqual(after)
-    // One write of the schedule with its journal line; the delegation is not touched.
+    // One write of the schedule with its journal line; the agent and mode are not touched.
     expect(w.posts).toEqual([{ schedule: after, text: `Turn end: atlas set the wake-up for ${local(after.at)}: ${WHY}.` }])
-    expect(w.delegation()).toEqual({ agent: 'atlas', checkpoint: 'after' })
+    expect(w.mode()).toEqual({ agent: 'atlas', mode: 'autonomous', checkpoint: 'after' })
     expect(w.changed()).toBe(1)
     expect(w.log).toEqual(['[wake] s1 task t1: wake-up set for 2026-11-26T10:00 (Asia/Bangkok) = 2026-11-26T03:00:00.000Z'])
   })
@@ -203,11 +207,11 @@ describe('a turn\'s end and the wake-up of the session\'s task', () => {
     expect(settled.task).toEqual({ status: 'active', waits: [expect.objectContaining({ id: 'w1', who: 'dev-user', kind: 'do', why: 'sign it' })] })
   })
 
-  it('sets a wake-up on a task without a delegation without giving it one: scheduling hands nothing to an agent', async () => {
-    const w = world({ delegation: false })
+  it('sets a wake-up on a task without an agent without giving it one: scheduling hands nothing to an agent', async () => {
+    const w = world({ agent: false })
     await w.wake.settle('s1', set('2026-11-26T10:00'))
     expect(w.posts).toEqual([{ schedule: { at: '2026-11-26T03:00:00.000Z', why: WHY, by: 'atlas', by_session: 's1', time_zone: ZONE }, text: expect.stringMatching(/^Turn end: atlas set the wake-up/) }])
-    expect(w.delegation()).toBeNull()
+    expect(w.mode()).toBeNull()
   })
 
   it('refuses the check of a session without a task, with the reason and nothing to try again', async () => {

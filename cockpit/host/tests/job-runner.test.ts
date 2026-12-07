@@ -243,7 +243,7 @@ describe('deriving what is due', () => {
   })
 
   it('tells a run with a checkpoint what the checkpoint asks, and never to close the task itself', async () => {
-    world.task('daily', WEEKDAYS_8, { properties: { agent: 'atlas', mode: 'autonomous', checkpoint: 'after' } })
+    world.task('daily', WEEKDAYS_8, { properties: { checkpoint: 'after' } })
     await firstSeenThen('2026-11-10T00:00:30Z')
     expect(world.started[0].text).toMatch(/Checkpoint after: /)
     expect(world.started[0].text).toContain('Never close the task yourself')
@@ -1774,7 +1774,7 @@ describe('the four-line order', () => {
         const run = runs('mail').find((r) => r.status === 'waiting')
         if (run && !joined) {
           joined = true
-          world.store.updateRun({ ...run, fired: { ...run.fired, wake: { at: '2026-11-09T00:30:00.000Z', why: 'Check the reply.', bySession: null } } })
+          world.store.updateRun({ ...run, fired: { ...run.fired, wake: { at: '2026-11-09T00:30:00.000Z', why: 'Check the reply.', by: null, bySession: null } } })
         }
         return false
       },

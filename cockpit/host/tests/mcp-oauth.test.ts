@@ -136,13 +136,14 @@ describe('McpRelay', () => {
   let local = true
   let refusedTold: string[] = []
   let instance: McpRelay
+  const noHeaders: Record<string, string> = {}
 
   beforeAll(async () => {
     instance = new McpRelay({
       connections: async () => connections,
       update: async (id, change) => { connections = connections.map((c) => (c.id === id ? change(c) : c)) },
       server: async (plugin) => plugin === 'qonto'
-        ? { transport: 'http', url: `${base}/mcp`, headers: {} }
+        ? { transport: 'http', url: `${base}/mcp`, headers: noHeaders }
         : plugin === 'keyed' ? { transport: 'http', url: `${base}/keyed`, headers: { 'X-Api-Key': { secret: 'apiKey' } } } : null,
       oauth: new McpOAuth(),
       isLocal: () => local,

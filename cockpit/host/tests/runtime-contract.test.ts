@@ -4,6 +4,7 @@ import './setup-home.js'
 import type { SessionRef } from '../src/domain/agent-provider.js'
 import { loginById } from '../src/paths.js'
 import type { ModeOption, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart } from '../src/domain/session-runtime.js'
+import { TEST_LOGIN } from './helpers/login.js'
 
 /**
  * What every chat runtime owes the bridge (domain/session-runtime.ts), checked for each
@@ -186,7 +187,7 @@ function started(harness: Harness, over: Partial<SessionRuntimeStart> = {}): { r
   const runtime = harness.factory.start({
     sessionId: randomUUID(), resume: false, conversationId: null, mode: null, model: null, cwd: '/work', env: {}, address: 'session-address', attachmentsDir: '/chat-files/s',
     launch: { bin: 'agent', args: [], env: {} },
-    space: { id: 'space', mcpToken: 't', files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' } },
+    space: { id: 'space', mcpToken: 't', login: TEST_LOGIN, files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' } },
     onEvent: (event) => events.push(event),
     ...over,
   })

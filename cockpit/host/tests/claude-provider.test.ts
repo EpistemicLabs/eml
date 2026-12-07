@@ -54,7 +54,7 @@ describe('Claude Code provider', () => {
     expect(launch.env).not.toHaveProperty('CLAUDE_CODE_OAUTH_TOKEN')
     expect(launch.env.CLAUDE_CODE_NO_FLICKER).toBe('1')
     // The brain reaches Claude Code through the space's mcp.json, not the session env.
-    expect(Object.values(launch.env).join(' ')).not.toContain(space.token)
+    expect(Object.values(launch.env).join(' ')).not.toContain(space.mcpToken)
   })
 
   describe('Claude in Chrome on the shared config', () => {

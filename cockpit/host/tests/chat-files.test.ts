@@ -41,7 +41,7 @@ describe('the files attached to chat messages', () => {
   })
 
   const post = (sessionId: string, name: string, body: Buffer | string) =>
-    fetch(`${base}/${encodeURIComponent(sessionId)}?name=${encodeURIComponent(name)}`, { method: 'POST', body })
+    fetch(`${base}/${encodeURIComponent(sessionId)}?name=${encodeURIComponent(name)}`, { method: 'POST', body: typeof body === 'string' ? body : new Uint8Array(body) })
   const uploads = (sessionId: string) => (existsSync(join(root, sessionId)) ? readdirSync(join(root, sessionId)) : [])
 
   it('saves a file under <session>/<upload id>/<its name>, owner-only', async () => {
@@ -261,7 +261,7 @@ describe('POST /api/sessions/<id>/files', () => {
 
   const upload = (sessionId: string, name: string | null, body: string | Buffer = 'bytes', headers: Record<string, string> = {}) =>
     fetch(`${base}/api/sessions/${encodeURIComponent(sessionId)}/files${name === null ? '' : `?name=${encodeURIComponent(name)}`}`, {
-      method: 'POST', headers: { origin: 'http://cockpit.test', 'content-type': 'application/octet-stream', ...headers }, body,
+      method: 'POST', headers: { origin: 'http://cockpit.test', 'content-type': 'application/octet-stream', ...headers }, body: typeof body === 'string' ? body : new Uint8Array(body),
     })
   const errorOf = async (res: Response) => ((await res.json()) as { error: { code: string; message: string } }).error
 

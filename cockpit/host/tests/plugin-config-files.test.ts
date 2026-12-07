@@ -2,6 +2,7 @@ import { describe, it, expect, afterAll } from 'vitest'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DEFAULT_CHOICES, DEFAULT_CODEX } from '../src/domain/agent-runtime.js'
 
 // What the plugins write for a session to start with: a runtime agent's mcp.json (its space's plugin
 // servers in place of its agent.json list) and Codex's one config.toml (each space's servers off,
@@ -53,8 +54,8 @@ describe('a plugin server that needs its caller, in Claude Code\'s mcp.json', ()
     writeFileSync(join(home, 'turn-hook.json'), '{}')
     const problems: string[] = []
     const runtime = {
-      id: 'vega', configDirs: { claude: configDir }, tempDir: join(home, 'agents', 'vega', 'tmp'), chrome: false,
-      record: { agentId: 'vega', mcpServers: [], skills: [], tempDir: join(home, 'agents', 'vega', 'tmp'), harnesses: {} },
+      kind: 'own' as const, id: 'vega', configDirs: { claude: configDir }, tempDir: join(home, 'agents', 'vega', 'tmp'), chrome: false,
+      record: { version: 1 as const, login: null, chrome: false, ...DEFAULT_CHOICES, codex: DEFAULT_CODEX, agentId: 'vega', mcpServers: [], skills: [], tempDir: join(home, 'agents', 'vega', 'tmp'), harnesses: {} },
       problem: () => null, setProblem: (why: string) => { problems.push(why) },
     }
     // Its temp folder, there already and open to others, becomes owner-only.
@@ -71,8 +72,8 @@ describe('a plugin server that needs its caller, in Claude Code\'s mcp.json', ()
     mkdirSync(configDir, { recursive: true })
     writeFileSync(join(home, 'turn-hook.json'), '{}')
     const runtime = {
-      id: 'lyra', configDirs: { claude: configDir }, tempDir: join(home, 'agents', 'lyra', 'tmp'), chrome: false,
-      record: { version: 2 as const, agentId: 'lyra', login: 'home', skills: [], chrome: false, tempDir: join(home, 'agents', 'lyra', 'tmp'), harnesses: {} },
+      kind: 'own' as const, id: 'lyra', configDirs: { claude: configDir }, tempDir: join(home, 'agents', 'lyra', 'tmp'), chrome: false,
+      record: { version: 2 as const, ...DEFAULT_CHOICES, codex: DEFAULT_CODEX, agentId: 'lyra', login: 'home', skills: [], chrome: false, tempDir: join(home, 'agents', 'lyra', 'tmp'), harnesses: {} },
       problem: () => null, setProblem: () => {},
     }
     const stripe = { name: 'plugin:stripe:stripe', kind: 'claude-plugin' as const, url: 'https://mcp.stripe.com' }
@@ -101,8 +102,8 @@ describe('a space whose outside servers are not carried over yet', () => {
     mkdirSync(configDir, { recursive: true })
     writeFileSync(join(home, 'turn-hook.json'), '{}')
     const runtime = {
-      id: 'orion', configDirs: { claude: configDir }, tempDir: join(home, 'agents', 'orion', 'tmp'), chrome: false,
-      record: { version: 2 as const, agentId: 'orion', login: 'home', skills: [], chrome: false, tempDir: join(home, 'agents', 'orion', 'tmp'), harnesses: {} },
+      kind: 'own' as const, id: 'orion', configDirs: { claude: configDir }, tempDir: join(home, 'agents', 'orion', 'tmp'), chrome: false,
+      record: { version: 2 as const, ...DEFAULT_CHOICES, codex: DEFAULT_CODEX, agentId: 'orion', login: 'home', skills: [], chrome: false, tempDir: join(home, 'agents', 'orion', 'tmp'), harnesses: {} },
       problem: () => null, setProblem: () => {},
     }
     writeRuntimeFiles(runtime, 'space-7', join(home, 'turn-hook.json'), host, { mcpServers: {}, outsideOn: [], pendingOff: [] })
@@ -119,9 +120,9 @@ describe('a runtime agent\'s session files', () => {
     writeFileSync(join(home, 'turn-hook.json'), '{}')
     const problems: string[] = []
     const runtime = {
-      id: 'nova', configDirs: { claude: configDir }, tempDir: join(home, 'agents', 'nova', 'tmp'), chrome: false,
+      kind: 'own' as const, id: 'nova', configDirs: { claude: configDir }, tempDir: join(home, 'agents', 'nova', 'tmp'), chrome: false,
       // A list naming a server with no definition: the plugin servers replace it, so it is never read.
-      record: { agentId: 'nova', mcpServers: ['undefined-server'], skills: [], tempDir: join(home, 'agents', 'nova', 'tmp'), harnesses: {} },
+      record: { version: 1 as const, login: null, chrome: false, ...DEFAULT_CHOICES, codex: DEFAULT_CODEX, agentId: 'nova', mcpServers: ['undefined-server'], skills: [], tempDir: join(home, 'agents', 'nova', 'tmp'), harnesses: {} },
       problem: () => null, setProblem: (why: string) => { problems.push(why) },
     }
     writeRuntimeFiles(runtime, 'space-1', join(home, 'turn-hook.json'), host, { mcpServers: { lookup }, outsideOn: [] })

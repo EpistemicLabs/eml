@@ -341,14 +341,14 @@ describe('next-step check', () => {
     const tasks = { t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous', waits: [{ id: 'w1-16', who: 'dominik', kind: 'review', why: 'check the numbers', since: '2026-11-19T09:30:00.000Z', session_id: 'w1-16' }] } } }
     const waited = setup(tasks)
     waited.ledger.recordSpawn('w1-16', null, 'bp-eml', 'claude', true, 't1')
-    await waited.check.turnEnded('w1-16', { endedAt: waited.state.now.toISOString(), call: { result: 'Numbers are with Dominik', next: { who: 'dominik', what: 'check the numbers' } } })
+    await waited.check.turnEnded('w1-16', { endedAt: waited.state.now.toISOString() })
     expect(waited.delivered).toEqual([])
     expect(waited.brain.posts).toEqual([])
 
     // next names the agent itself with a time: the check is the task's wake-up by the time the turn ends.
     const scheduled = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous', schedule: { at: '2026-11-27T10:00:00.000Z' } } } })
     scheduled.ledger.recordSpawn('w2-16', null, 'bp-eml', 'claude', true, 't1')
-    await scheduled.check.turnEnded('w2-16', { endedAt: scheduled.state.now.toISOString(), call: { result: 'No answer yet', next: { who: 'atlas', what: 'look again', when: '2026-11-27T10:00' } } })
+    await scheduled.check.turnEnded('w2-16', { endedAt: scheduled.state.now.toISOString() })
     expect(scheduled.delivered).toEqual([])
     expect(scheduled.brain.posts).toEqual([])
   })
@@ -356,7 +356,7 @@ describe('next-step check', () => {
   it('sends no second reminder to a turn the chat already sent back: the task waits on the user at once', async () => {
     const { ledger, brain, check, delivered, waited, state } = setup({ t1: { id: 't1', status: 'active', properties: { agent: 'atlas', mode: 'autonomous' } } })
     ledger.recordSpawn('w1-17', null, 'bp-eml', 'claude', true, 't1')
-    await check.turnEnded('w1-17', { endedAt: state.now.toISOString(), call: { result: 'Half done' }, reminded: true })
+    await check.turnEnded('w1-17', { endedAt: state.now.toISOString(), reminded: true })
     expect(delivered).toEqual([])
     expect(brain.posts[0].body.waits).toEqual([expect.objectContaining({ id: 'w1-17', kind: 'stopped', why: mod.NO_NEXT_STEP })])
     expect(waited).toEqual(['w1-17'])
@@ -367,7 +367,7 @@ describe('next-step check', () => {
     ledger.recordSpawn('w1-19', null, 'bp-eml', 'claude', true, 't1')
     // What the chat leaves on a worker that said nothing (attentionAfterTurn); the router put no wait on the task for it.
     ledger.setAttention('w1-19', { kind: 'review', reason: null })
-    await check.turnEnded('w1-19', { endedAt: state.now.toISOString(), call: null, reminded: true })
+    await check.turnEnded('w1-19', { endedAt: state.now.toISOString(), reminded: true })
     expect(delivered).toEqual([])
     expect(brain.posts[0].body.waits).toEqual([expect.objectContaining({ id: 'w1-19', kind: 'stopped', why: mod.NO_NEXT_STEP })])
     expect(ledger.get('w1-19')!.attention).toMatchObject({ kind: 'question', reason: mod.NO_NEXT_STEP })

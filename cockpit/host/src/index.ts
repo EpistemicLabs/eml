@@ -84,7 +84,8 @@ import { resultOfTurn } from './domain/turn-end.js'
 import { createTaskRunner, stepPrompt } from './application/task-runner.js'
 import { createContinueSession } from './application/continue-session.js'
 import { createWorkerTaskHolds } from './application/worker-task.js'
-import { createNextStepCheck } from './application/next-step.js'
+import { createNextStepCheck, type JobFacts } from './application/next-step.js'
+import { createTaskStanding } from './application/task-standing.js'
 import { createSessionKind } from './application/session-kind.js'
 import { createCycles } from './application/cycles.js'
 import { loadAgentBrains } from './agents.js'
@@ -887,16 +888,17 @@ async function main() {
   setInterval(() => { void handBacks.tick() }, HAND_BACK_TICK_MS).unref?.()
   // Agent session or the user's conversation, by the session's task as it stands now (application/session-kind.ts).
   const sessionKind = createSessionKind({ ledger, spaces, brain: taskBrain })
+  // The task's record here: its channels and a run waiting to start. Its next run is the task's schedule's, read with
+  // the record's cursor and fired wake-up (next-step.ts).
+  const jobFactsOf = (taskId: string): JobFacts[] => jobStore.list().filter((job) => job.taskId === taskId).map((job) => ({
+    held: isHeld(job),
+    channel: job.triggers.length > 0,
+    runWaiting: jobStore.runs(job.id).some((run) => run.status === 'waiting'),
+  }))
   // The next-step check: an autonomous task always has a next trigger (application/next-step.ts).
   const nextStep = createNextStepCheck({
     ledger, spaces, brain: taskBrain, owner, log, endTurnTool,
-    // The task's record here: its channels and a run waiting to start. Its next run is the task's schedule's, read with
-    // the record's cursor and fired wake-up (next-step.ts).
-    jobsOf: (taskId) => jobStore.list().filter((job) => job.taskId === taskId).map((job) => ({
-      held: isHeld(job),
-      channel: job.triggers.length > 0,
-      runWaiting: jobStore.runs(job.id).some((run) => run.status === 'waiting'),
-    })),
+    jobsOf: jobFactsOf,
     scheduleFacts: (taskId) => scheduleFacts(taskId),
     runStartedAt: (sessionId) => {
       const entry = ledger.get(sessionId)
@@ -916,6 +918,13 @@ async function main() {
       if (entry.jobId && jobRunner.continues(entry.jobId) === sessionId) return
       ledger.archive(sessionId)
     },
+  })
+  // Where a session's task stands at a stop without a call, for the chat's reminder while someone has it open (application/task-standing.ts).
+  const taskStanding = createTaskStanding({
+    ledger, spaces, brain: taskBrain, jobsOf: jobFactsOf,
+    working: (sessionId) => turns.get(sessionId)?.state === 'working',
+    scheduleFacts: (taskId) => scheduleFacts(taskId),
+    stepsOf: (taskId) => taskBoard.stepsOf(taskId),
   })
   // Often enough that an answer left unseen is checked soon after its grace (UNSEEN_GRACE_MS); a tick without due sessions does nothing.
   setInterval(() => { void nextStep.tick() }, NEXT_STEP_TICK_MS).unref?.()
@@ -1040,6 +1049,7 @@ async function main() {
     },
     turnDone: turnEnded,
     worksAlone: (sessionId) => sessionKind.worksAlone(sessionId),
+    taskStanding: (sessionId) => taskStanding.of(sessionId),
     turnContext: (sessionId) => turnContexts.of(sessionId),
     callTime,
     turnWake: settleTurnWake,
