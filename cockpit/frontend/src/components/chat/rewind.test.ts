@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { setTimeZoneForTest } from '@/lib/time-zone';
 
-import { clockTime, imagesLine, OFFLINE, pointDetail, pointsOf, restoreChoices, rewindResultOf, type FileRestore } from './rewind';
+import { clockTime, imagesLine, UNREADABLE, pointDetail, pointsOf, restoreChoices, rewindResultOf, type FileRestore } from './rewind';
 
 const CHANGES: FileRestore = { state: 'changes', files: ['/w/a.ts', '/w/b.ts'], insertions: 12, deletions: 3 };
 
@@ -18,7 +18,7 @@ describe('the host\'s rewind frames', () => {
   it('reads a result, and anything it does not know as one to try again', () => {
     expect(rewindResultOf({ ok: true, restored: { text: 'hi', files: [{ id: 'f', name: 'a.pdf', size: 3 }, { id: 2 }], images: 1 }, code: CHANGES })).toEqual({ ok: true, restored: { text: 'hi', files: [{ id: 'f', name: 'a.pdf', size: 3 }], images: 1 }, code: CHANGES });
     expect(rewindResultOf({ ok: false, reason: 'refused', retryable: false, message: 'Couldn\'t rewind.' })).toEqual({ ok: false, reason: 'refused', retryable: false, message: 'Couldn\'t rewind.' });
-    expect(rewindResultOf({ ok: false, reason: 'later', message: 'x' })).toEqual(OFFLINE);
+    expect(rewindResultOf({ ok: false, reason: 'later', message: 'x' })).toEqual(UNREADABLE);
     expect(rewindResultOf({ ok: false, reason: 'still_running', retryable: true, message: 'Try again.' })).toMatchObject({ reason: 'still_running', retryable: true });
     expect(rewindResultOf({ ok: false, reason: 'withdraw_failed', retryable: true, message: 'Try again.' })).toMatchObject({ reason: 'withdraw_failed' });
     expect(rewindResultOf({ ok: false, reason: 'failed', retryable: false, message: 'Check the chat.' })).toMatchObject({ reason: 'failed' });

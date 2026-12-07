@@ -32,6 +32,7 @@ import { turnContextOf, type SessionTurn } from './application/turn-context.js'
 import { recordEndTurn, saidReason, type SaidTurn } from './application/record-end-turn.js'
 import { CockpitMessageStore } from './cockpit-message-store.js'
 import { listRewindPoints, rewindSession, withdrawMessage, type RewindAnswer, type RewindDeps, type RewindRequest } from './application/rewind-session.js'
+import { createRecentOperations, RECENT_OPERATIONS } from './application/recent-operations.js'
 import { cutBefore, isAnswer, refusalMessage, type RewindPoint } from './domain/rewind.js'
 import type { MessageOrigin } from './domain/message-origin.js'
 import { greetingFor } from './session-greeting.js'
@@ -505,6 +506,8 @@ export class ChatBridge {
   private nonces = new Set<string>()
   private entries = new Map<string, ChatEntry>()
   private log = (s: string) => process.stderr.write(`[chat] ${s}\n`)
+  // Rewinds and withdrawals by the client's opId: asked again after a reconnect, the answer is the first one's.
+  private rewinds = createRecentOperations<{ status: number; answer: RewindAnswer }>({ ...RECENT_OPERATIONS, now: () => Date.now() })
 
   constructor(private ctx: ChatContext, private handoff: () => SessionHandoff) {}
 
@@ -767,7 +770,8 @@ export class ChatBridge {
             messageId: text(data.messageId), code, conversation: data.conversation === true || !code, onlyUnanswered: data.onlyUnanswered === true,
           })
         } else if (data.type === 'withdraw' && SAFE_ID.test(text(data.opId)) && SAFE_ID.test(text(data.messageId))) {
-          void this.answerRewind(entry, ws, text(data.opId), 'withdrawal', withdrawMessage(this.rewindDeps(entry), text(data.messageId)))
+          const messageId = text(data.messageId)
+          void this.answerRewind(entry, ws, text(data.opId), 'withdrawal', () => withdrawMessage(this.rewindDeps(entry), messageId))
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
@@ -1713,18 +1717,26 @@ export class ChatBridge {
   }
 
   private rewind(entry: ChatEntry, ws: WebSocket, opId: string, request: RewindRequest): Promise<void> {
-    return this.answerRewind(entry, ws, opId, 'rewind', rewindSession(this.rewindDeps(entry), request))
+    return this.answerRewind(entry, ws, opId, 'rewind', () => rewindSession(this.rewindDeps(entry), request))
   }
 
-  /** The answer goes to the client that asked; the log says how it went, never what the message or its files say. */
-  private async answerRewind(entry: ChatEntry, ws: WebSocket, opId: string, what: string, running: Promise<RewindAnswer>): Promise<void> {
-    const answer = await running.catch((error: unknown): RewindAnswer => {
-      this.log(`${what} of ${entry.sessionId} failed: ${error instanceof Error ? error.message : 'unknown error'}`)
-      // Whatever it got to is not known here: the answer says to look before trying again.
-      return { ok: false, reason: 'failed', retryable: false, message: refusalMessage('failed') }
+  /**
+   * Runs once per opId and session; the answer goes to the client that asked, also one that asks again under the same
+   * id after a reconnect. What changed something is kept for that; a refusal that changed nothing runs again. The log
+   * says how it went, never what the message or its files say.
+   */
+  private async answerRewind(entry: ChatEntry, ws: WebSocket, opId: string, what: string, run: () => Promise<RewindAnswer>): Promise<void> {
+    const { answer } = await this.rewinds.once(`${entry.sessionId}:${opId}`, async () => {
+      const answer = await run().catch((error: unknown): RewindAnswer => {
+        this.log(`${what} of ${entry.sessionId} failed: ${error instanceof Error ? error.message : 'unknown error'}`)
+        // Whatever it got to is not known here: the answer says to look before trying again.
+        return { ok: false, reason: 'failed', retryable: false, message: refusalMessage('failed') }
+      })
+      const files = answer.ok ? answer.code?.files.length ?? 0 : answer.codeRestored?.files.length ?? 0
+      this.log(`${what} of ${entry.sessionId}: ${answer.ok ? 'done' : answer.reason}${files > 0 ? `, ${files} files restored` : ''}`)
+      const changed = answer.ok || !!answer.codeRestored || !!answer.restored || answer.reason === 'failed'
+      return { status: changed ? 200 : 409, answer }
     })
-    const files = answer.ok ? answer.code?.files.length ?? 0 : answer.codeRestored?.files.length ?? 0
-    this.log(`${what} of ${entry.sessionId}: ${answer.ok ? 'done' : answer.reason}${files > 0 ? `, ${files} files restored` : ''}`)
     send(ws, { type: 'rewind_result', opId, ...answer })
   }
 

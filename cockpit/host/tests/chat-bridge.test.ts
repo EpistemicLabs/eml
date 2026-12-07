@@ -2950,6 +2950,22 @@ describe('rewinding a chat', () => {
     expect(offers()).toEqual(['capabilities', 'commands'])
   })
 
+  it('a rewind asked again under the same id, from a view that reconnected, gets the first answer and runs once', async () => {
+    const { bridge, runtimes } = setup({ transcript: true, runtimeOf: 'sdk', history })
+    const first = connect(bridge)
+    await flush()
+    first.client({ type: 'rewind', opId: 'op-once', messageId: U2, conversation: true, code: false })
+    await flush()
+    first.emit('close')
+    await rewound()
+    const again = connect(bridge)
+    await flush()
+    again.client({ type: 'rewind', opId: 'op-once', messageId: U2, conversation: true, code: false })
+    await flush()
+    expect(runtimes).toHaveLength(2)
+    expect(framesOf(again, 'rewind_result')).toEqual([{ type: 'rewind_result', opId: 'op-once', ok: true, restored: { text: 'second', files: [], images: 0 } }])
+  })
+
   it('names when a message sent here was sent', async () => {
     const { bridge } = setup({ transcript: true, runtimeOf: 'sdk', history: [{ kind: 'history_end' }], zone: 'Asia/Bangkok' })
     const ws = connect(bridge)

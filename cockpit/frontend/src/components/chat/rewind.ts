@@ -28,7 +28,9 @@ export interface Restored {
   images: number;
 }
 
-export type RewindReason = 'unsupported' | 'busy' | 'unknown_message' | 'answered' | 'refused' | 'no_checkpoint' | 'code_failed' | 'start_failed' | 'already_taken' | 'still_running' | 'withdraw_failed' | 'stopped' | 'failed';
+export type RewindReason = 'unsupported' | 'busy' | 'unknown_message' | 'answered' | 'refused' | 'no_checkpoint' | 'code_failed' | 'start_failed' | 'already_taken' | 'still_running' | 'withdraw_failed' | 'stopped' | 'failed'
+  /** The view's own: the ask never went out, or its answer was lost with the connection. */
+  | 'not_sent' | 'connection_lost';
 
 export type RewindResult =
   | { ok: true; restored: Restored; code?: FileRestore }
@@ -38,8 +40,12 @@ export type RewindResult =
 /** What goes back: the files and the conversation, the conversation, or the files. */
 export type RestoreChoice = 'both' | 'conversation' | 'code';
 
-/** The answer when the frame never reached the host, or the connection dropped before it answered. */
-export const OFFLINE: RewindResult = { ok: false, reason: 'start_failed', retryable: true, message: 'The connection to the session dropped. Nothing was sent. Try again once it is back.' };
+/** The ask never went out: the view is not connected to the session. */
+export const NOT_SENT: Extract<RewindResult, { ok: false }> = { ok: false, reason: 'not_sent', retryable: true, message: 'Not connected to the session, so nothing was sent. Try again once it is back.' };
+/** The view left the session before the host answered: what happened shows in the chat. */
+export const CONNECTION_LOST: Extract<RewindResult, { ok: false }> = { ok: false, reason: 'connection_lost', retryable: false, message: 'The answer was lost with the connection. Look at the chat before you try again.' };
+/** An answer the view can't read. */
+export const UNREADABLE: Extract<RewindResult, { ok: false }> = { ok: false, reason: 'failed', retryable: false, message: 'Something went wrong during the rewind. Check the chat before you try again.' };
 
 const REASONS: readonly RewindReason[] = ['unsupported', 'busy', 'unknown_message', 'answered', 'refused', 'no_checkpoint', 'code_failed', 'start_failed', 'already_taken', 'still_running', 'withdraw_failed', 'stopped', 'failed'];
 
@@ -84,7 +90,7 @@ export function rewindResultOf(frame: unknown): RewindResult {
     return { ok: true, restored: restoredOf(body.restored) ?? { text: '', files: [], images: 0 }, ...(code ? { code } : {}) };
   }
   const reason = REASONS.find((known) => known === body?.reason);
-  if (!body || !reason || typeof body.message !== 'string') return OFFLINE;
+  if (!body || !reason || typeof body.message !== 'string') return UNREADABLE;
   const codeRestored = fileRestoreOf(body.codeRestored);
   const restored = restoredOf(body.restored);
   return { ok: false, reason, retryable: body.retryable === true, message: body.message, ...(codeRestored ? { codeRestored } : {}), ...(restored ? { restored } : {}) };

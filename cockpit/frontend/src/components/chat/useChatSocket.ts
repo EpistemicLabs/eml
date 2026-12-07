@@ -7,7 +7,7 @@ import { chatInitFrame, clearChatStart, peekChatStart } from './chat-start';
 import { receiveEvent, refuseSentMessage, resetChat, resumePoint, setConnection, setProblem, setSwitching, setLimits, setTerminalBusy, setToolServerSignIn, setToolServers, showSentMessage, type SessionLimits } from './chat-store';
 import type { SentFile } from './attachments';
 import type { ChatEvent, ToolServer } from './chat-state';
-import { OFFLINE, pointsOf, rewindResultOf, type RewindPoint, type RewindResult } from './rewind';
+import { CONNECTION_LOST, NOT_SENT, pointsOf, rewindResultOf, type RewindPoint, type RewindResult } from './rewind';
 
 // Reasons the host closes with on purpose: the session went elsewhere, so
 // reconnecting would take it back.
@@ -59,8 +59,9 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
   const waitingFiles = useRef(new Map<string, SentFile[]>());
   // The messages sent with images or files: a refusal of one asks for them again.
   const attachedSends = useRef(new Set<string>());
-  // Asks waiting for the host's answer (rewind_points, rewind_result), by their id; null: the connection dropped.
-  const asks = useRef(new Map<string, (frame: unknown) => void>());
+  // Asks waiting for the host's answer (rewind_points, rewind_result), by their id. One that changes something keeps its
+  // frame: it is asked again under the same id once the connection is back, and the host answers what it did.
+  const asks = useRef(new Map<string, { resolve: (answer: unknown) => void; frame: Record<string, unknown> | null }>());
   // Bumped by "Reconnect": starts the effect over.
   const [attempt, setAttempt] = useState(0);
   // What waits belongs to the session it was written in: another session's view never sends it.
@@ -71,6 +72,9 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
     for (const waiting of waitingRef.current) if (waiting.type === 'send') refuseSentMessage(waitingFor.current, waiting.id as string);
     waitingFor.current = sessionId;
     waitingRef.current = [];
+    // Their answers would come on the other session's connection: what happened shows in that chat.
+    for (const ask of asks.current.values()) ask.resolve(CONNECTION_LOST);
+    asks.current.clear();
     waitingFiles.current.clear();
     attachedSends.current.clear();
   }, [sessionId]);
@@ -122,7 +126,7 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
         if ((frame.type === 'rewind_points' || frame.type === 'rewind_result') && typeof frame.opId === 'string') {
           const answered = asks.current.get(frame.opId);
           asks.current.delete(frame.opId);
-          answered?.(frame);
+          answered?.resolve(frame);
           return;
         }
         if (frame.type === 'joined') {
@@ -130,6 +134,7 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
           clearChatStart(sessionId);
           if (draftRef.current) socket.send(JSON.stringify({ type: 'presence', draft: true, input: false }));
           for (const waiting of waitingRef.current.splice(0)) socket.send(JSON.stringify(waiting));
+          for (const [opId, ask] of asks.current) if (ask.frame) socket.send(JSON.stringify({ ...ask.frame, opId }));
           waitingFiles.current.clear();
           return;
         }
@@ -165,9 +170,12 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
       socket.onclose = (event) => {
         if (socketRef.current === socket) socketRef.current = null;
         joinedRef.current = false;
-        // Nothing answers them on this connection any more.
-        for (const answered of asks.current.values()) answered(null);
-        asks.current.clear();
+        // A read is asked again by whoever needs it; a rewind waits for the next connection.
+        for (const [opId, ask] of asks.current) {
+          if (ask.frame) continue;
+          asks.current.delete(opId);
+          ask.resolve(null);
+        }
         clearBusy();
         if (disposed) return;
         if (NO_RECONNECT.has(event.reason)) { setConnection(sessionId, 'superseded'); return; }
@@ -202,10 +210,13 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
     return true;
   }, []);
 
-  /** Sends a frame that the host answers by its opId; resolves with that answer, or null when it went nowhere. */
-  const ask = useCallback((frame: Record<string, unknown>): Promise<unknown> => new Promise((resolve) => {
+  /**
+   * Sends a frame that the host answers by its opId; resolves with that answer, or null when it went nowhere. `again`:
+   * it changes something, so a dropped connection does not end it: it is asked again once the connection is back.
+   */
+  const ask = useCallback((frame: Record<string, unknown>, again = false): Promise<unknown> => new Promise((resolve) => {
     const opId = crypto.randomUUID();
-    asks.current.set(opId, resolve);
+    asks.current.set(opId, { resolve, frame: again ? frame : null });
     if (!joinedRef.current || !sendFrame({ ...frame, opId })) {
       asks.current.delete(opId);
       resolve(null);
@@ -256,13 +267,13 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
     ), [ask]),
     /** Back to before the message; `onlyUnanswered`: take back the message of a running turn only while nothing came of it. */
     rewind: useCallback(async (messageId: string, what: { conversation: boolean; code: boolean; onlyUnanswered?: boolean }): Promise<RewindResult> => {
-      const answer = await ask({ type: 'rewind', messageId, conversation: what.conversation, code: what.code, ...(what.onlyUnanswered ? { onlyUnanswered: true } : {}) });
-      return answer === null ? OFFLINE : rewindResultOf(answer);
+      const answer = await ask({ type: 'rewind', messageId, conversation: what.conversation, code: what.code, ...(what.onlyUnanswered ? { onlyUnanswered: true } : {}) }, true);
+      return answer === null ? NOT_SENT : answer === CONNECTION_LOST ? CONNECTION_LOST : rewindResultOf(answer);
     }, [ask]),
     /** Takes back a message that waits for the agent. */
     withdraw: useCallback(async (messageId: string): Promise<RewindResult> => {
-      const answer = await ask({ type: 'withdraw', messageId });
-      return answer === null ? OFFLINE : rewindResultOf(answer);
+      const answer = await ask({ type: 'withdraw', messageId }, true);
+      return answer === null ? NOT_SENT : answer === CONNECTION_LOST ? CONNECTION_LOST : rewindResultOf(answer);
     }, [ask]),
     takeOver: useCallback(() => sendInitRef.current?.(false), []),
     reconnect: useCallback(() => setAttempt((n) => n + 1), []),

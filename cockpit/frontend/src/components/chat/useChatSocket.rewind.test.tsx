@@ -7,7 +7,7 @@ import { act, renderHook } from '@testing-library/react';
 vi.mock('@/stores/usePaneStore', () => ({ getDeskOfPane: () => undefined, chatProviderOfPane: () => null, getPane: () => undefined }));
 vi.mock('@/components/settings/utils/settingsStorage', () => ({ readSettings: () => ({ greetOnStart: false }) }));
 
-import { OFFLINE } from './rewind';
+import { CONNECTION_LOST, NOT_SENT } from './rewind';
 import { useChatSocket } from './useChatSocket';
 
 class Socket {
@@ -57,11 +57,29 @@ it('rewinds and takes back, each answered by its own id', async () => {
   await expect(withdrawn).resolves.toEqual({ ok: false, reason: 'already_taken', retryable: false, message: 'Taken.' });
 });
 
-it('resolves an ask the connection dropped as one to try again', async () => {
+it('asks again under the same id once the connection is back, and resolves with the host\'s first answer', async () => {
   const { result } = await opened('s-dropped');
   const rewound = result.current.rewind('u1', { conversation: true, code: true });
   const points = result.current.rewindPoints();
+  const asked = Socket.all[0].sent.find((frame) => frame.type === 'rewind')!;
   act(() => { Socket.all[0].onclose?.({ reason: '' }); });
-  await expect(rewound).resolves.toEqual(OFFLINE);
   await expect(points).resolves.toBeNull();
+  await settle();
+  const back = Socket.all.at(-1)!;
+  act(() => { back.onopen?.(); back.host({ type: 'joined' }); });
+  expect(back.sent.filter((frame) => frame.type === 'rewind')).toEqual([asked]);
+  act(() => { back.host({ type: 'rewind_result', opId: asked.opId, ok: true, restored: { text: 'hi', files: [], images: 0 } }); });
+  await expect(rewound).resolves.toEqual({ ok: true, restored: { text: 'hi', files: [], images: 0 } });
+});
+
+it('says nothing was sent when the socket is not there, and that the answer was lost when the view leaves the session', async () => {
+  const hook = renderHook(({ sessionId }) => useChatSocket('p', 'proj', sessionId), { initialProps: { sessionId: 's-lost-a' } });
+  await settle();
+  await expect(hook.result.current.rewind('u1', { conversation: true, code: false })).resolves.toEqual(NOT_SENT);
+  act(() => { Socket.all[0].onopen?.(); Socket.all[0].host({ type: 'joined' }); });
+  const rewound = hook.result.current.rewind('u1', { conversation: true, code: false });
+  act(() => { Socket.all[0].onclose?.({ reason: '' }); });
+  hook.rerender({ sessionId: 's-lost-b' });
+  await expect(rewound).resolves.toEqual(CONNECTION_LOST);
+  expect(CONNECTION_LOST.message).not.toMatch(/nothing/i);
 });
