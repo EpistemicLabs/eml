@@ -238,20 +238,19 @@ describe('the list column', () => {
     expect(within(list).getByRole('complementary', { name: 'Running' })).toBeTruthy();
   });
 
-  it('pins Next runs under Running: the three soonest as one-line rows, no count, and All schedules when the page gives it', () => {
+  it('pins Next runs under Running: the three soonest as one-line rows, all counted, and All schedules when the page gives it', () => {
     const runs = ['a', 'b', 'c', 'd'].map((id, i) => task({ id, title: `run-${id}`, nextRunAt: at(21 + i, 8), hasSchedule: true, schedule: { crons: ['0 8 * * *'] } }));
     const onOpenTask = vi.fn(), onAllSchedules = vi.fn();
     show(board([item()]), { next: { ...noNext, tasks: runs, current: 'b', onOpen: onOpenTask }, onAllSchedules });
     const fold = screen.getByRole('complementary', { name: 'Next runs' });
     expect(screen.getByRole('complementary', { name: 'Running' }).compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(fold).getByRole('heading', { name: 'Next runs' }).nextElementSibling?.textContent).toBe('');
+    expect(within(fold).getByRole('heading', { name: 'Next runs' }).nextElementSibling?.textContent).toBe('4');
     expect(within(fold).getAllByRole('button').filter((b) => b.textContent?.includes('Run ')).length).toBe(3);
     expect(within(fold).queryByText('Run d')).toBeNull();
     expect(within(fold).getByText('21 Nov 08:00 · Nova')).toBeTruthy();
     expect(within(fold).getByText('Run b').closest('button')!.getAttribute('aria-current')).toBe('true');
     fireEvent.click(within(fold).getByText('Run a'));
     expect(onOpenTask).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }));
-    expect(within(fold).queryByRole('button', { name: /Hide|Show/ })).toBeNull();
     fireEvent.click(within(fold).getByRole('button', { name: 'All schedules' }));
     expect(onAllSchedules).toHaveBeenCalled();
   });

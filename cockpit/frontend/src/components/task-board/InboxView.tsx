@@ -153,8 +153,8 @@ export function InboxView({ board, rows, spaceId, onSpace, now, compact, openTas
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">{items}</div>
       <UnreadFold {...unread} now={now} openSessionId={openSessionId} />
-      <Running {...running} />
-      <NextRuns {...next} now={now} onAllSchedules={onAllSchedules} />
+      <Running {...running} foldable />
+      <NextRuns {...next} now={now} onAllSchedules={onAllSchedules} foldable />
     </nav>
   );
 }
