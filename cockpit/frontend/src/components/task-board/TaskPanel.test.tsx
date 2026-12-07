@@ -359,11 +359,11 @@ describe('the task panel on the task state model (v0.23)', () => {
 
   it('keeps its real state and adds one line while a command of its session still runs', () => {
     const since = new Date(NOW - 12 * 60_000).toISOString();
-    show(task({ turn: 'agent_scheduled', group: 'mission', delegate: 'atlas', nextRunAt: new Date(NOW + DAY_MS).toISOString(), commands: [{ description: 'Run the tests', since }] }));
-    expect(screen.getByText(/^Until the goal is reached\. Atlas checks again/)).toBeTruthy();
+    show(task({ turn: 'waiting_on_others', group: 'mission', delegate: 'atlas', nextRunAt: new Date(NOW + DAY_MS).toISOString(), commands: [{ description: 'Run the tests', since }] }));
+    expect(screen.getByText(/^Atlas checks back/)).toBeTruthy();
     expect(screen.getByText('A command is still running (Run the tests, 12 min); the session continues when it finishes.')).toBeTruthy();
     cleanup();
-    show(task({ turn: 'agent_scheduled', group: 'mission', delegate: 'atlas', nextRunAt: new Date(NOW + DAY_MS).toISOString() }));
+    show(task({ turn: 'waiting_on_others', group: 'mission', delegate: 'atlas', nextRunAt: new Date(NOW + DAY_MS).toISOString() }));
     expect(screen.queryByText(/still running/)).toBeNull();
   });
 
@@ -380,15 +380,15 @@ describe('the task panel on the task state model (v0.23)', () => {
     expect(screen.queryByText(/still running/)).toBeNull();
   });
 
-  it('says a mission works until its goal, shows its wake-up, offers Add a time', () => {
+  it('says what a check-back a session set waits for, shows its wake-up, offers Add a time', () => {
     const onHandOver = vi.fn();
     const at = new Date(NOW + DAY_MS).toISOString();
-    show(task({ turn: 'agent_scheduled', group: 'mission', delegate: 'atlas', goal: 'Orders sync both ways', nextRunAt: at, hasSchedule: true, schedule: { at, why: 'Check whether the supplier answered.', by_session: 's1' },
-      waitingOn: { who: 'lara', kind: 'question', why: 'Which warehouse?', since: new Date(NOW - 60_000).toISOString() } }), { onHandOver });
-    expect(screen.getByText(/^Until the goal is reached\. Atlas checks again/)).toBeTruthy();
+    show(task({ turn: 'waiting_on_others', group: 'mission', delegate: 'atlas', goal: 'Orders sync both ways', nextRunAt: at, hasSchedule: true, schedule: { at, why: 'Check whether the supplier answered.', by_session: 's1' } }), { onHandOver });
+    // Waiting (decision task-waiting-column-means-waiting): who checks back, and what it checks.
+    expect(screen.getByText(/^Atlas checks back/)).toBeTruthy();
     const section = within(screen.getByRole('region', { name: 'Schedule' }));
     expect(screen.getByText(/^Wake-up \d{1,2} \w{3}( \d{4})? \d\d:\d\d$/)).toBeTruthy();
-    expect(screen.getByText('Check whether the supplier answered.')).toBeTruthy();
+    expect(screen.getAllByText('Check whether the supplier answered.').length).toBeGreaterThan(0);
     expect(section.getByText(/^Next run \d{1,2} \w{3} /)).toBeTruthy();
     expect(section.queryByRole('list', { name: 'Repeating times' })).toBeNull();
     // the goal is in its fold

@@ -17,8 +17,12 @@ export type Turn = 'needs_you' | 'review' | 'agent_working' | 'agent_scheduled' 
 export type WaitKind = 'question' | 'go' | 'review' | 'stopped' | 'do' | 'outside'
 export const WAIT_KINDS: readonly WaitKind[] = ['question', 'go', 'review', 'stopped', 'do', 'outside']
 
-/** Groups inside Needs you and Agent scheduled, in the order the board shows them. */
-export type TurnGroup = 'asked' | 'failed' | 'own' | 'parent' | 'nobody' | 'steps' | 'mission' | 'routine' | 'at_time' | 'runner' | 'blocked' | 'stale'
+/**
+ * Groups inside a turn, in the order the board shows them. Needs you: asked, failed, own, parent, nobody. Waiting on
+ * others, for what it waits on when no person is named: steps (its own open steps), depends (a step it depends on),
+ * mission (a check-back a session set). Agent scheduled: routine, at_time, runner, blocked. Agent working: stale.
+ */
+export type TurnGroup = 'asked' | 'failed' | 'own' | 'parent' | 'nobody' | 'steps' | 'depends' | 'mission' | 'routine' | 'at_time' | 'runner' | 'blocked' | 'stale'
 
 export type NobodyReason = 'stopped' | 'idle' | 'no_checkpoint' | 'not_handed_over' | 'no_owner' | 'no_project' | 'step_dropped'
 
@@ -76,12 +80,11 @@ export interface LiveFacts {
   schedule?: { at?: string; crons?: string[]; by_session?: string } | null
 }
 
-/** Agent scheduled, by what its schedule is: a routine repeats, a mission checks back until its goal, anything else starts later. */
-function scheduledGroup(live: LiveFacts): TurnGroup {
-  if (live.schedule?.crons?.length) return 'routine'
-  if (live.schedule?.at && live.schedule.by_session) return 'mission'
-  return 'at_time'
-}
+/** A routine: its schedule has repeating times. It is Agent scheduled whatever it waits on. */
+const isRoutine = (live: LiveFacts): boolean => Boolean(live.schedule?.crons?.length)
+
+/** A session set a wake-up to check back on it (a check), as against a start time someone set for it. */
+const checksBack = (live: LiveFacts): boolean => Boolean(live.nextRunAt && live.schedule?.at && live.schedule.by_session)
 
 export interface TurnResult {
   turn: Turn
@@ -140,18 +143,26 @@ export function turnOf(task: TaskFacts, live: LiveFacts, viewer: string, now: nu
   if (live.stale && !mine) return { turn: 'agent_working', group: 'stale' }
   // A failed run is its own group in Needs you: the agent stopped and someone has to run it again or change the plan.
   if (mine) return kind === 'stopped' ? { turn: 'needs_you', group: 'failed', reason: 'stopped' } : { turn: 'needs_you', group: 'asked' }
+  // Decision task-waiting-column-means-waiting: a task that waits is Waiting on others and says on what, also when a
+  // check-back is set (its card adds when). Agent scheduled keeps routines, start times someone set, and the runner.
   // Nothing on it waits on the viewer, and every open step is covered: it waits on its steps.
-  if (openSteps && task.steps!.covered) return { turn: 'agent_scheduled', group: 'steps' }
-  // Someone outside has the next move: a job of its delegate checks back on it, or it waits.
+  if (openSteps && task.steps!.covered) return { turn: 'waiting_on_others', group: 'steps' }
+  const routine = Boolean(task.delegate && live.nextRunAt && isRoutine(live))
+  // Someone outside has the next move, whether or not someone checks back on it.
   if (kind === 'outside') {
-    if (task.delegate && live.nextRunAt) return { turn: 'agent_scheduled', group: scheduledGroup(live) }
-    // Handed over to start (an open request): an outside wait does not hold the runner back (domain/runner-gate.ts).
-    if (task.delegate && task.checkpoint && task.requested && task.parentActive !== false) return runnerTurn(task.runner ?? null)
+    if (routine) return { turn: 'agent_scheduled', group: 'routine' }
+    // Handed over to start (an open request, no check-back): an outside wait does not hold the runner back
+    // (domain/runner-gate.ts), so the runner starts the agent to work on it.
+    if (task.delegate && !live.nextRunAt && task.checkpoint && task.requested && task.parentActive !== false) return runnerTurn(task.runner ?? null)
     return { turn: 'waiting_on_others' }
   }
   if (wait && wait.who) return { turn: 'waiting_on_others' }
+  if (routine) return { turn: 'agent_scheduled', group: 'routine' }
+  // A session set a check-back on it and nothing else waits: it waits for what that session checks then. A task of the
+  // viewer's own that nobody is on is theirs to move otherwise; a parent not in progress or no owner come first.
+  if (checksBack(live) && (task.delegate || (task.owner === viewer && task.parentActive !== false))) return { turn: 'waiting_on_others', group: 'mission' }
   if (task.delegate) {
-    if (live.nextRunAt) return { turn: 'agent_scheduled', group: scheduledGroup(live) }
+    if (live.nextRunAt) return { turn: 'agent_scheduled', group: 'at_time' }
     if (!task.checkpoint) return { turn: 'needs_you', group: 'nobody', reason: 'no_checkpoint' }
     // The runner starts planned tasks only. One in progress that no session works on is the owner's to move on:
     // its session is open but idle (between its turns, nothing asked, nothing scheduled), or it is gone. Only a
@@ -197,7 +208,9 @@ function runnerTurn(block: RunnerBlock | null): TurnResult {
   if (block.kind === 'depends' && (block.status === null || block.status === 'invalidated' || block.status === 'superseded')) {
     return { turn: 'needs_you', group: 'nobody', reason: 'step_dropped' }
   }
-  if (block.kind === 'depends' || block.kind === 'cap' || block.kind === 'held' || block.kind === 'busy') return { turn: 'agent_scheduled', group: 'blocked' }
+  // A step it depends on is still open: it waits on that step.
+  if (block.kind === 'depends') return { turn: 'waiting_on_others', group: 'depends' }
+  if (block.kind === 'cap' || block.kind === 'held' || block.kind === 'busy') return { turn: 'agent_scheduled', group: 'blocked' }
   // waiting, scheduled and not_runner_work are read before the runner is asked; should one come through, it is next in line.
   return { turn: 'agent_scheduled', group: 'runner' }
 }
@@ -232,7 +245,8 @@ export function coverageOf(task: TaskFacts, live: LiveFacts, viewer: string, now
   const othersMove = Boolean(task.waitingOn?.who) && !isViewersMove(task.waitingOn, viewer)
   // Waits on someone outside but its delegate is next in line to start: the runner moves it.
   if (!live.nextRunAt && othersMove && task.delegate && task.requested && t?.turn === 'agent_scheduled') return { ok: true, how: 'runner' }
-  if (live.nextRunAt) return othersMove ? { ok: true, how: 'checks_back', at: live.nextRunAt } : { ok: true, how: 'at_time', at: live.nextRunAt }
+  // A wait with a check-back checks back; a time without a wait starts it, unless a session set it to check back.
+  if (live.nextRunAt) return othersMove || t?.group === 'mission' ? { ok: true, how: 'checks_back', at: live.nextRunAt } : { ok: true, how: 'at_time', at: live.nextRunAt }
   if (othersMove) return { ok: false, group: 'nofollow' }
   if (task.delegate) {
     if (t?.group === 'nobody') return { ok: false, group: 'idle', reason: t.reason }

@@ -9,7 +9,7 @@ import type { TurnResult } from './task-turn.js'
  * A step is covered when something moves it or someone has it in view:
  *   - an agent works on it (working);
  *   - its schedule brings it back, whoever works on it, or the runner starts it later, or it waits for a sibling it
- *     depends on (checks_back, runner). Without an agent on it, a time overdue for longer than a schedule fires late
+ *     depends on (checks_back, runner): a step whose turn is Waiting on a step it depends on is the runner's too. Without an agent on it, a time overdue for longer than a schedule fires late
  *     brings nothing back;
  *   - it waits on someone (waits), or its own wait is parked (parked);
  *   - the owner has a row on the step itself: a question, a review, a step of theirs, a failed run (asked);
@@ -67,11 +67,11 @@ export function coverOf(step: Pick<StepFacts, 'turn' | 'nextRunAt'>, now: number
   const { turn, group } = step.turn
   const coming = step.nextRunAt !== null && Date.parse(step.nextRunAt) >= now - JOB_LIMITS.lateLimitMs
   if (turn === 'agent_working' && group !== 'stale') return 'working'
-  if (turn === 'agent_scheduled') {
-    if (group === 'steps') return 'steps'
-    if (group === 'runner' || group === 'blocked') return 'runner'
-    return 'checks_back'
-  }
+  if (turn === 'agent_scheduled') return group === 'runner' || group === 'blocked' ? 'runner' : 'checks_back'
+  // Waiting on its own steps, on a step it depends on (the runner starts it after), or on what a session checks back on.
+  if (turn === 'waiting_on_others' && group === 'steps') return 'steps'
+  if (turn === 'waiting_on_others' && group === 'depends') return 'runner'
+  if (turn === 'waiting_on_others' && group === 'mission') return 'checks_back'
   if (turn === 'parked') return 'parked'
   if (turn === 'review') return 'asked'
   if (turn === 'needs_you' && (group === 'asked' || group === 'failed')) return 'asked'

@@ -11,7 +11,8 @@ import type { Hue } from '@/shared/view/ui/hue';
 import type { RunningCommand } from '@/stores/useTurnStateStore';
 
 export type Turn = 'needs_you' | 'review' | 'agent_working' | 'agent_scheduled' | 'waiting_on_others' | 'parked' | 'done';
-export type TurnGroup = 'asked' | 'failed' | 'own' | 'parent' | 'nobody' | 'steps' | 'mission' | 'routine' | 'at_time' | 'runner' | 'blocked' | 'stale';
+/** Host domain/task-turn.ts TurnGroup. Under Waiting on others: steps, depends, mission; under Agent scheduled: routine, at_time, runner, blocked. */
+export type TurnGroup = 'asked' | 'failed' | 'own' | 'parent' | 'nobody' | 'steps' | 'depends' | 'mission' | 'routine' | 'at_time' | 'runner' | 'blocked' | 'stale';
 /** A task in Needs you that asks nothing: nobody started it, or nobody is on it any more. */
 export type Place = 'not_started' | 'nobody';
 export type NobodyReason = 'stopped' | 'idle' | 'no_checkpoint' | 'not_handed_over' | 'no_owner' | 'no_project' | 'step_dropped';
@@ -806,8 +807,8 @@ export const TURN_META: Record<Turn, { name: string; rule: string; hue: Hue }> =
   needs_you: { name: 'Needs you', rule: 'You have the next move: answer an agent, do your own task, or decide what happens.', hue: 'you' },
   review: { name: 'Review', rule: 'An agent finished. Stays until you looked at it.', hue: 'review' },
   agent_working: { name: 'Agent working', rule: 'An agent session works on it right now.', hue: 'agent' },
-  agent_scheduled: { name: 'Agent scheduled', rule: 'Delegated. An agent picks it up at a set time, when the runner has a free slot, or after the step it waits for.', hue: 'scheduled' },
-  waiting_on_others: { name: 'Waiting on others', rule: 'Someone outside has the next move. An agent checks back when the task\'s schedule says so.', hue: 'waiting' },
+  agent_scheduled: { name: 'Agent scheduled', rule: 'Delegated and waiting on nothing: an agent picks it up at a set time or when the runner has a free slot.', hue: 'scheduled' },
+  waiting_on_others: { name: 'Waiting', rule: 'Someone or something else has the next move: a person, its own steps, a step it depends on, or what an agent checks back on. It says on what, and when an agent checks back.', hue: 'waiting' },
   parked: { name: 'Parked', rule: 'Its wait is snoozed: it comes back by itself at the date, on every device. Nothing runs meanwhile.', hue: 'waiting' },
   done: { name: 'Done · 24 h', rule: 'Reviewed by you, or closed in the last 24 hours.', hue: 'done' },
 };
@@ -992,6 +993,9 @@ function stepLine(block: Extract<RunnerBlock, { kind: 'depends' }>): string {
   if (step.group === 'at_time') return `${name}, which starts at a set time`;
   if (step.group === 'runner') return `${name}, next in line for the runner`;
   if (step.group === 'blocked') return `${name}, which waits itself`;
+  if (step.group === 'depends') return `${name}, which waits for another step`;
+  if (step.group === 'steps') return `${name}, which waits on its own steps`;
+  if (step.group === 'mission') return `${name}, which ${agentName(step.delegate)} checks back on`;
   if (step.turn === 'waiting_on_others') return keptOutside(step.waitingOn, [step.owner]) && step.waitingOn?.why
     ? `${name}, which waits: ${step.waitingOn.why.replace(/\.$/, '')}`
     : `${name}, which waits on ${keptOutside(step.waitingOn, [step.owner]) ? 'someone outside' : step.waitingOn?.who ?? step.owner ?? 'someone'}`;
@@ -1064,6 +1068,21 @@ export function cardLine(task: BoardTask, now: number): string {
   return waits === 'also' ? `${text.replace(/\.$/, '')}; ${placeShort(task.line!)}.` : text;
 }
 
+const CHECK_WHY_MAX = 160;
+
+/**
+ * What a session's check-back is to look at: its wake-up's why as the agent wrote it (end_turn check.why, or the
+ * schedule tool's prompt). Null when it has none, or only the sentence the cockpit writes for a check without a why
+ * (host domain/turn-end.ts checkPrompt), which says nothing about the task.
+ */
+export function checkWhy(schedule: Pick<TaskSchedule, 'at' | 'why'> | undefined): string | null {
+  const why = schedule?.at ? schedule.why?.trim() : '';
+  if (!why || /^The check you set with \w+ is due\./.test(why)) return null;
+  // A schedule tool prompt can run long: its first line, cut at a word.
+  const line = why.split('\n')[0].trim();
+  return line.length <= CHECK_WHY_MAX ? line : `${line.slice(0, CHECK_WHY_MAX).replace(/\s+\S*$/, '')}…`;
+}
+
 function cardText(task: BoardTask, now: number): string {
   const agent = agentName(task.delegate);
   // A run whose time has come is due, not a time in the past the agent "starts" at.
@@ -1080,13 +1099,21 @@ function cardText(task: BoardTask, now: number): string {
   if (task.group === 'asked') return task.waitingOn?.why || `${agent} asked you something.`;
   if (task.group === 'parent') return runnerLine(task) ?? 'Starts when its parent task is active.';
   if (task.group === 'blocked') return runnerLine(task) ?? `${agent} waits before it starts.`;
-  if (task.group === 'steps') return `${stepsLine(task, now)}.`;
+  // Waiting (decision task-waiting-column-means-waiting): on what, and when someone checks back.
+  const checks = task.nextRunAt ? `; ${runs('checks back')}.` : '.';
+  if (task.group === 'depends') return `${(runnerLine(task) ?? 'Waits for a step it depends on.').replace(/\.$/, '')}${checks}`;
+  if (task.group === 'steps') return `${stepsLine(task, now)}${checks}`;
+  if (task.group === 'mission') {
+    const why = checkWhy(task.schedule);
+    const by = agentName(task.schedule?.by ?? task.delegate);
+    const at = isDue(task.nextRunAt, now) ? `${by}'s check is due since ${when(task.nextRunAt, now)}` : `${by} checks back ${when(task.nextRunAt, now)}`;
+    return why ? `${at}: ${why.replace(/\.$/, '')}.` : `${at}.`;
+  }
   if (task.turn === 'waiting_on_others') {
     const waits = sentence(waitText(task, task.owner));
     return task.nextRunAt ? `${waits}; ${runs('checks back')}.` : `${waits}.`;
   }
   if (task.turn === 'agent_scheduled' && task.waitingOn?.kind === 'outside') return `${sentence(waitText(task))}; ${runs('checks again')}.`;
-  if (task.group === 'mission') return `Until the goal is reached. ${sentence(runs('checks again'))}.`;
   // Past its end (ends_at) the repeating times repeat no more; what is next then is its wake-up.
   if (task.group === 'routine') return `${isDue(task.schedule?.ends_at, now) ? 'Its repeating times have ended' : repeatsText(task.schedule)}. ${sentence(nextRunText(task.nextRunAt, now))}.`;
   if (task.group === 'at_time') return `${sentence(runs('starts'))}.`;
@@ -1156,6 +1183,15 @@ export function nowLine(task: BoardTask, viewer: string, now: number, parkedAt: 
       time: w.since ? `since ${when(w.since, now)}` : null,
       ...(note ? { note: `${note}.` } : {}),
       ...(checks ?? wake ? { look: checks ?? wake } : {}),
+    };
+  }
+  if (task.group === 'mission' && task.nextRunAt) {
+    const why = checkWhy(task.schedule);
+    const by = agentName(task.schedule?.by ?? task.delegate);
+    return {
+      text: isDue(task.nextRunAt, now) ? `${by}'s check is due` : `${by} checks back`,
+      time: isDue(task.nextRunAt, now) ? `since ${when(task.nextRunAt, now)}` : when(task.nextRunAt, now),
+      ...(why ? { note: `${sentence(why)}.` } : {}),
     };
   }
   const saysNextRun = waits || task.group === 'mission' || task.group === 'routine' || task.group === 'at_time';
@@ -1333,9 +1369,9 @@ export function peopleOf(board: Pick<Board, 'tasks' | 'spaces' | 'viewer'>): Arr
 /** The board's columns (decision 6430c890). */
 export type BoardColumn = 'waiting' | 'running' | 'scheduled' | 'open' | 'parked' | 'done';
 export const BOARD_COLUMNS: ReadonlyArray<{ key: BoardColumn; name: string; tip: string }> = [
-  { key: 'waiting', name: 'Waiting', tip: 'Someone has the next move: you (an answer, a review, your OK, your own step) or someone else. The card says who.' },
+  { key: 'waiting', name: 'Waiting', tip: 'Someone or something has the next move: you (an answer, a review, your OK, your own step), someone else, its own steps, a step it depends on, or what an agent checks back on. The card says on what, and when an agent checks back.' },
   { key: 'running', name: 'Running', tip: 'An agent session works on it right now, or a command it started still runs.' },
-  { key: 'scheduled', name: 'Scheduled', tip: 'Delegated. An agent picks it up at a set time, when the runner has a free slot, or after the step it waits for.' },
+  { key: 'scheduled', name: 'Scheduled', tip: 'Waits on nothing: it starts at a time someone set, or an agent picks it up when the runner has a free slot.' },
   { key: 'open', name: 'Open', tip: 'Not started yet, or nobody is on it. A red ! says what is missing.' },
   { key: 'parked', name: 'Parked', tip: 'Its wait is snoozed: it comes back by itself at the date, on every device. Nothing runs meanwhile.' },
   { key: 'done', name: 'Done', tip: 'Closed as done in the last 7 days.' },
@@ -1371,8 +1407,8 @@ function startsLater(task: BoardTask, now: number): boolean {
 
 /**
  * The column a task sits in, checked in this order: Done; a routine is on no board (only in Routines); Waiting
- * (a question, a review, your OK, a stop, someone else's move: before a command that still runs); Running; Scheduled
- * (the runner's, or a start time still to come); Parked; Open. Null: on no board.
+ * (a question, a review, your OK, a stop, someone else's move, its steps, a check-back: before a command that still
+ * runs); Running; Scheduled (the runner's, or a start time still to come); Parked; Open. Null: on no board.
  */
 export function boardColumnOf(task: BoardTask, now: number): BoardColumn | null {
   if (task.status === 'invalidated' || task.status === 'superseded') return null;
@@ -1381,7 +1417,9 @@ export function boardColumnOf(task: BoardTask, now: number): BoardColumn | null 
   const turn = task.turn;
   // Needs you that asks nothing (the viewer's own, nobody on it) is Open; an older host leaves out its place.
   const asks = turn === 'needs_you' && !task.place && task.group !== 'own' && task.group !== 'nobody';
-  if (turn === 'review' || asks || (turn === 'waiting_on_others' && task.waitingOn)) return 'waiting';
+  // Waiting means waiting: on a person, its own steps, a step it depends on, or a check-back (decision
+  // task-waiting-column-means-waiting), also another member's task with no wait of its own.
+  if (turn === 'review' || asks || turn === 'waiting_on_others') return 'waiting';
   if (turn === 'agent_working' || (task.commands?.length ?? 0) > 0) return 'running';
   if (turn === 'agent_scheduled') return 'scheduled';
   if (turn === 'parked') return 'parked';
@@ -1470,13 +1508,19 @@ const WAIT_KIND: Record<string, string> = { question: 'Question', review: 'Revie
  * The card's wait line in the Waiting column (decision a3aeda5f, note 961bcf1c): only what is to do, since the column
  * already says Waiting (Dominik 2026-12-04): "Your OK", "Question", "Review", "Your move" when it is the viewer's move,
  * "<Name>'s move" (" · review") when it is someone else's, an outside wait's why. `you`: green, it waits on the
- * viewer (or a review of the viewer's own task). Null outside Waiting.
+ * viewer (or a review of the viewer's own task). Without a wait of a person (decision task-waiting-column-means-waiting):
+ * its steps and what covers the first, the step it depends on, what a session checks back on, another member's move.
+ * Null outside Waiting.
  */
-export function cardWaiting(task: BoardTask, viewer: string): { text: string; you: boolean } | null {
+export function cardWaiting(task: BoardTask, viewer: string, now: number = Date.now()): { text: string; you: boolean } | null {
   const w = task.waitingOn;
+  if (task.group === 'steps' && (!w || task.heldReview)) return { text: sentence(stepsLine(task, now).replace(/^Waiting on /, '')), you: false };
   if (!w) {
     if (task.group === 'parent') return { text: 'Its parent', you: false };
     if (task.turn === 'review') return { text: 'Review', you: isMine(task, viewer) };
+    if (task.group === 'depends') return { text: task.runner?.kind === 'depends' ? `Step ${quoted(task.runner.title)}` : 'A step it depends on', you: false };
+    if (task.group === 'mission') return { text: checkWhy(task.schedule) ?? `${agentName(task.schedule?.by ?? task.delegate)}'s check`, you: false };
+    if (task.turn === 'waiting_on_others' && task.owner && task.owner !== viewer) return { text: `${agentName(task.owner)}'s move`, you: false };
     return null;
   }
   if (keptOutside(w, [viewer, task.owner])) return { text: w.why ? sentence(w.why) : 'Someone outside', you: false };
@@ -1549,6 +1593,10 @@ export function boardTime(task: BoardTask, column: BoardColumn | null, now: numb
     // steps start it.
     const at = task.nextRunAt ?? task.schedule?.at ?? (task.coverage.ok ? task.coverage.at : undefined);
     return at ? { label: when(at, now), future: true, title: 'When the agent starts' } : null;
+  }
+  // In Waiting with a check-back: when someone looks again (decision task-waiting-column-means-waiting).
+  if (column === 'waiting' && task.nextRunAt && !repeats(task)) {
+    return { label: isDue(task.nextRunAt, now) ? `due ${when(task.nextRunAt, now)}` : when(task.nextRunAt, now), future: !isDue(task.nextRunAt, now), title: 'When it checks back' };
   }
   const at = column === 'done' && task.closedAt ? Date.parse(task.closedAt) : lastActive(task);
   const label = agoShort(at, now);

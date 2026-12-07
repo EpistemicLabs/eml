@@ -29,7 +29,7 @@ interface Shared { board: Board; now: number; tab: Exclude<TasksTab, 'routines'>
 /** What one card or row shows, worked out once. */
 function cardFacts(task: BoardTask, column: BoardColumn, { board, now, agents }: Shared) {
   return {
-    wait: (() => { const w = column === 'waiting' ? cardWaiting(task, board.viewer) : null; return w && { ...w, text: readableTimes(w.text, now) }; })(),
+    wait: (() => { const w = column === 'waiting' ? cardWaiting(task, board.viewer, now) : null; return w && { ...w, text: readableTimes(w.text, now) }; })(),
     status: cardStatus(task, column, now),
     note: stuckNote(task),
     noteHelp: stuckHelp(task),
@@ -167,7 +167,7 @@ export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { b
     </button>
   );
   const listRow = (t: BoardTask, column: BoardColumn) => {
-    const wait = column === 'waiting' ? cardWaiting(t, board.viewer) : null;
+    const wait = column === 'waiting' ? cardWaiting(t, board.viewer, now) : null;
     const note = stuckNote(t);
     const noteHelp = stuckHelp(t);
     // The section already says Waiting: the row names what is to do (Dominik 2026-12-04).

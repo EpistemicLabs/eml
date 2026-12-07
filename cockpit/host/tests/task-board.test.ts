@@ -481,7 +481,7 @@ describe('the task board', () => {
     const model = await board.refresh()
     const of = (id: string) => model.tasks.find((t) => t.id === id)!
     expect(of('after-review')).toMatchObject({
-      turn: 'agent_scheduled', group: 'blocked',
+      turn: 'waiting_on_others', group: 'depends',
       runner: { kind: 'depends', stepId: 'pr', title: 'Open PR #252', status: 'active', step: { turn: 'review', waitingOn: { who: 'lara', kind: 'review' } } },
     })
     expect(of('after-dropped')).toMatchObject({ turn: 'needs_you', group: 'nobody', reason: 'step_dropped', runner: { kind: 'depends', status: 'invalidated' } })
@@ -590,7 +590,7 @@ describe('the task board', () => {
     })
     const model = await board.refresh()
     const parent = model.tasks.find((t) => t.id === 'parent')!
-    expect(parent).toMatchObject({ turn: 'agent_scheduled', group: 'steps', coverage: { ok: true, how: 'steps' } })
+    expect(parent).toMatchObject({ turn: 'waiting_on_others', group: 'steps', coverage: { ok: true, how: 'steps' } })
     expect(parent.heldReview).toBe(true)
     expect(model.tasks.filter((t) => t.heldReview).map((t) => t.id)).toEqual(['parent'])
     expect(parent.steps).toEqual({ covered: true, open: [
@@ -1394,6 +1394,7 @@ describe('what holds a requested start back (startHoldOf)', () => {
     const { startHoldOf } = await import('../src/application/task-board.js')
     expect(startHoldOf({ requested: true, turn: 'agent_scheduled', group: 'runner' })).toBeNull()
     expect(startHoldOf({ requested: true, turn: 'agent_scheduled', group: 'blocked' })).toBeNull()
+    expect(startHoldOf({ requested: true, turn: 'waiting_on_others', group: 'depends' })).toBeNull()
     expect(startHoldOf({ turn: 'needs_you', group: 'parent' })).toBeNull()
     expect(startHoldOf({ requested: true, turn: 'needs_you', group: 'parent' })).toBe('its parent task is not in progress')
     expect(startHoldOf({ requested: true, turn: 'needs_you', group: 'nobody', reason: 'no_project' })).toBe('it is in no project')

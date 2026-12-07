@@ -1220,7 +1220,8 @@ export function startHoldOf(task: Pick<BoardTask, 'requested' | 'turn' | 'group'
   if (block?.kind === 'parent' || task.group === 'parent') return 'its parent task is not in progress'
   if (block?.kind === 'no_project' || task.reason === 'no_project') return 'it is in no project'
   if (task.reason === 'step_dropped') return 'a step it depends on was dropped'
-  if (task.turn === 'agent_scheduled' || task.turn === 'agent_working') return null
+  // Next in line, or waiting on a step it depends on: the runner starts it after that step, with the words.
+  if (task.turn === 'agent_scheduled' || task.turn === 'agent_working' || task.group === 'depends') return null
   if (task.waitingOn?.who) return `it waits on ${task.waitingOn.who} first`
   return 'nothing starts it now'
 }

@@ -12,7 +12,9 @@ describe('whose turn a task is', () => {
     ['a step waits for the owner\'s go', { delegate: 'atlas', checkpoint: 'before', waitingOn: { who: 'lara', kind: 'go' } }, {}, { turn: 'needs_you', group: 'asked' }],
     ['a run failed', { delegate: 'atlas', waitingOn: { who: 'lara', kind: 'stopped' } }, {}, { turn: 'needs_you', group: 'failed', reason: 'stopped' }],
     ['a routine repeats', { delegate: 'atlas', checkpoint: 'after' }, { nextRunAt: '2026-11-20T09:00:00Z', schedule: { crons: ['0 9 * * 1'] } }, { turn: 'agent_scheduled', group: 'routine' }],
-    ['a mission checks back until its goal', { delegate: 'atlas', checkpoint: 'after' }, { nextRunAt: '2026-11-20T09:00:00Z', schedule: { at: '2026-11-20T09:00:00Z', by_session: 's1' } }, { turn: 'agent_scheduled', group: 'mission' }],
+    ['a mission checks back until its goal', { delegate: 'atlas', checkpoint: 'after' }, { nextRunAt: '2026-11-20T09:00:00Z', schedule: { at: '2026-11-20T09:00:00Z', by_session: 's1' } }, { turn: 'waiting_on_others', group: 'mission' }],
+    ['a check-back a session set on the viewer\'s own task waits for it', {}, { nextRunAt: '2026-11-20T09:00:00Z', schedule: { at: '2026-11-20T09:00:00Z', by_session: 's1' } }, { turn: 'waiting_on_others', group: 'mission' }],
+    ['a start time the user set on their own task is no wait', {}, { nextRunAt: '2026-11-20T09:00:00Z', schedule: { at: '2026-11-20T09:00:00Z' } }, { turn: 'needs_you', group: 'own' }],
     ['it starts later', { delegate: 'atlas', checkpoint: 'after' }, { nextRunAt: '2026-11-20T09:00:00Z', schedule: { at: '2026-11-20T09:00:00Z' } }, { turn: 'agent_scheduled', group: 'at_time' }],
     ['an agent finished with checkpoint after', { delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'lara', kind: 'review' } }, {}, { turn: 'review' }],
     ['a session works on it', { delegate: 'atlas', checkpoint: 'after' }, { working: true, sessions: 1 }, { turn: 'agent_working' }],
@@ -25,14 +27,15 @@ describe('whose turn a task is', () => {
     ['a customer has to answer', { delegate: 'atlas', waitingOn: { who: 'kim@acme', kind: 'outside' } }, {}, { turn: 'waiting_on_others' }],
     ['someone outside has to answer, the owner keeps an eye on it', { waitingOn: { who: 'lara', kind: 'outside', why: 'Waiting for the supplier' } }, {}, { turn: 'waiting_on_others' }],
     ['someone outside has to answer and a job checks back', { delegate: 'atlas', checkpoint: 'before', waitingOn: { who: 'lara', kind: 'outside', why: 'Waiting for the supplier' } }, { nextRunAt: '2026-11-26T02:00:00Z', schedule: { crons: ['0 2 * * *'] } }, { turn: 'agent_scheduled', group: 'routine' }],
-    ['a customer has to answer and a mission checks back', { delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'kim@acme', kind: 'outside' } }, { nextRunAt: '2026-11-26T02:00:00Z', schedule: { at: '2026-11-26T02:00:00Z', by_session: 's1' } }, { turn: 'agent_scheduled', group: 'mission' }],
+    ['a customer has to answer and a mission checks back', { delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'kim@acme', kind: 'outside' } }, { nextRunAt: '2026-11-26T02:00:00Z', schedule: { at: '2026-11-26T02:00:00Z', by_session: 's1' } }, { turn: 'waiting_on_others' }],
+    ['someone outside has to answer and a start time is set', { delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'kim@acme', kind: 'outside' } }, { nextRunAt: '2026-11-26T02:00:00Z', schedule: { at: '2026-11-26T02:00:00Z' } }, { turn: 'waiting_on_others' }],
     ['someone outside has to answer, delegated, nothing checks back', { delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'lara', kind: 'outside' } }, {}, { turn: 'waiting_on_others' }],
     ['someone outside has to answer, handed over to start: the runner starts it', { delegate: 'atlas', checkpoint: 'after', requested: true, waitingOn: { who: 'lara', kind: 'outside' } }, {}, { turn: 'agent_scheduled', group: 'runner' }],
     ['someone outside has to answer, handed over, its parent parked', { delegate: 'atlas', checkpoint: 'after', requested: true, parentActive: false, waitingOn: { who: 'lara', kind: 'outside' } }, {}, { turn: 'waiting_on_others' }],
     ['a member has to answer and a job checks back', { delegate: 'atlas', checkpoint: 'after', waitingOn: { who: 'dominik', kind: 'question' } }, { nextRunAt: '2026-11-26T02:00:00Z' }, { turn: 'waiting_on_others' }],
     ['a job starts the delegate at a time', { delegate: 'atlas', checkpoint: 'after' }, { nextRunAt: '2026-11-20T09:00:00Z' }, { turn: 'agent_scheduled', group: 'at_time' }],
     ['the runner will start it', { delegate: 'atlas', checkpoint: 'after', status: 'planned', requested: true }, {}, { turn: 'agent_scheduled', group: 'runner' }],
-    ['it waits for a step it depends on', { delegate: 'atlas', checkpoint: 'after', status: 'planned', requested: true, runner: { kind: 'depends', stepId: 'pr', title: 'Open the PR', status: 'active', more: 0 } }, {}, { turn: 'agent_scheduled', group: 'blocked' }],
+    ['it waits for a step it depends on', { delegate: 'atlas', checkpoint: 'after', status: 'planned', requested: true, runner: { kind: 'depends', stepId: 'pr', title: 'Open the PR', status: 'active', more: 0 } }, {}, { turn: 'waiting_on_others', group: 'depends' }],
     ['the step it depends on was dropped', { delegate: 'atlas', checkpoint: 'after', status: 'planned', requested: true, runner: { kind: 'depends', stepId: 'pr', title: null, status: 'invalidated', more: 0 } }, {}, { turn: 'needs_you', group: 'nobody', reason: 'step_dropped' }],
     ['the runner is at its cap', { delegate: 'atlas', checkpoint: 'after', status: 'planned', requested: true, runner: { kind: 'cap', running: 5, max: 5, standalone: true } }, {}, { turn: 'agent_scheduled', group: 'blocked' }],
     ['its hand-over can still be undone', { delegate: 'atlas', checkpoint: 'after', status: 'planned', requested: true, runner: { kind: 'held' } }, {}, { turn: 'agent_scheduled', group: 'blocked' }],
@@ -56,13 +59,13 @@ describe('whose turn a task is', () => {
   describe('waiting on its steps', () => {
     const covered = { open: 2, covered: true }
     it('waits on its steps when every open step is covered and nothing waits on the owner', () => {
-      expect(turn({ delegate: 'atlas', checkpoint: 'after', steps: covered })).toEqual({ turn: 'agent_scheduled', group: 'steps' })
-      expect(turn({ steps: covered })).toEqual({ turn: 'agent_scheduled', group: 'steps' })
+      expect(turn({ delegate: 'atlas', checkpoint: 'after', steps: covered })).toEqual({ turn: 'waiting_on_others', group: 'steps' })
+      expect(turn({ steps: covered })).toEqual({ turn: 'waiting_on_others', group: 'steps' })
       expect(coverageOf(task({ steps: covered }), live(), 'lara', NOW)).toEqual({ ok: true, how: 'steps' })
     })
     it('holds back a review asked while steps are open, covered or not', () => {
       const review = { who: 'lara', kind: 'review', why: 'Review: done' }
-      expect(turn({ delegate: 'atlas', checkpoint: 'after', waitingOn: review, steps: covered })).toEqual({ turn: 'agent_scheduled', group: 'steps' })
+      expect(turn({ delegate: 'atlas', checkpoint: 'after', waitingOn: review, steps: covered })).toEqual({ turn: 'waiting_on_others', group: 'steps' })
       expect(turn({ delegate: 'atlas', checkpoint: 'after', waitingOn: review, steps: { open: 1, covered: false } })).toEqual({ turn: 'needs_you', group: 'nobody', reason: 'stopped' })
       expect(turn({ waitingOn: review, steps: { open: 0, covered: true } })).toEqual({ turn: 'review' })
     })
@@ -122,6 +125,9 @@ describe('coverage: does anything move an important task without the owner', () 
     expect(cover({ delegate: 'atlas', waitingOn: { who: 'kim', kind: 'outside' } }, { nextRunAt: '2026-11-26T10:00:00Z' }))
       .toEqual({ ok: true, how: 'checks_back', at: '2026-11-26T10:00:00Z' })
     expect(cover({ delegate: 'atlas', checkpoint: 'after', status: 'planned', requested: true })).toEqual({ ok: true, how: 'runner' })
+    // A check-back a session set: it checks back, it does not start at a time.
+    expect(cover({ delegate: 'atlas' }, { nextRunAt: '2026-11-20T09:00:00Z', schedule: { at: '2026-11-20T09:00:00Z', by_session: 's1' } }))
+      .toEqual({ ok: true, how: 'checks_back', at: '2026-11-20T09:00:00Z' })
     expect(cover({ delegate: 'atlas', waitingOn: { who: 'lara', kind: 'outside' } }, { nextRunAt: '2026-11-26T10:00:00Z' }))
       .toEqual({ ok: true, how: 'checks_back', at: '2026-11-26T10:00:00Z' })
   })
