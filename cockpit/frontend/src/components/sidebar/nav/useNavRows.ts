@@ -4,7 +4,7 @@
 // carry none (decision sidebar-one-marker-per-row).
 import { Brain, Flag, Inbox, SquareCheck } from 'lucide-react';
 
-import { reset as resetBrainSurface } from '@/lib/brain-nav';
+import { resetBrainFilter } from '@/stores/useBrainFilterStore';
 import { useTaskBoard } from '@/lib/task-board';
 import { useTaskView } from '@/stores/useTaskViewStore';
 import { setTopView, useTopView } from '@/stores/useTopViewStore';
@@ -40,7 +40,7 @@ export function useNavRows(): NavRow[] {
     {
       key: 'brain', label: 'Brain', icon: Brain, current: topView === 'brain', marker: brainMarker,
       markerLabel: reviews > 0 ? `${reviews} to review` : null,
-      onSelect: () => { if (topView === 'brain') resetBrainSurface('tab'); else setTopView('brain'); },
+      onSelect: () => { if (topView === 'brain') resetBrainFilter(); else setTopView('brain'); },
     },
     {
       key: 'inbox', label: 'Inbox', icon: Inbox, current: topView === 'tasks' && view === 'inbox', marker: inboxMarker,

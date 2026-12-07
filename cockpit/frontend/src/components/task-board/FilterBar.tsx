@@ -12,7 +12,8 @@ export const QUIET = cn('inline-flex h-7 shrink-0 items-center gap-1.5 whitespac
 /** A filter or toggle that differs from its default. */
 export const QUIET_SET = 'bg-muted font-medium text-foreground';
 
-function Popover({ label, icon, text, set, children }: { label: string; icon: ReactNode; text: string; set: boolean; children: (close: () => void) => ReactNode }) {
+/** A quiet filter button with its menu; the Brain page's filters use it too. */
+export function Popover({ label, icon, text, set, children }: { label: string; icon: ReactNode; text: string; set: boolean; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -42,7 +43,7 @@ function Popover({ label, icon, text, set, children }: { label: string; icon: Re
   );
 }
 
-function Item({ role, checked, onSelect, children }: { role: 'menuitemradio' | 'menuitemcheckbox'; checked: boolean; onSelect: () => void; children: ReactNode }) {
+export function Item({ role, checked, onSelect, children }: { role: 'menuitemradio' | 'menuitemcheckbox'; checked: boolean; onSelect: () => void; children: ReactNode }) {
   return (
     <button type="button" role={role} aria-checked={checked} onClick={onSelect} className={cn(ROW, 'text-ui')}>
       <Check aria-hidden className={cn('size-3.5 shrink-0', !checked && 'invisible')} />

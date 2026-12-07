@@ -3,7 +3,7 @@
 import type { CSSProperties, ReactNode } from 'react';
 
 import { cn } from '@/lib/utils';
-import { FOCUS, LABEL, PAGER_BUTTON, TAB, TRACK } from '@/shared/view/ui';
+import { FOCUS, LABEL, TAB, TRACK } from '@/shared/view/ui';
 
 export function BrainCard({ children, className, style }: { children: ReactNode; className?: string; style?: CSSProperties }) {
   return (
@@ -33,34 +33,6 @@ export function SectionHeader({
       </div>
       {right}
     </div>
-  );
-}
-
-/** A card holding a titled, scrolling list of rows. */
-export function ListPanel({
-  title,
-  accent,
-  count,
-  action,
-  className,
-  children,
-}: {
-  title: string;
-  accent?: string;
-  count?: number;
-  action?: ReactNode;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <BrainCard className={cn('flex flex-col p-3', className)}>
-      <SectionHeader
-        title={title}
-        accent={accent}
-        right={action ?? (count !== undefined ? <span className="text-caption tabular-nums text-muted-foreground">{count}</span> : undefined)}
-      />
-      <div className="flex max-h-(--size-brain-list) flex-col gap-1.5 overflow-y-auto pr-1">{children}</div>
-    </BrainCard>
   );
 }
 
@@ -126,33 +98,6 @@ export function ToggleChip({
     >
       {children}
     </button>
-  );
-}
-
-/** ‹ 1/N › pager (status history; the search page will reuse it). */
-export function Pager({
-  index,
-  total,
-  onChange,
-  olderTitle = 'Older',
-  newerTitle = 'Newer',
-}: {
-  index: number;
-  total: number;
-  onChange: (index: number) => void;
-  olderTitle?: string;
-  newerTitle?: string;
-}) {
-  return (
-    <div className="flex items-center gap-1 text-caption text-muted-foreground">
-      <button type="button" className={PAGER_BUTTON} onClick={() => onChange(index + 1)} disabled={index >= total - 1} title={olderTitle}>
-        ‹
-      </button>
-      <span className="tabular-nums">{index + 1}/{total}</span>
-      <button type="button" className={PAGER_BUTTON} onClick={() => onChange(index - 1)} disabled={index <= 0} title={newerTitle}>
-        ›
-      </button>
-    </div>
   );
 }
 

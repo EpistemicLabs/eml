@@ -43,8 +43,10 @@ function writeLastProject(spaceId: string, projectId: string): void {
  * last, the agent and model in the picker (components/agent-picker). Without a prompt it
  * opens a new chat in a pane; with one it runs on the host, in a pane or in the background.
  */
-export function SidebarNewSession({ onError, defaultOpen = false, onClose }: {
+export function SidebarNewSession({ onError, defaultOpen = false, onClose, initialPrompt = '' }: {
   onError: (message: string) => void;
+  /** Text the prompt starts with (the Brain's "Ask an agent to check this" names the entry). */
+  initialPrompt?: string;
   /** Start with the form open (the new interface's New task window holds it). */
   defaultOpen?: boolean;
   /** Called when the form closes: cancelled, Escape, or the session started. */
@@ -69,7 +71,7 @@ export function SidebarNewSession({ onError, defaultOpen = false, onClose }: {
   const [spaceId, setSpaceId] = useState<string | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState('');
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPrompt] = useState(initialPrompt);
   const [starting, setStarting] = useState(false);
   const agents = useAgentChoice();
   const panelRef = useRef<HTMLDivElement>(null);

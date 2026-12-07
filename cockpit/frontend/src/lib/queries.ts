@@ -11,7 +11,6 @@ import type {
   ListResponse,
   ProjectBrainState,
   ProjectsResponse,
-  StatsResponse,
   TaskStage,
   SubjectsResponse,
 } from "./types";
@@ -24,8 +23,6 @@ type QueryClient = ReturnType<typeof useQueryClient>;
 function invalidateReviewSurfaces(qc: QueryClient) {
   for (const key of [
     ["pending-reviews"],
-    ["activity-by-day"],
-    ["stats"],
     ["list"],
     ["project"],
     ["engram"],
@@ -43,13 +40,6 @@ export const keys = {
   list: (filters: unknown) => ["list", filters] as const,
   recall: (query: string) => ["recall", query] as const,
 };
-
-export function useStats() {
-  return useQuery({
-    queryKey: ["stats"] as const,
-    queryFn: () => brainGet<StatsResponse>("/stats"),
-  });
-}
 
 export function useProjects(status?: string, enabled = true) {
   return useQuery({
@@ -143,29 +133,6 @@ export function usePendingReviews() {
     queryFn: async () => {
       const res = await brainGet<ListResponse>("/list", { review_due: "true", order_by: "created_at", limit: 200 });
       return res.engrams;
-    },
-  });
-}
-
-// Engram creation bucketed per day (YYYY-MM-DD), for the activity heatmap +
-// click-to-open-a-day. Pages cross-scope /list (created_at desc) up to a cap.
-// (packages/web/lib/queries.ts useActivityByDay, verbatim.)
-export function useActivityByDay() {
-  return useQuery({
-    queryKey: ["activity-by-day"] as const,
-    queryFn: async () => {
-      const byDay: Record<string, Engram[]> = {};
-      for (let offset = 0; offset < 1200; offset += 200) {
-        const res = await brainGet<ListResponse>("/list", { order_by: "created_at", limit: 200, offset });
-        for (const e of res.engrams) {
-          const day = e.created_at.slice(0, 10);
-          (byDay[day] ??= []).push(e);
-        }
-        if (res.engrams.length < 200) break;
-      }
-      const counts: Record<string, number> = {};
-      for (const [day, list] of Object.entries(byDay)) counts[day] = list.length;
-      return { counts, byDay };
     },
   });
 }
