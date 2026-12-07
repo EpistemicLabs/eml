@@ -9,7 +9,7 @@ import { DeskList, InviteRow, NavFooter, NavHeader, NavRail, NewTaskRow, PageNav
 import { useDeskNav } from '../nav/useDeskNav';
 import type { SidebarDrawer, SidebarProps } from '../types';
 import { useSidebarState } from '../useSidebarState';
-import { NewTaskDialog } from './subcomponents/NewTaskDialog';
+import { NEW_TASK_EVENT, NewTaskDialog } from './subcomponents/NewTaskDialog';
 
 const CLOSE_GRACE_MS = 200;
 
@@ -25,7 +25,14 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
 
   // New task: its own window holding today's New session form (decision slice-1-build-choices).
   const [newTask, setNewTask] = useState(false);
-  const openNewTask = () => { drawer?.onClose(); setNewTask(true); };
+  // The prompt it starts with: empty from the row, the entry from the Brain's "Ask an agent to check this".
+  const [newTaskPrompt, setNewTaskPrompt] = useState('');
+  const openNewTask = () => { drawer?.onClose(); setNewTaskPrompt(''); setNewTask(true); };
+  useEffect(() => {
+    const onOpen = (e: Event) => { setNewTaskPrompt((e as CustomEvent<{ prompt?: string }>).detail?.prompt ?? ''); setNewTask(true); };
+    window.addEventListener(NEW_TASK_EVENT, onOpen);
+    return () => window.removeEventListener(NEW_TASK_EVENT, onOpen);
+  }, []);
   // Invite a friend: a dialog over the page, from the row, the rail or the like prompt's 👍.
   const [invite, setInvite] = useState(false);
   const openInvite = () => setInvite(true);
@@ -119,7 +126,7 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
         >
           {panel}
         </div>
-        <NewTaskDialog open={newTask} onClose={() => setNewTask(false)} />
+        <NewTaskDialog open={newTask} initialPrompt={newTaskPrompt} onClose={() => setNewTask(false)} />
         <InviteDialog open={invite} onClose={() => setInvite(false)} />
       </>
     );
@@ -146,7 +153,7 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
           </div>
         </div>
       </div>
-      <NewTaskDialog open={newTask} onClose={() => setNewTask(false)} />
+      <NewTaskDialog open={newTask} initialPrompt={newTaskPrompt} onClose={() => setNewTask(false)} />
       <InviteDialog open={invite} onClose={() => setInvite(false)} />
     </>
   );

@@ -9,7 +9,13 @@ import { SidebarNewSession } from '@/components/sidebar/view/subcomponents/Sideb
 import type { SidebarError } from '@/components/sidebar/types';
 import { Dialog, DialogContent, DialogTitle } from '@/shared/view/ui';
 
-export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+/** Opens the New task window from anywhere, optionally with the prompt filled in (the Sidebar listens). */
+export const NEW_TASK_EVENT = 'cockpit-new-task';
+export function openNewTask(prompt?: string): void {
+  window.dispatchEvent(new CustomEvent<{ prompt?: string }>(NEW_TASK_EVENT, { detail: { prompt } }));
+}
+
+export function NewTaskDialog({ open, onClose, initialPrompt }: { open: boolean; onClose: () => void; initialPrompt?: string }) {
   const [error, setError] = useState<SidebarError | null>(null);
   const close = () => { setError(null); onClose(); };
   return (
@@ -18,7 +24,7 @@ export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () =>
         <DialogTitle className="sr-only">New task</DialogTitle>
         {open && (
           <>
-            <SidebarNewSession defaultOpen onClose={close} onError={(message) => setError((current) => ({ id: (current?.id ?? 0) + 1, message }))} />
+            <SidebarNewSession defaultOpen initialPrompt={initialPrompt} onClose={close} onError={(message) => setError((current) => ({ id: (current?.id ?? 0) + 1, message }))} />
             <SidebarErrorLine error={error} onDismiss={() => setError(null)} />
           </>
         )}
