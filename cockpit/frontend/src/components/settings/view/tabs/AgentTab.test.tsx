@@ -129,6 +129,7 @@ const renderTab = async (onOpenSubscriptions?: () => void) => {
   });
 };
 
+const CONNECTORS_NOTE = 'Runs without your claude.ai connectors (Slack, Google Drive and others). An agent gets them with its own sign-in.';
 const patches = () => calls.filter((c) => c.method === 'PATCH');
 const optionLabels = (select: HTMLElement) => Array.from((select as HTMLSelectElement).options).map((o) => o.textContent);
 
@@ -137,7 +138,39 @@ describe('Settings › Agents › Subscriptions & APIs', () => {
     await renderTab();
     const claude = await screen.findByRole('combobox', { name: 'Claude Code subscription for Juno' }) as HTMLSelectElement;
     await waitFor(() => expect(claude.value).toBe('sub-max'));
-    expect(optionLabels(claude)).toEqual(['None', 'Work Max', 'Private Pro', 'Add a subscription…']);
+    expect(optionLabels(claude)).toEqual(['None', 'Its own sign-in', 'Work Max', 'Private Pro', 'Add a subscription…']);
+  });
+
+  it('says an agent on a signed-in-once subscription runs without the claude.ai connectors', async () => {
+    await renderTab();
+    const claude = await screen.findByRole('combobox', { name: 'Claude Code subscription for Juno' }) as HTMLSelectElement;
+    await waitFor(() => expect(claude.value).toBe('sub-max'));
+    expect(screen.getByText(CONNECTORS_NOTE)).toBeTruthy();
+  });
+
+  it('says nothing of connectors for an agent on its own sign-in, on none, or for Qwen Code', async () => {
+    showAgentInSettings('sachi');
+    await renderTab();
+    const sachi = await screen.findByRole('combobox', { name: 'Claude Code subscription for Sachi' }) as HTMLSelectElement;
+    await waitFor(() => expect(sachi.value).toBe('own'));
+    expect(screen.queryByText(CONNECTORS_NOTE)).toBeNull();
+    cleanup();
+    // Nova: no Claude Code subscription, and a Qwen Code API.
+    showAgentInSettings('nova');
+    await renderTab();
+    const qwen = await screen.findByRole('combobox', { name: 'Qwen Code API for Nova' }) as HTMLSelectElement;
+    await waitFor(() => expect(qwen.value).toBe('sub-qwen'));
+    expect(screen.queryByText(CONNECTORS_NOTE)).toBeNull();
+  });
+
+  it('offers its own Claude Code sign-in to an agent that never signed in', async () => {
+    showAgentInSettings('nova');
+    await renderTab();
+    const claude = await screen.findByRole('combobox', { name: 'Claude Code subscription for Nova' }) as HTMLSelectElement;
+    await waitFor(() => expect(optionLabels(claude)).toContain('Its own sign-in'));
+    expect(claude.value).toBe('');
+    fireEvent.change(claude, { target: { value: 'own' } });
+    await waitFor(() => expect(patches()).toEqual([{ url: '/api/agents/nova', method: 'PATCH', body: { use: { claude: 'own' } } }]));
   });
 
   it('puts the agent on another subscription, or on none', async () => {

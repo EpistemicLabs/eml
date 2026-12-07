@@ -90,6 +90,15 @@ describe('Settings › Subscriptions & APIs', () => {
     expect(calls.find((c) => c.method === 'PATCH')).toEqual({ url: '/api/subscriptions/sub-pro', method: 'PATCH', body: { name: 'Family Pro' } });
   });
 
+  it('says a subscription signed in once runs without the claude.ai connectors, and where an agent gets them', async () => {
+    const openAgents = vi.fn();
+    await renderTab(openAgents);
+    const claude = await screen.findByRole('region', { name: 'Claude Code subscriptions' });
+    expect(claude.textContent).toContain('A subscription signed in once runs without the connectors of claude.ai (Slack, Google Drive and others). An agent that needs them signs in on its own in Agents.');
+    fireEvent.click(within(claude).getByRole('button', { name: 'Agents' }));
+    expect(openAgents).toHaveBeenCalledTimes(1);
+  });
+
   it('never says login or account', async () => {
     await renderTab();
     await screen.findByRole('region', { name: 'Claude Code subscriptions' });

@@ -260,7 +260,16 @@ export default function SubscriptionsTab({ onOpenAgents }: { onOpenAgents?: () =
 
   return (
     <>
-      <SettingsSection title="Claude Code subscriptions">
+      <SettingsSection
+        title="Claude Code subscriptions"
+        description={
+          <>
+            A subscription signed in once runs without the connectors of claude.ai (Slack, Google Drive and others). An agent
+            that needs them signs in on its own in{' '}
+            {onOpenAgents ? <button type="button" className={cn(LINK, 'min-h-0')} onClick={onOpenAgents}>Agents</button> : 'Agents'}.
+          </>
+        }
+      >
         <SettingsCard divided>
           {claude.length === 0 && <div className={QUIET}>No Claude Code subscription yet.</div>}
           {claude.map((sub) => (
