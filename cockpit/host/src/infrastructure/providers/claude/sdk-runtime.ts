@@ -1,14 +1,17 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { createSdkMcpServer, query, getSessionMessages, tool, type CanUseTool, type HookInput, type PermissionMode, type PermissionResult, type Query, type SDKMessage, type SDKUserMessage, type SessionMessage, type SlashCommand } from '@anthropic-ai/claude-agent-sdk'
+import { createSdkMcpServer, query, getSessionMessages, tool, type CanUseTool, type HookInput, type PermissionMode, type PermissionResult, type Query, type RewindFilesResult, type SDKMessage, type SDKUserMessage, type SessionMessage, type SlashCommand } from '@anthropic-ai/claude-agent-sdk'
 import { CONFIG_DIR } from '../../../paths.js'
 import type {
   ImageInput, CommandInfo, ModeOption, PermissionAnswer, Question, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, RuntimeFeature, ToolKind, ToolServer, ToolServerSignIn,
 } from '../../../domain/session-runtime.js'
 import { folderFor } from '../../../domain/folder-set.js'
-import type { FileRestore } from '../../../domain/rewind.js'
+import { isUuid, refusalOf, type FileRestore } from '../../../domain/rewind.js'
 import { permissionModeOf } from './login.js'
 import { CLAUDE_BIN } from './runtime.js'
+import { readRewindPoint } from './rewind-point.js'
+import { transcriptPathFor } from './session-summary.js'
 import { SESSION_TOOLS } from '../../../domain/session-tools.js'
 import { endTurn, schedule, sendFeedback, taskHold, type ToolAnswer } from '../../../application/session-tools.js'
 import { newestRunDir, watchWorkflowJournal, workflowsDir, type JournalWatch, type JournalWatcher } from './workflow-journal.js'
@@ -43,8 +46,7 @@ const TOOL_KINDS: Record<string, ToolKind> = {
 const WORKER_MODE = 'auto'
 
 /** What Claude Code offers in the chat beyond the basics (domain RuntimeFeature). */
-const FEATURES: RuntimeFeature[] = ['commands', 'stopAgent', 'toolServerToggle', 'toolServerReconnect', 'toolServerSignIn']
-const NO_REWIND = 'Claude Code sessions in the chat cannot be rewound.'
+const FEATURES: RuntimeFeature[] = ['commands', 'stopAgent', 'toolServerToggle', 'toolServerReconnect', 'toolServerSignIn', 'rewind']
 
 // How often a sign-in under way looks whether the server is connected, and for how long. A claude.ai
 // connector signs in on claude.ai, which tells the CLI nothing: it is connected again each time, less often.
@@ -81,6 +83,35 @@ function mcpSignIn(query: Query): McpSignIn {
     throw new Error('This Claude Code cannot sign in to a tool server from the chat yet. Update it (Settings › About › Claude Code › Check now), then sign in again from the chat\'s tool servers.')
   }
   return calls as McpSignIn
+}
+
+/**
+ * Taking back a message that waits for the CLI: a control request (cancel_async_message) the SDK's Query sends but
+ * leaves out of its typings. True: it was still waiting and is gone; false: the CLI has taken it.
+ */
+interface AsyncMessages {
+  cancelAsyncMessage(messageUuid: string): Promise<boolean>
+}
+
+function asyncMessages(query: Query): AsyncMessages {
+  const calls = query as unknown as Partial<AsyncMessages>
+  if (typeof calls.cancelAsyncMessage !== 'function') {
+    throw new Error('This Claude Code cannot take back a queued message yet. Update it (Settings › About › Claude Code › Check now), then try again.')
+  }
+  return calls as AsyncMessages
+}
+
+// What the CLI answers a restore of the files that has nothing to go back to: rewinding was off, or no checkpoint.
+const NO_CHECKPOINT = /^(No file checkpoint found|File rewinding is not enabled)/
+
+/** rewindFiles' answer as the port has it. A real restore names no files; its preview does. */
+export function fileRestoreOf(result: RewindFilesResult): FileRestore {
+  if (!result.canRewind) {
+    if (NO_CHECKPOINT.test(result.error ?? '')) return { state: 'unavailable', files: [], insertions: 0, deletions: 0 }
+    throw new Error(result.error || 'The files could not be restored.')
+  }
+  const files = result.filesChanged ?? []
+  return { state: files.length > 0 ? 'changes' : 'none', files, insertions: result.insertions ?? 0, deletions: result.deletions ?? 0 }
 }
 
 /** A sign-in under way: where its callback waits (secret, in memory only) and what looks for its end. */
@@ -429,6 +460,9 @@ export class ClaudeEventMapper {
     const interrupted = this.interrupted
     this.interrupted = false
     this.open = []
+    // A start at a rewind point the CLI refused: no turn ran, and the process ends.
+    const refusal = message.subtype !== 'success' && message.is_error ? refusalOf(message.errors?.[0]) : null
+    if (refusal !== null) return [{ kind: 'rewind_refused', detail: refusal }]
     const events: RuntimeEvent[] = [
       { kind: 'usage', inputTokens: message.usage.input_tokens, outputTokens: message.usage.output_tokens },
     ]
@@ -612,10 +646,17 @@ class ClaudeSdkRuntime implements SessionRuntime {
   private workflowStarts = new Map<string, number>()
   // Sign-ins to tool servers under way, by server name.
   private signIns = new Map<string, PendingSignIn>()
+  // The new conversation a rewind to before the first message starts, under an id of its own; null: none.
+  private fresh: string | null = null
+  // The CLI said which conversation it runs (its first init).
+  private initialized = false
+  // The CLI refused the rewind it was started at: its process ends, and that is no crash.
+  private refused = false
 
   constructor(private request: SessionRuntimeStart, private watchJournal: JournalWatcher = watchWorkflowJournal) {
     this.exited = new Promise((resolve) => { this.markExited = resolve })
     const start = claudeStartOptions(request)
+    if (request.rewind?.at === null) this.fresh = randomUUID()
     this.query = query({
       prompt: this.input,
       options: {
@@ -640,7 +681,9 @@ class ClaudeSdkRuntime implements SessionRuntime {
           ...(start.chrome ? { chrome: null } : {}),
           name: request.address,
         },
-        ...(request.resume ? { resume: request.conversationId ?? request.sessionId } : { sessionId: request.sessionId }),
+        ...this.conversationOptions(),
+        // Every change of a file can go back (rewindFiles), from any start on.
+        enableFileCheckpointing: true,
         canUseTool: (toolName, input, options) => this.canUseTool(toolName, input, options),
         ...(request.worker ? workerOptions(request.worker, request.jobs, request.timeZone, request.readThread, request.readTree, request.sendFeedback, request.taskHold) : {}),
         ...(start.deniedTools.length ? { disallowedTools: start.deniedTools } : {}),
@@ -661,6 +704,18 @@ class ClaudeSdkRuntime implements SessionRuntime {
     })
     void this.pump()
     void this.announce()
+  }
+
+  /** Which conversation the CLI runs: a new one, the stored one at its end, or the stored one at a rewind point. */
+  private conversationOptions(): { sessionId: string } | { resume: string; resumeSessionAt?: string; resumeDropsTurn?: string } {
+    const { rewind, resume, conversationId, sessionId } = this.request
+    if (this.fresh) return { sessionId: this.fresh }
+    const stored = conversationId ?? sessionId
+    if (rewind?.at) {
+      // The CLI takes the turn it drops by a UUID only; an older message's id goes without the check.
+      return { resume: stored, resumeSessionAt: rewind.at, ...(rewind.dropsTurn && isUuid(rewind.dropsTurn) ? { resumeDropsTurn: rewind.dropsTurn } : {}) }
+    }
+    return resume ? { resume: stored } : { sessionId }
   }
 
   /** What the session offers, without waiting for a first message. */
@@ -709,6 +764,11 @@ class ClaudeSdkRuntime implements SessionRuntime {
     if (message.type !== 'system') return
     if (message.subtype === 'compact_boundary') void this.refreshContext()
     else if (message.subtype === 'init') {
+      // The conversation it runs is not the one the ledger has (a rewind to before the first message): the ledger's from now.
+      if (!this.initialized && message.session_id !== (this.request.conversationId ?? this.request.sessionId)) {
+        this.emit({ kind: 'conversation', conversationId: message.session_id })
+      }
+      this.initialized = true
       this.terminalCommands = new Set(message.terminal_slash_commands ?? [])
       if (this.commands.length > 0) this.emitCommands()
     } else if (message.subtype === 'commands_changed') {
@@ -719,6 +779,7 @@ class ClaudeSdkRuntime implements SessionRuntime {
 
   private emit(event: RuntimeEvent): void {
     if (event.kind === 'workflow_task') this.trackWorkflow(event)
+    if (event.kind === 'rewind_refused') this.refused = true
     this.request.onEvent(event)
   }
 
@@ -740,7 +801,7 @@ class ClaudeSdkRuntime implements SessionRuntime {
   private followWorkflow(launch: WorkflowLaunch): void {
     if (this.journals.has(launch.taskId) || this.workflowStarts.get(launch.taskId) === -1) return
     const since = (this.workflowStarts.get(launch.taskId) ?? Date.now()) - WORKFLOW_DIR_SLACK_MS
-    const conversation = launch.sessionId ?? this.request.conversationId ?? this.request.sessionId
+    const conversation = launch.sessionId ?? this.fresh ?? this.request.conversationId ?? this.request.sessionId
     const runs = workflowsDir(this.request.env.CLAUDE_CONFIG_DIR ?? CONFIG_DIR, this.request.cwd, conversation)
     const locate = launch.dir ? () => launch.dir : launch.runId ? () => join(runs, launch.runId as string) : () => newestRunDir(runs, since)
     this.journals.set(launch.taskId, this.watchJournal({
@@ -762,8 +823,8 @@ class ClaudeSdkRuntime implements SessionRuntime {
         for (const event of this.mapper.map(message)) this.emit(event)
       }
     } catch (error) {
-      // The generator's errors surface as a misleading abort; a close is no failure at all.
-      if (!this.closing) {
+      // The generator's errors surface as a misleading abort; a close is no failure at all, and a refused rewind was said.
+      if (!this.closing && !this.refused) {
         const detail = this.stderrTail.trim().split('\n').pop()
         this.emit({ kind: 'error', message: detail || (error instanceof Error ? error.message : String(error)) })
       }
@@ -774,7 +835,7 @@ class ClaudeSdkRuntime implements SessionRuntime {
     this.endSignIns()
     if (!this.exitReported) {
       this.exitReported = true
-      this.emit({ kind: 'runtime_exit', expected: this.closing })
+      this.emit({ kind: 'runtime_exit', expected: this.closing || this.refused })
     }
   }
 
@@ -923,16 +984,16 @@ class ClaudeSdkRuntime implements SessionRuntime {
     await this.query.stopTask(taskId)
   }
 
-  async previewFileRestore(): Promise<FileRestore> {
-    throw new Error(NO_REWIND)
+  async previewFileRestore(messageId: string): Promise<FileRestore> {
+    return fileRestoreOf(await this.query.rewindFiles(messageId, { dryRun: true }))
   }
 
-  async restoreFiles(): Promise<FileRestore> {
-    throw new Error(NO_REWIND)
+  async restoreFiles(messageId: string): Promise<FileRestore> {
+    return fileRestoreOf(await this.query.rewindFiles(messageId))
   }
 
-  async withdraw(): Promise<boolean> {
-    throw new Error(NO_REWIND)
+  async withdraw(messageId: string): Promise<boolean> {
+    return (await asyncMessages(this.query).cancelAsyncMessage(messageId)) === true
   }
 
   answerPermission(requestId: string, answer: PermissionAnswer): void {
@@ -996,6 +1057,12 @@ export function createClaudeSdkRuntimes(watchJournal: JournalWatcher = watchWork
   return {
     workerMode: WORKER_MODE,
     start: (request) => new ClaudeSdkRuntime(request, watchJournal),
+    // The transcript in the runtime's folder, else in the folder of the login it started on, as for the history.
+    async rewindPoint(session, messageId) {
+      const configDir = folderFor(session, 'claude')
+      if (!configDir || !session.projectPath) return null
+      return readRewindPoint(transcriptPathFor(session.projectPath, session.providerSessionId ?? session.sessionId, configDir), messageId)
+    },
     // The conversation is in the runtime's folder, else in the folder of the login it started on.
     history(session) {
       const { sessionId, providerSessionId, projectPath, runtime } = session
