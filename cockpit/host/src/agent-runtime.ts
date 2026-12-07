@@ -1,7 +1,7 @@
 import type { AgentRecord, HomeSpaceRuntime } from './domain/agent-runtime.js'
 import type { AgentCredential, LoginTarget, ProviderId, SessionAgentRuntime } from './domain/agent-provider.js'
 import { HOME_LOGIN_ID } from './domain/login.js'
-import { OWN, useProblem } from './domain/subscription.js'
+import { OWN, useProblem, type Subscription, type SubscriptionSecret } from './domain/subscription.js'
 import { isPresent } from './infrastructure/agent-folders.js'
 import { subscriptionStore } from './infrastructure/subscription-store.js'
 import type { SubscriptionStore } from './application/subscriptions.js'
@@ -19,8 +19,15 @@ export function credentialOf(record: AgentRecord | null, provider: ProviderId, s
   const value = record.use[provider]
   if (value === null) return null
   if (value === OWN) return { kind: 'own' }
-  const subscription = store.get(value)
-  const secret = store.secretOf(value)
+  let subscription: Subscription | undefined
+  let secret: SubscriptionSecret | null
+  try {
+    subscription = store.get(value)
+    secret = store.secretOf(value)
+  } catch {
+    // The store can't be read: the problem (choiceProblem) says so.
+    return null
+  }
   if (!subscription || !secret) return null
   if (subscription.kind === 'token') return secret.token ? { kind: 'token', token: secret.token } : null
   return subscription.endpoint ? { kind: 'api', baseUrl: subscription.endpoint.baseUrl, model: subscription.endpoint.model, apiKey: secret.apiKey ?? null } : null
@@ -29,7 +36,11 @@ export function credentialOf(record: AgentRecord | null, provider: ProviderId, s
 /** Why the record's choice for a CLI can't run a session now; null when it can (or for a v1 record, on its own folders). */
 function choiceProblem(record: AgentRecord | null, provider: ProviderId, store: SubscriptionStore): string | null {
   if (!record || record.version !== 2) return null
-  return useProblem(provider, CLI_LABEL[provider], record.use, (id) => store.get(id) !== undefined)
+  try {
+    return useProblem(provider, CLI_LABEL[provider], record.use, (id) => store.get(id) !== undefined)
+  } catch (err) {
+    return (err as Error).message
+  }
 }
 
 /**

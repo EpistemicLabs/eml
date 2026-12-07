@@ -268,7 +268,7 @@ describe('a space\'s runtime', () => {
   it('stops a v2 record\'s sessions for a CLI it names nothing for, or a subscription that is gone; its login does not matter', () => {
     rmSync(join(LOGINS_DIR, 'work'), { recursive: true, force: true })
     const store = fileSubscriptionStore(join(dir, '..', 'subscriptions.json'))
-    const kept = store.add({ cli: 'claude', kind: 'token', label: null, who: null }, { token: 'sk-ant-oat01-x' })
+    const kept = store.add({ cli: 'claude', kind: 'token', name: 'Max', label: null, who: null }, { token: 'sk-ant-oat01-x' })
     writeRecord({ ...v2(), use: { claude: kept.id, codex: 'own', qwen: null } })
     mkdirSync(join(configDir, 'spaces', 'space-1'), { recursive: true })
     writeFileSync(generated('claude', configDir), '{}')
@@ -278,6 +278,13 @@ describe('a space\'s runtime', () => {
     expect(runtime.credential?.('codex')).toEqual({ kind: 'own' })
     expect(runtime.problem('qwen')).toBe(stop('it has no Qwen Code API; pick one in Settings › Agents'))
     expect(runtime.credential?.('qwen')).toBeNull()
+    // A store that can't be read stops the session and says why; it is not "gone".
+    const storeFile = join(dir, '..', 'subscriptions.json')
+    const whole = readFileSync(storeFile, 'utf8')
+    writeFileSync(storeFile, '{')
+    expect(runtime.problem('claude')).toMatch(/subscriptions\.json can't be read/)
+    expect(runtime.credential?.('claude')).toBeNull()
+    writeFileSync(storeFile, whole)
     store.remove(kept.id)
     expect(runtime.problem('claude')).toBe(stop('its Claude Code subscription is gone; pick another one in Settings › Agents'))
     expect(runtime.credential?.('claude')).toBeNull()

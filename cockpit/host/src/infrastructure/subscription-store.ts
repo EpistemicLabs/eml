@@ -49,12 +49,20 @@ function parseEntry(raw: unknown): StoredSubscription | null {
 const withoutSecret = ({ secret: _secret, ...entry }: StoredSubscription): Subscription => entry
 
 export function fileSubscriptionStore(file: string = SUBSCRIPTIONS_FILE): SubscriptionStore {
+  // Only a missing file is empty; one that can't be read stops every read and write, so a write never drops what it holds.
   const read = (): StoredSubscription[] => {
+    let raw: string
+    try {
+      raw = fs.readFileSync(file, 'utf8')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw new Error(`${file} can't be read: ${(err as Error).message}`)
+    }
     let parsed: unknown
     try {
-      parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
-    } catch {
-      return []
+      parsed = JSON.parse(raw)
+    } catch (err) {
+      throw new Error(`${file} can't be read: ${(err as Error).message}`)
     }
     const list = (parsed as { subscriptions?: unknown })?.subscriptions
     return Array.isArray(list) ? list.map(parseEntry).filter((e): e is StoredSubscription => e !== null) : []

@@ -29,17 +29,26 @@ describe('the subscription store', () => {
     expect(store.secretOf(made.id)).toEqual({ apiKey: 'k' })
   })
 
-  it('removes one, and reads a missing or broken file as empty, skipping entries it can\'t read', () => {
+  it('removes one, and reads a missing file as empty, skipping entries it can\'t read', () => {
     const store = fileSubscriptionStore(file)
     expect(store.list()).toEqual([])
     const made = store.add({ cli: 'claude', kind: 'token', name: 'Mine', label: null, who: null }, { token: 't' })
     expect(store.remove(made.id)).toBe(true)
     expect(store.remove(made.id)).toBe(false)
-    writeFileSync(file, '{')
-    expect(store.list()).toEqual([])
     writeFileSync(file, JSON.stringify({ subscriptions: [{ id: '../x', cli: 'claude', kind: 'token' }, { id: 'sub-abcdef', cli: 'codex', kind: 'api', secret: {} }] }))
     expect(store.list().map((s) => s.id)).toEqual(['sub-abcdef'])
     expect(readFileSync(file, 'utf8')).toContain('sub-abcdef')
+  })
+
+  it('refuses to read or write over a file it can\'t read, so no subscription is lost', () => {
+    const store = fileSubscriptionStore(file)
+    store.add({ cli: 'claude', kind: 'token', name: 'Kept', label: null, who: null }, { token: 't' })
+    const broken = readFileSync(file, 'utf8').slice(0, -5)
+    writeFileSync(file, broken)
+    expect(() => store.list()).toThrow(/subscriptions.json can't be read/)
+    expect(() => store.add({ cli: 'claude', kind: 'token', name: 'New', label: null, who: null }, { token: 'u' })).toThrow(/can't be read/)
+    expect(() => store.remove('sub-abcdef')).toThrow(/can't be read/)
+    expect(readFileSync(file, 'utf8')).toBe(broken)
   })
 
   it('renames one, keeping its secret', () => {
