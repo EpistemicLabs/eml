@@ -111,7 +111,7 @@ describe('whose turn a task is', () => {
 })
 
 describe('coverage: does anything move an important task without the owner', () => {
-  const cover = (t: Partial<TaskFacts> = {}, l: Partial<LiveFacts> = {}, steps = 0) => coverageOf(task(t), live(l), 'lara', NOW, steps)
+  const cover = (t: Partial<TaskFacts> = {}, l: Partial<LiveFacts> = {}) => coverageOf(task(t), live(l), 'lara', NOW)
 
   it('is covered by a working session, a job\'s next run or the runner', () => {
     expect(cover({ agent: 'atlas', autonomous: true }, { working: true })).toEqual({ ok: true, how: 'working' })
