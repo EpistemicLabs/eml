@@ -4,7 +4,7 @@ import { agentLabel, agentLetter, allSessionState, commandWord, waitingWord, wai
 import { sessionDisplayName } from '@/components/sidebar/utils';
 import { projectNameOf } from '@/lib/open-task';
 import { agentName, type Board, type BoardTask, CLOSED_STATUSES, readable, taskName } from '@/lib/task-board';
-import { deskOf } from '@/lib/unread-answers';
+import { deskOf, sessionSpace } from '@/lib/unread-answers';
 import { agentLetter as letterOf } from '@/shared/view/ui/AgentTile';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
 import type { RunningCommand, TurnInfo } from '@/stores/useTurnStateStore';
@@ -64,7 +64,7 @@ export function workingNow(sessions: AllSession[], turns: Record<string, TurnInf
     const command = waitsForCommand(s, turn) ? oldest(turn?.commands) : null;
     if (!command && allSessionState(s, turn) !== 'working') continue;
     const task = (s.taskId ? byId.get(s.taskId) : undefined) ?? board.tasks.find((t) => t.spaceId === s.spaceId && t.sessionIds.includes(s.id));
-    if (spaceId && (task?.spaceId ?? s.spaceId) !== spaceId) continue;
+    if (spaceId && sessionSpace(s, task) !== spaceId) continue;
     const closedAt = taskClosedAt(s, task, board);
     if (!command && closedAt !== null && !(Date.parse(turn?.since ?? s.turnSince ?? '') > closedAt)) continue;
     const space = spaces.find((sp) => sp.id === s.spaceId);

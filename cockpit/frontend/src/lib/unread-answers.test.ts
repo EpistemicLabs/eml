@@ -4,7 +4,7 @@ import type { AllSession } from '@/components/sidebar/allSessions';
 import type { TurnInfo } from '@/stores/useTurnStateStore';
 
 import type { BoardTask, InboxItem } from './task-board';
-import { answerLine, readBefore, unreadAnswers, unreadFoldOpen } from './unread-answers';
+import { answerLine, readBefore, sessionSpace, unreadAnswers, unreadFoldOpen } from './unread-answers';
 
 const NOW = Date.parse('2026-02-01T12:00:00.000Z');
 const EARLY = '2026-02-01T09:00:00.000Z';
@@ -20,6 +20,13 @@ const item = (fields: Partial<InboxItem>): InboxItem => ({ key: 'k', kind: 'ques
 const empty = { inbox: [] as InboxItem[], snoozed: [] as InboxItem[], tasks: [] as BoardTask[] };
 const ids = (list: AllSession[]) => list.map((s) => s.id);
 const pick = (sessions: AllSession[], board = empty, turns: Record<string, TurnInfo> = {}, spaceId: string | null = null) => ids(unreadAnswers(sessions, board, turns, NOW, spaceId));
+
+describe('sessionSpace', () => {
+  it('is the space of the session\'s task, else its own', () => {
+    expect(sessionSpace(session('s', { spaceId: 'b' }), { spaceId: 'a' })).toBe('a');
+    expect(sessionSpace(session('s', { spaceId: 'b' }), undefined)).toBe('b');
+  });
+});
 
 describe('unreadAnswers', () => {
   it('lists only the picked space\'s answers, and every space\'s with none picked', () => {

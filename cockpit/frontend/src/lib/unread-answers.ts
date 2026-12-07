@@ -4,10 +4,14 @@ import { sessionMark, type AllSession } from '@/components/sidebar/allSessions';
 import type { SpaceInfo } from '@/stores/useSpaceStore';
 import type { TurnInfo } from '@/stores/useTurnStateStore';
 
-import { type Board, readable } from './task-board';
+import { type Board, type BoardTask, readable } from './task-board';
 
 /** The read state a session had before Mark all read, for Undo. */
 export interface ReadBefore { id: string; readAt: string | null; resultAt: string | null }
+
+/** The space a session counts in for the Inbox's filter: its task's, as its row shows it, else its own. */
+export const sessionSpace = (session: Pick<AllSession, 'spaceId'>, task: Pick<BoardTask, 'spaceId'> | undefined): string =>
+  task?.spaceId ?? session.spaceId;
 
 const answeredAt = (session: AllSession) => session.attention?.at ?? session.resultAt ?? session.lastActivity ?? session.createdAt ?? '';
 
@@ -30,8 +34,8 @@ export function unreadAnswers(
   const listed = [...(board.inbox ?? []), ...(board.snoozed ?? [])];
   const inboxSessions = new Set(listed.map((item) => item.sessionId).filter(Boolean));
   const inboxTasks = new Set(listed.map((item) => item.taskId).filter(Boolean));
-  const taskSpace = new Map((board.tasks ?? []).map((task) => [task.id, task.spaceId]));
-  const spaceOf = (session: AllSession) => (session.taskId ? taskSpace.get(session.taskId) : undefined) ?? session.spaceId;
+  const tasks = new Map((board.tasks ?? []).map((task) => [task.id, task]));
+  const spaceOf = (session: AllSession) => sessionSpace(session, session.taskId ? tasks.get(session.taskId) : undefined);
   return sessions
     .filter((session) =>
       (!spaceId || spaceOf(session) === spaceId)
