@@ -55,7 +55,7 @@ import { getFreePort } from './ports.js'
 import { TurnTracker, type TurnEvent } from './turn-state.js'
 import { TimeTracker } from './time-tracking.js'
 import { brainForLocalToken } from './brain-info.js'
-import { BrainSpaces, brainSpaceLogins, openBrainSpace, ownRuntimeOf, sessionSpaceOf, signedInFor, spaceLoginOf, type BrainSpace } from './brain-space.js'
+import { BrainSpaces, brainSpaceLogins, openBrainSpace, ownRuntimeOf, preferredStart, sessionSpaceOf, signedInFor, spaceLoginOf, type BrainSpace } from './brain-space.js'
 import { createLogins } from './application/logins.js'
 import { diskLoginFolders } from './infrastructure/login-folders.js'
 import { configLoginRepository } from './login-book.js'
@@ -252,7 +252,7 @@ async function main() {
   const providers = new ProviderRegistry({
     providerOf: (sessionId) => ledger.get(sessionId)?.provider,
     // The space's agent's "Starts with" (its record), else the cockpit-wide choice of before; the spaces open later.
-    preferred: (spaceId) => (spacesOpen ? ownRuntimeOf(spacesOpen.resolve(spaceId ?? null))?.start : undefined) ?? readDefaultProvider(),
+    preferred: (spaceId) => preferredStart(spacesOpen, spaceId, readDefaultProvider),
     providers: defaultProviders(platform.os, withChannelTools(createClaudeProvider(), { channelJobOf, bridgeServer: bridgeServerFor })),
   })
   for (const provider of providers.all()) {
