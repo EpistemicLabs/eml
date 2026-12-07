@@ -14,7 +14,7 @@ import type { SpawnQueue } from './spawn-queue.js'
  * A fresh home is not signed in to Claude yet, and a first message would land
  * on "Not logged in". So the page first shows its sign-in card (GET
  * /api/setup → signIn), which signs in without a session (the provider's
- * signIn, Settings › Models); the getting-started session is queued only once
+ * signIn, Settings › Agents); the getting-started session is queued only once
  * Claude Code is installed and signed in. It runs in the chat like every
  * session (application/start-worker.ts). Onboarding counts as done once a tab
  * has opened that session; until then (no tab yet, host restarted) it starts

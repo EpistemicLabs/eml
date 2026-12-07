@@ -156,6 +156,15 @@ export function moveSpaceSessions(
   return { moved, kept }
 }
 
+/**
+ * The cockpit-wide choices of before, which an agent without a runtime of its own still runs on: the CLI new sessions
+ * start with, and whether they ask before risky actions (off only when every agent CLI acts without asking).
+ */
+export interface CockpitWideChoices {
+  read(): { start: ProviderId; ask: boolean }
+  write(change: { start?: ProviderId; ask?: boolean }): void
+}
+
 export interface AgentsDeps {
   records: AgentRecords
   brains: AgentBrainStore
@@ -169,6 +178,8 @@ export interface AgentsDeps {
   loginFolders: (loginId: string) => FolderSet
   /** The agent's id from its name (core slugifyIdentityName, as the first-run setup makes it). */
   slugify: (name: string) => string
+  /** What an agent without a runtime of its own starts with and whether it asks. */
+  cockpitWide: CockpitWideChoices
 }
 
 /** What Settings › Agents shows of an agent's runtime. */
@@ -349,7 +360,7 @@ export function createAgents(deps: AgentsDeps): Agents {
       const agent = agentOf(agentId)
       if (!agent) throw new AgentError('NO_SUCH_AGENT', 'No such agent')
       const none = { use: null, start: null, ask: null, codex: null, ready: null, accounts: null }
-      if (!agent.ownRuntime) return { ownRuntime: false, login: null, chrome: null, skills: null, signedIn: null, qwenEndpoint: null, ...none, problem: null }
+      if (!agent.ownRuntime) return { ownRuntime: false, login: null, chrome: null, skills: null, signedIn: null, qwenEndpoint: null, ...none, ...deps.cockpitWide.read(), problem: null }
       let record: AgentRecord
       try {
         record = deps.records.read(agentId)
@@ -420,6 +431,12 @@ export function createAgents(deps: AgentsDeps): Agents {
       if (use === undefined && start === undefined && ask === undefined && codex === undefined) throw new AgentError('INVALID_INPUT', 'Give use, start, ask, codex or more.')
       if (start !== undefined && !(PROVIDER_IDS as readonly unknown[]).includes(start)) throw new AgentError('INVALID_INPUT', `start must be one of ${PROVIDER_IDS.join(', ')}.`)
       if (ask !== undefined && typeof ask !== 'boolean') throw new AgentError('INVALID_INPUT', 'ask must be true or false.')
+      const agent = agentOf(agentId)
+      if (agent && !agent.ownRuntime && use === undefined && codex === undefined) {
+        // An agent without a runtime of its own runs on the cockpit-wide choices: changing them changes them for every such agent.
+        deps.cockpitWide.write({ ...(start !== undefined ? { start: start as ProviderId } : {}), ...(ask !== undefined ? { ask: ask as boolean } : {}) })
+        return
+      }
       if (use !== undefined && (!use || typeof use !== 'object' || Array.isArray(use))) throw new AgentError('INVALID_INPUT', 'use must name what each agent CLI runs on.')
       const record = v2Record(deps, agentId)
       const nextCodex = codex === undefined ? { codex: record.codex } : parseCodexChoices(codex, record.codex)

@@ -211,7 +211,7 @@ class CodexProvider implements AgentProvider {
     return this.runtimes
   }
 
-  readonly runtime = asAgentRuntime(codexRuntime, 'Settings › Models › Codex › "Set up now" installs it; then reopen this pane.')
+  readonly runtime = asAgentRuntime(codexRuntime, 'Settings › About › Codex › "Set up now" installs it; then reopen this pane.')
   readonly settings = codexSettings
 
   /**
@@ -250,7 +250,7 @@ class CodexProvider implements AgentProvider {
     return this.models.get()
   }
 
-  /** The device-code sign-in through app-server, from Settings › Models (account.ts). */
+  /** The device-code sign-in through app-server, from Settings › Agents (account.ts). */
   readonly signIn = new CodexSignIn({ signedIn: (codexHome) => this.forget(codexHome) })
 
   /** The account a login's Codex home holds (absent: the home login's); null when Codex is not set up or could not say. */

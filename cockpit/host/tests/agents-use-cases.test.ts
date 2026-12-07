@@ -78,6 +78,9 @@ function fakes() {
     { id: 'sub-claude', cli: 'claude', kind: 'token', label: 'Claude Max', who: 'a@example.test', since: '1' },
     { id: 'sub-qwen01', cli: 'qwen', kind: 'api', label: 'qwen3', who: 'h.example', endpoint: { baseUrl: 'https://h.example/v1', model: 'qwen3' }, since: '2' },
   ]
+  // What an agent without a runtime of its own runs on: the cockpit-wide choices (agents.json).
+  const wide: { start: 'claude' | 'codex' | 'qwen'; ask: boolean } = { start: 'qwen', ask: true }
+  const wideWrites: unknown[] = []
   const uses = createAgents({
     subscriptions: { list: () => subs, get: (id) => subs.find((s) => s.id === id) },
     records: store,
@@ -112,10 +115,11 @@ function fakes() {
     },
     loginFolders: (id) => loginOf(id),
     slugify: (name) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''),
+    cockpitWide: { read: () => ({ ...wide }), write: (change) => { Object.assign(wide, change); wideWrites.push(change) } },
   })
   records.set('juno', { version: 2, agentId: 'juno', login: HOME_LOGIN_ID, use: { claude: 'own', codex: 'own', qwen: 'sub-qwen01' }, start: 'claude', ask: true, codex: { sandboxNetwork: false, reasoningEffort: 'default' }, skills: 'all', chrome: true, tempDir: '/home/agents/juno/tmp', harnesses: { claude: { configDir: '/home/agents/juno/claude-config' } } })
   return {
-    uses, loginAgents, subscriptionAgents, subs, records, removed, log, brains, live, spaces, running, bound, moves, setLogins, sessions,
+    wide, wideWrites, uses, loginAgents, subscriptionAgents, subs, records, removed, log, brains, live, spaces, running, bound, moves, setLogins, sessions,
     failCreate: () => { failCreate = true }, failProvision: () => { failProvision = true }, failOpen: () => { failOpen = true }, failBind: () => { failBind = true },
   }
 }
@@ -236,7 +240,8 @@ describe('an agent\'s login and switches', () => {
       accounts: { claude: { email: 'juno@example.test', plan: 'max' } },
       problem: null,
     })
-    expect(await f.uses.details('old')).toEqual({ ownRuntime: false, login: null, chrome: null, skills: null, signedIn: null, qwenEndpoint: null, use: null, start: null, ask: null, codex: null, ready: null, accounts: null, problem: null })
+    // An agent without a runtime of its own starts and asks as the cockpit-wide choices say.
+    expect(await f.uses.details('old')).toEqual({ ownRuntime: false, login: null, chrome: null, skills: null, signedIn: null, qwenEndpoint: null, use: null, start: 'qwen', ask: true, codex: null, ready: null, accounts: null, problem: null })
     f.records.delete('juno')
     expect(await f.uses.details('juno')).toMatchObject({ ownRuntime: true, login: null, signedIn: null, qwenEndpoint: null, use: null, problem: '/home/agents/juno/agent.json is missing' })
   })
@@ -253,6 +258,14 @@ describe('an agent\'s login and switches', () => {
 describe('what an agent runs on', () => {
   let f: ReturnType<typeof fakes>
   beforeEach(() => { f = fakes() })
+
+  it('sets the cockpit-wide start and ask for an agent without a runtime of its own', async () => {
+    await f.uses.setAgentChoices('old', { start: 'codex', ask: false })
+    expect(f.wideWrites).toEqual([{ start: 'codex', ask: false }])
+    expect(await f.uses.details('old')).toMatchObject({ start: 'codex', ask: false })
+    expect(await code(f.uses.setAgentChoices('old', { start: 'gemini' }))).toBe('INVALID_INPUT')
+    expect(f.live.reopened).toEqual([])
+  })
 
   it('puts it on a subscription per CLI, sets the CLI it starts with and whether it asks, and reopens its spaces\' runtime', async () => {
     await f.uses.setAgentChoices('juno', { use: { claude: 'sub-claude', qwen: null } })
@@ -280,7 +293,9 @@ describe('what an agent runs on', () => {
     expect(await code(f.uses.setAgentChoices('juno', { codex: { reasoningEffort: 'Very High' } }))).toBe('INVALID_INPUT')
     expect(await code(f.uses.setAgentChoices('juno', { codex: { other: 1 } }))).toBe('INVALID_INPUT')
     expect(await code(f.uses.setAgentChoices('juno', { codex: 'on' }))).toBe('INVALID_INPUT')
-    expect(await code(f.uses.setAgentChoices('old', { ask: true }))).toBe('NO_OWN_RUNTIME')
+    expect(await code(f.uses.setAgentChoices('old', { use: { claude: null } }))).toBe('NO_OWN_RUNTIME')
+    expect(await code(f.uses.setAgentChoices('old', { codex: { sandboxNetwork: true } }))).toBe('NO_OWN_RUNTIME')
+    expect(f.wideWrites).toEqual([])
     expect(f.live.reopened).toEqual([])
   })
 

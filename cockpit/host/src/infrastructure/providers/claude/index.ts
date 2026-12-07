@@ -79,7 +79,7 @@ class ClaudeProvider implements AgentProvider {
   /** Claude Code through the Agent SDK (sdk-runtime.ts). */
   readonly chatRuntime = createClaudeSdkRuntimes()
 
-  readonly runtime = asAgentRuntime(claudeRuntime, 'Settings › Models › Claude Code › "Check now" sets it up; then reopen this pane.')
+  readonly runtime = asAgentRuntime(claudeRuntime, 'Settings › About › Claude Code › "Check now" sets it up; then reopen this pane.')
 
   /** What `claude auth status` reports in the login's folder (absent: the home login). */
   readonly auth = {

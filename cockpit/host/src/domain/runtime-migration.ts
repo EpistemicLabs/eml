@@ -102,7 +102,7 @@ export interface MigrationHome {
   decisions: Record<string, HeldChoice>
   /**
    * What the agents' records name beside their folders (domain/agent-runtime.ts use, start, ask): the cockpit-wide
-   * choices of before (Settings › Models: the CLI new sessions started with, the permission mode) and the
+   * choices of before (Settings › Models of before: the CLI new sessions started with, the permission mode) and the
    * subscriptions carried over from the logins (a setup-token, a Qwen Code endpoint), by login. Absent: the defaults.
    */
   choices?: MigrationChoices

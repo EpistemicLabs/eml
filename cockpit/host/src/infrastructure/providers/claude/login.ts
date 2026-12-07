@@ -9,7 +9,7 @@ import { AGENTS_FILE, CLAUDE_LOGIN_FILE, COCKPIT_HOME, CONFIG_DIR, loginById } f
 import { CLAUDE_BIN } from './runtime.js'
 
 /**
- * How cockpit sessions sign in to Claude (Settings › Models). Two modes:
+ * How cockpit sessions sign in to Claude (Settings › Agents). Two modes:
  *
  *   - `login` (default): the regular Claude Code sign-in (/login), kept in the
  *     app's own CLAUDE_CONFIG_DIR — Claude Code stores it per config dir, so the
@@ -222,7 +222,7 @@ export function invalidateAccountCache(configDir?: string): void {
 }
 
 /**
- * Settings › Models' Claude sign-in for a login or a space (absent: the home
+ * Settings › Agents Claude sign-in for a login or a space (absent: the home
  * login). The account is the one in the folder its sessions use, the space's
  * own agent's when it has one (null for an agent without a Claude Code folder).
  */

@@ -119,7 +119,7 @@ export function threadPermissions(mode: CodexPermissionMode): { approvalPolicy: 
   return { approvalPolicy: 'on-request', sandbox: 'workspace-write', approvalsReviewer: mode === 'auto' ? 'auto_review' : 'user' }
 }
 
-/** The mode a run starts in: the session's own choice, else what terminal sessions start in (Settings › Models › Codex). */
+/** The mode a run starts in: the session's own choice, else what terminal sessions start in (Settings › Agents). */
 export function startingMode(chosen: string | null, setting: CodexPermissionMode): CodexPermissionMode {
   return isMode(chosen) ? chosen : setting
 }

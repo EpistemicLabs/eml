@@ -4,7 +4,7 @@ import { HOME_LOGIN_ID, accountsAgree, agentsOn, loginIdFor, removalProblem, spa
 export type { LoginAgent, LoginSpace } from '../domain/login.js'
 
 /**
- * Settings › Models › Logins (domain/login.ts): the logins of the home, which agent
+ * Settings › Agents (domain/login.ts): the logins of the home, which agent
  * (and which space of an agent without a runtime of its own) runs on which, and each login's sign-ins. The rules are the domain's; this
  * keeps the book, the folders and the spaces in step with them.
  */

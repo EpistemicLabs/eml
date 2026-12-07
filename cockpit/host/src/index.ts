@@ -234,7 +234,7 @@ async function main() {
   // Downloads only when this home has none yet. Not awaited: the first download
   // can take minutes, and the brain server, the migration and the UI must not
   // wait for it. Until it is done, or if it fails, sessions say what's missing
-  // (Settings › Models retries).
+  // (Settings › About retries).
   const ledger = new SessionLedger()
   const cockpitMessages = new CockpitMessageStore(undefined, log)
   const stepsRead = new StepsReadStore(undefined, log)
@@ -262,7 +262,7 @@ async function main() {
       const error = provider.runtime.lastError()
       log(runtime
         ? `${name}: ${runtime} (cockpit-owned)`
-        // Without an error nothing went wrong: the CLI is installed when the user asks (Settings › Models).
+        // Without an error nothing went wrong: the CLI is installed when the user asks (Settings › About).
         : `${name}: not set up${error ? ` — ${error}` : ' (installed on request)'}`)
     })
     provider.runtime.scheduleUpdates()

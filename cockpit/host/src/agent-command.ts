@@ -1,3 +1,4 @@
+import { cockpitWideChoices } from './infrastructure/legacy-choices.js'
 import { createRequire } from 'node:module'
 import * as fs from 'node:fs'
 import * as net from 'node:net'
@@ -225,6 +226,7 @@ async function createHere(opts: CreateOptions, definitions: Record<string, unkno
     },
     loginFolders: (id) => loginById(id),
     slugify: core.slugifyIdentityName,
+    cockpitWide: cockpitWideChoices,
   })
   let made: { id: string }
   try {
@@ -240,7 +242,7 @@ async function createHere(opts: CreateOptions, definitions: Record<string, unkno
     await agents.moveSpaceToAgent(space.id, made.id)
     say(`space ${space.name}: ${before ? `was bound to ${before}, now` : 'now'} runs as ${made.id}`)
   }
-  say('Start the cockpit, then sign the agent in once (Settings › Agents, or Settings › Models with a space of it active).')
+  say('Start the cockpit, then sign the agent in once (Settings › Agents).')
 }
 
 async function createAgentCommand(argv: string[], core: Core & ProvisionCore & { slugifyIdentityName: (name: string) => string }): Promise<void> {

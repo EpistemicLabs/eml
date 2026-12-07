@@ -4,16 +4,17 @@ import type { SessionLogin } from '../domain/login.js'
 import { migratedChoices, type MigrationChoices } from '../domain/runtime-migration.js'
 import { KIND_NAMES, OWN, endpointHost, nameOf } from '../domain/subscription.js'
 import type { SubscriptionStore } from '../application/subscriptions.js'
-import { readDefaultProvider } from '../provider-settings.js'
-import { readClaudeLogin, readLoginMode, readPermissionMode } from './providers/claude/login.js'
-import { codexChoicesOf, readCodexSettings } from './providers/codex/settings.js'
-import { qwenEndpointSet, readQwenApiKey, readQwenSettings } from './providers/qwen/settings.js'
+import type { CockpitWideChoices } from '../application/agents.js'
+import { readDefaultProvider, writeDefaultProvider } from '../provider-settings.js'
+import { readClaudeLogin, readLoginMode, readPermissionMode, writePermissionMode } from './providers/claude/login.js'
+import { codexChoicesOf, codexSettings, readCodexSettings } from './providers/codex/settings.js'
+import { qwenEndpointSet, qwenSettings, readQwenApiKey, readQwenSettings } from './providers/qwen/settings.js'
 import { agentRuntimeFile, writeAgentRuntime } from './agent-records.js'
 
 /**
  * The move from the cockpit-wide settings and the logins to per-agent choices and subscriptions (domain/subscription.ts):
  *
- *   - the CLI new sessions started with and the permission modes (Settings › Models, agents.json) become each agent's
+ *   - the CLI new sessions started with and the permission modes (Settings › Models of before, agents.json) become each agent's
  *     `start` and `ask` (off only when every CLI acted without asking), Codex's network in the sandbox and reasoning effort (Settings › About) its `codex`;
  *   - the home login's setup-token in token mode becomes a Claude Code subscription, and the Qwen Code endpoint of each
  *     login an API: the agents on that login run on them.
@@ -94,4 +95,25 @@ export function settleAgentChoices(agentIds: string[], carry: () => MigrationCho
     settled.push(agentId)
   }
   return settled
+}
+
+/**
+ * The cockpit-wide choices an agent without a runtime of its own runs on (agents.json): the CLI new sessions start
+ * with, and "ask" for every agent CLI at once (on: each CLI that acted without asking asks again in its auto mode;
+ * off: Claude Code bypassPermissions, Codex and Qwen Code off).
+ */
+export const cockpitWideChoices: CockpitWideChoices = {
+  read: () => ({ start: readDefaultProvider() ?? 'claude', ask: askedBefore() }),
+  write(change) {
+    if (change.start !== undefined) writeDefaultProvider(change.start)
+    if (change.ask === false) {
+      writePermissionMode('bypassPermissions')
+      codexSettings.write({ permissionMode: 'off' })
+      qwenSettings.write({ permissionMode: 'off' })
+    } else if (change.ask === true) {
+      if (readPermissionMode() === 'bypassPermissions') writePermissionMode('auto')
+      if (readCodexSettings().permissionMode === 'off') codexSettings.write({ permissionMode: 'auto' })
+      if (readQwenSettings().permissionMode === 'off') qwenSettings.write({ permissionMode: 'auto' })
+    }
+  },
 }

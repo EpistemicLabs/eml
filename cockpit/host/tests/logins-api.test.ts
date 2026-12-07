@@ -256,7 +256,7 @@ describe('the logins API', () => {
     started.length = 0
     // main runs on the home login, where Codex is not signed in.
     const refused = await start({ provider: 'codex', spaceId: 'main' })
-    expect(refused).toEqual({ status: 409, body: { error: { code: 'NOT_SIGNED_IN', message: 'Codex is not signed in on My login. Sign in under Settings › Models › Logins.' } } })
+    expect(refused).toEqual({ status: 409, body: { error: { code: 'NOT_SIGNED_IN', message: 'Codex is not signed in for this space. Sign it in under Settings › Agents.' } } })
     expect(started).toEqual([])
     expect((await start({ provider: 'claude', spaceId: 'main' })).status).toBe(200)
     expect((await start({ provider: 'codex', spaceId: 'agent' })).status).toBe(200)

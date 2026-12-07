@@ -76,7 +76,7 @@ interface McpSignIn {
 function mcpSignIn(query: Query): McpSignIn {
   const calls = query as unknown as Partial<McpSignIn>
   if (typeof calls.mcpAuthenticate !== 'function' || typeof calls.mcpSubmitOAuthCallbackUrl !== 'function') {
-    throw new Error('This Claude Code cannot sign in to a tool server from the chat yet. Update it (Settings › Models › Claude Code › Check now), then sign in again from the chat\'s tool servers.')
+    throw new Error('This Claude Code cannot sign in to a tool server from the chat yet. Update it (Settings › About › Claude Code › Check now), then sign in again from the chat\'s tool servers.')
   }
   return calls as McpSignIn
 }
@@ -537,7 +537,7 @@ interface OpenRequest {
   suggestions: Parameters<CanUseTool>[2]['suggestions']
 }
 
-/** The mode a run starts in: the session's own choice, else what terminal sessions start in (Settings › Models). */
+/** The mode a run starts in: the session's own choice, else what terminal sessions start in (Settings › Agents). */
 export function startingMode(chosen: string | null, setting: string): string {
   return chosen ?? setting
 }

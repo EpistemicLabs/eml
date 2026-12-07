@@ -56,7 +56,7 @@ import { directoryQueryOf } from './application/session-tools.js'
 import { isProviderId, writeDefaultProvider } from './provider-settings.js'
 import { readLimits, writeLimits } from './session-limits.js'
 import { readTerminalFallback, writeTerminalFallback } from './terminal-fallback.js'
-// Settings › Models › Claude sign-in and About still speak Claude Code's own
+// Settings › Agents and About still speak Claude Code's own
 // shapes (login modes, its version); everything else about an agent CLI goes
 // through /api/providers.
 import { claudeVersion } from './infrastructure/providers/claude/isolation.js'
@@ -258,7 +258,7 @@ function fail(res: http.ServerResponse, err: unknown): void {
   json(res, 500, { error: { code: 'INTERNAL', message: (err as Error).message } })
 }
 
-/** Settings › Models: every provider with its runtime, and its sign-in and settings in one login. */
+/** Settings › Agents: every provider with its runtime, and its sign-in and settings in one login. */
 async function providerViews(deps: HostDeps, login: SessionLogin, spaceId: string, space: BrainSpace | null = null) {
   // The space's agent's "Starts with".
   const preferred = deps.providers.default(spaceId).id
@@ -279,7 +279,7 @@ async function providerViews(deps: HostDeps, login: SessionLogin, spaceId: strin
 
 /**
  * What a sign-in or a login-wide setting is for: the agent `?agent=<id>` names (Settings › Agents: its own folders,
- * on the login its record names), the login `?login=<id>` names (Settings › Models › Logins), else the request's
+ * on the login its record names), the login `?login=<id>` names (Settings › Agents: the sign-ins of an agent without its own environment), else the request's
  * space. Null when no login has that id; NO_SUCH_AGENT when the home has no agent with a runtime of its own by that id.
  */
 async function loginTarget(deps: HostDeps, url: URL, space: BrainSpace): Promise<LoginTarget | null | 'NO_SUCH_AGENT'> {
@@ -307,7 +307,7 @@ async function notOfferedIn(space: BrainSpace, provider: AgentProvider): Promise
     return { code: 'NOT_OFFERED', message: own.problem(provider.id) ?? `This agent has no ${provider.label} folder of its own.` }
   }
   if (offeredOn(sessionSpaceOf(space), await provider.auth.signedIn(space.login).catch(() => false))) return null
-  return { code: 'NOT_SIGNED_IN', message: `${provider.label} is not signed in on ${space.login.label}. Sign in under Settings › Models › Logins.` }
+  return { code: 'NOT_SIGNED_IN', message: `${provider.label} is not signed in for this space. Sign it in under Settings › Agents.` }
 }
 
 const NO_SUCH_LOGIN = { error: { code: 'NO_SUCH_LOGIN', message: 'There is no such login.' } }
@@ -326,7 +326,7 @@ function loginFailure(res: http.ServerResponse, err: unknown, loginInPath = fals
 }
 
 /**
- * Settings › Models › Sign in, without a terminal (AgentSignIn): POST starts an
+ * Settings › Agents, without a terminal (AgentSignIn): POST starts an
  * attempt into the target's folder (loginTarget), GET <attempt> reads it, POST <attempt>/code
  * hands the pasted code to the CLI, DELETE <attempt> ends it. The code only
  * passes through; no answer carries it back.
@@ -949,7 +949,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
   // and its team brains, sign-out. The session stays in the host (account.ts).
   if (resource === 'account' && await handleAccountApi(req, res, url, method, json, readJson, deps.accountGate)) return true
 
-  // Settings › Models › Logins (application/logins.ts): the logins with their sign-ins per agent CLI and the spaces on
+  // Settings › Agents (application/logins.ts): the logins with their sign-ins per agent CLI and the spaces on
   // each, a new one, its name, the default, and its removal.
   if (resource === 'logins' && parts.length <= 3) {
     try {
@@ -1364,7 +1364,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       }
     }
 
-    // Settings › Models: the agent CLIs sessions can run with — which one new
+    // Settings › Agents: the agent CLIs sessions can run with — which one new
     // sessions start with, each one's cockpit-owned runtime (version, background
     // updates, check now, roll back) and its own settings.
     // The launchers' agent picker: the models each chat-capable agent offers a new chat (application/chat-models.ts).
@@ -1392,7 +1392,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       }
       let handled = false
       if (!id && method === 'GET') {
-        // Settings › Models asks for a fresh look at the sign-ins (?refresh=1); the menus take the cached answer.
+        // Settings › Agents asks for a fresh look at the sign-ins (?refresh=1); the menus take the cached answer.
         if (url.searchParams.get('refresh') === '1') for (const p of deps.providers.all()) p.auth.invalidate()
         handled = true
       }
@@ -1441,7 +1441,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, de
       }
     }
 
-    // Claude sign-in (Settings › Models): mode (Claude Code login | setup-token),
+    // Claude sign-in (Settings › Agents): mode (Claude Code login | setup-token),
     // the account Claude Code reports, the optional token. The token is
     // write-only from the browser: GET returns set/prefix, never the value.
     if (resource === 'agents' && id === 'login' && !parts[3]) {

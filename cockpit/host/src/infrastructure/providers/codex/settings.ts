@@ -3,8 +3,8 @@ import { DEFAULT_EFFORT, EFFORT_ID, type CodexChoices } from '../../../domain/ag
 import { readAgentSettings, writeAgentSettings } from '../../../provider-settings.js'
 
 /**
- * How much a Codex session may do without asking (Settings › Models › Codex
- * permissions), kept in agents.json. Applies to sessions started from now on.
+ * How much a Codex session may do without asking (Settings › Agents, for an agent
+ * without its own environment: Ask before risky actions), kept in agents.json. Applies to sessions started from now on.
  *
  *   permissionMode
  *     auto (default)  Codex's sandbox — writes stay in the project folder —

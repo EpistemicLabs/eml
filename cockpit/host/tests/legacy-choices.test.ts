@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGENTS_DIR, AGENTS_FILE, CLAUDE_LOGIN_FILE, QWEN_API_KEY_FILE, SUBSCRIPTIONS_FILE, loginById } from '../src/paths.js'
-import { carryOverChoices, settleAgentChoices } from '../src/infrastructure/legacy-choices.js'
+import { carryOverChoices, cockpitWideChoices, settleAgentChoices } from '../src/infrastructure/legacy-choices.js'
 import { fileSubscriptionStore } from '../src/infrastructure/subscription-store.js'
 import { readAgentRuntime } from '../src/infrastructure/agent-records.js'
 
@@ -78,6 +78,18 @@ describe('carrying "ask" over', () => {
     expect(ask({ permissionMode: 'bypassPermissions', codexPermissionMode: 'ask', qwenPermissionMode: 'off' })).toBe(true)
     expect(ask({ permissionMode: 'bypassPermissions', codexPermissionMode: 'off', qwenPermissionMode: 'off' })).toBe(false)
     expect(ask({ permissionMode: 'auto', codexPermissionMode: 'off', qwenPermissionMode: 'off' })).toBe(true)
+  })
+})
+
+describe('the cockpit-wide choices an agent without a runtime of its own runs on', () => {
+  it('reads and writes the start and "ask" for every agent CLI at once', () => {
+    writeFileSync(AGENTS_FILE, JSON.stringify({ codexPermissionMode: 'ask' }))
+    expect(cockpitWideChoices.read()).toEqual({ start: 'claude', ask: true })
+    cockpitWideChoices.write({ start: 'codex', ask: false })
+    expect(cockpitWideChoices.read()).toEqual({ start: 'codex', ask: false })
+    expect(JSON.parse(readFileSync(AGENTS_FILE, 'utf8'))).toMatchObject({ defaultProvider: 'codex', permissionMode: 'bypassPermissions', codexPermissionMode: 'off', qwenPermissionMode: 'off' })
+    cockpitWideChoices.write({ ask: true })
+    expect(JSON.parse(readFileSync(AGENTS_FILE, 'utf8'))).toMatchObject({ permissionMode: 'auto', codexPermissionMode: 'auto', qwenPermissionMode: 'auto' })
   })
 })
 

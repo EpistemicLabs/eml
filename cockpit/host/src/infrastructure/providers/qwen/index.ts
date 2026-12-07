@@ -230,7 +230,7 @@ class QwenProvider implements AgentProvider {
    * Sessions need the CLI. The model endpoint is a login's (settings.ts): a login without one is not signed in
    * (auth below), so its spaces do not offer Qwen Code.
    */
-  readonly runtime: AgentRuntime = asAgentRuntime(qwenRuntime, 'Settings › Models › Qwen Code: "Set up now" installs it, then set the model endpoint; then reopen this pane.')
+  readonly runtime: AgentRuntime = asAgentRuntime(qwenRuntime, 'Settings › About › Qwen Code: "Set up now" installs it; then pick its API in Settings › Agents and reopen this pane.')
 
   /** "Signed in" here: the login has an endpoint. Read from the settings on every call, so nothing to cache. */
   readonly auth = {

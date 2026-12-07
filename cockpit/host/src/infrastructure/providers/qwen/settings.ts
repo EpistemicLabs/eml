@@ -7,7 +7,7 @@ import { readAgentSettings, writeAgentSettings } from '../../../provider-setting
 import { platform } from '../../platform/index.js'
 
 /**
- * Qwen Code's settings (Settings › Models › Qwen Code): the model endpoint and
+ * Qwen Code's settings (Settings › Agents): the model endpoint and
  * how much a session may do without asking. The endpoint is a login's
  * (domain/login.ts), its sign-in in effect: the home login keeps base URL and
  * model in agents.json and its key in

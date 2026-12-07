@@ -1,3 +1,4 @@
+import { cockpitWideChoices } from './infrastructure/legacy-choices.js'
 import { createRequire } from 'node:module'
 import type { AgentBrains } from './agents.js'
 import { agentSignInTarget } from './agent-runtime.js'
@@ -156,6 +157,7 @@ export function hostAgents(deps: HostAgentsDeps, ports: HostAgentPorts, logins: 
     logins,
     loginFolders: (id) => loginById(id),
     slugify: (require(CORE_INDEX) as { slugifyIdentityName: (name: string) => string }).slugifyIdentityName,
+    cockpitWide: cockpitWideChoices,
   })
 }
 

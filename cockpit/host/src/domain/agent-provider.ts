@@ -254,14 +254,14 @@ export interface AgentRuntime {
   lastError(): string | null
   scheduleUpdates(): void
   state(): RuntimeState
-  /** Install it, or look for a newer version (Settings › Models › "Check now" / "Set up now"). */
+  /** Install it, or look for a newer version (Settings › About › "Check now" / "Set up now"). */
   check(): Promise<RuntimeState>
   /** Back to the previous version; rejects when there is none. */
   rollback(): Promise<RuntimeState>
   setAutoUpdate(autoUpdate: boolean): RuntimeState
 }
 
-/** A provider's own user settings (Settings › Models), as a flat record. */
+/** A provider's own user settings (Settings › Agents), as a flat record. */
 export interface AgentSettings {
   /** The settings as they stand for this login (absent: the default login); a setting kept for the whole cockpit reads the same in every login. */
   read(login?: SessionLogin): Record<string, boolean | string>
@@ -288,7 +288,7 @@ export type LoginTarget = Pick<SessionSpace, 'login' | 'runtime'>
 
 /**
  * A sign-in the host runs with the provider's CLI on the user's behalf, so the
- * user never needs a terminal for it (Settings › Models, the first-run card).
+ * user never needs a terminal for it (Settings › About, the first-run card).
  * The page shows `url`; the user signs in there, and either types `userCode`
  * on that page (a device code) or brings back the code the page shows and
  * pastes it here (`takesCode`), which the host hands to the CLI.
