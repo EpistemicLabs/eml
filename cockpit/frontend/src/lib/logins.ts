@@ -16,8 +16,13 @@ export interface LoginAccount {
 }
 
 export interface LoginProviderState {
+  /** Signed in in the login's own folder (a space whose agent has not moved to its own runtime yet). */
   signedIn: boolean;
   account: LoginAccount | null;
+  /** What the agents on it report from their own folders. Missing from an older host. */
+  agents?: Array<{ id: string; account: LoginAccount }>;
+  /** Its own account and its agents' are one. Missing from an older host. */
+  accountsAgree?: boolean;
 }
 
 export interface LoginInfo {

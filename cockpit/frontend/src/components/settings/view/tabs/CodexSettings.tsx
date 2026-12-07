@@ -1,10 +1,8 @@
-// Settings › Models › Codex (beta), in the order every provider uses:
-// sign-in (ChatGPT's device code, run by the host through app-server —
-// AgentSignIn), permissions, version. Until the cockpit's own Codex CLI is set up,
-// only the set-up row shows.
+// Settings › Models › Codex (beta), in the order every provider uses: permissions, chat, version. Signing in is per
+// agent, into its own folders, in Settings › Agents; this page only points there. Until the cockpit's own Codex CLI
+// is set up, only the set-up row shows.
 import { useSetProviderSettings, type AgentProviderInfo } from '@/lib/providers';
 import { Switch } from '@/shared/view/ui';
-import AgentSignIn from '@/components/sign-in/AgentSignIn';
 import SettingsCard from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
@@ -50,9 +48,9 @@ const EFFORTS: ReadonlyArray<{ value: string; label: string; description: string
   { value: 'xhigh', label: 'Extra high', description: 'Extra high — the most depth most models offer; slowest, and uses the most of your limits.' },
 ];
 
-/** `login`: the login these settings act on; without it the open space's. */
-export default function CodexSettings({ codex, login }: { codex: AgentProviderInfo; login?: string }) {
-  const setSettings = useSetProviderSettings('codex', login);
+/** Its settings are the whole cockpit's. */
+export default function CodexSettings({ codex }: { codex: AgentProviderInfo }) {
+  const setSettings = useSetProviderSettings('codex');
   const mode: CodexPermissionMode =
     PERMISSION_MODES.find((option) => option.value === codex.settings?.permissionMode)?.value ?? 'auto';
   const sandboxed = mode !== 'off';
@@ -71,23 +69,7 @@ export default function CodexSettings({ codex, login }: { codex: AgentProviderIn
 
   return (
     <div className="flex flex-col gap-7">
-      <SettingsSection title="Sign-in" description="The sign-in belongs to this cockpit only — a Codex you already use on this computer is not touched.">
-        <SettingsCard divided>
-          <SettingsRow
-            label="Codex sign-in"
-            description={codex.signedIn ? 'Signed in.' : 'Not signed in yet. Sign in with your ChatGPT account: the cockpit shows a code to enter on OpenAI’s sign-in page.'}
-          />
-          {!codex.signedIn && (
-            <div className="py-2.5">
-              <AgentSignIn provider="codex" label="Sign in with ChatGPT" login={login} onDone={() => {}} />
-            </div>
-          )}
-          <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
-            The first Codex session asks once whether to trust the cockpit’s hooks — choose “Trust all”; they report the
-            session’s state to the cockpit and load your brain.
-          </div>
-        </SettingsCard>
-      </SettingsSection>
+      <p className="text-ui leading-4.5 text-(--color-v2-faint)">Each agent signs in on its own, in Settings › Agents.</p>
 
       <SettingsSection
         title="Permissions"
@@ -123,6 +105,10 @@ export default function CodexSettings({ codex, login }: { codex: AgentProviderIn
           </SettingsRow>
           <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
             Worker sessions opened by another session always run in Auto — nobody is watching them.
+          </div>
+          <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
+            The first Codex session asks once whether to trust the cockpit’s hooks — choose “Trust all”; they report the
+            session’s state to the cockpit and load your brain.
           </div>
           {setSettings.isError && <p className="py-2.5 text-ui leading-4.5 text-stopped-ink">{setSettings.error.message}</p>}
         </SettingsCard>

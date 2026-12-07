@@ -9,7 +9,8 @@ import ModelsTab from './ModelsTab';
 
 vi.mock('./RuntimeRows', () => ({ default: () => null }));
 
-// One login: the user picks nothing. Several: a picker says which login the sign-ins act on.
+// The logins: each a subscription, with the agents on it and the account they report. Signing in is Settings › Agents';
+// only Qwen Code's endpoint is kept per login, so only its tab has a login picker.
 
 const claude = {
   id: 'claude', label: 'Claude Code', version: '2.1.0', problem: null, problemHint: '', signedIn: false, isDefault: true, settings: null,
@@ -28,6 +29,11 @@ const qwen = {
   id: 'qwen', label: 'Qwen Code', version: '0.29.4', problem: null, problemHint: '', signedIn: false, isDefault: false,
   settings: { permissionMode: 'auto', baseUrl: '', model: '', apiKeySet: false, sandboxed: false },
   runtime: { channel: 'stable', autoUpdate: true, current: '0.29.4', previous: null, lastCheckAt: null, lastResult: null },
+};
+const codex = {
+  id: 'codex', label: 'Codex', version: '0.174.0', problem: null, problemHint: '', signedIn: false, isDefault: false,
+  settings: { permissionMode: 'auto', sandboxNetwork: false, reasoningEffort: 'default' },
+  runtime: { channel: 'stable', autoUpdate: true, current: '0.174.0', previous: null, lastCheckAt: null, lastResult: null },
 };
 const ON_LOGINS = [
   { id: 'main-id', name: 'Main', main: true, shared: false, agent: 'juno', login: { id: 'home', label: 'Home' } },
@@ -105,10 +111,10 @@ describe('Settings › Models › Logins', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/logins', expect.objectContaining({ method: 'POST', body: JSON.stringify({ label: 'Work' }) }));
   });
 
-  it('with two logins shows the picker and why a login cannot be removed', async () => {
+  it('with two logins shows why a login cannot be removed', async () => {
     logins = [home, work, side];
     await show();
-    await screen.findByRole('combobox', { name: 'Login' });
+    await screen.findAllByRole('button', { name: 'Remove' });
     const [removeHome, removeWork, removeSide] = screen.getAllByRole('button', { name: 'Remove' }) as HTMLButtonElement[];
     expect(removeHome.disabled).toBe(true);
     expect(removeHome.getAttribute('title')).toBe("The home login can't be removed.");
@@ -122,7 +128,7 @@ describe('Settings › Models › Logins', () => {
   it('renames a login', async () => {
     logins = [home, work];
     await show();
-    await screen.findByRole('combobox', { name: 'Login' });
+    await screen.findAllByRole('button', { name: 'Remove' });
     fireEvent.click(screen.getAllByRole('button', { name: 'Rename' })[1]);
     fireEvent.change(screen.getByLabelText('Login name'), { target: { value: 'Office' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
@@ -132,7 +138,7 @@ describe('Settings › Models › Logins', () => {
   it('leaves a login unchanged when the rename is cancelled', async () => {
     logins = [home, work];
     await show();
-    await screen.findByRole('combobox', { name: 'Login' });
+    await screen.findAllByRole('button', { name: 'Remove' });
     fireEvent.click(screen.getAllByRole('button', { name: 'Rename' })[1]);
     fireEvent.change(screen.getByLabelText('Login name'), { target: { value: 'Office' } });
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -144,7 +150,7 @@ describe('Settings › Models › Logins', () => {
   it('makes a login the default', async () => {
     logins = [home, work];
     await show();
-    await screen.findByRole('combobox', { name: 'Login' });
+    await screen.findAllByRole('button', { name: 'Remove' });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Make default' })); });
     expect(fetchMock).toHaveBeenCalledWith('/api/logins/work', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ default: true }) }));
   });
@@ -152,7 +158,7 @@ describe('Settings › Models › Logins', () => {
   it('shows the host message when it refuses a removal', async () => {
     logins = [home, work, { ...side, spaces: [], removalProblem: null }];
     await show();
-    await screen.findByRole('combobox', { name: 'Login' });
+    await screen.findAllByRole('button', { name: 'Remove' });
     await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[2]); });
     await screen.findByText('The login is used by Other.');
   });
@@ -163,7 +169,7 @@ describe('Settings › Models › Logins', () => {
       { ...work, agents: ['juno', 'nova'], removalProblem: 'To remove it, give its agents another login first.' },
     ];
     await show();
-    await screen.findByRole('combobox', { name: 'Login' });
+    await screen.findAllByRole('button', { name: 'Remove' });
     expect(await screen.findByText('Used by Juno and Nova')).toBeTruthy();
     expect(screen.getByText('Used by Juno')).toBeTruthy();
     const removeWork = screen.getAllByRole('button', { name: 'Remove' })[1] as HTMLButtonElement;
@@ -173,22 +179,43 @@ describe('Settings › Models › Logins', () => {
     expect(screen.queryByText(/Juno, Nova|Juno and Nova;/)).toBeNull();
   });
 
-  it('shows a login\'s sign-in through the agent whose own folders hold it', async () => {
-    logins = [home, { ...work, agents: ['nova'], providers: { claude: { signedIn: false, account: null }, codex: { signedIn: false, account: null } } }];
+  it('shows the account the agents on a login report', async () => {
+    logins = [home, { ...work, agents: ['nova'], providers: {
+      claude: { signedIn: false, account: null, agents: [{ id: 'nova', account: { email: 'nova@example.com', plan: 'pro' } }], accountsAgree: true },
+    } }];
     await show();
-    expect(await screen.findByText('Claude Code: signed in through Nova')).toBeTruthy();
-    expect(screen.getByText('Claude Code: name@example.com · Max')).toBeTruthy();
+    expect(await screen.findByText('Claude Code: nova@example.com · Pro')).toBeTruthy();
+    expect(screen.queryByText(/different accounts/)).toBeNull();
   });
 
-  it('signs in the picked login when it is not the open space\'s', async () => {
+  it('warns when the agents on one login report different accounts, naming whose is which', async () => {
+    logins = [home, { ...work, agents: ['juno', 'nova'], providers: {
+      claude: {
+        signedIn: false, account: null, accountsAgree: false,
+        agents: [{ id: 'juno', account: { email: 'juno@example.com', plan: 'max' } }, { id: 'nova', account: { email: 'nova@example.com', plan: 'pro' } }],
+      },
+    } }];
+    await show();
+    expect(await screen.findByText('Claude Code: different accounts — Juno: juno@example.com · Max; Nova: nova@example.com · Pro')).toBeTruthy();
+  });
+
+  it('offers no sign-in per login: signing in is per agent, in Settings › Agents', async () => {
     logins = [home, work];
     await show();
-    const picker = await screen.findByRole('combobox', { name: 'Login' });
-    expect((picker as HTMLSelectElement).value).toBe('home');
-    await act(async () => { fireEvent.change(picker, { target: { value: 'work' } }); });
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/agents/login?login=work'));
-    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Sign in to Claude' })); });
-    expect(fetchMock).toHaveBeenCalledWith('/api/providers/claude/sign-in?login=work', expect.objectContaining({ method: 'POST' }));
+    await screen.findAllByRole('button', { name: 'Remove' });
+    expect(screen.queryByRole('combobox', { name: 'Login' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Sign in to Claude' })).toBeNull();
+    expect(screen.getByText('Each agent signs in on its own, in Settings › Agents.')).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/sign-in'), expect.anything());
+  });
+
+  it('offers no Codex sign-in either; the trust note for its hooks stays', async () => {
+    providers = [claude, codex];
+    await show();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Codex (beta)' }));
+    expect(await screen.findByText(/choose “Trust all”/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Sign in with ChatGPT' })).toBeNull();
+    expect(screen.getByText('Each agent signs in on its own, in Settings › Agents.')).toBeTruthy();
   });
 });
 
@@ -207,9 +234,11 @@ describe('Settings › Models › the login the settings act on', () => {
 
   it('acts on the agent\'s login in a space whose agent has a runtime of its own', async () => {
     logins = [home, work];
+    providers = [claude, qwen];
     spaces = [{ id: 'main-id', name: 'Main', main: true, shared: false, agent: 'nova', ownRuntime: true, login: null }];
     await loadSpaces();
     await show();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Qwen Code (beta)' }));
     await waitFor(async () => expect(((await screen.findByRole('combobox', { name: 'Login' })) as HTMLSelectElement).value).toBe('work'));
     // The host's default for the space is the agent's login already: nothing to name.
     expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('login=home'), expect.anything());

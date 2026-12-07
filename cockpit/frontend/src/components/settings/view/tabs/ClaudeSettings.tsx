@@ -1,8 +1,7 @@
-// Settings › Models › Claude Code, in the order every provider uses: sign-in,
-// permissions, version, then the advanced setup-token. Sign-in default: the regular Claude Code sign-in, which the host
-// runs here without a terminal (AgentSignIn) and Claude Code keeps in the
-// config dir of the active space's sessions. The setup-token is for runtimes without a
-// browser; it goes to the host once (PUT /api/agents/login) and is never read
+// Settings › Models › Claude Code, in the order every provider uses: permissions, version, then the advanced
+// setup-token. Signing in is per agent, into its own folders, in Settings › Agents; this page only points there.
+// The setup-token is for runtimes without a browser and signs in the home login's sessions only (a space whose agent
+// has not moved to its own runtime yet); it goes to the host once (PUT /api/agents/login) and is never read
 // back — only a short prefix.
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
@@ -11,7 +10,6 @@ import type { AgentProviderInfo } from '@/lib/providers';
 import { cn } from '@/lib/utils';
 import { Button, FOCUS, Input, Switch } from '@/shared/view/ui';
 import { api } from '@/utils/api';
-import AgentSignIn from '@/components/sign-in/AgentSignIn';
 import SettingsCard from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
@@ -19,27 +17,13 @@ import RuntimeRows from './RuntimeRows';
 
 type LoginMode = 'login' | 'token';
 type PermissionMode = 'auto' | 'bypassPermissions';
-type Account = { loggedIn: boolean; authMethod: string | null; subscriptionType: string | null; email: string | null };
 type LoginStatus = {
   mode: LoginMode;
-  /** The sessions sign in through their own folder (an added login or the space's own agent); the setup-token does not apply. Missing from an older host. */
-  ownLogin?: boolean;
   permissionMode: PermissionMode;
   token: { set: boolean; prefix: string | null };
-  account: Account | null;
 };
 
-function accountLabel(status: LoginStatus | null): string {
-  if (!status) return 'Checking…';
-  const account = status.account;
-  if (!account) return 'Unknown — Claude Code did not report a status.';
-  if (!account.loggedIn) return 'Not signed in yet.';
-  const plan = account.subscriptionType ? `Claude ${account.subscriptionType[0].toUpperCase()}${account.subscriptionType.slice(1)}` : null;
-  const via = account.authMethod === 'oauth_token' ? 'setup-token' : account.authMethod;
-  return [account.email, plan, via ? `via ${via}` : null].filter(Boolean).join(' · ') || 'Signed in.';
-}
-
-/** `login`: the login these settings act on; without it the open space's. */
+/** `login`: the login these settings act on (the setup-token is the home login's); without it the open space's. */
 export default function ClaudeSettings({ claude, login }: { claude: AgentProviderInfo; login?: string }) {
   const [status, setStatus] = useState<LoginStatus | null>(null);
   const [token, setToken] = useState('');
@@ -48,9 +32,9 @@ export default function ClaudeSettings({ claude, login }: { claude: AgentProvide
   const [editing, setEditing] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
-  const load = useCallback(async (refresh = false) => {
+  const load = useCallback(async () => {
     try {
-      const response = await api.claudeLogin(refresh, login);
+      const response = await api.claudeLogin(false, login);
       if (response.ok) setStatus((await response.json()) as LoginStatus);
     } catch {
       setStatus(null);
@@ -84,9 +68,6 @@ export default function ClaudeSettings({ claude, login }: { claude: AgentProvide
   const setPermissionMode = (mode: PermissionMode) => run(() => api.setPermissionMode(mode, login));
   const bypass = status?.permissionMode === 'bypassPermissions';
 
-  // The setup-token signs in the home login's sessions only, never an added login or a space's own agent.
-  const tokenMode = status?.mode === 'token' && status.ownLogin !== true;
-  // The switch itself is the cockpit's, whichever space is active.
   const tokenModeOn = status?.mode === 'token';
   const showTokenForm = editing || status?.token.set === false;
   // A token in use keeps the advanced part open — it decides how sessions sign in.
@@ -94,35 +75,7 @@ export default function ClaudeSettings({ claude, login }: { claude: AgentProvide
 
   return (
     <div className="flex flex-col gap-7">
-      <SettingsSection
-        title="Sign-in"
-        description="Sessions run on your Claude subscription. The sign-in belongs to this cockpit only — your own Claude Code setup is not touched."
-      >
-        <SettingsCard divided>
-          <SettingsRow
-            label={tokenMode ? 'Signed in via setup-token' : 'Claude Code login'}
-            description={accountLabel(status)}
-            inline
-          >
-            <Button variant="ghost" size="sm" onClick={() => void load(true)} disabled={busy}>
-              Refresh
-            </Button>
-          </SettingsRow>
-          {!tokenMode && status?.account?.loggedIn !== true && (
-            <div className="space-y-3 py-2.5">
-              <p className="text-ui leading-4.5 text-(--color-v2-faint)">
-                {claude.version
-                  ? status?.ownLogin
-                    ? "Sign in to Claude for this space's agent: it keeps a login of its own."
-                    : 'Sign in to Claude with your subscription.'
-                  : 'Claude Code is not set up yet — see Version below.'}
-              </p>
-              <AgentSignIn provider="claude" label="Sign in to Claude" login={login} disabled={busy || !claude.version} onDone={() => void load(true)} />
-            </div>
-          )}
-          {error && !showAdvanced && <p className="py-2.5 text-ui leading-4.5 text-stopped-ink">{error}</p>}
-        </SettingsCard>
-      </SettingsSection>
+      <p className="text-ui leading-4.5 text-(--color-v2-faint)">Each agent signs in on its own, in Settings › Agents.</p>
 
       <SettingsSection
         title="Permissions"
@@ -151,6 +104,7 @@ export default function ClaudeSettings({ claude, login }: { claude: AgentProvide
           <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
             Chrome is switched per agent, in Settings › Agents.
           </div>
+          {error && !showAdvanced && <p className="py-2.5 text-ui leading-4.5 text-stopped-ink">{error}</p>}
         </SettingsCard>
       </SettingsSection>
 

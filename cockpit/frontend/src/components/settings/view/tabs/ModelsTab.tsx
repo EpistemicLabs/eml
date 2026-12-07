@@ -1,8 +1,8 @@
 // Settings › Models — the agent CLIs sessions run with. On top, the logins
-// (one subscription per CLI each), then which CLI new sessions start with;
+// (one subscription each, with the agents on it and the account they report), then which CLI new sessions start with;
 // below, one provider at a time (opening on the default), each in the same
-// order: sign-in, permissions, version. With several logins a picker says
-// which login the provider settings act on. A session keeps the CLI it was
+// order: permissions, version. Signing in is per agent, in Settings › Agents. Qwen Code's endpoint is kept per login:
+// with several logins its tab has a picker for the login it acts on. A session keeps the CLI it was
 // started with; the "+" in the sidebar starts one with another.
 import { useEffect, useState } from 'react';
 
@@ -47,11 +47,14 @@ export default function ModelsTab({ onCloseSettings }: { onCloseSettings?: () =>
   const shownLogin = logins.length > 1 && (picked || spaceLoginKnown)
     ? picked ?? logins.find((l) => l.id === activeLoginId) ?? logins.find((l) => l.default)
     : undefined;
-  // Named to the host when asked for, or when it is not the open space's own.
-  const login = shownLogin && (shownLogin.id === target?.login || shownLogin.id !== activeLoginId) ? shownLogin.id : undefined;
-  const { data: loginProviders } = useProviders({ refresh: true, login });
-
   const defaultProvider = providers?.find((provider) => provider.isDefault) ?? providers?.[0];
+  // Only Qwen Code keeps a setting per login (its endpoint); signing in is per agent, in Settings › Agents.
+  const onQwen = (shown ?? defaultProvider?.id) === 'qwen';
+  // Named to the host when asked for, or when it is not the open space's own.
+  const login = onQwen && shownLogin && (shownLogin.id === target?.login || shownLogin.id !== activeLoginId) ? shownLogin.id : undefined;
+  const { data: loginProviders } = useProviders({ refresh: true, login });
+  // The setup-token belongs to the home login.
+  const homeLogin = logins.find((l) => l.home)?.id;
   useEffect(() => {
     if (shown === null && defaultProvider) setShown(defaultProvider.id);
   }, [shown, defaultProvider]);
@@ -96,9 +99,9 @@ export default function ModelsTab({ onCloseSettings }: { onCloseSettings?: () =>
       </SettingsSection>
 
       <SettingsSection title="Per CLI">
-        {shownLogin && (
+        {shownLogin && onQwen && (
           <SettingsCard className="mb-3">
-            <SettingsRow label="Login" description="The login these sign-ins and settings are for." inline>
+            <SettingsRow label="Login" description="The login whose model endpoint these settings are for." inline>
               <Select aria-label="Login" value={shownLogin.id} onChange={(e) => setPickedLogin(e.target.value)} className={SETTINGS_INPUT_CLASS}>
                 {logins.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
               </Select>
@@ -113,8 +116,8 @@ export default function ModelsTab({ onCloseSettings }: { onCloseSettings?: () =>
         />
         <div className="flex flex-col gap-7 pt-5">
           {!current && <p className="text-ui text-(--color-v2-faint)">Checking…</p>}
-          {claude && <ClaudeSettings key={login ?? ''} claude={claude} login={login} />}
-          {codex && <CodexSettings key={login ?? ''} codex={codex} login={login} />}
+          {claude && <ClaudeSettings key={homeLogin ?? ''} claude={claude} login={homeLogin} />}
+          {codex && <CodexSettings codex={codex} />}
           {qwen && <QwenSettings key={login ?? ''} qwen={qwen} login={login} />}
         </div>
       </SettingsSection>

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import type { AgentProviderInfo } from '@/lib/providers';
 
@@ -30,5 +30,20 @@ describe('Settings › Models › Claude Code and Chrome', () => {
     expect(screen.queryByRole('switch', { name: /chrome/i })).toBeNull();
     expect(screen.getByText('Chrome is switched per agent, in Settings › Agents.')).toBeTruthy();
     expect(fetcher).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: 'PATCH' }));
+  });
+});
+
+describe('Settings › Models › Claude Code sign-in', () => {
+  it('offers no sign-in of its own: each agent signs in in Settings › Agents', async () => {
+    await show({ account: { loggedIn: false, authMethod: null, subscriptionType: null, email: null } });
+    expect(screen.queryByText('Claude Code login')).toBeNull();
+    expect(screen.queryByText('Sign in to Claude with your subscription.')).toBeNull();
+    expect(screen.getByText('Each agent signs in on its own, in Settings › Agents.')).toBeTruthy();
+  });
+
+  it('keeps the setup-token for the home login, behind Advanced', async () => {
+    await show({});
+    fireEvent.click(screen.getByRole('button', { name: /Advanced: setup-token/ }));
+    expect(screen.getByRole('switch', { name: 'Use the setup-token for sessions' })).toBeTruthy();
   });
 });

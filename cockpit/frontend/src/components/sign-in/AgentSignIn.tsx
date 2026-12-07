@@ -9,7 +9,6 @@ import { useEffect, useRef, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 
 import { Button, Input, LINK } from '@/shared/view/ui';
-import { withLogin } from '@/utils/api';
 
 export type SignInAttempt = {
   id: string;
@@ -31,9 +30,9 @@ async function call(path: string, init?: RequestInit): Promise<SignInAttempt> {
   return body as SignInAttempt;
 }
 
-/** The query that says whose sign-in it is: the agent's (its own folders), the login's, else the open space's. */
-const signInPath = (path: string, agent?: string, login?: string): string =>
-  agent ? `${path}${path.includes('?') ? '&' : '?'}agent=${encodeURIComponent(agent)}` : withLogin(path, login);
+/** The query that says whose sign-in it is: the agent's (its own folders), else the open space's (the first run's). */
+const signInPath = (path: string, agent?: string): string =>
+  agent ? `${path}${path.includes('?') ? '&' : '?'}agent=${encodeURIComponent(agent)}` : path;
 
 const post = (body?: unknown): RequestInit => ({
   method: 'POST',
@@ -47,7 +46,6 @@ export default function AgentSignIn({
   disabled = false,
   onDone,
   wide = false,
-  login,
   agent,
   quiet = false,
 }: {
@@ -58,15 +56,13 @@ export default function AgentSignIn({
   onDone: () => void;
   /** The start button takes the full width (the first-run card). */
   wide?: boolean;
-  /** The login to sign in; without it the open space's. */
-  login?: string;
-  /** The agent to sign in, into its own folders (Settings › Agents); wins over `login`. */
+  /** The agent to sign in, into its own folders (Settings › Agents); without it the open space's agent (the first run). */
   agent?: string;
   /** An outlined start button, where several sign-ins share a view and none is its one main action. */
   quiet?: boolean;
 }) {
   const base = `/api/providers/${provider}/sign-in`;
-  const target = (path: string) => signInPath(path, agent, login);
+  const target = (path: string) => signInPath(path, agent);
   const [attempt, setAttempt] = useState<SignInAttempt | null>(null);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -81,12 +77,12 @@ export default function AgentSignIn({
   useEffect(() => {
     if (!attempt || attempt.state !== 'waiting') return;
     const timer = window.setInterval(() => {
-      call(signInPath(`${base}/${attempt.id}`, agent, login))
+      call(signInPath(`${base}/${attempt.id}`, agent))
         .then((next) => { if (next.state !== 'waiting') setAttempt((now) => (now?.id === next.id && now.state === 'waiting' ? next : now)); })
         .catch(() => { /* the host is away for a moment; the next read tells */ });
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [attempt, base, login, agent]);
+  }, [attempt, base, agent]);
 
   useEffect(() => {
     if (attempt?.state !== 'done') return;
