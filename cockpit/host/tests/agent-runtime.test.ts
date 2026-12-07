@@ -153,6 +153,11 @@ describe('what a v2 record runs on', () => {
     expect(JSON.parse(readFileSync(recordFile, 'utf8')).codex).toEqual({ sandboxNetwork: true, reasoningEffort: 'high' })
   })
 
+  it('reads Codex settings it does not know past, as a newer cockpit may write them', () => {
+    writeRecord({ ...v2(), codex: { sandboxNetwork: true, reasoningEffort: 'high', approvals: 'later' } })
+    expect(readAgentRuntime(AGENT).codex).toEqual({ sandboxNetwork: true, reasoningEffort: 'high' })
+  })
+
   it('reads a record from before them with its own sign-ins, Claude Code and asking', () => {
     const { use: _use, start: _start, ask: _ask, codex: _codex, ...older } = v2()
     writeRecord(older)

@@ -119,12 +119,15 @@ export const choicesStored = (raw: unknown): boolean => !!raw && typeof raw === 
 /** Whether a record file names its Codex settings; one that doesn't gets the cockpit-wide ones of before at boot. */
 export const codexStored = (raw: unknown): boolean => !!raw && typeof raw === 'object' && 'codex' in raw
 
-/** Codex settings as given (whole or a part of them, over `base`), or what is wrong with them. */
-export function parseCodexChoices(raw: unknown, base: CodexChoices = DEFAULT_CODEX, where = 'codex'): { codex: CodexChoices } | { problem: string } {
+/**
+ * Codex settings as given (whole or a part of them, over `base`), or what is wrong with them. `strict`: a key it does
+ * not know is wrong (a change asked for); without it, one is passed over (a record a newer cockpit may have written).
+ */
+export function parseCodexChoices(raw: unknown, base: CodexChoices = DEFAULT_CODEX, where = 'codex', strict = true): { codex: CodexChoices } | { problem: string } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { problem: `${where} must be an object` }
   const given = raw as Record<string, unknown>
   const unknown = Object.keys(given).find((key) => key !== 'sandboxNetwork' && key !== 'reasoningEffort')
-  if (unknown) return { problem: `${where}.${unknown} is not a Codex setting` }
+  if (unknown && strict) return { problem: `${where}.${unknown} is not a Codex setting` }
   if (given.sandboxNetwork !== undefined && typeof given.sandboxNetwork !== 'boolean') return { problem: `${where}.sandboxNetwork must be true or false` }
   if (given.reasoningEffort !== undefined && (typeof given.reasoningEffort !== 'string' || !EFFORT_ID.test(given.reasoningEffort))) return { problem: `${where}.reasoningEffort must be "default" or an effort id` }
   return { codex: { sandboxNetwork: (given.sandboxNetwork as boolean | undefined) ?? base.sandboxNetwork, reasoningEffort: (given.reasoningEffort as string | undefined) ?? base.reasoningEffort } }
@@ -144,7 +147,7 @@ function parseChoices(parsed: Record<string, unknown>, file: string): Choices | 
   if (parsed.ask !== undefined && typeof parsed.ask !== 'boolean') return { problem: `${file}: ask must be true or false` }
   let codex: CodexChoices = { ...DEFAULT_CODEX }
   if (parsed.codex !== undefined) {
-    const read = parseCodexChoices(parsed.codex, DEFAULT_CODEX, `${file}: codex`)
+    const read = parseCodexChoices(parsed.codex, DEFAULT_CODEX, `${file}: codex`, false)
     if ('problem' in read) return read
     codex = read.codex
   }
