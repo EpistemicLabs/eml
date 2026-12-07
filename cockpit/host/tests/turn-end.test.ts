@@ -419,6 +419,7 @@ describe('the texts', () => {
     // Without a call, who moves next cannot be missing from it.
     expect(reminder(['call', 'next'])).toBe(reminder(['call']))
     expect(reminder(['call', 'when'])).toBe(reminder(['call']))
+    expect(reminder(['move', 'next', 'when'])).toBe(reminder(['move']))
     // A session without the tool is not told about a block any more (a terminal fallback session has no turn routing).
     expect(reminder(['next'], { tool: false })).toBe(reminder(['next']))
     // A session that gets the tool from an MCP server: the name the tool goes by there.

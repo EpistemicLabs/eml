@@ -516,7 +516,7 @@ const MISSING_ORDER: readonly Missing[] = ['call', 'move', 'reply', 'questions',
 
 function missingText(missing: readonly Missing[]): string {
   // Without a call there is nothing an ask or a check could be missing from.
-  const named = missing.includes('call') ? missing.filter((m) => m !== 'next' && m !== 'when') : missing
+  const named = missing.includes('call') || missing.includes('move') ? missing.filter((m) => m !== 'next' && m !== 'when') : missing
   return MISSING_ORDER.filter((m) => named.includes(m)).map((m) => MISSING[m]).join(' ')
 }
 
