@@ -414,11 +414,11 @@ const FIELD = {
   result: 'where the task stands now, in one sentence',
   who: `the handle of the user, or of another member or agent; ${OUTSIDE}<name> for someone outside the space`,
   what: 'what they do',
-  kind: 'for the user: do (a step they take themselves, outside this chat: sign, call, send, decide; their Inbox shows it as their move) or review (a result to look at; the default)',
+  kind: 'for the user: do (a step they take themselves, outside this chat: sign, call, send; their Inbox shows it as their move) or review (a finished result, with nothing left for them to decide and nothing left for you to do after their yes: approving it can close the task; the default)',
   due: `when the step is due, as ${DUE_FORMAT}`,
   when: `the time you look again, as ${WHEN_FORMAT} in the user's time zone`,
   why: 'what you will check then; you read it when the cockpit wakes you',
-  questions: 'what only the user can decide',
+  questions: 'what only the user can decide, before you go on or before the task can close. Every open decision goes here, never into a review\'s what',
   failed: 'what went wrong, in one sentence',
   checked: 'what you verified yourself',
   claimed: 'what you took over unverified',
@@ -429,7 +429,9 @@ const FIELD = {
 const whenField = (zone?: string | null) => (zone ? `${FIELD.when}: ${zone}` : FIELD.when)
 
 const STOP = 'when you stop and the stop changes who has to act or where the task stands'
-const PLAIN = 'for a turn that is plain conversation'
+/** Watched or not, a task handed to the agent needs the call at every stop; the user's own task only when the stop changes something. */
+const HANDED_OVER = 'On a task handed to you, every stop needs a call unless the task already says who moves next'
+const PLAIN = 'for plain conversation on a task that is the user\'s own'
 /** An ask for someone else needs something that brings the task back up. */
 const OTHERS_NEED_CHECK = 'An ask for anyone but the user needs a check, or a next run from the task\'s schedule'
 /** What a check does to the task's wake-up, and what leaving it out does. */
@@ -461,13 +463,13 @@ const mcpTool = (server: string) => `mcp__${server}__${END_TURN_TOOL}`
  */
 export function endTurnDescription(zone?: string | null): string {
   return [
-    `Call ${END_TURN_TOOL} once ${STOP}. Make no call ${PLAIN}.`,
+    `Call ${END_TURN_TOOL} once ${STOP}. ${HANDED_OVER}. Make no call ${PLAIN}.`,
     `Call it first, then write your reply once ${VISIBLE}, as the last thing in the turn: the user reads only that, never the call or your thinking.`,
     `result: ${FIELD.result}. It is shown under the task's name in every list.`,
     `ask: whose move it is, when it is not yours. who: ${FIELD.who}. what: ${FIELD.what}. kind: ${FIELD.kind}. due: ${FIELD.due}. ${OTHERS_NEED_CHECK}.`,
     `check: when you look again. when: ${whenField(zone)}. why: ${FIELD.why}. ${CHECK_KEEPS}.`,
     `${OPEN_NEEDS}. ${KEEP_WORKING}`,
-    `questions: ${FIELD.questions}, one entry per question. Ask them in your reply as a numbered list and copy that list here. For an either/or or a choice between a few concrete paths, give the entry as { text, options }: ${OPTIONS_MIN} to ${OPTIONS_MAX} short labels the user picks from, also named in your reply. A yes/no question needs none.`,
+    `questions: ${FIELD.questions}. One entry per question. Ask them in your reply as a numbered list and copy that list here. For an either/or or a choice between a few concrete paths, give the entry as { text, options }: ${OPTIONS_MIN} to ${OPTIONS_MAX} short labels the user picks from, also named in your reply. A yes/no question needs none.`,
     `failed: only when you could not do it: ${FIELD.failed}.`,
     `checked, claimed, decided: for whoever picks the task up next: ${FIELD.checked}, ${FIELD.claimed}, ${FIELD.decided}. They go to the task's journal, not the chat.`,
     'The answer says what the task holds after the call: its asks, its check, its repeating times and its next run. Check it against what you meant.',
