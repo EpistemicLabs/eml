@@ -449,6 +449,9 @@ What each agent's sessions run on, per agent CLI (`domain/subscription.ts`, deci
   Settings › Agents › How it works). A CLI that names nothing, or a subscription that is gone, starts no session and
   says why. The boot, the migration and the first run fill them from the settings of before (the default CLI, the
   permission mode, Codex's network and effort, the home login's setup-token, each login's Qwen Code endpoint), once.
+- **An agent without its own environment** (the move not applied, held or undone) runs on the sign-ins of its spaces'
+  folders and on the cockpit-wide start, permission modes and Codex settings. Settings › Agents shows them for it:
+  Sign in per CLI into those folders, Qwen Code's endpoint, and How it works, which holds for every such agent.
 - **Routes:** `GET`/`POST /api/subscriptions`, `PATCH`/`DELETE /api/subscriptions/:id`,
   `/api/subscriptions/claude/sign-in…` (the setup-token attempt), and `PATCH /api/agents/:id {use, start, ask, codex}`.
 
