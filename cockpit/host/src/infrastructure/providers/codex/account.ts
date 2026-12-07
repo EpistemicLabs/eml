@@ -120,19 +120,7 @@ export class CodexSignIn implements AgentSignIn {
     if (this.current) await this.cancel(this.current.attempt.id)
     this.finished = null
     const spawnIn = this.deps.spawn ?? spawnAccountServer
-    const client = await openAccountServer(() => spawnIn(codexHome))
-    let started: LoginAccountResponse
-    try {
-      started = await client.request('account/login/start', { type: 'chatgptDeviceCode' }) as LoginAccountResponse
-    } catch (error) {
-      await client.close()
-      throw new Error(`Codex could not start its sign-in: ${(error as Error).message}`)
-    }
-    const device = started?.type === 'chatgptDeviceCode' ? started as Extract<LoginAccountResponse, { type: 'chatgptDeviceCode' }> : null
-    if (!device || !/^https:\/\//.test(device.verificationUrl ?? '') || !device.userCode || !device.loginId) {
-      await client.close()
-      throw new Error('Codex answered the sign-in with something the cockpit does not know.')
-    }
+    const { client, device } = await startDeviceLogin(() => spawnIn(codexHome))
     const attempt: SignInAttempt = { id: randomUUID(), state: 'waiting', url: device.verificationUrl, userCode: device.userCode, takesCode: false, error: null }
     const running: Running = {
       attempt, loginId: device.loginId, client,
@@ -192,4 +180,22 @@ export class CodexSignIn implements AgentSignIn {
     }
     await running.client.close()
   }
+}
+
+/** An account server with a device-code sign-in started; the caller closes it. Rejects with a message for the UI. */
+async function startDeviceLogin(spawnServer: SpawnAccountServer): Promise<{ client: AppServerClient; device: Extract<LoginAccountResponse, { type: 'chatgptDeviceCode' }> }> {
+  const client = await openAccountServer(spawnServer)
+  let started: LoginAccountResponse
+  try {
+    started = await client.request('account/login/start', { type: 'chatgptDeviceCode' }) as LoginAccountResponse
+  } catch (error) {
+    await client.close()
+    throw new Error(`Codex could not start its sign-in: ${(error as Error).message}`)
+  }
+  const device = started?.type === 'chatgptDeviceCode' ? started as Extract<LoginAccountResponse, { type: 'chatgptDeviceCode' }> : null
+  if (!device || !/^https:\/\//.test(device.verificationUrl ?? '') || !device.userCode || !device.loginId) {
+    await client.close()
+    throw new Error('Codex answered the sign-in with something the cockpit does not know.')
+  }
+  return { client, device }
 }
