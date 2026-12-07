@@ -24,18 +24,22 @@ export interface Shortcut {
   /** The keys, in order; "then" separates a sequence. */
   keys: string[];
   label: string;
-  group: 'Desks' | 'Tasks' | 'Chat' | 'Everywhere';
+  group: 'Pages' | 'Tasks page' | 'Desks' | 'Chat' | 'Everywhere';
 }
 
 export const SHORTCUTS: Shortcut[] = [
+  { keys: ['G', 'then', 'M'], label: 'Missions', group: 'Pages' },
+  { keys: ['G', 'then', 'K'], label: 'Tasks, on the tab you had open', group: 'Pages' },
+  { keys: ['G', 'then', 'B'], label: 'Brain', group: 'Pages' },
+  { keys: ['G', 'then', 'I'], label: 'Inbox', group: 'Pages' },
+  { keys: [MOD, '.'], label: 'Open the Inbox from anywhere', group: 'Pages' },
+  { keys: ['G', 'then', 'D'], label: 'Back to the desk', group: 'Pages' },
+  { keys: ['1', '2', '3'], label: 'Mine, Team or Routines', group: 'Tasks page' },
+  { keys: ['V'], label: 'Board or List', group: 'Tasks page' },
+  { keys: ['Esc'], label: 'Close the task panel or a dialog', group: 'Tasks page' },
   { keys: [MOD, '1–9'], label: 'Desk 1–9, counted top to bottom in the sidebar', group: 'Desks' },
-  { keys: [MOD, '.'], label: 'Open the Inbox from anywhere', group: 'Tasks' },
-  { keys: ['G', 'then', 'I'], label: 'Inbox', group: 'Tasks' },
-  { keys: ['G', 'then', 'N'], label: 'Mine', group: 'Tasks' },
-  { keys: ['G', 'then', 'P'], label: 'Routines', group: 'Tasks' },
-  { keys: ['G', 'then', 'T'], label: 'Show or hide the tasks card on this desk', group: 'Tasks' },
-  { keys: [MOD, 'T'], label: 'Show or hide the tasks card on this desk (installed app)', group: 'Tasks' },
-  { keys: ['Esc'], label: 'Close the task panel or a dialog', group: 'Tasks' },
+  { keys: ['G', 'then', 'T'], label: 'Show or hide the tasks card on this desk', group: 'Desks' },
+  { keys: [MOD, 'T'], label: 'Show or hide the tasks card on this desk (installed app)', group: 'Desks' },
   { keys: ['Enter'], label: 'Send the message (Shift+Enter for a new line)', group: 'Chat' },
   { keys: [MOD, '↑'], label: "From the message box to the agent's open questions", group: 'Chat' },
   { keys: ['Esc'], label: 'The same, from an empty message box while the agent waits on you', group: 'Chat' },

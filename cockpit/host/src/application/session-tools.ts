@@ -2,7 +2,7 @@ import { readFeedback } from '../domain/feedback.js'
 import { searchResult, searchSessions, SEARCH_LIMIT, type DirectoryEntry, type DirectoryQuery } from '../domain/session-directory.js'
 import type { DeliveryOutcome } from '../domain/session-delivery.js'
 import type { EndTurnRecorded } from '../domain/session-runtime.js'
-import { type FeedbackDraft, type FeedbackOutcome, FEEDBACK_INCOMPLETE, FEEDBACK_SENT, feedbackMaybeSent, feedbackNotSent, LIST_SESSIONS_MAX, LIST_SESSIONS_WORDING, notReachable, scheduleFailed, SEND_FEEDBACK_KINDS, SEND_MESSAGE_INCOMPLETE, sendMessageAnswer, sendMessageFailed, wasDelivered } from '../domain/session-tools.js'
+import { type FeedbackDraft, type FeedbackOutcome, FEEDBACK_INCOMPLETE, FEEDBACK_SENT, feedbackMaybeSent, feedbackNotSent, LIST_SESSIONS_MAX, LIST_SESSIONS_WORDING, notReachable, scheduleFailed, SEND_FEEDBACK_KINDS, SEND_MESSAGE_INCOMPLETE, TASK_HOLD_ACTIONS, type TaskHoldRequest, sendMessageAnswer, sendMessageFailed, wasDelivered } from '../domain/session-tools.js'
 import { endTurnAnswer, notRecorded, readEndTurn, type EndTurn } from '../domain/turn-end.js'
 import type { MessageRequest } from './deliver-message.js'
 
@@ -131,4 +131,34 @@ export async function sendFeedback(ports: SendFeedbackPorts, input: Record<strin
   }
   if (outcome.sent) return { text: FEEDBACK_SENT, isError: false }
   return { text: outcome.unsure ? feedbackMaybeSent(outcome.why) : feedbackNotSent(outcome.why), isError: true }
+}
+
+
+export interface TaskHoldPorts {
+  /** Carries it out for the calling session: null when done, else why not (index.ts holdFor). */
+  hold(request: TaskHoldRequest): Promise<string | null>
+}
+
+/** task_hold: parks a task, brings it back or removes a wait on someone outside, at the owner's word in the chat. */
+export async function taskHold(ports: TaskHoldPorts, input: Record<string, unknown>): Promise<ToolAnswer> {
+  const action = TASK_HOLD_ACTIONS.find((a) => a === input.action)
+  const taskId = typeof input.task_id === 'string' ? input.task_id.trim() : ''
+  if (!action || !taskId) return { text: `Not done: action (${TASK_HOLD_ACTIONS.join(', ')}) and task_id are both needed.`, isError: true }
+  let request: TaskHoldRequest
+  if (action === 'remove_wait') {
+    const waitId = typeof input.wait_id === 'string' ? input.wait_id.trim() : ''
+    if (!waitId) return { text: 'Not done: remove_wait needs wait_id, the id of the wait in the task\'s waits (eml_get).', isError: true }
+    request = { kind: 'remove_wait', taskId, waitId }
+  } else if (action === 'unpark') {
+    request = { kind: 'park', taskId, until: 'now' }
+  } else {
+    const until = typeof input.until === 'string' ? input.until.trim() : ''
+    if (until && !Number.isFinite(Date.parse(until))) return { text: 'Not done: until is a date (e.g. 2026-12-20) or left out for no date.', isError: true }
+    request = { kind: 'park', taskId, until: until ? new Date(Date.parse(until)).toISOString() : 'open' }
+  }
+  const refused = await ports.hold(request).catch((err: Error) => `the cockpit could not do it (${err.message})`)
+  if (refused) return { text: `Not done: ${refused.replace(/[.\s]+$/, '')}.`, isError: true }
+  if (request.kind === 'remove_wait') return { text: 'The wait is removed.', isError: false }
+  if (request.until === 'now') return { text: 'The task is back on the board.', isError: false }
+  return { text: request.until === 'open' ? 'The task is parked with no date.' : `The task is parked until ${request.until}.`, isError: false }
 }

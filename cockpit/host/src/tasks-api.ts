@@ -62,6 +62,10 @@ import { SPLIT_RELATIONS, SPLIT_WHENS, type SplitRelation, type SplitWhen } from
  *                                                     (not_delivered, no_project) with nothing changed. At once
  *   POST /api/v1/tasks/<id>/take                    { opId, spaceId }: own a task nobody owns. At once
  *   POST /api/v1/tasks/<id>/add-step                { opId, spaceId, title }: a planned step of the task. At once
+ *   POST /api/v1/tasks/<id>/park                    { opId, spaceId, until }: the owner parks the whole task (every wait on it; a task
+ *                                                     without waits gets a parked "Pick this up again" step) until a date or "open";
+ *                                                     until "now" brings it back. Undo within the window
+ *   POST /api/v1/tasks/<id>/remove-wait             { opId, spaceId, waitId }: the owner takes a wait on someone outside off the task. At once
  *   POST /api/v1/tasks/<id>/set-wake                { opId, spaceId, at }: a next look for the task's agent, else the space's. At once
  *   GET  /api/v1/tasks/<id>/record?spaceId          what this cockpit keeps for the task (domain/job.ts): { record, runs, held, running };
  *                                                     record null when it keeps nothing
@@ -408,7 +412,7 @@ export async function handleTasksApi(
     return true
   }
 
-  const task = /^\/api\/v1\/tasks\/([^/]+)\/(hand-over|review|approve|snooze|close|end-schedule|pause-schedule|resume-schedule|run-now|remove-time|remove-wake|reschedule-wake|set-wake|done|got-it|tell|take|add-step|reopen|follow-up)$/.exec(pathname)
+  const task = /^\/api\/v1\/tasks\/([^/]+)\/(hand-over|review|approve|snooze|close|end-schedule|pause-schedule|resume-schedule|run-now|remove-time|remove-wake|reschedule-wake|set-wake|done|got-it|tell|take|add-step|reopen|follow-up|park|remove-wait)$/.exec(pathname)
   if (task && method === 'POST') {
     const body = await readJson(req)
     const base = { opId: str(body.opId) ?? randomUUID(), spaceId: str(body.spaceId) ?? '' }
@@ -467,6 +471,14 @@ export async function handleTasksApi(
         const reason = str(body.reason)?.trim().slice(0, 500)
         const message = typeof body.message === 'string' ? body.message : undefined
         input = { ...base, kind: 'reopen', taskId, ...(reason ? { reason } : {}), ...(message !== undefined ? { message } : {}) }
+      } else if (verb === 'park') {
+        const until = str(body.until)
+        if (!until) { refuse(json, res, 'invalid', 'until is required: a date, "open" (no date) or "now" (bring it back)'); return true }
+        input = { ...base, kind: 'park', taskId, until }
+      } else if (verb === 'remove-wait') {
+        const waitId = str(body.waitId)
+        if (!waitId) { refuse(json, res, 'invalid', 'waitId is required: the wait on someone outside to remove'); return true }
+        input = { ...base, kind: 'remove_wait', taskId, waitId }
       } else if (verb === 'follow-up') {
         input = { ...base, kind: 'follow_up', taskId, ...(typeof body.message === 'string' ? { message: body.message } : {}) }
       } else {

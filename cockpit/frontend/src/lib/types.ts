@@ -44,6 +44,8 @@ export interface Engram {
   significance: Significance;
   properties: Record<string, unknown> | null;
   ingested_by: string | null;
+  /** The agent that wrote it for ingested_by (null when the person wrote it themself). */
+  agent?: string | null;
   ingestion_method: string | null;
   session_id: string | null;
   /** v0.19: the software that wrote it (cockpit-notes, …), and the session's model and harness. */

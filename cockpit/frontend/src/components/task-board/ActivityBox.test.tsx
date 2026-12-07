@@ -95,10 +95,10 @@ describe('the activity box', () => {
     expect(region.className).not.toContain('border');
     expect(within(region).getByText('Waiting for your answer').className).toContain('text-you-ink');
     expect(within(region).getByText('Refund, or a new tent?')).toBeTruthy();
-    expect(within(region).getAllByRole('button').map((b) => b.textContent)).toEqual(['You decide', 'Got it', 'Later ▾']);
+    expect(within(region).getAllByRole('button').map((b) => b.textContent)).toEqual(['You decide', 'Got it', 'Park ▾']);
     expect(points(region)).toEqual([
       '11:30 · Test 0.1 passed.',
-      'Waiting for your answer · since 11:50Refund, or a new tent?You decideGot itLater ▾',
+      'Waiting for your answer · since 11:50Refund, or a new tent?You decideGot itPark ▾',
       'Next · Write your answer in the chat.',
     ]);
     expect(region.querySelector('[aria-current="step"] svg')?.getAttribute('data-kind')).toBe('you');

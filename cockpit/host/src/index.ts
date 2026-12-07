@@ -186,7 +186,7 @@ import { parseHandoff } from './domain/handoff.js'
 import { projectIdForBrain } from './project-registry.js'
 import { AccountApiError, sendFeedback as sendAccountFeedback } from './account.js'
 import { feedbackOpId } from './domain/feedback.js'
-import type { FeedbackDraft, FeedbackOutcome } from './domain/session-tools.js'
+import { TASK_HOLD_REFUSALS as HOLD_REFUSALS, type FeedbackDraft, type FeedbackOutcome, type TaskHoldRequest } from './domain/session-tools.js'
 
 /**
  * Cockpit host entrypoint: set up the cockpit's own Claude Code → load the local
@@ -987,6 +987,21 @@ async function main() {
       return { sent: false, why: err.message, unsure: err.code === 'ACCOUNT_UNAVAILABLE' || err.status >= 500 }
     }
   }
+  // The task_hold tool: the board's Park and Remove wait (application/task-commands.ts), as the cockpit's owner, in the
+  // session's space; the journal names the session's agent. null: done; else why not, in words for the agent.
+  const holdFor = async (sessionId: string, request: TaskHoldRequest): Promise<string | null> => {
+    const entry = ledger.get(sessionId)
+    if (!entry) return 'this session is not known to the cockpit'
+    if (!taskCommands) return 'the cockpit is still starting; try again'
+    const space = spaces.resolve(entry.spaceId ?? null)
+    const agent = (await turnContexts.of(sessionId).catch(() => null))?.ctx.agent
+    const submitted = await taskCommands.submit({
+      opId: randomUUID(), spaceId: space.id, taskId: request.taskId, ...(agent ? { by: agent } : {}),
+      ...(request.kind === 'park' ? { kind: 'park' as const, until: request.until } : { kind: 'remove_wait' as const, waitId: request.waitId }),
+    })
+    void taskBoard.refresh().catch(() => {})
+    return submitted.ok ? null : submitted.message ?? HOLD_REFUSALS[submitted.refusal] ?? submitted.refusal.replace(/_/g, ' ')
+  }
   // The schedule tool (application/jobs.ts), for the session that calls it: its answer is the text the agent reads.
   const scheduleFor = async (sessionId: string, input: Record<string, unknown>): Promise<string> => {
     const caller = jobCaller(sessionId)
@@ -1052,6 +1067,7 @@ async function main() {
     jobs: scheduleFor,
     readThread: (sessionId) => threadReader.read(sessionId),
     sendFeedback: feedbackToMakers,
+    taskHold: holdFor,
     onSessionEvent: (sessionId, event) => { threadCapture.onEvent(sessionId, event); threadReader.onEvent(sessionId, event) },
     endTurnTool,
     modelsOffered: (provider, models) => reportedModels.remember(provider, models),
@@ -1787,6 +1803,7 @@ async function main() {
     readTree: (sessionId) => stepReads.tree(sessionId),
     readThread: (sessionId) => threadReader.read(sessionId),
     sendFeedback: feedbackToMakers,
+    taskHold: holdFor,
     serverVersion: ABOUT.version,
   })
 

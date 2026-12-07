@@ -1,4 +1,4 @@
-// The buttons of an open task, in its activity box: at most one filled (on a phone a question's is Answer in chat), beside it You decide, Got it and Later, and
+// The buttons of an open task, in its activity box: at most one filled (on a phone a question's is Answer in chat), beside it You decide, Got it and Park, and
 // one line that says what the main one does (the activity box shows that line as its Next step instead: showEffect). What a task offers comes from panelBar (lib/task-board.ts).
 import { useRef, useState } from 'react';
 
@@ -42,16 +42,16 @@ export function ActionBar({ bar, now, busy, onAct, onAnswer, showEffect = true }
           {bar.decide && <button type="button" className={BUTTON} disabled={busy} onClick={() => void act({ kind: 'decide' })}>You decide</button>}
           {bar.gotIt && <button type="button" className={BUTTON} disabled={busy} onClick={() => void act({ kind: 'got_it' })}>Got it</button>}
           {bar.later && (
-            <Menu label="Later" align="start" buttonRef={laterButton} className={cn(BUTTON, 'inline-flex size-auto')} items={[
+            <Menu label="Park" align="start" buttonRef={laterButton} className={cn(BUTTON, 'inline-flex size-auto')} items={[
               { label: snoozeLabel('tomorrow', times.tomorrow), disabled: busy, onSelect: () => later(times.tomorrow) },
               { label: snoozeLabel('monday', times.monday), disabled: busy, onSelect: () => later(times.monday) },
               { label: 'Pick a date…', disabled: busy, onSelect: () => setPicking(true) },
               ...(bar.noDate ? [{ label: 'No date', disabled: busy, onSelect: () => later('open') }] : []),
-            ]}>Later ▾</Menu>
+            ]}>Park ▾</Menu>
           )}
         </div>
       )}
-      {picking && bar.later && <PickTime label="Later: pick a date" start={times.tomorrow} now={now} busy={busy} onPick={later} onCancel={() => { setPicking(false); laterButton.current?.focus(); }} />}
+      {picking && bar.later && <PickTime label="Park until: pick a date" start={times.tomorrow} now={now} busy={busy} onPick={later} onCancel={() => { setPicking(false); laterButton.current?.focus(); }} />}
       {showEffect && <p className="m-0 text-ui text-muted-foreground">{bar.effect}</p>}
     </div>
   );

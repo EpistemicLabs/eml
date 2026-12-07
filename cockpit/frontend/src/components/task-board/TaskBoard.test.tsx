@@ -19,7 +19,7 @@ vi.mock('@/lib/queries', () => ({ useEngram: () => ({ data: undefined }) }));
 import { resetTaskBoardPage, setDonePanel } from '@/stores/useTaskBoardPageStore';
 import { resetInboxSeen } from '@/stores/useInboxSeenStore';
 import { setTaskView } from '@/stores/useTaskViewStore';
-import { DEFAULT_TASK_FILTER, setTaskFilter } from '@/stores/useTaskFilterStore';
+import { DEFAULT_TASK_FILTER, getTaskFilter, setTaskFilter } from '@/stores/useTaskFilterStore';
 import { PageNav } from '@/components/sidebar/nav/SidebarNav';
 import { TasksPageHeader } from './TasksPageHeader';
 import { useCockpitShortcuts } from '@/components/top-bar/useCockpitShortcuts';
@@ -138,22 +138,34 @@ describe('the task board', () => {
     await waitFor(async () => expect(await edge()).not.toBeNull());
   });
 
-  it('follows the tab picked in the header or with G then I / N / P; the Inbox row shows its count; bare digits do nothing', async () => {
+  it('follows the tab picked in the header, with 1 / 2 / 3 or G then K / I; V switches Board and List; the Inbox row shows its count', async () => {
     mount();
     await screen.findByRole('region', { name: 'Waiting' });
     expect((await screen.findByRole('button', { name: /^Inbox/ })).textContent).toContain('1');
     fireEvent.click(screen.getByRole('tab', { name: 'Routines' }));
     expect(await screen.findByText('No routines.')).toBeTruthy();
+    const filterLayout = getTaskFilter().layout;
+    fireEvent.keyDown(document, { key: 'v' });
+    expect(getTaskFilter().layout).toBe(filterLayout);
     fireEvent.keyDown(document, { key: '2' });
-    expect(screen.getByText('No routines.')).toBeTruthy();
-    fireEvent.keyDown(document, { key: 'g' });
-    fireEvent.keyDown(document, { key: 'n' });
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Team' }).getAttribute('aria-selected')).toBe('true'));
+    fireEvent.keyDown(document, { key: 'v' });
+    expect(getTaskFilter().layout).not.toBe(filterLayout);
+    fireEvent.keyDown(document, { key: 'v' });
+    expect(getTaskFilter().layout).toBe(filterLayout);
+    fireEvent.keyDown(document, { key: '1' });
     expect(await screen.findByRole('region', { name: 'Waiting' })).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'Mine' }).getAttribute('aria-selected')).toBe('true');
     fireEvent.keyDown(document, { key: 'g' });
     fireEvent.keyDown(document, { key: 'i' });
     const list = await screen.findByRole('navigation', { name: 'Inbox list' });
     expect(within(list).getByText('One last check on Thursday?')).toBeTruthy();
+    fireEvent.keyDown(document, { key: '3' });
+    expect(screen.getByRole('navigation', { name: 'Inbox list' })).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'g' });
+    fireEvent.keyDown(document, { key: 'k' });
+    expect(await screen.findByRole('region', { name: 'Waiting' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Mine' }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('Mine holds the viewer\'s tasks, Team everyone\'s; Space and people narrow every column, and the picks stay', async () => {
@@ -226,6 +238,12 @@ describe('the task board', () => {
     expect(within(panel).getByRole('navigation', { name: 'Mission' }).textContent).toContain('Acme');
     fireEvent.click(within(list).getByText('Demo meeting prep'));
     expect(await screen.findByRole('heading', { name: 'Demo meeting prep' })).toBeTruthy();
+    // The Tasks page's 1 / 2 / 3 and V rest while a task window is open.
+    const layout = getTaskFilter().layout;
+    fireEvent.keyDown(document, { key: '2' });
+    fireEvent.keyDown(document, { key: 'v' });
+    expect(within(list).getByRole('tab', { name: 'Mine' }).getAttribute('aria-selected')).toBe('true');
+    expect(getTaskFilter().layout).toBe(layout);
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(isClosed);
     expect(screen.getByRole('tablist', { name: 'Tasks view' })).toBeTruthy();

@@ -1,16 +1,17 @@
 // Mine and Team (decisions bc4bd937, 6430c890, 48f64fbb): the tab's tasks by state, as a board of columns
 // (Waiting · Running · Scheduled · Open · Parked; Open's Backlog folded at its end) or as a list grouped the same
 // way, one line per task. Done slides in as a panel from the right (decision 7a67113b). The window's left column, once a task is open, is the same list made compact.
-import { type ReactNode, useMemo } from 'react';
+import { type ReactNode, useEffect, useMemo } from 'react';
 
 import { switchTasksKeepingOpen } from '@/components/top-bar/taskPages';
 import { projectNameOf } from '@/lib/open-task';
-import { agentsOf, type Board, type BoardCol, type BoardColumn, BOARD_COLUMNS, boardColumns, boardTime, type BoardTask, cardStatus, doneOf, parkedUntil, cardWaiting, readableTimes, resolveFilter, routineRows, stuckHelp, stuckNote, type TasksTab, taskName, workerOf } from '@/lib/task-board';
+import { agentsOf, type Board, type BoardCol, type BoardColumn, BOARD_COLUMNS, boardColumns, boardTime, type BoardTask, cardStatus, doneOf, parkedUntil, cardWaiting, readableTimes, resolveFilter, routineRows, stuckHelp, stuckNote, type TaskFilter, type TasksTab, taskName, workerOf } from '@/lib/task-board';
 import { cn } from '@/lib/utils';
 import { Empty, FOCUS } from '@/shared/view/ui';
 import { Sheet } from '@/shared/view/ui/Sheet';
 import { setDonePanel, setFold, useTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 import { useTaskFilter } from '@/stores/useTaskFilterStore';
+import { setTaskOrigin, useTaskOrigin } from '@/stores/useTaskViewStore';
 
 import { BacklogFold, Bang, BoardTimeLabel, ColumnHead, Mission, SectionBand, WorkerChip } from './parts';
 import { TasksTabs } from './TasksPageHeader';
@@ -38,8 +39,13 @@ function cardFacts(task: BoardTask, column: BoardColumn, { board, now, agents }:
   };
 }
 
-export function NowBoard({ board, now, tab, onOpen, movedId, compact = false }: { board: Board; now: number; tab: Exclude<TasksTab, 'routines'>; onOpen: (task: BoardTask) => void; movedId: string | null; compact?: boolean }) {
-  const filter = resolveFilter(useTaskFilter(), board.spaces);
+/**
+ * `filter`: the picks to use instead of the Tasks page's own (the Missions page shows one mission's tasks with no
+ * people or space filter, and its own board or list).
+ */
+export function NowBoard({ board, now, tab, onOpen, movedId, compact = false, filter: own }: { board: Board; now: number; tab: Exclude<TasksTab, 'routines'>; onOpen: (task: BoardTask) => void; movedId: string | null; compact?: boolean; filter?: TaskFilter }) {
+  const stored = resolveFilter(useTaskFilter(), board.spaces);
+  const filter = own ?? stored;
   const cols = useMemo(() => boardColumns(board, filter, tab, now), [board, filter, tab, now]);
   const agents = useMemo(() => agentsOf(board), [board]);
   const shared: Shared = { board, now, tab, agents, onOpen, movedId };
@@ -143,6 +149,11 @@ export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { b
   const cols = useMemo(() => (tab === 'routines' ? [] : boardColumns(board, filter, tab, now)), [board, filter, tab, now]);
   const routines = useMemo(() => (tab === 'routines' ? routineRows(board, filter, now) : []), [board, filter, tab, now]);
   const name = tab === 'mine' ? 'Mine' : tab === 'team' ? 'Team' : 'Routines';
+  // Opened from a mission: "‹" goes back to it, and the head names it. The way back ends when the window closes.
+  const origin = useTaskOrigin();
+  useEffect(() => () => setTaskOrigin(null), []);
+  const back = origin ? () => { onBack(); origin.back(); } : onBack;
+  const backTo = origin ? origin.name : name;
   const isCurrent = (t: BoardTask) => current?.id === t.id && current.spaceId === t.spaceId;
   const [backlogOpen, toggleBacklog] = useBacklogFold();
   // A compact row (mockup TasksOpenModern): 28px, the name cut off, a short label on the right. No glyph before the name:
@@ -170,9 +181,9 @@ export function TaskWindowList({ board, now, tab, current, onOpen, onBack }: { b
           list and keep the task open; only "‹" goes back (Dominik 2026-12-03). */}
       <div className="flex h-11 shrink-0 items-center gap-4 border-b border-border px-5">
         <span className="flex items-center gap-1.5">
-          <button type="button" aria-label={`Back to ${name}`} title={`Back to ${name}`} onClick={onBack}
+          <button type="button" aria-label={`Back to ${backTo}`} title={`Back to ${backTo}`} onClick={back}
             className={cn('-ml-1.5 grid h-5.5 w-4.5 place-items-center rounded-md text-heading text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS)}>‹</button>
-          <h1 className="m-0 text-heading font-semibold text-foreground">Tasks</h1>
+          <h1 className="m-0 truncate text-heading font-semibold text-foreground">{origin ? origin.name : 'Tasks'}</h1>
         </span>
         <TasksTabs view={tab} onPick={switchTasksKeepingOpen} />
       </div>
@@ -199,20 +210,24 @@ const DONE_TITLE_ID = 'done-panel-title';
  * Done (decision 7a67113b): no column, a panel that slides in from the right over Mine or Team with the tab's tasks
  * done in the last 7 days, as cards, newest first. Escape, × or a click beside it closes it; a card opens its task.
  */
-export function DonePanel({ board, now, tab, onOpen }: { board: Board; now: number; tab: TasksTab; onOpen: (task: BoardTask) => void }) {
-  const { done: open } = useTaskBoardPage();
-  const filter = resolveFilter(useTaskFilter(), board.spaces);
+export function DonePanel({ board, now, tab, onOpen, open: ownOpen, onClose, filter: ownFilter }: { board: Board; now: number; tab: TasksTab; onOpen: (task: BoardTask) => void; open?: boolean; onClose?: () => void; filter?: TaskFilter }) {
+  // The Missions page passes its own open state, close and picks; the Tasks page uses the shared ones.
+  const { done: storedOpen } = useTaskBoardPage();
+  const storedFilter = resolveFilter(useTaskFilter(), board.spaces);
+  const open = ownOpen ?? storedOpen;
+  const filter = ownFilter ?? storedFilter;
+  const close = onClose ?? (() => setDonePanel(false));
   const shown = open && tab !== 'routines';
   const tasks = useMemo(() => (shown ? doneOf(board, filter, tab, now) : []), [shown, board, filter, tab, now]);
   const agents = useMemo(() => agentsOf(board), [board]);
   if (tab === 'routines') return null;
-  const shared: Shared = { board, now, tab, agents, movedId: null, onOpen: (t) => { setDonePanel(false); onOpen(t); } };
+  const shared: Shared = { board, now, tab, agents, movedId: null, onOpen: (t) => { close(); onOpen(t); } };
   return (
-    <Sheet open={shown} onClose={() => setDonePanel(false)} labelledBy={DONE_TITLE_ID} className="max-w-(--container-done-panel) gap-0 p-0">
+    <Sheet open={shown} onClose={close} labelledBy={DONE_TITLE_ID} className="max-w-(--container-done-panel) gap-0 p-0">
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-4">
         <ColumnHead column="done" count={tasks.length} tip={tipOf('done')} className="flex-1" />
         <span id={DONE_TITLE_ID} className="sr-only">Done in the last 7 days</span>
-        <button type="button" aria-label="Close" title="Close (Esc)" onClick={() => setDonePanel(false)}
+        <button type="button" aria-label="Close" title="Close (Esc)" onClick={close}
           className={cn('grid size-7 place-items-center rounded-md text-body text-muted-foreground hover:bg-muted hover:text-foreground', FOCUS)}>×</button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">

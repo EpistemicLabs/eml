@@ -12,9 +12,9 @@ vi.mock('@/stores/usePaneStore', async (importOriginal) => ({
   useActiveSpaceId: () => null,
   activateSpace: (key: string | null) => { fx.activated.push(key); },
 }));
-vi.mock('@/lib/brain-nav', async (importOriginal) => ({
+vi.mock('@/stores/useBrainFilterStore', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  reset: () => { fx.resets++; },
+  resetBrainFilter: () => { fx.resets++; },
 }));
 vi.mock('@/lib/useReviewCounts', () => ({
   useReviewCounts: () => ({
@@ -42,7 +42,7 @@ describe('the Brain page', () => {
     expect(screen.getByLabelText('3 to review')).toBeTruthy();
   });
 
-  it('opens another space\'s brain from its tab, and goes back to the dashboard on its own', () => {
+  it('opens another space\'s brain from its tab, and goes back to the start on its own', () => {
     render(<BrainPageHeader />);
     fireEvent.click(screen.getByRole('tab', { name: 'Private' }));
     expect(fx.activated).toEqual(['eml']);
@@ -71,9 +71,9 @@ describe('the Tasks page', () => {
 });
 
 describe('the Missions page', () => {
-  it('keeps its header and says Coming soon until missions have content', () => {
-    render(<MissionsPage />);
+  it('keeps its header while its missions load', () => {
+    render(<QueryClientProvider client={new QueryClient()}><MissionsPage /></QueryClientProvider>);
     expect(screen.getByRole('heading', { name: 'Missions' })).toBeTruthy();
-    expect(screen.getByText('Coming soon').className).toContain('text-muted-foreground');
+    expect(screen.queryByText('Coming soon')).toBeNull();
   });
 });

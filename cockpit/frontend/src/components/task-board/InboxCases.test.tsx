@@ -201,7 +201,7 @@ describe('each main button, by what it sends', () => {
   it('a stalled step: Start asks for the goal and hands it over; Later puts it off', async () => {
     serve(task({ group: 'nobody', delegate: undefined, goal: undefined }), [item('stalled', { key: 'stall:t@x', waitId: undefined })]);
     await open();
-    pick('Later', MONDAY());
+    pick('Park', MONDAY());
     await sent('snooze', { key: 'stall:t@x' });
     posts = [];
     await waitFor(() => expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(false));
@@ -267,11 +267,11 @@ describe('each main button, by what it sends', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => { if (String(url).endsWith('/got-it')) await new Promise<void>((r) => { release = r; }); return real(url, init); }));
     await open();
     click('Got it');
-    click('Later');
+    click('Park');
     expect(screen.getAllByRole('menuitem').every((m) => (m as HTMLButtonElement).disabled)).toBe(true);
     click('Change next look');
     expect((screen.getByRole('menuitem', { name: 'End routine and close' }) as HTMLButtonElement).disabled).toBe(true);
-    click('Later');
+    click('Park');
     release();
     await waitFor(() => expect((screen.getAllByRole('menuitem')[0] as HTMLButtonElement).disabled).toBe(false));
   });
@@ -390,15 +390,31 @@ describe('each main button, by what it sends', () => {
     ['its steps', { turn: 'agent_scheduled', group: 'steps', steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working' }] } }],
     ['its check', { turn: 'agent_scheduled', group: 'mission', hasSchedule: true, nextRunAt: CHECK, schedule: { at: CHECK, by: 'atlas' } }],
     ['someone outside', { turn: 'waiting_on_others', group: undefined, waitingOn: { who: 'outside:Kevin', kind: 'outside' } }],
-  ])('what waits on %s has no row and no button', async (_, patch) => {
+  ])('what waits on %s has no row; its owner can only park it, someone else has no button', async (_, patch) => {
     serve(task(patch), []);
     setTaskView('mine');
     fireEvent.click(await screen.findByText('The task'));
-    // The grey activity box says what goes on; with nothing to do there is no bar and no "Nothing to do." line.
+    // The grey activity box says what goes on; with nothing else to do there is only Park, and no "Nothing to do." line.
     const box = within(await screen.findByRole('region', { name: 'Activity' }));
-    expect(box.queryAllByRole('button')).toEqual([]);
-    expect(screen.queryByRole('group', { name: 'What to do' })).toBeNull();
+    expect(box.queryAllByRole('button').map((b) => b.textContent)).toEqual(['Park ▾']);
     expect(screen.queryByText('Nothing to do.')).toBeNull();
+    pick('Park', 'No date');
+    await sent('park', { until: 'open' });
+  });
+
+  it('the task menu parks the whole task, also one with an ask', async () => {
+    serve(task(), [item('question')]);
+    await open();
+    pick('More task actions', 'Park with no date');
+    await sent('park', { until: 'open' });
+  });
+
+  it('a task parked as a whole comes back as a whole', async () => {
+    serve(task({ turn: 'parked', group: undefined, waitingOn: { who: 'outside:Kevin', kind: 'outside' } }), []);
+    setTaskView('mine');
+    fireEvent.click(within(await screen.findByRole('region', { name: 'Parked' })).getByText('The task'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Bring back' }));
+    await sent('park', { until: 'now' });
   });
 });
 
@@ -414,7 +430,7 @@ describe('the quiet buttons', () => {
     serve(task(), [item(kind)]);
     await open();
     expect(screen.queryByRole('button', { name: 'Got it' })).toBeNull();
-    click('Later');
+    click('Park');
     expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual([TOMORROW(), MONDAY(), 'Pick a date…']);
   });
 
@@ -435,19 +451,19 @@ describe('the quiet buttons', () => {
     expect((screen.getByRole('button', { name: 'Got it' }) as HTMLButtonElement).disabled).toBe(true);
     release();
     await waitFor(() => expect((screen.getByRole('button', { name: 'Got it' }) as HTMLButtonElement).disabled).toBe(false));
-    pick('Later', 'Pick a date…');
-    expect(screen.getByRole('group', { name: 'Later: pick a date' })).toBeTruthy();
+    pick('Park', 'Pick a date…');
+    expect(screen.getByRole('group', { name: 'Park until: pick a date' })).toBeTruthy();
     fireEvent.click(rowOf('w2'));
-    await waitFor(() => expect(screen.queryByRole('group', { name: 'Later: pick a date' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Park until: pick a date' })).toBeNull());
   });
 
   it('Esc leaves the date picker and gives the focus back, and leaves the task open', async () => {
     serve(task(), [item('review')]);
     await open();
-    pick('Later', 'Pick a date…');
+    pick('Park', 'Pick a date…');
     fireEvent.keyDown(screen.getByLabelText('Date'), { key: 'Escape' });
-    expect(screen.queryByRole('group', { name: 'Later: pick a date' })).toBeNull();
-    expect(document.activeElement?.textContent).toBe('Later ▾');
+    expect(screen.queryByRole('group', { name: 'Park until: pick a date' })).toBeNull();
+    expect(document.activeElement?.textContent).toBe('Park ▾');
     expect(screen.getByRole('region', { name: 'Task' })).toBeTruthy();
   });
 
@@ -488,17 +504,17 @@ describe('the quiet buttons', () => {
   it('Later: tomorrow, no date, or a date picked', async () => {
     serve(task(), [item('review')]);
     await open();
-    pick('Later', TOMORROW());
+    pick('Park', TOMORROW());
     await sent('snooze', { key: 'task:t@x', waitId: 'w1' });
     posts = [];
     await waitFor(() => expect((screen.getByRole('button', { name: 'Got it' }) as HTMLButtonElement).disabled).toBe(false));
-    pick('Later', 'No date');
+    pick('Park', 'No date');
     await sent('snooze', { until: 'open' });
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Parked with no date: find it under Tasks › Parked.'));
     posts = [];
     await waitFor(() => expect((screen.getByRole('button', { name: 'Got it' }) as HTMLButtonElement).disabled).toBe(false));
-    pick('Later', 'Pick a date…');
-    const form = within(screen.getByRole('group', { name: 'Later: pick a date' }));
+    pick('Park', 'Pick a date…');
+    const form = within(screen.getByRole('group', { name: 'Park until: pick a date' }));
     fireEvent.change(form.getByLabelText('Date'), { target: { value: '2020-01-01' } });
     expect((form.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(form.getByLabelText('Date'), { target: { value: '2099-01-01' } });

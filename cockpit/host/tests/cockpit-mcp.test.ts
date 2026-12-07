@@ -51,6 +51,7 @@ const delivered: MessageRequest[] = []
 const listed: string[] = []
 const checks: Array<[string, string | null]> = []
 const feedback: Array<[string, unknown]> = []
+const held: Array<[string, unknown]> = []
 /** The session's task has a next run from its schedule (application/turn-wake.ts settle). */
 let taskHasNextRun = false
 /** The sessions a message sent back would reach, as their providers say (index.ts receives). */
@@ -88,6 +89,7 @@ beforeAll(async () => {
     addressOf: (sessionId) => `eml-${sessionId}`,
     deliver: async (request) => { delivered.push(request); return 'resumed' },
     timeZone: () => ZONE,
+    taskHold: async (sessionId, request) => { held.push([sessionId, request]); return null },
     sendFeedback: async (sessionId, f) => {
       if (f.text === 'fail') return { sent: false, why: 'The account service cannot be reached right now.', unsure: true }
       feedback.push([sessionId, f])
@@ -222,7 +224,7 @@ describe('cockpit MCP endpoint access', () => {
 })
 
 describe('the tools a terminal session gets', () => {
-  it('lists exactly the seven session tools, as the shared definitions describe them, under the server name cockpit', async () => {
+  it('lists exactly the eight session tools, as the shared definitions describe them, under the server name cockpit', async () => {
     const { client } = await connect('term-1')
     expect(client.getServerVersion()?.name).toBe('cockpit')
     const { tools } = await client.listTools()
@@ -235,8 +237,9 @@ describe('the tools a terminal session gets', () => {
       [T.sendMessage.name, T.sendMessage.description()],
       [T.listSessions.name, T.listSessions.description()],
       [T.sendFeedback.name, T.sendFeedback.description()],
+      [T.taskHold.name, T.taskHold.description()],
     ])
-    expect(tools.map((t) => t.name)).toEqual(['end_turn', 'schedule', 'thread_read', 'read_tree', 'send_message', 'list_sessions', 'send_feedback'])
+    expect(tools.map((t) => t.name)).toEqual(['end_turn', 'schedule', 'thread_read', 'read_tree', 'send_message', 'list_sessions', 'send_feedback', 'task_hold'])
     expect(Object.keys(tools[4].inputSchema.properties ?? {})).toEqual(['to', 'text'])
     await client.close()
   })
@@ -292,6 +295,13 @@ describe('the tools a terminal session gets', () => {
     expect(await call(client, 'send_feedback', { kind: 'feature', text: 'Dark mode for the graph.' })).toEqual({ text: expect.stringMatching(/^Sent: /), isError: false })
     expect(feedback).toEqual([['term-1', { kind: 'feature', text: 'Dark mode for the graph.' }]])
     expect(await call(client, 'send_feedback', { kind: 'bug', text: 'fail' })).toEqual({ text: expect.stringMatching(/^Maybe not sent: The account service cannot be reached right now\./), isError: true })
+    await client.close()
+  })
+
+  it('hands task_hold to the board\'s commands as the calling session', async () => {
+    const { client } = await connect('term-2')
+    expect(await call(client, 'task_hold', { action: 'park', task_id: 't1' })).toEqual({ text: 'The task is parked with no date.', isError: false })
+    expect(held).toEqual([['term-2', { kind: 'park', taskId: 't1', until: 'open' }]])
     await client.close()
   })
 

@@ -100,3 +100,19 @@ export function taskPanelRequestTask(): BoardTask | null {
 export function useTaskPanelRequest(): string | null {
   return useSyncExternalStore((listener) => { panelListeners.add(listener); return () => { panelListeners.delete(listener); }; }, () => panelRequest);
 }
+
+// Where a task opened from another page goes back to: the Missions page names its mission, and the open-task window's
+// "‹" returns there instead of to the tab's list. Cleared once the window closes.
+export interface TaskOrigin { name: string; back: () => void }
+let origin: TaskOrigin | null = null;
+const originListeners = new Set<() => void>();
+
+export function setTaskOrigin(next: TaskOrigin | null): void {
+  if (origin === next) return;
+  origin = next;
+  for (const listener of originListeners) listener();
+}
+
+export function useTaskOrigin(): TaskOrigin | null {
+  return useSyncExternalStore((listener) => { originListeners.add(listener); return () => { originListeners.delete(listener); }; }, () => origin);
+}

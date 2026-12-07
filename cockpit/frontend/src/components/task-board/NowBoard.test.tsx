@@ -6,7 +6,9 @@ import type { Board, BoardTask } from '@/lib/task-board';
 import { resetTaskBoardPage } from '@/stores/useTaskBoardPageStore';
 import { DEFAULT_TASK_FILTER, setTaskFilter } from '@/stores/useTaskFilterStore';
 
-import { NowBoard } from './NowBoard';
+import { setTaskOrigin } from '@/stores/useTaskViewStore';
+
+import { NowBoard, TaskWindowList } from './NowBoard';
 
 const now = Date.parse('2026-02-01T12:00:00.000Z');
 const task = (patch: Partial<BoardTask> = {}): BoardTask => ({
@@ -93,5 +95,20 @@ describe('a task card', () => {
     expect(fold.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(fold);
     expect(open.getByText('Stale')).toBeTruthy();
+  });
+});
+
+describe('the window opened from a mission', () => {
+  it('names the mission, goes back to it with ‹, and forgets it once the window closes', () => {
+    const calls: string[] = [];
+    setTaskOrigin({ name: 'EML Code', back: () => calls.push('mission') });
+    const t = task();
+    const { unmount } = render(<TaskWindowList board={board(t)} now={now} tab="mine" current={t} onOpen={noop} onBack={() => calls.push('close')} />);
+    expect(screen.getByRole('heading', { name: 'EML Code' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to EML Code' }));
+    expect(calls).toEqual(['close', 'mission']);
+    unmount();
+    render(<TaskWindowList board={board(t)} now={now} tab="mine" current={t} onOpen={noop} onBack={noop} />);
+    expect(screen.getByRole('heading', { name: 'Tasks' })).toBeTruthy();
   });
 });
