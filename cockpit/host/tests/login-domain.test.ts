@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { HOME_LOGIN_ID, LOGIN_ID, LOGIN_LABEL_MAX, agentsOn, isLoginId, loginIdFor, offeredOn, removalProblem, resolveSpaceLogin, resumeProblem, spacesOn, spacesToPin, startedOn, validLoginLabel, type SessionLogin } from '../src/domain/login.js'
+import { HOME_LOGIN_ID, LOGIN_ID, LOGIN_LABEL_MAX, accountsAgree, agentsOn, isLoginId, loginIdFor, offeredOn, removalProblem, resolveSpaceLogin, resumeProblem, spacesOn, spacesToPin, startedOn, validLoginLabel, type SessionLogin } from '../src/domain/login.js'
 import { folderFor, folderSetOf } from '../src/domain/folder-set.js'
 
 const login = (id: string): SessionLogin => ({ id, label: id, configDirs: { claude: `/${id}/claude`, codex: `/${id}/codex`, qwen: `/${id}/qwen` } })
@@ -104,5 +104,17 @@ describe('logins', () => {
     expect(resumeProblem(null, HOME_LOGIN_ID)).toBeNull()
     expect(resumeProblem(null, 'work')).toMatch(/another login/)
     expect(resumeProblem('work', HOME_LOGIN_ID)).toMatch(/another login/)
+  })
+
+  it('says whether the accounts the agents on one login report are one account (one subscription per login)', () => {
+    expect(accountsAgree([])).toBe(true)
+    expect(accountsAgree([{ email: 'a@example.test', plan: 'max' }])).toBe(true)
+    expect(accountsAgree([{ email: 'a@example.test', plan: 'max' }, { email: 'A@example.test', plan: 'pro' }])).toBe(true)
+    expect(accountsAgree([{ email: 'a@example.test', plan: 'max' }, { email: 'b@example.test', plan: 'max' }])).toBe(false)
+    // An endpoint has no email: its host tells it apart.
+    expect(accountsAgree([{ email: null, plan: '127.0.0.1:11434' }, { email: null, plan: '127.0.0.1:11434' }])).toBe(true)
+    expect(accountsAgree([{ email: null, plan: 'openrouter.ai' }, { email: null, plan: '127.0.0.1:11434' }])).toBe(false)
+    // An account that says nothing about itself contradicts none.
+    expect(accountsAgree([{ email: 'a@example.test', plan: 'max' }, { email: null, plan: null }])).toBe(true)
   })
 })

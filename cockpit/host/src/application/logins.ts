@@ -1,5 +1,5 @@
 import type { AgentProvider, ProviderId } from '../domain/agent-provider.js'
-import { HOME_LOGIN_ID, agentsOn, loginIdFor, removalProblem, spacesOn, spacesToPin, validLoginLabel, type LoginAccount, type LoginAgent, type LoginSpace, type RemovalProblemCode, type SessionLogin } from '../domain/login.js'
+import { HOME_LOGIN_ID, accountsAgree, agentsOn, loginIdFor, removalProblem, spacesOn, spacesToPin, validLoginLabel, type LoginAccount, type LoginAgent, type LoginSpace, type RemovalProblemCode, type SessionLogin } from '../domain/login.js'
 
 export type { LoginAgent, LoginSpace } from '../domain/login.js'
 
@@ -49,6 +49,8 @@ export interface LoginAgents {
   list(): Promise<LoginAgent[]>
   /** Stores the login an agent's record names: its next sessions run on that subscription, running ones keep theirs. */
   assign(agentId: string, login: SessionLogin): Promise<void>
+  /** Per agent CLI its record names, the account signed in in its own folder; null where none is. */
+  accounts(agentId: string): Promise<Partial<Record<ProviderId, LoginAccount | null>>>
 }
 
 export type LoginErrorCode = 'INVALID_LABEL' | 'NO_SUCH_LOGIN' | 'NO_SUCH_SPACE' | 'NO_SUCH_AGENT' | 'OWN_RUNTIME' | 'NO_OWN_RUNTIME' | RemovalProblemCode
@@ -70,7 +72,18 @@ export interface LoginView {
   agents: string[]
   /** Why it can't be removed now (domain/login.ts removalProblem), for the UI to show; null when it can. */
   removalProblem: string | null
-  providers: Partial<Record<ProviderId, { signedIn: boolean; account: LoginAccount | null }>>
+  providers: Partial<Record<ProviderId, LoginProviderView>>
+}
+
+/** A login's sign-in for one agent CLI. */
+export interface LoginProviderView {
+  /** Signed in in the login's own folder (a space whose agent has not moved to its own runtime yet). */
+  signedIn: boolean
+  account: LoginAccount | null
+  /** What the agents on it report from their own folders, those signed in. */
+  agents: Array<{ id: string; account: LoginAccount }>
+  /** All of these (its own account and its agents') are one account (domain/login.ts accountsAgree). */
+  accountsAgree: boolean
 }
 
 export interface Logins {
@@ -115,12 +128,20 @@ export function createLogins(deps: LoginsDeps): Logins {
     const login = sessionLogin(record)
     const on = spacesOn(record.id, book.defaultId, spaces)
     const agentsOnIt = agentsOn(record.id, agents)
+    const none: Partial<Record<ProviderId, LoginAccount | null>> = {}
+    const agentAccounts = await Promise.all(agentsOnIt.map(async (a) => ({ id: a.id, accounts: await deps.agents.accounts(a.id).catch(() => none) })))
     const providers = await Promise.all(deps.providers().map(async (provider) => {
       const [signedIn, account] = await Promise.all([
         provider.auth.signedIn(login).catch(() => false),
         provider.auth.account(login).catch(() => null),
       ])
-      return [provider.id, { signedIn, account: signedIn ? account : null }] as const
+      const own = signedIn ? account : null
+      const agents = agentAccounts.flatMap((a) => {
+        const reported = a.accounts[provider.id]
+        return reported ? [{ id: a.id, account: reported }] : []
+      })
+      const view: LoginProviderView = { signedIn, account: own, agents, accountsAgree: accountsAgree([...(own ? [own] : []), ...agents.map((a) => a.account)]) }
+      return [provider.id, view] as const
     }))
     return {
       id: record.id,

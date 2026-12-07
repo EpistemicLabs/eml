@@ -315,7 +315,11 @@ async function main() {
       if (!openSpaces) throw new Error('the spaces are not open yet')
       return openSpaces
     }),
-    agents: { list: () => portsOfAgents().loginAgents.list(), assign: (agentId, login) => portsOfAgents().loginAgents.assign(agentId, login) },
+    agents: {
+      list: () => portsOfAgents().loginAgents.list(),
+      assign: (agentId, login) => portsOfAgents().loginAgents.assign(agentId, login),
+      accounts: (agentId) => portsOfAgents().loginAgents.accounts(agentId),
+    },
     providers: () => providers.all(),
   })
 

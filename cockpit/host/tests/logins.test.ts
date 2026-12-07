@@ -15,6 +15,8 @@ function fakes() {
     { id: 'juno', name: 'Juno', login: HOME_LOGIN_ID },
     { id: 'old', name: 'Old', login: null },
   ]
+  // What each agent's own folders report, per CLI.
+  const agentAccounts = new Map<string, Partial<Record<'claude' | 'codex', { email: string | null; plan: string | null } | null>>>()
   const agentAssigned: Array<[string, string]> = []
   const assigned: Array<[string, string]> = []
   const relabelled: string[] = []
@@ -51,6 +53,7 @@ function fakes() {
     },
     agents: {
       list: async () => agents.map((a) => ({ ...a })),
+      accounts: async (agentId) => agentAccounts.get(agentId) ?? {},
       assign: async (agentId, login) => {
         agentAssigned.push([agentId, login.id])
         const agent = agents.find((a) => a.id === agentId)
@@ -59,7 +62,7 @@ function fakes() {
     },
     providers: () => [provider('claude'), provider('codex')],
   })
-  return { logins, book: () => book, folders, spaces, agents, agentAssigned, assigned, relabelled, prepared, invalidated, signedIn }
+  return { logins, book: () => book, folders, spaces, agents, agentAccounts, agentAssigned, assigned, relabelled, prepared, invalidated, signedIn }
 }
 
 const code = async (run: Promise<unknown>) => {
@@ -80,14 +83,37 @@ describe('the logins of a home', () => {
     expect(defaultId).toBe(HOME_LOGIN_ID)
     expect(list).toEqual([{
       id: HOME_LOGIN_ID, label: 'My login', home: true, default: true, spaces: ['main', 'shop'], agents: ['juno'], removalProblem: "The home login can't be removed.",
-      providers: { claude: { signedIn: false, account: null }, codex: { signedIn: false, account: null } },
+      providers: { claude: { signedIn: false, account: null, agents: [], accountsAgree: true }, codex: { signedIn: false, account: null, agents: [], accountsAgree: true } },
     }])
   })
 
   it('says per provider whether the login is signed in, and whose account it is only when it is', async () => {
     f.signedIn.add('codex:home')
     const [home] = (await logins.list()).logins
-    expect(home.providers).toEqual({ claude: { signedIn: false, account: null }, codex: { signedIn: true, account: { email: 'home@example.test', plan: 'max' } } })
+    expect(home.providers).toEqual({
+      claude: { signedIn: false, account: null, agents: [], accountsAgree: true },
+      codex: { signedIn: true, account: { email: 'home@example.test', plan: 'max' }, agents: [], accountsAgree: true },
+    })
+  })
+
+  it('shows per provider the accounts its agents report from their own folders, and whether they are one', async () => {
+    f.agents.push({ id: 'nova', name: 'Nova', login: HOME_LOGIN_ID })
+    f.agentAccounts.set('juno', { claude: { email: 'me@example.test', plan: 'max' }, codex: null })
+    f.agentAccounts.set('nova', { claude: { email: 'me@example.test', plan: 'max' } })
+    let [home] = (await logins.list()).logins
+    expect(home.providers.claude).toEqual({
+      signedIn: false, account: null, accountsAgree: true,
+      agents: [{ id: 'juno', account: { email: 'me@example.test', plan: 'max' } }, { id: 'nova', account: { email: 'me@example.test', plan: 'max' } }],
+    })
+    expect(home.providers.codex).toEqual({ signedIn: false, account: null, agents: [], accountsAgree: true })
+    f.agentAccounts.set('nova', { claude: { email: 'other@example.test', plan: 'pro' } })
+    ;[home] = (await logins.list()).logins
+    expect(home.providers.claude?.accountsAgree).toBe(false)
+    // The login's own sign-in (a space not moved yet) counts as one of them.
+    f.agentAccounts.delete('nova')
+    f.signedIn.add('claude:home')
+    ;[home] = (await logins.list()).logins
+    expect(home.providers.claude).toMatchObject({ account: { email: 'home@example.test' }, accountsAgree: false })
   })
 
   it('creates a login: an id from its name, its folders, the isolated config of every provider, then the book', async () => {

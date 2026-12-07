@@ -79,7 +79,7 @@ describe('the logins API', () => {
     spaces.add(fakeSpace('agent', { runtime: { configDirs: { claude: '/agent', codex: '/agent-codex' }, problem: () => null } }) as never)
     const providers = [provider('claude'), provider('codex')]
     const registry = { all: () => providers, get: (id: string) => providers.find((p) => p.id === id), default: () => providers[0], forSession: () => providers[0] }
-    const logins = createLogins({ repository: (await import('../src/login-book.js')).configLoginRepository, folders: (await import('../src/infrastructure/login-folders.js')).diskLoginFolders, spaces: brainSpaceLogins(() => spaces), agents: { list: async () => [], assign: async () => {} }, providers: () => providers as never })
+    const logins = createLogins({ repository: (await import('../src/login-book.js')).configLoginRepository, folders: (await import('../src/infrastructure/login-folders.js')).diskLoginFolders, spaces: brainSpaceLogins(() => spaces), agents: { list: async () => [], assign: async () => {}, accounts: async () => ({}) }, providers: () => providers as never })
     const deps = {
       spaces,
       logins,
@@ -121,7 +121,7 @@ describe('the logins API', () => {
       defaultId: 'home',
       logins: [{
         id: 'home', label: 'My login', home: true, default: true, spaces: ['main', 'shop'], agents: [], removalProblem: "The home login can't be removed.",
-        providers: { claude: { signedIn: true, account: { email: null, plan: 'pro' } }, codex: { signedIn: false, account: null } },
+        providers: { claude: { signedIn: true, account: { email: null, plan: 'pro' }, agents: [], accountsAgree: true }, codex: { signedIn: false, account: null, agents: [], accountsAgree: true } },
       }],
     })
   })
@@ -216,6 +216,12 @@ describe('the logins API', () => {
     } finally {
       ownRuntimeNext = false
     }
+  })
+
+  it('the first-run sign-in (no ?login=, no ?agent=) goes into the own folders of the space\'s agent', async () => {
+    signInTargets.length = 0
+    expect((await call('POST', '/api/providers/claude/sign-in', undefined, 'agent')).status).toBe(200)
+    expect(signInTargets[0].runtime?.configDirs.claude).toBe('/agent')
   })
 
   it('offers a new chat only the agents signed in on the login of the space', async () => {

@@ -118,6 +118,16 @@ export interface LoginAgent {
   login: string | null
 }
 
+/**
+ * Whether the accounts reported for one login are one account: a login is one subscription, so the agents on it (and
+ * its own sign-in) should all report the same. Told apart by email (case aside), an endpoint by its host; an account
+ * that names neither contradicts none.
+ */
+export function accountsAgree(accounts: LoginAccount[]): boolean {
+  const keys = new Set(accounts.map((a) => a.email?.toLowerCase() ?? a.plan).filter((key): key is string => !!key))
+  return keys.size <= 1
+}
+
 /** The agents that run on a login: those whose record names it. */
 export function agentsOn<A extends Pick<LoginAgent, 'login'>>(id: string, agents: A[]): A[] {
   return agents.filter((a) => a.login === id)

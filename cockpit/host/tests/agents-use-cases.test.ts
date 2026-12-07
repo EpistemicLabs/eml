@@ -53,6 +53,7 @@ function fakes() {
     },
     reopen: async (id) => { live.reopened.push(id) },
     signedIn: async (record) => ({ claude: record.agentId === 'juno', codex: false }),
+    accounts: async (record) => ({ claude: record.agentId === 'juno' ? { email: 'juno@example.test', plan: 'max' } : null }),
     qwenEndpoint: (record) => (record.agentId === 'juno' ? { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3.8:9b' } : null),
   }
   const spaces = new Map<string, AgentSpace>([
@@ -182,6 +183,9 @@ describe('an agent\'s login and switches', () => {
 
   it('lists the agents with the login their record names; none for an agent without a v2 record', async () => {
     expect(await f.loginAgents.list()).toEqual([{ id: 'juno', name: 'Juno', login: HOME_LOGIN_ID }, { id: 'old', name: 'Old', login: null }])
+    // What its own folders report, for the logins card; nothing for an agent without a readable record.
+    expect(await f.loginAgents.accounts('juno')).toEqual({ claude: { email: 'juno@example.test', plan: 'max' } })
+    expect(await f.loginAgents.accounts('ghost')).toEqual({})
   })
 
   it('switches chrome and the skills in the record and reopens its spaces\' runtime', async () => {

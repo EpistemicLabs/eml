@@ -1,7 +1,7 @@
 import { AGENT_ID, newAgentRecord, type AgentRecord, type AgentRecordV2 } from '../domain/agent-runtime.js'
 import type { ProviderId } from '../domain/agent-provider.js'
 import type { FolderSet } from '../domain/folder-set.js'
-import { startedOn, type SessionLogin } from '../domain/login.js'
+import { startedOn, type LoginAccount, type SessionLogin } from '../domain/login.js'
 import type { LoginAgents, Logins } from './logins.js'
 
 /**
@@ -63,6 +63,8 @@ export interface LiveAgents {
   reopen(agentId: string): Promise<void>
   /** Whether each agent CLI the record names is signed in in the agent's folders. */
   signedIn(record: AgentRecord): Promise<Partial<Record<ProviderId, boolean>>>
+  /** Per agent CLI the record names, the account signed in in the agent's folder; null where none is. */
+  accounts(record: AgentRecord): Promise<Partial<Record<ProviderId, LoginAccount | null>>>
   /** The model endpoint Qwen Code runs with on the login the record names; null when the record names no Qwen Code folder or none is set. */
   qwenEndpoint(record: AgentRecord): ModelEndpoint | null
 }
@@ -229,6 +231,14 @@ export function recordLogins(deps: Pick<AgentsDeps, 'records' | 'brains' | 'live
       const record = v2Record(deps, agentId)
       deps.records.write({ ...record, login: login.id })
       await deps.live.reopen(agentId)
+    },
+    async accounts(agentId) {
+      try {
+        return await deps.live.accounts(deps.records.read(agentId))
+      } catch {
+        // No readable record: the runtime reports its own problem.
+        return {}
+      }
     },
   }
 }

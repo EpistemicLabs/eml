@@ -85,11 +85,20 @@ export function hostAgentPorts(deps: HostAgentsDeps): HostAgentPorts {
       }
     },
     async signedIn(record) {
-      const login = loginOfRecord(record)
-      const folders = { ...login, configDirs: { ...login.configDirs, ...ownDirs(record) } }
+      const folders = foldersOfRecord(record)
       const answers = await Promise.all(deps.providers()
         .filter((provider) => record.harnesses[provider.id])
         .map(async (provider) => [provider.id, await provider.auth.signedIn(folders).catch(() => false)] as const))
+      return Object.fromEntries(answers)
+    },
+    async accounts(record) {
+      const folders = foldersOfRecord(record)
+      const answers = await Promise.all(deps.providers()
+        .filter((provider) => record.harnesses[provider.id])
+        .map(async (provider) => {
+          const signedIn = await provider.auth.signedIn(folders).catch(() => false)
+          return [provider.id, signedIn ? await provider.auth.account(folders).catch(() => null) : null] as const
+        }))
       return Object.fromEntries(answers)
     },
     qwenEndpoint(record) {
@@ -103,6 +112,12 @@ export function hostAgentPorts(deps: HostAgentsDeps): HostAgentPorts {
 
 /** The login an agent's sessions run on: its v2 record's, else the home login. */
 const loginOfRecord = (record: AgentRecord) => loginById(record.version === 2 ? record.login : 'home')
+
+/** The login an agent runs on, with its own folders in place of the login's: where its sign-ins are. */
+const foldersOfRecord = (record: AgentRecord) => {
+  const login = loginOfRecord(record)
+  return { ...login, configDirs: { ...login.configDirs, ...ownDirs(record) } }
+}
 
 const ownDirs = (record: AgentRecord) => Object.fromEntries(Object.entries(record.harnesses).map(([id, h]) => [id, h.configDir]))
 

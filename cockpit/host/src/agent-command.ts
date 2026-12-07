@@ -200,7 +200,7 @@ async function createHere(opts: CreateOptions, definitions: Record<string, unkno
       list: () => known,
     },
     // No cockpit runs: the next start opens the agent and writes its spaces' files.
-    live: { open: () => {}, reopen: async () => {}, signedIn: async () => ({}), qwenEndpoint: () => null },
+    live: { open: () => {}, reopen: async () => {}, signedIn: async () => ({}), accounts: async () => ({}), qwenEndpoint: () => null },
     spaces: {
       get: (id) => spaces.get(id),
       // No cockpit runs, so no session does.
