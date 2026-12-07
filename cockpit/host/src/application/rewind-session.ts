@@ -31,8 +31,8 @@ export interface RewindDeps {
   end(): void
   /** A turn runs. */
   running(): boolean
-  /** Stops the running turn and waits for its end. */
-  interrupt(): Promise<void>
+  /** Stops the running turn and waits for its end; false when it has not ended in time. */
+  interrupt(): Promise<boolean>
   previewFiles(messageId: string): Promise<FileRestore>
   restoreFiles(messageId: string): Promise<FileRestore>
   /** Where the stored conversation goes on from without the message; null when it does not hold it. */
@@ -107,7 +107,8 @@ export async function rewindSession(deps: RewindDeps, request: RewindRequest): P
   if (!message) return refuse('unknown_message')
   if (!deps.begin()) return refuse('busy')
   try {
-    if (deps.running()) await deps.interrupt()
+    // Nothing is restored while the turn may still change files or the conversation.
+    if (deps.running() && !(await deps.interrupt())) return refuse('still_running')
     // Taking back the message of a turn: once anything came of it, the stop is all that happens.
     if (request.onlyUnanswered && answeredSince(deps.events(), messageId)) return refuse('answered')
     // Read before anything changes: a message the stored conversation does not hold leaves everything as it was.

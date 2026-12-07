@@ -604,12 +604,14 @@ export class ChatBridge {
     this.log(`session ${sessionId} left the chat runtime (${reason})`)
   }
 
-  private async interruptAndWait(entry: ChatEntry, runtime: SessionRuntime): Promise<void> {
-    const turnEnded = new Promise<void>((resolve) => { entry.turnEnded = resolve })
-    const bound = new Promise<void>((resolve) => { setTimeout(resolve, INTERRUPT_WAIT_MS).unref?.() })
+  /** True once the turn ended; false when it had not within INTERRUPT_WAIT_MS. */
+  private async interruptAndWait(entry: ChatEntry, runtime: SessionRuntime): Promise<boolean> {
+    const turnEnded = new Promise<boolean>((resolve) => { entry.turnEnded = () => resolve(true) })
+    const bound = new Promise<boolean>((resolve) => { setTimeout(() => resolve(false), INTERRUPT_WAIT_MS).unref?.() })
     await runtime.interrupt().catch(() => { /* close() below ends it either way */ })
-    await Promise.race([turnEnded, bound])
+    const ended = await Promise.race([turnEnded, bound])
     entry.turnEnded = null
+    return ended
   }
 
   /** Host shutdown. Sessions resume from the ledger when a client comes back. */
@@ -1667,7 +1669,7 @@ export class ChatBridge {
       },
       end: () => { entry.rewinding = false },
       running: () => entry.active && entry.runtime !== null,
-      interrupt: async () => { if (entry.runtime) await this.interruptAndWait(entry, entry.runtime) },
+      interrupt: async () => (entry.runtime ? this.interruptAndWait(entry, entry.runtime) : true),
       previewFiles: async (messageId) => live().previewFileRestore(messageId),
       restoreFiles: async (messageId) => live().restoreFiles(messageId),
       rewindPoint: async (messageId) => (provider && space && runtimes?.rewindPoint

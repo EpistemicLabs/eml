@@ -19,6 +19,7 @@ describe('the host\'s rewind frames', () => {
     expect(rewindResultOf({ ok: true, restored: { text: 'hi', files: [{ id: 'f', name: 'a.pdf', size: 3 }, { id: 2 }], images: 1 }, code: CHANGES })).toEqual({ ok: true, restored: { text: 'hi', files: [{ id: 'f', name: 'a.pdf', size: 3 }], images: 1 }, code: CHANGES });
     expect(rewindResultOf({ ok: false, reason: 'refused', retryable: false, message: 'Couldn\'t rewind.' })).toEqual({ ok: false, reason: 'refused', retryable: false, message: 'Couldn\'t rewind.' });
     expect(rewindResultOf({ ok: false, reason: 'later', message: 'x' })).toEqual(OFFLINE);
+    expect(rewindResultOf({ ok: false, reason: 'still_running', retryable: true, message: 'Try again.' })).toMatchObject({ reason: 'still_running', retryable: true });
   });
 });
 

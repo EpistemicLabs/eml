@@ -36,6 +36,8 @@ function setup(over: {
   starts?: Array<'started' | 'refused' | 'failed'>
   /** Output arrives while the turn is stopped. */
   answersWhileStopping?: boolean
+  /** The turn does not end when it is stopped. */
+  keepsRunning?: boolean
   withdraw?: () => Promise<boolean>
   supported?: boolean
   busy?: boolean
@@ -57,7 +59,9 @@ function setup(over: {
       interrupt: async () => {
         fake.steps.push('interrupt')
         if (over.answersWhileStopping) events.push({ kind: 'text_delta', blockId: 'late', delta: 'On it' })
+        if (over.keepsRunning) return false
         running = false
+        return true
       },
       previewFiles: async (id) => { fake.steps.push(`preview ${id}`); return over.preview ? over.preview(id) : CHANGES },
       restoreFiles: async (id) => { fake.steps.push(`restore ${id}`); return over.restore ? over.restore(id) : NONE },
@@ -86,6 +90,13 @@ describe('rewinding a chat', () => {
     expect(fake.restarts).toEqual([{ at: 'a1' }])
     expect(fake.notices).toEqual(['Rewound to before 08:21 · 2 files restored'])
     expect(answer).toEqual({ ok: true, restored: { text: 'second', files: [{ id: U3, name: 'Q1.xlsx', size: 5 }], images: 1 }, code: CHANGES })
+  })
+
+  it('changes nothing while a turn that was stopped has not ended, and says to try again', async () => {
+    const fake = setup({ running: true, keepsRunning: true })
+    const answer = await rewindSession(fake.deps, both)
+    expect(fake.steps).toEqual(['interrupt'])
+    expect(answer).toMatchObject({ ok: false, reason: 'still_running', retryable: true, message: 'The agent\'s turn didn\'t stop in time. Nothing changed. Try again in a moment.' })
   })
 
   it('restores the conversation alone, without touching the files', async () => {
