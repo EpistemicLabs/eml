@@ -157,7 +157,7 @@ export interface BoardTask {
   replacedBy?: string;
   /**
    * Its open steps, covered first, and whether every one is covered: then it waits on them (group steps). While any is
-   * open, Looks good is not offered. Missing when it has none, or from an older host.
+   * open, the review's main button (Approve / Close task) is not offered. Missing when it has none, or from an older host.
    */
   steps?: { open: StepCover[]; covered: boolean };
   /** Its wait is a review the host holds back until the last step closes: nobody's move yet. Missing from an older host. */
@@ -202,8 +202,8 @@ export const isScheduled = (task: Pick<BoardTask, 'status' | 'hasSchedule'>): bo
   task.hasSchedule && !CLOSED_STATUSES.has(task.status);
 
 /**
- * An open task with repeating times (a routine): Looks good approves one run and it closes only by ending its
- * schedule. A wake-up alone does not hold a task open: Looks good and Close end it with the task. A schedule the board does not spell out (another member's cockpit fires it)
+ * An open task with repeating times (a routine): the review's Approve approves one run and it closes only by ending its
+ * schedule. A wake-up alone does not hold a task open: Close as done and Not needed end it with the task. A schedule the board does not spell out (another member's cockpit fires it)
  * counts as repeating, the careful reading.
  */
 export const repeats = (task: Pick<BoardTask, 'status' | 'hasSchedule' | 'schedule'>): boolean =>
@@ -258,7 +258,7 @@ export interface InboxItem {
   due?: string;
   /** The task's wake-up: who checks back, and when. The owner's move and the agent's check-back stand side by side. */
   checkBack?: CheckBack;
-  /** The task has repeating times: Looks good approves one run instead of closing the task. */
+  /** The task has repeating times: the review's Approve approves one run instead of closing the task. */
   repeating?: true;
   /** A stalled step: its main task. */
   parentId?: string;
@@ -515,7 +515,7 @@ export const handOver = (task: Pick<BoardTask, 'id' | 'spaceId'>, input: HandOve
 export const takeOverDone = (agent: string | undefined): string => `Taken over: ${agentName(agent)} finishes the turn it is in, then the session is yours.`;
 export const takeOver = (task: Pick<BoardTask, 'id' | 'spaceId' | 'delegate' | 'checkpoint'>, opId = newOpId()) =>
   handOver(task, { mode: 'together', delegate: task.delegate ?? '', checkpoint: (task.checkpoint as HandOverInput['checkpoint'] | undefined) ?? 'after' }, opId);
-/** Looks good: closes the task as done, after the undo window. On a scheduled task it approves that run only and the task stays open. */
+/** Close as done (the ⋯ menu): closes the task as done, after the undo window. On a scheduled task it approves that run only and the task stays open. */
 export const reviewDone = (task: Pick<BoardTask, 'id' | 'spaceId'>, keep?: Keep, opId = newOpId()) =>
   post(`/api/v1/tasks/${encodeURIComponent(task.id)}/review`, { opId, spaceId: task.spaceId, ...keep });
 /**
@@ -1030,7 +1030,7 @@ export function stepsLine(task: Pick<BoardTask, 'steps'>, now: number): string {
   return `Waiting on ${n} steps · ${stepCoverText(first, now)}${first.how === 'working' ? ' on' : ':'} “${first.name}”`;
 }
 
-/** The task has open steps: it cannot be closed, so Looks good is not offered. */
+/** The task has open steps: it cannot be closed, so the review's main button (Approve / Close task) is not offered. */
 export const hasOpenSteps = (task: Pick<BoardTask, 'steps'> | undefined): boolean => (task?.steps?.open.length ?? 0) > 0;
 
 /**

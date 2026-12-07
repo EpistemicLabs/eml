@@ -8,7 +8,7 @@ import type { JobStore } from '../job-store.js'
  * A run a session already has goes on. The record itself stays for its
  * runs; it goes by the rule for every record (domain/job.ts recordKeeping). Safe to call again.
  *
- * The pass calls it too for a task that was closed some other way (Close, Looks good, an agent's own close): a closed
+ * The pass calls it too for a task that was closed some other way (Close, Close task or Close as done on a review, an agent's own close): a closed
  * task stops listening. `note` then says why a waiting run never started.
  */
 export function endTaskRecord(

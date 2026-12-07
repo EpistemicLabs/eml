@@ -1994,7 +1994,7 @@ describe('keeping the records in step with their tasks', () => {
     world.store.put({ ...newRecord({ id: 'mail', spaceId: null }, '2026-11-01T00:00:00.000Z'), triggers: mail, pendingApproval: true, grants: [{ tool: 'chrome', until: '2026-11-10T00:00:00.000Z', reason: null }] })
     await runner.tick()
     expect(world.store.get('mail')?.triggers).toEqual(mail)
-    // closed some other way than End schedule: Looks good, Close, or the agent itself
+    // closed some other way than End schedule: Close task or Close as done, Close, or the agent itself
     world.patch('mail', { status: 'resolved' })
     world.now += MIN
     await runner.tick()

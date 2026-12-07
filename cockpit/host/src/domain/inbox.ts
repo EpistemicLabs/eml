@@ -18,8 +18,8 @@ import type { TreeStep } from './step-tree.js'
  *
  * An item carries the task's wake-up (who checks back, and when): the owner's move and the agent's
  * check-back stand side by side. `repeating` says the
- * task has repeating times: then Looks good approves one run, without them it closes the task and
- * ends the wake-up.
+ * task has repeating times: then the review's Approve approves one run; without them, closing it as done
+ * ends the wake-up with it.
  *
  * A contact (contactItems): messages on a chat channel (WhatsApp) from a number no open task holds, one item per chat
  * and space where its account is on. It has no task: the person creates one from it, adds it to one or ignores it. It
@@ -87,7 +87,7 @@ export interface InboxItem {
   due?: string
   /** The task's wake-up: who checks back, and when. */
   checkBack?: CheckBack
-  /** The task has repeating times: Looks good approves one run instead of closing it. */
+  /** The task has repeating times: the review's Approve approves one run instead of closing it. */
   repeating?: true
   /** A step below the task has news since it asked: shown, never judged and never in the way. */
   news?: { taskId: string; name: string; text: string; at: string }
