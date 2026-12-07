@@ -827,7 +827,7 @@ describe('the panel\'s bar (panelBar)', () => {
     expect(said(bar({ hasSchedule: true, schedule: { crons: ['0 8 * * *'] }, nextRunAt: local(20, 8) }, review))).toEqual(['Approve', 'Approves this run. The routine goes on: next run 20 Nov 08:00.']);
     expect(said(bar({}, review, { bound: 2 }))).toEqual(['Close task', 'Closes the task, and asks first which of the 2 decisions and notes tied to it stay valid.']);
     expect(said(bar({}, review, { bound: 2, others: 1 }))).toEqual(['Close task', 'Closes the task, and asks first which of the 2 decisions and notes tied to it stay valid. Its 1 other open ask to you ends with it.']);
-    expect(bar({}, review).main).toBe('approve');
+    expect(bar({}, review).main).toBe('accept_review');
     expect(bar({ steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working' }] } }, review).main).toBeNull();
   });
 

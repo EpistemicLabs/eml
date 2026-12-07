@@ -519,11 +519,12 @@ export const takeOver = (task: Pick<BoardTask, 'id' | 'spaceId' | 'delegate' | '
 export const reviewDone = (task: Pick<BoardTask, 'id' | 'spaceId'>, keep?: Keep, opId = newOpId()) =>
   post(`/api/v1/tasks/${encodeURIComponent(task.id)}/review`, { opId, spaceId: task.spaceId, ...keep });
 /**
- * Approve a result, after the undo window: with a check coming the review goes and the check and the task stay, with
- * repeating times it approves that run, with nothing coming the task closes. `keep`: the bound decisions and notes that
- * stay valid when it closes; without it the host refuses a task that has any (code bound_items), and the page asks.
+ * Accept a review's result (the review's main button, host route approve), after the undo window: with a check coming
+ * the review goes and the check and the task stay, with repeating times it approves that run, with nothing coming the
+ * task closes (reviewOutcome). `keep`: the bound decisions and notes that stay valid when it closes; without it the host
+ * refuses a task that has any (code bound_items), and the page asks.
  */
-export const approve = (task: Pick<BoardTask, 'id' | 'spaceId'>, waitId: string | undefined, keep?: Keep, opId = newOpId()) =>
+export const acceptReview = (task: Pick<BoardTask, 'id' | 'spaceId'>, waitId: string | undefined, keep?: Keep, opId = newOpId()) =>
   post(`/api/v1/tasks/${encodeURIComponent(task.id)}/approve`, { opId, spaceId: task.spaceId, ...(waitId ? { waitId } : {}), ...keep });
 /** What the owner tells the agent: you decide (a question), try again (a stop), or a message on a task without a session. At once. */
 export type Telling = { how: 'decide' | 'again'; waitId: string } | { how: 'message'; message: string };
@@ -1654,9 +1655,9 @@ export function hasName(task: Pick<BoardTask, 'title' | 'displayTitle'>): boolea
 }
 
 /** The one filled button of a task's panel, by what the task needs of the viewer. */
-export type MainAction = 'done' | 'approve' | 'again' | 'start' | 'bring_back';
+export type MainAction = 'done' | 'accept_review' | 'again' | 'start' | 'bring_back';
 /** A review's button is named by what it does (reviewButton): Approve where the task goes on, Close task where it closes. */
-const MAIN_LABEL: Record<MainAction, string> = { done: 'I did it', approve: 'Approve', again: 'Try again', start: 'Start', bring_back: 'Bring back' };
+const MAIN_LABEL: Record<MainAction, string> = { done: 'I did it', accept_review: 'Approve', again: 'Try again', start: 'Start', bring_back: 'Bring back' };
 
 /** What the panel offers right under Now: at most one filled button, the quiet ones beside it, and what they do in a line. */
 export interface PanelBar {
@@ -1726,7 +1727,7 @@ export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolea
     if (item.kind === 'review') {
       if (hasOpenSteps(task)) return bar(null, 'The review waits for its open steps.', asks);
       const { label, effect } = reviewButton(task, viewer, now, facts.bound ?? 0, facts.others ?? 0);
-      return bar('approve', effect, { ...asks, label });
+      return bar('accept_review', effect, { ...asks, label });
     }
     if (item.kind === 'stopped') return bar(item.waitId ? 'again' : null, `${agent} continues and is told what failed.`, { later: true });
     if (item.kind === 'stalled') return bar('start', 'Opens the start window: the goal first, then who works on it.', { later: true });
