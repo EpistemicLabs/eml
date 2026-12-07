@@ -705,7 +705,7 @@ export function ChatPane({
   placeholder?: string;
 }) {
   const { chat, connection, switching, problem, terminalBusy, toolServers, toolServersError, toolServerSignIns, refused, restored } = useChatSession(sessionId);
-  const { start, send, interrupt, answer, setMode, setModel, setEffort, stopAgent, reconnect, takeOver, restart, askToolServers, changeToolServer, finishToolServerSignIn, presence, rewindPoints, rewind, withdraw } = useChatSocket(paneId, projectId, sessionId, whenIdle, spaceId);
+  const { start, send, interrupt, answer, setMode, setModel, setEffort, stopAgent, reconnect, takeOver, restart, askToolServers, changeToolServer, finishToolServerSignIn, presence, rewindPoints, rewindPreview, rewind, withdraw } = useChatSocket(paneId, projectId, sessionId, whenIdle, spaceId);
   const pinRef = useRef<(() => void) | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [serversOpen, setServersOpen] = useState(false);
@@ -1204,6 +1204,7 @@ export function ChatPane({
         {rewindMenu && (
           <RewindMenu
             load={rewindPoints}
+            preview={rewindPreview}
             queued={queued}
             initial={rewindMenu.initial}
             busy={rewinding !== null}

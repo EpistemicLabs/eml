@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { listRewindPoints, rewindSession, withdrawMessage, POINTS_PAGE, type RewindDeps } from '../src/application/rewind-session.js'
+import { listRewindPoints, previewRewindPoint, rewindSession, withdrawMessage, POINTS_PAGE, type RewindDeps } from '../src/application/rewind-session.js'
 import type { FileRestore, PendingRewind, RewindPoint } from '../src/domain/rewind.js'
 import type { RuntimeEvent } from '../src/domain/session-runtime.js'
 
@@ -48,6 +48,8 @@ function setup(over: {
   taken?: string[]
   /** Messages the agent CLI joined into one, stored under the last one's id. */
   merged?: string[]
+  /** No process runs the session. */
+  asleep?: boolean
   /** Reading the conversation in again fails this many times. */
   replayFails?: number
   /** What withdraw answers per message; absent: over.withdraw. */
@@ -67,6 +69,7 @@ function setup(over: {
       begin: () => { if (locked) return false; locked = true; return true },
       end: () => { locked = false },
       running: () => running,
+      live: () => !over.asleep,
       interrupt: async () => {
         fake.steps.push('interrupt')
         if (over.answersWhileStopping) events.push({ kind: 'text_delta', blockId: 'late', delta: 'On it' })
@@ -350,6 +353,23 @@ describe('the points to rewind to', () => {
   it('show a file restore that cannot be read as unavailable', async () => {
     const fake = setup({ preview: async () => { throw new Error('not running') } })
     expect((await listRewindPoints(fake.deps, null)).points[0].code).toEqual(UNAVAILABLE)
+  })
+
+  it('look at the files only while a process runs the session: listing them wakes nothing', async () => {
+    const fake = setup({ asleep: true })
+    const listed = await listRewindPoints(fake.deps, null)
+    expect(listed.points.map((point) => point.code)).toEqual([null, null])
+    expect(fake.steps).toEqual([])
+  })
+
+  it('look at the files of the one picked, as the user asked, but not while a rewind runs', async () => {
+    const fake = setup({ asleep: true })
+    expect(await previewRewindPoint(fake.deps, U2)).toEqual({ id: U2, text: 'second', time: '2026-12-07T08:21:00.000Z', code: CHANGES })
+    expect(fake.steps).toEqual([`preview ${U2}`])
+    expect((await previewRewindPoint(setup({ busy: true }).deps, U2))?.code).toBeNull()
+    expect((await previewRewindPoint(setup({ preview: async () => { throw new Error('the terminal holds it') } }).deps, U2))?.code).toBeNull()
+    expect(await previewRewindPoint(setup({ supported: false }).deps, U2)).toBeNull()
+    expect(await previewRewindPoint(setup().deps, 'gone')).toBeNull()
   })
 
   it('are none for a runtime that cannot rewind', async () => {

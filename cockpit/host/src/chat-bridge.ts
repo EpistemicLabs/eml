@@ -31,7 +31,7 @@ import { zoneLabel } from './domain/schedule.js'
 import { turnContextOf, type SessionTurn } from './application/turn-context.js'
 import { recordEndTurn, saidReason, type SaidTurn } from './application/record-end-turn.js'
 import { CockpitMessageStore } from './cockpit-message-store.js'
-import { listRewindPoints, rewindSession, withdrawMessage, type RewindAnswer, type RewindDeps, type RewindRequest } from './application/rewind-session.js'
+import { listRewindPoints, previewRewindPoint, rewindSession, withdrawMessage, type RewindAnswer, type RewindDeps, type RewindRequest } from './application/rewind-session.js'
 import { createRecentOperations, RECENT_OPERATIONS } from './application/recent-operations.js'
 import { cutBefore, isAnswer, refusalMessage, type RewindPoint } from './domain/rewind.js'
 import type { MessageOrigin } from './domain/message-origin.js'
@@ -57,7 +57,8 @@ import { toolLabel } from './domain/tool-label.js'
  *   client → { type:'set_mode', mode }
  *   client → { type:'set_model', model }
  *   client → { type:'stop_agent', taskId }
- *   client → { type:'rewind_points', opId, before? }  (the messages to rewind to, a page after the message `before`)
+ *   client → { type:'rewind_points', opId, before? }  (the messages to rewind to, a page after the message `before`; files only while a process runs)
+ *   client → { type:'rewind_points', opId, preview }  (that one message, with what restoring its files changes: starts the session if it sleeps)
  *   client → { type:'rewind', opId, messageId, conversation, code, onlyUnanswered? }  (go back to before the message)
  *   client → { type:'withdraw', opId, messageId }     (take back a message the agent has not read yet)
  *   host   → { type:'terminal_busy', state }        (init with whenIdle refused: send it again later)
@@ -69,7 +70,7 @@ import { toolLabel } from './domain/tool-label.js'
  *   host   → { type:'tool_servers', servers, error }  (a snapshot, not part of the event log)
  *   host   → { type:'tool_server_sign_in', name, url, takesCode? }  (to the client that asked for the sign-in)
  *   host   → { type:'error', message, refused?, code? }  (`refused`: the id of a send it did not take; its view takes the message back. `code` FILE_GONE: an attached file is gone)
- *   host   → { type:'rewind_points', opId, points:[{ id, text, time, code }], more }  (to the client that asked; `code`: domain/rewind.ts FileRestore)
+ *   host   → { type:'rewind_points', opId, points:[{ id, text, time, code }], more }  (to the client that asked; `code`: domain/rewind.ts FileRestore, null: not looked at)
  *   host   → { type:'rewind_result', opId, ok:true, restored:{ text, files, images }, code? }  (to the client that asked a rewind or a withdrawal: what goes back into its box)
  *   host   → { type:'rewind_result', opId, ok:false, reason, retryable, message, codeRestored? }
  *
@@ -432,10 +433,11 @@ type ClientMessage = {
   /** presence: the message box holds a draft; the pane had input since the last one. */
   draft?: unknown
   input?: unknown
-  /** rewind_points, rewind, withdraw: the client's id for the answer; the message it is about; the page after `before`. */
+  /** rewind_points, rewind, withdraw: the client's id for the answer; the message it is about; the page after `before`; the one point to `preview`. */
   opId?: unknown
   messageId?: unknown
   before?: unknown
+  preview?: unknown
   /** rewind: what goes back (`code` true: the files too); onlyUnanswered: the message of a running turn, only while nothing came of it. */
   conversation?: unknown
   onlyUnanswered?: unknown
@@ -762,7 +764,9 @@ export class ChatBridge {
         else if (data.type === 'presence') this.ctx.presence?.(entry.sessionId, ws, { draft: data.draft === true, input: data.input === true })
         else if (data.type === 'tool_servers') void this.sendToolServers(entry, ws)
         else if (data.type === 'tool_server') void this.changeToolServer(entry, ws, text(data.name), text(data.action), text(data.code))
-        else if (data.type === 'rewind_points' && SAFE_ID.test(text(data.opId))) {
+        else if (data.type === 'rewind_points' && SAFE_ID.test(text(data.opId)) && SAFE_ID.test(text(data.preview))) {
+          void this.previewPoint(entry, ws, text(data.opId), text(data.preview))
+        } else if (data.type === 'rewind_points' && SAFE_ID.test(text(data.opId))) {
           void this.rewindPoints(entry, ws, text(data.opId), SAFE_ID.test(text(data.before)) ? text(data.before) : null)
         } else if (data.type === 'rewind' && SAFE_ID.test(text(data.opId)) && SAFE_ID.test(text(data.messageId))) {
           const code = data.code === true
@@ -1679,6 +1683,7 @@ export class ChatBridge {
       },
       end: () => { entry.rewinding = false },
       running: () => entry.active && entry.runtime !== null,
+      live: () => entry.runtime !== null && !entry.closing,
       interrupt: async () => (entry.runtime ? this.interruptAndWait(entry, entry.runtime) : true),
       previewFiles: async (messageId) => live().previewFileRestore(messageId),
       restoreFiles: async (messageId) => live().restoreFiles(messageId),
@@ -1714,6 +1719,12 @@ export class ChatBridge {
   private async rewindPoints(entry: ChatEntry, ws: WebSocket, opId: string, before: string | null): Promise<void> {
     const { points, more } = await listRewindPoints(this.rewindDeps(entry), before)
     send(ws, { type: 'rewind_points', opId, points, more })
+  }
+
+  /** The point picked in the menu, with what restoring its files changes; none when the message is not a point. */
+  private async previewPoint(entry: ChatEntry, ws: WebSocket, opId: string, messageId: string): Promise<void> {
+    const point = await previewRewindPoint(this.rewindDeps(entry), messageId)
+    send(ws, { type: 'rewind_points', opId, points: point ? [point] : [], more: false })
   }
 
   private rewind(entry: ChatEntry, ws: WebSocket, opId: string, request: RewindRequest): Promise<void> {

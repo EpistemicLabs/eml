@@ -26,6 +26,7 @@ function open(over: Partial<Parameters<typeof RewindMenu>[0]> = {}) {
     initial: null as string | null,
     busy: false,
     error: null as string | null,
+    preview: vi.fn(async (id: string): Promise<RewindPoint | null> => POINTS.find((point) => point.id === id) ?? null),
     onRestore: vi.fn(),
     onWithdraw: vi.fn(),
     onClose: vi.fn(),
@@ -115,6 +116,30 @@ describe('the rewind menu, step 1', () => {
     expect(load).toHaveBeenLastCalledWith('u1');
     expect(options().map((row) => row.textContent?.slice(0, 5))).toEqual(['Good.', 'Write', 'Morni', 'Older']);
     expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
+  });
+});
+
+describe('a session that sleeps', () => {
+  const asleep = POINTS.map((point) => ({ ...point, code: null }));
+
+  it('lists the messages without what the files would do, and looks at the files of the one picked', async () => {
+    const { preview } = open({ load: vi.fn(async () => ({ points: asleep, more: false })) });
+    await loaded();
+    expect(options().map((row) => row.textContent)).toEqual(['Good. Add the due dates as a column08:21', 'Write a script that lists the open invoices08:10', 'Morning. Anything urgent?']);
+    fireEvent.click(options()[0]);
+    expect(screen.getByRole('status').textContent).toBe('Checking the files…');
+    await loaded();
+    expect(preview).toHaveBeenCalledWith('u3');
+    expect(screen.getAllByRole('radio')).toHaveLength(3);
+  });
+
+  it('offers the conversation and says why when the files can\'t be looked at', async () => {
+    open({ load: vi.fn(async () => ({ points: asleep, more: false })), preview: vi.fn(async () => null) });
+    await loaded();
+    fireEvent.click(options()[0]);
+    await loaded();
+    expect(screen.getAllByRole('radio')).toHaveLength(1);
+    expect(screen.getByText('The files can\'t be checked right now, so only the conversation can go back.')).toBeTruthy();
   });
 });
 

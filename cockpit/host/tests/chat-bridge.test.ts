@@ -2966,6 +2966,20 @@ describe('rewinding a chat', () => {
     expect(framesOf(again, 'rewind_result')).toEqual([{ type: 'rewind_result', opId: 'op-once', ok: true, restored: { text: 'second', files: [], images: 0 } }])
   })
 
+  it('lists a sleeping session\'s points without waking it, and wakes it for the files of the one picked', async () => {
+    const { bridge, runtimes } = setup({ transcript: true, runtimeOf: 'sdk', history })
+    const ws = connect(bridge, { readOnly: true })
+    await flush()
+    ws.client({ type: 'rewind_points', opId: 'op-1' })
+    await flush()
+    expect(runtimes).toHaveLength(0)
+    expect(framesOf(ws, 'rewind_points')[0]).toMatchObject({ points: [{ id: U2, code: null }, { id: U1, code: null }] })
+    ws.client({ type: 'rewind_points', opId: 'op-2', preview: U2 })
+    await flush()
+    expect(runtimes).toHaveLength(1)
+    expect(framesOf(ws, 'rewind_points')[1]).toEqual({ type: 'rewind_points', opId: 'op-2', more: false, points: [{ id: U2, text: 'second', time: null, code: { state: 'changes', files: ['/work/a.ts'], insertions: 4, deletions: 1 } }] })
+  })
+
   it('names when a message sent here was sent', async () => {
     const { bridge } = setup({ transcript: true, runtimeOf: 'sdk', history: [{ kind: 'history_end' }], zone: 'Asia/Bangkok' })
     const ws = connect(bridge)

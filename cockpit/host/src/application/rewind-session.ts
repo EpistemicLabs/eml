@@ -31,6 +31,8 @@ export interface RewindDeps {
   end(): void
   /** A turn runs. */
   running(): boolean
+  /** A process runs the session now: a preview of the files does not start one. */
+  live(): boolean
   /** Stops the running turn and waits for its end; false when it has not ended in time. */
   interrupt(): Promise<boolean>
   previewFiles(messageId: string): Promise<FileRestore>
@@ -71,12 +73,15 @@ export interface RewindRequest {
   onlyUnanswered?: boolean
 }
 
-/** A rewind point as the menu lists it: `time` ISO, null when not known; `code`: what restoring the files changes. */
+/**
+ * A rewind point as the menu lists it: `time` ISO, null when not known; `code`: what restoring the files changes, null
+ * when nobody looked (no process runs the session; previewRewindPoint looks for the one picked).
+ */
 export interface RewindPointRow {
   id: string
   text: string
   time: string | null
-  code: FileRestore
+  code: FileRestore | null
 }
 
 export type RewindAnswer =
@@ -100,22 +105,49 @@ function joinedWith(deps: RewindDeps, targets: SentMessage[], messageId: string)
   return group.length > 0 ? group : targets.filter((target) => target.id === messageId)
 }
 
+/** The messages that are points, newest first: joined messages are one, under the id the agent CLI stored them by. */
+function pointTargets(deps: RewindDeps, all: SentMessage[]): SentMessage[] {
+  return all.filter((message) => joinedWith(deps, all, message.id).at(-1)?.id === message.id)
+}
+
+function rowOf(deps: RewindDeps, all: SentMessage[], message: SentMessage, code: FileRestore | null): RewindPointRow {
+  const at = deps.sentAt(message.id)
+  return { id: message.id, text: restoredOf(...joinedWith(deps, all, message.id)).text, time: at === null ? null : new Date(at).toISOString(), code }
+}
+
 /** The messages to rewind to, newest first, a page after the message `before` (null: from the newest). */
 export async function listRewindPoints(deps: RewindDeps, before: string | null): Promise<{ points: RewindPointRow[]; more: boolean }> {
   if (!deps.supported) return { points: [], more: false }
   const all = rewindTargets(deps.events())
-  // Joined messages are one point, under the id the agent CLI stored them by.
-  const targets = all.filter((message) => joinedWith(deps, all, message.id).at(-1)?.id === message.id)
+  const targets = pointTargets(deps, all)
   const from = before === null ? 0 : targets.findIndex((message) => message.id === before) + 1
   // The message the page goes on after is gone (a rewind dropped it): nothing comes after it.
   if (before !== null && from === 0) return { points: [], more: false }
   const points: RewindPointRow[] = []
+  // A list is no reason to wake a session: without a process, the files are looked at for the point picked.
+  const live = deps.live()
   for (const message of targets.slice(from, from + POINTS_PAGE)) {
-    const at = deps.sentAt(message.id)
-    const code = await deps.previewFiles(message.id).catch(() => NO_FILE_RESTORE)
-    points.push({ id: message.id, text: restoredOf(...joinedWith(deps, all, message.id)).text, time: at === null ? null : new Date(at).toISOString(), code })
+    points.push(rowOf(deps, all, message, live ? await deps.previewFiles(message.id).catch(() => NO_FILE_RESTORE) : null))
   }
   return { points, more: targets.length > from + POINTS_PAGE }
+}
+
+/**
+ * The point the user picked, with what restoring its files would change. The user asked, so a session without a
+ * process starts for it as any other start does; not while a rewind runs. `code` null: it could not be looked at.
+ * Null when the message is no point.
+ */
+export async function previewRewindPoint(deps: RewindDeps, messageId: string): Promise<RewindPointRow | null> {
+  if (!deps.supported) return null
+  const all = rewindTargets(deps.events())
+  const message = pointTargets(deps, all).find((target) => target.id === messageId)
+  if (!message) return null
+  if (!deps.begin()) return rowOf(deps, all, message, null)
+  try {
+    return rowOf(deps, all, message, await deps.previewFiles(messageId).catch(() => null))
+  } finally {
+    deps.end()
+  }
 }
 
 /**

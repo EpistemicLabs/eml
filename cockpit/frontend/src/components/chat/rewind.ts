@@ -13,12 +13,12 @@ export interface FileRestore {
   deletions: number;
 }
 
-/** A message to rewind to: `time` ISO, null when the host does not know it. */
+/** A message to rewind to: `time` ISO, null when the host does not know it; `code` null: the files were not looked at (the session sleeps). */
 export interface RewindPoint {
   id: string;
   text: string;
   time: string | null;
-  code: FileRestore;
+  code: FileRestore | null;
 }
 
 /** What goes back into the message box: the text, the files by upload id, and how many images to paste again. */
@@ -67,7 +67,7 @@ export function pointsOf(frame: unknown): { points: RewindPoint[]; more: boolean
   const points = body.points.flatMap((value): RewindPoint[] => {
     const point = record(value);
     if (!point || typeof point.id !== 'string' || typeof point.text !== 'string') return [];
-    return [{ id: point.id, text: point.text, time: typeof point.time === 'string' ? point.time : null, code: fileRestoreOf(point.code) ?? UNAVAILABLE }];
+    return [{ id: point.id, text: point.text, time: typeof point.time === 'string' ? point.time : null, code: point.code === null ? null : fileRestoreOf(point.code) ?? UNAVAILABLE }];
   });
   return { points, more: body.more === true };
 }
@@ -103,16 +103,17 @@ export function clockTime(iso: string | null): string | null {
   return Number.isNaN(at) ? null : clock(at);
 }
 
-/** A row's second line: what restoring the files to before it would do. */
-export function pointDetail(code: FileRestore): string {
+/** A row's second line: what restoring the files to before it would do; null while nobody looked. */
+export function pointDetail(code: FileRestore | null): string | null {
+  if (!code) return null;
   if (code.state === 'unavailable') return 'Conversation only';
   if (code.state === 'none') return 'No file changes since';
   return `${count(code.files.length, 'file')} to restore`;
 }
 
 /** What can be restored to before a point, the usual one first: the files only when they changed. */
-export function restoreChoices(code: FileRestore): RestoreChoice[] {
-  return code.state === 'changes' ? ['both', 'conversation', 'code'] : ['conversation'];
+export function restoreChoices(code: FileRestore | null): RestoreChoice[] {
+  return code?.state === 'changes' ? ['both', 'conversation', 'code'] : ['conversation'];
 }
 
 /** Whether something of a restore goes back into the box. */

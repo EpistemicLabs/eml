@@ -25,15 +25,20 @@ const TOUCH = 'max-md:min-h-(--target-touch)';
 
 type Row = { kind: 'queued'; id: string; text: string } | { kind: 'point'; point: RewindPoint };
 
+/** Whether the files of the picked point are known, being looked at, or could not be looked at. */
+type Files = 'known' | 'checking' | 'unknown';
+
 type View =
   | { step: 'list'; active: number }
-  | { step: 'point'; point: RewindPoint; choice: RestoreChoice };
+  | { step: 'point'; point: RewindPoint; choice: RestoreChoice; files: Files };
 
 type Loading = 'loading' | 'failed' | 'loaded';
 
-export function RewindMenu({ load, queued, initial, busy, error, onRestore, onWithdraw, onClose }: {
+export function RewindMenu({ load, preview, queued, initial, busy, error, onRestore, onWithdraw, onClose }: {
   /** The messages to rewind to, a page after the message `before`; null when they could not be loaded. */
   load: (before?: string) => Promise<{ points: RewindPoint[]; more: boolean } | null>;
+  /** The point picked, with what restoring its files changes (it may start a sleeping session); null when it can't be had. */
+  preview: (id: string) => Promise<RewindPoint | null>;
   /** Messages that wait for the agent: listed on top, taken back instead of rewound to. */
   queued: Array<{ id: string; text: string }>;
   /** The message it opens on (the ↺ of a message); null: the list. */
@@ -54,9 +59,21 @@ export function RewindMenu({ load, queued, initial, busy, error, onRestore, onWi
   const listId = useId();
   const rows: Row[] = [...queued.map((message): Row => ({ kind: 'queued', ...message })), ...points.map((point): Row => ({ kind: 'point', point }))];
 
+  // A point whose files nobody looked at (the session sleeps) is looked at now: the user picked it.
   const open = useCallback((point: RewindPoint) => {
-    setView({ step: 'point', point, choice: restoreChoices(point.code)[0] });
-  }, []);
+    if (point.code) {
+      setView({ step: 'point', point, choice: restoreChoices(point.code)[0], files: 'known' });
+      return;
+    }
+    setView({ step: 'point', point, choice: 'conversation', files: 'checking' });
+    void preview(point.id).then((looked) => {
+      const code = looked?.code ?? null;
+      setView((now) => (now.step !== 'point' || now.point.id !== point.id ? now
+        : code ? { step: 'point', point: { ...point, code }, choice: restoreChoices(code)[0], files: 'known' }
+          : { ...now, files: 'unknown' }));
+      if (code) setPoints((shown) => shown.map((one) => (one.id === point.id ? { ...one, code } : one)));
+    });
+  }, [preview]);
 
   // The first page, and on the ↺ of an older message the pages up to it.
   const loadFirst = useCallback(async () => {
@@ -84,14 +101,15 @@ export function RewindMenu({ load, queued, initial, busy, error, onRestore, onWi
     setMore(page.more);
   };
 
-  // The keys work where the focus is: the list in step 1, the chosen option in step 2.
+  // The keys work where the focus is: the list in step 1, the chosen option in step 2 (once its files are looked at).
+  const looked = view.step === 'point' ? view.files : null;
   useEffect(() => {
     if (loading !== 'loaded') return;
     const target = view.step === 'list'
       ? root.current?.querySelector<HTMLElement>('[role="listbox"]')
       : root.current?.querySelector<HTMLElement>('input[type="radio"]:checked');
     target?.focus({ preventScroll: true });
-  }, [view.step, loading]);
+  }, [view.step, loading, looked]);
 
   const active = view.step === 'list' ? Math.min(view.active, Math.max(rows.length - 1, 0)) : 0;
   useEffect(() => {
@@ -123,7 +141,7 @@ export function RewindMenu({ load, queued, initial, busy, error, onRestore, onWi
       return;
     }
     // In step 2, Enter on a choice restores it; on a button it does what the button does.
-    if (event.key === 'Enter' && event.target instanceof HTMLInputElement && !busy) {
+    if (event.key === 'Enter' && event.target instanceof HTMLInputElement && !busy && view.files !== 'checking') {
       event.preventDefault();
       onRestore(view.point, view.choice);
     }
@@ -181,7 +199,9 @@ export function RewindMenu({ load, queued, initial, busy, error, onRestore, onWi
               >
                 <span className="truncate text-foreground">{row.kind === 'queued' ? row.text : row.point.text}</span>
                 <span className="text-muted-foreground tabular-nums">{row.kind === 'point' ? clockTime(row.point.time) : null}</span>
-                <span className="col-span-2 truncate text-ui text-muted-foreground">{row.kind === 'queued' ? 'Queued, not sent yet' : pointDetail(row.point.code)}</span>
+                {(row.kind === 'queued' || row.point.code) && (
+                  <span className="col-span-2 truncate text-ui text-muted-foreground">{row.kind === 'queued' ? 'Queued, not sent yet' : pointDetail(row.point.code)}</span>
+                )}
               </div>
             ))}
           </div>
@@ -189,13 +209,13 @@ export function RewindMenu({ load, queued, initial, busy, error, onRestore, onWi
         </div>
       ))}
       {loading === 'loaded' && view.step === 'point' && (
-        <PointStep point={view.point} choice={view.choice} time={time} onChoose={(choice) => setView({ ...view, choice })} />
+        <PointStep point={view.point} choice={view.choice} files={view.files} time={time} onChoose={(choice) => setView({ ...view, choice })} />
       )}
       {error && <div role="alert" className="px-1 text-stopped-ink break-words">{error}</div>}
       {loading === 'loaded' && view.step === 'point' && (
         <div className="flex justify-end gap-2 px-1 pt-1">
           <button type="button" onClick={back} className={cn(BUTTON, TOUCH)}>Back</button>
-          <button type="button" disabled={busy} onClick={() => onRestore(view.point, view.choice)} className={cn(PRIMARY, TOUCH)}>Restore</button>
+          <button type="button" disabled={busy || view.files === 'checking'} onClick={() => onRestore(view.point, view.choice)} className={cn(PRIMARY, TOUCH)}>Restore</button>
         </div>
       )}
     </div>
@@ -203,11 +223,20 @@ export function RewindMenu({ load, queued, initial, busy, error, onRestore, onWi
 }
 
 /** Step 2: the message, what can go back to before it, and the files that would. */
-function PointStep({ point, choice, time, onChoose }: { point: RewindPoint; choice: RestoreChoice; time: string | null; onChoose: (choice: RestoreChoice) => void }) {
+function PointStep({ point, choice, files: looked, time, onChoose }: { point: RewindPoint; choice: RestoreChoice; files: Files; time: string | null; onChoose: (choice: RestoreChoice) => void }) {
   const name = useId();
   const choices = restoreChoices(point.code);
-  const files = point.code.state === 'changes';
-  const showFiles = files && choice !== 'conversation';
+  const changes = point.code?.state === 'changes' ? point.code : null;
+  const files = changes !== null;
+  const showFiles = changes !== null && choice !== 'conversation';
+  if (looked === 'checking') {
+    return (
+      <div className="flex min-h-0 flex-col gap-2 overflow-auto px-1">
+        <blockquote className="m-0 line-clamp-3 border-l-2 border-border pl-2 break-words text-muted-foreground">{point.text}</blockquote>
+        <div role="status" className="text-muted-foreground">Checking the files…</div>
+      </div>
+    );
+  }
   return (
     <div className="flex min-h-0 flex-col gap-2 overflow-auto px-1">
       <blockquote className="m-0 line-clamp-3 border-l-2 border-border pl-2 break-words text-muted-foreground">{point.text}</blockquote>
@@ -224,16 +253,19 @@ function PointStep({ point, choice, time, onChoose }: { point: RewindPoint; choi
           />
         ))}
       </div>
-      {point.code.state === 'unavailable' && (
+      {point.code?.state === 'unavailable' && (
         <p className="m-0 text-ui text-muted-foreground">The files can&apos;t be restored: this session started before rewind was switched on.</p>
       )}
-      {showFiles && (
+      {looked === 'unknown' && (
+        <p className="m-0 text-ui text-muted-foreground">The files can&apos;t be checked right now, so only the conversation can go back.</p>
+      )}
+      {showFiles && changes && (
         <>
           <div className="rounded-lg border border-border px-2 py-1.5">
             <ul aria-label="Files that go back" className="m-0 grid list-none gap-0.5 p-0 font-code text-ui">
-              {point.code.files.map((file) => <li key={file} title={file} className="truncate">{file}</li>)}
+              {changes.files.map((file) => <li key={file} title={file} className="truncate">{file}</li>)}
             </ul>
-            <div className="mt-1 font-code text-ui text-muted-foreground tabular-nums">{`+${point.code.insertions} −${point.code.deletions}`}</div>
+            <div className="mt-1 font-code text-ui text-muted-foreground tabular-nums">{`+${changes.insertions} −${changes.deletions}`}</div>
           </div>
           <p className="m-0 flex items-start gap-1.5 text-ui text-foreground">
             <TriangleAlert aria-hidden className="mt-0.5 size-3.5 flex-shrink-0 text-warn-ink" />

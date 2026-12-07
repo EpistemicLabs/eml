@@ -265,6 +265,10 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
     rewindPoints: useCallback(async (before?: string): Promise<{ points: RewindPoint[]; more: boolean } | null> => (
       pointsOf(await ask({ type: 'rewind_points', ...(before ? { before } : {}) }))
     ), [ask]),
+    /** The point picked, with what restoring its files changes; the host starts a sleeping session for it. Null: it can't be had. */
+    rewindPreview: useCallback(async (messageId: string): Promise<RewindPoint | null> => (
+      pointsOf(await ask({ type: 'rewind_points', preview: messageId }))?.points[0] ?? null
+    ), [ask]),
     /** Back to before the message; `onlyUnanswered`: take back the message of a running turn only while nothing came of it. */
     rewind: useCallback(async (messageId: string, what: { conversation: boolean; code: boolean; onlyUnanswered?: boolean }): Promise<RewindResult> => {
       const answer = await ask({ type: 'rewind', messageId, conversation: what.conversation, code: what.code, ...(what.onlyUnanswered ? { onlyUnanswered: true } : {}) }, true);
