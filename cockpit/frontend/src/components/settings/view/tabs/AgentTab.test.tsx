@@ -248,6 +248,13 @@ describe('Settings › Agents › Subscriptions & APIs', () => {
     expect(await screen.findByText("Nova can't start sessions yet: its sessions start with Claude Code. Pick a Claude Code subscription below.")).toBeTruthy();
   });
 
+  it('asks an agent on its own Claude Code sign-in that is not signed in to sign in, not to pick a subscription', async () => {
+    agents = [{ ...NOVA, use: { claude: 'own', codex: 'own', qwen: 'sub-qwen' } }];
+    await renderTab();
+    expect(await screen.findByText("Nova can't start sessions yet: its sessions start with Claude Code. Sign it in to Claude Code below.")).toBeTruthy();
+    expect(screen.queryByText(/Pick a Claude Code subscription/)).toBeNull();
+  });
+
   it('never says login or account', async () => {
     await renderTab();
     await screen.findByRole('combobox', { name: 'Claude Code subscription for Juno' });

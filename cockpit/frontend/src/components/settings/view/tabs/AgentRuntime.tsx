@@ -44,10 +44,16 @@ export function CantStartMark({ label }: { label?: string }) {
   );
 }
 
-/** What the agent must do before its sessions can start: pick a subscription or an API, or sign in to Codex. */
+/**
+ * What the agent must do before its sessions can start: pick a subscription or an API, or sign in to Codex, or to
+ * Claude Code when it runs on its own sign-in there.
+ */
 function cantStartText(agent: AgentInfo): string {
   const cli = agent.start ?? 'claude';
-  const fix = cli === 'codex' ? 'Sign it in to Codex below.' : `Pick a ${CLI_NAMES[cli]} ${cli === 'qwen' ? 'API' : 'subscription'} below.`;
+  const ownClaude = cli === 'claude' && agent.use?.claude === 'own' && agent.signedIn?.claude !== true;
+  const fix = cli === 'codex' ? 'Sign it in to Codex below.'
+    : ownClaude ? 'Sign it in to Claude Code below.'
+      : `Pick a ${CLI_NAMES[cli]} ${cli === 'qwen' ? 'API' : 'subscription'} below.`;
   return `${agent.name} can't start sessions yet: its sessions start with ${CLI_NAMES[cli]}. ${fix}`;
 }
 
