@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { setTimeZoneForTest } from '@/lib/time-zone';
 
-import { clockTime, imagesLine, UNREADABLE, pointDetail, pointsOf, restoreChoices, rewindResultOf, type FileRestore } from './rewind';
+import { clockTime, localRestore, imagesLine, UNREADABLE, pointDetail, pointsOf, restoreChoices, rewindResultOf, type FileRestore } from './rewind';
 
 const CHANGES: FileRestore = { state: 'changes', files: ['/w/a.ts', '/w/b.ts'], insertions: 12, deletions: 3 };
 
@@ -48,5 +48,22 @@ describe('how the menu words a point', () => {
 
   it('asks for images again, since only their count came back', () => {
     expect([imagesLine(0), imagesLine(1), imagesLine(2)]).toEqual([null, 'The message had an image. Paste it again.', 'The message had 2 images. Paste them again.']);
+  });
+});
+
+describe('what the view takes back itself', () => {
+  const upload = '0f8fad5b-d9cb-469f-a165-70867728950e';
+  const items = [
+    { type: 'user', id: 'u1', text: 'first', queued: false, images: [] },
+    { type: 'assistant', id: 'a1', text: 'Done.', streaming: false },
+    { type: 'user', id: 'u2', text: 'second', queued: false, images: [{ url: null }], files: [{ name: 'Q1.xlsx', size: 5, path: `/chat-files/s/${upload}/Q1.xlsx` }, { name: 'gone.pdf', size: null, path: `/chat-files/s/${upload}/gone.pdf` }] },
+    { type: 'user', id: 'c1', text: 'a brief', queued: true, images: [], origin: { kind: 'brief', at: 1 } },
+    { type: 'user', id: 'q1', text: 'and the date', queued: true, images: [] },
+  ] as Parameters<typeof localRestore>[0];
+
+  it('is the message with its files, and the queued messages of the user behind it', () => {
+    expect(localRestore(items, 'u2', true)).toEqual({ text: 'second\n\nand the date', files: [{ id: upload, name: 'Q1.xlsx', size: 5 }], images: 1 });
+    expect(localRestore(items, 'q1', false)).toEqual({ text: 'and the date', files: [], images: 0 });
+    expect(localRestore(items, 'gone', true)).toEqual({ text: '', files: [], images: 0 });
   });
 });

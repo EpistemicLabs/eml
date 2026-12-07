@@ -50,7 +50,7 @@ import { FILE_REF_ATTR, rehypeFileRefs } from '@/components/media/inline-refs';
 import { turnEndLine, type AskedQuestion, type TurnEndCall } from './turn-end-line';
 import { useChatShortcuts, useRewindEscape } from './useChatShortcuts';
 import { RewindMenu } from './RewindMenu';
-import { restoresAnything, type RestoreChoice, type RewindPoint, type RewindResult } from './rewind';
+import { localRestore, restoresAnything, type RestoreChoice, type RewindPoint, type RewindResult } from './rewind';
 import { useChatSocket, type PermissionReply } from './useChatSocket';
 
 type ToolItem = Extract<ChatItem, { type: 'tool' }>;
@@ -743,7 +743,8 @@ export function ChatPane({
   const [rewindMenu, setRewindMenu] = useState<{ initial: string | null } | null>(null);
   const [rewinding, setRewinding] = useState<'rewind' | 'take_back' | null>(null);
   const [rewindError, setRewindError] = useState<string | null>(null);
-  useEffect(() => { setRewindMenu(null); setRewindError(null); }, [sessionId]);
+  // A rewind asked from another session answers into that session's box (chat-store), not this view's state.
+  useEffect(() => { setRewindMenu(null); setRewindError(null); setRewinding(null); }, [sessionId]);
   const inputRef = useRef<HTMLDivElement>(null);
   const focusComposer = useCallback(() => { inputRef.current?.querySelector('textarea')?.focus(); }, []);
   const openRewind = useCallback((initial: string | null) => {
@@ -771,7 +772,9 @@ export function ChatPane({
   const restorePoint = useCallback((point: RewindPoint, choice: RestoreChoice) => {
     setRewindError(null);
     setRewinding('rewind');
-    void rewind(point.id, { conversation: choice !== 'code', code: choice !== 'conversation' }).then((result) => {
+    // What goes back into the box, as this view has it: for when the host's answer can't be had.
+    const held = choice === 'code' ? localRestore([], point.id, false) : localRestore(itemsRef.current, point.id, true);
+    void rewind(point.id, { conversation: choice !== 'code', code: choice !== 'conversation' }, held).then((result) => {
       setRewinding(null);
       if (result.ok) { gaveBack(result); return; }
       keptBack(result);
@@ -782,7 +785,7 @@ export function ChatPane({
   const withdrawMessage = useCallback((id: string) => {
     setRewindError(null);
     setRewinding('take_back');
-    void withdraw(id).then((result) => {
+    void withdraw(id, localRestore(itemsRef.current, id, false)).then((result) => {
       setRewinding(null);
       if (result.ok) gaveBack(result);
       else if (rewindMenu) setRewindError(result.message);
@@ -794,7 +797,7 @@ export function ChatPane({
     const target = rewinds && running && !rewinding ? takeBackTarget(itemsRef.current) : null;
     if (!target) { interrupt(); return; }
     setRewinding('take_back');
-    void rewind(target, { conversation: true, code: false, onlyUnanswered: true }).then((result) => {
+    void rewind(target, { conversation: true, code: false, onlyUnanswered: true }, localRestore(itemsRef.current, target, true)).then((result) => {
       setRewinding(null);
       if (result.ok) { gaveBack(result); return; }
       keptBack(result);

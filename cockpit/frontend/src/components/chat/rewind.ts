@@ -4,6 +4,7 @@ import { count } from '@/lib/count';
 import { clock } from '@/lib/time-zone';
 
 import type { SentFile } from './attachments';
+import type { ChatItem } from './chat-state';
 
 /** What restoring the files to before a message changes (host FileRestore). `files`: absolute paths. */
 export interface FileRestore {
@@ -42,8 +43,39 @@ export type RestoreChoice = 'both' | 'conversation' | 'code';
 
 /** The ask never went out: the view is not connected to the session. */
 export const NOT_SENT: Extract<RewindResult, { ok: false }> = { ok: false, reason: 'not_sent', retryable: true, message: 'Not connected to the session, so nothing was sent. Try again once it is back.' };
-/** The view left the session before the host answered: what happened shows in the chat. */
-export const CONNECTION_LOST: Extract<RewindResult, { ok: false }> = { ok: false, reason: 'connection_lost', retryable: false, message: 'The answer was lost with the connection. Look at the chat before you try again.' };
+/**
+ * The host's answer can't be had (the session went elsewhere, or the host forgot the ask): what the view took back
+ * itself goes into the box, and the user checks the chat, which shows whether the rewind went through.
+ */
+export function heldBack(restored: Restored): Extract<RewindResult, { ok: false }> {
+  const any = restoresAnything(restored);
+  return {
+    ok: false, reason: 'connection_lost', retryable: false,
+    message: any ? 'The answer was lost with the connection. Your message is back in the box: check the chat before you send it again.' : 'The answer was lost with the connection. Look at the chat before you try again.',
+    ...(any ? { restored } : {}),
+  };
+}
+
+const UPLOAD = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * What a rewind or a take-back gives back, as the view has it when it asks: the message with its files, and with
+ * `queued` the user's queued messages behind it. Kept for when the host's answer can't be had.
+ */
+export function localRestore(items: ChatItem[], messageId: string, queued: boolean): Restored {
+  const index = items.findIndex((item) => item.type === 'user' && item.id === messageId);
+  if (index < 0) return { text: '', files: [], images: 0 };
+  const messages = [items[index], ...(queued ? items.slice(index + 1).filter((item) => item.type === 'user' && !item.origin && item.queued) : [])]
+    .flatMap((item) => (item.type === 'user' ? [item] : []));
+  return {
+    text: messages.map((message) => message.text).filter((text) => text.trim()).join('\n\n'),
+    files: messages.flatMap((message) => (message.files ?? []).flatMap((file): SentFile[] => {
+      const id = file.path?.split(/[\\/]/).at(-2) ?? '';
+      return UPLOAD.test(id) && file.size !== null ? [{ id, name: file.name, size: file.size }] : [];
+    })),
+    images: messages.reduce((sum, message) => sum + message.images.length, 0),
+  };
+}
 /** An answer the view can't read. */
 export const UNREADABLE: Extract<RewindResult, { ok: false }> = { ok: false, reason: 'failed', retryable: false, message: 'Something went wrong during the rewind. Check the chat before you try again.' };
 

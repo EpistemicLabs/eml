@@ -76,7 +76,7 @@ describe('rewinding in the chat pane', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
     expect(screen.getByText('Taking the message back…')).toBeTruthy();
     await settle();
-    expect(socket.rewind).toHaveBeenCalledWith(U1, { conversation: true, code: false, onlyUnanswered: true });
+    expect(socket.rewind).toHaveBeenCalledWith(U1, { conversation: true, code: false, onlyUnanswered: true }, { text: 'Check December too', files: [], images: 0 });
     expect(socket.interrupt).not.toHaveBeenCalled();
     expect(box().value).toBe('Check December too');
   });
@@ -107,6 +107,27 @@ describe('rewinding in the chat pane', () => {
     expect(box().value).toBe('');
   });
 
+  it('Stop takes back with the queued messages behind it in hand, and puts them in the box when the answer is lost', async () => {
+    socket.rewind.mockResolvedValueOnce({ ok: false, reason: 'connection_lost', retryable: false, message: 'The answer was lost with the connection. Your message is back in the box: check the chat before you send it again.', restored: { text: 'Check December too\n\nand the date', files: [], images: 0 } });
+    await pane([capabilities(true), { kind: 'user_message', id: U1, text: 'Check December too', queued: false }, { kind: 'activity', state: 'working' }, { kind: 'user_message', id: 'q1', text: 'and the date', queued: true }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    await settle();
+    expect(socket.rewind).toHaveBeenCalledWith(U1, { conversation: true, code: false, onlyUnanswered: true }, { text: 'Check December too\n\nand the date', files: [], images: 0 });
+    expect(box().value).toBe('Check December too\n\nand the date');
+    expect(screen.getByRole('alert').textContent).toContain('check the chat');
+  });
+
+  it('a restore of the code alone takes nothing back into the box', async () => {
+    socket.rewindPoints.mockResolvedValueOnce({ points: [{ id: U1, text: 'Write the script', time: null, code: { state: 'changes', files: ['/w/a.ts'], insertions: 3, deletions: 0 } }], more: false });
+    await pane([capabilities(true), { kind: 'user_message', id: U1, text: 'Write the script', queued: false }, { kind: 'text', blockId: 'a1', text: 'Done.' }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Rewind to before this message' }));
+    await settle();
+    fireEvent.click(screen.getAllByRole('radio')[2]);
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    await settle();
+    expect(socket.rewind).toHaveBeenCalledWith(U1, { conversation: false, code: true }, { text: '', files: [], images: 0 });
+  });
+
   it('Stop once the turn produced something only stops it', async () => {
     await pane([capabilities(true), { kind: 'user_message', id: U1, text: 'Check December too', queued: false }, { kind: 'activity', state: 'working' }, { kind: 'text_delta', blockId: 'b1', delta: 'Looking' }]);
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
@@ -123,7 +144,7 @@ describe('rewinding in the chat pane', () => {
     expect(screen.getByRole('heading', { name: 'Rewind to before this message' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
     await settle();
-    expect(socket.rewind).toHaveBeenCalledWith(U1, { conversation: true, code: true });
+    expect(socket.rewind).toHaveBeenCalledWith(U1, { conversation: true, code: true }, { text: 'Write the script', files: [], images: 0 });
     expect(screen.queryByRole('dialog', { name: 'Rewind' })).toBeNull();
     expect(box().value).toBe('Write the script');
   });
@@ -163,7 +184,7 @@ describe('rewinding in the chat pane', () => {
     await pane([capabilities(true), { kind: 'user_message', id: U1, text: 'running', queued: false }, { kind: 'activity', state: 'working' }, { kind: 'user_message', id: 'q1', text: 'and the customer number', queued: true }]);
     fireEvent.click(screen.getByRole('button', { name: 'Take back' }));
     await settle();
-    expect(socket.withdraw).toHaveBeenCalledWith('q1');
+    expect(socket.withdraw).toHaveBeenCalledWith('q1', { text: 'and the customer number', files: [], images: 0 });
     expect(box().value).toBe('and the customer number');
   });
 });
