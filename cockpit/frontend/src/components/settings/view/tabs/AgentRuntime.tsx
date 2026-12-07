@@ -1,6 +1,7 @@
 // Settings › Agents: what an agent runs with in its own environment (host GET/PATCH /api/agents): per CLI what its
 // sessions run on (a Claude Code subscription or its own sign-in, its own Codex sign-in, a Qwen Code API), the CLI its
-// new sessions start with, whether they ask before risky actions, Chrome and its skills; a new agent; undoing the move
+// new sessions start with, whether they ask before risky actions, Codex's network in the sandbox and reasoning effort,
+// Chrome and its skills; a new agent; undoing the move
 // of the agents into their own environments. A warning shows only when the CLI it starts with can't run for it. A
 // refusal says why in the host's words (a record from before version 2: the migration brings it up first).
 import { useState, type ReactNode } from 'react';
@@ -44,6 +45,16 @@ function cantStartText(agent: AgentInfo): string {
   const fix = cli === 'codex' ? 'Sign it in to Codex below.' : `Pick a ${CLI_NAMES[cli]} ${cli === 'qwen' ? 'API' : 'subscription'} below.`;
   return `${agent.name} can't start sessions yet: its sessions start with ${CLI_NAMES[cli]}. ${fix}`;
 }
+
+// Codex's own effort ids (host domain/agent-runtime.ts CodexChoices); a model that does not take the chosen one runs
+// with its default, and a chat session can choose its own next to the model.
+const EFFORTS: ReadonlyArray<{ value: string; label: string; description: string }> = [
+  { value: 'default', label: 'Default', description: 'Each model thinks as hard as it does by default.' },
+  { value: 'low', label: 'Low', description: 'Fast answers with lighter reasoning.' },
+  { value: 'medium', label: 'Medium', description: 'Balances speed and depth for everyday tasks.' },
+  { value: 'high', label: 'High', description: 'More depth for complex problems; slower and uses more of your limits.' },
+  { value: 'xhigh', label: 'Extra high', description: 'The most depth most models offer; slowest, and uses the most of your limits.' },
+];
 
 const skillsList = (text: string): string[] => text.split(',').map((s) => s.trim()).filter(Boolean);
 
@@ -137,6 +148,8 @@ export function AgentRuntimeSection({ agent, onChanged, onOpenSubscriptions }: {
     );
   };
 
+  const network = agent.codex?.sandboxNetwork === true;
+  const effort = EFFORTS.find((option) => option.value === agent.codex?.reasoningEffort) ?? EFFORTS[0];
   const codexSigned = agent.signedIn?.codex === true;
   const codexAccount = agent.accounts?.codex ?? null;
   const codexWho = planLine(planName('codex', codexAccount?.plan), codexAccount?.email);
@@ -164,7 +177,7 @@ export function AgentRuntimeSection({ agent, onChanged, onOpenSubscriptions }: {
           {agent.problem && !blocked && <Problem>Its sessions can't start: {agent.problem}</Problem>}
           {picker('claude')}
           <SettingsRow label="Codex" description={codexLine} inline>
-            <AgentSignIn provider="codex" label={codexSigned ? 'Switch account' : 'Sign in'} agent={agent.id} quiet disabled={busy} onDone={() => void onChanged()} />
+            <AgentSignIn provider="codex" label={codexSigned ? 'Sign in again' : 'Sign in'} agent={agent.id} quiet disabled={busy} onDone={() => void onChanged()} />
           </SettingsRow>
           {picker('qwen')}
           {errorIn('use')}
@@ -195,6 +208,27 @@ export function AgentRuntimeSection({ agent, onChanged, onOpenSubscriptions }: {
               : 'Off: its sessions act without asking. Only for an agent you trust with everything it can reach.'} Sessions started by another session always ask.`}
           >
             <Switch checked={agent.ask !== false} disabled={busy} onChange={(on) => void change('how', { ask: on })} ariaLabel={`Ask before risky actions for ${agent.name}`} />
+          </SettingsRow>
+          <div className="pt-2.5 text-ui font-medium text-muted-foreground">Codex</div>
+          <SettingsRow
+            inline
+            label="Network in the sandbox"
+            description={network
+              ? 'On: commands in Codex\'s sandbox can reach the network (package installs, git push, any other host) without asking.'
+              : 'Off: commands in Codex\'s sandbox have no network; one that needs it asks first.'}
+          >
+            <Switch checked={network} disabled={busy} onChange={(on) => void change('how', { codex: { sandboxNetwork: on } })} ariaLabel={`Network in the Codex sandbox for ${agent.name}`} />
+          </SettingsRow>
+          <SettingsRow label="Reasoning effort" description={`${effort.description} What a chat session starts with; it can choose its own next to the model.`}>
+            <Select
+              aria-label={`Codex reasoning effort for ${agent.name}`}
+              value={effort.value}
+              disabled={busy}
+              onChange={(e) => void change('how', { codex: { reasoningEffort: e.target.value } })}
+              className={cn(SETTINGS_INPUT_CLASS, 'w-auto max-w-full')}
+            >
+              {EFFORTS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </Select>
           </SettingsRow>
           {errorIn('how')}
         </SettingsCard>

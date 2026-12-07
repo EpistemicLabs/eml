@@ -104,13 +104,11 @@ describe('AboutTab › Agent CLIs', () => {
     expect(within(screen.getByRole('region', { name: 'Qwen Code (beta)' })).getByRole('button', { name: 'Set up now' })).toBeTruthy();
   });
 
-  it('keeps Codex\'s network in the sandbox and reasoning effort there', () => {
+  it('leaves Codex\'s network and reasoning effort to each agent (Settings › Agents)', () => {
     providers = [PROVIDER('codex', 'Codex', '0.174.0', { sandboxNetwork: false, reasoningEffort: 'default' })];
     render(<AboutTab />);
     const codex = screen.getByRole('region', { name: 'Codex (beta)' });
-    fireEvent.click(within(codex).getByRole('switch', { name: 'Network in the Codex sandbox' }));
-    expect(setSettings).toHaveBeenCalledWith({ sandboxNetwork: true });
-    fireEvent.click(within(codex).getByRole('radio', { name: 'High' }));
-    expect(setSettings).toHaveBeenCalledWith({ reasoningEffort: 'high' });
+    expect(within(codex).queryByRole('switch', { name: /Network/ })).toBeNull();
+    expect(within(codex).queryByRole('radiogroup', { name: /reasoning effort/i })).toBeNull();
   });
 });

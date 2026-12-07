@@ -1,5 +1,6 @@
 // Settings › About: logo and name, the cockpit's updates, then the agent CLIs it runs (each the cockpit's own copy:
-// version, check now, background updates, going back; Codex's network in the sandbox and reasoning effort), every
+// version, check now, background updates, going back; Codex's network and reasoning effort are each agent's, in
+// Settings › Agents), every
 // version in one read-only list with a Copy button for bug reports — cockpit, Claude Code and Node from the host
 // (GET /api/about), Codex and Qwen Code from the providers. The License section carries the AGPL §5(d) legal notice.
 import { Brain } from 'lucide-react';
@@ -7,10 +8,10 @@ import { Brain } from 'lucide-react';
 import { useState } from 'react';
 
 import { useAboutInfo } from '@/hooks/useAboutInfo';
-import { useProviders, useSetProviderSettings, type AgentProviderInfo } from '@/lib/providers';
+import { useProviders, type AgentProviderInfo } from '@/lib/providers';
 import { durationMs } from '@/lib/time';
 import { cn } from '@/lib/utils';
-import { Button, Switch } from '@/shared/view/ui';
+import { Button } from '@/shared/view/ui';
 import { copyTextToClipboard } from '@/utils/clipboard';
 import { useAppUpdate, type UpdateChannel } from '@/hooks/useAppUpdate';
 import SettingsCard from '../SettingsCard';
@@ -108,56 +109,23 @@ const NOT_SET_UP_HINT: Record<string, string> = {
   qwen: 'Downloads the Qwen Code CLI from the npm registry into the cockpit home and verifies it.',
 };
 
-// Host: providers/codex/settings.ts reasoningEffort. The ids are Codex's own; a model that does not take
-// the chosen one runs with its default, and a chat session can choose its own in its status bar.
-const EFFORTS: ReadonlyArray<{ value: string; label: string; description: string }> = [
-  { value: 'default', label: 'Default', description: 'Default — each model thinks as hard as it does by default.' },
-  { value: 'low', label: 'Low', description: 'Low — fast answers with lighter reasoning.' },
-  { value: 'medium', label: 'Medium', description: 'Medium — balances speed and depth for everyday tasks.' },
-  { value: 'high', label: 'High', description: 'High — more depth for complex problems; slower and uses more of your limits.' },
-  { value: 'xhigh', label: 'Extra high', description: 'Extra high — the most depth most models offer; slowest, and uses the most of your limits.' },
-];
 
 /**
  * One agent CLI: the cockpit's own copy, separate from any installed on this computer (RuntimeRows); for Codex also
- * its network in the sandbox and the reasoning effort a chat starts with, which hold for every agent.
+ * what its first session asks. Its network and reasoning effort are each agent's (Settings › Agents › How it works).
  */
 function AgentCli({ provider }: { provider: AgentProviderInfo }) {
-  const setSettings = useSetProviderSettings(provider.id);
   const title = provider.id === 'claude' ? provider.label : `${provider.label} (beta)`;
   const codex = provider.id === 'codex' && provider.version !== null;
-  const network = provider.settings?.sandboxNetwork === true;
-  const effort = EFFORTS.find((option) => option.value === provider.settings?.reasoningEffort) ?? EFFORTS[0];
   return (
     <SettingsSection title={title}>
       <SettingsCard divided>
         <RuntimeRows provider={provider} notSetUpHint={NOT_SET_UP_HINT[provider.id]} />
         {codex && (
-          <>
-            <SettingsRow
-              inline
-              label="Network in the sandbox"
-              description={network
-                ? 'On — commands in Codex\'s sandbox can reach the network (package installs, git push, any other host) without asking.'
-                : 'Off — commands in Codex\'s sandbox have no network; one that needs it asks first.'}
-            >
-              <Switch checked={network} onChange={(checked: boolean) => setSettings.mutate({ sandboxNetwork: checked })} ariaLabel="Network in the Codex sandbox" disabled={setSettings.isPending} />
-            </SettingsRow>
-            <SettingsRow label="Reasoning effort" description={`${effort.description} What a chat session starts with; it can choose its own next to the model.`}>
-              <SettingsSegmented
-                value={effort.value}
-                options={EFFORTS}
-                onChange={(value) => setSettings.mutate({ reasoningEffort: value })}
-                ariaLabel="Codex reasoning effort"
-                disabled={setSettings.isPending}
-              />
-            </SettingsRow>
-            <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
-              The first Codex session asks once whether to trust the cockpit’s hooks — choose “Trust all”; they report the
-              session’s state to the cockpit and load your brain.
-            </div>
-            {setSettings.isError && <p role="alert" className="py-2.5 text-ui leading-4.5 text-stopped-ink">{setSettings.error.message}</p>}
-          </>
+          <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
+            The first Codex session asks once whether to trust the cockpit’s hooks — choose “Trust all”; they report the
+            session’s state to the cockpit and load your brain.
+          </div>
         )}
       </SettingsCard>
     </SettingsSection>

@@ -14,6 +14,7 @@ const JUNO = {
   id: 'juno', name: 'Juno', brainId: 'b-juno', spaces: [{ id: 'main-id', name: 'Main' }],
   ownRuntime: true, chrome: true, skills: 'all',
   use: { claude: 'sub-max', codex: 'own', qwen: null }, start: 'claude', ask: true,
+  codex: { sandboxNetwork: false, reasoningEffort: 'default' },
   ready: { claude: true, codex: true, qwen: false },
   accounts: { claude: null, codex: { email: 'go@example.com', plan: 'go' } },
   signedIn: { claude: false, codex: true, qwen: false }, problem: null,
@@ -22,6 +23,7 @@ const NOVA = {
   id: 'nova', name: 'Nova', brainId: 'b-nova', spaces: [{ id: 'nova-id', name: 'Nova home' }],
   ownRuntime: true, chrome: false, skills: ['review', 'deploy'],
   use: { claude: null, codex: 'own', qwen: 'sub-qwen' }, start: 'claude', ask: false,
+  codex: { sandboxNetwork: true, reasoningEffort: 'high' },
   ready: { claude: false, codex: false, qwen: true },
   accounts: { claude: null, codex: null },
   signedIn: { claude: false, codex: false, qwen: false }, problem: null,
@@ -145,10 +147,11 @@ describe('Settings › Agents › Subscriptions & APIs', () => {
     expect(optionLabels(claude)).toContain('Claude Max · sachi@example.com · its own sign-in');
   });
 
-  it('shows the agent\'s own Codex sign-in, with a switch to another', async () => {
+  it('shows the agent\'s own Codex sign-in, to sign in again', async () => {
     await renderTab();
     expect(await screen.findByText('ChatGPT Go · go@example.com · signed in for Juno only')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Switch account' }));
+    expect(screen.queryByRole('button', { name: 'Switch account' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/providers/codex/sign-in?agent=juno')).toBe(true));
   });
 
@@ -162,7 +165,7 @@ describe('Settings › Agents › Subscriptions & APIs', () => {
     showAgentInSettings('nova');
     await renderTab();
     expect(await screen.findByText('Not signed in')).toBeTruthy();
-    expect(screen.queryByRole('combobox', { name: /Codex/ })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: /^Codex subscription/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/providers/codex/sign-in?agent=nova')).toBe(true));
   });
@@ -190,10 +193,10 @@ describe('Settings › Agents › Subscriptions & APIs', () => {
     expect(await screen.findByText("Nova can't start sessions yet: its sessions start with Claude Code. Pick a Claude Code subscription below.")).toBeTruthy();
   });
 
-  it('never says login or account, but for the switch of a Codex sign-in to another ChatGPT account', async () => {
+  it('never says login or account', async () => {
     await renderTab();
     await screen.findByRole('combobox', { name: 'Claude Code subscription for Juno' });
-    expect(document.body.textContent?.replace('Switch account', '')).not.toMatch(/\blogins?\b|\baccounts?\b/i);
+    expect(document.body.textContent).not.toMatch(/\blogins?\b|\baccounts?\b/i);
   });
 });
 
@@ -220,6 +223,33 @@ describe('Settings › Agents › How it works', () => {
     showAgentInSettings('nova');
     await renderTab();
     expect(await screen.findByText(/Off: its sessions act without asking\. Only for an agent you trust with everything it can reach\./)).toBeTruthy();
+  });
+});
+
+describe('Settings › Agents › How it works › Codex', () => {
+  it('switches the network in the Codex sandbox per agent', async () => {
+    await renderTab();
+    const network = await screen.findByRole('switch', { name: 'Network in the Codex sandbox for Juno' });
+    expect(network.getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByText(/Off: commands in Codex's sandbox have no network; one that needs it asks first\./)).toBeTruthy();
+    fireEvent.click(network);
+    await waitFor(() => expect(patches()).toEqual([{ url: '/api/agents/juno', method: 'PATCH', body: { codex: { sandboxNetwork: true } } }]));
+  });
+
+  it('sets the reasoning effort a Codex chat starts with, per agent', async () => {
+    await renderTab();
+    const effort = await screen.findByRole('combobox', { name: 'Codex reasoning effort for Juno' }) as HTMLSelectElement;
+    expect(effort.value).toBe('default');
+    expect(optionLabels(effort)).toEqual(['Default', 'Low', 'Medium', 'High', 'Extra high']);
+    fireEvent.change(effort, { target: { value: 'high' } });
+    await waitFor(() => expect(patches()).toEqual([{ url: '/api/agents/juno', method: 'PATCH', body: { codex: { reasoningEffort: 'high' } } }]));
+  });
+
+  it('shows each agent\'s own', async () => {
+    showAgentInSettings('nova');
+    await renderTab();
+    expect((await screen.findByRole('switch', { name: 'Network in the Codex sandbox for Nova' })).getAttribute('aria-checked')).toBe('true');
+    expect((screen.getByRole('combobox', { name: 'Codex reasoning effort for Nova' }) as HTMLSelectElement).value).toBe('high');
   });
 });
 

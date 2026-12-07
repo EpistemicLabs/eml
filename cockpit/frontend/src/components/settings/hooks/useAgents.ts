@@ -26,6 +26,8 @@ export type AgentInfo = {
   start?: SubscriptionCli | null;
   /** Its sessions ask before risky actions. */
   ask?: boolean | null;
+  /** Its Codex network in the sandbox and reasoning effort; null without a record of its own. */
+  codex?: { sandboxNetwork: boolean; reasoningEffort: string } | null;
   /** Per CLI: its sessions can start with it now. */
   ready?: Partial<Record<SubscriptionCli, boolean>> | null;
   /** Per CLI, who its own sign-in in its folder belongs to; null where it has none. */
@@ -108,6 +110,8 @@ export type AgentChange = {
   use?: { claude?: string | null; qwen?: string | null };
   start?: SubscriptionCli;
   ask?: boolean;
+  /** A part of its Codex settings. */
+  codex?: { sandboxNetwork?: boolean; reasoningEffort?: string };
   chrome?: boolean;
   skills?: AgentSkills;
 };
