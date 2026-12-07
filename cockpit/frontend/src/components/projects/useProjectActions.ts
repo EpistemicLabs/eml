@@ -7,8 +7,16 @@ import { FALLBACK_ERROR_MESSAGE, hostErrorMessage } from '@/lib/host-error';
 import type { Project } from '@/types/app';
 import { api } from '@/utils/api';
 
-/** The session launcher's "New project…" asks for the add-project wizard with this window event. */
+/** The session launcher's "New project…" and the Missions page's "New mission" ask for the add-project wizard with this window event. */
 export const ADD_PROJECT_EVENT = 'cockpit-add-project';
+
+/** What the wizard opens for: the space the project goes into (the active one when unset), and whether it is a mission (Missions page: mission words and a KPI). */
+export interface AddProjectRequest { space?: string; mission?: boolean }
+
+/** Opens the add-project wizard from anywhere. */
+export function openAddProject(request: AddProjectRequest = {}): void {
+  window.dispatchEvent(new CustomEvent<AddProjectRequest>(ADD_PROJECT_EVENT, { detail: request }));
+}
 
 export function useProjectActions({ onChanged, onRemoved }: { onChanged: () => void; onRemoved?: (projectId: string) => void }) {
   const [error, setError] = useState<string | null>(null);
@@ -17,10 +25,10 @@ export function useProjectActions({ onChanged, onRemoved }: { onChanged: () => v
   const [removing, setRemoving] = useState<Project | null>(null);
   const [linking, setLinking] = useState<Project | null>(null);
   const [joining, setJoining] = useState<Project | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<AddProjectRequest | null>(null);
 
   useEffect(() => {
-    const open = () => setAdding(true);
+    const open = (event: Event) => setAdding((event as CustomEvent<AddProjectRequest | null>).detail ?? {});
     window.addEventListener(ADD_PROJECT_EVENT, open);
     return () => window.removeEventListener(ADD_PROJECT_EVENT, open);
   }, []);
@@ -68,7 +76,7 @@ export function useProjectActions({ onChanged, onRemoved }: { onChanged: () => v
     linking, startLink: setLinking, endLink: () => setLinking(null),
     /** A folder-only project being linked to a brain project. */
     joining, startJoin: setJoining, endJoin: () => setJoining(null),
-    adding, startAdd: () => setAdding(true), endAdd: () => setAdding(false),
+    adding, startAdd: () => setAdding({}), endAdd: () => setAdding(null),
   };
 }
 

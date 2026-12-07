@@ -11,13 +11,13 @@ const api = vi.hoisted(() => ({
   deleteProject: vi.fn(async () => new Response('{}')),
 }));
 vi.mock('@/utils/api', () => ({ api }));
-vi.mock('@/components/project-creation-wizard', () => ({ default: () => <div role="dialog" aria-label="Add project wizard" /> }));
+vi.mock('@/components/project-creation-wizard', () => ({ default: ({ space, mission }: { space?: string; mission?: boolean }) => <div role="dialog" aria-label="Add project wizard" data-space={space ?? ''} data-mission={String(Boolean(mission))} /> }));
 vi.mock('@/components/project-creation-wizard/ProjectFolderDialog', () => ({ default: () => <div role="dialog" aria-label="Folder dialog" /> }));
 vi.mock('./LinkProjectDialog', () => ({ default: ({ project }: { project: Project }) => <div role="dialog" aria-label={`Link ${project.displayName}`} /> }));
 
 import { ProjectModals } from './ProjectModals';
 import { ProjectsSection } from './ProjectsSection';
-import { ADD_PROJECT_EVENT, useProjectActions } from './useProjectActions';
+import { ADD_PROJECT_EVENT, openAddProject, useProjectActions } from './useProjectActions';
 
 const brain: Project = { projectId: 'lighthouse', displayName: 'Lighthouse', kind: 'brain', fullPath: null, __spaceId: 'main', isStarred: false, hidden: false };
 const folder: Project = { projectId: 'scratch', displayName: 'Scratch', kind: 'folder', fullPath: '/work/scratch', __spaceId: 'main', sessions: [{ id: 's1' } as never] };
@@ -106,5 +106,13 @@ describe('project management in Plan', () => {
     render(<Harness />);
     act(() => { window.dispatchEvent(new Event(ADD_PROJECT_EVENT)); });
     expect(screen.getByRole('dialog', { name: 'Add project wizard' })).toBeTruthy();
+  });
+
+  it('hands the space and the mission mode of the request to the wizard', () => {
+    render(<Harness />);
+    act(() => { openAddProject({ space: 'team', mission: true }); });
+    const dialog = screen.getByRole('dialog', { name: 'Add project wizard' });
+    expect(dialog.dataset.space).toBe('team');
+    expect(dialog.dataset.mission).toBe('true');
   });
 });

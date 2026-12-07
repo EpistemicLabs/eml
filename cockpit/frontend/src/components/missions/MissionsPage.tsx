@@ -2,11 +2,14 @@
 // indented under it. A row opens the mission: KPI, latest update, sub-missions, its tasks by state and a journal.
 // A mission is a brain project of any space, called a mission in the UI only.
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { Plus } from 'lucide-react';
+
+import { openAddProject } from '@/components/projects/useProjectActions';
 
 import { SpaceFilter } from '@/components/task-board/FilterBar';
 import { countsOf, type Mission, missionActivity, missionKey, missionTree, tasksIn, useMissions, withSubMissions } from '@/lib/missions';
 import { resolveFilter, useTaskBoard } from '@/lib/task-board';
-import { Empty, PageHeader } from '@/shared/view/ui';
+import { Button, Empty, PageHeader } from '@/shared/view/ui';
 import { setTaskFilter, useTaskFilter } from '@/stores/useTaskFilterStore';
 
 import { MissionDetail } from './MissionDetail';
@@ -61,6 +64,10 @@ export function MissionsPage() {
       <PageHeader title="Missions">
         <span className="flex-1" />
         {board && <SpaceFilter spaceId={filter.spaceId} spaces={board.spaces} onChange={(spaceId) => setTaskFilter({ spaceId })} />}
+        {/* A new mission goes into the space the page shows; with all spaces shown, into the active one. */}
+        <Button variant="outline" size="sm" onClick={() => openAddProject({ space: filter.spaceId ?? undefined, mission: true })}>
+          <Plus aria-hidden />New mission
+        </Button>
       </PageHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {boardFailed && !board && (
@@ -76,7 +83,7 @@ export function MissionsPage() {
         {!boardFailed && loading && <div className="px-5 py-4"><Empty>Loading missions…</Empty></div>}
         {board && !loading && rows.length === 0 && failed.length === 0 && (
           <div className="px-5 py-4">
-            <Empty>No missions {filter.spaceId ? 'in this space ' : ''}yet. A mission is a project in the brain: create one in Brain, and its tasks and updates show here.</Empty>
+            <Empty>No missions {filter.spaceId ? 'in this space ' : ''}yet. Create one with + New mission; its tasks and updates show here.</Empty>
           </div>
         )}
         {rows.length > 0 && <MissionsTable rows={rows} now={now} onOpen={openMission} />}
