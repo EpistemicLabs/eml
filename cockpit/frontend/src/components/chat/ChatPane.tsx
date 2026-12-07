@@ -37,7 +37,7 @@ import { SortDialog } from './SortDialog';
 import { ChatSearch } from './ChatSearch';
 import { ExplainSelection } from './ExplainSelection';
 import { explainMessage } from './explain-selection';
-import { AnswerLine, answerWord, CommentEditor, OPEN_ATTR, PART_ATTR, ReplyContext, ReplyMessageContext, replyComponents, type ReplyContextValue } from './ReplyBlocks';
+import { AnswerLine, answerWord, CommentEditor, OPEN_ATTR, PART_ATTR, ReplyContext, ReplyMessage, replyComponents, type ReplyContextValue } from './ReplyBlocks';
 import { QUESTION_ATTR, rehypeReplyBlocks } from './reply-blocks';
 import { answeredMessage, dispatchReply, openQuestions, useReplyDraft, type ReplyItem } from './reply-draft';
 import { parseReply, type OpenQuestion } from './reply-format';
@@ -646,7 +646,7 @@ const Messages = memo(function Messages({
           case 'assistant':
             return (
               <div key={item.id} data-chat-item={item.id} className="group/msg relative">
-                <ReplyMessageContext.Provider value={item.id}>
+                <ReplyMessage id={item.id}>
                   <Assistant
                     text={item.text}
                     streaming={item.streaming}
@@ -654,7 +654,7 @@ const Messages = memo(function Messages({
                     questions={waiting?.messageId === item.id ? waiting.questions : undefined}
                     onOpenRef={(ref) => { const file = chatFiles.byRef.get(ref); if (file) openChatFile(chatFiles, file); }}
                   />
-                </ReplyMessageContext.Provider>
+                </ReplyMessage>
                 {!item.streaming && <FileChips text={item.text} files={chatFiles} />}
                 {!item.streaming && <MessageActions onSplit={() => onSplit(item.id)} />}
               </div>
@@ -909,6 +909,12 @@ export function ChatPane({
     const log = logOf();
     if (log) showPassage(locatePassage(log, item));
   }, [logOf, showPassage]);
+  // A part of a message taking the focus: the view stops following the newest line and scrolls it into view.
+  const revealPart = useCallback((element: HTMLElement) => {
+    unpinRef.current?.();
+    element.focus({ preventScroll: true });
+    element.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+  }, []);
   // The user's step from the message box to the waiting message's first open question; the cockpit never takes it.
   const focusQuestion = useCallback((): boolean => {
     const log = logOf();
@@ -916,11 +922,9 @@ export function ChatPane({
       ? log.querySelector<HTMLElement>(`[data-chat-item="${CSS.escape(waiting.messageId)}"] [${OPEN_ATTR}]`)
       : null;
     if (!first) return false;
-    unpinRef.current?.();
-    first.focus({ preventScroll: true });
-    first.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+    revealPart(first);
     return true;
-  }, [waiting, logOf]);
+  }, [waiting, logOf, revealPart]);
   // A sent reply's quote is found in the messages before that reply.
   const jumpBack = useCallback((replyId: string, passage: SentPassage) => {
     const log = logOf();

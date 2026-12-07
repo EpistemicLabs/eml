@@ -40,8 +40,17 @@ export interface ReplyContextValue {
 }
 
 export const ReplyContext = createContext<ReplyContextValue | null>(null);
-/** The chat item id of the message being rendered; ChatPane wraps each agent message in it. */
-export const ReplyMessageContext = createContext<string | null>(null);
+/** The chat item id of the message being rendered; ReplyMessage provides it. */
+const ReplyMessageContext = createContext<string | null>(null);
+
+/** One agent message as a part of the reply: its blocks know which message they belong to. ChatPane wraps each agent message in it. */
+export function ReplyMessage({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <ReplyMessageContext.Provider value={id}>
+      <div>{children}</div>
+    </ReplyMessageContext.Provider>
+  );
+}
 
 /** A block's key among all messages, as `touched` holds it. */
 export const blockKey = (messageId: string, block: number) => `${messageId}/${block}`;

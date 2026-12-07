@@ -12,7 +12,7 @@ import { Streamdown } from 'streamdown';
 import { cn } from '@/lib/utils';
 import { buttonVariants } from '@/shared/view/ui';
 
-import { ReplyContext, ReplyMessageContext, replyComponents, WAITS_SIGN } from './ReplyBlocks';
+import { ReplyContext, ReplyMessage, replyComponents, WAITS_SIGN } from './ReplyBlocks';
 import { dispatchReply, useReplyDraft } from './reply-draft';
 import { rehypeReplyBlocks } from './reply-blocks';
 import type { AskedQuestion } from './turn-end-line';
@@ -52,11 +52,11 @@ function Chat({ sessionId, markdown = MESSAGE, questions = QUESTIONS, canCollect
     <ReplyContext.Provider value={{ sessionId, draft, canCollect, touched, setTouched, explain, onAnswered }}>
       <div className="chat-pane">
         <div data-chat-item="m1">
-          <ReplyMessageContext.Provider value="m1">
+          <ReplyMessage id="m1">
             <Streamdown mode="static" components={replyComponents} rehypePlugins={[...(safe ? replyRehypePlugins : []), rehypeReplyBlocks(questions && asked(questions))]}>
               {markdown}
             </Streamdown>
-          </ReplyMessageContext.Provider>
+          </ReplyMessage>
         </div>
       </div>
     </ReplyContext.Provider>
