@@ -297,7 +297,7 @@ export interface SignInAttempt {
   id: string
   /**
    * waiting: on the user; checking: the CLI has the pasted code; done, failed,
-   * cancelled: over (`error` says why it failed).
+   * cancelled: over.
    */
   state: 'waiting' | 'checking' | 'done' | 'failed' | 'cancelled'
   /** The page the user signs in on. */
@@ -306,14 +306,15 @@ export interface SignInAttempt {
   userCode: string | null
   /** The page ends with a code the user pastes back (submitCode). */
   takesCode: boolean
+  /** Why it failed or ended by itself (open too long); null otherwise. */
   error: string | null
 }
 
 export interface AgentSignIn {
   /**
    * Starts a sign-in into the folder the target's sessions use (domain/folder-set.ts
-   * folderFor), and ends one still open. Rejects with a message for the UI when
-   * the CLI cannot start it.
+   * folderFor), and ends one still open for the same target; another target's stays
+   * open. Rejects with a message for the UI when the CLI cannot start it.
    */
   start(target: LoginTarget): Promise<SignInAttempt>
   /** The attempt as it stands; null when the host does not know the id (any more). */

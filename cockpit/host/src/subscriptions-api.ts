@@ -14,7 +14,8 @@ import type { SetupTokenSignIn } from './infrastructure/providers/claude/setup-t
  *   POST   /api/subscriptions/claude/sign-in           → the attempt: the host runs `claude setup-token`
  *   GET    /api/subscriptions/claude/sign-in/:attempt  → the attempt as it stands
  *   POST   /api/subscriptions/claude/sign-in/:attempt/code { code } → the attempt, done with its suggestedName; the
- *                                                        host holds the token until the page names it (above)
+ *                                                        host holds the token until the page names it (above);
+ *                                                        404 for an attempt no longer open, as GET and DELETE
  *   DELETE /api/subscriptions/claude/sign-in/:attempt  → the attempt, cancelled
  *
  * Codex takes no subscription: a ChatGPT sign-in can't be shared, each agent signs in on its own page.
@@ -56,15 +57,17 @@ export async function handleSubscriptionsApi(
       try { json(res, 200, await deps.setupToken.start()) } catch (err) { refuse(err) }
       return true
     }
+    const gone = () => json(res, 404, { error: { code: 'NOT_FOUND', message: 'This sign-in is no longer open.' } })
     if (attemptId && step === 'code' && method === 'POST') {
       const body = await readJson(req)
+      if (!deps.setupToken.read(attemptId)) { gone(); return true }
       try { json(res, 200, await deps.setupToken.submitCode(attemptId, typeof body.code === 'string' ? body.code : '')) } catch (err) { refuse(err) }
       return true
     }
     if (attemptId && !step && (method === 'GET' || method === 'DELETE')) {
       const attempt = method === 'GET' ? deps.setupToken.read(attemptId) : await deps.setupToken.cancel(attemptId)
       if (attempt) json(res, 200, attempt)
-      else json(res, 404, { error: { code: 'NOT_FOUND', message: 'This sign-in is no longer open.' } })
+      else gone()
       return true
     }
     json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Not a sign-in route' } })

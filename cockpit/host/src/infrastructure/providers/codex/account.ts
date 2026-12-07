@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
 import type { AgentSignIn, LoginTarget, SignInAttempt } from '../../../domain/agent-provider.js'
 import { folderFor } from '../../../domain/folder-set.js'
+import { defaultSignInLog, signInLine, signInTargetName, type SignInLog, type SignInOutcome } from '../sign-in-log.js'
 import { AppServerClient, type AppServerProcess } from './app-server-client.js'
 import { codexRuntime } from './runtime.js'
 
@@ -43,6 +44,7 @@ export type SpawnAccountServerIn = (codexHome: string) => AppServerProcess
 const CLIENT = { name: 'eml_cockpit', title: 'EML Cockpit', version: '1' }
 // About as long as OpenAI keeps a device code good.
 const ATTEMPT_TTL_MS = 15 * 60_000
+const EXPIRED = 'This sign-in was open for more than 15 minutes.'
 const READ_TIMEOUT_MS = 15_000
 
 export const spawnAccountServer: SpawnAccountServerIn = (codexHome) => spawn(codexRuntime.bin, ['app-server'], {
@@ -95,6 +97,10 @@ export async function readCodexAccount(spawnServer: SpawnAccountServer, timeoutM
 
 interface Running {
   attempt: SignInAttempt
+  codexHome: string
+  /** Whose sign-in it is, for the log. */
+  target: string
+  startedAt: number
   loginId: string
   client: AppServerClient
   expiry: NodeJS.Timeout
@@ -105,28 +111,46 @@ export interface CodexSignInDeps {
   signedIn(codexHome: string): void
   spawn?: SpawnAccountServerIn
   attemptTtlMs?: number
+  /** Where a line per started and ended attempt goes; the host's stderr by default. */
+  log?: SignInLog
 }
 
 export class CodexSignIn implements AgentSignIn {
-  private current: Running | null = null
-  private finished: SignInAttempt | null = null
+  // By Codex home: the attempt open there, and the last one that ended there (readable until the next start there).
+  private open = new Map<string, Running>()
+  private finished = new Map<string, SignInAttempt>()
+  private log: SignInLog
 
-  constructor(private deps: CodexSignInDeps) {}
+  constructor(private deps: CodexSignInDeps) {
+    this.log = deps.log ?? defaultSignInLog
+  }
 
-  /** Into the Codex home the target's sessions use; one sign-in at a time, whichever login it is for. */
+  /** Into the Codex home the target's sessions use; one sign-in open per home, so two logins can sign in at once. */
   async start(target: LoginTarget): Promise<SignInAttempt> {
     const codexHome = folderFor(target, 'codex')
     if (!codexHome) throw new Error('This agent has no Codex folder of its own, so Codex cannot sign in for it.')
-    if (this.current) await this.cancel(this.current.attempt.id)
-    this.finished = null
+    const before = this.open.get(codexHome)
+    if (before) await this.stop(before, 'replaced')
+    this.finished.delete(codexHome)
+    const id = randomUUID()
+    const name = signInTargetName(target)
+    const startedAt = Date.now()
     const spawnIn = this.deps.spawn ?? spawnAccountServer
-    const { client, device } = await startDeviceLogin(() => spawnIn(codexHome))
-    const attempt: SignInAttempt = { id: randomUUID(), state: 'waiting', url: device.verificationUrl, userCode: device.userCode, takesCode: false, error: null }
-    const running: Running = {
-      attempt, loginId: device.loginId, client,
-      expiry: setTimeout(() => void this.cancel(attempt.id), this.deps.attemptTtlMs ?? ATTEMPT_TTL_MS),
+    let client: AppServerClient
+    let device: Extract<LoginAccountResponse, { type: 'chatgptDeviceCode' }>
+    try {
+      ({ client, device } = await startDeviceLogin(() => spawnIn(codexHome)))
+    } catch (error) {
+      this.log(signInLine(id, name, 'no-link', startedAt))
+      throw error
     }
-    this.current = running
+    const attempt: SignInAttempt = { id, state: 'waiting', url: device.verificationUrl, userCode: device.userCode, takesCode: false, error: null }
+    const running: Running = {
+      attempt, codexHome, target: name, startedAt, loginId: device.loginId, client,
+      expiry: setTimeout(() => void this.stop(running, 'expired'), this.deps.attemptTtlMs ?? ATTEMPT_TTL_MS),
+    }
+    this.open.set(codexHome, running)
+    this.log(signInLine(id, name, 'started', startedAt))
     client.onNotification((method, params) => {
       // A cancel is answered with a completion too, unsuccessful: it stays cancelled.
       if (method !== 'account/login/completed' || attempt.state !== 'waiting') return
@@ -139,20 +163,22 @@ export class CodexSignIn implements AgentSignIn {
         attempt.state = 'failed'
         attempt.error = done.error || 'Codex did not finish the sign-in.'
       }
-      void this.finish(running)
+      void this.finish(running, attempt.state)
     })
     client.onExit(() => {
       if (attempt.state !== 'waiting') return
       attempt.state = 'failed'
       attempt.error = 'Codex stopped before the sign-in was finished. Start it again.'
-      void this.finish(running)
+      void this.finish(running, 'failed')
     })
     return { ...attempt }
   }
 
   read(id: string): SignInAttempt | null {
-    if (this.current?.attempt.id === id) return { ...this.current.attempt }
-    return this.finished?.id === id ? { ...this.finished } : null
+    const running = this.openAttempt(id)
+    if (running) return { ...running.attempt }
+    const over = [...this.finished.values()].find((attempt) => attempt.id === id)
+    return over ? { ...over } : null
   }
 
   /** The device-code flow takes no code here: the user enters it on OpenAI's page. */
@@ -164,19 +190,30 @@ export class CodexSignIn implements AgentSignIn {
   }
 
   async cancel(id: string): Promise<SignInAttempt | null> {
-    const running = this.current
-    if (!running || running.attempt.id !== id) return this.read(id)
+    const running = this.openAttempt(id)
+    if (!running) return this.read(id)
+    return this.stop(running, 'cancelled')
+  }
+
+  private openAttempt(id: string): Running | null {
+    return [...this.open.values()].find((running) => running.attempt.id === id) ?? null
+  }
+
+  /** Ends an open attempt: the user cancelled it, it was open too long, or a new start in its home replaced it. */
+  private async stop(running: Running, outcome: Extract<SignInOutcome, 'cancelled' | 'expired' | 'replaced'>): Promise<SignInAttempt> {
     running.attempt.state = 'cancelled'
+    if (outcome === 'expired') running.attempt.error = EXPIRED
     await running.client.request('account/login/cancel', { loginId: running.loginId }).catch(() => { /* over already */ })
-    await this.finish(running)
+    await this.finish(running, outcome)
     return { ...running.attempt }
   }
 
-  private async finish(running: Running): Promise<void> {
+  private async finish(running: Running, outcome: SignInOutcome): Promise<void> {
     clearTimeout(running.expiry)
-    if (this.current === running) {
-      this.current = null
-      this.finished = running.attempt
+    if (this.open.get(running.codexHome) === running) {
+      this.open.delete(running.codexHome)
+      this.finished.set(running.codexHome, running.attempt)
+      this.log(signInLine(running.attempt.id, running.target, outcome, running.startedAt, running.attempt.error))
     }
     await running.client.close()
   }

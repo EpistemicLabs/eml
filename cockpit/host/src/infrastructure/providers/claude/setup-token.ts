@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import type { SignInAttempt } from '../../../domain/agent-provider.js'
 import { ensurePtyHelperExecutable } from '../../../pty-helper.js'
+import { defaultSignInLog, signInLine, type SignInLog, type SignInOutcome } from '../sign-in-log.js'
 import { CLAUDE_BIN } from './runtime.js'
 import { loginEnv } from './sign-in.js'
 
@@ -43,6 +44,8 @@ export interface SetupTokenDeps {
   attemptTtlMs?: number
   /** How long a cancel waits for Claude Code to end before it kills it hard. */
   killWaitMs?: number
+  /** Where a line per started and ended attempt goes; the host's stderr by default. */
+  log?: SignInLog
 }
 
 // The link as a terminal hyperlink (OSC 8), else as text.
@@ -56,6 +59,9 @@ const CODE_SHAPE = /^[\x21-\x7e]{1,2048}$/
 const URL_TIMEOUT_MS = 30_000
 const CODE_TIMEOUT_MS = 60_000
 const ATTEMPT_TTL_MS = 10 * 60_000
+const EXPIRED = 'This sign-in was open for more than 10 minutes.'
+// Whose sign-in it is, for the log: a subscription's, made for no agent.
+const LOG_TARGET = 'subscription'
 const KILL_WAIT_MS = 5_000
 
 const require = createRequire(import.meta.url)
@@ -81,6 +87,9 @@ interface Running {
   codeTimer: NodeJS.Timeout | null
   /** The name being found for the token, once Claude Code printed it. */
   saving: Promise<void> | null
+  startedAt: number
+  /** Why the host ended it (cancelled, expired, replaced); null while it ends by itself. */
+  stopped: Extract<SignInOutcome, 'cancelled' | 'expired' | 'replaced'> | null
 }
 
 /** A token held for the page to name, by its attempt; dropped once it is a subscription, cancelled or old. */
@@ -95,14 +104,16 @@ export class SetupTokenSignIn {
   private finished: SetupTokenAttempt | null = null
   private held: Held | null = null
   private spawnTerminal: SpawnTokenTerminal
+  private log: SignInLog
 
   constructor(private deps: SetupTokenDeps) {
     this.spawnTerminal = deps.spawn ?? ptySpawn
+    this.log = deps.log ?? defaultSignInLog
   }
 
   async start(): Promise<SetupTokenAttempt> {
-    // One sign-in at a time: a new one ends the one before, also while that one still waits for its link.
-    if (this.current) await this.cancel(this.current.attempt.id)
+    // One sign-in at a time (it is for no agent's folder): a new one ends the one before, also while that one still waits for its link.
+    if (this.current) await this.stop(this.current, 'replaced')
     this.finished = null
     this.drop()
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'eml-setup-token-'))
@@ -118,7 +129,7 @@ export class SetupTokenSignIn {
     const exited = new Promise<void>((resolve) => { markExited = resolve })
     const attempt: SetupTokenAttempt = { id: randomUUID(), state: 'waiting', url: '', userCode: null, takesCode: true, error: null, suggestedName: null }
     const running: Running = {
-      attempt, terminal, folder, output: '', exited, codeTimer: null, saving: null, expiry: null,
+      attempt, terminal, folder, output: '', exited, codeTimer: null, saving: null, expiry: null, startedAt: Date.now(), stopped: null,
     }
     this.current = running
     let onUrl: ((url: string) => void) | null = null
@@ -147,7 +158,8 @@ export class SetupTokenSignIn {
       })
     })
     attempt.url = url
-    running.expiry = setTimeout(() => void this.cancel(attempt.id), this.deps.attemptTtlMs ?? ATTEMPT_TTL_MS)
+    running.expiry = setTimeout(() => void this.stop(running, 'expired'), this.deps.attemptTtlMs ?? ATTEMPT_TTL_MS)
+    this.log(signInLine(attempt.id, LOG_TARGET, 'started', running.startedAt))
     return { ...attempt }
   }
 
@@ -190,7 +202,14 @@ export class SetupTokenSignIn {
     if (this.held?.attemptId === id) this.drop()
     const running = this.current
     if (!running || running.attempt.id !== id) return this.read(id)
+    return this.stop(running, 'cancelled')
+  }
+
+  /** Ends the open attempt: the user cancelled it, it was open too long, or a new start replaced it. */
+  private async stop(running: Running, outcome: Extract<SignInOutcome, 'cancelled' | 'expired' | 'replaced'>): Promise<SetupTokenAttempt> {
     running.attempt.state = 'cancelled'
+    running.stopped = outcome
+    if (outcome === 'expired') running.attempt.error = EXPIRED
     stop(running.terminal)
     // Bounded: a Claude Code that does not end on the signal is killed hard, and the sign-in ends all the same.
     let hard: NodeJS.Timeout | undefined
@@ -239,6 +258,9 @@ export class SetupTokenSignIn {
     if (this.current === running) {
       this.current = null
       this.finished = running.attempt
+      const attempt = running.attempt
+      const outcome: SignInOutcome = running.stopped ?? (!attempt.url ? 'no-link' : attempt.state === 'done' ? 'done' : 'failed')
+      this.log(signInLine(attempt.id, LOG_TARGET, outcome, running.startedAt, attempt.error))
     }
   }
 }

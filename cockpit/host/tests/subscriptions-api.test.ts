@@ -101,4 +101,12 @@ describe('the subscriptions API', () => {
     expect((await send('POST', '/api/subscriptions', { cli: 'claude', attempt: 'a1', name: 'Again' })).status).toBe(400)
     expect(await (await send('DELETE', '/api/subscriptions/claude/sign-in/a1')).json()).toMatchObject({ state: 'cancelled' })
   })
+
+  it('answers a code for a sign-in the host does not know (any more) as not found', async () => {
+    const before = codes.length
+    const gone = await send('POST', '/api/subscriptions/claude/sign-in/zz/code', { code: 'abc' })
+    expect(gone.status).toBe(404)
+    expect(await gone.json()).toEqual({ error: { code: 'NOT_FOUND', message: 'This sign-in is no longer open.' } })
+    expect(codes).toHaveLength(before)
+  })
 })

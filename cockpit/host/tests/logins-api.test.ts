@@ -62,6 +62,7 @@ describe('the logins API', () => {
     signIn: {
       start: async (target: LoginTarget) => { signInTargets.push(target); return { id: 'attempt-1', state: 'waiting' } },
       read: (attemptId: string) => (attemptId === 'attempt-1' ? { id: 'attempt-1', state: 'waiting' } : null),
+      submitCode: async (attemptId: string) => ({ id: attemptId, state: 'checking' }),
     },
     prepareFolderSet: () => {},
   })
@@ -197,6 +198,12 @@ describe('the logins API', () => {
     expect(signInTargets[1].login.id).toBe('work')
     expect((await call('POST', '/api/providers/codex/sign-in?login=gone')).status).toBe(400)
     expect((await call('GET', '/api/providers/codex/sign-in/attempt-1?login=gone')).status).toBe(200)
+  })
+
+  it('answers a code for a sign-in the host does not know (any more) as not found', async () => {
+    const gone = await call('POST', '/api/providers/claude/sign-in/attempt-gone/code', { code: 'fake-code' })
+    expect(gone).toEqual({ status: 404, body: { error: { code: 'NOT_FOUND', message: 'This sign-in is no longer open.' } } })
+    expect((await call('POST', '/api/providers/claude/sign-in/attempt-1/code', { code: 'fake-code' })).status).toBe(200)
   })
 
   it('starts a sign-in into the folders of the agent ?agent= names, on the login its record names', async () => {

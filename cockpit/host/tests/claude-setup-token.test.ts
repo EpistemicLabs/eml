@@ -150,6 +150,8 @@ function scriptedTerminal(script: { showUrl?: boolean; exitOnKill?: boolean; exi
   return { spawn, runs }
 }
 
+/** The outcome a log line names: `[sign-in] <id> <target> <outcome> …`. */
+const outcome = (line: string) => line.split(' ')[3]
 const until = async (check: () => boolean) => { for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 5)) }
 
 describe('a setup-token sign-in that does not go through', () => {
@@ -178,13 +180,59 @@ describe('a setup-token sign-in that does not go through', () => {
     expect(existsSync(runs[0].folder)).toBe(false)
   })
 
-  it('ends a sign-in left open too long', async () => {
+  it('ends a sign-in left open too long, and says why', async () => {
     const { spawn, runs } = scriptedTerminal({})
-    const signIn = new SetupTokenSignIn({ spawn, nameFor: async () => null, attemptTtlMs: 20 })
+    const lines: string[] = []
+    const signIn = new SetupTokenSignIn({ spawn, nameFor: async () => null, attemptTtlMs: 20, log: (line) => { lines.push(line) } })
     const attempt = await signIn.start()
     await until(() => signIn.read(attempt.id)?.state === 'cancelled' && !existsSync(runs[0].folder))
-    expect(signIn.read(attempt.id)?.state).toBe('cancelled')
+    expect(signIn.read(attempt.id)).toMatchObject({ state: 'cancelled', error: 'This sign-in was open for more than 10 minutes.' })
     expect(existsSync(runs[0].folder)).toBe(false)
+    expect(lines.map(outcome)).toEqual(['started', 'expired'])
+  })
+
+  it('a new start ends the open one: its id reads null, and the log says it was replaced', async () => {
+    const { spawn } = scriptedTerminal({})
+    const lines: string[] = []
+    const signIn = new SetupTokenSignIn({ spawn, nameFor: async () => null, log: (line) => { lines.push(line) } })
+    const first = await signIn.start()
+    const second = await signIn.start()
+    expect(signIn.read(first.id)).toBeNull()
+    expect(signIn.read(second.id)?.state).toBe('waiting')
+    await expect(signIn.submitCode(first.id, 'abc')).rejects.toThrow('no longer open')
+    expect(lines.filter((line) => line.includes(first.id.slice(0, 8))).map(outcome)).toEqual(['started', 'replaced'])
+    await signIn.cancel(second.id)
+  })
+
+  it('logs one line when a sign-in starts and one when it ends, never the link, the code or the token', async () => {
+    const lines: string[] = []
+    const log = (line: string) => { lines.push(line) }
+    const good = fakeTerminal({ onCode: () => `${TOKEN}\r\n` })
+    const done = new SetupTokenSignIn({ spawn: good.spawn, nameFor: async () => null, log })
+    const doneAttempt = await done.start()
+    await done.submitCode(doneAttempt.id, 'fake-code-done')
+    const bad = fakeTerminal({ onCode: () => null })
+    const failed = new SetupTokenSignIn({ spawn: bad.spawn, nameFor: async () => null, log })
+    const failedAttempt = await failed.start()
+    await failed.submitCode(failedAttempt.id, 'fake-code-failed')
+    const open = scriptedTerminal({})
+    const cancelled = new SetupTokenSignIn({ spawn: open.spawn, nameFor: async () => null, log })
+    const cancelledAttempt = await cancelled.start()
+    await cancelled.cancel(cancelledAttempt.id)
+    const silent = scriptedTerminal({ showUrl: false })
+    await expect(new SetupTokenSignIn({ spawn: silent.spawn, nameFor: async () => null, urlTimeoutMs: 20, log }).start()).rejects.toThrow()
+    await until(() => lines.some((line) => outcome(line) === 'no-link'))
+    const of = (id: string) => lines.filter((line) => line.includes(id.slice(0, 8)))
+    expect(of(doneAttempt.id).map(outcome)).toEqual(['started', 'done'])
+    expect(of(failedAttempt.id).map(outcome)).toEqual(['started', 'failed'])
+    expect(of(cancelledAttempt.id).map(outcome)).toEqual(['started', 'cancelled'])
+    expect(lines.map(outcome).filter((o) => o === 'no-link')).toHaveLength(1)
+    for (const line of lines) {
+      expect(line.startsWith('[sign-in] ')).toBe(true)
+      expect(line).not.toContain('fake-code')
+      expect(line).not.toContain('https://')
+      expect(line).not.toContain('sk-ant-')
+    }
   })
 
   it('ends a sign-in still waiting for its link when another starts', async () => {

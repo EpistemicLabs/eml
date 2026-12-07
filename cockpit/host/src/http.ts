@@ -340,8 +340,10 @@ async function handleSignIn(req: http.IncomingMessage, res: http.ServerResponse,
     try { json(res, 200, await signIn.start(target)) } catch (err) { refuse(err) }
     return
   }
+  const gone = () => json(res, 404, { error: { code: 'NOT_FOUND', message: 'This sign-in is no longer open.' } })
   if (attemptId && step === 'code' && method === 'POST') {
     const body = await readJson(req)
+    if (!signIn.read(attemptId)) { gone(); return }
     try {
       json(res, 200, await signIn.submitCode(attemptId, typeof body.code === 'string' ? body.code : ''))
     } catch (err) { refuse(err) }
@@ -350,7 +352,7 @@ async function handleSignIn(req: http.IncomingMessage, res: http.ServerResponse,
   if (attemptId && !step && (method === 'GET' || method === 'DELETE')) {
     const attempt = method === 'GET' ? signIn.read(attemptId) : await signIn.cancel(attemptId)
     if (attempt) json(res, 200, attempt)
-    else json(res, 404, { error: { code: 'NOT_FOUND', message: 'This sign-in is no longer open.' } })
+    else gone()
     return
   }
   json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Not a sign-in route' } })

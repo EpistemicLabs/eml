@@ -65,6 +65,9 @@ function server(answers: Record<string, Answer>): { spawn: (codexHome?: string) 
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+const until = async (check: () => boolean) => { for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 5)) }
+/** The outcome a log line names: `[sign-in] <id> <target> <outcome> …`. */
+const outcome = (line: string) => line.split(' ')[3]
 
 // The provider's own account servers (spawnAccountServer) start a process: here one that is none, answering as `answer` says.
 const spawned = vi.hoisted(() => ({ calls: [] as Array<{ cwd: string; env: Record<string, string> }>, answer: null as null | ((codexHome: string) => unknown) }))
@@ -152,12 +155,68 @@ describe('CodexSignIn', () => {
 
   it('rejects a refused start and takes no code', async () => {
     const refused = server({ 'account/login/start': { error: { code: -32600, message: 'device code login is disabled' } } })
-    await expect(new CodexSignIn({ signedIn: () => {}, spawn: refused.spawn }).start(home)).rejects.toThrow(/device code login is disabled/)
+    const lines: string[] = []
+    await expect(new CodexSignIn({ signedIn: () => {}, spawn: refused.spawn, log: (line) => { lines.push(line) } }).start(home)).rejects.toThrow(/device code login is disabled/)
     expect(refused.servers[0].closed).toBe(true)
+    expect(lines.map(outcome)).toEqual(['no-link'])
     const { spawn } = server({ 'account/login/start': DEVICE })
     const signIn = new CodexSignIn({ signedIn: () => {}, spawn })
     const { id } = await signIn.start(home)
     await expect(signIn.submitCode(id)).rejects.toThrow(/sign-in page/)
+  })
+
+  it('keeps one sign-in open per Codex home: another login\'s start leaves it waiting, a start in the same home replaces it', async () => {
+    const { spawn, servers } = server({ 'account/login/start': DEVICE })
+    const lines: string[] = []
+    const signIn = new CodexSignIn({ signedIn: () => {}, spawn, log: (line) => { lines.push(line) } })
+    const work = await signIn.start({ login: login('work') })
+    const home2 = await signIn.start(home)
+    expect(servers.map((s) => s.closed)).toEqual([false, false])
+    expect(signIn.read(work.id)?.state).toBe('waiting')
+    expect(signIn.read(home2.id)?.state).toBe('waiting')
+    const again = await signIn.start({ login: login('work') })
+    expect(servers[0].closed).toBe(true)
+    expect(signIn.read(work.id)).toBeNull()
+    expect(signIn.read(home2.id)?.state).toBe('waiting')
+    expect(signIn.read(again.id)?.state).toBe('waiting')
+    expect(lines.filter((line) => line.includes(work.id.slice(0, 8))).map(outcome)).toEqual(['started', 'replaced'])
+  })
+
+  it('ends a sign-in left open too long, and says why', async () => {
+    const { spawn, servers } = server({ 'account/login/start': DEVICE })
+    const lines: string[] = []
+    const signIn = new CodexSignIn({ signedIn: () => {}, spawn, attemptTtlMs: 20, log: (line) => { lines.push(line) } })
+    const { id } = await signIn.start(home)
+    await until(() => signIn.read(id)?.state === 'cancelled')
+    expect(signIn.read(id)).toMatchObject({ state: 'cancelled', error: 'This sign-in was open for more than 15 minutes.' })
+    await until(() => servers[0].closed)
+    expect(servers[0].closed).toBe(true)
+    expect(lines.map(outcome)).toEqual(['started', 'expired'])
+  })
+
+  it('logs one line when a sign-in starts and one when it ends, never the page or its code', async () => {
+    const { spawn, servers } = server({ 'account/login/start': DEVICE })
+    const lines: string[] = []
+    const signIn = new CodexSignIn({ signedIn: () => {}, spawn, log: (line) => { lines.push(line) } })
+    const done = await signIn.start({ login: login('work') })
+    servers[0].say({ method: 'account/login/completed', params: { loginId: 'login-1', success: true, error: null } })
+    const failed = await signIn.start({ login: login('private') })
+    servers[1].say({ method: 'account/login/completed', params: { loginId: 'login-1', success: false, error: 'Refused for someone@example.com' } })
+    const cancelled = await signIn.start(home)
+    await signIn.cancel(cancelled.id)
+    await tick()
+    const of = (id: string) => lines.filter((line) => line.includes(id.slice(0, 8)))
+    expect(of(done.id).map(outcome)).toEqual(['started', 'done'])
+    expect(of(failed.id).map(outcome)).toEqual(['started', 'failed'])
+    expect(of(cancelled.id).map(outcome)).toEqual(['started', 'cancelled'])
+    expect(of(done.id)[0]).toContain('work')
+    expect(of(failed.id)[1]).toContain('<email>')
+    for (const line of lines) {
+      expect(line.startsWith('[sign-in] ')).toBe(true)
+      expect(line).not.toContain('FAKE-0000')
+      expect(line).not.toContain('https://')
+      expect(line).not.toContain('someone@example.com')
+    }
   })
 
   it('signs in where the target\'s sessions run: its login\'s Codex home, or none for an agent without a Codex folder', async () => {
