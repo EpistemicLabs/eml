@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  agentsUsing, claudePlanLabel, endpointHost, isUseValue, nameOf, subscriptionRemovalProblem, usualChoices, useProblem, validApi, validClaudeToken,
+  agentsUsing, endpointHost, planLabel, isUseValue, nameOf, subscriptionRemovalProblem, usualChoices, useProblem, validApi, validClaudeToken,
   validSubscriptionName,
 } from '../src/domain/subscription.js'
 
@@ -26,9 +26,12 @@ describe('the subscriptions', () => {
   })
 
   it('names a plan and a host as the user knows them', () => {
-    expect(claudePlanLabel('max')).toBe('Claude Max')
-    expect(claudePlanLabel('claude_pro')).toBe('Claude Pro')
-    expect(claudePlanLabel(null)).toBeNull()
+    expect(planLabel('claude', 'max')).toBe('Claude Max')
+    expect(planLabel('claude', 'claude_pro')).toBe('Claude Pro')
+    expect(planLabel('claude', null)).toBeNull()
+    expect(planLabel('codex', 'go')).toBe('ChatGPT Go')
+    expect(planLabel('codex', 'chatgpt_plus')).toBe('ChatGPT Plus')
+    expect(planLabel('codex', 'chatgpt')).toBe('ChatGPT')
     expect(endpointHost('https://maas.example.com/compatible-mode/v1')).toBe('maas.example.com')
   })
 

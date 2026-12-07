@@ -1,14 +1,14 @@
 import type { ProviderId } from './agent-provider.js'
 
 /**
- * What an agent's sessions run on, per agent CLI (Settings › Subscriptions & APIs, decision sign-in-once-per-account):
+ * What an agent's sessions run on, per agent CLI (Settings › Subscriptions & APIs): one subscription signed in once
+ * serves any number of agents.
  *
  *   token  a Claude Code subscription signed in once (a long-lived token from `claude setup-token`), injected as
  *          CLAUDE_CODE_OAUTH_TOKEN into the sessions of every agent that picks it; any number of agents share it.
  *   api    an OpenAI-compatible endpoint with its model and key (Qwen Code), shared the same way.
- *   own    the sign-in in an agent's own config folder (what the agents had before; Codex always: a ChatGPT sign-in
- *          can't be shared between folders, decision codex-sign-in-per-agent). Not kept in the store: an agent's
- *          record names 'own' for it.
+ *   own    the sign-in in an agent's own config folder; Codex's always, since a ChatGPT sign-in can't be shared
+ *          between folders (its refresh tokens are single-use). Not kept in the store: an agent's record names 'own'.
  *
  * The store keeps the token and the key; neither ever reaches the page. An agent's record names, per CLI, a
  * subscription's id, 'own', or null (that CLI can't run it).
@@ -68,12 +68,18 @@ export function isUseValue(cli: ProviderId, value: unknown): value is string | n
   return typeof value === 'string' && SHARED_KINDS[cli].length > 0 && SUBSCRIPTION_ID.test(value)
 }
 
-/** The plan as Claude Code reports it ("max", "claude_max") in the user's words ("Claude Max"); null for none. */
-export function claudePlanLabel(plan: string | null | undefined): string | null {
+const PRODUCTS: Partial<Record<ProviderId, string>> = { claude: 'Claude', codex: 'ChatGPT' }
+
+/**
+ * A plan as a CLI reports it (Claude Code "max", "claude_max"; Codex "go", "chatgpt_plus") in the user's words
+ * ("Claude Max", "ChatGPT Plus"); null when it reports none.
+ */
+export function planLabel(cli: ProviderId, plan: string | null | undefined): string | null {
   if (!plan) return null
-  const bare = plan.toLowerCase().replace(/^claude[_\s-]*/, '').replace(/[_-]+/g, ' ').trim()
-  if (!bare) return null
-  return `Claude ${bare.split(' ').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')}`
+  const product = PRODUCTS[cli] ?? ''
+  const bare = plan.toLowerCase().replace(new RegExp(`^${product.toLowerCase()}[_\\s-]*`), '').replace(/[_-]+/g, ' ').trim()
+  const words = bare ? bare.split(' ').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') : ''
+  return [product, words].filter(Boolean).join(' ') || null
 }
 
 // setup-tokens are OAuth tokens (sk-ant-oat…). An API key (sk-ant-api…) would bill the API instead of the

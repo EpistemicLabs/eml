@@ -1,7 +1,7 @@
 import type { ProviderId } from '../domain/agent-provider.js'
 import type { LoginAccount } from '../domain/login.js'
 import {
-  OWN, agentsUsing, claudePlanLabel, endpointHost, nameOf, subscriptionRemovalProblem, validApi, validClaudeToken, validSubscriptionName,
+  OWN, agentsUsing, endpointHost, planLabel, nameOf, subscriptionRemovalProblem, validApi, validClaudeToken, validSubscriptionName,
   type AgentUse, type Subscription, type SubscriptionKind, type SubscriptionSecret,
 } from '../domain/subscription.js'
 
@@ -84,14 +84,6 @@ export interface SubscriptionsDeps {
   profile: TokenProfile
 }
 
-/** The plan as Codex reports it ("go", "plus") in the user's words ("ChatGPT Go"). */
-export function codexPlanLabel(plan: string | null | undefined): string | null {
-  if (!plan) return null
-  const bare = plan.toLowerCase().replace(/^chatgpt[_\s-]*/, '').replace(/[_-]+/g, ' ').trim()
-  if (!bare) return 'ChatGPT'
-  return `ChatGPT ${bare.split(' ').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')}`
-}
-
 /** Whether a name was given at all (a blank one is given, and refused). */
 const isGiven = (name: unknown): boolean => name !== undefined && name !== null
 
@@ -121,7 +113,7 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
     const claude = accounts.flatMap(({ agent, accounts: a }) => {
       const account = agent.use?.claude === OWN ? a.claude : null
       if (!account) return []
-      const label = claudePlanLabel(account.plan)
+      const label = planLabel('claude', account.plan)
       const name = [nameOf(label, account.email), `${agent.name}'s own sign-in`].filter(Boolean).join(' · ')
       return [own('claude', agent.id, name, label, account.email, [agent])]
     })
@@ -135,7 +127,7 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
       byAccount.set(key, entry)
     }
     const codex = [...byAccount.entries()].map(([key, e]) => {
-      const label = codexPlanLabel(e.account.plan)
+      const label = planLabel('codex', e.account.plan)
       return own('codex', key, nameOf(label, e.account.email) ?? `Signed in for ${e.agents.map((a) => a.name).join(', ')}`, label, e.account.email, e.agents)
     })
     return [...claude, ...codex]
@@ -156,7 +148,7 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
       const valid = validClaudeToken(raw)
       if ('error' in valid) throw new SubscriptionError('INVALID_INPUT', valid.error)
       const profile = await deps.profile(valid.token).catch(() => null)
-      const label = claudePlanLabel(profile?.plan ?? null)
+      const label = planLabel('claude', profile?.plan)
       const who = profile?.email ?? null
       const named = validSubscriptionName(isGiven(name) ? name : nameOf(label, who))
       if ('error' in named) throw new SubscriptionError('INVALID_INPUT', named.error)
@@ -165,7 +157,7 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
 
     async nameFor(token) {
       const profile = await deps.profile(token).catch(() => null)
-      return profile ? nameOf(claudePlanLabel(profile.plan), profile.email) : null
+      return profile ? nameOf(planLabel('claude', profile.plan), profile.email) : null
     },
 
     async addApi(raw) {
