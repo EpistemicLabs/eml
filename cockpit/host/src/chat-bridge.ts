@@ -1720,7 +1720,8 @@ export class ChatBridge {
   private async answerRewind(entry: ChatEntry, ws: WebSocket, opId: string, what: string, running: Promise<RewindAnswer>): Promise<void> {
     const answer = await running.catch((error: unknown): RewindAnswer => {
       this.log(`${what} of ${entry.sessionId} failed: ${error instanceof Error ? error.message : 'unknown error'}`)
-      return { ok: false, reason: 'start_failed', retryable: true, message: refusalMessage('start_failed') }
+      // Whatever it got to is not known here: the answer says to look before trying again.
+      return { ok: false, reason: 'failed', retryable: false, message: refusalMessage('failed') }
     })
     const files = answer.ok ? answer.code?.files.length ?? 0 : answer.codeRestored?.files.length ?? 0
     this.log(`${what} of ${entry.sessionId}: ${answer.ok ? 'done' : answer.reason}${files > 0 ? `, ${files} files restored` : ''}`)

@@ -113,6 +113,11 @@ describe('refusalMessage', () => {
     expect(refusalMessage('refused', true)).toBe('Couldn\'t rewind: the agent took in another message during that turn. Pick an earlier message. The files were restored.')
   })
 
+  it('does not claim nothing changed when it can\'t tell', () => {
+    expect(refusalMessage('failed')).toBe('Something went wrong during the rewind. Check the chat before you try again.')
+    expect(retryable('failed')).toBe(false)
+  })
+
   it('names what can be tried again', () => {
     expect(['busy', 'start_failed', 'refused', 'no_checkpoint'].map((reason) => retryable(reason as Parameters<typeof retryable>[0]))).toEqual([true, true, false, false])
   })

@@ -196,21 +196,35 @@ export async function rewindSession(deps: RewindDeps, request: RewindRequest): P
     // Only the take-back names the turn it drops: the agent CLI then checks that nothing else goes with it.
     const point: RewindPoint = found.at !== null && request.onlyUnanswered ? { at: found.at, dropsTurn: messageId } : found
     deps.setPending({ messageId, point })
-    await deps.close()
-    await deps.replay()
-    const started = await deps.start(point)
+    let started: 'started' | 'refused' | 'failed'
+    try {
+      await deps.close()
+      await deps.replay()
+      started = await deps.start(point)
+    } catch {
+      started = 'failed'
+    }
     if (started !== 'started') {
       // The whole conversation stays: a refusal is final for this point, and a failed start is tried again by the user.
       deps.setPending(null)
-      await deps.close()
-      await deps.replay()
-      if (started === 'refused') await deps.start(null)
+      await backToWhole(deps)
       return withWaited(refuse(started === 'refused' ? 'refused' : 'start_failed', code))
     }
     deps.notice(rewoundNotice(time, true, files))
     return { ok: true, restored: given(), ...(code ? { code } : {}) }
   } finally {
     deps.end()
+  }
+}
+
+/** After a rewind that did not happen: the views show the whole conversation again, and the session starts plainly. */
+async function backToWhole(deps: RewindDeps): Promise<void> {
+  try {
+    await deps.close()
+    await deps.replay()
+    await deps.start(null)
+  } catch (error) {
+    deps.log(`going back to the whole conversation after a rewind failed: ${error instanceof Error ? error.message : 'unknown error'}`)
   }
 }
 

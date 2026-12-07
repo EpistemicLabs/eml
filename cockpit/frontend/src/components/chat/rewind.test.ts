@@ -21,6 +21,7 @@ describe('the host\'s rewind frames', () => {
     expect(rewindResultOf({ ok: false, reason: 'later', message: 'x' })).toEqual(OFFLINE);
     expect(rewindResultOf({ ok: false, reason: 'still_running', retryable: true, message: 'Try again.' })).toMatchObject({ reason: 'still_running', retryable: true });
     expect(rewindResultOf({ ok: false, reason: 'withdraw_failed', retryable: true, message: 'Try again.' })).toMatchObject({ reason: 'withdraw_failed' });
+    expect(rewindResultOf({ ok: false, reason: 'failed', retryable: false, message: 'Check the chat.' })).toMatchObject({ reason: 'failed' });
     expect(rewindResultOf({ ok: false, reason: 'stopped', retryable: false, message: 'Stopped.', restored: { text: 'and the date', files: [], images: 0 } })).toEqual({ ok: false, reason: 'stopped', retryable: false, message: 'Stopped.', restored: { text: 'and the date', files: [], images: 0 } });
   });
 });

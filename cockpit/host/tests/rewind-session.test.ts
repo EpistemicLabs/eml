@@ -48,6 +48,8 @@ function setup(over: {
   taken?: string[]
   /** Messages the agent CLI joined into one, stored under the last one's id. */
   merged?: string[]
+  /** Reading the conversation in again fails this many times. */
+  replayFails?: number
   /** What withdraw answers per message; absent: over.withdraw. */
   withdrawable?: Record<string, boolean>
 } = {}): Fake {
@@ -78,7 +80,11 @@ function setup(over: {
       setPending: (pending) => { fake.steps.push(pending ? 'pending' : 'pending cleared'); fake.pending = pending },
       close: async () => { fake.steps.push('close') },
       start: async (rewind) => { fake.steps.push(rewind ? 'start at point' : 'start'); fake.restarts.push(rewind); return starts.shift() ?? 'started' },
-      replay: async () => { fake.steps.push('replay'); fake.replays.push(fake.pending) },
+      replay: async () => {
+        fake.steps.push('replay')
+        fake.replays.push(fake.pending)
+        if ((over.replayFails ?? 0) >= fake.replays.length) throw new Error('the transcript could not be read')
+      },
       notice: (text) => { fake.notices.push(text) },
       tellAgent: (note) => { fake.notes.push(note) },
       withdraw: async (id) => {
@@ -173,6 +179,15 @@ describe('rewinding a chat', () => {
     expect(answer).toMatchObject({ ok: false, reason: 'start_failed', retryable: true })
     expect(fake.pending).toBeNull()
     expect(fake.replays.at(-1)).toBeNull()
+    expect(fake.restarts).toEqual([{ at: 'a1' }, null])
+  })
+
+  it('a step that fails once the rewind began goes back to the whole conversation, and says the files went back', async () => {
+    const fake = setup({ replayFails: 1 })
+    const answer = await rewindSession(fake.deps, both)
+    expect(fake.steps).toEqual([`point ${U2}`, `preview ${U2}`, `restore ${U2}`, 'pending', 'close', 'replay', 'pending cleared', 'close', 'replay', 'start'])
+    expect(fake.pending).toBeNull()
+    expect(answer).toMatchObject({ ok: false, reason: 'start_failed', retryable: true, codeRestored: CHANGES })
   })
 
   it('to before the first message is a new conversation, without a resume', async () => {
