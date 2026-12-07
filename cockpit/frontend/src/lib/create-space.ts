@@ -4,16 +4,13 @@ import type { SpaceInfo } from '@/stores/useSpaceStore';
 
 /**
  * The requested space if it exists, else the active one, else the first; null while no space is known. A requested
- * id that no longer exists counts as not requested. `activeSpaceKey` is the pane store's key (null for main); the
- * result is a space id, main named by its id like the board and the space list name it.
+ * id that no longer exists counts as not requested. All three name a space by its id, main too.
  */
 export function initialCreateSpace(
   requested: string | null | undefined,
-  spaces: ReadonlyArray<Pick<SpaceInfo, 'id' | 'main'>>,
-  activeSpaceKey: string | null,
+  spaces: ReadonlyArray<Pick<SpaceInfo, 'id'>>,
+  activeSpaceId: string | null,
 ): string | null {
-  const asked = requested ? spaces.find((s) => s.id === requested) : undefined;
-  // paneSpaceKey, for the fields this needs: main is null in the pane store.
-  const active = spaces.find((s) => (s.main ? null : s.id) === activeSpaceKey);
-  return (asked ?? active ?? spaces[0])?.id ?? null;
+  const known = (id: string | null | undefined) => (id ? spaces.find((s) => s.id === id) : undefined);
+  return (known(requested) ?? known(activeSpaceId) ?? spaces[0])?.id ?? null;
 }

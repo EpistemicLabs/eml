@@ -25,7 +25,7 @@ import { kpiNumber } from '@/lib/missions';
 import { hostErrorMessage } from '@/lib/host-error';
 import { projectIdOfBrain } from '@/lib/project-lead';
 import { getActiveSpaceId } from '@/stores/usePaneStore';
-import { useSpaces } from '@/stores/useSpaceStore';
+import { paneSpaceKey, useSpaces, type SpaceInfo } from '@/stores/useSpaceStore';
 import { getTaskFilter, setTaskFilter } from '@/stores/useTaskFilterStore';
 import { useWritable } from '@/stores/useTeamStore';
 import { cn } from '@/lib/utils';
@@ -67,6 +67,10 @@ export function kpiMetadata(kpi: KpiFields): { metadata?: Record<string, string>
   return { metadata };
 }
 
+/** The space the dialog starts in. The pane store keys main as null; the dialog names every space by its id. */
+const startSpace = (requested: string | undefined, spaces: SpaceInfo[], activeKey: string | null) =>
+  initialCreateSpace(requested, spaces, spaces.find((s) => paneSpaceKey(s) === activeKey)?.id ?? null);
+
 export default function ProjectCreationWizard({ space, mission = false, onClose, onProjectCreated }: ProjectCreationWizardProps) {
   const noun = mission ? 'mission' : 'project';
   const queryClient = useQueryClient();
@@ -74,11 +78,11 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
   // Seeded once: later changes of the active space do not move it.
   const spaces = useSpaces();
   const [activeAtOpen] = useState(getActiveSpaceId);
-  const [spaceId, setSpaceId] = useState(() => initialCreateSpace(space, spaces, activeAtOpen));
+  const [spaceId, setSpaceId] = useState(() => startSpace(space, spaces, activeAtOpen));
   const shownSpace = spaces.find((s) => s.id === spaceId);
   // The space list had not loaded when the dialog opened, or the chosen space went away: it starts again from the list.
   useEffect(() => {
-    if (!shownSpace && spaces.length > 0) setSpaceId(initialCreateSpace(space, spaces, activeAtOpen));
+    if (!shownSpace && spaces.length > 0) setSpaceId(startSpace(space, spaces, activeAtOpen));
   }, [activeAtOpen, shownSpace, space, spaces]);
 
   const [brainName, setBrainName] = useState('');
