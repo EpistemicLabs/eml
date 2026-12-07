@@ -15,12 +15,13 @@ import type { ProjectSession } from '@/types/app';
 
 import { attachmentKind, type SentFile } from './attachments';
 import { backgroundLabel, currentModelOption, effortChoice, hasFeature, matchCommands, nextCycleMode, sentMessages, withPaneCommands, stepHistory, workflowDetail, type ChatState, type CommandInfo } from './chat-state';
-import { readDraft, takeRefused, writeDraft } from './chat-store';
+import { readDraft, takeRefused, takeRestored, writeDraft } from './chat-store';
 import { pasteTextDirectly } from './pasteText';
 import { KEY_HINT } from './ReplyBlocks';
 import { ReplyTray } from './ReplyTray';
 import { dispatchReply, openQuestions, orderedItems, useReplyDraft, type ReplyItem } from './reply-draft';
 import { formatReply, type OpenQuestion } from './reply-format';
+import { imagesLine, type Restored } from './rewind';
 import { TARGET } from './tool-icons';
 
 /** A small button opening a list above it. */
@@ -288,7 +289,7 @@ export const COMMAND = /^\/[\w:-]+(\s|$)/;
 
 export function Composer({
   sessionId, running, status, chat, onUse, onSend, onStop, onSetMode, onStopAgent, session, onSetModel, onDraft, note, placeholder,
-  waiting = null, messageOrder = NO_MESSAGES, onJump, onToQuestions, refused = NO_REFUSALS,
+  waiting = null, messageOrder = NO_MESSAGES, onJump, onToQuestions, refused = NO_REFUSALS, restored = null, rewinding = false, onLeave,
 }: {
   sessionId: string;
   running: boolean;
@@ -319,6 +320,12 @@ export function Composer({
   onToQuestions?: () => boolean;
   /** The session's refused messages (chat-store.ts): the box takes them, and their text comes back into it while it is empty. */
   refused?: Array<{ id: string; text: string }>;
+  /** What a rewind gave back (chat-store.ts): its text goes before the draft, its files are attached again. */
+  restored?: Restored | null;
+  /** A rewind runs: nothing is sent meanwhile. */
+  rewinding?: boolean;
+  /** Esc in the empty box while no turn runs leaves it (to the open questions, else wherever the chat puts the focus). Absent: Esc does nothing there. */
+  onLeave?: () => void;
 }) {
   const compact = useCompactLayout();
   const [draft, setDraft] = useState(() => readDraft(sessionId));
@@ -329,6 +336,8 @@ export function Composer({
   const draftBeforeRecall = useRef('');
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [attachProblem, setAttachProblem] = useState<string | null>(null);
+  // A rewind gave back a message that had images: they have to be pasted again.
+  const [imagesNote, setImagesNote] = useState<string | null>(null);
   const nextAttachment = useRef(0);
   const filePicker = useRef<HTMLInputElement>(null);
   const previews = useRef(new Set<string>());
@@ -410,6 +419,23 @@ export function Composer({
     setDraft(text);
     writeDraft(sessionId, text);
   }, [refused, sessionId]);
+  // What a rewind gave back is taken once: before the words kept in the box, its files attached as they were sent.
+  useEffect(() => {
+    if (!restored) return;
+    const taken = takeRestored(sessionId);
+    if (!taken) return;
+    const text = [taken.text, readDraft(sessionId)].filter((part) => part.trim()).join('\n\n');
+    setDraft(text);
+    writeDraft(sessionId, text);
+    for (const file of taken.files) {
+      const id = nextAttachment.current;
+      nextAttachment.current += 1;
+      inBox.current.add(id);
+      setAttachments((current) => [...current, { id, kind: 'file', name: file.name, size: file.size, uploadId: file.id, progress: 1 }]);
+    }
+    setImagesNote(imagesLine(taken.images));
+    input.current?.focus();
+  }, [restored, sessionId]);
   const recall = (step: -1 | 1) => {
     const sent = sentMessages(chat.items);
     const next = stepHistory(sent.length, recalled, step);
@@ -484,7 +510,7 @@ export function Composer({
   const uploading = attachments.some((attachment) => (attachment.kind === 'image' ? attachment.name === null : attachment.uploadId === null));
   // A collected reply goes with any message but a command, so with an empty box too.
   const repliesWith = (text: string) => items.length > 0 && !COMMAND.test(text);
-  const canSend = (text: string) => !uploading && (!!text.trim() || attachments.length > 0 || repliesWith(text));
+  const canSend = (text: string) => !rewinding && !uploading && (!!text.trim() || attachments.length > 0 || repliesWith(text));
   const sendText = (text: string) => {
     const replying = repliesWith(text);
     const message = replying
@@ -497,6 +523,7 @@ export function Composer({
     change('');
     attachments.forEach((attachment) => removeAttachment(attachment.id));
     setAttachProblem(null);
+    setImagesNote(null);
   };
   const insert = (command: CommandInfo) => {
     change(`/${command.name} `);
@@ -536,6 +563,13 @@ export function Composer({
     }
     if (event.key === 'Escape' && plain && !event.metaKey && !event.ctrlKey && !running && !draft && open.length > 0 && onToQuestions?.()) {
       event.preventDefault();
+      onLeave?.();
+      return;
+    }
+    // The empty box is a layer of its own: one Esc leaves it, and only a later one reaches what is around it.
+    if (event.key === 'Escape' && plain && !event.metaKey && !event.ctrlKey && !running && !holds && onLeave) {
+      event.preventDefault();
+      onLeave();
       return;
     }
     if (compact) return;
@@ -608,6 +642,7 @@ export function Composer({
           </div>
         )}
         {attachProblem && <div role="alert" className="px-3 pt-2 text-stopped-ink">{attachProblem}</div>}
+        {imagesNote && <div role="status" className="px-3 pt-2 text-muted-foreground">{imagesNote}</div>}
         <textarea
           ref={input}
           aria-label="Message"
