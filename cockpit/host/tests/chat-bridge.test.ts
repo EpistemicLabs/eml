@@ -2983,6 +2983,39 @@ describe('rewinding a chat', () => {
     expect(ledgerEntries.get('s1')!.pendingRewind).toBeUndefined()
   })
 
+  it('a refusal at a later start, with no rewind waiting for it, brings the whole conversation back and says so', async () => {
+    const { bridge, runtimes, ledgerEntries } = setup({ transcript: true, runtimeOf: 'sdk', history })
+    ledgerEntries.get('s1')!.pendingRewind = { messageId: U2, point: { at: 'a1' } }
+    const ws = connect(bridge)
+    await flush()
+    expect(runtimes[0].start.rewind).toEqual({ at: 'a1' })
+    runtimes[0].emit({ kind: 'rewind_refused', detail: 'entry 7 is a queued user message' })
+    runtimes[0].emit({ kind: 'runtime_exit', expected: true })
+    await flush()
+    expect(ledgerEntries.get('s1')!.pendingRewind).toBeUndefined()
+    // The process ending lands while the conversation is read in again.
+    const after = shown(ws).filter((event) => event.kind !== 'runtime_exit')
+    expect(after.slice(0, history.length)).toEqual(history)
+    expect(after.at(-1)).toMatchObject({ kind: 'error', message: expect.stringContaining('couldn\'t be kept') })
+    expect(ws.events().map((event) => event.kind)).not.toContain('rewind_refused')
+  })
+
+  it('a message from elsewhere while the rewind runs is busy, and the idle sweep leaves the session alone', async () => {
+    let point: (value: RewindPoint) => void = () => {}
+    const { bridge, runtimes } = setup({ transcript: true, runtimeOf: 'sdk', history, rewindPoint: () => new Promise((resolve) => { point = resolve }) })
+    const ws = connect(bridge)
+    await flush()
+    ws.client({ type: 'rewind', opId: 'op-1', messageId: U2, conversation: true, code: false })
+    await flush()
+    expect(await bridge.deliver('s1', 'The notes are ready.', { origin: 'session' })).toBe('busy')
+    ws.emit('close')
+    expect(bridge.sweepIdle(Date.now() + 24 * 3_600_000)).toBe(0)
+    expect(runtimes[0].closed).toBe(false)
+    point({ at: 'a1' })
+    await rewound()
+    expect(runtimes[0].sent).toEqual([])
+  })
+
   it('takes back a queued message: it leaves every view, and its text goes to the one who asked', async () => {
     const { bridge, runtimes } = setup({ transcript: true, runtimeOf: 'sdk', history })
     const ws = connect(bridge)
