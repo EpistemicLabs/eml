@@ -12,14 +12,14 @@ import type { RunningCommand } from '@/stores/useTurnStateStore';
 
 export type Turn = 'needs_you' | 'review' | 'agent_working' | 'agent_scheduled' | 'waiting_on_others' | 'parked' | 'done';
 /** Host domain/task-turn.ts TurnGroup. Under Waiting on others: steps, depends, mission; under Agent scheduled: routine, at_time, runner, blocked. */
-export type TurnGroup = 'asked' | 'failed' | 'own' | 'parent' | 'nobody' | 'steps' | 'depends' | 'mission' | 'routine' | 'at_time' | 'runner' | 'blocked' | 'stale';
+export type TurnGroup = 'asked' | 'failed' | 'own' | 'nobody' | 'steps' | 'depends' | 'mission' | 'routine' | 'at_time' | 'runner' | 'blocked' | 'stale';
 /** A task in Needs you that asks nothing: nobody started it, or nobody is on it any more. */
 export type Place = 'not_started' | 'nobody';
 export type NobodyReason = 'stopped' | 'idle' | 'no_owner' | 'no_project' | 'step_dropped';
-export type CoverageGroup = 'ask' | 'review' | 'due' | 'high' | 'blocked' | 'idle' | 'nofollow' | 'stopped' | 'owner' | 'mine';
+export type CoverageGroup = 'ask' | 'review' | 'due' | 'high' | 'idle' | 'nofollow' | 'stopped' | 'owner' | 'mine';
 export type Coverage =
   | { ok: true; how: 'working' | 'at_time' | 'checks_back' | 'runner' | 'parked' | 'steps'; at?: string }
-  | { ok: false; group: CoverageGroup; reason?: NobodyReason | 'parent' | 'steps_wait'; steps?: number };
+  | { ok: false; group: CoverageGroup; reason?: NobodyReason };
 
 /**
  * Whose move a task waits on (host domain/task-turn.ts WaitingOn). Kinds: question, go, review, stopped, do (a step the
@@ -69,7 +69,6 @@ export type RunnerBlock =
   | { kind: 'scheduled' }
   | { kind: 'held' }
   | { kind: 'busy' }
-  | { kind: 'parent'; parentId: string; status: string | null }
   | { kind: 'depends'; stepId: string; title: string | null; status: string | null; more: number; step?: StepState }
   | { kind: 'cap'; running: number; max: number; standalone: boolean }
   | { kind: 'no_project'; scope: string }
@@ -114,6 +113,8 @@ export interface BoardTask {
   turn: Turn | null;
   /** Where Now shows it instead of Needs you (host domain/task-turn.ts placeOf); missing from an older host. */
   place?: Place;
+  /** Planned, with one of its open steps started: in progress all the same. Missing from an older host. */
+  stepStarted?: true;
   group?: TurnGroup;
   reason?: NobodyReason;
   /** A planned autonomous task the runner does not start: why. Missing when it is next in line, or from an older host. */
@@ -843,7 +844,7 @@ export const stateName = (task: Pick<BoardTask, 'turn' | 'place' | 'status'>): s
 export function hueOf(task: Pick<BoardTask, 'turn' | 'group' | 'status'> & { place?: Place }): Hue {
   // Nobody started it, or it is the viewer's own: nothing went wrong.
   if (task.place === 'not_started' || (task.place === 'nobody' && task.group === 'own')) return 'waiting';
-  if (task.group === 'nobody' || task.group === 'parent' || task.group === 'stale') return 'stopped';
+  if (task.group === 'nobody' || task.group === 'stale') return 'stopped';
   if (task.turn) return TURN_META[task.turn].hue;
   return task.status === 'active' ? 'mark' : 'waiting';
 }
@@ -999,7 +1000,6 @@ function stepLine(block: Extract<RunnerBlock, { kind: 'depends' }>): string {
   }
   if (step.group === 'asked') return `your ${step.waitingOn?.kind === 'go' ? 'go' : step.waitingOn?.kind === 'do' ? 'move' : 'answer'} on ${name}`;
   if (step.group === 'own') return `your task ${name}`;
-  if (step.group === 'parent') return `${name}, which waits for its parent`;
   if (step.group === 'nobody') return `${name}, which nobody is on`;
   if (step.turn === 'agent_working') return `${name}, which ${agentName(step.agent)} is working on`;
   if (step.group === 'at_time') return `${name}, which starts at a set time`;
@@ -1023,7 +1023,6 @@ export function runnerLine(task: Pick<BoardTask, 'runner' | 'agent'>): string | 
   if (b.kind === 'cap') return `Waits for a free slot: ${b.running} of ${b.max} ${b.standalone ? 'autonomous tasks' : 'steps of its parent'} run.`;
   if (b.kind === 'busy') return 'A session is open on it, so the runner leaves it to that session.';
   if (b.kind === 'held') return `Just switched to autonomous, or you work on it with ${agent}: the runner leaves it for now.`;
-  if (b.kind === 'parent') return b.status === 'active' || b.status === 'planned' ? 'Starts when its parent task is active.' : 'Its parent task is closed, so it will not start.';
   if (b.kind === 'no_project') return NOBODY.no_project;
   if (b.kind === 'other_member') return `${agent} is next in line on ${b.owner ? `${agentName(b.owner)}'s` : 'its owner\'s'} cockpit.`;
   if (b.kind === 'waiting') return `Waiting on ${b.who}.`;
@@ -1109,7 +1108,6 @@ function cardText(task: BoardTask, now: number): string {
   if (task.reason) return NOBODY[task.reason];
   if (task.group === 'asked' && task.waitingOn?.kind === 'do') return task.waitingOn.why ? `Your move: ${task.waitingOn.why.replace(/\.$/, '')}.` : 'Your move.';
   if (task.group === 'asked') return task.waitingOn?.why || `${agent} asked you something.`;
-  if (task.group === 'parent') return runnerLine(task) ?? 'Starts when its parent task is active.';
   if (task.group === 'blocked') return runnerLine(task) ?? `${agent} waits before it starts.`;
   // Waiting (decision task-waiting-column-means-waiting): on what, and when someone checks back.
   const checks = task.nextRunAt ? `; ${runs('checks back')}.` : '.';
@@ -1527,7 +1525,6 @@ export function cardWaiting(task: BoardTask, viewer: string, now: number = Date.
   const w = task.waitingOn;
   if (task.group === 'steps' && (!w || task.heldReview)) return { text: sentence(stepsLine(task, now).replace(/^Waiting on /, '')), you: false };
   if (!w) {
-    if (task.group === 'parent') return { text: 'Its parent', you: false };
     if (task.turn === 'review') return { text: 'Review', you: isMine(task, viewer) };
     if (task.group === 'depends') return { text: task.runner?.kind === 'depends' ? `Step ${quoted(task.runner.title)}` : 'A step it depends on', you: false };
     if (task.group === 'mission') return { text: checkWhy(task.schedule) ?? `${agentName(task.schedule?.by ?? task.agent)}'s check`, you: false };

@@ -8,7 +8,7 @@ import { waitKind } from './task-turn.js'
  * task board both ask this one function, so the board never says "next in line" for a task the runner skips.
  *
  * The checks come in the order a person needs the reason: something that is not runner work at all first, then a
- * wait on someone, a hold, the tree (parent, depends_on), then that the task runs on another member's cockpit (this
+ * wait on someone, a hold, its depends_on steps, then that the task runs on another member's cockpit (this
  * cockpit's cap says nothing about it), the cap, and last a task outside a project. Every check has to pass for a
  * start, so the order only picks which reason is named.
  */
@@ -53,7 +53,7 @@ export function newestStart(...starts: Array<number | string | null | undefined>
 export const isStandaloneRunnerTask = (task: { parent_id?: string | null; properties?: { mode?: string } | null }): boolean =>
   !task.parent_id && task.properties?.mode === 'autonomous'
 
-/** A task one of the runner's checks reads: the task, its parent and its depends_on steps as the brain has them. */
+/** A task one of the runner's checks reads: the task and its depends_on steps as the brain has them. */
 export interface GateTask extends OwnedTask {
   id: string
   status: string
@@ -69,8 +69,11 @@ export interface GateTask extends OwnedTask {
 
 export interface GateInput {
   task: GateTask
-  /** The task's parent (task null: the brain could not give it); undefined when it has none. */
-  parent?: { id: string; task: GateTask | null }
+  /**
+   * The task's parent; undefined when it has none. Only its cap group: a started step runs whatever its parent's status
+   * (decision runner-starts-steps-regardless-of-parent).
+   */
+  parentId?: string
   /** Its depends_on steps in order; null for one the brain could not give. */
   deps: Array<{ id: string; task: GateTask | null }>
   /** Tasks in its cap group (its parent's steps, or the space's standalone autonomous tasks) that hold a slot (holdsSlot). */
@@ -96,8 +99,6 @@ export type RunnerBlock =
   | { kind: 'scheduled' }
   | { kind: 'held' }
   | { kind: 'busy' }
-  /** Its parent is not active (status null: the brain could not give it). */
-  | { kind: 'parent'; parentId: string; status: string | null }
   /** The first of its depends_on steps that is not resolved (status null: the brain could not give it); `more` others wait too. */
   | { kind: 'depends'; stepId: string; title: string | null; status: string | null; more: number }
   | { kind: 'cap'; running: number; max: number; standalone: boolean }
@@ -121,17 +122,14 @@ export function runnerBlock(input: GateInput): RunnerBlock | null {
   if (input.scheduled) return { kind: 'scheduled' }
   if (input.held) return { kind: 'held' }
   if (input.busy) return { kind: 'busy' }
-  if (input.parent && input.parent.task?.status !== 'active') {
-    return { kind: 'parent', parentId: input.parent.id, status: input.parent.task?.status ?? null }
-  }
   const open = input.deps.filter((d) => d.task?.status !== 'resolved')
   if (open.length > 0) {
     const first = open[0]
     return { kind: 'depends', stepId: first.id, title: first.task ? nameOf(first.task) : null, status: first.task?.status ?? null, more: open.length - 1 }
   }
   if (!runsHere(input.shared, task, input.me)) return { kind: 'other_member', owner: ownerOf(task) }
-  const max = input.parent === undefined ? MAX_STANDALONE : MAX_RUNNING
-  if (input.running >= max) return { kind: 'cap', running: input.running, max, standalone: input.parent === undefined }
+  const max = input.parentId === undefined ? MAX_STANDALONE : MAX_RUNNING
+  if (input.running >= max) return { kind: 'cap', running: input.running, max, standalone: input.parentId === undefined }
   if (!task.scope.startsWith('project.')) return { kind: 'no_project', scope: task.scope }
   return null
 }

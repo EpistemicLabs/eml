@@ -113,7 +113,7 @@ export interface TreeInput {
 }
 
 export type TaskLike = Pick<BoardTask, 'id' | 'spaceId' | 'project' | 'title' | 'status' | 'parentId'> &
-  Partial<Pick<BoardTask, 'turn' | 'place' | 'group' | 'sessionIds' | 'originId' | 'displayTitle' | 'waitingOn' | 'schedule' | 'owner' | 'steps' | 'heldReview'>>;
+  Partial<Pick<BoardTask, 'turn' | 'place' | 'group' | 'sessionIds' | 'originId' | 'displayTitle' | 'waitingOn' | 'schedule' | 'owner' | 'steps' | 'heldReview' | 'stepStarted'>>;
 
 /** A tree deeper than this is a loop in the data, not a real tree. */
 const MAX_DEPTH = 32;

@@ -14,7 +14,7 @@ import type { TurnResult } from './task-turn.js'
  *   - it waits on someone (waits), or its own wait is parked (parked);
  *   - the owner has a row on the step itself: a question, a review, a step of theirs, a failed run (asked);
  *   - it waits on steps of its own (steps).
- * One that nobody is on (Needs you · nobody, the owner's own, a parent not active) and nothing brings back is not
+ * One that nobody is on (Needs you · nobody, the owner's own) and nothing brings back is not
  * covered: then the main task stays where it would be without steps, so nothing hides that someone has to move.
  *
  * A step can still stall: it is open, nothing works on it, nothing will start it at a time, it waits on nobody, and

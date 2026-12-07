@@ -500,9 +500,12 @@ describe('the task board', () => {
     expect(of('busy')).toMatchObject({ group: 'blocked', runner: { kind: 'busy' } })
     expect(of('held')).toMatchObject({ group: 'blocked', runner: { kind: 'held' } })
     expect(of('nowhere')).toMatchObject({ turn: 'needs_you', group: 'nobody', reason: 'no_project', coverage: { ok: false, group: 'idle', reason: 'no_project' } })
-    expect(of('in-parked')).toMatchObject({ turn: 'needs_you', group: 'parent', runner: { kind: 'parent', parentId: 'parked', status: 'planned' } })
-    // A parent the open lists don't hold is closed: the runner won't start the step.
-    expect(of('in-closed')).toMatchObject({ turn: 'needs_you', group: 'parent', runner: { kind: 'parent', status: 'resolved' } })
+    // A started step runs whatever its parent's status (decision runner-starts-steps-regardless-of-parent): planned or
+    // closed, the step is next in line, and the planned parent waits on it.
+    expect(of('in-parked')).toMatchObject({ turn: 'agent_scheduled', group: 'runner' })
+    expect(of('in-parked').runner).toBeUndefined()
+    expect(of('parked')).toMatchObject({ turn: 'waiting_on_others', group: 'steps' })
+    expect(of('in-closed')).toMatchObject({ turn: 'agent_scheduled', group: 'runner' })
   })
 
   it('names the cap when eight delegated tasks run, and another member\'s task in a shared space', async () => {
@@ -1403,12 +1406,8 @@ describe('what holds a requested start back (startHoldOf)', () => {
     expect(startHoldOf({ requested: true, turn: 'agent_scheduled', group: 'runner' })).toBeNull()
     expect(startHoldOf({ requested: true, turn: 'agent_scheduled', group: 'blocked' })).toBeNull()
     expect(startHoldOf({ requested: true, turn: 'waiting_on_others', group: 'depends' })).toBeNull()
-    expect(startHoldOf({ turn: 'needs_you', group: 'parent' })).toBeNull()
-    expect(startHoldOf({ requested: true, turn: 'needs_you', group: 'parent' })).toBe('its parent task is not in progress')
     expect(startHoldOf({ requested: true, turn: 'needs_you', group: 'nobody', reason: 'no_project' })).toBe('it is in no project')
     expect(startHoldOf({ requested: true, turn: 'waiting_on_others', waitingOn: { who: 'dominik', kind: 'question' } })).toBe('it waits on dominik first')
     expect(startHoldOf({ requested: true, turn: 'parked' })).toBe('it is parked')
-    // Waits on someone outside under a parent that is not in progress: the parent holds it, not the outside wait.
-    expect(startHoldOf({ requested: true, turn: 'waiting_on_others', waitingOn: { who: 'kim@acme', kind: 'outside' }, runner: { kind: 'parent', parentId: 'plan', status: 'planned' } })).toBe('its parent task is not in progress')
   })
 })

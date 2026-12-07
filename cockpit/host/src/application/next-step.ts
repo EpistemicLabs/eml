@@ -112,7 +112,7 @@ export function nextTriggers(facts: {
   if (facts.nextRunAt !== null || facts.jobs.some((j) => !j.held && (j.channel || j.runWaiting))) found.push('job')
   if (facts.otherSession) found.push('session')
   const runnable = (s: StepFacts) => s.status === 'active'
-    || (s.status === 'planned' && Boolean(s.checkpoint) && s.autonomous && s.depsCanResolve && facts.task.status === 'active')
+    || (s.status === 'planned' && Boolean(s.checkpoint) && s.autonomous && s.depsCanResolve)
   if (facts.steps.some(runnable)) found.push('step')
   return found
 }

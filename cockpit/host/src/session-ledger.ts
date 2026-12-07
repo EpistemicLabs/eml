@@ -105,7 +105,7 @@ export interface LedgerEntry {
   /** The folder the agent last worked in, as its hooks report it (a worktree, say); null before the first. */
   workdir: string | null
   /**
-   * When its current run started, when that is later than the session itself: a delegation of its task continued it
+   * When its current run started, when that is later than the session itself: its task set autonomous continued it
    * (application/task-runner.ts). Its run is then a run of its own (domain/runs.ts runIdOf); null: the session's first run.
    */
   runStartedAt: string | null
@@ -457,7 +457,7 @@ export class SessionLedger {
     this.persist()
   }
 
-  /** A new run of the session starts now (a delegation of its task continued it). */
+  /** A new run of the session starts now (its task set autonomous continued it). */
   startRun(sessionId: string, at: string): void {
     const entry = this.data.sessions[sessionId]
     if (!entry) return
