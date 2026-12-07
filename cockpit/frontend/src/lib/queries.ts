@@ -11,7 +11,6 @@ import type {
   ListResponse,
   ProjectBrainState,
   ProjectsResponse,
-  StatsResponse,
   TaskStage,
   SubjectsResponse,
 } from "./types";
@@ -24,7 +23,6 @@ type QueryClient = ReturnType<typeof useQueryClient>;
 function invalidateReviewSurfaces(qc: QueryClient) {
   for (const key of [
     ["pending-reviews"],
-    ["stats"],
     ["list"],
     ["project"],
     ["engram"],
@@ -42,13 +40,6 @@ export const keys = {
   list: (filters: unknown) => ["list", filters] as const,
   recall: (query: string) => ["recall", query] as const,
 };
-
-export function useStats() {
-  return useQuery({
-    queryKey: ["stats"] as const,
-    queryFn: () => brainGet<StatsResponse>("/stats"),
-  });
-}
 
 export function useProjects(status?: string, enabled = true) {
   return useQuery({

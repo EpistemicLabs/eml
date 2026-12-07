@@ -4,10 +4,10 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 
-// The Brain page (decision brain-page-purpose, board BrainTimelineA): Needs you first, then a column per day, the
-// filters in one row above; a mission filter covers its sub-missions.
+// The Brain page: Needs you first, then a column per day, the filters in one row above; a mission filter covers its
+// sub-missions.
 
-const fx = vi.hoisted(() => ({ calls: [] as Array<Record<string, unknown>> }));
+const fx = vi.hoisted(() => ({ calls: [] as Array<Record<string, unknown>>, full: false }));
 
 const entry = (id: string, type: string, created_at: string, scope = 'project.code', extra: Record<string, unknown> = {}) => ({
   id, type, scope, title: id, content: id, status: 'active', created_at, updated_at: created_at,
@@ -23,6 +23,10 @@ vi.mock('@/lib/api', () => ({
     ] };
     if (path === '/subjects') return { subjects: [] };
     if (path === '/list' && params.review_due === 'true') return { count: 1, engrams: [entry('old-rule', 'rule', '2026-10-29T10:00:00Z', 'project.code', { review_due: true })] };
+    if (path === '/list' && fx.full) {
+      const n = Number(params.limit);
+      return { count: n, engrams: Array.from({ length: n }, (_, i) => entry(`task-${i}`, 'task', new Date(Date.UTC(2026, 11, 7) - i * 60_000).toISOString())) };
+    }
     if (path === '/list') return { count: 4, engrams: [
       entry('brain-page-purpose', 'decision', '2026-12-07T03:00:00Z'),
       entry('a-task', 'task', '2026-12-07T02:00:00Z'),
@@ -67,6 +71,26 @@ describe('the Brain page', () => {
     await screen.findByText('brain-page-purpose');
     const scopes = fx.calls.filter((c) => c.path === '/list' && !c.review_due).map((c) => c.scope);
     expect(new Set(scopes)).toEqual(new Set(['project.main', 'project.code']));
+  });
+
+  it('shows everything when a remembered mission is not in this space, and says so in the filter', async () => {
+    setBrainFilter({ mission: 'elsewhere' });
+    show();
+    await screen.findByText('brain-page-purpose');
+    expect(screen.getByRole('button', { name: 'Mission: All missions' })).toBeTruthy();
+    const scopes = fx.calls.filter((c) => c.path === '/list' && !c.review_due).map((c) => c.scope);
+    expect(scopes.every((s) => s === undefined)).toBe(true);
+  });
+
+  it('offers older days when a full page held nothing to show', async () => {
+    fx.full = true;
+    setBrainFilter({ hidden: ['decision', 'rule', 'note', 'reference', 'event', 'learning', 'status', 'log'] });
+    show();
+    expect(await screen.findByRole('button', { name: 'Older days ›' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Older days ›' }));
+    await screen.findByRole('button', { name: 'Older days ›' });
+    expect(fx.calls.some((c) => c.path === '/list' && c.limit === 600)).toBe(true);
+    fx.full = false;
   });
 
   it('remembers the filters but not the search', () => {

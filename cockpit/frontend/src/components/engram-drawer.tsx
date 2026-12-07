@@ -7,6 +7,7 @@ import { EngramDetail } from "@/components/engram-detail";
 import { preview } from "@/components/engram-row";
 import { openNewTask } from "@/components/sidebar/view/subcomponents/NewTaskDialog";
 import { useEngram } from "@/lib/queries";
+import { useWritable } from "@/stores/useTeamStore";
 import type { Project } from "@/types/app";
 
 // Ported from packages/web/components/engram-drawer.tsx. Global right-side
@@ -184,12 +185,13 @@ export function EngramDrawer({ projects }: { projects: Project[] }) {
 }
 
 /**
- * "Ask an agent to check this" (decision brain-page-purpose): a correction goes through an agent, so the button opens
- * the New task window with the entry named in the prompt; the person edits it and starts. Not for tasks: they have
- * their own window.
+ * "Ask an agent to check this": a correction goes through an agent, so the button opens the New task window with the
+ * entry named in the prompt; the person edits it and starts. Not for tasks: they have their own window. Locked like
+ * the review bar while the brain is read-only.
  */
 function AskAgentFooter({ id, onAsk }: { id: string; onAsk: () => void }) {
   const { data: engram } = useEngram(id);
+  const brain = useWritable();
   if (!engram || engram.type === "task") return null;
   const ask = () => {
     onAsk();
@@ -197,8 +199,8 @@ function AskAgentFooter({ id, onAsk }: { id: string; onAsk: () => void }) {
   };
   return (
     <div className="flex shrink-0 items-center gap-2 border-t border-border px-4 py-2.5">
-      <Button type="button" size="sm" onClick={ask}>Ask an agent to check this</Button>
-      <span className="text-caption text-muted-foreground">Opens a new task that names this entry.</span>
+      <Button type="button" size="sm" onClick={ask} disabled={!brain.writable} title={brain.reason ?? undefined}>Ask an agent to check this</Button>
+      <span className="text-caption text-muted-foreground">{brain.writable ? "Opens a new task that names this entry." : brain.reason}</span>
     </div>
   );
 }

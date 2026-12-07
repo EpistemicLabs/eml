@@ -1,4 +1,4 @@
-// The Brain page's filters (decision brain-page-purpose, board BrainTimelineA): mission, status, subject,
+// The Brain page's filters: mission, status, subject,
 // tag, the types shown and the view (Day · Type · Graph). Remembered per viewer like the Tasks filters;
 // the search text is not remembered. Same module-store pattern as useTaskViewStore.
 import { useSyncExternalStore } from 'react';
@@ -7,8 +7,8 @@ import type { EngramType } from '@/lib/types';
 
 export type BrainView = 'day' | 'type' | 'graph';
 
-/** The types the page offers, in the chips' order. Tasks live on Tasks and Missions, not here. */
-export const BRAIN_TYPES: readonly EngramType[] = ['decision', 'rule', 'note', 'reference', 'event', 'learning', 'status', 'profile', 'log'];
+/** The types the page offers, in the chips' order. Tasks live on Tasks and Missions, profiles in Settings. */
+export const BRAIN_TYPES: readonly EngramType[] = ['decision', 'rule', 'note', 'reference', 'event', 'learning', 'status', 'log'];
 /** Off until switched on: session logs would drown the timeline. */
 const HIDDEN_BY_DEFAULT: readonly EngramType[] = ['log'];
 

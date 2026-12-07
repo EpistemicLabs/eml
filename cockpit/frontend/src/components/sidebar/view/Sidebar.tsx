@@ -25,9 +25,11 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
 
   // New task: its own window holding today's New session form (decision slice-1-build-choices).
   const [newTask, setNewTask] = useState(false);
-  // The prompt it starts with: empty from the row, the entry from the Brain's "Ask an agent to check this".
+  // The prompt it starts with: the entry from "Ask an agent to check this", else empty.
   const [newTaskPrompt, setNewTaskPrompt] = useState('');
-  const openNewTask = () => { drawer?.onClose(); setNewTaskPrompt(''); setNewTask(true); };
+  const openNewTask = () => { drawer?.onClose(); setNewTask(true); };
+  // Every way in but the Brain's starts empty: the prompt is cleared whenever the window closes.
+  const closeNewTask = () => { setNewTask(false); setNewTaskPrompt(''); };
   useEffect(() => {
     const onOpen = (e: Event) => { setNewTaskPrompt((e as CustomEvent<{ prompt?: string }>).detail?.prompt ?? ''); setNewTask(true); };
     window.addEventListener(NEW_TASK_EVENT, onOpen);
@@ -126,7 +128,7 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
         >
           {panel}
         </div>
-        <NewTaskDialog open={newTask} initialPrompt={newTaskPrompt} onClose={() => setNewTask(false)} />
+        <NewTaskDialog open={newTask} initialPrompt={newTaskPrompt} onClose={closeNewTask} />
         <InviteDialog open={invite} onClose={() => setInvite(false)} />
       </>
     );
@@ -153,7 +155,7 @@ export default function Sidebar({ drawer, onShowSettings }: SidebarProps & { dra
           </div>
         </div>
       </div>
-      <NewTaskDialog open={newTask} initialPrompt={newTaskPrompt} onClose={() => setNewTask(false)} />
+      <NewTaskDialog open={newTask} initialPrompt={newTaskPrompt} onClose={closeNewTask} />
       <InviteDialog open={invite} onClose={() => setInvite(false)} />
     </>
   );

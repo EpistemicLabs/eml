@@ -1,9 +1,8 @@
-// The Brain page (decision brain-page-purpose, board BrainTimelineA): a reference built on a timeline. The filters sit
-// in one row under the page header (search, mission, status, subject, tag, the type chips, Day · Type · Graph); the
-// Day view shows "Needs you" first, then a column per day, newest first. A card opens the entry drawer as everywhere.
-// It replaces the dashboard, the project page and the search page; managing missions moved to Missions.
+// The Brain page: a reference built on a timeline. The filters sit in one row under the page header (search,
+// mission, status, subject, tag, the type chips, Day · Type · Graph); the Day view shows "Needs you" first, then a
+// column per day, newest first. A card opens the entry drawer as everywhere. Managing missions lives on Missions.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useQueries } from '@tanstack/react-query';
+import { keepPreviousData, useQueries } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { Flag, Hash, Layers, Search, X } from 'lucide-react';
 
@@ -20,10 +19,12 @@ import { TypeDot, TypeToggle } from '@/shared/view/ui/EngramType';
 import { BRAIN_TYPES, NO_MISSION, setBrainFilter, useBrainFilter, type BrainFilter, type BrainView } from '@/stores/useBrainFilterStore';
 import GraphPanel from './GraphPanel';
 
-/** How many entries the Day view loads per step; "Older days" loads the next step. */
+/** How many entries the Day view loads per scope and step; "Older days" loads the next step. */
 const DAY_STEP = 300;
 /** Per type in the Type view. */
 const TYPE_LIMIT = 100;
+/** The search waits for a pause in typing before it asks the brain. */
+const SEARCH_PAUSE_MS = 250;
 
 const VIEWS: ReadonlyArray<[BrainView, string]> = [['day', 'Day'], ['type', 'Type'], ['graph', 'Graph']];
 
@@ -48,30 +49,46 @@ function baseFilters(f: BrainFilter): ListFilters & { tag?: string } {
   };
 }
 
-/** One list call per scope (a mission with sub-missions is several), merged newest first. */
-function useEntries(f: BrainFilter, projects: Project[], extra: ListFilters[], enabled: boolean) {
+/**
+ * One list call per scope (a mission with sub-missions is several) and per extra filter, merged newest first. While a
+ * call reloads (a new search, older days) the board keeps what it showed. `cutoff` is the oldest moment every call
+ * covers in full: a call that came back with `limit` entries may have older ones, so anything older than its oldest
+ * is left out until more is loaded, and no day shows gaps from one scope reaching further back than another.
+ */
+function useEntries(f: BrainFilter, projects: Project[], extra: Array<ListFilters & { limit: number }>) {
   const scopes = scopesOf(f.mission, projects);
   const calls = scopes.flatMap((scope) => extra.map((x) => ({ ...baseFilters(f), ...x, scope })));
   const results = useQueries({
     queries: calls.map((filters) => ({
       queryKey: keys.list(filters),
       queryFn: () => brainGet<ListResponse>('/list', { ...filters }),
-      enabled,
+      placeholderData: keepPreviousData,
     })),
   });
   const loading = results.some((r) => r.isLoading);
+  const fetching = results.some((r) => r.isFetching);
   const error = results.find((r) => r.error)?.error ?? null;
   // Re-merge only when a call's data changed (useQueries hands out a new array on every render).
-  const stamp = results.map((r) => r.dataUpdatedAt).join(',');
+  const stamp = results.map((r) => `${r.dataUpdatedAt}:${r.data?.engrams.length ?? -1}`).join(',');
   const resultsRef = useRef(results);
   resultsRef.current = results;
-  const engrams = useMemo(() => {
+  const callsRef = useRef(calls);
+  callsRef.current = calls;
+  const merged = useMemo(() => {
     const seen = new Set<string>();
     const all: Engram[] = [];
-    for (const r of resultsRef.current) for (const e of r.data?.engrams ?? []) if (!seen.has(e.id)) { seen.add(e.id); all.push(e); }
-    return all.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+    const cutoffs: string[] = [];
+    resultsRef.current.forEach((r, i) => {
+      const list = r.data?.engrams ?? [];
+      for (const e of list) if (!seen.has(e.id)) { seen.add(e.id); all.push(e); }
+      const oldest = list.at(-1)?.created_at;
+      if (oldest && list.length >= callsRef.current[i].limit) cutoffs.push(oldest);
+    });
+    all.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+    const cutoff: string | null = cutoffs.length ? cutoffs.reduce((a, b) => (a > b ? a : b)) : null;
+    return { engrams: all, cutoff };
   }, [stamp]);
-  return { engrams, loading, error };
+  return { ...merged, loading, fetching, error };
 }
 
 // ---- cards ----
@@ -100,7 +117,6 @@ function EntryCard({ engram, names, ids }: { engram: Engram; names: Map<string, 
         <TypeDot type={engram.type} />
         {engram.type}
         {gone && <span className="ml-auto font-medium normal-case tracking-normal">{engram.status}</span>}
-        {!gone && engram.review_due && <span className="ml-auto font-medium normal-case tracking-normal text-you-ink">review due</span>}
       </span>
       <span className={cn('line-clamp-3 break-words text-ui font-medium', gone ? 'text-muted-foreground' : 'text-foreground')}>{preview(engram)}</span>
       <span className="truncate text-caption text-muted-foreground">{[scopeName(engram.scope, names), author(engram)].filter(Boolean).join(' · ')}</span>
@@ -108,17 +124,27 @@ function EntryCard({ engram, names, ids }: { engram: Engram; names: Map<string, 
   );
 }
 
-function Column({ title, count, you = false, children, empty }: { title: ReactNode; count: number; you?: boolean; children: ReactNode; empty?: string }) {
+function Column({ title, count, you = false, children, empty }: { title: string; count: number | string; you?: boolean; children: ReactNode; empty?: string | null }) {
   return (
-    <section aria-label={typeof title === 'string' ? title : undefined}
+    <section aria-label={title}
       className={cn('flex min-w-(--container-board-col) flex-1 basis-0 flex-col gap-2 border-r border-border px-2.5 py-3 last:border-r-0 max-md:min-w-0 max-md:border-r-0 max-md:px-0 md:min-h-0', you && 'bg-(--color-v2-you-tint)')}>
       <div className={cn('flex h-7 shrink-0 items-center gap-2 px-1 text-body font-semibold', you && 'text-you-ink')}>
         <h2 className="m-0 min-w-0 truncate text-body font-semibold">{title}</h2>
         <span className="text-caption font-medium tabular-nums text-muted-foreground">{count}</span>
       </div>
-      {count === 0 && empty && <Empty>{empty}</Empty>}
+      {empty && <Empty>{empty}</Empty>}
       <div className="flex flex-col gap-2 md:min-h-0 md:overflow-y-auto">{children}</div>
     </section>
+  );
+}
+
+function OlderButton({ loading, onClick }: { loading: boolean; onClick: () => void }) {
+  return (
+    <div className="flex shrink-0 items-start px-2.5 py-3">
+      <button type="button" onClick={onClick} disabled={loading} className={cn(QUIET, 'border border-border')}>
+        {loading ? 'Loading…' : 'Older days ›'}
+      </button>
+    </div>
   );
 }
 
@@ -173,6 +199,15 @@ function ChoiceFilter({ label, icon, all, value, options, onChange }: { label: s
 
 function SearchField({ value }: { value: string }) {
   const input = useRef<HTMLInputElement>(null);
+  // What is typed shows at once; the brain is asked after a pause in typing.
+  const [text, setText] = useState(value);
+  useEffect(() => { setText(value); }, [value]);
+  useEffect(() => {
+    if (text === value) return;
+    const t = setTimeout(() => setBrainFilter({ q: text }), SEARCH_PAUSE_MS);
+    return () => clearTimeout(t);
+  }, [text, value]);
+  const clear = () => { setText(''); setBrainFilter({ q: '' }); };
   // "/" focuses the search while nobody is typing (⌘K stays the cockpit's palette).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -188,12 +223,12 @@ function SearchField({ value }: { value: string }) {
   return (
     <label className="flex h-7 w-(--container-board-col) shrink-0 items-center gap-1.5 rounded-md border border-border px-2 text-ui text-muted-foreground focus-within:border-border-strong">
       <Search aria-hidden className="size-3.5 shrink-0" />
-      <input ref={input} type="search" value={value} placeholder="Search the brain…" aria-label="Search the brain"
-        onChange={(e) => setBrainFilter({ q: e.target.value })}
-        onKeyDown={(e) => { if (e.key === 'Escape' && value) { e.stopPropagation(); setBrainFilter({ q: '' }); } }}
+      <input ref={input} type="search" value={text} placeholder="Search the brain…" aria-label="Search the brain"
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Escape' && text) { e.stopPropagation(); clear(); } }}
         className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden" />
-      {value
-        ? <button type="button" aria-label="Clear the search" onClick={() => setBrainFilter({ q: '' })} className={cn('grid size-4 place-items-center rounded-sm hover:text-foreground', FOCUS)}><X aria-hidden className="size-3" /></button>
+      {text
+        ? <button type="button" aria-label="Clear the search" onClick={clear} className={cn('grid size-4 place-items-center rounded-sm hover:text-foreground', FOCUS)}><X aria-hidden className="size-3" /></button>
         : <kbd className="font-code text-caption">/</kbd>}
     </label>
   );
@@ -252,12 +287,7 @@ function Filters({ f, projects, tags }: { f: BrainFilter; projects: Project[]; t
 
 // ---- views ----
 
-function dayKey(iso: string): number {
-  return dayNumber(Date.parse(iso), userTimeZone());
-}
-
-function dayLabel(iso: string, now: number): string {
-  const at = Date.parse(iso);
+function dayLabel(at: number, now: number): string {
   const year = (t: number) => formatInZone(t, { year: 'numeric' });
   return formatInZone(at, { day: 'numeric', month: 'short', ...(year(at) === year(now) ? {} : { year: 'numeric' }) });
 }
@@ -267,63 +297,73 @@ function NeedsYou({ f, projects, names }: { f: BrainFilter; projects: Project[];
   const scopes = scopesOf(f.mission, projects);
   const due = (reviews.data ?? []).filter((e) => scopes[0] === undefined || scopes.includes(e.scope));
   const ids = due.map((e) => e.id);
+  const empty = reviews.isLoading ? 'Loading…' : reviews.error ? 'Failed to load what is due.' : due.length === 0 ? 'Nothing due for a review.' : null;
   return (
-    <Column title="Needs you" count={due.length} you empty={reviews.isLoading ? 'Loading…' : 'Nothing due for a review.'}>
+    <Column title="Needs you" count={due.length} you empty={empty}>
       {due.map((e) => <EntryCard key={e.id} engram={e} names={names} ids={ids} />)}
     </Column>
   );
 }
 
+/** The filters that decide what the brain is asked; a change starts the Day view over at its first step. */
+const queryKeyOf = (f: BrainFilter) => JSON.stringify([f.mission, f.status, f.subject, f.tag, f.q]);
+
 function DayView({ f, projects, names, onTags }: { f: BrainFilter; projects: Project[]; names: Map<string, string>; onTags: (tags: string[]) => void }) {
-  const [limit, setLimit] = useState(DAY_STEP);
-  const { engrams, loading, error } = useEntries(f, projects, [{ limit }], true);
-  const shown = useMemo(() => engrams.filter((e) => e.type !== 'task' && !f.hidden.includes(e.type)), [engrams, f.hidden]);
+  const [paged, setPaged] = useState({ key: queryKeyOf(f), limit: DAY_STEP });
+  const limit = paged.key === queryKeyOf(f) ? paged.limit : DAY_STEP;
+  const { engrams, cutoff, loading, fetching, error } = useEntries(f, projects, [{ limit }]);
   useEffect(() => { onTags([...new Set(engrams.flatMap((e) => e.tags ?? []))].sort()); }, [engrams, onTags]);
-  // Fewer than asked for: the brain has nothing older (with these filters).
-  const more = engrams.length >= limit;
+  const shown = useMemo(
+    () => engrams.filter((e) => e.type !== 'task' && !f.hidden.includes(e.type) && (cutoff === null || e.created_at >= cutoff)),
+    [engrams, f.hidden, cutoff],
+  );
   const days = useMemo(() => {
     const out: Array<{ key: number; label: string; items: Engram[] }> = [];
     const now = Date.now();
+    const zone = userTimeZone();
     for (const e of shown) {
-      const key = dayKey(e.created_at);
+      const at = Date.parse(e.created_at);
+      const key = dayNumber(at, zone);
       const last = out.at(-1);
       if (last && last.key === key) last.items.push(e);
-      else out.push({ key, label: dayLabel(e.created_at, now), items: [e] });
+      else out.push({ key, label: dayLabel(at, now), items: [e] });
     }
     return out;
   }, [shown]);
+  const more = cutoff !== null;
+  const older = () => setPaged({ key: queryKeyOf(f), limit: limit + DAY_STEP });
   return (
     <div className="flex min-h-0 flex-1 overflow-x-auto max-md:flex-col max-md:gap-6 max-md:overflow-x-visible max-md:px-4">
       <NeedsYou f={f} projects={projects} names={names} />
-      {loading && days.length === 0 && <div className="px-5 py-4"><Empty>Loading the brain…</Empty></div>}
+      {loading && <div className="px-5 py-4"><Empty>Loading the brain…</Empty></div>}
       {error && <div className="px-5 py-4"><Empty>Failed to reach the brain.</Empty></div>}
-      {!loading && !error && days.length === 0 && <div className="px-5 py-4"><Empty>{f.q.trim() ? `No matches for “${f.q.trim()}”.` : 'Nothing here with these filters.'}</Empty></div>}
-      {days.map((d) => {
+      {!loading && !error && days.length === 0 && (
+        <div className="px-5 py-4"><Empty>{f.q.trim() ? `No matches for “${f.q.trim()}”` : 'Nothing here with these filters'}{more ? ' in the newest entries.' : '.'}</Empty></div>
+      )}
+      {days.map((d, i) => {
         const ids = d.items.map((e) => e.id);
+        // The oldest day may go on past what is loaded.
+        const partial = more && i === days.length - 1;
         return (
-          <Column key={d.key} title={d.label} count={d.items.length}>
+          <Column key={d.key} title={d.label} count={partial ? `${d.items.length}+` : d.items.length}>
             {d.items.map((e) => <EntryCard key={e.id} engram={e} names={names} ids={ids} />)}
           </Column>
         );
       })}
-      {more && days.length > 0 && (
-        <div className="flex shrink-0 items-start px-2.5 py-3">
-          <button type="button" onClick={() => setLimit((l) => l + DAY_STEP)} disabled={loading}
-            className={cn(QUIET, 'border border-border')}>{loading ? 'Loading…' : 'Older days ›'}</button>
-        </div>
-      )}
+      {more && !loading && <OlderButton loading={fetching} onClick={older} />}
     </div>
   );
 }
 
 const TYPE_TITLES: Record<string, string> = {
   decision: 'Decisions', rule: 'Rules', note: 'Notes', reference: 'References', event: 'Events',
-  learning: 'Learnings', status: 'Status', profile: 'Profiles', log: 'Logs',
+  learning: 'Learnings', status: 'Status', log: 'Logs',
 };
 
-function TypeView({ f, projects, names }: { f: BrainFilter; projects: Project[]; names: Map<string, string> }) {
+function TypeView({ f, projects, names, onTags }: { f: BrainFilter; projects: Project[]; names: Map<string, string>; onTags: (tags: string[]) => void }) {
   const types = BRAIN_TYPES.filter((t) => !f.hidden.includes(t));
-  const { engrams, loading, error } = useEntries(f, projects, types.map((type) => ({ type, limit: TYPE_LIMIT })), true);
+  const { engrams, loading, error } = useEntries(f, projects, types.map((type) => ({ type, limit: TYPE_LIMIT })));
+  useEffect(() => { onTags([...new Set(engrams.flatMap((e) => e.tags ?? []))].sort()); }, [engrams, onTags]);
   return (
     <div className="flex min-h-0 flex-1 overflow-x-auto max-md:flex-col max-md:gap-6 max-md:overflow-x-visible max-md:px-4">
       <NeedsYou f={f} projects={projects} names={names} />
@@ -332,7 +372,7 @@ function TypeView({ f, projects, names }: { f: BrainFilter; projects: Project[];
         const items = engrams.filter((e) => e.type === t);
         const ids = items.map((e) => e.id);
         return (
-          <Column key={t} title={TYPE_TITLES[t] ?? t} count={items.length} empty={loading ? 'Loading…' : 'None.'}>
+          <Column key={t} title={TYPE_TITLES[t] ?? t} count={items.length} empty={items.length > 0 ? null : loading ? 'Loading…' : 'None.'}>
             {items.map((e) => <EntryCard key={e.id} engram={e} names={names} ids={ids} />)}
           </Column>
         );
@@ -353,21 +393,24 @@ function GraphView({ f }: { f: BrainFilter }) {
 }
 
 export default function BrainBoard() {
-  const f = useBrainFilter();
+  const stored = useBrainFilter();
   const projectsQuery = useProjects();
   const projects = useMemo(() => projectsQuery.data?.projects ?? [], [projectsQuery.data]);
   const names = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
-  // A remembered mission that this space doesn't have shows everything.
-  const known = f.mission === null || f.mission === NO_MISSION || projects.length === 0 || names.has(f.mission);
-  const filter = known ? f : { ...f, mission: null };
+  // A remembered mission that this space doesn't have (or can't list) shows everything, and the filter says so.
+  const known = stored.mission === null || stored.mission === NO_MISSION || names.has(stored.mission);
+  const f = known ? stored : { ...stored, mission: null };
   const [tags, setTags] = useState<string[]>([]);
   const onTags = useCallback((next: string[]) => setTags((prev) => (prev.join('\n') === next.join('\n') ? prev : next)), []);
+  // Wait for the missions before asking the brain: a mission filter needs them to know its sub-missions.
+  const ready = !projectsQuery.isLoading;
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
-      <Filters f={filter} projects={projects} tags={tags} />
-      {filter.view === 'day' && <DayView f={filter} projects={projects} names={names} onTags={onTags} />}
-      {filter.view === 'type' && <TypeView f={filter} projects={projects} names={names} />}
-      {filter.view === 'graph' && <GraphView f={filter} />}
+      <Filters f={f} projects={projects} tags={tags} />
+      {!ready && <div className="px-5 py-4"><Empty>Loading the brain…</Empty></div>}
+      {ready && f.view === 'day' && <DayView f={f} projects={projects} names={names} onTags={onTags} />}
+      {ready && f.view === 'type' && <TypeView f={f} projects={projects} names={names} onTags={onTags} />}
+      {ready && f.view === 'graph' && <GraphView f={f} />}
     </div>
   );
 }
