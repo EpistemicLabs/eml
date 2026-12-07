@@ -197,7 +197,8 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
 
   return {
     send: useCallback((text: string, images: string[] = [], files: SentFile[] = []) => {
-      const id = `sent-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      // A UUID: the agent CLI keeps the message under it, and a rewind names the turn it drops by it.
+      const id = crypto.randomUUID();
       showSentMessage(sessionId, id, text, files);
       if (images.length > 0 || files.length > 0) attachedSends.current.add(id);
       const frame = { type: 'send', id, text, ...(images.length > 0 ? { images } : {}), ...(files.length > 0 ? { files: files.map((file) => file.id) } : {}) };
