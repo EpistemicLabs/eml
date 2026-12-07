@@ -49,10 +49,14 @@ export interface SplitRequest {
   existing?: { id: string; title: string }
   /** The new task is handed to an agent alone (now or at a time): no session starts here, it stays planned. */
   handedOver?: boolean
+  /** What the New task window sets on the new task: Done when, priority, due date (YYYY-MM-DD). Not used onto an existing task. */
+  goal?: string
+  priority?: string
+  dueDate?: string
 }
 
 export interface SplitPlan {
-  task: { title: string; display_title?: string; content: string; scope: string; status: 'active' | 'planned'; assignee_ids: string[]; parent_id?: string } | null
+  task: { title: string; display_title?: string; content: string; scope: string; status: 'active' | 'planned'; assignee_ids: string[]; parent_id?: string; goal?: string; priority?: string; due_date?: string } | null
   /** Link the new task to the session's task as the task it was spun off from (derived_from). */
   originLink: boolean
   journal: { created?: string; source?: string; existing?: string }
@@ -97,7 +101,12 @@ export function planSplit(source: SplitSource, request: SplitRequest): { ok: tru
   // A new task belongs to a project of the brain.
   const scope = request.scope
   if (scope === null) return { ok: false, refusal: 'no_project' }
-  const owned = { scope, assignee_ids: request.owners }
+  const owned = {
+    scope, assignee_ids: request.owners,
+    ...(request.goal?.trim() ? { goal: request.goal.trim() } : {}),
+    ...(request.priority ? { priority: request.priority } : {}),
+    ...(request.dueDate ? { due_date: request.dueDate } : {}),
+  }
 
   if (!hasTask) {
     return {

@@ -264,6 +264,14 @@ describe('task board routes', () => {
     expect(splitUndone).toBe(1)
   })
 
+  it('passes Done when, priority and due date of a split on, and refuses ones it cannot read', async () => {
+    await post('/api/v1/sessions/s1/split', { opId: 'split-g', title: 'Media viewer', brief: 'Goal: files.', relation: 'spun', when: 'park', projectId: 'p-ui', goal: 'PDFs open', priority: 'high', dueDate: '2026-12-24' })
+    expect(splits.at(-1)).toMatchObject({ goal: 'PDFs open', priority: 'high', dueDate: '2026-12-24' })
+    const bad = (extra: Record<string, unknown>) => post('/api/v1/sessions/s1/split', { opId: 'split-b', title: 'T', brief: 'b', relation: 'spun', when: 'park', projectId: 'p-ui', ...extra })
+    expect(await bad({ priority: 'asap' })).toMatchObject({ status: 400, body: { error: { code: 'invalid' } } })
+    expect(await bad({ dueDate: 'Friday' })).toMatchObject({ status: 400, body: { error: { code: 'invalid' } } })
+  })
+
   it('answers a split that went to the session the existing task already had with that session, routed', async () => {
     const r = await post('/api/v1/sessions/s1/split', { opId: 'split-r', title: 'Media viewer', brief: 'Goal: files.', relation: 'spun', when: 'now', projectId: 'p-ui', existingTaskId: 't-held' })
     expect(r).toEqual({ status: 202, body: { opId: 'split-r', state: 'applied', undoUntil: '2026-11-22T10:05:00.000Z', sessionId: 's-task', routed: true } })

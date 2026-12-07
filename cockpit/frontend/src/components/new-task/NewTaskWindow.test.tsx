@@ -182,7 +182,25 @@ describe('the New task window', () => {
     await enabled('Hand to Atlas');
     fireEvent.click(button('Hand to Atlas'));
     await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/sessions/s1/split'));
-    expect(posts[0].body).toMatchObject({ title: 'Phone menu', brief: 'Came up in: phone round.', relation: 'spun', when: 'park', projectId: 'bp-eml', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after', goal: 'Lasse picked' } });
+    // Done when goes onto the task the split makes; the hand-over carries no goal of its own.
+    expect(posts[0].body).toMatchObject({ title: 'Phone menu', brief: 'Came up in: phone round.', relation: 'spun', when: 'park', projectId: 'bp-eml', goal: 'Lasse picked', handOver: { mode: 'now', delegate: 'atlas', checkpoint: 'after' } });
+    expect((posts[0].body.handOver as Record<string, unknown>).goal).toBeUndefined();
     await waitFor(() => expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ title: 'Phone menu', parked: true })));
+  });
+
+  it('a split with Only create sends Done when, Priority and Due with the split itself', async () => {
+    open({ split: { sessionId: 's1', projectId: 'bp-eml', onDone: vi.fn() } });
+    await waitFor(() => expect((screen.getByRole('textbox', { name: 'Title' }) as HTMLTextAreaElement).value).toBe('Phone menu'));
+    fireEvent.click(screen.getByRole('radio', { name: 'Only create' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Done when' }), { target: { value: 'Lasse picked' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Priority: normal' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'high' }));
+    fireEvent.change(screen.getByLabelText('Due'), { target: { value: '2099-12-24' } });
+    await enabled('Create');
+    fireEvent.click(button('Create'));
+    await waitFor(() => expect(posts[0]?.url).toBe('/api/v1/sessions/s1/split'));
+    expect(posts[0].body).toMatchObject({ when: 'park', goal: 'Lasse picked', priority: 'high', dueDate: '2099-12-24' });
+    expect(posts[0].body.handOver).toBeUndefined();
+    expect(posts.some((p) => p.url.includes('/api/brain/'))).toBe(false);
   });
 });

@@ -230,6 +230,15 @@ describe('splitting off from a session', () => {
       expect(calls.withdrawn).toEqual(['op-1:hand'])
     })
 
+    it('checks the hand-over against the Done when the split sets on the task, and writes it there', async () => {
+      const { fake, calls } = handOvers()
+      const { split, posts } = setup({ handOvers: fake })
+      const bare = { mode: 'now' as const, delegate: 'motti', checkpoint: 'after' }
+      await split.submit(input({ handOver: bare, goal: 'The viewer opens PDFs.', priority: 'high', dueDate: '2026-12-24' }))
+      expect(calls.checked).toEqual([{ spaceId: 'main', draft: { title: 'Media viewer', goal: 'The viewer opens PDFs.' }, req: bare }])
+      expect(posts[0][1]).toMatchObject({ goal: 'The viewer opens PDFs.', priority: 'high', due_date: '2026-12-24' })
+    })
+
     it('refuses what the hand-over would refuse before anything is written', async () => {
       const { fake } = handOvers('not_ready')
       const { split, posts } = setup({ handOvers: fake })

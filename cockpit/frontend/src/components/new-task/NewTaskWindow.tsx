@@ -11,7 +11,6 @@ import { Folder, Loader2 } from 'lucide-react';
 import { useAgentChoice } from '@/components/agent-picker/AgentPicker';
 import { choiceValue, entryOf, parseChoice } from '@/components/agent-picker/agent-options';
 import { tellStartProblem } from '@/components/command-palette/openTask';
-import { brainPost } from '@/lib/api';
 import {
   actionLabel, CHECKPOINTS, createBody, type Checkpoint, doneText, type Draft, existingHandOver, fieldsFor, kindOf, missing,
   modeLine, modesFor, NEW_TASK_EVENT, type NewTaskMode, type NewTaskPrefill, type Picked, PRIORITIES, type Priority, RELATION_WORD,
@@ -368,18 +367,13 @@ function NewTaskForm({ prefill, onClose, say }: { prefill: NewTaskPrefill; onClo
     const answer = await splitOff(split.sessionId, {
       title, brief: brief.trim(), relation, when: mode === 'with_me' ? 'now' : 'park', projectId: projectId || split.projectId,
       ...(onto ? { existingTaskId: onto } : {}),
-      ...(handing ? { handOver: { mode: when === 'now' ? 'now' : 'schedule', delegate: agent, checkpoint, ...(schedule ? { schedule } : {}), ...(goal.trim() ? { goal: goal.trim() } : {}), ...(provider ? { provider } : {}) } } : {}),
+      ...(handing ? { handOver: { mode: when === 'now' ? 'now' : 'schedule', delegate: agent, checkpoint, ...(schedule ? { schedule } : {}), ...(provider ? { provider } : {}) } } : {}),
+      // Done when, Priority and Due go onto the task the split makes (not onto an existing one).
+      ...(!onto && goal.trim() ? { goal: goal.trim() } : {}),
+      ...(!onto && mode === 'only' && priority !== 'normal' ? { priority } : {}),
+      ...(!onto && mode === 'only' && due ? { dueDate: due } : {}),
     }, opId);
     if (!answer.ok) { setError(answer.message); return false; }
-    // What the split's own route does not carry goes onto the task it made: Done when, Priority and Due.
-    const extra = {
-      ...(!handing && goal.trim() ? { goal: goal.trim() } : {}),
-      ...(mode === 'only' && priority !== 'normal' ? { priority } : {}),
-      ...(mode === 'only' && due ? { due_date: due } : {}),
-    };
-    if (answer.taskId && !onto && Object.keys(extra).length) {
-      await brainPost(`/task/${answer.taskId}/track`, extra, space?.id).catch(() => say('Split off, but Done when, Priority or Due could not be saved: set them on the task.'));
-    }
     split.onDone({ ...answer, title, parked: mode !== 'with_me' });
     return true;
   };

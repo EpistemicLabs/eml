@@ -88,7 +88,8 @@ import { SPLIT_RELATIONS, SPLIT_WHENS, type SplitRelation, type SplitWhen } from
  *   POST /api/v1/tasks/<id>/reopen                  { opId, spaceId, reason?, message? }: the owner reopens a closed task (active;
  *                                                     starts nothing, or with a message: its newest session gets it)
  *   POST /api/v1/tasks/<id>/follow-up               { opId, spaceId, message }: a new task spun off from this one, the message its brief
- *   POST /api/v1/sessions/<id>/split                { opId, title, brief, relation, when, projectId, existingTaskId?, handOver? }: split a topic off a session (onto an open task, with existingTaskId).
+ *   POST /api/v1/sessions/<id>/split                { opId, title, brief, relation, when, projectId, existingTaskId?, handOver?, goal?, priority?, dueDate? }: split a topic off a session (onto an open task, with existingTaskId).
+ *                                                     goal, priority and dueDate go onto the new task (not onto an existing one)
  *                                                     A split always makes a task; handOver (mode now · schedule, as hand-over takes it) hands it to an agent alone, and no session starts here
  *   POST /api/v1/sessions/<id>/split-brief          { upTo?, contextOnly? }: a draft (title, relation, projectId, brief) from the turns up to a message; contextOnly: only the dialog's context, no model call
  *   POST /api/v1/sessions/<id>/sort                 { opId, rows: [{ topic, pick, taskId?, brief? }] }: sort a drifted session
@@ -419,6 +420,11 @@ export async function handleTasksApi(
       refuseSplit(json, res, 'invalid')
       return true
     }
+    // What the New task window sets on the new task, checked as a create checks it.
+    const goal = str(body.goal), priority = str(body.priority) as TaskPriority | undefined, dueDate = str(body.dueDate)
+    if ((goal?.length ?? 0) > TASK_GOAL_MAX) { refuseSplit(json, res, 'invalid', `goal has at most ${TASK_GOAL_MAX} characters`); return true }
+    if (priority && !TASK_PRIORITIES.includes(priority)) { refuseSplit(json, res, 'invalid', `priority is one of ${TASK_PRIORITIES.join(', ')}`); return true }
+    if (dueDate && (!ISO_DATE.test(dueDate) || !Number.isFinite(Date.parse(dueDate)))) { refuseSplit(json, res, 'invalid', 'dueDate is an ISO date (YYYY-MM-DD)'); return true }
     let handOver: HandOverRequest | undefined
     if (body.handOver !== undefined && body.handOver !== null) {
       const read = typeof body.handOver === 'object' ? readHandOver(body.handOver as Record<string, unknown>, deps.now?.() ?? Date.now()) : { error: 'handOver is an object' }
@@ -427,7 +433,7 @@ export async function handleTasksApi(
     }
     let result: SplitAnswer
     try {
-      result = await deps.split.submit({ opId, sessionId: decodeURIComponent(split[1]), title, brief, relation, when, projectId, ...(str(body.existingTaskId) ? { existingTaskId: str(body.existingTaskId) } : {}), ...(handOver ? { handOver } : {}) })
+      result = await deps.split.submit({ opId, sessionId: decodeURIComponent(split[1]), title, brief, relation, when, projectId, ...(str(body.existingTaskId) ? { existingTaskId: str(body.existingTaskId) } : {}), ...(handOver ? { handOver } : {}), ...(goal ? { goal } : {}), ...(priority ? { priority } : {}), ...(dueDate ? { dueDate } : {}) })
     } catch (err) {
       failedPartWay(json, res, 'split', err)
       return true

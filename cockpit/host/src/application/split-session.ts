@@ -38,6 +38,10 @@ export interface SplitInput {
   existingTaskId?: string
   /** Hand the new task to an agent alone: mode now or schedule, as the hand-over route takes it. */
   handOver?: HandOverRequest
+  /** Set on the new task (the New task window): Done when, priority, due date (YYYY-MM-DD). */
+  goal?: string
+  priority?: string
+  dueDate?: string
 }
 
 export interface SessionFacts {
@@ -140,12 +144,13 @@ export function createSplitSession(deps: SplitSessionDeps) {
       }
       const planned = planSplit(
         { sessionId: input.sessionId, sessionTitle: facts.title, taskId: sourceTask, taskTitle: source?.title ?? null },
-        { title: input.title, brief: input.brief, relation: input.relation, when: input.when, scope, owners: ownersFor(source, deps.me), ...(existingTask ? { existing: existingTask } : {}), ...(handOver ? { handedOver: true } : {}) },
+        { title: input.title, brief: input.brief, relation: input.relation, when: input.when, scope, owners: ownersFor(source, deps.me), ...(existingTask ? { existing: existingTask } : {}), ...(handOver ? { handedOver: true } : {}),
+          ...(input.goal ? { goal: input.goal } : {}), ...(input.priority ? { priority: input.priority } : {}), ...(input.dueDate ? { dueDate: input.dueDate } : {}) },
       )
       if (!planned.ok) return planned
       // What the hand-over would refuse is refused before anything is written.
       if (handOver && !existing?.split?.createdTaskId) {
-        const checked = await deps.handOvers!.checkHandOver(space.id, { title: input.title, goal: handOver.goal }, handOver)
+        const checked = await deps.handOvers!.checkHandOver(space.id, { title: input.title, goal: handOver.goal ?? input.goal }, handOver)
         if (!checked.ok) return { ok: false, refusal: checked.refusal as HandOverRefusal, ...(checked.message ? { message: checked.message } : {}) }
       }
       const { plan } = planned

@@ -38,6 +38,10 @@ export interface SplitInput {
   existingTaskId?: string;
   /** Hand the new task to an agent alone, now or at a time (the hand-over route's body): no session starts here. */
   handOver?: Omit<HandOverInput, 'mode' | 'delegate'> & { mode: 'now' | 'schedule'; delegate: string };
+  /** Set on the new task (not on an existing one): Done when, priority, due date (YYYY-MM-DD). */
+  goal?: string;
+  priority?: string;
+  dueDate?: string;
 }
 
 export type SplitAnswer =

@@ -46,6 +46,13 @@ describe('splitting off a topic', () => {
     }
   })
 
+  it('puts Done when, priority and due date onto the new task, never onto an existing one', () => {
+    const plan = planSplit(withTask, { ...request, relation: 'spun', when: 'park', goal: ' The viewer opens PDFs. ', priority: 'high', dueDate: '2026-12-24' })
+    expect(plan.ok && plan.plan.task).toMatchObject({ goal: 'The viewer opens PDFs.', priority: 'high', due_date: '2026-12-24' })
+    const onto = planSplit(withTask, { ...request, relation: 'spun', when: 'park', goal: 'x', priority: 'high', existing: { id: 't-open', title: 'Open' } })
+    expect(onto.ok && onto.plan.task).toBeNull()
+  })
+
   it('a split from a session without a task and no project to put it in is refused, now as well as parked', () => {
     expect(planSplit(noTask, { ...request, scope: null, relation: 'spun', when: 'now' })).toEqual({ ok: false, refusal: 'no_project' })
   })
