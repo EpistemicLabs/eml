@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterAll } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { APPROVED_CHECK_STAYS, createTaskCommands, firstLine, MESSAGE_MAX, SCHEDULE_ON, TaskCommandStore, TOGETHER_GRACE_MS, UNDO_WINDOW_MS, type TaskCommandsDeps } from '../src/application/task-commands.js'
+import { APPROVED_CHECK_STAYS, createTaskCommands, firstLine, MESSAGE_MAX, SCHEDULE_ON, TaskCommandStore, TOGETHER_GRACE_MS, UNDO_WINDOW_MS, type StartOptions, type TaskCommandsDeps } from '../src/application/task-commands.js'
 
 const dir = mkdtempSync(join(tmpdir(), 'cockpit-task-commands-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -1973,7 +1973,7 @@ describe('the panel\'s buttons (release 1 of the new Inbox)', () => {
 })
 
 describe('create (the New task window)', () => {
-  type StartCall = { spaceId: string; taskId: string; prompt: string; promptBy: string; opts?: Record<string, unknown> }
+  type StartCall = { spaceId: string; taskId: string; prompt: string; promptBy: string; opts?: StartOptions }
   /** A world with the New task window's deps: projects p-ui (brain project ui) and p-folder (none). */
   const createWorld = (tasks: Task[] = []) => {
     const w = world(tasks)
