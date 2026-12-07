@@ -21,6 +21,8 @@ export interface SubscriptionStore {
   add(entry: Omit<Subscription, 'id' | 'since'>, secret: SubscriptionSecret): Subscription
   rename(id: string, name: string): boolean
   remove(id: string): boolean
+  /** Whether a subscription was carried over from this login's settings once (it may have been removed since). */
+  wasCarried(cli: ProviderId, login: string): boolean
 }
 
 /** An agent as the subscriptions see it. */

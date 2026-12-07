@@ -23,24 +23,30 @@ import { agentRuntimeFile, writeAgentRuntime } from './agent-records.js'
  */
 
 /** The cockpit-wide choices of before, with a subscription per login for what its sign-in or endpoint was. */
-export function carryOverChoices(store: SubscriptionStore, logins: SessionLogin[]): MigrationChoices {
-  const carried = (cli: 'claude' | 'qwen', login: string) => store.list().find((s) => s.cli === cli && s.fromLogin === login)?.id
+export function carryOverChoices(store: SubscriptionStore, logins: SessionLogin[], options: { write: boolean } = { write: true }): MigrationChoices {
+  // Once per login and CLI: what was carried over is its subscription, or nothing once the user removed it. A look
+  // (`write` false) makes none.
+  const carried = (cli: 'claude' | 'qwen', login: string, make: () => string): string | undefined => {
+    const found = store.list().find((s) => s.cli === cli && s.fromLogin === login)?.id
+    if (found || store.wasCarried(cli, login) || !options.write) return found
+    return make()
+  }
   const claudeByLogin: Record<string, string> = {}
   const token = readLoginMode() === 'token' ? readClaudeLogin() : null
   if (token) {
-    claudeByLogin.home = carried('claude', 'home')
-      ?? store.add({ cli: 'claude', kind: 'token', name: KIND_NAMES.token, label: null, who: null, fromLogin: 'home' }, { token }).id
+    const id = carried('claude', 'home', () => store.add({ cli: 'claude', kind: 'token', name: KIND_NAMES.token, label: null, who: null, fromLogin: 'home' }, { token }).id)
+    if (id) claudeByLogin.home = id
   }
   const qwenByLogin: Record<string, string> = {}
   for (const login of logins) {
     const endpoint = readQwenSettings(login)
     if (!qwenEndpointSet(endpoint)) continue
     const apiKey = readQwenApiKey(login)
-    qwenByLogin[login.id] = carried('qwen', login.id)
-      ?? store.add(
-        { cli: 'qwen', kind: 'api', name: nameOf(endpoint.model, endpointHost(endpoint.baseUrl)) ?? KIND_NAMES.api, label: endpoint.model, who: endpointHost(endpoint.baseUrl), endpoint: { baseUrl: endpoint.baseUrl, model: endpoint.model }, fromLogin: login.id },
-        apiKey ? { apiKey } : {},
-      ).id
+    const id = carried('qwen', login.id, () => store.add(
+      { cli: 'qwen', kind: 'api', name: nameOf(endpoint.model, endpointHost(endpoint.baseUrl)) ?? KIND_NAMES.api, label: endpoint.model, who: endpointHost(endpoint.baseUrl), endpoint: { baseUrl: endpoint.baseUrl, model: endpoint.model }, fromLogin: login.id },
+      apiKey ? { apiKey } : {},
+    ).id)
+    if (id) qwenByLogin[login.id] = id
   }
   return { start: readDefaultProvider() ?? 'claude', ask: askedBefore(), codex: codexChoicesOf(null), claudeByLogin, qwenByLogin }
 }

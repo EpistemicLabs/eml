@@ -9,7 +9,8 @@ import { SUBSCRIPTIONS_FILE } from '../paths.js'
 /**
  * The subscriptions and APIs agents run on (domain/subscription.ts), in one owner-only file in the home:
  *
- *   { "subscriptions": [{ id, cli, kind, name, label, who, endpoint?, fromLogin?, since, secret: { token? | apiKey? } }] }
+ *   { "subscriptions": [{ id, cli, kind, name, label, who, endpoint?, fromLogin?, since, secret: { token? | apiKey? } }],
+ *     "carried": ["<cli>:<login>", …] }   what was carried over from a login once, kept when the subscription is removed
  *
  * The secret stays in this file and in the environment of the sessions that run on it: `list` and `get` leave it out,
  * only `secretOf` hands it out, to a session's launch. Read on every call (it is small), so a subscription added or
@@ -50,12 +51,12 @@ const withoutSecret = ({ secret: _secret, ...entry }: StoredSubscription): Subsc
 
 export function fileSubscriptionStore(file: string = SUBSCRIPTIONS_FILE): SubscriptionStore {
   // Only a missing file is empty; one that can't be read stops every read and write, so a write never drops what it holds.
-  const read = (): StoredSubscription[] => {
+  const readFile = (): { subscriptions: StoredSubscription[]; carried: string[] } => {
     let raw: string
     try {
       raw = fs.readFileSync(file, 'utf8')
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { subscriptions: [], carried: [] }
       throw new Error(`${file} can't be read: ${(err as Error).message}`)
     }
     let parsed: unknown
@@ -64,13 +65,17 @@ export function fileSubscriptionStore(file: string = SUBSCRIPTIONS_FILE): Subscr
     } catch (err) {
       throw new Error(`${file} can't be read: ${(err as Error).message}`)
     }
-    const list = (parsed as { subscriptions?: unknown })?.subscriptions
-    return Array.isArray(list) ? list.map(parseEntry).filter((e): e is StoredSubscription => e !== null) : []
+    const { subscriptions: list, carried } = (parsed ?? {}) as { subscriptions?: unknown; carried?: unknown }
+    return {
+      subscriptions: Array.isArray(list) ? list.map(parseEntry).filter((e): e is StoredSubscription => e !== null) : [],
+      carried: Array.isArray(carried) ? carried.filter((c): c is string => typeof c === 'string') : [],
+    }
   }
-  const write = (entries: StoredSubscription[]): void => {
+  const read = (): StoredSubscription[] => readFile().subscriptions
+  const write = (entries: StoredSubscription[], carried: string[] = readFile().carried): void => {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
     const tmp = `${file}.${process.pid}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify({ subscriptions: entries }, null, 2) + '\n', { mode: 0o600 })
+    fs.writeFileSync(tmp, JSON.stringify({ subscriptions: entries, ...(carried.length ? { carried } : {}) }, null, 2) + '\n', { mode: 0o600 })
     fs.renameSync(tmp, file)
     fs.chmodSync(file, 0o600)
   }
@@ -88,8 +93,13 @@ export function fileSubscriptionStore(file: string = SUBSCRIPTIONS_FILE): Subscr
       let id: string
       do id = `sub-${randomBytes(6).toString('hex')}`; while (entries.some((e) => e.id === id))
       const made: StoredSubscription = { ...entry, id, since: new Date().toISOString(), secret }
-      write([...entries, made])
+      const { carried } = readFile()
+      const mark = entry.fromLogin ? `${entry.cli}:${entry.fromLogin}` : null
+      write([...entries, made], mark && !carried.includes(mark) ? [...carried, mark] : carried)
       return withoutSecret(made)
+    },
+    wasCarried(cli, login) {
+      return readFile().carried.includes(`${cli}:${login}`)
     },
     rename(id, name) {
       const entries = read()

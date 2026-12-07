@@ -25,6 +25,9 @@ const v1 = (id: string): AgentRecordV1 => ({ version: 1, agentId: id, login: nul
 class Crash extends Error {}
 
 /** A home in memory: folders and the files in them, records, the config's marks and logins, the ledger. */
+/** Per read of the home: whether it was asked to carry the settings of before over. */
+const carries: boolean[] = []
+
 function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Array<HomeSession & { file?: string }>; logins?: HomeLogin[] }) {
   const paths = new Set<string>()
   const logins = shape.logins ?? [homeLogin]
@@ -157,7 +160,11 @@ function world(shape: { agents: HomeAgent[]; spaces: HomeSpace[]; sessions: Arra
     },
   }
 
-  const home = async (): Promise<MigrationHome> => ({
+  const home = async (options?: { carry: boolean }): Promise<MigrationHome> => {
+    carries.push(options?.carry === true)
+    return homeNow()
+  }
+  const homeNow = (): MigrationHome => ({
     os: 'linux',
     agentsDir: `${H}/agents`,
     logins: logins.filter((l) => book.has(l.id)),
@@ -510,6 +517,18 @@ describe('the Claude memory files', () => {
     await w.service().importMemory()
     expect(w.notes.size).toBe(1)
     expect(w.memoryFiles.size).toBe(2)
+  })
+
+  it('carries the settings of before over (writing subscriptions) only when it applies, never for a look', async () => {
+    const w = world({ agents: [agent('ada')], spaces: [space('m', 'ada', { main: true })], sessions: [] })
+    carries.length = 0
+    await w.service().dryRun()
+    w.service().status()
+    expect(carries.length).toBeGreaterThan(0)
+    expect(carries.every((c) => c === false)).toBe(true)
+    carries.length = 0
+    await w.service().atStart()
+    expect(carries).toContain(true)
   })
 
   it('a dry run counts them where they are before the migration, and writes none', async () => {

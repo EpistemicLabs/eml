@@ -50,6 +50,23 @@ describe('carrying the settings of before over', () => {
   })
 })
 
+describe('carrying a subscription over once', () => {
+  it('writes nothing for a look, and never makes one again that the user removed', () => {
+    writeFileSync(AGENTS_FILE, JSON.stringify({ loginMode: 'token', qwenBaseUrl: 'https://h/v1', qwenModel: 'm' }))
+    writeFileSync(CLAUDE_LOGIN_FILE, TOKEN)
+    const look = carryOverChoices(store(), [loginById('home')], { write: false })
+    expect(look).toMatchObject({ claudeByLogin: {}, qwenByLogin: {} })
+    expect(store().list()).toEqual([])
+    const done = carryOverChoices(store(), [loginById('home')])
+    expect(store().list()).toHaveLength(2)
+    store().remove(done.claudeByLogin.home)
+    const again = carryOverChoices(store(), [loginById('home')])
+    expect(again.claudeByLogin).toEqual({})
+    expect(again.qwenByLogin).toEqual(done.qwenByLogin)
+    expect(store().list()).toHaveLength(1)
+  })
+})
+
 describe('carrying "ask" over', () => {
   it('stops asking only when every agent CLI acted without asking before', () => {
     const ask = (settings: Record<string, unknown>) => {

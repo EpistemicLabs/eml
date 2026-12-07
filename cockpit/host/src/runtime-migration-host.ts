@@ -60,8 +60,11 @@ const nameOf = (token: string, id: string): string => {
 const sessionsOf = (ledger: HostMigrationDeps['ledger']): HomeSession[] =>
   ledger.list().map((s) => ({ sessionId: s.sessionId, spaceId: s.spaceId ?? null, provider: s.provider, providerSessionId: s.providerSessionId, loginId: s.loginId ?? null }))
 
-/** The home as the migration plans it. */
-export async function readMigrationHome(ledger: HostMigrationDeps['ledger']): Promise<MigrationHome> {
+/**
+ * The home as the migration plans it. `carry`: carry the settings of before over into subscriptions (writes them);
+ * without it a look sees only what was carried already.
+ */
+export async function readMigrationHome(ledger: HostMigrationDeps['ledger'], options: { carry: boolean } = { carry: false }): Promise<MigrationHome> {
   const config = await readCockpitConfig()
   const book = bookOf(config)
   const logins = [{ id: HOME_LOGIN_ID, label: book.homeLabel }, ...book.added].map((l) => {
@@ -90,10 +93,10 @@ export async function readMigrationHome(ledger: HostMigrationDeps['ledger']): Pr
     taken: [...agents.map((a) => a.id), ...(config?.handle ? [config.handle] : [])],
     held: [],
     decisions: {},
-    // What the agents run on after the move: carried over only while an agent still has to move, so a subscription
-    // removed afterwards is not made again (infrastructure/legacy-choices.ts).
+    // What the agents run on after the move: carried over only while an agent still has to move, and once per login
+    // (infrastructure/legacy-choices.ts); a look writes nothing.
     ...(agents.some((a) => !a.runtime || a.record?.version !== 2)
-      ? { choices: carryOverChoices(subscriptionStore, logins.map((l) => ({ id: l.id, label: l.label, configDirs: l.configDirs }))) }
+      ? { choices: carryOverChoices(subscriptionStore, logins.map((l) => ({ id: l.id, label: l.label, configDirs: l.configDirs })), { write: options.carry }) }
       : {}),
   }
 }
@@ -170,7 +173,7 @@ export function hostRuntimeMigration(deps: HostMigrationDeps): RuntimeMigration 
   return createRuntimeMigration({
     runs,
     effects,
-    home: () => readMigrationHome(deps.ledger),
+    home: (options) => readMigrationHome(deps.ledger, options),
     memory: memoryPorts(deps.brainUrl),
     appVersion: ownVersion(),
     now: () => new Date(),

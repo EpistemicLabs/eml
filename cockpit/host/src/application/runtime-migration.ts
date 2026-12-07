@@ -174,8 +174,11 @@ export interface MemoryPorts {
 export interface RuntimeMigrationDeps {
   runs: MigrationRuns
   effects: MigrationEffects
-  /** The home as it is now (held spaces and decisions are the service's). */
-  home: () => Promise<MigrationHome>
+  /**
+   * The home as it is now (held spaces and decisions are the service's). `carry`: carry the settings of before over
+   * into what the agents run on, writing the subscriptions they become; only when a run is applied, never for a look.
+   */
+  home: (options?: { carry: boolean }) => Promise<MigrationHome>
   memory: MemoryPorts | null
   appVersion: string
   now: () => Date
@@ -518,7 +521,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
     return migrationReport({ state: 'none', plan: null })
   }
 
-  const homeWith = async (held: HeldSpace[], decisions: Record<string, HeldChoice> = {}) => ({ ...(await deps.home()), held, decisions })
+  const homeWith = async (held: HeldSpace[], decisions: Record<string, HeldChoice> = {}, carry = false) => ({ ...(await deps.home({ carry })), held, decisions })
 
   /** A new run of `plan`: its snapshot and plan written, then its ops applied. */
   async function runPlan(plan: MigrationPlan, decisions: Record<string, HeldChoice>, kind: RunFile['kind']): Promise<MigrationRun> {
@@ -531,7 +534,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
 
   /** What changed since the migration in force (an agent bound since): its own run, when there is anything to do. */
   async function extend(now: MigrationRun): Promise<void> {
-    const plan = planRuntimeMigration(await homeWith(now.file.plan.held))
+    const plan = planRuntimeMigration(await homeWith(now.file.plan.held, {}, true))
     if (plan.waits.length > 0 || plan.problems.length > 0) {
       for (const why of [...plan.waits, ...plan.problems]) deps.log(`runtime migration: ${why}`)
       return
@@ -543,7 +546,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
   }
 
   async function fresh(): Promise<MigrationReport> {
-    const plan = planRuntimeMigration(await homeWith([]))
+    const plan = planRuntimeMigration(await homeWith([], {}, true))
     if (plan.waits.length > 0) return (unwritten = migrationReport({ state: 'planned', plan }))
     if (plan.problems.length > 0) return (unwritten = migrationReport({ state: 'failed', plan }))
     if (plan.ops.length === 0 && plan.held.length === 0) return (unwritten = migrationReport({ state: 'none', plan: null }))
@@ -598,7 +601,7 @@ export function createRuntimeMigration(deps: RuntimeMigrationDeps): RuntimeMigra
       if (!now || typeof space !== 'string' || !now.file.plan.held.some((h) => h.space === space)) {
         throw new MigrationError('NOT_HELD', 'This space does not wait for an answer.')
       }
-      const home = await homeWith(now.file.plan.held, { [space]: choice })
+      const home = await homeWith(now.file.plan.held, { [space]: choice }, true)
       const plan = planRuntimeMigration(home)
       const refused = [...plan.waits, ...plan.problems]
       if (refused.length === 0 && plan.held.some((h) => h.space === space)) refused.push('The answer changes nothing the migration can do now.')
