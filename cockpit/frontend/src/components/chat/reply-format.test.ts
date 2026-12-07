@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { ANSWER_TEXT, OPEN_PREVIEW, QUOTE_MAX, formatReply, parseReply, type ReplyLine } from './reply-format';
+import { ANSWER_TEXT, EXPLAIN_TEXT, OPEN_PREVIEW, QUOTE_MAX, formatReply, parseReply, type ReplyLine } from './reply-format';
 
 const yes = (question: number, quote: string): ReplyLine => ({ question, quote, kind: 'yes', text: '' });
 const comment = (quote: string, text: string, question: number | null = null): ReplyLine => ({ question, quote, kind: 'comment', text });
+const explain = (quote: string): ReplyLine => ({ question: null, quote, kind: 'explain', text: '' });
 
 describe('formatReply', () => {
   it('sends the free text unchanged when nothing is collected', () => {
@@ -134,6 +135,86 @@ describe('parseReply', () => {
     });
     expect(parseReply('Replying to your message:\n\nQuestion 1:\n   > A?\n   Yes\n\nQuestion 2:\n   > B?\n   No')).toEqual({
       lines: [yes(1, 'A?')], open: [], free: 'Question 2:\n   > B?\n   No',
+    });
+  });
+});
+
+describe('an Explain in the reply', () => {
+  it('is a comment on its passage whose words are the fixed sentence', () => {
+    expect(EXPLAIN_TEXT).toBe('Explain this.');
+    expect(formatReply([yes(1, 'Ship it?'), explain('the nightly build')], [], '')).toBe([
+      'Replying to your message:',
+      '',
+      'Question 1:',
+      '   > Ship it?',
+      '   Yes',
+      'Comment 2:',
+      '   > the nightly build',
+      '   Explain this.',
+    ].join('\n'));
+  });
+
+  it('cuts a long passage like any quote', () => {
+    const long = 'x'.repeat(4000);
+    const quote = formatReply([explain(long)], [], '').split('\n')[3];
+    expect(quote).toBe(`   > ${'x'.repeat(QUOTE_MAX)}…`);
+  });
+
+  it('reads back as an Explain, on no question', () => {
+    const lines = [explain('the nightly build'), yes(2, 'Ship it?')];
+    expect(parseReply(formatReply(lines, [], 'Thanks.'))).toEqual({ lines, open: [], free: 'Thanks.' });
+  });
+
+  it('alone, is the header and the item with no free text', () => {
+    const text = formatReply([explain('the nightly build')], [], '');
+    expect(text.startsWith('Replying to your message:\n\nComment 1:')).toBe(true);
+    expect(parseReply(text)).toEqual({ lines: [explain('the nightly build')], open: [], free: '' });
+  });
+
+  it('is never the answer to a question: a question answered "Explain this." keeps it as its comment', () => {
+    const text = 'Replying to your message:\n\nQuestion 1:\n   > Ship it?\n   Explain this.';
+    expect(parseReply(text)?.lines).toEqual([comment('Ship it?', 'Explain this.', 1)]);
+  });
+
+  it('leaves every reply sent before it reading as it did', () => {
+    const old = [
+      'Replying to your message:',
+      '',
+      'Question 1:',
+      '   > Ship it?',
+      '   Yes',
+      'Question 2:',
+      '   > Delete the drafts?',
+      "   No: don't do it.",
+      'Question 3:',
+      '   > Pick a name?',
+      `   ${ANSWER_TEXT.decide}`,
+      'Question 4:',
+      '   > Rename the repo?',
+      `   ${ANSWER_TEXT.ignore}`,
+      'Question 5:',
+      '   > Which layout?',
+      '   Option: Cards',
+      'Comment 6:',
+      '   > The import runs every hour.',
+      '   Every day is enough.',
+      '   Or every week.',
+      '',
+      'Not answered yet: question 7 ("Which colour?").',
+      '',
+      'Thanks.',
+    ].join('\n');
+    expect(parseReply(old)).toEqual({
+      lines: [
+        yes(1, 'Ship it?'),
+        { question: 2, quote: 'Delete the drafts?', kind: 'no', text: '' },
+        { question: 3, quote: 'Pick a name?', kind: 'decide', text: '' },
+        { question: 4, quote: 'Rename the repo?', kind: 'ignore', text: '' },
+        { question: 5, quote: 'Which layout?', kind: 'option', text: 'Cards' },
+        comment('The import runs every hour.', 'Every day is enough.\nOr every week.'),
+      ],
+      open: [7],
+      free: 'Thanks.',
     });
   });
 });

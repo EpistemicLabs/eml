@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 
 import SessionStatusBar from '@/components/main-content/view/subcomponents/SessionStatusBar';
-import { useCompactLayout } from '@/hooks/useCompactLayout';
+import { isTouchScreen, useCompactLayout } from '@/hooks/useCompactLayout';
 import { count } from '@/lib/count';
 import { cn } from '@/lib/utils';
 import { buttonVariants, FIELD, FOCUS } from '@/shared/view/ui';
@@ -36,8 +36,7 @@ import { CreatedMarker, MessageActions, OfferCard, SortCard, SplitMarker, type S
 import { SortDialog } from './SortDialog';
 import { ChatSearch } from './ChatSearch';
 import { ExplainSelection } from './ExplainSelection';
-import { explainMessage } from './explain-selection';
-import { AnswerLine, answerWord, CommentEditor, OPEN_ATTR, PART_ATTR, ReplyContext, ReplyMessageContext, replyComponents, type ReplyContextValue } from './ReplyBlocks';
+import { AnswerLine, answerWord, CommentEditor, OPEN_ATTR, PART_ATTR, ReplyContext, ReplyMessage, replyComponents, type ReplyContextValue } from './ReplyBlocks';
 import { QUESTION_ATTR, rehypeReplyBlocks } from './reply-blocks';
 import { answeredMessage, dispatchReply, openQuestions, useReplyDraft, type ReplyItem } from './reply-draft';
 import { parseReply, type OpenQuestion } from './reply-format';
@@ -398,14 +397,14 @@ function QuestionCard({ item, onAnswer }: { item: QuestionItem; onAnswer: (id: s
   );
 }
 
-/** Under the user's own message: the comments on its passages, each with Edit and Remove, and the open comment box. */
+/** Under the user's own message: the comments and Explains on its passages, each with Edit and Remove or Undo, and the open comment box. */
 function OwnMessageComments({ messageId }: { messageId: string }) {
   const reply = useContext(ReplyContext);
   if (!reply?.canCollect) return null;
   const { sessionId, draft } = reply;
   const editing = draft.editing?.messageId === messageId ? draft.editing : null;
   const comments = draft.items
-    .filter((item) => item.messageId === messageId && item.kind === 'comment' && item.id !== editing?.itemId)
+    .filter((item) => item.messageId === messageId && (item.kind === 'comment' || item.kind === 'explain') && item.id !== editing?.itemId)
     .sort((a, b) => a.offset - b.offset);
   if (comments.length === 0 && !editing) return null;
   return (
@@ -498,13 +497,17 @@ export const FLASH_MS = 2000;
 /** The reader asked for reduced motion, or the browser cannot say: a scroll then jumps instead of gliding. */
 const reducedMotion = (): boolean => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? true;
 
-/** What a change to the collected reply says to a screen reader: the answer added or changed, or a removal. */
+/**
+ * What a change to the collected reply says to a screen reader: the answer added or changed, or a removal. An Explain
+ * added says nothing: its row in the reply is what changed.
+ */
 export function replyChange(before: ReplyItem[], after: ReplyItem[]): string | null {
   const changed = after.find((item) => {
     const was = before.find((one) => one.id === item.id);
     return !was || was.kind !== item.kind || was.text !== item.text;
   });
   if (changed) {
+    if (changed.kind === 'explain') return null;
     if (changed.question === null) return 'Comment added.';
     return `Question ${changed.question}: ${changed.kind === 'comment' ? 'comment added' : answerWord(changed)}.`;
   }
@@ -646,7 +649,7 @@ const Messages = memo(function Messages({
           case 'assistant':
             return (
               <div key={item.id} data-chat-item={item.id} className="group/msg relative">
-                <ReplyMessageContext.Provider value={item.id}>
+                <ReplyMessage id={item.id}>
                   <Assistant
                     text={item.text}
                     streaming={item.streaming}
@@ -654,7 +657,7 @@ const Messages = memo(function Messages({
                     questions={waiting?.messageId === item.id ? waiting.questions : undefined}
                     onOpenRef={(ref) => { const file = chatFiles.byRef.get(ref); if (file) openChatFile(chatFiles, file); }}
                   />
-                </ReplyMessageContext.Provider>
+                </ReplyMessage>
                 {!item.streaming && <FileChips text={item.text} files={chatFiles} />}
                 {!item.streaming && <MessageActions onSplit={() => onSplit(item.id)} />}
               </div>
@@ -859,15 +862,27 @@ export function ChatPane({
   const waiting = useMemo(() => JSON.parse(waitingKey) as Waiting | null, [waitingKey]);
   const logOf = useCallback(() => rootRef.current?.querySelector('[role="log"]') ?? null, []);
   const focusComposer = useCallback(() => { inputRef.current?.querySelector('textarea')?.focus(); }, []);
+  // After the last answer: on a touch screen the message box comes into view without the focus, which would bring up
+  // the keyboard over the chat; elsewhere it takes the focus.
+  const onAnswered = useCallback(() => {
+    if (!isTouchScreen()) { focusComposer(); return; }
+    inputRef.current?.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+  }, [focusComposer]);
+  // A part of a message taking the focus: the view stops following the newest line and scrolls it into view.
+  const revealPart = useCallback((element: HTMLElement) => {
+    unpinRef.current?.();
+    element.focus({ preventScroll: true });
+    element.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+  }, []);
   const replyContext = useMemo<ReplyContextValue>(() => ({
     sessionId,
     draft: reply,
     canCollect,
     touched,
     setTouched,
-    explain: (text) => { onSend(explainMessage(text), [], []); },
-    onAnswered: focusComposer,
-  }), [sessionId, reply, canCollect, touched, onSend, focusComposer]);
+    reveal: revealPart,
+    onAnswered,
+  }), [sessionId, reply, canCollect, touched, revealPart, onAnswered]);
   const untouch = (event: React.PointerEvent) => {
     if (!(event.target as Element).closest?.(`[${PART_ATTR}]`)) setTouched(null);
   };
@@ -916,11 +931,9 @@ export function ChatPane({
       ? log.querySelector<HTMLElement>(`[data-chat-item="${CSS.escape(waiting.messageId)}"] [${OPEN_ATTR}]`)
       : null;
     if (!first) return false;
-    unpinRef.current?.();
-    first.focus({ preventScroll: true });
-    first.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+    revealPart(first);
     return true;
-  }, [waiting, logOf]);
+  }, [waiting, logOf, revealPart]);
   // A sent reply's quote is found in the messages before that reply.
   const jumpBack = useCallback((replyId: string, passage: SentPassage) => {
     const log = logOf();
@@ -938,8 +951,18 @@ export function ChatPane({
     if (!log || !at) return;
     dispatchReply(sessionId, { type: 'startEdit', at: { ...at, question: null } });
   }, [logOf, sessionId]);
+  // Explain the selected text: added to the reply, anchored like a comment. False when the selection lies in no block
+  // (a code block, a table): the question is sent at once then.
+  const explainSelection = useCallback((): boolean => {
+    const log = logOf();
+    const selection = window.getSelection();
+    const at = log && selection ? selectionAnchor(log, selection) : null;
+    if (!at) return false;
+    dispatchReply(sessionId, { type: 'explain', ...at });
+    return true;
+  }, [logOf, sessionId]);
 
-  // Commented passages carry a grey mark; a click on one opens its comment.
+  // Passages with a comment or an Explain carry a grey mark; a click on a comment's opens the comment.
   useEffect(() => {
     const log = logOf();
     if (!log) return undefined;
@@ -949,7 +972,8 @@ export function ChatPane({
   const editCommentAt = (event: React.MouseEvent) => {
     const log = logOf();
     if (!canCollect || !log || (event.target as Element).closest?.('button, a, textarea, input') || !window.getSelection()?.isCollapsed) return;
-    const item = commentAt(log, reply.items, event.clientX, event.clientY);
+    // Only a comment opens: an Explain's passage is marked too, and a box opened on it would take its place.
+    const item = commentAt(log, reply.items.filter((one) => one.kind === 'comment'), event.clientX, event.clientY);
     if (item) dispatchReply(sessionId, { type: 'startEdit', at: item, itemId: item.id });
   };
 
@@ -1005,6 +1029,7 @@ export function ChatPane({
         onSend={(text) => onSend(text, [], [])}
         hidden={!!splitFrom || !!sortOpen || searching || serversOpen}
         onComment={canCollect ? commentOnSelection : undefined}
+        onCollect={canCollect ? explainSelection : undefined}
       />
       {compact && <div aria-hidden="true" className="glass-edge-bottom pointer-events-none absolute inset-x-0 bottom-0 z-(--z-chat-fade)" style={{ height: 'calc(var(--composer-offset) + var(--spacing) * 4)' }} />}
       <div

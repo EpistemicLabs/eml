@@ -1,5 +1,6 @@
-// The reply being collected in a session: answers to the agent's questions and comments on passages, the open comment
-// editor, and whether the tray is folded. One store per session, kept in localStorage like the composer's draft.
+// The reply being collected in a session: answers to the agent's questions, comments on passages and requests to explain
+// them, the open comment editor, and whether the tray is folded. One store per session, kept in localStorage like the
+// composer's draft.
 import { useSyncExternalStore } from 'react';
 
 import type { AnswerKind, OpenQuestion, ReplyLine } from './reply-format';
@@ -23,7 +24,9 @@ export interface Passage { messageId: string; block: number; offset: number; quo
 
 export type ReplyAction =
   // text: the label of the option picked (kind option).
-  | { type: 'answer'; messageId: string; block: number; offset?: number; quote: string; question: number; kind: Exclude<AnswerKind, 'comment'>; text?: string }
+  | { type: 'answer'; messageId: string; block: number; offset?: number; quote: string; question: number; kind: Exclude<AnswerKind, 'comment' | 'explain'>; text?: string }
+  // Explain the passage: an item of its own beside any comment on it, on no question.
+  | { type: 'explain'; messageId: string; block: number; offset: number; quote: string }
   | { type: 'startEdit'; at: Passage; itemId?: string | null }
   | { type: 'typeEdit'; text: string }
   | { type: 'saveEdit' }
@@ -37,6 +40,21 @@ export const EMPTY_REPLY: ReplyDraft = { items: [], editing: null, folded: false
 /** A passage's key, which is also its item's id: a question by its number (one answer each), any other passage by place. */
 function keyOf(at: { messageId: string; block: number; offset: number; question: number | null }): string {
   return at.question === null ? `${at.messageId}/${at.block}/${at.offset}` : `${at.messageId}/q${at.question}`;
+}
+
+/** A short hash of a text, the same on every load: djb2, in base 36. */
+function hashOf(text: string): string {
+  let hash = 5381;
+  for (let at = 0; at < text.length; at++) hash = ((hash * 33) ^ text.charCodeAt(at)) >>> 0;
+  return hash.toString(36);
+}
+
+/**
+ * An Explain's id: its passage's place and words, so a selection at a block's start and the whole block are two items,
+ * and never the id of a comment on the same passage.
+ */
+export function explainId(at: { messageId: string; block: number; offset: number; quote: string }): string {
+  return `${keyOf({ ...at, question: null })}/explain/${hashOf(at.quote)}`;
 }
 
 function withoutKey(drafts: Record<string, string>, key: string): Record<string, string> {
@@ -57,6 +75,14 @@ export function reduceReply(draft: ReplyDraft, action: ReplyAction): ReplyDraft 
       const { messageId, block, offset = 0, quote, question, kind } = action;
       const at = { messageId, block, offset, quote, question };
       return { ...draft, items: put(draft.items, { id: keyOf(at), ...at, kind, text: kind === 'option' ? action.text ?? '' : '' }) };
+    }
+    case 'explain': {
+      const { messageId, block, offset, quote } = action;
+      const at = { messageId, block, offset, quote, question: null };
+      // Added again on the same passage, it changes nothing.
+      const id = explainId(at);
+      if (draft.items.some((one) => one.id === id)) return draft;
+      return { ...draft, items: put(draft.items, { id, ...at, kind: 'explain', text: '' }) };
     }
     case 'startEdit': {
       const key = keyOf(action.at);
@@ -119,7 +145,7 @@ export function trayHead(count: number, open: number): { count: string; open: st
 
 // ── Storage ──────────────────────────────────────────────────────────
 const REPLY_PREFIX = 'cockpit-chat-reply:';
-const KINDS: ReadonlySet<unknown> = new Set<AnswerKind>(['yes', 'no', 'decide', 'ignore', 'option', 'comment']);
+const KINDS: ReadonlySet<unknown> = new Set<AnswerKind>(['yes', 'no', 'decide', 'ignore', 'option', 'comment', 'explain']);
 
 type Loose = Record<string, unknown>;
 const isObject = (value: unknown): value is Loose => typeof value === 'object' && value !== null && !Array.isArray(value);

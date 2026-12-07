@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, renderHook } from '@testing-library/react';
 
 import {
-  EMPTY_REPLY, answeredMessage, dispatchReply, openQuestions, orderedItems, readReply, reduceReply, trayHead, useReplyDraft,
+  EMPTY_REPLY, answeredMessage, dispatchReply, explainId, openQuestions, orderedItems, readReply, reduceReply, trayHead, useReplyDraft,
   type ReplyAction, type ReplyDraft, type ReplyItem,
 } from './reply-draft';
 
@@ -185,5 +185,47 @@ describe('the stored reply', () => {
     localStorage.setItem('cockpit-chat-reply:s-h', JSON.stringify({ ...EMPTY_REPLY, folded: true }));
     const { result } = renderHook(() => useReplyDraft('s-h'));
     expect(result.current.folded).toBe(true);
+  });
+});
+
+describe('an Explain in the reply', () => {
+  const explain: ReplyAction = { type: 'explain', messageId: 'm1', block: 4, offset: 10, quote: 'runs every hour' };
+  const comment: ReplyAction[] = [{ type: 'startEdit', at: passage }, { type: 'typeEdit', text: 'Once a day.' }, { type: 'saveEdit' }];
+
+  it('is an item on its passage, on no question', () => {
+    expect(fold([explain]).items).toEqual([{ id: explainId(passage), messageId: 'm1', block: 4, offset: 10, quote: 'runs every hour', question: null, kind: 'explain', text: '' }]);
+  });
+
+  it('stands beside a comment on the same passage, whichever comes first', () => {
+    expect(fold([...comment, explain]).items.map((item) => item.kind)).toEqual(['comment', 'explain']);
+    expect(fold([explain, ...comment]).items.map((item) => item.kind)).toEqual(['explain', 'comment']);
+  });
+
+  it('is there once, however often it is added', () => {
+    expect(fold([explain, explain]).items).toHaveLength(1);
+  });
+
+  it('is one item per passage: a selection at the block\'s start and the whole block are two', () => {
+    const selection: ReplyAction = { type: 'explain', messageId: 'm1', block: 4, offset: 0, quote: 'The import' };
+    const block: ReplyAction = { type: 'explain', messageId: 'm1', block: 4, offset: 0, quote: 'The import runs every hour.' };
+    expect(fold([selection, block]).items.map((item) => item.quote)).toEqual(['The import', 'The import runs every hour.']);
+    expect(fold([selection, block, selection, block]).items).toHaveLength(2);
+  });
+
+  it('inside a question\'s block answers no question', () => {
+    const onQuestion: ReplyAction = { type: 'explain', messageId: 'm1', block: 2, offset: 0, quote: 'Ship it?' };
+    const items = fold([onQuestion]).items;
+    expect(answeredMessage(items, ['m1'])).toBeNull();
+    expect(openQuestions([{ n: 1, text: 'Ship it?' }], items, 'm1')).toEqual([{ n: 1, text: 'Ship it?' }]);
+  });
+
+  it('is kept in storage and read back', () => {
+    dispatchReply('s-explain', explain);
+    expect(readReply('s-explain').items.map((item) => item.kind)).toEqual(['explain']);
+  });
+
+  it('is taken out by remove', () => {
+    const draft = fold([explain]);
+    expect(reduceReply(draft, { type: 'remove', id: explainId(passage) }).items).toEqual([]);
   });
 });
