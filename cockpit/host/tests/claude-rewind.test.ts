@@ -127,6 +127,25 @@ describe('a start, as the CLI gets it', () => {
     expect(events.filter((event) => event.kind === 'conversation')).toEqual([])
   })
 
+  it('follows a workflow run in the new conversation\'s folder after a rewind to before the first message', async () => {
+    sdk.messages = [{
+      type: 'user', parent_tool_use_id: null, session_id: '', message: { role: 'user', content: [] },
+      tool_use_result: { taskId: 'w1', taskType: 'local_workflow', runId: 'run-1' },
+    }]
+    const located: Array<() => unknown> = []
+    const runtime = createClaudeSdkRuntimes(({ locate }) => { located.push(locate); return { stop: () => {} } }).start({
+      sessionId: 's1', resume: true, conversationId: 'c1', rewind: { at: null }, mode: null, model: null, cwd: '/work', env: { CLAUDE_CONFIG_DIR: '/cfg' }, address: 'test', attachmentsDir: null,
+      launch: { bin: 'claude', args: [], env: {} },
+      space: { id: 'space', mcpToken: 't', files: { mcpConfig: '/m', settings: '/s', emlConfig: '/e' } },
+      onEvent: () => {},
+    })
+    runtimes.push(runtime)
+    await flush()
+    const fresh = sdk.options.at(-1)!.sessionId as string
+    expect(located).toHaveLength(1)
+    expect(String(located[0]())).toContain(`/${fresh}/subagents/workflows/run-1`)
+  })
+
   it('offers rewind', async () => {
     const { runtime } = start()
     expect(createClaudeSdkRuntimes().rewindPoint).toBeTypeOf('function')
@@ -248,6 +267,20 @@ describe('where a conversation goes on from after a rewind', () => {
 
   it('is a new conversation before the first message, also when what the CLI wrote at the start comes before it', async () => {
     expect(await createClaudeSdkRuntimes().rewindPoint!(session('c1'), 'u1')).toEqual({ at: null })
+  })
+
+  it('is a new conversation before a first message that hangs on nothing', async () => {
+    write('c2', [{ type: 'user', uuid: 'v1', parentUuid: null, message: { role: 'user', content: 'first' } }])
+    expect(await createClaudeSdkRuntimes().rewindPoint!(session('c2'), 'v1')).toEqual({ at: null })
+  })
+
+  it('keeps the entry before the message when the transcript does not hold the chain down to its start', async () => {
+    // What came before was compacted away or lives in another file: it still came before.
+    write('c3', [
+      { type: 'attachment', uuid: 'y1', parentUuid: 'gone' },
+      { type: 'user', uuid: 'w1', parentUuid: 'y1', message: { role: 'user', content: 'later' } },
+    ])
+    expect(await createClaudeSdkRuntimes().rewindPoint!(session('c3'), 'w1')).toEqual({ at: 'y1' })
   })
 
   it('is unknown for a message the conversation does not hold, or a conversation not stored', async () => {
