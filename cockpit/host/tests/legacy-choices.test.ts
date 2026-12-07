@@ -91,6 +91,15 @@ describe('the cockpit-wide choices an agent without a runtime of its own runs on
     cockpitWideChoices.write({ ask: true })
     expect(JSON.parse(readFileSync(AGENTS_FILE, 'utf8'))).toMatchObject({ permissionMode: 'auto', codexPermissionMode: 'auto', qwenPermissionMode: 'auto' })
   })
+
+  it('says it asks only when every agent CLI asks, as its sessions do', () => {
+    writeFileSync(AGENTS_FILE, JSON.stringify({ permissionMode: 'bypassPermissions', codexPermissionMode: 'auto', qwenPermissionMode: 'auto' }))
+    expect(cockpitWideChoices.read().ask).toBe(false)
+    writeFileSync(AGENTS_FILE, JSON.stringify({ permissionMode: 'auto', codexPermissionMode: 'off' }))
+    expect(cockpitWideChoices.read().ask).toBe(false)
+    writeFileSync(AGENTS_FILE, JSON.stringify({ permissionMode: 'auto', codexPermissionMode: 'ask' }))
+    expect(cockpitWideChoices.read().ask).toBe(true)
+  })
 })
 
 describe('settling the records made before their choices', () => {
