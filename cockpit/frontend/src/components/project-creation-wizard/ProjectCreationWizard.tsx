@@ -26,6 +26,7 @@ import { hostErrorMessage } from '@/lib/host-error';
 import { projectIdOfBrain } from '@/lib/project-lead';
 import { getActiveSpaceId } from '@/stores/usePaneStore';
 import { useSpaces } from '@/stores/useSpaceStore';
+import { getTaskFilter, setTaskFilter } from '@/stores/useTaskFilterStore';
 import { useWritable } from '@/stores/useTeamStore';
 import { cn } from '@/lib/utils';
 import type { ProjectsResponse } from '@/lib/types';
@@ -133,6 +134,11 @@ export default function ProjectCreationWizard({ space, mission = false, onClose,
       // v0.19: projects are created through the object routes (core objects.ts).
       made = await createBrainProject({ name, goal: brainGoal, description: brainDescription, metadata: kpiResult.metadata }, { space: spaceId, taken: takenIds });
       invalidateBrainProjects(queryClient);
+      // Missions filtered to another single space would not list the new mission: show its space instead.
+      if (mission) {
+        const filtered = getTaskFilter().spaceId;
+        if (filtered && filtered !== spaceId) setTaskFilter({ spaceId });
+      }
       const folder = folderPath.trim();
       if (folder) {
         const response = await api.setProjectPath(projectIdOfBrain(made.id), folder, spaceId);

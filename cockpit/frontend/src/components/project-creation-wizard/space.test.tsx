@@ -31,7 +31,7 @@ import { MissionsPage } from '@/components/missions/MissionsPage';
 import { ADD_PROJECT_EVENT, type AddProjectRequest } from '@/components/projects/useProjectActions';
 import { installSpaceHeader } from '@/lib/space-fetch';
 import { showSpace } from '@/stores/usePaneStore';
-import { setTaskFilter } from '@/stores/useTaskFilterStore';
+import { getTaskFilter, setTaskFilter } from '@/stores/useTaskFilterStore';
 
 import ProjectCreationWizard from './ProjectCreationWizard';
 
@@ -108,6 +108,8 @@ describe('the space of a new mission', () => {
     await waitFor(() => expect(onProjectCreated).toHaveBeenCalled());
     expect(projectPost()?.space).toBe('qm');
     expect(takenReads()).toEqual(['qm']);
+    // All spaces stay shown: the new mission is in the list.
+    expect(getTaskFilter().spaceId).toBeNull();
   });
 
   it('Missions filtered to Private while Side is active: the dialog shows Private, and picking Side makes it there', async () => {
@@ -124,6 +126,8 @@ describe('the space of a new mission', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create mission' }));
     await waitFor(() => expect(onProjectCreated).toHaveBeenCalled());
     expect(projectPost()?.space).toBe('side');
+    // The page was filtered to another space: it now shows the one the mission went into.
+    expect(getTaskFilter().spaceId).toBe('side');
   });
 
   it('shows the space as a fixed chip when there is only one', () => {
