@@ -47,6 +47,8 @@ export interface SetupTokenDeps {
 const OSC8_URL = /\x1b\]8;[^;]*;(https:\/\/[^\x07\x1b]+)(?:\x07|\x1b\\)/
 const TEXT_URL = /(https:\/\/claude\.ai\/oauth\/authorize\S+)/
 const TOKEN = /sk-ant-oat01-[A-Za-z0-9_-]{20,}/
+// A token is whole only once something that is not part of it follows (it can come in several chunks), or Claude Code ended.
+const WHOLE_TOKEN = /sk-ant-oat01-[A-Za-z0-9_-]{20,}(?=[^A-Za-z0-9_-])/
 const ANSI = /\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g
 const CODE_SHAPE = /^[\x21-\x7e]{1,2048}$/
 const URL_TIMEOUT_MS = 30_000
@@ -117,10 +119,14 @@ export class SetupTokenSignIn {
       if (running) running.output = output.slice(-20_000)
       const url = OSC8_URL.exec(output)?.[1] ?? TEXT_URL.exec(output.replace(ANSI, ''))?.[1]
       if (url && onUrl) { onUrl(url); onUrl = null }
-      const token = TOKEN.exec(output.replace(ANSI, '').replace(/\s+/g, ' '))?.[0]
+      const token = tokenIn(output, false)
       if (token && running && running.attempt.state === 'checking' && !running.saving) running.saving = this.took(running, token)
     })
-    terminal.onExit(() => markExited())
+    terminal.onExit(() => {
+      const token = tokenIn(output, true)
+      if (token && running && running.attempt.state === 'checking' && !running.saving) running.saving = this.took(running, token)
+      markExited()
+    })
     const url = await new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => { terminal.kill(); reject(new Error('Claude Code did not show a sign-in link. Try again.')) }, this.deps.urlTimeoutMs ?? URL_TIMEOUT_MS)
       onUrl = (found) => { clearTimeout(timer); resolve(found) }
@@ -218,6 +224,12 @@ export class SetupTokenSignIn {
       this.finished = running.attempt
     }
   }
+}
+
+/** The token in what Claude Code said: whole once something follows it, or as it stands once Claude Code ended. */
+function tokenIn(output: string, ended: boolean): string | null {
+  const plain = output.replace(ANSI, '').replace(/\s+/g, ' ')
+  return (ended ? TOKEN : WHOLE_TOKEN).exec(plain)?.[0] ?? null
 }
 
 /** The last line Claude Code said that reads as words (an error), without the token; null for none. */

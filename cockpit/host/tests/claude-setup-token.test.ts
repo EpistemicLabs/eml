@@ -8,7 +8,7 @@ import { SetupTokenSignIn, plainText, type TokenTerminal } from '../src/infrastr
 const TOKEN = `sk-ant-oat01-${'c'.repeat(90)}`
 const URL = 'https://claude.ai/oauth/authorize?code=true&client_id=x&state=y'
 
-function fakeTerminal(script: { onCode: (code: string) => string | null; exitAfterToken?: boolean }) {
+function fakeTerminal(script: { onCode: (code: string) => string | string[] | null; exitAfterToken?: boolean }) {
   let data: (chunk: string) => void = () => undefined
   let exit: (e: { exitCode: number }) => void = () => undefined
   const seen: { args: string[]; env: Record<string, string>; typed: string[]; killed: boolean } = { args: [], env: {}, typed: [], killed: false }
@@ -20,10 +20,12 @@ function fakeTerminal(script: { onCode: (code: string) => string | null; exitAft
       seen.typed.push(chunk)
       if (chunk !== '\r') { typed += chunk; return }
       const answer = script.onCode(typed)
+      // An answer in parts comes as the pseudo-terminal hands it over: one chunk at a time.
+      const parts = answer === null ? [] : Array.isArray(answer) ? answer : [answer]
+      parts.forEach((part, i) => setTimeout(() => data(part), 1 + i * 5))
       setTimeout(() => {
-        if (answer) data(answer)
-        if (!answer || script.exitAfterToken) exit({ exitCode: answer ? 0 : 1 })
-      }, 1)
+        if (parts.length === 0 || script.exitAfterToken) exit({ exitCode: parts.length ? 0 : 1 })
+      }, 2 + parts.length * 5)
     },
     kill() { seen.killed = true; setTimeout(() => exit({ exitCode: 0 }), 1) },
   }
@@ -76,6 +78,22 @@ describe('a Claude Code subscription signed in once', () => {
     await expect(signIn.submitCode(attempt.id, 'a b')).rejects.toThrow('one line')
     expect(await signIn.cancel(attempt.id)).toMatchObject({ state: 'cancelled' })
     expect(signIn.read(attempt.id)).toMatchObject({ state: 'cancelled' })
+  })
+
+  it('takes a token that comes in two chunks whole, not the part before the cut', async () => {
+    const { spawn } = fakeTerminal({ onCode: () => [`✓ created\r\n${TOKEN.slice(0, 40)}`, `${TOKEN.slice(40)}\r\n`] })
+    const signIn = new SetupTokenSignIn({ spawn, nameFor: async () => null })
+    const attempt = await signIn.start()
+    expect(await signIn.submitCode(attempt.id, 'abc')).toMatchObject({ state: 'done' })
+    expect(signIn.take(attempt.id)).toBe(TOKEN)
+  })
+
+  it('takes a token printed last, when Claude Code ends right after it', async () => {
+    const { spawn } = fakeTerminal({ onCode: () => [TOKEN], exitAfterToken: true })
+    const signIn = new SetupTokenSignIn({ spawn, nameFor: async () => null })
+    const attempt = await signIn.start()
+    expect(await signIn.submitCode(attempt.id, 'abc')).toMatchObject({ state: 'done' })
+    expect(signIn.take(attempt.id)).toBe(TOKEN)
   })
 
   it('drops a held token when the sign-in is cancelled after it', async () => {
