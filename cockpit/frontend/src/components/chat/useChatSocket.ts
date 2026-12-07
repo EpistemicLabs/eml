@@ -79,7 +79,7 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
   // The messages sent with images or files: a refusal of one asks for them again.
   const attachedSends = useRef(new Set<string>());
   // Reads waiting for the host's answer (rewind_points), by their id; a dropped connection ends them.
-  const asks = useRef(new Map<string, (answer: unknown) => void>());
+  const asks = useRef(new Map<string, { resolve: (answer: unknown) => void }>());
   // Bumped by "Reconnect": starts the effect over.
   const [attempt, setAttempt] = useState(0);
   // What waits belongs to the session it was written in: another session's view never sends it.
@@ -90,7 +90,7 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
     for (const waiting of waitingRef.current) if (waiting.type === 'send') refuseSentMessage(waitingFor.current, waiting.id as string);
     waitingFor.current = sessionId;
     waitingRef.current = [];
-    for (const answered of asks.current.values()) answered(null);
+    for (const ask of asks.current.values()) ask.resolve(null);
     asks.current.clear();
     waitingFiles.current.clear();
     attachedSends.current.clear();
@@ -143,7 +143,7 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
         if (frame.type === 'rewind_points' && typeof frame.opId === 'string') {
           const answered = asks.current.get(frame.opId);
           asks.current.delete(frame.opId);
-          answered?.(frame);
+          answered?.resolve(frame);
           return;
         }
         if (frame.type === 'rewind_result' && typeof frame.opId === 'string') {
@@ -201,7 +201,7 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
         if (socketRef.current === socket) socketRef.current = null;
         joinedRef.current = false;
         // A read is asked again by whoever needs it; a rewind waits for the next connection to the session.
-        for (const answered of asks.current.values()) answered(null);
+        for (const ask of asks.current.values()) ask.resolve(null);
         asks.current.clear();
         clearBusy();
         if (disposed) return;
@@ -246,7 +246,7 @@ export function useChatSocket(paneId: string, projectId: string, sessionId: stri
   /** Sends a read that the host answers by its opId; resolves with that answer, or null when it went nowhere. */
   const ask = useCallback((frame: Record<string, unknown>): Promise<unknown> => new Promise((resolve) => {
     const opId = crypto.randomUUID();
-    asks.current.set(opId, resolve);
+    asks.current.set(opId, { resolve });
     if (!joinedRef.current || !sendFrame({ ...frame, opId })) {
       asks.current.delete(opId);
       resolve(null);
