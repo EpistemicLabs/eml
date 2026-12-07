@@ -22,7 +22,7 @@ describe('parking a whole task (domain)', () => {
     const change = parkWaits([stale, asked], { until: 'open', owner: 'lara', now: NOW })
     expect(change.waits.map((w) => w.snoozed_until)).toEqual(['open', 'open'])
     expect(change.changed.map((c) => c.id)).toEqual(['blocker-1', 's1'])
-    const facts = { status: 'active', owner: 'lara', waitingOn: urgentWaitOf({ waits: change.waits }), parentActive: null }
+    const facts = { status: 'active', owner: 'lara', waitingOn: urgentWaitOf({ waits: change.waits }) }
     expect(turnOf(facts, { working: false, sessions: 0, nextRunAt: null }, 'lara', Date.parse(NOW))).toEqual({ turn: 'parked' })
   })
 

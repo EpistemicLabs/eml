@@ -23,8 +23,8 @@ import { waitsBody, waitsOf, withoutReviewsOn, type Wait } from '../domain/task-
  * main task without an agent ended its turn and asked nothing.
  * A close that leaves only dropped steps brings nothing back.
  *
- * Derived from the brain alone, so a restart neither loses nor repeats it: a main task qualifies when it is active,
- * has steps, none of them open and not all of them dropped, and the last one closed within WINDOW_MS. It is skipped
+ * Derived from the brain alone, so a restart neither loses nor repeats it: a main task qualifies when it is open
+ * (planned too: its steps run whatever its status, decision runner-starts-steps-regardless-of-parent), has steps, none of them open and not all of them dropped, and the last one closed within WINDOW_MS. It is skipped
  * when, since then, its journal holds the answer (answeredSince). While a session works on it, it waits for a later
  * tick. In a shared space only the owner's cockpit writes it.
  *
@@ -199,7 +199,7 @@ export function createStepsDone(deps: StepsDoneDeps): StepsDone {
     // step that opens between this read and the write is not guarded; the board holds the review back then.
     const { patch } = await trackWaits(brain, parentId, async (task: Task) => {
       const owner = task.properties?.assignee_ids?.[0]
-      if (task.status !== 'active' || !owner || (space.shared && owner !== deps.me)) return null
+      if (!OPEN.has(task.status) || !owner || (space.shared && owner !== deps.me)) return null
       const closed = await lastClosed(brain, parentId)
       const now = deps.now()
       if (!closed || closed.at < new Date(now - WINDOW_MS).toISOString() || deps.working(parentId)) return null
@@ -227,9 +227,9 @@ export function createStepsDone(deps: StepsDoneDeps): StepsDone {
       listed(brain, 'planned'), listed(brain, 'active'),
       ...['resolved', 'invalidated', 'superseded'].map((status) => listed(brain, status, after)),
     ])
-    // The lists only rule out: a main task with an open step, not active, or another member's. What is left is read.
+    // The lists only rule out: a main task with an open step, closed, or another member's. What is left is read.
     const waiting = new Set([...planned, ...active].map((t) => t.parent_id))
-    const mine = new Set(active.filter((t) => !space.shared || t.properties?.assignee_ids?.[0] === deps.me).map((t) => t.id))
+    const mine = new Set([...planned, ...active].filter((t) => !space.shared || t.properties?.assignee_ids?.[0] === deps.me).map((t) => t.id))
     const newest = new Map<string, string>()
     for (const { parent_id: parentId, updated_at: at } of closed.flat()) {
       if (parentId && at && mine.has(parentId) && !waiting.has(parentId) && (newest.get(parentId) ?? '') < at) newest.set(parentId, at)

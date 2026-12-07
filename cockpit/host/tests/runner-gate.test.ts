@@ -14,7 +14,7 @@ const gate = (patch: Partial<GateInput> = {}) => runnerBlock({ task: ready(), de
 describe('the runner gate', () => {
   it('lets a ready step start', () => {
     expect(gate()).toBeNull()
-    expect(gate({ parent: { id: 'plan', task: t('plan', 'active') }, deps: [{ id: 'a', task: t('a', 'resolved') }] })).toBeNull()
+    expect(gate({ parentId: 'plan', deps: [{ id: 'a', task: t('a', 'resolved') }] })).toBeNull()
   })
 
   it('is not runner work when closed, without a delegate or a checkpoint, or without an open request; an active one with a request is (v0.23)', () => {
@@ -43,9 +43,9 @@ describe('the runner gate', () => {
     expect(gate({ task: ready({ waits: [outside] }), lastRunStartedAt: '2026-11-24T10:00:01.000Z' })).toEqual({ kind: 'not_runner_work' })
   })
 
-  it('names a parent that is not active, or that the brain could not give', () => {
-    expect(gate({ parent: { id: 'plan', task: t('plan', 'planned') } })).toEqual({ kind: 'parent', parentId: 'plan', status: 'planned' })
-    expect(gate({ parent: { id: 'plan', task: null } })).toEqual({ kind: 'parent', parentId: 'plan', status: null })
+  it('starts a step whatever its parent\'s status: the parent is only its cap group', () => {
+    // Decision runner-starts-steps-regardless-of-parent: the gate does not read the parent at all.
+    expect(gate({ parentId: 'plan' })).toBeNull()
   })
 
   it('names the first step it depends on that is not resolved, with its state, and how many more wait', () => {
@@ -61,9 +61,9 @@ describe('the runner gate', () => {
   it('names the cap, per parent or for standalone tasks', () => {
     expect(gate({ running: MAX_STANDALONE })).toEqual({ kind: 'cap', running: MAX_STANDALONE, max: MAX_STANDALONE, standalone: true })
     expect(gate({ running: MAX_RUNNING })).toBeNull()
-    expect(gate({ running: MAX_RUNNING, parent: { id: 'plan', task: t('plan', 'active') } })).toEqual({ kind: 'cap', running: MAX_RUNNING, max: MAX_RUNNING, standalone: false })
+    expect(gate({ running: MAX_RUNNING, parentId: 'plan' })).toEqual({ kind: 'cap', running: MAX_RUNNING, max: MAX_RUNNING, standalone: false })
     expect(gate({ running: MAX_STANDALONE - 1 })).toBeNull()
-    expect(gate({ running: MAX_RUNNING - 1, parent: { id: 'plan', task: t('plan', 'active') } })).toBeNull()
+    expect(gate({ running: MAX_RUNNING - 1, parentId: 'plan' })).toBeNull()
   })
 
   it('names a task outside a project', () => {
@@ -80,9 +80,8 @@ describe('the runner gate', () => {
     expect(gate({ task: theirs, shared: true, deps: [{ id: 'pr', task: t('pr', 'active') }] })).toMatchObject({ kind: 'depends' })
   })
 
-  it('names the reason a person needs first: a wait before the tree, the tree before the cap', () => {
+  it('names the reason a person needs first: a wait before the steps it depends on, those before the cap', () => {
     expect(gate({ task: ready({ waiting_on: { who: 'kim' } }), held: true, running: 9 })).toMatchObject({ kind: 'waiting' })
-    expect(gate({ parent: { id: 'p', task: t('p', 'planned') }, deps: [{ id: 'a', task: t('a', 'planned') }] })).toMatchObject({ kind: 'parent' })
     expect(gate({ deps: [{ id: 'a', task: t('a', 'planned') }], running: 9 })).toMatchObject({ kind: 'depends' })
   })
 

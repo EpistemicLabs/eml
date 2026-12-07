@@ -16,7 +16,8 @@ export function stateIconOf(task: TaskLike): StateIconKind {
   if (hue === 'you') return 'you';
   if (hue === 'stopped') return 'stopped';
   if (task.turn === 'agent_working') return 'working';
-  if (task.status === 'planned') return 'planned';
+  // A planned task with a step under way is in progress (decision runner-starts-steps-regardless-of-parent).
+  if (task.status === 'planned' && !task.stepStarted) return 'planned';
   return 'quiet';
 }
 

@@ -81,6 +81,8 @@ export interface BoardTask {
   turn: Turn | null
   /** Where Now shows it instead of Needs you: nobody started it, or nobody is on it (domain/task-turn.ts placeOf). */
   place?: Place
+  /** Planned, with one of its open steps started: in progress all the same (domain/task-turn.ts TaskFacts.stepStarted). */
+  stepStarted?: true
   /** Its delegation has an open request: the runner is to start its delegate. */
   requested?: true
   group?: TurnGroup
@@ -692,7 +694,7 @@ export function createTaskBoard(deps: TaskBoardDeps) {
         const parentId = row.parent_id ?? null
         return runnerBlock({
           task: row as GateTask,
-          ...(parentId ? { parent: { id: parentId, task: await gateTask(parentId) } } : {}),
+          ...(parentId ? { parentId } : {}),
           deps: await Promise.all((row.properties?.depends_on ?? []).map(async (id) => ({ id, task: await gateTask(id) }))),
           running: runningIn(parentId),
           shared: space.shared, me: deps.viewer,
@@ -728,14 +730,13 @@ export function createTaskBoard(deps: TaskBoardDeps) {
           priority: props.priority,
           due: props.due_date,
           closedAt: row.status === 'resolved' ? row.updated_at : undefined,
-          // The board loads every open task, so a parent it does not hold is closed.
-          parentActive: row.parent_id ? statusOf.get(row.parent_id) === 'active' : null,
         }
         if (requestOpen(row, lastStarts.get(row.id) ?? null)) {
           facts.requested = true
           facts.runner = await blockOf(row)
         }
         const children = OPEN_STATUSES.has(row.status) ? openSteps.get(row.id) ?? [] : []
+        if (children.some((c) => c.status === 'active')) facts.stepStarted = true
         const stepFacts: StepFacts[] = []
         for (const child of children) {
           // A step already on the path (a loop in the links) is not covered.
@@ -777,7 +778,6 @@ export function createTaskBoard(deps: TaskBoardDeps) {
         }
         const { facts, live, schedule, turn, steps } = await evaluate(row)
         if (turn === null) continue
-        const stepsWaiting = rows.filter((r) => r.parent_id === row.id && r.status === 'planned').length
         const command = commandOf(row.id)
         const parentId = row.parent_id ?? null
         const originId = row.origin_task_id ?? null
@@ -810,11 +810,12 @@ export function createTaskBoard(deps: TaskBoardDeps) {
           })(),
           turn: turn?.turn ?? null,
           ...(() => { const place = placeOf(facts, turn); return place ? { place } : {} })(),
+          ...(facts.stepStarted && row.status === 'planned' ? { stepStarted: true as const } : {}),
           ...(turn?.group ? { group: turn.group } : {}),
           ...(turn?.reason ? { reason: turn.reason } : {}),
           // A wait on someone or a job's next run already put it in its turn; the card needs the other reasons.
           ...(facts.runner && !['not_runner_work', 'waiting', 'scheduled'].includes(facts.runner.kind) ? { runner: facts.runner } : {}),
-          coverage: coverageOf(facts, live, deps.viewer, now, stepsWaiting),
+          coverage: coverageOf(facts, live, deps.viewer, now),
           urgency: urgencyOf(facts, live, deps.viewer, now),
           important: isImportant(facts, live, deps.viewer, now),
           // A closed task's sessions are put away (the router archives them as it closes): its chat still shows.
@@ -1217,7 +1218,6 @@ export function startHoldOf(task: Pick<BoardTask, 'requested' | 'turn' | 'group'
   if (!task.requested || !task.turn) return null
   if (task.turn === 'parked') return 'it is parked'
   const block = task.runner
-  if (block?.kind === 'parent' || task.group === 'parent') return 'its parent task is not in progress'
   if (block?.kind === 'no_project' || task.reason === 'no_project') return 'it is in no project'
   if (task.reason === 'step_dropped') return 'a step it depends on was dropped'
   // Next in line, or waiting on a step it depends on: the runner starts it after that step, with the words.

@@ -111,8 +111,6 @@ describe('what a card says', () => {
     expect(cardLine(blocked({ kind: 'cap', running: 5, max: 5, standalone: false }), NOW)).toBe('Waits for a free slot: 5 of 5 steps of its parent run.');
     expect(cardLine(blocked({ kind: 'busy' }), NOW)).toBe('A session is open on it, so the runner leaves it to that session.');
     expect(cardLine(blocked({ kind: 'held' }), NOW)).toMatch(/^Just handed over, or you work on it with Atlas/);
-    expect(cardLine(task({ turn: 'needs_you', group: 'parent', delegate: 'atlas', runner: { kind: 'parent', parentId: 'p', status: 'resolved' } }), NOW)).toBe('Its parent task is closed, so it will not start.');
-    expect(cardLine(task({ turn: 'needs_you', group: 'parent', delegate: 'atlas', runner: { kind: 'parent', parentId: 'p', status: 'planned' } }), NOW)).toBe('Starts when its parent task is active.');
     expect(cardLine(task({ turn: 'needs_you', group: 'nobody', reason: 'step_dropped', delegate: 'atlas', runner: { kind: 'depends', stepId: 'x', title: 'old-step', status: 'invalidated', more: 0 } }), NOW)).toBe('Waits for “Old step”, which was dropped. Remove the dependency or drop this step.');
     expect(cardLine(task({ turn: 'needs_you', group: 'nobody', reason: 'no_project', delegate: 'atlas', runner: { kind: 'no_project', scope: 'global' } }), NOW)).toMatch(/^Delegated outside a project/);
     expect(cardLine(task({ turn: 'agent_scheduled', group: 'runner', delegate: 'motti', runner: { kind: 'other_member', owner: 'dominik' } }), NOW)).toBe("Motti is next in line on Dominik's cockpit.");
@@ -296,7 +294,6 @@ describe('the Tasks page', () => {
     expect(wait({ who: 'jonas', kind: 'review' }, { owner: 'dominik' })).toEqual({ text: "Jonas's move · review", you: false });
     expect(wait({ who: 'jonas', kind: 'review' })).toEqual({ text: "Jonas's move · review", you: true });
     expect(wait({ who: 'lara', kind: 'outside', why: 'The supplier sends the key.' })).toEqual({ text: 'The supplier sends the key', you: false });
-    expect(cardWaiting(task({ group: 'parent' }), 'lara')).toEqual({ text: 'Its parent', you: false });
     // Waiting without a person's wait says on what: its steps, the step it depends on, a session's check, another member.
     expect(cardWaiting(task({ turn: 'waiting_on_others', group: 'steps', steps: { open: [{ id: 's', name: 'Build', how: 'working', who: 'nova' }], covered: true } as never }), 'lara', NOW)).toEqual({ text: 'Step “Build” · Nova working', you: false });
     expect(cardWaiting(task({ turn: 'waiting_on_others', group: 'depends', runner: { kind: 'depends', stepId: 'pr', title: 'open-the-pr', status: 'active', more: 0 } as never }), 'lara')).toEqual({ text: 'Step “Open the pr”', you: false });

@@ -22,8 +22,8 @@ import type { SignInGap } from '../domain/sign-in-gate.js'
  *     open request: no run on it started after delegation.requested_at
  *     (domain/delegation.ts). Its status is planned or active: it never goes
  *     back to planned to start again;
- *   - as a step (a sub-task), its parent task is active (a parked plan does
- *     not run); a standalone task with a checkpoint needs no parent;
+ *   - as a step (a sub-task), whatever its parent's status: a started step runs
+ *     (decision runner-starts-steps-regardless-of-parent); a standalone task with a checkpoint needs no parent;
  *   - every task in its depends_on is resolved;
  *   - nobody is waited on, except someone outside (domain/runner-gate.ts), its hand-over can no longer be undone,
  *     and its schedule has no run coming up that will start it;
@@ -226,7 +226,7 @@ export function createTaskRunner(deps: TaskRunnerDeps): TaskRunner {
       const dependsOn = step.properties?.depends_on ?? []
       const block = runnerBlock({
         task: step,
-        ...(parentId ? { parent: { id: parentId, task: parent ?? null } } : {}),
+        ...(parentId ? { parentId } : {}),
         deps: await Promise.all(dependsOn.map(async (id) => ({ id, task: await get(id) }))),
         running: started.get(group) ?? 0,
         shared: space.shared, me: deps.me,

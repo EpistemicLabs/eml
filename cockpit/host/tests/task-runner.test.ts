@@ -192,17 +192,23 @@ describe('task runner', () => {
     expect(started).toHaveLength(2)
   })
 
-  it('leaves steps that wait for a dependency, have no delegate or no checkpoint, or whose task is not active', async () => {
+  it('leaves steps that wait for a dependency, or have no delegate or no checkpoint', async () => {
     const { started } = await run([
       { id: 'plan', status: 'active' },
-      { id: 'parked', status: 'planned' },
       { id: 'a', status: 'active', parent: 'plan', checkpoint: 'none', delegate: 'atlas' },
       { id: 'waits', status: 'planned', parent: 'plan', checkpoint: 'none', depends_on: ['a'], delegate: 'atlas' },
       { id: 'mine', status: 'planned', parent: 'plan', checkpoint: 'none', assignee_ids: ['lara'] },
       { id: 'plain', status: 'planned', parent: 'plan', delegate: 'atlas' },
-      { id: 'idle', status: 'planned', parent: 'parked', checkpoint: 'none', delegate: 'atlas' },
     ])
     expect(started).toEqual([])
+  })
+
+  it('starts a step whatever its parent\'s status (decision runner-starts-steps-regardless-of-parent)', async () => {
+    const { started } = await run([
+      { id: 'parked', status: 'planned' },
+      { id: 'idle', status: 'planned', parent: 'parked', checkpoint: 'none', delegate: 'atlas' },
+    ])
+    expect(started.map((s) => s.id)).toEqual(['idle'])
   })
 
   it('starts a delegated task whose owner is a person, but not while someone is waited on, its hand-over can be undone, or its schedule will start it', async () => {

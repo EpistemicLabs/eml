@@ -303,7 +303,7 @@ export function createHandBacks(deps: HandBacksDeps): HandBacks {
       store.update(ids(rows), { state: 'orphaned' })
       return false
     }
-    if (parent.status !== 'active' || deps.sessionOn(parentId) || deps.starting(parentId)) return false
+    if (deps.sessionOn(parentId) || deps.starting(parentId)) return false
     const now = rows.map((r) => store.get(r.id)).filter((r): r is HandBack => r !== undefined && isUnread(r))
     if (now.length === 0) return true
     const goalOnly = !parent.properties?.delegate
