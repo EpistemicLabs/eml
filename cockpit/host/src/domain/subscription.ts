@@ -33,6 +33,8 @@ export interface Subscription {
   id: string
   cli: ProviderId
   kind: Exclude<SubscriptionKind, 'own'>
+  /** What the user calls it (given when it is added, renamable): what the agent pickers show. */
+  name: string
   /** The plan as the user knows it ("Claude Max"); for an API, its model. Null when nothing says. */
   label: string | null
   /** The account's email; for an API, the endpoint's host. Null when nothing says. */
@@ -79,6 +81,27 @@ export function claudePlanLabel(plan: string | null | undefined): string | null 
 const OAUTH_PREFIX = 'sk-ant-oat'
 const API_KEY_PREFIX = 'sk-ant-api'
 const TOKEN_SHAPE = /^[A-Za-z0-9_-]{20,512}$/
+
+const NAME_MAX = 80
+const NAME_NEEDED = 'Give it a name, such as its plan and email.'
+
+/** A name the user gives a subscription, trimmed; an error in the user's words when it can't be one. */
+export function validSubscriptionName(raw: unknown): { name: string } | { error: string } {
+  const name = typeof raw === 'string' ? raw.trim() : ''
+  if (!name) return { error: NAME_NEEDED }
+  if (name.length > NAME_MAX) return { error: `A name has at most ${NAME_MAX} characters.` }
+  // One line: no control characters.
+  if ([...name].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f)) return { error: 'A name is one line of text.' }
+  return { name }
+}
+
+/** The name suggested for what a CLI reports ("Claude Max · a@example.com", "qwen3 · host"); null when it reports neither. */
+export function nameOf(label: string | null, who: string | null): string | null {
+  return [label, who].filter(Boolean).join(' · ') || null
+}
+
+/** The name of a subscription kept before names, when nothing says more: what it is. */
+export const KIND_NAMES: Record<Exclude<SubscriptionKind, 'own'>, string> = { token: 'Claude Code subscription', api: 'Qwen Code API' }
 
 /** A pasted Claude Code token, cleaned; an error in the user's words when it can't be one. */
 export function validClaudeToken(raw: unknown): { token: string } | { error: string } {

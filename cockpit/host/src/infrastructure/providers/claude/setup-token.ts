@@ -13,8 +13,9 @@ import { loginEnv } from './sign-in.js'
  * setup-token` for the user, so no terminal is needed. Claude Code 2.1 draws it with its terminal UI only, so it runs
  * in a pseudo-terminal: it shows a sign-in link ("Browser didn't open? Use the URL below"), then waits for the code
  * the page ends with ("Paste code here if prompted"); the host types the code the user pasted, and Claude Code prints
- * a long-lived token (sk-ant-oat…) good for a year. The token goes to `onToken` (which keeps it as a subscription) and
- * nowhere else: not into a log, an error or an answer. Claude Code runs in a scratch config folder made for the
+ * a long-lived token (sk-ant-oat…) good for a year. The host holds the token, with the name `nameFor` suggests, until
+ * the page names the subscription (`take` hands it out once, to the subscription made of it) or the attempt ends; it
+ * goes nowhere else: not into a log, an error or an answer. Claude Code runs in a scratch config folder made for the
  * attempt and removed after it, so no agent's folder and no sign-in of the user's is touched.
  */
 
@@ -29,13 +30,13 @@ export interface TokenTerminal {
 export type SpawnTokenTerminal = (bin: string, args: string[], env: Record<string, string>) => TokenTerminal
 
 export interface SetupTokenAttempt extends SignInAttempt {
-  /** The subscription the token became, once done. */
-  subscriptionId: string | null
+  /** Once done: the name Claude Code's word on the token suggests ("Claude Max · a@example.com"); null when it says none. */
+  suggestedName: string | null
 }
 
 export interface SetupTokenDeps {
-  /** Keeps the token as a subscription; returns its id. */
-  onToken(token: string): Promise<string>
+  /** The name suggested for the token (application/subscriptions.ts nameFor); null for none. */
+  nameFor(token: string): Promise<string | null>
   spawn?: SpawnTokenTerminal
   urlTimeoutMs?: number
   codeTimeoutMs?: number
@@ -72,13 +73,21 @@ interface Running {
   exited: Promise<void>
   expiry: NodeJS.Timeout
   codeTimer: NodeJS.Timeout | null
-  /** The token being kept as a subscription, once Claude Code printed it. */
+  /** The name being found for the token, once Claude Code printed it. */
   saving: Promise<void> | null
+}
+
+/** A token held for the page to name, by its attempt; dropped when taken, cancelled or old. */
+interface Held {
+  attemptId: string
+  token: string
+  expiry: NodeJS.Timeout
 }
 
 export class SetupTokenSignIn {
   private current: Running | null = null
   private finished: SetupTokenAttempt | null = null
+  private held: Held | null = null
   private spawnTerminal: SpawnTokenTerminal
 
   constructor(private deps: SetupTokenDeps) {
@@ -88,6 +97,7 @@ export class SetupTokenSignIn {
   async start(): Promise<SetupTokenAttempt> {
     await this.cancel(this.current?.attempt.id ?? '')
     this.finished = null
+    this.drop()
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'eml-setup-token-'))
     fs.chmodSync(folder, 0o700)
     let terminal: TokenTerminal
@@ -119,7 +129,7 @@ export class SetupTokenSignIn {
       fs.rmSync(folder, { recursive: true, force: true })
       throw err
     })
-    const attempt: SetupTokenAttempt = { id: randomUUID(), state: 'waiting', url, userCode: null, takesCode: true, error: null, subscriptionId: null }
+    const attempt: SetupTokenAttempt = { id: randomUUID(), state: 'waiting', url, userCode: null, takesCode: true, error: null, suggestedName: null }
     running = {
       attempt, terminal, folder, output, exited, codeTimer: null, saving: null,
       expiry: setTimeout(() => void this.cancel(attempt.id), this.deps.attemptTtlMs ?? ATTEMPT_TTL_MS),
@@ -155,7 +165,16 @@ export class SetupTokenSignIn {
     return this.read(id) ?? { ...running.attempt }
   }
 
+  /** The token of a finished attempt, once; null when there is none (taken, cancelled, too old). */
+  take(id: string): string | null {
+    if (this.held?.attemptId !== id) return null
+    const { token } = this.held
+    this.drop()
+    return token
+  }
+
   async cancel(id: string): Promise<SetupTokenAttempt | null> {
+    if (this.held?.attemptId === id) this.drop()
     const running = this.current
     if (!running || running.attempt.id !== id) return this.read(id)
     running.attempt.state = 'cancelled'
@@ -165,16 +184,19 @@ export class SetupTokenSignIn {
     return { ...running.attempt }
   }
 
-  /** Claude Code printed the token: it becomes a subscription, and Claude Code is ended. */
+  /** Claude Code printed the token: it is held with the name suggested for it, and Claude Code is ended. */
   private async took(running: Running, token: string): Promise<void> {
-    try {
-      running.attempt.subscriptionId = await this.deps.onToken(token)
-      running.attempt.state = 'done'
-    } catch (err) {
-      running.attempt.state = 'failed'
-      running.attempt.error = (err as Error).message
-    }
+    running.attempt.suggestedName = await this.deps.nameFor(token).catch(() => null)
+    this.drop()
+    const attemptId = running.attempt.id
+    this.held = { attemptId, token, expiry: setTimeout(() => { if (this.held?.attemptId === attemptId) this.drop() }, this.deps.attemptTtlMs ?? ATTEMPT_TTL_MS) }
+    running.attempt.state = 'done'
     running.terminal.kill()
+  }
+
+  private drop(): void {
+    if (this.held) clearTimeout(this.held.expiry)
+    this.held = null
   }
 
   private ended(running: Running): void {

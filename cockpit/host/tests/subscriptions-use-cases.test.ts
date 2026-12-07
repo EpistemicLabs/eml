@@ -10,38 +10,58 @@ import { fileSubscriptionStore } from '../src/infrastructure/subscription-store.
 
 const TOKEN = `sk-ant-oat01-${'b'.repeat(40)}`
 
-function setup(agents: SubscriptionAgentView[], accounts: Record<string, Record<string, { email: string | null; plan: string | null } | null>> = {}) {
+type Account = { email: string | null; plan: string | null }
+
+function setup(agents: SubscriptionAgentView[], accounts: Record<string, Record<string, Account | null>> = {}, profile: Account | null = { email: 'a@example.com', plan: 'max' }) {
   const store = fileSubscriptionStore(join(mkdtempSync(join(tmpdir(), 'cockpit-subs-uc-')), 'subscriptions.json'))
   const subscriptions = createSubscriptions({
     store,
     agents: { list: async () => agents, accounts: async (id) => accounts[id] ?? {} },
-    profile: async () => ({ email: 'a@example.com', plan: 'max' }),
+    profile: async () => profile,
   })
   return { store, subscriptions }
 }
 
 describe('the subscriptions', () => {
-  it('adds a Claude Code subscription from a setup-token, named by who it belongs to, without the token in the view', async () => {
+  it('adds a Claude Code subscription from a setup-token under the name given, without the token in the view', async () => {
     const { store, subscriptions } = setup([])
-    const made = await subscriptions.addClaudeToken(` ${TOKEN} `)
-    expect(made).toMatchObject({ cli: 'claude', kind: 'token', label: 'Claude Max', who: 'a@example.com', agents: [], removable: true })
+    const made = await subscriptions.addClaudeToken(` ${TOKEN} `, ' Work Max ')
+    expect(made).toMatchObject({ cli: 'claude', kind: 'token', name: 'Work Max', label: 'Claude Max', who: 'a@example.com', agents: [], removable: true })
     expect(JSON.stringify(await subscriptions.list())).not.toContain(TOKEN)
     expect(store.secretOf(made.id)).toEqual({ token: TOKEN })
-    await expect(subscriptions.addClaudeToken('nope')).rejects.toBeInstanceOf(SubscriptionError)
+    await expect(subscriptions.addClaudeToken('nope', 'x')).rejects.toBeInstanceOf(SubscriptionError)
+  })
+
+  it('names a token by its plan and email when Claude Code says them and no name is given, and asks for one when it does not', async () => {
+    expect((await setup([]).subscriptions.addClaudeToken(TOKEN)).name).toBe('Claude Max · a@example.com')
+    expect(await setup([]).subscriptions.nameFor(TOKEN)).toBe('Claude Max · a@example.com')
+    const silent = setup([], {}, null).subscriptions
+    expect(await silent.nameFor(TOKEN)).toBeNull()
+    await expect(silent.addClaudeToken(TOKEN)).rejects.toMatchObject({ code: 'INVALID_INPUT', message: 'Give it a name, such as its plan and email.' })
+  })
+
+  it('renames a subscription, and refuses an empty name or an unknown one', async () => {
+    const { subscriptions } = setup([])
+    const made = await subscriptions.addClaudeToken(TOKEN, 'Old')
+    expect(await subscriptions.rename(made.id, ' Team Max ')).toMatchObject({ id: made.id, name: 'Team Max' })
+    await expect(subscriptions.rename(made.id, ' ')).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+    await expect(subscriptions.rename('sub-nothere0', 'x')).rejects.toMatchObject({ code: 'NO_SUCH_SUBSCRIPTION' })
+    await expect(subscriptions.rename('own:claude:atlas', 'x')).rejects.toMatchObject({ code: 'NO_SUCH_SUBSCRIPTION' })
   })
 
   it('adds a Qwen Code API by its host and model', async () => {
     const { subscriptions } = setup([])
     const made = await subscriptions.addApi({ baseUrl: 'https://maas.example.com/compatible-mode/v1', model: 'qwen3', apiKey: 'sk-q' })
-    expect(made).toMatchObject({ cli: 'qwen', kind: 'api', label: 'qwen3', who: 'maas.example.com', endpoint: { baseUrl: 'https://maas.example.com/compatible-mode/v1', model: 'qwen3' } })
+    expect(made).toMatchObject({ cli: 'qwen', kind: 'api', name: 'qwen3 · maas.example.com', label: 'qwen3', who: 'maas.example.com', endpoint: { baseUrl: 'https://maas.example.com/compatible-mode/v1', model: 'qwen3' } })
     expect(JSON.stringify(made)).not.toContain('sk-q')
     await expect(subscriptions.addApi({ baseUrl: 'x', model: 'm' })).rejects.toThrow('http(s)')
+    expect((await subscriptions.addApi({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'm', name: 'Local' })).name).toBe('Local')
   })
 
   it('lists the agents on each, and removes one only when none runs on it', async () => {
     const agents: SubscriptionAgentView[] = [{ id: 'atlas', name: 'atlas', use: { claude: null, codex: 'own', qwen: null }, start: 'claude' }]
     const { subscriptions } = setup(agents)
-    const made = await subscriptions.addClaudeToken(TOKEN)
+    const made = await subscriptions.addClaudeToken(TOKEN, 'Max')
     agents[0].use = { claude: made.id, codex: 'own', qwen: null }
     const [listed] = (await subscriptions.list()).filter((s) => s.id === made.id)
     expect(listed).toMatchObject({ agents: [{ id: 'atlas', name: 'atlas' }], removable: false })
@@ -64,8 +84,8 @@ describe('the subscriptions', () => {
       nova: { claude: null, codex: null },
     })
     expect(await subscriptions.list()).toEqual([
-      { id: 'own:claude:atlas', cli: 'claude', kind: 'own', label: 'Claude Max', who: 'l@example.com', agents: [{ id: 'atlas', name: 'atlas' }], removable: false, removalProblem: expect.any(String) },
-      { id: 'own:codex:l@example.com', cli: 'codex', kind: 'own', label: 'ChatGPT Go', who: 'L@example.com', agents: [{ id: 'atlas', name: 'atlas' }, { id: 'sachi', name: 'Sachi' }], removable: false, removalProblem: expect.any(String) },
+      { id: 'own:claude:atlas', cli: 'claude', kind: 'own', name: "Claude Max · l@example.com · atlas's own sign-in", label: 'Claude Max', who: 'l@example.com', agents: [{ id: 'atlas', name: 'atlas' }], removable: false, removalProblem: expect.any(String) },
+      { id: 'own:codex:l@example.com', cli: 'codex', kind: 'own', name: 'ChatGPT Go · L@example.com', label: 'ChatGPT Go', who: 'L@example.com', agents: [{ id: 'atlas', name: 'atlas' }, { id: 'sachi', name: 'Sachi' }], removable: false, removalProblem: expect.any(String) },
     ])
   })
 })

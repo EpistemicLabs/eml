@@ -2,14 +2,14 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { PROVIDER_IDS, type ProviderId } from '../domain/agent-provider.js'
-import { SUBSCRIPTION_ID, type Subscription, type SubscriptionSecret } from '../domain/subscription.js'
+import { KIND_NAMES, SUBSCRIPTION_ID, nameOf, type Subscription, type SubscriptionSecret } from '../domain/subscription.js'
 import type { SubscriptionStore } from '../application/subscriptions.js'
 import { SUBSCRIPTIONS_FILE } from '../paths.js'
 
 /**
  * The subscriptions and APIs agents run on (domain/subscription.ts), in one owner-only file in the home:
  *
- *   { "subscriptions": [{ id, cli, kind, label, who, endpoint?, fromLogin?, since, secret: { token? | apiKey? } }] }
+ *   { "subscriptions": [{ id, cli, kind, name, label, who, endpoint?, fromLogin?, since, secret: { token? | apiKey? } }] }
  *
  * The secret stays in this file and in the environment of the sessions that run on it: `list` and `get` leave it out,
  * only `secretOf` hands it out, to a session's launch. Read on every call (it is small), so a subscription added or
@@ -29,12 +29,16 @@ function parseEntry(raw: unknown): StoredSubscription | null {
   if (typeof e.id !== 'string' || !SUBSCRIPTION_ID.test(e.id) || !isCli(e.cli) || (e.kind !== 'token' && e.kind !== 'api')) return null
   const secret = (e.secret && typeof e.secret === 'object' ? e.secret : {}) as Record<string, unknown>
   const endpoint = e.endpoint as Record<string, unknown> | undefined
+  const label = text(e.label)
+  const who = text(e.who)
   return {
     id: e.id,
     cli: e.cli,
     kind: e.kind,
-    label: text(e.label),
-    who: text(e.who),
+    // One kept before names is named by its plan and who, else by what it is.
+    name: text(e.name) ?? nameOf(label, who) ?? KIND_NAMES[e.kind],
+    label,
+    who,
     ...(endpoint && typeof endpoint.baseUrl === 'string' && typeof endpoint.model === 'string' ? { endpoint: { baseUrl: endpoint.baseUrl, model: endpoint.model } } : {}),
     ...(text(e.fromLogin) ? { fromLogin: e.fromLogin as string } : {}),
     since: text(e.since) ?? new Date(0).toISOString(),
@@ -78,6 +82,13 @@ export function fileSubscriptionStore(file: string = SUBSCRIPTIONS_FILE): Subscr
       const made: StoredSubscription = { ...entry, id, since: new Date().toISOString(), secret }
       write([...entries, made])
       return withoutSecret(made)
+    },
+    rename(id, name) {
+      const entries = read()
+      const found = entries.find((e) => e.id === id)
+      if (!found) return false
+      write(entries.map((e) => (e === found ? { ...e, name } : e)))
+      return true
     },
     remove(id) {
       const entries = read()

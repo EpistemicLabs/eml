@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
-  agentsUsing, claudePlanLabel, endpointHost, isUseValue, subscriptionRemovalProblem, usualChoices, useProblem, validApi, validClaudeToken,
+  agentsUsing, claudePlanLabel, endpointHost, isUseValue, nameOf, subscriptionRemovalProblem, usualChoices, useProblem, validApi, validClaudeToken,
+  validSubscriptionName,
 } from '../src/domain/subscription.js'
 
 // What an agent runs on per agent CLI: a shared subscription, its own folder's sign-in, or none.
@@ -29,6 +30,22 @@ describe('the subscriptions', () => {
     expect(claudePlanLabel('claude_pro')).toBe('Claude Pro')
     expect(claudePlanLabel(null)).toBeNull()
     expect(endpointHost('https://maas.example.com/compatible-mode/v1')).toBe('maas.example.com')
+  })
+
+  it('takes a name the user gives, trimmed, and refuses an empty, overlong or broken one', () => {
+    expect(validSubscriptionName('  Claude Max · a@example.com ')).toEqual({ name: 'Claude Max · a@example.com' })
+    expect(validSubscriptionName('')).toEqual({ error: 'Give it a name, such as its plan and email.' })
+    expect(validSubscriptionName('   ')).toEqual({ error: 'Give it a name, such as its plan and email.' })
+    expect(validSubscriptionName(undefined)).toEqual({ error: 'Give it a name, such as its plan and email.' })
+    expect(validSubscriptionName('x'.repeat(81))).toEqual({ error: 'A name has at most 80 characters.' })
+    expect(validSubscriptionName('a\u0000b')).toEqual({ error: 'A name is one line of text.' })
+  })
+
+  it('suggests a name from the plan and who, and none when neither is known', () => {
+    expect(nameOf('Claude Max', 'a@example.com')).toBe('Claude Max · a@example.com')
+    expect(nameOf(null, 'a@example.com')).toBe('a@example.com')
+    expect(nameOf('qwen3', 'maas.example.com')).toBe('qwen3 · maas.example.com')
+    expect(nameOf(null, null)).toBeNull()
   })
 
   it('lets a record name a subscription for Claude Code and Qwen Code, its own sign-in only where the CLI has one', () => {

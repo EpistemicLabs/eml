@@ -1,7 +1,7 @@
 import type { ProviderId } from '../domain/agent-provider.js'
 import type { LoginAccount } from '../domain/login.js'
 import {
-  OWN, agentsUsing, claudePlanLabel, endpointHost, subscriptionRemovalProblem, validApi, validClaudeToken,
+  OWN, agentsUsing, claudePlanLabel, endpointHost, nameOf, subscriptionRemovalProblem, validApi, validClaudeToken, validSubscriptionName,
   type AgentUse, type Subscription, type SubscriptionKind, type SubscriptionSecret,
 } from '../domain/subscription.js'
 
@@ -19,6 +19,7 @@ export interface SubscriptionStore {
   /** The token or key of a subscription; null when there is no such subscription. */
   secretOf(id: string): SubscriptionSecret | null
   add(entry: Omit<Subscription, 'id' | 'since'>, secret: SubscriptionSecret): Subscription
+  rename(id: string, name: string): boolean
   remove(id: string): boolean
 }
 
@@ -53,6 +54,8 @@ export interface SubscriptionView {
   id: string
   cli: ProviderId
   kind: SubscriptionKind
+  /** What the pickers show: the name the user gave, or for an agent's own sign-in its plan and who. */
+  name: string
   label: string | null
   who: string | null
   agents: Array<{ id: string; name: string }>
@@ -63,9 +66,13 @@ export interface SubscriptionView {
 
 export interface Subscriptions {
   list(): Promise<SubscriptionView[]>
-  /** A Claude Code subscription from a token of `claude setup-token`; `hint`: who it is when Anthropic does not say (an agent's own sign-in it is made from). */
-  addClaudeToken(raw: unknown, hint?: LoginAccount | null): Promise<SubscriptionView>
-  addApi(raw: { baseUrl?: unknown; model?: unknown; apiKey?: unknown }): Promise<SubscriptionView>
+  /** A Claude Code subscription from a token of `claude setup-token`, named `name`; without one, by its plan and email when Claude Code says them. */
+  addClaudeToken(raw: unknown, name?: unknown): Promise<SubscriptionView>
+  /** The name suggested for a token: its plan and email as Claude Code says them; null when it says neither. */
+  nameFor(token: string): Promise<string | null>
+  /** A Qwen Code API, named `name`; without one, by its model and host. */
+  addApi(raw: { baseUrl?: unknown; model?: unknown; apiKey?: unknown; name?: unknown }): Promise<SubscriptionView>
+  rename(id: string, name: unknown): Promise<SubscriptionView>
   remove(id: string): Promise<void>
 }
 
@@ -83,12 +90,15 @@ export function codexPlanLabel(plan: string | null | undefined): string | null {
   return `ChatGPT ${bare.split(' ').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')}`
 }
 
+/** Whether a name was given at all (a blank one is given, and refused). */
+const isGiven = (name: unknown): boolean => name !== undefined && name !== null
+
 export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
   const view = (s: Subscription, agents: SubscriptionAgentView[]): SubscriptionView => {
     const on = agentsUsing(s.id, agents)
     const problem = subscriptionRemovalProblem(on.map((a) => a.name))
     return {
-      id: s.id, cli: s.cli, kind: s.kind, label: s.label, who: s.who,
+      id: s.id, cli: s.cli, kind: s.kind, name: s.name, label: s.label, who: s.who,
       agents: on.map((a) => ({ id: a.id, name: a.name })),
       removable: problem === null,
       removalProblem: problem,
@@ -100,15 +110,18 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
   const ownViews = async (agents: SubscriptionAgentView[]): Promise<SubscriptionView[]> => {
     const onOwn = agents.filter((a) => a.use !== null && (a.use.claude === OWN || a.use.codex === OWN))
     const accounts = await Promise.all(onOwn.map(async (a) => ({ agent: a, accounts: await deps.agents.accounts(a.id).catch((): Partial<Record<ProviderId, LoginAccount | null>> => ({})) })))
-    const own = (cli: ProviderId, key: string, label: string | null, who: string | null, on: SubscriptionAgentView[]): SubscriptionView => ({
-      id: `own:${cli}:${key}`, cli, kind: 'own', label, who,
+    const own = (cli: ProviderId, key: string, name: string, label: string | null, who: string | null, on: SubscriptionAgentView[]): SubscriptionView => ({
+      id: `own:${cli}:${key}`, cli, kind: 'own', name, label, who,
       agents: on.map((a) => ({ id: a.id, name: a.name })),
       removable: false,
       removalProblem: 'An agent\'s own sign-in stays with it.',
     })
     const claude = accounts.flatMap(({ agent, accounts: a }) => {
       const account = agent.use?.claude === OWN ? a.claude : null
-      return account ? [own('claude', agent.id, claudePlanLabel(account.plan), account.email, [agent])] : []
+      if (!account) return []
+      const label = claudePlanLabel(account.plan)
+      const name = [nameOf(label, account.email), `${agent.name}'s own sign-in`].filter(Boolean).join(' · ')
+      return [own('claude', agent.id, name, label, account.email, [agent])]
     })
     const byAccount = new Map<string, { account: LoginAccount; agents: SubscriptionAgentView[] }>()
     for (const { agent, accounts: a } of accounts) {
@@ -119,7 +132,10 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
       entry.agents.push(agent)
       byAccount.set(key, entry)
     }
-    const codex = [...byAccount.entries()].map(([key, e]) => own('codex', key, codexPlanLabel(e.account.plan), e.account.email, e.agents))
+    const codex = [...byAccount.entries()].map(([key, e]) => {
+      const label = codexPlanLabel(e.account.plan)
+      return own('codex', key, nameOf(label, e.account.email) ?? `Signed in for ${e.agents.map((a) => a.name).join(', ')}`, label, e.account.email, e.agents)
+    })
     return [...claude, ...codex]
   }
 
@@ -134,23 +150,43 @@ export function createSubscriptions(deps: SubscriptionsDeps): Subscriptions {
       return [...stored, ...own].sort((a, b) => order.indexOf(a.cli) - order.indexOf(b.cli))
     },
 
-    async addClaudeToken(raw, hint) {
+    async addClaudeToken(raw, name) {
       const valid = validClaudeToken(raw)
       if ('error' in valid) throw new SubscriptionError('INVALID_INPUT', valid.error)
       const profile = await deps.profile(valid.token).catch(() => null)
-      const who = profile?.email ?? hint?.email ?? null
-      const label = claudePlanLabel(profile?.plan ?? hint?.plan ?? null)
-      return viewOf(deps.store.add({ cli: 'claude', kind: 'token', label, who }, { token: valid.token }))
+      const label = claudePlanLabel(profile?.plan ?? null)
+      const who = profile?.email ?? null
+      const named = validSubscriptionName(isGiven(name) ? name : nameOf(label, who))
+      if ('error' in named) throw new SubscriptionError('INVALID_INPUT', named.error)
+      return viewOf(deps.store.add({ cli: 'claude', kind: 'token', name: named.name, label, who }, { token: valid.token }))
+    },
+
+    async nameFor(token) {
+      const profile = await deps.profile(token).catch(() => null)
+      return profile ? nameOf(claudePlanLabel(profile.plan), profile.email) : null
     },
 
     async addApi(raw) {
       const valid = validApi(raw)
       if ('error' in valid) throw new SubscriptionError('INVALID_INPUT', valid.error)
+      const host = endpointHost(valid.baseUrl)
+      const named = validSubscriptionName(isGiven(raw.name) ? raw.name : nameOf(valid.model, host))
+      if ('error' in named) throw new SubscriptionError('INVALID_INPUT', named.error)
       const made = deps.store.add(
-        { cli: 'qwen', kind: 'api', label: valid.model, who: endpointHost(valid.baseUrl), endpoint: { baseUrl: valid.baseUrl, model: valid.model } },
+        { cli: 'qwen', kind: 'api', name: named.name, label: valid.model, who: host, endpoint: { baseUrl: valid.baseUrl, model: valid.model } },
         valid.apiKey ? { apiKey: valid.apiKey } : {},
       )
       return viewOf(made)
+    },
+
+    async rename(id, name) {
+      if (!deps.store.get(id)) throw new SubscriptionError('NO_SUCH_SUBSCRIPTION', 'There is no such subscription.')
+      const named = validSubscriptionName(name)
+      if ('error' in named) throw new SubscriptionError('INVALID_INPUT', named.error)
+      deps.store.rename(id, named.name)
+      const renamed = deps.store.get(id)
+      if (!renamed) throw new SubscriptionError('NO_SUCH_SUBSCRIPTION', 'There is no such subscription.')
+      return viewOf(renamed)
     },
 
     async remove(id) {

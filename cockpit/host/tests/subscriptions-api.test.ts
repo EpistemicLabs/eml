@@ -16,8 +16,9 @@ const TOKEN = `sk-ant-oat01-${'e'.repeat(40)}`
 let host: http.Server
 let base: string
 const agents: SubscriptionAgentView[] = [{ id: 'atlas', name: 'atlas', use: { claude: null, codex: 'own', qwen: null }, start: 'claude' }]
-const attempt: SetupTokenAttempt = { id: 'a1', state: 'waiting', url: 'https://claude.ai/oauth/authorize?x', userCode: null, takesCode: true, error: null, subscriptionId: null }
+const attempt: SetupTokenAttempt = { id: 'a1', state: 'waiting', url: 'https://claude.ai/oauth/authorize?x', userCode: null, takesCode: true, error: null, suggestedName: null }
 const codes: string[] = []
+let held: string | null = null
 
 beforeAll(async () => {
   const store = fileSubscriptionStore(join(mkdtempSync(join(tmpdir(), 'cockpit-subs-api-')), 'subscriptions.json'))
@@ -25,7 +26,8 @@ beforeAll(async () => {
   const setupToken = {
     start: async () => ({ ...attempt }),
     read: (id: string) => (id === 'a1' ? { ...attempt } : null),
-    submitCode: async (id: string, code: string) => { codes.push(code); return { ...attempt, state: 'done' as const, subscriptionId: 'sub-made00' } },
+    submitCode: async (id: string, code: string) => { codes.push(code); held = TOKEN; return { ...attempt, state: 'done' as const, suggestedName: 'Claude Max · a@example.com' } },
+    take: (id: string) => { const token = id === 'a1' ? held : null; held = null; return token },
     cancel: async (id: string) => (id === 'a1' ? { ...attempt, state: 'cancelled' as const } : null),
   }
   host = http.createServer((req, res) => {
@@ -50,20 +52,33 @@ const send = (method: string, path: string, body?: unknown) => fetch(`${base}${p
 
 describe('the subscriptions API', () => {
   it('adds a Claude Code subscription and an API, lists them without a token or key, and refuses Codex', async () => {
-    const claude = await send('POST', '/api/subscriptions', { cli: 'claude', token: TOKEN })
+    const claude = await send('POST', '/api/subscriptions', { cli: 'claude', token: TOKEN, name: 'Work Max' })
     expect(claude.status).toBe(201)
-    const qwen = await send('POST', '/api/subscriptions', { cli: 'qwen', baseUrl: 'https://h.example/v1', model: 'qwen3', apiKey: 'sk-secret-q' })
+    expect(((await claude.json()) as { subscription: { name: string } }).subscription.name).toBe('Work Max')
+    const qwen = await send('POST', '/api/subscriptions', { cli: 'qwen', baseUrl: 'https://h.example/v1', model: 'qwen3', apiKey: 'sk-secret-q', name: 'Qwen at h' })
     expect(qwen.status).toBe(201)
     const listed = await (await send('GET', '/api/subscriptions')).text()
     expect(listed).not.toContain(TOKEN)
     expect(listed).not.toContain('sk-secret-q')
     expect(JSON.parse(listed).subscriptions.map((s: { cli: string; kind: string }) => `${s.cli}:${s.kind}`)).toEqual(['claude:token', 'qwen:api'])
     expect((await send('POST', '/api/subscriptions', { cli: 'codex', token: 'at-x' })).status).toBe(400)
-    expect((await send('POST', '/api/subscriptions', { cli: 'claude', token: 'nope' })).status).toBe(400)
+    expect((await send('POST', '/api/subscriptions', { cli: 'claude', token: 'nope', name: 'x' })).status).toBe(400)
+    // Claude Code does not say whose a token is here: without a name it is refused.
+    expect((await send('POST', '/api/subscriptions', { cli: 'claude', token: TOKEN })).status).toBe(400)
+  })
+
+  it('renames one, and refuses an empty name', async () => {
+    const made = (await (await send('POST', '/api/subscriptions', { cli: 'claude', token: TOKEN, name: 'Old' })).json()) as { subscription: { id: string } }
+    const renamed = await send('PATCH', `/api/subscriptions/${made.subscription.id}`, { name: 'New' })
+    expect(renamed.status).toBe(200)
+    expect(await renamed.json()).toMatchObject({ subscription: { id: made.subscription.id, name: 'New' } })
+    expect((await send('PATCH', `/api/subscriptions/${made.subscription.id}`, { name: '' })).status).toBe(400)
+    expect((await send('PATCH', '/api/subscriptions/sub-nothere0', { name: 'x' })).status).toBe(404)
+    await send('DELETE', `/api/subscriptions/${made.subscription.id}`)
   })
 
   it('removes one only when no agent runs on it', async () => {
-    const made = (await (await send('POST', '/api/subscriptions', { cli: 'claude', token: TOKEN })).json()) as { subscription: { id: string } }
+    const made = (await (await send('POST', '/api/subscriptions', { cli: 'claude', token: TOKEN, name: 'Max' })).json()) as { subscription: { id: string } }
     agents[0].use = { claude: made.subscription.id, codex: 'own', qwen: null }
     expect((await send('DELETE', `/api/subscriptions/${made.subscription.id}`)).status).toBe(409)
     agents[0].use = { claude: null, codex: 'own', qwen: null }
@@ -75,8 +90,14 @@ describe('the subscriptions API', () => {
     expect(await (await send('POST', '/api/subscriptions/claude/sign-in')).json()).toMatchObject({ id: 'a1', state: 'waiting', takesCode: true })
     expect((await send('GET', '/api/subscriptions/claude/sign-in/a1')).status).toBe(200)
     expect((await send('GET', '/api/subscriptions/claude/sign-in/zz')).status).toBe(404)
-    expect(await (await send('POST', '/api/subscriptions/claude/sign-in/a1/code', { code: 'abc' })).json()).toMatchObject({ state: 'done', subscriptionId: 'sub-made00' })
+    expect(await (await send('POST', '/api/subscriptions/claude/sign-in/a1/code', { code: 'abc' })).json()).toMatchObject({ state: 'done', suggestedName: 'Claude Max · a@example.com' })
     expect(codes).toEqual(['abc'])
+    // The token waits in the host for its name; a name is asked first, so a refused one keeps the token.
+    expect((await send('POST', '/api/subscriptions', { cli: 'claude', attempt: 'a1', name: ' ' })).status).toBe(400)
+    const kept = await send('POST', '/api/subscriptions', { cli: 'claude', attempt: 'a1', name: 'Claude Max · a@example.com' })
+    expect(kept.status).toBe(201)
+    expect(await kept.text()).not.toContain(TOKEN)
+    expect((await send('POST', '/api/subscriptions', { cli: 'claude', attempt: 'a1', name: 'Again' })).status).toBe(400)
     expect(await (await send('DELETE', '/api/subscriptions/claude/sign-in/a1')).json()).toMatchObject({ state: 'cancelled' })
   })
 })

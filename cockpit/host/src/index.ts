@@ -408,7 +408,7 @@ async function main() {
   const agentAdmin = hostAgents(hostAgentDeps, agentPorts, logins)
   // Settings › Subscriptions & APIs: the subscriptions agents run on, and a Claude Code one signed in once.
   const subscriptions = createSubscriptions({ store: subscriptionStore, agents: agentPorts.subscriptionAgents, profile: (token) => claudeTokenProfile(token) })
-  const setupToken = new SetupTokenSignIn({ onToken: async (token) => (await subscriptions.addClaudeToken(token)).id })
+  const setupToken = new SetupTokenSignIn({ nameFor: (token) => subscriptions.nameFor(token) })
   const row = brainForLocalToken(config?.token ?? brain.token)
   // The plugins per space (application/space-plugins.ts): once per home the cockpit-wide switches
   // carry over and the MCP servers configured outside the plugins are imported; then every space

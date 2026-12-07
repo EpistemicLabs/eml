@@ -2,7 +2,7 @@ import * as fs from 'node:fs'
 import { choicesStored, parseAgentRecord } from '../domain/agent-runtime.js'
 import type { SessionLogin } from '../domain/login.js'
 import { migratedChoices, type MigrationChoices } from '../domain/runtime-migration.js'
-import { endpointHost } from '../domain/subscription.js'
+import { KIND_NAMES, endpointHost, nameOf } from '../domain/subscription.js'
 import type { SubscriptionStore } from '../application/subscriptions.js'
 import { readDefaultProvider } from '../provider-settings.js'
 import { readClaudeLogin, readLoginMode, readPermissionMode } from './providers/claude/login.js'
@@ -28,7 +28,7 @@ export function carryOverChoices(store: SubscriptionStore, logins: SessionLogin[
   const token = readLoginMode() === 'token' ? readClaudeLogin() : null
   if (token) {
     claudeByLogin.home = carried('claude', 'home')
-      ?? store.add({ cli: 'claude', kind: 'token', label: null, who: null, fromLogin: 'home' }, { token }).id
+      ?? store.add({ cli: 'claude', kind: 'token', name: KIND_NAMES.token, label: null, who: null, fromLogin: 'home' }, { token }).id
   }
   const qwenByLogin: Record<string, string> = {}
   for (const login of logins) {
@@ -37,7 +37,7 @@ export function carryOverChoices(store: SubscriptionStore, logins: SessionLogin[
     const apiKey = readQwenApiKey(login)
     qwenByLogin[login.id] = carried('qwen', login.id)
       ?? store.add(
-        { cli: 'qwen', kind: 'api', label: endpoint.model, who: endpointHost(endpoint.baseUrl), endpoint: { baseUrl: endpoint.baseUrl, model: endpoint.model }, fromLogin: login.id },
+        { cli: 'qwen', kind: 'api', name: nameOf(endpoint.model, endpointHost(endpoint.baseUrl)) ?? KIND_NAMES.api, label: endpoint.model, who: endpointHost(endpoint.baseUrl), endpoint: { baseUrl: endpoint.baseUrl, model: endpoint.model }, fromLogin: login.id },
         apiKey ? { apiKey } : {},
       ).id
   }

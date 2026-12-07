@@ -1,17 +1,21 @@
 import type * as http from 'node:http'
 import { SubscriptionError, type Subscriptions } from './application/subscriptions.js'
+import { validSubscriptionName } from './domain/subscription.js'
 import type { SetupTokenSignIn } from './infrastructure/providers/claude/setup-token.js'
 
 /**
  * Settings › Subscriptions & APIs (application/subscriptions.ts):
  *
  *   GET    /api/subscriptions                          → { subscriptions: SubscriptionView[] } (never a token or key)
- *   POST   /api/subscriptions { cli: 'claude', token } → 201 { subscription }: a token from `claude setup-token`
- *   POST   /api/subscriptions { cli: 'qwen', baseUrl, model, apiKey? } → 201 { subscription }: an API
+ *   POST   /api/subscriptions { cli: 'claude', token, name? } → 201 { subscription }: a token from `claude setup-token`
+ *   POST   /api/subscriptions { cli: 'claude', attempt, name } → 201 { subscription }: the token a sign-in got
+ *   POST   /api/subscriptions { cli: 'qwen', baseUrl, model, apiKey?, name? } → 201 { subscription }: an API
+ *   PATCH  /api/subscriptions/:id { name }             → { subscription }, renamed
  *   DELETE /api/subscriptions/:id                      → 204; 409 while an agent runs on it
  *   POST   /api/subscriptions/claude/sign-in           → the attempt: the host runs `claude setup-token`
  *   GET    /api/subscriptions/claude/sign-in/:attempt  → the attempt as it stands
- *   POST   /api/subscriptions/claude/sign-in/:attempt/code { code } → the attempt, done with its subscriptionId
+ *   POST   /api/subscriptions/claude/sign-in/:attempt/code { code } → the attempt, done with its suggestedName; the
+ *                                                        host holds the token until the page names it (above)
  *   DELETE /api/subscriptions/claude/sign-in/:attempt  → the attempt, cancelled
  *
  * Codex takes no subscription: a ChatGPT sign-in can't be shared, each agent signs in on its own page.
@@ -22,7 +26,7 @@ type ReadJson = (req: http.IncomingMessage) => Promise<Record<string, unknown>>
 
 export interface SubscriptionsApiDeps {
   subscriptions: Subscriptions
-  setupToken: Pick<SetupTokenSignIn, 'start' | 'read' | 'submitCode' | 'cancel'>
+  setupToken: Pick<SetupTokenSignIn, 'start' | 'read' | 'submitCode' | 'cancel' | 'take'>
 }
 
 const STATUS: Record<string, number> = { INVALID_INPUT: 400, NO_SUCH_SUBSCRIPTION: 404, IN_USE: 409 }
@@ -76,8 +80,15 @@ export async function handleSubscriptionsApi(
   if (pathname === '/api/subscriptions' && method === 'POST') {
     const body = await readJson(req)
     try {
-      if (body.cli === 'claude') json(res, 201, { subscription: await deps.subscriptions.addClaudeToken(body.token) })
-      else if (body.cli === 'qwen') json(res, 201, { subscription: await deps.subscriptions.addApi({ baseUrl: body.baseUrl, model: body.model, apiKey: body.apiKey }) })
+      if (body.cli === 'claude' && typeof body.attempt === 'string') {
+        // The name first: a refused one leaves the held token for the next try.
+        const named = validSubscriptionName(body.name)
+        if ('error' in named) throw new SubscriptionError('INVALID_INPUT', named.error)
+        const token = deps.setupToken.take(body.attempt)
+        if (!token) throw new SubscriptionError('INVALID_INPUT', 'This sign-in is no longer open. Sign in again.')
+        json(res, 201, { subscription: await deps.subscriptions.addClaudeToken(token, named.name) })
+      } else if (body.cli === 'claude') json(res, 201, { subscription: await deps.subscriptions.addClaudeToken(body.token, body.name) })
+      else if (body.cli === 'qwen') json(res, 201, { subscription: await deps.subscriptions.addApi({ baseUrl: body.baseUrl, model: body.model, apiKey: body.apiKey, name: body.name }) })
       else if (body.cli === 'codex') json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Codex takes no subscription: a ChatGPT sign-in can\'t be shared, so each agent signs in to Codex on its own page in Settings › Agents.' } })
       else json(res, 400, { error: { code: 'INVALID_INPUT', message: 'cli must be claude or qwen.' } })
     } catch (err) {
@@ -87,6 +98,11 @@ export async function handleSubscriptionsApi(
   }
 
   const one = ONE.exec(pathname)
+  if (one && method === 'PATCH') {
+    const body = await readJson(req)
+    try { json(res, 200, { subscription: await deps.subscriptions.rename(decodeURIComponent(one[1]), body.name) }) } catch (err) { failure(res, json, err) }
+    return true
+  }
   if (one && method === 'DELETE') {
     try {
       await deps.subscriptions.remove(decodeURIComponent(one[1]))
