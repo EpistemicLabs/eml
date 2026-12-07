@@ -173,7 +173,8 @@ export function defaultAgentTaskOwner(eml: EML, command: { name: CommandName, in
  * write is authored, like assignee_ids, never on replay. The agent a write leaves out is filled in here, into the
  * command's input, so the logged op carries it: on a new task, on a task that has none yet, and when the owner
  * changes to someone their agent does not work for — the writer's own agent when they own the task, else the one
- * agent that works for the owner (none when there are several: then the write names it).
+ * agent that works for the owner, else in a private brain its one agent (none when there are several: then the
+ * write names it).
  *
  * Whom an agent works for: the handles it has written for (spacePeople's works_for), and an agent that has written
  * nothing yet counts for the owner who names it. A private brain has one person, so there the agent is only checked
@@ -217,7 +218,8 @@ function settleTaskAgent(eml: EML, command: { name: CommandName, input: unknown 
     const current = typeof oldProps.agent === 'string' ? oldProps.agent : undefined
     if (create || current === undefined || (ownerChanged && !works(current))) {
       const own = env.actor.agent && (!shared || writer === owner) ? env.actor.agent : undefined
-      const pick = own ?? (ownersAgents.size === 1 ? [...ownersAgents][0] : undefined)
+      const one = (set: Set<string>) => (set.size === 1 ? [...set][0] : undefined)
+      const pick = own ?? one(ownersAgents) ?? (!shared ? one(all) : undefined)
       if (pick !== undefined) fields.agent = pick
     }
   }
