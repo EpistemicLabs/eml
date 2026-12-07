@@ -1,0 +1,72 @@
+import * as fs from 'node:fs'
+import { choicesStored, parseAgentRecord } from '../domain/agent-runtime.js'
+import type { SessionLogin } from '../domain/login.js'
+import { migratedChoices, type MigrationChoices } from '../domain/runtime-migration.js'
+import { endpointHost } from '../domain/subscription.js'
+import type { SubscriptionStore } from '../application/subscriptions.js'
+import { readDefaultProvider } from '../provider-settings.js'
+import { readClaudeLogin, readLoginMode, readPermissionMode } from './providers/claude/login.js'
+import { qwenEndpointSet, readQwenApiKey, readQwenSettings } from './providers/qwen/settings.js'
+import { agentRuntimeFile, writeAgentRuntime } from './agent-records.js'
+
+/**
+ * The move from the cockpit-wide settings and the logins to per-agent choices and subscriptions (domain/subscription.ts):
+ *
+ *   - the CLI new sessions started with and the permission mode (Settings › Models, agents.json) become each agent's
+ *     `start` and `ask`;
+ *   - the home login's setup-token in token mode becomes a Claude Code subscription, and the Qwen Code endpoint of each
+ *     login an API: the agents on that login run on them.
+ *
+ * Each carried-over subscription remembers its login (`fromLogin`), so carrying over again adds nothing. The old files
+ * stay as they are: the migration's undo and a space whose agent has no runtime of its own still read them.
+ */
+
+/** The cockpit-wide choices of before, with a subscription per login for what its sign-in or endpoint was. */
+export function carryOverChoices(store: SubscriptionStore, logins: SessionLogin[]): MigrationChoices {
+  const carried = (cli: 'claude' | 'qwen', login: string) => store.list().find((s) => s.cli === cli && s.fromLogin === login)?.id
+  const claudeByLogin: Record<string, string> = {}
+  const token = readLoginMode() === 'token' ? readClaudeLogin() : null
+  if (token) {
+    claudeByLogin.home = carried('claude', 'home')
+      ?? store.add({ cli: 'claude', kind: 'token', label: null, who: null, fromLogin: 'home' }, { token }).id
+  }
+  const qwenByLogin: Record<string, string> = {}
+  for (const login of logins) {
+    const endpoint = readQwenSettings(login)
+    if (!qwenEndpointSet(endpoint)) continue
+    const apiKey = readQwenApiKey(login)
+    qwenByLogin[login.id] = carried('qwen', login.id)
+      ?? store.add(
+        { cli: 'qwen', kind: 'api', label: endpoint.model, who: endpointHost(endpoint.baseUrl), endpoint: { baseUrl: endpoint.baseUrl, model: endpoint.model }, fromLogin: login.id },
+        apiKey ? { apiKey } : {},
+      ).id
+  }
+  return { start: readDefaultProvider() ?? 'claude', ask: readPermissionMode() !== 'bypassPermissions', claudeByLogin, qwenByLogin }
+}
+
+/**
+ * Writes `use`, `start` and `ask` into each v2 record that has none yet (one made before them): what its login's
+ * carried-over subscriptions and the choices of before say. A record that names them, a v1 record and one that can't
+ * be read are left as they are. Returns the ids of the agents settled.
+ */
+export function settleAgentChoices(agentIds: string[], carry: () => MigrationChoices): string[] {
+  const settled: string[] = []
+  // Carried over only when a record needs it: a subscription the user removed later is not made again.
+  let choices: MigrationChoices | null = null
+  for (const agentId of agentIds) {
+    const file = agentRuntimeFile(agentId)
+    let raw: unknown
+    try {
+      raw = JSON.parse(fs.readFileSync(file, 'utf8'))
+    } catch {
+      continue
+    }
+    if (choicesStored(raw)) continue
+    const parsed = parseAgentRecord(raw, agentId, file)
+    if ('problem' in parsed || parsed.record.version !== 2) continue
+    choices ??= carry()
+    writeAgentRuntime({ ...parsed.record, ...migratedChoices(choices, parsed.record.login) })
+    settled.push(agentId)
+  }
+  return settled
+}

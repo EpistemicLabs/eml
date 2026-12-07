@@ -1,0 +1,70 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { AGENTS_DIR, AGENTS_FILE, CLAUDE_LOGIN_FILE, QWEN_API_KEY_FILE, SUBSCRIPTIONS_FILE, loginById } from '../src/paths.js'
+import { carryOverChoices, settleAgentChoices } from '../src/infrastructure/legacy-choices.js'
+import { fileSubscriptionStore } from '../src/infrastructure/subscription-store.js'
+import { readAgentRuntime } from '../src/infrastructure/agent-records.js'
+
+// The move from the cockpit-wide settings and the logins to per-agent choices and subscriptions: the start and the
+// permission mode of before become each agent's, the home login's setup-token a Claude Code subscription, a login's
+// Qwen Code endpoint an API; each is carried over once.
+
+const TOKEN = `sk-ant-oat01-${'d'.repeat(40)}`
+const store = () => fileSubscriptionStore(SUBSCRIPTIONS_FILE)
+const record = (id: string, extra: Record<string, unknown> = {}) => ({
+  version: 2, agentId: id, login: 'home', skills: 'all', chrome: true, tempDir: join(AGENTS_DIR, id, 'tmp'),
+  harnesses: { claude: { configDir: join(AGENTS_DIR, id, 'claude-config') } }, ...extra,
+})
+const writeRecord = (id: string, raw: unknown) => {
+  mkdirSync(join(AGENTS_DIR, id), { recursive: true })
+  writeFileSync(join(AGENTS_DIR, id, 'agent.json'), JSON.stringify(raw))
+}
+
+beforeEach(() => {
+  for (const file of [AGENTS_FILE, CLAUDE_LOGIN_FILE, QWEN_API_KEY_FILE, SUBSCRIPTIONS_FILE]) rmSync(file, { force: true })
+  rmSync(AGENTS_DIR, { recursive: true, force: true })
+})
+
+describe('carrying the settings of before over', () => {
+  it('on a home that set nothing: Claude Code, asking, no subscription', () => {
+    expect(carryOverChoices(store(), [loginById('home')])).toEqual({ start: 'claude', ask: true, claudeByLogin: {}, qwenByLogin: {} })
+    expect(store().list()).toEqual([])
+  })
+
+  it('makes the setup-token in token mode a subscription and a login\'s endpoint an API, once', () => {
+    writeFileSync(AGENTS_FILE, JSON.stringify({ defaultProvider: 'qwen', permissionMode: 'bypassPermissions', loginMode: 'token', qwenBaseUrl: 'https://maas.example.com/v1', qwenModel: 'qwen3' }))
+    writeFileSync(CLAUDE_LOGIN_FILE, TOKEN)
+    writeFileSync(QWEN_API_KEY_FILE, 'sk-q')
+    const first = carryOverChoices(store(), [loginById('home')])
+    expect(first).toMatchObject({ start: 'qwen', ask: false })
+    const claude = store().get(first.claudeByLogin.home)
+    const api = store().get(first.qwenByLogin.home)
+    expect(claude).toMatchObject({ cli: 'claude', kind: 'token', fromLogin: 'home' })
+    expect(api).toMatchObject({ cli: 'qwen', kind: 'api', label: 'qwen3', who: 'maas.example.com', endpoint: { baseUrl: 'https://maas.example.com/v1', model: 'qwen3' }, fromLogin: 'home' })
+    expect(store().secretOf(first.claudeByLogin.home)).toEqual({ token: TOKEN })
+    expect(store().secretOf(first.qwenByLogin.home)).toEqual({ apiKey: 'sk-q' })
+    expect(carryOverChoices(store(), [loginById('home')])).toEqual(first)
+    expect(store().list()).toHaveLength(2)
+  })
+})
+
+describe('settling the records made before their choices', () => {
+  it('writes what each runs on into a v2 record without it, and leaves the others', () => {
+    writeFileSync(AGENTS_FILE, JSON.stringify({ permissionMode: 'bypassPermissions', qwenBaseUrl: 'https://h/v1', qwenModel: 'm' }))
+    writeRecord('ada', record('ada'))
+    writeRecord('bo', record('bo', { use: { claude: null, codex: 'own', qwen: null }, start: 'codex', ask: true }))
+    writeRecord('cy', { agentId: 'cy', mcpServers: [], skills: [], tempDir: '/t', harnesses: {} })
+    let carried = 0
+    const settled = settleAgentChoices(['ada', 'bo', 'cy', 'ghost'], () => { carried += 1; return carryOverChoices(store(), [loginById('home')]) })
+    expect(settled).toEqual(['ada'])
+    expect(carried).toBe(1)
+    const api = store().list()[0]
+    expect(readAgentRuntime('ada')).toMatchObject({ use: { claude: 'own', codex: 'own', qwen: api.id }, start: 'claude', ask: false })
+    expect(JSON.parse(readFileSync(join(AGENTS_DIR, 'ada', 'agent.json'), 'utf8'))).toHaveProperty('use')
+    expect(readAgentRuntime('bo')).toMatchObject({ use: { claude: null }, start: 'codex' })
+    // Nothing left to settle: nothing is carried over again, so a subscription removed later stays removed.
+    expect(settleAgentChoices(['ada', 'bo'], () => { carried += 1; return carryOverChoices(store(), []) })).toEqual([])
+    expect(carried).toBe(1)
+  })
+})

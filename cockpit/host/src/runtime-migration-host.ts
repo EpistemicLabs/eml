@@ -9,6 +9,8 @@ import { brainForLocalToken, readBrainInfo } from './brain-info.js'
 import { readCockpitConfig, updateCockpitConfig, type CockpitConfig } from './config.js'
 import { platform } from './infrastructure/platform/index.js'
 import { readAgentRuntime } from './infrastructure/agent-records.js'
+import { carryOverChoices } from './infrastructure/legacy-choices.js'
+import { subscriptionStore } from './infrastructure/subscription-store.js'
 import { diskLoginFolders } from './infrastructure/login-folders.js'
 import { chromeByDefault } from './infrastructure/providers/claude/chrome-default.js'
 import { brainMemoryNotes } from './infrastructure/brain-memory-notes.js'
@@ -88,6 +90,11 @@ export async function readMigrationHome(ledger: HostMigrationDeps['ledger']): Pr
     taken: [...agents.map((a) => a.id), ...(config?.handle ? [config.handle] : [])],
     held: [],
     decisions: {},
+    // What the agents run on after the move: carried over only while an agent still has to move, so a subscription
+    // removed afterwards is not made again (infrastructure/legacy-choices.ts).
+    ...(agents.some((a) => !a.runtime || a.record?.version !== 2)
+      ? { choices: carryOverChoices(subscriptionStore, logins.map((l) => ({ id: l.id, label: l.label, configDirs: l.configDirs }))) }
+      : {}),
   }
 }
 

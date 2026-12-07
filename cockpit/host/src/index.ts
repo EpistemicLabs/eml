@@ -14,6 +14,11 @@ import { startOnboarding } from './onboarding.js'
 import { BrainHygiene } from './brain-hygiene.js'
 import { launchBrainServer } from './server-launch.js'
 import { ProviderRegistry, defaultProviders } from './infrastructure/providers/registry.js'
+import { createSubscriptions } from './application/subscriptions.js'
+import { subscriptionStore } from './infrastructure/subscription-store.js'
+import { SetupTokenSignIn } from './infrastructure/providers/claude/setup-token.js'
+import { carryOverChoices, settleAgentChoices } from './infrastructure/legacy-choices.js'
+import { claudeTokenProfile } from './infrastructure/providers/claude/login.js'
 import { SessionLedger } from './session-ledger.js'
 import { readDefaultProvider } from './provider-settings.js'
 import { readTerminalFallback } from './terminal-fallback.js'
@@ -50,7 +55,7 @@ import { getFreePort } from './ports.js'
 import { TurnTracker, type TurnEvent } from './turn-state.js'
 import { TimeTracker } from './time-tracking.js'
 import { brainForLocalToken } from './brain-info.js'
-import { BrainSpaces, brainSpaceLogins, openBrainSpace, ownRuntimeOf, sessionSpaceOf, signInLoginOf, spaceLoginOf, type BrainSpace } from './brain-space.js'
+import { BrainSpaces, brainSpaceLogins, openBrainSpace, ownRuntimeOf, sessionSpaceOf, signedInFor, spaceLoginOf, type BrainSpace } from './brain-space.js'
 import { createLogins } from './application/logins.js'
 import { diskLoginFolders } from './infrastructure/login-folders.js'
 import { configLoginRepository } from './login-book.js'
@@ -243,9 +248,11 @@ async function main() {
     const job = entry ? recordOfSession(entry, jobStore) : undefined
     return job && isChannelJob(job) ? channelJobFacts(job, Date.now()) : null
   }
+  let spacesOpen: BrainSpaces | null = null
   const providers = new ProviderRegistry({
     providerOf: (sessionId) => ledger.get(sessionId)?.provider,
-    preferred: readDefaultProvider,
+    // The space's agent's "Starts with" (its record), else the cockpit-wide choice of before; the spaces open later.
+    preferred: (spaceId) => (spacesOpen ? ownRuntimeOf(spacesOpen.resolve(spaceId ?? null))?.start : undefined) ?? readDefaultProvider(),
     providers: defaultProviders(platform.os, withChannelTools(createClaudeProvider(), { channelJobOf, bridgeServer: bridgeServerFor })),
   })
   for (const provider of providers.all()) {
@@ -379,6 +386,11 @@ async function main() {
   // session files. A space without a bound agent (a home from before agent
   // brains, until the agent upgrade) gets no brain in its sessions.
   const agents = loadAgentBrains(config, server.baseUrl, log)
+  // Records made before `use`, `start` and `ask` get them before any space opens on them (infrastructure/legacy-choices.ts).
+  const loginsNow = (await logins.catalog()).logins
+  for (const agentId of settleAgentChoices(agents.list().map((a) => a.id), () => carryOverChoices(subscriptionStore, loginsNow))) {
+    log(`agent ${agentId}: what it runs on is now in its record (subscriptions, start, ask)`)
+  }
   // The agents' use cases on this cockpit (host-agents.ts): a new agent opens live, a space moves with its chats.
   const hostAgentDeps: HostAgentsDeps = {
     agents,
@@ -394,6 +406,9 @@ async function main() {
   }
   agentPorts = hostAgentPorts(hostAgentDeps)
   const agentAdmin = hostAgents(hostAgentDeps, agentPorts, logins)
+  // Settings › Subscriptions & APIs: the subscriptions agents run on, and a Claude Code one signed in once.
+  const subscriptions = createSubscriptions({ store: subscriptionStore, agents: agentPorts.subscriptionAgents, profile: (token) => claudeTokenProfile(token) })
+  const setupToken = new SetupTokenSignIn({ onToken: async (token) => (await subscriptions.addClaudeToken(token)).id })
   const row = brainForLocalToken(config?.token ?? brain.token)
   // The plugins per space (application/space-plugins.ts): once per home the cockpit-wide switches
   // carry over and the MCP servers configured outside the plugins are imported; then every space
@@ -458,6 +473,7 @@ async function main() {
     plugins: pluginFiles(row?.id ?? 'main'),
   })
   const spaces = new BrainSpaces(main, config?.spaceOrder)
+  spacesOpen = spaces
   openSpaces = spaces
   for (const extra of config?.spaces ?? []) {
     const extraRow = brainForLocalToken(extra.token)
@@ -1059,7 +1075,7 @@ async function main() {
   })
   const startWorker = new StartWorker({
     chat, log,
-    runsInChat: (request) => workerInChat(providers.get(request.provider ?? '') ?? providers.default(), request),
+    runsInChat: (request) => workerInChat(providers.get(request.provider ?? '') ?? providers.default(request.spaceId ?? null), request),
     freeMemory: () => platform.freeMemory(),
     atCap: (held) => cap() > 0 && running() + held >= cap(),
     canMakeRoom: () => chat.canStopOneForRoom(),
@@ -1424,7 +1440,7 @@ async function main() {
   turns.on('turn', (event: TurnEvent) => { void time.turn(event) })
 
   // Brain hygiene: the open space's banner offers a session (brain-hygiene.ts).
-  const hygiene = new BrainHygiene({ spawns, log, isReady: () => providers.default().auth.signedIn(signInLoginOf(main)) })
+  const hygiene = new BrainHygiene({ spawns, log, isReady: () => signedInFor(main, providers.default(main.id)) })
 
   // Synced run records: one per session on a task, written when something happens in it (application/run-records.ts).
   runRecords = createRunRecords({
@@ -1807,7 +1823,7 @@ async function main() {
 
   const hostDeps: HostDeps =
     { accountGate, spaces, bridge, chat, chatFiles, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable,
-      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, agentAdmin, runtimeMigration, afterRuntimeMigration: async () => { await reloadRuntimes() }, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
+      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, agentAdmin, subscriptions, setupToken, runtimeMigration, afterRuntimeMigration: async () => { await reloadRuntimes() }, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
       taskLease: taskLease.spawn, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),
@@ -1896,7 +1912,7 @@ async function main() {
   log(`host: v${ABOUT.version}`)
 
   if (brain.onboarding === 'pending') {
-    startOnboarding({ projects: main.registry, spawns, isClaudeReady: () => providers.get('claude')?.auth.signedIn(signInLoginOf(main)) ?? Promise.resolve(false) })
+    startOnboarding({ projects: main.registry, spawns, isClaudeReady: () => { const claude = providers.get('claude'); return claude ? signedInFor(main, claude) : Promise.resolve(false) } })
     log('first run: getting-started session opens once Claude Code is signed in')
   }
 

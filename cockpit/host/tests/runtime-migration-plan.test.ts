@@ -47,6 +47,19 @@ function home(extra: Partial<MigrationHome>): MigrationHome {
 const opsOf = (ops: MigrationOp[], op: MigrationOp['op']) => ops.filter((o) => o.op === op)
 
 describe('the runtime migration plan', () => {
+  it('gives each moved agent the choices of before and the subscriptions its login\'s sign-in and endpoint became', () => {
+    const plan = planRuntimeMigration(home({
+      agents: [agent('ada'), agent('bo', { runtime: true, record: v1('bo', []) })],
+      spaces: [space('m', 'ada', { main: true }), space('b', 'bo')],
+      sessions: [],
+      choices: { start: 'codex', ask: false, claudeByLogin: { home: 'sub-token1' }, qwenByLogin: { home: 'sub-api001' } },
+    }))
+    const records = opsOf(plan.ops, 'record').map((o) => (o as { record: AgentRecordV2 }).record)
+    expect(records.find((r) => r.agentId === 'ada')).toMatchObject({ use: { claude: 'sub-token1', codex: 'own', qwen: 'sub-api001' }, start: 'codex', ask: false })
+    // A v1 record's agent keeps its own sign-ins: its folder holds them.
+    expect(records.find((r) => r.agentId === 'bo')).toMatchObject({ use: { claude: 'own', codex: 'own', qwen: null }, start: 'codex', ask: false })
+  })
+
   it('kind A: the only agent on a login takes its folders by rename, the login gets fresh ones', () => {
     const plan = planRuntimeMigration(home({
       agents: [agent('ada')],
@@ -62,7 +75,7 @@ describe('the runtime migration plan', () => {
     ])
     expect(opsOf(plan.ops, 'fresh-folder').map((o) => (o as { dir: string }).dir)).toEqual([`${H}/claude-config`, `${H}/codex-config`, `${H}/qwen-config`])
     const record = (opsOf(plan.ops, 'record')[0] as { record: AgentRecordV2 }).record
-    expect(record).toMatchObject({ version: 2, agentId: 'ada', login: 'home', skills: 'all', chrome: true })
+    expect(record).toMatchObject({ version: 2, agentId: 'ada', login: 'home', skills: 'all', chrome: true, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true })
     expect(opsOf(plan.ops, 'runtime')).toEqual([{ op: 'runtime', agent: 'ada' }])
     // Its chats move with the folder; the ledger forgets the login that kept them (null: its own runtime).
     expect(opsOf(plan.ops, 'move-session')).toEqual([])
@@ -157,7 +170,7 @@ describe('the runtime migration plan', () => {
     expect(opsOf(plan.ops, 'login')).toEqual([{ op: 'login', id: 'bo', label: 'Bo' }])
     const record = (opsOf(plan.ops, 'record').find((o) => (o as { record: AgentRecordV2 }).record.agentId === 'bo') as { record: AgentRecordV2 }).record
     expect(record).toEqual({
-      version: 2, agentId: 'bo', login: 'bo', skills: ['x'], chrome: false, tempDir: `${H}/agents/bo/tmp`,
+      version: 2, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true, agentId: 'bo', login: 'bo', skills: ['x'], chrome: false, tempDir: `${H}/agents/bo/tmp`,
       harnesses: { claude: { configDir: `${H}/agents/bo/claude-config` }, codex: { configDir: `${H}/agents/bo/codex-config` }, qwen: { configDir: `${H}/agents/bo/qwen-config` } },
     })
     expect(opsOf(plan.ops, 'mkdir').filter((o) => (o as { agent: string }).agent === 'bo').map((o) => (o as { dir: string }).dir))
@@ -202,7 +215,7 @@ describe('the runtime migration plan', () => {
 
   it('merge: the held space joins its agent, its chats move into the agent\'s folders', () => {
     const work = added('work')
-    const ada: AgentRecordV2 = { version: 2, agentId: 'ada', login: 'home', skills: 'all', chrome: true, tempDir: `${H}/agents/ada/tmp`, harnesses: { claude: { configDir: `${H}/agents/ada/claude-config` }, codex: { configDir: `${H}/agents/ada/codex-config` }, qwen: { configDir: `${H}/agents/ada/qwen-config` } } }
+    const ada: AgentRecordV2 = { version: 2, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true, agentId: 'ada', login: 'home', skills: 'all', chrome: true, tempDir: `${H}/agents/ada/tmp`, harnesses: { claude: { configDir: `${H}/agents/ada/claude-config` }, codex: { configDir: `${H}/agents/ada/codex-config` }, qwen: { configDir: `${H}/agents/ada/qwen-config` } } }
     const plan = planRuntimeMigration(home({
       logins: [homeLogin, work],
       agents: [agent('ada', { runtime: true, record: ada })],
@@ -220,7 +233,7 @@ describe('the runtime migration plan', () => {
 
   it('split: the held space gets an agent of its own on its login, which takes that login\'s folders', () => {
     const work = added('work')
-    const ada: AgentRecordV2 = { version: 2, agentId: 'ada', login: 'home', skills: 'all', chrome: true, tempDir: `${H}/agents/ada/tmp`, harnesses: { claude: { configDir: `${H}/agents/ada/claude-config` } } }
+    const ada: AgentRecordV2 = { version: 2, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true, agentId: 'ada', login: 'home', skills: 'all', chrome: true, tempDir: `${H}/agents/ada/tmp`, harnesses: { claude: { configDir: `${H}/agents/ada/claude-config` } } }
     const plan = planRuntimeMigration(home({
       logins: [homeLogin, work],
       existing: Object.values(work.configDirs),
@@ -283,7 +296,7 @@ describe('the runtime migration plan', () => {
     expect(after.ops).toEqual([])
     expect(after.agents).toEqual([])
     expect(after.held).toEqual([])
-    const fresh: AgentRecordV2 = { version: 2, agentId: 'ada', login: 'home', skills: 'all', chrome: true, tempDir: `${H}/agents/ada/tmp`, harnesses: { claude: { configDir: `${H}/agents/ada/claude-config` } } }
+    const fresh: AgentRecordV2 = { version: 2, use: { claude: 'own', codex: 'own', qwen: null }, start: 'claude', ask: true, agentId: 'ada', login: 'home', skills: 'all', chrome: true, tempDir: `${H}/agents/ada/tmp`, harnesses: { claude: { configDir: `${H}/agents/ada/claude-config` } } }
     expect(planRuntimeMigration(home({ agents: [agent('ada', { runtime: true, record: fresh })], spaces: [space('m', 'ada', { main: true })] })).ops).toEqual([])
   })
 })

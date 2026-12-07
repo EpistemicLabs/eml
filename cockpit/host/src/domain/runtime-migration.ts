@@ -2,6 +2,7 @@ import * as path from 'node:path'
 import { PROVIDER_IDS, type ProviderId } from './agent-provider.js'
 import { AGENT_ID, newAgentRecord, type AgentRecord, type AgentRecordV2 } from './agent-runtime.js'
 import { loginIdFor, startedOn } from './login.js'
+import { OWN, type AgentUse } from './subscription.js'
 
 /**
  * The agent runtime migration: a home from before the runtime model (domain/agent-runtime.ts) gets every agent onto
@@ -99,6 +100,34 @@ export interface MigrationHome {
   /** Spaces held by an earlier run, waiting for an answer. */
   held: HeldSpace[]
   decisions: Record<string, HeldChoice>
+  /**
+   * What the agents' records name beside their folders (domain/agent-runtime.ts use, start, ask): the cockpit-wide
+   * choices of before (Settings › Models: the CLI new sessions started with, the permission mode) and the
+   * subscriptions carried over from the logins (a setup-token, a Qwen Code endpoint), by login. Absent: the defaults.
+   */
+  choices?: MigrationChoices
+}
+
+export interface MigrationChoices {
+  start: ProviderId
+  ask: boolean
+  /** The Claude Code subscription each login's setup-token became. */
+  claudeByLogin: Record<string, string>
+  /** The API each login's Qwen Code endpoint became. */
+  qwenByLogin: Record<string, string>
+}
+
+/** What a migrated agent on a login runs on: the subscriptions carried over from it, else its own sign-ins. */
+export function migratedChoices(choices: MigrationChoices | undefined, loginId: string | null): { use: AgentUse; start: ProviderId; ask: boolean } {
+  return {
+    use: {
+      claude: (loginId && choices?.claudeByLogin[loginId]) || OWN,
+      codex: OWN,
+      qwen: (loginId && choices?.qwenByLogin[loginId]) || null,
+    },
+    start: choices?.start ?? 'claude',
+    ask: choices?.ask ?? true,
+  }
 }
 
 export type MigrationOp =
@@ -295,7 +324,7 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
           if (session.loginId !== null) add({ op: 'ledger', sessionId: session.sessionId, loginId: null })
         }
       }
-      add({ op: 'record', record: newAgentRecord({ agentId: c.id, login: loginId, folder, skills: 'all', chrome: home.chrome }) })
+      add({ op: 'record', record: newAgentRecord({ agentId: c.id, login: loginId, folder, skills: 'all', chrome: home.chrome, ...migratedChoices(home.choices, loginId) }) })
       if (c.split) {
         add({ op: 'provision', agent: c.id, name: c.name })
         add({ op: 'bind', space: c.spaces[0].id, agent: c.id })
@@ -340,7 +369,7 @@ export function planRuntimeMigration(home: MigrationHome): MigrationPlan {
       harnesses[p] = { configDir: dir }
     }
     add({ op: 'login', id, label })
-    add({ op: 'record', record: { version: 2, agentId: a.id, login: id, skills: record.skills, chrome: record.chrome, tempDir: record.tempDir, harnesses } })
+    add({ op: 'record', record: { version: 2, agentId: a.id, login: id, ...migratedChoices(home.choices, null), skills: record.skills, chrome: record.chrome, tempDir: record.tempDir, harnesses } })
     const claude = record.harnesses.claude?.configDir ?? null
     agents.push({
       id: a.id, name: a.name, kind: 'C', login: id, from: 'agent.json v1', to: folder, signInNeeded: [],
