@@ -3,12 +3,14 @@ import * as path from 'node:path'
 import type {
   AgentProvider, IsolationContext, LaunchRequest, LaunchSpec, ProviderCapabilities, SessionAgentRuntime, SessionRef, SessionSpace, SessionSummary, TurnSignal,
 } from '../../../domain/agent-provider.js'
-import { HOME_LOGIN_ID, folderFor, type SessionLogin } from '../../../domain/login.js'
+import { HOME_LOGIN_ID, type SessionLogin } from '../../../domain/login.js'
+import { folderFor, type FolderSet } from '../../../domain/folder-set.js'
 import { loginById } from '../../../paths.js'
+import { makeTempDir } from '../../agent-folders.js'
 import { chromeByDefault } from './chrome-default.js'
 import { targetFolder } from './folders.js'
-import { invalidateAccountCache, loginAccountOf, readClaudeAccount, readPermissionMode, sessionToken } from './login.js'
-import { ensureProjectTrusted, writeIsolationFiles, writeLimitedMcpConfig, writeLoginFiles } from './isolation.js'
+import { invalidateAccountCache, loginAccountOf, permissionModeOf, readClaudeAccount, sessionToken } from './login.js'
+import { ensureProjectTrusted, writeIsolationFiles, writeLimitedMcpConfig, writeLimitedSettings, writeLoginFiles } from './isolation.js'
 import { CLAUDE_BIN, CLAUDE_BIN_DIR, claudeRuntime } from './runtime.js'
 import { asAgentRuntime } from '../managed-runtime.js'
 import { deleteTranscript, readSessionSummary } from './session-summary.js'
@@ -37,19 +39,27 @@ const WAITING_TYPES = new Set([
 const transcriptId = (session: SessionRef) => session.providerSessionId ?? session.sessionId
 
 /**
- * What a session of a space with a runtime of its own runs with on top: connectors off,
- * MCP servers get only the environment their definition names, no second memory
- * beside the brain, its own temp folder. The login is the one in the runtime's
- * folder; launch() adds no token, and the session env is an allowlist (pty-bridge.ts).
+ * The temp folder a session runs with, made owner-only: its agent's (SessionSpace.tempDir: an own runtime's, else
+ * <home>/agents/<agent id>/tmp), else, in a space without an agent, one beside the space's session files
+ * (<folder>/spaces/<space id>/tmp). A session's own temp folder, when the switch gives it one
+ * (application/session-temp.ts), wins over it.
  */
-function runtimeEnv(runtime: SessionAgentRuntime): Record<string, string> {
-  fs.mkdirSync(runtime.tempDir, { recursive: true, mode: 0o700 })
+function sessionTempDir(space: SessionSpace, runtime: SessionAgentRuntime | null): string {
+  const dir = runtime?.tempDir || space.tempDir || path.join(path.dirname(space.files.settings), 'tmp')
+  makeTempDir(dir)
+  return dir
+}
+
+/**
+ * What every session runs with, whatever its space: MCP servers get only the environment their
+ * definition names, no second memory beside the brain, the agent's own temp folder.
+ */
+function agentEnv(tempDir: string): Record<string, string> {
   return {
-    ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
     CLAUDE_CODE_MCP_ALLOWLIST_ENV: '1',
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
-    CLAUDE_CODE_TMPDIR: runtime.tempDir,
-    TMPDIR: runtime.tempDir,
+    CLAUDE_CODE_TMPDIR: tempDir,
+    TMPDIR: tempDir,
   }
 }
 
@@ -69,7 +79,7 @@ class ClaudeProvider implements AgentProvider {
   /** Claude Code through the Agent SDK (sdk-runtime.ts). */
   readonly chatRuntime = createClaudeSdkRuntimes()
 
-  readonly runtime = asAgentRuntime(claudeRuntime, 'Settings › Models › Claude Code › "Check now" sets it up; then reopen this pane.')
+  readonly runtime = asAgentRuntime(claudeRuntime, 'Settings › About › Claude Code › "Check now" sets it up; then reopen this pane.')
 
   /** What `claude auth status` reports in the login's folder (absent: the home login). */
   readonly auth = {
@@ -84,13 +94,14 @@ class ClaudeProvider implements AgentProvider {
     signedIn: (configDir) => invalidateAccountCache(configDir),
   })
 
-  /** The files of every login's folder; a space's mcp.json and settings.json are written by brain-space.ts (writeSpaceFiles). */
-  prepare(ctx: IsolationContext, logins: SessionLogin[]): void {
-    writeIsolationFiles(ctx.hookUrl, ctx.hookToken, logins.map((login) => login.configDirs.claude))
+  /** The files of every set's Claude Code folder; a space's mcp.json and settings.json are written by brain-space.ts (writeSpaceFiles). */
+  prepare(ctx: IsolationContext, folderSets: FolderSet[]): void {
+    writeIsolationFiles(ctx.hookUrl, ctx.hookToken, folderSets.flatMap((set) => set.configDirs.claude ?? []))
   }
 
-  prepareLogin(login: SessionLogin): void {
-    writeLoginFiles(login.configDirs.claude)
+  prepareFolderSet(folderSet: FolderSet): void {
+    const configDir = folderSet.configDirs.claude
+    if (configDir) writeLoginFiles(configDir)
   }
 
   trustProject(projectPath: string, space?: SessionSpace): void {
@@ -110,39 +121,41 @@ class ClaudeProvider implements AgentProvider {
     const limitedMcp = profile?.mcpServers || extra
       ? writeLimitedMcpConfig(req.space.files.mcpConfig, req.sessionId, profile?.mcpServers ?? null, extra ?? {})
       : null
-    const strict = !!runtime || !!limitedMcp
-    // A strict session: a runtime given browser control, or a lent one. Every other follows its login's default.
-    const chrome = strict ? (!!runtime?.chrome && !limitedMcp) || req.chrome === true : chromeByDefault(configDir) || req.chrome === true
+    // The space's allowlist holds in a limited session too: servers it is given beside the space's are allowed in its own copy.
+    const settings = extra ? writeLimitedSettings(req.space.files.settings, req.sessionId, extra) : req.space.files.settings
+    // Browser control: a limited session's only when lent; an agent's own runtime as its record says; an agent not moved
+    // yet as its login folder still holds it (read only, until the migration carries it into the record).
+    const chrome = req.chrome === true || (!limitedMcp && (runtime ? runtime.chrome : chromeByDefault(configDir)))
     const args = [
-      // No --strict-mcp-config: the brain MCP is always injected, and MCPs the
-      // user sets up inside the cockpit (claude mcp add -s user, claude.ai
-      // connectors, plugins, the project's .mcp.json) load too. The user's own
-      // ~/.claude.json never reaches a session — CLAUDE_CONFIG_DIR isolates it.
-      // Both files are the session's space's: its brain, its hooks.
+      // Every kind of space alike: the space's mcp.json (its brain and plugin servers), and its settings.json, whose
+      // allowedMcpServers names the only servers that load — those, and the claude.ai connectors and Claude Code
+      // plugin servers switched on in the space. The user's own ~/.claude.json never reaches a session:
+      // CLAUDE_CONFIG_DIR isolates it.
       '--mcp-config', limitedMcp ?? req.space.files.mcpConfig,
-      // A space with a runtime of its own, or a tool profile: exactly its mcp.json, whatever else is configured anywhere.
-      ...(strict ? ['--strict-mcp-config'] : []),
+      // A tool profile: exactly its own mcp.json, no connector, whatever else is configured or allowed.
+      ...(limitedMcp ? ['--strict-mcp-config'] : []),
       ...(chrome ? ['--chrome'] : []),
       ...(profile?.deniedTools.length ? ['--disallowedTools', profile.deniedTools.join(',')] : []),
-      '--settings', req.space.files.settings, '--setting-sources', 'user,project,local',
-      // Permission mode: the user's choice (Settings › Models, default auto);
+      '--settings', settings, '--setting-sources', 'user,project,local',
+      // Permission mode: the agent's "Ask before risky actions" (Settings › Agents, default on: auto);
       // unattended sessions always auto.
-      '--permission-mode', req.unattended ? 'auto' : readPermissionMode(),
+      '--permission-mode', req.unattended ? 'auto' : permissionModeOf(runtime),
       // The address other sessions reach this one by (ListAgents / SendMessage) — not the sidebar title.
       '--name', req.address,
       // Claude Code adopts the cockpit's id (--session-id), so both ids are the same.
       ...(req.resume ? ['--resume', req.providerSessionId ?? req.sessionId] : ['--session-id', req.sessionId]),
     ]
     if (req.initialPrompt) args.push(req.initialPrompt)
-    // Login mode (default): no token — Claude Code uses the sign-in stored in
-    // the session's config dir, or asks for one on first start. Token mode: the
-    // setup-token from Settings › Models, for the home login's folder only.
-    // A space with a runtime of its own always uses the login in its folder.
-    const oauthToken = runtime ? null : sessionToken(configDir)
+    // An agent's own runtime: the token of the subscription its record names (Settings › Subscriptions & APIs), or,
+    // on its own sign-in, none: Claude Code uses the sign-in stored in its folder. A space whose agent has no runtime
+    // of its own: the home login's setup-token in token mode, else the sign-in in the login's folder.
+    const credential = runtime?.credential?.('claude') ?? null
+    const oauthToken = runtime ? (credential?.kind === 'token' ? credential.token : null) : sessionToken(configDir)
     return {
       bin: CLAUDE_BIN,
       args,
       ...(chrome ? { chrome } : {}),
+      ...(extra ? { settings } : {}),
       ...(profile || limitedMcp ? { limits: { mcpConfig: limitedMcp, deniedTools: profile?.deniedTools ?? [] } } : {}),
       env: {
         CLAUDE_CONFIG_DIR: configDir,
@@ -157,7 +170,7 @@ class ClaudeProvider implements AgentProvider {
         ...(oauthToken ? { CLAUDE_CODE_OAUTH_TOKEN: oauthToken } : {}),
         // The session knows its own address, to name it when it messages a session.
         COCKPIT_SESSION_ADDRESS: req.address,
-        ...(runtime ? runtimeEnv(runtime) : {}),
+        ...agentEnv(sessionTempDir(req.space, runtime)),
         ...(limitedMcp ? { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } : {}),
       },
     }

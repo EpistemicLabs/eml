@@ -2,7 +2,7 @@
 // /api/spaces). The ACTIVE space lives in the pane store with the desks (a
 // desk belongs to a space); this store holds the list — names, which one is
 // main, which are shared — and the actions: switch, create (a local brain, a
-// shared brain, a join by invite link), rename, remove. Same module-store +
+// shared brain, a join by invite link), rename, move to another agent, remove. Same module-store +
 // useSyncExternalStore pattern as the other stores.
 import { useSyncExternalStore } from 'react';
 import * as paneStore from './usePaneStore';
@@ -96,16 +96,41 @@ async function postSpace(payload: Record<string, unknown>, fallback: (status: nu
   return { space: body.space };
 }
 
-/** `login` is the login the space runs on; without it the host gives it the default login. */
-const withLogin = (login?: string) => (login ? { login } : {});
+/** Who works in a new space: an agent the home has, or a new one made with it (its name); else the main space's agent. */
+export type SpaceAgentPick = { agent?: string; newAgent?: { name: string } };
 
-export function createSpace(name: string, login?: string): Promise<{ space: SpaceInfo } | { error: string }> {
-  return postSpace({ name, ...withLogin(login) }, (status) => `Could not create the space (${status}).`);
+/** Its sessions run on its agent's subscriptions. */
+export function createSpace(name: string, options: SpaceAgentPick = {}): Promise<{ space: SpaceInfo } | { error: string }> {
+  const { agent, newAgent } = options;
+  return postSpace(
+    { name, ...(agent ? { agent } : {}), ...(newAgent ? { newAgent } : {}) },
+    (status) => `Could not create the space (${status}).`,
+  );
+}
+
+/**
+ * Move a space to another agent (PATCH /api/spaces/:id { agent }); its chats move along. Refused while sessions run
+ * in it (code SESSIONS_RUNNING).
+ */
+export async function moveSpaceToAgent(space: SpaceInfo, agent: string): Promise<{ space: SpaceInfo } | { error: string; code: string | null }> {
+  try {
+    const res = await fetch(`/api/spaces/${encodeURIComponent(space.id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agent }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { space?: SpaceInfo; error?: { code?: string } };
+    if (!res.ok || !body.space) return { error: errorText(body, `Could not move the space (${res.status}).`), code: body.error?.code ?? null };
+    await loadSpaces();
+    return { space: body.space };
+  } catch {
+    return { error: 'The cockpit host is not reachable.', code: null };
+  }
 }
 
 /** v0.21: a new shared brain on the relay, through the EML account's grant (host team-space.ts). */
-export function createSharedSpace(name: string, login?: string): Promise<{ space: SpaceInfo } | { error: string }> {
-  return postSpace({ name, shared: {}, ...withLogin(login) }, (status) => `Could not create the shared space (${status}).`);
+export function createSharedSpace(name: string): Promise<{ space: SpaceInfo } | { error: string }> {
+  return postSpace({ name, shared: {} }, (status) => `Could not create the shared space (${status}).`);
 }
 
 /**
@@ -113,8 +138,8 @@ export function createSharedSpace(name: string, login?: string): Promise<{ space
  * cockpit has already (a new link after a join that stopped) goes to that
  * space; the name is then the space's own.
  */
-export function joinSharedSpace(name: string, link: string, login?: string): Promise<{ space: SpaceInfo } | { error: string }> {
-  return postSpace({ name, join: { link }, ...withLogin(login) }, (status) => `Could not join the shared space (${status}).`);
+export function joinSharedSpace(name: string, link: string): Promise<{ space: SpaceInfo } | { error: string }> {
+  return postSpace({ name, join: { link } }, (status) => `Could not join the shared space (${status}).`);
 }
 
 /** Remove a shared space that never came to life, or a local one with its name typed (host DELETE /api/spaces/:id). */

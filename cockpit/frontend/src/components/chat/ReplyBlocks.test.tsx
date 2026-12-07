@@ -12,8 +12,8 @@ import { Streamdown } from 'streamdown';
 import { cn } from '@/lib/utils';
 import { buttonVariants } from '@/shared/view/ui';
 
-import { ReplyContext, ReplyMessageContext, replyComponents, WAITS_SIGN } from './ReplyBlocks';
-import { dispatchReply, useReplyDraft } from './reply-draft';
+import { ReplyContext, ReplyMessage, replyComponents, WAITS_SIGN } from './ReplyBlocks';
+import { dispatchReply, readReply, useReplyDraft } from './reply-draft';
 import { rehypeReplyBlocks } from './reply-blocks';
 import type { AskedQuestion } from './turn-end-line';
 import { replyRehypePlugins } from './reply-markdown';
@@ -36,27 +36,30 @@ const asked = (questions: Array<string | AskedQuestion>): AskedQuestion[] => que
 
 let sessions = 0;
 
-function Chat({ sessionId, markdown = MESSAGE, questions = QUESTIONS, canCollect = true, explain = () => {}, onAnswered, safe = true }: {
+/** The chat's reveal without the scrolling jsdom cannot do: the focus on the part. */
+const focusOnly = (element: HTMLElement) => element.focus({ preventScroll: true });
+
+function Chat({ sessionId, markdown = MESSAGE, questions = QUESTIONS, canCollect = true, reveal = focusOnly, onAnswered, safe = true }: {
   sessionId: string;
   /** Through the reply's own sanitizing steps; false renders what the markdown holds, an image's data: URL too. */
   safe?: boolean;
   markdown?: string;
   questions?: Array<string | AskedQuestion> | null;
   canCollect?: boolean;
-  explain?: (text: string) => void;
+  reveal?: (element: HTMLElement) => void;
   onAnswered?: () => void;
 }) {
   const draft = useReplyDraft(sessionId);
   const [touched, setTouched] = useState<string | null>(null);
   return (
-    <ReplyContext.Provider value={{ sessionId, draft, canCollect, touched, setTouched, explain, onAnswered }}>
+    <ReplyContext.Provider value={{ sessionId, draft, canCollect, touched, setTouched, reveal, onAnswered }}>
       <div className="chat-pane">
         <div data-chat-item="m1">
-          <ReplyMessageContext.Provider value="m1">
+          <ReplyMessage id="m1">
             <Streamdown mode="static" components={replyComponents} rehypePlugins={[...(safe ? replyRehypePlugins : []), rehypeReplyBlocks(questions && asked(questions))]}>
               {markdown}
             </Streamdown>
-          </ReplyMessageContext.Provider>
+          </ReplyMessage>
         </div>
       </div>
     </ReplyContext.Provider>
@@ -225,9 +228,9 @@ describe('the keyboard on a question', () => {
       expect(within(question(1)).getByRole('button', { name }).tabIndex).toBe(-1);
     }
     expect(tabbable(question(1))).toEqual(['YesY']);
-    // A paragraph's margin icons stay in the tab order: it has no keys of its own.
+    // A paragraph's margin icons take none either: C and E on the paragraph do what they do.
     const paragraph = screen.getByText('The build is green.').closest('p')!;
-    expect(within(paragraph).getAllByRole('button').map((button) => button.tabIndex)).toEqual([0, 0]);
+    expect(within(paragraph).getAllByRole('button').map((button) => button.tabIndex)).toEqual([-1, -1]);
   });
 
   it('moves between the answers with the arrow keys, Home and End, wrapping around', () => {
@@ -266,19 +269,26 @@ describe('where the focus goes', () => {
     expect(document.activeElement).toBe(question(1));
   });
 
-  it('on a paragraph\'s comment icon after Esc in its comment box and after its comment is removed', () => {
+  it('on the paragraph itself after Esc in its comment box and after its comment is removed', () => {
     setup();
     const commentIcon = () => screen.getAllByRole('button', { name: 'Comment on this paragraph' })[0];
+    const paragraph = () => screen.getByText('The build is green.').closest('p')!;
     // A click that does not focus the button it pressed, as in Safari.
     fireEvent.click(commentIcon());
     fireEvent.keyDown(screen.getByRole('textbox', { name: 'Your comment' }), { key: 'Escape' });
-    expect(document.activeElement).toBe(commentIcon());
+    expect(document.activeElement).toBe(paragraph());
+
+    // From the icon focused, as a keyboard reaches it: back on the paragraph, not on the icon out of the tab order.
+    act(() => commentIcon().focus());
+    fireEvent.click(commentIcon());
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Your comment' }), { key: 'Escape' });
+    expect(document.activeElement).toBe(paragraph());
 
     fireEvent.click(commentIcon());
     fireEvent.change(screen.getByRole('textbox', { name: 'Your comment' }), { target: { value: 'Which build?' } });
     fireEvent.keyDown(screen.getByRole('textbox', { name: 'Your comment' }), { key: 'Enter', ctrlKey: true });
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
-    expect(document.activeElement).toBe(commentIcon());
+    expect(document.activeElement).toBe(paragraph());
   });
 });
 
@@ -339,12 +349,16 @@ describe('the comment box', () => {
 });
 
 describe('the margin of a paragraph', () => {
-  it('offers Comment and Explain on every block; Explain sends the block text', () => {
-    const explain = vi.fn();
-    setup({ explain });
+  it('offers Comment and Explain on every block; Explain adds the block to the reply, with Undo, and the focus on the block', () => {
+    const sessionId = setup();
     expect(screen.getAllByRole('button', { name: 'Comment on this paragraph' })).toHaveLength(3);
     fireEvent.click(screen.getAllByRole('button', { name: 'Explain this paragraph' })[0]);
-    expect(explain).toHaveBeenCalledWith('The build is green.');
+    expect(readReply(sessionId).items).toEqual([expect.objectContaining({ kind: 'explain', block: 0, offset: 0, quote: 'The build is green.', question: null })]);
+    const paragraph = screen.getByText('The build is green.').closest('p')!;
+    expect(within(paragraph).getByText('Explain')).toBeTruthy();
+    fireEvent.click(within(paragraph).getByRole('button', { name: 'Undo' }));
+    expect(readReply(sessionId).items).toEqual([]);
+    expect(document.activeElement).toBe(paragraph);
   });
 
   it('are the cockpit\'s small ghost icon buttons', () => {
@@ -453,7 +467,8 @@ function hover(element: Element | null) {
 
 /** The elements index.css shows a state on (a rule whose body sets the property), with :hover read as hover() set it. */
 function styled(property: RegExp, selectorPart: string): Element[] {
-  const selectors = cssRules().filter((rule) => rule.selector.includes(selectorPart) && property.test(rule.body)).map((rule) => rule.selector.replaceAll(':hover', '[data-test-hover]'));
+  // jsdom keeps no keyboard modality: every focus counts as visible.
+  const selectors = cssRules().filter((rule) => rule.selector.includes(selectorPart) && property.test(rule.body)).map((rule) => rule.selector.replaceAll(':hover', '[data-test-hover]').replaceAll(':focus-visible', ':focus'));
   expect(selectors.length).toBeGreaterThan(0);
   return [...new Set(selectors.flatMap((selector) => [...document.querySelectorAll(selector)]))];
 }
@@ -550,5 +565,158 @@ describe('a list item of two paragraphs', () => {
     expect(shownMargins()).toEqual([margin('Everything that has to happen before the tag.')]);
     hover(screen.getByText('Prepare the release'));
     expect(shownMargins()).toEqual([margin('Prepare the release')]);
+  });
+});
+
+describe('the blocks of a message as one tab stop', () => {
+  const parts = () => Array.from(document.querySelectorAll<HTMLElement>('[data-chat-item="m1"] [data-reply-part]'));
+  const stops = () => parts().filter((part) => part.tabIndex === 0);
+  const paragraph = () => screen.getByText('The build is green.').closest('p')!;
+  const key = (element: Element, init: Parameters<typeof fireEvent.keyDown>[1]) => fireEvent.keyDown(element, init);
+
+  it('is the first open question, every other block out of the tab order', () => {
+    setup();
+    expect(stops()).toEqual([question(1)]);
+    expect(paragraph().tabIndex).toBe(-1);
+  });
+
+  it('is the first block of a message without open questions', () => {
+    setup({ markdown: 'One.\n\nTwo.', questions: [] });
+    expect(stops()).toEqual([screen.getByText('One.').closest('p')]);
+  });
+
+  it('moves with ↓, ↑, Home and End, and the tab stop moves along', () => {
+    setup();
+    act(() => paragraph().focus());
+    expect(key(paragraph(), { key: 'ArrowDown' })).toBe(false);
+    expect(document.activeElement).toBe(question(1));
+    expect(stops()).toEqual([question(1)]);
+    key(question(1), { key: 'End' });
+    expect(document.activeElement).toBe(question(2));
+    expect(stops()).toEqual([question(2)]);
+    key(question(2), { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(question(1));
+    key(question(1), { key: 'Home' });
+    expect(document.activeElement).toBe(paragraph());
+    expect(stops()).toEqual([paragraph()]);
+    // ↑ on the first block stays there and is left to the view, which scrolls.
+    expect(key(paragraph(), { key: 'ArrowUp' })).toBe(true);
+    expect(document.activeElement).toBe(paragraph());
+    act(() => question(2).focus());
+    expect(key(question(2), { key: 'End' })).toBe(true);
+    expect(key(question(2), { key: 'ArrowDown' })).toBe(true);
+  });
+
+  it('leaves E, C and the arrows alone on a paragraph a click focused; a question still answers by key', () => {
+    const sessionId = setup();
+    // A click focuses the paragraph without the keyboard's focus mark.
+    const matches = Element.prototype.matches;
+    const spy = vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, selector: string) {
+      return selector === ':focus-visible' ? false : matches.call(this, selector);
+    });
+    try {
+      act(() => paragraph().focus());
+      for (const name of ['e', 'c', 'ArrowDown', 'End']) expect(key(paragraph(), { key: name })).toBe(true);
+      expect(document.activeElement).toBe(paragraph());
+      expect(readReply(sessionId).items).toEqual([]);
+      expect(screen.queryByRole('textbox', { name: 'Your comment' })).toBeNull();
+      act(() => question(1).focus());
+      key(question(1), { key: 'y' });
+      expect(question(1).getAttribute('aria-label')).toBe('Question 1, answered: Yes');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('reveals the block it moves to', () => {
+    const reveal = vi.fn(focusOnly);
+    setup({ reveal });
+    act(() => paragraph().focus());
+    key(paragraph(), { key: 'ArrowDown' });
+    expect(reveal).toHaveBeenLastCalledWith(question(1));
+  });
+
+  it('reveals the next open question after an answer', () => {
+    const reveal = vi.fn(focusOnly);
+    setup({ reveal });
+    act(() => question(1).focus());
+    key(question(1), { key: 'y' });
+    expect(reveal).toHaveBeenLastCalledWith(question(2));
+    expect(document.activeElement).toBe(question(2));
+  });
+
+  it('E adds the paragraph to the reply as an Explain', () => {
+    const sessionId = setup();
+    act(() => paragraph().focus());
+    expect(key(paragraph(), { key: 'e' })).toBe(false);
+    expect(readReply(sessionId).items).toEqual([expect.objectContaining({ kind: 'explain', block: 0, quote: 'The build is green.' })]);
+    expect(within(paragraph()).getByRole('button', { name: 'Undo' })).toBeTruthy();
+    expect(document.activeElement).toBe(paragraph());
+    // Once only, however often E is pressed.
+    key(paragraph(), { key: 'E' });
+    expect(readReply(sessionId).items).toHaveLength(1);
+  });
+
+  it('E on a question adds an Explain and leaves the question open with its answers', () => {
+    const sessionId = setup();
+    act(() => question(1).focus());
+    key(question(1), { key: 'e' });
+    expect(readReply(sessionId).items).toEqual([expect.objectContaining({ kind: 'explain', question: null, quote: 'Should I deploy to staging?' })]);
+    expect(question(1).getAttribute('aria-label')).toBe('Question 1, needs your answer');
+    expect(within(question(1)).getByRole('toolbar')).toBeTruthy();
+    expect(within(question(1)).getByText('Explain')).toBeTruthy();
+  });
+
+  it('E with a modifier held does nothing', () => {
+    const sessionId = setup();
+    for (const modifier of ['ctrlKey', 'metaKey', 'altKey', 'shiftKey']) key(paragraph(), { key: 'e', [modifier]: true });
+    expect(readReply(sessionId).items).toEqual([]);
+  });
+
+  it('leaves E and the arrows to the comment box typed in', () => {
+    const sessionId = setup();
+    act(() => paragraph().focus());
+    key(paragraph(), { key: 'c' });
+    const box = screen.getByRole('textbox', { name: 'Your comment' });
+    for (const name of ['e', 'ArrowUp', 'ArrowDown']) expect(key(box, { key: name })).toBe(true);
+    expect(document.activeElement).toBe(box);
+    expect(readReply(sessionId).items).toEqual([]);
+  });
+
+  it('C on a paragraph opens its comment box', () => {
+    setup();
+    act(() => paragraph().focus());
+    key(paragraph(), { key: 'c' });
+    expect(screen.getByText('On “The build is green.”')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Your comment' }));
+  });
+
+  it('leaves ↓ on an answer button to the button: the blocks stay, the toolbar\'s ← → still move', () => {
+    setup();
+    const yes = within(question(1)).getByRole('button', { name: 'Yes' });
+    act(() => yes.focus());
+    key(yes, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(yes);
+    key(yes, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(within(question(1)).getByRole('button', { name: 'No' }));
+  });
+
+  it('takes the controls of every other block out of the tab order: answers and Undo too', () => {
+    setup();
+    const tabbable = (scope: HTMLElement) => within(scope).queryAllByRole('button').filter((button) => button.tabIndex >= 0);
+    expect(tabbable(question(2))).toEqual([]);
+    expect(tabbable(question(1)).map((button) => button.getAttribute('aria-label'))).toEqual(['Yes']);
+    fireEvent.click(within(question(1)).getByRole('button', { name: 'Yes' }));
+    // The focus went on to question 2, the stop now: question 1's Undo leaves the tab order.
+    expect(stops()).toEqual([question(2)]);
+    expect(within(question(1)).getByRole('button', { name: 'Undo' }).tabIndex).toBe(-1);
+    for (const icon of screen.getAllByRole('button', { name: /this paragraph$/ })) expect(icon.tabIndex).toBe(-1);
+  });
+
+  it('bands only the block holding the focus', () => {
+    setup({ markdown: 'One.\n\nTwo.', questions: [] });
+    const two = screen.getByText('Two.').closest('p')!;
+    act(() => two.focus());
+    expect(styled(/background-color:\s*var\(--color-v2-band\)/, '[data-reply-part')).toEqual([two]);
   });
 });

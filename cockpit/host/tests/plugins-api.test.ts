@@ -73,7 +73,14 @@ beforeAll(async () => {
     ownPorts: () => new Map([[6000, 'EML brain server']]),
     endShell: (id: string) => shells.delete(id),
     spaceIds: () => ['main', 'other'],
-    outside: { list: async () => [{ name: 'claude.ai Slack', kind: 'connector' as const }] },
+    outside: { list: async () => [{ name: 'claude.ai Slack', kind: 'connector' as const, url: 'https://mcp.slack.com/mcp' }] },
+    // Each space's own Claude folder: 'other' knows Slack, a nameless one and a project's stdio server; 'main' none.
+    outsideIn: (spaceId: string) => (spaceId === 'other'
+      ? {
+          list: async () => [{ name: 'claude.ai Slack', kind: 'connector' as const, url: 'https://mcp.slack.com/mcp' }, { name: 'claude.ai Odd', kind: 'connector' as const }],
+          local: () => ({ '/work/app': [{ name: 'db', kind: 'claude-server' as const, command: 'db-mcp' }] }),
+        }
+      : spaceId === 'main' ? { list: async () => [], local: () => ({}) } : null),
     time: new TimeTracker(() => ({ spaceId: null, projectId: 'p1', taskId: null }), async () => true, join(home, 'time')),
     sessionName: (id: string) => (id === 's1' ? 'Dev server session' : null),
     timeNames: async ({ projects }: { projects: Array<{ spaceId: string | null; projectId: string | null }> }) => ({
@@ -328,14 +335,34 @@ describe('plugins per space', () => {
     for (const id of [earlier, gone]) await fetch(`${base}/api/plugins/connections/${id}`, { method: 'DELETE' })
   })
 
-  it('switches a claude.ai connector off in one space', async () => {
-    const res = await fetch(`${base}/api/plugins/outside`, {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ space: 'other', server: 'claude.ai Slack', enabled: false }),
+  it('switches a claude.ai connector on in one space with its address, and off again; a space without it has it off', async () => {
+    const patch = (enabled: boolean) => fetch(`${base}/api/plugins/outside`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ space: 'other', server: 'claude.ai Slack', enabled }),
+    }).then((res) => res.json())
+    expect((await patch(true)).servers).toEqual([{ name: 'claude.ai Slack', kind: 'connector', on: ['other'], off: ['main'], signIn: 'unknown' }])
+    expect((await pluginsModule.pluginStore.spaces()).spaces.other.on).toEqual([{ name: 'claude.ai Slack', kind: 'connector', url: 'https://mcp.slack.com/mcp' }])
+    expect((await patch(false)).servers).toEqual([{ name: 'claude.ai Slack', kind: 'connector', on: [], off: ['main', 'other'], signIn: 'unknown' }])
+  })
+
+  it('switches an outside server on only with what the target space\'s folder tells of it, else refuses', async () => {
+    const patch = (space: string, server: string, enabled: boolean) => fetch(`${base}/api/plugins/outside`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ space, server, enabled }),
     })
-    expect((await res.json()).servers).toEqual([{ name: 'claude.ai Slack', kind: 'connector', off: ['other'], signIn: 'unknown' }])
-    await fetch(`${base}/api/plugins/outside`, {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ space: 'other', server: 'claude.ai Slack', enabled: true }),
-    })
+    // The main space's folder does not know Slack: nothing to name it by in its allowlist.
+    const refused = await patch('main', 'claude.ai Slack', true)
+    expect(refused.status).toBe(422)
+    expect((await refused.json()).error).toMatchObject({ code: 'SERVER_UNKNOWN' })
+    // Known there, but without an address or a command.
+    expect((await (await patch('other', 'claude.ai Odd', true)).json()).error).toMatchObject({ code: 'SERVER_UNKNOWN' })
+    const state = await pluginsModule.pluginStore.spaces()
+    expect(state.spaces.main?.on ?? []).toEqual([])
+    expect(state.spaces.other.on?.some((server) => server.name === 'claude.ai Odd')).toBe(false)
+    // A project's own server of that folder, by its name.
+    expect((await patch('other', 'db', true)).status).toBe(200)
+    expect((await pluginsModule.pluginStore.spaces()).spaces.other.on).toContainEqual({ name: 'db', kind: 'claude-server', stdio: true })
+    // Off needs no address.
+    expect((await patch('main', 'claude.ai Gone', false)).status).toBe(200)
+    expect((await patch('other', 'db', false)).status).toBe(200)
   })
 })
 

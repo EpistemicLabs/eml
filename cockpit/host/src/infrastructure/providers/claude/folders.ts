@@ -1,8 +1,8 @@
 import type { LoginTarget } from '../../../domain/agent-provider.js'
-import { folderFor } from '../../../domain/login.js'
+import { folderFor } from '../../../domain/folder-set.js'
 
 /**
- * Which CLAUDE_CONFIG_DIR a space's sessions or sign-in run in (domain/login.ts
+ * Which CLAUDE_CONFIG_DIR a space's sessions or sign-in run in (domain/folder-set.ts
  * folderFor): the folder of the agent's own runtime, else the login's. A
  * session's own conversation is found with folderFor on its SessionRef.
  */

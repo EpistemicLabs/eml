@@ -123,7 +123,7 @@ export class ClaudeSignIn implements AgentSignIn {
         const found = URL_LINE.exec(stdout)
         if (found) { clearTimeout(timer); resolve(found[1]) }
       })
-      void exited.then(() => { clearTimeout(timer); reject(new Error('Claude Code ended before it showed a sign-in link. Is it set up (Settings › Models › Claude Code)?')) })
+      void exited.then(() => { clearTimeout(timer); reject(new Error('Claude Code ended before it showed a sign-in link. Is it set up (Settings › About › Claude Code)?')) })
     })
     const attempt: SignInAttempt = { id: randomUUID(), state: 'waiting', url, userCode: null, takesCode: true, error: null }
     const running: Running = {

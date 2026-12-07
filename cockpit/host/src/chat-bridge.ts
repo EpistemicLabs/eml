@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { WebSocket, type RawData } from 'ws'
-import { sessionMessaging, type AgentProvider, type ProviderId, type TurnState } from './domain/agent-provider.js'
+import { confineEnv, sessionMessaging, type AgentProvider, type ProviderId, type TurnState } from './domain/agent-provider.js'
 import type {
   EventStore, ModelOption, PermissionAnswer, RunningCommand, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, WorkflowWait,
 } from './domain/session-runtime.js'
@@ -9,7 +9,7 @@ import type { FeedbackDraft, FeedbackOutcome, TaskHoldRequest } from './domain/s
 import type { SessionHandoff } from './application/session-handoff.js'
 import type { SessionTemp } from './application/session-temp.js'
 import type { ProviderRegistry } from './infrastructure/providers/registry.js'
-import { launchProblem, resumeRefusal, sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
+import { launchProblem, ownRuntimeOf, resumeRefusal, sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
 import type { ProjectEntry } from './project-registry.js'
 import type { SessionLedger } from './session-ledger.js'
 import { brainIdFromProjectId } from './project-registry.js'
@@ -848,7 +848,7 @@ export class ChatBridge {
 
     opts.onSwitch()
     const fromTerminal = this.ctx.ledger.get(sessionId)?.runtime === 'terminal'
-    const resume = this.ctx.ledger.has(sessionId) && provider.canResume(this.ctx.ledger.ref(sessionId, null, space.runtime))
+    const resume = this.ctx.ledger.has(sessionId) && provider.canResume(this.ctx.ledger.ref(sessionId, null, ownRuntimeOf(space)))
     // Started on another login than its space runs on now: its conversation shows, it does not go on.
     const refused = resumeRefusal(space, this.ctx.ledger.get(sessionId))
     const entry: ChatEntry = {
@@ -969,7 +969,7 @@ export class ChatBridge {
     if (!provider) throw new Error('This session\'s agent is gone')
     const refused = resumeRefusal(space, this.ctx.ledger.get(sessionId))
     if (refused) throw new Error(refused)
-    this.startEntry(entry, provider, space, this.ctx.ledger.get(sessionId)?.paneId ?? null, known && provider.canResume(this.ctx.ledger.ref(sessionId, null, space.runtime)))
+    this.startEntry(entry, provider, space, this.ctx.ledger.get(sessionId)?.paneId ?? null, known && provider.canResume(this.ctx.ledger.ref(sessionId, null, ownRuntimeOf(space))))
   }
 
   /**
@@ -982,7 +982,7 @@ export class ChatBridge {
     const space = this.ctx.spaces.resolve(request.spaceId ?? null)
     const project = this.projectFor(space, request.projectId)
     if (!project?.path) return `project ${request.projectId} has no folder`
-    const provider = this.ctx.providers.get(request.provider ?? '') ?? this.ctx.providers.default()
+    const provider = this.ctx.providers.get(request.provider ?? '') ?? this.ctx.providers.default(space.id)
     const problem = provider.runtime.problem() ?? launchProblem(space, provider.id)
     if (problem) return problem
     if (this.entries.has(sessionId)) return 'already running'
@@ -1055,7 +1055,7 @@ export class ChatBridge {
       }
       this.entries.set(sessionId, entry)
       this.ctx.events.reset(sessionId)
-      const resume = provider.canResume(this.ctx.ledger.ref(sessionId, null, space.runtime))
+      const resume = provider.canResume(this.ctx.ledger.ref(sessionId, null, ownRuntimeOf(space)))
       if (resume) {
         for (const event of await this.earlier(entry, provider, space)) this.emit(entry, event)
       }
@@ -1078,7 +1078,7 @@ export class ChatBridge {
 
   /** The session's earlier conversation, as its provider stored it. */
   private async earlier(entry: ChatEntry, provider: AgentProvider, space: BrainSpace): Promise<RuntimeEvent[]> {
-    const events = await this.runtimeOf(provider).history(this.ctx.ledger.ref(entry.sessionId, entry.projectPath, space.runtime))
+    const events = await this.runtimeOf(provider).history(this.ctx.ledger.ref(entry.sessionId, entry.projectPath, ownRuntimeOf(space)))
     const marked = this.ctx.cockpitMessages.mark(entry.sessionId, events)
     return this.withFiles(entry.sessionId, this.ctx.stepsRead.insert(entry.sessionId, marked))
   }
@@ -1117,7 +1117,8 @@ export class ChatBridge {
       // Its own temp folder wins over the system's and over a runtime's (application/session-temp.ts).
       ...this.ctx.sessionTemp?.envFor(sessionId),
     }
-    const env = {
+    // Only the names the launch allows, when it names them (LaunchSpec.envOnly: Qwen Code).
+    const env = confineEnv({
       ...merged,
       ...(this.ctx.limits && this.ctx.memory?.unavailable === null ? heapCapEnv(this.ctx.limits().session, merged.NODE_OPTIONS) : {}),
       COCKPIT_SESSION_ID: sessionId,
@@ -1125,7 +1126,7 @@ export class ChatBridge {
       // Claude Code's launch sets it too; a Codex session has it only here, in the chat.
       ...(sessionMessaging(provider, { runtime: 'sdk' }).supported ? { COCKPIT_SESSION_ADDRESS: address } : {}),
       ...(brainId ? { EML_PROJECT_SCOPE: `project.${brainId}` } : {}),
-    }
+    }, launch)
     const stored = this.ctx.ledger.get(sessionId)
     entry.ownTurns = runtimes.reportsTurns === true
     entry.forgetsUnseen = runtimes.forgetsUnseen === true

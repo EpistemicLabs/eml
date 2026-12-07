@@ -1,7 +1,7 @@
 import type * as http from 'node:http'
 import { EmlApiError, HttpClient, McpHttpEndpoint, Provenance, RoutedClient, type EmlApi } from '@engramprotocol/mcp-server'
 import type { AgentBrain, AgentBrains } from './agents.js'
-import type { BrainSpace, BrainSpaces } from './brain-space.js'
+import { ownRuntimeOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
 import type { SessionLedger } from './session-ledger.js'
 import type { ProviderRegistry } from './infrastructure/providers/registry.js'
 import { MCP_SESSION_HEADER, MCP_TOKEN_HEADER } from './infrastructure/providers/shared.js'
@@ -56,7 +56,7 @@ export function sessionModel(deps: Pick<BrainMcpDeps, 'spaces' | 'ledger' | 'pro
   if (!entry) return null
   const space = deps.spaces.resolve(entry.spaceId)
   const project = entry.projectId ? space.registry.get(entry.projectId) : undefined
-  return deps.providers.forSession(sessionId).summary(deps.ledger.ref(sessionId, project?.path ?? null, space.runtime)).model ?? null
+  return deps.providers.forSession(sessionId).summary(deps.ledger.ref(sessionId, project?.path ?? null, ownRuntimeOf(space))).model ?? null
 }
 
 export const header = (req: http.IncomingMessage, name: string): string | undefined => {

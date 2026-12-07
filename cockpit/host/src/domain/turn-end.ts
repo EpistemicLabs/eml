@@ -612,8 +612,8 @@ export const FOR_REVIEW = 'hand the result over for review (an ask for the owner
 
 /**
  * How a task whose schedule is still on comes to its end. Repeating times are ended first: a review of a task that
- * still has them approves one run and leaves it open. A wake-up ends with the task: the owner's Looks good closes it
- * and ends the wake-up. The rules about closing a task say it in these words.
+ * still has them approves one run and leaves it open. A wake-up ends with the task: when the owner closes it as
+ * done, the wake-up ends with it. The rules about closing a task say it in these words.
  */
 export const END_SCHEDULE_FIRST = `end its repeating times first with the schedule tool (action finish), then ${FOR_REVIEW}; a wake-up needs no step of yours: it ends when the task closes`
 

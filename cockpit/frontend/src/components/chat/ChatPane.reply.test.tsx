@@ -263,6 +263,57 @@ describe('a reply to the agent\'s questions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Explain this' }));
     expect(socket.sends().map((frame) => frame.text)).toEqual([explainMessage('release notes')]);
   });
+
+  it('while the terminal fallback holds the session, Explain this still sends at once', async () => {
+    const socket = await openPane(turn('idle'));
+    act(() => socket.host({ type: 'terminal_busy', state: 'working' }));
+    await waitFor(() => expect(screen.queryByLabelText(/^Question \d,/)).toBeNull());
+    await select(screen.getByText('The release notes are drafted.'), 4, 17);
+    fireEvent.click(screen.getByRole('button', { name: 'Explain this' }));
+    expect(socket.sends().map((frame) => frame.text)).toEqual([explainMessage('release notes')]);
+  });
+
+  it('Explain this on a selection goes into the reply, and out with it on Send', async () => {
+    const socket = await openPane(turn('idle'));
+    await select(screen.getByText('The release notes are drafted.'), 4, 17);
+    fireEvent.click(screen.getByRole('button', { name: 'Explain this' }));
+    expect(socket.sends()).toEqual([]);
+    const row = screen.getByRole('button', { name: 'Remove from your reply' }).closest('li')!;
+    expect(within(row).getByText('Explain')).toBeTruthy();
+    expect(within(row).getByText('release notes')).toBeTruthy();
+    // No status line for it: the row is what changed.
+    expect(said()).toBe('');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(socket.sends().map((frame) => frame.text)).toEqual([[
+      'Replying to your message:',
+      '',
+      'Comment 1:',
+      '   > release notes',
+      '   Explain this.',
+      '',
+      'Not answered yet: question 1 ("Should I tag the release today?"), question 2 ("Keep the old changelog format?"), question 3 ("Publish the notes to the wiki?").',
+    ].join('\n')]);
+  });
+
+  it('Explain this on part of a question answers nothing', async () => {
+    await openPane(turn('idle'));
+    answer(1, 'Yes');
+    await select(within(question(2)).getByText('Keep the old changelog format?'), 13, 29);
+    fireEvent.click(screen.getByRole('button', { name: 'Explain this' }));
+    expect(question(2).getAttribute('aria-label')).toBe('Question 2, needs your answer');
+    expect(screen.getByText('2 in your reply')).toBeTruthy();
+    expect(screen.getByText('2 questions open')).toBeTruthy();
+  });
+
+  it('a click on the passage of an Explain opens no comment box', async () => {
+    await openPane(turn('idle'));
+    await select(screen.getByText('The release notes are drafted.'), 4, 17);
+    fireEvent.click(screen.getByRole('button', { name: 'Explain this' }));
+    fireEvent.click(screen.getByText('The release notes are drafted.'), { clientX: 20, clientY: 110 });
+    expect(screen.queryByRole('textbox', { name: 'Your comment' })).toBeNull();
+    expect(screen.getByText('1 in your reply')).toBeTruthy();
+  });
 });
 
 describe('a reply, more closely', () => {
@@ -351,24 +402,35 @@ describe('a reply, more closely', () => {
     }
   });
 
-  it('an Explain this round trip leaves the questions being answered where they are', async () => {
+  it('an Explain this collected beside the answers leaves the questions being answered where they are', async () => {
     const socket = await openPane(turn('idle'));
     answer(1, 'Yes');
-    const explanation = 'It means the version is fixed in git.';
-    act(() => [
-      { kind: 'user_message', id: 'u2', text: explainMessage('tag the release'), queued: false },
-      { kind: 'activity', state: 'working' },
-      { kind: 'text', blockId: 'a2', text: explanation },
-      { kind: 'turn_end', reason: 'success' },
-      { kind: 'activity', state: 'idle' },
-    ].forEach((event, index) => socket.host({ type: 'event', seq: 100 + index, event })));
-    await waitFor(() => expect(screen.getByText(explanation)).toBeTruthy());
+    await select(within(question(1)).getByText('Should I tag the release today?'), 9, 24);
+    fireEvent.click(screen.getByRole('button', { name: 'Explain this' }));
 
     expect(question(1).getAttribute('aria-label')).toBe('Question 1, answered: Yes');
     expect(question(2).getAttribute('aria-label')).toBe('Question 2, needs your answer');
     expect(screen.getByText('2 questions open')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(String(socket.sends().at(-1)!.text)).toContain('Not answered yet: question 2');
+    const sent = String(socket.sends().at(-1)!.text);
+    expect(sent).toContain('Question 1:\n   > Should I tag the release today?\n   Yes');
+    expect(sent).toContain('Comment 2:\n   > tag the release\n   Explain this.');
+    expect(sent).toContain('Not answered yet: question 2');
+  });
+
+  it('gives each agent message one tab stop of its own', async () => {
+    const socket = await openPane(turn('idle'));
+    act(() => [
+      { kind: 'user_message', id: 'u2', text: 'And the changelog?', queued: false },
+      { kind: 'activity', state: 'working' },
+      { kind: 'text', blockId: 'a2', text: 'It is ready.\n\nIt has three sections.' },
+      { kind: 'turn_end', reason: 'success' },
+      { kind: 'activity', state: 'idle' },
+    ].forEach((event, index) => socket.host({ type: 'event', seq: 100 + index, event })));
+    await waitFor(() => expect(screen.getByText('It is ready.')).toBeTruthy());
+    const stops = (id: string) => Array.from(document.querySelectorAll<HTMLElement>(`[data-chat-item="${id}"] [data-reply-part]`)).filter((part) => part.tabIndex === 0);
+    expect(stops('a1')).toHaveLength(1);
+    expect(stops('a2')).toEqual([screen.getByText('It is ready.').closest('p')]);
   });
 
   it('says "No question open." once the last question is answered', async () => {
@@ -406,10 +468,17 @@ describe('replyChange', () => {
     expect(replyChange([yes, item('c', null, 'comment', 'Shorter.')], [yes])).toBe('Removed from your reply.');
     expect(replyChange([yes], [yes])).toBeNull();
   });
+
+  it('says nothing for an Explain added, and still says its removal', () => {
+    const explain = item('e', null, 'explain');
+    expect(replyChange([], [explain])).toBeNull();
+    expect(replyChange([explain], [])).toBe('Removed from your reply.');
+  });
 });
 
 describe('from the message box to the questions', () => {
   const HINT = 'Ctrl+↑ or Esc to answer the questions';
+  const PLACEHOLDER = 'Esc or Ctrl+↑ to answer the questions · Y N C D I';
   const box = () => screen.getByRole('textbox', { name: /message/i }) as HTMLTextAreaElement;
   /** Presses a key in the message box; true when the box let the key do its native thing. */
   const press = (init: Parameters<typeof fireEvent.keyDown>[1]) => fireEvent.keyDown(box(), init);
@@ -477,20 +546,48 @@ describe('from the message box to the questions', () => {
     expect(document.activeElement).toBe(box());
   });
 
-  it('names both keys while a question is open: under the box, in the reply\'s head once it shows, gone when none is open', async () => {
+  it('names the keys while a question is open: in the empty box, in the reply\'s head once it shows, gone when none is open', async () => {
     await openPane(turn('idle'));
-    expect(screen.getAllByText(HINT)).toHaveLength(1);
-    expect(box().getAttribute('aria-describedby')).toBe(screen.getByText(HINT).id);
+    expect(box().placeholder).toBe(PLACEHOLDER);
+    expect(screen.queryByText(HINT)).toBeNull();
+    expect(box().hasAttribute('aria-describedby')).toBe(false);
 
     answer(1, 'Yes');
     const head = screen.getByText('2 questions open').parentElement!;
     expect(within(head).getByText(HINT)).toBeTruthy();
     expect(screen.getAllByText(HINT)).toHaveLength(1);
+    expect(box().placeholder).toBe('Add a note to your reply…');
 
     answer(2, 'No');
     answer(3, 'You decide');
     expect(screen.queryByText(HINT)).toBeNull();
+    expect(box().placeholder).not.toBe(PLACEHOLDER);
     expect(box().hasAttribute('aria-describedby')).toBe(false);
+  });
+
+  it('after an answer scrolls the next open question into view, without motion when asked', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)', addEventListener() {}, removeEventListener() {} }));
+    await openPane(turn('idle'));
+    answer(1, 'Yes');
+    expect(document.activeElement).toBe(question(2));
+    expect(scrolled.mock.contexts.at(-1)).toBe(question(2));
+    expect(scrolled).toHaveBeenLastCalledWith({ block: 'nearest', behavior: 'auto' });
+  });
+
+  it('after the last answer on a touch screen, shows the message box without focusing it, so no keyboard covers the chat', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)', addEventListener() {}, removeEventListener() {} }));
+    await openPane(turn('idle'));
+    for (const n of [1, 2, 3]) answer(n, 'Yes');
+    expect(document.activeElement).not.toBe(box());
+    const shown = scrolled.mock.contexts.at(-1) as Element;
+    expect(shown.contains(box())).toBe(true);
+    expect(shown).not.toBe(box());
+  });
+
+  it('after the last answer with a mouse and keyboard, focuses the message box', async () => {
+    await openPane(turn('idle'));
+    for (const n of [1, 2, 3]) answer(n, 'Yes');
+    expect(document.activeElement).toBe(box());
   });
 
   it('never moves the focus to a question on its own', async () => {

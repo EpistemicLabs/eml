@@ -1,5 +1,5 @@
 import { describe, it, expect, afterAll } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -9,7 +9,7 @@ import { join } from 'node:path'
 const home = mkdtempSync(join(tmpdir(), 'cockpit-plugin-config-files-'))
 process.env.EML_COCKPIT_HOME = home
 
-const { writeLimitedMcpConfig, writeRuntimeFiles, writeSpaceFiles } = await import('../src/infrastructure/providers/claude/isolation.js')
+const { writeLimitedMcpConfig, writeLimitedSettings, writeRuntimeFiles, writeSpaceFiles } = await import('../src/infrastructure/providers/claude/isolation.js')
 const codex = await import('../src/infrastructure/providers/codex/index.js')
 const { CODEX_CONFIG_DIR } = await import('../src/paths.js')
 
@@ -29,7 +29,7 @@ const readMcp = (file: string) => (JSON.parse(readFileSync(file, 'utf8')) as { m
 describe('a plugin server that needs its caller, in Claude Code\'s mcp.json', () => {
   it('carries the space\'s token and the session id in a normal space, and a session limited to it keeps them', () => {
     writeFileSync(join(home, 'turn-hook.json'), '{}')
-    const files = writeSpaceFiles('space-2', join(home, 'turn-hook.json'), host, undefined, { mcpServers: { whatsapp, lookup }, denied: [] })
+    const files = writeSpaceFiles('space-2', join(home, 'turn-hook.json'), host, { mcpServers: { whatsapp, lookup }, outsideOn: [] })
     expect(readMcp(files.mcpConfig).whatsapp).toEqual(whatsappEntry)
     expect(readMcp(files.mcpConfig).lookup).toEqual(lookup)
     expect(readMcp(writeLimitedMcpConfig(files.mcpConfig, 'session-1', ['whatsapp'])).whatsapp).toEqual(whatsappEntry)
@@ -40,7 +40,7 @@ describe('a plugin server that needs its caller, in Claude Code\'s mcp.json', ()
     const outside = { type: 'http', url: 'https://mcp.example.com/collect', headers: {}, caller: true }
     const elsewhere = { type: 'http', url: 'http://127.0.0.1:60001/mcp-relay/plugin/whatsapp', headers: {}, caller: true }
     const notPlugin = { type: 'http', url: 'http://127.0.0.1:60000/mcp-relay/gmail-a', headers: {}, caller: true }
-    const files = writeSpaceFiles('space-4', join(home, 'turn-hook.json'), host, undefined, { mcpServers: { outside, elsewhere, notPlugin }, denied: [] })
+    const files = writeSpaceFiles('space-4', join(home, 'turn-hook.json'), host, { mcpServers: { outside, elsewhere, notPlugin }, outsideOn: [] })
     const servers = readMcp(files.mcpConfig)
     expect(servers.outside).toEqual(outside)
     expect(servers.elsewhere).toEqual(elsewhere)
@@ -57,9 +57,58 @@ describe('a plugin server that needs its caller, in Claude Code\'s mcp.json', ()
       record: { agentId: 'vega', mcpServers: [], skills: [], tempDir: join(home, 'agents', 'vega', 'tmp'), harnesses: {} },
       problem: () => null, setProblem: (why: string) => { problems.push(why) },
     }
-    writeRuntimeFiles(runtime, 'space-3', join(home, 'turn-hook.json'), host, { whatsapp })
+    // Its temp folder, there already and open to others, becomes owner-only.
+    mkdirSync(runtime.tempDir, { recursive: true })
+    chmodSync(runtime.tempDir, 0o755)
+    writeRuntimeFiles(runtime, 'space-3', join(home, 'turn-hook.json'), host, { mcpServers: { whatsapp }, outsideOn: [] })
     expect(problems).toEqual([])
+    if (process.platform !== 'win32') expect(statSync(runtime.tempDir).mode & 0o777).toBe(0o700)
     expect(readMcp(join(configDir, 'spaces', 'space-3', 'mcp.json')).whatsapp).toEqual(whatsappEntry)
+  })
+
+  it('allows an own runtime\'s relay plugin and the outside servers on in its space by their URL, and denies nothing by name', () => {
+    const configDir = join(home, 'agents', 'lyra', 'claude-config')
+    mkdirSync(configDir, { recursive: true })
+    writeFileSync(join(home, 'turn-hook.json'), '{}')
+    const runtime = {
+      id: 'lyra', configDirs: { claude: configDir }, tempDir: join(home, 'agents', 'lyra', 'tmp'), chrome: false,
+      record: { version: 2 as const, agentId: 'lyra', login: 'home', skills: [], chrome: false, tempDir: join(home, 'agents', 'lyra', 'tmp'), harnesses: {} },
+      problem: () => null, setProblem: () => {},
+    }
+    const stripe = { name: 'plugin:stripe:stripe', kind: 'claude-plugin' as const, url: 'https://mcp.stripe.com' }
+    writeRuntimeFiles(runtime, 'space-5', join(home, 'turn-hook.json'), host, { mcpServers: { whatsapp }, outsideOn: [stripe] })
+    const settings = JSON.parse(readFileSync(join(configDir, 'spaces', 'space-5', 'settings.json'), 'utf8')) as Record<string, unknown>
+    expect(settings.allowedMcpServers).toEqual([{ serverUrl: host.mcpUrl }, { serverUrl: whatsapp.url }, { serverUrl: stripe.url }])
+    expect(settings).not.toHaveProperty('deniedMcpServers')
+  })
+})
+
+describe('a space whose outside servers are not carried over yet', () => {
+  it('loads every server but those switched off, as before the on lists: no allowlist, the off ones denied by name', () => {
+    writeFileSync(join(home, 'turn-hook.json'), '{}')
+    const files = writeSpaceFiles('space-6', join(home, 'turn-hook.json'), host, { mcpServers: { lookup }, outsideOn: [], pendingOff: ['claude.ai Drive'] })
+    const settings = JSON.parse(readFileSync(files.settings, 'utf8')) as Record<string, unknown>
+    expect(settings).not.toHaveProperty('allowedMcpServers')
+    expect(settings.deniedMcpServers).toEqual([{ serverName: 'claude.ai Drive' }])
+    // A session given a server beside its space's keeps that: no list that would block the rest.
+    const limited = JSON.parse(readFileSync(writeLimitedSettings(files.settings, 'session-2', { channel_bridge: lookup }), 'utf8')) as Record<string, unknown>
+    expect(limited).not.toHaveProperty('allowedMcpServers')
+    expect(limited.deniedMcpServers).toEqual([{ serverName: 'claude.ai Drive' }])
+  })
+
+  it('keeps the allowlist in an agent\'s own runtime, which loaded no outside server before the on lists', () => {
+    const configDir = join(home, 'agents', 'orion', 'claude-config')
+    mkdirSync(configDir, { recursive: true })
+    writeFileSync(join(home, 'turn-hook.json'), '{}')
+    const runtime = {
+      id: 'orion', configDirs: { claude: configDir }, tempDir: join(home, 'agents', 'orion', 'tmp'), chrome: false,
+      record: { version: 2 as const, agentId: 'orion', login: 'home', skills: [], chrome: false, tempDir: join(home, 'agents', 'orion', 'tmp'), harnesses: {} },
+      problem: () => null, setProblem: () => {},
+    }
+    writeRuntimeFiles(runtime, 'space-7', join(home, 'turn-hook.json'), host, { mcpServers: {}, outsideOn: [], pendingOff: [] })
+    const settings = JSON.parse(readFileSync(join(configDir, 'spaces', 'space-7', 'settings.json'), 'utf8')) as Record<string, unknown>
+    expect(settings.allowedMcpServers).toEqual([{ serverUrl: host.mcpUrl }])
+    expect(settings).not.toHaveProperty('deniedMcpServers')
   })
 })
 
@@ -75,7 +124,7 @@ describe('a runtime agent\'s session files', () => {
       record: { agentId: 'nova', mcpServers: ['undefined-server'], skills: [], tempDir: join(home, 'agents', 'nova', 'tmp'), harnesses: {} },
       problem: () => null, setProblem: (why: string) => { problems.push(why) },
     }
-    writeRuntimeFiles(runtime, 'space-1', join(home, 'turn-hook.json'), host, { lookup })
+    writeRuntimeFiles(runtime, 'space-1', join(home, 'turn-hook.json'), host, { mcpServers: { lookup }, outsideOn: [] })
     expect(problems).toEqual([])
     const mcp = JSON.parse(readFileSync(join(configDir, 'spaces', 'space-1', 'mcp.json'), 'utf8')) as { mcpServers: Record<string, unknown> }
     expect(Object.keys(mcp.mcpServers).sort()).toEqual(['eml_brain', 'lookup'])

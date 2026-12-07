@@ -157,7 +157,7 @@ export interface BoardTask {
   replacedBy?: string;
   /**
    * Its open steps, covered first, and whether every one is covered: then it waits on them (group steps). While any is
-   * open, Looks good is not offered. Missing when it has none, or from an older host.
+   * open, the review's main button (Approve / Close task) is not offered. Missing when it has none, or from an older host.
    */
   steps?: { open: StepCover[]; covered: boolean };
   /** Its wait is a review the host holds back until the last step closes: nobody's move yet. Missing from an older host. */
@@ -202,12 +202,20 @@ export const isScheduled = (task: Pick<BoardTask, 'status' | 'hasSchedule'>): bo
   task.hasSchedule && !CLOSED_STATUSES.has(task.status);
 
 /**
- * An open task with repeating times (a routine): Looks good approves one run and it closes only by ending its
- * schedule. A wake-up alone does not hold a task open: Looks good and Close end it with the task. A schedule the board does not spell out (another member's cockpit fires it)
+ * An open task with repeating times (a routine): the review's Approve approves one run and it closes only by ending its
+ * schedule. A wake-up alone does not hold a task open: Close as done and Not needed end it with the task. A schedule the board does not spell out (another member's cockpit fires it)
  * counts as repeating, the careful reading.
  */
 export const repeats = (task: Pick<BoardTask, 'status' | 'hasSchedule' | 'schedule'>): boolean =>
   isScheduled(task) && (!task.schedule || (task.schedule.crons?.length ?? 0) > 0);
+
+/**
+ * What accepting a review does to the task (host application/task-commands.ts, a review's wait with keepCheck): a routine's
+ * run is approved and the routine goes on, a check that is coming stays with the task, else the task closes.
+ */
+export type ReviewOutcome = 'run' | 'check' | 'close';
+export const reviewOutcome = (task: Pick<BoardTask, 'status' | 'hasSchedule' | 'schedule'>): ReviewOutcome =>
+  repeats(task) ? 'run' : task.schedule?.at ? 'check' : 'close';
 
 /** A closed task in the shape the panel takes: no turn, nothing covering it. */
 export function closedAsTask(c: ClosedTask): BoardTask {
@@ -250,7 +258,7 @@ export interface InboxItem {
   due?: string;
   /** The task's wake-up: who checks back, and when. The owner's move and the agent's check-back stand side by side. */
   checkBack?: CheckBack;
-  /** The task has repeating times: Looks good approves one run instead of closing the task. */
+  /** The task has repeating times: the review's Approve approves one run instead of closing the task. */
   repeating?: true;
   /** A stalled step: its main task. */
   parentId?: string;
@@ -513,15 +521,16 @@ export const createTask = (body: Record<string, unknown>) => post('/api/v1/tasks
 export const takeOverDone = (agent: string | undefined): string => `Taken over: ${agentName(agent)} finishes the turn it is in, then the session is yours.`;
 export const takeOver = (task: Pick<BoardTask, 'id' | 'spaceId' | 'delegate' | 'checkpoint'>, opId = newOpId()) =>
   handOver(task, { mode: 'together', delegate: task.delegate ?? '', checkpoint: (task.checkpoint as HandOverInput['checkpoint'] | undefined) ?? 'after' }, opId);
-/** Looks good: closes the task as done, after the undo window. On a scheduled task it approves that run only and the task stays open. */
+/** Close as done (the ⋯ menu): closes the task as done, after the undo window. On a scheduled task it approves that run only and the task stays open. */
 export const reviewDone = (task: Pick<BoardTask, 'id' | 'spaceId'>, keep?: Keep, opId = newOpId()) =>
   post(`/api/v1/tasks/${encodeURIComponent(task.id)}/review`, { opId, spaceId: task.spaceId, ...keep });
 /**
- * Approve a result, after the undo window: with a check coming the review goes and the check and the task stay, with
- * repeating times it approves that run, with nothing coming the task closes. `keep`: the bound decisions and notes that
- * stay valid when it closes; without it the host refuses a task that has any (code bound_items), and the page asks.
+ * Accept a review's result (the review's main button, host route approve), after the undo window: with a check coming
+ * the review goes and the check and the task stay, with repeating times it approves that run, with nothing coming the
+ * task closes (reviewOutcome). `keep`: the bound decisions and notes that stay valid when it closes; without it the host
+ * refuses a task that has any (code bound_items), and the page asks.
  */
-export const approve = (task: Pick<BoardTask, 'id' | 'spaceId'>, waitId: string | undefined, keep?: Keep, opId = newOpId()) =>
+export const acceptReview = (task: Pick<BoardTask, 'id' | 'spaceId'>, waitId: string | undefined, keep?: Keep, opId = newOpId()) =>
   post(`/api/v1/tasks/${encodeURIComponent(task.id)}/approve`, { opId, spaceId: task.spaceId, ...(waitId ? { waitId } : {}), ...keep });
 /** What the owner tells the agent: you decide (a question), try again (a stop), or a message on a task without a session. At once. */
 export type Telling = { how: 'decide' | 'again'; waitId: string } | { how: 'message'; message: string };
@@ -1027,7 +1036,7 @@ export function stepsLine(task: Pick<BoardTask, 'steps'>, now: number): string {
   return `Waiting on ${n} steps · ${stepCoverText(first, now)}${first.how === 'working' ? ' on' : ':'} “${first.name}”`;
 }
 
-/** The task has open steps: it cannot be closed, so Looks good is not offered. */
+/** The task has open steps: it cannot be closed, so the review's main button (Approve / Close task) is not offered. */
 export const hasOpenSteps = (task: Pick<BoardTask, 'steps'> | undefined): boolean => (task?.steps?.open.length ?? 0) > 0;
 
 /**
@@ -1652,8 +1661,10 @@ export function hasName(task: Pick<BoardTask, 'title' | 'displayTitle'>): boolea
 }
 
 /** The one filled button of a task's panel, by what the task needs of the viewer. */
-export type MainAction = 'done' | 'approve' | 'again' | 'start' | 'bring_back';
-const MAIN_LABEL: Record<MainAction, string> = { done: 'I did it', approve: 'Approve', again: 'Try again', start: 'Start', bring_back: 'Bring back' };
+export type MainAction = 'done' | 'accept_review' | 'again' | 'start' | 'bring_back';
+/** The main buttons with a fixed name. A review's is named by what it does (reviewButton): Approve or Close task. */
+type FixedMain = Exclude<MainAction, 'accept_review'>;
+const MAIN_LABEL: Record<FixedMain, string> = { done: 'I did it', again: 'Try again', start: 'Start', bring_back: 'Bring back' };
 
 /** What the panel offers right under Now: at most one filled button, the quiet ones beside it, and what they do in a line. */
 export interface PanelBar {
@@ -1687,14 +1698,23 @@ export function ownItem(task: Pick<BoardTask, 'id' | 'spaceId' | 'turn'>, board:
 /** Nobody started it: the panel offers Start. An older host does not say where Now shows it. */
 export const notStarted = (task: BoardTask): boolean => task.place === 'not_started' || (!task.place && task.status === 'planned' && task.turn === 'needs_you' && task.group !== 'asked' && task.group !== 'failed');
 
-/** What Approve does on the task, in a line. `bound`: how many decisions and notes are tied to it. */
-function approveEffect(task: BoardTask, viewer: string, now: number, bound: number, others: number): string {
-  if (repeats(task)) return `Approves this run. The routine goes on${task.nextRunAt ? `: ${nextRunText(task.nextRunAt, now, 'next run')}` : ''}.`;
-  const at = task.schedule?.at;
-  if (at) return `Clears the review. ${task.schedule?.by && task.schedule.by !== viewer ? `${agentName(task.schedule.by)} still checks back` : 'The task still comes back'} ${when(at, now)}.`;
-  const rest = others > 0 ? ` Its ${others} other open ask${others === 1 ? '' : 's'} to you end${others === 1 ? 's' : ''} with it.` : '';
-  if (bound > 0) return `Closes the task, and asks first which of the ${bound} decisions and notes tied to it stay valid.${rest}`;
-  return `Closes the task as done. You can undo for a few seconds.${rest}`;
+/**
+ * A review's main button: its name and what it does in a line, both from what accepting the review does to the task.
+ * `bound`: how many decisions and notes are tied to it; `others`: the viewer's other live asks on it.
+ */
+function reviewButton(task: BoardTask, viewer: string, now: number, bound: number, others: number): { label: string; effect: string } {
+  switch (reviewOutcome(task)) {
+    case 'run':
+      return { label: 'Approve', effect: `Approves this run. The routine goes on${task.nextRunAt ? `: ${nextRunText(task.nextRunAt, now, 'next run')}` : ''}.` };
+    case 'check': {
+      const by = task.schedule?.by;
+      return { label: 'Approve', effect: `Clears the review. ${by && by !== viewer ? `${agentName(by)} still checks back` : 'The task still comes back'} ${when(task.schedule?.at, now)}.` };
+    }
+    case 'close': {
+      const rest = others > 0 ? ` Its ${others} other open ask${others === 1 ? '' : 's'} to you end${others === 1 ? 's' : ''} with it.` : '';
+      return { label: 'Close task', effect: bound > 0 ? `Closes the task, and asks first which of the ${bound} decisions and notes tied to it stay valid.${rest}` : `Closes the task as done. You can undo for a few seconds.${rest}` };
+    }
+  }
 }
 
 /**
@@ -1703,7 +1723,7 @@ function approveEffect(task: BoardTask, viewer: string, now: number, bound: numb
  */
 export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolean } | null, viewer: string, now: number, facts: { bound?: number; others?: number; elsewhere?: boolean } = {}): PanelBar {
   const agent = agentName(task.delegate);
-  const bar = (main: MainAction | null, effect: string, rest: Partial<PanelBar> = {}): PanelBar =>
+  const bar = (main: FixedMain | null, effect: string, rest: Partial<PanelBar> = {}): PanelBar =>
     ({ main, label: main ? MAIN_LABEL[main] : '', decide: false, gotIt: false, later: false, noDate: false, effect, ...rest });
   if (own?.parked) return bar('bring_back', 'Puts it back into your Inbox.');
   if (own) {
@@ -1711,7 +1731,11 @@ export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolea
     const asks = { gotIt: Boolean(item.waitId), later: true, noDate: true };
     if (facts.elsewhere && item.kind !== 'review' && item.kind !== 'stalled') return bar(null, 'Its session runs on another cockpit: answer it there.', item.kind === 'stopped' ? { later: true } : asks);
     if (item.kind === 'do') return bar(item.waitId ? 'done' : null, item.sessionId || task.delegate ? `Tells ${agent} you did it, and ${task.delegate ? agent : 'the agent'} goes on. The task stays open.` : 'Clears the reminder. No agent is on this task, so it stays with you.', asks);
-    if (item.kind === 'review') return hasOpenSteps(task) ? bar(null, 'The review waits for its open steps.', asks) : bar('approve', approveEffect(task, viewer, now, facts.bound ?? 0, facts.others ?? 0), asks);
+    if (item.kind === 'review') {
+      if (hasOpenSteps(task)) return bar(null, 'The review waits for its open steps.', asks);
+      const { label, effect } = reviewButton(task, viewer, now, facts.bound ?? 0, facts.others ?? 0);
+      return { ...bar(null, effect, asks), main: 'accept_review', label };
+    }
     if (item.kind === 'stopped') return bar(item.waitId ? 'again' : null, `${agent} continues and is told what failed.`, { later: true });
     if (item.kind === 'stalled') return bar('start', 'Opens the start window: the goal first, then who works on it.', { later: true });
     return bar(null, 'Write your answer in the chat.', { ...asks, decide: Boolean(item.waitId) });

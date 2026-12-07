@@ -1,0 +1,157 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { diskMigrationFiles, diskMigrationRuns, memoryProjects, setLoginFoldersAside, signedInIn, snapshotFileList } from '../src/infrastructure/runtime-migration-files.js'
+
+// The runtime migration on disk (infrastructure/runtime-migration-files.ts): a rename keeps the folder as it is, a
+// copy never carries a sign-in, the preflight refuses another disk, the journal survives a torn line.
+
+let root: string
+beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-migration-files-')) })
+
+const write = (file: string, text = 'x', mode = 0o600) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, text, { mode })
+}
+
+describe('the migration on disk', () => {
+  it.skipIf(process.platform === 'win32')('a rename keeps the folder: the same inode, its mode, its sign-in', () => {
+    const from = path.join(root, 'claude-config')
+    fs.mkdirSync(from, { mode: 0o700 })
+    write(path.join(from, '.credentials.json'), '{"secret":1}')
+    const before = fs.statSync(from)
+    const to = path.join(root, 'agents', 'ada', 'claude-config')
+    diskMigrationFiles().rename(from, to)
+    const after = fs.statSync(to)
+    expect(after.ino).toBe(before.ino)
+    expect(after.mode & 0o777).toBe(0o700)
+    expect(fs.statSync(path.join(root, 'agents', 'ada')).mode & 0o777).toBe(0o700)
+    expect(fs.existsSync(path.join(to, '.credentials.json'))).toBe(true)
+    expect(fs.existsSync(from)).toBe(false)
+  })
+
+  it('copies the user config by its list, and never a credential', () => {
+    const from = path.join(root, 'login')
+    const to = path.join(root, 'agent')
+    write(path.join(from, 'claude', '.credentials.json'))
+    write(path.join(from, 'claude', 'settings.json'), '{"theme":"dark"}')
+    write(path.join(from, 'claude', '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'a@b' }, primaryApiKey: 'k', userID: 'u', projects: { '/x': {} } }))
+    write(path.join(from, 'claude', 'CLAUDE.md'), '# me')
+    write(path.join(from, 'claude', 'skills', 'a', 'SKILL.md'), 'skill')
+    write(path.join(from, 'claude', 'skills', 'a', '.credentials.json'))
+    write(path.join(from, 'claude', 'projects', '-x', 's.jsonl'), 'chat')
+    write(path.join(from, 'codex', 'auth.json'))
+    write(path.join(from, 'codex', 'config.toml'), 'model = "o3"\n[mcp_servers.eml_brain]\nurl = "x"\n[projects."/x"]\ntrust_level = "trusted"\n[hooks.state.a]\nx = 1\n')
+    write(path.join(from, 'qwen', 'oauth_creds.json'))
+    write(path.join(from, 'qwen', 'settings.json'), JSON.stringify({ model: { name: 'q' }, security: { auth: { selectedType: 'qwen-oauth' } }, mcpServers: {} }))
+    const files = diskMigrationFiles()
+    for (const p of ['claude', 'codex', 'qwen'] as const) files.copyConfig(p, path.join(from, p), path.join(to, p))
+    const all = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? all(path.join(dir, e.name)) : [path.relative(to, path.join(dir, e.name))]))
+    expect(all(to).sort()).toEqual(['claude/.claude.json', 'claude/CLAUDE.md', 'claude/settings.json', 'claude/skills/a/SKILL.md', 'codex/config.toml', 'qwen/settings.json'])
+    expect(JSON.parse(fs.readFileSync(path.join(to, 'claude', '.claude.json'), 'utf8'))).toEqual({ projects: { '/x': {} } })
+    const toml = fs.readFileSync(path.join(to, 'codex', 'config.toml'), 'utf8')
+    expect(toml).toContain('model = "o3"')
+    expect(toml).toContain('trust_level = "trusted"')
+    expect(toml).not.toContain('mcp_servers')
+    expect(toml).not.toContain('hooks')
+    expect(JSON.parse(fs.readFileSync(path.join(to, 'qwen', 'settings.json'), 'utf8'))).toEqual({ model: { name: 'q' } })
+  })
+
+  it('the preflight refuses a rename onto another disk and a taken target, and changes nothing', () => {
+    const from = path.join(root, 'claude-config')
+    fs.mkdirSync(from)
+    fs.mkdirSync(path.join(root, 'agents', 'juno', 'claude-config'), { recursive: true })
+    const files = diskMigrationFiles({ deviceOf: (file) => (file.startsWith(path.join(root, 'agents')) ? 2 : 1) })
+    const problems = files.preflight([
+      { op: 'rename', agent: 'ada', from, to: path.join(root, 'agents', 'ada', 'claude-config') },
+      { op: 'rename', agent: 'juno', from, to: path.join(root, 'agents', 'juno', 'claude-config') },
+    ])
+    expect(problems.some((p) => p.includes('another disk'))).toBe(true)
+    expect(problems.some((p) => p.includes('is there already'))).toBe(true)
+    expect(fs.existsSync(from)).toBe(true)
+    expect(fs.existsSync(path.join(root, 'agents', 'ada'))).toBe(false)
+  })
+
+  it("the preflight takes an agent's folder that holds only its temp folder, and refuses one that holds more", async () => {
+    const { AGENTS_DIR } = await import('../src/paths.js')
+    fs.mkdirSync(path.join(AGENTS_DIR, 'ada', 'tmp'), { recursive: true })
+    fs.mkdirSync(path.join(AGENTS_DIR, 'juno', 'tmp'), { recursive: true })
+    write(path.join(AGENTS_DIR, 'juno', 'notes.txt'))
+    const files = diskMigrationFiles()
+    expect(files.preflight([{ op: 'runtime', agent: 'ada' }])).toEqual([])
+    expect(files.preflight([{ op: 'runtime', agent: 'juno' }])).toEqual(['The folder of agent "juno" holds more than its temp folder; the migration renames into a free place only.'])
+    expect(files.preflight([{ op: 'runtime', agent: 'nobody-yet' }])).toEqual([])
+  })
+
+  it("sets a login's folders aside, and the logins folder with them when it holds nothing else", () => {
+    const logins = path.join(root, 'logins')
+    fs.mkdirSync(path.join(logins, 'bo', 'claude-config'), { recursive: true })
+    fs.mkdirSync(path.join(logins, 'work'), { recursive: true })
+    const aside: string[] = []
+    const move = (dir: string) => { aside.push(dir); fs.renameSync(dir, path.join(root, `aside-${path.basename(dir)}`)) }
+    setLoginFoldersAside(logins, 'bo', move)
+    expect(fs.existsSync(logins)).toBe(true)
+    setLoginFoldersAside(logins, 'work', move)
+    expect(fs.existsSync(logins)).toBe(false)
+    expect(aside).toEqual([path.join(logins, 'bo'), path.join(logins, 'work')])
+  })
+
+  it("lists the snapshot's files: the config, the ledger, the plugins, each record and each .claude.json", () => {
+    fs.mkdirSync(path.join(root, 'agents', 'ada'), { recursive: true })
+    const files = snapshotFileList({ configFile: '/h/config', ledgerFile: '/h/sessions.json', pluginsFile: '/h/plugins/spaces.json', agentsDir: path.join(root, 'agents'), loginClaudeDirs: ['/h/claude-config'] })
+    expect(files).toContain('/h/config')
+    expect(files).toContain('/h/claude-config/.claude.json')
+    expect(files).toContain(path.join(root, 'agents', 'ada', 'claude-config', '.claude.json'))
+    expect(files.some((f) => f.endsWith(path.join('ada', 'agent.json')))).toBe(true)
+  })
+
+  it('replaces the summary in one step and reads back only a whole one', () => {
+    const home = path.join(root, 'home')
+    const runs = diskMigrationRuns({ root: path.join(home, 'backups', 'agent-runtime'), home, files: () => [], configFile: '', ledgerFile: '', spaceIdOf: () => null })
+    expect(runs.readSummary()).toBeNull()
+    runs.writeSummary({ state: 'applied', inProgress: true, userUndone: false })
+    runs.writeSummary({ state: 'undone', inProgress: false, userUndone: true })
+    expect(runs.readSummary()).toEqual({ state: 'undone', inProgress: false, userUndone: true })
+    expect(fs.readdirSync(path.join(home, 'backups', 'agent-runtime'))).toEqual(['state.json'])
+    fs.writeFileSync(path.join(home, 'backups', 'agent-runtime', 'state.json'), '{"state":"applied"')
+    expect(runs.readSummary()).toBeNull()
+    // the summary is no run
+    expect(runs.list()).toEqual([])
+  })
+
+  it('keeps the run: the snapshot, the plan, the journal; a line torn by a crash is no line', () => {
+    const home = path.join(root, 'home')
+    write(path.join(home, 'config'), JSON.stringify({ token: 't', agent: 'ada', agents: [{ id: 'ada', token: 'a' }] }))
+    write(path.join(home, 'sessions.json'), JSON.stringify({ sessions: { s1: { loginId: 'work' }, s2: {} } }))
+    const runs = diskMigrationRuns({
+      root: path.join(home, 'backups', 'agent-runtime'), home, files: () => [path.join(home, 'config'), path.join(home, 'sessions.json'), path.join(home, 'nope')],
+      configFile: path.join(home, 'config'), ledgerFile: path.join(home, 'sessions.json'), spaceIdOf: () => null,
+    })
+    const plan = { agents: [], held: [], ops: [], orphans: [], problems: [], waits: [], notes: [] }
+    const run = runs.create({ version: 1, stamp: '20261206T100000Z', appVersion: '0.27.0', at: 'now', mainSpace: 'm', plan, decisions: {} })
+    runs.append(run, { step: 0, at: 'now' })
+    fs.appendFileSync(path.join(run.dir, 'journal.jsonl'), '{"step":1,')
+    const latest = runs.latest()
+    expect(latest?.journal).toEqual([{ step: 0, at: 'now' }])
+    // the next line starts on a line of its own
+    runs.append(latest!, { step: 1, at: 'again' })
+    expect(runs.latest()?.journal).toEqual([{ step: 0, at: 'now' }, { step: 1, at: 'again' }])
+    const snapshot = runs.snapshot(run)
+    expect(snapshot.sessionLogin('s1')).toBe('work')
+    expect(snapshot.sessionLogin('s2')).toBeNull()
+    expect(snapshot.sessionLogin('s3')).toBeUndefined()
+    expect(snapshot.spaceAgent('m')).toBe('ada')
+    expect(snapshot.runtime('ada')).toBe(false)
+  })
+
+  it('finds the memory files of a Claude folder, and which sign-ins a folder set holds', () => {
+    const claude = path.join(root, 'claude-config')
+    write(path.join(claude, 'projects', '-work-eml', 'memory', 'MEMORY.md'))
+    write(path.join(claude, 'projects', '-work-eml', 'abc.jsonl'))
+    write(path.join(claude, 'projects', '-nomemory', 'x.jsonl'))
+    expect(memoryProjects(claude)).toEqual([{ name: '-work-eml', files: [path.join(claude, 'projects', '-work-eml', 'memory', 'MEMORY.md')], transcripts: ['abc'] }])
+    write(path.join(claude, '.credentials.json'))
+    expect(signedInIn({ claude, codex: path.join(root, 'codex'), qwen: path.join(root, 'qwen') }, 'linux')).toEqual(['claude'])
+  })
+})

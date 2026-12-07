@@ -14,6 +14,11 @@ import { startOnboarding } from './onboarding.js'
 import { BrainHygiene } from './brain-hygiene.js'
 import { launchBrainServer } from './server-launch.js'
 import { ProviderRegistry, defaultProviders } from './infrastructure/providers/registry.js'
+import { createSubscriptions } from './application/subscriptions.js'
+import { subscriptionStore } from './infrastructure/subscription-store.js'
+import { SetupTokenSignIn } from './infrastructure/providers/claude/setup-token.js'
+import { carryOverChoices, settleAtBoot } from './infrastructure/legacy-choices.js'
+import { claudeTokenProfile } from './infrastructure/providers/claude/login.js'
 import { SessionLedger } from './session-ledger.js'
 import { readDefaultProvider } from './provider-settings.js'
 import { readTerminalFallback } from './terminal-fallback.js'
@@ -22,8 +27,8 @@ import { PtyBridge } from './pty-bridge.js'
 import { chatCaller, pluginCaller } from './plugin-caller.js'
 import { callerSigner, mcpRelay, onSignInRefused, pluginKeys, pluginRegistry, pluginStates, pluginStore, spacePlugins } from './plugins-api.js'
 import { importBridgeAccounts, ownsBridgeAccounts, writeBridgeAccounts } from './infrastructure/plugins/bridge-accounts.js'
-import { bridgeAccountsFor } from './domain/space-plugins.js'
-import { readAgentMcpDefinitions, readAgentRuntime } from './agent-runtime.js'
+import { bridgeAccountsFor, localServersOf } from './domain/space-plugins.js'
+import { readAgentMcpDefinitions, readAgentRuntime } from './infrastructure/agent-records.js'
 import { writeCodexPluginServers } from './infrastructure/providers/codex/index.js'
 import { writeQwenPluginServers } from './infrastructure/providers/qwen/index.js'
 import { readRemoteAccess } from './remote-access.js'
@@ -50,11 +55,11 @@ import { getFreePort } from './ports.js'
 import { TurnTracker, type TurnEvent } from './turn-state.js'
 import { TimeTracker } from './time-tracking.js'
 import { brainForLocalToken } from './brain-info.js'
-import { BrainSpaces, brainSpaceLogins, openBrainSpace, sessionSpaceOf, spaceLoginOf, type BrainSpace } from './brain-space.js'
+import { BrainSpaces, brainSpaceLogins, openBrainSpace, ownRuntimeOf, preferredStart, sessionSpaceOf, signedInFor, spaceLoginOf, type BrainSpace } from './brain-space.js'
 import { createLogins } from './application/logins.js'
 import { diskLoginFolders } from './infrastructure/login-folders.js'
 import { configLoginRepository } from './login-book.js'
-import { folderFor } from './domain/login.js'
+import { folderFor } from './domain/folder-set.js'
 import { HOOKS_PATH, MCP_PATH, boundAgent, createBrainMcpHandler, sessionClient } from './brain-mcp.js'
 import { COCKPIT_MCP_PATH, COCKPIT_MCP_SERVER, createCockpitMcpHandler, notServed } from './cockpit-mcp.js'
 import type { RecordEndTurnDeps } from './application/record-end-turn.js'
@@ -83,8 +88,12 @@ import { createNextStepCheck } from './application/next-step.js'
 import { createSessionKind } from './application/session-kind.js'
 import { createCycles } from './application/cycles.js'
 import { loadAgentBrains } from './agents.js'
+import { hostAgentPorts, hostAgents, prepareSpaceRuntime, type HostAgentPorts, type HostAgentsDeps } from './host-agents.js'
 import { upgradeAtStart } from './agent-upgrade.js'
 import { runUpgradeAgentsCommand } from './agent-upgrade-cli.js'
+import { holdSpace, hostRuntimeMigration } from './runtime-migration-host.js'
+import { HOME_LOGIN_ID } from './domain/login.js'
+import { runMigrateRuntimesCommand } from './runtime-migration-cli.js'
 import { WAITING_STARTS_FILE, BACKUPS_DIR, CHANNEL_BRIDGE_ACCOUNTS_FILE, CHAT_MODELS_FILE, CONFIG_DIR, DATA_DIR, JOBS_MIGRATION_REPORT_FILE, PLUGINS_HOME } from './paths.js'
 import type { UpgradeState } from './brain-space.js'
 import { loadSharedFlags, sweepOrphanBrains } from './team-space.js'
@@ -152,6 +161,8 @@ import { ChatTools } from './application/chat-tools.js'
 import { DeviceLinks } from './application/device-links.js'
 import { bridgeFiles, renameBridgeJob } from './channel-bridge-api.js'
 import { createClaudeProvider } from './infrastructure/providers/claude/index.js'
+import { CLAUDE_BIN } from './infrastructure/providers/claude/runtime.js'
+import { asOutsideOn, isCockpitOwn, OutsideServers, outsideServersPerSpace, type OutsideServer } from './infrastructure/plugins/outside-servers.js'
 import type { Notifier } from './notifications.js'
 import { PushStore } from './push-store.js'
 import { PushNotifier, notifySessions } from './application/push-notifier.js'
@@ -223,7 +234,7 @@ async function main() {
   // Downloads only when this home has none yet. Not awaited: the first download
   // can take minutes, and the brain server, the migration and the UI must not
   // wait for it. Until it is done, or if it fails, sessions say what's missing
-  // (Settings › Models retries).
+  // (Settings › About retries).
   const ledger = new SessionLedger()
   const cockpitMessages = new CockpitMessageStore(undefined, log)
   const stepsRead = new StepsReadStore(undefined, log)
@@ -237,9 +248,11 @@ async function main() {
     const job = entry ? recordOfSession(entry, jobStore) : undefined
     return job && isChannelJob(job) ? channelJobFacts(job, Date.now()) : null
   }
+  let spacesOpen: BrainSpaces | null = null
   const providers = new ProviderRegistry({
     providerOf: (sessionId) => ledger.get(sessionId)?.provider,
-    preferred: readDefaultProvider,
+    // The space's agent's "Starts with" (its record), else the cockpit-wide choice of before; the spaces open later.
+    preferred: (spaceId) => preferredStart(spacesOpen, spaceId, readDefaultProvider),
     providers: defaultProviders(platform.os, withChannelTools(createClaudeProvider(), { channelJobOf, bridgeServer: bridgeServerFor })),
   })
   for (const provider of providers.all()) {
@@ -249,7 +262,7 @@ async function main() {
       const error = provider.runtime.lastError()
       log(runtime
         ? `${name}: ${runtime} (cockpit-owned)`
-        // Without an error nothing went wrong: the CLI is installed when the user asks (Settings › Models).
+        // Without an error nothing went wrong: the CLI is installed when the user asks (Settings › About).
         : `${name}: not set up${error ? ` — ${error}` : ' (installed on request)'}`)
     })
     provider.runtime.scheduleUpdates()
@@ -296,6 +309,12 @@ async function main() {
   // The home's logins (application/logins.ts): the home login on the home's own folders and the ones the user
   // added. The spaces they are picked by open below.
   let openSpaces: BrainSpaces | null = null
+  // The agents' side of the logins (application/agents.ts recordLogins), made once the agent brains are loaded (4).
+  let agentPorts: HostAgentPorts | null = null
+  const portsOfAgents = (): HostAgentPorts => {
+    if (!agentPorts) throw new Error('the agents are not loaded yet')
+    return agentPorts
+  }
   const logins = createLogins({
     repository: configLoginRepository,
     folders: diskLoginFolders,
@@ -303,11 +322,56 @@ async function main() {
       if (!openSpaces) throw new Error('the spaces are not open yet')
       return openSpaces
     }),
+    agents: {
+      list: () => portsOfAgents().loginAgents.list(),
+      assign: (agentId, login) => portsOfAgents().loginAgents.assign(agentId, login),
+      accounts: (agentId) => portsOfAgents().loginAgents.accounts(agentId),
+    },
     providers: () => providers.all(),
   })
+
+  // The boot runs in this order: (1) the agent upgrade, (2) the agent runtime
+  // migration, (3) each agent CLI prepares the logins' folders, (4) the spaces
+  // open. The login catalog is read after (2), which may add logins. From (1)
+  // on, each step finds the home as the one before left it.
+
+  // (1) The agent upgrade. A home from before agent brains gets them now
+  // (agent-upgrade.ts): a dry run on copies, the real run only when every
+  // check passed, the config last. When it cannot (no handle to tell, a check
+  // failed), the spaces stay unbound and carry the reason for the banner and
+  // the boot refusal.
+  // The config as the file has it after the upgrade, whatever its outcome, and why a space stayed unbound.
+  const { config: upgradedConfig, upgrade, states: upgradeStates } = await upgradeAtStart({
+    dataDir: DATA_DIR, backupsDir: BACKUPS_DIR, readConfig: readCockpitConfig, writeConfig: (next) => writeCockpitConfig(next), log,
+  })
+  const upgradeStateOf = (brainId: string, bound: string | null | undefined): UpgradeState | null => (bound ? null : upgrade ?? upgradeStates.get(brainId) ?? null)
+
+  // (2) The agent runtime migration (runtime-migration-host.ts): every agent
+  // onto its own runtime before the spaces open (4), which write the runtimes'
+  // folders, and before the plugins' one-time carry reads the Claude folders,
+  // which then reads the renamed ones. It resumes an interrupted run and never
+  // runs again after an undo by the user; the Claude memory files become notes
+  // once the spaces are open (below).
+  // A space it holds for an answer opens with its sessions refused (below).
+  const runtimeMigration = hostRuntimeMigration({
+    ledger,
+    log,
+    brainUrl: server.baseUrl,
+    running: (spaceId) => {
+      const mainId = openSpaces?.main.id ?? null
+      return ledger.list().some((s) => (spaceId === undefined || (s.spaceId ?? mainId) === spaceId) && sessionRuns(s.sessionId))
+    },
+  })
+  const migrated = await runtimeMigration.atStart().catch((err: Error) => { log(`runtime migration: ${err.message}`); return null })
+  if (migrated && migrated.state !== 'none') {
+    log(`runtime migration: ${migrated.state}${migrated.agents.length ? ` (${migrated.agents.map((a) => `${a.id} ${a.kind}`).join(', ')})` : ''}`)
+    for (const problem of migrated.problems) log(`runtime migration: ${problem}`)
+  }
+  // The config and the logins as (1) and (2) left them.
+  const config = (await readCockpitConfig()) ?? upgradedConfig
   const loginCatalog = await logins.catalog()
 
-  // Each agent CLI writes the files its sessions share across spaces into
+  // (3) Each agent CLI writes the files its sessions share across spaces into
   // every login's folder (for Claude Code: the turn-hook config, the skills,
   // .claude.json; for Codex: config.toml and hooks.json). A space's own files
   // follow below.
@@ -316,39 +380,61 @@ async function main() {
   }
   log('isolation files written (CLAUDE_CONFIG_DIR, CODEX_HOME, QWEN_HOME)')
 
-  // The agent brains (agents.ts) and the brain spaces (brain-space.ts): the
+  // (4) The agent brains (agents.ts) and the brain spaces (brain-space.ts): the
   // local brain this home was provisioned with (main) plus the further local
   // brains of the config, each bound to one agent. Each space writes its own
   // session files. A space without a bound agent (a home from before agent
   // brains, until the agent upgrade) gets no brain in its sessions.
-  // A home from before agent brains gets them now (agent-upgrade.ts): a dry
-  // run on copies, the real run only when every check passed, the config last.
-  // When it cannot (no handle to tell, a check failed), the spaces stay
-  // unbound and carry the reason for the banner and the boot refusal.
-  // The config as the file has it after the upgrade, whatever its outcome, and why a space stayed unbound.
-  const { config, upgrade, states: upgradeStates } = await upgradeAtStart({
-    dataDir: DATA_DIR, backupsDir: BACKUPS_DIR, readConfig: readCockpitConfig, writeConfig: (next) => writeCockpitConfig(next), log,
-  })
-  const upgradeStateOf = (brainId: string, bound: string | null | undefined): UpgradeState | null => (bound ? null : upgrade ?? upgradeStates.get(brainId) ?? null)
   const agents = loadAgentBrains(config, server.baseUrl, log)
+  // Records made before `use`, `start` and `ask` get them before any space opens on them (infrastructure/legacy-choices.ts).
+  const loginsNow = (await logins.catalog()).logins
+  for (const agentId of settleAtBoot(agents.list().map((a) => a.id), () => carryOverChoices(subscriptionStore, loginsNow), log)) {
+    log(`agent ${agentId}: what it runs on is now in its record (subscriptions, start, ask)`)
+  }
+  // The agents' use cases on this cockpit (host-agents.ts): a new agent opens live, a space moves with its chats.
+  const hostAgentDeps: HostAgentsDeps = {
+    agents,
+    spaces: () => {
+      if (!openSpaces) throw new Error('the spaces are not open yet')
+      return openSpaces
+    },
+    providers: () => providers.all(),
+    ledger,
+    isRunning: (sessionId) => sessionRuns(sessionId),
+    plugins: async (spaceId) => (await spacePlugins.snapshot()).filesFor(spaceId),
+    brainUrl: server.baseUrl,
+  }
+  agentPorts = hostAgentPorts(hostAgentDeps)
+  const agentAdmin = hostAgents(hostAgentDeps, agentPorts, logins)
+  // Settings › Subscriptions & APIs: the subscriptions agents run on, and a Claude Code one signed in once.
+  const subscriptions = createSubscriptions({ store: subscriptionStore, agents: agentPorts.subscriptionAgents, profile: (token) => claudeTokenProfile(token) })
+  const setupToken = new SetupTokenSignIn({ nameFor: (token) => subscriptions.nameFor(token) })
   const row = brainForLocalToken(config?.token ?? brain.token)
   // The plugins per space (application/space-plugins.ts): once per home the cockpit-wide switches
   // carry over and the MCP servers configured outside the plugins are imported; then every space
-  // opens with the servers and the connector switches it has.
+  // opens with the servers and the connector switches it has. The outside servers each space loads today are
+  // switched on there once the spaces are open (below).
   const extraRows = (config?.spaces ?? []).flatMap((extra) => {
     const extraRow = brainForLocalToken(extra.token)
-    return extraRow ? [{ id: extraRow.id, agent: extra.agent ?? null }] : []
+    return extraRow ? [{ id: extraRow.id, agent: extra.agent ?? null, login: extra.login }] : []
   })
-  const importSpaces = [{ id: row?.id ?? 'main', agent: config?.agent ?? null }, ...extraRows]
-    .map((space) => ({ ...space, ownRuntime: agents.expectsRuntime(space.agent) }))
+  // An agent the runtime migration took off a login's folders (kinds A and B) carries what its spaces load today: for
+  // the one-time import and carry its spaces count as on that login, read where its folders are now (the renamed ones).
+  const fromLogin = new Map(runtimeMigration.migrated().filter((a) => a.connectors).map((a) => [a.id, a.login]))
+  const renamedClaudeOf = (loginId: string) => runtimeMigration.migrated().find((a) => a.connectors && a.login === loginId && a.claude.after)?.claude.after ?? null
+  const importSpaces = [{ id: row?.id ?? 'main', agent: config?.agent ?? null, login: config?.mainLogin }, ...extraRows]
+    .map((space) => ({ ...space, ownRuntime: agents.expectsRuntime(space.agent) && !(space.agent && fromLogin.has(space.agent)) }))
   const runtimeAgents = [...new Set(importSpaces.filter((space) => space.ownRuntime && space.agent).map((space) => space.agent as string))]
   try {
     const imported = await spacePlugins.setup(importSpaces, config?.plugins ?? {}, {
-      claudeJson: path.join(CONFIG_DIR, '.claude.json'),
+      claudeJson: path.join(renamedClaudeOf(HOME_LOGIN_ID) ?? CONFIG_DIR, '.claude.json'),
       agents: runtimeAgents.map((id) => {
         let allowed: string[] = []
         let definitions: Record<string, unknown> | null = null
-        try { allowed = readAgentRuntime(id).mcpServers } catch { /* the runtime reports its own problem */ }
+        // A v2 record lists none: its tools are the space's plugins already.
+        // A v1 record the runtime migration made v2 keeps its list for this import.
+        const v1 = runtimeMigration.migrated().find((a) => a.id === id)?.v1McpServers
+        try { const record = readAgentRuntime(id); allowed = record.version === 1 ? record.mcpServers : v1 ?? [] } catch { /* the runtime reports its own problem */ }
         try { definitions = readAgentMcpDefinitions(id) } catch { /* likewise */ }
         return { id, allowed, definitions }
       }),
@@ -387,6 +473,7 @@ async function main() {
     plugins: pluginFiles(row?.id ?? 'main'),
   })
   const spaces = new BrainSpaces(main, config?.spaceOrder)
+  spacesOpen = spaces
   openSpaces = spaces
   for (const extra of config?.spaces ?? []) {
     const extraRow = brainForLocalToken(extra.token)
@@ -397,15 +484,42 @@ async function main() {
       url: server.baseUrl, token: extra.token, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, mcpUrl, hooksUrl, ownRuntime: agents.expectsRuntime(extra.agent),
       plugins: pluginFiles(extraRow.id),
     }))
-    const runtime = spaces.get(extraRow.id)?.runtime
+    const added = spaces.get(extraRow.id)
+    const runtime = added ? ownRuntimeOf(added) : null
     const problem = runtime?.problem('claude')
     if (runtime) log(`space ${extra.name ?? extraRow.name}: runtime of ${runtime.id}${problem ? ` — ${problem}` : ''}`)
   }
-  for (const space of spaces.list()) if (space.loginProblem && !space.runtime) log(`space ${space.name}: ${space.loginProblem}`)
+  for (const space of spaces.list()) if (space.loginProblem && space.runtime.kind === 'home') log(`space ${space.name}: ${space.loginProblem}`)
+  // An agent's own runtime gets each CLI's shared files in its own folder for that CLI, as a login's folder got them in
+  // (3): Codex's config.toml and hooks, Qwen Code's settings.json (Claude Code's are written per space above).
+  const prepareRuntime = (space: BrainSpace) => prepareSpaceRuntime(space, providers.all(), log)
+  for (const space of spaces.list()) prepareRuntime(space)
+  spaces.onAdd(prepareRuntime)
+  // A space opened on another agent's runtime (application/agents.ts) gets them as a space added does.
+  spaces.onRebind(prepareRuntime)
+  // A space the runtime migration holds runs no session until the user answers split or merge (Settings › Agents).
+  for (const space of spaces.list()) holdSpace(space, runtimeMigration.held())
+  spaces.onRebind((space) => holdSpace(space, runtimeMigration.held()))
+  // After an answer or an undo over HTTP: the agents and spaces open on what the config and the records say now.
+  const reloadRuntimes = async () => {
+    const now = await readCockpitConfig()
+    const loaded = loadAgentBrains(now, server.baseUrl, log)
+    for (const entry of now?.agents ?? []) {
+      const brain = loaded.get(entry.id)
+      if (brain) agents.add(brain)
+      else agents.noteRuntime(entry.id, entry.runtime === true)
+    }
+    const snapshot = await spacePlugins.snapshot()
+    for (const space of spaces.list()) {
+      const bound = space.main ? now?.agent : now?.spaces?.find((s) => s.token === space.token)?.agent
+      if (bound) spaces.rebindSpace(space, bound, agents.expectsRuntime(bound), snapshot.filesFor(space.id))
+    }
+    await writeCodexServers().catch((err: Error) => log(`plugins: Codex and Qwen config — ${err.message}`))
+  }
   // A new session records the login its space runs on: it resumes on that one only (domain/login.ts resumeProblem).
   ledger.loginAt = (spaceId) => {
     const space = spaces.resolve(spaceId)
-    return space.runtime ? null : space.login.id
+    return space.runtime.kind === 'own' ? null : space.login.id
   }
   // A new session keeps its temp files in a folder of its own while the switch is on, for its whole life
   // (domain/session-temp.ts); the switch is read at its first spawn.
@@ -438,14 +552,15 @@ async function main() {
     log,
   })
   log(`temp: new sessions keep their temp files in ${sessionTempRoot}${readAgentTempSettings().enabled ? '' : ' (switched off)'}`)
-  // Codex reads one config for every space: each space's plugin servers are written there, off,
-  // and its sessions switch on their own (codex/plugin-servers.ts).
-  // Qwen Code likewise, in its settings.json (qwen/plugin-servers.ts).
+  // Codex reads one config for every space of a login (or of an agent with its own runtime): each space's plugin
+  // servers are written there, off, and its sessions switch on their own (codex/plugin-servers.ts).
+  // Qwen Code likewise, in its settings.json (qwen/plugin-servers.ts). An agent's own folder holds its spaces' only.
   const writeCodexServers = async () => {
     const snapshot = await spacePlugins.snapshot()
     const bySpace = Object.fromEntries(spaces.list().map((space) => [space.id, snapshot.filesFor(space.id).mcpServers]))
-    writeCodexPluginServers(bySpace)
-    writeQwenPluginServers(bySpace)
+    const runtimes = Object.fromEntries(spaces.list().flatMap((space) => { const own = ownRuntimeOf(space); return own ? [[space.id, own]] : [] }))
+    writeCodexPluginServers(bySpace, runtimes)
+    writeQwenPluginServers(bySpace, runtimes)
   }
   await writeCodexServers().catch((err: Error) => log(`plugins: Codex and Qwen config — ${err.message}`))
   // Set once the channel bridge runs: a switch may change its accounts.
@@ -460,6 +575,46 @@ async function main() {
     channelsChanged()
     return true
   })
+  // Once per space, apart from the boot: the servers of Claude Code's own config its sessions load today are
+  // switched on there (application/space-plugins.ts carryOutside): what `claude mcp list` reports for its login's
+  // Claude folder (claude.ai connectors, Claude Code plugins' servers, `claude mcp add` ones in user scope) and the
+  // folder's local-scope servers of the projects it works in (domain/space-plugins.ts localServersOf), never the
+  // cockpit's own. `claude mcp list` is asked once per Claude folder, the folders side by side; a space whose folder
+  // gave no answer keeps loading what it loads today and is carried at a later try.
+  const outsideOfFolder = outsideServersPerSpace(CONFIG_DIR, (configDir) => new OutsideServers({ bin: CLAUDE_BIN, configDir }))
+  const hostOrigin = new URL(mcpUrl).origin
+  // A space of an agent the runtime migration took off a login reads that login's Claude folder where it is now.
+  const fromLoginOf = (space: BrainSpace) => (space.agent ? fromLogin.get(space.agent) : undefined)
+  const carryFolder = (space: BrainSpace) => {
+    const renamed = fromLoginOf(space) ? renamedClaudeOf(fromLoginOf(space)!) : null
+    return outsideOfFolder({ login: renamed ? { ...space.login, configDirs: { ...space.login.configDirs, claude: renamed } } : space.login })
+  }
+  const carried = (space: BrainSpace) => space.runtime.kind !== 'own' || fromLoginOf(space) !== undefined
+  const outsideKnown = async (known: { id: string }) => {
+    const space = spaces.get(known.id)
+    if (!space) return null
+    const folder = carryFolder(space)
+    const listed = await folder.known()
+    if (!listed) return null
+    const onFolder = spaces.list().filter((other) => carried(other) && carryFolder(other) === folder).map((other) => other.id)
+    const projectsOf = Object.fromEntries(onFolder.map((id) => [id, spaces.get(id)?.registry.list().flatMap((project) => (project.path ? [project.path] : [])) ?? []]))
+    const outside = (servers: OutsideServer[]) => servers.filter((server) => !isCockpitOwn(server, hostOrigin)).map(asOutsideOn)
+    const local = localServersOf(space.id, Object.fromEntries(Object.entries(folder.local()).map(([project, servers]) => [project, outside(servers)])), projectsOf, onFolder)
+    const seen = new Set<string>()
+    return [...outside(listed), ...local].filter((server) => {
+      const key = `${server.name}\n${server.url ?? ''}`
+      return !seen.has(key) && seen.add(key)
+    })
+  }
+  const carryOutside = (): void => {
+    const open = spaces.list().map((space) => ({ id: space.id, agent: space.agent, ownRuntime: !carried(space) }))
+    spacePlugins.carryOutside(open, outsideKnown).then((done) => {
+      if (!done) setTimeout(carryOutside, OUTSIDE_CARRY_RETRY_MS).unref()
+    }, (err: Error) => log(`plugins: outside servers not carried over — ${err.message}`))
+  }
+  carryOutside()
+  // The runtime migration's Claude memory files become notes in the background, never holding up the start.
+  void runtimeMigration.importMemory().catch((err: Error) => log(`runtime migration: memory notes — ${err.message}`))
   // v0.21: which spaces are shared brains, from the brain server (team-space.ts).
   await loadSharedFlags(spaces.list())
   // The human's name moves into the config once (after the agent upgrade, which sets the handle).
@@ -936,7 +1091,7 @@ async function main() {
   })
   const startWorker = new StartWorker({
     chat, log,
-    runsInChat: (request) => workerInChat(providers.get(request.provider ?? '') ?? providers.default(), request),
+    runsInChat: (request) => workerInChat(providers.get(request.provider ?? '') ?? providers.default(request.spaceId ?? null), request),
     freeMemory: () => platform.freeMemory(),
     atCap: (held) => cap() > 0 && running() + held >= cap(),
     canMakeRoom: () => chat.canStopOneForRoom(),
@@ -1301,7 +1456,7 @@ async function main() {
   turns.on('turn', (event: TurnEvent) => { void time.turn(event) })
 
   // Brain hygiene: the open space's banner offers a session (brain-hygiene.ts).
-  const hygiene = new BrainHygiene({ spawns, log, isReady: () => providers.default().auth.signedIn(main.login) })
+  const hygiene = new BrainHygiene({ spawns, log, isReady: () => signedInFor(main, providers.default(main.id)) })
 
   // Synced run records: one per session on a task, written when something happens in it (application/run-records.ts).
   runRecords = createRunRecords({
@@ -1538,7 +1693,7 @@ async function main() {
     const space = spaces.resolve(entry.spaceId)
     const projectPath = space.registry.get(entry.projectId)?.path
     if (!projectPath) return null
-    return provider.chatRuntime.history(ledger.ref(sessionId, projectPath, space.runtime)).then((events) => cockpitMessages.mark(sessionId, events), () => null)
+    return provider.chatRuntime.history(ledger.ref(sessionId, projectPath, ownRuntimeOf(space))).then((events) => cockpitMessages.mark(sessionId, events), () => null)
   }
   const splitBrief = createSplitBrief({
     transcript: earlierConversation,
@@ -1698,7 +1853,7 @@ async function main() {
 
   const hostDeps: HostDeps =
     { accountGate, spaces, bridge, chat, chatFiles, turns, time, providers, logins, reportedModels, memoryUnavailable: memory.unavailable,
-      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
+      agentTemp: { read: () => readAgentTempSettings(), write: (patch) => writeAgentTempSettings(patch), root: sessionTempRoot, cleanup: tempCleanup }, hookToken, turnHookConfig: CLAUDE_TURN_HOOK_CONFIG, spawns, workers: startWorker, waitingLine: () => lineView.rows(), place: (request: SpawnRequest) => line.take(inLine(request)), spawnToken, outsideToken: loadMessageToken(MESSAGE_TOKEN_FILE), deliver, hygiene, agents, agentAdmin, subscriptions, setupToken, runtimeMigration, afterRuntimeMigration: async () => { await reloadRuntimes() }, brainMcp, mcpUrl, hooksUrl, cockpitMcp, sessionGone, sessionTask, sessionNamed, answered: (sessionId: string) => { void taskRouter.answered(sessionId) },
       taskLease: taskLease.spawn, runOperations, tasks: { board: taskBoard, commands: taskCommands, split: splitSession, brief: splitBrief, sort: sortSession, records: taskRecords, startOnTask },
       jobs: { tool: scheduleTool, zones: jobStore, spawnToken, callerOf: jobCaller },
       channelBridge: bridgeFiles(),
@@ -1787,7 +1942,7 @@ async function main() {
   log(`host: v${ABOUT.version}`)
 
   if (brain.onboarding === 'pending') {
-    startOnboarding({ projects: main.registry, spawns, isClaudeReady: () => providers.get('claude')?.auth.signedIn(main.login) ?? Promise.resolve(false) })
+    startOnboarding({ projects: main.registry, spawns, isClaudeReady: () => { const claude = providers.get('claude'); return claude ? signedInFor(main, claude) : Promise.resolve(false) } })
     log('first run: getting-started session opens once Claude Code is signed in')
   }
 
@@ -1818,6 +1973,8 @@ async function main() {
 const TEMP_FIRST_TICK_MS = 2 * 60_000
 const TEMP_TICK_MS = 30 * 60_000
 const TEMP_WATCH_MS = 10 * 60_000
+// A space whose outside servers Claude Code could not tell yet is carried over at a try this much later.
+const OUTSIDE_CARRY_RETRY_MS = 10 * 60_000
 // Left-over turns (application/unrouted-turns.ts): the first look after the host starts, then how often.
 const UNROUTED_FIRST_MS = 20_000
 const UNROUTED_TICK_MS = 60_000
@@ -1869,6 +2026,7 @@ runServiceCommand(process.argv.slice(2))
   .then(async (handled) => handled || runRemoteCommand(process.argv.slice(2)))
   .then(async (handled) => handled || runDiagnoseCommand(process.argv.slice(2)))
   .then(async (handled) => handled || runUpgradeAgentsCommand(process.argv.slice(2)))
+  .then(async (handled) => handled || runMigrateRuntimesCommand(process.argv.slice(2)))
   .then(async (handled) => handled || runAgentCommand(process.argv.slice(2)))
   .then((handled) => { if (!handled) return main() })
   .catch((e) => { log(`cockpit host error: ${e.message}`); process.exit(1) })

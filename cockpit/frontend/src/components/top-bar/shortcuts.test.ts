@@ -6,7 +6,12 @@ import { MOD, SHORTCUTS } from './shortcuts';
 describe('the shortcut list', () => {
   it("lists the chat's keys, among them the jump to an agent's open questions", () => {
     const chat = SHORTCUTS.filter((s) => s.group === 'Chat');
-    expect(chat.map((s) => s.keys.join(' '))).toEqual(expect.arrayContaining([`${MOD} ↑`, 'Esc', 'Y N C D', '↑', 'Shift Tab']));
+    expect(chat.map((s) => s.keys.join(' '))).toEqual(expect.arrayContaining([`${MOD} ↑`, 'Esc', 'Y N C D I', '↑', 'Shift Tab']));
+  });
+
+  it("lists the keys inside an agent's message: moving between its paragraphs, Comment and Explain", () => {
+    const chat = SHORTCUTS.filter((s) => s.group === 'Chat').map((s) => s.keys.join(' '));
+    expect(chat).toEqual(expect.arrayContaining(['↑ ↓', 'C', 'E']));
   });
 
   it("names the number keys that pick one of an agent's answer options", () => {

@@ -1,14 +1,14 @@
-// Settings › About: logo and name, then every version in one
-// read-only list with a Copy button for bug reports — cockpit, Claude Code and
-// Node from the host (GET /api/about), Codex and Qwen Code from the providers. Managing the
-// agent CLIs stays in Settings › Models. The License section carries the AGPL
-// §5(d) legal notice.
+// Settings › About: logo and name, the cockpit's updates, then the agent CLIs it runs (each the cockpit's own copy:
+// version, check now, background updates, going back; Codex's network and reasoning effort are each agent's, in
+// Settings › Agents), every
+// version in one read-only list with a Copy button for bug reports — cockpit, Claude Code and Node from the host
+// (GET /api/about), Codex and Qwen Code from the providers. The License section carries the AGPL §5(d) legal notice.
 import { Brain } from 'lucide-react';
 
 import { useState } from 'react';
 
 import { useAboutInfo } from '@/hooks/useAboutInfo';
-import { useProviders } from '@/lib/providers';
+import { useProviders, type AgentProviderInfo } from '@/lib/providers';
 import { durationMs } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { Button } from '@/shared/view/ui';
@@ -19,6 +19,7 @@ import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
 import SettingsSegmented from '../SettingsSegmented';
 import { SETTINGS_BUTTON_CLASS } from '../../constants/constants';
+import RuntimeRows from './RuntimeRows';
 import { when } from '@/lib/task-board';
 
 export default function AboutTab() {
@@ -64,6 +65,8 @@ export default function AboutTab() {
         <UpdatesCard />
       </SettingsSection>
 
+      {providers?.map((provider) => <AgentCli key={provider.id} provider={provider} />)}
+
       <SettingsSection
         title="Versions"
         description="Paste these into a bug report."
@@ -97,6 +100,35 @@ export default function AboutTab() {
         </SettingsCard>
       </SettingsSection>
     </div>
+  );
+}
+
+/** What "Set up now" does for each CLI the cockpit installs on request. */
+const NOT_SET_UP_HINT: Record<string, string> = {
+  codex: 'Downloads the Codex CLI from the npm registry into the cockpit home (a few hundred MB) and verifies it.',
+  qwen: 'Downloads the Qwen Code CLI from the npm registry into the cockpit home and verifies it.',
+};
+
+
+/**
+ * One agent CLI: the cockpit's own copy, separate from any installed on this computer (RuntimeRows); for Codex also
+ * what its first session asks. Its network and reasoning effort are each agent's (Settings › Agents › How it works).
+ */
+function AgentCli({ provider }: { provider: AgentProviderInfo }) {
+  const title = provider.id === 'claude' ? provider.label : `${provider.label} (beta)`;
+  const codex = provider.id === 'codex' && provider.version !== null;
+  return (
+    <SettingsSection title={title}>
+      <SettingsCard divided>
+        <RuntimeRows provider={provider} notSetUpHint={NOT_SET_UP_HINT[provider.id]} />
+        {codex && (
+          <div className="py-2.5 text-ui leading-4.5 text-(--color-v2-faint)">
+            The first Codex session asks once whether to trust the cockpit’s hooks — choose “Trust all”; they report the
+            session’s state to the cockpit and load your brain.
+          </div>
+        )}
+      </SettingsCard>
+    </SettingsSection>
   );
 }
 

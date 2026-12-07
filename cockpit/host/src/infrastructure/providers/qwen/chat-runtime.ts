@@ -10,9 +10,9 @@ import type {
 } from '../../../domain/session-runtime.js'
 import type { SessionRef } from '../../../domain/agent-provider.js'
 import { findChat, readChatRecords } from './chats.js'
-import { folderFor } from '../../../domain/login.js'
+import { folderFor } from '../../../domain/folder-set.js'
 import { qwenRuntime } from './runtime.js'
-import { readQwenSettings, type QwenPermissionMode } from './settings.js'
+import { qwenModeOf, type QwenPermissionMode } from './settings.js'
 import { serverArgsOf } from './plugin-servers.js'
 
 /**
@@ -48,7 +48,7 @@ const MODES: ModeOption[] = [
 /** Nothing beyond the basics yet: no commands list (Qwen names its commands without descriptions), no per-server controls. */
 const FEATURES: RuntimeFeature[] = []
 
-// Terminal settings (Settings › Models › Qwen Code) as the chat's modes.
+// Terminal settings (Settings › Agents) as the chat's modes.
 const MODE_OF_SETTING: Record<QwenPermissionMode, PermissionMode> = { auto: 'auto', ask: 'default', off: 'yolo' }
 
 // A card may wait until the user comes back; the SDK denies after 60 s unless told otherwise.
@@ -449,7 +449,7 @@ export function answersByIndex(input: Record<string, unknown>, byText: Record<st
 
 const isMode = (value: unknown): value is PermissionMode => MODES.some((mode) => mode.id === value)
 
-/** The mode a run starts in: the session's own choice, else what terminal sessions start in (Settings › Models › Qwen Code). */
+/** The mode a run starts in: the session's own choice, else what terminal sessions start in (Settings › Agents). */
 export function startingMode(chosen: string | null, setting: QwenPermissionMode): PermissionMode {
   return isMode(chosen) ? chosen : MODE_OF_SETTING[setting]
 }
@@ -458,7 +458,7 @@ export function startingMode(chosen: string | null, setting: QwenPermissionMode)
 export interface QwenChatHost {
   /** Arguments that put the CLI in a sandbox for `mode`; empty where the cockpit runs it without one (Linux). */
   sandboxArgs?: (mode: PermissionMode, space: SessionRuntimeStart['space']) => string[]
-  /** The model set for the space's login (Settings › Models), listed when the endpoint lists none. */
+  /** The model set for the space's login (Settings › Agents), listed when the endpoint lists none. */
   configuredModel?: (space: SessionRuntimeStart['space']) => string
 }
 
@@ -524,7 +524,7 @@ class QwenChatRuntime implements SessionRuntime {
   private exitReported = false
 
   constructor(private request: SessionRuntimeStart, spawnProcess: SpawnQwen, private host: QwenChatHost) {
-    this.mode = startingMode(request.mode, readQwenSettings().permissionMode)
+    this.mode = startingMode(request.mode, qwenModeOf(request.space.runtime))
     const sandbox = host.sandboxArgs?.(this.mode, request.space) ?? []
     this.unsandboxed = sandbox.length === 0 && (host.sandboxArgs?.('auto', request.space).length ?? 0) > 0
     try {
@@ -854,7 +854,7 @@ export function modelsOf(listed: unknown, configured: string): ModelOption[] {
     const label = (model as { label?: unknown; displayName?: unknown } | null)
     return [{ id, label: typeof label?.label === 'string' ? label.label : typeof label?.displayName === 'string' ? label.displayName : id, description: '', resolved: id }]
   })
-  if (configured && !models.some((model) => model.id === configured)) models.unshift({ id: configured, label: configured, description: 'Set in Settings › Models › Qwen Code', resolved: configured })
+  if (configured && !models.some((model) => model.id === configured)) models.unshift({ id: configured, label: configured, description: 'The model of its Qwen Code API', resolved: configured })
   return models
 }
 

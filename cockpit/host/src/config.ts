@@ -77,7 +77,7 @@ export interface CockpitConfig {
   /**
    * The home's agent brains (agents.ts): one brain per agent, named after the
    * agent id in control.db, with a token the host alone holds. `runtime`: the
-   * agent runs in a runtime of its own (agent-runtime.ts), set by `agent
+   * agent runs in a runtime of its own (domain/agent-runtime.ts), set by `agent
    * create`; a record gone missing then stops its sessions. Absent = the home's.
    */
   agents?: Array<{ id: string; token: string; runtime?: true }>

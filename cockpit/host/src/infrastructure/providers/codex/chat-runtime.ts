@@ -7,7 +7,7 @@ import type {
 import type { SessionRef } from '../../../domain/agent-provider.js'
 import { AppServerClient, AppServerError, type AppServerProcess } from './app-server-client.js'
 import { hooksSourcePath } from './hook-trust.js'
-import { folderFor } from '../../../domain/login.js'
+import { folderFor } from '../../../domain/folder-set.js'
 import { CodexEventMapper, HIDDEN_INPUT_CLOSE, HIDDEN_INPUT_OPEN, historyEvents } from './event-mapper.js'
 import {
   METHOD_NOT_FOUND, type ApprovalsReviewer, type AskForApproval, type InitializeParams, type McpServerStatus, type Model, type SandboxMode, type SandboxPolicy,
@@ -16,7 +16,7 @@ import {
   type Turn, type TurnStartParams, type UserInput,
 } from './protocol.js'
 import { codexRuntime } from './runtime.js'
-import { CODEX_PERMISSION_MODES, DEFAULT_EFFORT, readCodexSettings, type CodexPermissionMode } from './settings.js'
+import { CODEX_PERMISSION_MODES, DEFAULT_EFFORT, codexChoicesOf, codexModeOf, type CodexPermissionMode } from './settings.js'
 
 /**
  * Codex through `codex app-server` as a SessionRuntime: one app-server process per
@@ -95,6 +95,12 @@ export type SpawnAppServer = (options: AppServerSpawn) => AppServerProcess
 /** `codex app-server` speaks over its stdio by default. */
 const APP_SERVER_ARGS = ['app-server']
 
+/**
+ * Codex's own memories off (features.memories: it would keep notes of past sessions in its home and load them into
+ * the next), in every session, terminal (index.ts launch) and chat alike: the brain is the memory.
+ */
+export const MEMORIES_OFF = ['--config', 'features.memories=false']
+
 const spawnAppServer: SpawnAppServer = ({ bin, args, cwd, env }) => spawn(bin, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
 
 /** What the runtime reads from the provider around it (index.ts). */
@@ -113,7 +119,7 @@ export function threadPermissions(mode: CodexPermissionMode): { approvalPolicy: 
   return { approvalPolicy: 'on-request', sandbox: 'workspace-write', approvalsReviewer: mode === 'auto' ? 'auto_review' : 'user' }
 }
 
-/** The mode a run starts in: the session's own choice, else what terminal sessions start in (Settings › Models › Codex). */
+/** The mode a run starts in: the session's own choice, else what terminal sessions start in (Settings › Agents). */
 export function startingMode(chosen: string | null, setting: CodexPermissionMode): CodexPermissionMode {
   return isMode(chosen) ? chosen : setting
 }
@@ -177,12 +183,12 @@ class CodexChatRuntime implements SessionRuntime {
   private exitReported = false
 
   constructor(private request: SessionRuntimeStart, spawnProcess: SpawnAppServer, private host: CodexChatHost) {
-    const settings = readCodexSettings()
-    this.mode = startingMode(request.mode, settings.permissionMode)
+    const settings = codexChoicesOf(request.space.runtime)
+    this.mode = startingMode(request.mode, codexModeOf(request.space.runtime))
     this.model = request.model
     this.effort = request.effort ?? (settings.reasoningEffort === DEFAULT_EFFORT ? null : settings.reasoningEffort)
     try {
-      this.client = new AppServerClient(() => spawnProcess({ bin: codexRuntime.bin, args: APP_SERVER_ARGS, cwd: request.cwd, env: request.env }))
+      this.client = new AppServerClient(() => spawnProcess({ bin: codexRuntime.bin, args: [...APP_SERVER_ARGS, ...MEMORIES_OFF], cwd: request.cwd, env: request.env }))
     } catch (error) {
       this.emit({ kind: 'error', message: error instanceof Error ? error.message : String(error) })
       this.reportExit(false)
@@ -226,7 +232,7 @@ class CodexChatRuntime implements SessionRuntime {
 
   /** The settings a thread starts or resumes with. A space's plugin servers and the network are config overrides, as on the terminal's command line. */
   private threadSettings(): ThreadStartParams {
-    const settings = readCodexSettings()
+    const settings = codexChoicesOf(this.request.space.runtime)
     const permissions = threadPermissions(this.mode)
     const config: Record<string, unknown> = {
       ...(this.mode !== 'off' && settings.sandboxNetwork ? { 'sandbox_workspace_write.network_access': true } : {}),
@@ -444,7 +450,7 @@ class CodexChatRuntime implements SessionRuntime {
       overrides.sandboxPolicy = this.mode === 'off' ? { type: 'dangerFullAccess' } : this.workspace ?? {
         type: 'workspaceWrite',
         writableRoots: this.host.writableDirs?.() ?? [],
-        networkAccess: readCodexSettings().sandboxNetwork,
+        networkAccess: codexChoicesOf(this.request.space.runtime).sandboxNetwork,
         excludeTmpdirEnvVar: false,
         excludeSlashTmp: false,
       }

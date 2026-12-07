@@ -1,4 +1,4 @@
-// Settings › Models — the cockpit's own copy of an agent CLI (host
+// Settings › About — the cockpit's own copy of an agent CLI (host
 // managed-runtime.ts): version, background updates, check now, roll back.
 // Independent of any copy installed on this computer; updates apply to new
 // sessions, running ones keep their version. Rows for a SettingsCard.

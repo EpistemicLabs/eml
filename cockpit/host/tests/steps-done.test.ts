@@ -46,7 +46,7 @@ describe('all steps done', () => {
     const w = world([parent(), step('a', 'resolved', '2026-11-27T09:00:00.000Z'), step('b', 'invalidated')])
     await w.check()
     expect(w.posts).toEqual([{ path: '/task/p/track', body: {
-      waits: [{ id: 'steps-done', who: 'lara', kind: 'review', why: 'All steps done: looks good?', since: '2026-11-28T10:00:00.000Z' }],
+      waits: [{ id: 'steps-done', who: 'lara', kind: 'review', why: 'All steps done: review the result.', since: '2026-11-28T10:00:00.000Z' }],
       text: 'All steps done: its last step closed, so the task comes back to lara for review.',
     } }])
     await w.check()
@@ -62,7 +62,7 @@ describe('all steps done', () => {
     const kim = { id: 'kim', who: 'outside:Kim', kind: 'outside', why: 'invoice', since: '2026-11-27T08:00:00.000Z' }
     const w = world([parent({ waits: [held, kim] }), step('a', 'resolved')])
     await w.check()
-    expect(w.posts[0].body.waits).toEqual([kim, { id: 'steps-done', who: 'lara', kind: 'review', why: 'All steps done: the new service runs. Looks good?', since: '2026-11-28T10:00:00.000Z' }])
+    expect(w.posts[0].body.waits).toEqual([kim, { id: 'steps-done', who: 'lara', kind: 'review', why: 'All steps done: the new service runs. Review the result.', since: '2026-11-28T10:00:00.000Z' }])
   })
 
   it('leaves a main task with an open step, a session working on it, a review asked since the close, another member\'s in a shared space, or an old close', async () => {
@@ -140,15 +140,25 @@ describe('all steps done', () => {
   it('folds what an earlier ask of its own carried, once, and keeps the earliest due date', () => {
     const review = (why: string, due?: string) => ({ id: 's1', who: 'lara', kind: 'review', why, ...(due ? { due } : {}) })
     const first = stepsDoneWait('lara', [review('Review: it runs.', '2026-12-05'), review('Second', '2026-12-01')], 'T1')
-    expect(first).toEqual({ id: 'steps-done', who: 'lara', kind: 'review', why: 'All steps done: it runs. · Second. Looks good?', since: 'T1', due: '2026-12-01' })
+    expect(first).toEqual({ id: 'steps-done', who: 'lara', kind: 'review', why: 'All steps done: it runs. · Second. Review the result.', since: 'T1', due: '2026-12-01' })
     expect(stepsDoneWait('lara', [first], 'T2')).toEqual({ ...first, since: 'T2' })
-    expect(stepsDoneWait('lara', [stepsDoneWait('lara', [], 'T1')], 'T2').why).toBe('All steps done: looks good?')
+    expect(stepsDoneWait('lara', [stepsDoneWait('lara', [], 'T1')], 'T2').why).toBe('All steps done: review the result.')
+  })
+
+  it('rebuilds from an earlier ask of its own in the old words or the new ones, without carrying their question', () => {
+    const own = (why: string) => ({ id: 'steps-done', who: 'lara', kind: 'review', why })
+    const again = (why: string) => stepsDoneWait('lara', [own(why)], 'T2').why
+    // Written before the review's button was named by what it does.
+    expect(again('All steps done: looks good?')).toBe('All steps done: review the result.')
+    expect(again('All steps done: it runs. Looks good?')).toBe('All steps done: it runs. Review the result.')
+    expect(again('All steps done: review the result.')).toBe('All steps done: review the result.')
+    expect(again('All steps done: it runs. · Second. Review the result.')).toBe('All steps done: it runs. · Second. Review the result.')
   })
 
   it('leaves an agent\'s own words as they are', () => {
     const why = (w: string) => stepsDoneWait('lara', [{ id: 's1', who: 'lara', kind: 'review', why: w }], 'T').why
-    expect(why('Review: Can you confirm the header looks good?')).toBe('All steps done: Can you confirm the header looks good? Looks good?')
-    expect(why('Is the copy right?')).toBe('All steps done: Is the copy right? Looks good?')
+    expect(why('Review: Can you confirm the header looks good?')).toBe('All steps done: Can you confirm the header looks good? Review the result.')
+    expect(why('Is the copy right?')).toBe('All steps done: Is the copy right? Review the result.')
   })
 })
 

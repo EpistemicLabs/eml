@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
 import type { AgentSignIn, LoginTarget, SignInAttempt } from '../../../domain/agent-provider.js'
-import { folderFor } from '../../../domain/login.js'
+import { folderFor } from '../../../domain/folder-set.js'
 import { AppServerClient, type AppServerProcess } from './app-server-client.js'
 import { codexRuntime } from './runtime.js'
 

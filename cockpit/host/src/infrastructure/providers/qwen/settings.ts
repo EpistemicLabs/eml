@@ -1,13 +1,13 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import type { AgentSettings } from '../../../domain/agent-provider.js'
+import type { AgentSettings, SessionAgentRuntime } from '../../../domain/agent-provider.js'
 import { HOME_LOGIN_ID, type SessionLogin } from '../../../domain/login.js'
 import { LOGINS_DIR, loginQwenApiKeyFile } from '../../../paths.js'
 import { readAgentSettings, writeAgentSettings } from '../../../provider-settings.js'
 import { platform } from '../../platform/index.js'
 
 /**
- * Qwen Code's settings (Settings › Models › Qwen Code): the model endpoint and
+ * Qwen Code's settings (Settings › Agents): the model endpoint and
  * how much a session may do without asking. The endpoint is a login's
  * (domain/login.ts), its sign-in in effect: the home login keeps base URL and
  * model in agents.json and its key in
@@ -172,4 +172,24 @@ export const qwenSettings: AgentSettings = {
     if (apiKey !== undefined) writeQwenApiKey(apiKey, loginId(login))
     return null
   },
+}
+
+/**
+ * The mode a session of an agent starts in: its record's "Ask before risky actions" (on: auto, the classifier; off:
+ * off, no sandbox and no questions); the cockpit-wide setting of before for a space whose agent has no v2 record.
+ */
+export function qwenModeOf(runtime: Pick<SessionAgentRuntime, 'ask'> | null | undefined): QwenPermissionMode {
+  if (runtime?.ask === undefined) return readQwenSettings().permissionMode
+  return runtime.ask ? 'auto' : 'off'
+}
+
+/**
+ * The endpoint and key a session runs with: the API its agent's record names (domain/subscription.ts), else, for a
+ * space whose agent has no v2 record, its login's.
+ */
+export function qwenEndpointOf(space: { login: SessionLogin; runtime?: Pick<SessionAgentRuntime, 'credential'> | null }): QwenEndpoint & { apiKey: string | null } {
+  const credential = space.runtime?.credential?.('qwen')
+  if (credential?.kind === 'api') return { baseUrl: credential.baseUrl, model: credential.model, apiKey: credential.apiKey }
+  const { baseUrl, model } = readQwenSettings(space.login)
+  return { baseUrl, model, apiKey: readQwenApiKey(space.login) }
 }

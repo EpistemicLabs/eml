@@ -489,6 +489,18 @@ export class SessionLedger {
     this.persist()
   }
 
+  /**
+   * The login whose folders keep the session's conversation now (null: its agent's own runtime keeps it), set when
+   * its transcript moved with its space to another agent (application/agents.ts moveSpaceSessions).
+   */
+  setLoginId(sessionId: string, loginId: string | null): void {
+    const entry = this.data.sessions[sessionId]
+    if (!entry || (entry.loginId ?? null) === loginId) return
+    if (loginId) entry.loginId = loginId
+    else delete entry.loginId
+    this.persist()
+  }
+
   /** Let an outside service send this session messages. */
   setWakeable(sessionId: string): void {
     const entry = this.data.sessions[sessionId]

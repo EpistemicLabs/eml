@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import type { SessionLogin } from '../src/domain/login.js'
 import type { LoginTarget } from '../src/domain/agent-provider.js'
 import { openAccountGate } from './helpers/account-gate.js'
+import { withRuntime } from './helpers/space-runtime.js'
 
 // paths.ts reads the home at import time — set it before loading the modules.
 const home = mkdtempSync(join(tmpdir(), 'cockpit-logins-api-test-'))
@@ -27,11 +28,11 @@ vi.mock('../src/brain-info.js', async (importOriginal) => ({
 const ORIGIN = 'http://cockpit.test'
 const homeLogin: SessionLogin = { id: 'home', label: 'My login', configDirs: { claude: '/h/claude', codex: '/h/codex', qwen: '/h/qwen' } }
 
-const fakeSpace = (id: string, opts: { main?: boolean; runtime?: unknown } = {}) => ({
+const fakeSpace = (id: string, opts: { main?: boolean; runtime?: object } = {}) => withRuntime({
   id, name: id, main: opts.main ?? false, agent: opts.main ? 'agent-1' : null, upgrade: null, shared: false, color: 'slate', token: `token-${id}`,
-  ledgerKey: opts.main ? null : id, url: 'http://127.0.0.1:1', runtime: opts.runtime ?? null, login: homeLogin, loginProblem: null,
+  ledgerKey: opts.main ? null : id, url: 'http://127.0.0.1:1', login: homeLogin, loginProblem: null,
   files: { mcpConfig: '/m.json', settings: '/s.json', emlConfig: '/e' },
-})
+}, opts.runtime)
 
 describe('the logins API', () => {
   let server: Server
@@ -62,7 +63,7 @@ describe('the logins API', () => {
       start: async (target: LoginTarget) => { signInTargets.push(target); return { id: 'attempt-1', state: 'waiting' } },
       read: (attemptId: string) => (attemptId === 'attempt-1' ? { id: 'attempt-1', state: 'waiting' } : null),
     },
-    prepareLogin: () => {},
+    prepareFolderSet: () => {},
   })
 
   beforeAll(async () => {
@@ -75,10 +76,10 @@ describe('the logins API', () => {
     await config.writeCockpitConfig({ token: 'token-main', spaces: [{ token: 'token-shop' }, { token: 'token-agent' }] })
     spaces = new BrainSpaces(fakeSpace('main', { main: true }) as never)
     spaces.add(fakeSpace('shop') as never)
-    spaces.add(fakeSpace('agent', { runtime: { configDirs: { claude: '/agent' }, problem: () => null } }) as never)
+    spaces.add(fakeSpace('agent', { runtime: { configDirs: { claude: '/agent', codex: '/agent-codex' }, problem: () => null } }) as never)
     const providers = [provider('claude'), provider('codex')]
     const registry = { all: () => providers, get: (id: string) => providers.find((p) => p.id === id), default: () => providers[0], forSession: () => providers[0] }
-    const logins = createLogins({ repository: (await import('../src/login-book.js')).configLoginRepository, folders: (await import('../src/infrastructure/login-folders.js')).diskLoginFolders, spaces: brainSpaceLogins(() => spaces), providers: () => providers as never })
+    const logins = createLogins({ repository: (await import('../src/login-book.js')).configLoginRepository, folders: (await import('../src/infrastructure/login-folders.js')).diskLoginFolders, spaces: brainSpaceLogins(() => spaces), agents: { list: async () => [], assign: async () => {}, accounts: async () => ({}) }, providers: () => providers as never })
     const deps = {
       spaces,
       logins,
@@ -119,8 +120,8 @@ describe('the logins API', () => {
     expect(body).toEqual({
       defaultId: 'home',
       logins: [{
-        id: 'home', label: 'My login', home: true, default: true, spaces: ['main', 'shop'], removalProblem: "The home login can't be removed.",
-        providers: { claude: { signedIn: true, account: { email: null, plan: 'pro' } }, codex: { signedIn: false, account: null } },
+        id: 'home', label: 'My login', home: true, default: true, spaces: ['main', 'shop'], agents: [], removalProblem: "The home login can't be removed.",
+        providers: { claude: { signedIn: true, account: { email: null, plan: 'pro' }, agents: [], accountsAgree: true }, codex: { signedIn: false, account: null, agents: [], accountsAgree: true } },
       }],
     })
   })
@@ -198,6 +199,31 @@ describe('the logins API', () => {
     expect((await call('GET', '/api/providers/codex/sign-in/attempt-1?login=gone')).status).toBe(200)
   })
 
+  it('starts a sign-in into the folders of the agent ?agent= names, on the login its record names', async () => {
+    const { newAgentRecord } = await import('../src/domain/agent-runtime.js')
+    const { diskAgentRecords } = await import('../src/infrastructure/agent-records.js')
+    diskAgentRecords.create(newAgentRecord({ agentId: 'kira', login: 'work', folder: join(home, 'agents', 'kira'), skills: 'all' }))
+    ownRuntimeNext = true
+    try {
+      signInTargets.length = 0
+      expect((await call('POST', '/api/providers/claude/sign-in?agent=kira')).status).toBe(200)
+      expect(signInTargets[0].login.id).toBe('work')
+      expect(signInTargets[0].runtime?.configDirs.claude).toBe(join(home, 'agents', 'kira', 'claude-config'))
+      expect(signInTargets[0].runtime?.problem('claude')).toBeNull()
+      ownRuntimeNext = false
+      const refused = await call('POST', '/api/providers/claude/sign-in?agent=kira')
+      expect([refused.status, refused.body?.error.code]).toEqual([400, 'NO_SUCH_AGENT'])
+    } finally {
+      ownRuntimeNext = false
+    }
+  })
+
+  it('the first-run sign-in (no ?login=, no ?agent=) goes into the own folders of the space\'s agent', async () => {
+    signInTargets.length = 0
+    expect((await call('POST', '/api/providers/claude/sign-in', undefined, 'agent')).status).toBe(200)
+    expect(signInTargets[0].runtime?.configDirs.claude).toBe('/agent')
+  })
+
   it('offers a new chat only the agents signed in on the login of the space', async () => {
     const offered = async (space?: string) => ((await call('GET', '/api/providers/models', undefined, space)).body?.providers as Array<{ id: string }>).map((p) => p.id)
     expect(await offered()).toEqual(['claude'])
@@ -206,13 +232,31 @@ describe('the logins API', () => {
     expect(await offered('agent')).toEqual(['claude', 'codex'])
   })
 
+  it('offers an agent with a runtime of its own only the CLIs its record has a folder for, and says why not the others', async () => {
+    const runtime = spaces.get('agent')!.runtime as unknown as { configDirs: Record<string, string>; problem: (cli: string) => string | null }
+    const kept = { configDirs: runtime.configDirs, problem: runtime.problem }
+    const why = 'Agent "agent-1": it has no config folder for codex. The session did not start; it never falls back to the shared config.'
+    runtime.configDirs = { claude: '/agent' }
+    runtime.problem = (cli) => (cli === 'codex' ? why : null)
+    try {
+      const offered = ((await call('GET', '/api/providers/models', undefined, 'agent')).body?.providers as Array<{ id: string }>).map((p) => p.id)
+      expect(offered).toEqual(['claude'])
+      started.length = 0
+      expect(await call('POST', '/api/sessions/start', { prompt: 'go', projectId: 'p1', provider: 'codex', spaceId: 'agent' }))
+        .toEqual({ status: 409, body: { error: { code: 'NOT_OFFERED', message: why } } })
+      expect(started).toEqual([])
+    } finally {
+      Object.assign(runtime, kept)
+    }
+  })
+
   const start = (body: Record<string, unknown>) => call('POST', '/api/sessions/start', { prompt: 'go', projectId: 'p1', ...body })
 
   it('starts a session only with an agent signed in on the login of its space; an own runtime keeps its sign-ins', async () => {
     started.length = 0
     // main runs on the home login, where Codex is not signed in.
     const refused = await start({ provider: 'codex', spaceId: 'main' })
-    expect(refused).toEqual({ status: 409, body: { error: { code: 'NOT_SIGNED_IN', message: 'Codex is not signed in on My login. Sign in under Settings › Models › Logins.' } } })
+    expect(refused).toEqual({ status: 409, body: { error: { code: 'NOT_SIGNED_IN', message: 'Codex is not signed in for this space. Sign it in under Settings › Agents.' } } })
     expect(started).toEqual([])
     expect((await start({ provider: 'claude', spaceId: 'main' })).status).toBe(200)
     expect((await start({ provider: 'codex', spaceId: 'agent' })).status).toBe(200)

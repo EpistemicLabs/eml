@@ -20,8 +20,11 @@ export function defaultProviders(os: string, claude: AgentProvider = createClaud
 export interface RegistryOptions {
   /** The provider a known session runs with (the ledger's record). */
   providerOf?: (sessionId: string) => ProviderId | undefined
-  /** The provider the user wants new sessions to start with (Settings › Models). */
-  preferred?: () => ProviderId | undefined
+  /**
+   * The provider new sessions of a space start with: its agent's choice (Settings › Agents, "Starts with"), else the
+   * cockpit-wide one of before. Absent space id: the main space.
+   */
+  preferred?: (spaceId?: string | null) => ProviderId | undefined
   providers?: AgentProvider[]
 }
 
@@ -33,7 +36,7 @@ export interface RegistryOptions {
 export class ProviderRegistry {
   private readonly providers: Map<ProviderId, AgentProvider>
   private readonly providerOf: (sessionId: string) => ProviderId | undefined
-  private readonly preferred: () => ProviderId | undefined
+  private readonly preferred: (spaceId?: string | null) => ProviderId | undefined
 
   constructor(options: RegistryOptions = {}) {
     const providers = options.providers ?? defaultProviders(platform.os)
@@ -57,8 +60,8 @@ export class ProviderRegistry {
    * first provider that can — a plain "New session" must not run into the
    * error of a CLI the user may not even be looking at.
    */
-  default(): AgentProvider {
-    const preferred = this.preferred()
+  default(spaceId?: string | null): AgentProvider {
+    const preferred = this.preferred(spaceId)
     const chosen = (preferred && this.providers.get(preferred)) || this.all()[0]
     if (!chosen.runtime.problem()) return chosen
     return this.all().find((provider) => !provider.runtime.problem()) ?? chosen

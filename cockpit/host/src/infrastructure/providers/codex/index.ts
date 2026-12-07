@@ -1,25 +1,26 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type {
-  AgentProvider, IsolationContext, LaunchRequest, LaunchSpec, SessionRef, SessionSpace, SessionSummary, TurnSignal,
+  AgentProvider, IsolationContext, LaunchRequest, LaunchSpec, SessionAgentRuntime, SessionRef, SessionSpace, SessionSummary, TurnSignal,
 } from '../../../domain/agent-provider.js'
-import { HOME_LOGIN_ID, folderFor, type LoginAccount, type SessionLogin } from '../../../domain/login.js'
+import { HOME_LOGIN_ID, type LoginAccount, type SessionLogin } from '../../../domain/login.js'
+import { folderFor, type FolderSet } from '../../../domain/folder-set.js'
 import { COCKPIT_SKILLS_DIR, CODEX_CONFIG_DIR, MCP_SKILLS_DIR, loginById } from '../../../paths.js'
 import {
-  COCKPIT_MCP_SERVER, EML_HOOK_CONFIG_ENV, EML_HOOK_OPTIONS, LEGACY_CURL_CONFIG, MCP_ENV_HEADERS, MCP_TOKEN_ENV, TASK_HOOK_OPTIONS, TURN_HOOK_OPTIONS, codexHook,
-  emlHookCommand, ensureHookNode, chatCapabilities, installManagedSkills, noMessageInTerminal, taskHookCommand, turnHookCommand, writeTurnHookConfig,
+  COCKPIT_MCP_SERVER, EML_HOOK_CONFIG_ENV, EML_HOOK_OPTIONS, LEGACY_CURL_CONFIG, MCP_ENV_HEADERS, MCP_TOKEN_ENV, TASK_HOOK_OPTIONS, TURN_HOOK_OPTIONS, agentTempEnv, codexHook,
+  emlHookCommand, ensureHookNode, chatCapabilities, installManagedSkills, noMessageInTerminal, spacesOfHome, taskHookCommand, turnHookCommand, writeTurnHookConfig,
   type HookCommand,
 } from '../shared.js'
 import type { Capability, ProviderCapabilities } from '../../../domain/agent-provider.js'
 import type { ModelOption, SessionRuntimeFactory, SessionRuntimeKind } from '../../../domain/session-runtime.js'
-import { createCodexChatRuntimes } from './chat-runtime.js'
+import { MEMORIES_OFF, createCodexChatRuntimes } from './chat-runtime.js'
 import { CodexSignIn, readCodexAccount, spawnAccountServer, type CodexAccount } from './account.js'
 import { CodexModels } from './models.js'
 import { platform } from '../../platform/index.js'
 import { readRolloutSummary } from './session-summary.js'
 import { asAgentRuntime } from '../managed-runtime.js'
 import { codexRuntime } from './runtime.js'
-import { codexSettings, readCodexSettings } from './settings.js'
+import { codexChoicesOf, codexModeOf, codexSettings, readCodexSettings } from './settings.js'
 import { hasTable, removeTables, setTopLevelKey, tomlString, upsertTables, type TomlTable } from './toml.js'
 import { codexPluginArgs, codexPluginTables } from './plugin-servers.js'
 import { hooksSourcePath, trustOwnHooks, type CodexHooks } from './hook-trust.js'
@@ -33,10 +34,13 @@ import type { McpServerConfig } from '../../../domain/space-plugins.js'
  * sign-in, config.toml, hooks.json and the sessions live there, fully separate
  * from the user's ~/.codex. Sessions run in the user's real projects (cwd =
  * project path), with the Codex home of their space's login; a session's
- * conversation stays in the home of the login it started on.
+ * conversation stays in the home of the login it started on. A space whose
+ * agent has a runtime of its own (agent-runtime.ts) runs in that agent's Codex
+ * folder instead, the one its record names (prepareRuntime); without one the
+ * agent runs no Codex.
  *
  * Every Codex home gets the same files below, and one Codex home serves every
- * brain space on its login, so nothing written here names a brain. A session gets its space through its environment instead: the
+ * brain space on its login (or of its agent), so nothing written here names a brain. A session gets its space through its environment instead: the
  * space's per-boot MCP token (COCKPIT_MCP_TOKEN) and its session id, which
  * Codex sends as headers to the host's MCP endpoints (`env_http_headers`
  * in config.toml; brain-mcp.ts, cockpit-mcp.ts), and EML_HOOK_CONFIG, the path of the space's
@@ -92,7 +96,9 @@ const BOOT_CONTEXT_LIMIT = 20_000
  */
 const REVIEW_SETTLE_MS = 12_000
 
-const configToml = (codexHome: string) => path.join(codexHome, 'config.toml')
+/** config.toml of a Codex home: what the cockpit writes there, the MCP servers included. */
+export const codexConfigFile = (codexHome: string) => path.join(codexHome, 'config.toml')
+const configToml = codexConfigFile
 const hooksJson = (codexHome: string) => path.join(codexHome, 'hooks.json')
 const turnHookConfig = (codexHome: string) => path.join(codexHome, 'turn-hook.json')
 /** Which tables of config.toml are plugin servers, so the next write replaces exactly those. */
@@ -111,24 +117,36 @@ function writeConfig(codexHome: string, text: string): void {
   fs.chmodSync(file, 0o600)
 }
 
-/** The Codex homes of every login known this boot (prepare, prepareLogin); the home login's always. */
+/** The Codex homes of every login known this boot (prepare, prepareFolderSet); the home login's always. */
 const codexHomes = new Set<string>([CODEX_CONFIG_DIR])
-/** The spaces' plugin servers as last written, for a login added after that. */
+/** The Codex homes of the agents' own runtimes written this boot (prepareRuntime). */
+const ownHomes = new Set<string>()
+/** The spaces' plugin servers as last written, for a home written after that. */
 let pluginServers: Record<string, Record<string, McpServerConfig>> = {}
+/** The runtime of each space that has one of its own, as last written. */
+let ownRuntimes: Record<string, FolderSet> = {}
 /** The plugin servers each config.toml holds now, by space (writeCodexPluginServers). */
 let pluginServerNames: Record<string, string[]> = {}
 
 /**
- * Writes the spaces' plugin servers into the config.toml of every login's Codex home, each off until a
- * session of its space switches it on (plugin-servers.ts). Every home gets every space's servers: a space
- * may move to another login at any time, and the names a session switches on are then the same in each.
- * Called at boot once the spaces are open and after every change of a space's plugins.
+ * Writes the spaces' plugin servers into the config.toml of the Codex homes, each off until a session of its space
+ * switches it on (plugin-servers.ts). A login's home gets the servers of every space on a login: such a space may move
+ * to another login at any time, and the names a session switches on are then the same in each. An agent's own home
+ * gets its own spaces' only (`runtimes`: the runtime of each space that has one), never another agent's; an agent's
+ * own folder that is a login's home gets both. Called at boot once the spaces are open and after every change of a space's plugins.
  */
-export function writeCodexPluginServers(bySpace: Record<string, Record<string, McpServerConfig>>): void {
+export function writeCodexPluginServers(bySpace: Record<string, Record<string, McpServerConfig>>, runtimes: Record<string, FolderSet> = {}): void {
   pluginServers = bySpace
-  const { tables, names } = codexPluginTables(bySpace)
-  for (const codexHome of codexHomes) writePluginTables(codexHome, tables)
-  pluginServerNames = names
+  ownRuntimes = runtimes
+  for (const codexHome of new Set([...codexHomes, ...ownHomes])) writeHomeServers(codexHome)
+  pluginServerNames = codexPluginTables(bySpace).names
+}
+
+/** The plugin servers one home holds (shared.ts spacesOfHome): a login's, an agent's own, or both. */
+function writeHomeServers(codexHome: string): void {
+  const { tables, names } = codexPluginTables(pluginServers)
+  const held = new Set(spacesOfHome(Object.keys(pluginServers), ownRuntimes, 'codex', codexHome, codexHomes.has(codexHome)).flatMap((spaceId) => names[spaceId] ?? []))
+  writePluginTables(codexHome, tables.filter((table) => held.has(table.header.slice('mcp_servers.'.length))))
 }
 
 function writePluginTables(codexHome: string, tables: TomlTable[]): void {
@@ -193,7 +211,7 @@ class CodexProvider implements AgentProvider {
     return this.runtimes
   }
 
-  readonly runtime = asAgentRuntime(codexRuntime, 'Settings › Models › Codex › "Set up now" installs it; then reopen this pane.')
+  readonly runtime = asAgentRuntime(codexRuntime, 'Settings › About › Codex › "Set up now" installs it; then reopen this pane.')
   readonly settings = codexSettings
 
   /**
@@ -232,7 +250,7 @@ class CodexProvider implements AgentProvider {
     return this.models.get()
   }
 
-  /** The device-code sign-in through app-server, from Settings › Models (account.ts). */
+  /** The device-code sign-in through app-server, from Settings › Agents (account.ts). */
   readonly signIn = new CodexSignIn({ signedIn: (codexHome) => this.forget(codexHome) })
 
   /** The account a login's Codex home holds (absent: the home login's); null when Codex is not set up or could not say. */
@@ -247,22 +265,41 @@ class CodexProvider implements AgentProvider {
     return cached
   }
 
-  prepare(ctx: IsolationContext, logins: SessionLogin[]): void {
+  prepare(ctx: IsolationContext, folderSets: FolderSet[]): void {
     this.context = ctx
     this.writableDirs = ctx.writableDirs
     ensureHookNode()
-    for (const login of logins) this.prepareHome(login.configDirs.codex, ctx)
+    for (const set of folderSets) {
+      const codexHome = set.configDirs.codex
+      if (!codexHome) continue
+      codexHomes.add(codexHome)
+      this.prepareHome(codexHome, ctx)
+    }
   }
 
-  prepareLogin(login: SessionLogin): void {
+  prepareFolderSet(folderSet: FolderSet): void {
     if (!this.context) throw new Error('Codex is not prepared yet.')
-    this.prepareHome(login.configDirs.codex, this.context)
-    // The spaces' plugin servers, as every other home has them.
-    writePluginTables(login.configDirs.codex, codexPluginTables(pluginServers).tables)
+    const codexHome = folderSet.configDirs.codex
+    if (!codexHome) return
+    codexHomes.add(codexHome)
+    this.prepareHome(codexHome, this.context)
+    // The spaces' plugin servers, as every other login's home has them.
+    writeHomeServers(codexHome)
+  }
+
+  /** An agent's own Codex folder, when its record names one and it is there; nothing is created for a missing one. */
+  prepareRuntime(runtime: SessionAgentRuntime): void {
+    if (!this.context) throw new Error('Codex is not prepared yet.')
+    const codexHome = runtime.configDirs.codex
+    if (!codexHome || !fs.existsSync(codexHome)) return
+    // A login's folder is prepared as such already; it holds the agent's spaces' servers beside the login spaces'.
+    if (codexHomes.has(codexHome)) return writeHomeServers(codexHome)
+    ownHomes.add(codexHome)
+    this.prepareHome(codexHome, this.context)
+    writeHomeServers(codexHome)
   }
 
   private prepareHome(codexHome: string, ctx: IsolationContext): void {
-    codexHomes.add(codexHome)
     fs.mkdirSync(codexHome, { recursive: true, mode: 0o700 })
     fs.chmodSync(codexHome, 0o700)
     installManagedSkills([MCP_SKILLS_DIR, COCKPIT_SKILLS_DIR], codexHome)
@@ -328,10 +365,13 @@ class CodexProvider implements AgentProvider {
     writeConfig(codexHome, trustOwnHooks(readConfig(codexHome), hooksSourcePath(codexHome), hooks))
   }
 
-  /** In the Codex home of the space's login; without a space in every login's, since any may open the folder. */
+  /**
+   * In the Codex home of the space's login (or of its agent); without a space in every login's, since any may open
+   * the folder. Not in an agent's own folder that is not there: a missing one is reported at launch, never created.
+   */
   trustProject(projectPath: string, space?: SessionSpace): void {
     const target = space ? folderFor(space, 'codex') : null
-    if (space && !target) return
+    if (space && (!target || space.runtime?.problem('codex'))) return
     const header = `projects.${tomlString(projectPath)}`
     for (const codexHome of target ? [target] : codexHomes) {
       const config = readConfig(codexHome)
@@ -343,7 +383,10 @@ class CodexProvider implements AgentProvider {
 
   launch(req: LaunchRequest): LaunchSpec {
     const codexHome = codexHomeOf(req.space)
-    const settings = readCodexSettings()
+    // The agent's network in the sandbox (Settings › Agents › How it works); a space whose agent has no v2 record: the setting of before.
+    const settings = codexChoicesOf(req.space.runtime)
+    // The agent's "Ask before risky actions" (Settings › Agents); a space whose agent has no v2 record: the setting of before.
+    const permissionMode = codexModeOf(req.space.runtime)
     const sandbox = ['--sandbox', 'workspace-write']
     // Who answers a request to go beyond the sandbox: Codex's reviewer model
     // (Auto-review), or the user.
@@ -354,16 +397,18 @@ class CodexProvider implements AgentProvider {
     // a sandbox. An attended one follows the user's setting.
     const permissions = req.unattended
       ? ['--ask-for-approval', 'on-request', ...sandbox, ...reviewer('auto_review')]
-      : settings.permissionMode === 'off'
+      : permissionMode === 'off'
         ? ['--dangerously-bypass-approvals-and-sandbox']
-        : ['--ask-for-approval', 'on-request', ...sandbox, ...reviewer(settings.permissionMode === 'auto' ? 'auto_review' : 'user')]
-    const sandboxed = req.unattended || settings.permissionMode !== 'off'
+        : ['--ask-for-approval', 'on-request', ...sandbox, ...reviewer(permissionMode === 'auto' ? 'auto_review' : 'user')]
+    const sandboxed = req.unattended || permissionMode !== 'off'
     const options = [
       // Without it Codex leaves an app-server daemon behind that outlives the session.
       '--no-daemon',
       // Inline, not fullscreen: in its alternate screen Codex captures the
       // mouse, so the pane can neither scroll its scrollback nor select text.
       '--no-alt-screen',
+      // Codex's own memories: the brain is the memory.
+      ...MEMORIES_OFF,
       ...permissions,
       ...(sandboxed && settings.sandboxNetwork ? ['--config', 'sandbox_workspace_write.network_access=true'] : []),
       // The plugin servers switched on for the session's space.
@@ -385,6 +430,9 @@ class CodexProvider implements AgentProvider {
         // First on the session's PATH. Codex runs shell commands in a login shell,
         // which builds its own PATH — a `codex` typed there can still be the user's.
         PATH: [codexRuntime.binDir, process.env.PATH].filter(Boolean).join(path.delimiter),
+        // Its agent's temp folder (the workspace sandbox lets it write there). Its stdio MCP servers get none of
+        // this environment: Codex hands them HOME, LANG, PATH and their entry's own (plugin-servers.ts).
+        ...agentTempEnv(req.space),
       },
     }
   }

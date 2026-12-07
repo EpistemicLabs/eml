@@ -110,21 +110,21 @@ export function Banner({
 }
 
 /** The one main action of a banner: the filled primary button, at the small size. */
-export function BannerButton({ disabled, onClick, children }: { disabled?: boolean; onClick: () => void; children: ReactNode }) {
+export function BannerButton({ disabled, onClick, ariaLabel, children }: { disabled?: boolean; onClick: () => void; /** A fuller name where several banners' buttons read the same. */ ariaLabel?: string; children: ReactNode }) {
   return (
-    <button type="button" disabled={disabled} className={cn(PRIMARY, 'min-h-(--target-min) px-3 text-ui')} onClick={onClick}>
+    <button type="button" disabled={disabled} aria-label={ariaLabel} className={cn(PRIMARY, 'min-h-(--target-min) px-3 text-ui')} onClick={onClick}>
       {children}
     </button>
   );
 }
 
 /** A secondary action: a link-styled button, or a link when `href` is given. */
-export function BannerLink({ href, icon: Icon, onClick, children }: { href?: string; icon?: LucideIcon; onClick?: () => void; children: ReactNode }) {
-  const className = cn('inline-flex min-h-(--target-min) items-center gap-1 rounded-md text-ui font-medium text-foreground underline-offset-2 hover:underline', FOCUS);
+export function BannerLink({ href, icon: Icon, onClick, ariaLabel, disabled, children }: { href?: string; icon?: LucideIcon; onClick?: () => void; ariaLabel?: string; /** A button's only. */ disabled?: boolean; children: ReactNode }) {
+  const className = cn('inline-flex min-h-(--target-min) items-center gap-1 rounded-md text-ui font-medium text-foreground underline-offset-2 hover:underline disabled:pointer-events-none disabled:opacity-50', FOCUS);
   const content = <>{Icon && <Icon aria-hidden className="size-3" />}{children}</>;
   return href ? (
-    <a href={href} target="_blank" rel="noreferrer" className={className}>{content}</a>
+    <a href={href} target="_blank" rel="noreferrer" aria-label={ariaLabel} className={className}>{content}</a>
   ) : (
-    <button type="button" className={className} onClick={onClick}>{content}</button>
+    <button type="button" aria-label={ariaLabel} disabled={disabled} className={className} onClick={onClick}>{content}</button>
   );
 }

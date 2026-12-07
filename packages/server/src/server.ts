@@ -105,6 +105,7 @@ import {
   type EngramInput,
 } from '@engramprotocol/core'
 import { ConnectionPool, openBrain } from './pool'
+import { parseQuery, type Query } from './query'
 import { authenticate as authMiddleware, type AuthContext } from './middleware/auth'
 import { route as routeMiddleware } from './middleware/routing'
 import { applyWrite, defaultAgentTaskOwner, SharedWriteError, commandStatus, readOnly, spaceMembers } from './write'
@@ -131,7 +132,6 @@ import { ProtocolError, UnsupportedVersionError, checkHandle, fingerprint, parse
 // property-access style. Cluster A will split up the routes and introduce
 // narrower per-route types.
 type RequestBody = Record<string, any>
-type Query = Record<string, string | undefined>
 type EngramRow = Record<string, any>
 
 // --- .env Loader ---
@@ -339,17 +339,6 @@ function readBody(req: IncomingMessage): Promise<RequestBody> {
   })
 }
 
-function parseQuery(url: string | undefined): Query {
-  if (!url) return {}
-  const idx = url.indexOf('?')
-  if (idx === -1) return {}
-  const params: Query = {}
-  for (const pair of url.slice(idx + 1).split('&')) {
-    const [k, v] = pair.split('=').map(decodeURIComponent)
-    params[k] = v
-  }
-  return params
-}
 
 // v0.9: auth is a bearer-token lookup against control.db (see middleware/auth.ts).
 // Routing is a control-row lookup → ConnectionPool (see middleware/routing.ts).

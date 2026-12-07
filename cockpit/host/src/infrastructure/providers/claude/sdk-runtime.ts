@@ -5,8 +5,8 @@ import { CONFIG_DIR } from '../../../paths.js'
 import type {
   ImageInput, CommandInfo, ModeOption, PermissionAnswer, Question, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, RuntimeFeature, ToolKind, ToolServer, ToolServerSignIn,
 } from '../../../domain/session-runtime.js'
-import { folderFor } from '../../../domain/login.js'
-import { readPermissionMode } from './login.js'
+import { folderFor } from '../../../domain/folder-set.js'
+import { permissionModeOf } from './login.js'
 import { CLAUDE_BIN } from './runtime.js'
 import { SESSION_TOOLS } from '../../../domain/session-tools.js'
 import { endTurn, schedule, sendFeedback, taskHold, type ToolAnswer } from '../../../application/session-tools.js'
@@ -76,7 +76,7 @@ interface McpSignIn {
 function mcpSignIn(query: Query): McpSignIn {
   const calls = query as unknown as Partial<McpSignIn>
   if (typeof calls.mcpAuthenticate !== 'function' || typeof calls.mcpSubmitOAuthCallbackUrl !== 'function') {
-    throw new Error('This Claude Code cannot sign in to a tool server from the chat yet. Update it (Settings › Models › Claude Code › Check now), then sign in again from the chat\'s tool servers.')
+    throw new Error('This Claude Code cannot sign in to a tool server from the chat yet. Update it (Settings › About › Claude Code › Check now), then sign in again from the chat\'s tool servers.')
   }
   return calls as McpSignIn
 }
@@ -116,7 +116,7 @@ export interface ClaudeStartOptions {
   env: Record<string, string>
   /** The session's brain space, as the CLI takes it: its own MCP file when its tool profile limits the servers. */
   files: { mcpConfig: string; settings: string }
-  /** Exactly the servers of `files.mcpConfig`, nothing else the CLI knows of: a space with a runtime of its own, or a limited session. */
+  /** Exactly the servers of `files.mcpConfig`, no connector: a limited session only; every other is held to its settings' allowlist. */
   strictMcp: boolean
   /** Browser control (Claude in Chrome): index.ts launch decides, for a chat as for a terminal. */
   chrome: boolean
@@ -130,8 +130,9 @@ export function claudeStartOptions({ env, launch, space }: Pick<SessionRuntimeSt
   // terminal: the CLI under the SDK reads it from its own environment, this session's only.
   return {
     env,
-    files: { mcpConfig: launch.limits?.mcpConfig ?? space.files.mcpConfig, settings: space.files.settings },
-    strictMcp: !!space.runtime || !!launch.limits?.mcpConfig,
+    // The same files and limits as the terminal's arguments (index.ts launch).
+    files: { mcpConfig: launch.limits?.mcpConfig ?? space.files.mcpConfig, settings: launch.settings ?? space.files.settings },
+    strictMcp: !!launch.limits?.mcpConfig,
     chrome: launch.chrome === true,
     deniedTools: launch.limits?.deniedTools ?? [],
   }
@@ -536,7 +537,7 @@ interface OpenRequest {
   suggestions: Parameters<CanUseTool>[2]['suggestions']
 }
 
-/** The mode a run starts in: the session's own choice, else what terminal sessions start in (Settings › Models). */
+/** The mode a run starts in: the session's own choice, else what terminal sessions start in (Settings › Agents). */
 export function startingMode(chosen: string | null, setting: string): string {
   return chosen ?? setting
 }
@@ -623,7 +624,7 @@ class ClaudeSdkRuntime implements SessionRuntime {
         env: { CLAUDE_CODE_ARTIFACT: '1', ...start.env },
         pathToClaudeCodeExecutable: CLAUDE_BIN,
         // Always named: left out, the CLI picks one itself.
-        permissionMode: startingMode(request.mode, readPermissionMode()) as PermissionMode,
+        permissionMode: startingMode(request.mode, permissionModeOf(request.space.runtime)) as PermissionMode,
         ...(request.model ? { model: request.model } : {}),
         agentProgressSummaries: true,
         systemPrompt: { type: 'preset', preset: 'claude_code' },
@@ -675,7 +676,7 @@ class ClaudeSdkRuntime implements SessionRuntime {
         })),
       })
       this.emitCommands()
-      this.emit({ kind: 'settings', mode: startingMode(this.request.mode, readPermissionMode()) })
+      this.emit({ kind: 'settings', mode: startingMode(this.request.mode, permissionModeOf(this.request.space.runtime)) })
       await this.refreshContext()
     } catch { /* the session works without them; a closing one has no answers */ }
   }

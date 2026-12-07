@@ -54,6 +54,7 @@ import { SPACE_CHANGED_EVENT } from '@/stores/useSpaceStore';
 import { useQueryClient } from '@tanstack/react-query';
 import UpdateBanner from './UpdateBanner';
 import AgentUpgradeBanner from './AgentUpgradeBanner';
+import RuntimeMigrationBanner from './RuntimeMigrationBanner';
 import BrainHygieneBanner from './BrainHygieneBanner';
 import LinkFoldersBanner from './LinkFoldersBanner';
 import TeamBanner from './TeamBanner';
@@ -365,6 +366,7 @@ function AppContentInner() {
         <div className={cn('peer', compact && 'pt-[env(safe-area-inset-top)] empty:hidden', compact && !ownHeader && '[&>:first-child]:mx-[calc(var(--inset-phone-nav)+--spacing(1))]')}>
           <UpdateBanner />
           <AgentUpgradeBanner />
+          <RuntimeMigrationBanner />
           <TeamBanner />
           <BrainHygieneBanner />
           <LinkFoldersBanner projects={projects} onChanged={handleSidebarRefresh} onRemoved={handleProjectDelete} />

@@ -11,7 +11,7 @@ import { waitsBody, waitsOf, withoutReviewsOn, type Wait } from '../domain/task-
 
 /**
  * All steps done: when the last open step of a main task closes, the main task comes back once, as a review for its
- * owner: "All steps done: looks good?". The owner still closes it. A review held back while steps were open
+ * owner: "All steps done: review the result.". The owner still closes it. A review held back while steps were open
  * (domain/task-turn.ts turnOf) is folded into this one, so the owner gets one row. A parked one comes back with it: a
  * step that closed is news. It keeps the due date.
  *
@@ -145,7 +145,8 @@ export async function listed(brain: Pick<EmlApi, 'get'>, status: string, after =
 /** What a held review asks; an earlier ask of this module gives back what it carried. */
 function askedOf(w: Wait): string {
   const why = (w.why ?? '').trim()
-  if (w.id === STEPS_DONE_WAIT) return why.replace(/^All steps done: /, '').replace(/ ?[Ll]ooks good\?$/, '').trim()
+  // Its question, in the words of now or of before (Looks good?), is not what it carried.
+  if (w.id === STEPS_DONE_WAIT) return why.replace(/^All steps done: /, '').replace(/ ?(?:[Ll]ooks good\?|[Rr]eview the result\.)$/, '').trim()
   return why.replace(/^Review:\s*/i, '')
 }
 
@@ -155,7 +156,7 @@ const asSentence = (text: string) => (/[.?!]$/.test(text) ? text : `${text}.`)
 export function stepsDoneWait(owner: string, held: readonly Wait[], at: string): Wait {
   const asked = held.map(askedOf).filter(Boolean).join(' · ')
   const due = held.map((w) => w.due).filter((d): d is string => !!d).sort()[0]
-  return { id: STEPS_DONE_WAIT, who: owner, kind: 'review', why: `${ALL_DONE}: ${asked ? `${asSentence(asked)} Looks good?` : 'looks good?'}`, since: at, ...(due ? { due } : {}) }
+  return { id: STEPS_DONE_WAIT, who: owner, kind: 'review', why: `${ALL_DONE}: ${asked ? `${asSentence(asked)} Review the result.` : 'review the result.'}`, since: at, ...(due ? { due } : {}) }
 }
 
 export function createStepsDone(deps: StepsDoneDeps): StepsDone {

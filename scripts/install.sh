@@ -26,6 +26,22 @@
 # it lets an email without an account sign up).
 
 # Everything runs inside main, so a download cut off halfway through runs nothing.
+# Whether the agent runtime migration changed this home: what its summary says (backups/agent-runtime/state.json,
+# written by the cockpit after every step): applied, held, or a run or an undo in progress. Runs without a summary
+# count as in progress. A version without the runtime model must not run on such a home.
+runtime_migration_applied() {
+  local root="$1/backups/agent-runtime"
+  if [[ -f "$root/state.json" ]]; then
+    node -e '
+      let s = {}
+      try { s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")) } catch {}
+      process.exit(s.inProgress !== false || s.state === "applied" || s.state === "held" ? 0 : 1)
+    ' "$root/state.json"
+    return
+  fi
+  compgen -G "$root/*/plan.json" >/dev/null
+}
+
 main() {
   set -euo pipefail
 
@@ -210,6 +226,9 @@ main() {
     (cd "$staging" && npm install --no-fund --no-audit --no-update-notifier --omit=dev --loglevel=error \
       "./tarballs/engramprotocol-mcp-server-$v.tgz" "./tarballs/eml-cockpit-$v.tgz") || fail "npm install failed (see the messages above)."
 
+    if [[ ! -e "$staging/node_modules/eml-cockpit/dist/domain/runtime-migration.js" ]] && runtime_migration_applied "$home_dir"; then
+      fail "v$v does not know the agents' own runtimes, and this home was moved onto them. Start the newer cockpit and undo that in Settings › Agents (or run: eml-cockpit migrate-runtimes --undo), then install v$v. Nothing was installed."
+    fi
     rm -rf "$app/versions/$v"
     mv "$staging" "$app/versions/$v"
     trap - EXIT

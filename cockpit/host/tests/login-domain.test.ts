@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { HOME_LOGIN_ID, LOGIN_ID, LOGIN_LABEL_MAX, folderFor, isLoginId, loginIdFor, offeredOn, removalProblem, resolveSpaceLogin, resumeProblem, spacesOn, spacesToPin, startedOn, validLoginLabel, type SessionLogin } from '../src/domain/login.js'
+import { HOME_LOGIN_ID, LOGIN_ID, LOGIN_LABEL_MAX, accountsAgree, agentsOn, isLoginId, loginIdFor, offeredOn, removalProblem, resolveSpaceLogin, resumeProblem, spacesOn, spacesToPin, startedOn, validLoginLabel, type SessionLogin } from '../src/domain/login.js'
+import { folderFor, folderSetOf } from '../src/domain/folder-set.js'
 
 const login = (id: string): SessionLogin => ({ id, label: id, configDirs: { claude: `/${id}/claude`, codex: `/${id}/codex`, qwen: `/${id}/qwen` } })
 const home = login(HOME_LOGIN_ID)
@@ -7,10 +8,14 @@ const work = login('work')
 
 describe('logins', () => {
   it('a runtime of its own wins over the login, and names no folder for a CLI it does not run with', () => {
+    expect(folderFor({ login: home }, 'claude')).toBe('/home/claude')
     expect(folderFor({ login: work }, 'codex')).toBe('/work/codex')
     expect(folderFor({ login: work, runtime: null }, 'claude')).toBe('/work/claude')
     expect(folderFor({ login: work, runtime: { configDirs: { claude: '/agent/claude' } } }, 'claude')).toBe('/agent/claude')
     expect(folderFor({ login: work, runtime: { configDirs: { claude: '/agent/claude' } } }, 'qwen')).toBeNull()
+    const runtime = { configDirs: { claude: '/agent/claude' } }
+    expect(folderSetOf({ login: work, runtime })).toBe(runtime)
+    expect(folderSetOf({ login: work, runtime: null })).toBe(work)
   })
 
   it('takes a trimmed label that is there, short enough and not taken in any case', () => {
@@ -46,10 +51,25 @@ describe('logins', () => {
     expect(removalProblem('work', HOME_LOGIN_ID, [])).toBeNull()
   })
 
+  it('refuses to remove a login an agent runs on; the agents are named beside it already ("Used by …"), not again', () => {
+    expect(removalProblem('work', HOME_LOGIN_ID, [], ['Juno', 'Kira'])).toEqual({ code: 'LOGIN_IN_USE', message: 'To remove it, give its agents another login first.' })
+    expect(removalProblem('work', HOME_LOGIN_ID, [], ['Juno'])).toEqual({ code: 'LOGIN_IN_USE', message: 'To remove it, give its agents another login first.' })
+    expect(removalProblem('work', HOME_LOGIN_ID, ['Shop'], ['Juno'])).toEqual({ code: 'LOGIN_IN_USE', message: expect.stringMatching(/Shop.*Juno/) })
+    expect(removalProblem('work', HOME_LOGIN_ID, [], [])).toBeNull()
+  })
+
+  it('counts on a login the agents whose record names it; an agent without a runtime of its own names none', () => {
+    const agents = [{ id: 'juno', login: 'work' }, { id: 'kira', login: HOME_LOGIN_ID }, { id: 'old', login: null }]
+    expect(agentsOn('work', agents).map((a) => a.id)).toEqual(['juno'])
+    expect(agentsOn(HOME_LOGIN_ID, agents).map((a) => a.id)).toEqual(['kira'])
+    expect(agentsOn('spare', agents)).toEqual([])
+  })
+
   const space = (id: string, named: string | null, ownRuntime = false) => ({ id, name: id, named, ownRuntime })
   const spaces = [space('a', 'work'), space('b', null), space('c', null, true), space('d', HOME_LOGIN_ID)]
 
   it('counts on a login the spaces naming it, and those naming none while it is the default, never an own runtime', () => {
+    expect(spacesOn('work', HOME_LOGIN_ID, [...spaces, space('e', 'work', true)]).map((s) => s.id)).toEqual(['a'])
     expect(spacesOn('work', HOME_LOGIN_ID, spaces).map((s) => s.id)).toEqual(['a'])
     expect(spacesOn(HOME_LOGIN_ID, HOME_LOGIN_ID, spaces).map((s) => s.id)).toEqual(['b', 'd'])
     expect(spacesOn('work', 'work', spaces).map((s) => s.id)).toEqual(['a', 'b'])
@@ -84,5 +104,17 @@ describe('logins', () => {
     expect(resumeProblem(null, HOME_LOGIN_ID)).toBeNull()
     expect(resumeProblem(null, 'work')).toMatch(/another login/)
     expect(resumeProblem('work', HOME_LOGIN_ID)).toMatch(/another login/)
+  })
+
+  it('says whether the accounts the agents on one login report are one account (one subscription per login)', () => {
+    expect(accountsAgree([])).toBe(true)
+    expect(accountsAgree([{ email: 'a@example.test', plan: 'max' }])).toBe(true)
+    expect(accountsAgree([{ email: 'a@example.test', plan: 'max' }, { email: 'A@example.test', plan: 'pro' }])).toBe(true)
+    expect(accountsAgree([{ email: 'a@example.test', plan: 'max' }, { email: 'b@example.test', plan: 'max' }])).toBe(false)
+    // An endpoint has no email: its host tells it apart.
+    expect(accountsAgree([{ email: null, plan: '127.0.0.1:11434' }, { email: null, plan: '127.0.0.1:11434' }])).toBe(true)
+    expect(accountsAgree([{ email: null, plan: 'openrouter.ai' }, { email: null, plan: '127.0.0.1:11434' }])).toBe(false)
+    // An account that says nothing about itself contradicts none.
+    expect(accountsAgree([{ email: 'a@example.test', plan: 'max' }, { email: null, plan: null }])).toBe(true)
   })
 })

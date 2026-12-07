@@ -99,8 +99,8 @@ export interface BoardTask {
   line?: LinePlace
   nextRunAt: string | null
   /**
-   * It has a schedule (domain/task-schedule.ts hasSchedule), also a paused one. With repeating times Looks good approves
-   * one run, and it closes with End schedule; a wake-up alone ends with the task. Not the runner's `scheduled`, which
+   * It has a schedule (domain/task-schedule.ts hasSchedule), also a paused one. With repeating times the review's Approve
+   * approves one run, and it closes with End schedule; a wake-up alone ends with the task. Not the runner's `scheduled`, which
    * is a run coming up.
    */
   hasSchedule: boolean
@@ -124,7 +124,7 @@ export interface BoardTask {
   commands?: RunningCommand[]
   /**
    * Its open steps (domain/step-cover.ts): each with what covers it, covered first. With all of them covered it waits on
-   * its steps (group steps); while any is open, Looks good is not offered and a review asked of it is held back.
+   * its steps (group steps); while any is open, the review's main button (Approve / Close task) is not offered and a review asked of it is held back.
    */
   steps?: { open: StepCover[]; covered: boolean }
   /** Its wait is a review held back until its last step closes (domain/task-turn.ts isHeldReview): nobody's move yet. */

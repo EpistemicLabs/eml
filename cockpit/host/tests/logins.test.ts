@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { createLogins, LoginError, type LoginBook, type LoginSpace, type Logins } from '../src/application/logins.js'
+import { createLogins, LoginError, type LoginAgent, type LoginBook, type LoginSpace, type Logins } from '../src/application/logins.js'
 import { HOME_LOGIN_ID, type SessionLogin } from '../src/domain/login.js'
 import type { AgentProvider } from '../src/domain/agent-provider.js'
 
@@ -11,6 +11,13 @@ function fakes() {
     { id: 'shop', name: 'Shop', named: null, ownRuntime: false },
     { id: 'agent', name: 'Agent', named: null, ownRuntime: true },
   ]
+  const agents: LoginAgent[] = [
+    { id: 'juno', name: 'Juno', login: HOME_LOGIN_ID },
+    { id: 'old', name: 'Old', login: null },
+  ]
+  // What each agent's own folders report, per CLI.
+  const agentAccounts = new Map<string, Partial<Record<'claude' | 'codex', { email: string | null; plan: string | null } | null>>>()
+  const agentAssigned: Array<[string, string]> = []
   const assigned: Array<[string, string]> = []
   const relabelled: string[] = []
   const prepared: string[] = []
@@ -18,7 +25,7 @@ function fakes() {
   const signedIn = new Set<string>()
   const provider = (id: 'claude' | 'codex') => ({
     id,
-    prepareLogin: (login: SessionLogin) => { prepared.push(`${id}:${login.id}`) },
+    prepareFolderSet: (login: SessionLogin) => { prepared.push(`${id}:${login.id}`) },
     auth: {
       signedIn: async (login?: SessionLogin) => signedIn.has(`${id}:${login?.id}`),
       account: async (login: SessionLogin) => ({ email: `${login.id}@example.test`, plan: 'max' }),
@@ -44,9 +51,18 @@ function fakes() {
       },
       relabel: (login) => { relabelled.push(`${login.id}:${login.label}`) },
     },
+    agents: {
+      list: async () => agents.map((a) => ({ ...a })),
+      accounts: async (agentId) => agentAccounts.get(agentId) ?? {},
+      assign: async (agentId, login) => {
+        agentAssigned.push([agentId, login.id])
+        const agent = agents.find((a) => a.id === agentId)
+        if (agent) agent.login = login.id
+      },
+    },
     providers: () => [provider('claude'), provider('codex')],
   })
-  return { logins, book: () => book, folders, spaces, assigned, relabelled, prepared, invalidated, signedIn }
+  return { logins, book: () => book, folders, spaces, agents, agentAccounts, agentAssigned, assigned, relabelled, prepared, invalidated, signedIn }
 }
 
 const code = async (run: Promise<unknown>) => {
@@ -66,20 +82,43 @@ describe('the logins of a home', () => {
     const { logins: list, defaultId } = await logins.list()
     expect(defaultId).toBe(HOME_LOGIN_ID)
     expect(list).toEqual([{
-      id: HOME_LOGIN_ID, label: 'My login', home: true, default: true, spaces: ['main', 'shop'], removalProblem: "The home login can't be removed.",
-      providers: { claude: { signedIn: false, account: null }, codex: { signedIn: false, account: null } },
+      id: HOME_LOGIN_ID, label: 'My login', home: true, default: true, spaces: ['main', 'shop'], agents: ['juno'], removalProblem: "The home login can't be removed.",
+      providers: { claude: { signedIn: false, account: null, agents: [], accountsAgree: true }, codex: { signedIn: false, account: null, agents: [], accountsAgree: true } },
     }])
   })
 
   it('says per provider whether the login is signed in, and whose account it is only when it is', async () => {
     f.signedIn.add('codex:home')
     const [home] = (await logins.list()).logins
-    expect(home.providers).toEqual({ claude: { signedIn: false, account: null }, codex: { signedIn: true, account: { email: 'home@example.test', plan: 'max' } } })
+    expect(home.providers).toEqual({
+      claude: { signedIn: false, account: null, agents: [], accountsAgree: true },
+      codex: { signedIn: true, account: { email: 'home@example.test', plan: 'max' }, agents: [], accountsAgree: true },
+    })
+  })
+
+  it('shows per provider the accounts its agents report from their own folders, and whether they are one', async () => {
+    f.agents.push({ id: 'nova', name: 'Nova', login: HOME_LOGIN_ID })
+    f.agentAccounts.set('juno', { claude: { email: 'me@example.test', plan: 'max' }, codex: null })
+    f.agentAccounts.set('nova', { claude: { email: 'me@example.test', plan: 'max' } })
+    let [home] = (await logins.list()).logins
+    expect(home.providers.claude).toEqual({
+      signedIn: false, account: null, accountsAgree: true,
+      agents: [{ id: 'juno', account: { email: 'me@example.test', plan: 'max' } }, { id: 'nova', account: { email: 'me@example.test', plan: 'max' } }],
+    })
+    expect(home.providers.codex).toEqual({ signedIn: false, account: null, agents: [], accountsAgree: true })
+    f.agentAccounts.set('nova', { claude: { email: 'other@example.test', plan: 'pro' } })
+    ;[home] = (await logins.list()).logins
+    expect(home.providers.claude?.accountsAgree).toBe(false)
+    // The login's own sign-in (a space not moved yet) counts as one of them.
+    f.agentAccounts.delete('nova')
+    f.signedIn.add('claude:home')
+    ;[home] = (await logins.list()).logins
+    expect(home.providers.claude).toMatchObject({ account: { email: 'home@example.test' }, accountsAgree: false })
   })
 
   it('creates a login: an id from its name, its folders, the isolated config of every provider, then the book', async () => {
     const made = await logins.create('  Work ')
-    expect(made).toMatchObject({ id: 'work', label: 'Work', home: false, default: false, spaces: [] })
+    expect(made).toMatchObject({ id: 'work', label: 'Work', home: false, default: false, spaces: [], agents: [] })
     expect(f.folders.has('work')).toBe(true)
     expect(f.prepared).toEqual(['claude:work', 'codex:work'])
     expect(f.book().added).toEqual([{ id: 'work', label: 'Work' }])
@@ -99,7 +138,8 @@ describe('the logins of a home', () => {
       repository: { read: async () => f.book(), update: async () => { throw new Error('unreachable') } },
       folders: { configDirs: () => ({ claude: '', codex: '', qwen: '' }), create: (id) => { f.folders.add(id) }, remove: (id) => { f.folders.delete(id) } },
       spaces: { list: async () => [], assign: async () => {}, relabel: () => {} },
-      providers: () => [{ id: 'claude', prepareLogin: () => { throw new Error('disk full') } } as unknown as AgentProvider],
+      agents: { list: async () => [], assign: async () => {} },
+      providers: () => [{ id: 'claude', prepareFolderSet: () => { throw new Error('disk full') } } as unknown as AgentProvider],
     })
     await expect(broken.create('Work')).rejects.toThrow('disk full')
     expect(f.folders.size).toBe(0)
@@ -152,5 +192,26 @@ describe('the logins of a home', () => {
     expect(await code(logins.assignSpace('agent', 'work'))).toBe('OWN_RUNTIME')
     expect(await code(logins.assignSpace('shop', 'gone'))).toBe('NO_SUCH_LOGIN')
     expect(await code(logins.assignSpace('gone', 'work'))).toBe('NO_SUCH_SPACE')
+  })
+
+  it('gives an agent a login: the subscription its own folders sign in to; never to an agent without a runtime of its own', async () => {
+    await logins.create('Work')
+    expect((await logins.assignAgent('juno', 'work')).id).toBe('work')
+    expect(f.agentAssigned).toEqual([['juno', 'work']])
+    expect((await logins.list()).logins.find((l) => l.id === 'work')?.agents).toEqual(['juno'])
+    expect(await code(logins.assignAgent('juno', 'gone'))).toBe('NO_SUCH_LOGIN')
+    expect(await code(logins.assignAgent('ghost', 'work'))).toBe('NO_SUCH_AGENT')
+    expect(await code(logins.assignAgent('old', 'work'))).toBe('NO_OWN_RUNTIME')
+    expect(f.agentAssigned).toHaveLength(1)
+  })
+
+  it('refuses to remove a login an agent runs on, and says so in the view', async () => {
+    await logins.create('Work')
+    await logins.assignAgent('juno', 'work')
+    expect(await code(logins.remove('work'))).toBe('LOGIN_IN_USE')
+    expect((await logins.list()).logins.find((l) => l.id === 'work')?.removalProblem).toBe('To remove it, give its agents another login first.')
+    await logins.assignAgent('juno', HOME_LOGIN_ID)
+    await logins.remove('work')
+    expect(f.book().added).toEqual([])
   })
 })

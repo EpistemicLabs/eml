@@ -1,0 +1,113 @@
+import type * as http from 'node:http'
+import { SubscriptionError, type Subscriptions } from './application/subscriptions.js'
+import type { SetupTokenSignIn } from './infrastructure/providers/claude/setup-token.js'
+
+/**
+ * Settings › Subscriptions & APIs (application/subscriptions.ts):
+ *
+ *   GET    /api/subscriptions                          → { subscriptions: SubscriptionView[] } (never a token or key)
+ *   POST   /api/subscriptions { cli: 'claude', token, name? } → 201 { subscription }: a token from `claude setup-token`
+ *   POST   /api/subscriptions { cli: 'claude', attempt, name } → 201 { subscription }: the token a sign-in got
+ *   POST   /api/subscriptions { cli: 'qwen', baseUrl, model, apiKey?, name? } → 201 { subscription }: an API
+ *   PATCH  /api/subscriptions/:id { name }             → { subscription }, renamed
+ *   DELETE /api/subscriptions/:id                      → 204; 409 while an agent runs on it
+ *   POST   /api/subscriptions/claude/sign-in           → the attempt: the host runs `claude setup-token`
+ *   GET    /api/subscriptions/claude/sign-in/:attempt  → the attempt as it stands
+ *   POST   /api/subscriptions/claude/sign-in/:attempt/code { code } → the attempt, done with its suggestedName; the
+ *                                                        host holds the token until the page names it (above)
+ *   DELETE /api/subscriptions/claude/sign-in/:attempt  → the attempt, cancelled
+ *
+ * Codex takes no subscription: a ChatGPT sign-in can't be shared, each agent signs in on its own page.
+ */
+
+type Json = (res: http.ServerResponse, status: number, payload: unknown) => void
+type ReadJson = (req: http.IncomingMessage) => Promise<Record<string, unknown>>
+
+export interface SubscriptionsApiDeps {
+  subscriptions: Subscriptions
+  setupToken: Pick<SetupTokenSignIn, 'start' | 'read' | 'submitCode' | 'cancel' | 'heldToken' | 'dropToken'>
+}
+
+const STATUS: Record<string, number> = { INVALID_INPUT: 400, NO_SUCH_SUBSCRIPTION: 404, IN_USE: 409 }
+const ONE = /^\/api\/subscriptions\/([^/]+)$/
+const SIGN_IN = /^\/api\/subscriptions\/claude\/sign-in(?:\/([^/]+)(?:\/(code))?)?$/
+
+function failure(res: http.ServerResponse, json: Json, err: unknown): void {
+  if (err instanceof SubscriptionError) json(res, STATUS[err.code] ?? 409, { error: { code: err.code, message: err.message } })
+  else json(res, 500, { error: { code: 'SUBSCRIPTION_FAILED', message: (err as Error).message } })
+}
+
+export async function handleSubscriptionsApi(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  deps: SubscriptionsApiDeps,
+  pathname: string,
+  method: string,
+  json: Json,
+  readJson: ReadJson,
+): Promise<boolean> {
+  if (!pathname.startsWith('/api/subscriptions')) return false
+
+  const signIn = SIGN_IN.exec(pathname)
+  if (signIn) {
+    const [, attemptId, step] = signIn
+    const refuse = (err: unknown) => json(res, 400, { error: { code: 'SIGN_IN_FAILED', message: (err as Error).message } })
+    if (!attemptId && method === 'POST') {
+      try { json(res, 200, await deps.setupToken.start()) } catch (err) { refuse(err) }
+      return true
+    }
+    if (attemptId && step === 'code' && method === 'POST') {
+      const body = await readJson(req)
+      try { json(res, 200, await deps.setupToken.submitCode(attemptId, typeof body.code === 'string' ? body.code : '')) } catch (err) { refuse(err) }
+      return true
+    }
+    if (attemptId && !step && (method === 'GET' || method === 'DELETE')) {
+      const attempt = method === 'GET' ? deps.setupToken.read(attemptId) : await deps.setupToken.cancel(attemptId)
+      if (attempt) json(res, 200, attempt)
+      else json(res, 404, { error: { code: 'NOT_FOUND', message: 'This sign-in is no longer open.' } })
+      return true
+    }
+    json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Not a sign-in route' } })
+    return true
+  }
+
+  if (pathname === '/api/subscriptions' && method === 'GET') {
+    try { json(res, 200, { subscriptions: await deps.subscriptions.list() }) } catch (err) { failure(res, json, err) }
+    return true
+  }
+
+  if (pathname === '/api/subscriptions' && method === 'POST') {
+    const body = await readJson(req)
+    try {
+      if (body.cli === 'claude' && body.attempt !== undefined) {
+        json(res, 201, { subscription: await deps.subscriptions.addFromSignIn(deps.setupToken, body.attempt, body.name) })
+      } else if (body.cli === 'claude') json(res, 201, { subscription: await deps.subscriptions.addClaudeToken(body.token, body.name) })
+      else if (body.cli === 'qwen') json(res, 201, { subscription: await deps.subscriptions.addApi({ baseUrl: body.baseUrl, model: body.model, apiKey: body.apiKey, name: body.name }) })
+      else if (body.cli === 'codex') json(res, 400, { error: { code: 'INVALID_INPUT', message: 'Codex takes no subscription: a ChatGPT sign-in can\'t be shared, so each agent signs in to Codex on its own page in Settings › Agents.' } })
+      else json(res, 400, { error: { code: 'INVALID_INPUT', message: 'cli must be claude or qwen.' } })
+    } catch (err) {
+      failure(res, json, err)
+    }
+    return true
+  }
+
+  const one = ONE.exec(pathname)
+  if (one && method === 'PATCH') {
+    const body = await readJson(req)
+    try { json(res, 200, { subscription: await deps.subscriptions.rename(decodeURIComponent(one[1]), body.name) }) } catch (err) { failure(res, json, err) }
+    return true
+  }
+  if (one && method === 'DELETE') {
+    try {
+      await deps.subscriptions.remove(decodeURIComponent(one[1]))
+      res.writeHead(204)
+      res.end()
+    } catch (err) {
+      failure(res, json, err)
+    }
+    return true
+  }
+
+  json(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Not a subscriptions route' } })
+  return true
+}

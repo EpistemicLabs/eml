@@ -1,5 +1,5 @@
 // A small popover over text selected in the conversation: "Comment" adds a comment on it to the reply
-// being collected, "Explain this" sends the question to this chat at once.
+// being collected, "Explain this" adds the question to that reply, or sends it at once where none is collected.
 import { HelpCircle, MessageSquare } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
@@ -25,7 +25,7 @@ function readSelection(root: RefObject<HTMLElement | null>, below: boolean): Sho
   return { text, first: rects[0], last: rects[rects.length - 1], below };
 }
 
-export function ExplainSelection({ root, onSend, hidden, onComment }: {
+export function ExplainSelection({ root, onSend, hidden, onComment, onCollect }: {
   root: RefObject<HTMLElement | null>;
   onSend: (text: string) => boolean;
   /** A dialog of the pane is open. */
@@ -35,6 +35,11 @@ export function ExplainSelection({ root, onSend, hidden, onComment }: {
    * Without it comments cannot be collected now, and only "Explain this" shows.
    */
   onComment?: () => void;
+  /**
+   * Adds "Explain this" on the selected text to the reply; called while the selection is still in place, like
+   * onComment. False when it could not: the question is sent at once then, as it is without it.
+   */
+  onCollect?: () => boolean;
 }) {
   const [shown, setShown] = useState<Shown | null>(null);
   const groupRef = useRef<HTMLDivElement>(null);
@@ -134,7 +139,7 @@ export function ExplainSelection({ root, onSend, hidden, onComment }: {
       <button
         type="button"
         onClick={() => {
-          if (onSend(explainMessage(shown.text))) done();
+          if (onCollect?.() || onSend(explainMessage(shown.text))) done();
         }}
         className={button}
       >

@@ -19,6 +19,9 @@ let teams: Record<string, Team> = {};
 let connections: Partial<ConnectionView>[] = [];
 vi.mock('@/stores/useTeamStore', () => ({ useTeams: () => teams }));
 vi.mock('@/lib/plugins-admin', () => ({ useConnections: () => ({ data: connections }) }));
+// …and the agents, for one whose sessions can't start.
+let agents: Array<Record<string, unknown>> = [];
+vi.mock('../hooks/useAgents', async (importOriginal) => ({ ...(await importOriginal<object>()), useAgents: () => ({ agents, loaded: true }) }));
 
 /** Data, with a page inside it that the test opens and leaves. */
 function DataWithPage() {
@@ -34,6 +37,7 @@ afterEach(() => {
   cleanup();
   teams = {};
   connections = [];
+  agents = [];
 });
 
 const team = (role: 'owner' | 'member', pending: number): Team => ({
@@ -73,7 +77,7 @@ describe('Settings', () => {
     expect(screen.getByText('Where this cockpit keeps its files.')).toBeTruthy();
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
     expect(within(nav).getByRole('button', { name: 'Data' }).getAttribute('aria-current')).toBe('page');
-    expect(within(nav).getAllByRole('button').map((row) => row.textContent)).toEqual(['Account', 'Agents', 'Models', 'Spaces', 'EML Plugins', 'Preferences', 'Data', 'Advanced', 'About']);
+    expect(within(nav).getAllByRole('button').map((row) => row.textContent)).toEqual(['Account', 'Agents', 'Subscriptions & APIs', 'Spaces', 'EML Plugins', 'Preferences', 'Data', 'Advanced', 'About']);
   });
 
   it('on a phone opens on the list of sections and goes into one and back, like a navigation stack', () => {
@@ -110,7 +114,18 @@ describe('Settings', () => {
     expect(screen.getByRole('img', { name: 'A plugin sign-in needs renewing' }).textContent).toBe('!');
   });
 
+  it('marks Agents when an agent can\'t start sessions: the CLI it starts with has nothing to run on', () => {
+    agents = [
+      { id: 'juno', name: 'Juno', ownRuntime: true, start: 'claude', ready: { claude: true } },
+      { id: 'nova', name: 'Nova', ownRuntime: true, start: 'claude', ready: { claude: false } },
+    ];
+    render(<Settings isOpen onClose={() => {}} />);
+    const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+    expect(within(within(nav).getByRole('button', { name: /^Agents/ })).getByRole('img', { name: 'An agent can\'t start sessions' })).toBeTruthy();
+  });
+
   it('shows no marker when nothing needs the user', () => {
+    agents = [{ id: 'juno', name: 'Juno', ownRuntime: true, start: 'claude', ready: { claude: true } }];
     teams = { a: team('owner', 0) };
     connections = [{ id: 'c', plugin: 'gmail', label: 'Work', signInNeeded: false }];
     render(<Settings isOpen onClose={() => {}} />);

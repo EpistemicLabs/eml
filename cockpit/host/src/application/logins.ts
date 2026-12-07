@@ -1,11 +1,11 @@
 import type { AgentProvider, ProviderId } from '../domain/agent-provider.js'
-import { HOME_LOGIN_ID, loginIdFor, removalProblem, spacesOn, spacesToPin, validLoginLabel, type LoginAccount, type LoginSpace, type RemovalProblemCode, type SessionLogin } from '../domain/login.js'
+import { HOME_LOGIN_ID, accountsAgree, agentsOn, loginIdFor, removalProblem, spacesOn, spacesToPin, validLoginLabel, type LoginAccount, type LoginAgent, type LoginSpace, type RemovalProblemCode, type SessionLogin } from '../domain/login.js'
 
-export type { LoginSpace } from '../domain/login.js'
+export type { LoginAgent, LoginSpace } from '../domain/login.js'
 
 /**
- * Settings › Models › Logins (domain/login.ts): the logins of the home, which space
- * runs on which, and each login's sign-ins. The rules are the domain's; this
+ * Settings › Agents (domain/login.ts): the logins of the home, which agent
+ * (and which space of an agent without a runtime of its own) runs on which, and each login's sign-ins. The rules are the domain's; this
  * keeps the book, the folders and the spaces in step with them.
  */
 
@@ -44,7 +44,16 @@ export interface LoginSpaces {
   relabel(login: SessionLogin): void
 }
 
-export type LoginErrorCode = 'INVALID_LABEL' | 'NO_SUCH_LOGIN' | 'NO_SUCH_SPACE' | 'OWN_RUNTIME' | RemovalProblemCode
+/** The agents as the logins see them: an agent's record names its login (application/agents.ts recordLogins). */
+export interface LoginAgents {
+  list(): Promise<LoginAgent[]>
+  /** Stores the login an agent's record names: its next sessions run on that subscription, running ones keep theirs. */
+  assign(agentId: string, login: SessionLogin): Promise<void>
+  /** Per agent CLI its record names, the account signed in in its own folder; null where none is. */
+  accounts(agentId: string): Promise<Partial<Record<ProviderId, LoginAccount | null>>>
+}
+
+export type LoginErrorCode = 'INVALID_LABEL' | 'NO_SUCH_LOGIN' | 'NO_SUCH_SPACE' | 'NO_SUCH_AGENT' | 'OWN_RUNTIME' | 'NO_OWN_RUNTIME' | RemovalProblemCode
 
 export class LoginError extends Error {
   constructor(readonly code: LoginErrorCode, message: string) {
@@ -57,11 +66,24 @@ export interface LoginView {
   label: string
   home: boolean
   default: boolean
-  /** Ids of the spaces that run on it. */
+  /** Ids of the spaces that run on it (those whose agent has no runtime of its own). */
   spaces: string[]
+  /** Ids of the agents whose record names it. */
+  agents: string[]
   /** Why it can't be removed now (domain/login.ts removalProblem), for the UI to show; null when it can. */
   removalProblem: string | null
-  providers: Partial<Record<ProviderId, { signedIn: boolean; account: LoginAccount | null }>>
+  providers: Partial<Record<ProviderId, LoginProviderView>>
+}
+
+/** A login's sign-in for one agent CLI. */
+export interface LoginProviderView {
+  /** Signed in in the login's own folder (a space whose agent has not moved to its own runtime yet). */
+  signedIn: boolean
+  account: LoginAccount | null
+  /** What the agents on it report from their own folders, those signed in. */
+  agents: Array<{ id: string; account: LoginAccount }>
+  /** All of these (its own account and its agents') are one account (domain/login.ts accountsAgree). */
+  accountsAgree: boolean
 }
 
 export interface Logins {
@@ -73,12 +95,15 @@ export interface Logins {
   setDefault(id: string): Promise<LoginView>
   remove(id: string): Promise<void>
   assignSpace(spaceId: string, loginId: string): Promise<SessionLogin>
+  /** The login an agent with a runtime of its own runs on: its sign-in is in the agent's folders, the login names the subscription. */
+  assignAgent(agentId: string, loginId: string): Promise<SessionLogin>
 }
 
 export interface LoginsDeps {
   repository: LoginRepository
   folders: LoginFolders
   spaces: LoginSpaces
+  agents: LoginAgents
   providers: () => AgentProvider[]
 }
 
@@ -99,15 +124,24 @@ export function createLogins(deps: LoginsDeps): Logins {
     return valid.label
   }
 
-  const view = async (record: LoginRecord, book: LoginBook, spaces: LoginSpace[]): Promise<LoginView> => {
+  const view = async (record: LoginRecord, book: LoginBook, spaces: LoginSpace[], agents: LoginAgent[]): Promise<LoginView> => {
     const login = sessionLogin(record)
     const on = spacesOn(record.id, book.defaultId, spaces)
+    const agentsOnIt = agentsOn(record.id, agents)
+    const none: Partial<Record<ProviderId, LoginAccount | null>> = {}
+    const agentAccounts = await Promise.all(agentsOnIt.map(async (a) => ({ id: a.id, accounts: await deps.agents.accounts(a.id).catch(() => none) })))
     const providers = await Promise.all(deps.providers().map(async (provider) => {
       const [signedIn, account] = await Promise.all([
         provider.auth.signedIn(login).catch(() => false),
         provider.auth.account(login).catch(() => null),
       ])
-      return [provider.id, { signedIn, account: signedIn ? account : null }] as const
+      const own = signedIn ? account : null
+      const agents = agentAccounts.flatMap((a) => {
+        const reported = a.accounts[provider.id]
+        return reported ? [{ id: a.id, account: reported }] : []
+      })
+      const view: LoginProviderView = { signedIn, account: own, agents, accountsAgree: accountsAgree([...(own ? [own] : []), ...agents.map((a) => a.account)]) }
+      return [provider.id, view] as const
     }))
     return {
       id: record.id,
@@ -115,14 +149,15 @@ export function createLogins(deps: LoginsDeps): Logins {
       home: record.id === HOME_LOGIN_ID,
       default: record.id === book.defaultId,
       spaces: on.map((s) => s.id),
-      removalProblem: removalProblem(record.id, book.defaultId, on.map((s) => s.name))?.message ?? null,
+      agents: agentsOnIt.map((a) => a.id),
+      removalProblem: removalProblem(record.id, book.defaultId, on.map((s) => s.name), agentsOnIt.map((a) => a.name))?.message ?? null,
       providers: Object.fromEntries(providers),
     }
   }
 
   const viewOf = async (id: string): Promise<LoginView> => {
     const book = await deps.repository.read()
-    return view(find(book, id), book, await deps.spaces.list())
+    return view(find(book, id), book, await deps.spaces.list(), await deps.agents.list())
   }
 
   return {
@@ -133,8 +168,8 @@ export function createLogins(deps: LoginsDeps): Logins {
 
     async list() {
       const book = await deps.repository.read()
-      const spaces = await deps.spaces.list()
-      return { logins: await Promise.all(recordsOf(book).map((r) => view(r, book, spaces))), defaultId: book.defaultId }
+      const [spaces, agents] = await Promise.all([deps.spaces.list(), deps.agents.list()])
+      return { logins: await Promise.all(recordsOf(book).map((r) => view(r, book, spaces, agents))), defaultId: book.defaultId }
     },
 
     async create(raw) {
@@ -144,7 +179,7 @@ export function createLogins(deps: LoginsDeps): Logins {
       // Folders and the isolated config first: a login in the book is one its sessions can start on.
       deps.folders.create(record.id)
       try {
-        for (const provider of deps.providers()) provider.prepareLogin(sessionLogin(record))
+        for (const provider of deps.providers()) provider.prepareFolderSet(sessionLogin(record))
         await deps.repository.update((book) => {
           // Checked again in the write: another login may have taken the name or the id meanwhile.
           if (recordsOf(book).some((r) => r.id === record.id)) throw new LoginError('INVALID_LABEL', `There is already a login named "${record.label}".`)
@@ -187,7 +222,8 @@ export function createLogins(deps: LoginsDeps): Logins {
       const book = await deps.repository.read()
       const record = find(book, id)
       const using = spacesOn(id, book.defaultId, await deps.spaces.list())
-      const problem = removalProblem(id, book.defaultId, using.map((s) => s.name))
+      const agents = agentsOn(id, await deps.agents.list())
+      const problem = removalProblem(id, book.defaultId, using.map((s) => s.name), agents.map((a) => a.name))
       if (problem) throw new LoginError(problem.code, problem.message)
       await deps.repository.update((current) => ({ ...current, added: current.added.filter((r) => r.id !== id) }))
       deps.folders.remove(id)
@@ -200,6 +236,15 @@ export function createLogins(deps: LoginsDeps): Logins {
       if (space.ownRuntime) throw new LoginError('OWN_RUNTIME', "This space's agent runs with its own sign-ins; it takes no login.")
       const login = sessionLogin(find(await deps.repository.read(), loginId))
       await deps.spaces.assign(spaceId, login)
+      return login
+    },
+
+    async assignAgent(agentId, loginId) {
+      const agent = (await deps.agents.list()).find((a) => a.id === agentId)
+      if (!agent) throw new LoginError('NO_SUCH_AGENT', 'No such agent')
+      if (agent.login === null) throw new LoginError('NO_OWN_RUNTIME', "This agent has no runtime of its own yet; its spaces name the login they run on.")
+      const login = sessionLogin(find(await deps.repository.read(), loginId))
+      await deps.agents.assign(agentId, login)
       return login
     },
   }

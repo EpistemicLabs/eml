@@ -1,25 +1,83 @@
 import { execFile } from 'node:child_process'
+import * as fsSync from 'node:fs'
 import { promises as fs } from 'node:fs'
 import * as path from 'node:path'
 import type { SessionSpace } from '../../domain/agent-provider.js'
-import { folderFor } from '../../domain/login.js'
+import { folderFor } from '../../domain/folder-set.js'
+import type { OutsideOn } from '../../domain/space-plugins.js'
+import { COCKPIT_MCP_SERVER } from '../providers/shared.js'
 
-/** A server that loads in the cockpit's Claude config without being a cockpit plugin. */
+/** A server that loads in a Claude config folder without being a cockpit plugin. */
 export interface OutsideServer {
-  /** As Claude Code names it, the name a space switches it off by ("claude.ai Slack", "plugin:x:y"). */
+  /** As Claude Code names it, the name a space switches it on by ("claude.ai Slack", "plugin:x:y", "github"). */
   name: string
-  kind: 'connector' | 'claude-plugin'
+  kind: OutsideOn['kind']
+  /** An http or sse server's address: what a space's allowlist names it by. */
+  url?: string
+  /** A stdio server's command line, as Claude Code prints it. */
+  command?: string
 }
 
-/** The lines of `claude mcp list` naming a claude.ai connector or a Claude Code plugin's server. */
+/**
+ * One line of `claude mcp list`: `<name>: <address or command>[ (HTTP|SSE)] - <status>`, the status starting with
+ * its mark (✓ ✔ ✘ ✗ ! ⚠). A Claude Code plugin's server has colons in its name; no other has.
+ */
+const LINE = /^(plugin:[^:\s]+:[^:\s]+|[^:]+): (.+?)(?: \((?:HTTP|SSE)\))? - [✓✔✘✗!⚠]/u
+
+const kindOf = (name: string): OutsideServer['kind'] => (name.startsWith('plugin:') ? 'claude-plugin' : name.startsWith('claude.ai ') ? 'connector' : 'claude-server')
+
+/** The servers `claude mcp list` names, each with its address or command: connectors, plugins' servers, `claude mcp add` ones. */
 export function parseMcpList(output: string): OutsideServer[] {
   const servers = output.split('\n').flatMap((line): OutsideServer[] => {
-    const connector = /^(claude\.ai [^:]+):\s/.exec(line)
-    if (connector) return [{ name: connector[1].trim(), kind: 'connector' }]
-    const plugin = /^(plugin:[^:\s]+:[^:\s]+):\s/.exec(line)
-    return plugin ? [{ name: plugin[1], kind: 'claude-plugin' }] : []
+    const match = LINE.exec(line.trim())
+    if (!match) return []
+    const name = match[1].trim()
+    const target = match[2].trim()
+    const kind = kindOf(name)
+    return [/^https?:\/\//.test(target) ? { name, kind, url: target } : { name, kind, command: target }]
   })
   return [...new Map(servers.map((server) => [server.name, server])).values()]
+}
+
+/**
+ * The servers a Claude folder's .claude.json keeps per project (`claude mcp add` in local scope), by project path:
+ * an http or sse one with its address, a stdio one with its command only (never its arguments or env, which may
+ * hold a secret). A definition it can't read is left out.
+ */
+export function readLocalServers(configDir: string): Record<string, OutsideServer[]> {
+  let config: unknown
+  try { config = JSON.parse(fsSync.readFileSync(path.join(configDir, '.claude.json'), 'utf8')) } catch { return {} }
+  const projects = asObject(asObject(config)?.projects)
+  if (!projects) return {}
+  return Object.fromEntries(Object.entries(projects).flatMap(([projectPath, project]) => {
+    const servers = Object.entries(asObject(asObject(project)?.mcpServers) ?? {}).flatMap(([name, raw]): OutsideServer[] => {
+      const definition = asObject(raw)
+      if (typeof definition?.url === 'string') return [{ name, kind: 'claude-server', url: definition.url }]
+      if (typeof definition?.command === 'string') return [{ name, kind: 'claude-server', command: definition.command }]
+      return []
+    })
+    return servers.length > 0 ? [[projectPath, servers]] : []
+  }))
+}
+
+const asObject = (value: unknown): Record<string, unknown> | null => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null)
+
+/** The cockpit's own servers' names: each space's mcp.json has them already. */
+const COCKPIT_OWN_NAMES = ['eml_brain', COCKPIT_MCP_SERVER]
+
+/**
+ * Whether a server is the cockpit's own, which no space carries as an outside server: the brain, its session tools,
+ * or anything at the host's address (`hostOrigin`: its brain endpoint, its plugins' relay).
+ */
+export function isCockpitOwn(server: OutsideServer, hostOrigin: string): boolean {
+  if (COCKPIT_OWN_NAMES.includes(server.name)) return true
+  if (!server.url || !URL.canParse(server.url)) return false
+  return new URL(server.url).origin === hostOrigin
+}
+
+/** What a space keeps of an outside server it switches on: its address, or that it is a stdio one. */
+export function asOutsideOn(server: OutsideServer): OutsideOn {
+  return { name: server.name, kind: server.kind, ...(server.url ? { url: server.url } : server.command ? { stdio: true as const } : {}) }
 }
 
 /** Whether Claude Code holds a sign-in for a server: from its own files, without asking the server. */
@@ -63,35 +121,50 @@ async function readJsonFile(file: string): Promise<unknown> {
 }
 
 const TTL_MS = 10 * 60_000
+/** How long `claude mcp list` may take before its answer counts as unknown. */
+const TIMEOUT_MS = 20_000
 
 /**
- * The claude.ai connectors and Claude Code plugin servers of the cockpit's Claude config, asked of
- * `claude mcp list` (it checks each one, so it takes a while) and kept for ten minutes. Never a
- * secret: names only. An empty list when Claude Code can't be asked.
+ * The claude.ai connectors and Claude Code plugin servers of one Claude config folder, asked of
+ * `claude mcp list` (it checks each one, so it takes a while) and kept for ten minutes, an empty answer too.
+ * It runs in that folder, so no project's own servers count. Never a secret: names, addresses and commands only
+ * (a command's arguments as Claude Code prints them). An empty list from `list` when Claude Code can't be asked
+ * (missing, or no answer within the timeout); `known` tells that apart.
  */
 export class OutsideServers {
   private cached: { at: number; servers: OutsideServer[] } | null = null
-  private pending: Promise<OutsideServer[]> | null = null
+  private pending: Promise<OutsideServer[] | null> | null = null
 
-  constructor(private readonly options: { bin: string; configDir: string; now?: () => number }) {}
+  constructor(private readonly options: { bin: string; configDir: string; now?: () => number; timeoutMs?: number }) {}
 
   /** Claude Code's own sign-in state per server name, read fresh each time (two small files). */
   signIns(): Promise<Record<string, OutsideSignIn>> {
     return readOutsideSignIns(this.options.configDir)
   }
 
+  /** The servers its .claude.json keeps per project (readLocalServers), read fresh each time. */
+  local(): Record<string, OutsideServer[]> {
+    return readLocalServers(this.options.configDir)
+  }
+
   list(): Promise<OutsideServer[]> {
+    return this.known().then((servers) => servers ?? [])
+  }
+
+  /** The list, or null when Claude Code could not be asked (missing, timed out): unknown, not empty. */
+  known(): Promise<OutsideServer[] | null> {
     const now = this.options.now?.() ?? Date.now()
     if (this.cached && now - this.cached.at < TTL_MS) return Promise.resolve(this.cached.servers)
-    this.pending ??= new Promise<OutsideServer[]>((resolve) => {
+    this.pending ??= new Promise<OutsideServer[] | null>((resolve) => {
       execFile(this.options.bin, ['mcp', 'list'], {
-        timeout: 90_000,
+        timeout: this.options.timeoutMs ?? TIMEOUT_MS,
         maxBuffer: 1024 * 1024,
+        cwd: this.options.configDir,
         env: { ...process.env, CLAUDE_CONFIG_DIR: this.options.configDir },
-      }, (err, stdout) => resolve(err ? [] : parseMcpList(String(stdout))))
+      }, (err, stdout) => resolve(err ? null : parseMcpList(String(stdout))))
     }).then((servers) => {
       this.pending = null
-      if (servers.length > 0) this.cached = { at: this.options.now?.() ?? Date.now(), servers }
+      if (servers) this.cached = { at: this.options.now?.() ?? Date.now(), servers }
       return servers
     })
     return this.pending
@@ -100,7 +173,7 @@ export class OutsideServers {
 
 /**
  * The outside servers of a space: one reader per Claude config folder, so a space reads those of the folder its
- * sessions run in (domain/login.ts folderFor: its agent's own runtime, else its login). An agent's own runtime
+ * sessions run in (domain/folder-set.ts folderFor: its agent's own runtime, else its login). An agent's own runtime
  * without a Claude Code folder runs no Claude session; it reads `withoutClaudeFolder` (the home login's folder).
  */
 export function outsideServersPerSpace(

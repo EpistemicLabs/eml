@@ -34,7 +34,7 @@ import { SPLIT_RELATIONS, SPLIT_WHENS, type SplitRelation, type SplitWhen } from
  *                                                     own one; mode together on a task with its own session is Take over
  *                                                     (no desk needed); refused (not_ready) on a task without a name or goal,
  *                                                     (no_session) without a desk when the task has no session to take over
- *   POST /api/v1/tasks/<id>/review                  { opId, spaceId }: Looks good, done; on a task whose schedule is on it approves
+ *   POST /api/v1/tasks/<id>/review                  { opId, spaceId }: Close as done (the ⋯ menu); on a task whose schedule is on it approves
  *                                                     that run and the task stays open
  *   POST /api/v1/tasks/<id>/snooze                  { opId, spaceId, key, until, waitId? }: waitId parks that wait only;
  *                                                     refused (unknown_wait) when the task does not wait on it any more

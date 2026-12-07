@@ -1,8 +1,8 @@
-// Settings tabs: Account · Agent · Models · Brain · Preferences · Plugins ·
+// Settings tabs: Account · Agents · Subscriptions & APIs · Spaces · Preferences · Plugins ·
 // Data · Advanced · About.
 export type SettingsMainTab =
   | 'account'
-  | 'models'
+  | 'subscriptions'
   | 'agents'
   | 'spaces'
   | 'preferences'

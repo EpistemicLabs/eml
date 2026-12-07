@@ -1,15 +1,21 @@
 import { randomBytes } from 'node:crypto'
+import { outsideAllowlist } from '../domain/mcp-allowlist.js'
 import type { PluginManifest } from '../domain/plugin-manifest.js'
 import {
+  carryOutsideOn,
   connectionsIn,
-  deniedFor,
   isOn,
   mcpServersFor,
   needsCockpitSignIn,
+  newSpaceOutside,
+  outsideOnFor,
+  outsidePendingOff,
+  OUTSIDE_STEP,
   setOutsideServer,
   setPlugin,
   type Connection,
   type McpServerConfig,
+  type OutsideOn,
   type SpacePlugins,
 } from '../domain/space-plugins.js'
 import { importMcpServers, type ImportResult, type ImportSource, type ImportSpace } from '../infrastructure/plugins/mcp-import.js'
@@ -20,9 +26,14 @@ import type { PluginStore } from '../infrastructure/plugins/plugin-store.js'
 export interface SpacePluginFiles {
   /** Server name → config, next to the brain in the space's mcp.json. */
   mcpServers: Record<string, McpServerConfig>
-  /** claude.ai connectors and Claude Code plugin servers its sessions must not load. */
-  denied: string[]
-  /** Plugins left out of mcp.json, and why. */
+  /** The claude.ai connectors and Claude Code plugin servers its sessions may load (domain/mcp-allowlist.ts). */
+  outsideOn: OutsideOn[]
+  /**
+   * Present while the space's outside servers are not carried over yet (domain/space-plugins.ts outsidePendingOff):
+   * its sessions load every outside server but these, without an allowlist.
+   */
+  pendingOff?: string[]
+  /** Plugins and outside servers left out, and why. */
   problems: string[]
 }
 
@@ -34,6 +45,9 @@ export interface PluginSnapshot {
 }
 
 const CARRY_STEP = 'carry:switches'
+
+/** The outside servers Claude Code knows in a space's Claude folder now; null when it could not be asked. */
+export type OutsideKnown = (space: ImportSpace) => Promise<OutsideOn[] | null>
 /** The step that moved the remote servers imported before onto the cockpit's sign-in (requireCockpitSignIn). */
 const SIGN_IN_STEP = 'require:cockpit-sign-in'
 
@@ -61,7 +75,8 @@ export class SpacePluginService {
 
   /**
    * Once per home, before the spaces open: the cockpit-wide switches an older cockpit kept carry over to every
-   * space, then the MCP servers configured outside the plugins are imported (mcp-import.ts).
+   * space, then the MCP servers configured outside the plugins are imported (mcp-import.ts). The outside servers
+   * that load in each space today are carried over apart from it (carryOutside), never on the way to the spaces.
    */
   async setup(spaces: ImportSpace[], legacy: Record<string, boolean>, source: ImportSource, backupsDir: string): Promise<ImportResult> {
     const state = await this.store.spaces()
@@ -98,6 +113,25 @@ export class SpacePluginService {
     return moved
   }
 
+  /**
+   * Once per space: it switches on the outside servers that load in it today (domain/space-plugins.ts
+   * carryOutsideOn). A space whose servers Claude Code can't tell now stays pending (outsidePendingOff) and is
+   * carried at a later call: carried from an empty list, the servers on today would disappear for good. A space on
+   * its agent's own runtime needs no list: it gets none. The carried spaces' files are written again. Returns
+   * whether every space is carried.
+   */
+  async carryOutside(spaces: ImportSpace[], outside: OutsideKnown): Promise<boolean> {
+    const before = await this.store.spaces()
+    if (before.done.includes(OUTSIDE_STEP)) return true
+    const asked = spaces.filter((space) => !space.ownRuntime && outsidePendingOff(space.id, before) !== null)
+    const answers = await Promise.all(asked.map((space) => outside(space)))
+    const known: Record<string, OutsideOn[]> = {}
+    asked.forEach((space, at) => { const servers = answers[at]; if (servers) known[space.id] = servers })
+    const after = await this.store.updateSpaces((state) => carryOutsideOn(state, spaces, known))
+    await this.refreshAll()
+    return after.done.includes(OUTSIDE_STEP)
+  }
+
   async snapshot(): Promise<PluginSnapshot> {
     const [manifests, state, connections] = await Promise.all([this.registry.list(), this.store.spaces(), this.store.connections()])
     return {
@@ -105,7 +139,9 @@ export class SpacePluginService {
       state,
       filesFor: (spaceId) => {
         const { servers, problems } = mcpServersFor(spaceId, state, manifests, connections, this.vars, this.sharedKey)
-        return { mcpServers: servers, problems, denied: deniedFor(spaceId, state) }
+        const outsideOn = outsideOnFor(spaceId, state)
+        const pendingOff = outsidePendingOff(spaceId, state)
+        return { mcpServers: servers, outsideOn, ...(pendingOff ? { pendingOff } : {}), problems: [...problems, ...outsideAllowlist(outsideOn).problems] }
       },
     }
   }
@@ -134,9 +170,9 @@ export class SpacePluginService {
     return { ok: true }
   }
 
-  /** Switch a claude.ai connector or Claude Code plugin server on or off in a space. */
-  async setOutside(spaceId: string, serverName: string, on: boolean): Promise<void> {
-    await this.store.updateSpaces((state) => setOutsideServer(state, spaceId, serverName, on))
+  /** Switch a claude.ai connector or Claude Code plugin server on (with what the cockpit knows of it now) or off in a space. */
+  async setOutside(spaceId: string, server: OutsideOn, on: boolean): Promise<void> {
+    await this.store.updateSpaces((state) => setOutsideServer(state, spaceId, server, on))
     await this.refresh(spaceId)
   }
 
@@ -151,12 +187,12 @@ export class SpacePluginService {
     await this.refreshAll()
   }
 
-  /** A new space starts with the panes of the main space, and no server: those it gets switched on. */
+  /** A new space starts with the panes of the main space, and no server, outside servers included: those it gets switched on. */
   async adoptSpace(spaceId: string, like: string): Promise<void> {
     const manifests = await this.registry.list()
     await this.store.updateSpaces((state) => manifests
       .filter((m) => m.parts.pane && !m.parts.mcp && !m.parts.channel && isOn(state, like, m.id))
-      .reduce((next, m) => setPlugin(next, spaceId, m.id, { connections: [] }), state))
+      .reduce((next, m) => setPlugin(next, spaceId, m.id, { connections: [] }), newSpaceOutside(state, spaceId)))
   }
 
   async connections(): Promise<Connection[]> {

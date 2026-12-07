@@ -1,11 +1,12 @@
 // The blocks of an agent's message as parts of a reply. Every block (data-reply-block, stamped by rehypeReplyBlocks)
-// carries two icons in its margin, Comment on it and Explain it; a question (data-reply-question) also carries its
-// number sign and the answers Yes, No (or the agent's own answer options in their place), Comment, You decide and Ignore, by
-// button or by key while it has focus. What the reply holds for a block shows under it: the answer with Undo, a
+// carries two icons in its margin, Comment on it and Explain it, and takes C and E while it has focus; a question
+// (data-reply-question) also carries its number sign and the answers Yes, No (or the agent's own answer options in their
+// place), Comment, You decide and Ignore, by button or by key. The blocks of one message are one tab stop, moved with
+// ↑ ↓ Home End (ReplyMessage). What the reply holds for a block shows under it: the answer or Explain with Undo, a
 // comment with Edit and Remove, the open comment box.
 // The block's element stays the paragraph or list item Streamdown renders; its text moves into a span that keeps the
 // data attributes, so a quote is found in the text alone and the controls around it stay valid inside a <p>.
-import { createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { createContext, isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { Bot, Check, CircleDot, CircleX, EyeOff, HelpCircle, MessageSquare, type LucideIcon } from 'lucide-react';
 import { defaultComponents, type ExtraProps } from 'streamdown';
 
@@ -19,6 +20,7 @@ import { CARD_BUTTON } from './card-button';
 import { BLOCK_ATTR, holdsQuestion, OPTIONS_ATTR, ownText, QUESTION_ATTR } from './reply-blocks';
 import { dispatchReply, takeEditorFocus, type Passage, type ReplyDraft, type ReplyItem } from './reply-draft';
 import type { AnswerKind, ReplyLine } from './reply-format';
+import { rovedTo, rovingStop } from './reply-roving';
 
 /** An open question's sign in the colours of "waits for you", as the Inbox row's sign: its ink on its tint. */
 export const WAITS_SIGN = 'bg-(--color-v2-you-tint) text-you-ink';
@@ -33,30 +35,97 @@ export interface ReplyContextValue {
   /** The block whose margin icons a tap showed on a touch screen, by blockKey; one at a time. */
   touched: string | null;
   setTouched: (key: string | null) => void;
-  /** Sends "Explain this" for the text at once. */
-  explain: (text: string) => void;
+  /** Focuses a block and scrolls it into view: the next open question after an answer, the block an arrow key moved to. */
+  reveal: (element: HTMLElement) => void;
   /** An answer left no question of the message open: focus goes on to the message box. */
   onAnswered?: () => void;
 }
 
 export const ReplyContext = createContext<ReplyContextValue | null>(null);
-/** The chat item id of the message being rendered; ChatPane wraps each agent message in it. */
-export const ReplyMessageContext = createContext<string | null>(null);
+/** The chat item id of the message being rendered; ReplyMessage provides it. */
+const ReplyMessageContext = createContext<string | null>(null);
+
+/** The message's one tab stop among its blocks (roving tabindex); ReplyMessage provides it. */
+interface ReplyRoving {
+  /** The block number that is the tab stop; null before the blocks are on the page. */
+  stop: number | null;
+  /** A block came onto the page, or its question was answered or opened again: the stop is worked out anew. */
+  changed: () => void;
+  /** The block an arrow key, Home or End moves to from this one; null for any other key. */
+  target: (from: HTMLElement, key: string) => HTMLElement | null;
+}
+
+const ReplyRovingContext = createContext<ReplyRoving | null>(null);
+
+/**
+ * Every block's own element, "question" or "block": a tap outside all of them hides the margin icons a tap showed.
+ * index.css shows the icons and the band of the innermost one under the pointer or holding the focus.
+ */
+export const PART_ATTR = 'data-reply-part';
+/** A block's number on its own element, where the roving tab stop reads it (BLOCK_ATTR stays on its text). */
+const PART_BLOCK_ATTR = 'data-reply-part-block';
+/** The focusable element of a question no answer is collected for yet. */
+export const OPEN_ATTR = 'data-reply-open';
+
+/**
+ * One agent message as a part of the reply: its blocks know which message they belong to, and are one tab stop. The
+ * stop is the block the focus was last on while it stays in the message; Tab from outside comes to the first open
+ * question, else to the block last focused. The blocks' order is the page's, read when it is needed. ChatPane wraps
+ * each agent message in it, outside the message's renderer, so the last block survives the message rendering anew.
+ */
+export function ReplyMessage({ id, children }: { id: string; children: ReactNode }) {
+  const root = useRef<HTMLDivElement>(null);
+  const last = useRef<number | null>(null);
+  const inside = useRef(false);
+  const [stop, setStop] = useState<number | null>(null);
+  const parts = useCallback(() => Array.from(root.current?.querySelectorAll<HTMLElement>(`[${PART_ATTR}]`) ?? []), []);
+  const changed = useCallback(() => {
+    const found = parts().map((element) => ({ block: Number(element.getAttribute(PART_BLOCK_ATTR)), open: element.hasAttribute(OPEN_ATTR) }));
+    setStop(rovingStop(found, last.current, inside.current));
+  }, [parts]);
+  const target = useCallback((from: HTMLElement, key: string) => {
+    const all = parts();
+    const at = all.indexOf(from);
+    const to = at < 0 ? null : rovedTo(key, at, all.length);
+    return to === null ? null : all[to];
+  }, [parts]);
+  // The blocks' own effects run before this element is on the page the first time: they find it from here on.
+  useLayoutEffect(changed, [changed]);
+  const onFocus = (event: FocusEvent<HTMLDivElement>) => {
+    const part = (event.target as Element).closest(`[${PART_ATTR}]`);
+    if (part && root.current?.contains(part)) last.current = Number(part.getAttribute(PART_BLOCK_ATTR));
+    inside.current = true;
+    changed();
+  };
+  const onBlur = (event: FocusEvent<HTMLDivElement>) => {
+    if (event.relatedTarget instanceof Node && root.current?.contains(event.relatedTarget)) return;
+    inside.current = false;
+    changed();
+  };
+  const roving = useMemo(() => ({ stop, changed, target }), [stop, changed, target]);
+  return (
+    <ReplyMessageContext.Provider value={id}>
+      <ReplyRovingContext.Provider value={roving}>
+        <div ref={root} onFocus={onFocus} onBlur={onBlur}>{children}</div>
+      </ReplyRovingContext.Provider>
+    </ReplyMessageContext.Provider>
+  );
+}
 
 /** A block's key among all messages, as `touched` holds it. */
 export const blockKey = (messageId: string, block: number) => `${messageId}/${block}`;
 
-/** How a fixed answer reads in the chat, short: the agent receives the full sentence (reply-format ANSWER_TEXT). */
-export const ANSWER_WORD: Record<Exclude<AnswerKind, 'option' | 'comment'>, string> = { yes: 'Yes', no: 'No', decide: 'You decide', ignore: 'Ignore' };
+/** How a fixed answer or an Explain reads in the chat, short: the agent receives the full sentence (reply-format ANSWER_TEXT, EXPLAIN_TEXT). */
+export const ANSWER_WORD: Record<Exclude<AnswerKind, 'option' | 'comment'>, string> = { yes: 'Yes', no: 'No', decide: 'You decide', ignore: 'Ignore', explain: 'Explain' };
 /** One icon per kind of answer, wherever an answer shows. You decide is Bot: Split already means "Split from here" in the chat. */
-export const ANSWER_ICON: Record<AnswerKind, LucideIcon> = { yes: Check, no: CircleX, decide: Bot, ignore: EyeOff, option: CircleDot, comment: MessageSquare };
+export const ANSWER_ICON: Record<AnswerKind, LucideIcon> = { yes: Check, no: CircleX, decide: Bot, ignore: EyeOff, option: CircleDot, comment: MessageSquare, explain: HelpCircle };
 
-/** How an answer reads in the chat: the fixed answer's word, the option's label, or the comment. */
+/** How an answer reads in the chat: the fixed answer's or the Explain's word, the option's label, or the comment. */
 export const answerWord = (line: Pick<ReplyLine, 'kind' | 'text'>): string =>
   line.kind === 'option' || line.kind === 'comment' ? line.text : ANSWER_WORD[line.kind];
 
 /** One answer a question offers: its kind, its label, and the key that gives it on the focused question. */
-interface Answer { kind: AnswerKind; label: string; key: string }
+interface Answer { kind: Exclude<AnswerKind, 'explain'>; label: string; key: string }
 
 /**
  * The answers a question offers, in order: the agent's options, numbered 1 to 4, else Yes and No; then Comment,
@@ -69,17 +138,8 @@ function answersOf(options: string[]): Answer[] {
   return [...given, { kind: 'comment', label: 'Comment', key: 'c' }, { kind: 'decide', label: ANSWER_WORD.decide, key: 'd' }, { kind: 'ignore', label: ANSWER_WORD.ignore, key: 'i' }];
 }
 
-/**
- * Every block's own element, "question" or "block": a tap outside all of them hides the margin icons a tap showed.
- * index.css shows the icons and the band of the innermost one under the pointer or holding the focus.
- */
-export const PART_ATTR = 'data-reply-part';
 /** A block's margin icons, a direct child of its element. */
 const MARGIN_ATTR = 'data-reply-margin';
-/** The focusable element of a question no answer is collected for yet. */
-export const OPEN_ATTR = 'data-reply-open';
-/** The margin's comment button, where focus returns on a block that takes none itself. */
-const COMMENT_ATTR = 'data-reply-comment';
 
 const ACTION = cn(CARD_BUTTON, 'gap-1.5 text-ui');
 /** The answers shown quieter than the rest. */
@@ -96,15 +156,23 @@ function nextOpen(current: Element): HTMLElement | null {
   return open.find((element) => current.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) ?? open[0] ?? null;
 }
 
-/** Focus back on the block: on itself when it takes focus (a question), else on its margin's comment button. */
+/** The element holds the keyboard's focus, not one a click gave it; true where the browser cannot tell them apart. */
+function keyboardFocused(element: Element): boolean {
+  try {
+    return element.matches(':focus-visible');
+  } catch {
+    return true;
+  }
+}
+
+/** Focus back on the block itself, which every block takes. */
 function focusBlock(block: HTMLElement | null) {
-  if (!block?.isConnected) return;
-  const target = block.tabIndex >= 0 ? block : block.querySelector<HTMLElement>(`[${COMMENT_ATTR}]`);
-  target?.focus({ preventScroll: true });
+  if (block?.isConnected) block.focus({ preventScroll: true });
 }
 
 interface BlockState {
   reply: ReplyContextValue;
+  roving: ReplyRoving;
   messageId: string;
   block: number;
   /** The question's number, or null for any other block. */
@@ -129,11 +197,13 @@ function optionsOf(value: unknown): string[] {
 function useBlock(props: Record<string, unknown> & ExtraProps): BlockState | null {
   const reply = useContext(ReplyContext);
   const messageId = useContext(ReplyMessageContext);
+  const roving = useContext(ReplyRovingContext);
   const block = props[BLOCK_ATTR];
-  if (!reply || !reply.canCollect || messageId === null || block === undefined) return null;
+  if (!reply || !reply.canCollect || messageId === null || !roving || block === undefined) return null;
   const question = props[QUESTION_ATTR];
   return {
     reply,
+    roving,
     messageId,
     block: Number(block),
     question: question === undefined ? null : Number(question),
@@ -157,10 +227,9 @@ function QuestionSign({ n, open }: { n: number; open: boolean }) {
   );
 }
 
-function MarginIcons({ shown, tabbable, onComment, onExplain }: {
+/** Out of the tab order: on the focused block C comments and E explains, and the band shows which block that is. */
+function MarginIcons({ shown, onComment, onExplain }: {
   shown: boolean;
-  /** In the tab order; a question's are not: C comments on it, and the mouse or a selection explains it. */
-  tabbable: boolean;
   onComment: () => void;
   onExplain: () => void;
 }) {
@@ -178,10 +247,10 @@ function MarginIcons({ shown, tabbable, onComment, onExplain }: {
         shown && 'pointer-events-auto opacity-100 pointer-coarse:flex',
       )}
     >
-      <button type="button" {...{ [COMMENT_ATTR]: '' }} tabIndex={tabbable ? undefined : -1} aria-label="Comment on this paragraph" title="Comment on this paragraph" onClick={onComment} className={icon}>
+      <button type="button" tabIndex={-1} aria-label="Comment on this paragraph" title="Comment on this paragraph" onClick={onComment} className={icon}>
         <MessageSquare aria-hidden className={ICON} />
       </button>
-      <button type="button" tabIndex={tabbable ? undefined : -1} aria-label="Explain this paragraph" title="Explain this" onClick={onExplain} className={icon}>
+      <button type="button" tabIndex={-1} aria-label="Explain this paragraph" title="Explain this" onClick={onExplain} className={icon}>
         <HelpCircle aria-hidden className={ICON} />
       </button>
     </span>
@@ -198,10 +267,16 @@ function movedTo(key: string, at: number, count: number): number | null {
 }
 
 /**
- * The answers as one toolbar: one tab stop, on the answer last moved to; the arrow keys, Home and End move between
- * them (WAI-ARIA toolbar, roving tabindex).
+ * The answers as one toolbar: one tab stop, on the answer last moved to, while its question is the message's tab stop;
+ * the arrow keys, Home and End move between them (WAI-ARIA toolbar, roving tabindex).
  */
-function QuestionActions({ question, answers, onAnswer }: { question: number; answers: Answer[]; onAnswer: (answer: Answer) => void }) {
+function QuestionActions({ question, answers, active, onAnswer }: {
+  question: number;
+  answers: Answer[];
+  /** Its question is the message's tab stop. */
+  active: boolean;
+  onAnswer: (answer: Answer) => void;
+}) {
   const [current, setCurrent] = useState(0);
   const bar = useRef<HTMLSpanElement>(null);
   const onKeyDown = (event: KeyboardEvent<HTMLSpanElement>) => {
@@ -222,7 +297,7 @@ function QuestionActions({ question, answers, onAnswer }: { question: number; an
           <button
             key={key}
             type="button"
-            tabIndex={index === current ? 0 : -1}
+            tabIndex={index === current && active ? 0 : -1}
             aria-label={label}
             onFocus={() => setCurrent(index)}
             onClick={() => onAnswer(answer)}
@@ -239,12 +314,20 @@ function QuestionActions({ question, answers, onAnswer }: { question: number; an
 }
 
 /**
- * One collected answer under its block: icon and word (an option's label), or the comment; Undo, or Edit and Remove
- * for a comment. A comment on a passage inside the block names its passage first.
+ * One collected answer under its block: icon and word (an option's label, Explain), or the comment; Undo, or Edit and
+ * Remove for a comment. A comment or an Explain on a passage inside the block names its passage first.
  */
-export function AnswerLine({ item, passage, onEdit, onRemove }: { item: ReplyItem; passage?: string; onEdit: () => void; onRemove: () => void }) {
+export function AnswerLine({ item, passage, tabbable = true, onEdit, onRemove }: {
+  item: ReplyItem;
+  passage?: string;
+  /** Its buttons in the tab order: under a block, only while the block is the message's tab stop. */
+  tabbable?: boolean;
+  onEdit: () => void;
+  onRemove: () => void;
+}) {
   const Icon = ANSWER_ICON[item.kind];
   const comment = item.kind === 'comment';
+  const tabIndex = tabbable ? undefined : -1;
   return (
     <span className="flex flex-wrap items-center gap-1.5 text-ui text-muted-foreground">
       <span className="inline-flex items-center gap-1 font-medium text-foreground">
@@ -253,8 +336,8 @@ export function AnswerLine({ item, passage, onEdit, onRemove }: { item: ReplyIte
       </span>
       {passage && <span title={passage} className="max-w-full truncate">“{passage}”</span>}
       {comment && <span className="whitespace-pre-wrap break-words text-foreground">{item.text}</span>}
-      {comment && <button type="button" onClick={onEdit} className={LINK}>Edit</button>}
-      <button type="button" onClick={onRemove} className={LINK}>{comment ? 'Remove' : 'Undo'}</button>
+      {comment && <button type="button" tabIndex={tabIndex} onClick={onEdit} className={LINK}>Edit</button>}
+      <button type="button" tabIndex={tabIndex} onClick={onRemove} className={LINK}>{comment ? 'Remove' : 'Undo'}</button>
     </span>
   );
 }
@@ -332,7 +415,7 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
   elementProps: Record<string, unknown>;
   children: ReactNode;
 }) {
-  const { reply, messageId, block, question, options, text } = state;
+  const { reply, roving, messageId, block, question, options, text } = state;
   const answers = answersOf(options);
   const { sessionId, draft } = reply;
   const ref = useRef<HTMLElement | null>(null);
@@ -340,10 +423,10 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
   const textId = useId();
   const key = blockKey(messageId, block);
   const answer = question === null ? null : draft.items.find((item) => item.messageId === messageId && item.question === question) ?? null;
-  // Every comment on the block shows under it, in the order of its passages, so each can be edited or removed by
-  // keyboard; one on a passage inside also marks the passage (reply-locate).
+  // Every comment and Explain on the block shows under it, in the order of its passages, so each can be edited or
+  // removed by keyboard; one on a passage inside also marks the passage (reply-locate).
   const comments = draft.items
-    .filter((item) => item.messageId === messageId && item.block === block && item.question === null && item.kind === 'comment')
+    .filter((item) => item.messageId === messageId && item.block === block && item.question === null && (item.kind === 'comment' || item.kind === 'explain'))
     .sort((a, b) => a.offset - b.offset);
   const editing = draft.editing?.messageId === messageId && draft.editing.block === block ? draft.editing : null;
   const passage: Passage = { messageId, block, offset: 0, quote: text, question };
@@ -363,14 +446,28 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
     element.style.setProperty('--reply-inset', `${inset}px`);
   });
 
+  const isQuestion = question !== null;
+  const open = isQuestion && !answer;
+  const isStop = roving.stop === block;
+  // The message's tab stop is worked out again once the block is on the page and whenever its question opens or closes.
+  const { changed } = roving;
+  useLayoutEffect(changed, [changed, open]);
+
   const startEdit = (at: Passage, itemId?: string) => {
-    opener.current = document.activeElement;
+    // From a margin icon, out of the tab order, the focus comes back to the block.
+    const active = document.activeElement;
+    opener.current = active?.closest(`[${MARGIN_ATTR}]`)?.parentElement === ref.current ? ref.current : active;
     dispatchReply(sessionId, { type: 'startEdit', at, itemId });
+  };
+  /** Adds an Explain of the whole block to the reply; adding it again changes nothing. */
+  const explainBlock = () => {
+    dispatchReply(sessionId, { type: 'explain', messageId, block, offset: 0, quote: text });
+    focusBlock(ref.current);
   };
   /** After an answer: on to the next open question, else to the message box. */
   const moveOn = () => {
     const next = ref.current ? nextOpen(ref.current) : null;
-    if (next) next.focus({ preventScroll: true });
+    if (next) reply.reveal(next);
     else reply.onAnswered?.();
   };
   const onAnswer = ({ kind, label }: Answer) => {
@@ -396,12 +493,21 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
     if (from instanceof HTMLElement && from !== document.body && from.isConnected) from.focus({ preventScroll: true });
     else focusBlock(ref.current);
   };
+  // Keys on the block itself only: a control inside (the toolbar, the comment box) and a nested block keep theirs. A
+  // paragraph a click focused (to select its text) takes none: a key typed then must not add to the reply, and the
+  // arrows scroll. A question takes its keys either way, focused by click or by keyboard.
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.target !== event.currentTarget || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    const answer = answers.find((one) => one.key === event.key.toLowerCase());
-    if (!answer) return;
+    if (!isQuestion && !keyboardFocused(event.currentTarget)) return;
+    const to = roving.target(event.currentTarget, event.key);
+    const key = event.key.toLowerCase();
+    const answer = isQuestion ? answers.find((one) => one.key === key) : undefined;
+    if (!to && key !== 'e' && key !== 'c' && !answer) return;
     event.preventDefault();
-    onAnswer(answer);
+    if (to) reply.reveal(to);
+    else if (key === 'e') explainBlock();
+    else if (answer) onAnswer(answer);
+    else startEdit(passage);
   };
   // A tap on a touch screen shows the margin icons, which have no hover to show them there.
   const onClick = (event: MouseEvent<HTMLElement>) => {
@@ -409,21 +515,20 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
     reply.setTouched(key);
   };
 
-  const isQuestion = question !== null;
-  const open = isQuestion && !answer;
   const label = isQuestion ? `Question ${question}, ${answer ? `answered: ${answerWord(answer)}` : 'needs your answer'}` : undefined;
   const editsAnswer = !!editing && !!answer && editing.itemId === answer.id;
   // The label says the question's state; the question's own words follow as its description.
   const textSpan = <span id={textId} {...{ [BLOCK_ATTR]: String(block), ...(isQuestion ? { [QUESTION_ATTR]: String(question) } : {}) }}>{children}</span>;
   const under = (
     <>
-      {answer && !editsAnswer && <AnswerLine item={answer} onEdit={() => startEdit(passage, answer.id)} onRemove={() => remove(answer)} />}
-      {open && !editing && <QuestionActions question={question} answers={answers} onAnswer={onAnswer} />}
+      {answer && !editsAnswer && <AnswerLine item={answer} tabbable={isStop} onEdit={() => startEdit(passage, answer.id)} onRemove={() => remove(answer)} />}
+      {open && !editing && <QuestionActions question={question} answers={answers} active={isStop} onAnswer={onAnswer} />}
       {comments.filter((item) => editing?.itemId !== item.id).map((item) => (
         <AnswerLine
           key={item.id}
           item={item}
           passage={item.quote === text ? undefined : item.quote}
+          tabbable={isStop}
           onEdit={() => startEdit({ messageId, block, offset: item.offset, quote: item.quote, question: null }, item.id)}
           onRemove={() => remove(item)}
         />
@@ -433,7 +538,7 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
   );
   const hasUnder = !!answer || open || comments.length > 0 || !!editing;
   // After the text: placed in the margin with a mouse, the row under the text on a touch screen.
-  const margin = <MarginIcons shown={reply.touched === key} tabbable={!isQuestion} onComment={() => startEdit(passage)} onExplain={() => reply.explain(text)} />;
+  const margin = <MarginIcons shown={reply.touched === key} onComment={() => startEdit(passage)} onExplain={explainBlock} />;
   const className = cn(
     elementProps.className as string | undefined,
     'relative rounded-md',
@@ -444,8 +549,10 @@ function ReplyBlock({ state, as: Element, elementProps, children }: {
       {...elementProps}
       ref={(element: HTMLElement | null) => { ref.current = element; }}
       className={className}
-      {...{ [PART_ATTR]: isQuestion ? 'question' : 'block' }}
-      {...(isQuestion ? { role: Element === 'p' ? 'group' : undefined, tabIndex: 0, 'aria-label': label, 'aria-describedby': textId, onKeyDown, ...(open ? { [OPEN_ATTR]: '' } : {}) } : {})}
+      {...{ [PART_ATTR]: isQuestion ? 'question' : 'block', [PART_BLOCK_ATTR]: String(block) }}
+      tabIndex={isStop ? 0 : -1}
+      onKeyDown={onKeyDown}
+      {...(isQuestion ? { role: Element === 'p' ? 'group' : undefined, 'aria-label': label, 'aria-describedby': textId, ...(open ? { [OPEN_ATTR]: '' } : {}) } : {})}
       onClick={onClick}
     >
       {isQuestion ? (

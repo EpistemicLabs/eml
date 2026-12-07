@@ -12,11 +12,11 @@ import { ensurePtyHelperExecutable } from './pty-helper.js'
 import { platform } from './infrastructure/platform/index.js'
 import type { Platform } from './domain/platform.js'
 import type { ProviderRegistry } from './infrastructure/providers/registry.js'
-import type { AgentProvider, SessionRef, TurnState } from './domain/agent-provider.js'
+import { confineEnv, type AgentProvider, type SessionRef, type TurnState } from './domain/agent-provider.js'
 import { ledgerShowsWork, type SessionLedger } from './session-ledger.js'
 import { brainIdFromProjectId } from './project-registry.js'
 import { sessionAddress } from './session-address.js'
-import { launchProblem, resumeRefusal, sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
+import { launchProblem, ownRuntimeOf, resumeRefusal, sessionSpaceOf, type BrainSpace, type BrainSpaces } from './brain-space.js'
 import { greetingFor } from './session-greeting.js'
 import type { ProjectEntry } from './project-registry.js'
 import type { SpawnRequest } from './spawn-queue.js'
@@ -471,7 +471,7 @@ export class PtyBridge {
   // ── Spawn ────────────────────────────────────────────────────────────
   /** What a provider needs to find this session's conversation: the ledger's ids and its space's runtime. */
   sessionRef(sessionId: string, projectPath: string | null): SessionRef {
-    return this.ledger.ref(sessionId, projectPath, this.ctx.spaces.resolve(this.ledger.get(sessionId)?.spaceId).runtime)
+    return this.ledger.ref(sessionId, projectPath, ownRuntimeOf(this.ctx.spaces.resolve(this.ledger.get(sessionId)?.spaceId)))
   }
 
   /** Whether the session's provider has a stored conversation for it — only after the first turn. */
@@ -541,7 +541,8 @@ export class PtyBridge {
       cols,
       rows,
       cwd,
-      env: {
+      // Only the names the launch allows, when it names them (LaunchSpec.envOnly: Qwen Code).
+      env: confineEnv({
         ...baseAgentEnv(),
         TERM: 'xterm-256color',
         COLORTERM: 'truecolor',
@@ -555,7 +556,7 @@ export class PtyBridge {
         ...(this.ctx.sessionLimits && this.ctx.memory?.unavailable === null ? heapCapEnv(this.ctx.sessionLimits(), { ...baseAgentEnv(), ...launch.env, ...this.ctx.sessionEnv, ...tempEnv }.NODE_OPTIONS) : {}),
         COCKPIT_SESSION_ID: sessionId,
         ...(brainId ? { EML_PROJECT_SCOPE: `project.${brainId}` } : {}),
-      },
+      }, launch),
     })
     const { memory, sessionLimits } = this.ctx
     if (memory && sessionLimits) memory.place(sessionId, proc.pid, sessionLimits())
@@ -1186,7 +1187,7 @@ export class PtyBridge {
     // pane's choice, or the default.
     const provider = this.ledger.has(sessionId)
       ? this.ctx.providers.forSession(sessionId)
-      : this.ctx.providers.get(readString(data.provider)) ?? this.ctx.providers.default()
+      : this.ctx.providers.get(readString(data.provider)) ?? this.ctx.providers.default(space.id)
     // Preflight: without a working agent CLI the spawn would exit at once
     // with a cryptic message — say what's wrong instead.
     const problem = provider.runtime.problem()
