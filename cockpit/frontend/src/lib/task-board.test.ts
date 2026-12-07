@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeWords, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, messageHint, ownAgent, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeLabel, snoozeTimes, startTaskSession, taskSessionsKey, when, whenDay, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, parkedUntil, putOffUntil, cardStatus, cardWaiting, doneOf, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckHelp, stuckNote, workerOf, type TaskFilter } from './task-board';
+import { activeGrants, changeRecord, cronWords, fetchTaskRecord, isDue, isLastTime, nextRunText, pauseSchedule, recordShows, removeTime, resumeSchedule, runLine, runNow, scheduleDone, scheduleZone, timeText, type TaskRecord, type TaskRun, modeWords, takeOver, taskMode, cardLine, closeTask, earlierRunLine, endSchedule, isScheduled, panelBar, reviewOutcome, messageHint, ownAgent, ownItem, repeatsText, sessionState, waitingLine, continueMode, REOPEN_DAYS, dueLabel, fetchClosedTasks, hueOf, inFilter, readable, resolveFilter, snoozeLabel, snoozeTimes, startTaskSession, taskSessionsKey, when, whenDay, type BoardTask, askDueLabel, checkBackText, checkBackWho, markDone, removeWake, repeats, rescheduleWake, agoShort, boardColumnOf, boardColumns, boardTime, parkedUntil, putOffUntil, cardStatus, cardWaiting, doneOf, doneTasks, isBacklog, inPeople, isMine, lastActive, peopleOf, routineRows, stuckHelp, stuckNote, workerOf, type TaskFilter } from './task-board';
 import { DAY_MS } from './time';
 import { setTimeZoneForTest } from './time-zone';
 
@@ -803,7 +803,7 @@ describe('the panel\'s bar (panelBar)', () => {
   it('has at most one main button by kind, Got it and Later where they mean something', () => {
     expect(offers(bar({}, item({ kind: 'question' })))).toEqual([null, true, true, true, true]);
     expect(offers(bar({}, item({ kind: 'do' })))).toEqual(['I did it', false, true, true, true]);
-    expect(offers(bar({}, item({ kind: 'review' })))).toEqual(['Approve', false, true, true, true]);
+    expect(offers(bar({}, item({ kind: 'review' })))).toEqual(['Close task', false, true, true, true]);
     expect(offers(bar({}, item({ kind: 'stopped' })))).toEqual(['Try again', false, false, true, false]);
     expect(offers(bar({}, item({ kind: 'stalled', waitId: undefined })))).toEqual(['Start', false, false, true, false]);
     expect(offers(bar({ place: 'not_started' }, null))).toEqual(['Start', false, false, true, true]);
@@ -817,14 +817,27 @@ describe('the panel\'s bar (panelBar)', () => {
     }
   });
 
-  it('says what Approve does: closes, keeps the check, approves the run, or asks first', () => {
+  it('names a review\'s main button by what it does: Close task where the task closes, Approve where it goes on', () => {
     const review = item({ kind: 'review' });
-    expect(bar({}, review).effect).toBe('Closes the task as done. You can undo for a few seconds.');
-    expect(bar({}, review, { others: 1 }).effect).toBe('Closes the task as done. You can undo for a few seconds. Its 1 other open ask to you ends with it.');
-    expect(bar({ hasSchedule: true, schedule: { at: local(20, 9), by: 'atlas' } }, review, { bound: 2 }).effect).toBe('Clears the review. Atlas still checks back 20 Nov 09:00.');
-    expect(bar({ hasSchedule: true, schedule: { crons: ['0 8 * * *'] }, nextRunAt: local(20, 8) }, review).effect).toBe('Approves this run. The routine goes on: next run 20 Nov 08:00.');
-    expect(bar({}, review, { bound: 2 }).effect).toBe('Closes the task, and asks first which of the 2 decisions and notes tied to it stay valid.');
+    const said = (b: ReturnType<typeof bar>) => [b.label, b.effect];
+    expect(said(bar({}, review))).toEqual(['Close task', 'Closes the task as done. You can undo for a few seconds.']);
+    expect(said(bar({}, review, { others: 1 }))).toEqual(['Close task', 'Closes the task as done. You can undo for a few seconds. Its 1 other open ask to you ends with it.']);
+    expect(said(bar({ hasSchedule: true, schedule: { at: local(20, 9), by: 'atlas' } }, review))).toEqual(['Approve', 'Clears the review. Atlas still checks back 20 Nov 09:00.']);
+    expect(said(bar({ hasSchedule: true, schedule: { at: local(20, 9), by: 'atlas' } }, review, { bound: 2 }))).toEqual(['Approve', 'Clears the review. Atlas still checks back 20 Nov 09:00.']);
+    expect(said(bar({ hasSchedule: true, schedule: { crons: ['0 8 * * *'] }, nextRunAt: local(20, 8) }, review))).toEqual(['Approve', 'Approves this run. The routine goes on: next run 20 Nov 08:00.']);
+    expect(said(bar({}, review, { bound: 2 }))).toEqual(['Close task', 'Closes the task, and asks first which of the 2 decisions and notes tied to it stay valid.']);
+    expect(said(bar({}, review, { bound: 2, others: 1 }))).toEqual(['Close task', 'Closes the task, and asks first which of the 2 decisions and notes tied to it stay valid. Its 1 other open ask to you ends with it.']);
+    expect(bar({}, review).main).toBe('approve');
     expect(bar({ steps: { covered: true, open: [{ id: 'a', name: 'A', how: 'working' }] } }, review).main).toBeNull();
+  });
+
+  it('knows what accepting a review does to the task: approves a run, keeps the check, or closes it', () => {
+    expect(reviewOutcome(task({ hasSchedule: true, schedule: { crons: ['0 8 * * *'] } }))).toBe('run');
+    // A schedule the board does not spell out counts as repeating, the careful reading.
+    expect(reviewOutcome(task({ hasSchedule: true }))).toBe('run');
+    expect(reviewOutcome(task({ hasSchedule: true, schedule: { at: local(20, 9) } }))).toBe('check');
+    expect(reviewOutcome(task())).toBe('close');
+    expect(reviewOutcome(task({ status: 'resolved', hasSchedule: true, schedule: { crons: ['0 8 * * *'] } }))).toBe('close');
   });
 
   it('a reminder of their own clears without telling anyone, and an older host still offers Start', () => {

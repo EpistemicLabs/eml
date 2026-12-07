@@ -32,7 +32,7 @@ export function KeepDialog({ task, onClose, onConfirm }: { task: BoardTask; onCl
         )}
         <div className="flex justify-end gap-2">
           <button type="button" className={BUTTON} onClick={onClose}>Cancel</button>
-          <button type="button" className={PRIMARY} disabled={!items} onClick={() => items && onConfirm({ keep: items.map((i) => i.id).filter((id) => !dropped.has(id)), asked: items.map((i) => i.id) })}>Close task</button>
+          <button type="button" className={PRIMARY} disabled={!items} onClick={() => items && onConfirm({ keep: items.map((i) => i.id).filter((id) => !dropped.has(id)), asked: items.map((i) => i.id) })}>Close with these</button>
         </div>
       </DialogContent>
     </Dialog>

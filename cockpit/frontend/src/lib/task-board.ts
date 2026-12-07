@@ -209,6 +209,14 @@ export const isScheduled = (task: Pick<BoardTask, 'status' | 'hasSchedule'>): bo
 export const repeats = (task: Pick<BoardTask, 'status' | 'hasSchedule' | 'schedule'>): boolean =>
   isScheduled(task) && (!task.schedule || (task.schedule.crons?.length ?? 0) > 0);
 
+/**
+ * What accepting a review does to the task (host application/task-commands.ts, a review's wait with keepCheck): a routine's
+ * run is approved and the routine goes on, a check that is coming stays with the task, else the task closes.
+ */
+export type ReviewOutcome = 'run' | 'check' | 'close';
+export const reviewOutcome = (task: Pick<BoardTask, 'status' | 'hasSchedule' | 'schedule'>): ReviewOutcome =>
+  repeats(task) ? 'run' : task.schedule?.at ? 'check' : 'close';
+
 /** A closed task in the shape the panel takes: no turn, nothing covering it. */
 export function closedAsTask(c: ClosedTask): BoardTask {
   return {
@@ -1647,6 +1655,7 @@ export function hasName(task: Pick<BoardTask, 'title' | 'displayTitle'>): boolea
 
 /** The one filled button of a task's panel, by what the task needs of the viewer. */
 export type MainAction = 'done' | 'approve' | 'again' | 'start' | 'bring_back';
+/** A review's button is named by what it does (reviewButton): Approve where the task goes on, Close task where it closes. */
 const MAIN_LABEL: Record<MainAction, string> = { done: 'I did it', approve: 'Approve', again: 'Try again', start: 'Start', bring_back: 'Bring back' };
 
 /** What the panel offers right under Now: at most one filled button, the quiet ones beside it, and what they do in a line. */
@@ -1681,14 +1690,23 @@ export function ownItem(task: Pick<BoardTask, 'id' | 'spaceId' | 'turn'>, board:
 /** Nobody started it: the panel offers Start. An older host does not say where Now shows it. */
 export const notStarted = (task: BoardTask): boolean => task.place === 'not_started' || (!task.place && task.status === 'planned' && task.turn === 'needs_you' && task.group !== 'asked' && task.group !== 'failed');
 
-/** What Approve does on the task, in a line. `bound`: how many decisions and notes are tied to it. */
-function approveEffect(task: BoardTask, viewer: string, now: number, bound: number, others: number): string {
-  if (repeats(task)) return `Approves this run. The routine goes on${task.nextRunAt ? `: ${nextRunText(task.nextRunAt, now, 'next run')}` : ''}.`;
-  const at = task.schedule?.at;
-  if (at) return `Clears the review. ${task.schedule?.by && task.schedule.by !== viewer ? `${agentName(task.schedule.by)} still checks back` : 'The task still comes back'} ${when(at, now)}.`;
-  const rest = others > 0 ? ` Its ${others} other open ask${others === 1 ? '' : 's'} to you end${others === 1 ? 's' : ''} with it.` : '';
-  if (bound > 0) return `Closes the task, and asks first which of the ${bound} decisions and notes tied to it stay valid.${rest}`;
-  return `Closes the task as done. You can undo for a few seconds.${rest}`;
+/**
+ * A review's main button: its name and what it does in a line, both from what accepting the review does to the task.
+ * `bound`: how many decisions and notes are tied to it; `others`: the viewer's other live asks on it.
+ */
+function reviewButton(task: BoardTask, viewer: string, now: number, bound: number, others: number): { label: string; effect: string } {
+  switch (reviewOutcome(task)) {
+    case 'run':
+      return { label: 'Approve', effect: `Approves this run. The routine goes on${task.nextRunAt ? `: ${nextRunText(task.nextRunAt, now, 'next run')}` : ''}.` };
+    case 'check': {
+      const by = task.schedule?.by;
+      return { label: 'Approve', effect: `Clears the review. ${by && by !== viewer ? `${agentName(by)} still checks back` : 'The task still comes back'} ${when(task.schedule?.at, now)}.` };
+    }
+    case 'close': {
+      const rest = others > 0 ? ` Its ${others} other open ask${others === 1 ? '' : 's'} to you end${others === 1 ? 's' : ''} with it.` : '';
+      return { label: 'Close task', effect: bound > 0 ? `Closes the task, and asks first which of the ${bound} decisions and notes tied to it stay valid.${rest}` : `Closes the task as done. You can undo for a few seconds.${rest}` };
+    }
+  }
 }
 
 /**
@@ -1705,7 +1723,11 @@ export function panelBar(task: BoardTask, own: { item: InboxItem; parked: boolea
     const asks = { gotIt: Boolean(item.waitId), later: true, noDate: true };
     if (facts.elsewhere && item.kind !== 'review' && item.kind !== 'stalled') return bar(null, 'Its session runs on another cockpit: answer it there.', item.kind === 'stopped' ? { later: true } : asks);
     if (item.kind === 'do') return bar(item.waitId ? 'done' : null, item.sessionId || task.delegate ? `Tells ${agent} you did it, and ${task.delegate ? agent : 'the agent'} goes on. The task stays open.` : 'Clears the reminder. No agent is on this task, so it stays with you.', asks);
-    if (item.kind === 'review') return hasOpenSteps(task) ? bar(null, 'The review waits for its open steps.', asks) : bar('approve', approveEffect(task, viewer, now, facts.bound ?? 0, facts.others ?? 0), asks);
+    if (item.kind === 'review') {
+      if (hasOpenSteps(task)) return bar(null, 'The review waits for its open steps.', asks);
+      const { label, effect } = reviewButton(task, viewer, now, facts.bound ?? 0, facts.others ?? 0);
+      return bar('approve', effect, { ...asks, label });
+    }
     if (item.kind === 'stopped') return bar(item.waitId ? 'again' : null, `${agent} continues and is told what failed.`, { later: true });
     if (item.kind === 'stalled') return bar('start', 'Opens the start window: the goal first, then who works on it.', { later: true });
     return bar(null, 'Write your answer in the chat.', { ...asks, decide: Boolean(item.waitId) });
