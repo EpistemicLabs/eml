@@ -3,6 +3,7 @@ import type { CockpitMark } from './message-origin.js'
 import type { WorkerStatus } from './session-attention.js'
 import type { CheckFix, CheckTime, DerivedTurn, EndTurn, Missing } from './turn-end.js'
 import type { FeedbackDraft, FeedbackOutcome, TaskHoldRequest } from './session-tools.js'
+import type { FileRestore, RewindPoint } from './rewind.js'
 /**
  * A session driven through a structured harness instead of a terminal: the port
  * the chat view runs on. It says nothing about any one agent: an adapter
@@ -83,6 +84,8 @@ export interface ModeOption {
  *   toolServerReconnect   a tool server can be connected again (reconnectToolServer)
  *   toolServerSignIn      a tool server that needs a sign-in can be signed in to from the view (signInToolServer)
  *   reasoningEffort       the effort can be chosen per session (setEffort; the models list theirs)
+ *   rewind                the conversation and the files can go back to before a message the user sent
+ *                         (previewFileRestore, restoreFiles, withdraw; SessionRuntimeStart.rewind; domain/rewind.ts)
  */
 export type RuntimeFeature =
   | 'commands'
@@ -91,6 +94,7 @@ export type RuntimeFeature =
   | 'toolServerReconnect'
   | 'toolServerSignIn'
   | 'reasoningEffort'
+  | 'rewind'
 
 /** Where to sign in to a tool server: a page the user opens; the runtime notices when it is done. */
 export interface ToolServerSignIn {
@@ -186,6 +190,13 @@ export type RuntimeEvent =
    * false). For the ledger alone: the bridge binds it and passes nothing on, so no view sees this event.
    */
   | { kind: 'conversation'; conversationId: string }
+  /**
+   * The agent CLI refused to resume at the rewind it was started with (SessionRuntimeStart.rewind), and its process
+   * ends: `detail` says why, in its words. For the bridge alone, which goes back to the whole conversation.
+   */
+  | { kind: 'rewind_refused'; detail: string }
+  /** A message that waited for the agent was taken back before it read it (withdraw). */
+  | { kind: 'message_withdrawn'; id: string }
   /** The agent dropped the conversation and goes on in a new one under this id (`/clear`). */
   | { kind: 'conversation_reset'; conversationId: string }
   /**
@@ -281,6 +292,21 @@ export interface SessionRuntime {
    * in it. Resolves once the server is signed in. The value is a secret: never logged or kept.
    */
   finishToolServerSignIn(name: string, code: string): Promise<void>
+  /**
+   * Feature `rewind`: what restoring the files to before the message `messageId` would change, without changing
+   * anything. Rejects where unsupported.
+   */
+  previewFileRestore(messageId: string): Promise<FileRestore>
+  /**
+   * Feature `rewind`: the files go back to before the message `messageId`; a file made since is deleted. Resolves
+   * `unavailable` when there is no checkpoint to go back to, and changes nothing then. Rejects where unsupported.
+   */
+  restoreFiles(messageId: string): Promise<FileRestore>
+  /**
+   * Feature `rewind`: takes back a message that still waits for the agent. True: it is gone, the agent never reads it;
+   * false: the agent has taken it already. Rejects where unsupported.
+   */
+  withdraw(messageId: string): Promise<boolean>
   /** Ends the run; resolves once its process has exited. Open requests settle as cancelled. */
   close(): Promise<void>
 }
@@ -291,6 +317,11 @@ export interface SessionRuntimeStart {
   resume: boolean
   /** The stored conversation's own id, when it is not `sessionId` any more. */
   conversationId: string | null
+  /**
+   * Feature `rewind`: go on from this point of the stored conversation instead of its end; `at` null: a new
+   * conversation. A refusal comes as `rewind_refused`.
+   */
+  rewind?: RewindPoint
   /** The mode and model the session last ran with; null: the agent's default. */
   mode: string | null
   model: string | null
@@ -376,6 +407,11 @@ export interface SessionRuntimeFactory {
   start(request: SessionRuntimeStart): SessionRuntime
   /** The session's stored conversation as events, oldest first, ending with `history_end`. */
   history(session: SessionRef): Promise<RuntimeEvent[]>
+  /**
+   * Feature `rewind`: where the stored conversation goes on from when the message `messageId` and everything after it
+   * are dropped; null when the stored conversation does not hold that message. Absent: the runtime cannot rewind.
+   */
+  rewindPoint?(session: SessionRef, messageId: string): Promise<RewindPoint | null>
 }
 
 export interface StoredEvent {

@@ -6,6 +6,7 @@ import type {
   ImageInput, CommandInfo, ModeOption, PermissionAnswer, Question, RuntimeEvent, SessionRuntime, SessionRuntimeFactory, SessionRuntimeStart, RuntimeFeature, ToolKind, ToolServer, ToolServerSignIn,
 } from '../../../domain/session-runtime.js'
 import { folderFor } from '../../../domain/folder-set.js'
+import type { FileRestore } from '../../../domain/rewind.js'
 import { permissionModeOf } from './login.js'
 import { CLAUDE_BIN } from './runtime.js'
 import { SESSION_TOOLS } from '../../../domain/session-tools.js'
@@ -43,6 +44,7 @@ const WORKER_MODE = 'auto'
 
 /** What Claude Code offers in the chat beyond the basics (domain RuntimeFeature). */
 const FEATURES: RuntimeFeature[] = ['commands', 'stopAgent', 'toolServerToggle', 'toolServerReconnect', 'toolServerSignIn']
+const NO_REWIND = 'Claude Code sessions in the chat cannot be rewound.'
 
 // How often a sign-in under way looks whether the server is connected, and for how long. A claude.ai
 // connector signs in on claude.ai, which tells the CLI nothing: it is connected again each time, less often.
@@ -919,6 +921,18 @@ class ClaudeSdkRuntime implements SessionRuntime {
 
   async stopAgent(taskId: string): Promise<void> {
     await this.query.stopTask(taskId)
+  }
+
+  async previewFileRestore(): Promise<FileRestore> {
+    throw new Error(NO_REWIND)
+  }
+
+  async restoreFiles(): Promise<FileRestore> {
+    throw new Error(NO_REWIND)
+  }
+
+  async withdraw(): Promise<boolean> {
+    throw new Error(NO_REWIND)
   }
 
   answerPermission(requestId: string, answer: PermissionAnswer): void {

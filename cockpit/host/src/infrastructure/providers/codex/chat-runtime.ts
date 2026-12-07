@@ -5,6 +5,7 @@ import type {
   ToolServerSignIn,
 } from '../../../domain/session-runtime.js'
 import type { SessionRef } from '../../../domain/agent-provider.js'
+import type { FileRestore } from '../../../domain/rewind.js'
 import { AppServerClient, AppServerError, type AppServerProcess } from './app-server-client.js'
 import { hooksSourcePath } from './hook-trust.js'
 import { folderFor } from '../../../domain/folder-set.js'
@@ -48,6 +49,7 @@ const FEATURES: RuntimeFeature[] = ['stopAgent', 'toolServerReconnect', 'toolSer
 const CLIENT: InitializeParams['clientInfo'] = { name: 'eml_cockpit', title: 'EML Cockpit', version: '1' }
 const HISTORY_PAGE = 50
 const NO_TOGGLE = 'Codex sessions take their tool servers from the cockpit\'s settings; they cannot be switched on or off from the chat.'
+const NO_REWIND = 'Codex sessions in the chat cannot be rewound.'
 
 /** A model as the chat lists it, with the efforts it takes. */
 export function modelOption(model: Model): ModelOption {
@@ -597,6 +599,18 @@ class CodexChatRuntime implements SessionRuntime {
   /** Codex finishes a sign-in on its own page; it takes nothing back. */
   async finishToolServerSignIn(): Promise<void> {
     throw new Error('Codex finishes this sign-in on its own page.')
+  }
+
+  async previewFileRestore(): Promise<FileRestore> {
+    throw new Error(NO_REWIND)
+  }
+
+  async restoreFiles(): Promise<FileRestore> {
+    throw new Error(NO_REWIND)
+  }
+
+  async withdraw(): Promise<boolean> {
+    throw new Error(NO_REWIND)
   }
 
   async close(): Promise<void> {
