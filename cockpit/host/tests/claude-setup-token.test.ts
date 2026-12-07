@@ -73,6 +73,19 @@ describe('a Claude Code subscription signed in once', () => {
     expect(failed.error).toBeTruthy()
   })
 
+  it('says why a sign-in failed without the code Claude Code echoed on its prompt line, also in the log', async () => {
+    const lines: string[] = []
+    const { spawn } = fakeTerminal({ onCode: (code) => [`Paste code here if prompted > ${code}\r\n`], exitAfterToken: true })
+    const signIn = new SetupTokenSignIn({ spawn, nameFor: async () => null, log: (line) => { lines.push(line) } })
+    const attempt = await signIn.start()
+    const failed = await signIn.submitCode(attempt.id, 'fake-code-echoed')
+    expect(failed.state).toBe('failed')
+    expect(failed.error).toMatch(/Paste code here if prompted > …$/)
+    expect(failed.error).not.toContain('fake-code-echoed')
+    expect(lines.some((line) => / failed /.test(line))).toBe(true)
+    for (const line of lines) expect(line).not.toContain('fake-code-echoed')
+  })
+
   it('refuses a code that is not one line, and can be cancelled', async () => {
     const { spawn } = fakeTerminal({ onCode: () => null })
     const signIn = new SetupTokenSignIn({ spawn, nameFor: async () => null })

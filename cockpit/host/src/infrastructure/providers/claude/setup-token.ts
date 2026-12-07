@@ -88,6 +88,8 @@ interface Running {
   /** The name being found for the token, once Claude Code printed it. */
   saving: Promise<void> | null
   startedAt: number
+  /** The pasted code, kept only to take it out of what Claude Code says (its prompt line echoes it). */
+  code: string | null
   /** Why the host ended it (cancelled, expired, replaced); null while it ends by itself. */
   stopped: Extract<SignInOutcome, 'cancelled' | 'expired' | 'replaced'> | null
 }
@@ -129,7 +131,7 @@ export class SetupTokenSignIn {
     const exited = new Promise<void>((resolve) => { markExited = resolve })
     const attempt: SetupTokenAttempt = { id: randomUUID(), state: 'waiting', url: '', userCode: null, takesCode: true, error: null, suggestedName: null }
     const running: Running = {
-      attempt, terminal, folder, output: '', exited, codeTimer: null, saving: null, expiry: null, startedAt: Date.now(), stopped: null,
+      attempt, terminal, folder, output: '', exited, codeTimer: null, saving: null, expiry: null, startedAt: Date.now(), stopped: null, code: null,
     }
     this.current = running
     let onUrl: ((url: string) => void) | null = null
@@ -179,6 +181,7 @@ export class SetupTokenSignIn {
     const code = raw.trim()
     if (!CODE_SHAPE.test(code)) throw new Error('Paste the code from the sign-in page, in one line.')
     running.attempt.state = 'checking'
+    running.code = code
     // Typed, then Enter: the terminal UI takes a paste as keys.
     running.terminal.write(code)
     running.terminal.write('\r')
@@ -246,7 +249,7 @@ export class SetupTokenSignIn {
     const attempt = running.attempt
     if (this.current === running && (attempt.state === 'checking' || attempt.state === 'waiting')) {
       attempt.state = 'failed'
-      attempt.error = lastLine(running.output) ?? 'Claude Code did not accept the sign-in. Start it again.'
+      attempt.error = lastLine(running.output, running.code) ?? 'Claude Code did not accept the sign-in. Start it again.'
     }
     this.finish(running)
   }
@@ -255,6 +258,7 @@ export class SetupTokenSignIn {
     if (running.expiry) clearTimeout(running.expiry)
     if (running.codeTimer) clearTimeout(running.codeTimer)
     fs.rmSync(running.folder, { recursive: true, force: true })
+    running.code = null
     if (this.current === running) {
       this.current = null
       this.finished = running.attempt
@@ -280,9 +284,10 @@ function tokenIn(output: string, ended: boolean): string | null {
   return (ended ? TOKEN : WHOLE_TOKEN).exec(plain)?.[0] ?? null
 }
 
-/** The last line Claude Code said that reads as words (an error), without the token; null for none. */
-function lastLine(output: string): string | null {
-  const lines = plainText(output).split(/\r?\n|\r/).map((l) => l.replace(/[│╭╮╰╯─]/g, '').trim()).filter((l) => /[a-z]{3}/i.test(l))
+/** The last line Claude Code said that reads as words (an error), without the token or the pasted code; null for none. */
+function lastLine(output: string, code: string | null): string | null {
+  const plain = plainText(output)
+  const lines = (code ? plain.split(code).join('…') : plain).split(/\r?\n|\r/).map((l) => l.replace(/[│╭╮╰╯─]/g, '').trim()).filter((l) => /[a-z]{3}/i.test(l))
   const line = lines.pop()
   if (!line) return null
   return line.length > 300 ? `${line.slice(0, 300)}…` : line
